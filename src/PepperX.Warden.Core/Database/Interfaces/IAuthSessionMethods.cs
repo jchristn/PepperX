@@ -74,6 +74,16 @@ namespace PepperX.Warden.Core.Database.Interfaces
         Task<bool> TouchAsync(string id, DateTime lastUsedUtc, CancellationToken token = default);
 
         /// <summary>
+        /// Replace a live session's token ID and expiry (token refresh, a system method), so earlier tokens for the session stop working. Does not change the authorization version.
+        /// </summary>
+        /// <param name="id">ID.</param>
+        /// <param name="tokenId">TokenId.</param>
+        /// <param name="expiresUtc">ExpiresUtc.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>True when the record was found.</returns>
+        Task<bool> RenewAsync(string id, string tokenId, DateTime expiresUtc, CancellationToken token = default);
+
+        /// <summary>
         /// Revoke one session by ID in any tenant (a system method). Increments the authorization version.
         /// </summary>
         /// <param name="id">ID.</param>

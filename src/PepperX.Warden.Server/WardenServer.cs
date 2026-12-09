@@ -1,11 +1,13 @@
 namespace PepperX.Warden.Server
 {
     using System;
+    using System.Collections.Generic;
     using System.Threading;
     using System.Threading.Tasks;
     using PepperX.Warden.Core;
     using PepperX.Warden.Core.Database;
     using PepperX.Warden.Core.Responses;
+    using PepperX.Warden.Core.Security;
     using PepperX.Warden.Core.Services;
     using PepperX.Warden.Server.Routes;
     using PepperX.Warden.Server.Serialization;
@@ -33,6 +35,11 @@ namespace PepperX.Warden.Server
         public DatabaseDriverBase? Database { get; private set; } = null;
 
         /// <summary>
+        /// Authentication, built by <see cref="RunAsync"/> once the database opens. Null before then.
+        /// </summary>
+        public AuthenticationService? Authentication { get; private set; } = null;
+
+        /// <summary>
         /// Raised once the management listener accepts requests. Used by tests and the bootstrapper.
         /// </summary>
         public event EventHandler? Started;
@@ -44,6 +51,8 @@ namespace PepperX.Warden.Server
         private readonly NodeHealthCheck _NodeCheck;
         private Webserver? _Management;
         private DatabaseHealthCheck? _DatabaseCheck = null;
+        private Task? _Maintenance = null;
+        private static readonly TimeSpan _PruneInterval = TimeSpan.FromMinutes(5);
         private bool _Disposed = false;
 
         /// <summary>
@@ -78,8 +87,10 @@ namespace PepperX.Warden.Server
             _Logging.Info(_Header + "database " + Database.DatabaseType + " at schema version " + Database.SchemaVersion);
             _DatabaseCheck = new DatabaseHealthCheck(Database);
             Readiness.Add(_DatabaseCheck);
+            Authentication = BuildAuthentication(Database);
 
             StartManagement();
+            _Maintenance = Task.Run(() => MaintainAsync(token), CancellationToken.None);
             _Logging.Info(_Header + "management API listening on " + Scheme(_Settings.Management.Ssl) + _Settings.Management.Hostname + ":" + _Settings.Management.Port);
             Started?.Invoke(this, EventArgs.Empty);
 
@@ -122,9 +133,11 @@ namespace PepperX.Warden.Server
                 api.Info.Description = "Tenants, identity, RBAC, audit, and proxy status for PepperX.Warden.";
                 api.EnableSwaggerUi = true;
                 api.Tags.Add(new OpenApiTag { Name = "Health", Description = "Liveness and readiness" });
+                api.Tags.Add(new OpenApiTag { Name = "Authentication", Description = "Session tokens and the current caller" });
             });
 
             new HealthRoutes(_StartUtc, Readiness, () => _DatabaseCheck).Register(_Management);
+            if (Authentication != null) new TokenRoutes(Authentication, _Settings.Management.Ssl).Register(_Management);
             _Management.Start();
         }
 
@@ -138,6 +151,17 @@ namespace PepperX.Warden.Server
             }
 
             StopManagement();
+            if (_Maintenance != null)
+            {
+                try
+                {
+                    await _Maintenance.ConfigureAwait(false);
+                }
+                catch (OperationCanceledException)
+                {
+                }
+            }
+
             if (Database != null) await Database.CloseAsync(CancellationToken.None).ConfigureAwait(false);
             _Logging.Info(_Header + "stopped");
         }
@@ -155,6 +179,60 @@ namespace PepperX.Warden.Server
             }
 
             management.Dispose();
+        }
+
+        private AuthenticationService BuildAuthentication(DatabaseDriverBase database)
+        {
+            byte[]? tokenKey;
+            byte[]? secretKey;
+            if (!KeyMaterial.TryDecode(_Settings.Auth.TokenEncryptionKey, out tokenKey) || tokenKey == null) throw new WardenConfigurationException("Auth.TokenEncryptionKey is not a valid key.");
+            if (!KeyMaterial.TryDecode(_Settings.Auth.SecretEncryptionKey, out secretKey) || secretKey == null) throw new WardenConfigurationException("Auth.SecretEncryptionKey is not a valid key.");
+            List<byte[]> previous = new List<byte[]>();
+            foreach (string text in _Settings.Auth.PreviousTokenEncryptionKeys)
+            {
+                byte[]? key;
+                if (KeyMaterial.TryDecode(text, out key) && key != null) previous.Add(key);
+            }
+
+            AuthenticationOptions options = new AuthenticationOptions();
+            options.UserTokenLifetimeSeconds = _Settings.Auth.AccessTokenLifetimeSeconds;
+            options.CredentialTokenLifetimeSeconds = _Settings.Auth.AccessTokenLifetimeSeconds;
+            options.AdministratorTokenLifetimeSeconds = Math.Min(900, _Settings.Auth.AccessTokenLifetimeSeconds);
+            options.SessionLifetimeSeconds = _Settings.Auth.SessionLifetimeSeconds;
+            options.SignedRequestClockSkewSeconds = _Settings.Auth.SignedRequestClockSkewSeconds;
+            options.RateLimitAttempts = _Settings.Auth.LoginRateLimitAttempts;
+            options.RateLimitWindowSeconds = _Settings.Auth.LoginRateLimitWindowSeconds;
+            options.AllowSecretsWithoutTls = _Settings.Security.AllowSecretsWithoutTls;
+            options.AdminApiKeys = new List<string>(_Settings.Auth.AdminApiKeys);
+
+            SecretProtector protector = new SecretProtector(secretKey);
+            return new AuthenticationService(
+                database,
+                new TokenCodec(tokenKey, previous),
+                new CredentialService(database, protector),
+                new UserService(database),
+                new AdministratorService(database),
+                options);
+        }
+
+        private async Task MaintainAsync(CancellationToken token)
+        {
+            while (!token.IsCancellationRequested)
+            {
+                try
+                {
+                    await Task.Delay(_PruneInterval, token).ConfigureAwait(false);
+                    if (Authentication != null) await Authentication.PruneAsync(token).ConfigureAwait(false);
+                }
+                catch (OperationCanceledException)
+                {
+                    return;
+                }
+                catch (Exception e)
+                {
+                    _Logging.Warn(_Header + "maintenance failed: " + e.Message);
+                }
+            }
         }
 
         private static Task PreRoutingAsync(HttpContextBase context)

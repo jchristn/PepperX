@@ -60,6 +60,17 @@ namespace Test.Shared.Suites.Warden
         /// </summary>
         public AssignmentService Assignments { get; }
 
+        /// <summary>
+        /// The database settings, for opening another driver on the same database.
+        /// </summary>
+        public DatabaseSettings Settings
+        {
+            get
+            {
+                return _Settings;
+            }
+        }
+
         private readonly DatabaseSettings _Settings;
 
         private WardenIdentityFixture(DatabaseSettings settings, DatabaseDriverBase database)

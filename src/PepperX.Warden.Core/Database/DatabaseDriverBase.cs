@@ -97,6 +97,11 @@ namespace PepperX.Warden.Core.Database
         public IAuthzVersionMethods AuthzVersions { get; protected set; } = null!;
 
         /// <summary>
+        /// Signed-request nonces.
+        /// </summary>
+        public IRequestNonceMethods RequestNonces { get; protected set; } = null!;
+
+        /// <summary>
         /// Instantiate the driver.
         /// </summary>
         /// <param name="settings">Database settings.</param>

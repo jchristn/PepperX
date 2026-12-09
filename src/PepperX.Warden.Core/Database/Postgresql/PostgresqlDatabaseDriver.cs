@@ -69,6 +69,7 @@ namespace PepperX.Warden.Core.Database.Postgresql
             UserRoleMaps = new PostgresqlUserRoleMapMethods(this);
             CredentialScopeAssignments = new PostgresqlCredentialScopeAssignmentMethods(this);
             AuthzVersions = new PostgresqlAuthzVersionMethods(this);
+            RequestNonces = new PostgresqlRequestNonceMethods(this);
         }
 
         /// <inheritdoc />

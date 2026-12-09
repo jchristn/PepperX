@@ -41,6 +41,11 @@ namespace PepperX.Warden.Core.Database.Postgresql.Queries
         public const string Touch = "UPDATE authsessions SET lastusedutc = @lastusedutc WHERE guid = @guid";
 
         /// <summary>
+        /// Renew.
+        /// </summary>
+        public const string Renew = "UPDATE authsessions SET tokenid = @tokenid, expiresutc = @expiresutc WHERE guid = @guid AND revokedutc IS NULL";
+
+        /// <summary>
         /// Revoke.
         /// </summary>
         public const string Revoke = "UPDATE authsessions SET revokedutc = @now, revocationreason = @reason, active = @inactive, lastupdateutc = @now WHERE revokedutc IS NULL AND guid = @guid";

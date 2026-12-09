@@ -21,6 +21,12 @@ All notable changes to PepperX are documented here. The format follows
 - **PepperX.Warden identity (W3).** Accounts, tenants, administrators, users, credentials, sessions, roles,
   permissions, and role assignments, with tenant isolation on every method, cascading deletes, PBKDF2-SHA256
   passwords, and credential secrets encrypted with AES-256-GCM and shown once. No routes yet.
+- **PepperX.Warden authentication (W4).** Session tokens (AES-256-GCM, key rotation through
+  `Auth.PreviousTokenEncryptionKeys`) issued by `POST /v1.0/token` for users, administrators, and credentials, with
+  refresh, validation, details, logout, and `GET /v1.0/whoami` on the management port. Direct access keys, signed
+  requests (HMAC-SHA256 with replay protection shared by every replica), and administrator API keys. One scheme per
+  request, tenant hints that must agree, failed-attempt rate limits with `Retry-After`, and passwords and secret keys
+  refused without TLS unless `Security.AllowSecretsWithoutTls`.
 - **Trusted forwarded client addresses on HTTP.** `Rest.TrustedProxies`, `S3.TrustedProxies`,
   `Websocket.TrustedProxies`, and `Mcp.HttpTrustedProxies` (addresses or CIDR ranges, IPv4 and IPv6; environment
   `PEPPERX_REST_TRUSTED_PROXIES`, `PEPPERX_S3_TRUSTED_PROXIES`, `PEPPERX_WS_TRUSTED_PROXIES`,

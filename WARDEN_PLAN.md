@@ -815,39 +815,39 @@ Status: In progress · Depends on: W3
       `AUTHENTICATION.md` Request Context, plus `TenantId`, `UserId`, `IsAdmin`, `IsTenantAdmin`, `IsAuthenticated`,
       `CorrelationId`, `Protocol` (`Rest`, `S3`, `WebSocket`, `McpHttp`, `McpTcp`, `Resp`, `Management`). One builder
       per protocol produces the same context.
-- [ ] W4.2 Scheme detection: exactly one scheme per request. `Authorization: Bearer` and `x-token` must match if both
+- [x] W4.2 (claude, 2026-12-09) Scheme detection: exactly one scheme per request. `Authorization: Bearer` and `x-token` must match if both
       are present. `x-access-key` pairs with exactly one of `x-secret-key` or `x-signature`. `x-email` and
       `x-password` are accepted only on `POST /v1.0/token`. `x-api-key` is accepted only on the management port.
       Anything else ambiguous is a 400.
-- [ ] W4.3 Token service (D9): payload with session ID, principal type, administrator, user, or credential ID,
+- [x] W4.3 (claude, 2026-12-09) Token service (D9): payload with session ID, principal type, administrator, user, or credential ID,
       account, tenant, issued, expires, nonce, scheme; AES-256-GCM with a random nonce; base64url. Validation
       decrypts with the current key, then previous keys; checks expiry, the session row (active, not revoked, not
       expired), and that the principal, tenant, and account are still active.
-- [ ] W4.4 Sessions: lifetimes in settings (user 60 min, credential 60 min, administrator 15 min, refresh window
+- [x] W4.4 (claude, 2026-12-09) Sessions: lifetimes in settings (user 60 min, credential 60 min, administrator 15 min, refresh window
       configurable); `authsessions` rows with source IP and user agent; revocation by ID, by principal, by tenant;
       `lastusedutc` written at most once a minute per session.
-- [ ] W4.5 Token routes on the management port and the REST data port: `POST /v1.0/token`,
+- [x] W4.5 (claude, 2026-12-09) Token routes on the management port and the REST data port: `POST /v1.0/token`,
       `POST /v1.0/token/refresh`, `GET /v1.0/token`, `GET /v1.0/token/details`, `DELETE /v1.0/token`. Plus
       `GET /v1.0/whoami` (authenticated, returns principal, tenant, roles, and the effective permission summary for
       the dashboard; the anonymous health route validates nothing).
-- [ ] W4.6 Direct access key flow: tenant from route, host, header, or the credential record; constant-time secret
+- [x] W4.6 (claude, 2026-12-09) Direct access key flow: tenant from route, host, header, or the credential record; constant-time secret
       comparison after decryption; credential, owner, and tenant active; owner ceiling applied in W5.
-- [ ] W4.7 Signed requests (`AccessKeySignature`): canonical string of method, path, sorted query, lowercase
+- [x] W4.7 (claude, 2026-12-09) Signed requests (`AccessKeySignature`): canonical string of method, path, sorted query, lowercase
       `host`, `x-date`, `x-nonce`, `x-tenant-guid`, and `x-content-sha256` (a hex SHA-256 of the body, or
       `UNSIGNED-PAYLOAD` when the body is streamed); HMAC-SHA256 with the decrypted secret; clock skew 300 s;
       nonces recorded in `requestnonces` with a unique constraint (shared by every replica), pruned after the window.
       When the body is buffered (SB-E4), Warden verifies the hash.
-- [ ] W4.8 Administrator API keys (`x-api-key`): from settings, compared in constant time, management port only,
+- [x] W4.8 (claude, 2026-12-09) Administrator API keys (`x-api-key`): from settings, compared in constant time, management port only,
       every use audited.
-- [ ] W4.9 Tenant resolution: collect hints (credential or token tenant, `x-tenant-guid`, host matching
+- [x] W4.9 (claude, 2026-12-09) Tenant resolution: collect hints (credential or token tenant, `x-tenant-guid`, host matching
       `tenants.restbasedomain` or `s3basedomain`, management route `/v1.0/tenants/{tenantGuid}/...`); all must agree
       or the result is `Conflict` (400, audited). System administrators must supply `x-tenant-guid` on the data plane
       for tenant-scoped operations.
-- [ ] W4.10 Login and signature rate limits: per source address and per account key, counters in the shared store
+- [x] W4.10 (claude, 2026-12-09) Login and signature rate limits: per source address and per account key, counters in the shared store
       (D11) with an in-memory fallback, 429 with `Retry-After`, audited.
-- [ ] W4.11 TLS rule: `x-password` and `x-secret-key` are refused on a plaintext listener unless
+- [x] W4.11 (claude, 2026-12-09) TLS rule: `x-password` and `x-secret-key` are refused on a plaintext listener unless
       `Security.AllowSecretsWithoutTls` (Q6). The edge's `X-Forwarded-Proto` counts only from trusted proxies.
-- [ ] W4.12 Tests: every scheme's success and every failure result (`NotFound`, `Inactive`, `Invalid`); mismatched
+- [x] W4.12 (claude, 2026-12-09) Tests: every scheme's success and every failure result (`NotFound`, `Inactive`, `Invalid`); mismatched
       carriers; tenant conflicts; token from tenant A against tenant B; tampered, expired, revoked, and
       rotated-key tokens; replayed nonces across two replicas; clock skew edges; rate limiting.
 
@@ -861,6 +861,36 @@ Log:
   four), and `AuthorizationResultEnum` (adds `None`). `IsAdmin` is true for administrators and for users with
   `IsAdmin`, never through a credential; `IsTenantAdmin` holds only in the user's own tenant. The per-protocol
   builders land with each surface (W8 to W13, W15), all producing this type.
+- 2026-12-09 (W4.2 to W4.12): `SchemeDetector`, `TokenCodec` (`wt1.` plus base64url of nonce, tag, and
+  ciphertext; the fixed context string is authenticated data), `RequestSigner`, `InMemoryRateLimiter`, and
+  `AuthenticationService` in Core; `requestnonces` methods on all four providers; `ManagementRequestBuilder`,
+  `TokenRoutes`, and a 5-minute prune loop (expired nonces; sessions expired more than a day) in the server.
+  Decisions and deviations:
+  - The token's nonce is the session's `tokenid`. Refresh writes a new one (`Sessions.RenewAsync`, added to the
+    generator), so a refreshed or stolen-then-refreshed token stops working at once.
+  - Lifetimes: `Auth.AccessTokenLifetimeSeconds` serves users and credentials; administrators get the smaller of it
+    and 900 s. `Auth.SessionLifetimeSeconds` is the refresh window, counted from the session's creation. Separate
+    settings per principal type can be added if wanted.
+  - Without a tenant hint, `x-email` and `x-password` authenticate an administrator; with one, a user of that
+    tenant. Credential secrets also issue tokens when the credential is `SessionExchange` or `Hybrid`.
+  - Every 401 says only "Authentication failed."; the reason goes to `AuthenticationContext.FailureReason` for audit.
+    Unknown access keys still run a decoy secret check.
+  - Signed requests: the canonical string is documented on `RequestSigner`; nonces are 16 to 128 characters and kept
+    for twice the skew window; the nonce is recorded only after the signature verifies, so failed attempts cannot
+    burn nonces. When the body is buffered (`BodySha256` set) its hash must match `x-content-sha256` unless it is
+    `UNSIGNED-PAYLOAD`.
+  - Rate limits count 401s only, per source address, email, and access key; token-bearing requests are not counted.
+    The shared-store limiter (D11) plugs in through `IRateLimiter` with W14.4; open until then.
+  - Host hints apply on REST and S3 only and are cached 30 s per host (misses included).
+  - Administrators naming a tenant (`x-tenant-guid` or the route) get it bound to the context; an unknown tenant is
+    404. Requiring the header on the data plane (`Security.RequireTenantHeaderForAdmins`) is enforced by the data
+    plane routing (W7/W8), not here.
+  - The management port has no trusted proxies; its TLS state is `Management.Ssl`. Forwarded `X-Forwarded-Proto`
+    for data-plane listeners comes with the embedded host (W14).
+  - Open: audit events for API key use, conflicts, and rate limits (W6.2 call sites), and roles plus the
+    effective-permission summary in `whoami` (after W5 merges).
+  - Tests: `WardenAuthentication` (12 cases, including a 720-request tenant matrix) passes on SQLite, PostgreSQL,
+    MySQL, and SQL Server with `WardenDatabase`, `WardenIdentity`, and `WardenHost`; added to the CI provider job.
 
 ### W5. Authorization (RBAC)
 

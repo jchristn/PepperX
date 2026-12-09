@@ -101,6 +101,15 @@ namespace PepperX.Warden.Core.Database.Sqlite.Implementations
         }
 
         /// <inheritdoc />
+        public async Task<bool> RenewAsync(string id, string tokenId, DateTime expiresUtc, CancellationToken token = default)
+        {
+            AuthSession? existing = await ReadAsync(id, token).ConfigureAwait(false);
+            if (existing == null) return false;
+            await _Database.ExecuteAsync(new SqlStatement(SqliteAuthSessionQueries.Renew).With("guid", id).With("tokenid", tokenId).With("expiresutc", expiresUtc), false, token).ConfigureAwait(false);
+            return true;
+        }
+
+        /// <inheritdoc />
         public async Task<int> RevokeAsync(string id, string reason, CancellationToken token = default)
         {
             DateTime now = DateTime.UtcNow;

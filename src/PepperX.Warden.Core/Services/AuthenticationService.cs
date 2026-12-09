@@ -1,0 +1,575 @@
+namespace PepperX.Warden.Core.Services
+{
+    using System;
+    using System.Collections.Concurrent;
+    using System.Collections.Generic;
+    using System.Security.Cryptography;
+    using System.Text;
+    using System.Threading;
+    using System.Threading.Tasks;
+    using PepperX.Warden.Core.Database;
+    using PepperX.Warden.Core.Enums;
+    using PepperX.Warden.Core.Models;
+    using PepperX.Warden.Core.Security;
+
+    /// <summary>
+    /// Authentication (W4): finds the one scheme a request presents, verifies it, loads the principal and checks that
+    /// it, its owner, its tenant, and its account are active, resolves the request's tenant from every hint, and fills
+    /// <see cref="RequestContext.Authentication"/>. Also issues, refreshes, and revokes session tokens. Failures never
+    /// say which part of the material was wrong. Thread-safe.
+    /// </summary>
+    public class AuthenticationService
+    {
+        private const string _Unauthorized = "Authentication failed.";
+        private static readonly TimeSpan _TenantCacheTtl = TimeSpan.FromSeconds(30);
+        private readonly DatabaseDriverBase _Database;
+        private readonly TokenCodec _Tokens;
+        private readonly CredentialService _Credentials;
+        private readonly UserService _Users;
+        private readonly AdministratorService _Administrators;
+        private readonly AuthenticationOptions _Options;
+        private readonly IRateLimiter _Limiter;
+        private readonly Func<DateTime> _Clock;
+        private readonly ConcurrentDictionary<string, CachedTenantHost> _HostTenants = new ConcurrentDictionary<string, CachedTenantHost>(StringComparer.Ordinal);
+
+        /// <summary>
+        /// Instantiate.
+        /// </summary>
+        /// <param name="database">Driver.</param>
+        /// <param name="tokens">Token codec.</param>
+        /// <param name="credentials">Credential service.</param>
+        /// <param name="users">User service.</param>
+        /// <param name="administrators">Administrator service.</param>
+        /// <param name="options">Options.</param>
+        /// <param name="limiter">Rate limiter, or null for an in-memory one from the options.</param>
+        /// <param name="clock">Clock, or null for <see cref="DateTime.UtcNow"/> (tests move time).</param>
+        /// <exception cref="ArgumentNullException">A required argument is null.</exception>
+        public AuthenticationService(
+            DatabaseDriverBase database,
+            TokenCodec tokens,
+            CredentialService credentials,
+            UserService users,
+            AdministratorService administrators,
+            AuthenticationOptions options,
+            IRateLimiter? limiter = null,
+            Func<DateTime>? clock = null)
+        {
+            _Database = database ?? throw new ArgumentNullException(nameof(database));
+            _Tokens = tokens ?? throw new ArgumentNullException(nameof(tokens));
+            _Credentials = credentials ?? throw new ArgumentNullException(nameof(credentials));
+            _Users = users ?? throw new ArgumentNullException(nameof(users));
+            _Administrators = administrators ?? throw new ArgumentNullException(nameof(administrators));
+            _Options = options ?? throw new ArgumentNullException(nameof(options));
+            _Clock = clock ?? (() => DateTime.UtcNow);
+            _Limiter = limiter ?? new InMemoryRateLimiter(options.RateLimitAttempts, TimeSpan.FromSeconds(options.RateLimitWindowSeconds), _Clock);
+        }
+
+        /// <summary>
+        /// Authenticate a request and resolve its tenant. An anonymous request continues with
+        /// <see cref="AuthenticationResultEnum.None"/>; routes that need a principal refuse it.
+        /// </summary>
+        /// <param name="request">Request.</param>
+        /// <param name="context">Context to fill.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>The outcome. Never null.</returns>
+        public async Task<AuthenticationOutcome> AuthenticateAsync(AuthenticationRequest request, RequestContext context, CancellationToken token = default)
+        {
+            ArgumentNullException.ThrowIfNull(request);
+            ArgumentNullException.ThrowIfNull(context);
+            context.SourceIp ??= request.SourceIp;
+            context.UserAgent ??= request.UserAgent;
+            AuthenticationContext auth = context.Authentication;
+
+            PresentedCredentials presented = SchemeDetector.Detect(request);
+            if (presented.Error != null) return Fail(auth, 400, AuthenticationResultEnum.Invalid, presented.Error, presented.Error);
+            auth.Scheme = presented.Scheme;
+
+            if (presented.Scheme == null)
+            {
+                TenantHints anonymous = await CollectHintsAsync(request, null, token).ConfigureAwait(false);
+                if (anonymous.Conflict) return Fail(auth, 400, AuthenticationResultEnum.Conflict, "The request names more than one tenant.", "tenant hints conflict");
+                context.TenantId = anonymous.TenantId;
+                return new AuthenticationOutcome { Result = AuthenticationResultEnum.None };
+            }
+
+            if (presented.CarriesSecret && !request.IsTls && !_Options.AllowSecretsWithoutTls)
+            {
+                return Fail(auth, 400, AuthenticationResultEnum.Invalid, "Passwords and secret keys are accepted only over TLS.", "secret over plaintext");
+            }
+
+            List<string> limitKeys = new List<string>();
+            if (presented.Scheme == AuthSchemeEnum.PasswordHeaders || presented.Scheme == AuthSchemeEnum.AccessKeySecret || presented.Scheme == AuthSchemeEnum.AccessKeySignature || presented.Scheme == AuthSchemeEnum.AdminApiKey)
+            {
+                if (!String.IsNullOrEmpty(request.SourceIp)) limitKeys.Add("ip:" + request.SourceIp);
+                if (presented.Email != null) limitKeys.Add("email:" + presented.Email.ToLowerInvariant());
+                if (presented.AccessKey != null) limitKeys.Add("key:" + presented.AccessKey);
+                foreach (string key in limitKeys)
+                {
+                    TimeSpan retry;
+                    if (_Limiter.IsLimited(key, out retry))
+                    {
+                        AuthenticationOutcome limited = Fail(auth, 429, AuthenticationResultEnum.Invalid, "Too many failed attempts; try again later.", "rate limited");
+                        limited.RetryAfterSeconds = Math.Max(1, (int)Math.Ceiling(retry.TotalSeconds));
+                        return limited;
+                    }
+                }
+            }
+
+            AuthenticationOutcome outcome;
+            switch (presented.Scheme.Value)
+            {
+                case AuthSchemeEnum.BearerToken:
+                case AuthSchemeEnum.XToken:
+                    outcome = await TokenAsync(presented.Token!, auth, token).ConfigureAwait(false);
+                    break;
+                case AuthSchemeEnum.PasswordHeaders:
+                    outcome = await PasswordAsync(request, presented, auth, token).ConfigureAwait(false);
+                    break;
+                case AuthSchemeEnum.AccessKeySecret:
+                    outcome = await AccessKeySecretAsync(request, presented, auth, token).ConfigureAwait(false);
+                    break;
+                case AuthSchemeEnum.AccessKeySignature:
+                    outcome = await SignatureAsync(request, presented, auth, token).ConfigureAwait(false);
+                    break;
+                case AuthSchemeEnum.AdminApiKey:
+                    outcome = ApiKey(presented.ApiKey!, auth);
+                    break;
+                default:
+                    outcome = Fail(auth, 400, AuthenticationResultEnum.Invalid, "Unsupported authentication scheme.", "unsupported scheme");
+                    break;
+            }
+
+            if (!outcome.Continue)
+            {
+                if (outcome.StatusCode == 401) foreach (string key in limitKeys) _Limiter.RecordFailure(key);
+                return outcome;
+            }
+
+            TenantHints hints = await CollectHintsAsync(request, auth.Tenant?.Id, token).ConfigureAwait(false);
+            if (hints.Conflict) return Fail(auth, 400, AuthenticationResultEnum.Conflict, "The request names a tenant other than the caller's.", "tenant hints conflict");
+            if (auth.PrincipalType == PrincipalTypeEnum.Administrator && hints.TenantId != null)
+            {
+                Tenant? bound = await _Database.Tenants.ReadAsync(hints.TenantId, token).ConfigureAwait(false);
+                if (bound == null) return Fail(auth, 404, AuthenticationResultEnum.NotFound, "Tenant not found.", "unknown tenant");
+                auth.Tenant = bound;
+            }
+
+            context.TenantId = hints.TenantId;
+            auth.Result = AuthenticationResultEnum.Success;
+            return new AuthenticationOutcome { Result = AuthenticationResultEnum.Success };
+        }
+
+        /// <summary>
+        /// Issue a session token (<c>POST /v1.0/token</c>): the request authenticates with <c>x-email</c> and
+        /// <c>x-password</c> (users name their tenant with <c>x-tenant-guid</c>, the route, or the host; without one the
+        /// email is an administrator's), or with <c>x-access-key</c> and <c>x-secret-key</c> for a credential whose mode is
+        /// <c>SessionExchange</c> or <c>Hybrid</c>.
+        /// </summary>
+        /// <param name="request">Request; <see cref="AuthenticationRequest.IsTokenIssue"/> is set by this method.</param>
+        /// <param name="context">Context to fill.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>The outcome and, when it continues, the token.</returns>
+        public async Task<TokenResult> IssueTokenAsync(AuthenticationRequest request, RequestContext context, CancellationToken token = default)
+        {
+            ArgumentNullException.ThrowIfNull(request);
+            ArgumentNullException.ThrowIfNull(context);
+            request.IsTokenIssue = true;
+            AuthenticationOutcome outcome = await AuthenticateAsync(request, context, token).ConfigureAwait(false);
+            if (!outcome.Continue) return new TokenResult(outcome, null);
+            AuthenticationContext auth = context.Authentication;
+            if (auth.Scheme != AuthSchemeEnum.PasswordHeaders && auth.Scheme != AuthSchemeEnum.AccessKeySecret)
+            {
+                return new TokenResult(Fail(auth, 400, AuthenticationResultEnum.Invalid, "Tokens are issued for x-email and x-password, or x-access-key and x-secret-key.", "wrong scheme for token issue"), null);
+            }
+
+            if (auth.Credential != null && auth.Credential.AuthMode != AuthModeEnum.SessionExchange && auth.Credential.AuthMode != AuthModeEnum.Hybrid)
+            {
+                return new TokenResult(Fail(auth, 401, AuthenticationResultEnum.Invalid, _Unauthorized, "credential mode does not allow session exchange"), null);
+            }
+
+            DateTime now = _Clock();
+            AuthSession session = new AuthSession();
+            session.TenantId = auth.Tenant?.Id;
+            session.AccountId = auth.Account?.Id;
+            session.AdministratorId = auth.Administrator?.Id;
+            session.UserId = auth.User?.Id;
+            session.CredentialId = auth.Credential?.Id;
+            session.PrincipalType = auth.PrincipalType!.Value;
+            session.AuthScheme = auth.Scheme!.Value;
+            session.TokenId = NewNonce();
+            session.SourceIp = request.SourceIp;
+            session.UserAgent = Truncate(request.UserAgent, 512);
+            session.CreatedUtc = now;
+            session.LastUpdateUtc = now;
+            session.ExpiresUtc = Cap(now.AddSeconds(Lifetime(session.PrincipalType)), now.AddSeconds(_Options.SessionLifetimeSeconds));
+            session = await _Database.Sessions.CreateAsync(session, token).ConfigureAwait(false);
+            auth.SessionId = session.Id;
+            return new TokenResult(outcome, new TokenIssue(Encode(session, now), session.ExpiresUtc, session));
+        }
+
+        /// <summary>
+        /// Refresh a token (<c>POST /v1.0/token/refresh</c>): the context must have authenticated with a token. The
+        /// session keeps its ID and gets a new nonce, so the old token stops working; the new expiry never passes the
+        /// session's creation plus <see cref="AuthenticationOptions.SessionLifetimeSeconds"/>.
+        /// </summary>
+        /// <param name="context">Authenticated context.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>The outcome and, when it continues, the token.</returns>
+        public async Task<TokenResult> RefreshAsync(RequestContext context, CancellationToken token = default)
+        {
+            ArgumentNullException.ThrowIfNull(context);
+            AuthenticationContext auth = context.Authentication;
+            if (!context.IsAuthenticated || auth.SessionId == null || (auth.Scheme != AuthSchemeEnum.BearerToken && auth.Scheme != AuthSchemeEnum.XToken))
+            {
+                return new TokenResult(Fail(auth, 401, AuthenticationResultEnum.Invalid, "A session token is required.", "refresh without a token"), null);
+            }
+
+            AuthSession? session = await _Database.Sessions.ReadAsync(auth.SessionId, token).ConfigureAwait(false);
+            if (session == null) return new TokenResult(Fail(auth, 401, AuthenticationResultEnum.NotFound, _Unauthorized, "session gone"), null);
+            DateTime now = _Clock();
+            DateTime limit = session.CreatedUtc.AddSeconds(_Options.SessionLifetimeSeconds);
+            if (now >= limit) return new TokenResult(Fail(auth, 401, AuthenticationResultEnum.Inactive, "The session has reached its maximum lifetime; sign in again.", "refresh window over"), null);
+            session.TokenId = NewNonce();
+            session.ExpiresUtc = Cap(now.AddSeconds(Lifetime(session.PrincipalType)), limit);
+            if (!await _Database.Sessions.RenewAsync(session.Id, session.TokenId, session.ExpiresUtc, token).ConfigureAwait(false))
+            {
+                return new TokenResult(Fail(auth, 401, AuthenticationResultEnum.Inactive, _Unauthorized, "session revoked during refresh"), null);
+            }
+
+            return new TokenResult(new AuthenticationOutcome { Result = AuthenticationResultEnum.Success }, new TokenIssue(Encode(session, now), session.ExpiresUtc, session));
+        }
+
+        /// <summary>
+        /// Revoke the context's session (<c>DELETE /v1.0/token</c>).
+        /// </summary>
+        /// <param name="context">Authenticated context.</param>
+        /// <param name="reason">Reason recorded on the session.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>True when a live session was revoked.</returns>
+        public async Task<bool> RevokeAsync(RequestContext context, string reason, CancellationToken token = default)
+        {
+            ArgumentNullException.ThrowIfNull(context);
+            if (context.Authentication.SessionId == null) return false;
+            return await _Database.Sessions.RevokeAsync(context.Authentication.SessionId, reason, token).ConfigureAwait(false) > 0;
+        }
+
+        /// <summary>
+        /// Read a session.
+        /// </summary>
+        /// <param name="sessionId">Session ID.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>The session, or null.</returns>
+        public Task<AuthSession?> ReadSessionAsync(string sessionId, CancellationToken token = default)
+        {
+            ArgumentException.ThrowIfNullOrEmpty(sessionId);
+            return _Database.Sessions.ReadAsync(sessionId, token);
+        }
+
+        /// <summary>
+        /// Remove expired sessions and signed-request nonces. Called periodically by the server.
+        /// </summary>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>A task.</returns>
+        public async Task PruneAsync(CancellationToken token = default)
+        {
+            DateTime now = _Clock();
+            await _Database.RequestNonces.PruneAsync(now, token).ConfigureAwait(false);
+            await _Database.Sessions.DeleteExpiredAsync(now.AddDays(-1), token).ConfigureAwait(false);
+        }
+
+        private async Task<AuthenticationOutcome> TokenAsync(string tokenText, AuthenticationContext auth, CancellationToken token)
+        {
+            TokenPayload? payload;
+            if (!_Tokens.TryDecode(tokenText, out payload) || payload == null) return Fail(auth, 401, AuthenticationResultEnum.Invalid, _Unauthorized, "token does not decrypt");
+            DateTime now = _Clock();
+            if (payload.ExpiresUtc <= now) return Fail(auth, 401, AuthenticationResultEnum.Inactive, _Unauthorized, "token expired");
+            AuthSession? session = await _Database.Sessions.ReadAsync(payload.SessionId, token).ConfigureAwait(false);
+            if (session == null) return Fail(auth, 401, AuthenticationResultEnum.NotFound, _Unauthorized, "session not found");
+            if (!FixedEquals(session.TokenId, payload.Nonce)) return Fail(auth, 401, AuthenticationResultEnum.Invalid, _Unauthorized, "token superseded");
+            if (session.RevokedUtc != null || !session.Active) return Fail(auth, 401, AuthenticationResultEnum.Inactive, _Unauthorized, "session revoked");
+            if (session.ExpiresUtc <= now) return Fail(auth, 401, AuthenticationResultEnum.Inactive, _Unauthorized, "session expired");
+            if (session.PrincipalType != payload.PrincipalType || !String.Equals(session.TenantId, payload.TenantId, StringComparison.Ordinal))
+            {
+                return Fail(auth, 401, AuthenticationResultEnum.Invalid, _Unauthorized, "token does not match its session");
+            }
+
+            auth.SessionId = session.Id;
+            AuthenticationOutcome loaded;
+            switch (session.PrincipalType)
+            {
+                case PrincipalTypeEnum.Administrator:
+                    Administrator? admin = session.AdministratorId == null ? null : await _Database.Administrators.ReadAsync(session.AdministratorId, token).ConfigureAwait(false);
+                    loaded = await AdministratorPrincipalAsync(admin, auth, token).ConfigureAwait(false);
+                    break;
+                case PrincipalTypeEnum.User:
+                    User? user = session.TenantId == null || session.UserId == null ? null : await _Database.Users.ReadAsync(session.TenantId, session.UserId, token).ConfigureAwait(false);
+                    loaded = await UserPrincipalAsync(user, auth, token).ConfigureAwait(false);
+                    break;
+                default:
+                    Credential? credential = session.TenantId == null || session.CredentialId == null ? null : await _Database.Credentials.ReadAsync(session.TenantId, session.CredentialId, token).ConfigureAwait(false);
+                    loaded = await CredentialPrincipalAsync(credential, auth, token).ConfigureAwait(false);
+                    break;
+            }
+
+            if (!loaded.Continue) return loaded;
+            if (session.LastUsedUtc == null || now - session.LastUsedUtc.Value >= _Options.TouchInterval)
+            {
+                await _Database.Sessions.TouchAsync(session.Id, now, token).ConfigureAwait(false);
+            }
+
+            return loaded;
+        }
+
+        private async Task<AuthenticationOutcome> PasswordAsync(AuthenticationRequest request, PresentedCredentials presented, AuthenticationContext auth, CancellationToken token)
+        {
+            TenantHints hints = await CollectHintsAsync(request, null, token).ConfigureAwait(false);
+            if (hints.Conflict) return Fail(auth, 400, AuthenticationResultEnum.Conflict, "The request names more than one tenant.", "tenant hints conflict");
+            if (hints.TenantId == null)
+            {
+                Administrator? admin = await _Administrators.VerifyPasswordAsync(presented.Email, presented.Password, token).ConfigureAwait(false);
+                if (admin == null) return Fail(auth, 401, AuthenticationResultEnum.Invalid, _Unauthorized, "administrator password");
+                return await AdministratorPrincipalAsync(admin, auth, token).ConfigureAwait(false);
+            }
+
+            User? user = await _Users.VerifyPasswordAsync(hints.TenantId, presented.Email, presented.Password, token).ConfigureAwait(false);
+            if (user == null) return Fail(auth, 401, AuthenticationResultEnum.Invalid, _Unauthorized, "user password");
+            return await UserPrincipalAsync(user, auth, token).ConfigureAwait(false);
+        }
+
+        private async Task<AuthenticationOutcome> AccessKeySecretAsync(AuthenticationRequest request, PresentedCredentials presented, AuthenticationContext auth, CancellationToken token)
+        {
+            Credential? credential = await _Database.Credentials.ReadByAccessKeyAsync(presented.AccessKey!, token).ConfigureAwait(false);
+            if (credential == null)
+            {
+                _Credentials.VerifySecret(DecoyCredential, presented.SecretKey);
+                return Fail(auth, 401, AuthenticationResultEnum.NotFound, _Unauthorized, "unknown access key");
+            }
+
+            if (!_Credentials.VerifySecret(credential, presented.SecretKey)) return Fail(auth, 401, AuthenticationResultEnum.Invalid, _Unauthorized, "secret mismatch");
+            if (!request.IsTokenIssue && credential.AuthMode != AuthModeEnum.DirectHeader && credential.AuthMode != AuthModeEnum.Hybrid)
+            {
+                return Fail(auth, 401, AuthenticationResultEnum.Invalid, _Unauthorized, "credential mode does not allow direct headers");
+            }
+
+            return await CredentialPrincipalAsync(credential, auth, token).ConfigureAwait(false);
+        }
+
+        private async Task<AuthenticationOutcome> SignatureAsync(AuthenticationRequest request, PresentedCredentials presented, AuthenticationContext auth, CancellationToken token)
+        {
+            string? date = request.Header("x-date");
+            string? nonce = request.Header("x-nonce");
+            string? tenantId = request.Header("x-tenant-guid");
+            string? contentSha = request.Header("x-content-sha256");
+            if (date == null || nonce == null || tenantId == null || contentSha == null)
+            {
+                return Fail(auth, 400, AuthenticationResultEnum.Invalid, "Signed requests need x-date, x-nonce, x-tenant-guid, and x-content-sha256.", "signature headers missing");
+            }
+
+            if (nonce.Length < 16 || nonce.Length > 128) return Fail(auth, 400, AuthenticationResultEnum.Invalid, "x-nonce must be 16 to 128 characters.", "nonce length");
+            DateTime signedUtc;
+            if (!RequestSigner.TryParseDate(date, out signedUtc)) return Fail(auth, 400, AuthenticationResultEnum.Invalid, "x-date must be an ISO 8601 UTC time.", "date format");
+            DateTime now = _Clock();
+            if (Math.Abs((now - signedUtc).TotalSeconds) > _Options.SignedRequestClockSkewSeconds) return Fail(auth, 401, AuthenticationResultEnum.Invalid, _Unauthorized, "clock skew");
+            if (request.BodySha256 != null && !String.Equals(contentSha, RequestSigner.UnsignedPayload, StringComparison.Ordinal) && !String.Equals(contentSha.ToLowerInvariant(), request.BodySha256, StringComparison.Ordinal))
+            {
+                return Fail(auth, 401, AuthenticationResultEnum.Invalid, _Unauthorized, "body hash mismatch");
+            }
+
+            Credential? credential = await _Database.Credentials.ReadByAccessKeyAsync(presented.AccessKey!, token).ConfigureAwait(false);
+            if (credential == null) return Fail(auth, 401, AuthenticationResultEnum.NotFound, _Unauthorized, "unknown access key");
+            if (credential.AuthMode != AuthModeEnum.SignedRequest && credential.AuthMode != AuthModeEnum.Hybrid) return Fail(auth, 401, AuthenticationResultEnum.Invalid, _Unauthorized, "credential mode does not allow signatures");
+            if (!String.Equals(credential.TenantId, tenantId, StringComparison.Ordinal)) return Fail(auth, 401, AuthenticationResultEnum.Invalid, _Unauthorized, "signed for another tenant");
+            string? secret = _Credentials.RevealSecret(credential);
+            if (secret == null) return Fail(auth, 401, AuthenticationResultEnum.Invalid, _Unauthorized, "secret does not decrypt");
+            string canonical = RequestSigner.Canonical(request.Method, request.Path, request.Query, request.Host, date, nonce, tenantId, contentSha);
+            if (!RequestSigner.Matches(RequestSigner.Sign(canonical, secret), presented.Signature)) return Fail(auth, 401, AuthenticationResultEnum.Invalid, _Unauthorized, "signature mismatch");
+
+            AuthenticationOutcome principal = await CredentialPrincipalAsync(credential, auth, token).ConfigureAwait(false);
+            if (!principal.Continue) return principal;
+            DateTime keepUntil = (signedUtc > now ? signedUtc : now).AddSeconds(2 * _Options.SignedRequestClockSkewSeconds);
+            if (!await _Database.RequestNonces.TryRecordAsync(credential.TenantId, credential.AccessKey, nonce, keepUntil, token).ConfigureAwait(false))
+            {
+                return Fail(auth, 401, AuthenticationResultEnum.Invalid, _Unauthorized, "nonce replayed");
+            }
+
+            return principal;
+        }
+
+        private AuthenticationOutcome ApiKey(string presented, AuthenticationContext auth)
+        {
+            byte[] candidate = SHA256.HashData(Encoding.UTF8.GetBytes(presented));
+            bool match = false;
+            foreach (string key in _Options.AdminApiKeys)
+            {
+                if (String.IsNullOrEmpty(key)) continue;
+                if (CryptographicOperations.FixedTimeEquals(candidate, SHA256.HashData(Encoding.UTF8.GetBytes(key)))) match = true;
+            }
+
+            if (!match) return Fail(auth, 401, AuthenticationResultEnum.Invalid, _Unauthorized, "administrator API key");
+            auth.PrincipalType = PrincipalTypeEnum.Administrator;
+            auth.PrincipalId = null;
+            return new AuthenticationOutcome { Result = AuthenticationResultEnum.Success };
+        }
+
+        private async Task<AuthenticationOutcome> AdministratorPrincipalAsync(Administrator? admin, AuthenticationContext auth, CancellationToken token)
+        {
+            if (admin == null) return Fail(auth, 401, AuthenticationResultEnum.NotFound, _Unauthorized, "administrator not found");
+            if (!admin.Active) return Fail(auth, 401, AuthenticationResultEnum.Inactive, _Unauthorized, "administrator disabled");
+            if (admin.AccountId != null)
+            {
+                Account? account = await _Database.Accounts.ReadAsync(admin.AccountId, token).ConfigureAwait(false);
+                if (account == null || !account.Active) return Fail(auth, 401, AuthenticationResultEnum.Inactive, _Unauthorized, "account disabled");
+                auth.Account = account;
+            }
+
+            auth.Administrator = admin;
+            auth.PrincipalType = PrincipalTypeEnum.Administrator;
+            auth.PrincipalId = admin.Id;
+            return new AuthenticationOutcome { Result = AuthenticationResultEnum.Success };
+        }
+
+        private async Task<AuthenticationOutcome> UserPrincipalAsync(User? user, AuthenticationContext auth, CancellationToken token)
+        {
+            if (user == null) return Fail(auth, 401, AuthenticationResultEnum.NotFound, _Unauthorized, "user not found");
+            if (!user.Active) return Fail(auth, 401, AuthenticationResultEnum.Inactive, _Unauthorized, "user disabled");
+            AuthenticationOutcome tenant = await TenantAndAccountAsync(user.TenantId, auth, token).ConfigureAwait(false);
+            if (!tenant.Continue) return tenant;
+            auth.User = user;
+            auth.PrincipalType = PrincipalTypeEnum.User;
+            auth.PrincipalId = user.Id;
+            return tenant;
+        }
+
+        private async Task<AuthenticationOutcome> CredentialPrincipalAsync(Credential? credential, AuthenticationContext auth, CancellationToken token)
+        {
+            if (credential == null) return Fail(auth, 401, AuthenticationResultEnum.NotFound, _Unauthorized, "credential not found");
+            DateTime now = _Clock();
+            if (!credential.Active) return Fail(auth, 401, AuthenticationResultEnum.Inactive, _Unauthorized, "credential disabled");
+            if (credential.ExpiresUtc != null && credential.ExpiresUtc.Value <= now) return Fail(auth, 401, AuthenticationResultEnum.Inactive, _Unauthorized, "credential expired");
+            User? owner = await _Database.Users.ReadAsync(credential.TenantId, credential.UserId, token).ConfigureAwait(false);
+            if (owner == null || !owner.Active) return Fail(auth, 401, AuthenticationResultEnum.Inactive, _Unauthorized, "credential owner missing or disabled");
+            AuthenticationOutcome tenant = await TenantAndAccountAsync(credential.TenantId, auth, token).ConfigureAwait(false);
+            if (!tenant.Continue) return tenant;
+            auth.Credential = credential;
+            auth.User = owner;
+            auth.PrincipalType = PrincipalTypeEnum.Credential;
+            auth.PrincipalId = credential.Id;
+            if (credential.LastUsedUtc == null || now - credential.LastUsedUtc.Value >= _Options.TouchInterval)
+            {
+                await _Database.Credentials.TouchAsync(credential.TenantId, credential.Id, now, token).ConfigureAwait(false);
+            }
+
+            return tenant;
+        }
+
+        private async Task<AuthenticationOutcome> TenantAndAccountAsync(string tenantId, AuthenticationContext auth, CancellationToken token)
+        {
+            Tenant? tenant = await _Database.Tenants.ReadAsync(tenantId, token).ConfigureAwait(false);
+            if (tenant == null || !tenant.Active) return Fail(auth, 401, AuthenticationResultEnum.Inactive, _Unauthorized, "tenant missing or disabled");
+            auth.Tenant = tenant;
+            if (tenant.AccountId != null)
+            {
+                Account? account = await _Database.Accounts.ReadAsync(tenant.AccountId, token).ConfigureAwait(false);
+                if (account == null || !account.Active) return Fail(auth, 401, AuthenticationResultEnum.Inactive, _Unauthorized, "account disabled");
+                auth.Account = account;
+            }
+
+            return new AuthenticationOutcome { Result = AuthenticationResultEnum.Success };
+        }
+
+        private async Task<TenantHints> CollectHintsAsync(AuthenticationRequest request, string? principalTenant, CancellationToken token)
+        {
+            List<string> hints = new List<string>();
+            if (principalTenant != null) hints.Add(principalTenant);
+            string? header = request.Header("x-tenant-guid");
+            if (header != null) hints.Add(header);
+            if (request.RouteTenantId != null) hints.Add(request.RouteTenantId);
+            if ((request.Protocol == ProtocolEnum.Rest || request.Protocol == ProtocolEnum.S3) && !String.IsNullOrEmpty(request.Host))
+            {
+                string? byHost = await TenantForHostAsync(request.Host!, token).ConfigureAwait(false);
+                if (byHost != null) hints.Add(byHost);
+            }
+
+            TenantHints result = new TenantHints();
+            foreach (string hint in hints)
+            {
+                if (result.TenantId == null) result.TenantId = hint;
+                else if (!String.Equals(result.TenantId, hint, StringComparison.Ordinal)) result.Conflict = true;
+            }
+
+            return result;
+        }
+
+        private async Task<string?> TenantForHostAsync(string host, CancellationToken token)
+        {
+            string key = host.ToLowerInvariant();
+            DateTime now = _Clock();
+            CachedTenantHost? cached;
+            if (_HostTenants.TryGetValue(key, out cached) && cached.ExpiresUtc > now) return cached.TenantId;
+            Tenant? tenant = await _Database.Tenants.ReadByDomainAsync(key, token).ConfigureAwait(false);
+            if (_HostTenants.Count > 10000) _HostTenants.Clear();
+            _HostTenants[key] = new CachedTenantHost(tenant?.Id, now + _TenantCacheTtl);
+            return tenant?.Id;
+        }
+
+        private string Encode(AuthSession session, DateTime now)
+        {
+            TokenPayload payload = new TokenPayload();
+            payload.SessionId = session.Id;
+            payload.PrincipalType = session.PrincipalType;
+            payload.AdministratorId = session.AdministratorId;
+            payload.UserId = session.UserId;
+            payload.CredentialId = session.CredentialId;
+            payload.AccountId = session.AccountId;
+            payload.TenantId = session.TenantId;
+            payload.IssuedUtc = now;
+            payload.ExpiresUtc = session.ExpiresUtc;
+            payload.Nonce = session.TokenId;
+            payload.Scheme = session.AuthScheme;
+            return _Tokens.Encode(payload);
+        }
+
+        private int Lifetime(PrincipalTypeEnum type)
+        {
+            switch (type)
+            {
+                case PrincipalTypeEnum.Administrator:
+                    return _Options.AdministratorTokenLifetimeSeconds;
+                case PrincipalTypeEnum.Credential:
+                    return _Options.CredentialTokenLifetimeSeconds;
+                default:
+                    return _Options.UserTokenLifetimeSeconds;
+            }
+        }
+
+        private static DateTime Cap(DateTime value, DateTime limit)
+        {
+            return value < limit ? value : limit;
+        }
+
+        private static string NewNonce()
+        {
+            return Convert.ToHexString(RandomNumberGenerator.GetBytes(16)).ToLowerInvariant();
+        }
+
+        private static bool FixedEquals(string a, string b)
+        {
+            return CryptographicOperations.FixedTimeEquals(Encoding.UTF8.GetBytes(a ?? String.Empty), Encoding.UTF8.GetBytes(b ?? String.Empty));
+        }
+
+        private static string? Truncate(string? value, int max)
+        {
+            if (value == null) return null;
+            return value.Length <= max ? value : value.Substring(0, max);
+        }
+
+        private static readonly Credential DecoyCredential = new Credential { SecretKeyEncrypted = "v1.AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA" };
+
+        private static AuthenticationOutcome Fail(AuthenticationContext auth, int status, AuthenticationResultEnum result, string message, string reason)
+        {
+            auth.Result = result;
+            auth.FailureReason = reason;
+            return new AuthenticationOutcome { StatusCode = status, Result = result, Message = message };
+        }
+    }
+}
