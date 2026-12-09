@@ -82,9 +82,9 @@ namespace PepperX.Core.Memory.Engine
         internal async Task<GeoPositionResult> GeoPositionAsync(DataTypeContext context, GeoMembersRequest request, CancellationToken token)
         {
             GeoPositionResult result = new GeoPositionResult();
-            using (MemoryKeyLock held = await _Core.LockKeyAsync(context, request.Key, false, token).ConfigureAwait(false))
+            using (MemoryKeyLock held = await _Core.LockKeyReadAsync(context, request.Key, token).ConfigureAwait(false))
             {
-                MemorySortedSetValue? value = Read(context, held.Container, request.Key);
+                MemorySortedSetValue? value = Read(context, held.Shared, held.Container, request.Key);
                 foreach (byte[] m in request.Members)
                 {
                     double score;
@@ -114,9 +114,9 @@ namespace PepperX.Core.Memory.Engine
         internal async Task<GeoDistanceResult> GeoDistanceAsync(DataTypeContext context, GeoDistanceRequest request, CancellationToken token)
         {
             GeoDistanceResult result = new GeoDistanceResult();
-            using (MemoryKeyLock held = await _Core.LockKeyAsync(context, request.Key, false, token).ConfigureAwait(false))
+            using (MemoryKeyLock held = await _Core.LockKeyReadAsync(context, request.Key, token).ConfigureAwait(false))
             {
-                MemorySortedSetValue? value = Read(context, held.Container, request.Key);
+                MemorySortedSetValue? value = Read(context, held.Shared, held.Container, request.Key);
                 if (value == null) return result;
                 double first;
                 double second;
@@ -143,9 +143,9 @@ namespace PepperX.Core.Memory.Engine
         internal async Task<GeoHashResult> GeoHashAsync(DataTypeContext context, GeoMembersRequest request, CancellationToken token)
         {
             GeoHashResult result = new GeoHashResult();
-            using (MemoryKeyLock held = await _Core.LockKeyAsync(context, request.Key, false, token).ConfigureAwait(false))
+            using (MemoryKeyLock held = await _Core.LockKeyReadAsync(context, request.Key, token).ConfigureAwait(false))
             {
-                MemorySortedSetValue? value = Read(context, held.Container, request.Key);
+                MemorySortedSetValue? value = Read(context, held.Shared, held.Container, request.Key);
                 foreach (byte[] m in request.Members)
                 {
                     double score;
@@ -167,9 +167,9 @@ namespace PepperX.Core.Memory.Engine
         internal async Task<GeoSearchResult> GeoSearchAsync(DataTypeContext context, GeoSearchRequest request, CancellationToken token)
         {
             GeoSearchResult result = new GeoSearchResult();
-            using (MemoryKeyLock held = await _Core.LockKeyAsync(context, request.Key, false, token).ConfigureAwait(false))
+            using (MemoryKeyLock held = await _Core.LockKeyReadAsync(context, request.Key, token).ConfigureAwait(false))
             {
-                MemorySortedSetValue? value = Read(context, held.Container, request.Key);
+                MemorySortedSetValue? value = Read(context, held.Shared, held.Container, request.Key);
                 if (value == null) return result;
                 result.Items = Search(value, request.Query);
                 return result;
@@ -210,10 +210,10 @@ namespace PepperX.Core.Memory.Engine
 
         #region Private-Methods
 
-        private MemorySortedSetValue? Read(DataTypeContext context, MemoryContainer? container, string key)
+        private MemorySortedSetValue? Read(DataTypeContext context, bool shared, MemoryContainer? container, string key)
         {
             MemoryEntry? entry;
-            MemorySortedSetValue? value = _Core.Lookup<MemorySortedSetValue>(container, key, out entry);
+            MemorySortedSetValue? value = _Core.ReadLookup<MemorySortedSetValue>(shared, container, key, out entry);
             _Core.Accessed(context, entry);
             return value;
         }

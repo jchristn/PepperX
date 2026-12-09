@@ -142,10 +142,10 @@ namespace PepperX.Core.Memory.Engine
         internal async Task<CountResult> ListLengthAsync(DataTypeContext context, KeyRequest request, CancellationToken token)
         {
             CountResult result = new CountResult();
-            using (MemoryKeyLock held = await _Core.LockKeyAsync(context, request.Key, false, token).ConfigureAwait(false))
+            using (MemoryKeyLock held = await _Core.LockKeyReadAsync(context, request.Key, token).ConfigureAwait(false))
             {
                 MemoryEntry? entry;
-                MemoryListValue? list = _Core.Lookup<MemoryListValue>(held.Container, request.Key, out entry);
+                MemoryListValue? list = _Core.ReadLookup<MemoryListValue>(held.Shared, held.Container, request.Key, out entry);
                 _Core.Accessed(context, entry);
                 if (list != null) result.Count = list.Count;
                 return result;
@@ -162,10 +162,10 @@ namespace PepperX.Core.Memory.Engine
         internal async Task<ListElementsResult> ListRangeAsync(DataTypeContext context, ListRangeRequest request, CancellationToken token)
         {
             ListElementsResult result = new ListElementsResult();
-            using (MemoryKeyLock held = await _Core.LockKeyAsync(context, request.Key, false, token).ConfigureAwait(false))
+            using (MemoryKeyLock held = await _Core.LockKeyReadAsync(context, request.Key, token).ConfigureAwait(false))
             {
                 MemoryEntry? entry;
-                MemoryListValue? list = _Core.Lookup<MemoryListValue>(held.Container, request.Key, out entry);
+                MemoryListValue? list = _Core.ReadLookup<MemoryListValue>(held.Shared, held.Container, request.Key, out entry);
                 _Core.Accessed(context, entry);
                 if (list == null) return result;
                 result.Exists = true;
@@ -187,10 +187,10 @@ namespace PepperX.Core.Memory.Engine
         internal async Task<ListElementResult> ListIndexAsync(DataTypeContext context, ListIndexRequest request, CancellationToken token)
         {
             ListElementResult result = new ListElementResult();
-            using (MemoryKeyLock held = await _Core.LockKeyAsync(context, request.Key, false, token).ConfigureAwait(false))
+            using (MemoryKeyLock held = await _Core.LockKeyReadAsync(context, request.Key, token).ConfigureAwait(false))
             {
                 MemoryEntry? entry;
-                MemoryListValue? list = _Core.Lookup<MemoryListValue>(held.Container, request.Key, out entry);
+                MemoryListValue? list = _Core.ReadLookup<MemoryListValue>(held.Shared, held.Container, request.Key, out entry);
                 _Core.Accessed(context, entry);
                 if (list == null) return result;
                 long index = request.Index < 0 ? list.Count + request.Index : request.Index;
@@ -360,10 +360,10 @@ namespace PepperX.Core.Memory.Engine
         internal async Task<ListPositionResult> ListPositionAsync(DataTypeContext context, ListPositionRequest request, CancellationToken token)
         {
             ListPositionResult result = new ListPositionResult();
-            using (MemoryKeyLock held = await _Core.LockKeyAsync(context, request.Key, false, token).ConfigureAwait(false))
+            using (MemoryKeyLock held = await _Core.LockKeyReadAsync(context, request.Key, token).ConfigureAwait(false))
             {
                 MemoryEntry? entry;
-                MemoryListValue? list = _Core.Lookup<MemoryListValue>(held.Container, request.Key, out entry);
+                MemoryListValue? list = _Core.ReadLookup<MemoryListValue>(held.Shared, held.Container, request.Key, out entry);
                 _Core.Accessed(context, entry);
                 if (list == null) return result;
                 long want = request.Count.HasValue ? (request.Count.Value == 0 ? Int64.MaxValue : request.Count.Value) : 1;

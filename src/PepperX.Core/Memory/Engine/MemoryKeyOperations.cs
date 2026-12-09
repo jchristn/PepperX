@@ -87,11 +87,11 @@ namespace PepperX.Core.Memory.Engine
             CountResult result = new CountResult();
             MemoryContainer? container = _Core.FindContainer(context.Container);
             if (container == null) return result;
-            using (MemoryMultiLock held = await _Core.LockKeysAsync(container, request.Keys, token).ConfigureAwait(false))
+            using (MemoryMultiLock held = await _Core.LockKeysReadAsync(container, request.Keys, token).ConfigureAwait(false))
             {
                 foreach (string key in request.Keys)
                 {
-                    if (_Core.Lookup(container, key) != null) result.Count++;
+                    if (_Core.ReadLookup(held.Shared, container, key) != null) result.Count++;
                 }
             }
 
@@ -110,11 +110,12 @@ namespace PepperX.Core.Memory.Engine
             CountResult result = new CountResult();
             MemoryContainer? container = _Core.FindContainer(context.Container);
             if (container == null) return result;
-            using (MemoryMultiLock held = await _Core.LockKeysAsync(container, request.Keys, token).ConfigureAwait(false))
+            // TOUCH changes only access data, which readers may update with the stripe shared.
+            using (MemoryMultiLock held = await _Core.LockKeysReadAsync(container, request.Keys, token).ConfigureAwait(false))
             {
                 foreach (string key in request.Keys)
                 {
-                    MemoryEntry? entry = _Core.Lookup(container, key);
+                    MemoryEntry? entry = _Core.ReadLookup(held.Shared, container, key);
                     if (entry == null) continue;
                     result.Count++;
                     // TOUCH updates the access clock even under CLIENT NO-TOUCH (Redis lookupKey exempts touchCommand).
@@ -135,9 +136,9 @@ namespace PepperX.Core.Memory.Engine
         internal async Task<KeyTypeResult> KeyTypeAsync(DataTypeContext context, KeyRequest request, CancellationToken token)
         {
             KeyTypeResult result = new KeyTypeResult();
-            using (MemoryKeyLock held = await _Core.LockKeyAsync(context, request.Key, false, token).ConfigureAwait(false))
+            using (MemoryKeyLock held = await _Core.LockKeyReadAsync(context, request.Key, token).ConfigureAwait(false))
             {
-                MemoryEntry? entry = _Core.Lookup(held.Container, request.Key);
+                MemoryEntry? entry = _Core.ReadLookup(held.Shared, held.Container, request.Key);
                 if (entry == null) return result;
                 result.Exists = true;
                 result.ValueType = entry.ValueType;
@@ -354,9 +355,9 @@ namespace PepperX.Core.Memory.Engine
         {
             KeyExpiryResult result = new KeyExpiryResult();
             result.NowUnixMs = _Core.NowMs(context);
-            using (MemoryKeyLock held = await _Core.LockKeyAsync(context, request.Key, false, token).ConfigureAwait(false))
+            using (MemoryKeyLock held = await _Core.LockKeyReadAsync(context, request.Key, token).ConfigureAwait(false))
             {
-                MemoryEntry? entry = _Core.Lookup(held.Container, request.Key);
+                MemoryEntry? entry = _Core.ReadLookup(held.Shared, held.Container, request.Key);
                 if (entry == null) return result;
                 result.Exists = true;
                 if (entry.ExpiresAtMs != 0) result.ExpiresUnixMs = entry.ExpiresAtMs;
@@ -565,9 +566,9 @@ namespace PepperX.Core.Memory.Engine
         internal async Task<KeyObjectResult> KeyObjectAsync(DataTypeContext context, KeyObjectRequest request, CancellationToken token)
         {
             KeyObjectResult result = new KeyObjectResult();
-            using (MemoryKeyLock held = await _Core.LockKeyAsync(context, request.Key, false, token).ConfigureAwait(false))
+            using (MemoryKeyLock held = await _Core.LockKeyReadAsync(context, request.Key, token).ConfigureAwait(false))
             {
-                MemoryEntry? entry = _Core.Lookup(held.Container, request.Key);
+                MemoryEntry? entry = _Core.ReadLookup(held.Shared, held.Container, request.Key);
                 if (entry == null) return result;
                 EvictionPolicyEnum policy = _Core.Store.EvictionPolicy;
                 bool lfu = policy == EvictionPolicyEnum.AllKeysLfu || policy == EvictionPolicyEnum.VolatileLfu;
@@ -606,9 +607,9 @@ namespace PepperX.Core.Memory.Engine
         internal async Task<KeyMemoryUsageResult> KeyMemoryUsageAsync(DataTypeContext context, KeyMemoryUsageRequest request, CancellationToken token)
         {
             KeyMemoryUsageResult result = new KeyMemoryUsageResult();
-            using (MemoryKeyLock held = await _Core.LockKeyAsync(context, request.Key, false, token).ConfigureAwait(false))
+            using (MemoryKeyLock held = await _Core.LockKeyReadAsync(context, request.Key, token).ConfigureAwait(false))
             {
-                MemoryEntry? entry = _Core.Lookup(held.Container, request.Key);
+                MemoryEntry? entry = _Core.ReadLookup(held.Shared, held.Container, request.Key);
                 if (entry != null) result.Bytes = entry.AccountedBytes;
             }
 

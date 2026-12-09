@@ -52,10 +52,10 @@ namespace PepperX.Core.Memory.Engine
         internal async Task<StringValueResult> StringGetAsync(DataTypeContext context, KeyRequest request, CancellationToken token)
         {
             StringValueResult result = new StringValueResult();
-            using (MemoryKeyLock l = await _Core.LockKeyAsync(context, request.Key, false, token).ConfigureAwait(false))
+            using (MemoryKeyLock l = await _Core.LockKeyReadAsync(context, request.Key, token).ConfigureAwait(false))
             {
                 MemoryEntry? entry;
-                MemoryStringValue? value = _Core.Lookup<MemoryStringValue>(l.Container, request.Key, out entry);
+                MemoryStringValue? value = _Core.ReadLookup<MemoryStringValue>(l.Shared, l.Container, request.Key, out entry);
                 _Core.Accessed(context, entry);
                 if (value != null) result.Value = MemoryEngineCore.StringBytes(value);
             }
@@ -185,11 +185,11 @@ namespace PepperX.Core.Memory.Engine
             StringMultiGetResult result = new StringMultiGetResult();
             result.Values = new List<byte[]?>(request.Keys.Count);
             MemoryContainer? container = _Core.FindContainer(context.Container);
-            using (MemoryMultiLock held = await _Core.LockKeysAsync(container, request.Keys, token).ConfigureAwait(false))
+            using (MemoryMultiLock held = await _Core.LockKeysReadAsync(container, request.Keys, token).ConfigureAwait(false))
             {
                 for (int i = 0; i < request.Keys.Count; i++)
                 {
-                    MemoryEntry? entry = _Core.Lookup(container, request.Keys[i]);
+                    MemoryEntry? entry = _Core.ReadLookup(held.Shared, container, request.Keys[i]);
                     _Core.Accessed(context, entry);
                     MemoryStringValue? value = entry != null ? entry.Value as MemoryStringValue : null;
                     result.Values.Add(value != null ? MemoryEngineCore.StringBytes(value) : null);
@@ -257,10 +257,10 @@ namespace PepperX.Core.Memory.Engine
         internal async Task<CountResult> StringLengthAsync(DataTypeContext context, KeyRequest request, CancellationToken token)
         {
             CountResult result = new CountResult();
-            using (MemoryKeyLock l = await _Core.LockKeyAsync(context, request.Key, false, token).ConfigureAwait(false))
+            using (MemoryKeyLock l = await _Core.LockKeyReadAsync(context, request.Key, token).ConfigureAwait(false))
             {
                 MemoryEntry? entry;
-                MemoryStringValue? value = _Core.Lookup<MemoryStringValue>(l.Container, request.Key, out entry);
+                MemoryStringValue? value = _Core.ReadLookup<MemoryStringValue>(l.Shared, l.Container, request.Key, out entry);
                 _Core.Accessed(context, entry);
                 if (value != null) result.Count = value.Length;
             }
@@ -318,10 +318,10 @@ namespace PepperX.Core.Memory.Engine
         {
             StringValueResult result = new StringValueResult();
             result.Value = Array.Empty<byte>();
-            using (MemoryKeyLock l = await _Core.LockKeyAsync(context, request.Key, false, token).ConfigureAwait(false))
+            using (MemoryKeyLock l = await _Core.LockKeyReadAsync(context, request.Key, token).ConfigureAwait(false))
             {
                 MemoryEntry? entry;
-                MemoryStringValue? value = _Core.Lookup<MemoryStringValue>(l.Container, request.Key, out entry);
+                MemoryStringValue? value = _Core.ReadLookup<MemoryStringValue>(l.Shared, l.Container, request.Key, out entry);
                 _Core.Accessed(context, entry);
                 if (value == null) return result;
 
@@ -559,10 +559,10 @@ namespace PepperX.Core.Memory.Engine
             List<string> keys = new List<string>(2);
             keys.Add(request.FirstKey);
             keys.Add(request.SecondKey);
-            using (MemoryMultiLock held = await _Core.LockKeysAsync(container, keys, token).ConfigureAwait(false))
+            using (MemoryMultiLock held = await _Core.LockKeysReadAsync(container, keys, token).ConfigureAwait(false))
             {
-                a = LcsInput(context, container, request.FirstKey);
-                b = LcsInput(context, container, request.SecondKey);
+                a = LcsInput(context, held.Shared, container, request.FirstKey);
+                b = LcsInput(context, held.Shared, container, request.SecondKey);
             }
 
             return Lcs(a, b, request);
@@ -611,10 +611,10 @@ namespace PepperX.Core.Memory.Engine
         internal async Task<StringDigestResult> StringDigestAsync(DataTypeContext context, KeyRequest request, CancellationToken token)
         {
             StringDigestResult result = new StringDigestResult();
-            using (MemoryKeyLock l = await _Core.LockKeyAsync(context, request.Key, false, token).ConfigureAwait(false))
+            using (MemoryKeyLock l = await _Core.LockKeyReadAsync(context, request.Key, token).ConfigureAwait(false))
             {
                 MemoryEntry? entry;
-                MemoryStringValue? value = _Core.Lookup<MemoryStringValue>(l.Container, request.Key, out entry);
+                MemoryStringValue? value = _Core.ReadLookup<MemoryStringValue>(l.Shared, l.Container, request.Key, out entry);
                 _Core.Accessed(context, entry);
                 if (value != null) result.Digest = MemoryStringHelpers.Digest(value);
             }
@@ -688,9 +688,9 @@ namespace PepperX.Core.Memory.Engine
             return CommandArguments.TryParseLong(MemoryEngineCore.StringBytes(value), out result);
         }
 
-        private byte[] LcsInput(DataTypeContext context, MemoryContainer? container, string key)
+        private byte[] LcsInput(DataTypeContext context, bool shared, MemoryContainer? container, string key)
         {
-            MemoryEntry? entry = _Core.Lookup(container, key);
+            MemoryEntry? entry = _Core.ReadLookup(shared, container, key);
             _Core.Accessed(context, entry);
             if (entry == null) return Array.Empty<byte>();
             MemoryStringValue? value = entry.Value as MemoryStringValue;

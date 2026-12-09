@@ -178,10 +178,10 @@ namespace PepperX.Core.Memory.Engine
         internal async Task<T> ReadAsync<T>(DataTypeContext context, string key, Func<VectorSet?, T> read, CancellationToken token)
         {
             MemoryVectorSetValue? value;
-            using (MemoryKeyLock held = await _Core.LockKeyAsync(context, key, false, token).ConfigureAwait(false))
+            using (MemoryKeyLock held = await _Core.LockKeyReadAsync(context, key, token).ConfigureAwait(false))
             {
                 MemoryEntry? entry;
-                value = _Core.Lookup<MemoryVectorSetValue>(held.Container, key, out entry);
+                value = _Core.ReadLookup<MemoryVectorSetValue>(held.Shared, held.Container, key, out entry);
                 _Core.Accessed(context, entry);
                 if (value == null || value.Graph == null) return read(null);
                 value.Access.EnterReadLock();

@@ -135,10 +135,10 @@ namespace PepperX.Core.Memory.Engine
         internal async Task<SetMembersResult> SetMembersAsync(DataTypeContext context, KeyRequest request, CancellationToken token)
         {
             SetMembersResult result = new SetMembersResult();
-            using (MemoryKeyLock held = await _Core.LockKeyAsync(context, request.Key, false, token).ConfigureAwait(false))
+            using (MemoryKeyLock held = await _Core.LockKeyReadAsync(context, request.Key, token).ConfigureAwait(false))
             {
                 MemoryEntry? entry;
-                MemorySetValue? set = _Core.Lookup<MemorySetValue>(held.Container, request.Key, out entry);
+                MemorySetValue? set = _Core.ReadLookup<MemorySetValue>(held.Shared, held.Container, request.Key, out entry);
                 _Core.Accessed(context, entry);
                 if (set == null) return result;
                 result.Members = new List<byte[]>(set.Members.Count);
@@ -157,11 +157,11 @@ namespace PepperX.Core.Memory.Engine
         internal async Task<SetContainsResult> SetContainsAsync(DataTypeContext context, SetMembersRequest request, CancellationToken token)
         {
             SetContainsResult result = new SetContainsResult();
-            using (MemoryKeyLock held = await _Core.LockKeyAsync(context, request.Key, false, token).ConfigureAwait(false))
+            using (MemoryKeyLock held = await _Core.LockKeyReadAsync(context, request.Key, token).ConfigureAwait(false))
             {
                 MemoryEntry? entry;
                 MemorySetExpiryPurge? purge;
-                MemorySetValue? set = _Core.LookupSet(held.Container, request.Key, out entry, out purge);
+                MemorySetValue? set = _Core.ReadLookupSet(held.Shared, held.Container, request.Key, out entry, out purge);
                 _Core.NotifySetExpiryTouched(purge, request.Members);
                 _Core.Accessed(context, entry);
                 foreach (byte[] member in request.Members) result.Flags.Add(set != null && set.Contains(new ByteKey(member)));
@@ -179,10 +179,10 @@ namespace PepperX.Core.Memory.Engine
         internal async Task<CountResult> SetCardinalityAsync(DataTypeContext context, KeyRequest request, CancellationToken token)
         {
             CountResult result = new CountResult();
-            using (MemoryKeyLock held = await _Core.LockKeyAsync(context, request.Key, false, token).ConfigureAwait(false))
+            using (MemoryKeyLock held = await _Core.LockKeyReadAsync(context, request.Key, token).ConfigureAwait(false))
             {
                 MemoryEntry? entry;
-                MemorySetValue? set = _Core.Lookup<MemorySetValue>(held.Container, request.Key, out entry);
+                MemorySetValue? set = _Core.ReadLookup<MemorySetValue>(held.Shared, held.Container, request.Key, out entry);
                 _Core.Accessed(context, entry);
                 if (set != null) result.Count = set.MemberCount;
                 return result;
@@ -235,11 +235,11 @@ namespace PepperX.Core.Memory.Engine
         internal async Task<SetMembersResult> SetRandomMemberAsync(DataTypeContext context, SetRandomMemberRequest request, CancellationToken token)
         {
             SetMembersResult result = new SetMembersResult();
-            using (MemoryKeyLock held = await _Core.LockKeyAsync(context, request.Key, false, token).ConfigureAwait(false))
+            using (MemoryKeyLock held = await _Core.LockKeyReadAsync(context, request.Key, token).ConfigureAwait(false))
             {
                 MemoryEntry? entry;
                 MemorySetExpiryPurge? purge;
-                MemorySetValue? set = _Core.LookupSet(held.Container, request.Key, out entry, out purge);
+                MemorySetValue? set = _Core.ReadLookupSet(held.Shared, held.Container, request.Key, out entry, out purge);
                 _Core.NotifySetExpiryAll(purge);
                 _Core.Accessed(context, entry);
                 if (set == null || set.MemberCount == 0) return result;
@@ -331,9 +331,9 @@ namespace PepperX.Core.Memory.Engine
             SetMembersResult result = new SetMembersResult();
             MemoryContainer? container = _Core.FindContainer(context.Container);
             if (container == null) return result;
-            using (MemoryMultiLock held = await _Core.LockKeysAsync(container, request.Keys, token).ConfigureAwait(false))
+            using (MemoryMultiLock held = await _Core.LockKeysReadAsync(container, request.Keys, token).ConfigureAwait(false))
             {
-                List<MemorySetValue?> sets = Load(container, request.Keys);
+                List<MemorySetValue?> sets = Load(held.Shared, container, request.Keys);
                 foreach (ByteKey member in Combine(request.Operation, sets, 0)) result.Members.Add(member.Bytes);
                 return result;
             }
@@ -353,7 +353,7 @@ namespace PepperX.Core.Memory.Engine
             if (container == null) return result;
             using (MemoryMultiLock held = await _Core.LockKeysAsync(container, request.GetKeys(), token).ConfigureAwait(false))
             {
-                List<MemorySetValue?> sets = Load(container, request.Keys, true);
+                List<MemorySetValue?> sets = Load(false, container, request.Keys, true);
                 List<ByteKey> members = Combine(request.Operation, sets, 0);
                 string command = request.Operation == SetOperationEnum.Union ? "sunionstore" : request.Operation == SetOperationEnum.Intersect ? "sinterstore" : "sdiffstore";
                 MemoryEntry? existing = _Core.Lookup(container, request.Destination);
@@ -390,9 +390,9 @@ namespace PepperX.Core.Memory.Engine
             CountResult result = new CountResult();
             MemoryContainer? container = _Core.FindContainer(context.Container);
             if (container == null) return result;
-            using (MemoryMultiLock held = await _Core.LockKeysAsync(container, request.Keys, token).ConfigureAwait(false))
+            using (MemoryMultiLock held = await _Core.LockKeysReadAsync(container, request.Keys, token).ConfigureAwait(false))
             {
-                List<MemorySetValue?> sets = Load(container, request.Keys);
+                List<MemorySetValue?> sets = Load(held.Shared, container, request.Keys);
                 result.Count = Combine(request.Operation, sets, request.Limit).Count;
                 return result;
             }
@@ -408,10 +408,10 @@ namespace PepperX.Core.Memory.Engine
         internal async Task<SetScanResult> SetScanAsync(DataTypeContext context, MemberScanRequest request, CancellationToken token)
         {
             SetScanResult result = new SetScanResult();
-            using (MemoryKeyLock held = await _Core.LockKeyAsync(context, request.Key, false, token).ConfigureAwait(false))
+            using (MemoryKeyLock held = await _Core.LockKeyReadAsync(context, request.Key, token).ConfigureAwait(false))
             {
                 MemoryEntry? entry;
-                MemorySetValue? set = _Core.Lookup<MemorySetValue>(held.Container, request.Key, out entry);
+                MemorySetValue? set = _Core.ReadLookup<MemorySetValue>(held.Shared, held.Container, request.Key, out entry);
                 _Core.Accessed(context, entry);
                 if (set == null) return result;
                 List<ByteKey> all = new List<ByteKey>(set.Members);
@@ -650,10 +650,10 @@ namespace PepperX.Core.Memory.Engine
         internal async Task<SetMemberExpiryResult> SetMemberExpiryAsync(DataTypeContext context, SetMembersRequest request, CancellationToken token)
         {
             SetMemberExpiryResult result = new SetMemberExpiryResult();
-            using (MemoryKeyLock held = await _Core.LockKeyAsync(context, request.Key, false, token).ConfigureAwait(false))
+            using (MemoryKeyLock held = await _Core.LockKeyReadAsync(context, request.Key, token).ConfigureAwait(false))
             {
                 MemoryEntry? entry;
-                MemorySetValue? set = _Core.Lookup<MemorySetValue>(held.Container, request.Key, out entry);
+                MemorySetValue? set = _Core.ReadLookup<MemorySetValue>(held.Shared, held.Container, request.Key, out entry);
                 _Core.Accessed(context, entry);
                 result.NowUnixMs = _Core.NowMs(context);
                 foreach (byte[] raw in request.Members)
@@ -763,14 +763,14 @@ namespace PepperX.Core.Memory.Engine
             }
         }
 
-        private List<MemorySetValue?> Load(MemoryContainer container, List<string> keys, bool notifyExpired = false)
+        private List<MemorySetValue?> Load(bool shared, MemoryContainer container, List<string> keys, bool notifyExpired = false)
         {
             List<MemorySetValue?> sets = new List<MemorySetValue?>(keys.Count);
             foreach (string key in keys)
             {
                 MemoryEntry? entry;
                 MemorySetExpiryPurge? purge;
-                sets.Add(_Core.LookupSet(container, key, out entry, out purge));
+                sets.Add(_Core.ReadLookupSet(shared, container, key, out entry, out purge));
                 // The STORE forms remove the sources' expired members as Redis does (sexpired, then del when emptied).
                 if (notifyExpired) _Core.NotifySetExpiryAll(purge);
             }

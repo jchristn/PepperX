@@ -135,10 +135,10 @@ namespace PepperX.Core.Memory.Engine
         internal async Task<CountResult> StreamLengthAsync(DataTypeContext context, KeyRequest request, CancellationToken token)
         {
             CountResult result = new CountResult();
-            using (MemoryKeyLock held = await _Core.LockKeyAsync(context, request.Key, false, token).ConfigureAwait(false))
+            using (MemoryKeyLock held = await _Core.LockKeyReadAsync(context, request.Key, token).ConfigureAwait(false))
             {
                 MemoryEntry? entry;
-                MemoryStreamValue? stream = _Core.Lookup<MemoryStreamValue>(held.Container, request.Key, out entry);
+                MemoryStreamValue? stream = _Core.ReadLookup<MemoryStreamValue>(held.Shared, held.Container, request.Key, out entry);
                 _Core.Accessed(context, entry);
                 if (stream != null) result.Count = stream.Entries.Count;
                 return result;
@@ -155,10 +155,10 @@ namespace PepperX.Core.Memory.Engine
         internal async Task<StreamEntriesResult> StreamRangeAsync(DataTypeContext context, StreamRangeRequest request, CancellationToken token)
         {
             StreamEntriesResult result = new StreamEntriesResult();
-            using (MemoryKeyLock held = await _Core.LockKeyAsync(context, request.Key, false, token).ConfigureAwait(false))
+            using (MemoryKeyLock held = await _Core.LockKeyReadAsync(context, request.Key, token).ConfigureAwait(false))
             {
                 MemoryEntry? entry;
-                MemoryStreamValue? stream = _Core.Lookup<MemoryStreamValue>(held.Container, request.Key, out entry);
+                MemoryStreamValue? stream = _Core.ReadLookup<MemoryStreamValue>(held.Shared, held.Container, request.Key, out entry);
                 _Core.Accessed(context, entry);
                 if (stream == null) return result;
                 result.KeyExists = true;
@@ -759,10 +759,10 @@ namespace PepperX.Core.Memory.Engine
         internal async Task<StreamPendingSummaryResult> StreamPendingSummaryAsync(DataTypeContext context, StreamGroupRequest request, CancellationToken token)
         {
             StreamPendingSummaryResult result = new StreamPendingSummaryResult();
-            using (MemoryKeyLock held = await _Core.LockKeyAsync(context, request.Key, false, token).ConfigureAwait(false))
+            using (MemoryKeyLock held = await _Core.LockKeyReadAsync(context, request.Key, token).ConfigureAwait(false))
             {
                 MemoryEntry? entry;
-                MemoryStreamValue? stream = _Core.Lookup<MemoryStreamValue>(held.Container, request.Key, out entry);
+                MemoryStreamValue? stream = _Core.ReadLookup<MemoryStreamValue>(held.Shared, held.Container, request.Key, out entry);
                 _Core.Accessed(context, entry);
                 MemoryStreamGroup group = GroupOrKey(stream, request.Key, request.Group);
                 result.Count = group.PendingMap.Count;
@@ -793,10 +793,10 @@ namespace PepperX.Core.Memory.Engine
         internal async Task<StreamPendingRangeResult> StreamPendingRangeAsync(DataTypeContext context, StreamPendingRangeRequest request, CancellationToken token)
         {
             StreamPendingRangeResult result = new StreamPendingRangeResult();
-            using (MemoryKeyLock held = await _Core.LockKeyAsync(context, request.Key, false, token).ConfigureAwait(false))
+            using (MemoryKeyLock held = await _Core.LockKeyReadAsync(context, request.Key, token).ConfigureAwait(false))
             {
                 MemoryEntry? entry;
-                MemoryStreamValue? stream = _Core.Lookup<MemoryStreamValue>(held.Container, request.Key, out entry);
+                MemoryStreamValue? stream = _Core.ReadLookup<MemoryStreamValue>(held.Shared, held.Container, request.Key, out entry);
                 _Core.Accessed(context, entry);
                 MemoryStreamGroup group = GroupOrKey(stream, request.Key, request.Group);
                 if (request.Count <= 0 || request.Start > request.End) return result;
@@ -993,10 +993,10 @@ namespace PepperX.Core.Memory.Engine
         internal async Task<StreamInfoResult> StreamInfoAsync(DataTypeContext context, StreamInfoRequest request, CancellationToken token)
         {
             StreamInfoResult result = new StreamInfoResult();
-            using (MemoryKeyLock held = await _Core.LockKeyAsync(context, request.Key, false, token).ConfigureAwait(false))
+            using (MemoryKeyLock held = await _Core.LockKeyReadAsync(context, request.Key, token).ConfigureAwait(false))
             {
                 MemoryEntry? entry;
-                MemoryStreamValue? stream = _Core.Lookup<MemoryStreamValue>(held.Container, request.Key, out entry);
+                MemoryStreamValue? stream = _Core.ReadLookup<MemoryStreamValue>(held.Shared, held.Container, request.Key, out entry);
                 _Core.Accessed(context, entry);
                 if (stream == null) throw new CommandException(RedisErrors.NoSuchKey);
 
@@ -1080,10 +1080,10 @@ namespace PepperX.Core.Memory.Engine
         internal async Task<StreamGroupInfoResult> StreamGroupInfoAsync(DataTypeContext context, KeyRequest request, CancellationToken token)
         {
             StreamGroupInfoResult result = new StreamGroupInfoResult();
-            using (MemoryKeyLock held = await _Core.LockKeyAsync(context, request.Key, false, token).ConfigureAwait(false))
+            using (MemoryKeyLock held = await _Core.LockKeyReadAsync(context, request.Key, token).ConfigureAwait(false))
             {
                 MemoryEntry? entry;
-                MemoryStreamValue? stream = _Core.Lookup<MemoryStreamValue>(held.Container, request.Key, out entry);
+                MemoryStreamValue? stream = _Core.ReadLookup<MemoryStreamValue>(held.Shared, held.Container, request.Key, out entry);
                 _Core.Accessed(context, entry);
                 if (stream == null) throw new CommandException(RedisErrors.NoSuchKey);
                 foreach (MemoryStreamGroup group in MemoryStreamSupport.SortedGroups(stream))
@@ -1113,10 +1113,10 @@ namespace PepperX.Core.Memory.Engine
         internal async Task<StreamConsumerInfoResult> StreamConsumerInfoAsync(DataTypeContext context, StreamGroupRequest request, CancellationToken token)
         {
             StreamConsumerInfoResult result = new StreamConsumerInfoResult();
-            using (MemoryKeyLock held = await _Core.LockKeyAsync(context, request.Key, false, token).ConfigureAwait(false))
+            using (MemoryKeyLock held = await _Core.LockKeyReadAsync(context, request.Key, token).ConfigureAwait(false))
             {
                 MemoryEntry? entry;
-                MemoryStreamValue? stream = _Core.Lookup<MemoryStreamValue>(held.Container, request.Key, out entry);
+                MemoryStreamValue? stream = _Core.ReadLookup<MemoryStreamValue>(held.Shared, held.Container, request.Key, out entry);
                 _Core.Accessed(context, entry);
                 if (stream == null) throw new CommandException(RedisErrors.NoSuchKey);
                 MemoryStreamGroup group = GroupForKey(stream, request.Key, request.Group);

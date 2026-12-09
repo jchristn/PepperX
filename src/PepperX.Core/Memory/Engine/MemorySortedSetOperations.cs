@@ -202,9 +202,9 @@ namespace PepperX.Core.Memory.Engine
         internal async Task<CountResult> SortedSetCardinalityAsync(DataTypeContext context, KeyRequest request, CancellationToken token)
         {
             CountResult result = new CountResult();
-            using (MemoryKeyLock held = await _Core.LockKeyAsync(context, request.Key, false, token).ConfigureAwait(false))
+            using (MemoryKeyLock held = await _Core.LockKeyReadAsync(context, request.Key, token).ConfigureAwait(false))
             {
-                MemorySortedSetValue? value = Read(context, held.Container, request.Key);
+                MemorySortedSetValue? value = Read(context, held.Shared, held.Container, request.Key);
                 if (value != null) result.Count = value.MemberCount;
                 return result;
             }
@@ -220,9 +220,9 @@ namespace PepperX.Core.Memory.Engine
         internal async Task<SortedSetScoresResult> SortedSetScoreAsync(DataTypeContext context, SortedSetMembersRequest request, CancellationToken token)
         {
             SortedSetScoresResult result = new SortedSetScoresResult();
-            using (MemoryKeyLock held = await _Core.LockKeyAsync(context, request.Key, false, token).ConfigureAwait(false))
+            using (MemoryKeyLock held = await _Core.LockKeyReadAsync(context, request.Key, token).ConfigureAwait(false))
             {
-                MemorySortedSetValue? value = Read(context, held.Container, request.Key);
+                MemorySortedSetValue? value = Read(context, held.Shared, held.Container, request.Key);
                 foreach (byte[] m in request.Members)
                 {
                     double score;
@@ -244,9 +244,9 @@ namespace PepperX.Core.Memory.Engine
         internal async Task<SortedSetRankResult> SortedSetRankAsync(DataTypeContext context, SortedSetRankRequest request, CancellationToken token)
         {
             SortedSetRankResult result = new SortedSetRankResult();
-            using (MemoryKeyLock held = await _Core.LockKeyAsync(context, request.Key, false, token).ConfigureAwait(false))
+            using (MemoryKeyLock held = await _Core.LockKeyReadAsync(context, request.Key, token).ConfigureAwait(false))
             {
-                MemorySortedSetValue? value = Read(context, held.Container, request.Key);
+                MemorySortedSetValue? value = Read(context, held.Shared, held.Container, request.Key);
                 if (value == null) return result;
                 ByteKey member = new ByteKey(request.Member);
                 long rank = value.Rank(member, request.Reverse);
@@ -296,9 +296,9 @@ namespace PepperX.Core.Memory.Engine
         internal async Task<SortedSetEntriesResult> SortedSetRangeAsync(DataTypeContext context, SortedSetRangeRequest request, CancellationToken token)
         {
             SortedSetEntriesResult result = new SortedSetEntriesResult();
-            using (MemoryKeyLock held = await _Core.LockKeyAsync(context, request.Key, false, token).ConfigureAwait(false))
+            using (MemoryKeyLock held = await _Core.LockKeyReadAsync(context, request.Key, token).ConfigureAwait(false))
             {
-                MemorySortedSetValue? value = Read(context, held.Container, request.Key);
+                MemorySortedSetValue? value = Read(context, held.Shared, held.Container, request.Key);
                 if (value == null) return result;
                 AddEntries(result.Entries, MemorySortedSetHelpers.Collect(value, request.Query));
                 return result;
@@ -426,9 +426,9 @@ namespace PepperX.Core.Memory.Engine
         internal async Task<SortedSetEntriesResult> SortedSetRandomMemberAsync(DataTypeContext context, SortedSetRandomMemberRequest request, CancellationToken token)
         {
             SortedSetEntriesResult result = new SortedSetEntriesResult();
-            using (MemoryKeyLock held = await _Core.LockKeyAsync(context, request.Key, false, token).ConfigureAwait(false))
+            using (MemoryKeyLock held = await _Core.LockKeyReadAsync(context, request.Key, token).ConfigureAwait(false))
             {
-                MemorySortedSetValue? value = Read(context, held.Container, request.Key);
+                MemorySortedSetValue? value = Read(context, held.Shared, held.Container, request.Key);
                 if (value == null || value.MemberCount == 0) return result;
                 long size = value.MemberCount;
                 SkipList index = value.Index;
@@ -489,9 +489,9 @@ namespace PepperX.Core.Memory.Engine
         {
             SortedSetEntriesResult result = new SortedSetEntriesResult();
             MemoryContainer? container = _Core.FindContainer(context.Container);
-            using (MemoryMultiLock held = await _Core.LockKeysAsync(container, request.Keys, token).ConfigureAwait(false))
+            using (MemoryMultiLock held = await _Core.LockKeysReadAsync(container, request.Keys, token).ConfigureAwait(false))
             {
-                Dictionary<ByteKey, double> combined = Combine(context, container, request.Keys, request.Weights, request.Aggregate, request.Operation);
+                Dictionary<ByteKey, double> combined = Combine(context, held.Shared, container, request.Keys, request.Weights, request.Aggregate, request.Operation);
                 foreach (KeyValuePair<ByteKey, double> pair in combined) result.Entries.Add(new SortedSetEntry(pair.Key.Bytes, pair.Value));
                 result.Entries.Sort(SortedSetEntry.Compare);
                 return result;
@@ -514,7 +514,7 @@ namespace PepperX.Core.Memory.Engine
             keys.AddRange(request.Keys);
             using (MemoryMultiLock held = await _Core.LockKeysAsync(container, keys, token).ConfigureAwait(false))
             {
-                Dictionary<ByteKey, double> combined = Combine(context, container, request.Keys, request.Weights, request.Aggregate, request.Operation);
+                Dictionary<ByteKey, double> combined = Combine(context, false, container, request.Keys, request.Weights, request.Aggregate, request.Operation);
                 MemorySortedSetValue stored = new MemorySortedSetValue();
                 foreach (KeyValuePair<ByteKey, double> pair in combined) stored.Set(pair.Key, pair.Value);
                 string command = request.Operation == SetOperationEnum.Union ? "zunionstore"
@@ -535,9 +535,9 @@ namespace PepperX.Core.Memory.Engine
         {
             CountResult result = new CountResult();
             MemoryContainer? container = _Core.FindContainer(context.Container);
-            using (MemoryMultiLock held = await _Core.LockKeysAsync(container, request.Keys, token).ConfigureAwait(false))
+            using (MemoryMultiLock held = await _Core.LockKeysReadAsync(container, request.Keys, token).ConfigureAwait(false))
             {
-                List<MemorySortedSetCombineInput> inputs = Inputs(context, container, request.Keys, null);
+                List<MemorySortedSetCombineInput> inputs = Inputs(context, held.Shared, container, request.Keys, null);
                 foreach (MemorySortedSetCombineInput input in inputs)
                 {
                     if (input.Count == 0) return result;
@@ -568,9 +568,9 @@ namespace PepperX.Core.Memory.Engine
         internal async Task<SortedSetScanResult> SortedSetScanAsync(DataTypeContext context, MemberScanRequest request, CancellationToken token)
         {
             SortedSetScanResult result = new SortedSetScanResult();
-            using (MemoryKeyLock held = await _Core.LockKeyAsync(context, request.Key, false, token).ConfigureAwait(false))
+            using (MemoryKeyLock held = await _Core.LockKeyReadAsync(context, request.Key, token).ConfigureAwait(false))
             {
-                MemorySortedSetValue? value = Read(context, held.Container, request.Key);
+                MemorySortedSetValue? value = Read(context, held.Shared, held.Container, request.Key);
                 if (value == null) return result;
                 if (IsListpack(value))
                 {
@@ -689,10 +689,10 @@ namespace PepperX.Core.Memory.Engine
 
         #region Private-Methods
 
-        private MemorySortedSetValue? Read(DataTypeContext context, MemoryContainer? container, string key)
+        private MemorySortedSetValue? Read(DataTypeContext context, bool shared, MemoryContainer? container, string key)
         {
             MemoryEntry? entry;
-            MemorySortedSetValue? value = _Core.Lookup<MemorySortedSetValue>(container, key, out entry);
+            MemorySortedSetValue? value = _Core.ReadLookup<MemorySortedSetValue>(shared, container, key, out entry);
             _Core.Accessed(context, entry);
             return value;
         }
@@ -700,9 +700,9 @@ namespace PepperX.Core.Memory.Engine
         private async Task<CountResult> CountRangeAsync(DataTypeContext context, string key, SortedSetRangeQuery query, CancellationToken token)
         {
             CountResult result = new CountResult();
-            using (MemoryKeyLock held = await _Core.LockKeyAsync(context, key, false, token).ConfigureAwait(false))
+            using (MemoryKeyLock held = await _Core.LockKeyReadAsync(context, key, token).ConfigureAwait(false))
             {
-                MemorySortedSetValue? value = Read(context, held.Container, key);
+                MemorySortedSetValue? value = Read(context, held.Shared, held.Container, key);
                 if (value == null) return result;
                 long first;
                 long last;
@@ -772,9 +772,9 @@ namespace PepperX.Core.Memory.Engine
             SettleAndPublish(container, sourceEntry, command);
         }
 
-        private Dictionary<ByteKey, double> Combine(DataTypeContext context, MemoryContainer? container, List<string> keys, List<double> weights, SortedSetAggregateEnum aggregate, SetOperationEnum operation)
+        private Dictionary<ByteKey, double> Combine(DataTypeContext context, bool shared, MemoryContainer? container, List<string> keys, List<double> weights, SortedSetAggregateEnum aggregate, SetOperationEnum operation)
         {
-            List<MemorySortedSetCombineInput> inputs = Inputs(context, container, keys, weights);
+            List<MemorySortedSetCombineInput> inputs = Inputs(context, shared, container, keys, weights);
             Dictionary<ByteKey, double> combined = new Dictionary<ByteKey, double>();
             if (inputs.Count == 0) return combined;
 
@@ -833,12 +833,12 @@ namespace PepperX.Core.Memory.Engine
             return combined;
         }
 
-        private List<MemorySortedSetCombineInput> Inputs(DataTypeContext context, MemoryContainer? container, List<string> keys, List<double>? weights)
+        private List<MemorySortedSetCombineInput> Inputs(DataTypeContext context, bool shared, MemoryContainer? container, List<string> keys, List<double>? weights)
         {
             List<MemorySortedSetCombineInput> inputs = new List<MemorySortedSetCombineInput>(keys.Count);
             for (int i = 0; i < keys.Count; i++)
             {
-                MemoryEntry? entry = _Core.Lookup(container, keys[i]);
+                MemoryEntry? entry = _Core.ReadLookup(shared, container, keys[i]);
                 _Core.Accessed(context, entry);
                 double weight = weights != null && i < weights.Count ? weights[i] : 1;
                 if (entry == null)
