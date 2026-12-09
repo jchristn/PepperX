@@ -62,8 +62,8 @@ Version numbers are not changed as part of any item ([W23](#w23-release)).
 | W2 | Database layer: four providers and migrations | W1 | Done |
 | W3 | Identity model and identity services | W2 | Done |
 | W4 | Authentication | W3 | In progress |
-| W5 | Authorization (RBAC) | W3 | Not started |
-| W6 | Accounting: audit, request history, metrics | W2, SB-E6 | Not started |
+| W5 | Authorization (RBAC) | W3 | In progress |
+| W6 | Accounting: audit, request history, metrics | W2, SB-E6 | In progress |
 | W7 | Container namespace: frontend and backend containers | W5, P2, SB-E3 | Not started |
 | W8 | REST data plane | W4, W5, W7, P3, P5, SB-E3, SB-E4, SB-E5 | Not started |
 | W9 | S3 data plane | W4, W5, W7, SB-E3, SB-E5 | Not started |
@@ -71,7 +71,7 @@ Version numbers are not changed as part of any item ([W23](#w23-release)).
 | W11 | WebSocket data plane | W8, SB-E7 | Not started |
 | W12 | RESP data plane | W4, W5, W7, P1, P3, P4, SB-E6, SB-E8, SB-E9 | Not started |
 | W13 | MCP over TCP data plane | W10, SB-E8, SB-E9 | Not started |
-| W14 | Embedded Switchboard host and high availability | W1, SB-E1, SB-E2, SB-E9, SB-E10 | Not started |
+| W14 | Embedded Switchboard host and high availability | W1, SB-E1, SB-E2, SB-E9, SB-E10 | In progress |
 | W15 | Management REST API and OpenAPI | W3, W4, W5, W6, W7, W14 | Not started |
 | W16 | Warden dashboard | W15 | Not started |
 | W17 | Docker deployment, factory reset, and observability | W14, W15, W16 | Not started |
@@ -1221,8 +1221,8 @@ Log:
     into it. TCP listeners keep their own lists with inbound PROXY v2.
   - `SharedState` is left at Switchboard's memory store for now. Switchboard's PepperX store selects a numeric
     database (`SELECT n`), not a container by name, so it cannot point at `wx-system-state` directly; W14.4 decides
-    between a reserved index with a key prefix and asking Switchboard for a container name (recorded as a Switchboard
-    improvement).
+    between a reserved index with a key prefix and asking Switchboard for a container name (see "Where the
+    implementation departs from this plan").
   - Listener TLS: `ListenerSettings.Ssl` sets the Switchboard listener's SSL flag; certificate settings are not
     wired yet (open, with W14.2's restart-required listener changes).
   - Completion summaries are exposed as `SwitchboardHost.RequestCompleted` and `TcpSessionCompleted` for W6.4.
@@ -1732,3 +1732,8 @@ Not in scope, recorded so they are not lost:
 ## Where the implementation departs from this plan
 
 Record each departure here with the item ID, the date, and the reason.
+
+- W14.1, 2026-12-09: Switchboard's `SharedState` is left at its memory store. The plan pointed it at the reserved
+  PepperX container, but Switchboard's PepperX store (`SharedState.PepperX`) selects a numeric RESP database, not a
+  container by name, so it cannot reach `wx-system-state`. Until W14.4 settles it, learned affinity is per replica.
+  Candidate Switchboard improvement: a container name (`PEPPERX.SELECT`) on `SharedState.PepperX`.
