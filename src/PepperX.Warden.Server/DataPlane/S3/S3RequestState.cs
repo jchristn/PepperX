@@ -3,6 +3,7 @@ namespace PepperX.Warden.Server.DataPlane.S3
     using System;
     using System.Collections.Generic;
     using PepperX.Warden.Core.S3;
+    using PepperX.Warden.Core.Security;
     using PepperX.Warden.Core.Services;
 
     /// <summary>
@@ -21,6 +22,11 @@ namespace PepperX.Warden.Server.DataPlane.S3
         /// The bucket the path names, or null.
         /// </summary>
         public S3BucketMapping? Bucket { get; set; } = null;
+
+        /// <summary>
+        /// The request, for the audit record of a finished <c>CreateBucket</c> or <c>DeleteBucket</c>, or null.
+        /// </summary>
+        public RequestContext? Context { get; set; } = null;
 
         /// <summary>
         /// Whether <see cref="Bucket"/> is a <c>CreateBucket</c> reservation to finish.

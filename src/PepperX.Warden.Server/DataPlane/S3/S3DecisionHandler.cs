@@ -9,6 +9,7 @@ namespace PepperX.Warden.Server.DataPlane.S3
     using System.Threading;
     using System.Threading.Tasks;
     using PepperX.Warden.Core.Enums;
+    using PepperX.Warden.Core.Helpers;
     using PepperX.Warden.Core.Models;
     using PepperX.Warden.Core.S3;
     using PepperX.Warden.Core.Security;
@@ -56,6 +57,12 @@ namespace PepperX.Warden.Server.DataPlane.S3
         }
 
         /// <summary>
+        /// Audit service for the container events of <c>CreateBucket</c> and <c>DeleteBucket</c> (the same events as the
+        /// REST container routes), or null for none.
+        /// </summary>
+        public AuditService? Audit { get; set; } = null;
+
+        /// <summary>
         /// Register the decision handler and the response transform under <see cref="DataPlaneIds.S3Handler"/>.
         /// </summary>
         /// <param name="gate">Gate.</param>
@@ -80,6 +87,7 @@ namespace PepperX.Warden.Server.DataPlane.S3
             RequestContext context = GatewayRequestBuilder.Context(gateway, ProtocolEnum.S3);
             S3RequestState state = new S3RequestState();
             state.FrontendPath = gateway.Path;
+            state.Context = context;
             bool head = String.Equals(gateway.Method, "HEAD", StringComparison.OrdinalIgnoreCase);
             try
             {
@@ -121,6 +129,8 @@ namespace PepperX.Warden.Server.DataPlane.S3
                 {
                     _Logging?.Warn(_Header + "finishing " + state.Operation + " failed; the reconciler will settle it: " + ex.Message);
                 }
+
+                await AuditBucketAsync(state, state.Bucket, response.OriginStatusCode, succeeded, token).ConfigureAwait(false);
             }
 
             if (state.Names.Count == 0) return;
@@ -244,6 +254,40 @@ namespace PepperX.Warden.Server.DataPlane.S3
             }
 
             return Forward(context, classified, bucket, source, state);
+        }
+
+        private async Task AuditBucketAsync(S3RequestState state, S3BucketMapping bucket, int status, bool succeeded, CancellationToken token)
+        {
+            AuditService? audit = Audit;
+            if (audit == null || state.Context == null) return;
+            AuditEventTypeEnum eventType;
+            string description;
+            if (state.PendingCreate)
+            {
+                eventType = succeeded ? AuditEventTypeEnum.ContainerProvisioned : AuditEventTypeEnum.ContainerProvisionFailed;
+                description = succeeded ? "container " + bucket.Name + " created" : "container " + bucket.Name + " not created: the node answered " + status;
+            }
+            else
+            {
+                if (!succeeded) return;
+                eventType = AuditEventTypeEnum.ContainerDeleted;
+                description = "container " + bucket.Name + " deleted";
+            }
+
+            try
+            {
+                AuditRecord record = AuditRecordFactory.FromContext(eventType, state.Context);
+                record.TenantId = bucket.TenantId;
+                record.ResourceId = bucket.ContainerId;
+                record.ResourceType = EnumText.Of(ResourceTypeEnum.Container);
+                record.StatusCode = status;
+                record.StatusDescription = description;
+                await audit.RecordAsync(record, token).ConfigureAwait(false);
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                _Logging?.Warn(_Header + "auditing " + state.Operation + " failed: " + ex.Message);
+            }
         }
 
         private async Task<GatewayDecision> ListBucketsAsync(RequestContext context, S3ClassifiedRequest classified, S3RequestState state, CancellationToken token)

@@ -348,6 +348,7 @@ namespace PepperX.Warden.Server
                 if (S3Containers != null && Authorization != null && _Settings.DataPlane.S3.Enabled)
                 {
                     S3 = new S3DecisionHandler(Authentication, Authorization, S3Containers, _Settings.DataPlane.S3Protocol, _Logging);
+                    S3.Audit = Audit;
                     S3.Register(host.Gate);
                 }
 
