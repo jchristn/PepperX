@@ -752,10 +752,9 @@
     "auditRecord": "Audit record",
     "tenantTitle": "Nuke tenant {{name}}?",
     "tenantWarning": "Deletes tenant {{name}} and all of its data: every container and the objects in it, RESP index mappings, users, credentials, sessions, roles, permissions, assignments, request history, and audit records.",
-    "typeTenantId": "Type the tenant ID {{id}} to confirm",
+    "typeTenantId": "To confirm, type this tenant ID",
     "userTitle": "Nuke user {{name}}?",
     "userWarning": "Deletes {{name}} and everything the user owns: credentials and their scope grants, sessions, role assignments, and request history. Audit records are kept.",
-    "typeUser": "Type {{value}} to confirm",
     "counts": {
       "containersDeleted": "Containers",
       "respIndexesDeleted": "RESP index mappings",
@@ -770,7 +769,9 @@
       "credentialScopeAssignmentsDeleted": "Credential scopes",
       "requestHistoryDeleted": "Request history entries",
       "auditRecordsDeleted": "Audit records"
-    }
+    },
+    "typeUserEmail": "To confirm, type the user's email",
+    "typeUserId": "To confirm, type the user ID"
   },
   "tenantDelete": {
     "title": "{{name}} still has containers",

@@ -752,10 +752,9 @@
     "auditRecord": "Enregistrement d'audit",
     "tenantTitle": "Purger le locataire {{name}} ?",
     "tenantWarning": "Supprime le locataire {{name}} et toutes ses données : chaque conteneur et ses objets, les correspondances d'index RESP, les utilisateurs, identifiants, sessions, rôles, autorisations, attributions, l'historique des requêtes et les enregistrements d'audit.",
-    "typeTenantId": "Saisissez l'ID du locataire {{id}} pour confirmer",
+    "typeTenantId": "Pour confirmer, saisissez cet ID de locataire",
     "userTitle": "Purger l'utilisateur {{name}} ?",
     "userWarning": "Supprime {{name}} et tout ce qui lui appartient : identifiants et leurs portées, sessions, attributions de rôles et historique des requêtes. Les enregistrements d'audit sont conservés.",
-    "typeUser": "Saisissez {{value}} pour confirmer",
     "counts": {
       "containersDeleted": "Conteneurs",
       "respIndexesDeleted": "Correspondances d'index RESP",
@@ -770,7 +769,9 @@
       "credentialScopeAssignmentsDeleted": "Portées des identifiants",
       "requestHistoryDeleted": "Entrées de l'historique des requêtes",
       "auditRecordsDeleted": "Enregistrements d'audit"
-    }
+    },
+    "typeUserEmail": "Pour confirmer, saisissez l'adresse e-mail de l'utilisateur",
+    "typeUserId": "Pour confirmer, saisissez l'ID de l'utilisateur"
   },
   "tenantDelete": {
     "title": "{{name}} contient encore des conteneurs",

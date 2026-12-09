@@ -752,10 +752,9 @@
     "auditRecord": "Audit-Eintrag",
     "tenantTitle": "Mandant {{name}} vollständig löschen?",
     "tenantWarning": "Löscht den Mandanten {{name}} und alle seine Daten: jeden Container mit seinen Objekten, RESP-Index-Zuordnungen, Benutzer, Zugangsdaten, Sitzungen, Rollen, Berechtigungen, Zuweisungen, Anfrageverlauf und Audit-Einträge.",
-    "typeTenantId": "Geben Sie zur Bestätigung die Mandanten-ID {{id}} ein",
+    "typeTenantId": "Geben Sie zur Bestätigung diese Mandanten-ID ein",
     "userTitle": "Benutzer {{name}} vollständig löschen?",
     "userWarning": "Löscht {{name}} und alles, was dem Benutzer gehört: Zugangsdaten und ihre Geltungsbereiche, Sitzungen, Rollenzuweisungen und Anfrageverlauf. Audit-Einträge bleiben erhalten.",
-    "typeUser": "Geben Sie zur Bestätigung {{value}} ein",
     "counts": {
       "containersDeleted": "Container",
       "respIndexesDeleted": "RESP-Index-Zuordnungen",
@@ -770,7 +769,9 @@
       "credentialScopeAssignmentsDeleted": "Geltungsbereiche von Zugangsdaten",
       "requestHistoryDeleted": "Einträge im Anfrageverlauf",
       "auditRecordsDeleted": "Audit-Einträge"
-    }
+    },
+    "typeUserEmail": "Geben Sie zur Bestätigung die E-Mail-Adresse des Benutzers ein",
+    "typeUserId": "Geben Sie zur Bestätigung die Benutzer-ID ein"
   },
   "tenantDelete": {
     "title": "{{name}} hat noch Container",

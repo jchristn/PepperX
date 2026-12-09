@@ -752,10 +752,9 @@
     "auditRecord": "Registro de auditoría",
     "tenantTitle": "¿Eliminar todo el inquilino {{name}}?",
     "tenantWarning": "Elimina el inquilino {{name}} y todos sus datos: cada contenedor y sus objetos, las asignaciones de índices RESP, usuarios, credenciales, sesiones, roles, permisos, asignaciones, historial de solicitudes y registros de auditoría.",
-    "typeTenantId": "Escribe el ID del inquilino {{id}} para confirmar",
+    "typeTenantId": "Para confirmar, escribe este ID de inquilino",
     "userTitle": "¿Eliminar todo el usuario {{name}}?",
     "userWarning": "Elimina a {{name}} y todo lo que le pertenece: credenciales y sus ámbitos, sesiones, asignaciones de roles e historial de solicitudes. Los registros de auditoría se conservan.",
-    "typeUser": "Escribe {{value}} para confirmar",
     "counts": {
       "containersDeleted": "Contenedores",
       "respIndexesDeleted": "Asignaciones de índices RESP",
@@ -770,7 +769,9 @@
       "credentialScopeAssignmentsDeleted": "Ámbitos de credenciales",
       "requestHistoryDeleted": "Entradas del historial de solicitudes",
       "auditRecordsDeleted": "Registros de auditoría"
-    }
+    },
+    "typeUserEmail": "Para confirmar, escribe el correo del usuario",
+    "typeUserId": "Para confirmar, escribe el ID del usuario"
   },
   "tenantDelete": {
     "title": "{{name}} todavía tiene contenedores",

@@ -268,7 +268,55 @@
     grid-template-columns: 1fr;
   }
 
-  .warden-topbar-context .warden-chip {
+  .warden-topbar-context .warden-chip,
+  .warden-topbar-context .badge {
     display: none;
   }
+}
+
+/* Phones: the topbar keeps the health dot, the language, theme, and sign-out buttons; the server address and the
+   repository link are on the Server page (the role badge already went at 960 px). Page header actions and table
+   toolbars wrap. */
+@media (max-width: 720px) {
+  .warden-topbar {
+    gap: var(--spacing-sm);
+  }
+
+  .warden-topbar .topbar-endpoint-text,
+  .warden-topbar .topbar-endpoint .copy-button,
+  .warden-topbar .topbar-endpoint button,
+  .warden-topbar .topbar-actions a.button-icon {
+    display: none;
+  }
+
+  .page-header .row,
+  .page-header-actions,
+  .card-header .row,
+  .table-pagination-controls,
+  .warden-table-search {
+    flex-wrap: wrap;
+  }
+
+  .warden-table-search input[type='search'] {
+    min-width: 0;
+    flex: 1 1 140px;
+  }
+}
+
+/* ------------------------------------------------------------------ tables */
+
+/* A visually hidden column label (the row menu column) is absolutely positioned. Without a positioned ancestor inside
+   the scrolling table wrapper it escapes the wrapper's clipping and widens the whole page when a table is wider than
+   the viewport. Anchoring it to the wrapper keeps wide tables scrolling inside their frame. */
+.table-wrapper {
+  position: relative;
+}
+
+/* The value an operator must type to confirm a nuke, shown exactly: form labels are uppercased, IDs are not. */
+.warden-confirm-value {
+  display: block;
+  margin: var(--spacing-xs) 0;
+  text-transform: none;
+  letter-spacing: normal;
+  word-break: break-all;
 }

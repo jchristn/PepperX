@@ -752,10 +752,9 @@
     "auditRecord": "監査レコード",
     "tenantTitle": "テナント {{name}} を完全削除しますか？",
     "tenantWarning": "テナント {{name}} とそのすべてのデータを削除します: すべてのコンテナーとその中のオブジェクト、RESP インデックスの対応付け、ユーザー、資格情報、セッション、ロール、権限、割り当て、リクエスト履歴、監査レコード。",
-    "typeTenantId": "確認のためテナント ID {{id}} を入力してください",
+    "typeTenantId": "確認のため、このテナント ID を入力してください",
     "userTitle": "ユーザー {{name}} を完全削除しますか？",
     "userWarning": "{{name}} とそのユーザーが所有するすべてを削除します: 資格情報とそのスコープ、セッション、ロールの割り当て、リクエスト履歴。監査レコードは残ります。",
-    "typeUser": "確認のため {{value}} を入力してください",
     "counts": {
       "containersDeleted": "コンテナー",
       "respIndexesDeleted": "RESP インデックスの対応付け",
@@ -770,7 +769,9 @@
       "credentialScopeAssignmentsDeleted": "資格情報のスコープ",
       "requestHistoryDeleted": "リクエスト履歴のエントリ",
       "auditRecordsDeleted": "監査レコード"
-    }
+    },
+    "typeUserEmail": "確認のため、ユーザーのメールアドレスを入力してください",
+    "typeUserId": "確認のため、ユーザー ID を入力してください"
   },
   "tenantDelete": {
     "title": "{{name}} にはまだコンテナーがあります",

@@ -159,6 +159,7 @@ function NukeDialog({ title, warning, confirmValue, confirmLabel, actionLabel, r
             <p className="confirm-detail">{t('warden.nuke.irreversible')}</p>
             <div className="form-field">
               <label htmlFor="nuke-confirm">{confirmLabel}</label>
+              <code className="mono warden-confirm-value">{confirmValue}</code>
               <input id="nuke-confirm" className="mono" type="text" value={typed} autoComplete="off" spellCheck={false} onChange={(event) => setTyped(event.target.value)} />
             </div>
           </>
@@ -177,7 +178,7 @@ export function NukeTenantDialog({ tenant, api, onClose, onDone }) {
       title={t('warden.nuke.tenantTitle', { name: tenant.name })}
       warning={t('warden.nuke.tenantWarning', { name: tenant.name })}
       confirmValue={tenant.id}
-      confirmLabel={t('warden.nuke.typeTenantId', { id: tenant.id })}
+      confirmLabel={t('warden.nuke.typeTenantId')}
       actionLabel={t('warden.actions.nukeTenant')}
       run={() => api.nukeTenant(tenant.id, tenant.id)}
       counts={TENANT_NUKE_COUNTS}
@@ -196,7 +197,7 @@ export function NukeUserDialog({ user, tenantId, api, onClose, onDone }) {
       title={t('warden.nuke.userTitle', { name: confirmValue })}
       warning={t('warden.nuke.userWarning', { name: confirmValue })}
       confirmValue={confirmValue}
-      confirmLabel={t('warden.nuke.typeUser', { value: confirmValue })}
+      confirmLabel={t(user.email ? 'warden.nuke.typeUserEmail' : 'warden.nuke.typeUserId')}
       actionLabel={t('warden.actions.nukeUser')}
       run={() => api.nukeUser(tenantId, user.id)}
       counts={USER_NUKE_COUNTS}

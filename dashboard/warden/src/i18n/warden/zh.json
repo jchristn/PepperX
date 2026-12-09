@@ -752,10 +752,9 @@
     "auditRecord": "审计记录",
     "tenantTitle": "彻底清除租户 {{name}}？",
     "tenantWarning": "删除租户 {{name}} 及其全部数据：每个容器及其中的对象、RESP 索引映射、用户、凭据、会话、角色、权限、分配、请求历史记录和审计记录。",
-    "typeTenantId": "输入租户 ID {{id}} 以确认",
+    "typeTenantId": "如需确认，请输入此租户 ID",
     "userTitle": "彻底清除用户 {{name}}？",
     "userWarning": "删除 {{name}} 及其拥有的一切：凭据及其范围授权、会话、角色分配和请求历史记录。审计记录会保留。",
-    "typeUser": "输入 {{value}} 以确认",
     "counts": {
       "containersDeleted": "容器",
       "respIndexesDeleted": "RESP 索引映射",
@@ -770,7 +769,9 @@
       "credentialScopeAssignmentsDeleted": "凭据范围",
       "requestHistoryDeleted": "请求历史记录条目",
       "auditRecordsDeleted": "审计记录"
-    }
+    },
+    "typeUserEmail": "如需确认，请输入该用户的电子邮件",
+    "typeUserId": "如需确认，请输入用户 ID"
   },
   "tenantDelete": {
     "title": "{{name}} 仍有容器",

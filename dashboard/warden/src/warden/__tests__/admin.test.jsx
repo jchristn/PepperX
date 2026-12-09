@@ -114,7 +114,7 @@ describe('tenants (D18)', () => {
     fireEvent.click(within(menu).getByRole('menuitem', { name: 'Nuke tenant' }));
     const button = screen.getAllByRole('button', { name: 'Nuke tenant' }).at(-1);
     expect(button).toBeDisabled();
-    fireEvent.change(screen.getByLabelText('Type the tenant ID ten_acme to confirm'), { target: { value: 'ten_acme' } });
+    fireEvent.change(screen.getByLabelText('To confirm, type this tenant ID'), { target: { value: 'ten_acme' } });
     fireEvent.click(button);
 
     expect(await screen.findByText('Not finished.')).toBeInTheDocument();
@@ -155,7 +155,7 @@ describe('users (D18 flags and nuke)', () => {
 
     const menu = await openRowMenu('Ed');
     fireEvent.click(within(menu).getByRole('menuitem', { name: 'Nuke user' }));
-    fireEvent.change(await screen.findByLabelText('Type ed@acme.test to confirm'), { target: { value: 'ed@acme.test' } });
+    fireEvent.change(await screen.findByLabelText("To confirm, type the user's email"), { target: { value: 'ed@acme.test' } });
     fireEvent.click(screen.getAllByRole('button', { name: 'Nuke user' }).at(-1));
     await waitFor(() => expect(fetchMock.mock.calls.some(([url, init]) => url === `${BASE}/v1.0/tenants/ten_acme/users/usr_ed/nuke` && init.method === 'DELETE')).toBe(true));
     expect(await screen.findByText(/Done\./)).toBeInTheDocument();
