@@ -168,7 +168,7 @@ export async function startWardenStack(): Promise<WardenStack> {
         mcpTcp: { enabled: false },
         resp: { enabled: false },
       },
-      backend: { nodeHostname: '127.0.0.1', restPort: nodeRest, websocketsPort: nodeWs, proxyProtocol: false },
+      backend: { nodeHostname: '127.0.0.1', restPort: nodeRest, websocketsPort: nodeWs, proxyProtocol: false, healthCheckIntervalMs: 1000 },
       database: { type: 'sqlite', filename: join(wardenDir, 'warden.db') },
       auth: {
         tokenEncryptionKey: randomBytes(32).toString('base64'),
@@ -219,8 +219,14 @@ export async function startWardenStack(): Promise<WardenStack> {
       const response = await fetch(managementUrl + '/v1.0/api/ready', { signal: AbortSignal.timeout(2000) });
       await response.arrayBuffer();
       if (response.status === 200) {
-        ready = true;
-        break;
+        // Warden can report ready before its data plane has marked the node healthy, so also wait for the
+        // REST port to route a request to the node (any status below 500).
+        const routed = await fetch(`http://127.0.0.1:${rest}/v1.0/api/health`, { signal: AbortSignal.timeout(2000) });
+        await routed.arrayBuffer();
+        if (routed.status < 500) {
+          ready = true;
+          break;
+        }
       }
     } catch {
       // Not listening yet.
