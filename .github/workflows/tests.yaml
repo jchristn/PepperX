@@ -140,7 +140,7 @@ jobs:
       - name: Warden database suites
         run: >-
           dotnet run --project src/Test.Automated/Test.Automated.csproj -c Release
-          -- --provider ${{ matrix.provider }} --suite WardenDatabase,WardenIdentity,WardenAuthentication,WardenAuthorization,WardenLeases,WardenAudit,WardenRequestHistory,WardenAccounting
+          -- --provider ${{ matrix.provider }} --suite WardenDatabase,WardenIdentity,WardenAuthentication,WardenAuthorization,WardenLeases,WardenAudit,WardenRequestHistory,WardenAccounting,WardenS3
           --results warden-db-${{ matrix.provider }}.json
 
       - name: Upload results
