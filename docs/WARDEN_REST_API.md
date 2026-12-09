@@ -305,7 +305,7 @@ Readiness has four checks. With the node stopped it answers `503`:
     { "name": "nodes", "ready": false, "detail": "0 of 1 nodes healthy", "degraded": false, "durationMs": 0.5215 },
     { "name": "database", "ready": true, "detail": "Sqlite, schema version 1", "degraded": false, "durationMs": 0.1513 },
     { "name": "sharedstate", "ready": true, "detail": "degraded: per-replica fallback (The node closed the connection.)", "degraded": true, "durationMs": 0.2033 },
-    { "name": "dataplane", "ready": true, "detail": "listening", "degraded": false, "durationMs": 0.0039 }
+    { "name": "dataplane", "ready": false, "detail": "listening, no healthy node yet (0 of 1)", "degraded": false, "durationMs": 0.0039 }
   ]
 }
 ```

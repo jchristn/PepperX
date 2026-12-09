@@ -553,7 +553,8 @@ plan's departures).
 
 Both are anonymous. Readiness reports four checks: `nodes` (at least one PepperX node answers its health route),
 `database`, `sharedstate` (which can be degraded but stays ready), and `dataplane` (the embedded Switchboard is
-listening). With two healthy nodes and the shared state container reachable, the answer looks like this:
+listening and its own health checks see at least one healthy node, so the first data-plane request after `200`
+finds an origin). With two healthy nodes and the shared state container reachable, the answer looks like this:
 
 ```bash
 curl http://127.0.0.1:9000/v1.0/api/ready
@@ -568,7 +569,7 @@ curl http://127.0.0.1:9000/v1.0/api/ready
     { "name": "nodes", "ready": true, "detail": "2 of 2 nodes healthy", "degraded": false, "durationMs": 71.1 },
     { "name": "database", "ready": true, "detail": "Sqlite, schema version 1", "degraded": false, "durationMs": 0.3 },
     { "name": "sharedstate", "ready": true, "detail": "reachable", "degraded": false, "durationMs": 1.2 },
-    { "name": "dataplane", "ready": true, "detail": "listening", "degraded": false, "durationMs": 0.1 }
+    { "name": "dataplane", "ready": true, "detail": "listening, 2 of 2 nodes healthy", "degraded": false, "durationMs": 0.1 }
   ]
 }
 ```

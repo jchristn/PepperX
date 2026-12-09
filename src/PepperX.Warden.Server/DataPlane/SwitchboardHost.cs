@@ -17,8 +17,8 @@ namespace PepperX.Warden.Server.DataPlane
     /// <summary>
     /// The embedded Switchboard (W14.1): built with <c>AutoStart = false</c>, no default administrator, no settings
     /// file, and an in-memory store; every hook assigned and the configuration applied before the first listener
-    /// binds. A <c>HookHandlerNotRegistered</c> warning fails the start. Also a readiness check (ready once started).
-    /// Not thread-safe for concurrent start and stop.
+    /// binds. A <c>HookHandlerNotRegistered</c> warning fails the start. Also a readiness check: ready once started
+    /// and Switchboard sees at least one healthy node. Not thread-safe for concurrent start and stop.
     /// </summary>
     public sealed class SwitchboardHost : IReadinessCheck, IDisposable
     {
@@ -246,8 +246,35 @@ namespace PepperX.Warden.Server.DataPlane
         public Task<ReadinessCheckResult> CheckAsync(CancellationToken token)
         {
             SwitchboardDaemon? daemon = Daemon;
-            bool ready = daemon != null && daemon.IsStarted;
-            return Task.FromResult(new ReadinessCheckResult(Name, ready, ready ? "listening" : "not started"));
+            if (daemon == null || !daemon.IsStarted) return Task.FromResult(new ReadinessCheckResult(Name, false, "not started"));
+
+            // Ready only once Switchboard itself sees a healthy node: until then every forwarded request would fail
+            // with "no origin servers available", even when Warden's own node probe already succeeds.
+            int healthy = 0;
+            int total = 0;
+            foreach (OriginStatus status in daemon.Origins.List())
+            {
+                if (!String.Equals(status.Identifier, DataPlaneIds.RestOrigin, StringComparison.Ordinal)) continue;
+                if (status.Health.Instances != null && status.Health.Instances.Count > 0)
+                {
+                    foreach (OriginServerHealthStatus instance in status.Health.Instances)
+                    {
+                        total++;
+                        if (instance.IsHealthy) healthy++;
+                    }
+                }
+                else
+                {
+                    total++;
+                    if (status.Health.IsHealthy) healthy++;
+                }
+            }
+
+            bool ready = healthy > 0;
+            string detail = ready
+                ? "listening, " + healthy + " of " + total + " nodes healthy"
+                : "listening, no healthy node yet (" + healthy + " of " + total + ")";
+            return Task.FromResult(new ReadinessCheckResult(Name, ready, detail));
         }
 
         /// <inheritdoc />
