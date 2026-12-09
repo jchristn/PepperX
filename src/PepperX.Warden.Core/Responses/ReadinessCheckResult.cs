@@ -33,6 +33,12 @@ namespace PepperX.Warden.Core.Responses
         public string? Detail { get; set; } = null;
 
         /// <summary>
+        /// Whether the component works in a reduced mode (still ready), such as the shared state store falling back to
+        /// per-replica state.
+        /// </summary>
+        public bool Degraded { get; set; } = false;
+
+        /// <summary>
         /// How long the check took, in milliseconds. Minimum 0.
         /// </summary>
         public double DurationMs

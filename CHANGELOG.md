@@ -32,6 +32,10 @@ All notable changes to PepperX are documented here. The format follows
   from DNS and health-checked through the node's REST port. The token routes answer on the REST port; the other
   surfaces answer 503 (or close the connection) until their handlers are built. Each listener can be turned off
   with `DataPlane.<Surface>.Enabled`.
+- **PepperX.Warden shared state (W14.3, W14.4).** Replicas share failed-login limits through the reserved
+  `wx-system-state` container on the nodes (`SharedState.Enabled`, `SharedState.Container`), falling back to
+  per-replica limits with a degraded readiness check when it is unreachable. Singleton jobs such as pruning run on
+  one replica at a time through database leases.
 - **Trusted forwarded client addresses on HTTP.** `Rest.TrustedProxies`, `S3.TrustedProxies`,
   `Websocket.TrustedProxies`, and `Mcp.HttpTrustedProxies` (addresses or CIDR ranges, IPv4 and IPv6; environment
   `PEPPERX_REST_TRUSTED_PROXIES`, `PEPPERX_S3_TRUSTED_PROXIES`, `PEPPERX_WS_TRUSTED_PROXIES`,

@@ -104,6 +104,7 @@ namespace Test.Shared.Suites.Warden
             settings.Auth.TokenEncryptionKey = KeyMaterial.Generate();
             settings.Auth.SecretEncryptionKey = KeyMaterial.Generate();
             settings.Logging.FileLogging = false;
+            settings.SharedState.Enabled = false;
             settings.DataPlane.Rest.Enabled = false;
             settings.DataPlane.S3.Enabled = false;
             settings.DataPlane.Websockets.Enabled = false;

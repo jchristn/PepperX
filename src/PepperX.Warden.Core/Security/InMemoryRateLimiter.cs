@@ -3,6 +3,8 @@ namespace PepperX.Warden.Core.Security
     using System;
     using System.Collections.Concurrent;
     using System.Collections.Generic;
+    using System.Threading;
+    using System.Threading.Tasks;
 
     /// <summary>
     /// Fixed-window failure counter in process memory (W4.10 fallback). A key is limited once it reaches the attempt
@@ -32,6 +34,25 @@ namespace PepperX.Warden.Core.Security
         }
 
         /// <inheritdoc />
+        public Task<TimeSpan?> CheckAsync(string key, CancellationToken token = default)
+        {
+            TimeSpan retryAfter;
+            return Task.FromResult<TimeSpan?>(IsLimited(key, out retryAfter) ? retryAfter : null);
+        }
+
+        /// <inheritdoc />
+        public Task RecordFailureAsync(string key, CancellationToken token = default)
+        {
+            RecordFailure(key);
+            return Task.CompletedTask;
+        }
+
+        /// <summary>
+        /// Whether a key is over its limit.
+        /// </summary>
+        /// <param name="key">Key.</param>
+        /// <param name="retryAfter">Time until the window resets, when limited.</param>
+        /// <returns>True when limited.</returns>
         public bool IsLimited(string key, out TimeSpan retryAfter)
         {
             retryAfter = TimeSpan.Zero;
@@ -47,7 +68,10 @@ namespace PepperX.Warden.Core.Security
             }
         }
 
-        /// <inheritdoc />
+        /// <summary>
+        /// Count a failure.
+        /// </summary>
+        /// <param name="key">Key.</param>
         public void RecordFailure(string key)
         {
             DateTime now = _Clock();

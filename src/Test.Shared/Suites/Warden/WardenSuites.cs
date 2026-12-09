@@ -24,7 +24,8 @@ namespace Test.Shared.Suites.Warden
                     WardenIdentitySuite.Build(),
                     WardenAuthenticationSuite.Build(),
                     WardenDataPlaneSuite.Build(),
-                    WardenLeaseSuite.Build()
+                    WardenLeaseSuite.Build(),
+                    WardenSharedStateSuite.Build()
                 };
             }
         }

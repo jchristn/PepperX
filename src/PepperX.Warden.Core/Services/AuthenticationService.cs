@@ -105,11 +105,11 @@ namespace PepperX.Warden.Core.Services
                 if (presented.AccessKey != null) limitKeys.Add("key:" + presented.AccessKey);
                 foreach (string key in limitKeys)
                 {
-                    TimeSpan retry;
-                    if (_Limiter.IsLimited(key, out retry))
+                    TimeSpan? retry = await _Limiter.CheckAsync(key, token).ConfigureAwait(false);
+                    if (retry != null)
                     {
                         AuthenticationOutcome limited = Fail(auth, 429, AuthenticationResultEnum.Invalid, "Too many failed attempts; try again later.", "rate limited");
-                        limited.RetryAfterSeconds = Math.Max(1, (int)Math.Ceiling(retry.TotalSeconds));
+                        limited.RetryAfterSeconds = Math.Max(1, (int)Math.Ceiling(retry.Value.TotalSeconds));
                         return limited;
                     }
                 }
@@ -141,7 +141,11 @@ namespace PepperX.Warden.Core.Services
 
             if (!outcome.Continue)
             {
-                if (outcome.StatusCode == 401) foreach (string key in limitKeys) _Limiter.RecordFailure(key);
+                if (outcome.StatusCode == 401)
+                {
+                    foreach (string key in limitKeys) await _Limiter.RecordFailureAsync(key, token).ConfigureAwait(false);
+                }
+
                 return outcome;
             }
 

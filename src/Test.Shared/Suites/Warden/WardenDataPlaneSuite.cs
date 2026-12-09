@@ -259,6 +259,7 @@ namespace Test.Shared.Suites.Warden
             settings.Auth.TokenEncryptionKey = KeyMaterial.Generate();
             settings.Auth.SecretEncryptionKey = KeyMaterial.Generate();
             settings.Logging.FileLogging = false;
+            settings.SharedState.Enabled = false;
             settings.Logging.ConsoleLogging = false;
             settings.Database.Filename = System.IO.Path.Combine(System.IO.Path.GetTempPath(), "warden-test", "dp-" + Guid.NewGuid().ToString("N") + ".db");
             return settings;

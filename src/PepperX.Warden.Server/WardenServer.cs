@@ -9,6 +9,7 @@ namespace PepperX.Warden.Server
     using PepperX.Warden.Core.Responses;
     using PepperX.Warden.Core.Security;
     using PepperX.Warden.Core.Services;
+    using PepperX.Warden.Core.SharedState;
     using PepperX.Warden.Server.DataPlane;
     using PepperX.Warden.Server.Routes;
     using PepperX.Warden.Server.Security;
@@ -51,6 +52,11 @@ namespace PepperX.Warden.Server
         /// This replica's leases for singleton jobs (W14.3). Null before <see cref="RunAsync"/> opens the database.
         /// </summary>
         public LeaseKeeper? Leases { get; private set; } = null;
+
+        /// <summary>
+        /// The shared state store on the nodes (W14.4), or null when <c>SharedState.Enabled</c> is false.
+        /// </summary>
+        public RespSharedStore? SharedStore { get; private set; } = null;
 
         /// <summary>
         /// Lease name for the maintenance job (pruning sessions and nonces).
@@ -106,6 +112,12 @@ namespace PepperX.Warden.Server
             _Logging.Info(_Header + "database " + Database.DatabaseType + " at schema version " + Database.SchemaVersion);
             _DatabaseCheck = new DatabaseHealthCheck(Database);
             Readiness.Add(_DatabaseCheck);
+            if (_Settings.SharedState.Enabled)
+            {
+                SharedStore = new RespSharedStore(_Settings.Backend.NodeHostname, _Settings.Backend.RespPort, _Settings.SharedState.Container);
+                Readiness.Add(SharedStore);
+            }
+
             Authentication = BuildAuthentication(Database);
             Leases = new LeaseKeeper(Database);
             Leases.Track(MaintenanceLease);
@@ -142,6 +154,7 @@ namespace PepperX.Warden.Server
             if (_Disposed) return;
             _Disposed = true;
             DataPlane?.Dispose();
+            SharedStore?.Dispose();
             StopManagement();
             _NodeCheck.Dispose();
             Database?.Dispose();
@@ -205,6 +218,7 @@ namespace PepperX.Warden.Server
                 }
             }
 
+            SharedStore?.Dispose();
             if (Database != null) await Database.CloseAsync(CancellationToken.None).ConfigureAwait(false);
             _Logging.Info(_Header + "stopped");
         }
@@ -248,6 +262,8 @@ namespace PepperX.Warden.Server
             options.AllowSecretsWithoutTls = _Settings.Security.AllowSecretsWithoutTls;
             options.AdminApiKeys = new List<string>(_Settings.Auth.AdminApiKeys);
 
+            IRateLimiter limiter = new InMemoryRateLimiter(options.RateLimitAttempts, TimeSpan.FromSeconds(options.RateLimitWindowSeconds));
+            if (SharedStore != null) limiter = new SharedRateLimiter(SharedStore, options.RateLimitAttempts, TimeSpan.FromSeconds(options.RateLimitWindowSeconds), limiter);
             SecretProtector protector = new SecretProtector(secretKey);
             return new AuthenticationService(
                 database,
@@ -255,7 +271,8 @@ namespace PepperX.Warden.Server
                 new CredentialService(database, protector),
                 new UserService(database),
                 new AdministratorService(database),
-                options);
+                options,
+                limiter);
         }
 
         private async Task MaintainAsync(CancellationToken token)

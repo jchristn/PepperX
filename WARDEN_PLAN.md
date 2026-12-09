@@ -1185,7 +1185,7 @@ Status: In progress · Depends on: W1, SB-E1, SB-E2, SB-E9, SB-E10
       TLS, inbound PROXY v2) are flagged restart-required.
 - [x] W14.3 (claude, 2026-12-09) Leases: `leases` table rows with holder and expiry, renewed every 10 seconds, taken over after 30, for the
       reconciler, pruning, and any other singleton job.
-- [ ] W14.4 Shared state store: the reserved container `wx-system-state` on the nodes over RESP, reached directly, for
+- [x] W14.4 (claude, 2026-12-09) Shared state store: the reserved container `wx-system-state` on the nodes over RESP, reached directly, for
       rate limits, learned affinity, and the `wx.authz` pub/sub channel; an in-memory fallback with a degraded
       readiness flag when it is unreachable.
 - [ ] W14.5 Proxy status through W15: nodes and instances with health, drain state, in-flight requests, and TCP
@@ -1238,6 +1238,23 @@ Log:
   its leases so another replica takes over at once. Tests: `WardenLeases` (exclusive holding, renewal, takeover,
   release, an 8-way race across two replicas for a free and an expired lease, and the keeper's stall rule) passes
   on all four providers, 5 runs each; added to the CI provider job.
+- 2026-12-09 (W14.4): `Core/SharedState`: `RespConnection` (pipelined, parsed with P4's `RespReplyReader`),
+  `RespSharedStore` (`PEPPERX.SELECT wx-system-state`, keys prefixed `wx:`; counters as `SET NX PX` then `INCR`;
+  `PUBLISH`; subscriptions on their own connections with 1 to 10 s backoff and a reconnect callback, since messages
+  sent while disconnected are lost), and `SharedRateLimiter`. `IRateLimiter` became asynchronous for it. The
+  server builds the store when `SharedState.Enabled` and uses it for W4.10's limits, with `InMemoryRateLimiter` as
+  the fallback whenever the store is unreachable.
+  - Readiness: the `sharedstate` check stays ready and sets the new `ReadinessCheckResult.Degraded` while the store
+    is unreachable, so losing the store never takes replicas out of rotation. Its probe has a 500 ms budget so it
+    cannot outlast the readiness timeout.
+  - The store connects to `Backend.NodeHostname`, so DNS picks the node. PepperX keeps data and pub/sub
+    cluster-wide (D11), so any node serves; a failed connection is reopened and may land on another node.
+  - Open: the `wx.authz` publish and subscribe for W5.8 (wired when W5 merges); learned MCP affinity (Switchboard's
+    `SharedState`, see the W14.1 departure); node RESP passwords (no `AUTH` yet, since nodes in the Warden stack
+    publish no port, D12); subscription failover under a node restart (W14.7).
+  - Tests: `WardenSharedState` (counters with lifetime and expiry in the reserved container and not in database 0,
+    pub/sub between two replicas, a limit shared by two replicas, and the fallback with degraded readiness) against
+    an in-process node.
 
 ### W15. Management REST API and OpenAPI
 
