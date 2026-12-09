@@ -2,6 +2,8 @@ namespace Test.Shared.Suites.Warden
 {
     using System;
     using System.Collections.Generic;
+    using System.Net.Http;
+    using System.Text;
     using System.Threading;
     using System.Threading.Tasks;
     using PepperX.Warden.Core.Enums;
@@ -42,6 +44,7 @@ namespace Test.Shared.Suites.Warden
                     new TestCaseDescriptor("WardenResp", "Transactions", "MULTI/EXEC relays; a denied queued command aborts EXEC", _ => TransactionsAsync()),
                     new TestCaseDescriptor("WardenResp", "Blocking", "BLPOP waits on the node and returns in order", _ => BlockingAsync()),
                     new TestCaseDescriptor("WardenResp", "Revocation", "A deleted principal's open connection is closed with an error", _ => RevocationAsync()),
+                    new TestCaseDescriptor("WardenResp", "TenantNukeAndDeactivate", "Nuking or deactivating a tenant through the management API closes its open connections; other tenants stay open", _ => TenantNukeAndDeactivateAsync()),
                     new TestCaseDescriptor("WardenResp", "StackExchangeRedis", "StackExchange.Redis works through Warden", _ => StackExchangeAsync()),
                     new TestCaseDescriptor("WardenResp", "Namespace", "Containers come from the namespace (W7): tenants isolated by name, SELECT n creates resp<n> for creators only", _ => NamespaceAsync()),
                     new TestCaseDescriptor("WardenResp", "CrossDatabase", "MOVE, COPY ... DB, SWAPDB, and FLUSHALL cannot reach another container", _ => CrossDatabaseAsync())
@@ -353,6 +356,73 @@ namespace Test.Shared.Suites.Warden
                     Check.Equal("+PONG\r\n", await k.CommandAsync("PING").ConfigureAwait(false), "a still-valid session stays open");
                 }
             }
+        }
+
+        private static async Task TenantNukeAndDeactivateAsync()
+        {
+            await using (WardenRespFixture f = await WardenRespFixture.StartAsync().ConfigureAwait(false))
+            using (HttpClient http = new HttpClient())
+            {
+                string management = "http://127.0.0.1:" + f.Settings.Management.Port;
+                Tenant doomed = await f.TenantAsync("Doomed").ConfigureAwait(false);
+                Tenant paused = await f.TenantAsync("Paused").ConfigureAwait(false);
+                Tenant other = await f.TenantAsync("Bystander").ConfigureAwait(false);
+                User doomedUser = await f.UserAsync(doomed.Id, "doomed@example.com", BuiltInRoles.Editor).ConfigureAwait(false);
+                User doomedKeyOwner = await f.UserAsync(doomed.Id, "doomed-key@example.com", BuiltInRoles.Editor).ConfigureAwait(false);
+                CredentialSecret doomedKey = await f.CredentialAsync(doomed.Id, doomedKeyOwner.Id, BuiltInRoles.Editor).ConfigureAwait(false);
+                User pausedUser = await f.UserAsync(paused.Id, "paused@example.com", BuiltInRoles.Editor).ConfigureAwait(false);
+                User otherUser = await f.UserAsync(other.Id, "bystander@example.com", BuiltInRoles.Editor).ConfigureAwait(false);
+
+                using (RespPushClient d = await f.AuthenticatedAsync(await f.TokenAsync(doomed.Id, doomedUser.Email).ConfigureAwait(false)).ConfigureAwait(false))
+                using (RespPushClient dk = await f.ConnectAsync().ConfigureAwait(false))
+                using (RespPushClient p = await f.AuthenticatedAsync(await f.TokenAsync(paused.Id, pausedUser.Email).ConfigureAwait(false)).ConfigureAwait(false))
+                using (RespPushClient o = await f.AuthenticatedAsync(await f.TokenAsync(other.Id, otherUser.Email).ConfigureAwait(false)).ConfigureAwait(false))
+                {
+                    Check.Equal("+OK\r\n", await dk.CommandAsync("AUTH", doomedKey.Credential.AccessKey, doomedKey.SecretKey).ConfigureAwait(false), "access key AUTH");
+                    Check.Equal("+PONG\r\n", await d.CommandAsync("PING").ConfigureAwait(false), "the doomed tenant's token connection works");
+                    Check.Equal("+PONG\r\n", await dk.CommandAsync("PING").ConfigureAwait(false), "the doomed tenant's access key connection works");
+
+                    // Nuke through the management API, with no manual version bump: the nuke publishes the change.
+                    using (HttpRequestMessage nuke = new HttpRequestMessage(HttpMethod.Delete, management + "/v1.0/tenants/" + doomed.Id + "/nuke?confirm=" + doomed.Id))
+                    {
+                        nuke.Headers.Add("Authorization", "Bearer " + f.AdminToken);
+                        using (HttpResponseMessage response = await http.SendAsync(nuke).ConfigureAwait(false))
+                        {
+                            Check.Equal(200, (int)response.StatusCode, "nuked: " + await response.Content.ReadAsStringAsync().ConfigureAwait(false));
+                        }
+                    }
+
+                    await ExpectClosedAsync(d, "the nuked tenant's token connection").ConfigureAwait(false);
+                    await ExpectClosedAsync(dk, "the nuked tenant's access key connection").ConfigureAwait(false);
+                    Check.Equal("+PONG\r\n", await p.CommandAsync("PING").ConfigureAwait(false), "another tenant's connection stays open after a nuke");
+
+                    using (HttpRequestMessage deactivate = new HttpRequestMessage(HttpMethod.Put, management + "/v1.0/tenants/" + paused.Id))
+                    {
+                        deactivate.Headers.Add("Authorization", "Bearer " + f.AdminToken);
+                        deactivate.Content = new StringContent("{\"active\":false}", Encoding.UTF8, "application/json");
+                        using (HttpResponseMessage response = await http.SendAsync(deactivate).ConfigureAwait(false))
+                        {
+                            Check.Equal(200, (int)response.StatusCode, "deactivated: " + await response.Content.ReadAsStringAsync().ConfigureAwait(false));
+                        }
+                    }
+
+                    await ExpectClosedAsync(p, "the deactivated tenant's connection").ConfigureAwait(false);
+                    Check.Equal("+PONG\r\n", await o.CommandAsync("PING").ConfigureAwait(false), "a bystander tenant's connection stays open");
+                }
+            }
+        }
+
+        private static async Task ExpectClosedAsync(RespPushClient client, string what)
+        {
+            DateTime deadline = DateTime.UtcNow.AddSeconds(15);
+            string frame = String.Empty;
+            while (DateTime.UtcNow < deadline)
+            {
+                frame = await client.ReadAsync(TimeSpan.FromSeconds(15), CancellationToken.None).ConfigureAwait(false);
+                if (frame == RespPushClient.Closed) break;
+            }
+
+            Check.Equal(RespPushClient.Closed, frame, what + " is closed");
         }
 
         private static async Task NamespaceAsync()

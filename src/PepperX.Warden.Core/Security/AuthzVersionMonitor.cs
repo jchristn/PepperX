@@ -113,6 +113,29 @@ namespace PepperX.Warden.Core.Security
         }
 
         /// <summary>
+        /// Start tracking a scope that has open data-plane sessions (RESP, MCP over TCP, WebSocket), so a write to it on
+        /// any replica (a tenant nuke or deactivation, a user or credential change) raises <see cref="Changed"/> here and
+        /// those sessions are rechecked. Without it a scope is tracked only once a permission set was resolved for it.
+        /// Returns at once; the first read runs in the background. Never throws.
+        /// </summary>
+        /// <param name="scope">A tenant ID, or null or empty to do nothing.</param>
+        public void Watch(string? scope)
+        {
+            if (String.IsNullOrEmpty(scope) || _Disposed || _Versions.ContainsKey(scope)) return;
+            _ = Task.Run(async () =>
+            {
+                try
+                {
+                    await GetAsync(scope).ConfigureAwait(false);
+                }
+                catch (Exception ex)
+                {
+                    _Logging?.Warn(_Header + "tracking scope " + scope + " failed, polling will retry on the next write: " + ex.Message);
+                }
+            });
+        }
+
+        /// <summary>
         /// Read every tracked counter (and the global one) now, apply the values, and raise <see cref="Changed"/> for
         /// the ones that moved. The background loop calls this every interval; tests and writers may call it directly.
         /// </summary>
@@ -197,7 +220,14 @@ namespace PepperX.Warden.Core.Security
         private bool Apply(string scope, long value, bool raise)
         {
             bool moved = false;
-            _Versions.AddOrUpdate(scope, value, (key, old) =>
+
+            // A scope seen for the first time on a write (raise) counts as moved: the writer knows something changed.
+            _Versions.AddOrUpdate(scope, key =>
+            {
+                moved = true;
+                return value;
+            },
+            (key, old) =>
             {
                 if (value > old)
                 {

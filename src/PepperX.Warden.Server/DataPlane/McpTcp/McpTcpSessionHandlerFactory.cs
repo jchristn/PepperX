@@ -112,6 +112,7 @@ namespace PepperX.Warden.Server.DataPlane.McpTcp
         internal void Track(McpTcpSessionHandler session)
         {
             _Sessions.TryAdd(session, 0);
+            _Monitor?.Watch(session.TenantId);
         }
 
         internal void Untrack(McpTcpSessionHandler session)

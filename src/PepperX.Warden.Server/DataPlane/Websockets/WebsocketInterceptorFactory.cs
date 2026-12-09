@@ -91,6 +91,7 @@ namespace PepperX.Warden.Server.DataPlane.Websockets
 
             WebsocketInterceptor interceptor = new WebsocketInterceptor(this, context, state);
             _Connections.TryAdd(interceptor, 0);
+            _Monitor?.Watch(interceptor.TenantId);
             return interceptor;
         }
 

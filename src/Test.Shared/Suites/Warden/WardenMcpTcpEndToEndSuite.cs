@@ -291,6 +291,20 @@ namespace Test.Shared.Suites.Warden
             reply = await cv.CallAsync(Request(71, "ping", null), "71", ct).ConfigureAwait(false);
             Check.True(reply.Contains("\"result\"", StringComparison.Ordinal), "a still-valid session of the tenant stays open: " + reply);
 
+            // Deactivating a tenant closes its sessions: the tenant's scope is watched once a session authenticates, so
+            // the write is seen without a permission lookup first.
+            Tenant paused = await tenants.CreateAsync(new Tenant { Name = "mcp-paused" }, ct).ConfigureAwait(false);
+            User pausedUser = await users.CreateAsync(paused.Id, new User { FirstName = "Mcp", LastName = "Paused", Email = "paused@p.example" }, _Password, ct).ConfigureAwait(false);
+            McpTcpTestClient cpz = await AuthenticatedAsync(port, false, "{\"token\":\"" + await TokenAsync(server, paused.Id, pausedUser.Email, ct).ConfigureAwait(false) + "\"}", clients, ct).ConfigureAwait(false);
+            reply = await cpz.CallAsync(Request(72, "ping", null), "72", ct).ConfigureAwait(false);
+            Check.True(reply.Contains("\"result\"", StringComparison.Ordinal), "the paused tenant's session works first: " + reply);
+            paused.Active = false;
+            await tenants.UpdateAsync(paused, ct).ConfigureAwait(false);
+            await server.AuthorizationVersions!.NotifyWriteAsync(paused.Id, ct).ConfigureAwait(false);
+            reply = await cpz.ReadAsync(ct).ConfigureAwait(false);
+            Check.Equal(-32040, ErrorCode(reply), "a JSON-RPC error is written before closing the deactivated tenant's session: " + reply);
+            Check.Equal(McpTcpTestClient.Closed, await cpz.ReadAsync(ct).ConfigureAwait(false), "then the connection closes");
+
             // Keepalive: the node's pings reach the client through Warden and the client's answers reach the node, so the
             // node keeps the connection. The interval is read when a session initializes, so only this one pings fast.
             SetNodePing(node, 400);
