@@ -37,7 +37,7 @@ const WIDTHS = (process.env.WARDEN_QA_WIDTHS || '1280,768,390').split(',').map(N
 const THEMES = (process.env.WARDEN_QA_THEMES || 'light,dark').split(',');
 
 const PAGES = [
-  'home', 'containers', 'objects', 'uploads', 'search', 'query', 'tenants', 'accounts', 'administrators', 'users', 'credentials',
+  'home', 'setup', 'containers', 'objects', 'uploads', 'search', 'query', 'tenants', 'accounts', 'administrators', 'users', 'credentials',
   'registry', 'roles', 'permissions', 'role-permissions', 'assignments', 'effective-permissions', 'sessions', 'audit', 'requests',
   'explorer', 'proxy', 'settings', 'server',
 ];
@@ -129,6 +129,22 @@ async function dialogs(page, prefix, tenant, failures) {
   }
 }
 
+/** The tour (W16.10): started from Home, its card and highlighted target checked on the first two steps. */
+async function tour(page, prefix, failures) {
+  await page.goto(`${APP}/dashboard/home`);
+  await settle(page);
+  await page.getByRole('button', { name: 'Take the tour' }).click();
+  await page.getByRole('dialog', { name: 'Welcome to Warden' }).waitFor({ timeout: 5000 }).catch(() => failures.push(`${prefix}: the tour did not start`));
+  await check(page, `${prefix}/tour-welcome`, failures);
+  await shot(page, `${prefix}-tour-welcome`);
+  await page.getByRole('button', { name: 'Next' }).click();
+  await page.getByRole('button', { name: 'Next' }).click();
+  if ((await page.locator('.warden-tour-target').count()) !== 1) failures.push(`${prefix}: the tour step has no highlighted target`);
+  await check(page, `${prefix}/tour-tenant`, failures);
+  await shot(page, `${prefix}-tour-tenant`);
+  await page.getByRole('button', { name: 'End tour' }).click();
+}
+
 /** See `WARDEN_QA_CORS_SHIM`. Only answers that lack a usable `Access-Control-Allow-Origin` are touched. */
 async function corsShim(context) {
   const fix = async (route) => {
@@ -188,6 +204,8 @@ async function run() {
       }
       await dialogs(page, prefix, tenant, failures);
       screenshots += 4;
+      await tour(page, prefix, failures);
+      screenshots += 2;
 
       const unexpected = problems.filter((problem) => !(/404 \(Not Found\)|Failed to load resource/.test(problem) || EXPECTED_MISSING.test(problem)));
       failures.push(...unexpected.map((problem) => `${prefix}: ${problem}`));

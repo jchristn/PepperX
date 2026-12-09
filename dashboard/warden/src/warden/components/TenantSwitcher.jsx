@@ -18,6 +18,8 @@ export default function TenantSwitcher() {
   const admin = isGlobalAdmin(whoami);
   const [tenants, setTenants] = useState(null);
   const [typed, setTyped] = useState(tenantId || '');
+  // A tenant selected elsewhere (the setup wizard creates one) that the loaded list does not have yet reloads it.
+  const unknown = Boolean(tenantId && Array.isArray(tenants) && !tenants.some((tenant) => tenant.id === tenantId));
 
   useEffect(() => {
     if (!admin) return undefined;
@@ -30,11 +32,11 @@ export default function TenantSwitcher() {
     return () => {
       alive = false;
     };
-  }, [admin, api]);
+  }, [admin, api, unknown]);
 
   if (!admin) {
     return (
-      <span className="warden-chip" title={tenantId || ''}>
+      <span className="warden-chip" data-tour="tenant" title={tenantId || ''}>
         <span className="warden-chip-label">{t('warden.shell.tenant')}</span>
         <span className="warden-chip-value">{tenantName || tenantId || t('warden.common.none')}</span>
       </span>
@@ -45,6 +47,7 @@ export default function TenantSwitcher() {
     return (
       <form
         className="warden-chip warden-tenant-form"
+        data-tour="tenant"
         onSubmit={(event) => {
           event.preventDefault();
           setActiveTenant(typed.trim() || null);
@@ -67,7 +70,7 @@ export default function TenantSwitcher() {
   }
 
   return (
-    <label className="warden-chip" htmlFor="warden-tenant-select">
+    <label className="warden-chip" data-tour="tenant" htmlFor="warden-tenant-select">
       <span className="warden-chip-label">{t('warden.shell.tenant')}</span>
       <select
         id="warden-tenant-select"

@@ -17,6 +17,7 @@ import PageHeader, { Card, Metric } from '@components/PageHeader.jsx';
 import useFormatters from '@hooks/useFormatters.js';
 import { useAuth } from '../auth/AuthContext.jsx';
 import { wardenConfig } from '../config.js';
+import { useTour } from '../components/Tour.jsx';
 import { DASHBOARD } from '../navigation.js';
 import { RequestInspector } from './RequestHistoryView.jsx';
 
@@ -71,6 +72,7 @@ export default function HomeView() {
   const { t } = useTranslation();
   const navigate = useNavigate();
   const formatters = useFormatters();
+  const tour = useTour();
   const { api, health, allows, tenantId, whoami } = useAuth();
   const [rangeId, setRangeId] = useState('day');
   const [summary, setSummary] = useState(null);
@@ -117,6 +119,7 @@ export default function HomeView() {
 
   const quickActions = [
     { key: 'addTenant', to: `${DASHBOARD}/tenants`, requires: 'globalAdmin' },
+    { key: 'setup', to: `${DASHBOARD}/setup`, requires: 'tenantAdmin' },
     { key: 'addUser', to: `${DASHBOARD}/users`, requires: 'tenantAdmin' },
     { key: 'addCredential', to: `${DASHBOARD}/credentials`, requires: 'tenantAdmin' },
     { key: 'inspectFailures', to: `${DASHBOARD}/requests?statusCode=403`, requires: 'any' },
@@ -135,7 +138,14 @@ export default function HomeView() {
       <PageHeader
         title={t('warden.nav.home')}
         subtitle={t('warden.pages.home.summary', { name: whoami?.email || whoami?.principalId || '' })}
-        actions={loadedAt ? <span className="muted text-sm">{t('warden.home.loadedAt', { time: formatters.time(loadedAt) })}</span> : null}
+        actions={
+          <>
+            {loadedAt ? <span className="muted text-sm">{t('warden.home.loadedAt', { time: formatters.time(loadedAt) })}</span> : null}
+            <button type="button" className="button-secondary" onClick={tour.start}>
+              {t('warden.tour.take')}
+            </button>
+          </>
+        }
       />
 
       <div className="metric-grid">

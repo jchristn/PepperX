@@ -10,6 +10,7 @@ import { useTranslation } from 'react-i18next';
 import { LoadingState } from '@components/EmptyState.jsx';
 import { useAuth } from '../auth/AuthContext.jsx';
 import { itemForPath } from '../navigation.js';
+import { TourProvider } from './Tour.jsx';
 import WardenSidebar from './WardenSidebar.jsx';
 import WardenTopbar from './WardenTopbar.jsx';
 
@@ -60,15 +61,17 @@ export default function WardenLayout() {
 
   return (
     <ProtectedRoute>
-      <div className={`app-shell${collapsed ? ' is-collapsed' : ''}`}>
-        <WardenSidebar collapsed={collapsed} onToggle={() => setCollapsed((previous) => !previous)} />
-        <div className="app-main">
-          <WardenTopbar />
-          <main className="app-content">
-            <Outlet />
-          </main>
+      <TourProvider>
+        <div className={`app-shell${collapsed ? ' is-collapsed' : ''}`}>
+          <WardenSidebar collapsed={collapsed} onToggle={() => setCollapsed((previous) => !previous)} />
+          <div className="app-main">
+            <WardenTopbar />
+            <main className="app-content">
+              <Outlet />
+            </main>
+          </div>
         </div>
-      </div>
+      </TourProvider>
     </ProtectedRoute>
   );
 }

@@ -14,6 +14,7 @@ import {
   FileIcon,
   HistoryIcon,
   HomeIcon,
+  PlayIcon,
   QueryIcon,
   SearchIcon,
   SettingsIcon,
@@ -47,7 +48,10 @@ const GLOBAL_ADMIN = 'globalAdmin';
 export const NAV_GROUPS = [
   {
     id: 'start',
-    items: [{ id: 'home', path: 'home', Icon: HomeIcon, requires: 'any', status: 'built' }],
+    items: [
+      { id: 'home', path: 'home', Icon: HomeIcon, requires: 'any', status: 'built' },
+      { id: 'setup', path: 'setup', Icon: PlayIcon, requires: TENANT_ADMIN, status: 'built' },
+    ],
   },
   {
     id: 'data',

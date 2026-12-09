@@ -93,7 +93,8 @@
     "proxy": "Proxy",
     "settings": "Configuración",
     "nodeSettings": "Configuración del nodo",
-    "server": "Servidor"
+    "server": "Servidor",
+    "setup": "Asistente de configuración"
   },
   "auth": {
     "restoring": "Restaurando tu sesión",
@@ -625,6 +626,9 @@
     },
     "server": {
       "summary": "Este servidor de administración y tu sesión."
+    },
+    "setup": {
+      "summary": "Crea un inquilino, su primer usuario, una credencial para las aplicaciones y un primer contenedor, paso a paso. Puedes volver a ejecutarlo cuando lo necesites."
     }
   },
   "home": {
@@ -653,7 +657,8 @@
       "addUser": "Añadir un usuario",
       "addCredential": "Crear una credencial",
       "inspectFailures": "Inspeccionar accesos denegados",
-      "openExplorer": "Abrir el Explorador de API"
+      "openExplorer": "Abrir el Explorador de API",
+      "setup": "Ejecutar el asistente de configuración"
     },
     "externalTitle": "Servicios externos",
     "externalHelp": "Herramientas que se ejecutan junto a Warden.",
@@ -784,5 +789,64 @@
     "unavailableTitle": "Plano de datos no disponible",
     "unreachable": "El plano de datos REST de Warden en {{url}} no respondió. Comprueba la URL del plano de datos en la página de inicio de sesión y que Warden llegue a un nodo PepperX.",
     "failed": "El plano de datos REST de Warden en {{url}} respondió {{status}}: {{message}}"
+  },
+  "setup": {
+    "progress": "Progreso de la configuración",
+    "steps": {
+      "tenant": "Inquilino",
+      "user": "Primer usuario",
+      "credential": "Credencial",
+      "container": "Primer contenedor",
+      "done": "Listo"
+    },
+    "help": {
+      "tenant": "Todo lo demás se crea dentro de este inquilino.",
+      "user": "Una persona que inicia sesión en Warden y es propietaria de credenciales. Hazla administradora del inquilino para que pueda gestionarlo.",
+      "credential": "Una clave de acceso y una clave secreta que las aplicaciones usan para llamar a PepperX a través de Warden. La clave secreta se muestra una sola vez.",
+      "container": "Un contenedor guarda objetos. Se crea en un nodo PepperX a través del plano de datos de Warden.",
+      "done": "Esto es lo que creó el asistente. Los pasos omitidos se pueden completar desde sus páginas en cualquier momento."
+    },
+    "tenantNew": "Crear un inquilino nuevo",
+    "tenantExisting": "Usar el inquilino seleccionado, {{name}}",
+    "tenantNoneSelected": "Usar el inquilino seleccionado (elige uno primero en la barra superior)",
+    "tenantOwn": "Estás configurando tu inquilino, {{name}}.",
+    "createTenant": "Crear inquilino",
+    "continue": "Continuar",
+    "createUser": "Crear usuario",
+    "createCredential": "Crear credencial",
+    "createContainer": "Crear contenedor",
+    "skip": "Omitir",
+    "back": "Atrás",
+    "skipped": "Omitido",
+    "again": "Ejecutar de nuevo",
+    "openContainer": "Abrir el contenedor",
+    "goHome": "Ir a Inicio",
+    "failed": "El paso falló.",
+    "noDataPlane": "Los contenedores se crean a través del plano de datos de Warden y no hay ninguna URL de plano de datos configurada. Configúrala en la página de inicio de sesión u omite este paso."
+  },
+  "tour": {
+    "take": "Hacer el recorrido",
+    "progress": "Paso {{step}} de {{total}}",
+    "end": "Terminar el recorrido",
+    "back": "Atrás",
+    "next": "Siguiente",
+    "done": "Listo",
+    "welcomeTitle": "Te damos la bienvenida a Warden",
+    "welcome": "Warden se sitúa delante de PepperX. Autentica a personas y aplicaciones, decide qué puede hacer cada una en cada inquilino y registra cada solicitud. Este recorrido muestra dónde está cada cosa.",
+    "serverTitle": "El servidor",
+    "server": "El Warden en el que has iniciado sesión y su estado. El punto se vuelve rojo cuando Warden deja de responder; la página Servidor tiene los detalles.",
+    "tenantTitle": "El inquilino",
+    "tenant": "Las páginas que pertenecen a un inquilino (usuarios, credenciales, roles, contenedores, objetos) muestran el inquilino elegido aquí. Los administradores del sistema pueden cambiar de inquilino; los demás permanecen en el suyo.",
+    "groups": {
+      "start": "Inicio resume el tráfico y los rechazos recientes. El asistente de configuración guía por un primer inquilino, usuario, credencial y contenedor.",
+      "data": "Las páginas de PepperX: contenedores, objetos, cargas, búsqueda y consulta, para el inquilino seleccionado, a través del plano de datos de Warden.",
+      "provision": "Quién existe: inquilinos, cuentas, administradores, usuarios, credenciales y el registro de contenedores que asigna los contenedores de los inquilinos a PepperX.",
+      "govern": "Qué puede hacer cada uno: roles, permisos, asignaciones, los permisos efectivos de cualquier principal, sesiones y el registro de auditoría.",
+      "observe": "Qué ocurrió: cada solicitud que gestionó Warden, con su decisión, y un explorador para llamar directamente a la API de administración.",
+      "system": "El propio Warden: su configuración, los nodos PepperX que tiene detrás y la versión y el estado del servidor."
+    },
+    "finishTitle": "Fin del recorrido",
+    "finish": "Puedes repetirlo en cualquier momento desde Inicio.",
+    "finishSetup": "Puedes repetirlo en cualquier momento desde Inicio. Para aprovisionar un inquilino de principio a fin, abre el asistente de configuración."
   }
 }

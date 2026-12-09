@@ -93,7 +93,8 @@
     "proxy": "Proxy",
     "settings": "Settings",
     "nodeSettings": "Node settings",
-    "server": "Server"
+    "server": "Server",
+    "setup": "Setup wizard"
   },
   "auth": {
     "restoring": "Restoring your session",
@@ -625,6 +626,9 @@
     },
     "server": {
       "summary": "This management server and your session."
+    },
+    "setup": {
+      "summary": "Create a tenant, its first user, a credential for applications, and a first container, one step at a time. Run it again whenever you need to."
     }
   },
   "home": {
@@ -653,7 +657,8 @@
       "addUser": "Add a user",
       "addCredential": "Create a credential",
       "inspectFailures": "Inspect access denials",
-      "openExplorer": "Open the API Explorer"
+      "openExplorer": "Open the API Explorer",
+      "setup": "Run the setup wizard"
     },
     "externalTitle": "External services",
     "externalHelp": "Tools that run alongside Warden.",
@@ -784,5 +789,64 @@
     "unavailableTitle": "Data plane not available",
     "unreachable": "Warden's REST data plane at {{url}} did not answer. Check the data plane URL on the login page, and that Warden reaches a PepperX node.",
     "failed": "Warden's REST data plane at {{url}} answered {{status}}: {{message}}"
+  },
+  "setup": {
+    "progress": "Setup progress",
+    "steps": {
+      "tenant": "Tenant",
+      "user": "First user",
+      "credential": "Credential",
+      "container": "First container",
+      "done": "Done"
+    },
+    "help": {
+      "tenant": "Everything else is created inside this tenant.",
+      "user": "A person who signs in to Warden and owns credentials. Make them a tenant administrator to let them manage the tenant.",
+      "credential": "An access key and secret key that applications use to call PepperX through Warden. The secret key is shown once.",
+      "container": "A container holds objects. It is created on a PepperX node through Warden's data plane.",
+      "done": "Here is what the wizard created. Skipped steps can be done from their pages at any time."
+    },
+    "tenantNew": "Create a new tenant",
+    "tenantExisting": "Use the selected tenant, {{name}}",
+    "tenantNoneSelected": "Use the selected tenant (choose one in the top bar first)",
+    "tenantOwn": "You are setting up your tenant, {{name}}.",
+    "createTenant": "Create tenant",
+    "continue": "Continue",
+    "createUser": "Create user",
+    "createCredential": "Create credential",
+    "createContainer": "Create container",
+    "skip": "Skip",
+    "back": "Back",
+    "skipped": "Skipped",
+    "again": "Run again",
+    "openContainer": "Open the container",
+    "goHome": "Go to Home",
+    "failed": "The step failed.",
+    "noDataPlane": "Containers are created through Warden's data plane, and no data plane URL is configured. Set it on the login page, or skip this step."
+  },
+  "tour": {
+    "take": "Take the tour",
+    "progress": "Step {{step}} of {{total}}",
+    "end": "End tour",
+    "back": "Back",
+    "next": "Next",
+    "done": "Done",
+    "welcomeTitle": "Welcome to Warden",
+    "welcome": "Warden sits in front of PepperX. It signs people and applications in, decides what each may do in which tenant, and records every request. This tour shows where things are.",
+    "serverTitle": "The server",
+    "server": "The Warden you are signed in to, with its health. The dot turns red when Warden stops answering; the Server page has the details.",
+    "tenantTitle": "The tenant",
+    "tenant": "Pages that belong to one tenant (users, credentials, roles, containers, objects) show the tenant chosen here. System administrators can switch tenants; everyone else stays in their own.",
+    "groups": {
+      "start": "Home summarizes traffic and recent denials. The setup wizard walks through a first tenant, user, credential, and container.",
+      "data": "The PepperX pages: containers, objects, uploads, search, and query, for the selected tenant, through Warden's data plane.",
+      "provision": "Who exists: tenants, accounts, administrators, users, credentials, and the container registry that maps tenant containers to PepperX.",
+      "govern": "What each may do: roles, permissions, assignments, the effective permissions of any principal, sessions, and the audit trail.",
+      "observe": "What happened: every request Warden handled, with its decision, and an explorer to call the management API directly.",
+      "system": "Warden itself: its settings, the PepperX nodes behind it, and the server's version and health."
+    },
+    "finishTitle": "That's the tour",
+    "finish": "Replay it any time from Home.",
+    "finishSetup": "Replay it any time from Home. To provision a tenant end to end, open the setup wizard."
   }
 }

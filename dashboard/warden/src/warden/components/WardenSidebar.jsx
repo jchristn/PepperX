@@ -28,7 +28,7 @@ export default function WardenSidebar({ collapsed, onToggle }) {
 
       <nav className="sidebar-nav" aria-label={t('warden.shell.navigation')}>
         {groups.map((group) => (
-          <div className="sidebar-group" key={group.id}>
+          <div className="sidebar-group" key={group.id} data-tour={`group-${group.id}`}>
             {!collapsed ? <div className="sidebar-group-label">{t(`warden.nav.group.${group.id}`)}</div> : null}
             {group.items.map(({ id, path, Icon, status }) => (
               <NavLink

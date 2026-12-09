@@ -93,7 +93,8 @@
     "proxy": "Proxy",
     "settings": "Paramètres",
     "nodeSettings": "Paramètres du nœud",
-    "server": "Serveur"
+    "server": "Serveur",
+    "setup": "Assistant de configuration"
   },
   "auth": {
     "restoring": "Restauration de votre session",
@@ -625,6 +626,9 @@
     },
     "server": {
       "summary": "Ce serveur de gestion et votre session."
+    },
+    "setup": {
+      "summary": "Créez un locataire, son premier utilisateur, un identifiant pour les applications et un premier conteneur, étape par étape. Relancez-le quand vous le souhaitez."
     }
   },
   "home": {
@@ -653,7 +657,8 @@
       "addUser": "Ajouter un utilisateur",
       "addCredential": "Créer un identifiant",
       "inspectFailures": "Inspecter les refus d'accès",
-      "openExplorer": "Ouvrir l'Explorateur d'API"
+      "openExplorer": "Ouvrir l'Explorateur d'API",
+      "setup": "Lancer l'assistant de configuration"
     },
     "externalTitle": "Services externes",
     "externalHelp": "Outils qui fonctionnent aux côtés de Warden.",
@@ -784,5 +789,64 @@
     "unavailableTitle": "Plan de données indisponible",
     "unreachable": "Le plan de données REST de Warden à {{url}} n'a pas répondu. Vérifiez l'URL du plan de données sur la page de connexion et que Warden atteint un nœud PepperX.",
     "failed": "Le plan de données REST de Warden à {{url}} a répondu {{status}} : {{message}}"
+  },
+  "setup": {
+    "progress": "Progression de la configuration",
+    "steps": {
+      "tenant": "Locataire",
+      "user": "Premier utilisateur",
+      "credential": "Identifiant",
+      "container": "Premier conteneur",
+      "done": "Terminé"
+    },
+    "help": {
+      "tenant": "Tout le reste est créé dans ce locataire.",
+      "user": "Une personne qui se connecte à Warden et possède des identifiants. Faites-en un administrateur du locataire pour qu'elle puisse le gérer.",
+      "credential": "Une clé d'accès et une clé secrète que les applications utilisent pour appeler PepperX via Warden. La clé secrète n'est affichée qu'une fois.",
+      "container": "Un conteneur contient des objets. Il est créé sur un nœud PepperX via le plan de données de Warden.",
+      "done": "Voici ce que l'assistant a créé. Les étapes ignorées peuvent être faites depuis leurs pages à tout moment."
+    },
+    "tenantNew": "Créer un nouveau locataire",
+    "tenantExisting": "Utiliser le locataire sélectionné, {{name}}",
+    "tenantNoneSelected": "Utiliser le locataire sélectionné (choisissez-en d'abord un dans la barre supérieure)",
+    "tenantOwn": "Vous configurez votre locataire, {{name}}.",
+    "createTenant": "Créer le locataire",
+    "continue": "Continuer",
+    "createUser": "Créer l'utilisateur",
+    "createCredential": "Créer l'identifiant",
+    "createContainer": "Créer le conteneur",
+    "skip": "Ignorer",
+    "back": "Retour",
+    "skipped": "Ignoré",
+    "again": "Relancer",
+    "openContainer": "Ouvrir le conteneur",
+    "goHome": "Aller à l'accueil",
+    "failed": "L'étape a échoué.",
+    "noDataPlane": "Les conteneurs sont créés via le plan de données de Warden, et aucune URL de plan de données n'est configurée. Définissez-la sur la page de connexion, ou ignorez cette étape."
+  },
+  "tour": {
+    "take": "Faire la visite",
+    "progress": "Étape {{step}} sur {{total}}",
+    "end": "Terminer la visite",
+    "back": "Retour",
+    "next": "Suivant",
+    "done": "Terminé",
+    "welcomeTitle": "Bienvenue dans Warden",
+    "welcome": "Warden se place devant PepperX. Il authentifie les personnes et les applications, décide de ce que chacune peut faire dans quel locataire et enregistre chaque requête. Cette visite montre où se trouve chaque chose.",
+    "serverTitle": "Le serveur",
+    "server": "Le Warden auquel vous êtes connecté, avec son état. Le point devient rouge quand Warden ne répond plus ; la page Serveur donne les détails.",
+    "tenantTitle": "Le locataire",
+    "tenant": "Les pages propres à un locataire (utilisateurs, identifiants, rôles, conteneurs, objets) affichent le locataire choisi ici. Les administrateurs système peuvent changer de locataire ; les autres restent dans le leur.",
+    "groups": {
+      "start": "L'accueil résume le trafic et les refus récents. L'assistant de configuration guide la création d'un premier locataire, utilisateur, identifiant et conteneur.",
+      "data": "Les pages PepperX : conteneurs, objets, téléversements, recherche et requête, pour le locataire sélectionné, via le plan de données de Warden.",
+      "provision": "Qui existe : locataires, comptes, administrateurs, utilisateurs, identifiants et le registre des conteneurs qui relie les conteneurs des locataires à PepperX.",
+      "govern": "Ce que chacun peut faire : rôles, autorisations, attributions, autorisations effectives de tout principal, sessions et journal d'audit.",
+      "observe": "Ce qui s'est passé : chaque requête traitée par Warden, avec sa décision, et un explorateur pour appeler directement l'API de gestion.",
+      "system": "Warden lui-même : ses paramètres, les nœuds PepperX derrière lui, ainsi que la version et l'état du serveur."
+    },
+    "finishTitle": "Fin de la visite",
+    "finish": "Vous pouvez la relancer à tout moment depuis l'accueil.",
+    "finishSetup": "Vous pouvez la relancer à tout moment depuis l'accueil. Pour provisionner un locataire de bout en bout, ouvrez l'assistant de configuration."
   }
 }

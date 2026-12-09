@@ -30,6 +30,7 @@ import PendingView from './warden/views/PendingView.jsx';
 import RequestHistoryView from './warden/views/RequestHistoryView.jsx';
 import ServerInfoView from './warden/views/ServerInfoView.jsx';
 import SettingsView from './warden/views/SettingsView.jsx';
+import SetupView from './warden/views/SetupView.jsx';
 import {
   AccountsView,
   AdministratorsView,
@@ -53,6 +54,7 @@ const DataObjects = dataPlanePage(ObjectsView);
 /** The page for each navigation item; items without one render `PendingView`. */
 export const PAGES = {
   home: HomeView,
+  setup: SetupView,
   containers: DataContainers,
   objects: DataObjects,
   uploads: dataPlanePage(UploadsView),
