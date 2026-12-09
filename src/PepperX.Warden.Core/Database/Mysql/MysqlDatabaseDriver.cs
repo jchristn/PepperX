@@ -82,6 +82,8 @@ namespace PepperX.Warden.Core.Database.Mysql
             Leases = new MysqlLeaseMethods(this);
             AuditRecords = new MysqlAuditRecordMethods(this);
             RequestHistory = new MysqlRequestHistoryMethods(this);
+            Containers = new MysqlFrontendContainerMethods(this);
+            ContainerRespIndexes = new MysqlContainerRespIndexMethods(this);
         }
 
         /// <inheritdoc />

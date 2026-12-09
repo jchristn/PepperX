@@ -72,6 +72,8 @@ namespace PepperX.Warden.Core.Database.SqlServer
             Leases = new SqlServerLeaseMethods(this);
             AuditRecords = new SqlServerAuditRecordMethods(this);
             RequestHistory = new SqlServerRequestHistoryMethods(this);
+            Containers = new SqlServerFrontendContainerMethods(this);
+            ContainerRespIndexes = new SqlServerContainerRespIndexMethods(this);
         }
 
         /// <inheritdoc />

@@ -73,6 +73,8 @@ namespace PepperX.Warden.Core.Database.Postgresql
             Leases = new PostgresqlLeaseMethods(this);
             AuditRecords = new PostgresqlAuditRecordMethods(this);
             RequestHistory = new PostgresqlRequestHistoryMethods(this);
+            Containers = new PostgresqlFrontendContainerMethods(this);
+            ContainerRespIndexes = new PostgresqlContainerRespIndexMethods(this);
         }
 
         /// <inheritdoc />

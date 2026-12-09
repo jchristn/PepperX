@@ -1,0 +1,93 @@
+namespace PepperX.Warden.Core.Database.Sqlite.Queries
+{
+    /// <summary>
+    /// SQLite SQL for <c>containers</c>. Parameters are named after columns.
+    /// </summary>
+    public static class SqliteFrontendContainerQueries
+    {
+        /// <summary>
+        /// Every column, in model order.
+        /// </summary>
+        public const string Columns = "guid, tenantguid, name, backendname, createdbyguid, state, active, createdutc, lastupdateutc";
+
+        /// <summary>
+        /// Insert.
+        /// </summary>
+        public const string Insert = "INSERT INTO containers (guid, tenantguid, name, backendname, createdbyguid, state, active, createdutc, lastupdateutc) VALUES (@guid, @tenantguid, @name, @backendname, @createdbyguid, @state, @active, @createdutc, @lastupdateutc)";
+
+        /// <summary>
+        /// Read by ID within a tenant.
+        /// </summary>
+        public const string Select = "SELECT guid, tenantguid, name, backendname, createdbyguid, state, active, createdutc, lastupdateutc FROM containers WHERE tenantguid = @tenantguid AND guid = @guid";
+
+        /// <summary>
+        /// Read by frontend name within a tenant.
+        /// </summary>
+        public const string SelectByName = "SELECT guid, tenantguid, name, backendname, createdbyguid, state, active, createdutc, lastupdateutc FROM containers WHERE tenantguid = @tenantguid AND name = @name";
+
+        /// <summary>
+        /// Read by backend name in any tenant.
+        /// </summary>
+        public const string SelectByBackendName = "SELECT guid, tenantguid, name, backendname, createdbyguid, state, active, createdutc, lastupdateutc FROM containers WHERE backendname = @backendname";
+
+        /// <summary>
+        /// Read by several backend names; <c>{0}</c> is the parameter list.
+        /// </summary>
+        public const string SelectByBackendNames = "SELECT guid, tenantguid, name, backendname, createdbyguid, state, active, createdutc, lastupdateutc FROM containers WHERE backendname IN ({0})";
+
+        /// <summary>
+        /// Compare-and-set the state; reports the row it changed.
+        /// </summary>
+        public const string Transition = "UPDATE containers SET state = @tostate, lastupdateutc = @now WHERE tenantguid = @tenantguid AND guid = @guid AND state = @fromstate RETURNING guid";
+
+        /// <summary>
+        /// Replace the backend name of a provisioning record; reports the row it changed.
+        /// </summary>
+        public const string ChangeBackendName = "UPDATE containers SET backendname = @backendname, lastupdateutc = @now WHERE tenantguid = @tenantguid AND guid = @guid AND state = @state RETURNING guid";
+
+        /// <summary>
+        /// Delete a container's RESP index mappings.
+        /// </summary>
+        public const string DeleteRespIndexes = "DELETE FROM containerrespindexes WHERE tenantguid = @tenantguid AND containerguid = @guid";
+
+        /// <summary>
+        /// Delete a container's RESP index mappings when the container is in a state.
+        /// </summary>
+        public const string DeleteRespIndexesInState = "DELETE FROM containerrespindexes WHERE tenantguid = @tenantguid AND containerguid = @guid AND EXISTS (SELECT 1 FROM containers WHERE tenantguid = @tenantguid AND guid = @guid AND state = @state)";
+
+        /// <summary>
+        /// Delete; reports the row it deleted.
+        /// </summary>
+        public const string Delete = "DELETE FROM containers WHERE tenantguid = @tenantguid AND guid = @guid RETURNING guid";
+
+        /// <summary>
+        /// Delete when in a state; reports the row it deleted.
+        /// </summary>
+        public const string DeleteInState = "DELETE FROM containers WHERE tenantguid = @tenantguid AND guid = @guid AND state = @state RETURNING guid";
+
+        /// <summary>
+        /// Records not active, last updated before a time, oldest first.
+        /// </summary>
+        public const string ListPending = "SELECT guid, tenantguid, name, backendname, createdbyguid, state, active, createdutc, lastupdateutc FROM containers WHERE state <> @active AND lastupdateutc < @before ORDER BY lastupdateutc, id LIMIT @take OFFSET @skip";
+
+        /// <summary>
+        /// First page of every record by ID.
+        /// </summary>
+        public const string ListFirstPage = "SELECT guid, tenantguid, name, backendname, createdbyguid, state, active, createdutc, lastupdateutc FROM containers ORDER BY guid LIMIT @take OFFSET @skip";
+
+        /// <summary>
+        /// Next page of every record by ID.
+        /// </summary>
+        public const string ListPageAfter = "SELECT guid, tenantguid, name, backendname, createdbyguid, state, active, createdutc, lastupdateutc FROM containers WHERE guid > @after ORDER BY guid LIMIT @take OFFSET @skip";
+
+        /// <summary>
+        /// Count records by state.
+        /// </summary>
+        public const string CountByState = "SELECT state, COUNT(*) AS c FROM containers GROUP BY state";
+
+        /// <summary>
+        /// Paging clause for enumerations.
+        /// </summary>
+        public const string Paging = "LIMIT @take OFFSET @skip";
+    }
+}
