@@ -91,8 +91,9 @@ namespace PepperX.Warden.Server
         public RequestHistoryRecorder? RequestHistory { get; private set; } = null;
 
         /// <summary>
-        /// The container namespace as the S3 surface sees it (W9, backed by W7). Set before <see cref="RunAsync"/>; when
-        /// null the S3 surface stays closed (503, fails closed) because buckets cannot be resolved.
+        /// The container namespace as the S3 surface sees it (W9, backed by W7). When null at <see cref="RunAsync"/>,
+        /// it is set to a <see cref="NamespaceS3ContainerResolver"/> over <see cref="Namespace"/>; set it before then
+        /// only to replace the namespace (tests).
         /// </summary>
         public IS3ContainerResolver? S3Containers { get; set; } = null;
 
@@ -109,9 +110,10 @@ namespace PepperX.Warden.Server
         public RestDecisionHandler? Rest { get; private set; } = null;
 
         /// <summary>
-        /// Resolves RESP container selection (<c>SELECT n</c>, <c>PEPPERX.SELECT name</c>) for tenants (W12.4). Set
-        /// before <see cref="RunAsync"/>; null uses <see cref="UnavailableRespContainerResolver"/>, which resolves
-        /// nothing, so tenant container commands are refused until the container namespace (W7) is wired.
+        /// Resolves RESP container selection (<c>SELECT n</c>, <c>PEPPERX.SELECT name</c>) for tenants (W12.4). When null
+        /// at <see cref="RunAsync"/>, it is set to a <see cref="NamespaceRespContainerResolver"/> over
+        /// <see cref="Provisioning"/> and <see cref="RespIndexes"/>; set it before then only to replace the namespace
+        /// (tests).
         /// </summary>
         public IRespContainerResolver? RespContainerResolver { get; set; } = null;
 
@@ -243,6 +245,7 @@ namespace PepperX.Warden.Server
             _Resolver = new EffectivePermissionResolver(Database, authorizationOptions, _AuthzMonitor, new AuthorizationCache(authorizationOptions.CacheMaxEntries));
             Authorization = new AuthorizationEvaluator(_Resolver, Audit != null ? new AuditAuthorizationSink(Audit) : null, _Logging);
             StartNamespace(Database, Authorization);
+            UseNamespaceResolvers(Authorization);
 
             StartManagement();
             if (SwitchboardSettingsBuilder.AnyEnabled(_Settings))
@@ -423,6 +426,15 @@ namespace PepperX.Warden.Server
             }
 
             Reconciler.Start();
+        }
+
+        private void UseNamespaceResolvers(AuthorizationEvaluator authorization)
+        {
+            if (S3Containers == null && Namespace != null) S3Containers = new NamespaceS3ContainerResolver(Namespace);
+            if (RespContainerResolver == null && Provisioning != null && RespIndexes != null)
+            {
+                RespContainerResolver = new NamespaceRespContainerResolver(Provisioning, RespIndexes, authorization);
+            }
         }
 
         private void StopNamespace()
