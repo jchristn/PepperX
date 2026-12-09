@@ -1593,6 +1593,9 @@ Status: Not started · Depends on: none
 
 - [ ] PF0.1 **[HUMAN]** Provision the reference environment (comparison section 4.3) and check the network baseline.
       R1 so far is a dev-profile run on Docker Desktop.
+      Decided by the user, 2026-12-09: until it is provisioned, the PF items with no PF0 dependency (PF3, PF5 to PF9,
+      PF15, PF17) proceed on the development machine with local before-and-after measurements; PF0-dependent items
+      wait.
 - [ ] PF0.2 Run `bench/memtier.sh` against both servers (comparison rule 5, P0-6) and record where memtier and
       `Test.Performance` disagree.
 - [ ] PF0.3 Re-run S1 on the reference environment; run S2 (Redis with io-threads) and fill R2.
@@ -1705,7 +1708,8 @@ Log:
 
 Status: Not started · Depends on: none
 
-- [ ] PF9.1 **[HUMAN]** Align per-key overhead with Redis's or document the difference.
+- [x] PF9.1 **[HUMAN]** Align per-key overhead with Redis's or document the difference. Decided by the user,
+      2026-12-09: document it; PepperX keeps its own accounting.
 - [ ] PF9.2 Implement the choice.
 
 Acceptance criteria: `cache-eviction` hit rate within 3 points of Redis at the same limit, or the difference
@@ -1778,6 +1782,7 @@ Status: Not started · Depends on: none
 - [ ] PF15.1 **[HUMAN]** (2026-12-09: deferred by the maintainer) G-C1 Lua scripting and functions: build a restricted `EVAL` with a sandboxed interpreter,
       or document as permanent. The most frequent reason people cannot switch.
 - [ ] PF15.2 **[HUMAN]** G-C2 Persistence for Memory mode: snapshot on an interval, or keep "use Durable mode".
+      Decided by the user, 2026-12-09: keep "use Durable mode"; document Memory mode as volatile by design.
 - [ ] PF15.3 G-C3 Redis Cluster protocol: document the client settings for clients that default to cluster mode
       (default: not built; Durable mode's multi-node design is the answer).
 - [ ] PF15.4 G-C4 `WAIT` and replication: document why they do not apply to the shared-storage design.
@@ -1813,8 +1818,9 @@ upstream lets every server built on it, not only PepperX, have a faster RESP int
 
 - [ ] PF17.1 Keep `~/Code/RedisRespServer/REDIS_RESP_SERVER_IMPROVEMENTS.md` current (D15): its Status table, a new
       item for each new finding, and a dated Log row.
-- [ ] PF17.2 **[HUMAN]** Decide whether to turn the document into an actionable plan in that repository and who
-      implements it; its version change needs the maintainer's approval.
+- [x] PF17.2 **[HUMAN]** Decide whether to turn the document into an actionable plan in that repository and who
+      implements it; its version change needs the maintainer's approval. Decided by the user, 2026-12-09: findings
+      only for now; no plan or changes in RedisRespServer; revisit after Warden ships.
 - [ ] PF17.3 When a RedisRespServer release carries items 1 to 8, evaluate moving PepperX back to the package (and
       P4's shared parser with it) with an S1 A/B run; move only if no workload regresses.
 
