@@ -11,8 +11,9 @@ namespace PepperX.Warden.Server
     using PepperX.Warden.Core.Security;
     using PepperX.Warden.Core.Services;
     using PepperX.Warden.Core.SharedState;
-    using PepperX.Warden.Server.DataPlane;
     using PepperX.Warden.Core.Telemetry;
+    using PepperX.Warden.Server.DataPlane;
+    using PepperX.Warden.Server.DataPlane.Resp;
     using PepperX.Warden.Server.Routes;
     using PepperX.Warden.Server.Security;
     using PepperX.Warden.Server.Serialization;
@@ -84,6 +85,30 @@ namespace PepperX.Warden.Server
         /// <c>RecordTcpSessionCompleted</c>.
         /// </summary>
         public RequestHistoryRecorder? RequestHistory { get; private set; } = null;
+
+        /// <summary>
+        /// Resolves RESP container selection (<c>SELECT n</c>, <c>PEPPERX.SELECT name</c>) for tenants (W12.4). Set
+        /// before <see cref="RunAsync"/>; null uses <see cref="UnavailableRespContainerResolver"/>, which resolves
+        /// nothing, so tenant container commands are refused until the container namespace (W7) is wired.
+        /// </summary>
+        public IRespContainerResolver? RespContainerResolver { get; set; } = null;
+
+        /// <summary>
+        /// The RESP data plane's session handler factory (W12), created by <see cref="RunAsync"/> when the RESP
+        /// listener is enabled. Null before then.
+        /// </summary>
+        public RespSessionHandlerFactory? RespSessions { get; private set; } = null;
+
+        /// <summary>
+        /// The authorization version monitor (W5.8), created by <see cref="RunAsync"/>. Null before then.
+        /// </summary>
+        public AuthzVersionMonitor? AuthorizationVersions
+        {
+            get
+            {
+                return _AuthzMonitor;
+            }
+        }
 
         /// <summary>
         /// Raised once the management listener accepts requests. Used by tests and the bootstrapper.
@@ -169,6 +194,16 @@ namespace PepperX.Warden.Server
                 SwitchboardHost host = new SwitchboardHost(_Settings, _Logging, new DataPlaneGate(new TokenApi(Authentication, _Resolver), _HealthRoutes));
                 host.RequestCompleted = summary => RequestHistory?.RecordRequestCompleted(summary, DataPlaneIds.ProtocolOf(summary.ListenerId));
                 host.TcpSessionCompleted = summary => RequestHistory?.RecordTcpSessionCompleted(summary, DataPlaneIds.ProtocolOf(summary.ListenerId));
+                if (_Settings.DataPlane.Resp.Enabled)
+                {
+                    RespSessionOptions respOptions = new RespSessionOptions();
+                    respOptions.DatabasesPerTenant = _Settings.Namespace.RespDatabasesPerTenant;
+                    respOptions.IsTls = _Settings.DataPlane.Resp.Ssl;
+                    respOptions.ListenerPort = _Settings.DataPlane.Resp.Port;
+                    RespSessions = new RespSessionHandlerFactory(Authentication, Authorization, RespContainerResolver, respOptions, Audit, _AuthzMonitor, _Logging);
+                    host.RegisterTcpHandler(DataPlaneIds.RespHandler, RespSessions);
+                }
+
                 await host.StartAsync(token).ConfigureAwait(false);
                 DataPlane = host;
                 Readiness.Add(host);
@@ -197,6 +232,7 @@ namespace PepperX.Warden.Server
             if (_Disposed) return;
             _Disposed = true;
             DataPlane?.Dispose();
+            RespSessions?.Dispose();
             SharedStore?.Dispose();
             StopManagement();
             _NodeCheck.Dispose();
@@ -245,6 +281,7 @@ namespace PepperX.Warden.Server
             }
 
             if (DataPlane != null) await DataPlane.StopAsync().ConfigureAwait(false);
+            RespSessions?.Dispose();
             StopManagement();
             _AuthzMonitor?.Dispose();
             _AuthzChannel?.Dispose();

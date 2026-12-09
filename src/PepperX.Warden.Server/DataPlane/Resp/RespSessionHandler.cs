@@ -1,0 +1,1676 @@
+namespace PepperX.Warden.Server.DataPlane.Resp
+{
+    using System;
+    using System.Collections.Generic;
+    using System.IO;
+    using System.Text;
+    using System.Threading;
+    using System.Threading.Tasks;
+    using PepperX.Core.DataTypes;
+    using PepperX.Core.Enums;
+    using PepperX.Core.Resp;
+    using PepperX.Warden.Core.Enums;
+    using PepperX.Warden.Core.Security;
+    using PepperX.Warden.Core.Services;
+    using PepperX.Warden.Core.Telemetry;
+    using Switchboard.Core.Tcp;
+
+    /// <summary>
+    /// Serves one RESP connection (W12): answers <c>AUTH</c>, <c>HELLO</c>, <c>PING</c>, <c>QUIT</c>, and <c>RESET</c>
+    /// before authentication and refuses everything else with <c>-NOAUTH</c>; authenticates with W4 (Q8); dials one
+    /// node connection after authentication; then parses (P4), classifies (P3), and authorizes (W5) every command,
+    /// rewrites container selection (<c>SELECT n</c> to <c>PEPPERX.SELECT &lt;backend&gt;</c>, P1) and pub/sub names
+    /// (a per-tenant prefix both ways), answers node-wide commands for tenants itself (D16), and relays replies in
+    /// client order with its own replies interleaved. Denials are <c>-NOPERM</c> and audited. Authorization changes
+    /// recheck the session and close it with an error when it is no longer valid (W12.7).
+    /// <para>
+    /// Two tasks run per connection: the client loop (reads, decides, writes to the node) and the node loop (reads
+    /// replies, writes to the client). The reply order queue and the client output buffer are shared under one lock;
+    /// client writes are serialized by a gate. Created per connection by <see cref="RespSessionHandlerFactory"/>.
+    /// </para>
+    /// </summary>
+    public sealed class RespSessionHandler : ITcpSessionHandler
+    {
+        /// <summary>
+        /// The authenticated tenant, or null before authentication and for a system administrator with no tenant.
+        /// </summary>
+        public string? TenantId
+        {
+            get
+            {
+                return _Context?.TenantId;
+            }
+        }
+
+        private const string _Header = "[RespSessionHandler] ";
+        private const int _Channels = 0;
+        private const int _Patterns = 1;
+        private const int _Shards = 2;
+
+        private static readonly byte[] _Ok = Encoding.ASCII.GetBytes("+OK\r\n");
+        private static readonly byte[] _Pong = Encoding.ASCII.GetBytes("+PONG\r\n");
+        private static readonly byte[] _ResetReply = Encoding.ASCII.GetBytes("+RESET\r\n");
+        private static readonly byte[] _NoAuth = RespWire.Error("NOAUTH Authentication required.");
+        private static readonly byte[] _HelloNoAuth = RespWire.Error("NOAUTH HELLO must be called with the client already authenticated, otherwise the HELLO <proto> AUTH <user> <pass> option can be used to authenticate the client and select the RESP protocol version at the same time");
+        private static readonly byte[] _ExecAbort = RespWire.Error("EXECABORT Transaction discarded because of previous errors.");
+        private static readonly byte[] _NotInMulti = RespWire.Error("ERR Command not allowed inside a transaction through Warden");
+        private static readonly byte[] _WrongPass = RespWire.Error("WRONGPASS invalid username-password pair or user is disabled.");
+        private static readonly byte[] _NoContainer = RespWire.Error("NOPERM no container is selected on this connection; SELECT a database first");
+        private static readonly byte[] _HelloCommand = Encoding.ASCII.GetBytes("HELLO");
+        private static readonly byte[] _SetNameOption = Encoding.ASCII.GetBytes("SETNAME");
+        private static readonly byte[] _PubSubCommand = Encoding.ASCII.GetBytes("PUBSUB");
+        private static readonly byte[] _Star = Encoding.ASCII.GetBytes("*");
+        private static readonly byte[] _MultiName = Encoding.ASCII.GetBytes("MULTI");
+        private static readonly OperationScope _TransactionScope = new OperationScope("Resp:MULTI", ResourceTypeEnum.Object, OperationTypeEnum.Update, OperationGateEnum.Authorized, false, false, "container", true);
+
+        private readonly RespSessionHandlerFactory _Owner;
+        private readonly TcpSessionContext _Session;
+        private readonly string _ConnectionTag;
+        private readonly object _Lock = new object();
+        private readonly RespReplyQueue _Replies = new RespReplyQueue();
+        private readonly SemaphoreSlim _ClientWriteGate = new SemaphoreSlim(1, 1);
+        private readonly RespOutputBuffer _BackendOut = new RespOutputBuffer();
+        private readonly HashSet<OperationScope> _Permits = new HashSet<OperationScope>(ReferenceEqualityComparer.Instance);
+        private readonly HashSet<string>[] _Projected = new HashSet<string>[] { new HashSet<string>(StringComparer.Ordinal), new HashSet<string>(StringComparer.Ordinal), new HashSet<string>(StringComparer.Ordinal) };
+        private readonly DateTime _ConnectedUtc = DateTime.UtcNow;
+
+        private RespOutputBuffer _Out = new RespOutputBuffer();
+        private RespOutputBuffer _Spare = new RespOutputBuffer();
+        private RequestHistoryState _History = new RequestHistoryState();
+        private CancellationTokenSource? _Closing = null;
+        private TcpOriginConnection? _Origin = null;
+        private Task? _BackendTask = null;
+        private TaskCompletionSource? _IdleWaiter = null;
+        private volatile RequestContext? _Context = null;
+        private volatile AuthenticationRequest? _AuthRequest = null;
+        private volatile bool _IsSystemAdmin = false;
+        private volatile bool _Detaching = false;
+        private volatile bool _Draining = false;
+        private RespChannelPrefix? _Prefix = null;
+        private RespContainerTarget? _Target = null;
+        private int _SelectedIndex = 0;
+        private int _AuthzEpoch = 0;
+        private int _PermitEpoch = 0;
+        private int _Rechecking = 0;
+        private volatile bool _RecheckAgain = false;
+        private bool _ClientResp3 = false;
+        private bool _Resp3 = false;
+        private bool _InMulti = false;
+        private bool _MultiDirty = false;
+        private bool _Denied = false;
+        private long _ChannelSubscriptions = 0;
+        private long _ShardSubscriptions = 0;
+        private long _BackendClientId = 0;
+        private long _CommandCount = 0;
+        private DateTime _LastCommandUtc = DateTime.UtcNow;
+        private byte[] _LastCommand = Array.Empty<byte>();
+        private string _ClientName = String.Empty;
+        private string _LibraryName = String.Empty;
+        private string _LibraryVersion = String.Empty;
+
+        internal RespSessionHandler(RespSessionHandlerFactory owner, TcpSessionContext session)
+        {
+            _Owner = owner;
+            _Session = session;
+            _ConnectionTag = "resp-" + session.ConnectionId.ToString("N");
+        }
+
+        /// <inheritdoc />
+        public async Task RunAsync(TcpSessionContext context, CancellationToken token)
+        {
+            _History.FrontendPath = "/resp";
+            _Session.State = _History;
+            WardenTelemetry.ConnectionOpened(ProtocolEnum.Resp);
+            CancellationTokenSource closing = CancellationTokenSource.CreateLinkedTokenSource(token);
+            _Closing = closing;
+            CancellationTokenRegistration drain = _Session.DrainToken.Register(OnDrain);
+            try
+            {
+                await ClientLoopAsync(closing.Token).ConfigureAwait(false);
+            }
+            catch (OperationCanceledException)
+            {
+            }
+            catch (IOException)
+            {
+            }
+            catch (ObjectDisposedException)
+            {
+            }
+            catch (Exception e)
+            {
+                _Owner.Logging?.Warn(_Header + _ConnectionTag + " failed: " + e.GetType().Name + ": " + e.Message);
+            }
+            finally
+            {
+                drain.Dispose();
+                _Owner.Untrack(this);
+                Cancel();
+                await DetachBackendAsync().ConfigureAwait(false);
+                WardenTelemetry.ConnectionClosed(ProtocolEnum.Resp);
+                closing.Dispose();
+            }
+        }
+
+        /// <summary>
+        /// An authorization version this session depends on moved: drop cached permits and recheck the session's
+        /// credentials in the background, closing the connection with an error reply when they no longer authenticate.
+        /// Thread-safe; called by <see cref="RespSessionHandlerFactory"/>.
+        /// </summary>
+        public void AuthorizationChanged()
+        {
+            Interlocked.Increment(ref _AuthzEpoch);
+            if (_AuthRequest == null) return;
+            if (Interlocked.Exchange(ref _Rechecking, 1) == 1)
+            {
+                _RecheckAgain = true;
+                return;
+            }
+
+            _ = Task.Run(RecheckAsync);
+        }
+
+        #region Client-Loop
+
+        private async Task ClientLoopAsync(CancellationToken token)
+        {
+            byte[] buffer = new byte[16384];
+            int filled = 0;
+            long needed = 0;
+            while (true)
+            {
+                if (filled == buffer.Length || needed > buffer.Length)
+                {
+                    long size = Math.Max(needed, (long)buffer.Length * 2);
+                    if (size > _Owner.Options.MaxRequestBytes)
+                    {
+                        EnqueueLocal(RespWire.Error("ERR Protocol error: request is larger than this server accepts"));
+                        await WaitIdleAsync(token).ConfigureAwait(false);
+                        await FlushClientAsync(token).ConfigureAwait(false);
+                        return;
+                    }
+
+                    byte[] grown = new byte[size];
+                    Buffer.BlockCopy(buffer, 0, grown, 0, filled);
+                    buffer = grown;
+                }
+
+                int read = await _Session.ClientStream.ReadAsync(buffer.AsMemory(filled, buffer.Length - filled), token).ConfigureAwait(false);
+                if (read == 0) return;
+                filled += read;
+                needed = 0;
+                int offset = 0;
+                bool keep = true;
+                while (offset < filled)
+                {
+                    List<byte[]> args;
+                    int consumed;
+                    long need;
+                    string? error;
+                    RespParseStatusEnum status = RespRequestParser.TryParse(new ReadOnlySpan<byte>(buffer, offset, filled - offset), out args, out consumed, out need, out error);
+                    if (status == RespParseStatusEnum.Incomplete)
+                    {
+                        needed = need;
+                        break;
+                    }
+
+                    if (status == RespParseStatusEnum.Error)
+                    {
+                        EnqueueLocal(RespWire.Error("ERR " + (error ?? "Protocol error")));
+                        keep = false;
+                        break;
+                    }
+
+                    ReadOnlyMemory<byte> raw = new ReadOnlyMemory<byte>(buffer, offset, consumed);
+                    offset += consumed;
+                    if (args.Count == 0) continue;
+                    keep = await HandleAsync(args, raw, token).ConfigureAwait(false);
+                    if (!keep) break;
+                }
+
+                if (offset > 0)
+                {
+                    Buffer.BlockCopy(buffer, offset, buffer, 0, filled - offset);
+                    filled -= offset;
+                }
+
+                await FlushBackendAsync(token).ConfigureAwait(false);
+                if (!keep)
+                {
+                    await WaitIdleAsync(token).ConfigureAwait(false);
+                    await FlushClientAsync(token).ConfigureAwait(false);
+                    return;
+                }
+
+                await FlushClientAsync(token).ConfigureAwait(false);
+                CheckDrain();
+            }
+        }
+
+        private async ValueTask<bool> HandleAsync(List<byte[]> args, ReadOnlyMemory<byte> raw, CancellationToken token)
+        {
+            _CommandCount++;
+            _LastCommandUtc = DateTime.UtcNow;
+            _LastCommand = args[0];
+            _Denied = false;
+            bool keep = _Context == null
+                ? await UnauthenticatedAsync(args, token).ConfigureAwait(false)
+                : await AuthenticatedAsync(args, raw, token).ConfigureAwait(false);
+            _History.CountCommand(_Denied);
+            return keep;
+        }
+
+        private async ValueTask<bool> UnauthenticatedAsync(List<byte[]> args, CancellationToken token)
+        {
+            byte[] name = args[0];
+            if (RespAscii.Is(name, "auth")) return await AuthCommandAsync(args, token).ConfigureAwait(false);
+            if (RespAscii.Is(name, "hello")) return await HelloAsync(args, token).ConfigureAwait(false);
+            if (RespAscii.Is(name, "ping"))
+            {
+                if (args.Count > 2) EnqueueLocal(WrongArity("ping"));
+                else if (args.Count == 2) EnqueueLocal(Bulk(args[1]));
+                else EnqueueLocal(_Pong);
+                return true;
+            }
+
+            if (RespAscii.Is(name, "quit"))
+            {
+                EnqueueLocal(_Ok);
+                return false;
+            }
+
+            if (RespAscii.Is(name, "reset"))
+            {
+                _ClientResp3 = false;
+                _Resp3 = false;
+                EnqueueLocal(_ResetReply);
+                return true;
+            }
+
+            _Denied = true;
+            WardenTelemetry.RecordRequest(ProtocolEnum.Resp, RequestOutcomeEnum.Unauthenticated);
+            EnqueueLocal(_NoAuth);
+            return true;
+        }
+
+        private async ValueTask<bool> AuthenticatedAsync(List<byte[]> args, ReadOnlyMemory<byte> raw, CancellationToken token)
+        {
+            byte[] name = args[0];
+            if (RespAscii.Is(name, "quit"))
+            {
+                EnqueueLocal(_Ok);
+                return false;
+            }
+
+            if (RespAscii.Is(name, "reset"))
+            {
+                await ResetAsync(token).ConfigureAwait(false);
+                return true;
+            }
+
+            if (_InMulti && RefusedInMulti(args))
+            {
+                _MultiDirty = true;
+                EnqueueLocal(_NotInMulti);
+                return true;
+            }
+
+            if (RespAscii.Is(name, "auth")) return await AuthCommandAsync(args, token).ConfigureAwait(false);
+            if (RespAscii.Is(name, "hello")) return await HelloAsync(args, token).ConfigureAwait(false);
+            if (RespAscii.Is(name, "multi")) return await MultiAsync(raw, token).ConfigureAwait(false);
+            if (RespAscii.Is(name, "exec")) return Exec(raw);
+            if (RespAscii.Is(name, "discard"))
+            {
+                _InMulti = false;
+                _MultiDirty = false;
+                Forward(raw, RespReplyActionEnum.Relay, 1);
+                return true;
+            }
+
+            int kind = SubscribeKind(name);
+            if (kind >= 0) return await SubscribeAsync(kind, args, raw, token).ConfigureAwait(false);
+            kind = UnsubscribeKind(name);
+            if (kind >= 0) return Unsubscribe(kind, args, raw);
+
+            bool tenantMode = _Prefix != null;
+            if (tenantMode)
+            {
+                if (RespAscii.Is(name, "select")) return await SelectIndexAsync(args, token).ConfigureAwait(false);
+                if (RespAscii.Is(name, "pepperx.select")) return await SelectNameAsync(args, token).ConfigureAwait(false);
+                if (RespAscii.Is(name, "publish") || RespAscii.Is(name, "spublish")) return await PublishAsync(args, raw, token).ConfigureAwait(false);
+                if (RespAscii.Is(name, "pubsub")) return await PubSubAsync(args, raw, token).ConfigureAwait(false);
+                if (!_IsSystemAdmin)
+                {
+                    if (RespAscii.Is(name, "info"))
+                    {
+                        TenantInfo(args);
+                        return true;
+                    }
+
+                    if (RespAscii.Is(name, "config") && args.Count >= 2 && RespAscii.Is(args[1], "get"))
+                    {
+                        TenantConfigGet(args);
+                        return true;
+                    }
+
+                    if (RespAscii.Is(name, "client") && args.Count >= 2 && (RespAscii.Is(args[1], "list") || RespAscii.Is(args[1], "info")))
+                    {
+                        TenantClient(args);
+                        return true;
+                    }
+                }
+
+                if (RespAscii.Is(name, "copy") && HasDatabaseOption(args))
+                {
+                    DenyLocal(RespCommandClassifier.Classify(args), name, "COPY with DB", "NOPERM COPY ... DB is not available through Warden");
+                    return true;
+                }
+            }
+
+            if (RespAscii.Is(name, "client") && args.Count >= 3)
+            {
+                if (RespAscii.Is(args[1], "setname") && args.Count == 3) _ClientName = RespAscii.Text(args[2]);
+                else if (RespAscii.Is(args[1], "setinfo") && args.Count == 4 && RespAscii.Is(args[2], "lib-name")) _LibraryName = RespAscii.Text(args[3]);
+                else if (RespAscii.Is(args[1], "setinfo") && args.Count == 4 && RespAscii.Is(args[2], "lib-ver")) _LibraryVersion = RespAscii.Text(args[3]);
+            }
+
+            return await GenericAsync(args, raw, token).ConfigureAwait(false);
+        }
+
+        private async ValueTask<bool> GenericAsync(List<byte[]> args, ReadOnlyMemory<byte> raw, CancellationToken token)
+        {
+            OperationScope scope = RespCommandClassifier.Classify(args);
+            string? resourceId = null;
+            if (_Prefix != null && scope.ResourceParameter != null)
+            {
+                RespContainerTarget? target = _Target;
+                if (target == null)
+                {
+                    DenyLocal(scope, args[0], "no container selected", null);
+                    return true;
+                }
+
+                resourceId = target.ResourceId;
+            }
+
+            if (!await AuthorizeAsync(scope, resourceId, args[0], true, token).ConfigureAwait(false))
+            {
+                Denied(scope, args[0]);
+                return true;
+            }
+
+            Forward(raw, RespReplyActionEnum.Relay, 1);
+            return true;
+        }
+
+        #endregion
+
+        #region Authentication
+
+        private async ValueTask<bool> AuthCommandAsync(List<byte[]> args, CancellationToken token)
+        {
+            if (args.Count < 2 || args.Count > 3)
+            {
+                EnqueueLocal(WrongArity("auth"));
+                return true;
+            }
+
+            string? user = args.Count == 3 ? RespAscii.Text(args[1]) : null;
+            string password = RespAscii.Text(args.Count == 3 ? args[2] : args[1]);
+            byte[]? failure = await AuthenticateAsync(user, password, token).ConfigureAwait(false);
+            if (failure != null)
+            {
+                _Denied = true;
+                EnqueueLocal(failure);
+                return true;
+            }
+
+            if (_Origin == null && !await ConnectAsync(token).ConfigureAwait(false)) return false;
+            EnqueueLocal(_Ok);
+            return true;
+        }
+
+        private async ValueTask<bool> HelloAsync(List<byte[]> args, CancellationToken token)
+        {
+            int protocol = 0;
+            string? user = null;
+            string? password = null;
+            byte[]? setName = null;
+            if (args.Count > 1)
+            {
+                long version;
+                if (!RespAscii.TryParseInt64(args[1], out version))
+                {
+                    EnqueueLocal(RespWire.Error("ERR Protocol version is not an integer or out of range"));
+                    return true;
+                }
+
+                if (version < 2 || version > 3)
+                {
+                    EnqueueLocal(RespWire.Error("NOPROTO unsupported protocol version"));
+                    return true;
+                }
+
+                protocol = (int)version;
+                for (int i = 2; i < args.Count; i++)
+                {
+                    int remaining = args.Count - i - 1;
+                    if (RespAscii.Is(args[i], "auth") && remaining >= 2)
+                    {
+                        user = RespAscii.Text(args[i + 1]);
+                        password = RespAscii.Text(args[i + 2]);
+                        i += 2;
+                    }
+                    else if (RespAscii.Is(args[i], "setname") && remaining >= 1)
+                    {
+                        setName = args[i + 1];
+                        i += 1;
+                    }
+                    else
+                    {
+                        EnqueueLocal(RespWire.Error("ERR Syntax error in HELLO option '" + RespAscii.Text(args[i]) + "'"));
+                        return true;
+                    }
+                }
+            }
+
+            if (password != null)
+            {
+                byte[]? failure = await AuthenticateAsync(user, password, token).ConfigureAwait(false);
+                if (failure != null)
+                {
+                    _Denied = true;
+                    EnqueueLocal(failure);
+                    return true;
+                }
+
+                if (_Origin == null && !await ConnectAsync(token).ConfigureAwait(false)) return false;
+            }
+            else if (_Context == null)
+            {
+                _Denied = true;
+                EnqueueLocal(_HelloNoAuth);
+                return true;
+            }
+
+            List<byte[]> parts = new List<byte[]> { _HelloCommand };
+            if (protocol != 0) parts.Add(args[1]);
+            if (setName != null)
+            {
+                parts.Add(_SetNameOption);
+                parts.Add(setName);
+                _ClientName = RespAscii.Text(setName);
+            }
+
+            if (protocol != 0) _ClientResp3 = protocol == 3;
+            Enqueue(RespReplyActionEnum.Hello, 1, protocol);
+            RespWire.WriteCommand(_BackendOut, parts);
+            return true;
+        }
+
+        private async Task<byte[]?> AuthenticateAsync(string? user, string password, CancellationToken token)
+        {
+            AuthenticationRequest request = new AuthenticationRequest();
+            request.Protocol = ProtocolEnum.Resp;
+            request.Method = "AUTH";
+            request.Path = "/resp";
+            request.SourceIp = _Session.ClientEndPoint?.Address.ToString();
+            request.IsTls = _Owner.Options.IsTls;
+            Dictionary<string, string> headers = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+            if (user == null || String.Equals(user, "default", StringComparison.Ordinal))
+            {
+                headers["Authorization"] = "Bearer " + password;
+            }
+            else
+            {
+                headers["x-access-key"] = user;
+                headers["x-secret-key"] = password;
+            }
+
+            request.Headers = headers;
+            RequestContext context = NewContext("AUTH");
+            AuthenticationOutcome outcome = await _Owner.Authentication.AuthenticateAsync(request, context, token).ConfigureAwait(false);
+            if (!outcome.Continue || !context.IsAuthenticated)
+            {
+                WardenTelemetry.RecordRequest(ProtocolEnum.Resp, RequestOutcomeEnum.Unauthenticated);
+                if (outcome.StatusCode == 429) return RespWire.Error("WRONGPASS too many failed authentication attempts; try again later");
+                if (outcome.StatusCode == 400) return RespWire.Error("ERR " + (outcome.Message ?? "Invalid authentication request."));
+                return _WrongPass;
+            }
+
+            if (context.TenantId == null && !context.IsAdmin) return RespWire.Error("ERR the principal has no tenant");
+            RequestContext? current = _Context;
+            if (current != null && !String.Equals(current.TenantId, context.TenantId, StringComparison.Ordinal))
+            {
+                return RespWire.Error("ERR AUTH cannot change the tenant of a connection; open a new connection");
+            }
+
+            _Context = context;
+            _AuthRequest = request;
+            _IsSystemAdmin = context.IsAdmin;
+            if (current == null) _Prefix = context.TenantId != null ? new RespChannelPrefix(context.TenantId) : null;
+            RequestHistoryState history = _History;
+            history.TenantId = context.TenantId;
+            history.UserId = context.UserId;
+            history.PrincipalName = RequestHistoryState.PrincipalNameOf(context);
+            Interlocked.Increment(ref _AuthzEpoch);
+            _Owner.Track(this);
+            return null;
+        }
+
+        private async Task<bool> ConnectAsync(CancellationToken token)
+        {
+            TcpOriginConnection origin;
+            try
+            {
+                origin = await _Session.DialOriginAsync(token).ConfigureAwait(false);
+            }
+            catch (TcpOriginDialException e)
+            {
+                WardenTelemetry.RecordBackendCall("resp", "unavailable");
+                _Owner.Logging?.Warn(_Header + _ConnectionTag + " no node: " + e.Reason);
+                EnqueueLocal(RespWire.Error("ERR no PepperX node is available; try again later"));
+                return false;
+            }
+
+            WardenTelemetry.RecordBackendCall("resp", "connected");
+            _Origin = origin;
+            _BackendTask = Task.Run(() => BackendLoopAsync(origin, token));
+            if (_Prefix != null)
+            {
+                RespContainerTarget? target = await ResolveAsync(0, null, token).ConfigureAwait(false);
+                SetTarget(target, 0);
+                if (target != null) SendSelect(target, RespReplyActionEnum.Swallow);
+            }
+
+            Enqueue(RespReplyActionEnum.ClientId, 1, 0);
+            _BackendOut.Append("*2\r\n$6\r\nCLIENT\r\n$2\r\nID\r\n"u8);
+            return true;
+        }
+
+        private async Task RecheckAsync()
+        {
+            try
+            {
+                do
+                {
+                    _RecheckAgain = false;
+                    AuthenticationRequest? request = _AuthRequest;
+                    RequestContext? current = _Context;
+                    CancellationTokenSource? closing = _Closing;
+                    if (request == null || current == null || closing == null) return;
+                    RequestContext context = NewContext("AUTH");
+                    AuthenticationOutcome outcome = await _Owner.Authentication.AuthenticateAsync(request, context, closing.Token).ConfigureAwait(false);
+                    if (!outcome.Continue || !context.IsAuthenticated || !String.Equals(context.TenantId, current.TenantId, StringComparison.Ordinal))
+                    {
+                        if (ReferenceEquals(_AuthRequest, request)) await CloseWithErrorAsync("ERR Warden closed the connection: its session or credential is no longer valid").ConfigureAwait(false);
+                        return;
+                    }
+
+                    if (ReferenceEquals(_AuthRequest, request))
+                    {
+                        _Context = context;
+                        _IsSystemAdmin = context.IsAdmin;
+                    }
+                }
+                while (_RecheckAgain);
+            }
+            catch (OperationCanceledException)
+            {
+            }
+            catch (ObjectDisposedException)
+            {
+            }
+            catch (Exception e)
+            {
+                _Owner.Logging?.Warn(_Header + _ConnectionTag + " recheck failed: " + e.Message);
+            }
+            finally
+            {
+                Volatile.Write(ref _Rechecking, 0);
+            }
+        }
+
+        private async Task ResetAsync(CancellationToken token)
+        {
+            await FlushBackendAsync(token).ConfigureAwait(false);
+            await WaitIdleAsync(token).ConfigureAwait(false);
+            await DetachBackendAsync().ConfigureAwait(false);
+            _Owner.Untrack(this);
+            _Context = null;
+            _AuthRequest = null;
+            _IsSystemAdmin = false;
+            _Prefix = null;
+            _Target = null;
+            _SelectedIndex = 0;
+            _InMulti = false;
+            _MultiDirty = false;
+            _ClientResp3 = false;
+            _Resp3 = false;
+            _ClientName = String.Empty;
+            foreach (HashSet<string> set in _Projected) set.Clear();
+            Interlocked.Exchange(ref _ChannelSubscriptions, 0);
+            Interlocked.Exchange(ref _ShardSubscriptions, 0);
+            _Permits.Clear();
+            EnqueueLocal(_ResetReply);
+        }
+
+        #endregion
+
+        #region Authorization
+
+        private async ValueTask<bool> AuthorizeAsync(OperationScope scope, string? resourceId, byte[] name, bool cache, CancellationToken token)
+        {
+            int epoch = Volatile.Read(ref _AuthzEpoch);
+            if (epoch != _PermitEpoch)
+            {
+                _Permits.Clear();
+                _PermitEpoch = epoch;
+            }
+
+            if (cache && _Permits.Contains(scope)) return true;
+            RequestContext check = CheckContext(name);
+            AuthorizationDecision decision = await _Owner.Authorization.AuthorizeAsync(check, scope, resourceId, token).ConfigureAwait(false);
+            if (!decision.IsPermitted) return false;
+            if (cache && epoch == Volatile.Read(ref _AuthzEpoch)) _Permits.Add(scope);
+            return true;
+        }
+
+        private void Denied(OperationScope scope, byte[] name)
+        {
+            _Denied = true;
+            if (_InMulti) _MultiDirty = true;
+            WardenTelemetry.RecordRequest(ProtocolEnum.Resp, RequestOutcomeEnum.Denied);
+            string display = RespAscii.Display(name);
+            string message = scope.IsMapped
+                ? "NOPERM this principal has no permission to run '" + display + "' (" + scope.RequestType + " needs " + scope.RequiredPermission() + ")"
+                : "NOPERM '" + display + "' is not available through Warden";
+            EnqueueLocal(RespWire.Error(message));
+        }
+
+        private void DenyLocal(OperationScope scope, byte[] name, string reason, string? message)
+        {
+            RequestContext context = CheckContext(name);
+            context.RequestType = scope.RequestType;
+            context.Authorization.ResourceType = scope.ResourceType;
+            context.Authorization.OperationType = scope.OperationType;
+            context.Authorization.ResourceId = _Target?.ResourceId;
+            context.Authorization.Result = AuthorizationResultEnum.DeniedImplicit;
+            AuditService? audit = _Owner.Audit;
+            if (audit != null) _ = Task.Run(() => audit.RecordDenialAsync(context, reason, 403));
+            _Denied = true;
+            if (_InMulti) _MultiDirty = true;
+            WardenTelemetry.RecordRequest(ProtocolEnum.Resp, RequestOutcomeEnum.Denied);
+            EnqueueLocal(message == null ? _NoContainer : RespWire.Error(message));
+        }
+
+        private RequestContext NewContext(string method)
+        {
+            RequestContext context = new RequestContext();
+            context.Protocol = ProtocolEnum.Resp;
+            context.Method = method;
+            context.RawUrl = "/resp";
+            context.CorrelationId = _ConnectionTag;
+            context.SourceIp = _Session.ClientEndPoint?.Address.ToString();
+            return context;
+        }
+
+        private RequestContext CheckContext(byte[] name)
+        {
+            RequestContext? current = _Context;
+            RequestContext context = NewContext(RespAscii.Display(name));
+            if (current != null)
+            {
+                context.TenantId = current.TenantId;
+                context.Authentication = current.Authentication;
+                context.SourceIp = current.SourceIp;
+            }
+
+            return context;
+        }
+
+        #endregion
+
+        #region Containers
+
+        private async ValueTask<bool> SelectIndexAsync(List<byte[]> args, CancellationToken token)
+        {
+            if (args.Count != 2)
+            {
+                EnqueueLocal(WrongArity("select"));
+                return true;
+            }
+
+            long index;
+            if (!RespAscii.TryParseInt64(args[1], out index))
+            {
+                EnqueueLocal(RespWire.Error("ERR value is not an integer or out of range"));
+                return true;
+            }
+
+            if (index < 0 || index >= _Owner.Options.DatabasesPerTenant)
+            {
+                EnqueueLocal(RespWire.Error("ERR DB index is out of range"));
+                return true;
+            }
+
+            OperationScope scope = OperationScopeMap.RespServerCommands["select"];
+            RespContainerTarget? target = await ResolveAsync((int)index, null, token).ConfigureAwait(false);
+            if (target == null)
+            {
+                DenyLocal(scope, args[0], "database not available", "NOPERM this principal cannot use database " + index);
+                return true;
+            }
+
+            if (!await AuthorizeAsync(scope, target.ResourceId, args[0], false, token).ConfigureAwait(false))
+            {
+                Denied(scope, args[0]);
+                return true;
+            }
+
+            SetTarget(target, (int)index);
+            SendSelect(target, RespReplyActionEnum.Relay);
+            return true;
+        }
+
+        private async ValueTask<bool> SelectNameAsync(List<byte[]> args, CancellationToken token)
+        {
+            if (args.Count != 2)
+            {
+                EnqueueLocal(WrongArity("pepperx.select"));
+                return true;
+            }
+
+            OperationScope scope = OperationScopeMap.RespServerCommands["pepperx.select"];
+            RespContainerTarget? target = await ResolveAsync(-1, RespAscii.Text(args[1]), token).ConfigureAwait(false);
+            if (target == null)
+            {
+                DenyLocal(scope, args[0], "container not available", "NOPERM this principal cannot use that container");
+                return true;
+            }
+
+            if (!await AuthorizeAsync(scope, target.ResourceId, args[0], false, token).ConfigureAwait(false))
+            {
+                Denied(scope, args[0]);
+                return true;
+            }
+
+            SetTarget(target, -1);
+            SendSelect(target, RespReplyActionEnum.Relay);
+            return true;
+        }
+
+        private async Task<RespContainerTarget?> ResolveAsync(int index, string? name, CancellationToken token)
+        {
+            RequestContext? context = _Context;
+            if (context == null || context.TenantId == null) return null;
+            try
+            {
+                if (name != null) return await _Owner.Resolver.ResolveNameAsync(context, name, token).ConfigureAwait(false);
+                return await _Owner.Resolver.ResolveIndexAsync(context, index, token).ConfigureAwait(false);
+            }
+            catch (OperationCanceledException)
+            {
+                throw;
+            }
+            catch (Exception e)
+            {
+                _Owner.Logging?.Warn(_Header + _ConnectionTag + " container resolution failed: " + e.Message);
+                return null;
+            }
+        }
+
+        private void SetTarget(RespContainerTarget? target, int index)
+        {
+            _Target = target;
+            _SelectedIndex = index;
+            _Permits.Clear();
+        }
+
+        private void SendSelect(RespContainerTarget target, RespReplyActionEnum action)
+        {
+            Enqueue(action, 1, 0);
+            _BackendOut.Append("*2\r\n$14\r\nPEPPERX.SELECT\r\n"u8);
+            _BackendOut.AppendBulk(target.BackendName);
+        }
+
+        #endregion
+
+        #region Transactions
+
+        private async ValueTask<bool> MultiAsync(ReadOnlyMemory<byte> raw, CancellationToken token)
+        {
+            if (!_InMulti)
+            {
+                _InMulti = true;
+                _MultiDirty = false;
+                if (_Prefix != null && _Target == null)
+                {
+                    _MultiDirty = true;
+                }
+                else if (!await AuthorizeAsync(_TransactionScope, _Prefix != null ? _Target?.ResourceId : null, _MultiName, true, token).ConfigureAwait(false))
+                {
+                    _Denied = true;
+                    _MultiDirty = true;
+                    WardenTelemetry.RecordRequest(ProtocolEnum.Resp, RequestOutcomeEnum.Denied);
+                }
+            }
+
+            Forward(raw, RespReplyActionEnum.Relay, 1);
+            return true;
+        }
+
+        private bool Exec(ReadOnlyMemory<byte> raw)
+        {
+            if (!_InMulti)
+            {
+                Forward(raw, RespReplyActionEnum.Relay, 1);
+                return true;
+            }
+
+            _InMulti = false;
+            if (_MultiDirty)
+            {
+                _MultiDirty = false;
+                Enqueue(RespReplyActionEnum.Swallow, 1, 0);
+                _BackendOut.Append("*1\r\n$7\r\nDISCARD\r\n"u8);
+                EnqueueLocal(_ExecAbort);
+                return true;
+            }
+
+            Forward(raw, RespReplyActionEnum.Relay, 1);
+            return true;
+        }
+
+        private bool RefusedInMulti(List<byte[]> args)
+        {
+            byte[] name = args[0];
+            if (RespAscii.Is(name, "select") || RespAscii.Is(name, "pepperx.select") || RespAscii.Is(name, "auth") || RespAscii.Is(name, "hello") || RespAscii.Is(name, "pubsub")) return true;
+            if (SubscribeKind(name) >= 0 || UnsubscribeKind(name) >= 0) return true;
+            if (_Prefix != null && !_IsSystemAdmin)
+            {
+                if (RespAscii.Is(name, "info")) return true;
+                if (RespAscii.Is(name, "config") && args.Count >= 2 && RespAscii.Is(args[1], "get")) return true;
+                if (RespAscii.Is(name, "client") && args.Count >= 2 && (RespAscii.Is(args[1], "list") || RespAscii.Is(args[1], "info"))) return true;
+            }
+
+            return false;
+        }
+
+        private static bool HasDatabaseOption(List<byte[]> args)
+        {
+            for (int i = 3; i < args.Count; i++)
+            {
+                if (RespAscii.Is(args[i], "db")) return true;
+            }
+
+            return false;
+        }
+
+        #endregion
+
+        #region Pub-Sub
+
+        private static int SubscribeKind(byte[] name)
+        {
+            if (RespAscii.Is(name, "subscribe")) return _Channels;
+            if (RespAscii.Is(name, "psubscribe")) return _Patterns;
+            if (RespAscii.Is(name, "ssubscribe")) return _Shards;
+            return -1;
+        }
+
+        private static int UnsubscribeKind(byte[] name)
+        {
+            if (RespAscii.Is(name, "unsubscribe")) return _Channels;
+            if (RespAscii.Is(name, "punsubscribe")) return _Patterns;
+            if (RespAscii.Is(name, "sunsubscribe")) return _Shards;
+            return -1;
+        }
+
+        private async ValueTask<bool> SubscribeAsync(int kind, List<byte[]> args, ReadOnlyMemory<byte> raw, CancellationToken token)
+        {
+            if (args.Count < 2) return await GenericAsync(args, raw, token).ConfigureAwait(false);
+            OperationScope scope = RespCommandClassifier.Classify(args);
+            RespChannelPrefix? prefix = _Prefix;
+            if (prefix != null)
+            {
+                for (int i = 1; i < args.Count; i++)
+                {
+                    if (RespChannelPrefix.IsKeyspace(args[i]))
+                    {
+                        DenyLocal(scope, args[0], "keyspace notifications", "NOPERM keyspace notifications are not available through Warden");
+                        return true;
+                    }
+                }
+            }
+
+            if (!await AuthorizeAsync(scope, null, args[0], true, token).ConfigureAwait(false))
+            {
+                Denied(scope, args[0]);
+                return true;
+            }
+
+            HashSet<string> set = _Projected[kind];
+            for (int i = 1; i < args.Count; i++) set.Add(RespAscii.Text(args[i]));
+            Enqueue(RespReplyActionEnum.PubSubConfirm, args.Count - 1, 0);
+            if (prefix == null)
+            {
+                _BackendOut.Append(raw.Span);
+                return true;
+            }
+
+            byte[] namePrefix = kind == _Patterns ? prefix.Pattern : prefix.Channel;
+            _BackendOut.AppendHeader((byte)'*', args.Count);
+            _BackendOut.AppendBulk(args[0]);
+            for (int i = 1; i < args.Count; i++) _BackendOut.AppendBulk(namePrefix, args[i]);
+            return true;
+        }
+
+        private bool Unsubscribe(int kind, List<byte[]> args, ReadOnlyMemory<byte> raw)
+        {
+            HashSet<string> set = _Projected[kind];
+            RespChannelPrefix? prefix = _Prefix;
+            if (args.Count < 2)
+            {
+                int expected = Math.Max(1, set.Count);
+                set.Clear();
+                Forward(raw, RespReplyActionEnum.PubSubConfirm, expected);
+                return true;
+            }
+
+            for (int i = 1; i < args.Count; i++) set.Remove(RespAscii.Text(args[i]));
+            Enqueue(RespReplyActionEnum.PubSubConfirm, args.Count - 1, 0);
+            if (prefix == null)
+            {
+                _BackendOut.Append(raw.Span);
+                return true;
+            }
+
+            byte[] namePrefix = kind == _Patterns ? prefix.Pattern : prefix.Channel;
+            _BackendOut.AppendHeader((byte)'*', args.Count);
+            _BackendOut.AppendBulk(args[0]);
+            for (int i = 1; i < args.Count; i++) _BackendOut.AppendBulk(namePrefix, args[i]);
+            return true;
+        }
+
+        private async ValueTask<bool> PublishAsync(List<byte[]> args, ReadOnlyMemory<byte> raw, CancellationToken token)
+        {
+            RespChannelPrefix? prefix = _Prefix;
+            if (args.Count != 3 || prefix == null) return await GenericAsync(args, raw, token).ConfigureAwait(false);
+            OperationScope scope = RespCommandClassifier.Classify(args);
+            if (!await AuthorizeAsync(scope, null, args[0], true, token).ConfigureAwait(false))
+            {
+                Denied(scope, args[0]);
+                return true;
+            }
+
+            Enqueue(RespReplyActionEnum.Relay, 1, 0);
+            _BackendOut.Append("*3\r\n"u8);
+            _BackendOut.AppendBulk(args[0]);
+            _BackendOut.AppendBulk(prefix.Channel, args[1]);
+            _BackendOut.AppendBulk(args[2]);
+            return true;
+        }
+
+        private async ValueTask<bool> PubSubAsync(List<byte[]> args, ReadOnlyMemory<byte> raw, CancellationToken token)
+        {
+            RespChannelPrefix? prefix = _Prefix;
+            if (args.Count < 2 || prefix == null) return await GenericAsync(args, raw, token).ConfigureAwait(false);
+            byte[] sub = args[1];
+            bool channels = RespAscii.Is(sub, "channels") || RespAscii.Is(sub, "shardchannels");
+            bool numsub = RespAscii.Is(sub, "numsub") || RespAscii.Is(sub, "shardnumsub");
+            OperationScope scope = RespCommandClassifier.Classify(args);
+            if (RespAscii.Is(sub, "numpat") && !_IsSystemAdmin)
+            {
+                DenyLocal(scope, args[0], "PUBSUB NUMPAT is node-wide", "NOPERM PUBSUB NUMPAT counts every tenant's patterns and is not available to tenants");
+                return true;
+            }
+
+            if ((!channels && !numsub) || (channels && args.Count > 3)) return await GenericAsync(args, raw, token).ConfigureAwait(false);
+            if (!await AuthorizeAsync(scope, null, args[0], true, token).ConfigureAwait(false))
+            {
+                Denied(scope, args[0]);
+                return true;
+            }
+
+            if (channels)
+            {
+                Enqueue(RespReplyActionEnum.PubSubChannels, 1, 0);
+                _BackendOut.Append("*3\r\n"u8);
+                _BackendOut.AppendBulk(_PubSubCommand);
+                _BackendOut.AppendBulk(sub);
+                _BackendOut.AppendBulk(prefix.Pattern, args.Count == 3 ? args[2] : _Star);
+                return true;
+            }
+
+            Enqueue(RespReplyActionEnum.PubSubNumSub, 1, 0);
+            _BackendOut.AppendHeader((byte)'*', args.Count);
+            _BackendOut.AppendBulk(_PubSubCommand);
+            _BackendOut.AppendBulk(sub);
+            for (int i = 2; i < args.Count; i++) _BackendOut.AppendBulk(prefix.Channel, args[i]);
+            return true;
+        }
+
+        #endregion
+
+        #region Tenant-Replies
+
+        private void TenantInfo(List<byte[]> args)
+        {
+            List<string> sections = new List<string>();
+            for (int i = 1; i < args.Count; i++) sections.Add(RespAscii.Text(args[i]));
+            string text = RespTenantReplies.Info(sections, Facts(), _Owner.Options.ListenerPort);
+            EnqueueLocal(Verbatim(text));
+        }
+
+        private void TenantConfigGet(List<byte[]> args)
+        {
+            if (args.Count < 3)
+            {
+                EnqueueLocal(RespWire.Error("ERR wrong number of arguments for 'config|get' command"));
+                return;
+            }
+
+            List<string> patterns = new List<string>();
+            for (int i = 2; i < args.Count; i++) patterns.Add(RespAscii.Text(args[i]));
+            List<KeyValuePair<string, string>> pairs = RespTenantReplies.ConfigGet(patterns, _Owner.Options.DatabasesPerTenant);
+            RespOutputBuffer buffer = new RespOutputBuffer();
+            if (_ClientResp3) buffer.AppendHeader((byte)'%', pairs.Count);
+            else buffer.AppendHeader((byte)'*', pairs.Count * 2L);
+            foreach (KeyValuePair<string, string> pair in pairs)
+            {
+                buffer.AppendBulk(pair.Key);
+                buffer.AppendBulk(pair.Value);
+            }
+
+            EnqueueLocal(buffer.Memory.ToArray());
+        }
+
+        private void TenantClient(List<byte[]> args)
+        {
+            RespConnectionFacts facts = Facts();
+            bool list = RespAscii.Is(args[1], "list");
+            if (list)
+            {
+                for (int i = 2; i < args.Count; i++)
+                {
+                    if (RespAscii.Is(args[i], "id"))
+                    {
+                        bool mine = false;
+                        for (int j = i + 1; j < args.Count; j++)
+                        {
+                            long id;
+                            if (RespAscii.TryParseInt64(args[j], out id) && id == facts.Id) mine = true;
+                        }
+
+                        if (!mine)
+                        {
+                            EnqueueLocal(Verbatim(String.Empty));
+                            return;
+                        }
+
+                        break;
+                    }
+                }
+            }
+
+            EnqueueLocal(Verbatim(RespTenantReplies.ClientLine(facts)));
+        }
+
+        private RespConnectionFacts Facts()
+        {
+            RespConnectionFacts facts = new RespConnectionFacts();
+            facts.Id = Interlocked.Read(ref _BackendClientId);
+            facts.Address = _Session.ClientEndPoint?.ToString() ?? String.Empty;
+            facts.LocalAddress = _Session.LocalEndPoint?.ToString() ?? String.Empty;
+            facts.Name = _ClientName;
+            facts.ConnectedUtc = _ConnectedUtc;
+            facts.LastCommandUtc = _LastCommandUtc;
+            facts.Database = _SelectedIndex;
+            facts.Container = _SelectedIndex < 0 ? _Target?.FrontendName : null;
+            facts.Subscriptions = _Projected[_Channels].Count;
+            facts.PatternSubscriptions = _Projected[_Patterns].Count;
+            facts.ShardSubscriptions = _Projected[_Shards].Count;
+            facts.InMulti = _InMulti;
+            facts.Protocol = _ClientResp3 ? 3 : 2;
+            facts.LibraryName = _LibraryName;
+            facts.LibraryVersion = _LibraryVersion;
+            facts.User = RequestHistoryState.PrincipalNameOf(_Context) ?? "default";
+            facts.LastCommand = Encoding.ASCII.GetString(_LastCommand).ToLowerInvariant();
+            facts.Commands = _CommandCount;
+            return facts;
+        }
+
+        #endregion
+
+        #region Node-Loop
+
+        private async Task BackendLoopAsync(TcpOriginConnection origin, CancellationToken token)
+        {
+            byte[] buffer = new byte[16384];
+            int filled = 0;
+            long needed = 0;
+            try
+            {
+                while (!token.IsCancellationRequested)
+                {
+                    if (filled == buffer.Length || needed > buffer.Length)
+                    {
+                        long size = Math.Min(Array.MaxLength, Math.Max(needed, (long)buffer.Length * 2));
+                        byte[] grown = new byte[size];
+                        Buffer.BlockCopy(buffer, 0, grown, 0, filled);
+                        buffer = grown;
+                    }
+
+                    int read = await origin.Stream.ReadAsync(buffer.AsMemory(filled, buffer.Length - filled), token).ConfigureAwait(false);
+                    if (read == 0) break;
+                    filled += read;
+                    int offset;
+                    bool ok;
+                    lock (_Lock)
+                    {
+                        ok = ProcessReplies(buffer, filled, out offset, out needed);
+                    }
+
+                    if (offset > 0)
+                    {
+                        Buffer.BlockCopy(buffer, offset, buffer, 0, filled - offset);
+                        filled -= offset;
+                    }
+
+                    await FlushClientAsync(token).ConfigureAwait(false);
+                    if (!ok) break;
+                    CheckDrain();
+                }
+            }
+            catch (OperationCanceledException)
+            {
+            }
+            catch (IOException)
+            {
+            }
+            catch (ObjectDisposedException)
+            {
+            }
+            catch (Exception e)
+            {
+                _Owner.Logging?.Warn(_Header + _ConnectionTag + " node loop failed: " + e.GetType().Name + ": " + e.Message);
+            }
+            finally
+            {
+                if (!_Detaching)
+                {
+                    WardenTelemetry.RecordBackendCall("resp", "closed");
+                    Cancel();
+                }
+            }
+        }
+
+        private bool ProcessReplies(byte[] buffer, int filled, out int offset, out long needed)
+        {
+            offset = 0;
+            needed = 0;
+            while (offset < filled)
+            {
+                ReadOnlySpan<byte> span = new ReadOnlySpan<byte>(buffer, offset, filled - offset);
+                bool hasHead = _Replies.Count > 0;
+                RespReplyActionEnum action = hasHead ? _Replies.Head().Action : RespReplyActionEnum.Relay;
+                bool subscribed = Interlocked.Read(ref _ChannelSubscriptions) + Interlocked.Read(ref _ShardSubscriptions) > 0;
+                bool parse = span[0] == (byte)'>' || (span[0] == (byte)'*' && subscribed && !_Resp3) || (hasHead && action != RespReplyActionEnum.Relay);
+                if (parse)
+                {
+                    CommandReply? reply;
+                    int consumed;
+                    long need;
+                    string? error;
+                    RespParseStatusEnum status = RespReplyReader.TryRead(span, out reply, out consumed, out need, out error);
+                    if (status == RespParseStatusEnum.Incomplete)
+                    {
+                        needed = need;
+                        return true;
+                    }
+
+                    if (status == RespParseStatusEnum.Error || reply == null)
+                    {
+                        _Owner.Logging?.Warn(_Header + _ConnectionTag + " unreadable node reply: " + error);
+                        return false;
+                    }
+
+                    ReadOnlySpan<byte> raw = span.Slice(0, consumed);
+                    offset += consumed;
+                    if (IsMessage(reply, subscribed))
+                    {
+                        WriteMessage(reply, raw);
+                        continue;
+                    }
+
+                    if (reply.Kind == CommandReplyKindEnum.Push && action != RespReplyActionEnum.PubSubConfirm)
+                    {
+                        if (_Prefix == null) _Out.Append(raw);
+                        continue;
+                    }
+
+                    if (!hasHead)
+                    {
+                        _Owner.Logging?.Warn(_Header + _ConnectionTag + " node reply with no command waiting");
+                        return false;
+                    }
+
+                    Complete(reply, raw);
+                }
+                else
+                {
+                    int length;
+                    long need;
+                    string? error;
+                    RespParseStatusEnum status = RespReplyReader.TryMeasure(span, out length, out need, out error);
+                    if (status == RespParseStatusEnum.Incomplete)
+                    {
+                        needed = need;
+                        return true;
+                    }
+
+                    if (status == RespParseStatusEnum.Error)
+                    {
+                        _Owner.Logging?.Warn(_Header + _ConnectionTag + " unreadable node reply: " + error);
+                        return false;
+                    }
+
+                    offset += length;
+                    if (!hasHead)
+                    {
+                        _Owner.Logging?.Warn(_Header + _ConnectionTag + " node reply with no command waiting");
+                        return false;
+                    }
+
+                    _Out.Append(span.Slice(0, length));
+                    Advance(false);
+                }
+            }
+
+            return true;
+        }
+
+        private void Complete(CommandReply reply, ReadOnlySpan<byte> raw)
+        {
+            ref RespPendingReply head = ref _Replies.Head();
+            switch (head.Action)
+            {
+                case RespReplyActionEnum.Swallow:
+                    break;
+                case RespReplyActionEnum.ClientId:
+                    if (reply.Kind == CommandReplyKindEnum.Integer) Interlocked.Exchange(ref _BackendClientId, reply.Integer);
+                    break;
+                case RespReplyActionEnum.Hello:
+                    if (!reply.IsError && head.Protocol != 0) _Resp3 = head.Protocol == 3;
+                    _Out.Append(raw);
+                    break;
+                case RespReplyActionEnum.PubSubConfirm:
+                    Confirmation(reply, raw);
+                    break;
+                case RespReplyActionEnum.PubSubChannels:
+                    Channels(reply, raw);
+                    break;
+                case RespReplyActionEnum.PubSubNumSub:
+                    NumSub(reply, raw);
+                    break;
+                default:
+                    _Out.Append(raw);
+                    break;
+            }
+
+            Advance(reply.IsError);
+        }
+
+        private void Advance(bool error)
+        {
+            ref RespPendingReply head = ref _Replies.Head();
+            head.Remaining = error ? 0 : head.Remaining - 1;
+            if (head.Remaining > 0) return;
+            _Replies.Dequeue();
+            DrainLocals();
+        }
+
+        private void DrainLocals()
+        {
+            while (_Replies.Count > 0)
+            {
+                ref RespPendingReply head = ref _Replies.Head();
+                if (head.Action != RespReplyActionEnum.Local) break;
+                _Out.Append(head.Local ?? Array.Empty<byte>());
+                _Replies.Dequeue();
+            }
+
+            if (_Replies.Count == 0 && _IdleWaiter != null)
+            {
+                _IdleWaiter.TrySetResult();
+                _IdleWaiter = null;
+            }
+        }
+
+        private bool IsMessage(CommandReply reply, bool subscribed)
+        {
+            bool shape = reply.Kind == CommandReplyKindEnum.Push || (reply.Kind == CommandReplyKindEnum.Array && subscribed && !_Resp3);
+            if (!shape || reply.Items == null || reply.Items.Count < 3) return false;
+            byte[]? kind = reply.Items[0].Bytes;
+            if (kind == null) return false;
+            return RespAscii.Is(kind, "message") || RespAscii.Is(kind, "pmessage") || RespAscii.Is(kind, "smessage");
+        }
+
+        private void WriteMessage(CommandReply reply, ReadOnlySpan<byte> raw)
+        {
+            RespChannelPrefix? prefix = _Prefix;
+            if (prefix == null)
+            {
+                _Out.Append(raw);
+                return;
+            }
+
+            IReadOnlyList<CommandReply> items = reply.Items!;
+            List<CommandReply> rebuilt = new List<CommandReply>(items.Count);
+            rebuilt.Add(items[0]);
+            int next = 1;
+            if (RespAscii.Is(items[0].Bytes!, "pmessage"))
+            {
+                byte[] pattern;
+                if (items.Count < 4 || !prefix.TryStripPattern(items[1].Bytes, out pattern))
+                {
+                    WardenTelemetry.RecordRewriteError(ProtocolEnum.Resp);
+                    return;
+                }
+
+                rebuilt.Add(CommandReply.Bulk(pattern));
+                next = 2;
+            }
+
+            byte[] channel;
+            if (!prefix.TryStripChannel(items[next].Bytes, out channel))
+            {
+                WardenTelemetry.RecordRewriteError(ProtocolEnum.Resp);
+                return;
+            }
+
+            rebuilt.Add(CommandReply.Bulk(channel));
+            for (int i = next + 1; i < items.Count; i++) rebuilt.Add(items[i]);
+            RespWire.Write(_Out, reply.Kind == CommandReplyKindEnum.Push ? CommandReply.PushOf(rebuilt) : CommandReply.Arr(rebuilt), _Resp3);
+        }
+
+        private void Confirmation(CommandReply reply, ReadOnlySpan<byte> raw)
+        {
+            IReadOnlyList<CommandReply>? items = reply.Items;
+            if (reply.IsError || items == null || items.Count < 3 || items[0].Bytes == null)
+            {
+                _Out.Append(raw);
+                return;
+            }
+
+            byte[] kind = items[0].Bytes!;
+            bool shard = RespAscii.Is(kind, "ssubscribe") || RespAscii.Is(kind, "sunsubscribe");
+            if (items[2].Kind == CommandReplyKindEnum.Integer)
+            {
+                if (shard) Interlocked.Exchange(ref _ShardSubscriptions, items[2].Integer);
+                else Interlocked.Exchange(ref _ChannelSubscriptions, items[2].Integer);
+            }
+
+            RespChannelPrefix? prefix = _Prefix;
+            if (prefix == null || items[1].IsNull)
+            {
+                _Out.Append(raw);
+                return;
+            }
+
+            bool pattern = RespAscii.Is(kind, "psubscribe") || RespAscii.Is(kind, "punsubscribe");
+            byte[] name;
+            bool stripped = pattern ? prefix.TryStripPattern(items[1].Bytes, out name) : prefix.TryStripChannel(items[1].Bytes, out name);
+            if (!stripped)
+            {
+                WardenTelemetry.RecordRewriteError(ProtocolEnum.Resp);
+                name = Array.Empty<byte>();
+            }
+
+            List<CommandReply> rebuilt = new List<CommandReply>(items.Count);
+            rebuilt.Add(items[0]);
+            rebuilt.Add(CommandReply.Bulk(name));
+            for (int i = 2; i < items.Count; i++) rebuilt.Add(items[i]);
+            RespWire.Write(_Out, reply.Kind == CommandReplyKindEnum.Push ? CommandReply.PushOf(rebuilt) : CommandReply.Arr(rebuilt), _Resp3);
+        }
+
+        private void Channels(CommandReply reply, ReadOnlySpan<byte> raw)
+        {
+            RespChannelPrefix? prefix = _Prefix;
+            if (prefix == null || reply.IsError || reply.Items == null)
+            {
+                _Out.Append(raw);
+                return;
+            }
+
+            List<CommandReply> kept = new List<CommandReply>(reply.Items.Count);
+            foreach (CommandReply item in reply.Items)
+            {
+                byte[] name;
+                if (prefix.TryStripChannel(item.Bytes, out name)) kept.Add(CommandReply.Bulk(name));
+            }
+
+            RespWire.Write(_Out, reply.Kind == CommandReplyKindEnum.Set ? CommandReply.SetOf(kept) : CommandReply.Arr(kept), _Resp3);
+        }
+
+        private void NumSub(CommandReply reply, ReadOnlySpan<byte> raw)
+        {
+            RespChannelPrefix? prefix = _Prefix;
+            if (prefix == null || reply.IsError)
+            {
+                _Out.Append(raw);
+                return;
+            }
+
+            if (reply.Kind == CommandReplyKindEnum.Map && reply.Entries != null)
+            {
+                List<KeyValuePair<CommandReply, CommandReply>> entries = new List<KeyValuePair<CommandReply, CommandReply>>(reply.Entries.Count);
+                foreach (KeyValuePair<CommandReply, CommandReply> entry in reply.Entries)
+                {
+                    byte[] name;
+                    if (prefix.TryStripChannel(entry.Key.Bytes, out name)) entries.Add(new KeyValuePair<CommandReply, CommandReply>(CommandReply.Bulk(name), entry.Value));
+                }
+
+                RespWire.Write(_Out, CommandReply.MapOf(entries), _Resp3);
+                return;
+            }
+
+            if (reply.Items == null)
+            {
+                _Out.Append(raw);
+                return;
+            }
+
+            List<CommandReply> items = new List<CommandReply>(reply.Items.Count);
+            for (int i = 0; i + 1 < reply.Items.Count; i += 2)
+            {
+                byte[] name;
+                if (!prefix.TryStripChannel(reply.Items[i].Bytes, out name)) continue;
+                items.Add(CommandReply.Bulk(name));
+                items.Add(reply.Items[i + 1]);
+            }
+
+            RespWire.Write(_Out, CommandReply.Arr(items), _Resp3);
+        }
+
+        #endregion
+
+        #region Output
+
+        private void EnqueueLocal(byte[] bytes)
+        {
+            lock (_Lock)
+            {
+                if (_Replies.Count == 0) _Out.Append(bytes);
+                else _Replies.Enqueue(new RespPendingReply { Action = RespReplyActionEnum.Local, Local = bytes });
+            }
+        }
+
+        private void Enqueue(RespReplyActionEnum action, int remaining, int protocol)
+        {
+            lock (_Lock)
+            {
+                _Replies.Enqueue(new RespPendingReply { Action = action, Remaining = remaining, Protocol = protocol });
+            }
+        }
+
+        private void Forward(ReadOnlyMemory<byte> raw, RespReplyActionEnum action, int remaining)
+        {
+            Enqueue(action, remaining, 0);
+            _BackendOut.Append(raw.Span);
+        }
+
+        private async Task FlushBackendAsync(CancellationToken token)
+        {
+            TcpOriginConnection? origin = _Origin;
+            if (_BackendOut.Count == 0) return;
+            if (origin == null)
+            {
+                _BackendOut.Reset();
+                return;
+            }
+
+            await origin.Stream.WriteAsync(_BackendOut.Memory, token).ConfigureAwait(false);
+            _BackendOut.Reset();
+        }
+
+        private async Task FlushClientAsync(CancellationToken token)
+        {
+            await _ClientWriteGate.WaitAsync(token).ConfigureAwait(false);
+            try
+            {
+                RespOutputBuffer pending;
+                lock (_Lock)
+                {
+                    if (_Out.Count == 0) return;
+                    pending = _Out;
+                    _Out = _Spare;
+                    _Spare = pending;
+                }
+
+                await _Session.ClientStream.WriteAsync(pending.Memory, token).ConfigureAwait(false);
+                pending.Reset();
+            }
+            finally
+            {
+                _ClientWriteGate.Release();
+            }
+        }
+
+        private async Task WaitIdleAsync(CancellationToken token)
+        {
+            while (true)
+            {
+                TaskCompletionSource waiter;
+                lock (_Lock)
+                {
+                    if (_Replies.Count == 0 || _Origin == null) return;
+                    if (_IdleWaiter == null) _IdleWaiter = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+                    waiter = _IdleWaiter;
+                }
+
+                await waiter.Task.WaitAsync(token).ConfigureAwait(false);
+            }
+        }
+
+        private async Task CloseWithErrorAsync(string message)
+        {
+            lock (_Lock)
+            {
+                _Out.AppendLine((byte)'-', message);
+            }
+
+            try
+            {
+                using (CancellationTokenSource limit = new CancellationTokenSource(2000))
+                {
+                    await FlushClientAsync(limit.Token).ConfigureAwait(false);
+                }
+            }
+            catch (Exception)
+            {
+            }
+
+            Cancel();
+        }
+
+        private async Task DetachBackendAsync()
+        {
+            TcpOriginConnection? origin = _Origin;
+            Task? loop = _BackendTask;
+            if (origin == null && loop == null) return;
+            _Detaching = true;
+            _Origin = null;
+            _BackendTask = null;
+            origin?.Dispose();
+            if (loop != null)
+            {
+                try
+                {
+                    await loop.ConfigureAwait(false);
+                }
+                catch (Exception)
+                {
+                }
+            }
+
+            lock (_Lock)
+            {
+                _Replies.Clear();
+            }
+
+            _Detaching = false;
+        }
+
+        private void OnDrain()
+        {
+            _Draining = true;
+            CheckDrain();
+        }
+
+        private void CheckDrain()
+        {
+            if (!_Draining) return;
+            bool idle;
+            lock (_Lock)
+            {
+                idle = _Replies.Count == 0 && !_InMulti && Interlocked.Read(ref _ChannelSubscriptions) + Interlocked.Read(ref _ShardSubscriptions) == 0;
+            }
+
+            if (idle) Cancel();
+        }
+
+        private void Cancel()
+        {
+            try
+            {
+                _Closing?.Cancel();
+            }
+            catch (ObjectDisposedException)
+            {
+            }
+        }
+
+        private byte[] Verbatim(string text)
+        {
+            RespOutputBuffer buffer = new RespOutputBuffer();
+            RespWire.WriteVerbatim(buffer, "txt", Encoding.UTF8.GetBytes(text), _ClientResp3);
+            return buffer.Memory.ToArray();
+        }
+
+        private static byte[] Bulk(byte[] value)
+        {
+            RespOutputBuffer buffer = new RespOutputBuffer();
+            buffer.AppendBulk(value);
+            return buffer.Memory.ToArray();
+        }
+
+        private static byte[] WrongArity(string command)
+        {
+            return RespWire.Error("ERR wrong number of arguments for '" + command + "' command");
+        }
+
+        #endregion
+    }
+}
