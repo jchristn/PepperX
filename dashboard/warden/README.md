@@ -1,355 +1,43 @@
-# PepperX Dashboard
+# PepperX Warden Dashboard
 
-An administrative console for operating a PepperX node in either mode (Durable or Memory):
-containers and objects with a viewer and editor for every data type, a command console, the Query
-Engine, backups, cross-container metadata search, capacity, memory, and cluster health, request
-history, and an API explorer. Version 0.2.0, alpha.
+The administrative console for PepperX Warden (`WARDEN_PLAN.md`, W16): sign in against Warden's management API,
+provision tenants, users, and credentials, govern roles and permissions, and observe requests, audit, and the proxy.
 
 ```bash
 npm install
-npm run dev      # http://127.0.0.1:3000
+npm run dev          # http://127.0.0.1:3010
+npm test             # Vitest, including the i18n checks
+npm run lint         # ESLint, including the hard-coded string rule
+npm run i18n:check   # missing, orphan, drifted, and badly encoded catalog keys
+npm run build
 ```
 
-The dashboard is a static single-page app. It talks to a node directly from the browser and has no
-backend of its own. The node address is entered on the connect screen at runtime, not baked in at
-build time, so one build can point at any node.
-
----
-
-## Structure
-
-```
-src/
-  main.jsx            Entry point. Applies the theme before React mounts.
-  App.jsx             Routes.
-  index.css           Design tokens (light + dark) and base element styles.
-  styles/
-    components.css    Component styles. Every value comes from a token.
-  context/
-    AppContext.jsx    Endpoint, client, theme, locale, health polling, toasts.
-  hooks/
-    useFormatters.js  Locale-bound formatting helpers.
-    useAsync.js       Request state with a stale-response guard.
-    useAnalyticsParams.js  Analytics range and filters in the query string.
-  utils/
-    api.js            ApiClient, the single point of backend access.
-    analytics.js      Analytics tab keys, protocol colors, URL parsing, window arithmetic.
-    analyticsMock.js  Dev-only mock of /v1.0/admin/analytics, also used by the tests.
-    valueTypes.js     Value types, envelopes, notification flags, geohashes, command replies.
-    search.js         FT.SEARCH and FT.AGGREGATE builders.
-    snippets.js       Client snippets for the Connect page.
-    storageSettings.js The Settings Storage fields: live or restart, validation, partial update.
-  i18n/
-    index.js          i18next init, imported before first paint.
-    localeRegistry.js Supported locales, normalization, document lang/dir.
-    formatters.js     Intl wrappers, each taking an explicit locale.
-    resources.js      Catalogs.
-    en/es/fr/de/zh/ja.json  Translation catalogs.
-  components/         Shared UI. Built before the views, and used by all of them.
-    values/           The value viewer per type, the envelope editor, and the command console.
-    analytics/        Analytics tabs, toolbar, ChartFrame, and the SVG chart kit.
-  views/              One file per route.
-    analytics/        One lazily loaded panel per Analytics tab.
-qa/                   Playwright QA sweeps. See qa/README.md.
-```
-
-### Conventions worth knowing before changing anything
-
-**Views never call `fetch`.** Everything goes through `ApiClient` in `utils/api.js`, so paging,
-error shapes, and header conventions stay consistent. Adding an endpoint means adding a method there.
-
-**No hardcoded colors.** `index.css` defines semantic tokens (`--color-surface`, `--color-danger`,
-`--color-chart-1`) for both themes. A component referencing a hex value will look wrong in one of
-them.
-
-**Every user-visible string goes through `t()`.** Adding one means adding it to all six catalogs;
-a test asserts the key sets match exactly, so a missing translation fails the build rather than
-silently falling back to English.
-
-**Formatters take an explicit locale.** `i18n/formatters.js` never calls `toLocaleString` without
-one: the browser default would drift from the language the operator selected. `useFormatters()`
-binds the active locale so components do not have to thread it through.
-
-**Tables use `TableFrame`.** It composes the pagination strip, optional bulk-action bar, and table so
-paging behaves identically everywhere. `DataTable` alone is for inline card tables with no paging.
-
-**Row menus are portaled.** `ActionMenu` renders into `document.body` with fixed positioning to
-escape the table's `overflow: auto` wrapper. The same applies to `Modal` and the toast host.
-
----
-
-## The chart
-
-`components/ActivityChart.jsx` is hand-rolled SVG rather than a charting library, because the
-library would be the larger part of the bundle for one chart. Before modifying it, know the two
-techniques it relies on:
-
-- **The bucket skeleton is generated client-side** and the server's buckets are merged onto it, so a
-  time window always renders the same number of bars regardless of what the server returns.
-- **A fixed internal coordinate space with `width="100%"`** makes it fluid with no resize observer.
-
-Axis labels are thinned by measuring a real rendered label rather than guessing a character count,
-because label width varies widely across locales.
-
-The last hour / day / week / month control is `components/TimeRangeControl.jsx`, an `aria-pressed`
-button group inside `role="group"`. `ActivityChart` renders it by default (`showRangeControl`), so Home
-is unchanged; the Analytics page turns it off and puts one control in its toolbar instead.
-
----
-
-## Analytics
-
-The Analytics page, `/analytics/:tab` (`views/AnalyticsView.jsx`) in the Observability group of the
-sidebar, charts the node's built-in analytics: requests, errors, latency (time to first byte and
-total), throughput, connections, capacity, keyspace counters, and hot spots, over the last hour, day,
-week, or month. It reads only the rollups of Phase M25 from `GET /v1.0/admin/analytics/{series,
-breakdown,histogram,gauges,live,slow-requests,top-keys,catalog}` through `ApiClient.analytics*()`
-methods, one per route, with the field names of the M25.6 contract; the catalog fills the filters.
-What the numbers mean, per protocol, is in [`ANALYTICS.md`](../docs/ANALYTICS.md).
-
-**Routes.** `/analytics` redirects to `/analytics/protocols`, and an unknown view does too. `/requests`
-redirects to `/analytics/requests`; both keep the query string, so old links land on the same data.
-The view is part of the route, so back and forward move between views.
-
-**View selector.** A native, labelled `<select>` (`components/analytics/AnalyticsViewSelect.jsx`,
-label "View") replaces a row of tabs, with the eleven views in four `<optgroup>`s: Traffic (request
-history, requests by protocol, throughput and payloads), Performance (latency, error rates), Resources
-(active connections, multipart uploads, capacity, containers and objects), and Insights (keyspace, hot
-spots). Changing it navigates to `/analytics/<view>` with the same query string; focus stays on the
-select. The page heading names the current view, and the content region (`<section
-aria-labelledby>`) is labelled by that heading. Only the active panel mounts, and each is `React.lazy`.
-
-**One toolbar, outside every chart.** The layout is header, toolbar, panel. The toolbar is one
-wrapping row: the view selector, the range control, the custom window chip, the TTFB/Total switch on
-Latency, the protocol, operation, container, and node (Durable only) filters filled from `/catalog`,
-auto refresh (key `analytics`, default 30 s, skipping a tick while a load is running), and a refresh
-button. A filter that is set is outlined and shows as a removable chip under the row, with "Clear
-filters". Every chart on a view reads its window and filters from the toolbar through
-`AnalyticsContext`; no chart has a range control of its own. Range and filters live in the query
-string (`range`, `from`, `to`, `protocol`, `operation`, `container`, `node`, `latency`), parsed and
-written by `hooks/useAnalyticsParams.js`, so switching views keeps them and a link such as
-`/analytics/latency?range=week&protocol=Resp&operation=GET` pins all of it. Clicking a bar (or Enter on
-a focused bucket) narrows the window to that bucket; a table row sets a filter. Nothing on the page
-scrolls sideways at any width except a data table wider than a phone, inside its own frame.
-
-**Filters on every request.** Series, breakdown, histogram, slow requests, and top keys get every
-toolbar filter. Gauges take only `container` (where the gauge has a container dimension) and `node`
-(contract clarification 22: `protocol` there is a 400), so a gauge chart that a set filter cannot
-narrow says so in a note ("Not narrowed by Protocol: ..."). Connection gauges carry a protocol
-dimension, so the Connections view narrows them to the chosen protocols itself. Hide 404 on Error rates
-sends `excludeStatus=404`, so chart, tiles, and table agree.
-
-**Disk per node.** On Capacity (Durable), "Disk used and free" shows one node or, under "All nodes"
-(the default), the per-bucket sum of used and of free over every node, with a note that nodes sharing
-a volume count it once each. Its node selector writes the same `node` URL parameter as the toolbar's
-Node filter, so the two can never disagree; nodes that are not live are marked. Memory mode shows the
-chart's not-applicable state and no selector.
-
-**Charts.** Hand-drawn SVG, no chart dependency: `StackedBarChart`, `MultiLineChart` (percentile
-lines and a dashed average, gaps for missing readings, optional limit line), `HistogramChart` (log
-scale), and `StackedAreaChart`, sharing `chartKit.jsx`. Each bucket is focusable with a roving
-`tabIndex` and an HTML tooltip with `role="tooltip"`, so no chart needs a mouse. Protocols keep one
-color and dash pattern on every tab (`PROTOCOL_STYLE`, `--color-chart-1..8` in both themes).
-
-**Charts size to their container.** `ChartCanvas` measures the chart with a `ResizeObserver` and uses
-that width as its coordinate space, so labels keep their size on a phone and no chart scrolls sideways.
-
-**ChartFrame.** Every chart sits in `components/analytics/ChartFrame.jsx`: a `<figure>` with title,
-legend, a `<figcaption>` summary sentence built from the data, a "Show data table" toggle, a share
-menu, and the states: loading, error with retry, no data in the window, analytics disabled (with a link to
-Settings), not applicable in this mode, partial (`Partial: true`), and not available on this node (the
-node answers 404 for the analytics routes, for example a build without them). Gaps (`SampleCount: 0`)
-are drawn as gaps, never as zeros.
-
-**Share menu.** Each frame's header has a share button (`components/analytics/ShareMenu.jsx`,
-`aria-haspopup="menu"`, label "Share or download") with "Download CSV" wherever the frame has tabular
-data and "Download PNG" wherever it draws an SVG chart. Up, Down, Home, and End move in the menu;
-Escape closes it and returns focus to the button; a click outside closes it. Downloads use a `Blob`,
-an object URL, and a temporary `<a download>` (`utils/chartExport.js`); nothing needs a secure
-context, so they work over plain http on any host. The CSV is the data table's rows and columns (RFC
-4180 quoting, UTF-8 with a byte order mark, ISO 8601 UTC times, raw numbers with units in the headers,
-the current range and filters). The PNG inlines the computed styles of the chart's SVG (the current
-theme's colors, system fonts), draws it on a canvas at the device pixel ratio (at least 2x) on the
-theme's background, with the title, range, filters, and legend as a caption. Files are named
-`pepperx-<view>-<chart>-<range>-<yyyyMMdd-HHmmss>.csv` or `.png`.
-
-**Settings.** `components/AnalyticsSettings.jsx` adds an Analytics section to Settings (recording,
-intervals, retention per tier, the Memory-mode limit, slow requests, key and client capture), saved
-through the flat `Analytics*` fields of `PUT /v1.0/admin/settings`, and a typed-confirmation reset
-(`DELETE /v1.0/admin/analytics?confirm=true`).
-
-**Mock mode (development only).** Until a node serves the analytics routes, a development build can
-answer them itself from `utils/analyticsMock.js`, shaped exactly like the contract:
-
-```bash
-VITE_PEPPERX_ANALYTICS_MOCK=1 npm run dev     # or, in the browser console:
-localStorage.setItem('pepperx.analyticsMock', 'data')   # data, empty, disabled, partial, nokeys
-```
-
-`?analyticsMock=data` in the URL works too, and `localStorage.setItem('pepperx.analyticsMockMode',
-'Durable')` makes it answer as a three-node Durable cluster (one node not live) on a Memory node. The
-mock applies every filter before aggregating, exactly as the server will (groups restricted to the
-chosen protocols, totals and percentiles recomputed, `excludeStatus`, a 400 for `protocol` on gauges).
-The page shows a "Mock data" badge while it is on. The production build compiles the check to `null`
-and never bundles the mock. Everything else (request history, Settings) still talks to the node.
-
----
-
-## Internationalization
-
-Six locales: English (the source), Spanish, French, German, Chinese (Simplified), and Japanese,
-registered in `i18n/localeRegistry.js`. Each falls back to English for a missing key, and a test
-asserts that every catalog has exactly the English key set.
-
-Switch locales from the topbar, or pin one with `?lang=de`.
-
----
-
-## Testing
-
-```bash
-npm test          # component, formatter, and Analytics tests
-npm run lint
-```
-
-Set `PEPPERX_ANALYTICS_MOCK=data` for the sweeps to cover the Analytics tabs against a node that does
-not serve the analytics routes yet (see [`qa/README.md`](qa/README.md)).
-
-The Playwright sweeps in [`qa/`](qa/) catch what unit tests cannot: layout that breaks at a
-particular width, a theme that renders unreadable text, a locale that overflows its container. They
-need a running node and dev server:
-
-```bash
-npm install --no-save playwright
-node qa/visual.mjs ./qa-output           # every route, Analytics tabs included, × 3 widths × 2 themes
-node qa/locales.mjs ./qa-output-locales  # all six locales
-node qa/modals.mjs ./qa-output-modals    # dialogs, the Analytics view selector, filters, both themes
-node qa/downloads.mjs ./qa-output-dl      # CSV and PNG downloads on every Analytics view, both themes
-```
-
-Each script prints the problems it finds, or a CLEAN line. `visual.mjs` reports console errors, page
-errors, and horizontal overflow; `locales.mjs` reports page errors and overflow; `modals.mjs` reports
-console errors, page errors, and focus problems; `downloads.mjs` reports page errors and bad CSV or
-PNG files. Review the screenshots even when the report is clean: they catch things assertions do not,
-like colliding axis labels or an unbalanced card header.
-
----
-
-## Building
-
-```bash
-npm run build     # -> dist/
-```
-
-Serve `dist/` from any static host. It must fall back to `index.html` for unknown paths, or reloading
-a route like `/containers` returns a 404. See [`../docker/dashboard/nginx.conf`](../docker/dashboard/nginx.conf)
-for a working configuration.
-
----
-
-## Per-container caching
-
-Each container has an in-memory read cache for strings in Durable mode (a Memory-mode node has no
-cache, and the panel says so), configured from the Containers view. The create
-modal exposes a Caching section that mirrors the server's defaults (enabled, LRU, 1,000 objects, a
-256 MiB memory cap, evict 10, and a 1 MiB per-object ceiling); leaving it on creates the container
-exactly as the server would by default. The container detail modal reads the live settings and
-per-node statistics through `ApiClient.containerCache(name)` (hit rate, cached-object count, cache
-memory, hits, misses, and evictions), and its edit mode saves changes via
-`ApiClient.updateContainerCache(name, settings)` and refreshes the displayed stats. A memory cap or
-per-object ceiling of `0` means no limit. All labels live under the `cache.*` translation keys.
-
-## RESP (Redis) database index
-
-A container can be addressed over the RESP protocol by an explicit database index: a Redis client
-that issues `SELECT n` with a container's assigned index reaches that container instead of the
-default `resp{n}`. The index is unique across all containers and must fall within the node's
-`Resp.DatabaseCount` (16 by default) to be reachable. The Containers view exposes this in both the
-create modal (an optional field, blank means unset) and the container detail modal, read in
-view mode ("Not set" when unassigned) and editable in edit mode, where clearing the field releases
-the index. Edits save through `ApiClient.updateContainerRespIndex(name, index)` (`null` to clear); a
-`409` means the index is already claimed by another container and a `400` means it was negative. The
-dashboard validates only that the value is a whole number `>= 0`; it does not know the node's
-`DatabaseCount`, so the upper bound is left to the server. All strings live under the `resp.*`
-translation keys.
-
-## In-progress multipart uploads
-
-The container detail modal lists the container's in-progress multipart uploads: uploads that
-were initiated but never completed or aborted, which hold storage until they finish or expire. The
-list loads when the modal opens through `ApiClient.containerMultipartUploads(name)` (which caps at
-`maxUploads=1000`) and shows the object key, upload ID, and initiated/expires times. An **Abort**
-action on each row calls `ApiClient.abortMultipartUpload(name, uploadId)` behind a confirmation, then
-refreshes the list; the abort is idempotent server-side. When there are none, the panel shows an
-empty state. All strings live under the `multipart.*` translation keys.
-
-## Objects and Uploads pages
-
-Two separate Store-group pages sit alongside the container drill-down.
-
-**Objects** (`/objects`) is the same object manager as the `containers/:container` drill-down;
-`ObjectsView` serves both. Mounted on the route param it behaves exactly as before; mounted at
-`/objects` it shows a container `<select>` at the top and mirrors the choice in `?container=`, so a
-refresh or a shared link reopens the same container. Selecting one reveals the identical
-list/filter/upload/download/view/edit/delete UI (`ObjectModals`, `TableFrame`); with none selected it
-shows an `EmptyState` prompting a choice. The drill-down path is unchanged.
-
-**Uploads** (`/uploads`, `UploadsView`) is a separate page over the same in-progress multipart-upload
-list the container detail modal shows. A container `<select>` (reflected in `?container=`) drives a
-`DataTable` with the object key, upload ID, and initiated/expires times; each row has an **Abort**
-action behind a `ConfirmModal` that calls `ApiClient.abortMultipartUpload(name, uploadId)`, refreshes,
-and toasts. Empty states distinguish "no container selected" from "no multipart uploads in progress".
-Strings live under `uploads.*` for the page chrome and reuse `multipart.*` for the shared table and
-abort flow.
-
-### KPI cards
-
-The Containers, Objects, and Uploads pages each carry a `metric-grid` KPI row using the same `Metric`
-component as Home, sourced from `ApiClient.statistics()`. Containers shows the cluster rollup (total
-containers, objects, stored bytes, free storage). Objects shows the selected container's object count
-and size (from the matching `statistics().Containers` entry) plus a global rollup, falling back to
-the cluster rollup when no container is selected. Uploads shows the selected container's in-progress
-upload count plus its object/size rollup, and the cluster rollup when none is selected. Every card
-falls back to an em dash rather than surfacing an error when statistics are unavailable.
-
-## Data types and modes
-
-The console follows the node's mode, read from `GET /` (`Mode`, through `useApp().mode`).
-
-- **Memory mode** shows a banner on every page that cannot be dismissed (`ModeBanner`). Home and
-  Capacity show memory used against the limit with marks at 50, 80, and 95 percent (`MemoryGauge`),
-  the eviction policy, hit rate, evictions, and expirations, per-type and per-container usage, and
-  the largest keys (`MemoryCapacity`, `GET /admin/memory`, `/admin/memory/top-keys`). The container
-  cache panel is replaced by an explanation, Backups explains why it is empty, and restarting needs
-  `restart` typed after the modal states how many keys and bytes will be lost (`RestartModal`).
-- **Durable mode** shows snapshot lag and failures on Home, and Backups lists, creates (sync, or in
-  the background with progress), restores (into any container, optionally clearing it first, with a
-  result summary), and deletes backups (`BackupsView`).
-
-**Objects** has a value-type column and filter (`?valueType=`), and opens a value viewer per type
-(`components/values/`): hashes with field expiry, lists, sets, sorted sets with geo coordinates
-decoded from their scores, streams with consumer groups, JSON as a collapsible tree with copyable
-paths, Bloom and cuckoo filter testers, count-min and top-k queries, t-digest quantiles, time series
-charts with aggregation, vector sets with a similarity tester, and HyperLogLog counts. Collections
-are paged by `offset` and `count`; binary members toggle between text and base64; any value copies as
-an envelope. **New value** and **Edit value** open `EnvelopeEditor`, which validates an envelope
-client-side and lists each problem by JSON path, as the server does. The **Console** runs commands
-through `POST /containers/{c}/command`, bound to the open key or free-standing, with history.
-
-**Query** (`/query`) lists a container's search indexes, shows `FT.INFO`, and runs `FT.SEARCH` and
-`FT.AGGREGATE` built from forms (`utils/search.js`). On a node without the Query Engine it explains
-that search is unavailable instead of showing raw errors. **Connect** (`/clients`) explains the
-mode and shows client snippets for redis-cli, Python, Node.js, C#, and curl (`utils/snippets.js`).
-
-**Settings** has a Storage section (`StorageSettings`, `utils/storageSettings.js`): the mode, the
-memory settings, the snapshot delay, structured-value caps, and RESP data-type settings with the
-keyspace-notification flags as checkboxes. Each field says whether a change applies now or at the
-next start; after saving, the server's `AppliedLive` and `RestartRequired` lists are shown. A mode
-change needs the target mode typed. Value-type helpers (geohash decoding, notification flags,
-envelope validation, the command tokenizer, reply parsers) live in `utils/valueTypes.js`, with tests
-in `components/__tests__/datatypes*.test.*`.
-
-## Known gaps
-
-- **Object payload previews are text only.** The value viewer shows the first 64 KiB of a string
-  value as text (or base64 when it is binary); it does not render images inline.
+The app is static and talks to Warden from the browser: the management API (default `http://127.0.0.1:9000`) and
+the data plane (default `http://127.0.0.1:8000`). Both come from `config.json` in the web root, which the container
+writes at start (`docker/warden/dashboard/`); `public/config.json` serves the dev server.
+
+## Where things are
+
+- `ROUTES.md`: the route inventory (every page, its group, who sees it, the API routes it calls, and its status).
+- `HANDOFF.md`: the W16.13 handoff draft, including every W15 route and shape this app assumes.
+- `PARITY.md`: where the copy of the PepperX dashboard came from and every deliberate difference.
+- `src/App.jsx`: Warden's routes. `src/PepperXApp.jsx` is the copied PepperX route table, kept for its tests.
+- `src/warden/api/`: the API client. `wardenApi.js` holds the one route table (`WARDEN_ROUTES`) with every path,
+  which plan item adds it, and whether it is assumed; nothing else in the app knows a URL.
+- `src/warden/auth/`: the session (`AuthContext.jsx`: sign-in, restore, refresh, logout, health polling, active
+  tenant) and the role helpers (`access.js`).
+- `src/warden/components/`: the shell (sidebar, topbar, layout, tenant switcher, role badge) and the generic record
+  page (`ResourcePage.jsx`, `RecordModal.jsx`, `ColumnSelector.jsx`, `SecretDialog.jsx`).
+- `src/warden/views/`: Login, Home, Request history, API Explorer, Settings, Server, and the administration pages
+  (`admin/resources.jsx` configures each record table; `admin/AdminViews.jsx` adds the special pages).
+- `src/i18n/warden/<locale>.json`: Warden's strings, merged under the `warden` key, in English, Spanish, French,
+  German, Simplified Chinese, and Japanese.
+- `qa/warden-smoke.mjs`: a Playwright smoke test against a mocked API (instructions in the file).
+
+## Conventions
+
+- Routes that are not on the server yet (W15) show "Not available on this server yet" with the route and plan item,
+  detected from Warden's 404 "No route matches" answer, rather than an error.
+- Pages a role cannot open are hidden from the sidebar and show "Not allowed" if typed in.
+- Every visible string goes through i18next; `npm run lint` fails on JSX text that does not.
+- Styles use only the design tokens in `src/index.css`; Warden's own classes are in `src/warden/warden.css`.

@@ -25,12 +25,24 @@ These were changed in the copy on purpose and are not drift:
   3010 so both dev servers can run at once.
 - Every em-dash and en-dash replaced: placeholders for a missing value are `-`, numeric ranges use `-`, and one
   comment and one German string were reworded. The repository rule bans both characters.
-- `localhost` replaced with `127.0.0.1` in defaults, QA scripts, snippets, and tests.
+- The loopback host name replaced with `127.0.0.1` in defaults, QA scripts, snippets, and tests.
 - `public/config.json` carries both server URLs (management and data plane) instead of one node URL.
-- `src/main.jsx`, `src/App.jsx`, `src/components/Layout.jsx`, `src/components/Sidebar.jsx`, and
-  `src/components/Topbar.jsx` are Warden's: login, protected routes, the grouped Warden navigation, and the Warden
-  topbar. The PepperX connect screen (`ConnectView.jsx`) is replaced by Warden's login.
-- The i18n catalogs gain the `warden.*` keys; the locale registry gains two pseudo-locales for development and tests.
+- The PepperX route table moved from `src/App.jsx` to `src/PepperXApp.jsx` unchanged (its tests import it from
+  there). `src/App.jsx` is Warden's: login at `/`, the protected `/dashboard/*` routes, and role gates. The copied
+  PepperX views, `Layout.jsx`, `Sidebar.jsx`, `Topbar.jsx`, and `ConnectView.jsx` stay in place, unrouted, until
+  W16.6 brings the data plane pages back through Warden.
+- `src/main.jsx` imports `src/warden/warden.css` after the PepperX styles.
+- `src/utils/runtimeConfig.js` fetches `config.json` from the site root (`import.meta.env.BASE_URL`) instead of
+  relative to the page, because Warden's routes are nested (`/dashboard/users` would otherwise fetch
+  `/dashboard/config.json` and get `index.html`).
+- `src/i18n/resources.js` merges `src/i18n/warden/<locale>.json` under the `warden` key; `src/i18n/index.js` and
+  `src/i18n/localeRegistry.js` gain two pseudo-locales (`en-XA`, `ar-XB`) in development and tests.
+- 47 keys that no source file references were removed from the six copied catalogs (found by `npm run i18n:check`,
+  for example `app.tagline`, `nav.requests`, `errors.retry`, `explorer.invalidJson`). The same keys are orphans in
+  `dashboard/src/i18n/` and can be removed there too.
+- `eslint.config.js` adds the hard-coded string rule (`eslint/no-hardcoded-strings.js`); four copied files with
+  code samples (`JsonTree.jsx`, `ObjectsView.jsx`, `QueryView.jsx`, `RequestHistoryView.jsx`) are exempt.
+- `scripts/i18nScan.mjs` and `scripts/i18n-check.mjs` (missing, orphan, drift, and encoding checks) are new.
 
 ## PepperX dashboard changes since the copy
 
