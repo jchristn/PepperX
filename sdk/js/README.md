@@ -567,6 +567,109 @@ const ws = new PepperXWebsocketClient('ws://127.0.0.1:8002/', { WebSocketImpl: W
 function on its own; it matches Warden's signer byte for byte (checked against
 `sdk/fixtures/auth/signing-vectors.json`, which Warden's test suite generates).
 
+## Managing Warden
+
+`WardenManagementClient` covers Warden's management API, which listens on its own port (9000 by
+default). Sign in with any `auth` option above, or pass an administrator API key (`x-api-key`, accepted
+on the management port only). `auth` and `apiKey` are mutually exclusive.
+
+```ts
+import { WardenManagementClient } from '@joelchristner/pepperx-sdk';
+
+// The bootstrap administrator: no tenantId. Token routes go to the management URL.
+const warden = new WardenManagementClient('http://127.0.0.1:9000', {
+  auth: { email: 'admin@example.com', password },
+});
+// Or: new WardenManagementClient('http://127.0.0.1:9000', { apiKey: process.env.WARDEN_ADMIN_KEY });
+
+await warden.health();                   // no credentials needed; ready() also returns its body on 503
+const me = await warden.whoAmI();        // principalType, isAdmin, isTenantAdmin, roles, permissions
+```
+
+System collections hang off the client (`accounts`, `administrators`, `tenants`, `audit`,
+`requestHistory`); everything inside a tenant hangs off `tenant(id)`:
+
+```ts
+const tenant = await warden.tenants.create({ name: 'acme' });
+const acme = warden.tenant(tenant.id);
+
+const user = await acme.users.create({ email: 'ada@acme.test', password: 'S3cret-pass!' });
+await acme.userRoleAssignments.create({ userId: user.id, roleName: 'TenantAdmin', resourceScope: 'tenant' });
+await acme.users.update(user.id, { firstName: 'Ada' });   // fields left out keep their values
+await acme.users.read('usr_missing');                      // null when missing (or in another tenant)
+```
+
+The tenant scope has `users`, `credentials`, `sessions`, `roles` (with `builtIn()` and `clone()`),
+`permissions`, `rolePermissionMaps`, `userRoleAssignments`, `userRoleMaps`,
+`credentialScopeAssignments`, `audit`, and `containers` (with `adopt`, `release`, and
+`setRespIndex`). The client also has `containerFindings()`, `getSettings()`, `updateSettings()`, and
+`restart()`.
+
+### Paging
+
+Every collection has `list(query)` (`GET` with query parameters), `enumerate(query)`
+(`POST .../enumerate` with a JSON body), and `all(query)`, an async iterator that follows
+`continuationToken` until the last page:
+
+```ts
+const page = await acme.users.list({ maxResults: 2 });
+const next = await acme.users.list({ maxResults: 2, continuationToken: page.continuationToken ?? undefined });
+for await (const u of acme.users.all({ maxResults: 100, ordering: 'createdAscending' })) console.log(u.email);
+```
+
+### Credentials
+
+Creating or rotating a credential returns its secret key once; afterwards only `secretKeyLast4` is
+readable. A credential's rights are the intersection of its owner's rights and its own scope
+assignments, so it needs both:
+
+```ts
+const { credential, secretKey } = await acme.credentials.create({ userId: user.id, name: 'ci', authMode: 'hybrid' });
+await acme.credentialScopeAssignments.create({ credentialId: credential.id, roleName: 'TenantAdmin', resourceScope: 'tenant' });
+
+const data = new PepperXClient('http://127.0.0.1:8000', {
+  auth: { accessKey: credential.accessKey, secretKey, tenantId: tenant.id, sign: true },
+});
+const rotated = await acme.credentials.rotate(credential.id);   // the old secret stops working
+```
+
+### Nukes
+
+`tenants.nuke` deletes a tenant with its containers on the node, users, credentials, sessions, roles,
+assignments, request history, and audit records. It requires the tenant ID again as an explicit
+confirmation (never filled in for you) and is for system administrators only. `users.nuke` deletes a
+user with its credentials, sessions, and assignments.
+
+```ts
+const result = await warden.tenants.nuke(tenant.id, tenant.id);   // WardenTenantNukeResult
+await acme.users.nuke(user.id);                                   // WardenUserNukeResult
+```
+
+When containers remain, the tenant nuke throws a `WardenError` with code `TenantNukeIncomplete`;
+`error.tenantNukeResult` says what was deleted and what remains.
+
+Only system administrators (an administrator, an API key, or a user with `isAdmin`) may grant
+`isAdmin` or nuke tenants. `isTenantAdmin` may be granted by system administrators or by the tenant's
+own `isTenantAdmin` users, who may also nuke other users of their tenant (not themselves and not
+`isAdmin` users). The `TenantAdmin` role alone is not enough for either, and a tenant administrator's
+credential is not a tenant administrator.
+
+### Errors
+
+Failures throw `WardenError`, a `PepperXError` subclass with `code` (Warden's error code, such as
+`AuthorizationDenied`, `Protected`, or `ConfirmationRequired`), `statusCode`, `errorType` (from the
+status: `BadRequest`, `NotAuthorized`, `Forbidden`, `NotFound`, `Conflict`, and so on), `requestId`,
+`traceId`, and `details`.
+
+```ts
+try {
+  await acme.users.nuke(user.id);
+} catch (error) {
+  if (error instanceof WardenError && error.errorType === 'Forbidden') console.log(error.code, error.requestId);
+  else throw error;
+}
+```
+
 ## Other protocols
 
 PepperX also speaks S3, Redis RESP, and MCP. Those surfaces are best consumed with their standard
@@ -592,3 +695,14 @@ node examples/datatypes.mjs     # data types walkthrough: leaderboard, session, 
 Run the live tests once against a Durable node and once against a Memory node; tests that only apply
 to one mode skip on the other. The binary-key and empty-key live tests (`test/keys.live.test.ts`) also
 need a server with binary key support and run only with `PEPPERX_M24=1`.
+
+The Warden suite (`test/warden.live.test.ts`) starts its own Memory-mode PepperX node and Warden on
+free ports on 127.0.0.1 (SQLite, temporary directories) and stops them afterwards. It needs `dotnet`
+on PATH and skips otherwise. It builds `src/PepperX.Server` and `src/PepperX.Warden.Server` first;
+these variables change that:
+
+| Variable | Effect |
+| --- | --- |
+| `PEPPERX_WARDEN_TESTS=0` | Skip the Warden suite. |
+| `PEPPERX_WARDEN_SKIP_BUILD=1` | Use the existing Debug builds without running `dotnet build`. |
+| `PEPPERX_NODE_DLL`, `PEPPERX_WARDEN_DLL` | Run these assemblies instead of the Debug builds. |

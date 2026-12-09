@@ -1,0 +1,730 @@
+/**
+ * Models for PepperX.Warden's management API (see {@link WardenManagementClient}).
+ *
+ * Every type is prefixed with `Warden` so it never clashes with the PepperX data-plane types. Records use Warden's
+ * camelCase field names; timestamps (fields ending in `Utc`) are parsed into `Date` objects. Warden leaves null fields
+ * out of its answers, so nullable fields are optional. Enumerations are typed as the values the server sends today,
+ * but any other string is accepted so a newer server never breaks parsing.
+ */
+
+// ------------------------------------------------------------------------------------- enumerations
+
+/** Sort order of an enumeration. */
+export type WardenEnumerationOrder = 'createdAscending' | 'createdDescending' | 'nameAscending' | 'nameDescending' | (string & {});
+
+/** How a credential authenticates. */
+export type WardenAuthMode = 'directHeader' | 'signedRequest' | 'sessionExchange' | 'hybrid' | (string & {});
+
+/** The kind of caller. */
+export type WardenPrincipalType = 'administrator' | 'user' | 'credential' | (string & {});
+
+/** Whether a grant covers the whole tenant or one resource. */
+export type WardenResourceScope = 'tenant' | 'resource' | (string & {});
+
+/** Whether a permission allows or denies. */
+export type WardenPermissionType = 'permit' | 'deny' | (string & {});
+
+/** Resource types a permission names. */
+export type WardenResourceType =
+  | 'all'
+  | 'account'
+  | 'tenant'
+  | 'admin'
+  | 'user'
+  | 'credential'
+  | 'session'
+  | 'role'
+  | 'permission'
+  | 'assignment'
+  | 'audit'
+  | 'container'
+  | 'object'
+  | 'searchIndex'
+  | 'channel'
+  | 'backup'
+  | 'analytics'
+  | 'requestHistory'
+  | 'node'
+  | 'proxy'
+  | 'settings'
+  | (string & {});
+
+/** Operation types a permission names. */
+export type WardenOperationType = 'all' | 'create' | 'read' | 'write' | 'update' | 'delete' | 'execute' | 'admin' | (string & {});
+
+/** State of a container in Warden's registry. */
+export type WardenContainerState = 'provisioning' | 'active' | 'deleting' | (string & {});
+
+/** The protocol a request arrived on. */
+export type WardenProtocol = 'management' | 'rest' | 's3' | 'webSocket' | 'mcpHttp' | 'mcpTcp' | 'resp' | (string & {});
+
+/** Kind of a reconciliation finding. */
+export type WardenReconcileFindingKind =
+  | 'orphaned'
+  | 'missingBackend'
+  | 'provisionCompleted'
+  | 'provisionRolledBack'
+  | 'deleteCompleted'
+  | 'deleteRolledBack'
+  | (string & {});
+
+/** An audit event type, for example `tenantNuked` or `authFailure`. */
+export type WardenAuditEventType =
+  | 'authSuccess'
+  | 'authFailure'
+  | 'adminApiKeyUsed'
+  | 'rateLimited'
+  | 'tenantConflict'
+  | 'sessionIssued'
+  | 'sessionRefreshed'
+  | 'sessionRevoked'
+  | 'sessionExpired'
+  | 'logout'
+  | 'credentialCreated'
+  | 'credentialRotated'
+  | 'credentialDisabled'
+  | 'credentialEnabled'
+  | 'credentialDeleted'
+  | 'credentialUsed'
+  | 'userCreated'
+  | 'userUpdated'
+  | 'userDisabled'
+  | 'userDeleted'
+  | 'passwordChanged'
+  | 'administratorCreated'
+  | 'administratorUpdated'
+  | 'administratorDeleted'
+  | 'tenantCreated'
+  | 'tenantUpdated'
+  | 'tenantDeleted'
+  | 'roleCreated'
+  | 'roleUpdated'
+  | 'roleDeleted'
+  | 'permissionCreated'
+  | 'permissionUpdated'
+  | 'permissionDeleted'
+  | 'rolePermissionMapped'
+  | 'rolePermissionUnmapped'
+  | 'roleAssigned'
+  | 'roleUnassigned'
+  | 'credentialScopeGranted'
+  | 'credentialScopeRevoked'
+  | 'authorizationDenied'
+  | 'authorizationBypass'
+  | 'settingsChanged'
+  | 'configurationWarning'
+  | 'restartRequested'
+  | 'containerProvisioned'
+  | 'containerProvisionFailed'
+  | 'containerDeleted'
+  | 'containerAdopted'
+  | 'containerReleased'
+  | 'reconcileFinding'
+  | 'auditPurged'
+  | 'accountCreated'
+  | 'accountUpdated'
+  | 'accountDeleted'
+  | 'tenantNuked'
+  | 'tenantNukeIncomplete'
+  | 'userNuked'
+  | (string & {});
+
+// ------------------------------------------------------------------------------------- paging
+
+/** Paging and filtering for `POST <collection>/enumerate`. */
+export interface WardenEnumerationQuery {
+  /** Records per page, 1 to 1000. */
+  maxResults?: number;
+  /** Records to skip before the first one returned. */
+  skip?: number;
+  /** The `continuationToken` of the previous page. */
+  continuationToken?: string;
+  ordering?: WardenEnumerationOrder;
+  createdAfterUtc?: Date | string;
+  createdBeforeUtc?: Date | string;
+  /** Free-text filter on the record's name or email. */
+  search?: string;
+}
+
+/** Paging for `GET <collection>` (sent as query parameters). */
+export interface WardenListQuery {
+  maxResults?: number;
+  skip?: number;
+  continuationToken?: string;
+  ordering?: WardenEnumerationOrder;
+  search?: string;
+}
+
+/** One page of records. */
+export interface WardenEnumerationResult<T> {
+  success: boolean;
+  maxResults: number;
+  skip: number;
+  /** Pass back to read the next page; null on the last page. */
+  continuationToken?: string | null;
+  endOfResults: boolean;
+  totalRecords: number;
+  recordsRemaining: number;
+  totalMs: number;
+  objects: T[];
+}
+
+// ------------------------------------------------------------------------------------- health
+
+/** `GET /v1.0/api/health`. */
+export interface WardenHealth {
+  status: string;
+  product: string;
+  version: string;
+  startTimeUtc?: Date | null;
+  uptimeMs: number;
+}
+
+/** One readiness check. */
+export interface WardenReadinessCheck {
+  name: string;
+  ready: boolean;
+  detail?: string | null;
+  degraded: boolean;
+  durationMs: number;
+}
+
+/** `GET /v1.0/api/ready` (returned on 503 too). */
+export interface WardenReadiness {
+  ready: boolean;
+  draining: boolean;
+  timestampUtc?: Date | null;
+  checks: WardenReadinessCheck[];
+}
+
+// ------------------------------------------------------------------------------------- system records
+
+/** An account: the top-level owner of tenants and administrators. */
+export interface WardenAccount {
+  id: string;
+  name: string;
+  isProtected: boolean;
+  active: boolean;
+  createdUtc: Date;
+  lastUpdateUtc: Date;
+}
+
+/** Create or update an account. Fields left unset keep their values on update. */
+export interface WardenAccountRequest {
+  name?: string;
+  active?: boolean;
+}
+
+/** A system administrator. */
+export interface WardenAdministrator {
+  id: string;
+  accountId: string;
+  firstName?: string | null;
+  lastName?: string | null;
+  email: string;
+  telephone?: string | null;
+  additionalData?: string | null;
+  isProtected: boolean;
+  active: boolean;
+  createdUtc: Date;
+  lastUpdateUtc: Date;
+}
+
+/** Create or update an administrator. */
+export interface WardenAdministratorRequest {
+  accountId?: string;
+  firstName?: string;
+  lastName?: string;
+  email?: string;
+  password?: string;
+  telephone?: string;
+  active?: boolean;
+}
+
+/** A tenant. */
+export interface WardenTenant {
+  id: string;
+  /** The owning account; absent when the tenant has none. */
+  accountId?: string | null;
+  parentId?: string | null;
+  name: string;
+  region?: string | null;
+  s3BaseDomain?: string | null;
+  restBaseDomain?: string | null;
+  isProtected: boolean;
+  active: boolean;
+  createdUtc: Date;
+  lastUpdateUtc: Date;
+}
+
+/** Create or update a tenant. */
+export interface WardenTenantRequest {
+  name?: string;
+  accountId?: string;
+  parentId?: string;
+  region?: string;
+  restBaseDomain?: string;
+  s3BaseDomain?: string;
+  active?: boolean;
+}
+
+/** A container Warden could not delete during a tenant nuke. */
+export interface WardenNukeRemainingContainer {
+  containerId: string;
+  name: string;
+  backendName: string;
+  state: WardenContainerState;
+  reason?: string | null;
+}
+
+/** What a tenant nuke deleted. */
+export interface WardenTenantNukeResult {
+  tenantId: string;
+  tenantName: string;
+  /** False when some containers remain (the server then answers 503 `TenantNukeIncomplete`). */
+  completed: boolean;
+  containersDeleted: number;
+  remainingContainers: WardenNukeRemainingContainer[];
+  respIndexesDeleted: number;
+  usersDeleted: number;
+  credentialsDeleted: number;
+  sessionsDeleted: number;
+  rolesDeleted: number;
+  permissionsDeleted: number;
+  rolePermissionMapsDeleted: number;
+  userRoleAssignmentsDeleted: number;
+  userRoleMapsDeleted: number;
+  credentialScopeAssignmentsDeleted: number;
+  requestHistoryDeleted: number;
+  auditRecordsDeleted: number;
+  auditRecordId?: string | null;
+}
+
+// ------------------------------------------------------------------------------------- tenant records
+
+/** A user in a tenant. */
+export interface WardenUser {
+  id: string;
+  tenantId: string;
+  firstName?: string | null;
+  lastName?: string | null;
+  email: string;
+  /** A system administrator; only system administrators may grant it. */
+  isAdmin: boolean;
+  /** Administers its tenant. */
+  isTenantAdmin: boolean;
+  isProtected: boolean;
+  active: boolean;
+  createdUtc: Date;
+  lastUpdateUtc: Date;
+}
+
+/** Create or update a user. */
+export interface WardenUserRequest {
+  firstName?: string;
+  lastName?: string;
+  email?: string;
+  password?: string;
+  isAdmin?: boolean;
+  isTenantAdmin?: boolean;
+  active?: boolean;
+}
+
+/** What a user nuke deleted. */
+export interface WardenUserNukeResult {
+  tenantId: string;
+  userId: string;
+  email: string;
+  credentialsDeleted: number;
+  credentialScopeAssignmentsDeleted: number;
+  sessionsDeleted: number;
+  userRoleAssignmentsDeleted: number;
+  userRoleMapsDeleted: number;
+  requestHistoryDeleted: number;
+  auditRecordId?: string | null;
+}
+
+/** A credential (access key). Its secret key is shown only when it is created or rotated. */
+export interface WardenCredential {
+  id: string;
+  tenantId: string;
+  userId: string;
+  name?: string | null;
+  accessKey: string;
+  secretKeyLast4?: string | null;
+  authMode: WardenAuthMode;
+  lastUsedUtc?: Date | null;
+  expiresUtc?: Date | null;
+  isProtected: boolean;
+  active: boolean;
+  createdUtc: Date;
+  lastUpdateUtc: Date;
+}
+
+/** Create or update a credential. */
+export interface WardenCredentialRequest {
+  userId?: string;
+  name?: string;
+  authMode?: WardenAuthMode;
+  expiresUtc?: Date | string;
+  active?: boolean;
+}
+
+/** A credential with its secret key, returned once by create and rotate. */
+export interface WardenCredentialSecret {
+  credential: WardenCredential;
+  secretKey: string;
+}
+
+/** A session issued by `POST /v1.0/token`. */
+export interface WardenSession {
+  id: string;
+  tenantId?: string | null;
+  accountId?: string | null;
+  administratorId?: string | null;
+  userId?: string | null;
+  credentialId?: string | null;
+  principalType: WardenPrincipalType;
+  authScheme?: string | null;
+  sourceIp?: string | null;
+  userAgent?: string | null;
+  expiresUtc?: Date | null;
+  lastUsedUtc?: Date | null;
+  revokedUtc?: Date | null;
+  revocationReason?: string | null;
+  isProtected: boolean;
+  active: boolean;
+  createdUtc: Date;
+  lastUpdateUtc: Date;
+}
+
+/** A role. */
+export interface WardenRole {
+  id: string;
+  tenantId: string;
+  name: string;
+  description?: string | null;
+  isBuiltIn: boolean;
+  isProtected: boolean;
+  active: boolean;
+  createdUtc: Date;
+  lastUpdateUtc: Date;
+}
+
+/** Create, update, or clone a role. */
+export interface WardenRoleRequest {
+  name?: string;
+  description?: string;
+  active?: boolean;
+}
+
+/** A permission: a permit or deny rule over resource and operation types. */
+export interface WardenPermission {
+  id: string;
+  tenantId: string;
+  name: string;
+  permissionType: WardenPermissionType;
+  resourceTypes: WardenResourceType[];
+  operationTypes: WardenOperationType[];
+  isProtected: boolean;
+  active: boolean;
+  createdUtc: Date;
+  lastUpdateUtc: Date;
+}
+
+/** Create or update a permission. */
+export interface WardenPermissionRequest {
+  name?: string;
+  permissionType?: WardenPermissionType;
+  resourceTypes?: WardenResourceType[];
+  operationTypes?: WardenOperationType[];
+  active?: boolean;
+}
+
+/** Maps a permission into a role. */
+export interface WardenRolePermissionMap {
+  id: string;
+  tenantId: string;
+  roleId: string;
+  permissionId: string;
+  isProtected: boolean;
+  active: boolean;
+  createdUtc: Date;
+  lastUpdateUtc: Date;
+}
+
+/** Create or update a role-permission map. */
+export interface WardenRolePermissionMapRequest {
+  roleId?: string;
+  permissionId?: string;
+  active?: boolean;
+}
+
+/** Assigns a role to a user, for the whole tenant or one resource. */
+export interface WardenUserRoleAssignment {
+  id: string;
+  tenantId: string;
+  userId: string;
+  roleId?: string | null;
+  roleName?: string | null;
+  resourceScope: WardenResourceScope;
+  resourceId?: string | null;
+  inheritsToChildren: boolean;
+  isProtected: boolean;
+  active: boolean;
+  createdUtc: Date;
+  lastUpdateUtc: Date;
+}
+
+/** Create or update a user role assignment. `roleName` may name a built-in role instead of `roleId`. */
+export interface WardenUserRoleAssignmentRequest {
+  userId?: string;
+  roleId?: string;
+  roleName?: string;
+  resourceScope?: WardenResourceScope;
+  resourceId?: string;
+  inheritsToChildren?: boolean;
+  active?: boolean;
+}
+
+/** Maps a user to a role. */
+export interface WardenUserRoleMap {
+  id: string;
+  tenantId: string;
+  userId: string;
+  roleId: string;
+  isProtected: boolean;
+  active: boolean;
+  createdUtc: Date;
+  lastUpdateUtc: Date;
+}
+
+/** Create or update a user role map. */
+export interface WardenUserRoleMapRequest {
+  userId?: string;
+  roleId?: string;
+  active?: boolean;
+}
+
+/** Grants a credential a role (a credential's rights are also capped by its owner's). */
+export interface WardenCredentialScopeAssignment {
+  id: string;
+  tenantId: string;
+  credentialId: string;
+  roleId?: string | null;
+  roleName?: string | null;
+  resourceScope: WardenResourceScope;
+  resourceId?: string | null;
+  resourceTypes?: WardenResourceType[] | null;
+  operationTypes?: WardenOperationType[] | null;
+  isProtected: boolean;
+  active: boolean;
+  createdUtc: Date;
+  lastUpdateUtc: Date;
+}
+
+/** Create or update a credential scope assignment. */
+export interface WardenCredentialScopeAssignmentRequest {
+  credentialId?: string;
+  roleId?: string;
+  roleName?: string;
+  resourceScope?: WardenResourceScope;
+  resourceId?: string;
+  resourceTypes?: WardenResourceType[];
+  operationTypes?: WardenOperationType[];
+  active?: boolean;
+}
+
+/** One effective grant. */
+export interface WardenPermissionSummary {
+  name: string;
+  type: WardenPermissionType;
+  resourceTypes: WardenResourceType[];
+  operationTypes: WardenOperationType[];
+  scope: WardenResourceScope;
+  resourceId?: string | null;
+  role?: string | null;
+}
+
+/** A user's or credential's effective permissions. */
+export interface WardenEffectivePermissions {
+  tenantId: string;
+  principalType: WardenPrincipalType;
+  principalId: string;
+  fullAccess: boolean;
+  bypass?: string | null;
+  roles: string[];
+  permissions: WardenPermissionSummary[];
+}
+
+/** A container in Warden's frontend registry. */
+export interface WardenContainer {
+  id: string;
+  tenantId: string;
+  name: string;
+  backendName: string;
+  createdBy?: string | null;
+  state: WardenContainerState;
+  respIndex?: number | null;
+  active: boolean;
+  createdUtc: Date;
+  lastUpdateUtc: Date;
+}
+
+/** A difference between Warden's registry and the node, found by reconciliation. */
+export interface WardenReconcileFinding {
+  kind: WardenReconcileFindingKind;
+  backendName?: string | null;
+  tenantId?: string | null;
+  containerId?: string | null;
+  name?: string | null;
+  detectedUtc?: Date | null;
+}
+
+// ------------------------------------------------------------------------------------- audit
+
+/** An audit record. */
+export interface WardenAuditRecord {
+  id: string;
+  eventType: WardenAuditEventType;
+  requestId?: string | null;
+  correlationId?: string | null;
+  traceId?: string | null;
+  protocol?: WardenProtocol | null;
+  authScheme?: string | null;
+  principalType?: WardenPrincipalType | null;
+  principalId?: string | null;
+  sessionId?: string | null;
+  tenantId?: string | null;
+  resourceId?: string | null;
+  userId?: string | null;
+  credentialId?: string | null;
+  requestType?: string | null;
+  httpMethod?: string | null;
+  urlPath?: string | null;
+  sourceIp?: string | null;
+  authenticationResult?: string | null;
+  authorizationResult?: string | null;
+  denialReason?: string | null;
+  bypassReason?: string | null;
+  requiredPermission?: string | null;
+  resourceType?: string | null;
+  statusCode?: number | null;
+  statusDescription?: string | null;
+  active: boolean;
+  createdUtc: Date;
+  lastUpdateUtc: Date;
+}
+
+/** Filters for `GET .../audit` (sent as query parameters). */
+export interface WardenAuditListQuery extends WardenListQuery {
+  tenantId?: string;
+  eventType?: WardenAuditEventType;
+  principalId?: string;
+  userId?: string;
+  credentialId?: string;
+  resourceId?: string;
+  requestId?: string;
+  correlationId?: string;
+  fromUtc?: Date | string;
+  toUtc?: Date | string;
+}
+
+/** Filters and paging for `POST .../audit/enumerate` and `POST .../audit/delete`. */
+export interface WardenAuditQuery extends WardenEnumerationQuery {
+  tenantId?: string;
+  eventTypes?: WardenAuditEventType[];
+  principalId?: string;
+  userId?: string;
+  credentialId?: string;
+  sessionId?: string;
+  resourceId?: string;
+  requestId?: string;
+  correlationId?: string;
+  protocol?: WardenProtocol;
+  fromUtc?: Date | string;
+  toUtc?: Date | string;
+}
+
+// ------------------------------------------------------------------------------------- request history
+
+/** Filters shared by the request-history routes. */
+export interface WardenRequestHistoryFilter {
+  tenantId?: string;
+  userId?: string;
+  method?: string;
+  statusCode?: number;
+  pathContains?: string;
+  protocol?: WardenProtocol;
+  fromUtc?: Date | string;
+  toUtc?: Date | string;
+}
+
+/** Filters and paging for `GET /v1.0/api/request-history` (sent as query parameters). */
+export interface WardenRequestHistoryListQuery extends WardenRequestHistoryFilter {
+  maxResults?: number;
+  skip?: number;
+  continuationToken?: string;
+  ordering?: WardenEnumerationOrder;
+}
+
+/** Filters and paging for `POST /v1.0/api/request-history/enumerate`. */
+export interface WardenRequestHistoryQuery extends WardenRequestHistoryFilter, WardenEnumerationQuery {}
+
+/** One recorded request. Unknown extra fields are kept. */
+export interface WardenRequestHistoryEntry {
+  id: string;
+  tenantId?: string | null;
+  userId?: string | null;
+  principalName?: string | null;
+  protocol: WardenProtocol;
+  method: string;
+  path: string;
+  url?: string | null;
+  statusCode: number;
+  durationMs: number;
+  sourceIp?: string | null;
+  requestHeaders: Record<string, string>;
+  requestBody?: string | null;
+  requestBodyBytes: number;
+  requestBodyTruncated: boolean;
+  responseHeaders: Record<string, string>;
+  responseBody?: string | null;
+  responseBodyBytes: number;
+  responseBodyTruncated: boolean;
+  createdUtc: Date;
+  completedUtc?: Date | null;
+  [extra: string]: unknown;
+}
+
+/** One time bucket of a request-history summary. */
+export interface WardenRequestHistorySummaryBucket {
+  bucketStartUtc: Date;
+  bucketEndUtc: Date;
+  successCount: number;
+  failureCount: number;
+  averageDurationMs: number;
+}
+
+/** `GET /v1.0/api/request-history/summary`. */
+export interface WardenRequestHistorySummary {
+  totalCount: number;
+  totalSuccess: number;
+  totalFailure: number;
+  averageDurationMs: number;
+  buckets: WardenRequestHistorySummaryBucket[];
+}
+
+// ------------------------------------------------------------------------------------- settings
+
+/** `PUT /v1.0/settings`. */
+export interface WardenSettingsUpdateResult {
+  /** The settings after the update, secrets masked. */
+  settings: Record<string, unknown>;
+  /** Settings that took effect immediately. */
+  appliedLive: string[];
+  /** Settings that take effect after a restart. */
+  restartRequired: string[];
+  warnings: string[];
+  persisted: boolean;
+}
