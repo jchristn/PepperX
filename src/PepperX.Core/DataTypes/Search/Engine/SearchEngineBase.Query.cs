@@ -275,7 +275,8 @@ namespace PepperX.Core.DataTypes.Search.Engine
                     ExplainScore = request.ExplainScore,
                     Payload = request.Payload,
                     TanhFactor = tanh,
-                    Top = top
+                    Top = top,
+                    KeepRecords = !(request is SearchAggregateRequest) || request.ExplainScore
                 };
                 long total;
                 List<MemorySearchHit> hits = index.Search(plan.Root, msr, out total);

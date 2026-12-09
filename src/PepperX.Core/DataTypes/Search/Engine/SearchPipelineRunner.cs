@@ -22,6 +22,11 @@ namespace PepperX.Core.DataTypes.Search.Engine
     {
         #region Internal-Members
 
+        // Hash values up to this many bytes are decoded once per distinct value during an implicit load, up to this
+        // many distinct values a step (PF7).
+        private const int _DecodedValueChars = 128;
+        private const int _DecodedValueLimit = 4096;
+
         /// <summary>Rows kept by a <c>SORTBY</c> without <c>MAX</c> or <c>LIMIT</c>.</summary>
         internal long DefaultSortMax { get; set; } = 10;
 
@@ -296,9 +301,15 @@ namespace PepperX.Core.DataTypes.Search.Engine
             {
                 throw new CommandException("SEARCH_PROP_NOT_FOUND Property `" + name + "` not loaded nor in schema");
             }
+            string path = field != null ? field.Path : name;
+            // PF7: rows of a GROUPBY over a tag hold a few distinct values; each is decoded once per pipeline
+            // step, not once per row (values are immutable, so rows share them).
+            Dictionary<string, AggValue> decoded = new Dictionary<string, AggValue>(StringComparer.Ordinal);
+            Dictionary<string, AggValue>.AlternateLookup<ReadOnlySpan<char>> decodedByChars = decoded.GetAlternateLookup<ReadOnlySpan<char>>();
+            Span<char> chars = stackalloc char[_DecodedValueChars];
             foreach (AggregateRow r in rows)
             {
-                AggValue? v = LoadValue(r, field != null ? field.Path : name);
+                AggValue? v = LoadValue(r, path, decoded, decodedByChars, chars);
                 if (v != null) r.Set(name, v);
             }
             AddName(name);
@@ -329,6 +340,25 @@ namespace PepperX.Core.DataTypes.Search.Engine
             if (text == null) return null;
             if (!field.Unf && (field.Type & (SearchFieldTypeEnum.Text | SearchFieldTypeEnum.Tag)) != 0) text = SearchText.ToLower(text);
             return AggValue.FromString(text);
+        }
+
+        private AggValue? LoadValue(AggregateRow row, string path, Dictionary<string, AggValue> decoded, Dictionary<string, AggValue>.AlternateLookup<ReadOnlySpan<char>> decodedByChars, Span<char> chars)
+        {
+            if (row.Key == null) return null;
+            SearchLoadedDocument? doc;
+            if (!_Documents.TryGetValue(row.Key, out doc)) return null;
+            if (doc.ValueType != ValueTypeEnum.Hash) return LoadValue(row, path);
+            byte[]? b = doc.Field(path);
+            if (b == null) return null;
+            if (b.Length > _DecodedValueChars || decoded.Count >= _DecodedValueLimit) return AggValue.FromString(Encoding.UTF8.GetString(b));
+            // UTF-8 decodes to at most one char per byte (an invalid byte to one U+FFFD), so the value fits.
+            ReadOnlySpan<char> text = chars.Slice(0, Encoding.UTF8.GetChars(b, chars));
+            AggValue? known;
+            if (decodedByChars.TryGetValue(text, out known)) return known;
+            string s = new string(text);
+            AggValue made = AggValue.FromString(s);
+            decoded[s] = made;
+            return made;
         }
 
         private AggValue? LoadValue(AggregateRow row, string path)
@@ -430,6 +460,8 @@ namespace PepperX.Core.DataTypes.Search.Engine
             List<string> order = new List<string>();
             AggValue[] values = new AggValue[fields.Count];
             StringBuilder sb = new StringBuilder();
+            Dictionary<string, KeyValuePair<AggregateRow, object[]>>.AlternateLookup<ReadOnlySpan<char>> byChars = groups.GetAlternateLookup<ReadOnlySpan<char>>();
+            char[] keyChars = new char[64];
             foreach (AggregateRow row in rows)
             {
                 // A row whose group values are all scalars falls in exactly one group; its key is built in one
@@ -448,6 +480,16 @@ namespace PepperX.Core.DataTypes.Search.Engine
                     {
                         if (i > 0) sb.Append('\u0001');
                         values[i].AppendDistinctKey(sb);
+                    }
+                    // PF7: most rows fall in a group that exists already; look it up by the key's characters and
+                    // make the key a string only for a new group.
+                    if (keyChars.Length < sb.Length) keyChars = new char[Math.Max(sb.Length, keyChars.Length * 2)];
+                    sb.CopyTo(0, keyChars, 0, sb.Length);
+                    KeyValuePair<AggregateRow, object[]> existing;
+                    if (byChars.TryGetValue(new ReadOnlySpan<char>(keyChars, 0, sb.Length), out existing))
+                    {
+                        for (int i = 0; i < reducers.Count; i++) reducers[i].Add(existing.Value[i], row);
+                        continue;
                     }
                     AddToGroup(groups, order, sb.ToString(), fields, values, reducers, row);
                     continue;

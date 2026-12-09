@@ -23,7 +23,7 @@ namespace PepperX.Core.DataTypes.Search.Engine
         internal ValueTypeEnum ValueType { get; }
 
         /// <summary>Hash fields in order (hashes).</summary>
-        internal List<KeyValuePair<byte[], byte[]>> Fields { get; } = new List<KeyValuePair<byte[], byte[]>>();
+        internal List<KeyValuePair<byte[], byte[]>> Fields { get; }
 
         /// <summary>The document (JSON).</summary>
         internal JsonValue? Json { get; set; } = null;
@@ -53,10 +53,21 @@ namespace PepperX.Core.DataTypes.Search.Engine
         /// </summary>
         /// <param name="key">Key.</param>
         /// <param name="valueType">Value type.</param>
-        internal SearchLoadedDocument(string key, ValueTypeEnum valueType)
+        internal SearchLoadedDocument(string key, ValueTypeEnum valueType) : this(key, valueType, 0)
+        {
+        }
+
+        /// <summary>
+        /// Instantiate with room for a number of hash fields.
+        /// </summary>
+        /// <param name="key">Key.</param>
+        /// <param name="valueType">Value type.</param>
+        /// <param name="fieldCapacity">Hash fields expected.</param>
+        internal SearchLoadedDocument(string key, ValueTypeEnum valueType, int fieldCapacity)
         {
             Key = key;
             ValueType = valueType;
+            Fields = new List<KeyValuePair<byte[], byte[]>>(Math.Max(0, fieldCapacity));
         }
 
         #endregion
