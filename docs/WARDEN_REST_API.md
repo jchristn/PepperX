@@ -260,7 +260,7 @@ tracing is on. `details` appears on some errors and is described with them.
 | `ConfirmationRequired` | 400 | A tenant nuke without the matching `confirm` value |
 | `InvalidSettings` | 400 | A settings update that failed validation; `details` lists `{ field, message }` pairs |
 | `InvalidName`, `ReservedName`, `IndexOutOfRange` | 400 | Container adoption and RESP index errors |
-| `NotAuthorized` | 401 | No credentials, or authentication failed |
+| `NotAuthorized` | 401 | No credentials, or authentication failed, on the management API and every JSON data-plane surface (REST, WebSocket); Warden never answers `AuthenticationFailed` |
 | `AuthorizationDenied` | 403 | The operation scope map or RBAC refused the request; `details` says what was needed |
 | `Forbidden` | 403 | One of the identity rules above refused the change |
 | `NotFound` | 404 | No such record, no such route, or a tenant the caller may not name |

@@ -10,6 +10,7 @@ namespace PepperX.Warden.Server.DataPlane.Rest
     using System.Threading.Tasks;
     using PepperX.Warden.Core.Enums;
     using PepperX.Warden.Core.Models;
+    using PepperX.Warden.Core.Responses;
     using PepperX.Warden.Core.Security;
     using PepperX.Warden.Core.Services;
     using PepperX.Warden.Core.Telemetry;
@@ -193,7 +194,7 @@ namespace PepperX.Warden.Server.DataPlane.Rest
             WardenTelemetry.RecordStage(ProtocolEnum.Rest, RequestStageEnum.Authenticate, authWatch.Elapsed.TotalSeconds);
             if (!outcome.Continue)
             {
-                return Surface.Error(state, context, outcome.StatusCode, outcome.ErrorCode ?? (outcome.StatusCode == 401 ? "AuthenticationFailed" : "BadRequest"), outcome.Message ?? "Authentication failed.", outcome.RetryAfterSeconds);
+                return Surface.Error(state, context, outcome.StatusCode, outcome.ErrorCode ?? (outcome.StatusCode == 401 ? AuthorizationFailure.NotAuthenticatedCode : "BadRequest"), outcome.Message ?? "Authentication failed.", outcome.RetryAfterSeconds);
             }
 
             if (route == null || !context.IsAuthenticated)

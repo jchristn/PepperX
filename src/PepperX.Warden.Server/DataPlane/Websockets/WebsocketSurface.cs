@@ -6,6 +6,7 @@ namespace PepperX.Warden.Server.DataPlane.Websockets
     using System.Threading;
     using System.Threading.Tasks;
     using PepperX.Warden.Core.Enums;
+    using PepperX.Warden.Core.Responses;
     using PepperX.Warden.Core.Security;
     using PepperX.Warden.Server.DataPlane.Rest;
     using PepperX.Warden.Server.Settings;
@@ -151,7 +152,7 @@ namespace PepperX.Warden.Server.DataPlane.Websockets
             AuthenticationOutcome outcome = await _Rest.Authentication.AuthenticateAsync(request, context, token).ConfigureAwait(false);
             if (!outcome.Continue)
             {
-                return _Rest.Error(state, context, outcome.StatusCode, outcome.ErrorCode ?? (outcome.StatusCode == 401 ? "AuthenticationFailed" : "BadRequest"), outcome.Message ?? "Authentication failed.", outcome.RetryAfterSeconds);
+                return _Rest.Error(state, context, outcome.StatusCode, outcome.ErrorCode ?? (outcome.StatusCode == 401 ? AuthorizationFailure.NotAuthenticatedCode : "BadRequest"), outcome.Message ?? "Authentication failed.", outcome.RetryAfterSeconds);
             }
 
             if (!context.IsAuthenticated)

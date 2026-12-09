@@ -325,13 +325,15 @@ namespace Test.Shared.Suites.Warden
 
                     // Anonymous, unmapped, wrong secret.
                     reply = await SendAsync(http, HttpMethod.Get, rest + "/v1.0/containers/images/object?key=hello.txt", new Dictionary<string, string>(), null, ct).ConfigureAwait(false);
-                    Check.True(reply.Status == 401 || reply.Status == 403, "anonymous refused: " + reply);
+                    Check.Equal(401, reply.Status, "anonymous refused: " + reply);
+                    Check.True(reply.Body.Contains("\"error\":\"NotAuthorized\"", StringComparison.Ordinal), "anonymous gets the documented authentication code: " + reply.Body);
                     reply = await SendAsync(http, HttpMethod.Get, rest + "/v1.0/not-a-route", adminA, null, ct).ConfigureAwait(false);
                     Check.Equal(403, reply.Status, "an unmapped route is refused: " + reply);
                     Dictionary<string, string> wrong = new Dictionary<string, string>(adminA);
                     wrong["x-secret-key"] = wrong["x-secret-key"] + "x";
                     reply = await SendAsync(http, HttpMethod.Get, rest + "/v1.0/containers", wrong, null, ct).ConfigureAwait(false);
                     Check.Equal(401, reply.Status, "wrong secret: " + reply);
+                    Check.True(reply.Body.Contains("\"error\":\"NotAuthorized\"", StringComparison.Ordinal), "a wrong secret gets the same code: " + reply.Body);
                     reply = await SendAsync(http, HttpMethod.Get, rest + "/v1.0/api/health", new Dictionary<string, string>(), null, ct).ConfigureAwait(false);
                     Check.Equal(200, reply.Status, "health is anonymous: " + reply);
                     reply = await SendAsync(http, HttpMethod.Get, rest + "/openapi.json", new Dictionary<string, string>(), null, ct).ConfigureAwait(false);

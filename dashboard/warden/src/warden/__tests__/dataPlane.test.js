@@ -30,14 +30,14 @@ describe('WardenDataClient', () => {
   });
 
   it("reads Warden's camelCase refusal and ends the session on 401", async () => {
-    vi.stubGlobal('fetch', vi.fn(async () => reply(401, { error: 'AuthenticationFailed', message: 'The token has expired.' })));
+    vi.stubGlobal('fetch', vi.fn(async () => reply(401, { error: 'NotAuthorized', message: 'The token has expired.' })));
     const listener = vi.fn();
     window.addEventListener(UNAUTHORIZED_EVENT, listener);
     const client = new WardenDataClient(DATA, { getToken: () => 'tok' });
     const error = await client.serverInfo().catch((caught) => caught);
     window.removeEventListener(UNAUTHORIZED_EVENT, listener);
     expect(error.status).toBe(401);
-    expect(error.errorType).toBe('AuthenticationFailed');
+    expect(error.errorType).toBe('NotAuthorized');
     expect(error.message).toBe('The token has expired.');
     expect(listener).toHaveBeenCalledTimes(1);
   });

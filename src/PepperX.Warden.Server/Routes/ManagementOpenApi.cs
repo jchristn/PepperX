@@ -102,7 +102,7 @@ namespace PepperX.Warden.Server.Routes
             OpenApiSchemaMetadata error = OpenApiSchemaMetadata.CreateRef(ErrorSchema);
             return openApi
                 .WithResponse(400, OpenApiResponseMetadata.Json("Invalid request", error))
-                .WithResponse(401, OpenApiResponseMetadata.Json("Not authenticated", error))
+                .WithResponse(401, OpenApiResponseMetadata.Json("Not authenticated (error NotAuthorized)", error))
                 .WithResponse(403, OpenApiResponseMetadata.Json("Not authorized", error))
                 .WithResponse(404, OpenApiResponseMetadata.Json("Not found", error));
         }

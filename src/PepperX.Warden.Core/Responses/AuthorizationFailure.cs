@@ -17,6 +17,11 @@ namespace PepperX.Warden.Core.Responses
         public const string DeniedCode = "AuthorizationDenied";
 
         /// <summary>
+        /// Error code for a request without valid credentials (401), on every surface that answers JSON errors.
+        /// </summary>
+        public const string NotAuthenticatedCode = "NotAuthorized";
+
+        /// <summary>
         /// Error code for a tenant conflict.
         /// </summary>
         public const string ConflictCode = "TenantConflict";
@@ -70,7 +75,14 @@ namespace PepperX.Warden.Core.Responses
             ArgumentNullException.ThrowIfNull(scope);
             ArgumentNullException.ThrowIfNull(decision);
             string code = decision.Result == AuthorizationResultEnum.Conflict ? ConflictCode : decision.Result == AuthorizationResultEnum.NotFound ? NotFoundCode : DeniedCode;
-            ErrorResponse error = new ErrorResponse(code, decision.Result == AuthorizationResultEnum.Conflict ? "The request names more than one tenant." : "The request is not permitted.", context.RequestId);
+            string message = decision.Result == AuthorizationResultEnum.Conflict ? "The request names more than one tenant." : "The request is not permitted.";
+            if (StatusCode(context, decision) == 401)
+            {
+                code = NotAuthenticatedCode;
+                message = "Authentication is required.";
+            }
+
+            ErrorResponse error = new ErrorResponse(code, message, context.RequestId);
             error.TraceId = context.TraceId;
             AuthorizationFailure details = new AuthorizationFailure();
             details.Reason = decision.Reason;
