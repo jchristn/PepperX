@@ -109,7 +109,7 @@ namespace PepperX.Warden.Server.DataPlane.Mcp
 
         private Task<AuthorizationDecision> AuthorizeAsync(RequestContext context, OperationScope scope, string? resourceId, CancellationToken token)
         {
-            return _Surface.AuthorizeAsync(context, scope, resourceId, ProtocolEnum.McpHttp, token);
+            return _Surface.AuthorizeAsync(context, scope, resourceId, context.Protocol, token);
         }
 
         private static McpOutcome ToolResult(McpMessage message, JsonNode structured)
