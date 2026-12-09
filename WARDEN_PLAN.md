@@ -60,7 +60,7 @@ Version numbers are not changed as part of any item ([W23](#w23-release)).
 | P6 | PepperX: trusted forwarded client address on HTTP surfaces | | Done |
 | W1 | Projects, settings, host, and logging | W0 | In progress |
 | W2 | Database layer: four providers and migrations | W1 | Done |
-| W3 | Identity model and identity services | W2 | Not started |
+| W3 | Identity model and identity services | W2 | Done |
 | W4 | Authentication | W3 | Not started |
 | W5 | Authorization (RBAC) | W3 | Not started |
 | W6 | Accounting: audit, request history, metrics | W2, SB-E6 | Not started |
@@ -745,27 +745,65 @@ Log:
 
 ### W3. Identity model and identity services
 
-Status: Not started · Depends on: W2
+Status: Done · Depends on: W2
 
-- [ ] W3.1 Models, request and response types, and `I{Entity}Methods` for accounts, tenants, administrators, users,
+- [x] W3.1 (claude, 2026-12-09) Models, request and response types, and `I{Entity}Methods` for accounts, tenants, administrators, users,
       credentials, sessions, roles, permissions, role-permission maps, user role assignments, legacy user role maps,
       and credential scope assignments. Every method takes the tenant ID first; none can list across tenants except
       the explicitly global system-admin methods.
-- [ ] W3.2 Services enforcing the rules: tenant ID always taken from the request context on create; email unique per
+- [x] W3.2 (claude, 2026-12-09) Services enforcing the rules: tenant ID always taken from the request context on create; email unique per
       tenant; protected records cannot be deleted or renamed; built-in roles cannot be edited through tenant APIs
       (clone instead, W5.3); disabling a tenant, user, or credential revokes its sessions.
-- [ ] W3.3 Credential creation: access key `access_` plus 32 random alphanumerics, secret `secret_` plus 40
+- [x] W3.3 (claude, 2026-12-09) Credential creation: access key `access_` plus 32 random alphanumerics, secret `secret_` plus 40
       characters from a high-entropy alphabet, `authmode` from the request (`DirectHeader`, `SignedRequest`,
       `SessionExchange`, `Hybrid`), secret encrypted (D10) with `secretkeylast4` stored. The raw secret is returned
       once; every later read shows the last 4 characters. Rotation creates a new secret and revokes sessions.
-- [ ] W3.4 Passwords stored per Q2's answer (PBKDF2-SHA256, 600,000 iterations, per-password salt); never logged, never returned.
-- [ ] W3.5 Tests: tenant isolation for every method; protected-record refusals; one-time secret display; cascade
+- [x] W3.4 (claude, 2026-12-09) Passwords stored per Q2's answer (PBKDF2-SHA256, 600,000 iterations, per-password salt); never logged, never returned.
+- [x] W3.5 (claude, 2026-12-09) Tests: tenant isolation for every method; protected-record refusals; one-time secret display; cascade
       coverage.
 
 Acceptance criteria: identity services pass on all four providers, with no method able to return another tenant's
 row.
 
 Log:
+
+- 2026-12-09: Twelve entities, each with a model, an `I{Entity}Methods` interface, a provider-neutral row converter,
+  and per-provider `Queries/` and `Implementations/` (48 query and 48 implementation classes), generated once from one
+  entity list by `tests/warden/codegen/entities.py` and committed as plain C#; the generator checks every mapped
+  column against the migration. `DatabaseDriverBase` exposes them as protected-set properties (`Accounts`,
+  `Tenants`, `Administrators`, `Users`, `Credentials`, `Sessions`, `Roles`, `Permissions`, `RolePermissionMaps`,
+  `UserRoleAssignments`, `UserRoleMaps`, `CredentialScopeAssignments`, `AuthzVersions`).
+- Scopes: tenant records take the tenant ID first on every method and filter on it in SQL, including updates and
+  deletes. Roles, permissions, and role-permission maps also have `BuiltIn` methods for null-tenant records; tenant
+  methods never return them. The only cross-tenant methods are documented system methods: tenant by host
+  (`ReadByDomainAsync`), credential by access key, session by ID, and revocation of an administrator's sessions.
+  Enumeration (`EnumerationExecutor`) filters, orders, and pages in SQL; the continuation token is the last record's
+  ID resolved inside the same scope, so another tenant's ID is refused as an unknown token.
+- W2.6 cascades live in the data layer: each delete runs its children's deletes, then its own, then the
+  authorization version increment, in one transaction (account to tenants to every tenant table; user to
+  credentials, grants, sessions, assignments, maps; role to maps and assignments; and so on). Every identity write
+  increments `authzversion` for its tenant (or `_global`) in the same transaction (W5.8's counter); new sessions and
+  touches do not, revocations do. Container records are not cascaded here; deleting a tenant's PepperX containers is
+  W7's.
+- Services (`AccountService`, `TenantService`, `AdministratorService`, `UserService`, `CredentialService`,
+  `RoleService`, `AssignmentService`) raise `IdentityRuleException` with `NotFound`, `Conflict`, `Protected`,
+  `BuiltIn`, or `Invalid`. Every referenced user, credential, role, or permission must exist in the caller's tenant
+  (or be built in). Update methods copy only mutable fields, so IDs, tenants, password hashes, secrets, creation
+  times, and protection cannot be changed through them. Disabling a tenant, administrator, user, or credential,
+  changing a password, and rotating a secret revoke the affected sessions (a user's include its credentials').
+  Tenant base domains are unique across tenants. Role names are unique per tenant; a tenant role may reuse a
+  built-in role's name.
+- W3.3 and W3.4: `CredentialKeys` (access key `access_` plus 32 alphanumerics; secret `secret_` plus 40 characters
+  of a 64-character alphabet, 240 bits), `SecretProtector` (AES-256-GCM, `v1.` plus base64 of nonce, tag, and
+  ciphertext), and `PasswordHasher` (PBKDF2-SHA256, 600,000 iterations, 16-byte salt, algorithm stored as
+  `pbkdf2-sha256:<iterations>`, constant-time comparison). Hash, salt, algorithm, encrypted secret, and token ID are
+  `[JsonIgnore]`. Login checks hash a decoy when the email is unknown so both failures take the same time.
+- Not done here (later items): `accounts.additionaldata` (the schema has none; add it with the first migration that
+  needs a schema change), nested tenant deletion through `parentguid`, and who may set `IsAdmin` (W5 and W7 routes).
+- Tests: `WardenIdentity` (11 cases: tenant isolation across every data method and service, protected records,
+  one-time secrets, passwords, emails, cascades, enumeration, built-ins, child lists, authorization versions,
+  revocation) passes on SQLite, PostgreSQL 17, MySQL 8.4, and SQL Server 2022, with `WardenDatabase`. CI's
+  `warden-providers` job runs both suites.
 
 ## Phase 2: Authentication, authorization, accounting
 

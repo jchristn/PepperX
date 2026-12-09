@@ -6,6 +6,7 @@ namespace PepperX.Warden.Core.Database.SqlServer
     using System.Threading;
     using System.Threading.Tasks;
     using Microsoft.Data.SqlClient;
+    using PepperX.Warden.Core.Database.SqlServer.Implementations;
     using PepperX.Warden.Core.Database.SqlServer.Queries;
     using PepperX.Warden.Core.Enums;
     using SyslogLogging;
@@ -54,6 +55,19 @@ namespace PepperX.Warden.Core.Database.SqlServer
             DatabaseNameRules.Validate(settings.DatabaseName);
             _ConnectionString = Build(settings, settings.DatabaseName).ToString();
             _MasterConnectionString = Build(settings, "master").ToString();
+            Accounts = new SqlServerAccountMethods(this);
+            Tenants = new SqlServerTenantMethods(this);
+            Administrators = new SqlServerAdministratorMethods(this);
+            Users = new SqlServerUserMethods(this);
+            Credentials = new SqlServerCredentialMethods(this);
+            Sessions = new SqlServerAuthSessionMethods(this);
+            Roles = new SqlServerUserRoleMethods(this);
+            Permissions = new SqlServerPermissionMethods(this);
+            RolePermissionMaps = new SqlServerRolePermissionMapMethods(this);
+            UserRoleAssignments = new SqlServerUserRoleAssignmentMethods(this);
+            UserRoleMaps = new SqlServerUserRoleMapMethods(this);
+            CredentialScopeAssignments = new SqlServerCredentialScopeAssignmentMethods(this);
+            AuthzVersions = new SqlServerAuthzVersionMethods(this);
         }
 
         /// <inheritdoc />

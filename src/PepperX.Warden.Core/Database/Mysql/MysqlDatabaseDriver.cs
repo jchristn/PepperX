@@ -6,6 +6,7 @@ namespace PepperX.Warden.Core.Database.Mysql
     using System.Threading;
     using System.Threading.Tasks;
     using MySqlConnector;
+    using PepperX.Warden.Core.Database.Mysql.Implementations;
     using PepperX.Warden.Core.Database.Mysql.Queries;
     using PepperX.Warden.Core.Enums;
     using SyslogLogging;
@@ -64,6 +65,19 @@ namespace PepperX.Warden.Core.Database.Mysql
             DatabaseNameRules.Validate(settings.DatabaseName);
             _ConnectionString = Build(settings, settings.DatabaseName).ToString();
             _ServerConnectionString = Build(settings, null).ToString();
+            Accounts = new MysqlAccountMethods(this);
+            Tenants = new MysqlTenantMethods(this);
+            Administrators = new MysqlAdministratorMethods(this);
+            Users = new MysqlUserMethods(this);
+            Credentials = new MysqlCredentialMethods(this);
+            Sessions = new MysqlAuthSessionMethods(this);
+            Roles = new MysqlUserRoleMethods(this);
+            Permissions = new MysqlPermissionMethods(this);
+            RolePermissionMaps = new MysqlRolePermissionMapMethods(this);
+            UserRoleAssignments = new MysqlUserRoleAssignmentMethods(this);
+            UserRoleMaps = new MysqlUserRoleMapMethods(this);
+            CredentialScopeAssignments = new MysqlCredentialScopeAssignmentMethods(this);
+            AuthzVersions = new MysqlAuthzVersionMethods(this);
         }
 
         /// <inheritdoc />

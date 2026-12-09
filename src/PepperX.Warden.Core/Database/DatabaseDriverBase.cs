@@ -5,12 +5,13 @@ namespace PepperX.Warden.Core.Database
     using System.Data;
     using System.Threading;
     using System.Threading.Tasks;
+    using PepperX.Warden.Core.Database.Interfaces;
     using PepperX.Warden.Core.Enums;
 
     /// <summary>
     /// Base of Warden's database drivers (<c>BACKEND_ARCHITECTURE.md</c>, Database Architecture). Each provider
     /// keeps its own handwritten SQL in its <c>Queries/</c> folder; domain method interfaces are exposed as
-    /// protected-set properties as the items that need them land. Implementations are thread-safe after
+    /// protected-set properties that each provider assigns in its constructor. Implementations are thread-safe after
     /// <see cref="InitializeAsync"/> completes.
     /// </summary>
     public abstract class DatabaseDriverBase : IDisposable, IAsyncDisposable
@@ -29,6 +30,71 @@ namespace PepperX.Warden.Core.Database
         /// The highest schema version applied, or 0 before <see cref="InitializeAsync"/>.
         /// </summary>
         public int SchemaVersion { get; protected set; } = 0;
+
+        /// <summary>
+        /// Accounts.
+        /// </summary>
+        public IAccountMethods Accounts { get; protected set; } = null!;
+
+        /// <summary>
+        /// Tenants.
+        /// </summary>
+        public ITenantMethods Tenants { get; protected set; } = null!;
+
+        /// <summary>
+        /// System administrators.
+        /// </summary>
+        public IAdministratorMethods Administrators { get; protected set; } = null!;
+
+        /// <summary>
+        /// Tenant users.
+        /// </summary>
+        public IUserMethods Users { get; protected set; } = null!;
+
+        /// <summary>
+        /// Credentials (API keys).
+        /// </summary>
+        public ICredentialMethods Credentials { get; protected set; } = null!;
+
+        /// <summary>
+        /// Authentication sessions.
+        /// </summary>
+        public IAuthSessionMethods Sessions { get; protected set; } = null!;
+
+        /// <summary>
+        /// Roles, tenant and built-in.
+        /// </summary>
+        public IUserRoleMethods Roles { get; protected set; } = null!;
+
+        /// <summary>
+        /// Permissions, tenant and built-in.
+        /// </summary>
+        public IPermissionMethods Permissions { get; protected set; } = null!;
+
+        /// <summary>
+        /// Role-to-permission mappings.
+        /// </summary>
+        public IRolePermissionMapMethods RolePermissionMaps { get; protected set; } = null!;
+
+        /// <summary>
+        /// User role assignments.
+        /// </summary>
+        public IUserRoleAssignmentMethods UserRoleAssignments { get; protected set; } = null!;
+
+        /// <summary>
+        /// Legacy user role maps.
+        /// </summary>
+        public IUserRoleMapMethods UserRoleMaps { get; protected set; } = null!;
+
+        /// <summary>
+        /// Credential scope assignments.
+        /// </summary>
+        public ICredentialScopeAssignmentMethods CredentialScopeAssignments { get; protected set; } = null!;
+
+        /// <summary>
+        /// Authorization version counters.
+        /// </summary>
+        public IAuthzVersionMethods AuthzVersions { get; protected set; } = null!;
 
         /// <summary>
         /// Instantiate the driver.

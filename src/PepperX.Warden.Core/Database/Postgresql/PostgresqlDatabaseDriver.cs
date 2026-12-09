@@ -6,6 +6,7 @@ namespace PepperX.Warden.Core.Database.Postgresql
     using System.Threading;
     using System.Threading.Tasks;
     using Npgsql;
+    using PepperX.Warden.Core.Database.Postgresql.Implementations;
     using PepperX.Warden.Core.Database.Postgresql.Queries;
     using PepperX.Warden.Core.Enums;
     using SyslogLogging;
@@ -55,6 +56,19 @@ namespace PepperX.Warden.Core.Database.Postgresql
             NpgsqlConnectionStringBuilder builder = Build(settings, settings.DatabaseName);
             _DataSource = NpgsqlDataSource.Create(builder.ToString());
             _AdminConnectionString = Build(settings, "postgres").ToString();
+            Accounts = new PostgresqlAccountMethods(this);
+            Tenants = new PostgresqlTenantMethods(this);
+            Administrators = new PostgresqlAdministratorMethods(this);
+            Users = new PostgresqlUserMethods(this);
+            Credentials = new PostgresqlCredentialMethods(this);
+            Sessions = new PostgresqlAuthSessionMethods(this);
+            Roles = new PostgresqlUserRoleMethods(this);
+            Permissions = new PostgresqlPermissionMethods(this);
+            RolePermissionMaps = new PostgresqlRolePermissionMapMethods(this);
+            UserRoleAssignments = new PostgresqlUserRoleAssignmentMethods(this);
+            UserRoleMaps = new PostgresqlUserRoleMapMethods(this);
+            CredentialScopeAssignments = new PostgresqlCredentialScopeAssignmentMethods(this);
+            AuthzVersions = new PostgresqlAuthzVersionMethods(this);
         }
 
         /// <inheritdoc />

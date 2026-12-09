@@ -18,6 +18,9 @@ All notable changes to PepperX are documented here. The format follows
   PostgreSQL, or SQL Server 2022, with handwritten SQL per provider, versioned migrations that several replicas can
   run at once, and a `database` health check. `docker/compose.test.yaml` adds MySQL and SQL Server for the
   provider tests (`Test.Automated --provider <name>`).
+- **PepperX.Warden identity (W3).** Accounts, tenants, administrators, users, credentials, sessions, roles,
+  permissions, and role assignments, with tenant isolation on every method, cascading deletes, PBKDF2-SHA256
+  passwords, and credential secrets encrypted with AES-256-GCM and shown once. No routes yet.
 - **Trusted forwarded client addresses on HTTP.** `Rest.TrustedProxies`, `S3.TrustedProxies`,
   `Websocket.TrustedProxies`, and `Mcp.HttpTrustedProxies` (addresses or CIDR ranges, IPv4 and IPv6; environment
   `PEPPERX_REST_TRUSTED_PROXIES`, `PEPPERX_S3_TRUSTED_PROXIES`, `PEPPERX_WS_TRUSTED_PROXIES`,

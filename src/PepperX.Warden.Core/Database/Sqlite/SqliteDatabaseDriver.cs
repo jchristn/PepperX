@@ -8,6 +8,7 @@ namespace PepperX.Warden.Core.Database.Sqlite
     using System.Threading;
     using System.Threading.Tasks;
     using Microsoft.Data.Sqlite;
+    using PepperX.Warden.Core.Database.Sqlite.Implementations;
     using PepperX.Warden.Core.Database.Sqlite.Queries;
     using PepperX.Warden.Core.Enums;
     using SyslogLogging;
@@ -62,6 +63,19 @@ namespace PepperX.Warden.Core.Database.Sqlite
             builder.Pooling = true;
             builder.DefaultTimeout = settings.CommandTimeoutSeconds;
             _ConnectionString = builder.ToString();
+            Accounts = new SqliteAccountMethods(this);
+            Tenants = new SqliteTenantMethods(this);
+            Administrators = new SqliteAdministratorMethods(this);
+            Users = new SqliteUserMethods(this);
+            Credentials = new SqliteCredentialMethods(this);
+            Sessions = new SqliteAuthSessionMethods(this);
+            Roles = new SqliteUserRoleMethods(this);
+            Permissions = new SqlitePermissionMethods(this);
+            RolePermissionMaps = new SqliteRolePermissionMapMethods(this);
+            UserRoleAssignments = new SqliteUserRoleAssignmentMethods(this);
+            UserRoleMaps = new SqliteUserRoleMapMethods(this);
+            CredentialScopeAssignments = new SqliteCredentialScopeAssignmentMethods(this);
+            AuthzVersions = new SqliteAuthzVersionMethods(this);
         }
 
         /// <inheritdoc />
