@@ -52,7 +52,11 @@ namespace PepperX.Server.Api.Resp
         /// each with its implemented subcommands (short lower-case names; empty for a plain command).</param>
         /// <param name="dataTypeSpecs">Data-type commands, normally <see cref="DataTypeCommandParser.Specs"/>.</param>
         /// <param name="excluded">Data-type commands not served over RESP yet (lower-case names), or null.</param>
-        public RespCommandTable(IReadOnlyDictionary<string, IReadOnlyList<string>> serverCommands, IReadOnlyList<DataTypeCommandSpec> dataTypeSpecs, ICollection<string>? excluded = null)
+        /// <param name="extensions">Metadata of server commands Redis does not ship (<c>PEPPERX.SELECT</c>), by
+        /// lower-case name, or null. A server command with neither Redis metadata nor an entry here gets a generic
+        /// entry (arity -1, no flags).</param>
+        /// <exception cref="ArgumentNullException"><paramref name="serverCommands"/> or <paramref name="dataTypeSpecs"/> is null.</exception>
+        public RespCommandTable(IReadOnlyDictionary<string, IReadOnlyList<string>> serverCommands, IReadOnlyList<DataTypeCommandSpec> dataTypeSpecs, ICollection<string>? excluded = null, IReadOnlyDictionary<string, RespExtensionCommand>? extensions = null)
         {
             if (serverCommands == null) throw new ArgumentNullException(nameof(serverCommands));
             if (dataTypeSpecs == null) throw new ArgumentNullException(nameof(dataTypeSpecs));
@@ -76,6 +80,12 @@ namespace PepperX.Server.Api.Resp
             {
                 string name = entry.Key.ToLowerInvariant();
                 if (_ByName.ContainsKey(name)) continue;
+                RespExtensionCommand? extension;
+                if (extensions != null && !RedisHasCommand(name) && extensions.TryGetValue(name, out extension) && extension != null)
+                {
+                    Add(BuildExtension(extension));
+                    continue;
+                }
                 Add(Build(name, entry.Value, null));
             }
         }
@@ -242,6 +252,51 @@ namespace PepperX.Server.Api.Resp
                 CommandReply.EmptyArray,
                 subInfo.Count > 0 ? CommandReply.Arr(subInfo) : CommandReply.SetOf(Array.Empty<CommandReply>()));
             return new RespCommandSpec(name, arity, flags, Array.Empty<string>(), Array.Empty<RespKeySpec>(), subs, info, null, dataTypeSpec, false, null);
+        }
+
+        private static RespCommandSpec BuildExtension(RespExtensionCommand extension)
+        {
+            // A PepperX command Redis does not ship: COMMAND INFO and COMMAND DOCS entries in Redis's shapes.
+            List<CommandReply> flagReplies = new List<CommandReply>();
+            foreach (string f in extension.Flags) flagReplies.Add(CommandReply.Simple(f));
+            List<CommandReply> aclReplies = new List<CommandReply>();
+            foreach (string a in extension.AclCategories) aclReplies.Add(CommandReply.Simple(a));
+            CommandReply info = CommandReply.Arr(
+                CommandReply.Bulk(extension.Name),
+                CommandReply.Int(extension.Arity),
+                CommandReply.SetOf(flagReplies),
+                CommandReply.Zero,
+                CommandReply.Zero,
+                CommandReply.Zero,
+                CommandReply.SetOf(aclReplies),
+                CommandReply.SetOf(Array.Empty<CommandReply>()),
+                CommandReply.EmptyArray,
+                CommandReply.SetOf(Array.Empty<CommandReply>()));
+
+            List<CommandReply> arguments = new List<CommandReply>();
+            foreach (string argument in extension.Arguments)
+            {
+                arguments.Add(CommandReply.MapOf(new List<KeyValuePair<CommandReply, CommandReply>>
+                {
+                    DocsEntry("name", CommandReply.Bulk(argument)),
+                    DocsEntry("type", CommandReply.Bulk("string")),
+                    DocsEntry("display_text", CommandReply.Bulk(argument))
+                }));
+            }
+            List<KeyValuePair<CommandReply, CommandReply>> docs = new List<KeyValuePair<CommandReply, CommandReply>>
+            {
+                DocsEntry("summary", CommandReply.Bulk(extension.Summary)),
+                DocsEntry("group", CommandReply.Bulk(extension.Group)),
+                DocsEntry("complexity", CommandReply.Bulk(extension.Complexity))
+            };
+            if (arguments.Count > 0) docs.Add(DocsEntry("arguments", CommandReply.Arr(arguments)));
+
+            return new RespCommandSpec(extension.Name, extension.Arity, new List<string>(extension.Flags), new List<string>(extension.AclCategories), Array.Empty<RespKeySpec>(), Array.Empty<RespCommandSpec>(), info, CommandReply.MapOf(docs), null, false, null);
+        }
+
+        private static KeyValuePair<CommandReply, CommandReply> DocsEntry(string key, CommandReply value)
+        {
+            return new KeyValuePair<CommandReply, CommandReply>(CommandReply.Bulk(key), value);
         }
 
         private static CommandReply? FindSubDocs(CommandReply? docs, string subName)

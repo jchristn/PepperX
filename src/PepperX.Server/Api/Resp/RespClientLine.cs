@@ -8,7 +8,8 @@ namespace PepperX.Server.Api.Resp
     /// <summary>
     /// Formats one connection as a <c>CLIENT INFO</c> or <c>CLIENT LIST</c> line, with the fields Redis 8.12.1
     /// prints in its order. Fields with no PepperX equivalent (buffers, file descriptors, I/O threads) carry Redis's
-    /// idle values, so client libraries that parse the line keep working.
+    /// idle values, so client libraries that parse the line keep working. A connection that selected a container by
+    /// name (<c>PEPPERX.SELECT</c>) gets one more field, <c>container=&lt;name&gt;</c>, after <c>db</c>.
     /// </summary>
     public static class RespClientLine
     {
@@ -48,6 +49,9 @@ namespace PepperX.Server.Api.Resp
             sb.Append(" idle=").Append(idle.ToString(CultureInfo.InvariantCulture));
             sb.Append(" flags=").Append(flags);
             sb.Append(" db=").Append(state.DatabaseIndex.ToString(CultureInfo.InvariantCulture));
+            // PepperX: a container selected by name (PEPPERX.SELECT). Absent otherwise, so the line stays Redis's.
+            string? container = state.ContainerName;
+            if (container != null) sb.Append(" container=").Append(container);
             sb.Append(" sub=").Append(sub.ToString(CultureInfo.InvariantCulture));
             sb.Append(" psub=").Append(psub.ToString(CultureInfo.InvariantCulture));
             sb.Append(" ssub=").Append(ssub.ToString(CultureInfo.InvariantCulture));

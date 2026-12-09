@@ -14,6 +14,13 @@ All notable changes to PepperX are documented here. The format follows
   environment overrides, refuses missing or all-zero token and secret keys, serves anonymous
   `GET /v1.0/api/health` and `GET /v1.0/api/ready` on the management port (9000), and drains on SIGINT or
   SIGTERM. It does not proxy traffic yet. PepperX without Warden is unchanged.
+- **`PEPPERX.SELECT <container>` (RESP).** Selects a container by name for the connection, the way
+  `SELECT n` selects `resp<n>`, with no limit on the number of containers (`Resp.DatabaseCount` applies
+  only to `SELECT`). The container is created the first time a command uses it, and the name must follow
+  the container naming rules. `CLIENT INFO` and `CLIENT LIST` add `container=<name>` while a name is
+  selected. `MULTI`, `WATCH`, blocking commands, and keyspace notifications work as they do after
+  `SELECT`. Listed by `COMMAND` as `pepperx.select`. Connections that never send it are unchanged. See
+  `docs/RESP_API.md`.
 
 ## [0.2.0] - 2026-12-07
 

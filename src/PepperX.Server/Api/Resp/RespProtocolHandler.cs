@@ -203,7 +203,7 @@ namespace PepperX.Server.Api.Resp
             _Store = store;
             _Logging = logging;
             _NodeId = nodeId ?? String.Empty;
-            _Table = new RespCommandTable(RespServerCommands.Names, DataTypeCommandParser.Specs);
+            _Table = new RespCommandTable(RespServerCommands.Names, DataTypeCommandParser.Specs, null, RespServerCommands.Extensions);
             _Server = new RespServerCommands(this);
             _Resolver = new RespContainerResolver(this);
             _Transactions = new TransactionCoordinator(engine, settings.Resp);
@@ -357,7 +357,53 @@ namespace PepperX.Server.Api.Resp
         }
 
         /// <summary>
-        /// The container of the connection's selected database, created on first use and cached per connection.
+        /// The container a name selects (<c>PEPPERX.SELECT</c>), created on first use when <paramref name="create"/>
+        /// is set, under the same rules as the default <c>{prefix}{index}</c> containers. Its database index is the
+        /// one it claims, or the default index its name encodes when no other container claims that index, or none.
+        /// </summary>
+        /// <param name="name">Container name, already validated.</param>
+        /// <param name="create">Whether to create the container when missing.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>The container, or null when it does not exist and was not created.</returns>
+        internal async Task<DataTypeContainer?> ResolveContainerAsync(string name, bool create, CancellationToken token)
+        {
+            Container? existing = await _Db.Containers.ReadByNameAsync(name, token).ConfigureAwait(false);
+            if (existing == null && create)
+            {
+                try
+                {
+                    await _Containers.CreateAsync(new ContainerCreateRequest { Name = name }, token).ConfigureAwait(false);
+                }
+                catch (PepperXException)
+                {
+                    // Created concurrently by another connection.
+                }
+                existing = await _Db.Containers.ReadByNameAsync(name, token).ConfigureAwait(false);
+            }
+            if (existing == null) return null;
+            _KnownContainers[existing.Name] = true;
+
+            int? index = existing.RespDatabaseIndex;
+            if (!index.HasValue && existing.Name.StartsWith(_RespSettings.ContainerPrefix, StringComparison.Ordinal))
+            {
+                // A default container selected by name ("resp3") behaves as SELECT 3 does, unless another container
+                // claims index 3 (SELECT 3 then reaches that one, and "resp3" has no index).
+                string suffix = existing.Name.Substring(_RespSettings.ContainerPrefix.Length);
+                int parsed;
+                if (Int32.TryParse(suffix, System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out parsed)
+                    && parsed.ToString(System.Globalization.CultureInfo.InvariantCulture) == suffix
+                    && parsed < _RespSettings.DatabaseCount)
+                {
+                    Container? claimed = await _Db.Containers.ReadByRespDatabaseIndexAsync(parsed, token).ConfigureAwait(false);
+                    if (claimed == null || String.Equals(claimed.Id, existing.Id, StringComparison.Ordinal)) index = parsed;
+                }
+            }
+            return new DataTypeContainer(existing.Id, existing.Name, index);
+        }
+
+        /// <summary>
+        /// The container of the connection's selection (a container selected by name, else the selected database),
+        /// created on first use and cached per connection.
         /// </summary>
         /// <param name="state">Connection.</param>
         /// <param name="token">Cancellation token.</param>
@@ -365,16 +411,28 @@ namespace PepperX.Server.Api.Resp
         internal ValueTask<DataTypeContainer> CurrentContainerAsync(RespConnectionState state, CancellationToken token)
         {
             // The cached container is returned without an async state machine or a Task (M21: hot path).
-            if (state.ResolvedForIndex == state.DatabaseIndex && state.ResolvedContainer != null) return new ValueTask<DataTypeContainer>(state.ResolvedContainer);
+            if (state.ResolvedForIndex == state.DatabaseIndex && ReferenceEquals(state.ResolvedForName, state.ContainerName) && state.ResolvedContainer != null) return new ValueTask<DataTypeContainer>(state.ResolvedContainer);
             return ResolveCurrentContainerAsync(state, token);
         }
 
         private async ValueTask<DataTypeContainer> ResolveCurrentContainerAsync(RespConnectionState state, CancellationToken token)
         {
-            DataTypeContainer? container = await ResolveDatabaseAsync(state.DatabaseIndex, true, token).ConfigureAwait(false);
-            if (container == null) throw new CommandException("ERR the container for database " + state.DatabaseIndex + " could not be created");
+            string? name = state.ContainerName;
+            int index = state.DatabaseIndex;
+            DataTypeContainer? container;
+            if (name != null)
+            {
+                container = await ResolveContainerAsync(name, true, token).ConfigureAwait(false);
+                if (container == null) throw new CommandException("ERR the container " + name + " could not be created");
+            }
+            else
+            {
+                container = await ResolveDatabaseAsync(index, true, token).ConfigureAwait(false);
+                if (container == null) throw new CommandException("ERR the container for database " + index + " could not be created");
+            }
             state.ResolvedContainer = container;
-            state.ResolvedForIndex = state.DatabaseIndex;
+            state.ResolvedForIndex = index;
+            state.ResolvedForName = name;
             return container;
         }
 
@@ -470,17 +528,31 @@ namespace PepperX.Server.Api.Resp
         }
 
         /// <summary>
-        /// The context for a command in a given database (a queued command after a queued <c>SELECT</c>).
+        /// The context for a command in a given database or named container (a queued command after a queued
+        /// <c>SELECT</c> or <c>PEPPERX.SELECT</c>).
         /// </summary>
         /// <param name="state">Connection.</param>
-        /// <param name="databaseIndex">Database index.</param>
+        /// <param name="databaseIndex">Database index, used when <paramref name="containerName"/> is null.</param>
+        /// <param name="containerName">Container selected by name, or null for the database index.</param>
         /// <param name="token">Cancellation token.</param>
         /// <returns>Context.</returns>
-        internal async ValueTask<DataTypeContext> ContextAsync(RespConnectionState state, int databaseIndex, CancellationToken token)
+        internal async ValueTask<DataTypeContext> ContextAsync(RespConnectionState state, int databaseIndex, string? containerName, CancellationToken token)
         {
-            if (databaseIndex == state.DatabaseIndex) return await ContextAsync(state, token).ConfigureAwait(false);
-            DataTypeContainer? container = await ResolveDatabaseAsync(databaseIndex, true, token).ConfigureAwait(false);
-            if (container == null) throw new CommandException("ERR the container for database " + databaseIndex + " could not be created");
+            bool current = containerName != null
+                ? String.Equals(containerName, state.ContainerName, StringComparison.Ordinal)
+                : state.ContainerName == null && databaseIndex == state.DatabaseIndex;
+            if (current) return await ContextAsync(state, token).ConfigureAwait(false);
+            DataTypeContainer? container;
+            if (containerName != null)
+            {
+                container = await ResolveContainerAsync(containerName, true, token).ConfigureAwait(false);
+                if (container == null) throw new CommandException("ERR the container " + containerName + " could not be created");
+            }
+            else
+            {
+                container = await ResolveDatabaseAsync(databaseIndex, true, token).ConfigureAwait(false);
+                if (container == null) throw new CommandException("ERR the container for database " + databaseIndex + " could not be created");
+            }
             DataTypeContext context = new DataTypeContext(container);
             context.Source = CommandSourceEnum.Resp;
             context.ReplyProtocol = state.Resp3 ? ReplyProtocolEnum.Resp3 : ReplyProtocolEnum.Resp2;
@@ -825,12 +897,13 @@ namespace PepperX.Server.Api.Resp
 
             // Build the engine batch. Data-type commands run inside the engine's transaction; connection and server
             // commands (PING, SELECT, PUBLISH, SUBSCRIBE, ...) run in order once it has committed. A queued SELECT
-            // moves later commands to its database.
+            // moves later commands to its database, and a queued PEPPERX.SELECT to its container.
             List<DataTypeTransactionEntry> entries = new List<DataTypeTransactionEntry>();
             List<int> slotEntry = new List<int>(queued.Count);
             List<CommandReply?> slotReply = new List<CommandReply?>(queued.Count);
             List<RespCommandSpec?> slotSpec = new List<RespCommandSpec?>(queued.Count);
             int database = state.DatabaseIndex;
+            string? containerName = state.ContainerName;
             foreach (IReadOnlyList<byte[]> q in queued)
             {
                 RespCommandSpec? spec;
@@ -852,7 +925,13 @@ namespace PepperX.Server.Api.Resp
                             && index >= 0 && index < _RespSettings.DatabaseCount)
                         {
                             database = (int)index;
+                            containerName = null;
                         }
+                    }
+                    else if (spec.Name == "pepperx.select")
+                    {
+                        string selected = Encoding.UTF8.GetString(q[1]);
+                        if (Container.IsValidName(selected)) containerName = selected;
                     }
                     slotEntry.Add(-1);
                     slotReply.Add(null);
@@ -863,7 +942,7 @@ namespace PepperX.Server.Api.Resp
                 try
                 {
                     DataTypeCommand command = DataTypeCommandParser.Parse(ToMemory(q));
-                    DataTypeContext context = await ContextAsync(state, database, token).ConfigureAwait(false);
+                    DataTypeContext context = await ContextAsync(state, database, containerName, token).ConfigureAwait(false);
                     context.CanBlock = false;
                     slotEntry.Add(entries.Count);
                     slotReply.Add(null);
