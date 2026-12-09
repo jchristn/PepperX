@@ -1,8 +1,9 @@
 # PepperX vs Redis: Performance and Capability Comparison
 
-**Status:** Draft plan, 2026-12-08. The test plan is complete, but the fair re-baseline it describes has
-not been run yet. The [Results](#results) section holds the earlier M21 numbers, which come with an
-important caveat, and empty tables for the new runs.
+**Status:** In progress on `feature/redis-performance`, 2026-12-08. The fair Memory-mode baseline (S1) has
+been run on the `bench/` stack, gaps found there have been fixed, and [Results](#results) R1 holds the
+current numbers. **Scope:** Memory mode only. The durable comparisons (S3 to S6) are out of scope for this
+round by decision on 2026-12-08; their sections stay as the plan for a later round.
 
 **Versions under test:** PepperX v0.2.0 (Memory and Durable modes) and Redis 8.12.1, the version the
 parity scripts and `docker/compose.test.yaml` pin.
@@ -84,6 +85,8 @@ Appendix B Durable targets.
 ## 3. Comparison matrix
 
 ### 3.1 Head-to-head scenarios
+
+S1 and S2 are in scope for this round. S3 to S6 (Durable mode) are deferred.
 
 | ID | PepperX | Redis baseline | Why it is a fair pair | Main questions |
 |---|---|---|---|---|
@@ -322,6 +325,10 @@ A benchmark result is valid only if every gate passes. A fast wrong answer is a 
 
 ### 9.1 Harness changes needed first
 
+Status: items 1 to 7 are done (`src/Test.Performance`: `--rate`, `--pick median`, `--cgroup-root` and
+`--container` for server CPU and memory, environment capture, `--redis-profile`, which also refuses a
+Redis without its modules, and the section 6.2 workloads). The harness rejects unknown arguments.
+
 1. **External-target mode for Memory.** `--mode memory --resp host:port --rest url` must work the
    way Durable's external mode does, so PepperX runs in a container with the same network path as
    Redis. Retire the in-process node from comparison runs (it stays for quick profiling).
@@ -337,27 +344,30 @@ A benchmark result is valid only if every gate passes. A fast wrong answer is a 
    run cannot happen.
 7. **New workloads** from section 6.2.
 
-### 9.2 Running a scenario (target shape)
+### 9.2 Running a scenario
+
+`bench/` holds the stack: `bench/compose.yaml` (PepperX built from `docker/server/Dockerfile`, native-architecture
+Redis 8.12.1 started through its entrypoint so the JSON, Search, TimeSeries, and Bloom modules load, optional
+PostgreSQL, and the harness and memtier containers), each server in its own cpuset on one Docker network.
 
 ```bash
-# Server host: one compose file per scenario, each server in its own cpuset
-docker compose -f bench/compose.s1.yaml up -d      # pepperx-memory + redis-nopersist
+# S1 at 4 cores per server: fresh stack, harness in a container, JSON to bench/results/
+bench/run.sh s1 --cores 4 --tag mytag -- --warmup 5 --duration 15 --runs 3 --pick median --scale 0.1
 
-# Load host: parity gate first, then the harness, then memtier as a cross-check
-tests/RedisClientTest.sh -h $SERVER -p 6381
-dotnet run -c Release --project src/Test.Performance -- \
-  --mode memory --resp $SERVER:6381 --rest http://$SERVER:8000 \
-  --compare-redis $SERVER:6391 --redis-profile nopersist \
-  --connections 50 --warmup 10 --duration 30 --runs 5 --pick median \
-  --results results/s1-4core-$(git rev-parse --short HEAD).json
+# Only some workloads
+bench/run.sh s1 -- --workload get-set-small,geo-search --runs 3 --pick median
 
-docker run --rm --network host redislabs/memtier_benchmark \
-  -s $SERVER -p 6381 --ratio 1:9 --key-pattern G:G --key-maximum 1000000 \
-  --data-size-range 100-4096 -c 10 -t 5 --test-time 30 --hdr-file-prefix px-s1
+# Independent client cross-check (memtier_benchmark against both servers)
+bench/memtier.sh
+
+# Tear down
+bench/run.sh down
 ```
 
-The `bench/` folder (compose files per scenario, Redis config profiles, and a `run-all.sh` driver)
-is part of the plan in Phase 0.
+Run one bench script at a time: each starts from a fresh stack. Arguments after `--` go to the harness; in
+zsh, write them out rather than through an unquoted variable, which zsh does not split. Experiment knobs
+(environment, default is the product's): `BENCH_PX_DATAS=0` (turn off GC dynamic adaptation),
+`BENCH_PX_LOH=<hex bytes>` (large-object threshold), `BENCH_PX_ANALYTICS=false`.
 
 ### 9.3 CI regression check
 
@@ -442,12 +452,64 @@ Bold means outside the Appendix B target.
 
 ### R1. S1: Memory mode vs Redis (no persistence), fair setup
 
-*Not yet run.* One table per core count (1, 2, 4, 8).
+**Run:** 2026-12-09, `bench/results/s1-4c-8b35fa0+dirty-final-20261209T023438Z.json`. `bench/run.sh s1`: 4 cores
+per server, PepperX Memory mode and Redis 8.12.1 (`save ""`, `appendonly no`, modules loaded) in containers on one
+Docker network, harness on its own cores, 50 connections. Images rebuilt from the tree for the run. Warm-up 5 s,
+3 runs of 15 s, median. Datasets at `--scale 0.1`. **Dev profile:** Docker Desktop on Apple silicon (arm64), not
+the reference environment of section 4.3, so treat absolute numbers as indicative. Ratios are PepperX throughput
+divided by Redis throughput. CPU is server CPU-seconds per million operations from cgroup accounting.
 
-| Workload | PepperX ops/s (median, min to max) | PepperX p50 / p99 / p99.9 ms | Redis ops/s | Redis p50 / p99 / p99.9 ms | Ratio | CPU-s per 1M ops (PX / Redis) | Target met |
-|---|---:|---:|---:|---:|---:|---:|:---:|
-| get-set-small | | | | | | | |
-| ... | | | | | | | |
+| Workload | PepperX ops/s | Redis ops/s | Ratio | PepperX p50 / p99 / p99.9 ms | Redis p50 / p99 / p99.9 ms | CPU-s per 1M ops (PX / Redis) | Memory MiB (PX / Redis) | Target |
+|---|---:|---:|---:|---:|---:|---:|---:|:---:|
+| get-set-small | 297,832 | 245,001 | 1.22 | 0.15 / 0.43 / 3.12 | 0.20 / 0.38 / 0.56 | 12.0 / 4.1 | 121 / 33 | met |
+| set-large (64 KiB) | 97,638 | 82,716 | 1.18 | 0.33 / 3.15 / 8.03 | 0.63 / 0.91 / 1.11 | 36.4 / 12.1 | 387 / 106 | met |
+| incr-hot-key | 263,586 | 263,559 | 1.00 | 0.72 / 1.44 / 1.99 | 0.75 / 1.41 / 1.67 | 14.2 / 3.8 | 206 / 34 | met |
+| pipeline-16 | 1,762,679 | 2,335,454 | 0.75 | 0.35 / 5.39 / 11.7 | 0.33 / 0.61 / 0.82 | 2.2 / 0.4 | 280 / 34 | p99 missed |
+| hash-session | 306,726 | 239,821 | 1.28 | 0.14 / 0.53 / 1.33 | 0.20 / 0.38 / 0.55 | 12.2 / 4.2 | 207 / 34 | met |
+| hash-field-ttl | 301,396 | 234,632 | 1.28 | 0.14 / 0.45 / 2.71 | 0.21 / 0.38 / 0.53 | 12.5 / 4.3 | 219 / 38 | met |
+| list-queue | 135,621 | 116,330 | 1.17 | 0.25 / 1.37 / 2.66 | 0.22 / 1.52 / 1.97 | 26.7 / 8.5 | 203 / 37 | met |
+| zset-leaderboard | 218,741 | 237,532 | 0.92 | 0.22 / 0.51 / 2.05 | 0.20 / 0.38 / 0.52 | 17.5 / 4.2 | 312 / 38 | met |
+| geo-search | 47,616 | 61,076 | 0.78 | 1.00 / 1.63 / 2.53 | 0.77 / 1.42 / 1.57 | 67.5 / 16.4 | 232 / 39 | met |
+| stream-consumer-group | 121,947 | 106,975 | 1.14 | 0.22 / 0.90 / 1.75 | 0.22 / 0.67 / 0.86 | 30.9 / 9.3 | 520 / 46 | met |
+| pfadd-pfcount | 235,339 | 213,358 | 1.10 | 0.15 / 1.90 / 3.96 | 0.23 / 0.41 / 0.55 | 16.0 / 4.7 | 264 / 41 | met |
+| json-get-set | 265,530 | 212,993 | 1.25 | 0.16 / 0.52 / 3.12 | 0.23 / 0.42 / 0.57 | 13.9 / 4.7 | 225 / 38 | met |
+| json-numincrby | 251,836 | 208,598 | 1.21 | 0.17 / 0.58 / 3.31 | 0.23 / 0.43 / 0.59 | 14.5 / 4.8 | 237 / 39 | met |
+| bf-add-exists | 250,919 | 223,301 | 1.12 | 0.15 / 0.86 / 1.57 | 0.22 / 0.43 / 0.60 | 13.5 / 4.5 | 225 / 60 | met |
+| topk-add | 260,369 | 235,742 | 1.10 | 0.17 / 0.57 / 1.20 | 0.21 / 0.40 / 0.55 | 13.3 / 4.2 | 225 / 38 | met |
+| ts-add-range | 237,217 | 175,636 | 1.35 | 0.16 / 1.68 / 3.96 | 0.27 / 0.52 / 0.66 | 15.6 / 5.7 | 330 / 53 | met |
+| ts-mrange | 71,814 | 45,311 | 1.58 | 0.62 / 1.72 / 2.20 | 1.07 / 1.94 / 2.18 | 51.3 / 22.2 | 268 / 42 | met |
+| vsim-knn | 17,469 | 12,372 | 1.41 | 2.77 / 3.92 / 6.26 | 3.88 / 8.27 / 10.1 | 222 / 249 | 229 / 62 | met |
+| ft-search-text | 9,656 | 40,141 | 0.24 | 4.93 / 12.6 / 19.9 | 1.09 / 3.25 / 4.55 | 403 / 64 | 721 / 134 | ratio missed |
+| ft-search-hybrid | 4,205 | 7,579 | 0.55 | 12.1 / 17.1 / 24.2 | 5.78 / 19.5 / 27.9 | 942 / 508 | 825 / 144 | met |
+| ft-aggregate | 1,643 | 2,418 | 0.68 | 3.62 / 138 / 161 | 19.7 / 29.9 / 34.3 | 1,649 / 520 | 1,273 / 140 | p99 missed |
+| pubsub-fanout | 1,196,244 | 1,090,235 | 1.10 | 0.23 / 0.80 / 2.66 | 0.53 / 0.85 / 1.27 | 2.2 / 0.9 | 932 / 135 | met |
+| multi-exec | 230,832 | 219,774 | 1.05 | 0.20 / 0.78 / 4.69 | 0.22 / 0.41 / 0.57 | 16.6 / 4.5 | 831 / 72 | met |
+| cache-eviction | 156,678 | 148,421 | 1.06 | 0.26 / 0.84 / 13.6 | 0.35 / 0.67 / 0.94 | 23.9 / 6.7 | 466 / 135 | hit rate 52.5% vs 49.2% |
+| rate-limit-window | 534,851 | 464,854 | 1.15 | 0.15 / 1.49 / 3.15 | 0.21 / 0.40 / 0.55 | 6.9 / 2.1 | 200 / 79 | met |
+| cache-aside-realistic | 298,693 | 231,219 | 1.29 | 0.14 / 0.47 / 2.97 | 0.21 / 0.40 / 0.55 | 12.4 / 4.3 | 310 / 91 | met |
+| value-size-1k | 308,165 | 240,592 | 1.28 | 0.13 / 0.60 / 5.13 | 0.20 / 0.37 / 0.52 | 12.2 / 4.2 | 176 / 76 | met |
+| value-size-16k | 235,393 | 175,736 | 1.34 | 0.19 / 0.69 / 4.16 | 0.28 / 0.50 / 0.66 | 16.0 / 5.7 | 203 / 78 | met |
+| value-size-256k | 38,466 | 27,221 | 1.41 | 0.92 / 5.96 / 11.8 | 1.82 / 3.18 / 3.59 | 93.1 / 36.9 | 591 / 164 | met |
+| value-size-1m | 4,698 | 8,389 | 0.56 | 9.23 / 38.3 / 55.9 | 5.84 / 10.9 / 21.9 | 651 / 120 | 1,091 / 418 | p99 missed |
+| rest-command | 91,850 | n/a | n/a | 0.31 / 4.12 / 7.42 | n/a | 41.8 / n/a | 296 / n/a | met |
+| rest-envelope-read | 69,548 | n/a | n/a | 0.39 / 4.25 / 7.20 | n/a | 56.8 / n/a | 205 / n/a | met |
+| mixed-protocol | 125,382 | n/a | n/a | 0.22 / 3.55 / 6.20 | n/a | 31.0 / n/a | 275 / n/a | recorded |
+
+**How the gaps moved during this round** (same stack, ratio of Redis throughput):
+
+| Workload | Before the listener change | Fast survey (new listener) | Final | What changed |
+|---|---:|---:|---:|---|
+| get-set-small | 0.61 | 1.28 | 1.22 | In-repo RESP parser and listener; one flush per read |
+| set-large | 0.007 | 1.18 | 1.18 | Parser no longer quadratic in value size |
+| pipeline-16 | 0.09 | 0.73 | 0.75 | Same, plus inline drain |
+| geo-search | n/a | 0.18 | 0.78 | Exact rejection bounds, deferred exact distances, in-place skip-list scan |
+| ft-search-text | n/a | 0.12 | 0.24 | No per-hit allocations, hash map for document lookups |
+| ft-search-hybrid | n/a | 0.23 | 0.55 | Same |
+| value-size-256k | n/a | 0.42 | 1.41 | Large replies sent from stored bytes; LOH threshold 1 MiB |
+
+The fast survey's module workloads (JSON, Bloom, Top-K, TimeSeries, Search) first ran against a Redis without
+its modules, which answered every module command with an error; those rows were discarded and re-run once
+`bench/compose.yaml` started Redis through its entrypoint.
 
 ### R2. S2: Memory mode vs Redis with io-threads
 
@@ -455,7 +517,7 @@ Bold means outside the Appendix B target.
 
 ### R3. S3 and S4: Durable mode vs Redis AOF (everysec and always)
 
-*Not yet run.*
+*Out of scope for this round* (decision of 2026-12-08). The table stays for a later round.
 
 | Workload | PepperX Durable ops/s | p50 / p99 ms | Redis AOF everysec ops/s | p50 / p99 ms | Redis AOF always ops/s | p50 / p99 ms | Ratio vs `always` |
 |---|---:|---:|---:|---:|---:|---:|---:|
@@ -463,7 +525,7 @@ Bold means outside the Appendix B target.
 
 ### R4. S5 and S6: HA and scale-out
 
-*Not yet run.*
+*Out of scope for this round* (Durable mode).
 
 | Nodes | PepperX ops/s (`hash-session`) | p99 ms | Redis primary+replica ops/s | Redis Cluster (3 shards) ops/s | PostgreSQL CPU % |
 |---:|---:|---:|---:|---:|---:|
@@ -506,105 +568,121 @@ series) go in `results/charts/`, linked from here.
 
 ## Analysis
 
-This section is preliminary and based on R0 only. It is rewritten once R1 to R6 exist.
+Based on R1 (S1, 4 cores per server, dev profile). The earlier preliminary analysis of the M21 numbers is
+superseded: those ratios measured Docker Desktop's network path and an x86-64 emulator (section 4.1).
 
-### A1. The headline ratios are a measurement artifact until proven otherwise
+### A1. Throughput: PepperX matches or beats Redis on 23 of 30 head-to-head workloads
 
-Every small-op Memory workload lands at 2.4x to 4x Redis, with Redis stuck near 46k to 55k ops/s and
-p50 near 0.9 ms no matter which command runs. When a server's throughput does not depend on the
-command, the bottleneck is outside the server. Here it is almost certainly the Docker Desktop network
-path. On a fair Linux setup, Redis 8 with 50 connections and no pipelining typically reaches several
-hundred thousand ops/s on one core. **Expect PepperX's real ratio for small commands to land
-somewhere around the 0.6 Appendix B target, possibly below it.** S1 decides this, and nothing should
-claim "faster than Redis" until it is run.
+On the fair stack PepperX is at or above Redis on strings, hashes, lists, streams, HyperLogLog, JSON, Bloom,
+Top-K, TimeSeries, vector sets, pub/sub, transactions, rate limiting, cache-aside, and values up to 256 KiB.
+Typical ratios are 1.1x to 1.3x. Sorted sets (0.92) and geo search (0.78) are close; pipelining (0.75), the
+Query Engine (0.24 to 0.68), and 1 MiB values (0.56) are behind. This answers the A5
+decision rule: the small-op ratio is well above 0.6 with p99 inside target, so **Memory mode meets its design
+goal on throughput**.
 
-### A2. Gaps that show up even with the setup favouring PepperX
+The first S1 run (before this round's fixes) put `get-set-small` at 0.61, `pipeline-16` at 0.09, and
+`set-large` at 0.007. Profiling showed the RESP parsing layer (RedisRespServer 0.3.0) cost grew quadratically with
+value size and pipeline depth. Replacing it with an in-repo byte-level parser and listener moved every one of
+these workloads above Redis or to 0.75. The changes RedisRespServer needs so PepperX can return to the package
+are logged in `REDIS_RESP_SERVER_IMPROVEMENTS.md`.
 
-These are the real problems, because they appear even though the setup favoured PepperX:
+### A2. Efficiency: PepperX wins by using more cores, at about 3x the CPU per operation
 
-| Gap | Evidence | Likely area (hypothesis, to be confirmed by profiling) |
-|---|---|---|
-| **G-P1 Large values** | `set-large` at 0.13 of Redis, p99 56 ms | Copies of the payload through the RESP parser and the store, large-object-heap allocations, Gen2 GCs. The value-size sweep will show where the cliff starts |
-| **G-P2 Allocation per operation** | 3,323 B/op vs a 256 B target | Per-command allocations in parsing, dispatch, and reply building. Affects every workload and drives GC pauses and the p99.9 tail |
-| **G-P3 Pipelined tail latency** | `pipeline-16` p99 7 ms vs 3 ms target, while Redis is at 2.2 ms | Per-connection reply batching or flush strategy, and GC pauses under burst |
-| **G-P4 Geo search** | 0.34 to 0.38 of Redis, p99 49 to 58 ms vs 3 ms target | Search scans more candidates than geohash-cell lookups would, or sorts the full result before applying `COUNT` |
-| **G-P5 Query Engine** | `ft-search-text` 0.51 to 0.56, `ft-search-hybrid` 0.07 then 0.50 after fixes, p99 170 to 200 ms on hybrid and aggregate vs 25 ms target | Hybrid vector + filter planning, and aggregation over unsorted fields. The ratio met the target after the M21 fixes, but latency did not |
-| **G-P6 REST latency** | `rest-command` p99 13 ms, `rest-envelope-read` p99 20 ms vs 5 ms target | HTTP and JSON serialization overhead in the REST path, beyond the data-type work itself. This weakens the U13 story |
+Redis does its work on one core. PepperX spreads it over all four, and spends **about 3x the CPU per operation**
+(12 CPU-s per million `GET`/`SET` against 4.1). It uses **3x to 12x the memory** (120 to 1,300 MiB of cgroup
+memory against 30 to 420 MiB). Its **p99.9 is 1.5 to 3 ms** on simple commands against Redis's 0.5 ms.
 
-### A3. Durable mode misses its own absolute targets on most workloads
+So on equal cores PepperX gives more throughput, but per core it gives about a third of Redis's. On 1 or 2 cores
+the ratio will be well below 1 (the core sweep, section 7.3, has not been run yet). Where the bottleneck is the
+CPU budget, not one node's throughput, this is the gap that matters most. Its likely sources, from the profiles
+taken this round:
 
-Durable is not meant to match Redis on throughput, but Appendix B sets absolute targets (p50 under
-3 ms, p99 under 15 ms for single-key commands). At 50 connections, only `hash-session`,
-`hash-field-ttl`, and `pubsub-fanout` meet them. Three patterns stand out:
+- Per-command async state machines and task scheduling on the thread pool (idle-worker spinning shows up as
+  CPU in the traces).
+- Allocation per command, and the Server GC's per-core heaps (also the main source of the memory footprint).
+- Per-command analytics and statistics bookkeeping (not yet measured in isolation; `BENCH_PX_ANALYTICS=false`
+  is wired up for it).
 
-1. **Strings are much slower than hashes.** `get-set-small` runs at 488 ops/s while `hash-session`
-   runs at 9,999 ops/s, on the same node. A string write creates and atomically repoints an extent
-   file. A hash write is a row in a PostgreSQL member table. The extent path (file create, fsync,
-   checksum, repoint transaction, cache invalidation) is the likely cost, and it is the path U1, the
-   biggest use case, depends on.
-2. **Contention collapses.** `incr-hot-key` (143 ops/s, p99 1.5 s) and `multi-exec` (135 ops/s, p99
-   3.7 s) show row-lock serialization on hot keys. This is expected to some degree, but its size
-   suggests each operation holds the lock across more than one round trip.
-3. **Structures stored as a single blob degrade with concurrency.** `bf-add-exists`, `pfadd-pfcount`,
-   and `zset-leaderboard` are fine at 4 connections (p99 7 to 30 ms) but collapse at 50 (p99 110 ms to
-   1.2 s). That pattern points to read-modify-write of a whole structure under a per-key lock, or to
-   connection-pool exhaustion against PostgreSQL. The pool size during these runs needs to be checked.
+### A3. Remaining gaps
 
-The fair comparison for Durable mode is S4 (Redis with `appendfsync always`). Redis with fsync on
-every write usually drops to a few thousand writes per second on NVMe, which puts Durable's hash and
-JSON numbers in a credible range and makes its string and contention numbers the clear gaps.
+| Gap | Evidence (R1) | Cause, as far as profiled | Status |
+|---|---|---|---|
+| **G-P1 Very large values** | 1 MiB values 0.56x, p99 38 ms | Each 1 MiB value is a large-object-heap allocation, plus a copy from the receive buffer; gen2 collections. 256 KiB went from 0.42x to 1.41x by moving the LOH threshold to 1 MiB, so the same idea needs pooled or segmented storage above it | Open |
+| **G-P2 CPU per operation** | 3x Redis on every workload (A2) | See A2 | Open, largest |
+| **G-P3 Pipelined tail** | `pipeline-16` 0.75x, p99 5.4 ms against 0.6 ms | Not yet profiled. Likely GC pauses under burst and thread-pool scheduling; replies are already flushed once per read | Open |
+| **G-P4 Geo search** | 0.78x, p99 1.6 ms, target met | Fixed this round: 786 to 192 us per query at 100k points. Remaining: every query on one key is serialized by its exclusive stripe lock | Target met |
+| **G-P5 Full-text search** | `ft-search-text` 0.24x, 6x the CPU per query | Each term's postings are a sorted tree; evaluating a term allocates a result object per match and inserts it in another sorted tree, then every match is scored and sorted to return 10 | Open |
+| **G-P5 Aggregation tail** | `ft-aggregate` p50 3.6 ms (Redis 19.7) but p99 138 ms | Loading 1,000 documents copies every field and locks every key; the allocations drive GC, and long commands run inline on the read loop make others wait | Open |
+| **G-P6 REST latency** | `rest-command` p99 4.1 ms, target met | | Target met |
+| **Eviction accounting** | `cache-eviction` hit rate 52.5% vs 49.2% at the same 64 MiB limit | PepperX counts less overhead per key than Redis, so it keeps more keys under the same `maxmemory` | Document, or align the accounting |
 
-### A4. Where PepperX should be ahead, and must show it
+### A4. Findings that were not about PepperX's speed
 
-- **Pub/sub fan-out** looked strong (5.6x), but A1 applies here too. Re-measure under S1.
-- **Multi-core scaling:** Redis's main thread caps per-node throughput. At 8 cores, PepperX may beat
-  Redis without io-threads on per-node throughput while losing per core. Report both honestly.
-- **Durable HA:** zero lost acknowledged writes on failover, no resharding to add nodes, and recovery
-  from extent files. These are PepperX's strongest differentiators and have no numbers yet (S5).
-- **Multi-protocol:** if REST access is cheaper than "API service + Redis" (S7), that is a real
-  architectural saving, even with the REST latency gap in G-P6.
+- **Module-less reference.** Starting `redis-server` directly skips the image's module loading, and every
+  JSON, Search, TimeSeries, and Bloom command fails fast. Those failures looked like throughput. The harness now
+  refuses a reference without its modules.
+- **Geo parity bug.** With `COUNT` smaller than the number of matches, Redis sorts with its partial quicksort
+  (`pqsort.c`), which does not keep equal distances in found order. PepperX used a stable sort and returned ties
+  in a different order. The sort is now a step-for-step port (test T-GEO-41).
+- **Flaky parity test.** `COMMAND INFO` subcommand order depends on Redis's per-process hash seed; T-SRVC-02 now
+  compares subcommands in a fixed order.
+- **Alpine is not glibc.** The server image uses musl, so PepperX computes geo distances with its slow
+  bit-exact series there. The fix above made that path cheap rather than changing the image.
 
-### A5. What to read from the fair results (decision rules)
+### A5. What to read from these results
 
-| Outcome of S1 at 4 cores | Meaning | Action |
-|---|---|---|
-| Small-op ratio ≥ 0.6 and p99 within target | Memory mode meets its design goal | Publish. Focus on G-P1, G-P4, G-P5 |
-| 0.4 to 0.6 | Below target, within reach | Phase 2 work on allocation and dispatch (G-P2) is the priority |
-| Below 0.4 | Structural problem in the RESP path | Profile before anything else. Reconsider the connection and dispatch model |
+| Question | Answer |
+|---|---|
+| Can PepperX Memory mode replace Redis for throughput on 4 cores? | Yes for almost every workload measured, by 10% to 30% |
+| Is it as efficient? | No: about 3x the CPU and 3x to 12x the memory. This is the gap to close next |
+| Where should it not be used yet? | Full-text search at high query rates (0.24x), 1 MiB values (0.56x), and latency-sensitive deep pipelines (p99 5 ms) |
+| Are the numbers publishable? | Not yet: they come from the dev profile. Re-run on the reference environment (section 4.3), with the core sweep, before any external claim |
 
 ---
 
 ## Plan to resolve and close gaps
 
+Status as of 2026-12-09. Done items stay listed with what was done; open items are ordered by priority.
+
 ### Phase 0: A fair baseline (prerequisite for everything else)
 
-| ID | Item | Exit criterion |
+| ID | Item | Status |
 |---|---|---|
-| P0-1 | Harness changes in section 9.1 (external Memory target, open loop, median, CPU accounting, environment capture, Redis profiles) | A run against a containerized Memory node and Redis produces JSON with environment and CPU data |
-| P0-2 | `bench/` folder: compose file per scenario with cpusets, Redis config profiles, `run-all.sh` | `run-all.sh s1` runs from a clean Linux host with one command |
-| P0-3 | Provision the reference environment (section 4.3) and check the network baseline | `iperf3` and a Redis-only `memtier` run recorded |
-| P0-4 | Run S1 to S4 and fill R1 to R3. Rewrite the Analysis section | Ratios from the fair setup replace R0 in every external document |
-| P0-5 | Correct any published "faster than Redis" claims based on R0 | README, DOCKERHUB_README, and CHANGELOG checked |
+| P0-1 | Harness changes in section 9.1 | **Done.** External targets, `--rate`, median, cgroup CPU and memory, environment capture, Redis profiles (including a module check), unknown arguments rejected |
+| P0-2 | `bench/` folder | **Done.** `bench/compose.yaml`, `bench/run.sh` (S1 to S4 profiles, cpusets per server), `bench/memtier.sh` |
+| P0-3 | Provision the reference environment (section 4.3) and check the network baseline | Open. R1 is a dev-profile run on Docker Desktop |
+| P0-4 | Run S1 and fill R1; rewrite Analysis | **Done** for S1. S2 open. S3 and S4 out of scope this round |
+| P0-5 | Correct any published "faster than Redis" claims based on R0 | Open: check README, DOCKERHUB_README, and docs against R1 once it is re-run on the reference environment |
+| P0-6 | memtier cross-check (rule 5) | Open: `bench/memtier.sh` is written but has not been run |
 
 ### Phase 1: Memory-mode hot path
 
-| ID | Gap | Approach | Exit criterion |
+| ID | Gap | Approach | Status / exit criterion |
 |---|---|---|---|
-| P1-1 | G-P2 allocation | Allocation profile of `get-set-small` (`dotnet-trace` with GC allocation sampling). Pool the request and reply buffers, parse RESP over `ReadOnlySequence<byte>` without materializing strings, cache common reply frames, avoid per-command closures and `Task` allocations on synchronous paths | ≤ 256 B/op beyond the value, Gen0 collections cut proportionally |
-| P1-2 | G-P3 pipelined tail | Batch replies per read and flush once per batch. Check for lock contention in the connection write path. Evaluate `GCSettings.LatencyMode = SustainedLowLatency` and the DATAS/Server GC settings | `pipeline-16` p99 under 3 ms; p99.9 reported |
-| P1-3 | G-P1 large values | Value-size sweep to find the cliff. Keep large payloads as pooled segments or memory-owner handles end to end, with no LOH copies. Write the reply directly from the stored buffer | `set-large` ≥ 0.5 of Redis, p99 under 5 ms |
-| P1-4 | Small-op ratio (if S1 shows < 0.6) | CPU profile under load (`perf` + `dotnet-trace`), then target the top frames: command lookup, key hashing, lock granularity in the keyspace, async state machines | `get-set-small` ≥ 0.6 of Redis at 4 cores with p99 under 1.5 ms |
+| P1-0 | RESP layer | Replace RedisRespServer 0.3.0's parsing with a byte-level incremental parser and listener; run a read's commands inline with one flush | **Done** (A1). Upstream the changes: `REDIS_RESP_SERVER_IMPROVEMENTS.md` |
+| P1-1 | G-P2 CPU per operation (largest gap) | CPU and allocation profile of `get-set-small` on Linux (`perf` plus `dotnet-trace` GC allocation sampling). Measure analytics cost (`BENCH_PX_ANALYTICS=false`). Avoid `Task` and closure allocations on synchronous command paths, cache common reply frames, and measure thread-pool spinning (`DOTNET_ThreadPool_UnfairSemaphoreSpinLimit`) | CPU per op within 2x of Redis; core sweep (section 7.3) run at 1, 2, 4, 8 cores |
+| P1-2 | G-P3 pipelined tail | One flush per read is done. Next: GC latency mode and gen0 budget (`GCgen0size`), allocation per pipelined command | `pipeline-16` p99 under 3 ms |
+| P1-3 | G-P1 large values | **Done for up to 256 KiB:** bulk replies of 64 KiB and more are sent from the stored bytes; LOH threshold 1 MiB (`PepperX.Server.csproj`). Next for 1 MiB and over: parse bulk strings straight into the final array, allocate uninitialized, and consider pooled or segmented value storage | `value-size-1m` ≥ 0.8 of Redis, p99 under 25 ms |
+| P1-4 | Memory footprint | DATAS off raised `value-size-256k` (before the LOH change) but tripled memory; evaluate `GCHeapHardLimit` or `GCConserveMemory` to bound it, and per-key overhead | Memory within 3x of Redis on `get-set-small` |
+| P1-5 | Shared read locks | Read-only commands take a key's stripe exclusively, so reads of one hot key use one core. Classify the ~115 lock call sites into read and write, with reads still updating LRU/LFU access data safely | Hot-key read workloads scale with cores |
+
+Tried and rejected this round: spinning briefly on a contended stripe before an async wait (`incr-hot-key` went
+from 0.97x to 0.86x); a hash-backed result map for search evaluation (no gain).
 
 ### Phase 2: Data-type and search gaps
 
-| ID | Gap | Approach | Exit criterion |
+| ID | Gap | Approach | Status / exit criterion |
 |---|---|---|---|
-| P2-1 | G-P4 geo | Profile `GEOSEARCH`. Use geohash cell ranges on the sorted-set index (as Redis does) rather than distance on every member, and a bounded heap for `COUNT` with `ASC` | ≥ 0.4 of Redis, p99 under 3 ms |
-| P2-2 | G-P5 `ft-search-hybrid` and `ft-aggregate` latency | Query plan inspection: apply the pre-filter before the KNN, push `LIMIT` into the vector search, keep sortable-field columns for `GROUPBY` / `SORTBY`. Add per-stage timings to the analytics | p99 under 25 ms at 1M documents, ratio ≥ 0.3 kept |
-| P2-3 | `ft-search-text` | Posting-list intersection order (smallest first), skip lists, result-set caching per index version | Ratio ≥ 0.6 (above target, toward parity) |
-| P2-4 | G-P6 REST latency | Profile the REST path. Source-generated `System.Text.Json` contexts, pooled response writers, skip middleware that is not needed on the hot routes | `rest-command` p50 under 1 ms, p99 under 5 ms |
+| P2-1 | G-P4 geo | **Done:** exact trigonometry-free rejection bounds, `cos(centre)` once per query, platform-math estimates made exact only where a comparison or the reply needs it (off glibc), in-place skip-list scan, Redis's `pqsort` ported for tie order | 0.18x to 0.78x; target met |
+| P2-2 | G-P5 `ft-search-text` | Per-hit allocations cut and document lookups hashed (0.12x to 0.24x). Next: store postings as sorted arrays rather than trees, evaluate a single term without building a result tree, keep only the top `LIMIT` hits instead of sorting all | Ratio ≥ 0.6 |
+| P2-3 | G-P5 `ft-aggregate` tail | Load only the fields the pipeline references (GROUPBY, LOAD, APPLY, FILTER, SORTBY), not every field; lock stripes cheaply (done: array sort instead of a tree set); consider yielding long commands off the read loop | p99 under 25 ms |
+| P2-4 | G-P5 `ft-search-hybrid` | 0.23x to 0.55x this round, target met. Next: push the pre-filter into the KNN scan | Ratio ≥ 0.6 |
+| P2-5 | G-P6 REST latency | Target met (p99 4.1 ms). Keep under watch | `rest-command` p99 under 5 ms |
+| P2-6 | Eviction accounting | Align per-key overhead with Redis's, or document the difference | Hit rate within 3 points of Redis at the same limit |
 
 ### Phase 3: Durable mode
+
+*Deferred: out of scope for this round (2026-12-08).*
 
 | ID | Gap | Approach | Exit criterion |
 |---|---|---|---|

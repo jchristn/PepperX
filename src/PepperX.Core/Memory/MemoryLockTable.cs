@@ -77,11 +77,18 @@ namespace PepperX.Core.Memory
         public int[] GetOrderedStripes(string containerId, IReadOnlyList<string> keys)
         {
             if (keys == null) throw new ArgumentNullException(nameof(keys));
-            SortedSet<int> stripes = new SortedSet<int>();
-            for (int i = 0; i < keys.Count; i++) stripes.Add(GetStripe(containerId, keys[i]));
-            int[] result = new int[stripes.Count];
-            stripes.CopyTo(result);
-            return result;
+            // Sort then drop duplicates in place: a tree set cost most of locking a search's 1,000 result keys.
+            int[] stripes = new int[keys.Count];
+            for (int i = 0; i < keys.Count; i++) stripes[i] = GetStripe(containerId, keys[i]);
+            if (stripes.Length < 2) return stripes;
+            Array.Sort(stripes);
+            int count = 1;
+            for (int i = 1; i < stripes.Length; i++)
+            {
+                if (stripes[i] != stripes[count - 1]) stripes[count++] = stripes[i];
+            }
+            if (count < stripes.Length) Array.Resize(ref stripes, count);
+            return stripes;
         }
 
         /// <summary>
