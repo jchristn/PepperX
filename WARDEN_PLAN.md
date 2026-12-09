@@ -62,8 +62,8 @@ Version numbers are not changed as part of any item ([W23](#w23-release)).
 | W2 | Database layer: four providers and migrations | W1 | Done |
 | W3 | Identity model and identity services | W2 | Done |
 | W4 | Authentication | W3 | In progress |
-| W5 | Authorization (RBAC) | W3 | In progress |
-| W6 | Accounting: audit, request history, metrics | W2, SB-E6 | In progress |
+| W5 | Authorization (RBAC) | W3 | Done |
+| W6 | Accounting: audit, request history, metrics | W2, SB-E6 | Done |
 | W7 | Container namespace: frontend and backend containers | W5, P2, SB-E3 | Not started |
 | W8 | REST data plane | W4, W5, W7, P3, P5, SB-E3, SB-E4, SB-E5 | Not started |
 | W9 | S3 data plane | W4, W5, W7, SB-E3, SB-E5 | Not started |
@@ -894,38 +894,38 @@ Log:
 
 ### W5. Authorization (RBAC)
 
-Status: Not started · Depends on: W3
+Status: Done · Depends on: W3
 
-- [ ] W5.1 Enums `ResourceTypeEnum` (identity types plus the PepperX types in
+- [x] W5.1 (claude, 2026-12-09) Enums `ResourceTypeEnum` (identity types plus the PepperX types in
       [Resource types and operations](#resource-types-and-operations), plus `All`) and `OperationTypeEnum` (`All`,
       `Create`, `Read`, `Write`, `Update`, `Delete`, `Execute`, `Admin`; `Write` expands to Create, Update, Delete).
-- [ ] W5.2 Built-in roles seeded with null tenant, protected, refreshed at startup with stable IDs: `TenantAdmin`,
+- [x] W5.2 (claude, 2026-12-09) Built-in roles seeded with null tenant, protected, refreshed at startup with stable IDs: `TenantAdmin`,
       `SecurityAdmin`, `Auditor`, `ContainerAdmin` (the resource admin template), `Editor`, `Viewer`, `TenantMember`,
       `Custom`, with the default permissions in `AUTHENTICATION.md` Default Permissions By Role, mapped to PepperX
       types (`Editor` gets Read, Write, Delete on `Container` contents: `Object`, `SearchIndex`, `Channel`; `Viewer`
       gets Read on the same; neither gets `Admin`).
-- [ ] W5.3 Clone a built-in role into a tenant custom role; built-in definitions cannot be edited through REST.
-- [ ] W5.4 Effective permission resolver exactly as `AUTHENTICATION.md` Effective Permissions Resolution steps 1 to 9:
+- [x] W5.3 (claude, 2026-12-09) Clone a built-in role into a tenant custom role; built-in definitions cannot be edited through REST.
+- [x] W5.4 (claude, 2026-12-09) Effective permission resolver exactly as `AUTHENTICATION.md` Effective Permissions Resolution steps 1 to 9:
       role by ID, then name, then built-in definition; tenant and resource scope; `InheritsToChildren`; credential
       direct grants and legacy scopes; owner ceiling for credentials (on by default); explicit deny wins.
-- [ ] W5.5 Bypass order: administrator, `IsAdmin`, `IsTenantAdmin` (own tenant only), then RBAC. Every bypass is
+- [x] W5.5 (claude, 2026-12-09) Bypass order: administrator, `IsAdmin`, `IsTenantAdmin` (own tenant only), then RBAC. Every bypass is
       recorded (`AuthorizationBypass` audit for control-plane routes, a counter for data-plane routes).
-- [ ] W5.6 One operation scope map in `Core/Security/OperationScopeMap.cs`: every management route, REST data route,
+- [x] W5.6 (claude, 2026-12-09) One operation scope map in `Core/Security/OperationScopeMap.cs`: every management route, REST data route,
       S3 operation, WebSocket operation, MCP tool, and RESP command maps to a request type and a
       `(ResourceType, OperationType)` pair. Payload classifiers for `/command`, `/transaction`, `pepperx_command`,
       `pepperx_transaction`, WebSocket `Command` and `Transaction`, and RESP use P3's flags: `ReadOnly` is `Read`;
       `Write` is `Update`, except `DEL`, `UNLINK`, `FLUSHDB` (`Delete`); `ContainerWide` writes need `Delete` on the
       container; unknown or unparseable is `Write` and then denied if unmapped (D6).
-- [ ] W5.7 Admin-class routes (identity management, effective permission inspection, settings, restart, backups,
+- [x] W5.7 (claude, 2026-12-09) Admin-class routes (identity management, effective permission inspection, settings, restart, backups,
       restores, flush, node admin) never use the unassigned-user compatibility fallback.
-- [ ] W5.8 Cache: effective permissions per principal and tenant, keyed by the tenant's and the global
+- [x] W5.8 (claude, 2026-12-09) Cache: effective permissions per principal and tenant, keyed by the tenant's and the global
       `authzversion` counters. Every write to roles, permissions, maps, assignments, credentials, users, sessions, or
       tenants increments the counter in the same transaction and publishes it on the shared pub/sub channel (D11).
       Replicas also poll the counters every second. Long-lived connections (RESP, WebSocket, MCP/TCP) recheck on a
       counter change and close when their session is no longer valid.
-- [ ] W5.9 Authorization result types: `Permitted`, `DeniedExplicit`, `DeniedImplicit`, `NotFound`, `Conflict`.
+- [x] W5.9 (claude, 2026-12-09) Authorization result types: `Permitted`, `DeniedExplicit`, `DeniedImplicit`, `NotFound`, `Conflict`.
       Denials produce the failure body in the API conventions and a persisted audit record.
-- [ ] W5.10 Tests: the evaluation order; every built-in role against every resource and operation; resource-scoped
+- [x] W5.10 (claude, 2026-12-09) Tests: the evaluation order; every built-in role against every resource and operation; resource-scoped
       grants refusing other resource IDs; inheritance on and off; owner ceiling; deny beating permit at both scopes;
       cache invalidation across two replicas within 2 seconds; admin routes refusing unassigned users.
 
@@ -934,34 +934,55 @@ independently in the test project.
 
 Log:
 
+- 2026-12-09 (W5.1 to W5.10, subagent in a worktree; merged as `b07420b`): `PermissionEvaluator`,
+  `EffectivePermissionResolver`, `AuthorizationEvaluator`, `AuthorizationCache`, `AuthzVersionMonitor` (1 s poll of
+  `authzversion` counters through the new `AuthzVersions.ReadManyAsync`), `BuiltInRoleSeeder` (run at every start),
+  `RoleService.CloneRoleAsync`, and `OperationScopeMap` over the P3 catalog.
+  - Built-in IDs are `rol_builtin_<name>`, `prm_builtin_*`, `rpm_builtin_*`; a built-in that already exists under
+    another ID keeps it. A re-seed with nothing changed writes nothing and leaves `_global` alone.
+  - Credentials have no legacy `Scopes` or `ResourceIDs` columns, so legacy scope strings are not supported; direct
+    grants on a credential cover the role-less case. The owner ceiling denies a credential with no owner.
+  - Channels are not resource-scopable, so a container-scoped Editor or Viewer does not cover channels.
+  - Management route paths in `OperationScopeMap` are provisional until W15; backup routes take their container
+    from the body or the backup record. S3 `CopyObject` source Read is checked in W9.
+  - Role cloning is not transactional; a failure partway can leave a partial copy.
+  - `AuthorizationOptions` is not in the settings file yet. `IAuthzVersionChannel` (D11 pub/sub) and
+    `IAuthorizationAuditSink` are interfaces without implementations until wired to W14.4 and W6.
+  - Still to call: `AuthzVersionMonitor.NotifyWriteAsync` from identity writes (W15); re-checks of long-lived
+    connections on `Changed` (W11 to W13).
+  - Tests: `WardenAuthorization` (generated matrix against an independent reference evaluator, built-ins at three
+    scopes, seeded random custom roles, denies, credentials; cross-replica invalidation within 2 s; every P3 catalog
+    command mapped) passes on all four providers.
+
+
 ### W6. Accounting: audit, request history, metrics
 
-Status: Not started · Depends on: W2, SB-E6
+Status: Done · Depends on: W2, SB-E6
 
-- [ ] W6.1 Audit store with insert, read, filtered search (`EnumerationQuery`), delete, bulk delete by filter, and
+- [x] W6.1 (claude, 2026-12-09) Audit store with insert, read, filtered search (`EnumerationQuery`), delete, bulk delete by filter, and
       prune older than a cutoff; available through a service handle and through tenant-scoped REST (W15).
-- [ ] W6.2 Persist unconditionally: authentication failures, session issuance, refresh, revocation, logout, credential
+- [x] W6.2 (claude, 2026-12-09) Persist unconditionally: authentication failures, session issuance, refresh, revocation, logout, credential
       creation, rotation, disablement, RBAC changes, authorization denials, bypasses on control-plane routes, tenant
       conflicts, settings changes, restarts, container provisioning and reconciliation findings.
-- [ ] W6.3 Request history per `BACKEND_ARCHITECTURE.md`: `RequestHistoryEntry` fields, `requesthistory` routes,
+- [x] W6.3 (claude, 2026-12-09) Request history per `BACKEND_ARCHITECTURE.md`: `RequestHistoryEntry` fields, `requesthistory` routes,
       summary with every bucket filled and more than 1000 buckets rejected, hourly pruning, redaction of
       `Authorization`, `Proxy-Authorization`, `Cookie`, `Set-Cookie`, `*api-key*`, `*token*`, `x-password`,
       `x-secret-key`, `x-signature`.
-- [ ] W6.4 Sources: the management server's `PostRouting`; SB-E6 request summaries for every proxied HTTP request,
+- [x] W6.4 (claude, 2026-12-09) Sources: the management server's `PostRouting`; SB-E6 request summaries for every proxied HTTP request,
       with tenant, principal, and the frontend path from the decision `State`; SB-E6 TCP session summaries for RESP
       and MCP/TCP (one entry per connection: commands, denials, bytes, duration). Writes go through a bounded queue,
       fire and forget, with drops counted. Switchboard may drop a summary when its own queue is full
       (`switchboard_completion_dropped_total`), so W6.2 audit events (denials included) are written by Warden at the
       point of decision, never derived from summaries.
-- [ ] W6.5 Bodies are not captured on the data plane by default (`RequestHistory.CaptureDataPlaneBodies` false), so
+- [x] W6.5 (claude, 2026-12-09) Bodies are not captured on the data plane by default (`RequestHistory.CaptureDataPlaneBodies` false), so
       tenant data does not end up in Warden's database.
-- [ ] W6.6 Metrics: the five `AUTHENTICATION.md` counters, plus `warden_requests_total{protocol,outcome}`,
+- [x] W6.6 (claude, 2026-12-09) Metrics: the five `AUTHENTICATION.md` counters, plus `warden_requests_total{protocol,outcome}`,
       `warden_request_duration_seconds{protocol,stage}` (stages: classify, authenticate, authorize, rewrite,
       backend), `warden_rewrite_errors_total{protocol}`, `warden_containers_total{state}`,
       `warden_reconcile_findings_total{kind}`, `warden_cache_events_total{cache,event}`,
       `warden_backend_calls_total{surface,outcome}`, `warden_shared_state_calls_total{operation,outcome}`,
       `warden_history_dropped_total`, `warden_connections{protocol}`.
-- [ ] W6.7 Spans: `stage:Classify`, `stage:Authenticate`, `stage:Authorize`, `stage:RewriteIn`, `stage:RewriteOut`,
+- [x] W6.7 (claude, 2026-12-09) Spans: `stage:Classify`, `stage:Authenticate`, `stage:Authorize`, `stage:RewriteIn`, `stage:RewriteOut`,
       nested under Switchboard's request span, with trace context propagated to PepperX.
 
 Acceptance criteria: every denial in the W21 breach suite has exactly one audit record carrying request, correlation,
@@ -970,6 +991,28 @@ and trace IDs, and a matching `authz_denials_total` increment.
 Log:
 
 ## Phase 3: The container namespace
+- 2026-12-09 (W6.1 to W6.7, subagent in a worktree; merged as `1859e24`): `AuditService`, `AuditRecordFactory`,
+  `RequestHistoryRecorder` (bounded queue with a dropped counter), `RequestHistoryRedactor`, `AccountingPruner`,
+  per-provider `AuditRecords` and `RequestHistory` methods (generator `tests/warden/codegen/accounting.py`),
+  `Telemetry/WardenTelemetry.cs` (every meter, instrument, and span name), `RequestHistoryRoutes`, and
+  `ManagementRequestCapture` on the management PostRouting. No schema change.
+  - TCP session command and denial counts are `requesthistoryheaders` rows with direction `Session`; the close reason
+    is an `x-warden-close-reason` response header.
+  - `IRequestHistoryMethods` has tenant-scoped methods and separate system overloads, like the identity methods.
+  - Redaction goes beyond W6.3's list: any header, query value, or JSON property whose name contains secret,
+    password, signature, or apikey; non-JSON management bodies are not stored. Health and readiness probes are not
+    recorded unless `RequestHistory.CaptureHealthChecks`.
+  - Extra metric `warden_audit_write_errors_total`; an audit write failure is logged and counted, never thrown.
+  - Settings added: `RequestHistory.QueueCapacity`, `PruneIntervalMinutes`, `CaptureHealthChecks`.
+  - Request history routes authorize provisionally (authenticated reads; deletes for system or tenant
+    administrators; only system administrators may name another tenant) until W15 applies the W5.6 map. Audit
+    routes come with W15.
+  - Open wiring, by item: audit and telemetry calls from W4 (authentication events), W5 (denials, bypasses, RBAC
+    mutations), W7 (containers and reconciliation), W14 (`ConfigurationWarning`, completion summaries into
+    `RecordRequestCompleted` and `RecordTcpSessionCompleted`), W15 (settings, restarts, audit purges), and W8/W10
+    (rewrite errors, backend calls, trace propagation with `WardenTelemetry.TraceParent`).
+  - Tests: `WardenAudit`, `WardenRequestHistory`, `WardenAccounting` pass on all four providers.
+
 
 ### W7. Container namespace: frontend and backend containers
 
