@@ -37,6 +37,7 @@ and so on) looks like when you read or write it is described once, in
 - [Request history](#request-history)
 - [Analytics](#analytics)
 - [Errors](#errors)
+- [Through Warden](#through-warden)
 
 ---
 
@@ -1840,6 +1841,56 @@ Failures return a typed JSON body:
 Clients should branch on `Error` rather than the status code where the two are not one-to-one.
 `Conflict`, `NotEmpty`, `NotSupportedInMode`, and `DataLossConfirmationRequired` all return 409 but
 call for different handling, and `Deleting` (410) is retryable in a way `NotFound` (404) is not.
+
+---
+
+## Through Warden
+
+PepperX.Warden ([`WARDEN.md`](WARDEN.md)) serves this API on its REST data port, in front of the PepperX nodes,
+for many tenants at once. The routes, bodies, and responses are the ones in this file. What changes:
+
+**Every request is authenticated.** Send a session token (`Authorization: Bearer ...` or `x-token`, from
+`POST /v1.0/token` on the same port), or a credential's `x-access-key` with `x-secret-key` (TLS only unless
+`security.allowSecretsWithoutTls` is set) or a signed request (`x-signature`, `x-date`, `x-nonce`,
+`x-content-sha256`). Only `GET /`, `HEAD /`, `GET /v1.0/api/health`, `/openapi.json`, `/swagger`, and the token
+routes are anonymous. Credential headers are removed before the request reaches a node.
+
+**Container names are your tenant's own.** Tenant A's `images` and tenant B's `images` are different containers;
+neither tenant can name, list, search, copy from, back up, or see analytics for the other's. Names are rewritten in
+both directions, in paths, query strings, JSON bodies, `x-pepperx-copy-source`, response headers, and error
+messages. Container `Id` values are Warden's (`wct_...`), and `RespDatabaseIndex` is your tenant's own index.
+
+**Every operation is authorized.** Each route needs a permission on the container it names (the OpenAPI document
+lists it as `x-warden-permission`). `/command` and `/transaction` are classified from the body, command by command,
+with PepperX's command catalog: `GET` needs `Object:Read`, `SET` needs `Object:Update`, `DEL` needs
+`Object:Delete`. A command Warden does not know is refused. A denial is `403` with an audit record; a container your
+tenant does not have is `404`.
+
+**Lists are filtered.** `GET /v1.0/containers` and `POST /v1.0/containers/enumerate` are answered by Warden from
+its own records, showing only the containers you can read (counts and sizes come from the node). Cross-container
+search (`POST /v1.0/objects/enumerate`) searches only the containers you can read: an empty `Containers` means all
+of them, and naming none you can read is `403`. Analytics views take `container` and `containers` the same way.
+Backup lists show only the backups of containers you can read backups for.
+
+**Routes Warden answers itself.** Container create, delete, list, and `PUT .../resp-index` go through Warden's
+container namespace and never reach a node as-is: a create picks a fresh backend name, and a RESP index changes
+only your tenant's mapping. A `/command` write to a container that does not exist creates it, as on PepperX; a read
+answers `404`. `OPTIONS` is answered by Warden for CORS preflight.
+
+**System administrators only.** The `/v1.0/admin/*` routes (stats, nodes, settings, memory, restart, rehydrate,
+node-wide analytics: `gauges`, `live`, `catalog`, and clearing analytics), request history
+(`/v1.0/api/request-history`), and a backup without a `Container` are for Warden's system administrators; they are
+forwarded unchanged and show backend names. The per-container analytics views (`series`, `breakdown`, `histogram`,
+`slow-requests`, `top-keys`) are open to tenants with `Analytics:Read`. A system administrator calling a tenant
+route sends `x-tenant-guid` (or gets `400 TenantRequired`).
+
+**Limits.** Bodies Warden inspects (container create, enumerations, commands, transactions, backups) are limited to
+`dataPlane.restProtocol.decisionBodyLimitBytes` (1 MiB by default; over it is `413`) and must carry a
+`Content-Length` (`411` otherwise). Object uploads and downloads stream through without a limit. A list page is at
+most `maxListResults` (1000) rows.
+
+**Errors** that Warden raises itself use Warden's error body (`error`, `message`, `requestId`) rather than
+PepperX's; errors from a node keep PepperX's shape with names rewritten.
 
 ---
 

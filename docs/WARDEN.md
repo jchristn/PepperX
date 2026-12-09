@@ -54,18 +54,20 @@ Warden is optional. PepperX alone, and PepperX behind a vanilla Switchboard (`do
 | Health and readiness on the management port and the REST data port | Built |
 | Embedded Switchboard with all six data-plane listeners, node origins, and health checks | Built |
 | Leases for singleton jobs, the shared state store, cross-replica authorization invalidation | Built |
-| Container namespace: frontend and backend containers (W7) | Not yet available in this version |
-| REST, S3, MCP over HTTP, WebSocket, RESP, and MCP over TCP data planes (W8 to W13) | Not yet available in this version |
+| Container namespace: frontend and backend containers, the reconciler, per-tenant RESP indexes (W7) | Built, used by the REST data plane |
+| REST data plane (W8) | Built: see [Through Warden](REST_API.md#through-warden) in `REST_API.md` |
+| S3, MCP over HTTP, WebSocket, RESP, and MCP over TCP data planes (W9 to W13) | Not yet available in this version |
 | Node status and drain through the API, rolling restarts, failover drills (W14.5 to W14.7) | Not yet available in this version |
 | Management API for tenants, users, credentials, roles, audit, settings, and proxy status (W15) | Not yet available in this version |
 | Warden dashboard (W16) | Not yet available in this version |
 | `docker/compose.warden.yaml`, images, factory reset, seed data, Grafana dashboards (W17) | Not yet available in this version |
 
-The data-plane listeners already open, and they already refuse everything they cannot handle. An HTTP request on
-any data port, other than health, readiness, and the token routes on the REST port, gets a `503` with error code
-`SurfaceUnavailable`. A RESP or MCP over TCP connection is closed as soon as it opens. Nothing reaches a PepperX
-node through Warden yet. That is the fail-closed rule (decision D6) doing its job: a surface Warden cannot classify
-is a surface Warden does not forward.
+The data-plane listeners already open, and they already refuse everything they cannot handle. The REST port
+forwards PepperX's REST API for authenticated, authorized callers (W8). An HTTP request on any other data port,
+other than health and readiness, gets a `503` with error code `SurfaceUnavailable`. A RESP or MCP over TCP
+connection is closed as soon as it opens. That is the fail-closed rule (decision D6) doing its job: a surface Warden
+cannot classify is a surface Warden does not forward, and on the REST port a route Warden has no row for is refused
+with `403`.
 
 ---
 
@@ -618,7 +620,8 @@ generated file. Out-of-range values are refused when the file loads, with the fi
 | `backend` | The PepperX nodes: hostname (resolved to every address it has), ports, DNS refresh, health checks, PROXY v2 toward the nodes, per-node concurrency, request timeout, and retries | Origin and endpoint changes can be applied live in code; the settings route that will call it is W15 |
 | `database` | Warden's own database: `sqlite`, `mysql`, `postgresql`, or `sqlServer`. Port 0 means the provider's default | Migrations run at start, under a cross-process lock |
 | `auth` | Token and secret keys, previous token keys for rotation, administrator API keys, token and session lifetimes, signed-request clock skew, failed-login limits | Administrator tokens are capped at 900 seconds whatever `accessTokenLifetimeSeconds` says |
-| `security` | `allowSecretsWithoutTls`, `allowInsecureDefaultKeys`, and `requireTenantHeaderForAdmins` | `requireTenantHeaderForAdmins` is stored but not enforced until the data planes exist |
+| `dataPlane.restProtocol` | REST data plane limits: `decisionBodyLimitBytes` (bodies Warden inspects: container create, enumerations, commands, transactions, backups; default 1 MiB, at most 16 MiB), `responseBufferLimitBytes` (JSON responses Warden rewrites; default 8 MiB), `errorBufferLimitBytes` (error bodies on streamed routes; default 64 KiB), `maxListResults` (page cap; default 1000) | A command or transaction body over the limit is refused with `413` |
+| `security` | `allowSecretsWithoutTls`, `allowInsecureDefaultKeys`, and `requireTenantHeaderForAdmins` | `requireTenantHeaderForAdmins` is enforced on the REST data plane: an administrator calling a tenant route without `x-tenant-guid` gets `400 TenantRequired` |
 | `namespace` | Backend name prefix, RESP indexes per tenant, reserved frontend names | Stored, not used until W7 |
 | `sharedState` | Whether the `wx-system-state` container is used, its name, and the authorization channel | When `enabled` is false, each replica keeps its rate limits in memory |
 | `requestHistory` | Recording, body capture and size cap, retention, sampling of data-plane requests, queue size, prune interval, health probe capture | |
