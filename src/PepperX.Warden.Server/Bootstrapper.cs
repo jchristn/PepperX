@@ -89,8 +89,12 @@ namespace PepperX.Warden.Server
             else
             {
                 logging = new LoggingModule();
-                logging.Settings.EnableConsole = settings.ConsoleLogging;
             }
+
+            // Turning the console on probes for a terminal by default (Console.WindowHeight), which fails in a
+            // container, so docker logs would show nothing. Skip the probe: ConsoleLogging decides on its own.
+            logging.Settings.DetectConsole = false;
+            logging.Settings.EnableConsole = settings.ConsoleLogging;
 
             List<SyslogServer> servers = new List<SyslogServer>();
             List<string> unresolved = new List<string>();

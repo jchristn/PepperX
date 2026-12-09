@@ -6,7 +6,8 @@ Ready-to-run PepperX deployments.
 |---|---|
 | `compose.yaml` | **Highly available, Durable mode.** Switchboard v7 in front of two or more PepperX nodes, PostgreSQL, the PepperX dashboard, the Switchboard dashboard, and the observability stack. Only Switchboard publishes ports. |
 | `compose.memory.yaml` | One Memory-mode node and the dashboard, with optional observability. Keeps everything in process memory and persists nothing. |
-| `compose.test.yaml` | PostgreSQL and a reference Redis for the automated test suite. Not a deployment. |
+| `compose.warden.yaml` | **PepperX.Warden: authentication, RBAC, and multitenancy.** An edge Switchboard in front of two Warden replicas in front of two PepperX nodes, with PostgreSQL and the observability stack. See [PepperX.Warden](#pepperxwarden). |
+| `compose.test.yaml` | PostgreSQL, MySQL, SQL Server, and a reference Redis for the automated test suites. Not a deployment. |
 
 ```bash
 cd docker
@@ -39,15 +40,17 @@ rolling restarts, upgrades, backups, and troubleshooting.
 |---|---|
 | `compose.yaml` | The highly available stack ([Services, ports, and credentials](#services-ports-and-credentials)) |
 | `compose.memory.yaml` | The single-node Memory-mode stack ([Memory mode](#memory-mode)) |
+| `compose.warden.yaml` | The Warden stack ([PepperX.Warden](#pepperxwarden)) |
 | `compose.test.yaml` | Test dependencies ([Test dependencies](#test-dependencies)) |
-| `.env` | Every variable both stacks read, with its default |
+| `.env` | Every variable the stacks read, with its default |
+| `warden/` | The Warden stack's settings: `warden.json`, `node.json`, `edge/sb.json`, `postgres-init/`, `grafana/`, and `server/Dockerfile` ([warden/README.md](warden/README.md)) |
 | `config/` | PepperX settings files: `node.json` (shared by every Durable node) and `memory.json` |
 | `switchboard/sb.json` | Switchboard settings: listeners, origins, endpoints, TCP endpoints, telemetry |
 | `switchboard/rolling-restart.sh` | Restarts every node, one at a time, through Switchboard's drain API |
 | `postgres-init/` | Creates Switchboard's role and database in the shared PostgreSQL on a fresh volume |
 | `smoke/` | Smoke and load tests for the highly available stack |
 | `server/Dockerfile`, `dashboard/Dockerfile` | The PepperX images |
-| `otel-collector/`, `prometheus/`, `tempo/`, `loki/`, `grafana/` | The observability stack. Grafana has a `PepperX` folder and four `Switchboard` folders |
+| `otel-collector/`, `prometheus/`, `tempo/`, `loki/`, `grafana/` | The observability stack. Grafana has a `PepperX` folder and four `Switchboard` folders, plus a `PepperX.Warden` folder in the Warden stack |
 | `factory/` | Reset-and-seed scripts |
 | `update.sh`, `update.bat` | Pull the latest images and restart, keeping data |
 
@@ -107,12 +110,18 @@ One container per service; each publishes its own port.
 
 The telemetry containers run only with the `telemetry` profile.
 
+### The Warden stack (`compose.warden.yaml`)
+
+See [PepperX.Warden](#pepperxwarden): only the edge Switchboard publishes ports.
+
 ### Test dependencies (`compose.test.yaml`)
 
 | Container | Image | Host port | Credentials |
 |---|---|---|---|
 | `pepperx-test-postgres` | `postgres:17` | `5433` | `pepperx_test` / `pepperx_test`, database `pepperx_test` |
 | `pepperx-test-redis` | `redis:8.12.1` | `6391` | none |
+| `pepperx-test-mysql` | `mysql:8.4` | `3307` | `root` / `pepperx_test` |
+| `pepperx-test-sqlserver` | `mcr.microsoft.com/mssql/server:2022-latest` | `14333` | `sa` / `PepperX_test1!` |
 
 ---
 
@@ -201,6 +210,7 @@ service keeps its fixed port, so `config/` and `switchboard/sb.json` never chang
 | `PEPPERX_DASHBOARD_PORT`, `PEPPERX_GRAFANA_PORT`, `PEPPERX_SWITCHBOARD_UI_PORT` | `3000`, `3001`, `3002` | The three web UIs, through Switchboard |
 | `PEPPERX_DASHBOARD_SERVER_URL` | `http://127.0.0.1:8000` | Pre-filled on the dashboard's connect screen; keep in step with `PEPPERX_REST_PORT` |
 | `PEPPERX_MEMORY_*` | see [Memory mode](#memory-mode) | Only `compose.memory.yaml` reads these |
+| `WARDEN_*` | see [PepperX.Warden](#pepperxwarden) | Only `compose.warden.yaml` reads these (it also reads `COMPOSE_PROFILES`, `SWITCHBOARD_*`, and the `PEPPERX_TELEMETRY_ENABLED` and `PEPPERX_OTLP_*` node telemetry variables) |
 
 ### Running beside another stack
 
@@ -306,6 +316,169 @@ with no edits.
 
 ---
 
+## PepperX.Warden
+
+`compose.warden.yaml` puts PepperX.Warden in front of PepperX: every request is authenticated, scoped
+to one tenant, authorized, and accounted for, on every protocol. PepperX itself is unchanged and still
+has no authentication: `compose.yaml` and `compose.memory.yaml` keep working exactly as before. Warden
+ships as container images and compose files only; there are no native installers.
+
+> **In progress.** Warden is being built (see `WARDEN_PLAN.md`). The stack starts and reports ready,
+> but data-plane surfaces that are not built yet answer `503 SurfaceUnavailable` (HTTP) or close the
+> connection (RESP, MCP over TCP). The **Warden dashboard** (W16) and **seeding** (W17.6) are pending,
+> and so is `smoke.py --warden` (W17.8).
+
+```bash
+cd docker
+docker compose -f compose.warden.yaml up -d
+curl http://127.0.0.1:8000/v1.0/api/ready
+```
+
+The published ports are the same as `compose.yaml`'s, so run one of the two stacks at a time, or move
+one of them ([Running beside another stack](#running-beside-another-stack); the Warden stack's
+variables are `WARDEN_PROJECT_NAME` and the `WARDEN_*_PORT` variables below).
+
+### Images
+
+Neither `jchristn77/pepperx-warden` nor a PepperX server with the changes Warden needs (newer than
+v0.2.0) is published yet, so build both from this repository and point the stack at them:
+
+```bash
+docker build -f docker/warden/server/Dockerfile -t pepperx-warden:local .   # from the repository root
+docker build -f docker/server/Dockerfile -t pepperx-server:local .
+cd docker
+WARDEN_IMAGE=pepperx-warden WARDEN_VERSION=local \
+  WARDEN_NODE_IMAGE=pepperx-server WARDEN_NODE_VERSION=local \
+  docker compose -f compose.warden.yaml up -d
+```
+
+`build-warden.sh` and `build-warden.bat` in the repository root build and push the multi-architecture
+`jchristn77/pepperx-warden` image; `build-warden-dashboard.*` builds `jchristn77/pepperx-warden-dashboard`
+once W16 ships (until then it stops with a message). `build-all.*` builds both.
+
+### Topology
+
+```
+                      clients, browsers, operators
+                                  │
+   8000 REST  8001 S3  8002 WS  8003 MCP  8004 MCP/TCP  6379 RESP
+   9000 Warden management  9001 edge management
+   3000 Warden dashboard   3001 Grafana   3002 edge dashboard
+                                  │
+                      ┌───────────┴───────────┐
+                      │    edge (Switchboard) │  L7 pass-through for HTTP,
+                      │                       │  L4 with PROXY v2 for RESP and MCP over TCP
+                      └───────────┬───────────┘
+                   ┌──────────────┴──────────────┐
+               warden-1                      warden-2         authenticate, resolve the tenant,
+                   │                             │            authorize, rewrite names, account
+                   └──────────────┬──────────────┘
+                   ┌──────────────┴──────────────┐
+                node-1                        node-2          PepperX, Durable mode, no ports published
+                   └──────────────┬──────────────┘
+         postgres (databases pepperx, warden, edge)   extent-data volume (shared by the nodes)
+```
+
+- **The edge** is the vanilla Switchboard image and the only container that publishes ports. It resolves
+  the service name `warden` into one origin per replica and checks each replica's `/v1.0/api/ready`
+  every 2 seconds; a replica that is not ready (no database, no healthy node, or draining) gets no
+  traffic on any surface. MCP over HTTP sessions stay on one replica (`MCP-Session-Id` affinity). RESP
+  and MCP over TCP carry each client's address to Warden in a PROXY v2 header.
+- **Warden** runs `WARDEN_REPLICAS` replicas (2). Each one serves the management API on 9000 and the six
+  data planes through an embedded Switchboard, whose origins are the `node` service. Replicas share the
+  token and secret keys, the database, and a shared state container (`wx-system-state`) on the nodes for
+  rate limits and cache invalidation. Singleton jobs (pruning, the reconciler) run on whichever replica
+  holds the database lease.
+- **The nodes** (`WARDEN_NODES`, 2) publish nothing: in this stack PepperX is reachable only through
+  Warden. They trust forwarded addresses and PROXY v2 headers from the compose network
+  (`warden/node.json`).
+
+### Services, ports, and credentials
+
+Host ports are the defaults in `.env`.
+
+| Container | Image | Host port(s), through the edge | Inside the network | What it is |
+|---|---|---|---|---|
+| `pepperx-warden-edge` | `jchristn77/switchboard:v7.0.0` | all of those below | `edge:9001` (its management API) | The edge, and the only published container |
+| `pepperx-warden-warden-<n>` | `jchristn77/pepperx-warden:v0.2.0` | `8000` REST, `8001` S3, `8002` WebSockets, `8003` MCP over HTTP, `8004` MCP over TCP, `6379` RESP, `9000` management API | `warden:8000`-`8004`, `warden:6379`, `warden:9000` | Warden replicas (`WARDEN_REPLICAS`) |
+| `pepperx-warden-node-<n>` | `jchristn77/pepperx-server` (`WARDEN_NODE_VERSION`) | none | `node:8000`-`8004`, `node:6379` | PepperX nodes (`WARDEN_NODES`) |
+| `pepperx-warden-edge` | | `9001` edge management API | `edge:9001` | Switchboard's management API (`/_sb/v1.0/`) |
+| `pepperx-warden-dashboard` | `jchristn77/pepperx-warden-dashboard:v0.2.0` | `3000` | `warden-dashboard:80` | Warden dashboard (`dashboard` profile). **Pending W16**: until then 3000 answers 502 |
+| `pepperx-warden-grafana` | `grafana/grafana:11.4.0` | `3001` | `grafana:3000` | Grafana (`telemetry` profile) |
+| `pepperx-warden-edge-ui` | `jchristn77/switchboard-ui:v7.0.0` | `3002` | `edge-ui:80` | The edge's dashboard |
+| `pepperx-warden-postgres` | `postgres:17` | none | `postgres:5432` | Databases `pepperx`, `warden`, and `edge` |
+| `pepperx-warden-otel-collector`, `-prometheus`, `-tempo`, `-loki` | as in `compose.yaml` | none | as in `compose.yaml` | Observability (`telemetry` profile) |
+
+Volumes: `postgres-data`, `extent-data`, `edge-logs`, `prometheus-data`, `tempo-data`, `loki-data`,
+`grafana-data`, prefixed with `pepperx-warden_`. `docker compose -f compose.warden.yaml down -v` deletes them.
+
+**Every credential here is a public default.** Change them before the stack is reachable by anyone
+else.
+
+| What | Where you use it | Credential | How to change it |
+|---|---|---|---|
+| Warden administrator API key | `Authorization: Bearer <key>` on the management API (`http://127.0.0.1:9000`); acts as a system administrator | `pepperx-warden-dev-admin-key-not-for-production` | `WARDEN_ADMIN_API_KEY` in `.env` (empty for none) |
+| Warden token key | Encrypts and signs every bearer token; shared by every replica | base64 of `dev-token-key-not-for-production` | `WARDEN_TOKEN_KEY` (`openssl rand -base64 32`). Changing it signs everyone out |
+| Warden secret key | Encrypts stored credential secrets | base64 of `dev-secretkey-not-for-production` | `WARDEN_SECRET_KEY`. Stored secrets need the old key: rotate, do not just replace |
+| Tenants, users, and credentials | Sign-in and data-plane requests | none until seeded (W17.6, pending) | Through the management API |
+| PostgreSQL, Warden database | `docker exec -it pepperx-warden-postgres psql -U warden -d warden` | `warden` / `warden` | `warden/postgres-init/10-warden.sql` and `warden/warden.json` (`database`) |
+| PostgreSQL, PepperX database | `docker exec -it pepperx-warden-postgres psql -U pepperx` | `pepperx` / `pepperx` | `compose.warden.yaml` (`POSTGRES_*`) and `warden/node.json` (`Database`) |
+| PostgreSQL, edge database | `docker exec -it pepperx-warden-postgres psql -U edge -d edge` | `edge` / `edge` | `warden/postgres-init/10-warden.sql` and `warden/edge/sb.json` (`Database`) |
+| Edge management API and dashboard (http://127.0.0.1:3002) | `Authorization: Bearer sbadmin` on `http://127.0.0.1:9001/_sb/v1.0/...`; dashboard password sign-in `admin` / `password` | `sbadmin` | `warden/edge/sb.json`, `Management.AdminToken`; the password on the dashboard's **Users** page |
+| Edge secret encryption | Encrypts secrets the edge stores | all-zero key | `warden/edge/sb.json`, `Management.SecretEncryptionKey` |
+| Grafana (http://127.0.0.1:3001) | Sign-in | `admin` / `admin` | `compose.warden.yaml`, `GF_SECURITY_ADMIN_USER` / `_PASSWORD` |
+| Node S3 static keys | Not reachable from outside: nodes publish no port | `pepperx` / `pepperx` | `warden/node.json`, `S3` |
+
+`warden/warden.json` also sets `security.allowSecretsWithoutTls`: passwords and secrets cross the edge
+without TLS. Put TLS on the edge's listeners before using real credentials.
+
+### Variables
+
+| Variable | Default | Notes |
+|---|---|---|
+| `WARDEN_PROJECT_NAME` | `pepperx-warden` | Compose project and network name |
+| `WARDEN_REPLICAS`, `WARDEN_NODES` | `2`, `2` | `--scale warden=N --scale node=M` changes them at run time |
+| `WARDEN_VERSION` | `v0.2.0` | Tag of `pepperx-warden` and `pepperx-warden-dashboard` |
+| `WARDEN_IMAGE`, `WARDEN_DASHBOARD_IMAGE` | `jchristn77/pepperx-warden`, `jchristn77/pepperx-warden-dashboard` | Image repositories, for running a local build |
+| `WARDEN_NODE_IMAGE`, `WARDEN_NODE_VERSION` | `jchristn77/pepperx-server`, `v0.2.0` | The nodes behind Warden; they need a server newer than v0.2.0 ([Images](#images-1)) |
+| `WARDEN_TOKEN_KEY`, `WARDEN_SECRET_KEY` | development keys | Base64 of 32 bytes each; see the credentials above |
+| `WARDEN_ADMIN_API_KEY` | `pepperx-warden-dev-admin-key-not-for-production` | Empty for none |
+| `WARDEN_OTLP_ENDPOINT` | `http://otel-collector:4317` | Where Warden sends metrics and traces; empty turns export off |
+| `WARDEN_REST_PORT` ... `WARDEN_S3_PORT`, `WARDEN_WS_PORT`, `WARDEN_MCP_HTTP_PORT`, `WARDEN_MCP_TCP_PORT`, `WARDEN_RESP_PORT` | `8000`-`8004`, `6379` | The edge's data-plane listeners |
+| `WARDEN_MANAGEMENT_PORT`, `WARDEN_EDGE_MANAGEMENT_PORT` | `9000`, `9001` | Warden's management API; the edge's own |
+| `WARDEN_DASHBOARD_PORT`, `WARDEN_GRAFANA_PORT`, `WARDEN_EDGE_UI_PORT` | `3000`, `3001`, `3002` | The web UIs, through the edge |
+| `WARDEN_DASHBOARD_SERVER_URL` | `http://127.0.0.1:9000` | Pre-filled on the Warden dashboard's sign-in screen; keep in step with `WARDEN_MANAGEMENT_PORT` |
+
+### Operations
+
+```bash
+docker compose -f compose.warden.yaml ps                                  # health of every container
+curl http://127.0.0.1:8000/v1.0/api/ready                                 # readiness through the edge
+curl http://127.0.0.1:9000/v1.0/api/health                                # liveness of a replica
+docker compose -f compose.warden.yaml logs -f warden                      # every replica's log
+docker compose -f compose.warden.yaml up -d --scale warden=3 --scale node=3
+./update.sh --warden                                                      # pull, restart, keep data
+./factory/reset.sh --warden --empty                                       # delete everything and restart
+```
+
+- **Readiness and draining.** `GET /v1.0/api/ready` on a replica's 8000 or 9000 answers 503 while the
+  replica has no database or no healthy node, and for `shutdown.readinessGraceMs` (5 seconds) after a
+  stop signal, so the edge moves traffic away before the replica stops. Compose's healthcheck uses the
+  same URL. Losing the shared state container only marks the check `degraded`; the replica stays ready.
+- **Restarting a replica** (`docker restart pepperx-warden-warden-1`) drops only what it was serving at
+  that moment; the edge already sends new requests to the other replica. Rolling restarts through
+  Warden's drain API (`warden/rolling-restart.sh`, W14.6) are pending the management API.
+- **Factory reset.** `factory/reset.sh --warden` (or `reset.bat --warden`) removes every volume, starts
+  the stack, and waits for readiness through the edge. Seeding tenants, users, and credentials (W17.6)
+  needs the management API, so for now the stack is left empty; pass `--empty` to skip the notice.
+- **Observability.** With the `telemetry` profile, Grafana (http://127.0.0.1:3001) has a
+  `PepperX.Warden` folder (Overview, Authentication, Authorization, Protocols, Backend, High
+  availability), the `PepperX` folder for the nodes, and the `Switchboard` folders for the edge.
+  Warden's metric names are listed in `src/PepperX.Warden.Core/Telemetry/WardenTelemetry.cs`.
+- **Configuration.** `warden/README.md` describes `warden.json`, `node.json`, and `edge/sb.json`.
+
+---
+
 ## Test dependencies
 
 `compose.test.yaml` is not a deployment. It starts what the automated tests in `src/Test.Automated`
@@ -320,6 +493,19 @@ cd src/Test.Automated && dotnet run -- --suite <id>
 
 Suites that need either one skip themselves when it is not running. `PEPPERX_TEST_DB_*` and
 `PEPPERX_TEST_REDIS` point the tests elsewhere.
+
+MySQL 8.4 (`127.0.0.1:3307`) and SQL Server 2022 (`127.0.0.1:14333`, `linux/amd64`, emulated on Apple
+silicon) are for Warden's database provider runs. Warden's suites use SQLite unless a provider is named:
+
+```bash
+docker compose -f docker/compose.test.yaml up -d postgres mysql sqlserver
+cd src/Test.Automated && dotnet run -- --provider mysql        # or postgresql, sqlserver
+```
+
+`PEPPERX_WARDEN_TEST_PROVIDER` selects the provider too, and `PEPPERX_WARDEN_TEST_MYSQL_*` and
+`PEPPERX_WARDEN_TEST_SQLSERVER_*` (`HOST`, `PORT`, `USER`, `PASSWORD`) point the suites elsewhere
+(`src/Test.Shared/Suites/Warden/WardenTestDatabase.cs`).
+A named provider that is not running fails the run rather than falling back to SQLite.
 
 ---
 

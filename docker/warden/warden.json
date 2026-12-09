@@ -1,0 +1,166 @@
+{
+  "management": {
+    "hostname": "0.0.0.0",
+    "port": 9000,
+    "ssl": false,
+    "corsOrigins": [
+      "*"
+    ]
+  },
+  "dataPlane": {
+    "rest": {
+      "enabled": true,
+      "hostname": "0.0.0.0",
+      "port": 8000,
+      "ssl": false,
+      "acceptProxyProtocol": false,
+      "trustedProxies": [
+        "172.16.0.0/12",
+        "192.168.0.0/16",
+        "10.0.0.0/8"
+      ]
+    },
+    "s3": {
+      "enabled": true,
+      "hostname": "0.0.0.0",
+      "port": 8001,
+      "ssl": false,
+      "acceptProxyProtocol": false,
+      "trustedProxies": [
+        "172.16.0.0/12",
+        "192.168.0.0/16",
+        "10.0.0.0/8"
+      ]
+    },
+    "websockets": {
+      "enabled": true,
+      "hostname": "0.0.0.0",
+      "port": 8002,
+      "ssl": false,
+      "acceptProxyProtocol": false,
+      "trustedProxies": [
+        "172.16.0.0/12",
+        "192.168.0.0/16",
+        "10.0.0.0/8"
+      ]
+    },
+    "mcpHttp": {
+      "enabled": true,
+      "hostname": "0.0.0.0",
+      "port": 8003,
+      "ssl": false,
+      "acceptProxyProtocol": false,
+      "trustedProxies": [
+        "172.16.0.0/12",
+        "192.168.0.0/16",
+        "10.0.0.0/8"
+      ]
+    },
+    "mcpTcp": {
+      "enabled": true,
+      "hostname": "0.0.0.0",
+      "port": 8004,
+      "ssl": false,
+      "acceptProxyProtocol": true,
+      "trustedProxies": [
+        "172.16.0.0/12",
+        "192.168.0.0/16",
+        "10.0.0.0/8"
+      ]
+    },
+    "resp": {
+      "enabled": true,
+      "hostname": "0.0.0.0",
+      "port": 6379,
+      "ssl": false,
+      "acceptProxyProtocol": true,
+      "trustedProxies": [
+        "172.16.0.0/12",
+        "192.168.0.0/16",
+        "10.0.0.0/8"
+      ]
+    },
+    "hookTimeoutMs": 5000
+  },
+  "backend": {
+    "nodeHostname": "node",
+    "restPort": 8000,
+    "s3Port": 8001,
+    "websocketsPort": 8002,
+    "mcpHttpPort": 8003,
+    "mcpTcpPort": 8004,
+    "respPort": 6379,
+    "dnsRefreshSeconds": 5,
+    "healthCheckIntervalMs": 2000,
+    "healthCheckTimeoutMs": 1500,
+    "proxyProtocol": true,
+    "maxParallelRequests": 256,
+    "requestTimeoutMs": 300000,
+    "retries": 1
+  },
+  "database": {
+    "type": "postgresql",
+    "hostname": "postgres",
+    "port": 5432,
+    "databaseName": "warden",
+    "username": "warden",
+    "password": "warden",
+    "commandTimeoutSeconds": 30,
+    "requireTls": false
+  },
+  "auth": {
+    "previousTokenEncryptionKeys": [],
+    "adminApiKeys": [],
+    "accessTokenLifetimeSeconds": 3600,
+    "sessionLifetimeSeconds": 604800,
+    "signedRequestClockSkewSeconds": 300,
+    "loginRateLimitAttempts": 10,
+    "loginRateLimitWindowSeconds": 300
+  },
+  "security": {
+    "allowSecretsWithoutTls": true,
+    "requireTenantHeaderForAdmins": true,
+    "allowInsecureDefaultKeys": false
+  },
+  "namespace": {
+    "backendPrefix": "wx-",
+    "respDatabasesPerTenant": 16,
+    "reservedNames": []
+  },
+  "sharedState": {
+    "enabled": true,
+    "container": "wx-system-state",
+    "authzChannel": "wx.authz"
+  },
+  "requestHistory": {
+    "enabled": true,
+    "captureDataPlaneBodies": false,
+    "maxBodyBytes": 65536,
+    "retentionDays": 30,
+    "dataPlaneSampleRate": 1,
+    "queueCapacity": 10000,
+    "pruneIntervalMinutes": 60,
+    "captureHealthChecks": false
+  },
+  "audit": {
+    "retentionDays": 365
+  },
+  "logging": {
+    "consoleLogging": true,
+    "fileLogging": false,
+    "logDirectory": "logs",
+    "logFilename": "warden.log",
+    "minimumSeverity": "Info",
+    "syslogServers": []
+  },
+  "telemetry": {
+    "enableMetrics": true,
+    "enableTracing": true,
+    "enableLogs": false,
+    "otlpProtocol": "grpc"
+  },
+  "shutdown": {
+    "readinessGraceMs": 5000,
+    "drainTimeoutMs": 30000
+  }
+}
