@@ -1,5 +1,6 @@
 namespace PepperX.Warden.Core.Database.Interfaces
 {
+    using System.Collections.Generic;
     using System.Threading;
     using System.Threading.Tasks;
 
@@ -24,5 +25,15 @@ namespace PepperX.Warden.Core.Database.Interfaces
         /// <param name="token">Cancellation token.</param>
         /// <returns>The new value.</returns>
         Task<long> IncrementAsync(string scope, CancellationToken token = default);
+
+        /// <summary>
+        /// Read several counters in as few round trips as possible (the authorization cache polls with this every
+        /// second, W5.8).
+        /// </summary>
+        /// <param name="scopes">Tenant IDs and <see cref="AuthzScopes.Global"/>. Duplicates are ignored.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>Every requested scope with its counter; 0 for a scope without writes. Never null.</returns>
+        /// <exception cref="System.ArgumentNullException"><paramref name="scopes"/> is null.</exception>
+        Task<Dictionary<string, long>> ReadManyAsync(IEnumerable<string> scopes, CancellationToken token = default);
     }
 }

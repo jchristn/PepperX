@@ -6,6 +6,7 @@ namespace PepperX.Warden.Server
     using PepperX.Warden.Core;
     using PepperX.Warden.Core.Database;
     using PepperX.Warden.Core.Responses;
+    using PepperX.Warden.Core.Security;
     using PepperX.Warden.Core.Services;
     using PepperX.Warden.Server.Routes;
     using PepperX.Warden.Server.Serialization;
@@ -33,6 +34,12 @@ namespace PepperX.Warden.Server
         public DatabaseDriverBase? Database { get; private set; } = null;
 
         /// <summary>
+        /// Authorization (W5): the evaluator over the effective permission resolver, its cache, and the authorization
+        /// version monitor. Created by <see cref="RunAsync"/> after the built-in roles are seeded; null before then.
+        /// </summary>
+        public AuthorizationEvaluator? Authorization { get; private set; } = null;
+
+        /// <summary>
         /// Raised once the management listener accepts requests. Used by tests and the bootstrapper.
         /// </summary>
         public event EventHandler? Started;
@@ -44,6 +51,7 @@ namespace PepperX.Warden.Server
         private readonly NodeHealthCheck _NodeCheck;
         private Webserver? _Management;
         private DatabaseHealthCheck? _DatabaseCheck = null;
+        private AuthzVersionMonitor? _AuthzMonitor = null;
         private bool _Disposed = false;
 
         /// <summary>
@@ -79,6 +87,13 @@ namespace PepperX.Warden.Server
             _DatabaseCheck = new DatabaseHealthCheck(Database);
             Readiness.Add(_DatabaseCheck);
 
+            await new BuiltInRoleSeeder(Database, _Logging).SeedAsync(token).ConfigureAwait(false);
+            AuthorizationOptions authorizationOptions = new AuthorizationOptions();
+            _AuthzMonitor = new AuthzVersionMonitor(Database.AuthzVersions, authorizationOptions.VersionPollIntervalMs, null, _Logging);
+            _AuthzMonitor.Start();
+            EffectivePermissionResolver resolver = new EffectivePermissionResolver(Database, authorizationOptions, _AuthzMonitor, new AuthorizationCache(authorizationOptions.CacheMaxEntries));
+            Authorization = new AuthorizationEvaluator(resolver, null, _Logging);
+
             StartManagement();
             _Logging.Info(_Header + "management API listening on " + Scheme(_Settings.Management.Ssl) + _Settings.Management.Hostname + ":" + _Settings.Management.Port);
             Started?.Invoke(this, EventArgs.Empty);
@@ -103,6 +118,7 @@ namespace PepperX.Warden.Server
             _Disposed = true;
             StopManagement();
             _NodeCheck.Dispose();
+            _AuthzMonitor?.Dispose();
             Database?.Dispose();
         }
 
@@ -138,6 +154,7 @@ namespace PepperX.Warden.Server
             }
 
             StopManagement();
+            _AuthzMonitor?.Dispose();
             if (Database != null) await Database.CloseAsync(CancellationToken.None).ConfigureAwait(false);
             _Logging.Info(_Header + "stopped");
         }
