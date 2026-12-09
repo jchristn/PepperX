@@ -3,6 +3,7 @@ namespace PepperX.Warden.Core.Services
     using System;
     using System.Collections.Concurrent;
     using System.Collections.Generic;
+    using System.Globalization;
     using System.Security.Cryptography;
     using System.Text;
     using System.Threading;
@@ -10,6 +11,7 @@ namespace PepperX.Warden.Core.Services
     using PepperX.Warden.Core.Database;
     using PepperX.Warden.Core.Enums;
     using PepperX.Warden.Core.Models;
+    using PepperX.Warden.Core.S3;
     using PepperX.Warden.Core.Security;
     using PepperX.Warden.Core.Telemetry;
 
@@ -184,6 +186,151 @@ namespace PepperX.Warden.Core.Services
             context.TenantId = hints.TenantId;
             auth.Result = AuthenticationResultEnum.Success;
             return new AuthenticationOutcome { Result = AuthenticationResultEnum.Success };
+        }
+
+        /// <summary>
+        /// Authenticate an S3 request signed with AWS Signature Version 4 (W9.1, W9.2): the <c>Authorization</c> header or
+        /// a presigned URL. The credential is found by access key (globally unique, so the tenant comes from the
+        /// credential), its secret is decrypted, and the signature is recomputed and compared in constant time. The
+        /// credential scope must name an accepted region and service and the signing date; the signing time must be
+        /// within <see cref="S3Options.ClockSkewSeconds"/> (header form) or inside the presigned URL's validity. Streaming
+        /// uploads are covered by the seed signature only (Q11). An anonymous request continues with
+        /// <see cref="AuthenticationResultEnum.None"/>; the S3 surface refuses it. Failures carry an S3 error code in
+        /// <see cref="AuthenticationOutcome.ErrorCode"/>, never say which part of the material was wrong, and are audited.
+        /// </summary>
+        /// <param name="signed">The request as signed (method, raw path and query, headers).</param>
+        /// <param name="request">The request for hints, rate limits, and audit (host, source address).</param>
+        /// <param name="options">S3 options.</param>
+        /// <param name="context">Context to fill.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>The outcome. Never null.</returns>
+        /// <exception cref="ArgumentNullException">An argument is null.</exception>
+        public async Task<AuthenticationOutcome> AuthenticateS3Async(SigV4Request signed, AuthenticationRequest request, S3Options options, RequestContext context, CancellationToken token = default)
+        {
+            ArgumentNullException.ThrowIfNull(signed);
+            ArgumentNullException.ThrowIfNull(request);
+            ArgumentNullException.ThrowIfNull(options);
+            ArgumentNullException.ThrowIfNull(context);
+            AuthenticationOutcome outcome = await AuthenticateS3CoreAsync(signed, request, options, context, token).ConfigureAwait(false);
+            AuthenticationContext auth = context.Authentication;
+            if (auth.Scheme != null || outcome.Result != AuthenticationResultEnum.None) WardenTelemetry.RecordAuthentication(auth.Scheme, outcome.Result);
+            if (!outcome.Continue)
+            {
+                AuditEventTypeEnum kind = outcome.ErrorCode == S3ErrorCodes.SlowDown ? AuditEventTypeEnum.RateLimited : outcome.Result == AuthenticationResultEnum.Conflict ? AuditEventTypeEnum.TenantConflict : AuditEventTypeEnum.AuthFailure;
+                Audit(kind, context, auth.FailureReason, outcome.StatusCode);
+            }
+
+            return outcome;
+        }
+
+        private async Task<AuthenticationOutcome> AuthenticateS3CoreAsync(SigV4Request signed, AuthenticationRequest request, S3Options options, RequestContext context, CancellationToken token)
+        {
+            context.SourceIp ??= request.SourceIp;
+            context.UserAgent ??= request.UserAgent;
+            AuthenticationContext auth = context.Authentication;
+
+            SigV4ParseResult parsed = SigV4.Parse(signed);
+            if (!parsed.Presented) return new AuthenticationOutcome { Result = AuthenticationResultEnum.None };
+            auth.Scheme = AuthSchemeEnum.AccessKeySignature;
+            if (!parsed.IsValid) return S3Fail(auth, parsed.StatusCode, AuthenticationResultEnum.Invalid, parsed.ErrorCode!, parsed.Message!, "sigv4 malformed: " + parsed.ErrorCode);
+            SigV4Signature sig = parsed.Signature!;
+            string malformed = sig.IsPresigned ? S3ErrorCodes.AuthorizationQueryParametersError : S3ErrorCodes.AuthorizationHeaderMalformed;
+
+            List<string> limitKeys = new List<string>();
+            if (!String.IsNullOrEmpty(request.SourceIp)) limitKeys.Add("ip:" + request.SourceIp);
+            limitKeys.Add("key:" + sig.AccessKey);
+            foreach (string key in limitKeys)
+            {
+                TimeSpan? retry = await _Limiter.CheckAsync(key, token).ConfigureAwait(false);
+                if (retry != null)
+                {
+                    AuthenticationOutcome limited = S3Fail(auth, 503, AuthenticationResultEnum.Invalid, S3ErrorCodes.SlowDown, "Too many failed attempts; reduce your request rate.", "rate limited");
+                    limited.RetryAfterSeconds = Math.Max(1, (int)Math.Ceiling(retry.Value.TotalSeconds));
+                    return limited;
+                }
+            }
+
+            if (!options.Regions.Contains(sig.Region))
+            {
+                return S3Fail(auth, 400, AuthenticationResultEnum.Invalid, malformed, "The authorization header is malformed; the region '" + sig.Region + "' is wrong; expecting '" + options.Regions[0] + "'.", "sigv4 region");
+            }
+
+            if (!String.Equals(sig.Service, options.Service, StringComparison.Ordinal) || !String.Equals(sig.Terminator, SigV4.Terminator, StringComparison.Ordinal))
+            {
+                return S3Fail(auth, 400, AuthenticationResultEnum.Invalid, malformed, "The authorization header is malformed; the credential scope must end with '" + options.Service + "/" + SigV4.Terminator + "'.", "sigv4 service");
+            }
+
+            if (!String.Equals(sig.ScopeDate, sig.SignedUtc.ToString("yyyyMMdd", CultureInfo.InvariantCulture), StringComparison.Ordinal))
+            {
+                return S3Fail(auth, 400, AuthenticationResultEnum.Invalid, malformed, "Invalid credential date. Date is not the same as X-Amz-Date.", "sigv4 scope date");
+            }
+
+            DateTime now = _Clock();
+            if (sig.IsPresigned)
+            {
+                int expires = sig.ExpiresSeconds ?? 0;
+                if (expires > options.MaxPresignedExpirySeconds)
+                {
+                    return S3Fail(auth, 400, AuthenticationResultEnum.Invalid, malformed, "X-Amz-Expires must be at most " + options.MaxPresignedExpirySeconds.ToString(CultureInfo.InvariantCulture) + " seconds.", "sigv4 presign lifetime");
+                }
+
+                if ((sig.SignedUtc - now).TotalSeconds > options.ClockSkewSeconds) return S3Fail(auth, 403, AuthenticationResultEnum.Invalid, S3ErrorCodes.AccessDenied, "Request is not valid yet.", "sigv4 presign not yet valid");
+                if (now > sig.SignedUtc.AddSeconds(expires)) return S3Fail(auth, 403, AuthenticationResultEnum.Invalid, S3ErrorCodes.AccessDenied, "Request has expired.", "sigv4 presign expired");
+            }
+            else if (Math.Abs((now - sig.SignedUtc).TotalSeconds) > options.ClockSkewSeconds)
+            {
+                return S3Fail(auth, 403, AuthenticationResultEnum.Invalid, S3ErrorCodes.RequestTimeTooSkewed, "The difference between the request time and the current time is too large.", "clock skew");
+            }
+
+            if (request.BodySha256 != null && SigV4.IsHexSha256(sig.PayloadHash) && !String.Equals(sig.PayloadHash.ToLowerInvariant(), request.BodySha256, StringComparison.Ordinal))
+            {
+                return S3Fail(auth, 400, AuthenticationResultEnum.Invalid, S3ErrorCodes.XAmzContentSHA256Mismatch, "The provided 'x-amz-content-sha256' header does not match what was computed.", "body hash mismatch");
+            }
+
+            AuthenticationOutcome verified = await VerifySigV4Async(signed, sig, auth, token).ConfigureAwait(false);
+            if (!verified.Continue)
+            {
+                if (verified.ErrorCode == S3ErrorCodes.AccessDenied)
+                {
+                    foreach (string key in limitKeys) await _Limiter.RecordFailureAsync(key, token).ConfigureAwait(false);
+                }
+
+                return verified;
+            }
+
+            TenantHints hints = await CollectHintsAsync(request, auth.Tenant?.Id, token).ConfigureAwait(false);
+            if (hints.Conflict) return S3Fail(auth, 400, AuthenticationResultEnum.Conflict, S3ErrorCodes.InvalidRequest, "The request names a tenant other than the caller's.", "tenant hints conflict");
+            context.TenantId = hints.TenantId;
+            auth.Result = AuthenticationResultEnum.Success;
+            return new AuthenticationOutcome { Result = AuthenticationResultEnum.Success };
+        }
+
+        private async Task<AuthenticationOutcome> VerifySigV4Async(SigV4Request signed, SigV4Signature sig, AuthenticationContext auth, CancellationToken token)
+        {
+            Credential? credential = await _Database.Credentials.ReadByAccessKeyAsync(sig.AccessKey, token).ConfigureAwait(false);
+            if (credential == null)
+            {
+                SigV4.Matches(SigV4.Compute(signed, sig, DecoySecret), sig.Signature);
+                return S3Fail(auth, 403, AuthenticationResultEnum.NotFound, S3ErrorCodes.AccessDenied, _Unauthorized, "unknown access key");
+            }
+
+            if (credential.AuthMode != AuthModeEnum.SignedRequest && credential.AuthMode != AuthModeEnum.Hybrid)
+            {
+                return S3Fail(auth, 403, AuthenticationResultEnum.Invalid, S3ErrorCodes.AccessDenied, _Unauthorized, "credential mode does not allow signatures");
+            }
+
+            string? secret = _Credentials.RevealSecret(credential);
+            if (secret == null) return S3Fail(auth, 403, AuthenticationResultEnum.Invalid, S3ErrorCodes.AccessDenied, _Unauthorized, "secret does not decrypt");
+            if (!SigV4.Matches(SigV4.Compute(signed, sig, secret), sig.Signature)) return S3Fail(auth, 403, AuthenticationResultEnum.Invalid, S3ErrorCodes.AccessDenied, _Unauthorized, "signature mismatch");
+
+            AuthenticationOutcome principal = await CredentialPrincipalAsync(credential, auth, token).ConfigureAwait(false);
+            if (!principal.Continue)
+            {
+                principal.StatusCode = 403;
+                principal.ErrorCode = S3ErrorCodes.AccessDenied;
+            }
+
+            return principal;
         }
 
         /// <summary>
@@ -602,6 +749,8 @@ namespace PepperX.Warden.Core.Services
             return value.Length <= max ? value : value.Substring(0, max);
         }
 
+        private const string DecoySecret = "decoy-secret-for-unknown-access-keys";
+
         private static readonly Credential DecoyCredential = new Credential { SecretKeyEncrypted = "v1.AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA" };
 
         private void Audit(AuditEventTypeEnum kind, RequestContext context, string? description, int? statusCode)
@@ -609,6 +758,13 @@ namespace PepperX.Warden.Core.Services
             AuditService? audit = _Audit;
             if (audit == null) return;
             _ = Task.Run(() => audit.RecordAsync(kind, context, description, statusCode));
+        }
+
+        private static AuthenticationOutcome S3Fail(AuthenticationContext auth, int status, AuthenticationResultEnum result, string code, string message, string reason)
+        {
+            AuthenticationOutcome outcome = Fail(auth, status, result, message, reason);
+            outcome.ErrorCode = code;
+            return outcome;
         }
 
         private static AuthenticationOutcome Fail(AuthenticationContext auth, int status, AuthenticationResultEnum result, string message, string reason)

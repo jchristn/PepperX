@@ -30,6 +30,12 @@ namespace PepperX.Warden.Core.Security
         public int? RetryAfterSeconds { get; set; } = null;
 
         /// <summary>
+        /// Protocol-specific error code for the caller's response (the S3 surface's <c>Code</c>, such as
+        /// <c>AccessDenied</c>), or null.
+        /// </summary>
+        public string? ErrorCode { get; set; } = null;
+
+        /// <summary>
         /// Whether the request may continue (to authorization).
         /// </summary>
         public bool Continue
