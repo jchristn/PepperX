@@ -90,7 +90,10 @@ namespace PepperX.Core.DataTypes.Search.Engine
         /// <returns>Bytes or null.</returns>
         internal byte[]? Field(string name)
         {
-            byte[] wanted = Encoding.UTF8.GetBytes(name);
+            // An aggregate looks up a field of each of up to 1,000 documents, so short names encode on the stack.
+            int max = Encoding.UTF8.GetMaxByteCount(name.Length);
+            Span<byte> buffer = max <= 256 ? stackalloc byte[256] : new byte[max];
+            ReadOnlySpan<byte> wanted = buffer.Slice(0, Encoding.UTF8.GetBytes(name, buffer));
             foreach (KeyValuePair<byte[], byte[]> f in Fields)
             {
                 if (f.Key.AsSpan().SequenceEqual(wanted)) return f.Value;

@@ -411,11 +411,16 @@ namespace PepperX.Core.DataTypes.Search.Engine
             Dictionary<string, SearchLoadedDocument> docs = new Dictionary<string, SearchLoadedDocument>(StringComparer.Ordinal);
             if (hits.Count > 0 && SearchPipelineRunner.NeedsDocuments(request.Steps))
             {
-                List<string> keys = new List<string>(hits.Count);
-                foreach (SearchQueryHit h in hits) keys.Add(h.Key);
                 // Only the fields the pipeline can read are loaded (M21: a GROUPBY over a non-sortable tag on
-                // 1,000 matches read every field of every document from PostgreSQL).
-                docs = await LoadManyAsync(context, keys, SearchPipelineRunner.DocumentFields(def, request.Steps), token).ConfigureAwait(false);
+                // 1,000 matches read every field of every document from PostgreSQL; PF7.1: the Memory engine too),
+                // and no document at all when every property it reads is SORTABLE or made by the pipeline.
+                HashSet<string>? fields = SearchPipelineRunner.DocumentFields(def, request.Steps);
+                if (fields == null || fields.Count > 0)
+                {
+                    List<string> keys = new List<string>(hits.Count);
+                    foreach (SearchQueryHit h in hits) keys.Add(h.Key);
+                    docs = await LoadManyAsync(context, keys, fields, token).ConfigureAwait(false);
+                }
             }
             Stopwatch sw = Stopwatch.StartNew();
             SearchPipelineRunner runner = new SearchPipelineRunner(def, byId, docs, dialect);

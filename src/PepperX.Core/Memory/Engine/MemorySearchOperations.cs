@@ -2,6 +2,7 @@ namespace PepperX.Core.Memory.Engine
 {
     using System;
     using System.Collections.Generic;
+    using System.Text;
     using System.Threading;
     using System.Threading.Tasks;
     using PepperX.Core.DataTypes.Engine;
@@ -74,7 +75,7 @@ namespace PepperX.Core.Memory.Engine
         /// <inheritdoc/>
         protected override async Task<Dictionary<string, SearchLoadedDocument>> LoadAsync(DataTypeContext context, IReadOnlyList<string> keys, CancellationToken token)
         {
-            Dictionary<string, SearchLoadedDocument> docs = new Dictionary<string, SearchLoadedDocument>(StringComparer.Ordinal);
+            Dictionary<string, SearchLoadedDocument> docs = new Dictionary<string, SearchLoadedDocument>(keys.Count, StringComparer.Ordinal);
             MemoryContainer? container = _Core.FindContainer(context.Container);
             if (container == null) return docs;
             // Loading result documents reads them only: the stripes are shared unless a key needs lazy expiry.
@@ -86,6 +87,32 @@ namespace PepperX.Core.Memory.Engine
                     MemoryEntry? entry = _Core.ReadLookup(held.Shared, container, key);
                     if (entry == null) continue;
                     SearchLoadedDocument? doc = Load(entry, now);
+                    if (doc != null) docs[key] = doc;
+                }
+            }
+            return docs;
+        }
+
+        /// <inheritdoc/>
+        protected override async Task<Dictionary<string, SearchLoadedDocument>> LoadAsync(DataTypeContext context, IReadOnlyList<string> keys, HashSet<string>? hashFields, CancellationToken token)
+        {
+            if (hashFields == null) return await LoadAsync(context, keys, token).ConfigureAwait(false);
+            Dictionary<string, SearchLoadedDocument> docs = new Dictionary<string, SearchLoadedDocument>(keys.Count, StringComparer.Ordinal);
+            if (keys.Count == 0) return docs;
+            MemoryContainer? container = _Core.FindContainer(context.Container);
+            if (container == null) return docs;
+            // PF7.1: an aggregate reads a few fields of each match, so only those are copied (not every field,
+            // vectors included, of up to 1,000 documents a query).
+            List<ByteKey> wanted = new List<ByteKey>(hashFields.Count);
+            foreach (string f in hashFields) wanted.Add(new ByteKey(Encoding.UTF8.GetBytes(f)));
+            using (MemoryMultiLock held = await _Core.LockKeysReadAsync(container, keys, token).ConfigureAwait(false))
+            {
+                long now = _Core.Store.Clock.UnixTimeMilliseconds;
+                foreach (string key in keys)
+                {
+                    MemoryEntry? entry = _Core.ReadLookup(held.Shared, container, key);
+                    if (entry == null) continue;
+                    SearchLoadedDocument? doc = LoadFields(entry, now, wanted);
                     if (doc != null) docs[key] = doc;
                 }
             }
@@ -247,6 +274,39 @@ namespace PepperX.Core.Memory.Engine
                 return doc;
             }
             return null;
+        }
+
+        /// <summary>
+        /// Some fields of a key's current value: for a hash, the wanted fields that exist and have not expired, in
+        /// the order asked for; a JSON document whole. Null for a missing, expired, or non-indexable value.
+        /// </summary>
+        private static SearchLoadedDocument? LoadFields(MemoryEntry entry, long nowMs, List<ByteKey> wanted)
+        {
+            if (entry.Removed || entry.IsExpiredAt(nowMs)) return null;
+            MemoryHashValue? hash = entry.Value as MemoryHashValue;
+            if (hash == null) return Load(entry, nowMs);
+            SearchLoadedDocument doc = new SearchLoadedDocument(entry.Key, ValueTypeEnum.Hash);
+            doc.ExpiresMs = entry.ExpiresAtMs;
+            long next = 0;
+            foreach (ByteKey name in wanted)
+            {
+                byte[] stored;
+                if (!hash.TryGet(name, out stored)) continue;
+                if (hash.FieldExpiryCount > 0)
+                {
+                    long at;
+                    if (hash.TryGetFieldExpiry(name, out at) && at > 0)
+                    {
+                        if (at <= nowMs) continue;
+                        if (next == 0 || at < next) next = at;
+                    }
+                }
+                byte[] value = new byte[stored.Length];
+                Buffer.BlockCopy(stored, 0, value, 0, value.Length);
+                doc.Fields.Add(new KeyValuePair<byte[], byte[]>(name.Bytes, value));
+            }
+            doc.NextFieldExpiryMs = next;
+            return doc;
         }
 
         private async Task BuildAsync(DataTypeContext context, SearchIndexHandle handle, List<string> order, CancellationToken token)

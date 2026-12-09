@@ -757,11 +757,9 @@ namespace PepperX.Core.DataTypes.Search.Index
                 SearchDocumentMetadata md = _DocsById[result.DocId].Metadata;
                 SearchScoreExplanation? exp = request.ExplainScore ? new SearchScoreExplanation() : null;
                 double score = scorer.Score(ctx, result, md, 0, ref exp);
-                MemorySearchHit hit = new MemorySearchHit();
-                hit.Document = md;
+                MemorySearchHit hit = new MemorySearchHit(md, result);
                 hit.Score = score;
                 hit.Explanation = exp;
-                hit.Result = result;
                 hits.Add(hit);
                 max = Math.Max(max, score);
             }
