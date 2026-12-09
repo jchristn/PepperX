@@ -15,6 +15,7 @@ namespace PepperX.Warden.Server
     using PepperX.Warden.Core.SharedState;
     using PepperX.Warden.Core.Telemetry;
     using PepperX.Warden.Server.DataPlane;
+    using PepperX.Warden.Server.DataPlane.Rest;
     using PepperX.Warden.Server.DataPlane.S3;
     using PepperX.Warden.Server.DataPlane.Resp;
     using PepperX.Warden.Server.Routes;
@@ -102,6 +103,12 @@ namespace PepperX.Warden.Server
         public S3DecisionHandler? S3 { get; private set; } = null;
 
         /// <summary>
+        /// The REST decision handler (W8), registered by <see cref="RunAsync"/> when the REST listener is enabled. Null
+        /// otherwise.
+        /// </summary>
+        public RestDecisionHandler? Rest { get; private set; } = null;
+
+        /// <summary>
         /// Resolves RESP container selection (<c>SELECT n</c>, <c>PEPPERX.SELECT name</c>) for tenants (W12.4). Set
         /// before <see cref="RunAsync"/>; null uses <see cref="UnavailableRespContainerResolver"/>, which resolves
         /// nothing, so tenant container commands are refused until the container namespace (W7) is wired.
@@ -173,6 +180,7 @@ namespace PepperX.Warden.Server
         private DateTime _LastPruneUtc = DateTime.MinValue;
         private AuthzVersionMonitor? _AuthzMonitor = null;
         private SharedStoreAuthzChannel? _AuthzChannel = null;
+        private RestNodeClient? _RestNode = null;
         private SharedStoreContainerChannel? _ContainerChannel = null;
         private EffectivePermissionResolver? _Resolver = null;
         private HealthRoutes _HealthRoutes = null!;
@@ -246,6 +254,15 @@ namespace PepperX.Warden.Server
                 {
                     S3 = new S3DecisionHandler(Authentication, Authorization, S3Containers, _Settings.DataPlane.S3Protocol, _Logging);
                     S3.Register(host.Gate);
+                }
+
+                if (_Settings.DataPlane.Rest.Enabled && Authorization != null && Namespace != null && Provisioning != null && RespIndexes != null)
+                {
+                    string nodeUrl = "http://" + HostForUrl(_Settings.Backend.NodeHostname) + ":" + _Settings.Backend.RestPort;
+                    _RestNode = new RestNodeClient(nodeUrl, TimeSpan.FromMilliseconds(_Settings.Backend.RequestTimeoutMs));
+                    RestSurface surface = new RestSurface(Authentication, Authorization, Namespace, Provisioning, RespIndexes, _RestNode, _Settings.DataPlane.RestProtocol, _Settings.Security.RequireTenantHeaderForAdmins, _Logging);
+                    Rest = new RestDecisionHandler(surface);
+                    Rest.Register(host.Gate);
                 }
 
                 if (_Settings.DataPlane.Resp.Enabled)
@@ -415,6 +432,8 @@ namespace PepperX.Warden.Server
             _ContainerChannel?.Dispose();
             _ContainerChannel = null;
             BackendContainers?.Dispose();
+            _RestNode?.Dispose();
+            _RestNode = null;
         }
 
         private static string HostForUrl(string host)

@@ -1,0 +1,395 @@
+namespace PepperX.Warden.Server.DataPlane.Rest
+{
+    using System;
+    using System.Collections.Generic;
+    using System.Collections.Specialized;
+    using System.Diagnostics;
+    using System.Globalization;
+    using System.Text;
+    using System.Text.Json.Nodes;
+    using System.Threading;
+    using System.Threading.Tasks;
+    using PepperX.Warden.Core.Enums;
+    using PepperX.Warden.Core.Models;
+    using PepperX.Warden.Core.Requests;
+    using PepperX.Warden.Core.Responses;
+    using PepperX.Warden.Core.Security;
+    using PepperX.Warden.Core.Services;
+    using PepperX.Warden.Core.Telemetry;
+    using PepperX.Warden.Server.Serialization;
+    using PepperX.Warden.Server.Settings;
+    using Switchboard.Core;
+    using SyslogLogging;
+
+    /// <summary>
+    /// What the REST data plane's parts share (W8): the services, the settings, and the helpers that authorize, answer,
+    /// and forward a request. Thread-safe; immutable after construction.
+    /// </summary>
+    public sealed class RestSurface
+    {
+        /// <summary>
+        /// Headers that carry Warden credentials or tenant hints. They are removed before a request reaches a node.
+        /// </summary>
+        public static IReadOnlyList<string> CredentialHeaders { get; } = new List<string>
+        {
+            "Authorization", "x-token", "x-access-key", "x-secret-key", "x-signature", "x-date", "x-nonce",
+            "x-content-sha256", "x-tenant-guid", "x-email", "x-password", "x-api-key"
+        };
+
+        /// <summary>
+        /// Authentication service.
+        /// </summary>
+        public AuthenticationService Authentication { get; }
+
+        /// <summary>
+        /// Authorization evaluator.
+        /// </summary>
+        public AuthorizationEvaluator Authorization { get; }
+
+        /// <summary>
+        /// Container namespace.
+        /// </summary>
+        public ContainerNamespaceService Namespace { get; }
+
+        /// <summary>
+        /// Container create and delete flows.
+        /// </summary>
+        public ContainerProvisioningService Provisioning { get; }
+
+        /// <summary>
+        /// Per-tenant RESP indexes.
+        /// </summary>
+        public RespIndexService RespIndexes { get; }
+
+        /// <summary>
+        /// Warden's own calls to the node.
+        /// </summary>
+        public RestNodeClient Node { get; }
+
+        /// <summary>
+        /// REST protocol limits.
+        /// </summary>
+        public RestProtocolSettings Options { get; }
+
+        /// <summary>
+        /// Whether system administrators must name a tenant (<c>x-tenant-guid</c>) for tenant-scoped routes. When false,
+        /// an administrator without a tenant reaches the node's containers by their backend names, unrewritten.
+        /// </summary>
+        public bool RequireTenantHeaderForAdmins { get; }
+
+        /// <summary>
+        /// Response rewriter.
+        /// </summary>
+        public RestJsonRewriter Rewriter { get; }
+
+        /// <summary>
+        /// Logging, or null.
+        /// </summary>
+        public LoggingModule? Logging { get; }
+
+        private readonly WardenSerializer _Serializer = new WardenSerializer();
+
+        /// <summary>
+        /// Instantiate.
+        /// </summary>
+        /// <param name="authentication">Authentication service.</param>
+        /// <param name="authorization">Authorization evaluator.</param>
+        /// <param name="ns">Container namespace.</param>
+        /// <param name="provisioning">Container create and delete flows.</param>
+        /// <param name="respIndexes">RESP index service.</param>
+        /// <param name="node">Node client.</param>
+        /// <param name="options">REST protocol limits.</param>
+        /// <param name="requireTenantHeaderForAdmins">See <see cref="RequireTenantHeaderForAdmins"/>.</param>
+        /// <param name="logging">Logging, or null.</param>
+        /// <exception cref="ArgumentNullException">A required argument is null.</exception>
+        public RestSurface(
+            AuthenticationService authentication,
+            AuthorizationEvaluator authorization,
+            ContainerNamespaceService ns,
+            ContainerProvisioningService provisioning,
+            RespIndexService respIndexes,
+            RestNodeClient node,
+            RestProtocolSettings options,
+            bool requireTenantHeaderForAdmins,
+            LoggingModule? logging = null)
+        {
+            Authentication = authentication ?? throw new ArgumentNullException(nameof(authentication));
+            Authorization = authorization ?? throw new ArgumentNullException(nameof(authorization));
+            Namespace = ns ?? throw new ArgumentNullException(nameof(ns));
+            Provisioning = provisioning ?? throw new ArgumentNullException(nameof(provisioning));
+            RespIndexes = respIndexes ?? throw new ArgumentNullException(nameof(respIndexes));
+            Node = node ?? throw new ArgumentNullException(nameof(node));
+            Options = options ?? throw new ArgumentNullException(nameof(options));
+            RequireTenantHeaderForAdmins = requireTenantHeaderForAdmins;
+            Rewriter = new RestJsonRewriter(ns.Options.BackendPrefix);
+            Logging = logging;
+        }
+
+        /// <summary>
+        /// Authorize, with the stage span and metrics. Denials are audited by the evaluator's sink.
+        /// </summary>
+        /// <param name="context">Request.</param>
+        /// <param name="scope">Operation.</param>
+        /// <param name="resourceId">Frontend container ID, or null.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>The decision. Never null.</returns>
+        public async Task<AuthorizationDecision> AuthorizeAsync(RequestContext context, OperationScope scope, string? resourceId, CancellationToken token)
+        {
+            Stopwatch watch = Stopwatch.StartNew();
+            AuthorizationDecision decision;
+            using (Activity? span = WardenTelemetry.StartStage(StageSpanEnum.Authorize))
+            {
+                decision = await Authorization.AuthorizeAsync(context, scope, resourceId, token).ConfigureAwait(false);
+            }
+
+            WardenTelemetry.RecordStage(ProtocolEnum.Rest, RequestStageEnum.Authorize, watch.Elapsed.TotalSeconds);
+            WardenTelemetry.RecordAuthorization(decision.Result, scope.RequestType);
+            return decision;
+        }
+
+        /// <summary>
+        /// Every active container of a tenant, by name.
+        /// </summary>
+        /// <param name="tenantId">Tenant.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>The containers. Never null.</returns>
+        public async Task<List<FrontendContainer>> TenantContainersAsync(string tenantId, CancellationToken token)
+        {
+            List<FrontendContainer> all = new List<FrontendContainer>();
+            EnumerationQuery query = new EnumerationQuery();
+            query.MaxResults = 1000;
+            query.Ordering = PepperX.Warden.Core.Enums.EnumerationOrderEnum.NameAscending;
+            for (int page = 0; page < 1000; page++)
+            {
+                query.Skip = page * 1000;
+                EnumerationResult<FrontendContainer> result = await Namespace.Database.Containers.EnumerateAsync(tenantId, query, token).ConfigureAwait(false);
+                foreach (FrontendContainer container in result.Objects)
+                {
+                    if (container.State == ContainerStateEnum.Active) all.Add(container);
+                }
+
+                if (result.EndOfResults || result.Objects.Count == 0) break;
+            }
+
+            return all;
+        }
+
+        /// <summary>
+        /// The containers, of those given, on which the caller holds an operation. A bypass (administrator, tenant
+        /// administrator) holds every one.
+        /// </summary>
+        /// <param name="context">Request, authorized.</param>
+        /// <param name="bypass">The bypass of an earlier decision on the same request, or null.</param>
+        /// <param name="containers">Candidates.</param>
+        /// <param name="resourceType">Resource type.</param>
+        /// <param name="operation">Operation.</param>
+        /// <param name="adminClass">Admin-class (no fallback grants).</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>The permitted containers, in input order. Never null.</returns>
+        public async Task<List<FrontendContainer>> PermittedAsync(RequestContext context, string? bypass, List<FrontendContainer> containers, ResourceTypeEnum resourceType, OperationTypeEnum operation, bool adminClass, CancellationToken token)
+        {
+            if (bypass != null || containers.Count == 0) return containers;
+            PepperX.Warden.Core.Security.AuthenticationContext auth = context.Authentication;
+            if (auth.PrincipalType == null || String.IsNullOrEmpty(context.TenantId)) return new List<FrontendContainer>();
+            string? principalId = auth.PrincipalType == PrincipalTypeEnum.Credential ? (auth.Credential?.Id ?? auth.PrincipalId) : (auth.User?.Id ?? auth.PrincipalId);
+            if (String.IsNullOrEmpty(principalId)) return new List<FrontendContainer>();
+            EffectivePermissionSet set = await Authorization.Resolver.ResolveAsync(context.TenantId, auth.PrincipalType.Value, principalId, token).ConfigureAwait(false);
+            List<string> ids = new List<string>();
+            foreach (FrontendContainer container in containers) ids.Add(container.Id);
+            HashSet<string> permitted = new HashSet<string>(PermissionEvaluator.Filter(set, resourceType, operation, ids, adminClass), StringComparer.Ordinal);
+            List<FrontendContainer> result = new List<FrontendContainer>();
+            foreach (FrontendContainer container in containers)
+            {
+                if (permitted.Contains(container.Id)) result.Add(container);
+            }
+
+            return result;
+        }
+
+        /// <summary>
+        /// Answer with a Warden error body.
+        /// </summary>
+        /// <param name="state">Request state.</param>
+        /// <param name="context">Request.</param>
+        /// <param name="status">Status code.</param>
+        /// <param name="code">Stable error code.</param>
+        /// <param name="message">Message.</param>
+        /// <param name="retryAfterSeconds">Retry-After, or null.</param>
+        /// <returns>The decision. Never null.</returns>
+        public GatewayDecision Error(RestRequestState state, RequestContext context, int status, string code, string message, int? retryAfterSeconds = null)
+        {
+            ErrorResponse error = new ErrorResponse(code, message, context.RequestId);
+            error.TraceId = context.TraceId;
+            NameValueCollection? headers = null;
+            if (retryAfterSeconds != null)
+            {
+                headers = new NameValueCollection();
+                headers.Add("Retry-After", retryAfterSeconds.Value.ToString(CultureInfo.InvariantCulture));
+            }
+
+            return Answer(state, context, status, _Serializer.SerializeJson(error), headers);
+        }
+
+        /// <summary>
+        /// Answer an authorization failure (<c>AUTHENTICATION.md</c> Authorization Failure Response).
+        /// </summary>
+        /// <param name="state">Request state.</param>
+        /// <param name="context">Request.</param>
+        /// <param name="scope">The operation refused.</param>
+        /// <param name="decision">The decision.</param>
+        /// <returns>The decision. Never null.</returns>
+        public GatewayDecision Denied(RestRequestState state, RequestContext context, OperationScope scope, AuthorizationDecision decision)
+        {
+            ErrorResponse error = AuthorizationFailure.Build(context, scope, decision);
+            return Answer(state, context, AuthorizationFailure.StatusCode(context, decision), _Serializer.SerializeJson(error), null);
+        }
+
+        /// <summary>
+        /// Answer with a JSON body Warden built.
+        /// </summary>
+        /// <param name="state">Request state.</param>
+        /// <param name="context">Request.</param>
+        /// <param name="status">Status code.</param>
+        /// <param name="json">JSON body, or null or empty for none.</param>
+        /// <param name="headers">Extra headers, or null.</param>
+        /// <returns>The decision. Never null.</returns>
+        public GatewayDecision Answer(RestRequestState state, RequestContext context, int status, string? json, NameValueCollection? headers)
+        {
+            Fill(state, context);
+            WardenTelemetry.RecordRequest(ProtocolEnum.Rest, WardenTelemetry.OutcomeOf(status));
+            byte[] body = String.IsNullOrEmpty(json) || status == 204 ? Array.Empty<byte>() : Encoding.UTF8.GetBytes(json);
+            GatewayDecision decision = GatewayDecision.Respond(status, PepperX.Warden.Core.Constants.JsonContentType, body, headers);
+            decision.State = state;
+            return decision;
+        }
+
+        /// <summary>
+        /// Forward a request to a node: credentials removed, the path and query rewritten, the response transformed
+        /// according to <see cref="RestRequestState.Mode"/>.
+        /// </summary>
+        /// <param name="state">Request state, with <see cref="RestRequestState.Mode"/> set.</param>
+        /// <param name="context">Request.</param>
+        /// <param name="path">Path sent to the node, or null to keep the received one.</param>
+        /// <param name="query">Query sent to the node (without <c>?</c>), or null to keep the received one.</param>
+        /// <param name="list">A list route: a response too large to rewrite is a 502 rather than relayed.</param>
+        /// <returns>The decision. Never null.</returns>
+        public GatewayDecision Forward(RestRequestState state, RequestContext context, string? path, string? query, bool list)
+        {
+            Fill(state, context);
+            GatewayDecision decision = GatewayDecision.Continue();
+            if (path != null) decision.RewritePath = path;
+            if (query != null) decision.RewriteQuery = query;
+            foreach (string header in CredentialHeaders) decision.RemoveHeader(header);
+            decision.Identity = (context.TenantId ?? String.Empty) + "/" + (context.Authentication.PrincipalId ?? String.Empty);
+            decision.State = state;
+            decision.CaptureBodies = false;
+            if (!String.IsNullOrEmpty(state.RequestType)) decision.AddHistoryTag("rest.request_type", state.RequestType);
+            switch (state.Mode)
+            {
+                case RestRewriteModeEnum.None:
+                    decision.ResponseMode = GatewayResponseModeEnum.None;
+                    break;
+                case RestRewriteModeEnum.Headers:
+                    decision.ResponseMode = GatewayResponseModeEnum.HeadersOnly;
+                    break;
+                case RestRewriteModeEnum.ErrorsOnly:
+                    decision.ResponseMode = GatewayResponseModeEnum.Buffered;
+                    decision.ResponseBufferLimitBytes = Options.ErrorBufferLimitBytes;
+                    decision.OnUnbufferableResponse = UnbufferableResponseEnum.PassThrough;
+                    break;
+                default:
+                    decision.ResponseMode = GatewayResponseModeEnum.Buffered;
+                    decision.ResponseBufferLimitBytes = Options.ResponseBufferLimitBytes;
+                    decision.OnUnbufferableResponse = list ? UnbufferableResponseEnum.Fail502 : UnbufferableResponseEnum.PassThrough;
+                    break;
+            }
+
+            return decision;
+        }
+
+        /// <summary>
+        /// Read a buffered JSON object body (W8.1). An absent body is an empty object.
+        /// </summary>
+        /// <param name="gateway">Decision context.</param>
+        /// <param name="state">Request state.</param>
+        /// <param name="context">Request.</param>
+        /// <param name="body">The body, or null when refused.</param>
+        /// <returns>A refusal (413 too large, 411 not buffered, 400 not a JSON object), or null when
+        /// <paramref name="body"/> is set.</returns>
+        public GatewayDecision? ReadJson(GatewayDecisionContext gateway, RestRequestState state, RequestContext context, out JsonObject? body)
+        {
+            ArgumentNullException.ThrowIfNull(gateway);
+            body = null;
+            switch (gateway.BodyState)
+            {
+                case GatewayBodyStateEnum.None:
+                    body = new JsonObject();
+                    return null;
+                case GatewayBodyStateEnum.TooLarge:
+                    return Error(state, context, 413, "PayloadTooLarge", "The body is larger than DataPlane.RestProtocol.DecisionBodyLimitBytes (" + Options.DecisionBodyLimitBytes.ToString(CultureInfo.InvariantCulture) + " bytes).");
+                case GatewayBodyStateEnum.Buffered:
+                    body = RestPayload.ParseObject(gateway.Body);
+                    if (body == null) return Error(state, context, 400, "BadRequest", "The body must be a JSON object.");
+                    return null;
+                default:
+                    return Error(state, context, 411, "LengthRequired", "This route needs a body sent with Content-Length so Warden can inspect it.");
+            }
+        }
+
+        /// <summary>
+        /// The bypass a request holds without RBAC (W5.5): an administrator, a user with <c>IsAdmin</c>, or a tenant
+        /// administrator in its own tenant.
+        /// </summary>
+        /// <param name="context">Request, authenticated.</param>
+        /// <returns>The bypass name, or null.</returns>
+        public static string? BypassOf(RequestContext context)
+        {
+            ArgumentNullException.ThrowIfNull(context);
+            if (context.Authentication.PrincipalType == PrincipalTypeEnum.Administrator) return AuthorizationEvaluator.BypassAdministrator;
+            if (context.IsAdmin) return AuthorizationEvaluator.BypassIsAdmin;
+            if (context.IsTenantAdmin) return AuthorizationEvaluator.BypassIsTenantAdmin;
+            return null;
+        }
+
+        /// <summary>
+        /// Refuse a request because the caller can reach none of the containers it named, auditing the denial like any
+        /// other.
+        /// </summary>
+        /// <param name="state">Request state.</param>
+        /// <param name="context">Request.</param>
+        /// <param name="scope">Operation.</param>
+        /// <param name="reason">Reason.</param>
+        /// <returns>The decision. Never null.</returns>
+        public GatewayDecision DeniedNone(RestRequestState state, RequestContext context, OperationScope scope, string reason)
+        {
+            AuthorizationDecision decision = AuthorizationDecision.Deny(PepperX.Warden.Core.Enums.AuthorizationResultEnum.DeniedImplicit, reason);
+            context.RequestType = scope.RequestType;
+            context.Authorization.ResourceType = scope.ResourceType;
+            context.Authorization.OperationType = scope.OperationType;
+            context.Authorization.Result = decision.Result;
+            try
+            {
+                Authorization.AuditSink?.Denied(context, scope, decision);
+            }
+            catch (Exception ex)
+            {
+                Logging?.Warn("[RestSurface] audit sink failed: " + ex.Message);
+            }
+
+            WardenTelemetry.RecordAuthorization(decision.Result, scope.RequestType);
+            return Denied(state, context, scope, decision);
+        }
+
+        /// <summary>
+        /// Copy the principal into the request state for request history.
+        /// </summary>
+        /// <param name="state">State.</param>
+        /// <param name="context">Request.</param>
+        public static void Fill(RestRequestState state, RequestContext context)
+        {
+            state.TenantId = context.TenantId;
+            state.UserId = context.UserId;
+            state.PrincipalName = RequestHistoryState.PrincipalNameOf(context);
+        }
+    }
+}
