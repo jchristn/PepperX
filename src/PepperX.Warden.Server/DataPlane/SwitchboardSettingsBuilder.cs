@@ -2,6 +2,7 @@ namespace PepperX.Warden.Server.DataPlane
 {
     using System;
     using System.Collections.Generic;
+    using PepperX.Warden.Server.DataPlane.Rest;
     using PepperX.Warden.Server.Settings;
     using Switchboard.Core;
     using Switchboard.Core.Settings;
@@ -68,7 +69,14 @@ namespace PepperX.Warden.Server.DataPlane
             BackendSettings backend = warden.Backend;
 
             config.Origins.Add(Origin(DataPlaneIds.RestOrigin, OriginTypeEnum.Http, backend.RestPort, null, backend));
-            if (warden.DataPlane.Rest.Enabled) config.Endpoints.Add(Http(DataPlaneIds.RestEndpoint, DataPlaneIds.RestListener, DataPlaneIds.RestOrigin, DataPlaneIds.RestHandler, false, backend));
+            if (warden.DataPlane.Rest.Enabled)
+            {
+                ApiEndpoint rest = Http(DataPlaneIds.RestEndpoint, DataPlaneIds.RestListener, DataPlaneIds.RestOrigin, DataPlaneIds.RestHandler, false, backend);
+                rest.Hooks.DecisionBodyLimitBytes = warden.DataPlane.RestProtocol.DecisionBodyLimitBytes;
+                rest.Hooks.DecisionBodyRoutes = RestBodyRoutes.Build();
+                config.Endpoints.Add(rest);
+            }
+
             if (warden.DataPlane.S3.Enabled)
             {
                 config.Origins.Add(Origin(DataPlaneIds.S3Origin, OriginTypeEnum.Http, backend.S3Port, DataPlaneIds.RestOrigin, backend));

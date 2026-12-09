@@ -5,6 +5,7 @@ namespace PepperX.Warden.Server
     using System.Threading;
     using System.Threading.Tasks;
     using PepperX.Warden.Core;
+    using PepperX.Warden.Core.Backend;
     using PepperX.Warden.Core.Database;
     using PepperX.Warden.Core.Enums;
     using PepperX.Warden.Core.Responses;
@@ -14,6 +15,7 @@ namespace PepperX.Warden.Server
     using PepperX.Warden.Core.SharedState;
     using PepperX.Warden.Core.Telemetry;
     using PepperX.Warden.Server.DataPlane;
+    using PepperX.Warden.Server.DataPlane.Rest;
     using PepperX.Warden.Server.DataPlane.S3;
     using PepperX.Warden.Server.DataPlane.Resp;
     using PepperX.Warden.Server.Routes;
@@ -101,6 +103,12 @@ namespace PepperX.Warden.Server
         public S3DecisionHandler? S3 { get; private set; } = null;
 
         /// <summary>
+        /// The REST decision handler (W8), registered by <see cref="RunAsync"/> when the REST listener is enabled. Null
+        /// otherwise.
+        /// </summary>
+        public RestDecisionHandler? Rest { get; private set; } = null;
+
+        /// <summary>
         /// Resolves RESP container selection (<c>SELECT n</c>, <c>PEPPERX.SELECT name</c>) for tenants (W12.4). Set
         /// before <see cref="RunAsync"/>; null uses <see cref="UnavailableRespContainerResolver"/>, which resolves
         /// nothing, so tenant container commands are refused until the container namespace (W7) is wired.
@@ -112,6 +120,37 @@ namespace PepperX.Warden.Server
         /// listener is enabled. Null before then.
         /// </summary>
         public RespSessionHandlerFactory? RespSessions { get; private set; } = null;
+
+        /// <summary>
+        /// The container namespace (W7.1): frontend to backend name resolution per tenant, cached per replica and
+        /// invalidated over the shared store's container channel. Built by <see cref="RunAsync"/> after authorization;
+        /// null before then. Shared by every data plane.
+        /// </summary>
+        public ContainerNamespaceService? Namespace { get; private set; } = null;
+
+        /// <summary>
+        /// The container create, delete, adoption, and release flows (W7.2, W7.3, W7.6, W7.7) over PepperX's REST
+        /// container routes on <c>Backend.NodeHostname</c>. Built by <see cref="RunAsync"/>; null before then.
+        /// </summary>
+        public ContainerProvisioningService? Provisioning { get; private set; } = null;
+
+        /// <summary>
+        /// Per-tenant RESP database indexes (W7.5). Built by <see cref="RunAsync"/>; null before then.
+        /// </summary>
+        public RespIndexService? RespIndexes { get; private set; } = null;
+
+        /// <summary>
+        /// The container reconciler (W7.4), run only on the replica holding the
+        /// <see cref="ContainerReconciler.LeaseName"/> lease. Built and started by <see cref="RunAsync"/>; null before
+        /// then.
+        /// </summary>
+        public ContainerReconciler? Reconciler { get; private set; } = null;
+
+        /// <summary>
+        /// The PepperX REST client the container flows and the reconciler use. Built by <see cref="RunAsync"/>; null
+        /// before then.
+        /// </summary>
+        public RestBackendContainerClient? BackendContainers { get; private set; } = null;
 
         /// <summary>
         /// The authorization version monitor (W5.8), created by <see cref="RunAsync"/>. Null before then.
@@ -141,6 +180,8 @@ namespace PepperX.Warden.Server
         private DateTime _LastPruneUtc = DateTime.MinValue;
         private AuthzVersionMonitor? _AuthzMonitor = null;
         private SharedStoreAuthzChannel? _AuthzChannel = null;
+        private RestNodeClient? _RestNode = null;
+        private SharedStoreContainerChannel? _ContainerChannel = null;
         private EffectivePermissionResolver? _Resolver = null;
         private HealthRoutes _HealthRoutes = null!;
         private ManagementRequestCapture? _Capture = null;
@@ -201,6 +242,7 @@ namespace PepperX.Warden.Server
             _AuthzMonitor.Start();
             _Resolver = new EffectivePermissionResolver(Database, authorizationOptions, _AuthzMonitor, new AuthorizationCache(authorizationOptions.CacheMaxEntries));
             Authorization = new AuthorizationEvaluator(_Resolver, Audit != null ? new AuditAuthorizationSink(Audit) : null, _Logging);
+            StartNamespace(Database, Authorization);
 
             StartManagement();
             if (SwitchboardSettingsBuilder.AnyEnabled(_Settings))
@@ -212,6 +254,15 @@ namespace PepperX.Warden.Server
                 {
                     S3 = new S3DecisionHandler(Authentication, Authorization, S3Containers, _Settings.DataPlane.S3Protocol, _Logging);
                     S3.Register(host.Gate);
+                }
+
+                if (_Settings.DataPlane.Rest.Enabled && Authorization != null && Namespace != null && Provisioning != null && RespIndexes != null)
+                {
+                    string nodeUrl = "http://" + HostForUrl(_Settings.Backend.NodeHostname) + ":" + _Settings.Backend.RestPort;
+                    _RestNode = new RestNodeClient(nodeUrl, TimeSpan.FromMilliseconds(_Settings.Backend.RequestTimeoutMs));
+                    RestSurface surface = new RestSurface(Authentication, Authorization, Namespace, Provisioning, RespIndexes, _RestNode, _Settings.DataPlane.RestProtocol, _Settings.Security.RequireTenantHeaderForAdmins, _Logging);
+                    Rest = new RestDecisionHandler(surface);
+                    Rest.Register(host.Gate);
                 }
 
                 if (_Settings.DataPlane.Resp.Enabled)
@@ -253,6 +304,7 @@ namespace PepperX.Warden.Server
             _Disposed = true;
             DataPlane?.Dispose();
             RespSessions?.Dispose();
+            StopNamespace();
             SharedStore?.Dispose();
             StopManagement();
             _NodeCheck.Dispose();
@@ -302,6 +354,8 @@ namespace PepperX.Warden.Server
 
             if (DataPlane != null) await DataPlane.StopAsync().ConfigureAwait(false);
             RespSessions?.Dispose();
+            if (Reconciler != null) await Reconciler.DisposeAsync().ConfigureAwait(false);
+            StopNamespace();
             StopManagement();
             _AuthzMonitor?.Dispose();
             _AuthzChannel?.Dispose();
@@ -349,6 +403,43 @@ namespace PepperX.Warden.Server
             }
 
             management.Dispose();
+        }
+
+        private void StartNamespace(DatabaseDriverBase database, AuthorizationEvaluator authorization)
+        {
+            NamespaceOptions options = _Settings.Namespace.ToOptions();
+            if (SharedStore != null) _ContainerChannel = new SharedStoreContainerChannel(SharedStore, _Settings.SharedState.ContainerChannel);
+            Namespace = new ContainerNamespaceService(database, options, _ContainerChannel);
+            string baseUrl = "http://" + HostForUrl(_Settings.Backend.NodeHostname) + ":" + _Settings.Backend.RestPort;
+            BackendContainers = new RestBackendContainerClient(baseUrl, TimeSpan.FromMilliseconds(_Settings.Backend.RequestTimeoutMs));
+            Provisioning = new ContainerProvisioningService(Namespace, BackendContainers, authorization, Audit, _Logging);
+            RespIndexes = new RespIndexService(Provisioning, authorization);
+            Reconciler = new ContainerReconciler(database, BackendContainers, options, Namespace, Audit, _Logging);
+            if (Leases != null)
+            {
+                LeaseKeeper leases = Leases;
+                leases.Track(ContainerReconciler.LeaseName);
+                Reconciler.ShouldRun = () => leases.IsHeld(ContainerReconciler.LeaseName);
+            }
+
+            Reconciler.Start();
+        }
+
+        private void StopNamespace()
+        {
+            Reconciler?.Dispose();
+            Namespace?.Dispose();
+            _ContainerChannel?.Dispose();
+            _ContainerChannel = null;
+            BackendContainers?.Dispose();
+            _RestNode?.Dispose();
+            _RestNode = null;
+        }
+
+        private static string HostForUrl(string host)
+        {
+            if (host.Contains(':', StringComparison.Ordinal) && !host.StartsWith("[", StringComparison.Ordinal)) return "[" + host + "]";
+            return host;
         }
 
         private AuthenticationService BuildAuthentication(DatabaseDriverBase database)

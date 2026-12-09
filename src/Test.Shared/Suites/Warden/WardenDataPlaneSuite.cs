@@ -38,7 +38,7 @@ namespace Test.Shared.Suites.Warden
                 {
                     new TestCaseDescriptor("WardenDataPlane", "Configuration", "Listeners, origins, endpoints, and handler keys follow the settings", _ => ConfigurationAsync()),
                     new TestCaseDescriptor("WardenDataPlane", "Apply", "Origin and endpoint changes apply live; listener changes are restart-required", _ => ApplyAsync()),
-                    new TestCaseDescriptor("WardenDataPlane", "EndToEnd", "Every surface listens; token routes answer on REST; RESP answers pre-auth; unbuilt surfaces fail closed", _ => EndToEndAsync())
+                    new TestCaseDescriptor("WardenDataPlane", "EndToEnd", "Every surface listens; token routes answer on REST; RESP answers pre-auth; the REST surface refuses anonymous requests; unbuilt surfaces fail closed", _ => EndToEndAsync())
                 });
         }
 
@@ -193,7 +193,12 @@ namespace Test.Shared.Suites.Warden
                         Check.Equal(401, (int)bad.StatusCode, "token validation without a token");
                     }
 
-                    await ExpectUnavailableAsync(http, rest + "/v1.0/containers").ConfigureAwait(false);
+                    using (HttpResponseMessage anonymous = await http.GetAsync(rest + "/v1.0/containers").ConfigureAwait(false))
+                    {
+                        int status = (int)anonymous.StatusCode;
+                        Check.True(status == 401 || status == 403, "the REST surface (W8) refuses an anonymous request: " + status);
+                    }
+
                     await ExpectUnavailableAsync(http, "http://127.0.0.1:" + settings.DataPlane.S3.Port + "/").ConfigureAwait(false);
                     await ExpectUnavailableAsync(http, "http://127.0.0.1:" + settings.DataPlane.Websockets.Port + "/").ConfigureAwait(false);
                     await ExpectUnavailableAsync(http, "http://127.0.0.1:" + settings.DataPlane.McpHttp.Port + "/mcp").ConfigureAwait(false);
