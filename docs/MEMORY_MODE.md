@@ -6,7 +6,8 @@ eviction policies, and it serves the same five protocols (REST, S3, WebSockets, 
 Durable node.
 
 **A Memory-mode node does not persist data.** Everything it holds is lost when the process stops,
-restarts, or is upgraded.
+restarts, or is upgraded. This is by design: when data has to survive a restart, use Durable mode.
+Snapshot persistence (RDB- or AOF-style) for Memory mode is not planned.
 
 This document covers PepperX v0.2.0, which is alpha software.
 
@@ -260,6 +261,26 @@ RESP `INFO memory` reports both views:
 
 `used_memory_rss` is always larger than `used_memory`, because it includes the runtime, the garbage
 collector's free space, and buffers. Watch both.
+
+### Compared with Redis's accounting
+
+Redis counts what its allocator actually hands out: the key and value strings with their headers, the
+object and dictionary entry structures, and the rounding of each allocation up to the allocator's size
+class. PepperX's formula counts a fixed per-entry cost plus the payload, with no size-class rounding.
+For the same data, PepperX therefore reports fewer bytes per key than Redis, and under the same
+`maxmemory` it holds more keys before it starts evicting.
+
+This is deliberate: the formula is exact and repeatable, so tests can assert it and `MEMORY USAGE`
+means the same thing on every machine. PepperX does not inflate it to imitate Redis.
+
+The effect is measurable. In the `cache-eviction` workload of
+[`REDIS_PERFORMANCE_COMPARISON.md`](../REDIS_PERFORMANCE_COMPARISON.md) (64 MiB limit, `allkeys-lru`,
+200,000 keys of 1 KiB, skewed reads, set on miss), PepperX's hit rate was 52.5% and Redis's 49.2%,
+because PepperX kept more of the keys resident.
+
+When moving a workload from Redis and you want the same number of resident keys rather than the same
+byte limit, load the same data into both, compare the key counts in `INFO keyspace` once both are
+evicting, and scale PepperX's `MaxMemoryBytes` down by that ratio.
 
 ---
 
@@ -613,8 +634,8 @@ stack are in [`docker/README.md`](../docker/README.md#memory-mode).
 
 What a Redis user is most likely to meet in Memory mode:
 
-- **No persistence.** No RDB, no AOF, no `SAVE` or `BGSAVE`. `INFO persistence` reports
-  `pepperx_persistence:disabled`.
+- **No persistence, by design.** No RDB, no AOF, no `SAVE` or `BGSAVE`. `INFO persistence` reports
+  `pepperx_persistence:disabled`. Use Durable mode for data that must survive a restart.
 - **No replication, no Redis Cluster, one node.** See [Single node only](#single-node-only).
 - **Not supported:** Lua scripting and functions, `WAIT` and `WAITAOF`, `MEMORY STATS` (only
   `MEMORY USAGE`), the `lrm` eviction policies, `MONITOR`, `ACL`, `MODULE`, and the other commands
@@ -622,7 +643,8 @@ What a Redis user is most likely to meet in Memory mode:
 - **Inline commands** (plain-text commands typed without RESP framing, such as over `telnet`) are not
   accepted in v0.2.0; every client library and `redis-cli` send RESP and are unaffected.
 - **Memory is accounted, not measured.** `used_memory` is the formula above, not allocator bytes, so
-  the point at which eviction starts differs from Redis for the same data.
+  the point at which eviction starts differs from Redis for the same data: PepperX holds more keys
+  under the same limit. See [Compared with Redis's accounting](#compared-with-rediss-accounting).
 - **`HINCRBYFLOAT` and `INCRBYFLOAT`** use 64-bit doubles where Redis uses long double, so results
   can differ in the last digits.
 - **`stream-node-max-entries`** and **`stream-node-max-bytes`** are read live, as in Redis, but

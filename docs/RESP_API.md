@@ -26,6 +26,7 @@ Default port: 6379.
 - [Connecting](#connecting)
 - [Keys and values](#keys-and-values)
 - [Command families](#command-families)
+  - [Clients that default to cluster mode](#clients-that-default-to-cluster-mode)
   - [Connection](#connection)
   - [Server](#server)
   - [Strings](#strings)
@@ -293,6 +294,26 @@ The environment variables `PEPPERX_RESP_PROXY_PROTOCOL` (`true` or `false`) and
 Every command in this section works in both modes unless its section says otherwise. Each family
 lists the top-level commands PepperX answers; subcommands are in parentheses. `COMMAND LIST` and
 `COMMAND DOCS` return the same set, with Redis 8.12.1's metadata.
+
+### Clients that default to cluster mode
+
+PepperX speaks the standalone protocol only: `INFO cluster` reports `cluster_enabled:0`, and `CLUSTER`
+commands fail as unknown commands. A cluster client sends `CLUSTER SLOTS` or `CLUSTER SHARDS` when it
+connects, so it fails before running any command. Use each library's standalone client, with a
+single address (a load balancer's, for several Durable nodes):
+
+| Library | Use | Not |
+|---|---|---|
+| redis-py | `redis.Redis` | `redis.cluster.RedisCluster` |
+| node-redis | `createClient` | `createCluster` |
+| ioredis | `new Redis(...)` | `new Redis.Cluster(...)` |
+| go-redis | `redis.NewClient` | `redis.NewClusterClient`; `redis.NewUniversalClient` with more than one address |
+| Jedis | `JedisPooled` or `Jedis` | `JedisCluster` |
+| Lettuce | `RedisClient` | `RedisClusterClient` |
+| StackExchange.Redis | `ConnectionMultiplexer` (it detects a standalone server on its own) | |
+
+Managed services and proxies often have a "cluster mode" switch for their own endpoints; when they
+front PepperX, leave it off.
 
 ### Connection
 
@@ -748,8 +769,14 @@ beginning with: ...`:
 - **Scripting:** `EVAL`, `EVALSHA`, `EVAL_RO`, `EVALSHA_RO`, `SCRIPT`, `FUNCTION`, `FCALL`,
   `FCALL_RO`. Use `MULTI`/`EXEC` with `WATCH` for atomic read-modify-write.
 - **Replication and durability waits:** `WAIT`, `WAITAOF`, `REPLICAOF`, `SLAVEOF`, `FAILOVER`.
+  They do not apply to PepperX's design. Durable nodes share one storage layer instead of copying
+  data to replicas, and a write is durable when its reply is sent, so there is nothing to wait for
+  and no replica to promote; any node serves any key. Memory mode is a single node with no
+  persistence. Code that calls `WAIT` after a write to confirm durability can drop the call against
+  Durable mode.
 - **Cluster:** `CLUSTER`, and the cluster redirection protocol. Durable mode scales by running more
-  nodes against one database, not by sharding.
+  nodes against one database, not by sharding. See
+  [Clients that default to cluster mode](#clients-that-default-to-cluster-mode).
 - **Persistence commands:** `SAVE`, `BGSAVE`, `BGREWRITEAOF`. Durable mode persists every write;
   Memory mode persists nothing.
 - **Administration:** `ACL`, `MODULE`, `MONITOR`, `DEBUG`, `SHUTDOWN`, `SWAPDB`, `MIGRATE`,

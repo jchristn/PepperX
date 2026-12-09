@@ -8,6 +8,10 @@ All notable changes to PepperX are documented here. The format follows
 
 ### Added
 
+- **Documentation: Redis differences.** `docs/MEMORY_MODE.md` compares PepperX's memory accounting with
+  Redis's (why PepperX holds more keys under the same limit, and how to match key counts) and states that
+  Memory mode is volatile by design; `docs/RESP_API.md` explains why `WAIT` and replication do not apply and
+  lists the standalone client to use in each library instead of a cluster client.
 - **PepperX.Warden (in progress, `WARDEN_PLAN.md`).** New projects `src/PepperX.Warden.Core` and
   `src/PepperX.Warden.Server` (executable `PepperX.Warden`), built on `SwitchboardApplicationProxy` 7.1.0. This
   first step (W1) loads `warden.json` (path from `PEPPERX_WARDEN_SETTINGS_FILE`) with `PEPPERX_WARDEN_*`

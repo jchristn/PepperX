@@ -90,13 +90,13 @@ Version numbers are not changed as part of any item ([W23](#w23-release)).
 | PF6 | Performance: full-text search | | Not started |
 | PF7 | Performance: aggregation tail | | Not started |
 | PF8 | Performance: hybrid search pre-filter | | Not started |
-| PF9 | Performance: eviction accounting | | Not started |
+| PF9 | Performance: eviction accounting | | Done |
 | PF10 | Performance: Durable string write path | PF0 | Not started |
 | PF11 | Performance: Durable hot-key contention | PF0 | Not started |
 | PF12 | Performance: Durable blob-style structures | PF0 | Not started |
 | PF13 | Performance: Durable scale-out | PF0 | Not started |
 | PF14 | Performance: Durable failover | PF0 | Not started |
-| PF15 | Performance: capability gap decisions | | Not started |
+| PF15 | Performance: capability gap decisions | | In progress |
 | PF16 | Performance: CI gate and publishing | PF0 | Not started |
 | PF17 | Upstream RESP improvements to RedisRespServer | | Not started |
 
@@ -1710,7 +1710,7 @@ Status: Not started · Depends on: none
 
 - [x] PF9.1 **[HUMAN]** Align per-key overhead with Redis's or document the difference. Decided by the user,
       2026-12-09: document it; PepperX keeps its own accounting.
-- [ ] PF9.2 Implement the choice.
+- [x] PF9.2 (claude, 2026-12-09) Implement the choice.
 
 Acceptance criteria: `cache-eviction` hit rate within 3 points of Redis at the same limit, or the difference
 documented in `docs/`.
@@ -1781,11 +1781,11 @@ Status: Not started · Depends on: none
 
 - [ ] PF15.1 **[HUMAN]** (2026-12-09: deferred by the maintainer) G-C1 Lua scripting and functions: build a restricted `EVAL` with a sandboxed interpreter,
       or document as permanent. The most frequent reason people cannot switch.
-- [ ] PF15.2 **[HUMAN]** G-C2 Persistence for Memory mode: snapshot on an interval, or keep "use Durable mode".
+- [x] PF15.2 **[HUMAN]** G-C2 Persistence for Memory mode: snapshot on an interval, or keep "use Durable mode".
       Decided by the user, 2026-12-09: keep "use Durable mode"; document Memory mode as volatile by design.
-- [ ] PF15.3 G-C3 Redis Cluster protocol: document the client settings for clients that default to cluster mode
+- [x] PF15.3 (claude, 2026-12-09) G-C3 Redis Cluster protocol: document the client settings for clients that default to cluster mode
       (default: not built; Durable mode's multi-node design is the answer).
-- [ ] PF15.4 G-C4 `WAIT` and replication: document why they do not apply to the shared-storage design.
+- [x] PF15.4 (claude, 2026-12-09) G-C4 `WAIT` and replication: document why they do not apply to the shared-storage design.
 
 Acceptance criteria: each gap has a recorded decision; built ones become their own items here; the rest are
 documented in `docs/`.
