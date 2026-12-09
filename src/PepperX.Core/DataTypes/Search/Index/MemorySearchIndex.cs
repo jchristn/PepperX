@@ -125,7 +125,8 @@ namespace PepperX.Core.DataTypes.Search.Index
         // tree of every document, which dominated scoring a query's matches (one lookup each).
         private readonly Dictionary<long, SearchDocumentEntry> _DocsById = new Dictionary<long, SearchDocumentEntry>();
         private readonly Dictionary<string, long> _KeyToId = new Dictionary<string, long>(StringComparer.Ordinal);
-        private readonly Dictionary<string, SortedDictionary<long, SearchTermPosting>> _Terms = new Dictionary<string, SortedDictionary<long, SearchTermPosting>>(StringComparer.Ordinal);
+        // Each term's postings in a sorted array (PF6.1); see SearchPostingList for the update strategy.
+        private readonly Dictionary<string, SearchPostingList> _Terms = new Dictionary<string, SearchPostingList>(StringComparer.Ordinal);
         private readonly SortedSet<string> _TermList = new SortedSet<string>(StringComparer.Ordinal);
         private readonly Dictionary<int, SortedDictionary<string, SortedSet<long>>> _TagIndex = new Dictionary<int, SortedDictionary<string, SortedSet<long>>>();
         private readonly Dictionary<int, SortedSet<KeyValuePair<double, long>>> _NumericIndex = new Dictionary<int, SortedSet<KeyValuePair<double, long>>>();
@@ -190,14 +191,15 @@ namespace PepperX.Core.DataTypes.Search.Index
             foreach (KeyValuePair<string, SearchTermPosting> kv in entry.Terms)
             {
                 kv.Value.DocId = id;
-                SortedDictionary<long, SearchTermPosting>? postings;
+                kv.Value.Document = entry.Metadata;
+                SearchPostingList? postings;
                 if (!_Terms.TryGetValue(kv.Key, out postings))
                 {
-                    postings = new SortedDictionary<long, SearchTermPosting>();
+                    postings = new SearchPostingList();
                     _Terms[kv.Key] = postings;
                     _TermList.Add(kv.Key);
                 }
-                postings[id] = kv.Value;
+                postings.Append(kv.Value);
             }
             foreach (KeyValuePair<int, List<string>> kv in entry.Tags)
             {
@@ -252,7 +254,7 @@ namespace PepperX.Core.DataTypes.Search.Index
             SearchDocumentEntry entry = _DocsById[id];
             foreach (string term in entry.Terms.Keys)
             {
-                SortedDictionary<long, SearchTermPosting> postings = _Terms[term];
+                SearchPostingList postings = _Terms[term];
                 postings.Remove(id);
                 if (postings.Count == 0)
                 {
@@ -342,7 +344,7 @@ namespace PepperX.Core.DataTypes.Search.Index
         /// <returns>Document frequency.</returns>
         public int DocumentFrequency(string term)
         {
-            SortedDictionary<long, SearchTermPosting>? postings;
+            SearchPostingList? postings;
             return term != null && _Terms.TryGetValue(term, out postings) ? postings.Count : 0;
         }
 
@@ -762,16 +764,17 @@ namespace PepperX.Core.DataTypes.Search.Index
 
         private SearchEvalSet TermSet(string term, double weight, UInt128 mask)
         {
-            SortedDictionary<long, SearchTermPosting>? postings;
+            SearchPostingList? postings;
             if (!_Terms.TryGetValue(term, out postings) || postings.Count == 0) return SearchEvalSet.Empty();
             SearchEvalSet set = new SearchEvalSet();
             set.Estimate = postings.Count;
             double idf = Math.ILogB(1.0 + (_Docs.Count + 1) / (double)postings.Count);
             long n = Math.Max(_Docs.Count, postings.Count);
             double bm25Idf = Math.Log(1.0 + (n - postings.Count + 0.5) / (postings.Count + 0.5));
-            foreach (SearchTermPosting p in postings.Values)
+            foreach (SearchPostingSlot slot in postings.Slots)
             {
-                if ((p.FieldMask & mask) == UInt128.Zero) continue;
+                SearchTermPosting? p = slot.Posting;
+                if (p == null || (p.FieldMask & mask) == UInt128.Zero) continue;
                 SearchIndexResult r = new SearchIndexResult();
                 r.Kind = SearchResultKindEnum.Term;
                 r.DocId = p.DocId;
