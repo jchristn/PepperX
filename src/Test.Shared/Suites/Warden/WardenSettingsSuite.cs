@@ -53,6 +53,12 @@ namespace Test.Shared.Suites.Warden
                         Check.Throws<ArgumentOutOfRangeException>(() => settings.Management.Port = 0, "port 0");
                         Check.Throws<ArgumentOutOfRangeException>(() => settings.DataPlane.Resp.Port = 70000, "port 70000");
                         Check.Throws<ArgumentOutOfRangeException>(() => settings.Namespace.RespDatabasesPerTenant = 257, "databases 257");
+                        Check.Throws<ArgumentOutOfRangeException>(() => settings.Backend.HealthCheckIntervalMs = 999, "health check interval below Switchboard's minimum");
+                        settings.Backend.HealthCheckIntervalMs = 1000;
+                        Switchboard.Core.OriginServer origin = new Switchboard.Core.OriginServer();
+                        origin.HealthCheckIntervalMs = BackendSettings.MinHealthCheckIntervalMs;
+                        Check.Equal(BackendSettings.MinHealthCheckIntervalMs, origin.HealthCheckIntervalMs, "Switchboard accepts Warden's minimum");
+                        Check.Throws<ArgumentOutOfRangeException>(() => origin.HealthCheckIntervalMs = BackendSettings.MinHealthCheckIntervalMs - 1, "and refuses anything lower");
                         Check.Throws<ArgumentException>(() => settings.Namespace.BackendPrefix = "WX_", "uppercase prefix");
                         Check.Throws<ArgumentOutOfRangeException>(() => settings.RequestHistory.DataPlaneSampleRate = 1.5, "sample rate");
                         Check.Throws<ArgumentNullException>(() => settings.Backend.NodeHostname = " ", "blank hostname");
