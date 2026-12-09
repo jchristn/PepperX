@@ -1,7 +1,6 @@
 {
   "app": {
-    "name": "PepperX",
-    "tagline": "豊富なメタデータを備えたキーバリューストア"
+    "name": "PepperX"
   },
   "connect": {
     "title": "PepperX ログイン",
@@ -27,8 +26,6 @@
     "search": "オブジェクト検索",
     "capacity": "容量",
     "analytics": "分析",
-    "requests": "リクエスト履歴",
-    "observability": "オブザーバビリティ",
     "explorer": "API エクスプローラー",
     "settings": "設定",
     "collapse": "サイドバーを折りたたむ",
@@ -44,11 +41,9 @@
     "checking": "確認しています…",
     "theme": "テーマを切り替える",
     "language": "言語を変更する",
-    "repository": "リポジトリを開く",
     "discord": "Discord に参加する",
     "disconnect": "切断",
-    "runSetup": "セットアップを実行",
-    "tour": "ツアーを見る"
+    "runSetup": "セットアップを実行"
   },
   "common": {
     "actions": "操作",
@@ -60,7 +55,6 @@
     "copied": "コピーしました",
     "create": "作成",
     "delete": "削除",
-    "download": "ダウンロード",
     "edit": "編集",
     "error": "問題が発生しました",
     "filters": "絞り込み",
@@ -93,7 +87,6 @@
   },
   "table": {
     "showing": "{{total}} 件中 {{from}}-{{to}} 件を表示",
-    "showingUnknown": "{{count}} 件",
     "page": "{{pages}} ページ中 {{page}} ページ目",
     "pageSize": "行数",
     "first": "最初のページ",
@@ -115,7 +108,6 @@
     "stored": "保存量",
     "requests": "リクエスト",
     "successRate": "成功率",
-    "avgDuration": "平均所要時間",
     "nodes": "ノード",
     "nodesAlive": "{{total}} 台中 {{alive}} 台が稼働中",
     "activity": "時間帯別の API リクエスト",
@@ -130,8 +122,6 @@
     "quickSearchHint": "すべてのコンテナーを横断してオブジェクトを探します。",
     "quickExplorer": "API を試す",
     "quickExplorerHint": "コンソールを離れずに任意のエンドポイントを実行します。",
-    "noTraffic": "まだリクエストは記録されていません。ノードが処理するとここに表示されます。",
-    "statsUnavailable": "統計は現在利用できません。",
     "keysByType": "型別のキー",
     "keysByTypeHint": "Redis 8 の型を含む、このノード上のすべての値の型です。",
     "memory": "メモリー",
@@ -159,8 +149,7 @@
     "failure": "失敗",
     "total": "合計",
     "avgDuration": "平均所要時間",
-    "noData": "この期間の活動はありません。",
-    "bucket": "{{start}} - {{end}}"
+    "noData": "この期間の活動はありません。"
   },
   "containers": {
     "title": "コンテナー",
@@ -179,14 +168,11 @@
     "size": "サイズ",
     "created": "作成日時",
     "updated": "更新日時",
-    "editTags": "タグを編集",
-    "editTagsTitle": "{{name}} のタグを編集",
     "deleteTitle": "コンテナーの削除",
     "deleteConfirm": "コンテナー {{name}} を削除しますか？この操作は取り消せません。",
     "deleteNotEmpty": "{{name}} にはまだ {{count}} 件のオブジェクトがあります。削除するとそれらも失われます。",
     "deleteTypeName": "確認のためコンテナー名を入力してください",
     "empty": "コンテナーがまだありません。",
-    "emptyHint": "作成するとオブジェクトを保存できます。",
     "browse": "オブジェクトを表示",
     "browseUploads": "アップロードを表示"
   },
@@ -229,7 +215,6 @@
     "section": "RESP インデックス",
     "label": "RESP データベースインデックス",
     "hint": "SELECT n を発行する Redis クライアントは、既定の resp{n} ではなくインデックス n を要求するコンテナーをアドレス指定します。インデックスはすべてのコンテナーで一意であり、到達可能にするにはノードの Resp.DatabaseCount（既定は 16）の範囲内である必要があります。このコンテナーを RESP で利用不可のままにするには「なし」を選択してください。",
-    "placeholder": "未設定の場合は空欄",
     "notSet": "未設定",
     "conflict": "そのインデックスは別のコンテナで既に使用されています。",
     "negative": "RESP データベースインデックスは 0 以上である必要があります。",
@@ -239,7 +224,6 @@
     "label": "マルチパートアップロードの有効期限（日）",
     "hint": "進行中のマルチパートアップロードがクリーンアップ処理によって回収されるまで保持される期間です。空欄のままにするとシステム全体の既定値を継承します。",
     "placeholder": "システム既定値を継承",
-    "inherit": "システム既定値を継承",
     "notSet": "システム既定値を継承",
     "range": "1 から 365 までの整数の日数である必要があります。"
   },
@@ -295,19 +279,16 @@
     "size": "サイズ",
     "created": "作成日時",
     "detailTitle": "オブジェクトの詳細",
-    "payload": "ペイロード",
     "downloadPayload": "ペイロードをダウンロード",
     "extentId": "エクステント",
     "checksum": "SHA-256",
     "noMetadataObject": "このオブジェクトにはメタデータオブジェクトがありません。",
     "deleteConfirm": "オブジェクト {{key}} を削除しますか？この操作は取り消せません。",
     "empty": "このコンテナーは空です。",
-    "emptyHint": "オブジェクトをアップロードして始めましょう。",
     "noMatches": "この条件に一致するオブジェクトはありません。",
     "filterPrefix": "キーの接頭辞",
     "filterLabels": "ラベル（すべて一致）",
     "filterTags": "タグ（すべて一致）",
-    "editMetadata": "メタデータを編集",
     "editMetadataTitle": "{{key}} のメタデータを編集",
     "editMetadataHint": "エクステントは不変のため、既存のペイロードのままオブジェクトを書き直します。",
     "pageTitle": "オブジェクト",
@@ -377,10 +358,7 @@
     "containers": "コンテナー",
     "containersAll": "すべてのコンテナー",
     "caseInsensitive": "大文字と小文字を区別しない",
-    "run": "検索",
     "container": "コンテナー",
-    "resultsFor": "{{count}} 件のオブジェクトが一致しました。",
-    "noMatches": "{{filters}} に一致するものはありませんでした。",
     "guidance": "キーの接頭辞、ラベル、タグの組み合わせを指定して検索してください。",
     "openInContainer": "コンテナーで開く"
   },
@@ -435,7 +413,6 @@
     "rehydrateMemory": "再構築は、データベースとディスク上のエクステントファイルを整合させます。Memory モードのノードにはどちらもないため、ここでは適用されません。"
   },
   "requests": {
-    "title": "リクエスト履歴",
     "subtitle": "このノードが処理したすべての REST リクエストを、リクエストとレスポンスの詳細とともに表示します。",
     "retained": "保持中のリクエスト",
     "failures": "失敗",
@@ -450,8 +427,6 @@
     "outcomeFailure": "失敗 (4xx と 5xx)",
     "outcomeSuccess": "成功",
     "pathContains": "パスに含まれる文字列",
-    "from": "開始",
-    "to": "終了",
     "when": "日時",
     "path": "パス",
     "duration": "所要時間",
@@ -459,12 +434,10 @@
     "detailTitle": "リクエストの詳細",
     "requestSection": "リクエスト",
     "responseSection": "レスポンス",
-    "metadata": "メタデータ",
     "requestHeaders": "リクエストヘッダー",
     "requestBody": "リクエストボディ",
     "responseHeaders": "レスポンスヘッダー",
     "responseBody": "レスポンスボディ",
-    "rawJson": "生の JSON",
     "truncated": "省略されています。{{total}} バイト中、先頭の {{shown}} バイトを表示しています。",
     "noBody": "ボディは記録されていません。",
     "deleteConfirm": "このリクエスト記録を削除しますか？",
@@ -472,8 +445,7 @@
     "bulkDeleteConfirm": "{{filters}} に一致する {{count}} 件のリクエストをすべて削除しますか？",
     "bulkDeleteAll": "保持中のすべてのリクエスト",
     "empty": "まだリクエストは記録されていません。",
-    "noMatches": "この条件に一致するリクエストはありません。",
-    "disabled": "このノードではリクエストの記録が無効になっているため、履歴は保持されません。"
+    "noMatches": "この条件に一致するリクエストはありません。"
   },
   "observability": {
     "title": "オブザーバビリティ",
@@ -513,7 +485,6 @@
     "title": "API エクスプローラー",
     "subtitle": "このノードの任意のエンドポイントを実行し、実際の応答を確認します。",
     "operations": "操作",
-    "searchOperations": "操作を絞り込む",
     "pathParams": "パスパラメーター",
     "queryParams": "クエリパラメーター",
     "headers": "ヘッダー",
@@ -525,16 +496,10 @@
     "responseHeaders": "ヘッダー",
     "responseMetadata": "メタデータ",
     "responseTime": "応答時間",
-    "timing": "所要時間",
-    "snippets": "コード",
     "resolvedUrl": "解決された URL",
     "selectOperation": "操作を選択するとリクエストを組み立てられます。",
     "specMissing": "このノードは /openapi.json で OpenAPI ドキュメントを提供していないため、操作を一覧できません。",
     "destructiveConfirm": "これは破壊的な操作です（{{method}} {{path}}）。実行しますか？",
-    "history": "最近のリクエスト",
-    "historyEmpty": "実行したリクエストがここに表示されます。",
-    "load": "読み込む",
-    "invalidJson": "ボディが有効な JSON ではありません。",
     "selectContainer": "コンテナーを選択",
     "enterContainer": "名前を入力…",
     "pickContainer": "一覧から選択",
@@ -565,11 +530,6 @@
     "uptime": "稼働時間",
     "startedAt": "起動日時",
     "protocols": "プロトコルのエンドポイント",
-    "protocolRest": "REST",
-    "protocolS3": "S3",
-    "protocolResp": "Redis RESP",
-    "protocolWebsocket": "WebSocket",
-    "protocolMcp": "MCP",
     "protocolHint": "ポートはこのノードの構成に基づきます。コンソールは接続先の REST エンドポイントを読み取ります。",
     "appearance": "外観",
     "theme": "テーマ",
@@ -703,7 +663,6 @@
     "step3Hint": "ラベルとタグでコンテナーを横断して絞り込みます。",
     "start": "コンテナーを作成",
     "dismiss": "後で",
-    "reopen": "セットアップ",
     "modeMemoryTitle": "このノードは Memory モードで動作しています",
     "modeMemory": "すべてがメモリー上にあります。高速でシングルノードですが、再起動すると失われます。キャッシュや再構築できるデータに適しています。",
     "modeDurableTitle": "このノードは Durable モードで動作しています",
@@ -713,11 +672,7 @@
     "stepTypesHint": "ハッシュ、ストリーム、JSON、スケッチなどを、RESP またはコマンドコンソールから試せます。"
   },
   "errors": {
-    "loadFailed": "この画面を読み込めませんでした。",
-    "unreachable": "ノードが応答していません。",
-    "notFound": "見つかりません。",
-    "conflict": "既に存在するものと競合しています。",
-    "retry": "再試行"
+    "unreachable": "ノードが応答していません。"
   },
   "mode": {
     "bannerTitle": "Memory モード:",
@@ -1341,10 +1296,6 @@
       "showTable": "データ表を表示",
       "hideTable": "データ表を非表示",
       "sortBy": "{{column}} で並べ替え"
-    },
-    "keys": {
-      "binary": "バイナリ",
-      "empty": "空のキー"
     },
     "empty": {
       "noDataTitle": "この期間のデータはありません",

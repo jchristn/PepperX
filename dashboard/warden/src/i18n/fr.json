@@ -1,7 +1,6 @@
 {
   "app": {
-    "name": "PepperX",
-    "tagline": "Stockage clé-valeur avec métadonnées enrichies"
+    "name": "PepperX"
   },
   "connect": {
     "title": "Connexion à PepperX",
@@ -27,8 +26,6 @@
     "search": "Trouver des objets",
     "capacity": "Capacité",
     "analytics": "Analytique",
-    "requests": "Historique des requêtes",
-    "observability": "Observabilité",
     "explorer": "Explorateur d'API",
     "settings": "Paramètres",
     "collapse": "Réduire la barre latérale",
@@ -44,11 +41,9 @@
     "checking": "Vérification…",
     "theme": "Changer de thème",
     "language": "Changer de langue",
-    "repository": "Ouvrir le dépôt",
     "discord": "Rejoignez-nous sur Discord",
     "disconnect": "Se déconnecter",
-    "runSetup": "Lancer la configuration",
-    "tour": "Suivre la visite"
+    "runSetup": "Lancer la configuration"
   },
   "common": {
     "actions": "Actions",
@@ -60,7 +55,6 @@
     "copied": "Copié",
     "create": "Créer",
     "delete": "Supprimer",
-    "download": "Télécharger",
     "edit": "Modifier",
     "error": "Une erreur est survenue",
     "filters": "Filtres",
@@ -93,7 +87,6 @@
   },
   "table": {
     "showing": "{{from}}-{{to}} sur {{total}} enregistrements",
-    "showingUnknown": "{{count}} enregistrements",
     "page": "Page {{page}} sur {{pages}}",
     "pageSize": "Lignes",
     "first": "Première page",
@@ -115,7 +108,6 @@
     "stored": "Stockés",
     "requests": "Requêtes",
     "successRate": "Taux de réussite",
-    "avgDuration": "Durée moyenne",
     "nodes": "Nœuds",
     "nodesAlive": "{{alive}} sur {{total}} actifs",
     "activity": "Requêtes d'API au fil du temps",
@@ -130,8 +122,6 @@
     "quickSearchHint": "Trouvez des objets dans tous les conteneurs.",
     "quickExplorer": "Essayer l'API",
     "quickExplorerHint": "Exécutez n'importe quel point de terminaison sans quitter la console.",
-    "noTraffic": "Aucune requête capturée pour l'instant. Le trafic apparaît ici dès que le nœud le traite.",
-    "statsUnavailable": "Les statistiques ne sont pas disponibles pour le moment.",
     "keysByType": "Clés par type",
     "keysByTypeHint": "Chaque type de valeur sur ce nœud, y compris les types de Redis 8.",
     "memory": "Mémoire",
@@ -159,8 +149,7 @@
     "failure": "Échouées",
     "total": "Total",
     "avgDuration": "Durée moyenne",
-    "noData": "Aucune activité sur cette période.",
-    "bucket": "{{start}} - {{end}}"
+    "noData": "Aucune activité sur cette période."
   },
   "containers": {
     "title": "Conteneurs",
@@ -179,14 +168,11 @@
     "size": "Taille",
     "created": "Créé",
     "updated": "Modifié",
-    "editTags": "Modifier les étiquettes",
-    "editTagsTitle": "Modifier les étiquettes de {{name}}",
     "deleteTitle": "Supprimer le conteneur",
     "deleteConfirm": "Supprimer le conteneur {{name}} ? Cette action est irréversible.",
     "deleteNotEmpty": "{{name}} contient encore {{count}} objet(s). Le supprimer les supprimera aussi.",
     "deleteTypeName": "Saisissez le nom du conteneur pour confirmer",
     "empty": "Aucun conteneur pour l'instant.",
-    "emptyHint": "Créez-en un pour commencer à stocker des objets.",
     "browse": "Parcourir les objets",
     "browseUploads": "Parcourir les téléversements"
   },
@@ -229,7 +215,6 @@
     "section": "Index RESP",
     "label": "Index de base de données RESP",
     "hint": "Un client Redis qui exécute SELECT n adresse le conteneur possédant l'index n au lieu du resp{n} par défaut. L'index est unique parmi tous les conteneurs et doit être compris dans le Resp.DatabaseCount du nœud (16 par défaut) pour être accessible. Choisissez Aucun pour laisser ce conteneur indisponible via RESP.",
-    "placeholder": "Laisser vide pour aucun",
     "notSet": "Non défini",
     "conflict": "Cet index est déjà utilisé par un autre conteneur.",
     "negative": "L'index de base de données RESP doit être supérieur ou égal à zéro.",
@@ -239,7 +224,6 @@
     "label": "Expiration des téléversements multipart (jours)",
     "hint": "Durée de survie des téléversements multipart en cours avant que le nettoyeur ne les récupère. Laissez vide pour hériter de la valeur par défaut du système.",
     "placeholder": "Hériter de la valeur par défaut du système",
-    "inherit": "Hériter de la valeur par défaut du système",
     "notSet": "Hériter de la valeur par défaut du système",
     "range": "Doit être un nombre entier de jours compris entre 1 et 365."
   },
@@ -295,19 +279,16 @@
     "size": "Taille",
     "created": "Créé",
     "detailTitle": "Détails de l'objet",
-    "payload": "Charge utile",
     "downloadPayload": "Télécharger la charge utile",
     "extentId": "Extent",
     "checksum": "SHA-256",
     "noMetadataObject": "Cet objet n'a pas d'objet de métadonnées.",
     "deleteConfirm": "Supprimer l'objet {{key}} ? Cette action est irréversible.",
     "empty": "Ce conteneur est vide.",
-    "emptyHint": "Téléversez un objet pour commencer.",
     "noMatches": "Aucun objet ne correspond à ces filtres.",
     "filterPrefix": "Préfixe de clé",
     "filterLabels": "Labels (tous doivent correspondre)",
     "filterTags": "Étiquettes (toutes doivent correspondre)",
-    "editMetadata": "Modifier les métadonnées",
     "editMetadataTitle": "Modifier les métadonnées de {{key}}",
     "editMetadataHint": "Les extents sont immuables ; cette action réécrit donc l'objet avec sa charge utile existante.",
     "pageTitle": "Objets",
@@ -377,10 +358,7 @@
     "containers": "Conteneurs",
     "containersAll": "Tous les conteneurs",
     "caseInsensitive": "Ignorer la casse",
-    "run": "Trouver",
     "container": "Conteneur",
-    "resultsFor": "{{count}} objet(s) trouvé(s).",
-    "noMatches": "Aucun résultat pour {{filters}}.",
     "guidance": "Ajoutez un préfixe de clé, un ou plusieurs labels ou des paires d'étiquettes, puis lancez la recherche.",
     "openInContainer": "Ouvrir dans le conteneur"
   },
@@ -435,7 +413,6 @@
     "rehydrateMemory": "La réhydratation réconcilie la base de données avec les fichiers d'extents sur disque. Un nœud en mode Mémoire n'a ni l'un ni l'autre, elle ne s'applique donc pas ici."
   },
   "requests": {
-    "title": "Historique des requêtes",
     "subtitle": "Toutes les requêtes REST traitées par ce nœud, avec le détail complet de la requête et de la réponse.",
     "retained": "Requêtes conservées",
     "failures": "Échecs",
@@ -450,8 +427,6 @@
     "outcomeFailure": "Échecs (4xx et 5xx)",
     "outcomeSuccess": "Réussites",
     "pathContains": "Le chemin contient",
-    "from": "Du",
-    "to": "Au",
     "when": "Quand",
     "path": "Chemin",
     "duration": "Durée",
@@ -459,12 +434,10 @@
     "detailTitle": "Détail de la requête",
     "requestSection": "Requête",
     "responseSection": "Réponse",
-    "metadata": "Métadonnées",
     "requestHeaders": "En-têtes de la requête",
     "requestBody": "Corps de la requête",
     "responseHeaders": "En-têtes de la réponse",
     "responseBody": "Corps de la réponse",
-    "rawJson": "JSON brut",
     "truncated": "Tronqué : affichage des {{shown}} premiers octets sur {{total}}.",
     "noBody": "Aucun corps capturé.",
     "deleteConfirm": "Supprimer cet enregistrement de requête ?",
@@ -472,8 +445,7 @@
     "bulkDeleteConfirm": "Supprimer les {{count}} requêtes correspondant à {{filters}} ?",
     "bulkDeleteAll": "toutes les requêtes conservées",
     "empty": "Aucune requête n'a encore été capturée.",
-    "noMatches": "Aucune requête ne correspond à ces filtres.",
-    "disabled": "La capture des requêtes est désactivée sur ce nœud ; aucun historique n'est donc conservé."
+    "noMatches": "Aucune requête ne correspond à ces filtres."
   },
   "observability": {
     "title": "Observabilité",
@@ -513,7 +485,6 @@
     "title": "Explorateur d'API",
     "subtitle": "Exécutez n'importe quel point de terminaison de ce nœud et inspectez la réponse exacte.",
     "operations": "Opérations",
-    "searchOperations": "Filtrer les opérations",
     "pathParams": "Paramètres de chemin",
     "queryParams": "Paramètres de requête",
     "headers": "En-têtes",
@@ -525,16 +496,10 @@
     "responseHeaders": "En-têtes",
     "responseMetadata": "Métadonnées",
     "responseTime": "Temps de réponse",
-    "timing": "Chronométrage",
-    "snippets": "Code",
     "resolvedUrl": "URL résolue",
     "selectOperation": "Sélectionnez une opération pour construire une requête.",
     "specMissing": "Ce nœud n'a pas fourni de document OpenAPI sur /openapi.json ; l'explorateur ne peut donc pas lister les opérations.",
     "destructiveConfirm": "Il s'agit d'une opération destructrice ({{method}} {{path}}). L'exécuter ?",
-    "history": "Requêtes récentes",
-    "historyEmpty": "Les requêtes que vous exécutez apparaissent ici.",
-    "load": "Charger",
-    "invalidJson": "Le corps n'est pas du JSON valide.",
     "selectContainer": "Choisir un conteneur",
     "enterContainer": "Saisir un nom…",
     "pickContainer": "Choisir dans la liste",
@@ -565,11 +530,6 @@
     "uptime": "Temps de fonctionnement",
     "startedAt": "Démarré",
     "protocols": "Points de terminaison des protocoles",
-    "protocolRest": "REST",
-    "protocolS3": "S3",
-    "protocolResp": "Redis RESP",
-    "protocolWebsocket": "WebSockets",
-    "protocolMcp": "MCP",
     "protocolHint": "Les ports proviennent de la configuration de ce nœud ; la console lit le point de terminaison REST auquel vous vous êtes connecté.",
     "appearance": "Apparence",
     "theme": "Thème",
@@ -703,7 +663,6 @@
     "step3Hint": "Filtrez par label et étiquette dans tous les conteneurs.",
     "start": "Créer un conteneur",
     "dismiss": "Plus tard",
-    "reopen": "Configuration",
     "modeMemoryTitle": "Ce nœud fonctionne en mode Mémoire",
     "modeMemory": "Tout réside en mémoire : rapide, nœud unique, et perdu au redémarrage. Idéal pour les caches et les données reconstructibles.",
     "modeDurableTitle": "Ce nœud fonctionne en mode Durable",
@@ -713,11 +672,7 @@
     "stepTypesHint": "Hachages, flux, JSON, esquisses et plus, via RESP ou la console de commandes."
   },
   "errors": {
-    "loadFailed": "Impossible de charger cette vue.",
-    "unreachable": "Le nœud ne répond pas.",
-    "notFound": "Introuvable.",
-    "conflict": "Cela entre en conflit avec quelque chose qui existe déjà.",
-    "retry": "Réessayer"
+    "unreachable": "Le nœud ne répond pas."
   },
   "mode": {
     "bannerTitle": "Mode Mémoire :",
@@ -1341,10 +1296,6 @@
       "showTable": "Afficher le tableau de données",
       "hideTable": "Masquer le tableau de données",
       "sortBy": "Trier par {{column}}"
-    },
-    "keys": {
-      "binary": "binaire",
-      "empty": "clé vide"
     },
     "empty": {
       "noDataTitle": "Rien sur cette période",

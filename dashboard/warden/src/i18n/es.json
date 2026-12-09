@@ -1,7 +1,6 @@
 {
   "app": {
-    "name": "PepperX",
-    "tagline": "Almacenamiento clave-valor con metadatos enriquecidos"
+    "name": "PepperX"
   },
   "connect": {
     "title": "Iniciar sesión en PepperX",
@@ -27,8 +26,6 @@
     "search": "Buscar objetos",
     "capacity": "Capacidad",
     "analytics": "Analítica",
-    "requests": "Historial de solicitudes",
-    "observability": "Observabilidad",
     "explorer": "Explorador de API",
     "settings": "Configuración",
     "collapse": "Contraer barra lateral",
@@ -44,11 +41,9 @@
     "checking": "Comprobando…",
     "theme": "Cambiar tema",
     "language": "Cambiar idioma",
-    "repository": "Abrir repositorio",
     "discord": "Únete a nosotros en Discord",
     "disconnect": "Desconectar",
-    "runSetup": "Iniciar configuración",
-    "tour": "Hacer el recorrido"
+    "runSetup": "Iniciar configuración"
   },
   "common": {
     "actions": "Acciones",
@@ -60,7 +55,6 @@
     "copied": "Copiado",
     "create": "Crear",
     "delete": "Eliminar",
-    "download": "Descargar",
     "edit": "Editar",
     "error": "Algo salió mal",
     "filters": "Filtros",
@@ -93,7 +87,6 @@
   },
   "table": {
     "showing": "{{from}}-{{to}} de {{total}} registros",
-    "showingUnknown": "{{count}} registros",
     "page": "Página {{page}} de {{pages}}",
     "pageSize": "Filas",
     "first": "Primera página",
@@ -115,7 +108,6 @@
     "stored": "Almacenado",
     "requests": "Solicitudes",
     "successRate": "Tasa de éxito",
-    "avgDuration": "Duración media",
     "nodes": "Nodos",
     "nodesAlive": "{{alive}} de {{total}} activos",
     "activity": "Solicitudes de API a lo largo del tiempo",
@@ -130,8 +122,6 @@
     "quickSearchHint": "Encuentra objetos en todos los contenedores.",
     "quickExplorer": "Probar la API",
     "quickExplorerHint": "Ejecuta cualquier extremo sin salir de la consola.",
-    "noTraffic": "Aún no se han registrado solicitudes. El tráfico aparecerá aquí en cuanto el nodo lo atienda.",
-    "statsUnavailable": "Las estadísticas no están disponibles en este momento.",
     "keysByType": "Claves por tipo",
     "keysByTypeHint": "Todos los tipos de valor de este nodo, incluidos los tipos de Redis 8.",
     "memory": "Memoria",
@@ -159,8 +149,7 @@
     "failure": "Fallidas",
     "total": "Total",
     "avgDuration": "Duración media",
-    "noData": "Sin actividad en este intervalo.",
-    "bucket": "{{start}} - {{end}}"
+    "noData": "Sin actividad en este intervalo."
   },
   "containers": {
     "title": "Contenedores",
@@ -179,14 +168,11 @@
     "size": "Tamaño",
     "created": "Creado",
     "updated": "Actualizado",
-    "editTags": "Editar marcas",
-    "editTagsTitle": "Editar marcas de {{name}}",
     "deleteTitle": "Eliminar contenedor",
     "deleteConfirm": "¿Eliminar el contenedor {{name}}? Esta acción no se puede deshacer.",
     "deleteNotEmpty": "{{name}} todavía contiene {{count}} objeto(s). Al eliminarlo también se eliminarán.",
     "deleteTypeName": "Escribe el nombre del contenedor para confirmar",
     "empty": "Aún no hay contenedores.",
-    "emptyHint": "Crea uno para empezar a almacenar objetos.",
     "browse": "Explorar objetos",
     "browseUploads": "Explorar cargas"
   },
@@ -229,7 +215,6 @@
     "section": "Índice RESP",
     "label": "Índice de base de datos RESP",
     "hint": "Un cliente Redis que ejecuta SELECT n direcciona el contenedor que reclama el índice n en lugar del resp{n} predeterminado. El índice es único entre todos los contenedores y debe estar dentro del Resp.DatabaseCount del nodo (16 de forma predeterminada) para ser accesible. Elige Ninguno para dejar este contenedor no disponible por RESP.",
-    "placeholder": "Déjalo en blanco para ninguno",
     "notSet": "Sin asignar",
     "conflict": "Ese índice ya está en uso por otro contenedor.",
     "negative": "El índice de base de datos RESP debe ser cero o mayor.",
@@ -239,7 +224,6 @@
     "label": "Caducidad de cargas multiparte (días)",
     "hint": "Cuánto tiempo sobreviven las cargas multiparte en curso antes de que el recolector las reclame. Déjalo en blanco para heredar el valor predeterminado del sistema.",
     "placeholder": "Heredar valor predeterminado del sistema",
-    "inherit": "Heredar valor predeterminado del sistema",
     "notSet": "Heredar valor predeterminado del sistema",
     "range": "Debe ser un número entero de días de 1 a 365."
   },
@@ -295,19 +279,16 @@
     "size": "Tamaño",
     "created": "Creado",
     "detailTitle": "Detalles del objeto",
-    "payload": "Carga",
     "downloadPayload": "Descargar carga",
     "extentId": "Extent",
     "checksum": "SHA-256",
     "noMetadataObject": "Este objeto no tiene objeto de metadatos.",
     "deleteConfirm": "¿Eliminar el objeto {{key}}? Esta acción no se puede deshacer.",
     "empty": "Este contenedor está vacío.",
-    "emptyHint": "Sube un objeto para empezar.",
     "noMatches": "Ningún objeto coincide con estos filtros.",
     "filterPrefix": "Prefijo de clave",
     "filterLabels": "Etiquetas (deben coincidir todas)",
     "filterTags": "Marcas (deben coincidir todas)",
-    "editMetadata": "Editar metadatos",
     "editMetadataTitle": "Editar metadatos de {{key}}",
     "editMetadataHint": "Los extents son inmutables, por lo que esto reescribe el objeto con su carga existente.",
     "pageTitle": "Objetos",
@@ -377,10 +358,7 @@
     "containers": "Contenedores",
     "containersAll": "Todos los contenedores",
     "caseInsensitive": "Ignorar mayúsculas y minúsculas",
-    "run": "Buscar",
     "container": "Contenedor",
-    "resultsFor": "{{count}} objeto(s) coincidente(s).",
-    "noMatches": "Nada coincidió con {{filters}}.",
     "guidance": "Añade un prefijo de clave, una o varias etiquetas, o pares de marcas y ejecuta la búsqueda.",
     "openInContainer": "Abrir en el contenedor"
   },
@@ -435,7 +413,6 @@
     "rehydrateMemory": "La rehidratación concilia la base de datos con los archivos de extents en disco. Un nodo en modo Memoria no tiene ninguno de los dos, así que no se aplica aquí."
   },
   "requests": {
-    "title": "Historial de solicitudes",
     "subtitle": "Todas las solicitudes REST que ha atendido este nodo, con el detalle completo de la solicitud y la respuesta.",
     "retained": "Solicitudes conservadas",
     "failures": "Fallos",
@@ -450,8 +427,6 @@
     "outcomeFailure": "Fallos (4xx y 5xx)",
     "outcomeSuccess": "Éxitos",
     "pathContains": "La ruta contiene",
-    "from": "Desde",
-    "to": "Hasta",
     "when": "Cuándo",
     "path": "Ruta",
     "duration": "Duración",
@@ -459,12 +434,10 @@
     "detailTitle": "Detalle de la solicitud",
     "requestSection": "Solicitud",
     "responseSection": "Respuesta",
-    "metadata": "Metadatos",
     "requestHeaders": "Cabeceras de la solicitud",
     "requestBody": "Cuerpo de la solicitud",
     "responseHeaders": "Cabeceras de la respuesta",
     "responseBody": "Cuerpo de la respuesta",
-    "rawJson": "JSON sin procesar",
     "truncated": "Truncado: se muestran los primeros {{shown}} de {{total}} bytes.",
     "noBody": "No se capturó ningún cuerpo.",
     "deleteConfirm": "¿Eliminar este registro de solicitud?",
@@ -472,8 +445,7 @@
     "bulkDeleteConfirm": "¿Eliminar las {{count}} solicitudes que coinciden con {{filters}}?",
     "bulkDeleteAll": "todas las solicitudes conservadas",
     "empty": "Todavía no se ha capturado ninguna solicitud.",
-    "noMatches": "Ninguna solicitud coincide con estos filtros.",
-    "disabled": "La captura de solicitudes está desactivada en este nodo, por lo que no se conserva ningún historial."
+    "noMatches": "Ninguna solicitud coincide con estos filtros."
   },
   "observability": {
     "title": "Observabilidad",
@@ -513,7 +485,6 @@
     "title": "Explorador de API",
     "subtitle": "Ejecuta cualquier extremo de este nodo e inspecciona la respuesta exacta.",
     "operations": "Operaciones",
-    "searchOperations": "Filtrar operaciones",
     "pathParams": "Parámetros de ruta",
     "queryParams": "Parámetros de consulta",
     "headers": "Cabeceras",
@@ -525,16 +496,10 @@
     "responseHeaders": "Cabeceras",
     "responseMetadata": "Metadatos",
     "responseTime": "Tiempo de respuesta",
-    "timing": "Tiempos",
-    "snippets": "Código",
     "resolvedUrl": "URL resuelta",
     "selectOperation": "Selecciona una operación para construir una solicitud.",
     "specMissing": "Este nodo no sirvió un documento OpenAPI en /openapi.json, por lo que el explorador no puede listar operaciones.",
     "destructiveConfirm": "Esta es una operación destructiva ({{method}} {{path}}). ¿Ejecutarla?",
-    "history": "Solicitudes recientes",
-    "historyEmpty": "Las solicitudes que ejecutes aparecerán aquí.",
-    "load": "Cargar",
-    "invalidJson": "El cuerpo no es JSON válido.",
     "selectContainer": "Selecciona un contenedor",
     "enterContainer": "Escribir un nombre…",
     "pickContainer": "Elegir de la lista",
@@ -565,11 +530,6 @@
     "uptime": "Tiempo activo",
     "startedAt": "Iniciado",
     "protocols": "Extremos de protocolo",
-    "protocolRest": "REST",
-    "protocolS3": "S3",
-    "protocolResp": "Redis RESP",
-    "protocolWebsocket": "WebSockets",
-    "protocolMcp": "MCP",
     "protocolHint": "Los puertos provienen de la configuración de este nodo; la consola lee el extremo REST al que te conectaste.",
     "appearance": "Apariencia",
     "theme": "Tema",
@@ -703,7 +663,6 @@
     "step3Hint": "Filtra por etiqueta y marca en todos los contenedores.",
     "start": "Crear un contenedor",
     "dismiss": "Ahora no",
-    "reopen": "Configuración",
     "modeMemoryTitle": "Este nodo se ejecuta en modo Memoria",
     "modeMemory": "Todo reside en memoria: rápido, un solo nodo y se pierde al reiniciar. Ideal para cachés y datos que puedes reconstruir.",
     "modeDurableTitle": "Este nodo se ejecuta en modo Durable",
@@ -713,11 +672,7 @@
     "stepTypesHint": "Hashes, streams, JSON, sketches y más, mediante RESP o la consola de comandos."
   },
   "errors": {
-    "loadFailed": "No se pudo cargar esta vista.",
-    "unreachable": "El nodo no responde.",
-    "notFound": "No encontrado.",
-    "conflict": "Eso entra en conflicto con algo que ya existe.",
-    "retry": "Volver a intentarlo"
+    "unreachable": "El nodo no responde."
   },
   "mode": {
     "bannerTitle": "Modo Memoria:",
@@ -1341,10 +1296,6 @@
       "showTable": "Mostrar tabla de datos",
       "hideTable": "Ocultar tabla de datos",
       "sortBy": "Ordenar por {{column}}"
-    },
-    "keys": {
-      "binary": "binaria",
-      "empty": "clave vacía"
     },
     "empty": {
       "noDataTitle": "Nada en este intervalo",

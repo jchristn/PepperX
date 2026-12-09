@@ -10,7 +10,7 @@ import { initReactI18next } from 'react-i18next';
 import LanguageDetector from 'i18next-browser-languagedetector';
 
 import resources from './resources.js';
-import { DEFAULT_LOCALE, LOCALE_CODES, STORAGE_KEY, applyDocumentLocale, normalizeLocale } from './localeRegistry.js';
+import { DEFAULT_LOCALE, STORAGE_KEY, allLocales, applyDocumentLocale, normalizeLocale } from './localeRegistry.js';
 
 if (!i18n.isInitialized) {
   i18n
@@ -19,7 +19,11 @@ if (!i18n.isInitialized) {
     .init({
       resources,
       fallbackLng: DEFAULT_LOCALE,
-      supportedLngs: LOCALE_CODES,
+      // Pseudo-locales are included in development builds and tests (W16.9).
+      supportedLngs: Object.keys(allLocales()),
+      // `en-XA` must resolve to itself, not to `en`.
+      nonExplicitSupportedLngs: false,
+      load: 'currentOnly',
       defaultNS: 'translation',
       ns: ['translation'],
       returnNull: false,

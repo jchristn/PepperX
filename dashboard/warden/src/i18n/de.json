@@ -1,7 +1,6 @@
 {
   "app": {
-    "name": "PepperX",
-    "tagline": "Key-Value-Speicher mit umfangreichen Metadaten"
+    "name": "PepperX"
   },
   "connect": {
     "title": "PepperX-Anmeldung",
@@ -27,8 +26,6 @@
     "search": "Objekte finden",
     "capacity": "Kapazität",
     "analytics": "Analytics",
-    "requests": "Anfrageverlauf",
-    "observability": "Observability",
     "explorer": "API-Explorer",
     "settings": "Einstellungen",
     "collapse": "Seitenleiste einklappen",
@@ -44,11 +41,9 @@
     "checking": "Wird geprüft…",
     "theme": "Design wechseln",
     "language": "Sprache ändern",
-    "repository": "Repository öffnen",
     "discord": "Tritt uns auf Discord bei",
     "disconnect": "Verbindung trennen",
-    "runSetup": "Einrichtung starten",
-    "tour": "Rundgang starten"
+    "runSetup": "Einrichtung starten"
   },
   "common": {
     "actions": "Aktionen",
@@ -60,7 +55,6 @@
     "copied": "Kopiert",
     "create": "Erstellen",
     "delete": "Löschen",
-    "download": "Herunterladen",
     "edit": "Bearbeiten",
     "error": "Ein Fehler ist aufgetreten",
     "filters": "Filter",
@@ -93,7 +87,6 @@
   },
   "table": {
     "showing": "{{from}}-{{to}} von {{total}} Datensätzen",
-    "showingUnknown": "{{count}} Datensätze",
     "page": "Seite {{page}} von {{pages}}",
     "pageSize": "Zeilen",
     "first": "Erste Seite",
@@ -115,7 +108,6 @@
     "stored": "Gespeichert",
     "requests": "Anfragen",
     "successRate": "Erfolgsquote",
-    "avgDuration": "Ø Dauer",
     "nodes": "Knoten",
     "nodesAlive": "{{alive}} von {{total}} aktiv",
     "activity": "API-Anfragen im Zeitverlauf",
@@ -130,8 +122,6 @@
     "quickSearchHint": "Objekte über alle Container hinweg finden.",
     "quickExplorer": "API ausprobieren",
     "quickExplorerHint": "Jeden Endpunkt direkt in der Konsole aufrufen.",
-    "noTraffic": "Noch keine Anfragen erfasst. Verkehr erscheint hier, sobald der Knoten ihn bedient.",
-    "statsUnavailable": "Statistiken sind derzeit nicht verfügbar.",
     "keysByType": "Schlüssel nach Typ",
     "keysByTypeHint": "Jeder Werttyp auf diesem Knoten, einschließlich der Redis-8-Typen.",
     "memory": "Arbeitsspeicher",
@@ -159,8 +149,7 @@
     "failure": "Fehlgeschlagen",
     "total": "Gesamt",
     "avgDuration": "Ø Dauer",
-    "noData": "Keine Aktivität in diesem Zeitraum.",
-    "bucket": "{{start}} - {{end}}"
+    "noData": "Keine Aktivität in diesem Zeitraum."
   },
   "containers": {
     "title": "Container",
@@ -179,14 +168,11 @@
     "size": "Größe",
     "created": "Erstellt",
     "updated": "Geändert",
-    "editTags": "Tags bearbeiten",
-    "editTagsTitle": "Tags für {{name}} bearbeiten",
     "deleteTitle": "Container löschen",
     "deleteConfirm": "Container {{name}} löschen? Das lässt sich nicht rückgängig machen.",
     "deleteNotEmpty": "{{name}} enthält noch {{count}} Objekt(e). Beim Löschen werden diese ebenfalls entfernt.",
     "deleteTypeName": "Zur Bestätigung den Containernamen eingeben",
     "empty": "Noch keine Container.",
-    "emptyHint": "Erstellen Sie einen, um Objekte zu speichern.",
     "browse": "Objekte durchsuchen",
     "browseUploads": "Uploads durchsuchen"
   },
@@ -229,7 +215,6 @@
     "section": "RESP-Index",
     "label": "RESP-Datenbankindex",
     "hint": "Ein Redis-Client, der SELECT n ausführt, adressiert den Container mit Index n anstelle des standardmäßigen resp{n}. Der Index ist über alle Container hinweg eindeutig und muss innerhalb des Resp.DatabaseCount des Knotens (standardmäßig 16) liegen, um erreichbar zu sein. Wählen Sie Keine, um diesen Container über RESP nicht verfügbar zu lassen.",
-    "placeholder": "Leer lassen für keinen",
     "notSet": "Nicht festgelegt",
     "conflict": "Dieser Index wird bereits von einem anderen Container verwendet.",
     "negative": "Der RESP-Datenbankindex muss null oder größer sein.",
@@ -239,7 +224,6 @@
     "label": "Ablauf mehrteiliger Uploads (Tage)",
     "hint": "Wie lange laufende mehrteilige Uploads bestehen, bevor sie vom Aufräumdienst zurückgewonnen werden. Leer lassen, um den systemweiten Standard zu übernehmen.",
     "placeholder": "Systemstandard übernehmen",
-    "inherit": "Systemstandard übernehmen",
     "notSet": "Systemstandard übernehmen",
     "range": "Muss eine ganze Zahl von Tagen zwischen 1 und 365 sein."
   },
@@ -295,19 +279,16 @@
     "size": "Größe",
     "created": "Erstellt",
     "detailTitle": "Objektdetails",
-    "payload": "Nutzlast",
     "downloadPayload": "Nutzlast herunterladen",
     "extentId": "Extent",
     "checksum": "SHA-256",
     "noMetadataObject": "Dieses Objekt hat kein Metadatenobjekt.",
     "deleteConfirm": "Objekt {{key}} löschen? Das lässt sich nicht rückgängig machen.",
     "empty": "Dieser Container ist leer.",
-    "emptyHint": "Laden Sie ein Objekt hoch, um zu beginnen.",
     "noMatches": "Keine Objekte entsprechen diesen Filtern.",
     "filterPrefix": "Schlüsselpräfix",
     "filterLabels": "Labels (alle müssen zutreffen)",
     "filterTags": "Tags (alle müssen zutreffen)",
-    "editMetadata": "Metadaten bearbeiten",
     "editMetadataTitle": "Metadaten für {{key}} bearbeiten",
     "editMetadataHint": "Extents sind unveränderlich, daher wird das Objekt mit seiner bestehenden Nutzlast neu geschrieben.",
     "pageTitle": "Objekte",
@@ -377,10 +358,7 @@
     "containers": "Container",
     "containersAll": "Alle Container",
     "caseInsensitive": "Groß-/Kleinschreibung ignorieren",
-    "run": "Finden",
     "container": "Container",
-    "resultsFor": "{{count}} Objekt(e) gefunden.",
-    "noMatches": "Nichts entsprach {{filters}}.",
     "guidance": "Geben Sie ein Schlüsselpräfix, Labels oder Tag-Paare an und starten Sie die Suche.",
     "openInContainer": "Im Container öffnen"
   },
@@ -435,7 +413,6 @@
     "rehydrateMemory": "Die Rehydrierung gleicht die Datenbank mit den Extent-Dateien auf dem Datenträger ab. Ein Knoten im Memory-Modus hat weder das eine noch das andere, daher entfällt sie hier."
   },
   "requests": {
-    "title": "Anfrageverlauf",
     "subtitle": "Jede REST-Anfrage, die dieser Knoten bedient hat, mit vollständigen Anfrage- und Antwortdetails.",
     "retained": "Gespeicherte Anfragen",
     "failures": "Fehler",
@@ -450,8 +427,6 @@
     "outcomeFailure": "Fehler (4xx und 5xx)",
     "outcomeSuccess": "Erfolge",
     "pathContains": "Pfad enthält",
-    "from": "Von",
-    "to": "Bis",
     "when": "Zeitpunkt",
     "path": "Pfad",
     "duration": "Dauer",
@@ -459,12 +434,10 @@
     "detailTitle": "Anfragedetails",
     "requestSection": "Anfrage",
     "responseSection": "Antwort",
-    "metadata": "Metadaten",
     "requestHeaders": "Anfrage-Header",
     "requestBody": "Anfragetext",
     "responseHeaders": "Antwort-Header",
     "responseBody": "Antworttext",
-    "rawJson": "Rohes JSON",
     "truncated": "Gekürzt: Es werden die ersten {{shown}} von {{total}} Byte angezeigt.",
     "noBody": "Kein Text erfasst.",
     "deleteConfirm": "Diesen Anfragedatensatz löschen?",
@@ -472,8 +445,7 @@
     "bulkDeleteConfirm": "Alle {{count}} Anfragen löschen, die {{filters}} entsprechen?",
     "bulkDeleteAll": "allen gespeicherten Anfragen",
     "empty": "Es wurden noch keine Anfragen erfasst.",
-    "noMatches": "Keine Anfragen entsprechen diesen Filtern.",
-    "disabled": "Die Anfrageerfassung ist auf diesem Knoten deaktiviert, daher wird kein Verlauf gespeichert."
+    "noMatches": "Keine Anfragen entsprechen diesen Filtern."
   },
   "observability": {
     "title": "Observability",
@@ -513,7 +485,6 @@
     "title": "API-Explorer",
     "subtitle": "Jeden Endpunkt dieses Knotens aufrufen und die genaue Antwort untersuchen.",
     "operations": "Operationen",
-    "searchOperations": "Operationen filtern",
     "pathParams": "Pfadparameter",
     "queryParams": "Query-Parameter",
     "headers": "Header",
@@ -525,16 +496,10 @@
     "responseHeaders": "Header",
     "responseMetadata": "Metadaten",
     "responseTime": "Antwortzeit",
-    "timing": "Zeitmessung",
-    "snippets": "Code",
     "resolvedUrl": "Aufgelöste URL",
     "selectOperation": "Wählen Sie eine Operation, um eine Anfrage zu bauen.",
     "specMissing": "Dieser Knoten liefert unter /openapi.json kein OpenAPI-Dokument, daher kann der Explorer keine Operationen auflisten.",
     "destructiveConfirm": "Dies ist eine destruktive Operation ({{method}} {{path}}). Ausführen?",
-    "history": "Zuletzt ausgeführt",
-    "historyEmpty": "Ausgeführte Anfragen erscheinen hier.",
-    "load": "Laden",
-    "invalidJson": "Der Text ist kein gültiges JSON.",
     "selectContainer": "Container auswählen",
     "enterContainer": "Namen eingeben…",
     "pickContainer": "Aus Liste wählen",
@@ -565,11 +530,6 @@
     "uptime": "Laufzeit",
     "startedAt": "Gestartet",
     "protocols": "Protokoll-Endpunkte",
-    "protocolRest": "REST",
-    "protocolS3": "S3",
-    "protocolResp": "Redis RESP",
-    "protocolWebsocket": "WebSockets",
-    "protocolMcp": "MCP",
     "protocolHint": "Die Ports stammen aus der Konfiguration dieses Knotens; die Konsole liest den REST-Endpunkt, mit dem Sie verbunden sind.",
     "appearance": "Darstellung",
     "theme": "Design",
@@ -703,7 +663,6 @@
     "step3Hint": "Über alle Container hinweg nach Label und Tag filtern.",
     "start": "Container erstellen",
     "dismiss": "Später",
-    "reopen": "Einrichtung",
     "modeMemoryTitle": "Dieser Knoten läuft im Memory-Modus",
     "modeMemory": "Alles liegt im Arbeitsspeicher: schnell, einzelner Knoten und beim Neustart verloren. Geeignet für Caches und Daten, die sich neu aufbauen lassen.",
     "modeDurableTitle": "Dieser Knoten läuft im Durable-Modus",
@@ -713,11 +672,7 @@
     "stepTypesHint": "Hashes, Streams, JSON, Sketches und mehr, über RESP oder die Befehlskonsole."
   },
   "errors": {
-    "loadFailed": "Diese Ansicht konnte nicht geladen werden.",
-    "unreachable": "Der Knoten antwortet nicht.",
-    "notFound": "Nicht gefunden.",
-    "conflict": "Das steht im Konflikt mit etwas, das bereits existiert.",
-    "retry": "Erneut versuchen"
+    "unreachable": "Der Knoten antwortet nicht."
   },
   "mode": {
     "bannerTitle": "Memory-Modus:",
@@ -1341,10 +1296,6 @@
       "showTable": "Datentabelle anzeigen",
       "hideTable": "Datentabelle ausblenden",
       "sortBy": "Nach {{column}} sortieren"
-    },
-    "keys": {
-      "binary": "binär",
-      "empty": "leerer Schlüssel"
     },
     "empty": {
       "noDataTitle": "Nichts in diesem Zeitraum",

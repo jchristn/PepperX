@@ -1,7 +1,6 @@
 {
   "app": {
-    "name": "PepperX",
-    "tagline": "Key-value storage with rich metadata"
+    "name": "PepperX"
   },
   "connect": {
     "title": "PepperX Login",
@@ -27,8 +26,6 @@
     "search": "Find objects",
     "capacity": "Capacity",
     "analytics": "Analytics",
-    "requests": "Request History",
-    "observability": "Observability",
     "explorer": "API Explorer",
     "settings": "Settings",
     "collapse": "Collapse sidebar",
@@ -44,11 +41,9 @@
     "checking": "Checking…",
     "theme": "Toggle theme",
     "language": "Change language",
-    "repository": "Open repository",
     "discord": "Join us on Discord",
     "disconnect": "Disconnect",
-    "runSetup": "Run setup",
-    "tour": "Take the tour"
+    "runSetup": "Run setup"
   },
   "common": {
     "actions": "Actions",
@@ -60,7 +55,6 @@
     "copied": "Copied",
     "create": "Create",
     "delete": "Delete",
-    "download": "Download",
     "edit": "Edit",
     "error": "Something went wrong",
     "filters": "Filters",
@@ -93,7 +87,6 @@
   },
   "table": {
     "showing": "Showing {{from}}-{{to}} of {{total}} records",
-    "showingUnknown": "{{count}} records",
     "page": "Page {{page}} of {{pages}}",
     "pageSize": "Rows",
     "first": "First page",
@@ -115,7 +108,6 @@
     "stored": "Stored",
     "requests": "Requests",
     "successRate": "Success rate",
-    "avgDuration": "Avg duration",
     "nodes": "Nodes",
     "nodesAlive": "{{alive}} of {{total}} alive",
     "activity": "API requests over time",
@@ -130,8 +122,6 @@
     "quickSearchHint": "Find objects across every container.",
     "quickExplorer": "Exercise the API",
     "quickExplorerHint": "Run any endpoint without leaving the console.",
-    "noTraffic": "No requests captured yet. Traffic appears here as soon as the node serves it.",
-    "statsUnavailable": "Statistics are unavailable right now.",
     "keysByType": "Keys by type",
     "keysByTypeHint": "Every value type on this node, including the Redis 8 types.",
     "memory": "Memory",
@@ -159,8 +149,7 @@
     "failure": "Failed",
     "total": "Total",
     "avgDuration": "Avg duration",
-    "noData": "No activity in this window.",
-    "bucket": "{{start}} - {{end}}"
+    "noData": "No activity in this window."
   },
   "containers": {
     "title": "Containers",
@@ -179,14 +168,11 @@
     "size": "Size",
     "created": "Created",
     "updated": "Updated",
-    "editTags": "Edit tags",
-    "editTagsTitle": "Edit tags for {{name}}",
     "deleteTitle": "Delete container",
     "deleteConfirm": "Delete container {{name}}? This cannot be undone.",
     "deleteNotEmpty": "{{name}} still holds {{count}} object(s). Deleting it will delete them too.",
     "deleteTypeName": "Type the container name to confirm",
     "empty": "No containers yet.",
-    "emptyHint": "Create one to start storing objects.",
     "browse": "Browse objects",
     "browseUploads": "Browse uploads"
   },
@@ -229,7 +215,6 @@
     "section": "RESP index",
     "label": "RESP database index",
     "hint": "A Redis client that issues SELECT n addresses the container claiming index n instead of the default resp{n}. The index is unique across all containers and must be within the node's Resp.DatabaseCount (16 by default) to be reachable. Choose None to leave this container unavailable over RESP.",
-    "placeholder": "Leave blank for none",
     "notSet": "Not set",
     "conflict": "That index is already in use by another container.",
     "negative": "The RESP database index must be zero or greater.",
@@ -239,7 +224,6 @@
     "label": "Multipart upload expiry (days)",
     "hint": "How long in-progress multipart uploads survive before the janitor reclaims them. Leave blank to inherit the system-wide default.",
     "placeholder": "Inherit system default",
-    "inherit": "Inherit system default",
     "notSet": "Inherit system default",
     "range": "Must be a whole number of days from 1 to 365."
   },
@@ -295,19 +279,16 @@
     "size": "Size",
     "created": "Created",
     "detailTitle": "Object details",
-    "payload": "Payload",
     "downloadPayload": "Download payload",
     "extentId": "Extent",
     "checksum": "SHA-256",
     "noMetadataObject": "This object has no metadata object.",
     "deleteConfirm": "Delete object {{key}}? This cannot be undone.",
     "empty": "This container is empty.",
-    "emptyHint": "Upload an object to get started.",
     "noMatches": "No objects match these filters.",
     "filterPrefix": "Key prefix",
     "filterLabels": "Labels (all must match)",
     "filterTags": "Tags (all must match)",
-    "editMetadata": "Edit metadata",
     "editMetadataTitle": "Edit metadata for {{key}}",
     "editMetadataHint": "Extents are immutable, so this rewrites the object with its existing payload.",
     "pageTitle": "Objects",
@@ -377,10 +358,7 @@
     "containers": "Containers",
     "containersAll": "All containers",
     "caseInsensitive": "Ignore case",
-    "run": "Find",
     "container": "Container",
-    "resultsFor": "{{count}} object(s) matched.",
-    "noMatches": "Nothing matched {{filters}}.",
     "guidance": "Add a key prefix, one or more labels, or tag pairs, then run the search.",
     "openInContainer": "Open in container"
   },
@@ -435,7 +413,6 @@
     "rehydrateMemory": "Rehydration reconciles the database with extent files on disk. A Memory-mode node has neither, so it does not apply here."
   },
   "requests": {
-    "title": "Request History",
     "subtitle": "Every REST request this node served, with full request and response detail.",
     "retained": "Retained requests",
     "failures": "Failures",
@@ -450,8 +427,6 @@
     "outcomeFailure": "Failures (4xx and 5xx)",
     "outcomeSuccess": "Successes",
     "pathContains": "Path contains",
-    "from": "From",
-    "to": "To",
     "when": "When",
     "path": "Path",
     "duration": "Duration",
@@ -459,12 +434,10 @@
     "detailTitle": "Request detail",
     "requestSection": "Request",
     "responseSection": "Response",
-    "metadata": "Metadata",
     "requestHeaders": "Request headers",
     "requestBody": "Request body",
     "responseHeaders": "Response headers",
     "responseBody": "Response body",
-    "rawJson": "Raw JSON",
     "truncated": "Truncated: showing the first {{shown}} of {{total}} bytes.",
     "noBody": "No body captured.",
     "deleteConfirm": "Delete this request record?",
@@ -472,8 +445,7 @@
     "bulkDeleteConfirm": "Delete all {{count}} requests matching {{filters}}?",
     "bulkDeleteAll": "all retained requests",
     "empty": "No requests have been captured yet.",
-    "noMatches": "No requests match these filters.",
-    "disabled": "Request capture is disabled on this node, so no history is retained."
+    "noMatches": "No requests match these filters."
   },
   "observability": {
     "title": "Observability",
@@ -513,7 +485,6 @@
     "title": "API Explorer",
     "subtitle": "Run any endpoint on this node and inspect the exact response.",
     "operations": "Operations",
-    "searchOperations": "Filter operations",
     "pathParams": "Path parameters",
     "queryParams": "Query parameters",
     "headers": "Headers",
@@ -525,16 +496,10 @@
     "responseHeaders": "Headers",
     "responseMetadata": "Metadata",
     "responseTime": "Response time",
-    "timing": "Timing",
-    "snippets": "Code",
     "resolvedUrl": "Resolved URL",
     "selectOperation": "Select an operation to build a request.",
     "specMissing": "This node did not serve an OpenAPI document at /openapi.json, so the explorer cannot list operations.",
     "destructiveConfirm": "This is a destructive operation ({{method}} {{path}}). Run it?",
-    "history": "Recent requests",
-    "historyEmpty": "Requests you run appear here.",
-    "load": "Load",
-    "invalidJson": "The body is not valid JSON.",
     "selectContainer": "Select a container",
     "enterContainer": "Enter a name…",
     "pickContainer": "Choose from list",
@@ -565,11 +530,6 @@
     "uptime": "Uptime",
     "startedAt": "Started",
     "protocols": "Protocol endpoints",
-    "protocolRest": "REST",
-    "protocolS3": "S3",
-    "protocolResp": "Redis RESP",
-    "protocolWebsocket": "WebSockets",
-    "protocolMcp": "MCP",
     "protocolHint": "Ports come from this node's configuration; the console reads the REST endpoint you connected to.",
     "appearance": "Appearance",
     "theme": "Theme",
@@ -703,7 +663,6 @@
     "step3Hint": "Filter across containers by label and tag.",
     "start": "Create a container",
     "dismiss": "Not now",
-    "reopen": "Setup",
     "modeMemoryTitle": "This node runs in Memory mode",
     "modeMemory": "Everything lives in memory: fast, single node, and lost on restart. Good for caches and data you can rebuild.",
     "modeDurableTitle": "This node runs in Durable mode",
@@ -713,11 +672,7 @@
     "stepTypesHint": "Hashes, streams, JSON, sketches, and more, through RESP or the command console."
   },
   "errors": {
-    "loadFailed": "Could not load this view.",
-    "unreachable": "The node is not responding.",
-    "notFound": "Not found.",
-    "conflict": "That conflicts with something that already exists.",
-    "retry": "Try again"
+    "unreachable": "The node is not responding."
   },
   "mode": {
     "bannerTitle": "Memory mode:",
@@ -1341,10 +1296,6 @@
       "showTable": "Show data table",
       "hideTable": "Hide data table",
       "sortBy": "Sort by {{column}}"
-    },
-    "keys": {
-      "binary": "binary",
-      "empty": "empty key"
     },
     "empty": {
       "noDataTitle": "Nothing in this window",
