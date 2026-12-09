@@ -627,6 +627,11 @@ learned route is kept by each replica, not shared: a session that moves to anoth
 binding is shared) when that replica routes it to the same node, which a single node or a session-aware edge
 ensures.
 
+**CORS.** Warden answers `OPTIONS` preflights itself and applies its management port's CORS policy
+(`management.corsOrigins`, read live) to the preflight and to every answer it builds itself: `*` allows any origin,
+a listed origin is echoed back with `Vary: Origin`, and any other origin gets no CORS headers. `MCP-Session-Id` and
+`WWW-Authenticate` are exposed to scripts.
+
 | Code | HTTP | When |
 |---|---|---|
 | `-32001` | 404 | The session is unknown, lapsed, or not yours |
