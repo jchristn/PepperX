@@ -100,9 +100,10 @@ and otherwise renders the PepperX view with that client.
 
 ## Open items
 
-- Object download links in the copied views (`client.objectUrl` in `ObjectsView`, `ObjectModals`,
-  `ObjectValueModal`) are plain URLs with no token, so they answer 401 through Warden. They need a fetch-and-save
-  path or a signed URL from the server.
+- Fixed: object downloads in the copied views (`ObjectsView`, `ObjectModals`, `ObjectValueModal`) were plain links
+  to `client.objectUrl` with no token and answered 401 through Warden (its REST data plane takes `access_token` only
+  on WebSocket upgrades). `WardenDataClient.downloadObject` now fetches the payload with the session headers and
+  saves it from a blob; the views use it when the client has it (`PARITY.md`).
 - The Containers summary cards call `/v1.0/admin/stats`, which Warden denies to tenants (the cards stay empty) and
   which for a system administrator counts the whole node, not the selected tenant.
 - The CLAUDE.md rule from Q5 (mirror every `dashboard/` change or log it in `PARITY.md`) needs the owner.

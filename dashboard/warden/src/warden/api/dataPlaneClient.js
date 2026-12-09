@@ -8,8 +8,29 @@
  * session through the same `auth:unauthorized` event the management client raises.
  */
 
-import ApiClient, { ApiError } from '@utils/api.js';
+import ApiClient, { ApiError, keyQuery } from '@utils/api.js';
+import { downloadBlob } from '@utils/chartExport.js';
+import { resolveKey } from '@utils/keys.js';
 import { UNAUTHORIZED_EVENT } from './transport.js';
+
+/** Characters a file system refuses in a file name (control characters included). */
+// eslint-disable-next-line no-control-regex
+const UNSAFE_FILE_CHARACTERS = /[\\/:*?"<>|\u0000-\u001f]/g;
+
+/**
+ * The file name a downloaded object is saved under: the last segment of a text key, with characters file systems
+ * refuse replaced by `_`, or `object` for a binary, empty, or dots-only key.
+ * @param {string|object|Uint8Array|null} key
+ * @returns {string}
+ */
+export function downloadFileName(key) {
+  const text = resolveKey(key)?.text;
+  if (!text) return 'object';
+  const segment = text.split('/').filter((part) => part.length > 0).pop() || '';
+  const cleaned = segment.replace(UNSAFE_FILE_CHARACTERS, '_').trim();
+  if (cleaned.length === 0 || /^\.+$/.test(cleaned)) return 'object';
+  return cleaned.slice(0, 200);
+}
 
 export default class WardenDataClient extends ApiClient {
   /**
@@ -53,6 +74,24 @@ export default class WardenDataClient extends ApiClient {
       }
       throw error;
     }
+  }
+
+  /**
+   * Download an object's payload through the data plane and save it as a file. A plain link to `objectUrl` carries
+   * no token, and Warden's REST data plane takes credentials only in headers, so the link answers 401; the payload is
+   * fetched with the session headers instead and saved from a blob.
+   * @param {string} container
+   * @param {string|object|Uint8Array} key
+   * @param {Document} [doc]
+   * @returns {Promise<string>} The file name used.
+   */
+  async downloadObject(container, key, doc = document) {
+    const path = `/v1.0/containers/${encodeURIComponent(container)}/object?${keyQuery(key)}`;
+    const response = await this._request('GET', path, { raw: true });
+    const blob = await response.blob();
+    const name = downloadFileName(key);
+    downloadBlob(blob, name, doc);
+    return name;
   }
 
   /** The API Explorer's raw execution, with the same headers unless the caller set its own `Authorization`. */

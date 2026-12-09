@@ -5,7 +5,7 @@
 
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
-import WardenDataClient from '../api/dataPlaneClient.js';
+import WardenDataClient, { downloadFileName } from '../api/dataPlaneClient.js';
 import { UNAUTHORIZED_EVENT } from '../api/transport.js';
 
 const DATA = 'http://127.0.0.1:8000';
@@ -47,5 +47,54 @@ describe('WardenDataClient', () => {
     const error = await new WardenDataClient(DATA, { getToken: () => 'tok' }).serverInfo().catch((caught) => caught);
     expect(error.errorType).toBe('NotSupportedInMode');
     expect(error.message).toBe('Backups are not available in Memory mode.');
+  });
+});
+
+describe('object downloads through the data plane', () => {
+  it('names the file after the last segment of a text key and falls back to object', () => {
+    expect(downloadFileName('reports/2026/summary.pdf')).toBe('summary.pdf');
+    expect(downloadFileName('a:b*c?.txt')).toBe('a_b_c_.txt');
+    expect(downloadFileName('folder/')).toBe('folder');
+    expect(downloadFileName('..')).toBe('object');
+    expect(downloadFileName('')).toBe('object');
+    expect(downloadFileName({ Key: null, KeyBase64: '/w==' })).toBe('object');
+  });
+
+  it('fetches the payload with the session headers and saves it from a blob', async () => {
+    const blob = new Blob(['hello']);
+    const fetchMock = vi.fn(async () => ({ ok: true, status: 200, headers: { get: () => null }, blob: async () => blob }));
+    vi.stubGlobal('fetch', fetchMock);
+    // jsdom has no object URLs.
+    const createObjectURL = vi.fn(() => 'blob:download');
+    const revokeObjectURL = vi.fn();
+    URL.createObjectURL = createObjectURL;
+    URL.revokeObjectURL = revokeObjectURL;
+    const clicked = [];
+    const click = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(function record() {
+      clicked.push({ href: this.getAttribute('href'), download: this.download });
+    });
+    const client = new WardenDataClient(DATA, { getToken: () => 'tok', getTenantId: () => 'ten_acme' });
+    const name = await client.downloadObject('media', 'docs/a b.txt');
+    click.mockRestore();
+    const [url, init] = fetchMock.mock.calls[0];
+    expect(url).toBe(`${DATA}/v1.0/containers/media/object?key=docs%2Fa%20b.txt`);
+    expect(init.method).toBe('GET');
+    expect(init.headers.Authorization).toBe('Bearer tok');
+    expect(init.headers['x-tenant-guid']).toBe('ten_acme');
+    expect(name).toBe('a b.txt');
+    expect(createObjectURL).toHaveBeenCalledWith(blob);
+    expect(clicked).toEqual([{ href: 'blob:download', download: 'a b.txt' }]);
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    expect(revokeObjectURL).toHaveBeenCalledWith('blob:download');
+    delete URL.createObjectURL;
+    delete URL.revokeObjectURL;
+  });
+
+  it('raises the refusal instead of saving an error page', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => reply(403, { error: 'AccessDenied', message: 'Not permitted.' })));
+    const client = new WardenDataClient(DATA, { getToken: () => 'tok' });
+    const error = await client.downloadObject('media', 'k').catch((caught) => caught);
+    expect(error.status).toBe(403);
+    expect(error.message).toBe('Not permitted.');
   });
 });
