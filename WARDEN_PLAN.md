@@ -65,14 +65,14 @@ Version numbers are not changed as part of any item ([W23](#w23-release)).
 | W5 | Authorization (RBAC) | W3 | Done |
 | W6 | Accounting: audit, request history, metrics | W2, SB-E6 | Done |
 | W7 | Container namespace: frontend and backend containers | W5, P2, SB-E3 | Done |
-| W8 | REST data plane | W4, W5, W7, P3, P5, SB-E3, SB-E4, SB-E5 | In progress |
+| W8 | REST data plane | W4, W5, W7, P3, P5, SB-E3, SB-E4, SB-E5 | Done |
 | W9 | S3 data plane | W4, W5, W7, SB-E3, SB-E5 | In progress |
-| W10 | MCP over HTTP data plane | W8, SB-E4, SB-E5 | Not started |
-| W11 | WebSocket data plane | W8, SB-E7 | Not started |
+| W10 | MCP over HTTP data plane | W8, SB-E4, SB-E5 | In progress |
+| W11 | WebSocket data plane | W8, SB-E7 | In progress |
 | W12 | RESP data plane | W4, W5, W7, P1, P3, P4, SB-E6, SB-E8, SB-E9 | In progress |
 | W13 | MCP over TCP data plane | W10, SB-E8, SB-E9 | Not started |
 | W14 | Embedded Switchboard host and high availability | W1, SB-E1, SB-E2, SB-E9, SB-E10 | In progress |
-| W15 | Management REST API and OpenAPI | W3, W4, W5, W6, W7, W14 | In progress |
+| W15 | Management REST API and OpenAPI | W3, W4, W5, W6, W7, W14 | Done |
 | W16 | Warden dashboard | W15 | In progress |
 | W17 | Docker deployment, factory reset, and observability | W14, W15, W16 | In progress |
 | W18 | SDKs | W15 | In progress |
@@ -88,7 +88,7 @@ Version numbers are not changed as part of any item ([W23](#w23-release)).
 | PF4 | Performance: memory footprint | PF1 | Not started |
 | PF5 | Performance: shared read locks | | In progress |
 | PF6 | Performance: full-text search | | In progress |
-| PF7 | Performance: aggregation tail | | In progress |
+| PF7 | Performance: aggregation tail | | Done |
 | PF8 | Performance: hybrid search pre-filter | | In progress |
 | PF9 | Performance: eviction accounting | | Done |
 | PF10 | Performance: Durable string write path | PF0 | Not started |
@@ -1694,8 +1694,11 @@ Log:
 
 Status: Not started · Depends on: none
 
-- [ ] PF7.1 Load only the fields the pipeline references (`GROUPBY`, `LOAD`, `APPLY`, `FILTER`, `SORTBY`).
-- [ ] PF7.2 Evaluate running long commands off the read loop so they do not delay other connections.
+- [x] PF7.1 (claude, 2026-12-09) Load only the fields the pipeline references (`GROUPBY`, `LOAD`, `APPLY`, `FILTER`, `SORTBY`).
+- [x] PF7.2 Evaluate running long commands off the read loop so they do not delay other connections.
+      Evaluated 2026-12-09: the delay comes from GC pauses and CPU saturation, not the read loop; a concurrency cap
+      cut PING p99 to under 1 ms but aggregate throughput 15 to 30%. Decided by the user: no cap; keep cutting
+      per-query allocation instead.
 
 Acceptance criteria: `ft-aggregate` p99 under 25 ms (138 ms in R1).
 
