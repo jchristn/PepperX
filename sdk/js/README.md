@@ -14,7 +14,8 @@ Every method returns a typed object. Server errors throw `PepperXError` (or a su
 branch on values rather than parsing message text.
 
 PepperX is unauthenticated by design. It is backend infrastructure, and access control belongs to
-the application in front of it. There are no credentials to configure.
+the application in front of it. Against a bare node there are no credentials to configure; to reach
+PepperX through PepperX.Warden, see [Authenticating through Warden](#authenticating-through-warden).
 
 ## Install
 
@@ -537,6 +538,34 @@ does not know read as `null`. The settings block is `ServerSettings.analytics`, 
 const updated = await client.updateSettings({ analyticsCaptureKeys: false });
 console.log(updated.appliedLive); // ['Analytics.CaptureKeys']
 ```
+
+## Authenticating through Warden
+
+PepperX.Warden adds authentication, roles, and tenants in front of PepperX. Authentication is off by
+default; pass `auth` to turn it on:
+
+```ts
+// A user session: signs in with POST /v1.0/token and refreshes before the token expires.
+const client = new PepperXClient('http://127.0.0.1:8000', {
+  auth: { email: 'ada@example.com', password, tenantId },
+});
+
+// Other modes.
+{ token, tenantId }                                  // fixed bearer token (useXTokenHeader for x-token)
+{ accessKey, secretKey, exchange: true }             // credential exchanged for a session
+{ accessKey, secretKey, tenantId }                   // x-access-key and x-secret-key
+{ accessKey, secretKey, tenantId, sign: true }       // HMAC-SHA256 signed requests
+
+// The WebSocket client can share the REST client's session. With `ws`, credentials travel as
+// upgrade headers; in a browser set tokenInQuery to send the token as access_token instead.
+const ws = new PepperXWebsocketClient('ws://127.0.0.1:8002/', { WebSocketImpl: WebSocket, auth: client.authenticator! });
+```
+
+`tenantId` is sent as `x-tenant-guid`. Token helpers call Warden's token routes directly:
+`issueToken`, `issueCredentialToken`, `refreshToken`, `revokeToken`, `validateToken`,
+`tokenDetails`, `whoAmI`, and `logout`. `signatureHeaders` and `canonicalForUrl` expose the signing
+function on its own; it matches Warden's signer byte for byte (checked against
+`sdk/fixtures/auth/signing-vectors.json`, which Warden's test suite generates).
 
 ## Other protocols
 

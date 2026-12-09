@@ -41,6 +41,7 @@ import {
   type AnalyticsSlowRequestPage,
   type AnalyticsTopKeysResponse,
 } from './analytics.js';
+import { PepperXAuthenticator, type PepperXAuthOptions } from './auth.js';
 import { PepperXDataTypeClient } from './datatypes.js';
 import { PepperXError, createPepperXError } from './errors.js';
 import { keyToBytes, keyToWire, readKey, type ObjectKey } from './keys.js';
@@ -120,8 +121,22 @@ export interface WebSocketLike {
 export interface PepperXWebsocketClientOptions {
   /** How long an operation waits for its correlated response, in milliseconds. Default 100000. */
   timeoutMs?: number;
-  /** WebSocket constructor, for environments without a global one (for example Node with `ws`). */
-  WebSocketImpl?: new (url: string) => WebSocketLike;
+  /**
+   * WebSocket constructor, for environments without a global one (for example Node with `ws`). With `auth`, the
+   * credentials are passed as `new WebSocketImpl(url, undefined, { headers })`, which `ws` accepts.
+   */
+  WebSocketImpl?: new (url: string, ...args: any[]) => WebSocketLike;
+  /**
+   * Authentication for PepperX.Warden: options, or an authenticator shared with a REST client (so both use one
+   * session). Omit it (the default) for a bare PepperX node. A session needs `tokenBaseUrl` (Warden's REST data port)
+   * unless the authenticator came from a REST client.
+   */
+  auth?: PepperXAuthOptions | PepperXAuthenticator;
+  /**
+   * Send a session or bearer token as the `access_token` query parameter instead of headers, for browsers, whose
+   * WebSocket cannot set headers. Default false. Other modes always use headers.
+   */
+  tokenInQuery?: boolean;
 }
 
 interface ResponseEnvelope {
@@ -156,8 +171,12 @@ export class PepperXWebsocketClient extends PepperXDataTypeClient {
   /** WebSocket URL of the target node. */
   readonly url: string;
 
+  /** The authenticator applied to the upgrade request, or null when the client sends no credentials. */
+  readonly authenticator: PepperXAuthenticator | null;
+
   private readonly timeoutMs: number;
-  private readonly WebSocketImpl: new (url: string) => WebSocketLike;
+  private readonly tokenInQuery: boolean;
+  private readonly WebSocketImpl: new (url: string, ...args: any[]) => WebSocketLike;
   private readonly pending = new Map<
     string,
     { resolve: (value: ResponseEnvelope) => void; reject: (reason: unknown) => void; timer: ReturnType<typeof setTimeout> }
@@ -183,6 +202,15 @@ export class PepperXWebsocketClient extends PepperXDataTypeClient {
       throw new Error('No WebSocket implementation is available; pass one via options.WebSocketImpl.');
     }
     this.WebSocketImpl = impl;
+    this.tokenInQuery = options.tokenInQuery ?? false;
+    if (options.auth instanceof PepperXAuthenticator) {
+      this.authenticator = options.auth;
+    } else if (options.auth) {
+      const authenticator = new PepperXAuthenticator(options.auth);
+      this.authenticator = authenticator.mode === 'none' ? null : authenticator;
+    } else {
+      this.authenticator = null;
+    }
   }
 
   /** Whether the client currently holds an open connection. */
@@ -194,8 +222,21 @@ export class PepperXWebsocketClient extends PepperXDataTypeClient {
   async connect(): Promise<void> {
     if (this.socket) return;
 
+    let url = this.url;
+    let headers: Record<string, string> | null = null;
+    if (this.authenticator) {
+      const mode = this.authenticator.mode;
+      if (this.tokenInQuery && (mode === 'bearerToken' || mode === 'sessionToken')) {
+        const token = await this.authenticator.getToken();
+        if (token) url += (url.includes('?') ? '&' : '?') + 'access_token=' + encodeURIComponent(token);
+      } else {
+        // The upgrade is an HTTP GET without a body for the same path, query, and host; signing it covers those.
+        headers = await this.authenticator.headersFor('GET', url.replace(/^ws/i, 'http'));
+      }
+    }
+
     await new Promise<void>((resolve, reject) => {
-      const socket = new this.WebSocketImpl(this.url);
+      const socket = headers ? new this.WebSocketImpl(url, undefined, { headers }) : new this.WebSocketImpl(url);
 
       socket.addEventListener('open', () => {
         this.socket = socket;

@@ -2,7 +2,8 @@
  * PepperX client SDK.
  *
  * A typed TypeScript client for PepperX, a high-performance key-value store with rich metadata and
- * native Redis data types. PepperX is unauthenticated by design, so no credentials are required.
+ * native Redis data types. PepperX is unauthenticated by design, so a bare node needs no credentials; pass `auth`
+ * to reach it through PepperX.Warden.
  *
  * @example
  * ```ts
@@ -15,6 +16,23 @@
  * ```
  */
 
+export {
+  EMPTY_SHA256,
+  PepperXAuthenticator,
+  UNSIGNED_PAYLOAD,
+  bodySha256,
+  canonicalForUrl,
+  canonicalString,
+  formatSigningDate,
+  hostWithoutPort,
+  newNonce,
+  parseSigningQuery,
+  rfc3986,
+  sha256Hex,
+  signCanonical,
+  signatureHeaders,
+} from './auth.js';
+export type { PepperXAuthMode, PepperXAuthOptions, SignatureInput, TokenDetails, TokenPermission, TokenResult } from './auth.js';
 export { PepperXClient, isEnvelope } from './client.js';
 export type { ObjectPayload, PepperXClientOptions, WriteValueOptions } from './client.js';
 export { PepperXDataTypeClient } from './datatypes.js';

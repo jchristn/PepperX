@@ -1,8 +1,19 @@
 /**
  * Typed REST client for PepperX, built on the platform `fetch` API.
  *
- * PepperX is unauthenticated by design, so there are no credentials to configure.
+ * PepperX is unauthenticated by design, so a bare node needs no credentials. To reach PepperX through PepperX.Warden,
+ * pass `auth` (see {@link PepperXAuthOptions}).
  */
+
+import {
+  PepperXAuthenticator,
+  TokenRoutes,
+  throwForResponse,
+  toTokenDetails,
+  type PepperXAuthOptions,
+  type TokenDetails,
+  type TokenResult,
+} from './auth.js';
 
 import {
   breakdownRequest,
@@ -41,7 +52,6 @@ import {
   type AnalyticsTopKeysResponse,
 } from './analytics.js';
 import { PepperXDataTypeClient } from './datatypes.js';
-import { createPepperXError } from './errors.js';
 import { keyToBytes, keyToQuery, type ObjectKey } from './keys.js';
 import {
   toBackup,
@@ -114,6 +124,11 @@ export interface PepperXClientOptions {
   timeoutMs?: number;
   /** Custom fetch implementation, for environments without a global one. */
   fetch?: typeof globalThis.fetch;
+  /**
+   * Authentication for PepperX.Warden: options, or an authenticator shared with another client. Omit it (the default)
+   * for a bare PepperX node.
+   */
+  auth?: PepperXAuthOptions | PepperXAuthenticator;
 }
 
 /** Write options for a structured value (the content type is always the envelope type). */
@@ -179,6 +194,9 @@ export class PepperXClient extends PepperXDataTypeClient {
   /** Base URL of the target node. */
   readonly baseUrl: string;
 
+  /** The authenticator applied to every request, or null when the client sends no credentials. */
+  readonly authenticator: PepperXAuthenticator | null;
+
   private readonly timeoutMs: number;
   private readonly fetchImpl: typeof globalThis.fetch;
 
@@ -194,6 +212,61 @@ export class PepperXClient extends PepperXDataTypeClient {
     const impl = options.fetch ?? globalThis.fetch;
     if (!impl) throw new Error('No fetch implementation is available; pass one via options.fetch.');
     this.fetchImpl = impl.bind(globalThis);
+    if (options.auth instanceof PepperXAuthenticator) {
+      this.authenticator = options.auth;
+    } else if (options.auth) {
+      const authenticator = new PepperXAuthenticator(options.auth, { fetch: this.fetchImpl, tokenBaseUrl: this.baseUrl });
+      this.authenticator = authenticator.mode === 'none' ? null : authenticator;
+    } else {
+      this.authenticator = null;
+    }
+  }
+
+  // --------------------------------------------------------------------- tokens
+
+  /**
+   * Issue a session token with an email and password (`POST /v1.0/token` on Warden). Pass the tenant for a user;
+   * omit it for an administrator.
+   */
+  issueToken(email: string, password: string, tenantId?: string): Promise<TokenResult> {
+    return this.tokenRoutes().issueWithPassword(email, password, tenantId);
+  }
+
+  /** Exchange a `SessionExchange` or `Hybrid` credential's keys for a session token (`POST /v1.0/token`). */
+  issueCredentialToken(accessKey: string, secretKey: string, tenantId?: string): Promise<TokenResult> {
+    return this.tokenRoutes().issueWithKeys(accessKey, secretKey, tenantId);
+  }
+
+  /** Refresh a session token (`POST /v1.0/token/refresh`); the old token stops working. */
+  refreshToken(token: string): Promise<TokenResult> {
+    return this.tokenRoutes().refresh(token);
+  }
+
+  /** Revoke a session token's session (`DELETE /v1.0/token`). */
+  revokeToken(token: string): Promise<void> {
+    return this.tokenRoutes().revoke(token);
+  }
+
+  /** Check a session token (`GET /v1.0/token`): true when valid, false on 401. */
+  validateToken(token: string): Promise<boolean> {
+    return this.tokenRoutes().validate(token);
+  }
+
+  /** Describe a session token's principal, tenant, and expiry (`GET /v1.0/token/details`). */
+  tokenDetails(token: string): Promise<TokenDetails> {
+    return this.tokenRoutes().details(token);
+  }
+
+  /** Describe the caller as this client authenticates, with roles and effective grants (`GET /v1.0/whoami`). */
+  async whoAmI(): Promise<TokenDetails> {
+    const response = await this.send('GET', '/v1.0/whoami');
+    await this.throwIfError(response);
+    return toTokenDetails(await response.json());
+  }
+
+  /** Revoke this client's managed session, if any, and forget its token. */
+  async logout(): Promise<void> {
+    if (this.authenticator) await this.authenticator.signOut();
   }
 
   // --------------------------------------------------------------------- health
@@ -758,6 +831,14 @@ export class PepperXClient extends PepperXDataTypeClient {
       body = JSON.stringify(options.json);
     }
 
+    const url = this.baseUrl + path;
+    let sentToken: string | null = null;
+    if (this.authenticator) {
+      const auth = await this.authenticator.headersFor(method, url, body);
+      Object.assign(headers, auth);
+      sentToken = auth['x-token'] ?? (auth['Authorization']?.startsWith('Bearer ') ? auth['Authorization'].slice(7) : null);
+    }
+
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), this.timeoutMs);
 
@@ -767,29 +848,19 @@ export class PepperXClient extends PepperXDataTypeClient {
         // Streaming request bodies require half-duplex mode in undici-based runtimes.
         (init as RequestInit & { duplex?: string }).duplex = 'half';
       }
-      return await this.fetchImpl(this.baseUrl + path, init);
+      const response = await this.fetchImpl(url, init);
+      if (response.status === 401 && this.authenticator) this.authenticator.invalidate(sentToken);
+      return response;
     } finally {
       clearTimeout(timer);
     }
   }
 
+  private tokenRoutes(): TokenRoutes {
+    return new TokenRoutes(this.baseUrl, this.fetchImpl);
+  }
+
   private async throwIfError(response: Response): Promise<void> {
-    if (response.ok) return;
-
-    const body = await response.text().catch(() => '');
-    let errorType = 'InternalError';
-    let message = `Request failed with status ${response.status}.`;
-
-    if (body) {
-      try {
-        const parsed = JSON.parse(body);
-        if (parsed?.Error) errorType = String(parsed.Error);
-        if (parsed?.Message) message = parsed.Message;
-      } catch {
-        // Not a typed error payload; keep the status-derived message.
-      }
-    }
-
-    throw createPepperXError(errorType, response.status, message, body || null);
+    await throwForResponse(response);
   }
 }
