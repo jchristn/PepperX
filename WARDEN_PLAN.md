@@ -68,14 +68,14 @@ Version numbers are not changed as part of any item ([W23](#w23-release)).
 | W8 | REST data plane | W4, W5, W7, P3, P5, SB-E3, SB-E4, SB-E5 | Done |
 | W9 | S3 data plane | W4, W5, W7, SB-E3, SB-E5 | In progress |
 | W10 | MCP over HTTP data plane | W8, SB-E4, SB-E5 | In progress |
-| W11 | WebSocket data plane | W8, SB-E7 | In progress |
+| W11 | WebSocket data plane | W8, SB-E7 | Done |
 | W12 | RESP data plane | W4, W5, W7, P1, P3, P4, SB-E6, SB-E8, SB-E9 | In progress |
-| W13 | MCP over TCP data plane | W10, SB-E8, SB-E9 | In progress |
+| W13 | MCP over TCP data plane | W10, SB-E8, SB-E9 | Done |
 | W14 | Embedded Switchboard host and high availability | W1, SB-E1, SB-E2, SB-E9, SB-E10 | In progress |
 | W15 | Management REST API and OpenAPI | W3, W4, W5, W6, W7, W14 | Done |
 | W16 | Warden dashboard | W15 | In progress |
 | W17 | Docker deployment, factory reset, and observability | W14, W15, W16 | In progress |
-| W18 | SDKs | W15 | In progress |
+| W18 | SDKs | W15 | Done |
 | W19 | Benchmarks | W17, SB-E12 | Not started |
 | W20 | Documentation and Postman | all W items | In progress |
 | W21 | Test coverage gates and CI | W8 to W13 | In progress |
@@ -1153,19 +1153,19 @@ Log:
 
 Status: Not started · Depends on: W8, SB-E4, SB-E5
 
-- [ ] W10.1 Buffer JSON-RPC bodies on `/mcp` and `/rpc`; authenticate on every request (bearer token or access key);
+- [x] W10.1 Buffer JSON-RPC bodies on `/mcp` and `/rpc`; authenticate on every request (bearer token or access key);
       bind `MCP-Session-Id` to the principal and tenant in `mcpsessions` at `initialize`; refuse a session ID presented
       by another principal (404).
-- [ ] W10.2 Classify `tools/call` by tool name (`pepperx_container_*`, `pepperx_object_*`, `pepperx_search`,
+- [x] W10.2 Classify `tools/call` by tool name (`pepperx_container_*`, `pepperx_object_*`, `pepperx_search`,
       `pepperx_command`, `pepperx_transaction`, `pepperx_stats`, `pepperx_nodes`, `pepperx_memory_*`,
       `pepperx_analytics`, `pepperx_backup_*`); rewrite `container` arguments; fill and intersect `pepperx_search`
       containers as in W8.3.
-- [ ] W10.3 Rewrite tool results (buffered) and `/events` server-sent events (SB-E5 `EventStream`), dropping events for
+- [x] W10.3 Rewrite tool results (buffered) and `/events` server-sent events (SB-E5 `EventStream`), dropping events for
       containers the principal cannot read.
-- [ ] W10.4 `tools/list` returns only the tools the principal could ever call.
+- [x] W10.4 `tools/list` returns only the tools the principal could ever call.
 - [ ] W10.5 Learned affinity on `MCP-Session-Id` uses the shared state store so either replica routes a session to its
       node.
-- [ ] W10.6 Tests with the MCP client in `tests/McpClientTest` and a session that moves between replicas.
+- [x] W10.6 Tests with the MCP client in `tests/McpClientTest` and a session that moves between replicas.
 
 Acceptance criteria: an MCP client works through the edge and either Warden replica, and cannot use another
 principal's session ID.
@@ -1176,20 +1176,20 @@ Log:
 
 Status: Not started · Depends on: W8, SB-E7
 
-- [ ] W11.1 Authenticate at upgrade in the decision hook (the interceptor factory runs only after the origin's `101`):
+- [x] W11.1 Authenticate at upgrade in the decision hook (the interceptor factory runs only after the origin's `101`):
       bearer header, or for browsers the `access_token` query parameter (redacted in every log and history entry);
       the principal travels to the interceptor in `State`. Alternatively the upgrade is let through unauthenticated
       and the interceptor requires the first message `{"Operation":"Authenticate","Token":...}` within 5 seconds,
       closing otherwise. `Hooks.WebSocketMaxMessageBytes` is set to PepperX's largest WebSocket message, so object
       writes are not closed with 1009.
-- [ ] W11.2 Interceptor per connection: classify each envelope by `WsOperationEnum`; rewrite `Container`; deny with an
+- [x] W11.2 Interceptor per connection: classify each envelope by `WsOperationEnum`; rewrite `Container`; deny with an
       error envelope carrying the request ID; `Subscribe` with no containers becomes the readable set at subscribe
       time (documented as a snapshot).
-- [ ] W11.3 Outbound: rewrite container names in replies and events; drop events for containers the principal cannot
+- [x] W11.3 Outbound: rewrite container names in replies and events; drop events for containers the principal cannot
       read.
-- [ ] W11.4 Close with 4401 when the session expires or is revoked (W5.8), and with 4403 after repeated denials if
+- [x] W11.4 Close with 4401 when the session expires or is revoked (W5.8), and with 4403 after repeated denials if
       `DataPlane.WebSockets.CloseAfterDenials` is set.
-- [ ] W11.5 Tests with `tests/WebsocketClientTest` and the JS SDK's WebSocket client.
+- [x] W11.5 Tests with `tests/WebsocketClientTest` and the JS SDK's WebSocket client.
 
 Acceptance criteria: a subscriber in tenant A never receives an event for tenant B's containers, including containers
 with the same frontend name.
@@ -1238,10 +1238,10 @@ Log:
 
 Status: Not started · Depends on: W10, SB-E8, SB-E9
 
-- [ ] W13.1 `McpTcpSessionHandler`: `Content-Length` framing; the first request must be `warden/authenticate` (Q7);
+- [x] W13.1 `McpTcpSessionHandler`: `Content-Length` framing; the first request must be `warden/authenticate` (Q7);
       then the W10 classifier and rewrites apply message by message.
-- [ ] W13.2 Revocation closes the connection after a JSON-RPC error.
-- [ ] W13.3 Tests with `tests/McpClientTest` in TCP mode.
+- [x] W13.2 Revocation closes the connection after a JSON-RPC error.
+- [x] W13.3 Tests with `tests/McpClientTest` in TCP mode.
 
 Acceptance criteria: MCP over TCP clients authenticate and are confined to their tenant exactly as over HTTP.
 
@@ -1269,11 +1269,11 @@ Status: In progress · Depends on: W1, SB-E1, SB-E2, SB-E9, SB-E10
 - [x] W14.4 (claude, 2026-12-09) Shared state store: the reserved container `wx-system-state` on the nodes over RESP, reached directly, for
       rate limits, learned affinity, and the `wx.authz` pub/sub channel; an in-memory fallback with a degraded
       readiness flag when it is unreachable.
-- [ ] W14.5 Proxy status through W15: nodes and instances with health, drain state, in-flight requests, and TCP
+- [x] W14.5 Proxy status through W15: nodes and instances with health, drain state, in-flight requests, and TCP
       connections (SB-E10); drain and undrain for system administrators. An origin drain does not close intercepted
       WebSocket connections, so draining a node also closes them, after the drain deadline, with
       `GetWebSocketConnections` and `CloseAsync` (1001), and clients reconnect to the other node.
-- [ ] W14.6 Rolling restarts: `docker/warden/rolling-restart.sh` drains each node through Warden's API and each Warden
+- [x] W14.6 Rolling restarts: `docker/warden/rolling-restart.sh` drains each node through Warden's API and each Warden
       replica through the edge's management API, one at a time.
 - [ ] W14.7 Failover tests in compose (W17.8): stop a node under mixed load; stop a Warden replica under mixed load;
       stop the shared state container's node; restart PostgreSQL.
@@ -1473,13 +1473,13 @@ Log:
 
 Status: Not started · Depends on: W15
 
-- [ ] W18.1 C#, JS, and Python SDKs (`sdk/csharp`, `sdk/js`, `sdk/python`) gain authentication options for the data
+- [x] W18.1 C#, JS, and Python SDKs (`sdk/csharp`, `sdk/js`, `sdk/python`) gain authentication options for the data
       plane: bearer token, access and secret key, signed requests (W4.7), and token acquisition and refresh.
-- [ ] W18.2 Each SDK gains a Warden management client covering every W15 route, with paging helpers for
+- [x] W18.2 Each SDK gains a Warden management client covering every W15 route, with paging helpers for
       `EnumerationResult`.
-- [ ] W18.3 Each SDK's test harness runs against a Warden started by the harness (or the compose stack), on
+- [x] W18.3 Each SDK's test harness runs against a Warden started by the harness (or the compose stack), on
       `127.0.0.1`, and CI runs them.
-- [ ] W18.4 SDK READMEs updated.
+- [x] W18.4 SDK READMEs updated.
 
 Acceptance criteria: each SDK's harness creates a tenant, a user, a credential, and a container, and uses the
 credential on every protocol the SDK supports.
@@ -1508,13 +1508,13 @@ Log:
 
 Status: Not started · Depends on: all W items
 
-- [ ] W20.1 `docs/WARDEN.md`: what Warden is, the topology, the request flow, frontend and backend containers, the
+- [x] W20.1 `docs/WARDEN.md`: what Warden is, the topology, the request flow, frontend and backend containers, the
       identity model, roles and permissions, every authentication scheme by protocol, HA and failover, operations.
-- [ ] W20.2 `docs/WARDEN_REST_API.md`: every management endpoint with method, path, parameters, bodies, status codes,
+- [x] W20.2 `docs/WARDEN_REST_API.md`: every management endpoint with method, path, parameters, bodies, status codes,
       authentication, and examples, with `EnumerationQuery` and `EnumerationResult<T>` documented.
 - [ ] W20.3 "Through Warden" sections in `REST_API.md`, `S3_API.md`, `WEBSOCKETS_API.md`, `MCP_API.md`,
       `RESP_API.md`; `HIGH_AVAILABILITY.md` and `OPERATIONS.md` updated.
-- [ ] W20.4 `postman/PepperX.Warden.postman_collection.json` and an environment file: folders by resource, collection,
+- [x] W20.4 `postman/PepperX.Warden.postman_collection.json` and an environment file: folders by resource, collection,
       folder, and request descriptions, variables for every URL, port, and credential, paging requests with `skip` and
       `continuationToken`.
 - [ ] W20.5 `README.md` (Warden section, `AOT support`), `docs/DOCKERHUB_README.md` for the Warden image, `CHANGELOG.md`,
@@ -1530,17 +1530,17 @@ Log:
 
 Status: Not started · Depends on: W8 to W13
 
-- [ ] W21.1 Coverage test: start PepperX in process, read its `/openapi.json`, `WsOperationEnum`, MCP `tools/list`, and
+- [x] W21.1 Coverage test: start PepperX in process, read its `/openapi.json`, `WsOperationEnum`, MCP `tools/list`, and
       the P3 catalog, and fail if any route, operation, tool, or command has no row in the operation scope map.
-- [ ] W21.2 Integration harness in `Test.Shared`: an in-process Warden with two PepperX nodes on PostgreSQL, using real
+- [x] W21.2 Integration harness in `Test.Shared`: an in-process Warden with two PepperX nodes on PostgreSQL, using real
       clients (StackExchange.Redis, AWSSDK.S3, `ClientWebSocket`, an MCP client, `HttpClient`).
-- [ ] W21.3 Tenant breach suite: for every protocol, tenant A tries tenant B's container names, backend names, IDs,
+- [x] W21.3 Tenant breach suite: for every protocol, tenant A tries tenant B's container names, backend names, IDs,
       sessions, MCP session IDs, channels, backups, and admin routes; a viewer tries every write; a resource-scoped
       editor tries other containers; a credential tries to exceed its owner. Every attempt must fail and be audited.
-- [ ] W21.4 `.github/workflows/tests.yaml`: build Warden, run the suites, run the provider matrix job (MySQL 8.4,
+- [x] W21.4 `.github/workflows/tests.yaml`: build Warden, run the suites, run the provider matrix job (MySQL 8.4,
       PostgreSQL 16, SQL Server 2022 service containers, password `Test_Passw0rd`), run the dashboard tests, run the
       SDK harnesses. No filters, no `continue-on-error`.
-- [ ] W21.5 `docker/compose.test.yaml` gains MySQL and SQL Server for local provider runs.
+- [x] W21.5 `docker/compose.test.yaml` gains MySQL and SQL Server for local provider runs.
 
 Acceptance criteria: CI is green with every Warden suite, the provider matrix, the dashboard tests, and the SDK
 harnesses.
@@ -1872,3 +1872,12 @@ Record each departure here with the item ID, the date, and the reason.
   refused, and the admin API key is not accepted.
 - W10.5 and the streamed MCP reply (502): both need Switchboard changes, planned in
   `~/Code/Switchboard/IMPROVEMENTS_FROM_PEPPERX_WARDEN.md` for another agent to implement.
+- W21.2 and W21.3, 2026-12-09: macOS cannot bind a second loopback address and Warden reaches nodes through one
+  hostname, so the harness runs one node behind Warden with a second on standby and tests failover by restarting Warden
+  against it. A tenant admin who selects another tenant's container name in RESP gets a new, empty container of their
+  own (checked to be distinct and empty); RESP channel isolation is by per-tenant prefix rather than refusal. The breach
+  suite found that refusals answered 404 (to hide existence) were not audited; they are now recorded as authorization
+  denials with status 404 on every protocol. W21.4's provider and SDK jobs have not run in CI yet (nothing is pushed).
+- Error codes, 2026-12-09: every 401 now carries `NotAuthorized`, replacing the data plane's `AuthorizationDenied` for
+  missing credentials and the undocumented `AuthenticationFailed`. All JSON enums are camelCase and permissions read
+  `resourceType:operationType`.
