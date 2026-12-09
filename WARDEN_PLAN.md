@@ -54,8 +54,8 @@ Version numbers are not changed as part of any item ([W23](#w23-release)).
 | W0 | Dependency gate: Switchboard enhancements | SB-E13 (Done: 7.1.0) | Done |
 | P1 | PepperX: select a RESP container by name | | Done |
 | P2 | PepperX: container enumeration by name list | | Done |
-| P3 | PepperX: public command catalog in PepperX.Core | | Not started |
-| P4 | PepperX: RESP wire parser reusable from PepperX.Core | | Not started |
+| P3 | PepperX: public command catalog in PepperX.Core | | Done |
+| P4 | PepperX: RESP wire parser reusable from PepperX.Core | | In progress |
 | P5 | PepperX: container filters on analytics, backups, and request history | | Done |
 | P6 | PepperX: trusted forwarded client address on HTTP surfaces | | Done |
 | W1 | Projects, settings, host, and logging | W0 | In progress |
@@ -485,32 +485,60 @@ Log:
 
 ### P3. PepperX: public command catalog in PepperX.Core
 
-Status: Not started · Depends on: none
+Status: Done · Depends on: none
 
-- [ ] P3.1 Add `PepperX.Core.DataTypes.DataTypeCommandCatalog` with `TryGet(string name, out DataTypeCommandSpec?)`
+- [x] P3.1 (claude, 2026-12-09) Add `PepperX.Core.DataTypes.DataTypeCommandCatalog` with `TryGet(string name, out DataTypeCommandSpec?)`
       and `All`, covering every data-type command spec in Core.
-- [ ] P3.2 Move the metadata (name, arity, flags, key positions) of server and connection commands (`PING`, `SELECT`,
+- [x] P3.2 (claude, 2026-12-09) Move the metadata (name, arity, flags, key positions) of server and connection commands (`PING`, `SELECT`,
       `CLIENT`, `CONFIG`, `INFO`, `FLUSHALL`, pub/sub, `MULTI`, and the rest in `RespCommandTable`) into Core so the
       catalog is complete. The handlers stay in PepperX.Server.
-- [ ] P3.3 A test asserts the catalog and the RESP command table list the same commands.
+- [x] P3.3 (claude, 2026-12-09) A test asserts the catalog and the RESP command table list the same commands.
 
 Acceptance criteria: Warden classifies every command PepperX accepts from the catalog alone.
 
 Log:
 
+- 2026-12-09: Connection and server commands have no `DataTypeCommandSpec`, so the complete catalog answers with
+  `RespCommandSpec` (now `PepperX.Core.Resp`): `DataTypeCommandCatalog.TryGet(string | ReadOnlySpan<byte>, out
+  RespCommandSpec?)`, `TryResolve(command, subcommand, ...)` (so `CLIENT LIST` resolves to `client|list`), `All`,
+  `AllWithSubcommands`, and `Table`. P3.2 moved the whole table builder (`RespCommandTable`, `RespCommandSpec`,
+  `RespKeySpec`, the pinned Redis `COMMAND INFO` and `COMMAND DOCS` captures) plus the name list
+  `RespServerCommandNames`; arity, flags, key specs, and ACL categories still come from the Redis capture.
+  `RespCommandSpec.CommandFlags` carries the data-type flags (with `ContainerWide`) for data-type commands and Redis's
+  flags mapped onto `DataTypeCommandFlagsEnum` for server commands.
+- Merge with P1: `PEPPERX.SELECT`'s metadata (`RespExtensionCommand`) moved into Core with the table, and the
+  catalog's table includes it, so `SameAsRespTable` (catalog against a live node's `COMMAND LIST`) holds.
+- For W5.6: container commands (`OBJECT`, `MEMORY`, `XGROUP`, `XINFO`, `FT.CONFIG`, `FT.CURSOR`) classify by
+  subcommand through `TryResolve`; their parent entries carry neither `Write` nor `ReadOnly`. Module subcommands keep
+  Redis's spelling (`FT.CONFIG|GET`); lookups ignore case. For commands with movable keys Warden parses with
+  `DataTypeCommandParser` (the catalog exposes key specs and `RespKeySpec.TryFindKeys`).
+- Tests: `CommandCatalog` (6 cases) and the RESP suites (2,286 cases, 0 failures).
+
 ### P4. PepperX: RESP wire parser reusable from PepperX.Core
 
-Status: Not started · Depends on: none
+Status: In progress · Depends on: none
 
-- [ ] P4.1 Move or wrap the incremental request parser (`RespRequestParser`) and reply reader (`RespReplyReader`) so a
+- [x] P4.1 (claude, 2026-12-09) Move or wrap the incremental request parser (`RespRequestParser`) and reply reader (`RespReplyReader`) so a
       library can parse client commands and server replies, including RESP3 pushes, without PepperX.Server.
 - [ ] P4.2 Keep PepperX's hot path unchanged; benchmark before and after with `bench/run.sh` (no regression).
-- [ ] P4.3 If a RedisRespServer release already carries the parser (PF17.3), Warden uses the package instead and
+- [x] P4.3 (claude, 2026-12-09) Not applicable (see Log). If a RedisRespServer release already carries the parser (PF17.3), Warden uses the package instead and
       this item reduces to the reply reader.
 
 Acceptance criteria: Warden's RESP handler parses pipelined commands and RESP2 and RESP3 replies with the shared code.
 
 Log:
+
+- 2026-12-09: `RespRequestParser`, `RespParseStatusEnum`, and `RespReplyReader` moved to `PepperX.Core.Resp`. The
+  request parser is byte-identical apart from its namespace; the listener only gained a `using`. The reply reader
+  was rewritten to be incremental: `TryMeasure` finds a reply's length without allocating, `TryRead` builds it once
+  complete (both return Incomplete or Error with a `needed` hint); it reads RESP3 `!` bulk errors, drops `|`
+  attributes, validates booleans, nulls, big numbers, and the CRLF after a bulk payload, and caps nesting at 512.
+  `Parse(byte[])` keeps its contract. Tests: `RespReplyReader` (9 cases). D15 findings recorded in
+  `REDIS_RESP_SERVER_IMPROVEMENTS.md`.
+- P4.3: not applicable. No RedisRespServer release carries the parser (PF17.3 has not shipped), so Warden uses the
+  Core copy.
+- Open: P4.2's `bench/run.sh` A/B. It needs the machine to itself, so it runs in one block with the PF0 baseline
+  rather than between other items.
 
 ### P5. PepperX: container filters on analytics, backups, and request history
 
