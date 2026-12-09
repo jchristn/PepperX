@@ -18,7 +18,7 @@ import '@testing-library/jest-dom/vitest';
 
 import i18n from '../../i18n/index.js';
 import resources from '../../i18n/resources.js';
-import App from '../../App.jsx';
+import App from '../../PepperXApp.jsx';
 import { AppProvider } from '../../context/AppContext.jsx';
 import ActivityChart from '../ActivityChart.jsx';
 import AutoRefresh from '../AutoRefresh.jsx';

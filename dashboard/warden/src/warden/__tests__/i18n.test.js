@@ -1,0 +1,56 @@
+/**
+ * W16.9: the i18n checks run as a test, so `npm test` fails on a missing key, an orphan key, a locale that drifts
+ * from English, or a catalog with bad bytes. Dynamic keys (navigation, page configurations, enums) are checked here
+ * because a static scan cannot see them.
+ */
+
+import path from 'node:path';
+import { describe, expect, it } from 'vitest';
+
+import { runChecks } from '../../../scripts/i18nScan.mjs';
+import en from '../../i18n/warden/en.json';
+import { NAV_GROUPS, NAV_ITEMS } from '../navigation.js';
+import { AUTH_MODES, OPERATION_TYPES, RESOURCE_TYPES } from '../views/admin/resources.jsx';
+import { PROTOCOLS } from '../views/RequestHistoryView.jsx';
+import { enumKey } from '../format.js';
+import { expand, pseudoCatalog } from '../../i18n/pseudo.js';
+
+const SRC = path.resolve(__dirname, '../..');
+
+describe('catalog checks', () => {
+  const result = runChecks(SRC);
+
+  it('has no missing keys', () => expect(result.missing).toEqual([]));
+  it('has no orphan keys', () => expect(result.orphans).toEqual([]));
+  it('has the same keys in every locale', () => expect(result.drift).toEqual([]));
+  it('has clean UTF-8 with no banned dashes', () => expect(result.encoding).toEqual([]));
+});
+
+describe('dynamic keys', () => {
+  it('names every navigation group and item', () => {
+    for (const group of NAV_GROUPS) expect(en.nav.group[group.id], group.id).toBeTruthy();
+    for (const item of NAV_ITEMS) expect(en.nav[item.id], item.id).toBeTruthy();
+  });
+
+  it('labels every enum value the forms offer', () => {
+    for (const value of RESOURCE_TYPES) expect(en.enum.resourceType[enumKey(value)], value).toBeTruthy();
+    for (const value of OPERATION_TYPES) expect(en.enum.operationType[enumKey(value)], value).toBeTruthy();
+    for (const value of AUTH_MODES) expect(en.enum.authMode[enumKey(value)], value).toBeTruthy();
+    for (const value of PROTOCOLS) expect(en.enum.protocol[enumKey(value)], value).toBeTruthy();
+  });
+
+  it('gives every record page a title, summary, noun, and empty message', () => {
+    for (const id of ['tenants', 'accounts', 'administrators', 'users', 'credentials', 'registry', 'findings', 'roles', 'permissions', 'rolePermissions', 'userRoleAssignments', 'userRoleMaps', 'credentialScopeAssignments', 'sessions', 'audit']) {
+      for (const field of ['title', 'summary', 'noun', 'empty']) expect(en.pages[id]?.[field], `${id}.${field}`).toBeTruthy();
+    }
+  });
+});
+
+describe('pseudo locales', () => {
+  it('expands text but keeps interpolations intact', () => {
+    const catalog = pseudoCatalog({ a: 'Hello {{name}}', b: { c: 'Sign in' } }, expand);
+    expect(catalog.a).toContain('{{name}}');
+    expect(catalog.a.length).toBeGreaterThan('Hello {{name}}'.length);
+    expect(catalog.b.c).not.toBe('Sign in');
+  });
+});

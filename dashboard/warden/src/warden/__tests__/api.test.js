@@ -1,0 +1,218 @@
+/**
+ * The API client, the access helpers, and the session timing (W16.3, W16.7): no React, no DOM beyond `window`.
+ */
+
+import { afterEach, describe, expect, it, vi } from 'vitest';
+
+import { buildQuery, createTransport, fillPath, UNAUTHORIZED_EVENT, WardenApiError } from '../api/transport.js';
+import { toEnumerationQuery, toPage, MAX_RESULTS } from '../api/enumeration.js';
+import WardenApi, { ASSUMED_ROUTE_IDS, COLLECTIONS, WARDEN_ROUTES } from '../api/wardenApi.js';
+import { allows, can, roleBadge } from '../auth/access.js';
+import { refreshDelay } from '../auth/AuthContext.jsx';
+import { loginErrorKey } from '../views/LoginView.jsx';
+import { changedBody, flattenSettings } from '../views/SettingsView.jsx';
+import { curlFor, previewPath } from '../views/ApiExplorerView.jsx';
+import { requestWindow } from '../views/RequestHistoryView.jsx';
+
+const BASE = 'http://127.0.0.1:9000';
+
+function reply(status, json, headers = {}) {
+  const body = json === undefined ? '' : JSON.stringify(json);
+  return { ok: status >= 200 && status < 300, status, headers: { get: (name) => headers[name] ?? null }, text: async () => body };
+}
+
+afterEach(() => vi.restoreAllMocks());
+
+describe('transport', () => {
+  it('builds queries without empty values and fills path parameters encoded', () => {
+    expect(buildQuery({ a: 1, b: '', c: undefined, d: 'x y' })).toBe('?a=1&d=x+y');
+    expect(buildQuery({})).toBe('');
+    expect(fillPath('/v1.0/tenants/{tenantGuid}/users/{userGuid}', { tenantGuid: 't 1', userGuid: 'u/2' })).toBe('/v1.0/tenants/t%201/users/u%2F2');
+    expect(() => fillPath('/v1.0/tenants/{tenantGuid}', {})).toThrow(/tenantGuid/);
+  });
+
+  it('sends the token, language, and correlation ID, and parses JSON', async () => {
+    const fetchImpl = vi.fn(async () => reply(200, { ok: true }));
+    const transport = createTransport({ baseUrl: `${BASE}/`, getToken: () => 'tok', getLocale: () => 'de', fetchImpl });
+    await expect(transport.request('GET', '/v1.0/whoami', { query: { x: 1 } })).resolves.toEqual({ ok: true });
+    const [url, init] = fetchImpl.mock.calls[0];
+    expect(url).toBe(`${BASE}/v1.0/whoami?x=1`);
+    expect(init.headers.Authorization).toBe('Bearer tok');
+    expect(init.headers['Accept-Language']).toBe('de');
+    expect(init.headers['x-correlation-id']).toBeTruthy();
+  });
+
+  it('normalizes ErrorResponse and recognizes a missing route', async () => {
+    const fetchImpl = vi.fn(async () => reply(404, { error: 'NotFound', message: 'No route matches GET /v1.0/tenants', requestId: 'r1' }));
+    const transport = createTransport({ baseUrl: BASE, fetchImpl });
+    const error = await transport.request('GET', '/v1.0/tenants').catch((caught) => caught);
+    expect(error).toBeInstanceOf(WardenApiError);
+    expect(error.status).toBe(404);
+    expect(error.code).toBe('NotFound');
+    expect(error.requestId).toBe('r1');
+    expect(error.isMissingRoute).toBe(true);
+  });
+
+  it('treats a record 404 as a normal failure, not a missing route', async () => {
+    const fetchImpl = vi.fn(async () => reply(404, { error: 'NotFound', message: 'User not found.' }));
+    const error = await createTransport({ baseUrl: BASE, fetchImpl }).request('GET', '/v1.0/x').catch((caught) => caught);
+    expect(error.isMissingRoute).toBe(false);
+  });
+
+  it('reports an unreachable server as a network error', async () => {
+    const fetchImpl = vi.fn(async () => {
+      throw new TypeError('Failed to fetch');
+    });
+    const error = await createTransport({ baseUrl: BASE, fetchImpl }).request('GET', '/v1.0/x').catch((caught) => caught);
+    expect(error.status).toBe(0);
+    expect(error.isNetworkError).toBe(true);
+  });
+
+  it('announces a 401 on an authenticated call', async () => {
+    const listener = vi.fn();
+    window.addEventListener(UNAUTHORIZED_EVENT, listener);
+    const fetchImpl = vi.fn(async () => reply(401, { error: 'NotAuthorized', message: 'expired' }));
+    await createTransport({ baseUrl: BASE, getToken: () => 'tok', fetchImpl }).request('GET', '/v1.0/whoami').catch(() => null);
+    window.removeEventListener(UNAUTHORIZED_EVENT, listener);
+    expect(listener).toHaveBeenCalledTimes(1);
+  });
+
+  it('reads Retry-After on 429', async () => {
+    const fetchImpl = vi.fn(async () => reply(429, { error: 'TooManyRequests', message: 'slow down' }, { 'Retry-After': '30' }));
+    const error = await createTransport({ baseUrl: BASE, fetchImpl }).request('POST', '/v1.0/token', { authenticated: false }).catch((caught) => caught);
+    expect(error.retryAfterSeconds).toBe(30);
+  });
+});
+
+describe('enumeration', () => {
+  it('turns table state into EnumerationQuery parameters', () => {
+    expect(toEnumerationQuery({ page: 3, pageSize: 25, ordering: 'NameAscending', search: 'a' })).toEqual({ maxResults: 25, skip: 50, ordering: 'NameAscending', search: 'a' });
+    expect(toEnumerationQuery({ pageSize: 99999 }).maxResults).toBe(MAX_RESULTS);
+    expect(toEnumerationQuery({ ordering: 'Sideways' }).ordering).toBeUndefined();
+    expect(toEnumerationQuery({ page: 4, continuationToken: 'c' })).toMatchObject({ skip: 0, continuationToken: 'c' });
+  });
+
+  it('reads camelCase and PascalCase results', () => {
+    expect(toPage({ objects: [1], totalRecords: 9, endOfResults: false }).items).toEqual([1]);
+    expect(toPage({ Objects: [2], TotalRecords: 4 }).totalRecords).toBe(4);
+    expect(toPage(null)).toMatchObject({ items: [], totalRecords: 0, endOfResults: true });
+  });
+});
+
+describe('route table', () => {
+  it('marks every W15 route as assumed and nothing else', () => {
+    for (const [id, route] of Object.entries(WARDEN_ROUTES)) {
+      expect(route.assumed, id).toBe(route.source === 'W15');
+      expect(route.path.startsWith('/'), id).toBe(true);
+    }
+    expect(ASSUMED_ROUTE_IDS.length).toBeGreaterThan(0);
+  });
+
+  it('points every collection operation at a known route', () => {
+    for (const [name, definition] of Object.entries(COLLECTIONS)) {
+      for (const routeId of Object.values(definition.routes)) expect(WARDEN_ROUTES[routeId], `${name} ${routeId}`).toBeTruthy();
+    }
+  });
+
+  it('lists a tenant collection under the tenant with paging parameters', async () => {
+    const fetchImpl = vi.fn(async () => reply(200, { objects: [{ id: 'u1' }], totalRecords: 1 }));
+    const api = new WardenApi({ baseUrl: BASE, getToken: () => 't', fetchImpl });
+    const page = await api.collection('users', 'ten1').list({ page: 2, pageSize: 10 });
+    expect(page.items).toEqual([{ id: 'u1' }]);
+    expect(fetchImpl.mock.calls[0][0]).toBe(`${BASE}/v1.0/tenants/ten1/users?maxResults=10&skip=10`);
+  });
+
+  it('signs in with email and password headers and no token', async () => {
+    const fetchImpl = vi.fn(async () => reply(200, { token: 'x', expiresUtc: '2030-01-01T00:00:00Z' }));
+    const api = new WardenApi({ baseUrl: BASE, getToken: () => 'old', fetchImpl });
+    await api.issueToken({ method: 'password', email: 'a@b.c', password: 'pw', tenantId: 't1' });
+    const [url, init] = fetchImpl.mock.calls[0];
+    expect(url).toBe(`${BASE}/v1.0/token`);
+    expect(init.method).toBe('POST');
+    expect(init.headers['x-email']).toBe('a@b.c');
+    expect(init.headers['x-password']).toBe('pw');
+    expect(init.headers['x-tenant-guid']).toBe('t1');
+    expect(init.headers.Authorization).toBeUndefined();
+  });
+
+  it('signs in with an access key', async () => {
+    const fetchImpl = vi.fn(async () => reply(200, { token: 'x' }));
+    await new WardenApi({ baseUrl: BASE, fetchImpl }).issueToken({ method: 'accessKey', accessKey: 'AK', secretKey: 'SK' });
+    const init = fetchImpl.mock.calls[0][1];
+    expect(init.headers['x-access-key']).toBe('AK');
+    expect(init.headers['x-secret-key']).toBe('SK');
+  });
+});
+
+describe('access', () => {
+  const viewer = { principalType: 'User', permissions: [{ type: 'Permit', resourceTypes: ['Object'], operationTypes: ['Read'], scope: 'Tenant' }] };
+  const operator = { principalType: 'User', permissions: [{ type: 'Permit', resourceTypes: ['Container'], operationTypes: ['Write'], scope: 'Tenant' }] };
+
+  it('derives the role badge', () => {
+    expect(roleBadge({ isAdmin: true })).toBe('globalAdmin');
+    expect(roleBadge({ isTenantAdmin: true })).toBe('tenantAdmin');
+    expect(roleBadge(operator)).toBe('operator');
+    expect(roleBadge(viewer)).toBe('viewer');
+  });
+
+  it('lets Write cover Create, Update, and Delete, and a tenant Deny win', () => {
+    expect(can(operator, 'Container', 'Delete')).toBe(true);
+    expect(can(operator, 'Container', 'Read')).toBe(false);
+    const denied = { permissions: [...operator.permissions, { type: 'Deny', resourceTypes: ['Container'], operationTypes: ['Delete'], scope: 'Tenant' }] };
+    expect(can(denied, 'Container', 'Delete')).toBe(false);
+    expect(can(denied, 'Container', 'Create')).toBe(true);
+  });
+
+  it('gates navigation requirements', () => {
+    expect(allows(null, 'any')).toBe(false);
+    expect(allows(viewer, 'any')).toBe(true);
+    expect(allows(viewer, 'tenantAdmin')).toBe(false);
+    expect(allows({ isTenantAdmin: true }, 'tenantAdmin')).toBe(true);
+    expect(allows({ isTenantAdmin: true }, 'globalAdmin')).toBe(false);
+    expect(allows(viewer, { resource: 'Object', operation: 'Read' })).toBe(true);
+    expect(allows(viewer, { resource: 'Audit', operation: 'Read' })).toBe(false);
+  });
+});
+
+describe('session and pages', () => {
+  it('refreshes before expiry, never sooner than the floor', () => {
+    const now = Date.parse('2026-12-09T00:00:00Z');
+    expect(refreshDelay('2026-12-09T01:00:00Z', now, now)).toBe(48 * 60_000);
+    expect(refreshDelay('2026-12-09T00:00:01Z', now, now)).toBe(5_000);
+    expect(refreshDelay('not a date', now)).toBeNull();
+  });
+
+  it('maps sign-in failures to messages', () => {
+    expect(loginErrorKey(null)).toBeNull();
+    expect(loginErrorKey({ isNetworkError: true })).toBe('warden.auth.errorUnreachable');
+    expect(loginErrorKey({ status: 401 })).toBe('warden.auth.errorInvalid');
+    expect(loginErrorKey({ status: 429 })).toBe('warden.auth.errorRateLimited');
+    expect(loginErrorKey({ status: 404 })).toBe('warden.auth.errorNotWarden');
+  });
+
+  it('sends only changed settings and never a redacted secret', () => {
+    const settings = { logging: { level: 'Info', servers: [] }, database: { password: '[redacted]' }, overriddenFields: ['logging.level'] };
+    const original = Object.fromEntries(flattenSettings(settings));
+    expect(Object.keys(original)).toEqual(['logging.level', 'logging.servers', 'database.password']);
+    expect(changedBody(original, { ...original })).toEqual({});
+    expect(changedBody(original, { ...original, 'logging.level': 'Debug' })).toEqual({ logging: { level: 'Debug' } });
+    expect(changedBody(original, { ...original, 'database.password': 'new' })).toEqual({ database: { password: 'new' } });
+  });
+
+  it('builds a curl command with a token placeholder', () => {
+    const curl = curlFor({ baseUrl: BASE, method: 'PUT', path: '/v1.0/tenants', query: { a: '1' }, body: '{"name":"x"}' });
+    expect(curl).toContain(`'${BASE}/v1.0/tenants?a=1'`);
+    expect(curl).toContain('$WARDEN_TOKEN');
+    expect(curl).toContain(`--data '{"name":"x"}'`);
+    expect(previewPath('/v1.0/tenants/{tenantGuid}/users', {})).toBe('/v1.0/tenants/{tenantGuid}/users');
+    expect(previewPath('/v1.0/tenants/{tenantGuid}/users', { tenantGuid: 't1' })).toBe('/v1.0/tenants/t1/users');
+  });
+
+  it('takes a chart bucket window from the URL, else the range', () => {
+    const now = Date.parse('2026-12-09T12:00:00Z');
+    const custom = requestWindow('day', new URLSearchParams('fromUtc=2026-12-09T10:00:00Z&toUtc=2026-12-09T10:15:00Z'), now);
+    expect(custom).toMatchObject({ custom: true, fromUtc: '2026-12-09T10:00:00.000Z' });
+    const ranged = requestWindow('hour', new URLSearchParams(''), now);
+    expect(ranged).toMatchObject({ custom: false, fromUtc: '2026-12-09T11:00:00.000Z', bucketMinutes: 1 });
+  });
+});
