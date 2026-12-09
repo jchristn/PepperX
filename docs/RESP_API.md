@@ -24,6 +24,7 @@ Default port: 6379.
 - [Modes](#modes)
 - [Mapping onto PepperX concepts](#mapping-onto-pepperx-concepts)
 - [Connecting](#connecting)
+- [Through Warden](#through-warden)
 - [Keys and values](#keys-and-values)
 - [Command families](#command-families)
   - [Clients that default to cluster mode](#clients-that-default-to-cluster-mode)
@@ -256,6 +257,97 @@ The environment variables `PEPPERX_RESP_PROXY_PROTOCOL` (`true` or `false`) and
   (text) headers are not accepted.
 - A PROXY header the node does not honour (the feature is off, or the peer is not trusted) is read as malformed
   RESP, so the connection gets no reply and is closed.
+
+---
+
+## Through Warden
+
+PepperX.Warden is a multi-tenant proxy in front of PepperX nodes. Its RESP listener speaks the same protocol as
+a node, so the clients and examples above work unchanged; Warden authenticates each connection, authorizes each
+command, and maps the tenant's view onto the node. This section lists what differs.
+
+### Authentication
+
+Before `AUTH`, Warden answers only `AUTH`, `HELLO`, `PING`, `QUIT`, and `RESET`. Every other command gets
+`-NOAUTH Authentication required.`, and `HELLO` without its `AUTH` option gets Redis's `-NOAUTH HELLO ...` error.
+
+| Form | Meaning |
+|------|---------|
+| `AUTH <token>` | A Warden session token. |
+| `AUTH default <token>` | The same, for clients that always send a user name. |
+| `AUTH <access key> <secret key>` | A credential whose mode allows direct authentication (`DirectHeader` or `Hybrid`). |
+| `HELLO 3 AUTH <user> <password>` | Any of the forms above, with the protocol switch. |
+
+E-mail and password are not accepted over RESP; get a token from the management API first. A failure answers
+`-WRONGPASS ...` (also after too many failures from one address). Warden connects to a node only after a
+successful `AUTH`. `AUTH` again on an open connection may refresh the token but cannot change the tenant.
+`RESET` closes the node connection and returns the connection to the unauthenticated state.
+
+```
+redis-cli -h warden.example.com -p 6379
+> AUTH <token>
+OK
+```
+
+With StackExchange.Redis, put the token in `password` (`warden.example.com:6379,password=<token>`). Setting
+`configChannel=` (empty) is recommended: the default `__Booksleeve_MasterChanged` subscription only matters for
+Redis replication and needs a channel permission. `SELECT` works through Warden, so no `CommandMap` is needed.
+
+### Databases and containers
+
+Each tenant has `RespDatabasesPerTenant` databases (default 16). `SELECT n` selects the tenant's container for
+database `n` and Warden rewrites it to `PEPPERX.SELECT <container>` on the node; `PEPPERX.SELECT <name>` selects
+one of the tenant's containers by name. Tenants never see each other's keys, and `CONFIG GET databases` reports
+the tenant's count. `SELECT` outside the range answers `-ERR DB index is out of range`. `COPY ... DB n` is not
+available through Warden.
+
+### Permissions
+
+Every command needs a permission on the selected container (or on the tenant's channels for pub/sub), granted by
+the principal's roles. A command the principal may not run answers `-NOPERM ...` naming the command and the
+permission it needs; the denial is audited and the connection stays open. Commands Warden does not recognise
+are refused (`-NOPERM '<command>' is not available through Warden`). Node-wide commands (`FLUSHALL`,
+`CONFIG SET`, `CLIENT KILL`, `DEBUG`, and similar) are reserved to system administrators.
+
+When a principal's session or credential stops being valid (deleted, deactivated, or revoked), Warden writes
+`-ERR Warden closed the connection: its session or credential is no longer valid` and closes the connection.
+Role changes apply to the next command.
+
+### Node-wide commands answered by Warden
+
+For tenants, Warden answers these itself, so client libraries that call them at connect keep working without
+seeing other tenants:
+
+| Command | Warden's answer |
+|---------|-----------------|
+| `INFO [section ...]` | `server` (Redis-compatible version, `pepperx_warden:1`), `clients` (this connection), `replication` (`role:master`), `modules`, `cluster` (`cluster_enabled:0`), and an empty `keyspace`. No memory, CPU, or statistics. |
+| `CONFIG GET <pattern ...>` | `databases`, `replica-read-only`, `slave-read-only`, and `timeout`; anything else is an empty reply. |
+| `CLIENT LIST` | This connection only. `CLIENT LIST ID` lists it only when its ID is named. |
+| `CLIENT INFO` | This connection, with the database number rather than the node's container name. |
+
+System administrators get the node's own replies.
+
+### Pub/sub
+
+Channel names are private to the tenant: `SUBSCRIBE news` in one tenant and `PUBLISH news` in another never
+meet. Patterns match only the tenant's channels. Messages, confirmations, `PUBSUB CHANNELS`,
+`PUBSUB SHARDCHANNELS`, `PUBSUB NUMSUB`, and `PUBSUB SHARDNUMSUB` show the names the tenant used.
+`PUBSUB NUMPAT` counts every tenant's patterns and is denied. Keyspace notifications (`__keyspace@...`,
+`__keyevent@...`) are not available through Warden.
+
+### Transactions
+
+`MULTI`, `EXEC`, `DISCARD`, and `WATCH` behave as on a node. A command inside `MULTI` that the principal may not
+run answers `-NOPERM ...` at once, and the following `EXEC` answers
+`-EXECABORT Transaction discarded because of previous errors.` without running anything, as Redis does for a
+command rejected while queuing. `SELECT`, `PEPPERX.SELECT`, `AUTH`, `HELLO`, the subscribe commands, `PUBSUB`,
+and the commands Warden answers itself are not allowed inside `MULTI` and abort the transaction the same way.
+
+### Blocking commands and draining
+
+Blocking commands (`BLPOP`, `XREAD BLOCK`, and the rest) wait on the node as usual. When a Warden replica shuts
+down, it closes each RESP connection once nothing is pending, it is not inside `MULTI`, and it holds no
+subscriptions; clients reconnect to another replica.
 
 ---
 

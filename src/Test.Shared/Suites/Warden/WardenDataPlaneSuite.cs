@@ -38,7 +38,7 @@ namespace Test.Shared.Suites.Warden
                 {
                     new TestCaseDescriptor("WardenDataPlane", "Configuration", "Listeners, origins, endpoints, and handler keys follow the settings", _ => ConfigurationAsync()),
                     new TestCaseDescriptor("WardenDataPlane", "Apply", "Origin and endpoint changes apply live; listener changes are restart-required", _ => ApplyAsync()),
-                    new TestCaseDescriptor("WardenDataPlane", "EndToEnd", "Every surface listens; token routes answer on REST; unbuilt surfaces fail closed", _ => EndToEndAsync())
+                    new TestCaseDescriptor("WardenDataPlane", "EndToEnd", "Every surface listens; token routes answer on REST; RESP answers pre-auth; unbuilt surfaces fail closed", _ => EndToEndAsync())
                 });
         }
 
@@ -197,7 +197,7 @@ namespace Test.Shared.Suites.Warden
                     await ExpectUnavailableAsync(http, "http://127.0.0.1:" + settings.DataPlane.S3.Port + "/").ConfigureAwait(false);
                     await ExpectUnavailableAsync(http, "http://127.0.0.1:" + settings.DataPlane.Websockets.Port + "/").ConfigureAwait(false);
                     await ExpectUnavailableAsync(http, "http://127.0.0.1:" + settings.DataPlane.McpHttp.Port + "/mcp").ConfigureAwait(false);
-                    await ExpectClosedAsync(settings.DataPlane.Resp.Port, "RESP").ConfigureAwait(false);
+                    await ExpectRespPreAuthAsync(settings.DataPlane.Resp.Port).ConfigureAwait(false);
                     await ExpectClosedAsync(settings.DataPlane.McpTcp.Port, "MCP over TCP").ConfigureAwait(false);
 
                     using (HttpResponseMessage ready = await http.GetAsync(management + "/v1.0/api/ready").ConfigureAwait(false))
@@ -308,6 +308,15 @@ namespace Test.Shared.Suites.Warden
                 catch (System.IO.IOException)
                 {
                 }
+            }
+        }
+
+        private static async Task ExpectRespPreAuthAsync(int port)
+        {
+            using (RespPushClient client = await RespPushClient.ConnectAsync(port, CancellationToken.None).ConfigureAwait(false))
+            {
+                Check.Equal("+PONG\r\n", await client.CommandAsync("PING").ConfigureAwait(false), "RESP answers PING before authentication");
+                Check.True((await client.CommandAsync("GET", "k").ConfigureAwait(false)).StartsWith("-NOAUTH", StringComparison.Ordinal), "RESP refuses other commands before authentication");
             }
         }
 

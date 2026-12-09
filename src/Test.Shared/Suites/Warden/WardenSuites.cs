@@ -25,6 +25,7 @@ namespace Test.Shared.Suites.Warden
                     WardenAuthenticationSuite.Build(),
                     WardenSigningVectorsSuite.Build(),
                     WardenDataPlaneSuite.Build(),
+                    WardenRespSuite.Build(),
                     WardenLeaseSuite.Build(),
                     WardenSharedStateSuite.Build(),
                     WardenAuthorizationSuite.Build(),
