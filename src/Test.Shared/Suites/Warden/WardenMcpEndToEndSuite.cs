@@ -241,7 +241,23 @@ namespace Test.Shared.Suites.Warden
                 reply = await SendAsync(http, HttpMethod.Options, mcp, fromElsewhere, null, ct).ConfigureAwait(false);
                 Check.Equal(403, reply.Status, "another origin fails the MCP preflight: " + reply);
                 Check.Equal(null, HeaderOf(reply, "Access-Control-Allow-Origin"), "and gets no CORS header: " + reply.Headers);
+
+                // Forwarded replies: the node's CORS headers are replaced by Warden's policy.
+                Dictionary<string, string> ownerFromPage = With(adminA, sessionA);
+                ownerFromPage["Origin"] = "http://127.0.0.1:5173";
+                reply = await PostAsync(http, mcp, ownerFromPage, Request(36, "ping", null), ct).ConfigureAwait(false);
+                Check.Equal(200, reply.Status, "a forwarded ping from an allowed page: " + reply);
+                Check.Equal("http://127.0.0.1:5173", HeaderOf(reply, "Access-Control-Allow-Origin"), "one echoed Access-Control-Allow-Origin on a forwarded reply: " + reply.Headers);
+                Check.Equal(null, HeaderOf(reply, "Access-Control-Allow-Methods"), "no preflight headers from the node: " + reply.Headers);
+                Dictionary<string, string> ownerFromElsewhere = With(adminA, sessionA);
+                ownerFromElsewhere["Origin"] = "http://127.0.0.1:6666";
+                reply = await PostAsync(http, mcp, ownerFromElsewhere, Request(37, "ping", null), ct).ConfigureAwait(false);
+                Check.Equal(200, reply.Status, "a forwarded ping from another page: " + reply);
+                Check.Equal(null, HeaderOf(reply, "Access-Control-Allow-Origin"), "gets no CORS header from the node either: " + reply.Headers);
                 settings.Management.CorsOrigins = new List<string> { "*" };
+                reply = await PostAsync(http, mcp, ownerFromElsewhere, Request(38, "ping", null), ct).ConfigureAwait(false);
+                Check.Equal("*", HeaderOf(reply, "Access-Control-Allow-Origin"), "one Access-Control-Allow-Origin with any origin allowed: " + reply.Headers);
+                Check.True((HeaderOf(reply, "Access-Control-Expose-Headers") ?? String.Empty).Contains("MCP-Session-Id", StringComparison.OrdinalIgnoreCase), "the session header stays exposed: " + reply.Headers);
 
                 // Batches: each message on its own; Warden's refusals merged with the node's replies.
                 string batch = "["

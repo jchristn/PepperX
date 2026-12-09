@@ -100,8 +100,8 @@ namespace PepperX.Warden.Server.DataPlane.Rest
         }
 
         /// <summary>
-        /// Transform one forwarded response: backend names to frontend names in headers, and in bodies according to the
-        /// request's <see cref="RestRewriteModeEnum"/>.
+        /// Transform one forwarded response: the node's CORS headers replaced with Warden's policy, then backend names to
+        /// frontend names in headers, and in bodies according to the request's <see cref="RestRewriteModeEnum"/>.
         /// </summary>
         /// <param name="response">Response context.</param>
         /// <param name="token">Cancellation token.</param>
@@ -111,7 +111,9 @@ namespace PepperX.Warden.Server.DataPlane.Rest
         {
             ArgumentNullException.ThrowIfNull(response);
             RestRequestState? state = response.State as RestRequestState;
-            if (state == null || state.Mode == RestRewriteModeEnum.None) return Task.CompletedTask;
+            if (state == null) return Task.CompletedTask;
+            CorsPolicy.ReplaceForwarded(response.Headers, Surface.CorsOrigins(), state.Origin, CorsPolicy.ExposedHeaders);
+            if (state.Mode == RestRewriteModeEnum.None) return Task.CompletedTask;
             Stopwatch watch = Stopwatch.StartNew();
             using (Activity? span = WardenTelemetry.StartStage(StageSpanEnum.RewriteOut))
             {

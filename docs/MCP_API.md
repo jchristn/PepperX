@@ -628,9 +628,10 @@ binding is shared) when that replica routes it to the same node, which a single 
 ensures.
 
 **CORS.** Warden answers `OPTIONS` preflights itself and applies its management port's CORS policy
-(`management.corsOrigins`, read live) to the preflight and to every answer it builds itself: `*` allows any origin,
-a listed origin is echoed back with `Vary: Origin`, and any other origin gets no CORS headers. `MCP-Session-Id` and
-`WWW-Authenticate` are exposed to scripts.
+(`management.corsOrigins`, read live) to the preflight, to every answer it builds itself, and to every reply it
+forwards from a node, whose own CORS headers are replaced: `*` allows any origin, a listed origin is echoed back with
+`Vary: Origin`, and any other origin gets no CORS headers. `MCP-Session-Id` and `WWW-Authenticate` are exposed to
+scripts.
 
 | Code | HTTP | When |
 |---|---|---|

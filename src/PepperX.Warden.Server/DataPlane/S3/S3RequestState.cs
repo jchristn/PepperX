@@ -29,6 +29,11 @@ namespace PepperX.Warden.Server.DataPlane.S3
         public RequestContext? Context { get; set; } = null;
 
         /// <summary>
+        /// The request's <c>Origin</c> header, or null, for the CORS headers of the answer.
+        /// </summary>
+        public string? Origin { get; set; } = null;
+
+        /// <summary>
         /// Whether <see cref="Bucket"/> is a <c>CreateBucket</c> reservation to finish.
         /// </summary>
         public bool PendingCreate { get; set; } = false;

@@ -137,6 +137,42 @@ namespace Test.Shared.Suites.Warden
                 Check.Equal(200, reply.Status, "enumerate objects: " + reply);
                 Check.Equal("hello.txt", Names(reply, "Key"), "enumerate ignores a smuggled Containers list");
 
+                // CORS on forwarded responses: the node's own CORS headers are replaced by Warden's policy
+                // (Management.CorsOrigins), so a browser sees one consistent set; the node's exposed headers stay exposed.
+                Dictionary<string, string> fromPage = new Dictionary<string, string>(adminA);
+                fromPage["Origin"] = "http://127.0.0.1:5173";
+                Dictionary<string, string> fromElsewhere = new Dictionary<string, string>(adminA);
+                fromElsewhere["Origin"] = "http://127.0.0.1:6666";
+                string[] forwarded = new string[]
+                {
+                    "/v1.0/containers/images/object?key=hello.txt",
+                    "/v1.0/containers/images/object/metadata?key=hello.txt",
+                    "/v1.0/containers/images/objects"
+                };
+                foreach (string path in forwarded)
+                {
+                    reply = await SendAsync(http, HttpMethod.Get, rest + path, fromPage, null, ct).ConfigureAwait(false);
+                    Check.Equal(200, reply.Status, "forwarded " + path + ": " + reply);
+                    Check.Equal("*", HeaderOf(reply, "Access-Control-Allow-Origin"), "one Access-Control-Allow-Origin on " + path + ": " + reply.Headers);
+                    Check.Equal(null, HeaderOf(reply, "Access-Control-Allow-Methods"), "no preflight headers from the node on " + path + ": " + reply.Headers);
+                    string exposed = HeaderOf(reply, "Access-Control-Expose-Headers") ?? String.Empty;
+                    Check.True(exposed.Contains("Retry-After", StringComparison.OrdinalIgnoreCase) && exposed.Contains("x-pepperx-labels", StringComparison.OrdinalIgnoreCase), "Warden's and the node's exposed headers on " + path + ": " + exposed);
+                }
+
+                h.Settings.Management.CorsOrigins = new List<string> { "http://127.0.0.1:5173" };
+                foreach (string path in forwarded)
+                {
+                    reply = await SendAsync(http, HttpMethod.Get, rest + path, fromPage, null, ct).ConfigureAwait(false);
+                    Check.Equal("http://127.0.0.1:5173", HeaderOf(reply, "Access-Control-Allow-Origin"), "an allowed origin is echoed on " + path + ": " + reply.Headers);
+                    Check.True((HeaderOf(reply, "Vary") ?? String.Empty).Contains("Origin", StringComparison.OrdinalIgnoreCase), "and varies by origin on " + path + ": " + reply.Headers);
+                    reply = await SendAsync(http, HttpMethod.Get, rest + path, fromElsewhere, null, ct).ConfigureAwait(false);
+                    Check.Equal(200, reply.Status, "another origin is still answered on " + path + ": " + reply);
+                    Check.Equal(null, HeaderOf(reply, "Access-Control-Allow-Origin"), "but the node's * is gone on " + path + ": " + reply.Headers);
+                    Check.Equal(null, HeaderOf(reply, "Access-Control-Expose-Headers"), "and so are its exposed headers on " + path + ": " + reply.Headers);
+                }
+
+                h.Settings.Management.CorsOrigins = new List<string> { "*" };
+
                 // Commands and transactions: classified from the body; auto-create on write.
                 reply = await SendAsync(http, HttpMethod.Post, rest + "/v1.0/containers/images/command?key=counter", adminA, Json("{\"Command\":\"INCR\"}"), ct).ConfigureAwait(false);
                 Check.Equal(200, reply.Status, "INCR: " + reply);
@@ -369,6 +405,20 @@ namespace Test.Shared.Suites.Warden
                     return reply;
                 }
             }
+        }
+
+        private static string? HeaderOf(WardenRestReply reply, string name)
+        {
+            string? value = null;
+            foreach (string line in reply.Headers.Split('\n'))
+            {
+                int colon = line.IndexOf(':');
+                if (colon <= 0 || !String.Equals(line.Substring(0, colon).Trim(), name, StringComparison.OrdinalIgnoreCase)) continue;
+                string found = line.Substring(colon + 1).Trim();
+                value = value == null ? found : value + "," + found;
+            }
+
+            return value;
         }
 
         private static void NoLeak(string text, string label)

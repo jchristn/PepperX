@@ -175,6 +175,47 @@ namespace Test.Shared.Suites.Warden
                         Check.Equal("hello from tenant a", await presigned.Content.ReadAsStringAsync(ct).ConfigureAwait(false), "presigned content");
                     }
 
+                    // CORS: the node's own CORS headers are replaced by Warden's policy (Management.CorsOrigins) on
+                    // forwarded responses, Warden's own answers follow it, and Warden answers the preflight.
+                    h.Settings.Management.CorsOrigins = new List<string> { "http://127.0.0.1:5173" };
+                    foreach (string origin in new string[] { "http://127.0.0.1:5173", "http://127.0.0.1:6666" })
+                    {
+                        string? expected = origin == "http://127.0.0.1:5173" ? origin : null;
+                        using (HttpRequestMessage fromPage = new HttpRequestMessage(HttpMethod.Get, url))
+                        {
+                            fromPage.Headers.Add("Origin", origin);
+                            using (HttpResponseMessage response = await http.SendAsync(fromPage, ct).ConfigureAwait(false))
+                            {
+                                Check.Equal(200, (int)response.StatusCode, "presigned GET from " + origin);
+                                Check.Equal(expected, HeaderOf(response, "Access-Control-Allow-Origin"), "forwarded S3 answer to " + origin + " carries Warden's CORS only");
+                                Check.Equal(null, HeaderOf(response, "Access-Control-Allow-Methods"), "no preflight headers from the node");
+                            }
+                        }
+
+                        using (HttpRequestMessage refused = new HttpRequestMessage(HttpMethod.Get, h.S3Url + "/images/hello.txt"))
+                        {
+                            refused.Headers.Add("Origin", origin);
+                            using (HttpResponseMessage response = await http.SendAsync(refused, ct).ConfigureAwait(false))
+                            {
+                                Check.Equal(403, (int)response.StatusCode, "an unsigned request is refused");
+                                Check.Equal(expected, HeaderOf(response, "Access-Control-Allow-Origin"), "Warden's own S3 answer to " + origin + " follows the policy");
+                            }
+                        }
+
+                        using (HttpRequestMessage preflight = new HttpRequestMessage(HttpMethod.Options, h.S3Url + "/images/hello.txt"))
+                        {
+                            preflight.Headers.Add("Origin", origin);
+                            preflight.Headers.Add("Access-Control-Request-Method", "PUT");
+                            using (HttpResponseMessage response = await http.SendAsync(preflight, ct).ConfigureAwait(false))
+                            {
+                                Check.Equal(expected == null ? 403 : 204, (int)response.StatusCode, "S3 preflight from " + origin);
+                                Check.Equal(expected, HeaderOf(response, "Access-Control-Allow-Origin"), "S3 preflight CORS for " + origin);
+                            }
+                        }
+                    }
+
+                    h.Settings.Management.CorsOrigins = new List<string> { "*" };
+
                     SigV4Request expired = new SigV4Request();
                     expired.Method = "GET";
                     expired.RawPath = "/images/hello.txt";
@@ -292,6 +333,14 @@ namespace Test.Shared.Suites.Warden
         {
             User user = await h.UserAsync(tenantId, email, role, null, ct).ConfigureAwait(false);
             return await h.GrantAsync(tenantId, user.Id, role, containerId, ct).ConfigureAwait(false);
+        }
+
+        private static string? HeaderOf(HttpResponseMessage response, string name)
+        {
+            IEnumerable<string>? values;
+            if (response.Headers.TryGetValues(name, out values)) return String.Join(",", values);
+            if (response.Content.Headers.TryGetValues(name, out values)) return String.Join(",", values);
+            return null;
         }
 
         private static async Task<HttpResponseMessage> SignedAsync(HttpClient http, HttpMethod method, int port, string path, string query, CredentialSecret credential, DateTime when, CancellationToken ct, string? host = null)

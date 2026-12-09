@@ -109,8 +109,9 @@ namespace PepperX.Warden.Server.DataPlane.Mcp
         }
 
         /// <summary>
-        /// Transform one forwarded response: bind or end the session, rewrite header values, and rewrite the JSON-RPC
-        /// replies by plan, merging Warden's own replies to the rest of a batch.
+        /// Transform one forwarded response: bind or end the session, replace the node's CORS headers with Warden's
+        /// policy, rewrite header values, and rewrite the JSON-RPC replies by plan, merging Warden's own replies to the
+        /// rest of a batch.
         /// </summary>
         /// <param name="response">Response context.</param>
         /// <param name="token">Cancellation token.</param>
@@ -244,7 +245,8 @@ namespace PepperX.Warden.Server.DataPlane.Mcp
         private async Task<GatewayDecision> StreamAsync(McpRequestState state, RequestContext context, CancellationToken token)
         {
             state.RequestType = "McpEventStream";
-            if (state.Raw) return Forward(state, context, GatewayResponseModeEnum.None);
+            // Unrewritten for a system administrator without a tenant; the head is still transformed for CORS.
+            if (state.Raw) return Forward(state, context, GatewayResponseModeEnum.HeadersOnly);
             if (String.IsNullOrEmpty(context.TenantId))
             {
                 return Reply(state, context, 400, McpJsonRpc.Error(null, McpErrorCodes.TenantRequired, "Name the tenant with the x-tenant-guid header."), null);
@@ -375,6 +377,7 @@ namespace PepperX.Warden.Server.DataPlane.Mcp
 
         private void Transform(GatewayResponseContext response, McpRequestState state)
         {
+            CorsPolicy.ReplaceForwarded(response.Headers, Surface.CorsOrigins(), state.Origin, _ExposedHeaders);
             if (!state.Raw)
             {
                 foreach (string? key in response.Headers.AllKeys)
