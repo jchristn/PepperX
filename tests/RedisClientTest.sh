@@ -3,11 +3,13 @@
 # RedisClientTest.sh - exercises the PepperX RESP (Redis) surface via redis-cli.
 #
 # Usage:
-#   RedisClientTest.sh [--host HOST] [--port PORT] [--password PW] [--db N]
+#   RedisClientTest.sh [--host HOST] [--port PORT] [--user USER] [--password PW] [--db N]
 #
 # Arguments (all optional):
 #   --host HOST      RESP host.        Default: 127.0.0.1
 #   --port PORT      RESP port.        Default: 6379
+#   --user USER      AUTH user name.   Default: none. Through PepperX.Warden, a
+#                    credential's access key, with its secret key as --password.
 #   --password PW    AUTH password.    Default: none (passed as REDISCLI_AUTH)
 #   --db N           Database index.   Default: 15  (maps to container resp15)
 #
@@ -28,11 +30,14 @@ RPORT="6379"
 RPASS=""
 RDB="15"
 
-usage() { sed -n '2,24p' "$0" | sed 's/^# \{0,1\}//'; exit 2; }
+RUSER=""
+
+usage() { sed -n '2,26p' "$0" | sed 's/^# \{0,1\}//'; exit 2; }
 while [ $# -gt 0 ]; do
   case "$1" in
     --host)     RHOST="$2"; shift 2 ;;
     --port)     RPORT="$2"; shift 2 ;;
+    --user)     RUSER="$2"; shift 2 ;;
     --password) RPASS="$2"; shift 2 ;;
     --db)       RDB="$2"; shift 2 ;;
     --help|-h)  usage ;;
@@ -46,12 +51,14 @@ if [ -n "$RPASS" ]; then
   PX_DOCKER_ENV=(REDISCLI_AUTH)
 fi
 H="$(px_host REDIS_CLI "$RHOST")"
+RCOPTS=(-h "$H" -p "$RPORT" -n "$RDB")
+[ -n "$RUSER" ] && RCOPTS+=(--user "$RUSER")
 px_make_work
 
 # rc ARGS...: redis-cli output with lines joined by single spaces.
-rc() { px_run REDIS_CLI -h "$H" -p "$RPORT" -n "$RDB" "$@" 2>&1 | tr -d '\r' | paste -sd ' ' - ; }
+rc() { px_run REDIS_CLI "${RCOPTS[@]}" "$@" 2>&1 | tr -d '\r' | paste -sd ' ' - ; }
 # rcin ARGS...: as rc, reading commands from stdin.
-rcin() { px_exec REDIS_CLI -h "$H" -p "$RPORT" -n "$RDB" "$@" 2>&1 | tr -d '\r' | paste -sd ' ' - ; }
+rcin() { px_exec REDIS_CLI "${RCOPTS[@]}" "$@" 2>&1 | tr -d '\r' | paste -sd ' ' - ; }
 # t NAME EXPECTED ARGS...: run one command and compare.
 t() { local name="$1" expected="$2"; shift 2; px_eq "$name" "$expected" "$(rc "$@")"; }
 
@@ -175,7 +182,7 @@ px_eq "MULTI/DISCARD" "OK QUEUED OK 2" "$OUT"
 
 # --- --scan --pattern -----------------------------------------------------------
 t "MSET (scan keys)"        "OK" MSET scan:1 a scan:2 b scan:3 c other d
-OUT="$(px_run REDIS_CLI -h "$H" -p "$RPORT" -n "$RDB" --scan --pattern 'scan:*' 2>&1 | tr -d '\r' | sort | paste -sd ' ' -)"
+OUT="$(px_run REDIS_CLI "${RCOPTS[@]}" --scan --pattern 'scan:*' 2>&1 | tr -d '\r' | sort | paste -sd ' ' -)"
 px_eq "--scan --pattern" "scan:1 scan:2 scan:3" "$OUT"
 
 # --- mass insert from stdin ----------------------------------------------------
@@ -185,15 +192,15 @@ px_eq "--scan --pattern" "scan:1 scan:2 scan:3" "$OUT"
 # as a RESP array.
 : > "$PX_WORK/mass.txt"
 for i in $(seq 1 1000); do printf 'SET pipe:%d %d\n' "$i" "$i" >> "$PX_WORK/mass.txt"; done
-OUT="$(px_exec REDIS_CLI -h "$H" -p "$RPORT" -n "$RDB" < "$PX_WORK/mass.txt" 2>&1 | tr -d '\r' | grep -c '^OK$')"
+OUT="$(px_exec REDIS_CLI "${RCOPTS[@]}" < "$PX_WORK/mass.txt" 2>&1 | tr -d '\r' | grep -c '^OK$')"
 px_eq "mass insert (1000 SETs from stdin)" "1000" "$OUT"
 t "GET (piped key)"         "777" GET pipe:777
 
 # --- --raw binary value -------------------------------------------------------
 printf 'a\000b\377c' > "$PX_WORK/bin.dat"
-OUT="$(px_exec REDIS_CLI -h "$H" -p "$RPORT" -n "$RDB" -x SET binkey < "$PX_WORK/bin.dat" 2>&1)"
+OUT="$(px_exec REDIS_CLI "${RCOPTS[@]}" -x SET binkey < "$PX_WORK/bin.dat" 2>&1)"
 px_eq "SET -x (binary value from stdin)" "OK" "$OUT"
-px_run REDIS_CLI -h "$H" -p "$RPORT" -n "$RDB" --raw GET binkey > "$PX_WORK/bin.out" 2>/dev/null
+px_run REDIS_CLI "${RCOPTS[@]}" --raw GET binkey > "$PX_WORK/bin.out" 2>/dev/null
 # --raw adds a trailing newline after the value.
 printf '\n' >> "$PX_WORK/bin.dat"
 cmp -s "$PX_WORK/bin.dat" "$PX_WORK/bin.out"; px_ok "--raw GET returns the exact bytes" $?

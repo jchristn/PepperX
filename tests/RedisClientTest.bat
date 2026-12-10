@@ -5,11 +5,13 @@ setlocal enabledelayedexpansion
 :: Matches RedisClientTest.sh step for step.
 ::
 :: Usage:
-::   RedisClientTest.bat [--host HOST] [--port PORT] [--password PW] [--db N]
+::   RedisClientTest.bat [--host HOST] [--port PORT] [--user USER] [--password PW] [--db N]
 ::
 :: Arguments (all optional):
 ::   --host HOST      RESP host.        Default: 127.0.0.1
 ::   --port PORT      RESP port.        Default: 6379
+::   --user USER      AUTH user name.   Default: none. Through PepperX.Warden, a
+::                    credential's access key, with its secret key as --password.
 ::   --password PW    AUTH password.    Default: none (passed as REDISCLI_AUTH)
 ::   --db N           Database index.   Default: 15  (maps to container resp15)
 ::
@@ -27,12 +29,14 @@ set "PXLIB=%~dp0clients-lib.bat"
 set "RHOST=127.0.0.1"
 set "RPORT=6379"
 set "RPASS="
+set "RUSER="
 set "RDB=15"
 
 :parse
 if "%~1"=="" goto parsed
 if /i "%~1"=="--host"     ( set "RHOST=%~2" & shift & shift & goto parse )
 if /i "%~1"=="--port"     ( set "RPORT=%~2" & shift & shift & goto parse )
+if /i "%~1"=="--user"     ( set "RUSER=%~2" & shift & shift & goto parse )
 if /i "%~1"=="--password" ( set "RPASS=%~2" & shift & shift & goto parse )
 if /i "%~1"=="--db"       ( set "RDB=%~2"   & shift & shift & goto parse )
 if /i "%~1"=="--help"     ( goto usage )
@@ -51,6 +55,7 @@ call "%PXLIB%" :require REDIS_CLI || exit /b 3
 call "%PXLIB%" :host REDIS_CLI %RHOST%
 set "H=!PX_HOST!"
 set "RC=!PX_CMD_REDIS_CLI! -h !H! -p %RPORT% -n %RDB%"
+if defined RUSER set "RC=!RC! --user !RUSER!"
 call "%PXLIB%" :describe REDIS_CLI
 
 echo Running RESP (redis-cli) tests against %RHOST%:%RPORT% (db %RDB%)
@@ -342,9 +347,10 @@ call "%PXLIB%" :eq "!TNAME!"
 exit /b 0
 
 :usage
-echo Usage: RedisClientTest.bat [--host HOST] [--port PORT] [--password PW] [--db N]
+echo Usage: RedisClientTest.bat [--host HOST] [--port PORT] [--user USER] [--password PW] [--db N]
 echo   --host HOST     RESP host      ^(default 127.0.0.1^)
 echo   --port PORT     RESP port      ^(default 6379^)
+echo   --user USER     AUTH user name ^(default none; through Warden, an access key^)
 echo   --password PW   AUTH password  ^(default none^)
 echo   --db N          Database index ^(default 15^)
 exit /b 2

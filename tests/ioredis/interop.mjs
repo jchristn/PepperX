@@ -9,6 +9,11 @@
 //   node interop.mjs --port 6379
 //   node interop.mjs --port 6391 --db 13        # the reference Redis of docker/compose.test.yaml
 //
+// Through PepperX.Warden, authenticate with a credential (AUTH <access key> <secret key>); the secret comes from the
+// environment, never the command line:
+//
+//   PEPPERX_RESP_USER=<access key> PEPPERX_RESP_PASSWORD=<secret key> node interop.mjs --port 6379
+//
 // Every key starts with a fresh random prefix and is deleted at the end; the script never runs FLUSHDB, FLUSHALL,
 // or CONFIG SET. Families the server does not implement yet (it answers "unknown command") are reported as SKIP and
 // do not fail the run unless --strict is given.
@@ -36,6 +41,11 @@ function parseArgs(argv) {
   }
   return args;
 }
+
+// AUTH options from PEPPERX_RESP_USER and PEPPERX_RESP_PASSWORD (for PepperX.Warden); none when unset.
+const auth = process.env.PEPPERX_RESP_PASSWORD
+  ? { username: process.env.PEPPERX_RESP_USER || undefined, password: process.env.PEPPERX_RESP_PASSWORD }
+  : {};
 
 class Mismatch extends Error {}
 class Skip extends Error {}
@@ -70,7 +80,7 @@ const prefix = "ior" + randomBytes(5).toString("hex") + ":";
 let family = "";
 const k = (name) => prefix + family + ":" + name;
 
-const r = new Redis({ host: args.host, port: args.port, db: args.db, maxRetriesPerRequest: 1, lazyConnect: true });
+const r = new Redis({ host: args.host, port: args.port, db: args.db, maxRetriesPerRequest: 1, lazyConnect: true, ...auth });
 
 const families = {
   async strings() {
@@ -228,7 +238,7 @@ const families = {
   },
 
   async pubsub() {
-    const sub = new Redis({ host: args.host, port: args.port, db: args.db, maxRetriesPerRequest: 1 });
+    const sub = new Redis({ host: args.host, port: args.port, db: args.db, maxRetriesPerRequest: 1, ...auth });
     try {
       const channel = k("chan");
       const received = new Promise((resolve) => sub.on("message", (ch, message) => resolve([ch, message])));
@@ -305,7 +315,7 @@ const families = {
 
   async search() {
     // Redis creates indexes in database 0 only.
-    const s = new Redis({ host: args.host, port: args.port, db: 0, maxRetriesPerRequest: 1 });
+    const s = new Redis({ host: args.host, port: args.port, db: 0, maxRetriesPerRequest: 1, ...auth });
     const index = k("idx");
     try {
       try {
