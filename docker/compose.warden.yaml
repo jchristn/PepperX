@@ -161,7 +161,7 @@ services:
   # pass through to "warden" (health-checked at /v1.0/api/ready); RESP and MCP over TCP are TCP
   # endpoints that send PROXY v2 to Warden. Configuration in warden/edge/sb.json.
   edge:
-    image: ${SWITCHBOARD_IMAGE:-jchristn77/switchboard}:${SWITCHBOARD_VERSION:-v7.0.0}
+    image: ${SWITCHBOARD_IMAGE:-jchristn77/switchboard}:${SWITCHBOARD_VERSION:-v7.2.2}
     container_name: ${WARDEN_PROJECT_NAME:-pepperx-warden}-edge
     restart: unless-stopped
     depends_on:
@@ -201,7 +201,7 @@ services:
   # The edge Switchboard's dashboard, served through the edge on 3002. Sign in with the edge management
   # URL (http://127.0.0.1:9001) and the edge admin token.
   edge-ui:
-    image: ${SWITCHBOARD_UI_IMAGE:-jchristn77/switchboard-ui}:${SWITCHBOARD_VERSION:-v7.0.0}
+    image: ${SWITCHBOARD_UI_IMAGE:-jchristn77/switchboard-ui}:${SWITCHBOARD_VERSION:-v7.2.2}
     container_name: ${WARDEN_PROJECT_NAME:-pepperx-warden}-edge-ui
     restart: unless-stopped
     healthcheck:
@@ -244,7 +244,7 @@ services:
 
   bench-switchboard:
     profiles: ["bench"]
-    image: ${SWITCHBOARD_IMAGE:-jchristn77/switchboard}:${SWITCHBOARD_VERSION:-v7.0.0}
+    image: ${SWITCHBOARD_IMAGE:-jchristn77/switchboard}:${SWITCHBOARD_VERSION:-v7.2.2}
     container_name: ${WARDEN_PROJECT_NAME:-pepperx-warden}-bench-switchboard
     depends_on:
       node:

@@ -404,8 +404,8 @@ These changed during development, before any release; they matter to anyone who 
   7.2.2), so `CreateMultipartUpload` with a content type (what `aws s3 cp` and boto3 send), an empty `PutObject`, and a
   `CopyObject` that replaces metadata reached Warden without the `Content-Type` they signed and got `403`. The edge now
   copies the client's `Content-Type` into `X-Forwarded-Content-Type`, and Warden uses it for the signature check on a
-  body-less request from a trusted proxy that arrived without one. Until the edge runs Switchboard 7.2.2 the node
-  still does not receive that content type (see [S3_API.md](docs/S3_API.md#through-warden)).
+  body-less request from a trusted proxy that arrived without one (see [S3_API.md](docs/S3_API.md#through-warden)).
+  The edge and its dashboard now run Switchboard 7.2.2, so the node also receives that content type and stores it.
 
 #### Dashboards and Docker
 

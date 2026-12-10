@@ -116,7 +116,7 @@ services:
   # Switchboard v7: one listener per PepperX port (four HTTP, two TCP), three for the web UIs, and the
   # management API. Origins, endpoints, and TCP endpoints are in switchboard/sb.json.
   switchboard:
-    image: ${SWITCHBOARD_IMAGE:-jchristn77/switchboard}:${SWITCHBOARD_VERSION:-v7.0.0}
+    image: ${SWITCHBOARD_IMAGE:-jchristn77/switchboard}:${SWITCHBOARD_VERSION:-v7.2.2}
     container_name: ${PEPPERX_PROJECT_NAME:-pepperx}-switchboard
     restart: unless-stopped
     depends_on:
@@ -151,7 +151,7 @@ services:
   # Switchboard's dashboard, served through Switchboard on 3002. Sign in with the management URL
   # (http://127.0.0.1:9000) and the admin token.
   switchboard-ui:
-    image: ${SWITCHBOARD_UI_IMAGE:-jchristn77/switchboard-ui}:${SWITCHBOARD_VERSION:-v7.0.0}
+    image: ${SWITCHBOARD_UI_IMAGE:-jchristn77/switchboard-ui}:${SWITCHBOARD_VERSION:-v7.2.2}
     container_name: ${PEPPERX_PROJECT_NAME:-pepperx}-switchboard-ui
     restart: unless-stopped
     networks:
