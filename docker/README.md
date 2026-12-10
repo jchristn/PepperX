@@ -467,7 +467,7 @@ without TLS. Put TLS on the edge's listeners before using real credentials.
 | `WARDEN_REST_PORT` ... `WARDEN_S3_PORT`, `WARDEN_WS_PORT`, `WARDEN_MCP_HTTP_PORT`, `WARDEN_MCP_TCP_PORT`, `WARDEN_RESP_PORT` | `8000`-`8004`, `6379` | The edge's data-plane listeners |
 | `WARDEN_MANAGEMENT_PORT`, `WARDEN_EDGE_MANAGEMENT_PORT` | `9000`, `9001` | Warden's management API; the edge's own |
 | `WARDEN_DASHBOARD_PORT`, `WARDEN_GRAFANA_PORT`, `WARDEN_EDGE_UI_PORT` | `3000`, `3001`, `3002` | The web UIs, through the edge |
-| `WARDEN_DASHBOARD_SERVER_URL` | `http://127.0.0.1:9000` | Pre-filled on the Warden dashboard's sign-in screen; keep in step with `WARDEN_MANAGEMENT_PORT` |
+| `WARDEN_DASHBOARD_MANAGEMENT_URL`, `WARDEN_DASHBOARD_DATA_URL` | `http://127.0.0.1:9000`, `http://127.0.0.1:8000` | The management API and REST data port as the browser reaches them; keep them in step with `WARDEN_MANAGEMENT_PORT` and `WARDEN_REST_PORT` |
 
 ### Operations
 
