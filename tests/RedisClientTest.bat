@@ -312,7 +312,7 @@ for %%P in (1 16) do (
     set "OUT="
     for /f "usebackq tokens=1 delims=," %%a in (`!PX_CMD_REDIS_BENCHMARK! -h !PX_HOST! -p %RPORT% !BAUTH! --dbnum %RDB% -t set^,get^,incr^,lpush^,hset -n 2000 -P %%P --csv 2^>^&1`) do (
         set "N=%%~a"
-        if not "!N!"=="test" (
+        if not "!N!"=="test" if not "!N:~0,7!"=="WARNING" (
             if defined OUT (set "OUT=!OUT! !N!") else (set "OUT=!N!")
         )
     )
