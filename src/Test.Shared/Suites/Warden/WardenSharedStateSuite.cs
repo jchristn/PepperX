@@ -35,7 +35,9 @@ namespace Test.Shared.Suites.Warden
                     NodeCase("PubSub", "A message published by one replica reaches another replica's subscription", PubSubAsync),
                     NodeCase("AuthzChannel", "An authorization version published by one replica reaches the other's channel", AuthzChannelAsync),
                     NodeCase("SharedLimit", "Failures recorded on one replica limit the same key on another", SharedLimitAsync),
-                    new TestCaseDescriptor(_SuiteId, "Fallback", "Without a node, limits fall back to the replica and readiness reports degraded", _ => FallbackAsync())
+                    new TestCaseDescriptor(_SuiteId, "Fallback", "Without a node, limits fall back to the replica and readiness reports degraded", _ => FallbackAsync()),
+                    new TestCaseDescriptor(_SuiteId, "SwitchboardStore", "Switchboard's learned affinity store over the shared store: values with lifetimes, set if absent, delete, counters (W10.5)", ct => SwitchboardStoreAsync(ct)),
+                    new TestCaseDescriptor(_SuiteId, "SwitchboardStoreDown", "Without a node, Switchboard's store reports unavailable and fails with SharedStateStoreException, so affinity fails open", _ => SwitchboardStoreDownAsync())
                 });
         }
 
@@ -151,6 +153,58 @@ namespace Test.Shared.Suites.Warden
                 TimeSpan? retry = await limiterA.CheckAsync(key).ConfigureAwait(false);
                 Check.True(retry != null && retry.Value > TimeSpan.Zero && retry.Value <= window, "three failures across two replicas limit both");
                 Check.True(await limiterB.CheckAsync(key).ConfigureAwait(false) != null, "limited on the other replica too");
+            }
+        }
+
+        private static async Task SwitchboardStoreAsync(CancellationToken ct)
+        {
+            await using (RestTestServer server = await RestTestServer.StartAsync(TestTargetEnum.Memory, false, true, false, false, null, ct).ConfigureAwait(false))
+            {
+                using (RespSharedStore inner = Store(server.RespPort))
+                {
+                    SwitchboardStateStore store = new SwitchboardStateStore(inner);
+                    Check.True(store.IsShared, "shared");
+                    Check.Equal(SwitchboardStateStore.StoreName, store.Name, "name");
+                    Check.True(await store.PingAsync(ct).ConfigureAwait(false), "ping");
+                    string key = "affinity:" + Guid.NewGuid().ToString("N");
+                    Check.True(await store.GetAsync(key, ct).ConfigureAwait(false) == null, "absent");
+                    await store.SetAsync(key, "node-mcp-http@127.0.0.1", TimeSpan.FromSeconds(30), ct).ConfigureAwait(false);
+                    Check.Equal("node-mcp-http@127.0.0.1", await store.GetAsync(key, ct).ConfigureAwait(false), "set then get");
+                    Check.Equal("node-mcp-http@127.0.0.1", await inner.GetAsync(SwitchboardStateStore.KeyPrefix + key, ct).ConfigureAwait(false), "kept under the sb: prefix");
+                    Check.False(await store.SetIfAbsentAsync(key, "other", TimeSpan.FromSeconds(30), ct).ConfigureAwait(false), "set if absent keeps the value");
+                    Check.True(await store.DeleteAsync(key, ct).ConfigureAwait(false), "delete");
+                    Check.False(await store.DeleteAsync(key, ct).ConfigureAwait(false), "nothing left to delete");
+                    Check.True(await store.SetIfAbsentAsync(key, "short", TimeSpan.FromMilliseconds(300), ct).ConfigureAwait(false), "set if absent writes");
+                    await Task.Delay(800, ct).ConfigureAwait(false);
+                    Check.True(await store.GetAsync(key, ct).ConfigureAwait(false) == null, "expired");
+                    string counter = "count:" + Guid.NewGuid().ToString("N");
+                    Check.Equal(5L, await store.IncrementAsync(counter, 5, TimeSpan.FromSeconds(30), ct).ConfigureAwait(false), "increment by 5");
+                    Check.Equal(3L, await store.IncrementAsync(counter, -2, TimeSpan.FromSeconds(30), ct).ConfigureAwait(false), "then by -2");
+                    store.Dispose();
+                    Check.True(await inner.PingAsync(ct).ConfigureAwait(false), "disposing the adapter leaves Warden's store open");
+                }
+            }
+        }
+
+        private static async Task SwitchboardStoreDownAsync()
+        {
+            int closed = ClosedPort();
+            using (RespSharedStore inner = new RespSharedStore("127.0.0.1", closed, "wx-system-state", TimeSpan.FromSeconds(1)))
+            {
+                SwitchboardStateStore store = new SwitchboardStateStore(inner);
+                Check.False(await store.PingAsync().ConfigureAwait(false), "ping fails without throwing");
+                Check.False(store.IsAvailable, "unavailable");
+                bool failed = false;
+                try
+                {
+                    await store.GetAsync("affinity:x").ConfigureAwait(false);
+                }
+                catch (Switchboard.Core.SharedState.SharedStateStoreException e)
+                {
+                    failed = String.Equals(e.Store, SwitchboardStateStore.StoreName, StringComparison.Ordinal) && e.Operation == "get";
+                }
+
+                Check.True(failed, "a lookup fails with SharedStateStoreException naming the store and operation");
             }
         }
 

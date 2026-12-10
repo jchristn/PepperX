@@ -12,6 +12,7 @@ namespace Test.Shared.Suites.Warden
     using PepperX.Warden.Core.Models;
     using PepperX.Warden.Core.Security;
     using PepperX.Warden.Core.Services;
+    using PepperX.Warden.Server.DataPlane;
     using PepperX.Warden.Server.DataPlane.Websockets;
     using Touchstone.Core;
 
@@ -42,6 +43,8 @@ namespace Test.Shared.Suites.Warden
                     new TestCaseDescriptor(_SuiteId, "Events", "Subscriptions and pushed events rewritten and confined to the tenant", ct => EventsAsync(ct)),
                     new TestCaseDescriptor(_SuiteId, "Sdk", "The C# SDK's WebSocket client with access keys and signed requests", ct => SdkAsync(ct)),
                     new TestCaseDescriptor(_SuiteId, "Revocation", "Revoked sessions close with 4401; repeated denials close with 4403", ct => RevocationAsync(ct)),
+                    new TestCaseDescriptor(_SuiteId, "LargeMessage", "A write between 64 and 128 MiB passes Warden's inspection instead of closing with 1009 (SB-5)", ct => LargeMessageAsync(ct)),
+                    new TestCaseDescriptor(_SuiteId, "DrainDeadline", "A node drain closes its WebSockets with 1001 at the one deadline Switchboard applies; undrain before it cancels (SB-7)", ct => DrainDeadlineAsync(ct)),
                     new TestCaseDescriptor(_SuiteId, "Breach", "Tenant A tries tenant B's names, backend names, and IDs; a scoped editor tries other containers", ct => BreachAsync(ct))
                 });
         }
@@ -495,6 +498,84 @@ namespace Test.Shared.Suites.Warden
                     Expect(editorSub, 403, "the editor cannot subscribe to another container");
 
                     foreach (WardenWsClient client in clients) NoLeak(client);
+                }
+                finally
+                {
+                    foreach (WardenWsClient client in clients) await client.DisposeAsync().ConfigureAwait(false);
+                }
+            }
+        }
+
+        private static async Task LargeMessageAsync(CancellationToken ct)
+        {
+            await using (WardenWsFixture fx = await WardenWsFixture.StartAsync(null, ct).ConfigureAwait(false))
+            {
+                Check.Equal(128 * 1024 * 1024, fx.Settings.DataPlane.WebsocketProtocol.MaxMessageBytes, "Warden inspects up to PepperX's 128 MiB");
+                Tenant a = await fx.Tenants.CreateAsync(new Tenant { Name = "tenant-a" }, ct).ConfigureAwait(false);
+                CredentialSecret adminA = await fx.CredentialAsync(a.Id, "admin@a.example", BuiltInRoles.TenantAdmin, null, ct).ConfigureAwait(false);
+                List<WardenWsClient> clients = new List<WardenWsClient>();
+                try
+                {
+                    WardenWsClient ws = await Connect(fx, WardenWsFixture.Headers(adminA), clients, ct).ConfigureAwait(false);
+                    Expect(await ws.RequestAsync("{\"RequestId\":\"$id\",\"Operation\":\"ContainerCreate\",\"Body\":{\"Name\":\"big\"}}", ct).ConfigureAwait(false), 201, "container");
+
+                    // 51 MiB of data is a message of about 68 MiB once in base64: over Switchboard 7.1's 64 MiB ceiling.
+                    string text = new string('x', 51 * 1024 * 1024);
+                    string message = Write("big", "large.bin", text);
+                    Check.True(message.Length > 64 * 1024 * 1024, "the message is over 64 MiB: " + message.Length);
+                    string reply = await ws.RequestAsync(message, ct).ConfigureAwait(false);
+                    Check.True(Status(reply) == 200 || Status(reply) == 201, "the write passes: " + (reply.Length > 400 ? reply.Substring(0, 400) : reply));
+                    Check.True(ws.CloseStatus == null, "the connection stays open, no 1009: " + ws.CloseStatus);
+                    Expect(await ws.RequestAsync("{\"RequestId\":\"$id\",\"Operation\":\"Health\"}", ct).ConfigureAwait(false), 200, "and keeps serving");
+                }
+                finally
+                {
+                    foreach (WardenWsClient client in clients) await client.DisposeAsync().ConfigureAwait(false);
+                }
+            }
+        }
+
+        private static async Task DrainDeadlineAsync(CancellationToken ct)
+        {
+            await using (WardenWsFixture fx = await WardenWsFixture.StartAsync(s => s.Shutdown.DrainTimeoutMs = 3000, ct).ConfigureAwait(false))
+            {
+                Tenant a = await fx.Tenants.CreateAsync(new Tenant { Name = "tenant-a" }, ct).ConfigureAwait(false);
+                CredentialSecret adminA = await fx.CredentialAsync(a.Id, "admin@a.example", BuiltInRoles.TenantAdmin, null, ct).ConfigureAwait(false);
+                ProxyControl proxy = fx.Server.Proxy!;
+                List<WardenWsClient> clients = new List<WardenWsClient>();
+                try
+                {
+                    // Undrain before the deadline: Switchboard cancels the pending close.
+                    WardenWsClient kept = await Connect(fx, WardenWsFixture.Headers(adminA), clients, ct).ConfigureAwait(false);
+                    Expect(await kept.RequestAsync("{\"RequestId\":\"$id\",\"Operation\":\"Health\"}", ct).ConfigureAwait(false), 200, "connected");
+                    await proxy.DrainAsync("127.0.0.1", ct).ConfigureAwait(false);
+                    await proxy.UndrainAsync("127.0.0.1", ct).ConfigureAwait(false);
+                    Check.False(await kept.WaitClosedAsync(4500).ConfigureAwait(false), "an undrain before the deadline keeps the connection: " + kept.CloseStatus);
+                    Expect(await kept.RequestAsync("{\"RequestId\":\"$id\",\"Operation\":\"Health\"}", ct).ConfigureAwait(false), 200, "and it still serves");
+
+                    // A drain left in place: Switchboard closes the WebSocket with 1001 at the drain start plus 3 s.
+                    WardenWsClient ws = await Connect(fx, WardenWsFixture.Headers(adminA), clients, ct).ConfigureAwait(false);
+                    Expect(await ws.RequestAsync("{\"RequestId\":\"$id\",\"Operation\":\"Health\"}", ct).ConfigureAwait(false), 200, "connected");
+                    DateTime started = DateTime.UtcNow;
+                    PepperX.Warden.Core.Responses.ProxyNode? node = await proxy.DrainAsync("127.0.0.1", ct).ConfigureAwait(false);
+                    Check.True(node != null && node.DrainDeadlineUtc != null, "the drain has a deadline");
+                    bool sawDeadline = false;
+                    foreach (Switchboard.Core.Models.OriginStatus status in fx.Server.DataPlane!.Daemon!.Origins.List())
+                    {
+                        if (status.Drain.Instances == null) continue;
+                        foreach (Switchboard.Core.Models.OriginDrainStatus instance in status.Drain.Instances)
+                        {
+                            if (instance.DrainedDirectly && instance.DeadlineUtc != null) sawDeadline = true;
+                        }
+                    }
+
+                    Check.True(sawDeadline, "Switchboard holds the drain's deadline");
+                    Check.False(await ws.WaitClosedAsync(1500).ConfigureAwait(false), "open before the deadline");
+                    Check.True(await ws.WaitClosedAsync(8000).ConfigureAwait(false), "closed at the deadline");
+                    double seconds = (DateTime.UtcNow - started).TotalSeconds;
+                    Check.Equal(1001, ws.CloseStatus, "with 1001 (going away)");
+                    Check.True(seconds >= 2.5 && seconds < 9, "about 3 s after the drain started: " + seconds);
+                    await proxy.UndrainAsync("127.0.0.1", ct).ConfigureAwait(false);
                 }
                 finally
                 {

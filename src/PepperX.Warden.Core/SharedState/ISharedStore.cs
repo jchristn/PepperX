@@ -25,6 +25,59 @@ namespace PepperX.Warden.Core.SharedState
         Task<long> IncrementAsync(string key, TimeSpan window, CancellationToken token = default);
 
         /// <summary>
+        /// Add an amount to a counter that expires a fixed time after it is created (the expiry is not extended).
+        /// </summary>
+        /// <param name="key">Key.</param>
+        /// <param name="amount">Amount to add; may be negative.</param>
+        /// <param name="window">Lifetime from creation.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>The new count.</returns>
+        Task<long> IncrementAsync(string key, long amount, TimeSpan window, CancellationToken token = default);
+
+        /// <summary>
+        /// Read a value.
+        /// </summary>
+        /// <param name="key">Key.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>The value, or null when absent or expired.</returns>
+        Task<string?> GetAsync(string key, CancellationToken token = default);
+
+        /// <summary>
+        /// Write a value with a lifetime, replacing any existing value and lifetime.
+        /// </summary>
+        /// <param name="key">Key.</param>
+        /// <param name="value">Value.</param>
+        /// <param name="timeToLive">Lifetime; positive.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>A task.</returns>
+        Task SetAsync(string key, string value, TimeSpan timeToLive, CancellationToken token = default);
+
+        /// <summary>
+        /// Write a value with a lifetime only when the key holds none.
+        /// </summary>
+        /// <param name="key">Key.</param>
+        /// <param name="value">Value.</param>
+        /// <param name="timeToLive">Lifetime; positive.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>True when written.</returns>
+        Task<bool> SetIfAbsentAsync(string key, string value, TimeSpan timeToLive, CancellationToken token = default);
+
+        /// <summary>
+        /// Delete a value.
+        /// </summary>
+        /// <param name="key">Key.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>True when a value was deleted.</returns>
+        Task<bool> DeleteAsync(string key, CancellationToken token = default);
+
+        /// <summary>
+        /// Check that the store answers, reconnecting when needed. Never throws for an unreachable store.
+        /// </summary>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>True when the store answered.</returns>
+        Task<bool> PingAsync(CancellationToken token = default);
+
+        /// <summary>
         /// Read a counter and its remaining lifetime.
         /// </summary>
         /// <param name="key">Key.</param>

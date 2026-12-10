@@ -1394,9 +1394,9 @@ curl -X POST http://127.0.0.1:9000/v1.0/proxy/nodes/127.0.0.1/drain -H "x-api-ke
 
 The answer is the node, now with `"draining": true`, `"drainRequested": true`, `drainStartedUtc`, and
 `drainDeadlineUtc`, and every surface reporting `"draining": true`. The deadline is the drain start plus
-`shutdown.drainTimeoutMs` (30 seconds by default). Switchboard does not close intercepted WebSocket connections when an
-origin drains, so at the deadline each replica closes its own WebSockets to the node with code `1001` and the clients
-reconnect to another node. TCP sessions (RESP, MCP over TCP) are closed after the same time.
+`shutdown.drainTimeoutMs` (30 seconds by default). Each replica hands that one deadline to its embedded Switchboard,
+which at the deadline closes the WebSockets to the node with code `1001`, closes TCP sessions (RESP, MCP over TCP),
+and moves MCP session pins; the clients reconnect to another node. An undrain before the deadline cancels the closes.
 
 Before stopping the node, poll `GET /v1.0/proxy/nodes` on every replica until the node shows `"idle": true`.
 Undrain when it is back; the node rejoins rotation once its health check passes. Both routes are audited

@@ -86,6 +86,18 @@ namespace Test.Shared.Suites.Warden
         public WardenServer Server { get; private set; }
 
         /// <summary>
+        /// Every Warden instance the harness started, in order: the first one, then replicas from
+        /// <see cref="StartReplicaAsync"/> (and instances from <see cref="FailOverAsync"/>).
+        /// </summary>
+        public IReadOnlyList<WardenServer> Servers
+        {
+            get
+            {
+                return _Servers;
+            }
+        }
+
+        /// <summary>
         /// Warden's settings (shared by every instance the harness starts).
         /// </summary>
         public WardenSettings Settings { get; }

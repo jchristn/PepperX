@@ -18,13 +18,15 @@ namespace PepperX.Warden.Server.DataPlane
     /// <summary>
     /// The one <c>DecideRequest</c> callback (W14.1): dispatches by handler key to the surface's decision handler. The
     /// REST surface answers the token routes itself. A surface whose handler is not registered yet answers 503, so
-    /// nothing reaches a node unauthenticated (fails closed). Thread-safe; handlers can be registered at any time.
+    /// nothing reaches a node unauthenticated (fails closed). Response and event transforms are not dispatched here:
+    /// they are registered in Switchboard's keyed registries (SB-4). Thread-safe; handlers can be registered at any
+    /// time.
     /// </summary>
     public sealed class DataPlaneGate
     {
         private readonly ConcurrentDictionary<string, Func<GatewayDecisionContext, CancellationToken, Task<GatewayDecision>>> _Handlers = new ConcurrentDictionary<string, Func<GatewayDecisionContext, CancellationToken, Task<GatewayDecision>>>(StringComparer.Ordinal);
-        private readonly ConcurrentDictionary<string, Func<GatewayResponseContext, CancellationToken, Task>> _Transforms = new ConcurrentDictionary<string, Func<GatewayResponseContext, CancellationToken, Task>>(StringComparer.Ordinal);
-        private readonly ConcurrentDictionary<string, Func<GatewayEventStreamContext, CancellationToken, Task>> _EventTransforms = new ConcurrentDictionary<string, Func<GatewayEventStreamContext, CancellationToken, Task>>(StringComparer.Ordinal);
+        private readonly object _AttachLock = new object();
+        private SwitchboardCallbacks _Callbacks = new SwitchboardCallbacks();
         private readonly TokenApi? _Tokens;
         private readonly HealthRoutes? _Health;
         private readonly WardenSerializer _Serializer = new WardenSerializer();
@@ -60,7 +62,9 @@ namespace PepperX.Warden.Server.DataPlane
 
         /// <summary>
         /// Register or replace a surface's response transform (SB-E5), run for responses whose decision set a
-        /// <c>ResponseMode</c>.
+        /// <c>ResponseMode</c>. Kept in Switchboard's keyed registry (<c>Callbacks.ResponseTransforms</c>, Switchboard
+        /// 7.2 SB-4), which picks the transform by the endpoint's handler key; a decision that needs a transform its key
+        /// does not have fails closed with 500.
         /// </summary>
         /// <param name="key">Handler key from <see cref="DataPlaneIds"/>.</param>
         /// <param name="transform">Transform.</param>
@@ -68,12 +72,12 @@ namespace PepperX.Warden.Server.DataPlane
         {
             ArgumentException.ThrowIfNullOrEmpty(key);
             ArgumentNullException.ThrowIfNull(transform);
-            _Transforms[key] = transform;
+            _Callbacks.ResponseTransforms[key] = transform;
         }
 
         /// <summary>
-        /// Register or replace a surface's server-sent event transform (SB-E5 <c>EventStream</c>), run for each event of
-        /// a stream whose decision asked for <c>EventStream</c>.
+        /// Register or replace a surface's server-sent event transform (<c>EventStream</c>), in Switchboard's keyed
+        /// registry (<c>Callbacks.EventTransforms</c>).
         /// </summary>
         /// <param name="key">Handler key from <see cref="DataPlaneIds"/>.</param>
         /// <param name="transform">Transform.</param>
@@ -81,38 +85,24 @@ namespace PepperX.Warden.Server.DataPlane
         {
             ArgumentException.ThrowIfNullOrEmpty(key);
             ArgumentNullException.ThrowIfNull(transform);
-            _EventTransforms[key] = transform;
+            _Callbacks.EventTransforms[key] = transform;
         }
 
         /// <summary>
-        /// The <c>TransformEvent</c> callback: dispatches by handler key to the surface's event transform. An event of a
-        /// surface without one is dropped (fails closed): only a surface that asked for <c>EventStream</c> gets here.
+        /// Copy every registered transform into the daemon's callbacks. Called by <see cref="SwitchboardHost"/> when it
+        /// builds them; later registrations go straight to the attached callbacks, so they apply to the next request.
         /// </summary>
-        /// <param name="context">Event context.</param>
-        /// <param name="token">Cancellation token.</param>
-        /// <returns>A task.</returns>
-        public Task TransformEventAsync(GatewayEventStreamContext context, CancellationToken token)
+        /// <param name="callbacks">The daemon's callbacks.</param>
+        /// <exception cref="ArgumentNullException"><paramref name="callbacks"/> is null.</exception>
+        public void Attach(SwitchboardCallbacks callbacks)
         {
-            ArgumentNullException.ThrowIfNull(context);
-            Func<GatewayEventStreamContext, CancellationToken, Task>? transform;
-            if (_EventTransforms.TryGetValue(context.HandlerKey ?? String.Empty, out transform)) return transform(context, token);
-            context.Drop();
-            return Task.CompletedTask;
-        }
-
-        /// <summary>
-        /// The <c>TransformResponse</c> callback: dispatches by handler key to the surface's transform. A response
-        /// without a registered transform passes unchanged.
-        /// </summary>
-        /// <param name="context">Response context.</param>
-        /// <param name="token">Cancellation token.</param>
-        /// <returns>A task.</returns>
-        public Task TransformAsync(GatewayResponseContext context, CancellationToken token)
-        {
-            ArgumentNullException.ThrowIfNull(context);
-            Func<GatewayResponseContext, CancellationToken, Task>? transform;
-            if (_Transforms.TryGetValue(context.HandlerKey ?? String.Empty, out transform)) return transform(context, token);
-            return Task.CompletedTask;
+            ArgumentNullException.ThrowIfNull(callbacks);
+            lock (_AttachLock)
+            {
+                foreach (KeyValuePair<string, Func<GatewayResponseContext, CancellationToken, Task>> kv in _Callbacks.ResponseTransforms) callbacks.ResponseTransforms[kv.Key] = kv.Value;
+                foreach (KeyValuePair<string, Func<GatewayEventStreamContext, CancellationToken, Task>> kv in _Callbacks.EventTransforms) callbacks.EventTransforms[kv.Key] = kv.Value;
+                _Callbacks = callbacks;
+            }
         }
 
         /// <summary>

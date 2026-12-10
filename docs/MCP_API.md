@@ -614,18 +614,28 @@ node together, and the reply array holds the node's replies and Warden's refusal
 **Event streams.** `GET /mcp` (and `GET /events`) open only with your own session. Each server-sent event is
 rewritten like a result, and an event that names a container you cannot read is dropped.
 
-**Limits.** A JSON-RPC body is at most `dataPlane.mcpProtocol.decisionBodyLimitBytes` (16 MiB, the most Switchboard
-inspects; over it is `413` with `-32043`) and must carry a `Content-Length` (`411` otherwise). Because
-`pepperx_object_write` sends the payload in base64, that bounds MCP writes through Warden at about 12 MiB. A reply is
-held to rewrite it up to `dataPlane.mcpProtocol.responseBufferLimitBytes` (32 MiB); a larger one, or one the node
-streams as server-sent events, is `502` rather than relayed unrewritten. Keep PepperX's `Mcp.MaxInlineBytes` under a
+**Limits.** A JSON-RPC body is at most `dataPlane.mcpProtocol.decisionBodyLimitBytes` (16 MiB by default, up to
+128 MiB; over it is `413` with `-32043`) and must carry a `Content-Length` (`411` otherwise). Because
+`pepperx_object_write` sends the payload in base64, that bounds MCP writes through Warden at about three quarters of
+the limit (12 MiB by default). Bodies being inspected count against `dataPlane.hookBufferBudgetBytes` (1 GiB); a body
+that does not fit while it is spent is `503` with `Retry-After: 1`. A reply is
+held to rewrite it up to `dataPlane.mcpProtocol.responseBufferLimitBytes` (32 MiB by default, up to 128 MiB); a larger
+one is `502` rather than
+relayed unrewritten. A reply the node sends as a server-sent event stream (a tool call that outlasts the node's
+keep-alive interval, or one that reports progress) is relayed as a stream: each reply event is rewritten like a JSON
+reply, keep-alive comments and progress notifications pass, and Warden's own replies to the rest of a batch arrive
+as the last events. One event is at most the same limit. Keep PepperX's `Mcp.MaxInlineBytes` under a
 third of that limit, since an object read carries the payload twice.
 
-**Affinity.** Each Warden replica learns which node issued a session from the `MCP-Session-Id` response header and
-sends the session's requests there for `dataPlane.mcpProtocol.affinityTtlSeconds` (300) after its last use. The
-learned route is kept by each replica, not shared: a session that moves to another replica keeps working (its
-binding is shared) when that replica routes it to the same node, which a single node or a session-aware edge
-ensures.
+**Affinity.** Warden learns which node issued a session from the `MCP-Session-Id` response header and sends the
+session's requests there for `dataPlane.mcpProtocol.affinityTtlSeconds` (300) after its last use. With
+`sharedState.enabled` (the default), the learned route is kept in the `wx-system-state` container, so every replica
+routes the session to the same node and a session can move between replicas freely; its binding is in the shared
+database. Each replica restarts the route's lifetime at most once every quarter of it. Without shared state, each
+replica learns on its own. Affinity is routing, not access control (bindings decide who may use a session), so it
+fails open: while the store is unreachable, a replica keeps routing the sessions it served itself from memory and
+balances the rest, and a session sent to a node that does not hold it answers `404` (`-32001`) so the client starts
+a new one. A replica that briefly sees the session's node as unhealthy balances that request but keeps the route. When a session ends (`DELETE /mcp`), its binding lapses, or Warden cannot bind it, Warden forgets its route on every replica sharing the store.
 
 **CORS.** Warden answers `OPTIONS` preflights itself and applies its management port's CORS policy
 (`management.corsOrigins`, read live) to the preflight, to every answer it builds itself, and to every reply it
@@ -683,7 +693,7 @@ cannot read is dropped.
 is disabled, Warden writes `{"jsonrpc":"2.0","id":null,"error":{"code":-32040,"message":"Warden closed the
 connection: its session or credential is no longer valid."}}` and closes the connection.
 
-**Limits.** A message is at most `dataPlane.mcpProtocol.decisionBodyLimitBytes` (16 MiB; over it is `-32043` with a
+**Limits.** A message is at most `dataPlane.mcpProtocol.decisionBodyLimitBytes` (16 MiB by default; over it is `-32043` with a
 `null` ID and the connection closes), and a node message at most `dataPlane.mcpProtocol.responseBufferLimitBytes`
 (32 MiB; over it is `-32603` and the connection closes). Each connection is one request history entry, with its
 message and denial counts.

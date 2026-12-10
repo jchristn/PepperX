@@ -251,7 +251,12 @@ namespace Test.Shared.Suites.Warden
             RestProtocolSettings settings = new RestProtocolSettings();
             Check.Equal(1024L * 1024, settings.DecisionBodyLimitBytes, "default decision body limit");
             Check.Equal(1000, settings.MaxListResults, "default page cap");
-            Check.Throws<ArgumentOutOfRangeException>(() => settings.DecisionBodyLimitBytes = 17L * 1024 * 1024, "over Switchboard's 16 MiB");
+            settings.DecisionBodyLimitBytes = 128L * 1024 * 1024;
+            Check.Equal(128L * 1024 * 1024, settings.DecisionBodyLimitBytes, "128 MiB, which Switchboard 7.2 inspects (SB-5)");
+            Check.Throws<ArgumentOutOfRangeException>(() => settings.DecisionBodyLimitBytes = 128L * 1024 * 1024 + 1, "over PepperX's 128 MiB");
+            settings.ResponseBufferLimitBytes = 128L * 1024 * 1024;
+            Check.Throws<ArgumentOutOfRangeException>(() => settings.ResponseBufferLimitBytes = 128L * 1024 * 1024 + 1, "response buffer over 128 MiB");
+            settings.DecisionBodyLimitBytes = 1024L * 1024;
             Check.Throws<ArgumentOutOfRangeException>(() => settings.MaxListResults = 0, "page cap at least 1");
             Check.Throws<ArgumentOutOfRangeException>(() => settings.ResponseBufferLimitBytes = 1024, "response buffer at least 64 KiB");
 

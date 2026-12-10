@@ -1,7 +1,6 @@
 namespace PepperX.Warden.Server.DataPlane
 {
     using System;
-    using System.Collections.Concurrent;
     using System.Collections.Generic;
     using System.Net;
     using System.Security.Cryptography;
@@ -23,10 +22,10 @@ namespace PepperX.Warden.Server.DataPlane
     /// its instance of the REST origin, and every other surface's instance at that address follows (they take their
     /// health from REST, paired by address). A drain is recorded in Warden's database as a <c>node-drain:</c> lease row
     /// so every replica applies it: at once on this replica, on the others when the shared store's <c>wx.proxy</c>
-    /// channel tells them or on their next maintenance tick (10 seconds). An origin drain does not close intercepted
-    /// WebSocket connections, so at the drain deadline (the drain start plus <c>Shutdown.DrainTimeoutMs</c>) each replica
-    /// closes its own with 1001 and clients reconnect to another node; TCP sessions are closed by Switchboard after the
-    /// same time (the TCP endpoints' <c>DrainTimeoutMs</c>). Replicas are listed from the heartbeat lease each one renews
+    /// channel tells them or on their next maintenance tick (10 seconds). Each replica drains its instance with one
+    /// deadline (Switchboard 7.2 <c>OriginDrainOptions</c>, SB-7): the drain start plus <c>Shutdown.DrainTimeoutMs</c>,
+    /// at which Switchboard moves learned pins, closes TCP sessions, and closes WebSockets on the node (intercepted ones
+    /// with 1001), so clients reconnect to another node. Replicas are listed from the heartbeat lease each one renews
     /// (<c>instance:</c> rows). Also a readiness check that reports degraded while no node is in rotation. Thread-safe.
     /// </summary>
     public sealed class ProxyControl : IReadinessCheck, IDisposable
@@ -57,7 +56,7 @@ namespace PepperX.Warden.Server.DataPlane
         public const string Channel = "wx.proxy";
 
         /// <summary>
-        /// The WebSocket close code used at the drain deadline (going away).
+        /// The WebSocket close code Switchboard sends at the drain deadline (going away).
         /// </summary>
         public const int WebSocketCloseCode = 1001;
 
@@ -95,7 +94,6 @@ namespace PepperX.Warden.Server.DataPlane
         private readonly LoggingModule _Logging;
         private readonly IDisposable? _Subscription;
         private readonly SemaphoreSlim _SyncGate = new SemaphoreSlim(1, 1);
-        private readonly ConcurrentDictionary<string, CancellationTokenSource> _Closes = new ConcurrentDictionary<string, CancellationTokenSource>(StringComparer.Ordinal);
         private int _Disposed = 0;
 
         /// <summary>
@@ -228,8 +226,9 @@ namespace PepperX.Warden.Server.DataPlane
         }
 
         /// <summary>
-        /// Apply the recorded drains to this replica's data plane: drain recorded nodes, end the drains of nodes no
-        /// longer recorded, and schedule the WebSocket closes. Run on each maintenance tick and on each
+        /// Apply the recorded drains to this replica's data plane: drain recorded nodes with the deadline left from the
+        /// recorded start, and end the drains of nodes no longer recorded (which cancels Switchboard's pending closes).
+        /// Run on each maintenance tick and on each
         /// <see cref="Channel"/> message. Never throws for a node that is gone.
         /// </summary>
         /// <param name="token">Cancellation token.</param>
@@ -250,10 +249,11 @@ namespace PepperX.Warden.Server.DataPlane
                     {
                         string? address = instance.Address != null ? NodeAddress(instance.Address) : NodeAddress(instance.Identifier);
                         if (address == null) continue;
-                        bool wanted = drains.ContainsKey(address);
+                        Lease? drain;
+                        bool wanted = drains.TryGetValue(address, out drain);
                         try
                         {
-                            if (wanted && !instance.DrainedDirectly) await daemon.Origins.DrainAsync(instance.Identifier, token).ConfigureAwait(false);
+                            if (wanted && !instance.DrainedDirectly) await daemon.Origins.DrainAsync(instance.Identifier, DrainOptions(drain!.CreatedUtc), token).ConfigureAwait(false);
                             else if (!wanted && instance.DrainedDirectly) await daemon.Origins.UndrainAsync(instance.Identifier, token).ConfigureAwait(false);
                         }
                         catch (KeyNotFoundException)
@@ -262,50 +262,11 @@ namespace PepperX.Warden.Server.DataPlane
                     }
                 }
 
-                int timeoutMs = _Settings().Shutdown.DrainTimeoutMs;
-                foreach (KeyValuePair<string, Lease> drain in drains)
-                {
-                    ScheduleClose(drain.Key, drain.Value.CreatedUtc.AddMilliseconds(timeoutMs));
-                }
-
-                foreach (string address in new List<string>(_Closes.Keys))
-                {
-                    if (drains.ContainsKey(address)) continue;
-                    CancellationTokenSource? cts;
-                    if (_Closes.TryRemove(address, out cts))
-                    {
-                        cts.Cancel();
-                        cts.Dispose();
-                    }
-                }
             }
             finally
             {
                 _SyncGate.Release();
             }
-        }
-
-        /// <summary>
-        /// Close this replica's intercepted WebSocket connections to a node with 1001.
-        /// </summary>
-        /// <param name="address">Node address.</param>
-        /// <param name="token">Cancellation token.</param>
-        /// <returns>The number of connections closed.</returns>
-        public async Task<int> CloseWebSocketsAsync(string address, CancellationToken token = default)
-        {
-            ArgumentException.ThrowIfNullOrEmpty(address);
-            SwitchboardDaemon? daemon = _Host()?.Daemon;
-            if (daemon == null) return 0;
-            List<Task> closes = new List<Task>();
-            foreach (IWebSocketConnectionHandle handle in daemon.GetWebSocketConnections(null!))
-            {
-                if (!handle.IsOpen || !SameAddress(handle.OriginId, address)) continue;
-                closes.Add(CloseOneAsync(handle, token));
-            }
-
-            await Task.WhenAll(closes).ConfigureAwait(false);
-            if (closes.Count > 0) _Logging.Info(_Header + "closed " + closes.Count + " WebSocket connection(s) to draining node " + address);
-            return closes.Count;
         }
 
         /// <summary>
@@ -407,15 +368,6 @@ namespace PepperX.Warden.Server.DataPlane
         {
             if (Interlocked.Exchange(ref _Disposed, 1) == 1) return;
             _Subscription?.Dispose();
-            foreach (string address in new List<string>(_Closes.Keys))
-            {
-                CancellationTokenSource? cts;
-                if (_Closes.TryRemove(address, out cts))
-                {
-                    cts.Cancel();
-                    cts.Dispose();
-                }
-            }
         }
 
         private async Task<Dictionary<string, Lease>> ReadDrainsAsync(CancellationToken token)
@@ -527,54 +479,22 @@ namespace PepperX.Warden.Server.DataPlane
             return null;
         }
 
-        private static bool SameAddress(string? originId, string address)
+        /// <summary>
+        /// The drain options for a drain recorded at <paramref name="startedUtc"/>: the time left until the start plus
+        /// <c>Shutdown.DrainTimeoutMs</c> (0 once it has passed), closing WebSockets with <see cref="WebSocketCloseCode"/>.
+        /// A replica that applies the drain later gets the same absolute deadline.
+        /// </summary>
+        /// <param name="startedUtc">When the drain was recorded.</param>
+        /// <returns>The options.</returns>
+        public OriginDrainOptions DrainOptions(DateTime startedUtc)
         {
-            string? other = NodeAddress(originId);
-            return other != null && String.Equals(other, address, StringComparison.Ordinal);
-        }
-
-        private void ScheduleClose(string address, DateTime deadlineUtc)
-        {
-            if (Volatile.Read(ref _Disposed) == 1 || _Closes.ContainsKey(address)) return;
-            CancellationTokenSource cts = new CancellationTokenSource();
-            if (!_Closes.TryAdd(address, cts))
-            {
-                cts.Dispose();
-                return;
-            }
-
-            CancellationToken token = cts.Token;
-            _ = Task.Run(async () =>
-            {
-                try
-                {
-                    TimeSpan wait = deadlineUtc - DateTime.UtcNow;
-                    if (wait > TimeSpan.Zero) await Task.Delay(wait, token).ConfigureAwait(false);
-                    await CloseWebSocketsAsync(address, token).ConfigureAwait(false);
-                }
-                catch (OperationCanceledException)
-                {
-                }
-                catch (ObjectDisposedException)
-                {
-                }
-                catch (Exception e)
-                {
-                    _Logging.Warn(_Header + "closing WebSocket connections to " + address + " failed: " + e.Message);
-                }
-            }, CancellationToken.None);
-        }
-
-        private async Task CloseOneAsync(IWebSocketConnectionHandle handle, CancellationToken token)
-        {
-            try
-            {
-                await handle.CloseAsync(WebSocketCloseCode, "node draining", token).ConfigureAwait(false);
-            }
-            catch (Exception e) when (e is not OperationCanceledException)
-            {
-                _Logging.Debug(_Header + "WebSocket " + handle.ConnectionId + " close failed: " + e.Message);
-            }
+            DateTime deadline = startedUtc.AddMilliseconds(_Settings().Shutdown.DrainTimeoutMs);
+            double left = (deadline - DateTime.UtcNow).TotalMilliseconds;
+            OriginDrainOptions options = new OriginDrainOptions();
+            options.DeadlineMs = (int)Math.Clamp(Math.Ceiling(left), 0, OriginDrainOptions.MaxDeadlineMs);
+            options.CloseWebSockets = true;
+            options.WebSocketCloseCode = WebSocketCloseCode;
+            return options;
         }
 
         private async Task PublishAsync(CancellationToken token)
