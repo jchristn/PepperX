@@ -48,7 +48,7 @@ Warden is optional. PepperX alone, and PepperX behind a vanilla Switchboard (`do
 | First-run bootstrap: default account, tenant, and administrator | Built: see [First run](#first-run) |
 | Authentication: session tokens, access and secret keys, signed requests, administrator API keys, tenant resolution, rate limits | Built |
 | Authorization: built-in roles, effective permissions, the operation scope map, caching and invalidation | Built, applied to every management request and every data-plane request |
-| Audit records, request history, metrics, and traces | Built |
+| Audit records, request history, metrics, traces, and log export over OTLP | Built |
 | Token routes and `whoami` on the management port and the REST data port | Built |
 | Health and readiness on the management port and the REST data port | Built |
 | Embedded Switchboard with all six data-plane listeners, node origins, and health checks | Built |
@@ -532,8 +532,11 @@ and its own `warden_*` instruments (requests, stage durations, rewrite errors, b
 events, connections, containers, and reconcile findings), from a meter and an activity source both named
 `PepperX.Warden`. Labels never include tenant IDs, principal IDs, container names, keys, or addresses. Export is over
 OTLP to `Telemetry.OtlpEndpoint`, with `service=warden` on every signal, and is off until an endpoint is set and
-`EnableMetrics` or `EnableTracing` is true. Log export over OTLP is not wired yet, so `EnableLogs` has no effect in this
-version.
+`EnableMetrics`, `EnableTracing`, or `EnableLogs` is true. With `EnableLogs`, every line Warden logs at or above
+`Logging.MinimumSeverity` is also exported as an OTLP log record: the body is the line, the record carries the trace
+and span of the request that wrote it, and the attributes `warden.log.severity` (the original severity name) and
+`warden.log.component` (the `[Component]` the line starts with) are added. Console, file, and syslog logging are not
+affected.
 
 Retention runs on one replica at a time: the replica holding the `maintenance` lease prunes request history and audit
 records every `RequestHistory.PruneIntervalMinutes`, and expired sessions and nonces every 5 minutes.
@@ -734,7 +737,7 @@ Fields that default to null (`database.username`, `database.password`, `telemetr
 | `requestHistory` | Recording, body capture and size cap, retention, sampling of data-plane requests, queue size, prune interval, health probe capture | |
 | `audit` | Retention in days | |
 | `logging` | Console and file logging, minimum severity, syslog servers as `host:port` | A syslog server that does not resolve at start is skipped with a warning |
-| `telemetry` | OTLP export of metrics and traces | Log export is not wired; `enableLogs` has no effect |
+| `telemetry` | OTLP export of metrics (`enableMetrics`), traces (`enableTracing`), and log lines (`enableLogs`) to `otlpEndpoint` | Nothing is exported until `otlpEndpoint` is set |
 | `shutdown` | `readinessGraceMs`, the wait for the edge to notice a stopping replica, and `drainTimeoutMs`, the one drain deadline: how long a drained node keeps its WebSockets, TCP sessions, and MCP session pins, and how long a stopping replica waits for work in flight before closing its WebSockets with `1001` | A changed `drainTimeoutMs` applies to the next node drain at once and to shutdown after a restart |
 | `bootstrap` | The [first run](#first-run): whether it runs, the default account and tenant names, the administrator's email, password, and password file | |
 
