@@ -34,18 +34,11 @@ if errorlevel 1 (
     exit /b %errorlevel%
 )
 
-rem The Warden dashboard (WARDEN_PLAN.md W16) has no Dockerfile until it ships. Skip it until then rather
-rem than fail the release of everything else; build-warden-dashboard.bat on its own still fails clearly.
-if not exist "%~dp0docker\warden\dashboard\Dockerfile" goto :skipwardendashboard
 call "%~dp0build-warden-dashboard.bat" "%VERSION_TAG%"
 if errorlevel 1 (
     popd
     exit /b %errorlevel%
 )
-goto :wardendashboarddone
-:skipwardendashboard
-echo Skipping PepperX.Warden Dashboard: docker\warden\dashboard\Dockerfile does not exist yet ^(WARDEN_PLAN.md W16^).
-:wardendashboarddone
 
 popd
 echo Done.
