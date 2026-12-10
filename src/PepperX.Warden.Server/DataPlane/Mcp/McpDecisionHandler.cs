@@ -145,8 +145,11 @@ namespace PepperX.Warden.Server.DataPlane.Mcp
         }
 
         /// <summary>
-        /// Transform one server-sent event of a session stream: an event that names a container the caller cannot read
-        /// is dropped, and the rest have backend names rewritten to frontend names.
+        /// Transform one server-sent event. On a session stream (<c>GET</c>), an event that names a container the caller
+        /// cannot read is dropped and the rest have backend names rewritten to frontend names. On a <c>POST</c> whose
+        /// reply the node streamed (SB-2, a long tool call or a progress notification), each reply event is rewritten by
+        /// its request's plan as a buffered reply is, and at the end of the stream Warden's own replies to the rest of
+        /// the batch are sent as events.
         /// </summary>
         /// <param name="context">Event context.</param>
         /// <param name="token">Cancellation token.</param>
@@ -162,9 +165,25 @@ namespace PepperX.Warden.Server.DataPlane.Mcp
                 return Task.CompletedTask;
             }
 
+            if (context.IsEndOfStream)
+            {
+                if (state.IsPost)
+                {
+                    foreach (JsonObject reply in state.Replies)
+                    {
+                        GatewayServerSentEvent ev = new GatewayServerSentEvent();
+                        ev.EventType = "message";
+                        ev.Data = McpResponseRewriter.EventData(reply);
+                        context.EmitBefore(ev);
+                    }
+                }
+
+                return Task.CompletedTask;
+            }
+
             string? data = context.Event.Data;
             if (String.IsNullOrEmpty(data)) return Task.CompletedTask;
-            string? rewritten = _Replies.RewriteEvent(data, state);
+            string? rewritten = state.IsPost ? _Replies.RewriteReplyEvent(data, state) : _Replies.RewriteEvent(data, state);
             if (rewritten == null) context.Drop();
             else if (!ReferenceEquals(rewritten, data)) context.Event.Data = rewritten;
             return Task.CompletedTask;
@@ -311,7 +330,11 @@ namespace PepperX.Warden.Server.DataPlane.Mcp
                 return Answer(state, context, 200, body.ToJsonString(), null);
             }
 
-            GatewayResponseModeEnum mode = GatewayResponseModeEnum.Buffered;
+            // SB-2: the node answers a POST with JSON, or with a server-sent event stream when it must send something
+            // first (a progress notification, or a keep-alive once a tool call outlasts its keep-alive interval), so the
+            // mode is chosen from the reply's Content-Type.
+            GatewayResponseModeEnum mode = GatewayResponseModeEnum.ByContentType;
+            state.IsPost = true;
             if (state.Plans.Count == 0)
             {
                 if (state.Replies.Count == 0)
@@ -409,10 +432,23 @@ namespace PepperX.Warden.Server.DataPlane.Mcp
             string type = String.IsNullOrEmpty(state.RequestType) ? "McpMessage" : state.RequestType;
             decision.AddHistoryTag("mcp.request_type", type.Length > 128 ? type.Substring(0, 128) : type);
             decision.ResponseMode = mode;
-            if (mode == GatewayResponseModeEnum.Buffered || mode == GatewayResponseModeEnum.EventStream)
+            if (mode == GatewayResponseModeEnum.EventStream || mode == GatewayResponseModeEnum.ByContentType)
             {
+                // A JSON reply larger than the limit (or one sent without a length that outgrows it) is still 502:
+                // relaying it unrewritten could leak backend names. The limit also bounds one event.
                 decision.ResponseBufferLimitBytes = _Options.ResponseBufferLimitBytes;
                 decision.OnUnbufferableResponse = UnbufferableResponseEnum.Fail502;
+            }
+
+            if (mode == GatewayResponseModeEnum.ByContentType)
+            {
+                decision.ResponseModeRules = new List<GatewayResponseModeRule>
+                {
+                    new GatewayResponseModeRule("text/event-stream", GatewayResponseModeEnum.EventStream),
+                    new GatewayResponseModeRule("*/*", GatewayResponseModeEnum.Buffered)
+                };
+                decision.BufferUnknownLength = true;
+                decision.NotifyStreamEnd = true;
             }
 
             return decision;

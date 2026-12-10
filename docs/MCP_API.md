@@ -617,8 +617,11 @@ rewritten like a result, and an event that names a container you cannot read is 
 **Limits.** A JSON-RPC body is at most `dataPlane.mcpProtocol.decisionBodyLimitBytes` (16 MiB, the most Switchboard
 inspects; over it is `413` with `-32043`) and must carry a `Content-Length` (`411` otherwise). Because
 `pepperx_object_write` sends the payload in base64, that bounds MCP writes through Warden at about 12 MiB. A reply is
-held to rewrite it up to `dataPlane.mcpProtocol.responseBufferLimitBytes` (32 MiB); a larger one, or one the node
-streams as server-sent events, is `502` rather than relayed unrewritten. Keep PepperX's `Mcp.MaxInlineBytes` under a
+held to rewrite it up to `dataPlane.mcpProtocol.responseBufferLimitBytes` (32 MiB); a larger one is `502` rather than
+relayed unrewritten. A reply the node sends as a server-sent event stream (a tool call that outlasts the node's
+keep-alive interval, or one that reports progress) is relayed as a stream: each reply event is rewritten like a JSON
+reply, keep-alive comments and progress notifications pass, and Warden's own replies to the rest of a batch arrive
+as the last events. One event is at most the same limit. Keep PepperX's `Mcp.MaxInlineBytes` under a
 third of that limit, since an object read carries the payload twice.
 
 **Affinity.** Warden learns which node issued a session from the `MCP-Session-Id` response header and sends the

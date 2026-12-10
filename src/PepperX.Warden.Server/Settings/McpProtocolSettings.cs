@@ -31,9 +31,10 @@ namespace PepperX.Warden.Server.Settings
 
         /// <summary>
         /// Largest JSON-RPC reply body, in bytes, held in memory to rewrite container names, and the largest single
-        /// server-sent event on an event stream. A larger reply is answered with 502 rather than relayed unrewritten,
-        /// and so is a reply the node streams as server-sent events (a tool call that outlasts the node's keep-alive
-        /// interval). A <c>pepperx_object_read</c> result carries the payload twice (text and structured content), so
+        /// server-sent event on an event stream. A larger reply is answered with 502 rather than relayed unrewritten. A
+        /// reply the node streams as server-sent events (a tool call that outlasts the node's keep-alive interval, or
+        /// one that sends progress) is rewritten event by event, each event within this limit. A
+        /// <c>pepperx_object_read</c> result carries the payload twice (text and structured content), so
         /// this should be at least three times PepperX's <c>Mcp.MaxInlineBytes</c>. Default 32 MiB, minimum 64 KiB,
         /// maximum 64 MiB.
         /// </summary>

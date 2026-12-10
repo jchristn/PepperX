@@ -38,6 +38,7 @@ namespace Test.Shared.Suites.Warden
                 cases: new List<TestCaseDescriptor>
                 {
                     new TestCaseDescriptor(_SuiteId, "McpHttp", "MCP through Warden to PepperX: sessions, tenants, roles, batches, rewrites, replicas", ct => McpAsync(ct)),
+                    new TestCaseDescriptor(_SuiteId, "StreamedReply", "A POST the node answers as a server-sent event stream is rewritten event by event, with Warden's own batch replies at the end, not 502 (SB-2)", ct => StreamedReplyAsync(ct)),
                     new TestCaseDescriptor(_SuiteId, "SharedAffinity", "Two replicas sharing the store: a session initialized on one routes and works through the other (W10.5); ending a binding forgets the route (SB-3)", ct => SharedAffinityAsync(ct))
                 });
         }
@@ -397,6 +398,55 @@ namespace Test.Shared.Suites.Warden
                 reply = await SendAsync(http, HttpMethod.Delete, mcp2, With(adminA, session), null, ct).ConfigureAwait(false);
                 Check.True(reply.Status == 200 || reply.Status == 204, "DELETE ends the session: " + reply);
                 Check.True(await LearnedAsync(h.Server, session, false, ct).ConfigureAwait(false) == null, "and its route is gone on replica 1 too");
+            }
+        }
+
+        private static async Task StreamedReplyAsync(CancellationToken ct)
+        {
+            using (StreamingMcpOrigin origin = new StreamingMcpOrigin())
+            {
+                WardenHarnessOptions options = new WardenHarnessOptions();
+                options.NodeCount = 1;
+                options.S3 = false;
+                options.Websockets = false;
+                options.McpTcp = false;
+                options.Resp = false;
+                options.Configure = s => s.Backend.McpHttpPort = origin.Port;
+                await using (WardenHarness h = await WardenHarness.StartAsync(options, ct).ConfigureAwait(false))
+                {
+                    HttpClient http = h.Http;
+                    string mcp = h.McpUrl;
+                    Tenant a = await h.TenantAsync("tenant-a", ct).ConfigureAwait(false);
+                    Dictionary<string, string> adminA = await CredentialAsync(h, a.Id, "admin@a.example", BuiltInRoles.TenantAdmin, ct).ConfigureAwait(false);
+                    WardenRestReply reply = await h.RestAsync(HttpMethod.Put, "/v1.0/containers", adminA, "{\"Name\":\"images\"}", ct).ConfigureAwait(false);
+                    Check.True(reply.Status == 200 || reply.Status == 201, "container created through REST: " + reply);
+                    string session = await InitializeAsync(http, mcp, adminA, ct).ConfigureAwait(false);
+
+                    // One tool call answered as a stream: keep-alive comment, progress notification, then the reply.
+                    reply = await CallAsync(http, mcp, adminA, session, 10, "pepperx_container_read", "{\"container\":\"images\"}", ct).ConfigureAwait(false);
+                    Check.Equal(200, reply.Status, "a streamed reply is relayed, not 502: " + reply);
+                    Check.True(reply.Headers.Contains("text/event-stream", StringComparison.OrdinalIgnoreCase), "as an event stream: " + reply.Headers);
+                    Check.True(origin.ContainersSeen.Count == 1 && origin.ContainersSeen[0].StartsWith("wx-", StringComparison.Ordinal), "the node saw the backend name: " + String.Join(",", origin.ContainersSeen));
+                    Check.True(reply.Body.Contains(StreamingMcpOrigin.KeepAlive, StringComparison.Ordinal), "the keep-alive comment passes: " + reply.Body);
+                    Check.True(reply.Body.Contains("notifications/progress", StringComparison.Ordinal), "the progress notification passes: " + reply.Body);
+                    Check.True(reply.Body.Contains("\"Name\":\"images\"", StringComparison.Ordinal), "the reply event is rewritten to the frontend name: " + reply.Body);
+
+                    // A batch: the forwarded call streams, and Warden's refusal of the other arrives as the last event.
+                    string batch = "[" + Call(11, "pepperx_container_read", "{\"container\":\"images\"}") + "," + Call(12, "pepperx_not_a_tool", "{}") + "]";
+                    reply = await PostAsync(http, mcp, With(adminA, session), batch, ct).ConfigureAwait(false);
+                    Check.Equal(200, reply.Status, "a streamed batch: " + reply);
+                    int forwarded = reply.Body.IndexOf("\"id\":11", StringComparison.Ordinal);
+                    int refused = reply.Body.IndexOf("\"id\":12", StringComparison.Ordinal);
+                    Check.True(forwarded >= 0 && refused > forwarded, "the node's reply, then Warden's own at the end of the stream: " + reply.Body);
+                    Check.True(reply.Body.Contains("-32602", StringComparison.Ordinal), "Warden's refusal of the unknown tool: " + reply.Body);
+
+                    // Only a notification and a refusal: Warden's synthetic ping is answered on the stream and removed.
+                    string joined = "[" + Notification("notifications/initialized") + "," + Call(13, "pepperx_not_a_tool", "{}") + "]";
+                    reply = await PostAsync(http, mcp, With(adminA, session), joined, ct).ConfigureAwait(false);
+                    Check.Equal(200, reply.Status, "notification and refusal: " + reply);
+                    Check.True(reply.Body.Contains("\"id\":13", StringComparison.Ordinal), "Warden's refusal is sent: " + reply.Body);
+                    Check.False(reply.Body.Contains("warden-", StringComparison.Ordinal), "the synthetic ping's reply is removed: " + reply.Body);
+                }
             }
         }
 
