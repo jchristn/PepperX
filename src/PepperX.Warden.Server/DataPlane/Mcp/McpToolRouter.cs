@@ -255,15 +255,22 @@ namespace PepperX.Warden.Server.DataPlane.Mcp
             else if (single != null) selected = new List<FrontendContainer> { single };
             else selected = readable;
 
-            if (selected.Count == 0) return Denied(message, context, view, _Surface.RecordDenial(context, view, "the caller can read analytics for none of the named containers"));
+            if (selected.Count == 0 && names != null && names.Count > 0) return Denied(message, context, view, _Surface.RecordDenial(context, view, "the caller can read analytics for none of the named containers"));
             if (selected.Count > _MaxNames) return ToolError(message, "TooManyContainers", "Name at most 1000 containers in containers.");
-            if (single == null)
+            if (selected.Count == 0)
+            {
+                // Nothing named and nothing readable is an empty answer for a caller with tenant-level analytics read (the node gets a
+                // filter that matches nothing, never an unscoped query), and a denial for anyone else.
+                AuthorizationDecision tenant = await AuthorizeAsync(context, view, null, token).ConfigureAwait(false);
+                if (!tenant.IsPermitted) return Denied(message, context, view, tenant);
+            }
+            else if (single == null)
             {
                 AuthorizationDecision first = await AuthorizeAsync(context, view, selected[0].Id, token).ConfigureAwait(false);
                 if (!first.IsPermitted) return Denied(message, context, view, first);
             }
 
-            RestPayload.Set(args, "containers", Backends(state, selected));
+            RestPayload.Set(args, "containers", selected.Count == 0 ? new JsonArray { ContainerSelection.NoMatchBackendName } : Backends(state, selected));
             if (single != null)
             {
                 state.Touch(single);

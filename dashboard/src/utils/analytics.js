@@ -6,7 +6,7 @@
  * colors, and window arithmetic.
  */
 
-import { TIME_RANGES, getTimeRange } from '@components/TimeRangeControl.jsx';
+import { ANALYTICS_RANGES, BASE_RANGES, getTimeRange } from '@components/TimeRangeControl.jsx';
 
 /** View (tab) keys in display order. `requests` is today's request history, embedded as the first tab. */
 export const ANALYTICS_TABS = [
@@ -113,7 +113,7 @@ function list(value) {
 export function parseAnalyticsParams(search) {
   const query = search instanceof URLSearchParams ? search : new URLSearchParams(search || '');
   const rangeValue = query.get('range');
-  const range = TIME_RANGES.some((option) => option.value === rangeValue) ? rangeValue : 'day';
+  const range = ANALYTICS_RANGES.includes(rangeValue) ? rangeValue : 'day';
   let from = validIso(query.get('from'));
   let to = validIso(query.get('to'));
   if (!from || !to || new Date(from).getTime() >= new Date(to).getTime()) {
@@ -172,13 +172,23 @@ export function windowFor(params, now = Date.now()) {
  * The common query parameters of M25.6 for a set of params: `range`, or `fromUtc` and `toUtc` (never
  * both, which the server answers with 400), plus the filters. `overrides` adds route-specific ones.
  */
-export function analyticsQuery(params, overrides = {}) {
+export function analyticsQuery(params, overrides = {}, now = Date.now()) {
   const query = {};
   if (params.from && params.to) {
     query.fromUtc = params.from;
     query.toUtc = params.to;
-  } else {
+  } else if (!params.range || BASE_RANGES.includes(params.range)) {
     query.range = params.range || 'day';
+  } else {
+    // A preset longer than the node's own `range` values (90 days): an explicit window in the
+    // preset's buckets, ending where the open bucket ends, so the query stays the same until the
+    // next bucket opens (it is part of every chart's load key).
+    const range = getTimeRange(params.range);
+    const step = range.bucketMinutes * 60_000;
+    const toMs = Math.floor(now / step) * step + step;
+    query.fromUtc = new Date(toMs - range.hours * 3_600_000).toISOString();
+    query.toUtc = new Date(toMs).toISOString();
+    query.bucketMinutes = range.bucketMinutes;
   }
   if (params.protocol) query.protocol = params.protocol;
   if (params.operation) query.operation = params.operation;
@@ -199,6 +209,11 @@ export function bucketMinutesOf(response, fallback = 15) {
 /** Whether an analytics call failed because the node has no analytics routes (an older build). */
 export function isAnalyticsUnavailable(error) {
   return Boolean(error) && (error.status === 404 || error.status === 405);
+}
+
+/** True when the server refused the caller (403): its role or credentials do not include reading analytics. */
+export function isAnalyticsRefused(error) {
+  return Boolean(error) && error.status === 403;
 }
 
 /**

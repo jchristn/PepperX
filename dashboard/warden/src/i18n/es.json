@@ -156,7 +156,9 @@
     "hour": "Última hora",
     "day": "Último día",
     "week": "Última semana",
-    "month": "Último mes"
+    "month": "Último mes",
+    "sixtyDays": "Últimos 60 días",
+    "ninetyDays": "Últimos 90 días"
   },
   "chart": {
     "success": "Correctas",
@@ -1326,6 +1328,9 @@
       "openSettings": "Abrir la configuración de Analítica",
       "unavailableTitle": "No disponible en este nodo",
       "unavailable": "Este nodo no responde a las rutas de analítica (/v1.0/admin/analytics). Ejecuta una versión sin analítica; el historial de solicitudes sigue funcionando.",
+      "refusedTitle": "No disponible para su rol",
+      "refused": "Su rol no incluye leer las analíticas aquí. Pida a un administrador acceso de lectura a Analytics.",
+      "notPerContainer": "No se guarda por contenedor: el nodo lo cuenta solo para todo el nodo, así que no se puede limitar a los contenedores o al inquilino seleccionados.",
       "notApplicableTitle": "No aplicable",
       "notApplicable": "Esta vista no se aplica al modo del nodo.",
       "partial": "Parte de este intervalo es anterior a la retención guardada, o un nodo no ha informado recientemente, así que puede estar incompleto.",

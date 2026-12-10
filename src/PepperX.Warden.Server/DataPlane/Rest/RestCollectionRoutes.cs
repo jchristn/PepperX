@@ -90,7 +90,10 @@ namespace PepperX.Warden.Server.DataPlane.Rest
 
         /// <summary>
         /// Per-container analytics views (W8.7): <c>container</c> must be one the caller may read analytics for, and
-        /// <c>containers</c> is filled or intersected like a search; both are sent as backend names.
+        /// <c>containers</c> is filled or intersected like a search; both are sent as backend names. Naming only containers
+        /// the caller cannot read is a 403. Naming none when the caller can read none (a tenant with no containers yet)
+        /// is the node's empty answer to a filter that matches nothing for a caller with tenant-level analytics read,
+        /// and a 403 for anyone else.
         /// </summary>
         /// <param name="gateway">Decision context.</param>
         /// <param name="state">Request state.</param>
@@ -129,9 +132,17 @@ namespace PepperX.Warden.Server.DataPlane.Rest
                 selected = readable;
             }
 
-            if (selected.Count == 0) return _Surface.DeniedNone(state, context, scope, "the caller can read analytics for none of the named containers");
+            if (selected.Count == 0 && !String.IsNullOrEmpty(many)) return _Surface.DeniedNone(state, context, scope, "the caller can read analytics for none of the named containers");
             if (selected.Count > _MaxNames) return _Surface.Error(state, context, 400, "TooManyContainers", "Name at most 1000 containers in containers.");
-            if (single == null)
+            if (selected.Count == 0)
+            {
+                // Nothing named and nothing readable (a tenant with no containers yet) is an empty answer for a caller
+                // who may read the tenant's analytics, and a denial only for one who may not. The node still gets a
+                // container filter, one that matches nothing, so it never answers unscoped.
+                AuthorizationDecision tenant = await _Surface.AuthorizeAsync(context, scope, null, token).ConfigureAwait(false);
+                if (!tenant.IsPermitted) return _Surface.Denied(state, context, scope, tenant);
+            }
+            else if (single == null)
             {
                 AuthorizationDecision first = await _Surface.AuthorizeAsync(context, scope, selected[0].Id, token).ConfigureAwait(false);
                 if (!first.IsPermitted) return _Surface.Denied(state, context, scope, first);

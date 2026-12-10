@@ -21,6 +21,13 @@ namespace PepperX.Warden.Core.Services
         public bool CaptureDataPlaneBodies { get; set; } = false;
 
         /// <summary>
+        /// Whether requests to the health and readiness probes (<see cref="HealthProbePaths"/>) on the REST data port are
+        /// recorded. Default false: the edge probes every few seconds, and those entries would crowd out real requests.
+        /// The management port applies the same setting in its own capture.
+        /// </summary>
+        public bool CaptureHealthChecks { get; set; } = false;
+
+        /// <summary>
         /// Most bytes of a stored body. Default 65536; minimum 0; maximum 1048576. Longer bodies are cut and marked
         /// truncated.
         /// </summary>

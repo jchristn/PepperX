@@ -910,6 +910,7 @@ namespace PepperX.Warden.Server
             options.MaxBodyBytes = _Settings.RequestHistory.MaxBodyBytes;
             options.DataPlaneSampleRate = _Settings.RequestHistory.DataPlaneSampleRate;
             options.QueueCapacity = _Settings.RequestHistory.QueueCapacity;
+            options.CaptureHealthChecks = _Settings.RequestHistory.CaptureHealthChecks;
             RequestHistory = new RequestHistoryRecorder(database.RequestHistory, options, _Logging);
             RequestHistory.Start();
             _Capture = new ManagementRequestCapture(RequestHistory, _Settings.RequestHistory);

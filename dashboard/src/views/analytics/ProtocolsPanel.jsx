@@ -23,6 +23,7 @@ import {
   seriesTimes,
   timeTable,
   useBreakdown,
+  useNotPerContainer,
   useProtocolLabel,
   useSelectBucket,
   useSeries,
@@ -41,6 +42,7 @@ export default function ProtocolsPanel() {
   const byProtocol = useBreakdown({ groupBy: 'protocol', orderBy: 'count', limit: 50 });
   const respIncluded = !params.protocol || params.protocol.split(',').includes('Resp');
   const families = useBreakdown({ groupBy: 'commandFamily', protocol: 'Resp', orderBy: 'count', limit: 20 });
+  const familiesScope = useNotPerContainer(families);
 
   const source = measure === 'bytes' ? bytes : requests;
   const { times, openIndex } = seriesTimes(source.data);
@@ -138,8 +140,8 @@ export default function ProtocolsPanel() {
         title={t('analytics.charts.commandFamilies')}
         help={t('analytics.charts.commandFamiliesHelp')}
         state={frameState(families, catalog, (data) => !data.Rows?.length)}
-        notApplicable={!respIncluded}
-        notApplicableMessage={t('analytics.empty.respFiltered')}
+        notApplicable={!respIncluded || familiesScope.notApplicable}
+        notApplicableMessage={respIncluded ? familiesScope.notApplicableMessage : t('analytics.empty.respFiltered')}
         summary={familyRows.length ? sentence(t('analytics.charts.commandFamilies'), windowText, familyRows.slice(0, 3).map((row) => `${row.label} ${formatters.count(row.value)}`)) : ''}
       >
         <div className="card-padded">

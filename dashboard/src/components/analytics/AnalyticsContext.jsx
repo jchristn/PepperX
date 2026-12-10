@@ -8,7 +8,7 @@ import { createContext, useContext } from 'react';
 
 import { useApp } from '@context/AppContext.jsx';
 import useAsync from '@hooks/useAsync.js';
-import { isAnalyticsUnavailable } from '@utils/analytics.js';
+import { isAnalyticsRefused, isAnalyticsUnavailable } from '@utils/analytics.js';
 
 export const AnalyticsContext = createContext(null);
 
@@ -39,17 +39,21 @@ export function useAnalyticsData(loader, key) {
 
 /**
  * The ChartFrame state for a load: loading only until the first answer (a refresh keeps the old chart),
- * unavailable on a node without the routes, disabled when the catalog says recording is off and there
- * is nothing stored, empty when `isEmpty(data)`, partial when the server says so.
+ * unavailable on a node without the routes, refused when the server answers 403 (the caller's role or
+ * credentials do not include reading analytics, which is not an error to retry), disabled when the
+ * catalog says recording is off and there is nothing stored, empty when `isEmpty(data)`, partial when
+ * the server says so.
  */
 export function frameState(result, catalog, isEmpty = () => false) {
   const data = result?.data ?? null;
   const unavailable = isAnalyticsUnavailable(result?.error);
+  const refused = isAnalyticsRefused(result?.error);
   const empty = data ? Boolean(isEmpty(data)) : false;
   return {
     loading: Boolean(result?.loading) && !data,
-    error: unavailable ? null : result?.error ?? null,
+    error: unavailable || refused ? null : result?.error ?? null,
     unavailable,
+    refused,
     onRetry: result?.run ? () => result.run().catch(() => {}) : null,
     empty,
     disabled: empty && catalog?.Enabled === false,

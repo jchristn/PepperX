@@ -43,6 +43,7 @@ namespace Test.Shared.Suites.Warden
                 {
                     new TestCaseDescriptor(_SuiteId, "Rest", "REST through Warden to PepperX: tenants, roles, rewrites, limits, streaming", ct => RestAsync(ct)),
                     new TestCaseDescriptor(_SuiteId, "UnknownRoute", "A method and path PepperX does not serve answers 404 NotFound, audited and never forwarded; a PepperX route Warden refuses stays 403 (UT-13)", ct => UnknownRouteAsync(ct)),
+                    new TestCaseDescriptor(_SuiteId, "EmptyTenantAnalytics", "A tenant with no containers reads empty analytics (200) on every per-container view and grouping, never another tenant's; without Analytics:Read it gets 403", ct => EmptyTenantAnalyticsAsync(ct)),
                     new TestCaseDescriptor(_SuiteId, "RateLimited", "Failed sign-ins past the limit answer 429 TooManyRequests with Retry-After, even with the right secret", ct => RateLimitedAsync(ct))
                 });
         }
@@ -126,6 +127,96 @@ namespace Test.Shared.Suites.Warden
             using (JsonDocument doc = reply.Json())
             {
                 Check.Equal("NotFound", doc.RootElement.GetProperty("error").GetString(), what + ": error code");
+            }
+        }
+
+        private static async Task EmptyTenantAnalyticsAsync(CancellationToken ct)
+        {
+            WardenHarnessOptions options = new WardenHarnessOptions();
+            options.NodeCount = 1;
+            options.S3 = false;
+            options.Websockets = false;
+            options.McpHttp = false;
+            options.McpTcp = false;
+            options.Resp = false;
+            await using (WardenHarness h = await WardenHarness.StartAsync(options, ct).ConfigureAwait(false))
+            {
+                HttpClient http = h.Http;
+                string rest = h.RestUrl;
+                Tenant busy = await h.TenantAsync("busy", ct).ConfigureAwait(false);
+                Tenant empty = await h.TenantAsync("empty", ct).ConfigureAwait(false);
+                Dictionary<string, string> adminBusy = await CredentialAsync(h, busy.Id, "admin@busy.example", BuiltInRoles.TenantAdmin, null, ct).ConfigureAwait(false);
+                Dictionary<string, string> adminEmpty = await CredentialAsync(h, empty.Id, "admin@empty.example", BuiltInRoles.TenantAdmin, null, ct).ConfigureAwait(false);
+                Dictionary<string, string> viewerEmpty = await CredentialAsync(h, empty.Id, "viewer@empty.example", BuiltInRoles.Viewer, null, ct).ConfigureAwait(false);
+                Dictionary<string, string> nobodyEmpty = await CredentialAsync(h, empty.Id, "nobody@empty.example", null, null, ct).ConfigureAwait(false);
+                Dictionary<string, string> system = await AdminTokenAsync(http, rest, ct).ConfigureAwait(false);
+                Dictionary<string, string> systemInEmpty = new Dictionary<string, string>(system, StringComparer.OrdinalIgnoreCase);
+                systemInEmpty["x-tenant-guid"] = empty.Id;
+
+                // Traffic in another tenant, flushed into the rollups, so a leak would show.
+                WardenRestReply reply = await SendAsync(http, HttpMethod.Put, rest + "/v1.0/containers", adminBusy, Json("{\"Name\":\"busy-data\"}"), ct).ConfigureAwait(false);
+                Check.Equal(201, reply.Status, "busy tenant creates a container: " + reply);
+                for (int i = 0; i < 5; i++)
+                {
+                    reply = await SendAsync(http, HttpMethod.Put, rest + "/v1.0/containers/busy-data/object?key=k" + i, adminBusy, new StringContent("value", Encoding.UTF8, "text/plain"), ct).ConfigureAwait(false);
+                    Check.True(reply.Status == 200 || reply.Status == 201, "write: " + reply);
+                }
+
+                await h.Node.Server.Analytics!.Flush.FlushNowAsync(ct).ConfigureAwait(false);
+                FrontendContainer busyData = (await h.Server.Namespace!.ResolveAsync(busy.Id, "busy-data", ct).ConfigureAwait(false))!;
+
+                string[] views = new string[]
+                {
+                    "series?metric=requests",
+                    "series?metric=requests&groupBy=statusClass",
+                    "series?metric=errors&groupBy=protocol",
+                    "series?metric=latency&groupBy=operation",
+                    "series?metric=throughput&groupBy=container",
+                    "breakdown",
+                    "breakdown?groupBy=operation&orderBy=errors",
+                    "breakdown?groupBy=commandFamily&protocol=Resp",
+                    "breakdown?groupBy=statusCode",
+                    "breakdown?groupBy=client",
+                    "breakdown?groupBy=errorKind",
+                    "breakdown?groupBy=container",
+                    "breakdown?groupBy=protocol",
+                    "histogram?measure=total",
+                    "histogram?measure=ttfb",
+                    "slow-requests",
+                    "top-keys"
+                };
+
+                foreach (Dictionary<string, string> caller in new Dictionary<string, string>[] { systemInEmpty, adminEmpty })
+                {
+                    string who = ReferenceEquals(caller, systemInEmpty) ? "system administrator in the empty tenant" : "the empty tenant's administrator";
+                    foreach (string view in views)
+                    {
+                        reply = await SendAsync(http, HttpMethod.Get, rest + "/v1.0/admin/analytics/" + view, caller, null, ct).ConfigureAwait(false);
+                        Check.Equal(200, reply.Status, who + ", " + view + ": " + reply);
+                        Check.False(reply.Body.Contains(busyData.Id, StringComparison.Ordinal) || reply.Body.Contains(busyData.BackendName, StringComparison.Ordinal), who + ", " + view + ": no other tenant's container: " + reply);
+                        using (JsonDocument doc = reply.Json())
+                        {
+                            JsonElement root = doc.RootElement;
+                            JsonElement value;
+                            if (root.TryGetProperty("Totals", out value)) Check.Equal(0L, value.GetProperty("Count").GetInt64(), who + ", " + view + ": no requests counted");
+                            if (root.TryGetProperty("TotalCount", out value)) Check.Equal(0L, value.GetInt64(), who + ", " + view + ": no requests counted");
+                            if (root.TryGetProperty("Rows", out value)) Check.Equal(0, value.GetArrayLength(), who + ", " + view + ": no rows");
+                            if (root.TryGetProperty("Entries", out value)) Check.Equal(0, value.GetArrayLength(), who + ", " + view + ": no slow requests");
+                            if (root.TryGetProperty("Keys", out value)) Check.Equal(0, value.GetArrayLength(), who + ", " + view + ": no keys");
+                            if (root.TryGetProperty("Count", out value) && value.ValueKind == JsonValueKind.Number) Check.Equal(0L, value.GetInt64(), who + ", " + view + ": empty histogram");
+                        }
+                    }
+                }
+
+                // Only a caller without Analytics:Read is refused, and naming a container the caller cannot read still is.
+                reply = await SendAsync(http, HttpMethod.Get, rest + "/v1.0/admin/analytics/series", viewerEmpty, null, ct).ConfigureAwait(false);
+                Check.Equal(403, reply.Status, "Viewer grants no Analytics:Read: " + reply);
+                reply = await SendAsync(http, HttpMethod.Get, rest + "/v1.0/admin/analytics/breakdown", nobodyEmpty, null, ct).ConfigureAwait(false);
+                Check.Equal(403, reply.Status, "a principal with no grants reads no analytics: " + reply);
+                reply = await SendAsync(http, HttpMethod.Get, rest + "/v1.0/admin/analytics/series?containers=busy-data", adminEmpty, null, ct).ConfigureAwait(false);
+                Check.Equal(403, reply.Status, "naming another tenant's container is still refused: " + reply);
+                reply = await SendAsync(http, HttpMethod.Get, rest + "/v1.0/admin/analytics/series?containers=" + busyData.BackendName, systemInEmpty, null, ct).ConfigureAwait(false);
+                Check.Equal(403, reply.Status, "a system administrator in the empty tenant cannot name the busy tenant's backend container: " + reply);
             }
         }
 

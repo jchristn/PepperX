@@ -254,6 +254,33 @@ describe('the shared range control', () => {
     expect(screen.getByRole('button', { name: 'Last week' })).toHaveAttribute('aria-pressed', 'true');
   });
 
+  it('offers the last 90 days, which the 6-hour tier keeps, and asks for it as a window of 360 six-hour buckets', async () => {
+    const { fetchMock } = renderApp('/analytics/protocols?range=day');
+    await screen.findByText('Requests by protocol', { selector: 'h3' });
+    expect(screen.queryByRole('button', { name: 'Last 60 days' })).toBeNull();
+    fetchMock.mockClear();
+    fireEvent.click(screen.getByRole('button', { name: 'Last 90 days' }));
+    await waitFor(() => expect(location()).toBe('/analytics/protocols?range=ninetyDays'));
+    await waitFor(() => expect(analyticsCalls(fetchMock, 'series').length).toBeGreaterThan(0));
+    for (const path of analyticsCalls(fetchMock, 'series')) {
+      const query = new URLSearchParams(path.split('?')[1]);
+      expect(query.get('range')).toBeNull();
+      expect(query.get('bucketMinutes')).toBe('360');
+      expect((Date.parse(query.get('toUtc')) - Date.parse(query.get('fromUtc'))) / 3_600_000).toBe(2160);
+    }
+    expect(screen.getByRole('button', { name: 'Last 90 days' })).toHaveAttribute('aria-pressed', 'true');
+  });
+
+  it('builds the 90-day window from aligned six-hour buckets that stay put until the next bucket opens', () => {
+    const now = Date.parse('2026-12-10T08:20:00Z');
+    const query = analyticsQuery(parseAnalyticsParams('range=ninetyDays'), {}, now);
+    expect(query).toEqual({ fromUtc: '2026-09-11T12:00:00.000Z', toUtc: '2026-12-10T12:00:00.000Z', bucketMinutes: 360 });
+    expect(analyticsQuery(parseAnalyticsParams('range=ninetyDays'), {}, now + 3 * 3_600_000)).toEqual(query);
+    expect(analyticsQuery(parseAnalyticsParams('range=month'), {}, now)).toEqual({ range: 'month' });
+    // Sixty days is a request-history range, not an analytics one.
+    expect(parseAnalyticsParams('range=sixtyDays').range).toBe('day');
+  });
+
   it('navigates once per view change, though type-ahead fires a change per keystroke', () => {
     const onChange = vi.fn();
     render(<AnalyticsViewSelect value="latency" onChange={onChange} />);
@@ -361,6 +388,11 @@ describe('chart kit', () => {
     view.unmount();
     view = frame({}, { notApplicable: true });
     expect(view.getByText('Not applicable')).toBeInTheDocument();
+    view.unmount();
+    view = frame({ refused: true });
+    expect(view.getByText('Not available for your role')).toBeInTheDocument();
+    expect(view.queryByRole('button', { name: 'Retry' })).not.toBeInTheDocument();
+    expect(view.queryByText('chart body')).not.toBeInTheDocument();
     view.unmount();
     view = frame({ partial: true });
     expect(view.getByRole('note')).toHaveTextContent('older than the stored retention');
@@ -497,6 +529,37 @@ describe('availability', () => {
     renderApp('/analytics/latency', { analytics: () => ({ status: 404, json: { Error: 'NotFound', Message: 'No matching route.' } }) });
     expect((await screen.findAllByText('Not available on this node')).length).toBeGreaterThan(0);
     expect(screen.getByLabelText('View')).toHaveValue('latency');
+  });
+
+  it('shows the role state, not an error, when the server refuses analytics with 403', async () => {
+    renderApp('/analytics/errors', {
+      analytics: (path) => (path.includes('/catalog') ? null : { status: 403, json: { Error: 'AuthorizationDenied', Message: 'The request is not permitted.' } }),
+    });
+    expect((await screen.findAllByText('Not available for your role')).length).toBeGreaterThan(0);
+    expect(screen.queryByText(/The request is not permitted/)).not.toBeInTheDocument();
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+  });
+
+  it('shows the neutral empty state on every chart when every answer is empty (a tenant with no containers)', async () => {
+    for (const tab of ['protocols', 'throughput', 'latency', 'errors', 'hotspots']) {
+      const view = renderApp(`/analytics/${tab}`, { scenario: 'empty' });
+      expect((await screen.findAllByText('Nothing in this window')).length).toBeGreaterThan(0);
+      expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+      expect(screen.queryByText(/not permitted/)).not.toBeInTheDocument();
+      view.unmount();
+    }
+  });
+
+  it('with the container filter, charts the node keeps for the whole node only say so and send nothing', async () => {
+    const nodeOnly = /groupBy=(operation|commandFamily|statusClass|statusCode|client|errorKind)|excludeStatus=|measure=(ttfb|requestBytes|responseBytes)/;
+    for (const tab of ['protocols', 'throughput', 'latency', 'errors', 'hotspots']) {
+      const view = renderApp(`/analytics/${tab}?container=orders`);
+      expect((await screen.findAllByText(/Not kept per container/)).length).toBeGreaterThan(0);
+      const sent = view.fetchMock.mock.calls.map(([url]) => String(url)).filter((url) => /\/analytics\/(series|breakdown|histogram)/.test(url));
+      expect(sent.length).toBeGreaterThan(0);
+      for (const url of sent) expect(url, `${tab}: ${url}`).not.toMatch(nodeOnly);
+      view.unmount();
+    }
   });
 
   it('says analytics is off when the catalog reports Enabled false and nothing is stored', async () => {

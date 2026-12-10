@@ -697,7 +697,8 @@
       "hour": "Letzte Stunde",
       "day": "Letzte 24 Stunden",
       "week": "Letzte 7 Tage",
-      "month": "Letzte 30 Tage"
+      "month": "Letzte 30 Tage",
+      "sixtyDays": "Letzte 60 Tage"
     },
     "activity": "Anfrageaktivität",
     "historyUnavailable": "Der Anfrageverlauf ist nicht verfügbar.",
@@ -917,7 +918,7 @@
     "notSupportedMessage": "Der Knoten hat oben über Warden geantwortet. Ein Knoten im Memory-Modus hält keine Extents und kann daher keine Sicherungen erstellen, auflisten oder wiederherstellen. Sicherungen brauchen einen Knoten im Durable-Modus."
   },
   "analytics": {
-    "tenantNote": "Analysen nur für die Container dieses Mandanten. Warden fragt den Knoten nach den Containern, deren Analysen Sie lesen dürfen, daher wird kein Datenverkehr anderer Mandanten gezählt. Der Knoten führt Werte pro Container nach Protokoll, nicht nach Operation oder Status; Diagramme, die diese brauchen, zeigen die Erklärung des Knotens. Knotenweite Ansichten (Verbindungen, Uploads, Kapazität, Bestand, Schlüsselraum und der Anfrageverlauf des Knotens) sind Systemadministratoren vorbehalten.",
+    "tenantNote": "Analysen nur für die Container dieses Mandanten. Warden fragt den Knoten nach den Containern, deren Analysen Sie lesen dürfen, daher wird kein Datenverkehr anderer Mandanten gezählt. Der Knoten führt Werte pro Container nach Protokoll, nicht nach Operation oder Status; Diagramme, die diese brauchen, fragen nicht beim Knoten an und sagen, warum. Knotenweite Ansichten (Verbindungen, Uploads, Kapazität, Bestand, Schlüsselraum und der Anfrageverlauf des Knotens) sind Systemadministratoren vorbehalten.",
     "systemNote": "Ansichten zu Datenverkehr, Latenz, Fehlern und Hotspots zeigen den in der oberen Leiste gewählten Mandanten, von Warden wie für dessen eigene Benutzer eingegrenzt. Verbindungen, Uploads, Kapazität, Bestand, Schlüsselraum und Anfrageverlauf sind Ansichten des Knotens selbst und umfassen alle Mandanten, mit Containern unter ihren Backend-Namen."
   },
   "nodePages": {

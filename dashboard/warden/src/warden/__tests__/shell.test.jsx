@@ -179,6 +179,23 @@ describe('roles and missing routes', () => {
     expect(screen.queryByText('Not available for your role.')).not.toBeInTheDocument();
   });
 
+  it('offers the last 60 days of request history on Home and asks for six-hour buckets', async () => {
+    storeSession(VIEWER);
+    const fetchMock = mockServer({ whoami: VIEWER });
+    vi.stubGlobal('fetch', fetchMock);
+    renderAt('/dashboard/home');
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Last 60 days' }));
+    await waitFor(() => {
+      const summaries = fetchMock.mock.calls.map(([url]) => new URL(url)).filter((url) => url.pathname === '/v1.0/api/request-history/summary');
+      const last = summaries[summaries.length - 1];
+      expect(last.searchParams.get('bucketMinutes')).toBe('360');
+      expect((Date.parse(last.searchParams.get('toUtc')) - Date.parse(last.searchParams.get('fromUtc'))) / 86_400_000).toBeCloseTo(60, 3);
+    });
+    expect(screen.getByRole('button', { name: 'Last 60 days' })).toHaveAttribute('aria-pressed', 'true');
+    expect(screen.queryByRole('button', { name: 'Last 90 days' })).toBeNull();
+  });
+
   it('leaves the tenant count off Home and fills the KPI row without a gap', async () => {
     storeSession(ADMIN);
     window.localStorage.setItem(TENANT_KEY, 'null');

@@ -53,7 +53,9 @@ namespace Test.Shared.Suites.Warden
                     new TestCaseDescriptor("WardenAccounting", "OtlpLogs", "EnableLogs wires a logger provider into the OTLP pipeline and forwards log lines at or above the minimum severity", _ => OtlpLogsAsync()),
                     new TestCaseDescriptor("WardenAccounting", "Routes", p + ": request history routes scope by tenant, page, summarize, and delete", _ => RoutesAsync()),
                     new TestCaseDescriptor("WardenAccounting", "RoutesDisabled", p + ": with recording off the routes answer empty pages and zero-filled summaries", _ => RoutesDisabledAsync()),
-                    new TestCaseDescriptor("WardenAccounting", "ManagementCapture", p + ": the management server records its requests through PostRouting, redacted, without health probes", _ => ManagementCaptureAsync())
+                    new TestCaseDescriptor("WardenAccounting", "ProbePaths", "Health and readiness paths match with any case, query string, or trailing slash; other paths do not", _ => ProbePathsAsync()),
+                    new TestCaseDescriptor("WardenAccounting", "DataPlaneProbes", "REST data-plane probes are not recorded unless CaptureHealthChecks is set; the same path on another port is", _ => DataPlaneProbesAsync()),
+                    new TestCaseDescriptor("WardenAccounting", "ManagementCapture", p + ": the management server records its requests through PostRouting, redacted, without health probes on either port", _ => ManagementCaptureAsync())
                 });
         }
 
@@ -396,6 +398,54 @@ namespace Test.Shared.Suites.Warden
             }
         }
 
+        private static Task ProbePathsAsync()
+        {
+            Check.True(HealthProbePaths.IsProbe("/v1.0/api/health"), "health");
+            Check.True(HealthProbePaths.IsProbe("/v1.0/api/ready"), "ready");
+            Check.True(HealthProbePaths.IsProbe("/V1.0/API/READY/"), "case and trailing slash ignored");
+            Check.True(HealthProbePaths.IsProbe("/v1.0/api/ready?verbose=1"), "query string ignored");
+            Check.False(HealthProbePaths.IsProbe("/v1.0/api/readyz"), "a longer path is not a probe");
+            Check.False(HealthProbePaths.IsProbe("/v1.0/containers/c/object"), "data path");
+            Check.False(HealthProbePaths.IsProbe("/"), "root");
+            Check.False(HealthProbePaths.IsProbe(null), "null");
+            Check.False(HealthProbePaths.IsProbe(String.Empty), "empty");
+            Check.Equal(2, HealthProbePaths.All.Count, "health and ready");
+            return Task.CompletedTask;
+        }
+
+        private static Task DataPlaneProbesAsync()
+        {
+            RecordingStore store = new RecordingStore();
+            RequestHistoryOptions options = new RequestHistoryOptions();
+            using (RequestHistoryRecorder recorder = new RequestHistoryRecorder(store, options))
+            {
+                Check.False(recorder.RecordRequestCompleted(Summary("/v1.0/api/ready"), ProtocolEnum.Rest), "edge readiness probe on the REST port skipped");
+                Check.False(recorder.RecordRequestCompleted(Summary("/v1.0/api/health"), ProtocolEnum.Rest), "liveness probe on the REST port skipped");
+                Check.Equal(0L, recorder.Dropped, "a skipped probe is not a drop");
+                Check.True(recorder.RecordRequestCompleted(Summary("/v1.0/containers/c/object"), ProtocolEnum.Rest), "data request recorded");
+                Check.True(recorder.RecordRequestCompleted(Summary("/v1.0/api/ready"), ProtocolEnum.S3), "the same path on the S3 port is tenant traffic");
+
+                options.CaptureHealthChecks = true;
+                Check.True(recorder.RecordRequestCompleted(Summary("/v1.0/api/ready"), ProtocolEnum.Rest), "recorded with CaptureHealthChecks");
+            }
+
+            WardenSettings settings = new WardenSettings();
+            Check.False(settings.RequestHistory.CaptureHealthChecks, "off by default");
+            return Task.CompletedTask;
+        }
+
+        private static Switchboard.Core.GatewayRequestSummary Summary(string path)
+        {
+            return new Switchboard.Core.GatewayRequestSummary
+            {
+                Method = "GET",
+                Path = path,
+                StatusCode = 200,
+                StartedUtc = DateTime.UtcNow,
+                ListenerId = "rest"
+            };
+        }
+
         private static async Task ManagementCaptureAsync()
         {
             using (FakeNode node = new FakeNode())
@@ -438,6 +488,29 @@ namespace Test.Shared.Suites.Warden
                     }
 
                     using (HttpResponseMessage health = await http.GetAsync(baseUrl + "/v1.0/api/health").ConfigureAwait(false)) Check.Equal(200, (int)health.StatusCode, "health");
+                    using (HttpResponseMessage ready = await http.GetAsync(baseUrl + "/v1.0/api/ready").ConfigureAwait(false)) Check.True((int)ready.StatusCode == 200 || (int)ready.StatusCode == 503, "readiness answered");
+
+                    // The edge probes the REST data port, not the management port; those probes are not recorded either.
+                    string restUrl = "http://127.0.0.1:" + settings.DataPlane.Rest.Port;
+                    int restProbes = 0;
+                    DateTime restDeadline = DateTime.UtcNow.AddSeconds(10);
+                    while (restProbes == 0 && DateTime.UtcNow < restDeadline)
+                    {
+                        try
+                        {
+                            using (HttpResponseMessage probe = await http.GetAsync(restUrl + "/v1.0/api/ready").ConfigureAwait(false))
+                            {
+                                if ((int)probe.StatusCode == 200 || (int)probe.StatusCode == 503) restProbes++;
+                            }
+                        }
+                        catch (HttpRequestException)
+                        {
+                            await Task.Delay(100).ConfigureAwait(false);
+                        }
+                    }
+
+                    Check.Equal(1, restProbes, "REST data port answered its readiness probe");
+                    using (HttpResponseMessage probe = await http.GetAsync(restUrl + "/v1.0/api/health").ConfigureAwait(false)) Check.Equal(200, (int)probe.StatusCode, "REST data port health");
                     using (HttpResponseMessage history = await http.GetAsync(baseUrl + RequestHistoryRoutes.BasePath).ConfigureAwait(false)) Check.Equal(401, (int)history.StatusCode, "history routes need authentication");
 
                     DateTime deadline = DateTime.UtcNow.AddSeconds(10);
@@ -445,7 +518,12 @@ namespace Test.Shared.Suites.Warden
                     await Task.Delay(300).ConfigureAwait(false);
 
                     EnumerationResult<RequestHistoryEntry> all = await server.Database!.RequestHistory.EnumerateAsync(new RequestHistoryFilter { Protocol = ProtocolEnum.Management }, null).ConfigureAwait(false);
-                    Check.Equal(2L, all.TotalRecords, "two requests recorded, the health probe skipped");
+                    Check.Equal(2L, all.TotalRecords, "two requests recorded, the health and readiness probes skipped");
+                    EnumerationResult<RequestHistoryEntry> liveness = await server.Database.RequestHistory.EnumerateAsync(new RequestHistoryFilter { PathContains = "/v1.0/api/health" }, null).ConfigureAwait(false);
+                    EnumerationResult<RequestHistoryEntry> readiness = await server.Database.RequestHistory.EnumerateAsync(new RequestHistoryFilter { PathContains = "/v1.0/api/ready" }, null).ConfigureAwait(false);
+                    Check.Equal(0L, liveness.TotalRecords + readiness.TotalRecords, "no probe recorded on either port");
+                    EnumerationResult<RequestHistoryEntry> rest = await server.Database.RequestHistory.EnumerateAsync(new RequestHistoryFilter { Protocol = ProtocolEnum.Rest }, null).ConfigureAwait(false);
+                    Check.Equal(0L, rest.TotalRecords, "nothing recorded on the REST data port");
                     EnumerationResult<RequestHistoryEntry> missing = await server.Database.RequestHistory.EnumerateAsync(new RequestHistoryFilter { PathContains = "/v1.0/nothing" }, null).ConfigureAwait(false);
                     Check.Equal(1L, missing.TotalRecords, "unknown route recorded");
                     RequestHistoryEntry entry = (await server.Database.RequestHistory.ReadAsync(missing.Objects[0].Id).ConfigureAwait(false))!;

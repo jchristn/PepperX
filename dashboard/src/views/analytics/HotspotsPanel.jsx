@@ -15,7 +15,7 @@ import { Badge, StatusBadge } from '@components/Badges.jsx';
 import ChartFrame from '@components/analytics/ChartFrame.jsx';
 import KeyLabel from '@components/analytics/KeyLabel.jsx';
 import { frameState, useAnalytics, useAnalyticsData } from '@components/analytics/AnalyticsContext.jsx';
-import { PanelGrid, Toggle, useBreakdown, useProtocolLabel } from './panelKit.jsx';
+import { PanelGrid, Toggle, useBreakdown, useNotPerContainer, useProtocolLabel } from './panelKit.jsx';
 
 const STATUS_TONE = { Success: 'success', ClientError: 'warning', ServerError: 'danger' };
 
@@ -28,6 +28,7 @@ export default function HotspotsPanel() {
 
   const containers = useBreakdown({ groupBy: 'container', orderBy, limit: 20 });
   const clients = useBreakdown({ groupBy: 'client', limit: 20 });
+  const clientsScope = useNotPerContainer(clients);
   // Both routes take the window and the protocol, operation, container, and node filters
   // (contract clarification 2), like every other request on the page.
   const topKeysQuery = query({ limit: 20 });
@@ -102,7 +103,7 @@ export default function HotspotsPanel() {
           )}
         </ChartFrame>
 
-        <ChartFrame title={t('analytics.charts.clients')} help={t('analytics.charts.clientsHelp')} state={frameState(clients, catalog, (data) => !data.Rows?.length)}>
+        <ChartFrame title={t('analytics.charts.clients')} help={t('analytics.charts.clientsHelp')} state={frameState(clients, catalog, (data) => !data.Rows?.length)} {...clientsScope}>
           <DataTable
             columns={[
               { key: 'Value', label: t('analytics.columns.client'), render: (row) => <span className="mono">{row.Value}</span> },

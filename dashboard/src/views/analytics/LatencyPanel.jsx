@@ -24,6 +24,7 @@ import {
   timeTable,
   useBreakdown,
   useHistogram,
+  useNotPerContainer,
   useProtocolLabel,
   useSelectBucket,
   useSeries,
@@ -53,6 +54,8 @@ export default function LatencyPanel() {
   const perProtocol = useSeries('latency', { latency: measure, groupBy: 'protocol' });
   const byApi = useBreakdown({ groupBy: 'operation', orderBy: 'p99', limit: 50, latency: measure });
   const histogram = useHistogram(measure);
+  const byApiScope = useNotPerContainer(byApi);
+  const histogramScope = useNotPerContainer(histogram);
   const [sort, setSort] = useState({ column: 'p99', descending: true });
 
   const { times, openIndex } = seriesTimes(overall.data);
@@ -190,6 +193,7 @@ export default function LatencyPanel() {
         title={t('analytics.charts.latencyByApi')}
         help={t('analytics.charts.latencyByApiHelp')}
         state={frameState(byApi, catalog, (data) => !data.Rows?.length)}
+        {...byApiScope}
       >
         <DataTable
           columns={apiColumns}
@@ -204,6 +208,7 @@ export default function LatencyPanel() {
         title={t('analytics.charts.latencyDistribution', { measure: measureLabel })}
         help={t('analytics.charts.distributionHelp')}
         state={frameState(histogram, catalog, (data) => !data.Bins?.length)}
+        {...histogramScope}
         summary={histogram.data ? sentence(t('analytics.charts.latencyDistribution', { measure: measureLabel }), windowText, [t('analytics.aria.samples', { count: histogram.data.Count, formatted: formatters.count(histogram.data.Count) })]) : ''}
         table={{
           columns: [

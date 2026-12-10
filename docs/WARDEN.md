@@ -598,8 +598,9 @@ system administrators, `/v1.0/audit` ([WARDEN_REST_API.md](WARDEN_REST_API.md#au
 
 **Request history** answers "what traffic came in". Every management request and every proxied HTTP request is
 recorded, with tenant and principal where known. A RESP or MCP over TCP connection is one entry, not one per command,
-because a row per RESP command would make the history table the bottleneck. Health and readiness probes are left out
-unless `RequestHistory.CaptureHealthChecks` is true. Data-plane bodies are not captured (`CaptureDataPlaneBodies` is
+because a row per RESP command would make the history table the bottleneck. Health and readiness probes
+(`/v1.0/api/health` and `/v1.0/api/ready`, on the management port and the REST data port) are left out unless
+`RequestHistory.CaptureHealthChecks` is true. Data-plane bodies are not captured (`CaptureDataPlaneBodies` is
 false), so tenant data does not end up in Warden's database. Credentials are scrubbed before anything is stored:
 `Authorization`, `Proxy-Authorization`, cookies, and any header, query value, or JSON property whose name contains
 `token`, `secret`, `password`, `signature`, or `apikey`. Writes go through a bounded queue

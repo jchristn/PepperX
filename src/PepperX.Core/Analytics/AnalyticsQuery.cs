@@ -74,6 +74,33 @@ namespace PepperX.Core.Analytics
         }
 
         /// <summary>
+        /// Why the <see cref="Containers"/> filter cannot be combined with the rest of the query, or null when it can:
+        /// container rollups are kept per protocol, so an <c>operation</c> filter, a status code, client, or error kind
+        /// grouping, and <c>excludeStatus</c> cannot be narrowed by container. The query service checks this once the
+        /// names are resolved: a list that matches no existing container answers empty whatever else is asked (a
+        /// gateway scoping a tenant with no containers sends such a list), and any other list is refused with this
+        /// message.
+        /// </summary>
+        /// <returns>The refusal message, or null.</returns>
+        public string? ContainersConflict()
+        {
+            if (Containers.Count == 0) return null;
+            if (Operations.Count > 0 && View != AnalyticsViewEnum.SlowRequests)
+            {
+                return "The 'containers' and 'operation' filters cannot be combined: container rollups are kept per protocol, not per operation.";
+            }
+            if (GroupBy.HasValue && (GroupBy.Value == AnalyticsGroupByEnum.StatusCode || GroupBy.Value == AnalyticsGroupByEnum.Client || GroupBy.Value == AnalyticsGroupByEnum.ErrorKind))
+            {
+                return "The 'containers' filter cannot be combined with groupBy=" + GroupBy.Value + ": status code, client, and error kind counts are not kept per container.";
+            }
+            if (ExcludeStatus.Count > 0 && (View == AnalyticsViewEnum.Series || View == AnalyticsViewEnum.Breakdown || View == AnalyticsViewEnum.Histogram))
+            {
+                return "The 'containers' and 'excludeStatus' filters cannot be combined: status codes are not kept per container.";
+            }
+            return null;
+        }
+
+        /// <summary>
         /// The most names <see cref="Containers"/> may carry: 1000.
         /// </summary>
         public static int MaxContainers
@@ -288,20 +315,6 @@ namespace PepperX.Core.Analytics
             if (q.Container != null && q.Operations.Count > 0 && view != AnalyticsViewEnum.SlowRequests)
             {
                 throw new ArgumentException("The 'container' and 'operation' filters cannot be combined: container rollups are kept per protocol, not per operation.");
-            }
-            if (q.Containers.Count > 0 && q.Operations.Count > 0 && view != AnalyticsViewEnum.SlowRequests)
-            {
-                throw new ArgumentException("The 'containers' and 'operation' filters cannot be combined: container rollups are kept per protocol, not per operation.");
-            }
-            if (q.Containers.Count > 0 && q.GroupBy.HasValue
-                && (q.GroupBy.Value == AnalyticsGroupByEnum.StatusCode || q.GroupBy.Value == AnalyticsGroupByEnum.Client || q.GroupBy.Value == AnalyticsGroupByEnum.ErrorKind))
-            {
-                throw new ArgumentException("The 'containers' filter cannot be combined with groupBy=" + q.GroupBy.Value + ": status code, client, and error kind counts are not kept per container.");
-            }
-            if (q.Containers.Count > 0 && q.ExcludeStatus.Count > 0
-                && (view == AnalyticsViewEnum.Series || view == AnalyticsViewEnum.Breakdown || view == AnalyticsViewEnum.Histogram))
-            {
-                throw new ArgumentException("The 'containers' and 'excludeStatus' filters cannot be combined: status codes are not kept per container.");
             }
             if (q.GroupBy == AnalyticsGroupByEnum.ValueType && view != AnalyticsViewEnum.Gauges)
             {

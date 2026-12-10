@@ -6,7 +6,7 @@
 import React from 'react';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { cleanup, render, screen, within } from '@testing-library/react';
+import { cleanup, render, screen, waitFor, within } from '@testing-library/react';
 import '@testing-library/jest-dom/vitest';
 
 import i18n from '../../i18n/index.js';
@@ -26,12 +26,36 @@ function stubClient() {
   return new Proxy({}, { get: (_target, name) => (name === 'then' ? undefined : vi.fn(async () => ({ Series: [], Rows: [], Bins: [], Containers: [] }))) });
 }
 
-function renderAt(path, whoami) {
+/**
+ * A tenant-scoped client, as the data plane pages build it (`tenantScoped`), that records every analytics request
+ * and answers it empty, the way Warden answers a tenant with no containers yet.
+ */
+function recordingClient() {
+  const calls = [];
+  const empty = { Series: [], Rows: [], Bins: [], Keys: [], Entries: [], Containers: [], Totals: { Count: 0 }, TotalCount: 0, Count: 0 };
+  const client = new Proxy({}, {
+    get: (_target, name) => {
+      if (name === 'then') return undefined;
+      if (name === 'tenantScoped') return true;
+      if (name === 'calls') return calls;
+      return vi.fn(async (query) => {
+        calls.push({ name, query: query || {} });
+        return empty;
+      });
+    },
+  });
+  return client;
+}
+
+/** The groupings, measures, and filters the node does not keep per container: refused (400) with a container filter. */
+const NODE_ONLY = new Set(['operation', 'commandFamily', 'statusClass', 'statusCode', 'client', 'errorKind']);
+
+function renderAt(path, whoami, client = stubClient()) {
   i18n.changeLanguage('en');
   return render(
     <MemoryRouter initialEntries={[path]}>
       <AuthContext.Provider value={{ whoami, tenantId: 'ten_acme' }}>
-        <AppContext.Provider value={{ client: stubClient(), notify: vi.fn(), mode: 'Memory', endpoint: 'http://127.0.0.1:8000', warden: true }}>
+        <AppContext.Provider value={{ client, notify: vi.fn(), mode: 'Durable', endpoint: 'http://127.0.0.1:8000', warden: true }}>
           <Routes>
             <Route path="/dashboard/analytics/:tab" element={<WardenAnalyticsView />} />
           </Routes>
@@ -70,6 +94,26 @@ describe('Analytics views by role', () => {
     renderAt('/dashboard/analytics/connections', TENANT_ADMIN);
     const select = await screen.findByLabelText(i18n.t('analytics.view.label'));
     expect(select).toHaveValue('protocols');
+  });
+
+  it('never asks the node for a figure it does not keep per container, on any tenant view, and says why', async () => {
+    for (const whoami of [TENANT_ADMIN, SYSTEM]) {
+      for (const tab of TENANT_ANALYTICS_TABS) {
+        const client = recordingClient();
+        const view = renderAt(`/dashboard/analytics/${tab}`, whoami, client);
+        expect((await screen.findAllByText(i18n.t('analytics.empty.notPerContainer'))).length).toBeGreaterThan(0);
+        await waitFor(() => expect(client.calls.length).toBeGreaterThan(0));
+        const scoped = client.calls.filter((call) => ['analyticsSeries', 'analyticsBreakdown', 'analyticsHistogram'].includes(call.name));
+        expect(scoped.length).toBeGreaterThan(0);
+        for (const call of scoped) {
+          expect(NODE_ONLY.has(call.query.groupBy), `${tab}: ${call.name} groupBy=${call.query.groupBy}`).toBe(false);
+          expect(call.query.excludeStatus, `${tab}: excludeStatus`).toBeFalsy();
+          if (call.name === 'analyticsHistogram') expect(call.query.measure, `${tab}: histogram measure`).toBe('total');
+        }
+        expect(screen.queryByRole('alert')).toBeNull();
+        view.unmount();
+      }
+    }
   });
 
   it('gives a system administrator every view and the system note', async () => {

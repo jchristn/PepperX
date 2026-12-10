@@ -10,7 +10,7 @@ import React from 'react';
 import { useTranslation } from 'react-i18next';
 
 import AutoRefresh from '@components/AutoRefresh.jsx';
-import TimeRangeControl from '@components/TimeRangeControl.jsx';
+import TimeRangeControl, { ANALYTICS_RANGES } from '@components/TimeRangeControl.jsx';
 import { RefreshIcon } from '@components/Icons.jsx';
 import useFormatters from '@hooks/useFormatters.js';
 import { PROTOCOLS } from '@utils/analytics.js';
@@ -103,6 +103,7 @@ export default function AnalyticsToolbar({
           value={params.from ? null : params.range}
           onChange={onRange}
           label={t('analytics.filters.range')}
+          ranges={ANALYTICS_RANGES}
         />
         {params.from && params.to ? (
           <span className="chip analytics-window-chip">

@@ -697,7 +697,8 @@
       "hour": "Última hora",
       "day": "Últimas 24 horas",
       "week": "Últimos 7 días",
-      "month": "Últimos 30 días"
+      "month": "Últimos 30 días",
+      "sixtyDays": "Últimos 60 días"
     },
     "activity": "Actividad de solicitudes",
     "historyUnavailable": "El historial de solicitudes no está disponible.",
@@ -917,7 +918,7 @@
     "notSupportedMessage": "El nodo respondió lo anterior a través de Warden. Un nodo en modo Memory no guarda extents, así que no puede crear, listar ni restaurar copias de seguridad. Las copias de seguridad necesitan un nodo en modo Durable."
   },
   "analytics": {
-    "tenantNote": "Analíticas solo de los contenedores de este inquilino. Warden pide al nodo los contenedores cuyas analíticas puede leer, así que no se cuenta el tráfico de ningún otro inquilino. El nodo guarda las cifras por contenedor por protocolo, no por operación ni estado, de modo que los gráficos que los necesitan muestran la explicación del nodo. Las vistas de todo el nodo (conexiones, cargas, capacidad, inventario, espacio de claves y el historial de solicitudes del nodo) son para administradores del sistema.",
+    "tenantNote": "Analíticas solo de los contenedores de este inquilino. Warden pide al nodo los contenedores cuyas analíticas puede leer, así que no se cuenta el tráfico de ningún otro inquilino. El nodo guarda las cifras por contenedor por protocolo, no por operación ni estado, de modo que los gráficos que los necesitan no consultan al nodo y explican por qué. Las vistas de todo el nodo (conexiones, cargas, capacidad, inventario, espacio de claves y el historial de solicitudes del nodo) son para administradores del sistema.",
     "systemNote": "Las vistas de tráfico, latencia, errores y puntos calientes muestran el inquilino elegido en la barra superior, acotado por Warden igual que para sus propios usuarios. Conexiones, cargas, capacidad, inventario, espacio de claves e historial de solicitudes son vistas del propio nodo y abarcan todos los inquilinos, con los contenedores nombrados por su nombre de backend."
   },
   "nodePages": {

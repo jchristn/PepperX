@@ -10,6 +10,7 @@ import { Link, useNavigate } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 
 import ActivityChart, { getTimeRange } from '@components/ActivityChart.jsx';
+import { LONG_HISTORY_RANGES } from '@components/TimeRangeControl.jsx';
 import { Badge, MethodBadge, StatusBadge } from '@components/Badges.jsx';
 import CopyButton from '@components/CopyButton.jsx';
 import DataTable from '@components/DataTable.jsx';
@@ -164,6 +165,7 @@ export default function HomeView() {
           <ActivityChart
             summary={summary}
             rangeId={rangeId}
+            ranges={LONG_HISTORY_RANGES}
             onRangeChange={setRangeId}
             onRefresh={() => void load()}
             loading={loading}

@@ -697,7 +697,8 @@
       "hour": "Dernière heure",
       "day": "Dernières 24 heures",
       "week": "7 derniers jours",
-      "month": "30 derniers jours"
+      "month": "30 derniers jours",
+      "sixtyDays": "60 derniers jours"
     },
     "activity": "Activité des requêtes",
     "historyUnavailable": "L'historique des requêtes n'est pas disponible.",
@@ -917,7 +918,7 @@
     "notSupportedMessage": "Le nœud a répondu ci-dessus via Warden. Un nœud en mode Memory ne conserve aucun extent : il ne peut ni créer, ni lister, ni restaurer de sauvegardes. Les sauvegardes demandent un nœud en mode Durable."
   },
   "analytics": {
-    "tenantNote": "Analyses des seuls conteneurs de ce locataire. Warden demande au nœud les conteneurs dont vous pouvez lire les analyses : aucun trafic d'un autre locataire n'est compté. Le nœud conserve les chiffres par conteneur par protocole, pas par opération ni par statut ; les graphiques qui en ont besoin affichent l'explication du nœud. Les vues de tout le nœud (connexions, téléversements, capacité, inventaire, espace de clés et historique des requêtes du nœud) sont réservées aux administrateurs système.",
+    "tenantNote": "Analyses des seuls conteneurs de ce locataire. Warden demande au nœud les conteneurs dont vous pouvez lire les analyses : aucun trafic d'un autre locataire n'est compté. Le nœud conserve les chiffres par conteneur par protocole, pas par opération ni par statut ; les graphiques qui en ont besoin n'interrogent pas le nœud et indiquent pourquoi. Les vues de tout le nœud (connexions, téléversements, capacité, inventaire, espace de clés et historique des requêtes du nœud) sont réservées aux administrateurs système.",
     "systemNote": "Les vues trafic, latence, erreurs et points chauds montrent le locataire choisi dans la barre supérieure, restreint par Warden comme pour ses propres utilisateurs. Connexions, téléversements, capacité, inventaire, espace de clés et historique des requêtes sont les vues du nœud lui-même et couvrent tous les locataires, avec les conteneurs désignés par leur nom de backend."
   },
   "nodePages": {

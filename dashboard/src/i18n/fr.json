@@ -166,7 +166,9 @@
     "hour": "Dernière heure",
     "day": "Dernier jour",
     "week": "Dernière semaine",
-    "month": "Dernier mois"
+    "month": "Dernier mois",
+    "sixtyDays": "60 derniers jours",
+    "ninetyDays": "90 derniers jours"
   },
   "chart": {
     "success": "Réussies",
@@ -1375,6 +1377,9 @@
       "openSettings": "Ouvrir les paramètres Analytique",
       "unavailableTitle": "Non disponible sur ce nœud",
       "unavailable": "Ce nœud ne répond pas aux routes d'analytique (/v1.0/admin/analytics). Il exécute une version sans analytique ; l'historique des requêtes fonctionne toujours.",
+      "refusedTitle": "Non disponible pour votre rôle",
+      "refused": "Votre rôle ne permet pas de lire les analyses ici. Demandez à un administrateur l'accès en lecture à Analytics.",
+      "notPerContainer": "Non conservé par conteneur : le nœud ne le compte que pour l'ensemble du nœud, il ne peut donc pas être limité aux conteneurs ou au locataire sélectionnés.",
       "notApplicableTitle": "Non applicable",
       "notApplicable": "Cette vue ne s'applique pas au mode du nœud.",
       "partial": "Une partie de cette période est antérieure à la rétention stockée, ou un nœud n'a pas remonté de données récemment : elle peut donc être incomplète.",

@@ -166,7 +166,9 @@
     "hour": "最近一小时",
     "day": "最近一天",
     "week": "最近一周",
-    "month": "最近一个月"
+    "month": "最近一个月",
+    "sixtyDays": "最近 60 天",
+    "ninetyDays": "最近 90 天"
   },
   "chart": {
     "success": "成功",
@@ -1375,6 +1377,9 @@
       "openSettings": "打开分析设置",
       "unavailableTitle": "此节点不可用",
       "unavailable": "此节点不响应分析路由（/v1.0/admin/analytics）。它运行的是不含分析功能的版本；请求历史仍然可用。",
+      "refusedTitle": "您的角色无法使用",
+      "refused": "您的角色不包括在此读取分析数据。请向管理员申请 Analytics 读取权限。",
+      "notPerContainer": "不按容器保存：节点只统计整个节点的此项数据，因此无法限定到所选容器或租户。",
       "notApplicableTitle": "不适用",
       "notApplicable": "此视图不适用于该节点的模式。",
       "partial": "此时间段的一部分早于已存储的保留期，或某个节点最近未报告，因此数据可能不完整。",

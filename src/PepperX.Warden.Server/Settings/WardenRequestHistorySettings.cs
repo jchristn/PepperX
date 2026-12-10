@@ -106,8 +106,9 @@ namespace PepperX.Warden.Server.Settings
         }
 
         /// <summary>
-        /// Whether the anonymous health and readiness probes are recorded. Default false: the edge and the orchestrator
-        /// probe every few seconds, and those entries would crowd out real requests.
+        /// Whether the anonymous health and readiness probes (<c>/v1.0/api/health</c> and <c>/v1.0/api/ready</c>) are
+        /// recorded, on the management port and on the REST data port alike. Default false: the edge and the
+        /// orchestrator probe every few seconds, and those entries would crowd out real requests.
         /// </summary>
         public bool CaptureHealthChecks { get; set; } = false;
 

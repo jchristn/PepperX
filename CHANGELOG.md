@@ -205,6 +205,11 @@ All notable changes to PepperX are documented here. The format follows
   the count, and a list of the rows that could not be deleted and why (they stay selected). Protected rows (the system
   tenant, protected administrators, built-in roles, the caller itself, the caller's own session) cannot be selected,
   and a caller who may not delete gets no checkboxes.
+- **Dashboard time ranges past a month.** The Analytics range picker offers "Last 90 days" (the node keeps 6-hour
+  buckets for 90 days; the window is sent as `fromUtc`, `toUtc`, and `bucketMinutes=360`, since the node's `range`
+  stops at `month`), in both dashboards. The Warden dashboard's Home and Request history offer "Last 60 days" in
+  6-hour buckets, matching the Docker stack's 60-day request history. The PepperX dashboard's Home and request
+  history keep the four presets: a node keeps 30 days of request history by default.
 
 ### Changed
 
@@ -296,6 +301,30 @@ All notable changes to PepperX are documented here. The format follows
   terminal.
 - **PepperX.Warden dashboard.** The tenant switcher lists every tenant, the summary cards count only the active
   tenant's data, and object downloads send the session token.
+- **PepperX.Warden request history and health probes.** `RequestHistory.CaptureHealthChecks` applied only to the
+  management port, but the edge probes `GET /v1.0/api/ready` on the REST data port, about 60 times a minute, and
+  those probes went through the data-plane recorder, which had no probe filter; they filled request history and the
+  Home activity chart. Both ports now skip `/v1.0/api/health` and `/v1.0/api/ready` (any case, query string, or
+  trailing slash) unless the setting is true.
+- **PepperX.Warden analytics for a tenant with no containers.** The per-container analytics views (`series`,
+  `breakdown`, `histogram`, `slow-requests`, `top-keys`, over REST, WebSockets, and MCP) answered `403` "the caller
+  can read analytics for none of the named containers" when the tenant had no containers, although none were named;
+  the dashboard's Analytics page, refreshing every 30 seconds for a system administrator with the empty `default`
+  tenant selected, filled Home's "Recent denials" with them. A caller with tenant-level `Analytics` read now gets the
+  node's empty answer to a container filter that matches nothing (never an unscoped query); `403` is left for a
+  caller without that permission and for naming only containers the caller cannot read.
+- **Analytics container filters.** A `containers` list that matches no existing container answers empty for every
+  grouping, measure, and filter instead of `400`; the single `container` filter with `groupBy` `statusCode`,
+  `client`, or `errorKind` is a `400` instead of an answer counted across the whole node.
+- **Dashboard analytics charts** show "Not available for your role" (an empty state, no retry) when the server
+  answers `403`, instead of the error banner "The request is not permitted." Both dashboards.
+- **Analytics charts the node cannot narrow to containers** no longer answer `400`. With a tenant selected in the
+  Warden dashboard (Warden sends the node the tenant's containers on every query), or with the container filter in
+  the PepperX dashboard, the RESP command families, the "by API" tables (throughput, latency, errors), the request
+  and response size histograms, a first-byte latency histogram, the status code, error kind, and client tables, and
+  the "hide 404" toggle asked for figures the node keeps for the whole node only, and the node refused them
+  ("Container rollups are kept per protocol..."). Those charts now say "Not kept per container" without asking the
+  node, and every other chart on the tab loads. Both dashboards.
 
 ## [0.2.0] - 2026-12-07
 

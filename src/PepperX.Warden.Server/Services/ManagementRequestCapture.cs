@@ -16,7 +16,7 @@ namespace PepperX.Warden.Server.Services
     /// principal come from the <see cref="RequestContext"/> in <c>ctx.Metadata</c> when authentication set one. Headers
     /// and the URL are redacted; bodies are kept only when they are JSON, with sensitive properties masked (a credential
     /// secret or a token in a response never reaches the database). <c>OPTIONS</c> requests are skipped, and so are the
-    /// health and readiness probes unless <see cref="WardenRequestHistorySettings.CaptureHealthChecks"/> is set.
+    /// health and readiness probes (<see cref="HealthProbePaths"/>) unless <see cref="WardenRequestHistorySettings.CaptureHealthChecks"/> is set.
     /// Thread-safe.
     /// </summary>
     public sealed class ManagementRequestCapture
@@ -68,7 +68,7 @@ namespace PepperX.Warden.Server.Services
             ArgumentNullException.ThrowIfNull(context);
             if (context.Request.Method == HttpMethod.OPTIONS) return null;
             string path = context.Request.Url.RawWithoutQuery ?? String.Empty;
-            if (!_Settings.CaptureHealthChecks && IsProbe(path)) return null;
+            if (!_Settings.CaptureHealthChecks && HealthProbePaths.IsProbe(path)) return null;
 
             RequestContext? requestContext = context.Metadata as RequestContext;
             RequestHistoryEntry entry = new RequestHistoryEntry();
@@ -101,13 +101,6 @@ namespace PepperX.Warden.Server.Services
             }
 
             return entry;
-        }
-
-        private static bool IsProbe(string path)
-        {
-            string trimmed = path.TrimEnd('/');
-            return String.Equals(trimmed, Constants.HealthPath, StringComparison.OrdinalIgnoreCase)
-                || String.Equals(trimmed, Constants.ReadyPath, StringComparison.OrdinalIgnoreCase);
         }
 
         private static string? SafeRequestBody(HttpContextBase context)

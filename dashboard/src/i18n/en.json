@@ -166,7 +166,9 @@
     "hour": "Last hour",
     "day": "Last day",
     "week": "Last week",
-    "month": "Last month"
+    "month": "Last month",
+    "sixtyDays": "Last 60 days",
+    "ninetyDays": "Last 90 days"
   },
   "chart": {
     "success": "Success",
@@ -1375,6 +1377,9 @@
       "openSettings": "Open Analytics settings",
       "unavailableTitle": "Not available on this node",
       "unavailable": "This node does not answer the analytics routes (/v1.0/admin/analytics). It runs a build without analytics; request history still works.",
+      "refusedTitle": "Not available for your role",
+      "refused": "Your role does not include reading analytics here. Ask an administrator for Analytics read access.",
+      "notPerContainer": "Not kept per container: the node counts this for the whole node only, so it cannot be narrowed to the selected containers or tenant.",
       "notApplicableTitle": "Not applicable",
       "notApplicable": "This view does not apply to the node's mode.",
       "partial": "Part of this window is older than the stored retention, or a node has not reported recently, so it may be incomplete.",

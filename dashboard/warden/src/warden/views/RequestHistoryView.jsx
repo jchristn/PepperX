@@ -10,6 +10,7 @@ import { useTranslation } from 'react-i18next';
 
 import ActionMenu from '@components/ActionMenu.jsx';
 import ActivityChart, { getTimeRange } from '@components/ActivityChart.jsx';
+import { LONG_HISTORY_RANGES } from '@components/TimeRangeControl.jsx';
 import { MethodBadge, StatusBadge } from '@components/Badges.jsx';
 import BodyViewer from '@components/BodyViewer.jsx';
 import ConfirmModal from '@components/ConfirmModal.jsx';
@@ -265,6 +266,7 @@ export default function RequestHistoryView() {
             <ActivityChart
               summary={summary}
               rangeId={rangeId}
+              ranges={LONG_HISTORY_RANGES}
               onRangeChange={(next) => {
                 setRangeId(next);
                 setSearchParams({ range: next }, { replace: true });
