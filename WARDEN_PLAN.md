@@ -1517,8 +1517,8 @@ Status: Not started · Depends on: all W items
 - [x] W20.4 `postman/PepperX.Warden.postman_collection.json` and an environment file: folders by resource, collection,
       folder, and request descriptions, variables for every URL, port, and credential, paging requests with `skip` and
       `continuationToken`.
-- [ ] W20.5 `README.md` (Warden section, `AOT support`), `docs/DOCKERHUB_README.md` for the Warden image, `CHANGELOG.md`,
-      `src/CLAUDE.md` rules (mirror dashboard changes, update the scope map with every new route or command).
+- [ ] W20.5 `README.md` (Warden section, `AOT support`), `docs/DOCKERHUB_README.md` for the Warden image, `CHANGELOG.md`.
+      (The `src/CLAUDE.md` rules were dropped at the user's request, 2026-12-10.)
 - [x] W20.6 Human-voice review of every new document (`WRITING_DOCUMENTS.md`).
 
 Acceptance criteria: every Postman request runs green against a fresh seeded stack, and every documented example works
