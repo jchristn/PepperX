@@ -47,7 +47,7 @@ says where it looked.
 | `/dashboard/uploads` | Find and abort stuck multipart uploads | Operator | Data plane multipart routes | Container picker | Abort with confirmation | None in progress | Built |
 | `/dashboard/search` | Search metadata across the tenant's containers | Operator, viewer | Data plane `/v1.0/objects/enumerate` | Containers, prefix, tags, labels | View object | No matches | Built |
 | `/dashboard/query` | Run `FT.SEARCH` and `FT.AGGREGATE` | Operator, viewer | Data plane index routes | Container, index | Create and drop index, run query | Query Engine unavailable | Built |
-| `/dashboard/backups` | Back up and restore containers | Tenant admin | Data plane `/v1.0/backups` (Admin on Backup) | Container filter | Create, restore, delete | Memory mode explanation | Later (W16.6: Warden does not map `/v1.0/backups` yet) |
+| `/dashboard/backups` | Back up and restore containers | Tenant admin | Data plane `/v1.0/backups` (Admin on Backup) | Container filter | Create, restore, delete | Memory mode explanation | Later (W16.6: the data plane carries `/v1.0/backups`; the page is not wired yet) |
 | `/dashboard/clients` | Copy client snippets with credentials filled in | Global admin | Data plane connection info | None | Copy | None | Later (W16.6) |
 
 ## Provision
@@ -78,7 +78,7 @@ says where it looked.
 | Route | User job | Primary roles | Backend resources | Table and filter needs | Actions and modals | Empty and error states | Status |
 |---|---|---|---|---|---|---|---|
 | `/dashboard/requests` | Find traffic, understand failures, inspect exchanges | Tenant admin, global admin, operator | `GET /v1.0/api/request-history`, `/summary`, `/{id}`, `DELETE` single and bulk (W6, exists) | Method, status code, path contains, protocol, user, tenant (global admin), from and to; server paging | View (inspector with bodies), View JSON, Delete, Delete matching with confirmation | Request history disabled; nothing retained; no matches; 403 for viewers | Built |
-| `/dashboard/analytics/:tab` | Chart PepperX traffic for the tenant's containers, or the cluster | Operator, global admin (cluster tabs) | Data plane `/v1.0/admin/analytics/*` | The PepperX toolbar | As PepperX | As PepperX | Later (W16.6: Warden denies `/v1.0/admin/analytics/*` as "the operation is not mapped") |
+| `/dashboard/analytics/:tab` | Chart PepperX traffic for the tenant's containers, or the cluster | Operator, global admin (cluster tabs) | Data plane `/v1.0/admin/analytics/*` | The PepperX toolbar | As PepperX | As PepperX | Later (W16.6: the data plane carries the analytics views; the page is not wired yet) |
 | `/dashboard/capacity` | Storage and memory use | Global admin | Data plane `/v1.0/admin/*` | None | None | Memory mode | Later (W16.6) |
 | `/dashboard/explorer` | Run any management or data plane route with the session token | Developer, operator, admin | `GET /openapi.json` on the management port (exists); data plane OpenAPI (W8) | Tag groups, search | Execute, copy curl, destructive confirmation | OpenAPI missing; request failed | Built (management); data plane Later |
 

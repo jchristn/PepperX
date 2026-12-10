@@ -11,10 +11,11 @@ described in [docker/README.md](../README.md#pepperxwarden).
 | `postgres-init/10-warden.sql` | Creates the `warden` and `edge` roles and databases on a fresh PostgreSQL volume |
 | `grafana/dashboards.yaml` | Grafana dashboard providers for this stack: `PepperX.Warden`, `PepperX`, and the `Switchboard` folders |
 | `server/Dockerfile` | The `pepperx-warden` image |
+| `dashboard/Dockerfile`, `dashboard/entrypoint.sh`, `dashboard/nginx.conf` | The `pepperx-warden-dashboard` image: nginx with `/health`, and `config.json` written at start from `WARDEN_MANAGEMENT_URL` and `WARDEN_DATA_URL` |
 | `rolling-restart.sh` | Restarts every node, then every Warden replica, one at a time with drains (see below) |
 
-Pending (WARDEN_PLAN.md): `seed/` and `docker/factory/seed_warden.py` (W17.6, needs the management API, W15) and
-`dashboard/Dockerfile` (W16).
+Not built yet (WARDEN_PLAN.md W17.6): `seed/` and `docker/factory/seed_warden.py`, which will create sample
+tenants, users, and credentials through the management API.
 
 ## rolling-restart.sh
 

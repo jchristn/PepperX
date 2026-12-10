@@ -99,8 +99,9 @@ and otherwise renders the PepperX view with that client.
 1. Fixed: answers Warden builds itself on the data plane, and forwarded answers, now carry Warden's CORS headers
    (from `Management.CorsOrigins`), with the node's own `Access-Control-*` headers removed.
 2. Fixed: the management `/openapi.json` carries one `Access-Control-Allow-Origin`.
-3. `/v1.0/admin/analytics/*` is not mapped by Warden's data plane (denied, "the operation is not mapped"), so
-   Analytics stays "later". `/v1.0/admin/stats`, `/v1.0/admin/settings`, and `/v1.0/backups` are forwarded for a
+3. Fixed on the server: `/v1.0/admin/analytics/*` is mapped (the per-container views need `Analytics:Read`; the
+   node-wide `gauges`, `live`, and `catalog` are for system administrators). The Analytics page is not wired yet
+   and stays "later". `/v1.0/admin/stats`, `/v1.0/admin/settings`, and `/v1.0/backups` are forwarded for a
    system administrator (stats are denied to tenants, "system administrators only"); Capacity, Backups, Clients,
    and Node settings were not wired in this pass and stay "later". Backups could not be exercised: the local node
    runs in Memory mode (409 `NotSupportedInMode`).

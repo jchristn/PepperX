@@ -137,11 +137,12 @@ from the same route definitions it serves.
 
 `PepperX.Warden.postman_collection.json` and `PepperX.Warden.postman_environment.json` cover the
 Warden management API ([docs/WARDEN_REST_API.md](../docs/WARDEN_REST_API.md)), the token routes on
-both ports, and one container create through Warden's REST data port. Unlike the node, Warden
-authenticates everything, so the collection uses a bearer token at the collection level. Its
-pre-request script signs in as `adminEmail` and `adminPassword` when `token` is empty and refreshes
-the token when under a minute is left (administrator tokens live 15 minutes). Requests that show
-what another caller may do (a tenant administrator, a credential, the API key) set their own auth.
+both ports, node status and drain refusals, and one container create through Warden's REST data
+port. Unlike the node, Warden authenticates everything, so the collection uses a bearer token at the
+collection level. Its pre-request script signs in as `adminEmail` and `adminPassword` when `token`
+is empty and refreshes the token when under a minute is left (administrator tokens live 15 minutes).
+Requests that show what another caller may do (a tenant administrator, a credential, the API key)
+set their own auth.
 
 | Variable | Default | Notes |
 |---|---|---|
