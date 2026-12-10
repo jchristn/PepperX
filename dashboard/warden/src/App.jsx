@@ -35,6 +35,7 @@ import SetupView from './warden/views/SetupView.jsx';
 import AnalyticsPage from './warden/views/dataPlane/AnalyticsPage.jsx';
 import BackupsPage from './warden/views/dataPlane/BackupsPage.jsx';
 import CapacityPage from './warden/views/dataPlane/CapacityPage.jsx';
+import ClientsPage from './warden/views/dataPlane/ClientsPage.jsx';
 import {
   AccountsView,
   AdministratorsView,
@@ -65,6 +66,7 @@ export const PAGES = {
   search: dataPlanePage(SearchView),
   query: dataPlanePage(QueryView),
   backups: BackupsPage,
+  clients: ClientsPage,
   tenants: TenantsView,
   accounts: AccountsView,
   administrators: AdministratorsView,

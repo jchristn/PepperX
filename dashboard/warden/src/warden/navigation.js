@@ -62,7 +62,7 @@ export const NAV_GROUPS = [
       { id: 'search', path: 'search', Icon: SearchIcon, requires: { resource: 'Object', operation: 'Read' }, status: 'built' },
       { id: 'query', path: 'query', Icon: QueryIcon, requires: { resource: 'SearchIndex', operation: 'Read' }, status: 'built' },
       { id: 'backups', path: 'backups', Icon: BackupIcon, requires: TENANT_ADMIN, status: 'built' },
-      { id: 'clients', path: 'clients', Icon: TerminalIcon, requires: GLOBAL_ADMIN, status: 'later', planItem: 'W16.6' },
+      { id: 'clients', path: 'clients', Icon: TerminalIcon, requires: GLOBAL_ADMIN, status: 'built' },
     ],
   },
   {

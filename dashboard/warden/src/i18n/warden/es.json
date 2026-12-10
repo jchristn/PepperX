@@ -898,7 +898,8 @@
     "systemNote": "Las vistas de tráfico, latencia, errores y puntos calientes muestran el inquilino elegido en la barra superior, acotado por Warden igual que para sus propios usuarios. Conexiones, cargas, capacidad, inventario, espacio de claves e historial de solicitudes son vistas del propio nodo y abarcan todos los inquilinos, con los contenedores nombrados por su nombre de backend."
   },
   "nodePages": {
-    "answeredBy": "{{name}} {{version}} en modo {{mode}}, a través del plano de datos de Warden en {{url}}."
+    "answeredBy": "{{name}} {{version}} en modo {{mode}}, a través del plano de datos de Warden en {{url}}.",
+    "clientsNote": "Los listeners de abajo son los del propio nodo, tal como los informa. En un despliegue con Warden los nodos no publican ningún puerto: los clientes se conectan a los puertos del plano de datos de Warden e inician sesión con una credencial de Warden (una clave de acceso y su secreto, o un token de sesión). Los ejemplos REST ya usan el plano de datos de Warden."
   },
   "capacity": {
     "nodeNote": "Estas cifras son de todo el nodo, de todos los inquilinos, y nombran los contenedores por su nombre de backend (wx-). La vista Inquilino muestra lo que Warden cuenta para el inquilino elegido en la barra superior.",

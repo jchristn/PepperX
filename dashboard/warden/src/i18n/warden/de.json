@@ -898,7 +898,8 @@
     "systemNote": "Ansichten zu Datenverkehr, Latenz, Fehlern und Hotspots zeigen den in der oberen Leiste gewählten Mandanten, von Warden wie für dessen eigene Benutzer eingegrenzt. Verbindungen, Uploads, Kapazität, Bestand, Schlüsselraum und Anfrageverlauf sind Ansichten des Knotens selbst und umfassen alle Mandanten, mit Containern unter ihren Backend-Namen."
   },
   "nodePages": {
-    "answeredBy": "{{name}} {{version}} im Modus {{mode}}, über die Warden-Datenebene unter {{url}}."
+    "answeredBy": "{{name}} {{version}} im Modus {{mode}}, über die Warden-Datenebene unter {{url}}.",
+    "clientsNote": "Die Listener unten sind die des Knotens selbst, wie er sie meldet. In einer Warden-Installation veröffentlichen Knoten keinen Port: Clients verbinden sich stattdessen mit den Datenebenen-Ports von Warden und melden sich mit Warden-Anmeldedaten an (Zugriffsschlüssel und Geheimnis oder ein Sitzungstoken). Die REST-Beispiele nutzen bereits die Warden-Datenebene."
   },
   "capacity": {
     "nodeNote": "Diese Werte gelten für den ganzen Knoten über alle Mandanten und nennen Container mit ihren Backend-Namen (wx-). Die Ansicht Mandant zeigt, was Warden für den in der oberen Leiste gewählten Mandanten zählt.",

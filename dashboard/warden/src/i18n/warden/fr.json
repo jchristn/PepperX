@@ -898,7 +898,8 @@
     "systemNote": "Les vues trafic, latence, erreurs et points chauds montrent le locataire choisi dans la barre supérieure, restreint par Warden comme pour ses propres utilisateurs. Connexions, téléversements, capacité, inventaire, espace de clés et historique des requêtes sont les vues du nœud lui-même et couvrent tous les locataires, avec les conteneurs désignés par leur nom de backend."
   },
   "nodePages": {
-    "answeredBy": "{{name}} {{version}} en mode {{mode}}, via le plan de données Warden à {{url}}."
+    "answeredBy": "{{name}} {{version}} en mode {{mode}}, via le plan de données Warden à {{url}}.",
+    "clientsNote": "Les écouteurs ci-dessous sont ceux du nœud lui-même, tels qu'il les déclare. Dans un déploiement Warden, les nœuds ne publient aucun port : les clients se connectent aux ports du plan de données de Warden et s'authentifient avec un identifiant Warden (une clé d'accès et son secret, ou un jeton de session). Les exemples REST utilisent déjà le plan de données de Warden."
   },
   "capacity": {
     "nodeNote": "Ces chiffres sont ceux de tout le nœud, tous locataires confondus, et désignent les conteneurs par leur nom de backend (wx-). La vue Locataire montre ce que Warden compte pour le locataire choisi dans la barre supérieure.",
