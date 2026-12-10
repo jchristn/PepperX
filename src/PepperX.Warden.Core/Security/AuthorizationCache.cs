@@ -4,6 +4,7 @@ namespace PepperX.Warden.Core.Security
     using System.Collections.Concurrent;
     using System.Threading;
     using PepperX.Warden.Core.Enums;
+    using PepperX.Warden.Core.Telemetry;
 
     /// <summary>
     /// Effective permission sets per principal and tenant (W5.8). An entry is used only while the tenant's and the
@@ -13,6 +14,11 @@ namespace PepperX.Warden.Core.Security
     /// </summary>
     public sealed class AuthorizationCache
     {
+        /// <summary>
+        /// The <c>cache</c> label of this cache's <c>warden_cache_events_total</c> events.
+        /// </summary>
+        public const string CacheName = "authorization";
+
         /// <summary>
         /// Most entries.
         /// </summary>
@@ -93,10 +99,12 @@ namespace PepperX.Warden.Core.Security
             {
                 set = found;
                 Interlocked.Increment(ref _Hits);
+                WardenTelemetry.RecordCacheEvent(CacheName, "hit");
                 return true;
             }
 
             Interlocked.Increment(ref _Misses);
+            WardenTelemetry.RecordCacheEvent(CacheName, "miss");
             return false;
         }
 
@@ -109,7 +117,12 @@ namespace PepperX.Warden.Core.Security
         public void Set(string key, EffectivePermissionSet set)
         {
             ArgumentNullException.ThrowIfNull(set);
-            if (_Entries.Count >= MaxEntries && !_Entries.ContainsKey(key)) _Entries.Clear();
+            if (_Entries.Count >= MaxEntries && !_Entries.ContainsKey(key))
+            {
+                _Entries.Clear();
+                WardenTelemetry.RecordCacheEvent(CacheName, "evict");
+            }
+
             _Entries[key] = set;
         }
 
@@ -119,6 +132,7 @@ namespace PepperX.Warden.Core.Security
         public void Clear()
         {
             _Entries.Clear();
+            WardenTelemetry.RecordCacheEvent(CacheName, "clear");
         }
     }
 }
