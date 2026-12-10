@@ -24,6 +24,7 @@ namespace PepperX.Core.Memory.Engine
         private static readonly long _LcsMaxBytes = 512L * 1024 * 1024;
 
         private readonly MemoryEngineCore _Core;
+        private readonly Func<MemoryContainer, StringIncrementRequest, StringIncrementResult> _IncrementHeld;
 
         #endregion
 
@@ -36,6 +37,7 @@ namespace PepperX.Core.Memory.Engine
         internal MemoryStringOperations(MemoryEngineCore core)
         {
             _Core = core ?? throw new ArgumentNullException(nameof(core));
+            _IncrementHeld = IncrementHeld;
         }
 
         #endregion
@@ -389,27 +391,8 @@ namespace PepperX.Core.Memory.Engine
         /// <returns>Result.</returns>
         internal async Task<StringIncrementResult> StringIncrementAsync(DataTypeContext context, StringIncrementRequest request, CancellationToken token)
         {
-            StringIncrementResult result = new StringIncrementResult();
-            using (MemoryKeyLock l = await _Core.LockKeyAsync(context, request.Key, true, token).ConfigureAwait(false))
-            {
-                MemoryContainer container = l.Container!;
-                MemoryEntry? existing;
-                MemoryStringValue? value = _Core.Lookup<MemoryStringValue>(container, request.Key, out existing);
-                long current = 0;
-                if (value != null && !TryParseInteger(value, out current)) throw new CommandException(RedisErrors.NotInteger);
-
-                long delta = request.Delta;
-                if ((delta < 0 && current < 0 && delta < Int64.MinValue - current) || (delta > 0 && current > 0 && delta > Int64.MaxValue - current))
-                    throw new CommandException(RedisErrors.IncrementOverflow);
-
-                long next = current + delta;
-                DateTime? expires = existing != null ? existing.ExpiresUtc : _Core.DefaultExpiry(container);
-                MemoryEntry entry = MemoryStringHelpers.Store(_Core, container, existing, request.Key, MemoryStringHelpers.FormatLong(next), expires);
-                _Core.PublishWritten(container, entry, "incrby");
-                result.Value = next;
-            }
-
-            return result;
+            // A hot counter's increments are run back to back by whoever holds its stripe (MemoryEngineCore.RunKeyWriteAsync).
+            return await _Core.RunKeyWriteAsync(context, request.Key, request, _IncrementHeld, token).ConfigureAwait(false);
         }
 
         /// <summary>
@@ -625,6 +608,27 @@ namespace PepperX.Core.Memory.Engine
         #endregion
 
         #region Private-Methods
+
+        private StringIncrementResult IncrementHeld(MemoryContainer container, StringIncrementRequest request)
+        {
+            // The key's stripe is held exclusively, possibly by another command's thread.
+            MemoryEntry? existing;
+            MemoryStringValue? value = _Core.Lookup<MemoryStringValue>(container, request.Key, out existing);
+            long current = 0;
+            if (value != null && !TryParseInteger(value, out current)) throw new CommandException(RedisErrors.NotInteger);
+
+            long delta = request.Delta;
+            if ((delta < 0 && current < 0 && delta < Int64.MinValue - current) || (delta > 0 && current > 0 && delta > Int64.MaxValue - current))
+                throw new CommandException(RedisErrors.IncrementOverflow);
+
+            long next = current + delta;
+            DateTime? expires = existing != null ? existing.ExpiresUtc : _Core.DefaultExpiry(container);
+            MemoryEntry entry = MemoryStringHelpers.Store(_Core, container, existing, request.Key, MemoryStringHelpers.FormatLong(next), expires);
+            _Core.PublishWritten(container, entry, "incrby");
+            StringIncrementResult result = new StringIncrementResult();
+            result.Value = next;
+            return result;
+        }
 
         private static bool ComparesValue(StringConditionEnum condition)
         {

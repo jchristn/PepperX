@@ -11,7 +11,10 @@ namespace PepperX.Core.Memory
     /// exclusively. The uncontended paths are one compare-and-swap and allocate nothing; a caller that has to wait
     /// is queued and handed the lock directly when it is its turn. Waiting writers hold new readers back, and a
     /// writer that leaves lets every waiting reader in before the next writer, so neither side starves. The lock is
-    /// not reentrant and has no owner: release it exactly once, from any thread.
+    /// not reentrant and has no owner: release it exactly once, from any thread. A writer may bring its critical section
+    /// as a <see cref="MemoryStripeWork"/> (<see cref="WaitWorkAsync"/>); a holder that releases with
+    /// <see cref="ReleaseRunningWork"/> runs the queued work at the head of the writer queue itself before releasing
+    /// (flat combining), so writes of one hot key do not hand the lock to a new thread each time.
     /// </summary>
     internal sealed class MemoryStripeLock
     {
@@ -52,6 +55,7 @@ namespace PepperX.Core.Memory
         private const int _BlocksReaders = _WriterHeld | _WritersWaiting;
 
         private static readonly Action<object?> _CancelCallback = CancelCallback;
+        private static readonly Task<bool> _Granted = Task.FromResult(true);
 
         private readonly object _Sync = new object();
         private int _State = 0;
@@ -82,7 +86,22 @@ namespace PepperX.Core.Memory
         internal Task WaitAsync(CancellationToken token)
         {
             if (Interlocked.CompareExchange(ref _State, _WriterHeld, 0) == 0) return Task.CompletedTask;
-            return Enqueue(true, token);
+            return Enqueue(true, null, token);
+        }
+
+        /// <summary>
+        /// Take the lock exclusively, or have the holder run <paramref name="work"/> for the caller.
+        /// </summary>
+        /// <param name="work">The caller's critical section.</param>
+        /// <param name="token">Cancellation token; a caller canceled while waiting never holds the lock, and its work
+        /// does not run.</param>
+        /// <returns>True when the caller holds the lock (and runs the work itself); false when a holder ran the work and
+        /// the caller never held the lock.</returns>
+        internal Task<bool> WaitWorkAsync(MemoryStripeWork work, CancellationToken token)
+        {
+            ArgumentNullException.ThrowIfNull(work);
+            if (Interlocked.CompareExchange(ref _State, _WriterHeld, 0) == 0) return _Granted;
+            return Enqueue(true, work, token);
         }
 
         /// <summary>
@@ -94,7 +113,7 @@ namespace PepperX.Core.Memory
         internal Task WaitReadAsync(CancellationToken token)
         {
             if (TryEnterReadFast()) return Task.CompletedTask;
-            return Enqueue(false, token);
+            return Enqueue(false, null, token);
         }
 
         /// <summary>
@@ -117,6 +136,63 @@ namespace PepperX.Core.Memory
                 Interlocked.And(ref _State, ~_WriterHeld);
                 _WriterReleased = true;
                 Grant();
+            }
+        }
+
+        /// <summary>
+        /// Release the lock held exclusively, first running, still holding it, the work of up to
+        /// <paramref name="budget"/> writers queued at the head of the writer queue. Stops at a writer without work
+        /// and while readers wait (they go first after a writer, as with <see cref="Release"/>). Each waiter whose work
+        /// ran is completed after the lock is released.
+        /// </summary>
+        /// <param name="budget">Most work items to run.</param>
+        internal void ReleaseRunningWork(int budget)
+        {
+            MemoryStripeWaiter? head = null;
+            MemoryStripeWaiter? tail = null;
+            while (budget > 0 && (Volatile.Read(ref _State) & _WritersWaiting) != 0)
+            {
+                MemoryStripeWaiter? batch = null;
+                MemoryStripeWaiter? batchTail = null;
+                int taken = 0;
+                lock (_Sync)
+                {
+                    LinkedList<MemoryStripeWaiter>? writers = _Writers;
+                    bool readersWaiting = _Readers != null && _Readers.Count > 0;
+                    while (!readersWaiting && taken < budget && writers != null && writers.First != null && writers.First.Value.Work != null)
+                    {
+                        MemoryStripeWaiter waiter = writers.First.Value;
+                        writers.RemoveFirst();
+                        if (batchTail == null) batch = waiter;
+                        else batchTail.NextTaken = waiter;
+                        batchTail = waiter;
+                        taken++;
+                    }
+
+                    if (taken > 0 && writers!.Count == 0) Interlocked.And(ref _State, ~_WritersWaiting);
+                }
+
+                if (batch == null) break;
+                budget -= taken;
+                for (MemoryStripeWaiter? w = batch; w != null; w = w.NextTaken)
+                {
+                    // Out of its queue, so a cancellation that fires now finds nothing to do.
+                    w.Registration.Unregister();
+                    w.Work!.Run();
+                }
+
+                if (tail == null) head = batch;
+                else tail.NextTaken = batch;
+                tail = batchTail;
+            }
+
+            Release();
+            while (head != null)
+            {
+                MemoryStripeWaiter? next = head.NextTaken;
+                head.NextTaken = null;
+                head.Source.TrySetResult(false);
+                head = next;
             }
         }
 
@@ -147,11 +223,11 @@ namespace PepperX.Core.Memory
             }
         }
 
-        private Task Enqueue(bool writer, CancellationToken token)
+        private Task<bool> Enqueue(bool writer, MemoryStripeWork? work, CancellationToken token)
         {
-            if (token.IsCancellationRequested) return Task.FromCanceled(token);
+            if (token.IsCancellationRequested) return Task.FromCanceled<bool>(token);
 
-            MemoryStripeWaiter waiter = new MemoryStripeWaiter(this, writer);
+            MemoryStripeWaiter waiter = new MemoryStripeWaiter(this, writer, work);
             lock (_Sync)
             {
                 if (writer)
