@@ -334,7 +334,7 @@ export default function ObjectsView() {
   return (
     <div className="page">
       <PageHeader
-        breadcrumb={discrete ? null : <Link to="/containers">{t('nav.containers')}</Link>}
+        breadcrumb={discrete ? null : <Link to="/data/containers">{t('nav.containers')}</Link>}
         title={discrete ? t('objects.pageTitle') : t('objects.title', { container })}
         subtitle={t('objects.subtitle')}
         actions={

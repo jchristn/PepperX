@@ -426,8 +426,8 @@ describe('Listings with binary and empty keys', () => {
         <TopKeysTable keys={[{ Key: null, KeyBase64: B64, Container: 'demo', ValueType: 'Hash', AccountedBytes: 10 }, { Key: '', Container: 'demo', ValueType: 'String', AccountedBytes: 5 }]} />
       </MemoryRouter>,
     );
-    expect(screen.getByText('binary').closest('a')).toHaveAttribute('href', '/objects?container=demo&keyBase64=%2FwBhYmM%3D');
-    expect(screen.getByText('empty key').closest('a')).toHaveAttribute('href', '/objects?container=demo&key=');
+    expect(screen.getByText('binary').closest('a')).toHaveAttribute('href', '/data/objects?container=demo&keyBase64=%2FwBhYmM%3D');
+    expect(screen.getByText('empty key').closest('a')).toHaveAttribute('href', '/data/objects?container=demo&key=');
   });
 
   it('shows badges in the Objects view, gates the empty key, and reads a binary row by keyBase64', async () => {

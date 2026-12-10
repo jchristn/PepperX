@@ -19,7 +19,7 @@ import useFormatters from '@hooks/useFormatters.js';
 import { useAuth } from '../auth/AuthContext.jsx';
 import { wardenConfig } from '../config.js';
 import { useTour } from '../components/Tour.jsx';
-import { DASHBOARD } from '../navigation.js';
+import { pathFor } from '../navigation.js';
 import { RequestInspector } from './RequestHistoryView.jsx';
 
 const RECENT_SCAN = 50;
@@ -139,12 +139,12 @@ export default function HomeView() {
   const columns = kpiColumns(1 + (summaryRefused ? 0 : 3) + (counts.users ? 1 : 0) + (counts.credentials ? 1 : 0));
 
   const quickActions = [
-    { key: 'addTenant', to: `${DASHBOARD}/tenants`, requires: 'globalAdmin' },
-    { key: 'setup', to: `${DASHBOARD}/setup`, requires: 'tenantAdmin' },
-    { key: 'addUser', to: `${DASHBOARD}/users`, requires: 'tenantAdmin' },
-    { key: 'addCredential', to: `${DASHBOARD}/credentials`, requires: 'tenantAdmin' },
-    { key: 'inspectFailures', to: `${DASHBOARD}/requests?statusCode=403`, requires: 'any', hidden: recentRefused },
-    { key: 'openExplorer', to: `${DASHBOARD}/explorer`, requires: 'any' },
+    { key: 'addTenant', to: pathFor('tenants'), requires: 'globalAdmin' },
+    { key: 'setup', to: pathFor('setup'), requires: 'tenantAdmin' },
+    { key: 'addUser', to: pathFor('users'), requires: 'tenantAdmin' },
+    { key: 'addCredential', to: pathFor('credentials'), requires: 'tenantAdmin' },
+    { key: 'inspectFailures', to: `${pathFor('requests')}?statusCode=403`, requires: 'any', hidden: recentRefused },
+    { key: 'openExplorer', to: pathFor('explorer'), requires: 'any' },
   ].filter((action) => !action.hidden && allows(action.requires));
 
   const recentColumns = [
@@ -203,7 +203,7 @@ export default function HomeView() {
             onRefresh={() => void load()}
             loading={loading}
             title={t('warden.home.activity')}
-            onBucketClick={(bucket) => navigate(`${DASHBOARD}/requests?fromUtc=${encodeURIComponent(bucket.bucketStartUtc)}&toUtc=${encodeURIComponent(bucket.bucketEndUtc)}`)}
+            onBucketClick={(bucket) => navigate(`${pathFor('requests')}?fromUtc=${encodeURIComponent(bucket.bucketStartUtc)}&toUtc=${encodeURIComponent(bucket.bucketEndUtc)}`)}
           />
         )}
       </Card>
@@ -212,7 +212,7 @@ export default function HomeView() {
         <Card
           title={t('warden.home.recentFailures')}
           help={t('warden.home.recentFailuresHelp', { count: RECENT_SCAN })}
-          actions={recentRefused ? null : <Link to={`${DASHBOARD}/requests`}>{t('warden.home.viewAll')}</Link>}
+          actions={recentRefused ? null : <Link to={pathFor('requests')}>{t('warden.home.viewAll')}</Link>}
         >
           {recentRefused ? (
             <p className="muted">{t('warden.home.notForRole')}</p>

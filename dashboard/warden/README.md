@@ -38,6 +38,10 @@ writes at start (`docker/warden/dashboard/`); `public/config.json` serves the de
 
 - A route the server does not answer (an older Warden, say) shows "Not available on this server yet" with the
   route and plan item, detected from Warden's 404 "No route matches" answer, rather than an error.
-- Pages a role cannot open are hidden from the sidebar and show "Not allowed" if typed in.
+- The sidebar is short: related pages are tabs inside one entry (Data, Tenants, Access, Activity, Node, System), each
+  tab with its own URL (`/dashboard/access/users`), so back and bookmarks work. `src/warden/navigation.js` is the one
+  table for the sidebar, the routes, the tabs, titles, and the tour; `ROUTES.md` lists the entries and tabs. Old page
+  URLs (`/dashboard/users`) redirect to their tabs.
+- Pages a role cannot open are hidden (a tab, or an entry with no tab left) and show "Not allowed" if typed in.
 - Every visible string goes through i18next; `npm run lint` fails on JSX text that does not.
 - Styles use only the design tokens in `src/index.css`; Warden's own classes are in `src/warden/warden.css`.

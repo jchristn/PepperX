@@ -32,7 +32,10 @@
     "expand": "Seitenleiste ausklappen",
     "query": "Abfrage-Engine",
     "clients": "Verbinden",
-    "backups": "Backups"
+    "backups": "Backups",
+    "data": "Daten",
+    "node": "Knoten",
+    "sectionTabs": "Seiten unter {{section}}"
   },
   "topbar": {
     "endpoint": "Endpunkt",

@@ -11,7 +11,7 @@ import { useTranslation } from 'react-i18next';
 
 import EmptyState from '@components/EmptyState.jsx';
 import { AlertIcon, InfoIcon } from '@components/Icons.jsx';
-import { DASHBOARD } from '../navigation.js';
+import { pathFor } from '../navigation.js';
 
 export function UnavailableState({ route = null, planItem = 'W15', pending = false }) {
   const { t } = useTranslation();
@@ -63,7 +63,7 @@ export function ChooseTenantState() {
       title={t('warden.states.chooseTenantTitle')}
       message={t('warden.states.chooseTenantMessage')}
       action={
-        <Link className="button-secondary" to={`${DASHBOARD}/tenants`}>
+        <Link className="button-secondary" to={pathFor('tenants')}>
           {t('warden.nav.tenants')}
         </Link>
       }

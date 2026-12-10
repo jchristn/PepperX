@@ -1,7 +1,8 @@
 /**
  * Warden dashboard visual QA against a live Warden (W16.11): signs in through the login page, visits every page at
  * 1280, 768, and 390 px in the light and dark themes, and opens the D18 dialogs (tenant delete refused, tenant nuke,
- * user form and nuke) and the Proxy page's node details and drain confirmation. It fails on a console error, an uncaught page error, a raw i18n key on screen, or a page wider
+ * user form and nuke) and the Proxy page's node details and drain confirmation. It also checks the section tabs: old
+ * page URLs land on their tabs, a tab click changes the URL, and Back returns to the previous tab. It fails on a console error, an uncaught page error, a raw i18n key on screen, or a page wider
  * than the viewport, and writes one screenshot per page, width, and theme.
  *
  * Nothing is mocked except `config.json`, which points the app at the servers below. Destructive dialogs are opened
@@ -24,7 +25,7 @@
  * | `WARDEN_QA_DRAIN` | off | `1` drains the first node through the Proxy page and resumes it (use a node nobody else needs) |
  * | `WARDEN_QA_PAGES` | every page | A comma-separated subset of pages (paths under `/dashboard/`), for a quick pass |
  * | `WARDEN_QA_PAGES_ONLY` | off | `1` skips the dialogs, the tour, and the Proxy dialogs |
- * | `WARDEN_TENANT_EMAIL`, `WARDEN_TENANT_PASSWORD`, `WARDEN_TENANT_ID` | none | A tenant administrator: when set, a second pass signs in as them and visits the tenant pages (Backups, Analytics, Capacity), and checks that the node pages (Clients, Node settings) are neither listed nor open |
+ * | `WARDEN_TENANT_EMAIL`, `WARDEN_TENANT_PASSWORD`, `WARDEN_TENANT_ID` | none | A tenant administrator: when set, a second pass signs in as them and visits the tenant pages (Backups, Users, Analytics, Capacity), and checks that the node pages (Clients, Node settings) and Tenants are neither listed nor open |
  * | `WARDEN_QA_CORS_SHIM` | off | `1` papers over two server CORS defects (see HANDOFF.md) so the pages behind them can be checked: adds `Access-Control-Allow-Origin` to data plane answers Warden builds itself, and collapses the doubled header on the management `/openapi.json`. Off, the run reports them |
  */
 
@@ -42,10 +43,20 @@ const WIDTHS = (process.env.WARDEN_QA_WIDTHS || '1280,768,390').split(',').map(N
 const THEMES = (process.env.WARDEN_QA_THEMES || 'light,dark').split(',');
 
 const ALL_PAGES = [
-  'home', 'setup', 'containers', 'objects', 'uploads', 'search', 'query', 'backups', 'clients', 'tenants', 'accounts', 'administrators',
-  'users', 'credentials', 'registry', 'roles', 'permissions', 'role-permissions', 'assignments', 'effective-permissions', 'sessions',
-  'audit', 'requests', 'analytics/protocols', 'analytics/latency', 'analytics/errors', 'analytics/hotspots', 'analytics/connections',
-  'analytics/capacity', 'capacity', 'explorer', 'proxy', 'settings', 'node-settings', 'server',
+  'home', 'setup', 'data/containers', 'data/objects', 'data/uploads', 'data/search', 'data/query', 'data/registry', 'data/backups',
+  'analytics/protocols', 'analytics/latency', 'analytics/errors', 'analytics/hotspots', 'analytics/connections', 'analytics/capacity',
+  'tenancy/tenants', 'tenancy/accounts', 'access/users', 'access/credentials', 'access/roles', 'access/permissions',
+  'access/role-permissions', 'access/assignments', 'access/effective-permissions', 'activity/requests', 'activity/audit',
+  'activity/sessions', 'node/capacity', 'node/clients', 'node/settings', 'system/settings', 'system/proxy', 'system/administrators',
+  'system/server', 'explorer',
+];
+
+/** Old page URLs (before the sections) and the tab each must land on. */
+const LEGACY_REDIRECTS = [
+  ['users?search=a', 'access/users?search=a'],
+  ['node-settings', 'node/settings'],
+  ['requests', 'activity/requests'],
+  ['tenants', 'tenancy/tenants'],
 ];
 const PAGES = process.env.WARDEN_QA_PAGES ? process.env.WARDEN_QA_PAGES.split(',') : ALL_PAGES;
 const PAGES_ONLY = process.env.WARDEN_QA_PAGES_ONLY === '1';
@@ -54,8 +65,8 @@ const PAGES_ONLY = process.env.WARDEN_QA_PAGES_ONLY === '1';
 const TENANT_EMAIL = process.env.WARDEN_TENANT_EMAIL;
 const TENANT_PASSWORD = process.env.WARDEN_TENANT_PASSWORD;
 const TENANT_ID = process.env.WARDEN_TENANT_ID;
-const TENANT_PAGES = ['home', 'backups', 'analytics/protocols', 'analytics/latency', 'analytics/errors', 'analytics/hotspots', 'capacity'];
-const NODE_ONLY_PAGES = ['clients', 'node-settings'];
+const TENANT_PAGES = ['home', 'data/backups', 'access/users', 'analytics/protocols', 'analytics/latency', 'analytics/errors', 'analytics/hotspots', 'node/capacity'];
+const NODE_ONLY_PAGES = ['node/clients', 'node/settings', 'tenancy/tenants'];
 
 const DRAIN = process.env.WARDEN_QA_DRAIN === '1';
 
@@ -108,7 +119,7 @@ async function shot(page, name) {
 
 /** The Capacity page's tenant view (a system administrator with a tenant chosen). */
 async function capacityTenant(page, prefix, failures) {
-  await page.goto(`${APP}/dashboard/capacity`);
+  await page.goto(`${APP}/dashboard/node/capacity`);
   await settle(page);
   await page.getByRole('tab', { name: 'Tenant' }).click();
   await settle(page);
@@ -132,8 +143,11 @@ async function tenantPass(page, prefix, failures) {
     count += 1;
   }
   const nav = page.getByRole('navigation', { name: 'Main navigation' });
+  if (await nav.getByText('Tenants', { exact: true }).count()) failures.push(`${prefix}/tenant: the sidebar lists Tenants`);
+  await page.goto(`${APP}/dashboard/node`);
+  await settle(page);
   for (const name of ['Clients', 'Node settings']) {
-    if (await nav.getByText(name, { exact: true }).count()) failures.push(`${prefix}/tenant: the sidebar lists ${name}`);
+    if (await page.locator('.section-tabs').getByText(name, { exact: true }).count()) failures.push(`${prefix}/tenant: the Node tabs list ${name}`);
   }
   for (const name of NODE_ONLY_PAGES) {
     await page.goto(`${APP}/dashboard/${name}`);
@@ -145,7 +159,7 @@ async function tenantPass(page, prefix, failures) {
 
 /** Open the D18 dialogs on Tenants and Users, screenshot them, and cancel. */
 async function dialogs(page, prefix, tenant, failures) {
-  await page.goto(`${APP}/dashboard/tenants`);
+  await page.goto(`${APP}/dashboard/tenancy/tenants`);
   await settle(page);
   await openRowMenu(page, page.getByRole('button', { name: `Actions for ${tenant.name}` }));
   await page.getByRole('menuitem', { name: 'Delete' }).click();
@@ -160,7 +174,7 @@ async function dialogs(page, prefix, tenant, failures) {
   await shot(page, `${prefix}-dialog-tenant-nuke`);
   await page.getByRole('dialog').getByRole('button', { name: 'Cancel' }).click();
 
-  await page.goto(`${APP}/dashboard/users`);
+  await page.goto(`${APP}/dashboard/access/users`);
   await settle(page);
   await page.getByRole('button', { name: /Add/ }).first().click();
   await page.getByLabel('System administrator').waitFor({ timeout: 5000 }).catch(() => failures.push(`${prefix}: IsAdmin toggle missing for a system administrator`));
@@ -186,7 +200,7 @@ async function dialogs(page, prefix, tenant, failures) {
  * the drain confirmed, the draining state captured, and the node resumed. Returns the number of screenshots.
  */
 async function proxy(page, prefix, failures) {
-  await page.goto(`${APP}/dashboard/proxy`);
+  await page.goto(`${APP}/dashboard/system/proxy`);
   await settle(page);
   const details = page.getByRole('button', { name: /^Details for / }).first();
   if (!(await details.count())) {
@@ -244,6 +258,29 @@ async function tour(page, prefix, failures) {
   await check(page, `${prefix}/tour-tenant`, failures);
   await shot(page, `${prefix}-tour-tenant`);
   await page.getByRole('button', { name: 'End tour' }).click();
+}
+
+/**
+ * The section tabs: every old page URL lands on its tab, the tab strip names the active tab, a tab click changes
+ * the URL, and Back returns to the previous tab.
+ */
+async function navigation(page, prefix, failures) {
+  for (const [from, to] of LEGACY_REDIRECTS) {
+    await page.goto(`${APP}/dashboard/${from}`);
+    await page.waitForURL(`**/dashboard/${to}`, { timeout: 5000 }).catch(() => failures.push(`${prefix}: /dashboard/${from} did not land on /dashboard/${to} (${page.url()})`));
+  }
+  await page.goto(`${APP}/dashboard/access`);
+  await page.waitForURL('**/dashboard/access/users', { timeout: 5000 }).catch(() => failures.push(`${prefix}: /dashboard/access did not open its first tab`));
+  await settle(page);
+  const strip = page.getByRole('navigation', { name: 'Access pages' });
+  await strip.getByRole('link', { name: 'Roles' }).click();
+  await page.waitForURL('**/dashboard/access/roles', { timeout: 5000 }).catch(() => failures.push(`${prefix}: the Roles tab did not change the URL`));
+  await settle(page);
+  if ((await strip.locator('[aria-current="page"]').textContent()) !== 'Roles') failures.push(`${prefix}: the Roles tab is not marked current`);
+  await check(page, `${prefix}/access-roles-tab`, failures);
+  await shot(page, `${prefix}-nav-access-roles`);
+  await page.goBack();
+  await page.waitForURL('**/dashboard/access/users', { timeout: 5000 }).catch(() => failures.push(`${prefix}: Back did not return to the Users tab`));
 }
 
 /** See `WARDEN_QA_CORS_SHIM`. Only answers that lack a usable `Access-Control-Allow-Origin` are touched. */
@@ -310,6 +347,8 @@ async function run() {
         screenshots += 4;
         await tour(page, prefix, failures);
         screenshots += 2;
+        await navigation(page, prefix, failures);
+        screenshots += 1;
         screenshots += await proxy(page, prefix, failures);
       }
       if (TENANT_EMAIL && TENANT_PASSWORD && TENANT_ID) screenshots += await tenantPass(page, prefix, failures);

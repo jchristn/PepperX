@@ -32,7 +32,10 @@
     "expand": "Développer la barre latérale",
     "query": "Moteur de requêtes",
     "clients": "Connexion",
-    "backups": "Sauvegardes"
+    "backups": "Sauvegardes",
+    "data": "Données",
+    "node": "Nœud",
+    "sectionTabs": "Pages de {{section}}"
   },
   "topbar": {
     "endpoint": "Point de terminaison",

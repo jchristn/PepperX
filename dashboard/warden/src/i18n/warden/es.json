@@ -20,7 +20,8 @@
     "pendingItem": "Llega con {{item}}",
     "version": "Versión {{version}}",
     "expand": "Expandir barra lateral",
-    "collapse": "Contraer barra lateral"
+    "collapse": "Contraer barra lateral",
+    "sectionTabs": "Páginas de {{section}}"
   },
   "common": {
     "none": "Ninguno",
@@ -60,9 +61,7 @@
     "group": {
       "start": "Inicio",
       "data": "Datos",
-      "provision": "Aprovisionamiento",
       "govern": "Gobernanza",
-      "observe": "Observación",
       "system": "Sistema"
     },
     "home": "Inicio",
@@ -94,7 +93,15 @@
     "settings": "Configuración",
     "nodeSettings": "Configuración del nodo",
     "server": "Servidor",
-    "setup": "Asistente de configuración"
+    "setup": "Asistente de configuración",
+    "section": {
+      "data": "Datos",
+      "tenancy": "Inquilinos",
+      "access": "Acceso",
+      "activity": "Actividad",
+      "node": "Nodo",
+      "system": "Sistema"
+    }
   },
   "auth": {
     "restoring": "Restaurando tu sesión",
@@ -888,15 +895,15 @@
     "tenant": "Las páginas que pertenecen a un inquilino (usuarios, credenciales, roles, contenedores, objetos) muestran el inquilino elegido aquí. Los administradores del sistema pueden cambiar de inquilino; los demás permanecen en el suyo.",
     "groups": {
       "start": "Inicio resume el tráfico y los rechazos recientes. El asistente de configuración guía por un primer inquilino, usuario, credencial y contenedor.",
-      "data": "Las páginas de PepperX: contenedores, objetos, cargas, búsqueda y consulta, para el inquilino seleccionado, a través del plano de datos de Warden.",
-      "provision": "Quién existe: inquilinos, cuentas, administradores, usuarios, credenciales y el registro de contenedores que asigna los contenedores de los inquilinos a PepperX.",
-      "govern": "Qué puede hacer cada uno: roles, permisos, asignaciones, los permisos efectivos de cualquier principal, sesiones y el registro de auditoría.",
-      "observe": "Qué ocurrió: cada solicitud que gestionó Warden, con su decisión, y un explorador para llamar directamente a la API de administración.",
-      "system": "El propio Warden: su configuración, los nodos PepperX que tiene detrás y la versión y el estado del servidor."
+      "data": "Las páginas de PepperX para el inquilino seleccionado, a través del plano de datos de Warden. Datos agrupa en pestañas contenedores, objetos, cargas, búsqueda, consultas, el registro de contenedores y las copias de seguridad; Analítica representa el tráfico.",
+      "govern": "Quién existe y qué puede hacer cada uno. Inquilinos agrupa inquilinos y cuentas; Acceso agrupa usuarios, credenciales, roles, permisos, asignaciones y permisos efectivos; Actividad agrupa el historial de solicitudes, la auditoría y las sesiones.",
+      "system": "El nodo PepperX detrás de Warden (capacidad, conexiones de clientes y su configuración), el propio Warden (su configuración, el proxy, los administradores y la versión y el estado del servidor) y un explorador para llamar a la API directamente."
     },
     "finishTitle": "Fin del recorrido",
     "finish": "Puedes repetirlo en cualquier momento desde Inicio.",
-    "finishSetup": "Puedes repetirlo en cualquier momento desde Inicio. Para aprovisionar un inquilino de principio a fin, abre el asistente de configuración."
+    "finishSetup": "Puedes repetirlo en cualquier momento desde Inicio. Para aprovisionar un inquilino de principio a fin, abre el asistente de configuración.",
+    "tabsTitle": "Pestañas dentro de una página",
+    "tabs": "Una entrada de la barra lateral puede contener varias páginas. Aparecen como pestañas en la parte superior de la página, cada una con su propia dirección, así que el botón Atrás y los marcadores funcionan. Solo ve las pestañas que su rol puede usar."
   },
   "backups": {
     "notSupportedTitle": "Este nodo no guarda copias de seguridad",

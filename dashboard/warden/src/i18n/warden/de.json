@@ -20,7 +20,8 @@
     "pendingItem": "Kommt mit {{item}}",
     "version": "Version {{version}}",
     "expand": "Seitenleiste ausklappen",
-    "collapse": "Seitenleiste einklappen"
+    "collapse": "Seitenleiste einklappen",
+    "sectionTabs": "Seiten unter {{section}}"
   },
   "common": {
     "none": "Keine",
@@ -60,9 +61,7 @@
     "group": {
       "start": "Start",
       "data": "Daten",
-      "provision": "Bereitstellung",
       "govern": "Steuerung",
-      "observe": "Überwachung",
       "system": "System"
     },
     "home": "Startseite",
@@ -94,7 +93,15 @@
     "settings": "Einstellungen",
     "nodeSettings": "Knoteneinstellungen",
     "server": "Server",
-    "setup": "Einrichtungsassistent"
+    "setup": "Einrichtungsassistent",
+    "section": {
+      "data": "Daten",
+      "tenancy": "Mandanten",
+      "access": "Zugriff",
+      "activity": "Aktivität",
+      "node": "Knoten",
+      "system": "System"
+    }
   },
   "auth": {
     "restoring": "Ihre Sitzung wird wiederhergestellt",
@@ -888,15 +895,15 @@
     "tenant": "Seiten, die zu einem Mandanten gehören (Benutzer, Zugangsdaten, Rollen, Container, Objekte), zeigen den hier gewählten Mandanten. Systemadministratoren können den Mandanten wechseln; alle anderen bleiben in ihrem eigenen.",
     "groups": {
       "start": "Die Startseite fasst den Verkehr und die letzten Ablehnungen zusammen. Der Einrichtungsassistent führt durch einen ersten Mandanten, Benutzer, Zugangsdaten und Container.",
-      "data": "Die PepperX-Seiten: Container, Objekte, Uploads, Suche und Abfrage für den ausgewählten Mandanten, über die Datenebene von Warden.",
-      "provision": "Wer existiert: Mandanten, Konten, Administratoren, Benutzer, Zugangsdaten und die Container-Registry, die Mandanten-Container PepperX zuordnet.",
-      "govern": "Was jeder darf: Rollen, Berechtigungen, Zuweisungen, die effektiven Berechtigungen jedes Prinzipals, Sitzungen und das Audit-Protokoll.",
-      "observe": "Was passiert ist: jede von Warden bearbeitete Anfrage mit ihrer Entscheidung und ein Explorer, um die Verwaltungs-API direkt aufzurufen.",
-      "system": "Warden selbst: seine Einstellungen, die PepperX-Knoten dahinter sowie Version und Zustand des Servers."
+      "data": "Die PepperX-Seiten für den ausgewählten Mandanten, über die Datenebene von Warden. Daten fasst Container, Objekte, Uploads, Suche, Abfragen, das Container-Register und Sicherungen als Registerkarten zusammen; Analytics zeigt den Datenverkehr.",
+      "govern": "Wer existiert und was jeder darf. Mandanten enthält Mandanten und Konten; Zugriff enthält Benutzer, Zugangsdaten, Rollen, Berechtigungen, Zuweisungen und effektive Berechtigungen; Aktivität enthält den Anfrageverlauf, das Audit-Protokoll und die Sitzungen.",
+      "system": "Der PepperX-Knoten hinter Warden (Kapazität, Client-Verbindungen und seine Einstellungen), Warden selbst (seine Einstellungen, der Proxy, die Administratoren sowie Version und Zustand des Servers) und ein Explorer, um die API direkt aufzurufen."
     },
     "finishTitle": "Ende des Rundgangs",
     "finish": "Sie können ihn jederzeit von der Startseite aus wiederholen.",
-    "finishSetup": "Sie können ihn jederzeit von der Startseite aus wiederholen. Um einen Mandanten vollständig einzurichten, öffnen Sie den Einrichtungsassistenten."
+    "finishSetup": "Sie können ihn jederzeit von der Startseite aus wiederholen. Um einen Mandanten vollständig einzurichten, öffnen Sie den Einrichtungsassistenten.",
+    "tabsTitle": "Registerkarten in einer Seite",
+    "tabs": "Ein Eintrag in der Seitenleiste kann mehrere Seiten enthalten. Sie erscheinen als Registerkarten oben auf der Seite, jede mit eigener Adresse, sodass die Zurück-Schaltfläche und Lesezeichen funktionieren. Sie sehen nur die Registerkarten, die Ihre Rolle nutzen darf."
   },
   "backups": {
     "notSupportedTitle": "Dieser Knoten speichert keine Sicherungen",

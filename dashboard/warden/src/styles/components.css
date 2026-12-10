@@ -1812,6 +1812,52 @@ a.observability-open {
   padding: var(--spacing-lg);
 }
 
+/*
+ * Section tabs: the pages grouped under one sidebar entry (SectionTabs.jsx). Links styled as tabs, one URL each.
+ * On a narrow screen the strip scrolls sideways instead of wrapping, and keeps its bottom rule.
+ */
+.section-tabs {
+  margin-bottom: var(--spacing-lg);
+}
+
+/* The rule under the strip is an inset shadow, so the active tab's border can sit on it inside the scroller. */
+.section-tabs-list {
+  display: flex;
+  gap: var(--spacing-xs);
+  overflow-x: auto;
+  scrollbar-width: thin;
+  box-shadow: inset 0 -1px 0 var(--color-border);
+}
+
+.section-tab {
+  display: inline-flex;
+  align-items: center;
+  flex: 0 0 auto;
+  min-height: 40px;
+  padding: 0 var(--spacing-md);
+  border-bottom: 2px solid transparent;
+  color: var(--color-text-secondary);
+  font-size: var(--font-size-sm);
+  font-weight: 600;
+  white-space: nowrap;
+  text-decoration: none;
+}
+
+.section-tab:hover {
+  color: var(--color-text);
+  text-decoration: none;
+}
+
+.section-tab.is-active {
+  color: var(--color-accent);
+  border-bottom-color: var(--color-accent);
+}
+
+.section-tab:focus-visible {
+  outline: 2px solid var(--color-accent);
+  outline-offset: -2px;
+}
+
 .explorer-url {
   display: flex;
   align-items: center;

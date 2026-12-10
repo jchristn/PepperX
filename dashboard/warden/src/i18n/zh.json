@@ -32,7 +32,10 @@
     "expand": "展开侧边栏",
     "query": "查询引擎",
     "clients": "连接",
-    "backups": "备份"
+    "backups": "备份",
+    "data": "数据",
+    "node": "节点",
+    "sectionTabs": "{{section}} 页面"
   },
   "topbar": {
     "endpoint": "端点",

@@ -98,8 +98,9 @@ describe('sign-in', () => {
 
     await waitFor(() => {
       const nav = screen.getByRole('navigation', { name: 'Main navigation' });
-      expect(within(nav).getByText('Tenants')).toBeInTheDocument();
-      expect(within(nav).getByText('Settings')).toBeInTheDocument();
+      expect(within(nav).getAllByRole('link').map((link) => link.textContent)).toEqual([
+        'Home', 'Setup wizard', 'Data', 'Analytics', 'Tenants', 'Access', 'Activity', 'Node', 'System', 'API Explorer',
+      ]);
     });
     expect(await screen.findByText('System administrator')).toBeInTheDocument();
     expect(await screen.findByRole('heading', { name: 'Home' })).toBeInTheDocument();
@@ -149,9 +150,9 @@ describe('roles and missing routes', () => {
     renderAt('/dashboard/home');
 
     const nav = await screen.findByRole('navigation', { name: 'Main navigation' });
-    expect(within(nav).queryByText('Tenants')).not.toBeInTheDocument();
-    expect(within(nav).queryByText('Users')).not.toBeInTheDocument();
-    expect(within(nav).getByText('Request history')).toBeInTheDocument();
+    // A viewer with Object:Read: Data (objects, uploads, search), Access (only their effective permissions), Activity
+    // (request history), System (only Server). No Tenants, Analytics, Node, or Setup.
+    expect(within(nav).getAllByRole('link').map((link) => link.textContent)).toEqual(['Home', 'Data', 'Access', 'Activity', 'System', 'API Explorer']);
     expect(await screen.findByText('Viewer')).toBeInTheDocument();
   });
 

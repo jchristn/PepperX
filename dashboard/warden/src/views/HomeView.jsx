@@ -73,7 +73,7 @@ export default function HomeView() {
           id: node.Id,
           age: formatters.duration(node.HeartbeatAgeSeconds * 1000),
         }),
-        to: '/capacity',
+        to: '/node/capacity',
       });
     }
   }
@@ -92,12 +92,12 @@ export default function HomeView() {
     attention.push({
       key: 'memory',
       message: t('home.attentionMemory', { percent: formatters.percent(memoryRatio) }),
-      to: '/capacity',
+      to: '/node/capacity',
     });
   }
   const snapshots = stats?.Snapshots?.Applicable ? stats.Snapshots : null;
   if (snapshots?.Failed > 0) {
-    attention.push({ key: 'snapshots', message: t('home.attentionSnapshots', { count: snapshots.Failed }), to: '/capacity' });
+    attention.push({ key: 'snapshots', message: t('home.attentionSnapshots', { count: snapshots.Failed }), to: '/node/capacity' });
   }
   const keyspaceHitRate = memory ? hitRate(memory.KeyspaceHits, memory.KeyspaceMisses) : null;
 
@@ -151,7 +151,7 @@ export default function HomeView() {
         </Card>
 
         {mode === 'Memory' ? (
-          <Card title={t('home.memory')} actions={<Link className="button-secondary" to="/capacity">{t('nav.capacity')}</Link>}>
+          <Card title={t('home.memory')} actions={<Link className="button-secondary" to="/node/capacity">{t('nav.capacity')}</Link>}>
             {memory ? (
               <div className="card-padded">
                 <MemoryGauge usedBytes={memory.UsedBytes} maxBytes={memory.MaxMemoryBytes} />
@@ -225,11 +225,11 @@ export default function HomeView() {
         <Card title={t('home.quickActions')}>
           <ul className="quick-actions">
             <li>
-              <Link to="/containers">{t('home.quickCreateContainer')}</Link>
+              <Link to="/data/containers">{t('home.quickCreateContainer')}</Link>
               <p className="muted">{t('home.quickCreateContainerHint')}</p>
             </li>
             <li>
-              <Link to="/search">{t('home.quickSearch')}</Link>
+              <Link to="/data/search">{t('home.quickSearch')}</Link>
               <p className="muted">{t('home.quickSearchHint')}</p>
             </li>
             <li>
@@ -242,7 +242,7 @@ export default function HomeView() {
 
       <Card
         title={t('capacity.byContainer')}
-        actions={<Link className="button-secondary" to="/containers">{t('nav.containers')}</Link>}
+        actions={<Link className="button-secondary" to="/data/containers">{t('nav.containers')}</Link>}
       >
         <DataTable
           columns={[
@@ -254,7 +254,7 @@ export default function HomeView() {
           loading={loading && !stats}
           emptyMessage={t('containers.empty')}
           rowId={(item) => item.Id}
-          onRowClick={(item) => navigate(`/containers/${encodeURIComponent(item.Name)}`)}
+          onRowClick={(item) => navigate(`/data/containers/${encodeURIComponent(item.Name)}`)}
         />
       </Card>
     </div>

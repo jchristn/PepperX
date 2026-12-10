@@ -14,7 +14,7 @@ import { CopyableId } from '@components/CopyButton.jsx';
 import { enumLabel, enumList, personName } from '../../format.js';
 import SecretDialog from '../../components/SecretDialog.jsx';
 import { NukeTenantDialog, NukeUserDialog, PromptDialog, TENANT_HAS_CONTAINERS, TenantHasContainersDialog } from '../../components/AdminDialogs.jsx';
-import { DASHBOARD } from '../../navigation.js';
+import { pathFor } from '../../navigation.js';
 
 export const RESOURCE_TYPES = [
   'All', 'Account', 'Tenant', 'Admin', 'User', 'Credential', 'Session', 'Role', 'Permission', 'Assignment', 'Audit',
@@ -77,7 +77,7 @@ const activeField = { name: 'active', labelKey: 'warden.fields.active', type: 'c
 const effectiveAction = (ctx, principalType, item) => ({
   key: 'effective',
   label: ctx.t('warden.actions.effectivePermissions'),
-  onClick: () => ctx.navigate(`${DASHBOARD}/effective-permissions?type=${principalType}&id=${encodeURIComponent(item.id)}`),
+  onClick: () => ctx.navigate(`${pathFor('effectivePermissions')}?type=${principalType}&id=${encodeURIComponent(item.id)}`),
 });
 
 /** Show a one-time secret from a create or rotate answer (`CredentialSecret`: `{ credential, secretKey }`). */
@@ -187,7 +187,7 @@ export const tenantsConfig = {
         onOpenRegistry={() => {
           ctx.openDialog(null);
           ctx.auth.setActiveTenant(item.id);
-          ctx.navigate(`${DASHBOARD}/registry`);
+          ctx.navigate(pathFor('registry'));
         }}
         onNuke={ctx.allows('globalAdmin') && !item.isProtected ? () => openTenantNuke(ctx, item) : null}
       />,
