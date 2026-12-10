@@ -1831,7 +1831,9 @@ upstream lets every server built on it, not only PepperX, have a faster RESP int
       item for each new finding, and a dated Log row.
 - [x] PF17.2 **[HUMAN]** Decide whether to turn the document into an actionable plan in that repository and who
       implements it; its version change needs the maintainer's approval. Decided by the user, 2026-12-09: findings
-      only for now; no plan or changes in RedisRespServer; revisit after Warden ships.
+      only for now; no plan or changes in RedisRespServer; revisit after Warden ships. Revised by the user,
+      2026-12-10: the document is now an implementation brief for another agent (items 1 to 13, proposed 0.4.0,
+      which needs the maintainer's approval).
 - [ ] PF17.3 When a RedisRespServer release carries items 1 to 8, evaluate moving PepperX back to the package (and
       P4's shared parser with it) with an S1 A/B run; move only if no workload regresses.
 
@@ -1839,6 +1841,10 @@ Acceptance criteria: the improvements document reflects every horizontally appli
 plan, dated.
 
 Log:
+
+- 2026-12-10: the document was checked against RedisRespServer HEAD `1c38078` and rewritten as an implementation
+  brief. It reconciles `BUG_FROM_PEPPERX.md` section by section and adds items 10 to 13: TLS on the listener,
+  allocation-free async waits, a pooled request view, and client compatibility docs.
 
 ## Candidate additions
 
