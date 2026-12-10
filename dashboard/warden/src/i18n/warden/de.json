@@ -52,10 +52,18 @@
     "globalAdminHelp": "Kann alle Mandanten, Konten, Administratoren und Servereinstellungen verwalten.",
     "tenantAdmin": "Mandantenadministrator",
     "tenantAdminHelp": "Kann Benutzer, Anmeldedaten, Rollen und Berechtigungen in diesem Mandanten verwalten.",
+    "securityAdmin": "Sicherheitsadministrator",
+    "securityAdminHelp": "Kann Benutzer, Anmeldedaten, Sitzungen, Rollen, Berechtigungen und Zuweisungen verwalten sowie Audit und Anfrageverlauf in diesem Mandanten lesen.",
+    "containerAdmin": "Container-Administrator",
+    "containerAdminHelp": "Kann auf den zugewiesenen Containern alles tun, einschließlich ihrer Inhalte, Sicherungen und Analysen.",
     "operator": "Operator",
     "operatorHelp": "Kann Daten in diesem Mandanten im Rahmen der erteilten Berechtigungen ändern.",
+    "auditor": "Prüfer",
+    "auditorHelp": "Kann Benutzer, Anmeldedaten, Rollen, Berechtigungen, Audit und Anfrageverlauf in diesem Mandanten lesen, ohne sie zu ändern.",
     "viewer": "Betrachter",
-    "viewerHelp": "Kann Daten in diesem Mandanten im Rahmen der erteilten Berechtigungen lesen."
+    "viewerHelp": "Kann Daten in diesem Mandanten im Rahmen der erteilten Berechtigungen lesen.",
+    "member": "Mitglied",
+    "memberHelp": "Gehört zu diesem Mandanten, ohne Daten- oder Identitätsberechtigungen über die erteilten hinaus."
   },
   "nav": {
     "group": {

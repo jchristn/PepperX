@@ -52,10 +52,18 @@
     "globalAdminHelp": "Peut gérer tous les locataires, comptes, administrateurs et paramètres du serveur.",
     "tenantAdmin": "Administrateur du locataire",
     "tenantAdminHelp": "Peut gérer les utilisateurs, identifiants, rôles et autorisations de ce locataire.",
+    "securityAdmin": "Administrateur de la sécurité",
+    "securityAdminHelp": "Peut gérer les utilisateurs, identifiants, sessions, rôles, autorisations et attributions, et lire l'audit et l'historique des requêtes de ce locataire.",
+    "containerAdmin": "Administrateur de conteneurs",
+    "containerAdminHelp": "Peut tout faire sur les conteneurs attribués, y compris leur contenu, leurs sauvegardes et leurs analyses.",
     "operator": "Opérateur",
     "operatorHelp": "Peut modifier les données de ce locataire, dans la limite des autorisations accordées.",
+    "auditor": "Auditeur",
+    "auditorHelp": "Peut lire les utilisateurs, identifiants, rôles, autorisations, l'audit et l'historique des requêtes de ce locataire, sans les modifier.",
     "viewer": "Lecteur",
-    "viewerHelp": "Peut lire les données de ce locataire, dans la limite des autorisations accordées."
+    "viewerHelp": "Peut lire les données de ce locataire, dans la limite des autorisations accordées.",
+    "member": "Membre",
+    "memberHelp": "Appartient à ce locataire, sans autorisation sur les données ou l'identité au-delà de celles accordées."
   },
   "nav": {
     "group": {

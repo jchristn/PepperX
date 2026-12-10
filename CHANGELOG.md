@@ -379,6 +379,11 @@ These changed during development, before any release; they matter to anyone who 
 - **Warden dashboard.** The tenant switcher lists every tenant; the summary cards count only the active tenant's
   data; object downloads send the session token; a remembered tenant that no longer exists is forgotten; the topbar
   no longer overlaps at 768 px; there is no gap between a table's pagination strip and its rows (both dashboards).
+- **Warden dashboard role badge.** A user with the built-in `SecurityAdmin` role was badged "Viewer" (and `Auditor`
+  and `TenantMember` likewise), because the badge only looked for writes on data resource types. The badge now
+  recognises every built-in role by name, classifies custom roles by their grants, and adds Security administrator,
+  Container administrator, Auditor, and Member. A user holding several roles gets the broadest: system administrator,
+  tenant administrator, security administrator, container administrator, operator, auditor, viewer, member.
 - **Warden stack.** Every SigV4 request through the edge failed with a signature mismatch until the edge preserved
   `Host`; `docker stop` killed a replica after 3 seconds while the edge still routed to it; the edge capped TCP
   connections per replica at ten; `.env` set a dashboard URL variable nothing read.

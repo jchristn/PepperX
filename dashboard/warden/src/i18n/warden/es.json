@@ -52,10 +52,18 @@
     "globalAdminHelp": "Puede gestionar todos los inquilinos, cuentas, administradores y la configuración del servidor.",
     "tenantAdmin": "Administrador del inquilino",
     "tenantAdminHelp": "Puede gestionar usuarios, credenciales, roles y permisos en este inquilino.",
+    "securityAdmin": "Administrador de seguridad",
+    "securityAdminHelp": "Puede gestionar usuarios, credenciales, sesiones, roles, permisos y asignaciones, y leer la auditoría y el historial de solicitudes de este inquilino.",
+    "containerAdmin": "Administrador de contenedores",
+    "containerAdminHelp": "Puede hacer de todo en los contenedores asignados, incluidos su contenido, copias de seguridad y analíticas.",
     "operator": "Operador",
     "operatorHelp": "Puede modificar datos en este inquilino, dentro de los permisos concedidos.",
+    "auditor": "Auditor",
+    "auditorHelp": "Puede leer usuarios, credenciales, roles, permisos, auditoría e historial de solicitudes de este inquilino, sin modificarlos.",
     "viewer": "Lector",
-    "viewerHelp": "Puede leer datos en este inquilino, dentro de los permisos concedidos."
+    "viewerHelp": "Puede leer datos en este inquilino, dentro de los permisos concedidos.",
+    "member": "Miembro",
+    "memberHelp": "Pertenece a este inquilino, sin permisos de datos ni de identidad más allá de los concedidos."
   },
   "nav": {
     "group": {

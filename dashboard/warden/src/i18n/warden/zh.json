@@ -52,10 +52,18 @@
     "globalAdminHelp": "可以管理所有租户、账户、管理员和服务器设置。",
     "tenantAdmin": "租户管理员",
     "tenantAdminHelp": "可以管理此租户中的用户、凭据、角色和权限。",
+    "securityAdmin": "安全管理员",
+    "securityAdminHelp": "可以管理此租户中的用户、凭据、会话、角色、权限和分配，并读取审计和请求历史。",
+    "containerAdmin": "容器管理员",
+    "containerAdminHelp": "可以对所分配的容器执行所有操作，包括其内容、备份和分析。",
     "operator": "操作员",
     "operatorHelp": "可以在所授予的权限范围内更改此租户中的数据。",
+    "auditor": "审计员",
+    "auditorHelp": "可以读取此租户中的用户、凭据、角色、权限、审计和请求历史，但不能更改。",
     "viewer": "查看者",
-    "viewerHelp": "可以在所授予的权限范围内读取此租户中的数据。"
+    "viewerHelp": "可以在所授予的权限范围内读取此租户中的数据。",
+    "member": "成员",
+    "memberHelp": "属于此租户，除已授予的权限外没有数据或身份权限。"
   },
   "nav": {
     "group": {
