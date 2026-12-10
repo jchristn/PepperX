@@ -56,6 +56,11 @@ namespace Test.Shared.Suites.Warden
                 WardenServer server = h.Server;
                 WardenSettings settings = h.Settings;
                 Check.NotNull(server.Mcp, "MCP handler registered");
+                Switchboard.Core.SwitchboardCallbacks callbacks = server.DataPlane!.Daemon!.Callbacks;
+                Check.True(callbacks.ResponseTransforms.ContainsKey(PepperX.Warden.Server.DataPlane.DataPlaneIds.McpHttpHandler), "the MCP response transform is in Switchboard's keyed registry (SB-4)");
+                Check.True(callbacks.EventTransforms.ContainsKey(PepperX.Warden.Server.DataPlane.DataPlaneIds.McpHttpHandler), "and so is its event transform");
+                Check.True(callbacks.ResponseTransforms.ContainsKey(PepperX.Warden.Server.DataPlane.DataPlaneIds.RestHandler), "and the REST transform");
+                Check.True(callbacks.TransformResponse == null && callbacks.TransformEvent == null, "Warden assigns no global transform to dispatch itself");
 
                 string rest = h.RestUrl;
                 string mcp = h.McpUrl;
