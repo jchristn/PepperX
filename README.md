@@ -86,9 +86,9 @@ Users sign in with an email and password or an access key; leaving the tenant em
 
 ### Warden: home
 
-![Warden home page with health, request totals, a month of request activity, and recent denials](assets/screenshots/warden-home.webp)
+![Warden home page with health, request totals, average latency, a month of request activity, and recent denials](assets/screenshots/warden-home.webp)
 
-Home shows health, request volume and success rate for the selected tenant, a month of activity, and the latest denials.
+Home shows health, request volume, success rate, and average request latency, a month of activity, and the latest denials.
 
 ### Warden: containers
 
@@ -227,6 +227,12 @@ Analytics on a single node, here an hour of RESP, REST, WebSocket, S3, and MCP t
 ![The PepperX.Warden overview dashboard in Grafana with request, outcome, latency, and denial panels](assets/screenshots/grafana-warden-overview.webp)
 
 The Warden stack ships Grafana dashboards for requests by protocol and outcome, stage latency, and authorization denials.
+
+### Grafana: edge overview
+
+![The Switchboard overview dashboard in Grafana with HTTP and TCP traffic through the edge](assets/screenshots/grafana-switchboard-overview.webp)
+
+Grafana also has the edge's Switchboard dashboards: HTTP and TCP traffic, latency, and origin health per listener.
 
 </details>
 
