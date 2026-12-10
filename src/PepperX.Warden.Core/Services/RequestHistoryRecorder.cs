@@ -158,10 +158,12 @@ namespace PepperX.Warden.Core.Services
         /// </summary>
         /// <param name="summary">Summary.</param>
         /// <param name="protocol">Data plane the listener serves (REST, S3, WebSocket, MCP over HTTP).</param>
-        /// <returns>True when queued.</returns>
+        /// <returns>True when queued. A health or readiness probe on the REST port is not queued (and not counted as a
+        /// drop) unless <see cref="RequestHistoryOptions.CaptureHealthChecks"/> is set.</returns>
         public bool RecordRequestCompleted(GatewayRequestSummary? summary, ProtocolEnum protocol)
         {
             if (summary == null || !Options.Enabled) return false;
+            if (IsSkippedProbe(summary, protocol)) return false;
             try
             {
                 IRequestHistoryState? state = summary.State as IRequestHistoryState;
@@ -187,6 +189,20 @@ namespace PepperX.Warden.Core.Services
                 Drop("could not map request summary: " + ex.GetType().Name);
                 return false;
             }
+        }
+
+        /// <summary>
+        /// Whether a proxied request is a health or readiness probe that is not recorded. Only the REST port answers the
+        /// probes; on the other HTTP ports the same path is tenant traffic (an S3 bucket named <c>v1.0</c>, say).
+        /// </summary>
+        /// <param name="summary">Summary.</param>
+        /// <param name="protocol">Data plane the listener serves.</param>
+        /// <returns>True when the request is skipped.</returns>
+        public bool IsSkippedProbe(GatewayRequestSummary summary, ProtocolEnum protocol)
+        {
+            ArgumentNullException.ThrowIfNull(summary);
+            if (Options.CaptureHealthChecks || protocol != ProtocolEnum.Rest) return false;
+            return HealthProbePaths.IsProbe(summary.Path);
         }
 
         /// <summary>

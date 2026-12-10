@@ -296,6 +296,11 @@ All notable changes to PepperX are documented here. The format follows
   terminal.
 - **PepperX.Warden dashboard.** The tenant switcher lists every tenant, the summary cards count only the active
   tenant's data, and object downloads send the session token.
+- **PepperX.Warden request history and health probes.** `RequestHistory.CaptureHealthChecks` applied only to the
+  management port, but the edge probes `GET /v1.0/api/ready` on the REST data port, about 60 times a minute, and
+  those probes went through the data-plane recorder, which had no probe filter; they filled request history and the
+  Home activity chart. Both ports now skip `/v1.0/api/health` and `/v1.0/api/ready` (any case, query string, or
+  trailing slash) unless the setting is true.
 
 ## [0.2.0] - 2026-12-07
 
