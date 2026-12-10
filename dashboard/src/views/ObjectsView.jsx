@@ -51,7 +51,7 @@ export default function ObjectsView() {
   const discrete = routeContainer === undefined;
   const container = discrete ? searchParams.get('container') || '' : routeContainer;
 
-  const { client, notify } = useApp();
+  const { client, notify, mayDelete } = useApp();
   const formatters = useFormatters();
   const typeLabel = useValueTypeLabel();
 
@@ -480,6 +480,15 @@ export default function ObjectsView() {
             emptyMessage={filters.prefix || filters.labels.length || filters.valueType ? t('objects.noMatches') : t('objects.empty')}
             rowId={(item) => keyId(objectKeyOf(item))}
             onRowClick={(item) => void openDetail(item)}
+            selectionKey={`${container}|${JSON.stringify(filters)}`}
+            bulkDelete={{
+              enabled: mayDelete ? mayDelete('Object') : true,
+              deleteOne: (item) => client.deleteObject(container, objectKeyOf(item)),
+              rowLabel: (item) => formatKeyRef(objectKeyOf(item)).text,
+              // The empty key cannot be addressed by object routes (D40), so it cannot be deleted from here either.
+              disabledReason: (item) => (isEmptyKey(objectKeyOf(item)) ? t('keys.emptyActionHint') : null),
+              onDone: () => load(),
+            }}
           />
         </>
       )}
