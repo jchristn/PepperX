@@ -96,6 +96,7 @@
     "proxyProtocol": true,
     "maxParallelRequests": 256,
     "requestTimeoutMs": 300000,
+    "connectTimeoutMs": 2000,
     "retries": 1
   },
   "database": {

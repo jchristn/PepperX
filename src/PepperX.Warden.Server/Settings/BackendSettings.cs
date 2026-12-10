@@ -154,6 +154,26 @@ namespace PepperX.Warden.Server.Settings
         }
 
         /// <summary>
+        /// Timeout of one connection attempt to a node, in milliseconds, for HTTP and TCP surfaces. A node that stops
+        /// without closing its connections leaves an address nothing answers on; until the health checks take it out
+        /// of rotation, a request sent there waits this long, then is retried on another node (any method: nothing
+        /// was sent). Default 2000, minimum 100, maximum 60000.
+        /// </summary>
+        /// <exception cref="ArgumentOutOfRangeException">The value is outside 100 to 60000.</exception>
+        public int ConnectTimeoutMs
+        {
+            get
+            {
+                return _ConnectTimeoutMs;
+            }
+            set
+            {
+                if (value < 100 || value > 60000) throw new ArgumentOutOfRangeException(nameof(ConnectTimeoutMs), "ConnectTimeoutMs must be between 100 and 60000.");
+                _ConnectTimeoutMs = value;
+            }
+        }
+
+        /// <summary>
         /// Retries of an idempotent request on another node after a connection failure. Default 1, minimum 0,
         /// maximum 5.
         /// </summary>
@@ -183,6 +203,7 @@ namespace PepperX.Warden.Server.Settings
         private int _HealthCheckTimeoutMs = 1500;
         private int _MaxParallelRequests = 256;
         private int _RequestTimeoutMs = 300000;
+        private int _ConnectTimeoutMs = 2000;
         private int _Retries = 1;
 
         private static int CheckPort(int value, string name)

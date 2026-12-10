@@ -318,7 +318,8 @@
       "MaxRetries": 1,
       "MaxRequestBodySize": 0,
       "Timeouts": {
-        "IdleTimeoutMs": 60000
+        "IdleTimeoutMs": 60000,
+        "ConnectTimeoutMs": 2000
       }
     },
     {
@@ -357,7 +358,8 @@
       "MaxRetries": 1,
       "MaxRequestBodySize": 0,
       "Timeouts": {
-        "IdleTimeoutMs": 60000
+        "IdleTimeoutMs": 60000,
+        "ConnectTimeoutMs": 2000
       }
     },
     {
@@ -378,7 +380,10 @@
       ],
       "PreserveHost": true,
       "LoadBalancing": "RoundRobin",
-      "MaxRetries": 1
+      "MaxRetries": 1,
+      "Timeouts": {
+        "ConnectTimeoutMs": 2000
+      }
     },
     {
       "Identifier": "warden-mcp",
@@ -413,6 +418,9 @@
         "KeyName": "MCP-Session-Id",
         "LearnFromResponseHeader": "MCP-Session-Id",
         "LearnedTtlSeconds": 3600
+      },
+      "Timeouts": {
+        "ConnectTimeoutMs": 2000
       }
     },
     {
@@ -454,7 +462,8 @@
       "MaxRetries": 1,
       "MaxRequestBodySize": 0,
       "Timeouts": {
-        "IdleTimeoutMs": 60000
+        "IdleTimeoutMs": 60000,
+        "ConnectTimeoutMs": 2000
       }
     },
     {

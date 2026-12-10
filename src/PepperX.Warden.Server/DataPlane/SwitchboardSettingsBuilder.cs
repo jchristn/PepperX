@@ -181,6 +181,7 @@ namespace PepperX.Warden.Server.DataPlane
             endpoint.Listeners = new List<string> { listener };
             endpoint.OriginServers = new List<string> { origin };
             endpoint.TimeoutMs = backend.RequestTimeoutMs;
+            endpoint.Timeouts.ConnectTimeoutMs = backend.ConnectTimeoutMs;
             endpoint.MaxRetries = backend.Retries;
             Dictionary<string, List<string>> routes = new Dictionary<string, List<string>>();
             foreach (string method in _Methods) routes[method] = new List<string> { "/{*path}" };
@@ -198,6 +199,7 @@ namespace PepperX.Warden.Server.DataPlane
             endpoint.Listener = listener;
             endpoint.OriginServers = new List<string> { origin };
             endpoint.Handler = handler;
+            endpoint.ConnectTimeoutMs = backend.ConnectTimeoutMs;
             endpoint.ProxyProtocol = backend.ProxyProtocol ? TcpProxyProtocolEnum.V2 : TcpProxyProtocolEnum.None;
             return endpoint;
         }
