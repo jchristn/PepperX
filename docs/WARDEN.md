@@ -48,10 +48,11 @@ Warden is optional. PepperX alone, and PepperX behind a vanilla Switchboard (`do
 | First-run bootstrap: default account, tenant, and administrator | Built: see [First run](#first-run) |
 | Authentication: session tokens, access and secret keys, signed requests, administrator API keys, tenant resolution, rate limits | Built |
 | Authorization: built-in roles, effective permissions, the operation scope map, caching and invalidation | Built, applied to every management request and every data-plane request |
-| Audit records, request history, metrics, and traces | Built |
+| Audit records, request history, metrics, traces, and log export over OTLP | Built |
 | Token routes and `whoami` on the management port and the REST data port | Built |
 | Health and readiness on the management port and the REST data port | Built |
 | Embedded Switchboard with all six data-plane listeners, node origins, and health checks | Built |
+| TLS on the management port and every data-plane listener, from a PFX file or PEM certificate and key | Built: see [Listener TLS](#listener-tls) |
 | Leases for singleton jobs, the shared state store, cross-replica authorization invalidation | Built |
 | Container namespace: frontend and backend containers, the reconciler, per-tenant RESP indexes, adoption (W7) | Built, used by every data plane and the management API |
 | REST data plane (W8) | Built: see [Through Warden](REST_API.md#through-warden) in `REST_API.md` |
@@ -430,8 +431,37 @@ request, and an unknown tenant is a `404`.
 
 `x-password` and `x-secret-key` are refused on a listener without TLS (`400`) unless
 `Security.AllowSecretsWithoutTls` is true. The compose stack sets it, behind its edge on a private network
-(plan Q6). Signed requests and tokens are not affected. Listener certificate settings are not wired yet, so in this
-version a TLS listener can be flagged but not fully configured.
+(plan Q6). Signed requests and tokens are not affected. A listener counts as TLS when its `ssl` is true, which needs a
+certificate ([Listener TLS](#listener-tls)).
+
+### Listener TLS
+
+The management port and every data-plane listener can terminate TLS. Set `ssl` to true and give a certificate in one
+of two forms:
+
+| Fields | Form |
+|---|---|
+| `pfxCertificateFile`, `pfxCertificatePassword` | A PKCS#12 (PFX) file holding the certificate and its private key; the password may be left out when the file has none |
+| `pemCertificateFile`, `pemPrivateKeyFile` | A PEM certificate (optionally followed by its intermediates) and its unencrypted PEM private key (PKCS#8, PKCS#1, or SEC1) |
+
+```json
+"management": { "port": 9000, "ssl": true, "pfxCertificateFile": "/etc/warden/tls/warden.pfx", "pfxCertificatePassword": "..." },
+"dataPlane": {
+  "rest": { "port": 8000, "ssl": true, "pemCertificateFile": "/etc/warden/tls/warden.crt", "pemPrivateKeyFile": "/etc/warden/tls/warden.key" },
+  "resp": { "port": 6379, "ssl": true, "pemCertificateFile": "/etc/warden/tls/warden.crt", "pemPrivateKeyFile": "/etc/warden/tls/warden.key" }
+}
+```
+
+Certificates are loaded once at start. Startup stops (exit code 2) with a message naming the setting when a listener
+with `ssl` has no certificate, has both forms, names a file that does not exist, has a wrong PFX password, has a key
+that does not match, holds no private key, or is outside its validity dates. A disabled listener needs no
+certificate, and certificate fields on a listener whose `ssl` is false are ignored. Changing any of them needs a
+restart. `pfxCertificatePassword` is redacted wherever settings are logged or returned.
+
+The management port uses Watson's TLS and the HTTP surfaces (REST, S3, WebSockets, MCP over HTTP) use the embedded
+Switchboard's, both with the loaded certificate. Switchboard relays TCP bytes unchanged and does not terminate TLS on
+its TCP listeners, so on RESP and MCP over TCP Warden performs the handshake itself before reading the first command;
+a client has 10 seconds to complete it. Clients connect with `rediss://` (RESP) or a TLS socket (MCP over TCP).
 
 ### Rate limits
 
@@ -465,8 +495,13 @@ logs, so a dropped log line cannot hide a denial. This version writes them for a
 tenant conflicts, every use of an administrator API key, administrator sign-ins, session issue, refresh, and logout,
 authorization denials and bypasses, every identity and RBAC change made through the management API, credential
 creation and rotation, settings changes, restarts, audit purges, container provisioning, deletion, adoption, and
-release, reconciliation findings, and tenant and user nukes. The `SessionExpired`, `CredentialUsed`, and
-`ConfigurationWarning` event types are defined but nothing writes them yet. Writes happen in the background, and a
+release, reconciliation findings, and tenant and user nukes. A failed sign-in's record names its target, the access key
+or email that was tried, in `statusDescription`, and never the password, secret, token, or API key; a failure on an
+existing access key lands in that credential's tenant. Email addresses are personal data, so audit retention and
+purges apply to them. An expired session token writes `SessionExpired` (in place of `AuthFailure`). A credential that authenticates writes `CredentialUsed`, at most once per credential every
+`Audit.CredentialUsedIntervalSeconds` (300) on each replica, so a credential on a hot path does not write a row per
+request. Each settings warning at startup (and each warning the embedded Switchboard returns) writes
+`ConfigurationWarning`. Writes happen in the background, and a
 failed write is logged and counted (`warden_audit_write_errors_total`), never thrown back at the caller. Records are
 kept `Audit.RetentionDays` (365). They are read and deleted through `/v1.0/tenants/{tenantGuid}/audit` and, for
 system administrators, `/v1.0/audit` ([WARDEN_REST_API.md](WARDEN_REST_API.md#audit)).
@@ -502,8 +537,11 @@ and its own `warden_*` instruments (requests, stage durations, rewrite errors, b
 events, connections, containers, and reconcile findings), from a meter and an activity source both named
 `PepperX.Warden`. Labels never include tenant IDs, principal IDs, container names, keys, or addresses. Export is over
 OTLP to `Telemetry.OtlpEndpoint`, with `service=warden` on every signal, and is off until an endpoint is set and
-`EnableMetrics` or `EnableTracing` is true. Log export over OTLP is not wired yet, so `EnableLogs` has no effect in this
-version.
+`EnableMetrics`, `EnableTracing`, or `EnableLogs` is true. With `EnableLogs`, every line Warden logs at or above
+`Logging.MinimumSeverity` is also exported as an OTLP log record: the body is the line, the record carries the trace
+and span of the request that wrote it, and the attributes `warden.log.severity` (the original severity name) and
+`warden.log.component` (the `[Component]` the line starts with) are added. Console, file, and syslog logging are not
+affected.
 
 Retention runs on one replica at a time: the replica holding the `maintenance` lease prunes request history and audit
 records every `RequestHistory.PruneIntervalMinutes`, and expired sessions and nonces every 5 minutes.
@@ -670,7 +708,7 @@ JSON property names are camelCase. A file generated by this version (keys shorte
     "enabled": true, "captureDataPlaneBodies": false, "maxBodyBytes": 65536, "retentionDays": 30,
     "dataPlaneSampleRate": 1, "queueCapacity": 10000, "pruneIntervalMinutes": 60, "captureHealthChecks": false
   },
-  "audit": { "retentionDays": 365 },
+  "audit": { "retentionDays": 365, "credentialUsedIntervalSeconds": 300 },
   "logging": {
     "consoleLogging": true, "fileLogging": true, "logDirectory": "logs", "logFilename": "warden.log",
     "minimumSeverity": "Info", "syslogServers": []
@@ -685,12 +723,13 @@ JSON property names are camelCase. A file generated by this version (keys shorte
 ```
 
 Fields that default to null (`database.username`, `database.password`, `telemetry.otlpEndpoint`,
-`bootstrap.administratorPassword`) are left out of the generated file. Out-of-range values are refused when the file loads, with the field and its limits in the message.
+`bootstrap.administratorPassword`, and each listener's `pfxCertificateFile`, `pfxCertificatePassword`,
+`pemCertificateFile`, and `pemPrivateKeyFile`) are left out of the generated file. Out-of-range values are refused when the file loads, with the field and its limits in the message.
 
 | Section | What it controls | Notes for this version |
 |---|---|---|
-| `management` | The management API listener (port 9000) and `corsOrigins`, the origins allowed by CORS | `corsOrigins` changes apply live through `PUT /v1.0/settings` |
-| `dataPlane` | One listener per surface, on PepperX's own ports so clients only add credentials. `acceptProxyProtocol` and `trustedProxies` take the client address from the edge: PROXY v2 on RESP and MCP over TCP, `X-Forwarded-For` on the HTTP surfaces. `hookTimeoutMs` bounds each Switchboard hook call. `hookBufferBudgetBytes` (default 1 GiB, 0 for no limit) bounds the memory every surface holds at once for bodies, replies, events, and WebSocket messages being inspected; when it is spent, a REST or MCP body is `503` with `Retry-After: 1` and a WebSocket closes with `1013`. The inspection limits of `restProtocol`, `mcpProtocol`, and `websocketProtocol` go up to 128 MiB, PepperX's largest message | Changing a listener, `hookTimeoutMs`, or `hookBufferBudgetBytes` needs a restart |
+| `management` | The management API listener (port 9000), its TLS certificate ([Listener TLS](#listener-tls)), and `corsOrigins`, the origins allowed by CORS | `corsOrigins` changes apply live through `PUT /v1.0/settings` |
+| `dataPlane` | One listener per surface, on PepperX's own ports so clients only add credentials, each with its own TLS certificate settings ([Listener TLS](#listener-tls)). `acceptProxyProtocol` and `trustedProxies` take the client address from the edge: PROXY v2 on RESP and MCP over TCP, `X-Forwarded-For` on the HTTP surfaces. `hookTimeoutMs` bounds each Switchboard hook call. `hookBufferBudgetBytes` (default 1 GiB, 0 for no limit) bounds the memory every surface holds at once for bodies, replies, events, and WebSocket messages being inspected; when it is spent, a REST or MCP body is `503` with `Retry-After: 1` and a WebSocket closes with `1013`. The inspection limits of `restProtocol`, `mcpProtocol`, and `websocketProtocol` go up to 128 MiB, PepperX's largest message | Changing a listener, `hookTimeoutMs`, or `hookBufferBudgetBytes` needs a restart |
 | `backend` | The PepperX nodes: hostname (resolved to every address it has), ports, DNS refresh, health checks (`healthCheckIntervalMs`, default 2000, from 250 to 60000; the embedded Switchboard's probe timeout is capped at the interval), PROXY v2 toward the nodes, per-node concurrency, request timeout, and retries | `PUT /v1.0/settings` saves changes and its answer says which apply live and which need a restart |
 | `database` | Warden's own database: `sqlite`, `mysql`, `postgresql`, or `sqlServer`. Port 0 means the provider's default | Migrations run at start, under a cross-process lock |
 | `auth` | Token and secret keys, previous token keys for rotation, administrator API keys, token and session lifetimes, signed-request clock skew, failed-login limits | Administrator tokens are capped at 900 seconds whatever `accessTokenLifetimeSeconds` says |
@@ -701,9 +740,9 @@ Fields that default to null (`database.username`, `database.password`, `telemetr
 | `namespace` | Backend name prefix, RESP indexes per tenant, reserved frontend names, how long a replica caches a resolved name (`cacheSeconds` with the shared channel, `fallbackCacheMs` without), the reconciler interval, and how long an in-flight create or delete is left alone before the reconciler acts (`pendingGraceSeconds`) | |
 | `sharedState` | Whether the `wx-system-state` container is used, its name, the authorization channel, and the container-name invalidation channel. It also holds learned MCP session routes (`MCP-Session-Id` to node), so every replica sends a session to the node that issued it | When `enabled` is false, each replica keeps its rate limits and MCP session routes in memory |
 | `requestHistory` | Recording, body capture and size cap, retention, sampling of data-plane requests, queue size, prune interval, health probe capture | |
-| `audit` | Retention in days | |
+| `audit` | Retention in days, and `credentialUsedIntervalSeconds`, the shortest gap between two `CredentialUsed` records for one credential (0 turns them off) | |
 | `logging` | Console and file logging, minimum severity, syslog servers as `host:port` | A syslog server that does not resolve at start is skipped with a warning |
-| `telemetry` | OTLP export of metrics and traces | Log export is not wired; `enableLogs` has no effect |
+| `telemetry` | OTLP export of metrics (`enableMetrics`), traces (`enableTracing`), and log lines (`enableLogs`) to `otlpEndpoint` | Nothing is exported until `otlpEndpoint` is set |
 | `shutdown` | `readinessGraceMs`, the wait for the edge to notice a stopping replica, and `drainTimeoutMs`, the one drain deadline: how long a drained node keeps its WebSockets, TCP sessions, and MCP session pins, and how long a stopping replica waits for work in flight before closing its WebSockets with `1001` | A changed `drainTimeoutMs` applies to the next node drain at once and to shutdown after a restart |
 | `bootstrap` | The [first run](#first-run): whether it runs, the default account and tenant names, the administrator's email, password, and password file | |
 

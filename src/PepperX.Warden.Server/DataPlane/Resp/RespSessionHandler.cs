@@ -3,6 +3,8 @@ namespace PepperX.Warden.Server.DataPlane.Resp
     using System;
     using System.Collections.Generic;
     using System.IO;
+    using System.Net.Security;
+    using System.Security.Cryptography.X509Certificates;
     using System.Text;
     using System.Threading;
     using System.Threading.Tasks;
@@ -65,6 +67,8 @@ namespace PepperX.Warden.Server.DataPlane.Resp
 
         private readonly RespSessionHandlerFactory _Owner;
         private readonly TcpSessionContext _Session;
+        private Stream _Client;
+        private SslStream? _Tls = null;
         private readonly string _ConnectionTag;
         private readonly object _Lock = new object();
         private readonly RespReplyQueue _Replies = new RespReplyQueue();
@@ -113,6 +117,9 @@ namespace PepperX.Warden.Server.DataPlane.Resp
             _Owner = owner;
             _Session = session;
             _ConnectionTag = "resp-" + session.ConnectionId.ToString("N");
+
+            // With TLS, nothing reaches the client until the handshake is done.
+            _Client = owner.Options.Certificate != null ? Stream.Null : session.ClientStream;
         }
 
         /// <inheritdoc />
@@ -126,6 +133,13 @@ namespace PepperX.Warden.Server.DataPlane.Resp
             CancellationTokenRegistration drain = _Session.DrainToken.Register(OnDrain);
             try
             {
+                X509Certificate2? certificate = _Owner.Options.Certificate;
+                if (certificate != null)
+                {
+                    _Tls = await TcpTls.AuthenticateAsync(_Session.ClientStream, certificate, _Owner.Options.TlsHandshakeTimeoutMs, closing.Token).ConfigureAwait(false);
+                    _Client = _Tls;
+                }
+
                 await ClientLoopAsync(closing.Token).ConfigureAwait(false);
             }
             catch (OperationCanceledException)
@@ -149,6 +163,17 @@ namespace PepperX.Warden.Server.DataPlane.Resp
                 await DetachBackendAsync().ConfigureAwait(false);
                 WardenTelemetry.ConnectionClosed(ProtocolEnum.Resp);
                 closing.Dispose();
+                SslStream? tls = _Tls;
+                if (tls != null)
+                {
+                    try
+                    {
+                        await tls.DisposeAsync().ConfigureAwait(false);
+                    }
+                    catch (Exception)
+                    {
+                    }
+                }
             }
         }
 
@@ -195,7 +220,7 @@ namespace PepperX.Warden.Server.DataPlane.Resp
                     buffer = grown;
                 }
 
-                int read = await _Session.ClientStream.ReadAsync(buffer.AsMemory(filled, buffer.Length - filled), token).ConfigureAwait(false);
+                int read = await _Client.ReadAsync(buffer.AsMemory(filled, buffer.Length - filled), token).ConfigureAwait(false);
                 if (read == 0) return;
                 filled += read;
                 needed = 0;
@@ -1558,7 +1583,7 @@ namespace PepperX.Warden.Server.DataPlane.Resp
                     _Spare = pending;
                 }
 
-                await _Session.ClientStream.WriteAsync(pending.Memory, token).ConfigureAwait(false);
+                await _Client.WriteAsync(pending.Memory, token).ConfigureAwait(false);
                 pending.Reset();
             }
             finally

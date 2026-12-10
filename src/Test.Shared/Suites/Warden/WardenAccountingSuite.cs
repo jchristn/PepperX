@@ -9,6 +9,7 @@ namespace Test.Shared.Suites.Warden
     using System.Text.Json;
     using System.Threading;
     using System.Threading.Tasks;
+    using Microsoft.Extensions.Logging;
     using PepperX.Warden.Core.Database;
     using PepperX.Warden.Core.Enums;
     using PepperX.Warden.Core.Models;
@@ -20,6 +21,7 @@ namespace Test.Shared.Suites.Warden
     using PepperX.Warden.Server;
     using PepperX.Warden.Server.Routes;
     using PepperX.Warden.Server.Serialization;
+    using PepperX.Warden.Server.Services;
     using PepperX.Warden.Server.Settings;
     using SyslogLogging;
     using Touchstone.Core;
@@ -48,6 +50,7 @@ namespace Test.Shared.Suites.Warden
                     new TestCaseDescriptor("WardenAccounting", "QueueDrops", "A full queue drops and counts entries without blocking; started, it writes the rest", _ => QueueDropsAsync()),
                     new TestCaseDescriptor("WardenAccounting", "BodyPolicy", "Data-plane bodies are dropped by default, kept and truncated when enabled; sampling applies to the data plane only", _ => BodyPolicyAsync()),
                     new TestCaseDescriptor("WardenAccounting", "Telemetry", "Every W6.6 instrument exists under its exact name with snake_case labels; stage spans are named stage:X", _ => TelemetryAsync()),
+                    new TestCaseDescriptor("WardenAccounting", "OtlpLogs", "EnableLogs wires a logger provider into the OTLP pipeline and forwards log lines at or above the minimum severity", _ => OtlpLogsAsync()),
                     new TestCaseDescriptor("WardenAccounting", "Routes", p + ": request history routes scope by tenant, page, summarize, and delete", _ => RoutesAsync()),
                     new TestCaseDescriptor("WardenAccounting", "RoutesDisabled", p + ": with recording off the routes answer empty pages and zero-filled summaries", _ => RoutesDisabledAsync()),
                     new TestCaseDescriptor("WardenAccounting", "ManagementCapture", p + ": the management server records its requests through PostRouting, redacted, without health probes", _ => ManagementCaptureAsync())
@@ -161,6 +164,67 @@ namespace Test.Shared.Suites.Warden
             Check.False(recorder.Enqueue(unsampled), "data plane not sampled at rate 0");
             Check.True(recorder.Enqueue(WardenRequestHistorySuite.Entry("ten_a", DateTime.UtcNow)), "management always recorded");
             recorder.Dispose();
+            return Task.CompletedTask;
+        }
+
+        private static Task OtlpLogsAsync()
+        {
+            LoggingModule logging = new LoggingModule();
+            logging.Settings.EnableConsole = false;
+            logging.Settings.MinimumSeverity = Severity.Info;
+
+            WardenTelemetrySettings off = new WardenTelemetrySettings();
+            off.OtlpEndpoint = "http://127.0.0.1:4317";
+            using (WardenTelemetryExporter inert = WardenTelemetryExporter.Start(off, "test", logging))
+            {
+                Check.False(inert.IsEnabled || inert.LogsEnabled, "every signal off: inert");
+            }
+
+            WardenTelemetrySettings metricsOnly = new WardenTelemetrySettings();
+            metricsOnly.OtlpEndpoint = "http://127.0.0.1:4317";
+            metricsOnly.EnableMetrics = true;
+            using (WardenTelemetryExporter exporter = WardenTelemetryExporter.Start(metricsOnly, "test", logging))
+            {
+                Check.True(exporter.IsEnabled, "metrics pipeline running");
+                Check.False(exporter.LogsEnabled, "logs stay off without EnableLogs");
+            }
+
+            WardenTelemetrySettings logsOnly = new WardenTelemetrySettings();
+            logsOnly.OtlpEndpoint = "http://127.0.0.1:4317";
+            logsOnly.EnableLogs = true;
+            using (WardenTelemetryExporter exporter = WardenTelemetryExporter.Start(logsOnly, "test", logging))
+            {
+                Check.True(exporter.IsEnabled, "EnableLogs alone starts the pipeline");
+                Check.True(exporter.LogsEnabled, "EnableLogs wires the logger provider");
+                logging.Info("[OtlpLogsTest] a line while exporting");
+            }
+
+            WardenTelemetrySettings noEndpoint = new WardenTelemetrySettings();
+            noEndpoint.EnableLogs = true;
+            using (WardenTelemetryExporter exporter = WardenTelemetryExporter.Start(noEndpoint, "test", logging))
+            {
+                Check.False(exporter.LogsEnabled, "no endpoint: no export");
+            }
+
+            RecordingLogger recorder = new RecordingLogger();
+            using (WardenOtlpLogBridge bridge = new WardenOtlpLogBridge(logging, recorder))
+            {
+                logging.Warn("[AuditService] could not store a record");
+                logging.Debug("[AuditService] below the minimum severity");
+                WardenOtlpLogBridge.Suppressed(() => logging.Error("[Radiant] exporter diagnostics"));
+                logging.Error("plain line without a component");
+            }
+
+            logging.Warn("[AuditService] after the bridge is disposed");
+            List<KeyValuePair<LogLevel, KeyValuePair<string, Dictionary<string, object?>>>> records = recorder.Records;
+            Check.Equal(2, records.Count, "two lines forwarded: " + String.Join(" | ", records.ConvertAll(r => r.Value.Key)));
+            Check.Equal(LogLevel.Warning, records[0].Key, "Warn maps to Warning");
+            Check.Equal("[AuditService] could not store a record", records[0].Value.Key, "body is the line verbatim");
+            Check.Equal("AuditService", records[0].Value.Value[WardenOtlpLogBridge.ComponentAttribute] as string, "component attribute");
+            Check.Equal("Warn", records[0].Value.Value[WardenOtlpLogBridge.SeverityAttribute] as string, "original severity attribute");
+            Check.Equal(LogLevel.Error, records[1].Key, "Error maps to Error");
+            Check.False(records[1].Value.Value.ContainsKey(WardenOtlpLogBridge.ComponentAttribute), "no component on a plain line");
+            Check.Equal(LogLevel.Critical, WardenOtlpLogBridge.MapSeverity(Severity.Emergency), "Emergency maps to Critical");
             return Task.CompletedTask;
         }
 

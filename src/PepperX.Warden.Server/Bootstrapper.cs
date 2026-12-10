@@ -9,6 +9,7 @@ namespace PepperX.Warden.Server
     using System.Threading.Tasks;
     using PepperX.Warden.Core;
     using PepperX.Warden.Server.Routes;
+    using PepperX.Warden.Server.Security;
     using PepperX.Warden.Server.Settings;
     using SyslogLogging;
 
@@ -30,6 +31,7 @@ namespace PepperX.Warden.Server
             {
                 settings = WardenSettingsManager.Load();
                 keyWarnings = WardenSettingsManager.ValidateKeys(settings);
+                ListenerCertificates.Validate(settings);
             }
             catch (WardenConfigurationException ex)
             {
@@ -49,7 +51,7 @@ namespace PepperX.Warden.Server
             using (PosixSignalRegistration sigint = PosixSignalRegistration.Create(PosixSignal.SIGINT, context => StopOnSignal(context, cts)))
             using (PosixSignalRegistration sigterm = PosixSignalRegistration.Create(PosixSignal.SIGTERM, context => StopOnSignal(context, cts)))
             {
-                return await RunServerAsync(settings, logging, WardenSettingsManager.ResolveSettingsPath(), cts.Token).ConfigureAwait(false);
+                return await RunServerAsync(settings, logging, WardenSettingsManager.ResolveSettingsPath(), cts.Token, keyWarnings).ConfigureAwait(false);
             }
         }
 
@@ -62,9 +64,11 @@ namespace PepperX.Warden.Server
         /// <param name="logging">Logging.</param>
         /// <param name="settingsFilePath">Settings file path for <c>PUT /v1.0/settings</c>, or null.</param>
         /// <param name="token">Cancelled to begin shutdown.</param>
+        /// <param name="startupWarnings">Warnings already logged (key warnings), audited at start as
+        /// <c>ConfigurationWarning</c>; null for none.</param>
         /// <returns>0 on a clean stop, 1 on a fatal error, 3 after a requested restart.</returns>
         /// <exception cref="ArgumentNullException"><paramref name="settings"/> or <paramref name="logging"/> is null.</exception>
-        public static async Task<int> RunServerAsync(WardenSettings settings, LoggingModule logging, string? settingsFilePath, CancellationToken token)
+        public static async Task<int> RunServerAsync(WardenSettings settings, LoggingModule logging, string? settingsFilePath, CancellationToken token, IEnumerable<string>? startupWarnings = null)
         {
             ArgumentNullException.ThrowIfNull(settings);
             ArgumentNullException.ThrowIfNull(logging);
@@ -73,6 +77,7 @@ namespace PepperX.Warden.Server
             try
             {
                 server.SettingsFilePath = settingsFilePath;
+                if (startupWarnings != null) server.StartupWarnings.AddRange(startupWarnings);
                 await server.RunAsync(token).ConfigureAwait(false);
                 exitCode = server.RestartRequested ? SettingsRoutes.RestartExitCode : 0;
             }

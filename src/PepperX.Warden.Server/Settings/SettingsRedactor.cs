@@ -16,6 +16,7 @@ namespace PepperX.Warden.Server.Settings
         public const string Redacted = "[redacted]";
 
         private static readonly WardenSerializer _Serializer = new WardenSerializer();
+        private static readonly string[] _Listeners = new string[] { "rest", "s3", "websockets", "mcpHttp", "mcpTcp", "resp" };
 
         /// <summary>
         /// Serialize settings with secrets redacted.
@@ -36,6 +37,12 @@ namespace PepperX.Warden.Server.Settings
             RedactArray(root, "auth", "adminApiKeys");
             RedactValue(root, "database", "password");
             RedactValue(root, "bootstrap", "administratorPassword");
+            RedactValue(root, "management", "pfxCertificatePassword");
+            JsonObject? dataPlane = root["dataPlane"] as JsonObject;
+            if (dataPlane != null)
+            {
+                foreach (string listener in _Listeners) RedactValue(dataPlane, listener, "pfxCertificatePassword");
+            }
 
             return root.ToJsonString(new System.Text.Json.JsonSerializerOptions { WriteIndented = pretty });
         }

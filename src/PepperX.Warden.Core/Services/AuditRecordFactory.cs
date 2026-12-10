@@ -38,7 +38,7 @@ namespace PepperX.Warden.Core.Services
             record.PrincipalType = authn.PrincipalType;
             record.PrincipalId = authn.PrincipalId ?? PrincipalIdOf(authn);
             record.SessionId = authn.SessionId;
-            record.TenantId = context.TenantId ?? authn.Tenant?.Id ?? authn.User?.TenantId ?? authn.Credential?.TenantId;
+            record.TenantId = context.TenantId ?? authn.Tenant?.Id ?? authn.User?.TenantId ?? authn.Credential?.TenantId ?? authn.FailedTenantId;
             record.ResourceId = authz.ResourceId;
             record.UserId = context.UserId;
             record.CredentialId = authn.Credential?.Id;
