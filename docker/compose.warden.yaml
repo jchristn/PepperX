@@ -224,6 +224,8 @@ services:
       WARDEN_DATA_URL: "${WARDEN_DASHBOARD_DATA_URL:-http://127.0.0.1:8000}"
       WARDEN_GRAFANA_URL: "http://127.0.0.1:${WARDEN_GRAFANA_PORT:-3001}"
       WARDEN_EDGE_UI_URL: "http://127.0.0.1:${WARDEN_EDGE_UI_PORT:-3002}"
+      WARDEN_PROMETHEUS_URL: "http://127.0.0.1:${WARDEN_PROMETHEUS_PORT:-9090}"
+      WARDEN_TEMPO_URL: "http://127.0.0.1:${WARDEN_TEMPO_PORT:-3200}"
     healthcheck:
       # nginx answers /health itself.
       test: ["CMD", "curl", "--fail", "--silent", "http://127.0.0.1:80/health"]
@@ -308,6 +310,9 @@ services:
       - "--config.file=/etc/prometheus/prometheus.yaml"
       - "--storage.tsdb.retention.time=15d"
       - "--web.enable-lifecycle"
+    # Published on the loopback address only, so the Warden dashboard's Home page can link to it.
+    ports:
+      - "127.0.0.1:${WARDEN_PROMETHEUS_PORT:-9090}:9090"
     volumes:
       - ./prometheus/prometheus.yaml:/etc/prometheus/prometheus.yaml:ro
       - prometheus-data:/prometheus
@@ -326,6 +331,9 @@ services:
     container_name: ${WARDEN_PROJECT_NAME:-pepperx-warden}-tempo
     restart: unless-stopped
     command: ["-config.file=/etc/tempo/tempo.yaml"]
+    # Tempo's HTTP API, published on the loopback address only for the dashboard's link and direct queries.
+    ports:
+      - "127.0.0.1:${WARDEN_TEMPO_PORT:-3200}:3200"
     volumes:
       - ./tempo/tempo.yaml:/etc/tempo/tempo.yaml:ro
       - tempo-data:/var/tempo

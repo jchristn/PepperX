@@ -395,6 +395,7 @@ WARDEN_IMAGE=pepperx-warden WARDEN_DASHBOARD_IMAGE=pepperx-warden-dashboard WARD
    8000 REST  8001 S3  8002 WS  8003 MCP  8004 MCP/TCP  6379 RESP
    9000 Warden management  9001 edge management
    3000 Warden dashboard   3001 Grafana   3002 edge dashboard
+   9090 Prometheus and 3200 Tempo (127.0.0.1, not through the edge)
                                   │
                       ┌───────────┴───────────┐
                       │    edge (Switchboard) │  L7 pass-through for HTTP,
@@ -430,7 +431,7 @@ Host ports are the defaults in `.env`.
 
 | Container | Image | Host port(s), through the edge | Inside the network | What it is |
 |---|---|---|---|---|
-| `pepperx-warden-edge` | `jchristn77/switchboard:v7.0.0` | all of those below | `edge:9001` (its management API) | The edge, and the only published container |
+| `pepperx-warden-edge` | `jchristn77/switchboard:v7.0.0` | all of those below, except Prometheus and Tempo | `edge:9001` (its management API) | The edge, and the published entry point |
 | `pepperx-warden-warden-<n>` | `jchristn77/pepperx-warden:v0.2.0` | `8000` REST, `8001` S3, `8002` WebSockets, `8003` MCP over HTTP, `8004` MCP over TCP, `6379` RESP, `9000` management API | `warden:8000`-`8004`, `warden:6379`, `warden:9000` | Warden replicas (`WARDEN_REPLICAS`) |
 | `pepperx-warden-node-<n>` | `jchristn77/pepperx-server` (`WARDEN_NODE_VERSION`) | none | `node:8000`-`8004`, `node:6379` | PepperX nodes (`WARDEN_NODES`) |
 | `pepperx-warden-edge` | | `9001` edge management API | `edge:9001` | Switchboard's management API (`/_sb/v1.0/`) |
@@ -438,7 +439,9 @@ Host ports are the defaults in `.env`.
 | `pepperx-warden-grafana` | `grafana/grafana:11.4.0` | `3001` | `grafana:3000` | Grafana (`telemetry` profile) |
 | `pepperx-warden-edge-ui` | `jchristn77/switchboard-ui:v7.0.0` | `3002` | `edge-ui:80` | The edge's dashboard |
 | `pepperx-warden-postgres` | `postgres:17` | none | `postgres:5432` | Databases `pepperx`, `warden`, and `edge` |
-| `pepperx-warden-otel-collector`, `-prometheus`, `-tempo`, `-loki` | as in `compose.yaml` | none | as in `compose.yaml` | Observability (`telemetry` profile) |
+| `pepperx-warden-prometheus` | as in `compose.yaml` | `127.0.0.1:9090`, directly (not through the edge) | `prometheus:9090` | Metrics (`telemetry` profile), linked from the dashboard's Home |
+| `pepperx-warden-tempo` | as in `compose.yaml` | `127.0.0.1:3200`, directly (not through the edge) | `tempo:3200` | Traces (`telemetry` profile); its HTTP API, linked from the dashboard's Home |
+| `pepperx-warden-otel-collector`, `-loki` | as in `compose.yaml` | none | as in `compose.yaml` | Observability (`telemetry` profile) |
 
 Volumes: `postgres-data`, `extent-data`, `edge-logs`, `prometheus-data`, `tempo-data`, `loki-data`,
 `grafana-data`, prefixed with `pepperx-warden_`. `docker compose -f compose.warden.yaml down -v` deletes them.
@@ -488,6 +491,7 @@ get the new defaults. `factory/seed_warden.py` prints this sign-in and checks th
 | `WARDEN_REST_PORT` ... `WARDEN_S3_PORT`, `WARDEN_WS_PORT`, `WARDEN_MCP_HTTP_PORT`, `WARDEN_MCP_TCP_PORT`, `WARDEN_RESP_PORT` | `8000`-`8004`, `6379` | The edge's data-plane listeners |
 | `WARDEN_MANAGEMENT_PORT`, `WARDEN_EDGE_MANAGEMENT_PORT` | `9000`, `9001` | Warden's management API; the edge's own |
 | `WARDEN_DASHBOARD_PORT`, `WARDEN_GRAFANA_PORT`, `WARDEN_EDGE_UI_PORT` | `3000`, `3001`, `3002` | The web UIs, through the edge |
+| `WARDEN_PROMETHEUS_PORT`, `WARDEN_TEMPO_PORT` | `9090`, `3200` | Prometheus and Tempo on 127.0.0.1 (`telemetry` profile); the dashboard's Home links to them |
 | `WARDEN_DASHBOARD_MANAGEMENT_URL`, `WARDEN_DASHBOARD_DATA_URL` | `http://127.0.0.1:9000`, `http://127.0.0.1:8000` | The management API and REST data port as the browser reaches them; keep them in step with `WARDEN_MANAGEMENT_PORT` and `WARDEN_REST_PORT` |
 
 ### Operations
