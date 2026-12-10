@@ -62,7 +62,9 @@ function AnalyticsPage({ tab }) {
   const { t } = useTranslation();
   const navigate = useNavigate();
   const location = useLocation();
-  const { client, mode: nodeMode, endpoint } = useApp();
+  // Warden (PARITY.md): `analyticsTabs` limits the view selector to what the caller may read, and `warden` leaves out
+  // the Grafana link and the Observability section, which point at the PepperX node's own stack.
+  const { client, mode: nodeMode, endpoint, analyticsTabs, warden } = useApp();
 
   // `/observability` redirects to `#observability`; the router does not scroll to a hash on its own.
   // The panels above load asynchronously and push the section down as their charts arrive, so keep
@@ -156,9 +158,11 @@ function AnalyticsPage({ tab }) {
               </Badge>
             ) : null}
             <Badge tone="info">{t(mode === 'Memory' ? 'analytics.modeMemory' : 'analytics.modeDurable')}</Badge>
-            <a className="button-secondary" href={grafanaUrl(endpoint)} target="_blank" rel="noopener noreferrer">
-              <ExternalIcon size={14} /> {t('analytics.grafana')}
-            </a>
+            {warden ? null : (
+              <a className="button-secondary" href={grafanaUrl(endpoint)} target="_blank" rel="noopener noreferrer">
+                <ExternalIcon size={14} /> {t('analytics.grafana')}
+              </a>
+            )}
           </div>
         }
       />
@@ -173,7 +177,7 @@ function AnalyticsPage({ tab }) {
       <AnalyticsContext.Provider value={context}>
         <div className="analytics-layout">
           <AnalyticsToolbar
-            view={<AnalyticsViewSelect value={tab} onChange={(key) => navigate(`/analytics/${key}${search ? `?${search}` : ''}`)} />}
+            view={<AnalyticsViewSelect value={tab} views={analyticsTabs} onChange={(key) => navigate(`/analytics/${key}${search ? `?${search}` : ''}`)} />}
             tab={tab}
             params={params}
             catalog={catalog}
@@ -193,7 +197,7 @@ function AnalyticsPage({ tab }) {
         </div>
       </AnalyticsContext.Provider>
 
-      <ObservabilitySection />
+      {warden ? null : <ObservabilitySection />}
     </div>
   );
 }

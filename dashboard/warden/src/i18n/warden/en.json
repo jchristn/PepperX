@@ -892,5 +892,9 @@
   "backups": {
     "notSupportedTitle": "This node does not keep backups",
     "notSupportedMessage": "The node answered above through Warden. A node in Memory mode keeps no extents, so it cannot take, list, or restore backups. Backups need a node in Durable mode."
+  },
+  "analytics": {
+    "tenantNote": "Analytics for this tenant's containers only. Warden asks the node for the containers you can read analytics for, so no other tenant's traffic is counted. The node keeps per-container figures by protocol, not by operation or status, so charts that need those answer with the node's explanation. Node-wide views (connections, uploads, capacity, inventory, keyspace, and the node's request history) are for system administrators.",
+    "systemNote": "Traffic, latency, error, and hotspot views show the tenant chosen in the topbar, narrowed by Warden as for its own users. Connections, uploads, capacity, inventory, keyspace, and request history are the node's own views and cover every tenant, with containers named by their backend names."
   }
 }
