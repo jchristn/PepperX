@@ -421,8 +421,10 @@ namespace PepperX.Core.Memory
         {
             if (!_Entries.TryAdd(entry.Key, entry)) return false;
             _KeyIndex.Add(entry.Key);
-            foreach (string label in entry.Metadata.Labels) AddToIndex(_LabelIndex, label, entry);
-            foreach (string tagKey in entry.Metadata.Tags.Keys) AddToIndex(_TagIndex, tagKey, entry);
+            List<string>? labels = entry.Metadata.LabelsIfAny;
+            Dictionary<string, string>? tags = entry.Metadata.TagsIfAny;
+            if (labels != null) foreach (string label in labels) AddToIndex(_LabelIndex, label, entry);
+            if (tags != null) foreach (string tagKey in tags.Keys) AddToIndex(_TagIndex, tagKey, entry);
             AdjustTypeCount(entry.ValueType, 1);
             return true;
         }
@@ -431,8 +433,10 @@ namespace PepperX.Core.Memory
         {
             if (!((ICollection<KeyValuePair<string, MemoryEntry>>)_Entries).Remove(new KeyValuePair<string, MemoryEntry>(entry.Key, entry))) return false;
             _KeyIndex.Remove(entry.Key);
-            foreach (string label in entry.Metadata.Labels) RemoveFromIndex(_LabelIndex, label, entry);
-            foreach (string tagKey in entry.Metadata.Tags.Keys) RemoveFromIndex(_TagIndex, tagKey, entry);
+            List<string>? labels = entry.Metadata.LabelsIfAny;
+            Dictionary<string, string>? tags = entry.Metadata.TagsIfAny;
+            if (labels != null) foreach (string label in labels) RemoveFromIndex(_LabelIndex, label, entry);
+            if (tags != null) foreach (string tagKey in tags.Keys) RemoveFromIndex(_TagIndex, tagKey, entry);
             AdjustTypeCount(entry.ValueType, -1);
             return true;
         }

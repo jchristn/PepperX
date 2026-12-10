@@ -134,6 +134,8 @@ namespace PepperX.Core.DataTypes.Search.Index
         // Each term's postings in a sorted array (PF6.1); see SearchPostingList for the update strategy.
         private readonly Dictionary<string, SearchPostingList> _Terms = new Dictionary<string, SearchPostingList>(StringComparer.Ordinal);
         private readonly SortedSet<string> _TermList = new SortedSet<string>(StringComparer.Ordinal);
+        // The terms of the document being built; reused, since documents are indexed under the write lock.
+        private readonly Dictionary<string, SearchTermPosting> _BuildTerms = new Dictionary<string, SearchTermPosting>(StringComparer.Ordinal);
         private readonly Dictionary<int, SortedDictionary<string, SortedSet<long>>> _TagIndex = new Dictionary<int, SortedDictionary<string, SortedSet<long>>>();
         private readonly Dictionary<int, SortedSet<KeyValuePair<double, long>>> _NumericIndex = new Dictionary<int, SortedSet<KeyValuePair<double, long>>>();
 
@@ -161,6 +163,10 @@ namespace PepperX.Core.DataTypes.Search.Index
         });
 
         private const double _StemTokenFactor = 0.2;
+
+        // The record of every hit scored without one (MemorySearchRequest.KeepRecords off): a virtual record, which
+        // yields nothing and holds no terms. Never changed.
+        private static readonly SearchIndexResult _NoRecord = new SearchIndexResult();
 
         #endregion
 
@@ -202,32 +208,49 @@ namespace PepperX.Core.DataTypes.Search.Index
             if (document == null) throw new ArgumentNullException(nameof(document));
             Remove(document.Key);
             SearchDocumentEntry entry = new SearchDocumentEntry();
-            if (!Build(document, entry, out error)) return 0;
+            _BuildTerms.Clear();
+            if (!Build(document, entry, out error))
+            {
+                _BuildTerms.Clear();
+                return 0;
+            }
             MaxDocId++;
             long id = MaxDocId;
             entry.Metadata.DocId = id;
-            foreach (KeyValuePair<string, SearchTermPosting> kv in entry.Terms)
+            string[] termKeys = new string[_BuildTerms.Count];
+            SearchTermPosting[] termPostings = new SearchTermPosting[_BuildTerms.Count];
+            int termIndex = 0;
+            foreach (KeyValuePair<string, SearchTermPosting> kv in _BuildTerms)
             {
                 kv.Value.DocId = id;
                 kv.Value.Document = entry.Metadata;
+                kv.Value.TrimOffsets();
                 SearchPostingList? postings;
                 if (!_Terms.TryGetValue(kv.Key, out postings))
                 {
-                    postings = new SearchPostingList();
+                    postings = new SearchPostingList(kv.Key);
                     _Terms[kv.Key] = postings;
                     _TermList.Add(kv.Key);
                 }
                 postings.Append(kv.Value);
+                // The posting list's own copy of the term, so every document holding it shares one string.
+                termKeys[termIndex] = postings.Term;
+                termPostings[termIndex] = kv.Value;
+                termIndex++;
             }
-            foreach (KeyValuePair<int, List<string>> kv in entry.Tags)
+            _BuildTerms.Clear();
+            entry.SetTerms(termKeys, termPostings);
+            foreach (KeyValuePair<int, object> slot in entry.Slots())
             {
+                string[]? tags = TagsOf(entry, slot.Key);
+                if (tags == null) continue;
                 SortedDictionary<string, SortedSet<long>>? values;
-                if (!_TagIndex.TryGetValue(kv.Key, out values))
+                if (!_TagIndex.TryGetValue(slot.Key, out values))
                 {
                     values = new SortedDictionary<string, SortedSet<long>>(StringComparer.Ordinal);
-                    _TagIndex[kv.Key] = values;
+                    _TagIndex[slot.Key] = values;
                 }
-                foreach (string tag in kv.Value)
+                foreach (string tag in tags)
                 {
                     SortedSet<long>? ids;
                     if (!values.TryGetValue(tag, out ids))
@@ -239,17 +262,19 @@ namespace PepperX.Core.DataTypes.Search.Index
                     InvalidateTagIds(ids);
                 }
             }
-            foreach (KeyValuePair<int, List<double>> kv in entry.Numerics)
+            foreach (KeyValuePair<int, object> slot in entry.Slots())
             {
+                double[]? nums = NumericsOf(entry, slot.Key);
+                if (nums == null) continue;
                 SortedSet<KeyValuePair<double, long>>? numbers;
-                if (!_NumericIndex.TryGetValue(kv.Key, out numbers))
+                if (!_NumericIndex.TryGetValue(slot.Key, out numbers))
                 {
                     numbers = new SortedSet<KeyValuePair<double, long>>(_NumericOrder);
-                    _NumericIndex[kv.Key] = numbers;
+                    _NumericIndex[slot.Key] = numbers;
                 }
-                foreach (double d in kv.Value) if (!Double.IsNaN(d)) numbers.Add(new KeyValuePair<double, long>(d, id));
-                InvalidateNumeric(kv.Key);
-                if (IndexedValueCount(kv.Value) > 1) _NumericMultiValued[kv.Key] = _NumericMultiValued.GetValueOrDefault(kv.Key) + 1;
+                foreach (double d in nums) if (!Double.IsNaN(d)) numbers.Add(new KeyValuePair<double, long>(d, id));
+                InvalidateNumeric(slot.Key);
+                if (IndexedValueCount(nums) > 1) _NumericMultiValued[slot.Key] = _NumericMultiValued.GetValueOrDefault(slot.Key) + 1;
             }
             _Docs[id] = entry;
             _DocsById[id] = entry;
@@ -257,7 +282,7 @@ namespace PepperX.Core.DataTypes.Search.Index
             TotalDocLength += entry.Metadata.DocLength;
             entry.Bytes = EstimateBytes(entry);
             EstimatedBytes += entry.Bytes;
-            RecordCount += entry.Terms.Count;
+            RecordCount += entry.TermCount;
             return id;
         }
 
@@ -272,7 +297,7 @@ namespace PepperX.Core.DataTypes.Search.Index
             long id;
             if (!_KeyToId.TryGetValue(key, out id)) return false;
             SearchDocumentEntry entry = _DocsById[id];
-            foreach (string term in entry.Terms.Keys)
+            foreach (string term in entry.TermKeys)
             {
                 SearchPostingList postings = _Terms[term];
                 postings.Remove(id);
@@ -282,10 +307,12 @@ namespace PepperX.Core.DataTypes.Search.Index
                     _TermList.Remove(term);
                 }
             }
-            foreach (KeyValuePair<int, List<string>> kv in entry.Tags)
+            foreach (KeyValuePair<int, object> slot in entry.Slots())
             {
-                SortedDictionary<string, SortedSet<long>> values = _TagIndex[kv.Key];
-                foreach (string tag in kv.Value)
+                string[]? tags = TagsOf(entry, slot.Key);
+                if (tags == null) continue;
+                SortedDictionary<string, SortedSet<long>> values = _TagIndex[slot.Key];
+                foreach (string tag in tags)
                 {
                     SortedSet<long>? ids;
                     if (values.TryGetValue(tag, out ids))
@@ -296,22 +323,24 @@ namespace PepperX.Core.DataTypes.Search.Index
                     }
                 }
             }
-            foreach (KeyValuePair<int, List<double>> kv in entry.Numerics)
+            foreach (KeyValuePair<int, object> slot in entry.Slots())
             {
+                double[]? nums = NumericsOf(entry, slot.Key);
+                if (nums == null) continue;
                 SortedSet<KeyValuePair<double, long>>? numbers;
-                if (!_NumericIndex.TryGetValue(kv.Key, out numbers)) continue;
-                foreach (double d in kv.Value) numbers.Remove(new KeyValuePair<double, long>(d, id));
-                InvalidateNumeric(kv.Key);
-                if (IndexedValueCount(kv.Value) > 1)
+                if (!_NumericIndex.TryGetValue(slot.Key, out numbers)) continue;
+                foreach (double d in nums) numbers.Remove(new KeyValuePair<double, long>(d, id));
+                InvalidateNumeric(slot.Key);
+                if (IndexedValueCount(nums) > 1)
                 {
-                    int multi = _NumericMultiValued.GetValueOrDefault(kv.Key) - 1;
-                    if (multi > 0) _NumericMultiValued[kv.Key] = multi;
-                    else _NumericMultiValued.Remove(kv.Key);
+                    int multi = _NumericMultiValued.GetValueOrDefault(slot.Key) - 1;
+                    if (multi > 0) _NumericMultiValued[slot.Key] = multi;
+                    else _NumericMultiValued.Remove(slot.Key);
                 }
             }
             TotalDocLength -= entry.Metadata.DocLength;
             EstimatedBytes -= entry.Bytes;
-            RecordCount -= entry.Terms.Count;
+            RecordCount -= entry.TermCount;
             _Docs.Remove(id);
             _DocsById.Remove(id);
             _KeyToId.Remove(key);
@@ -442,9 +471,17 @@ namespace PepperX.Core.DataTypes.Search.Index
             if (term != null)
             {
                 if (top >= 0) return SearchTermTop(term.Term, term.Weight, mask, request, scorer, ctx, top, out total);
-                List<SearchIndexResult> records = TermRecords(term.Term, term.Weight, mask);
-                total = records.Count;
-                hits = ScoreAll(records, request, scorer, ctx);
+                if (!request.KeepRecords)
+                {
+                    hits = ScoreTermAll(term.Term, term.Weight, mask, request, scorer, ctx);
+                    total = hits.Count;
+                }
+                else
+                {
+                    List<SearchIndexResult> records = TermRecords(term.Term, term.Weight, mask);
+                    total = records.Count;
+                    hits = ScoreAll(records, request, scorer, ctx);
+                }
             }
             else
             {
@@ -461,24 +498,65 @@ namespace PepperX.Core.DataTypes.Search.Index
 
         #region Private-Methods-Indexing
 
-        private static long EstimateBytes(SearchDocumentEntry entry)
+        private long EstimateBytes(SearchDocumentEntry entry)
         {
+            // The figure FT.INFO reports and maxmemory charges: a model of the data, unchanged by the compact layout.
             long bytes = 48 + 2L * entry.Metadata.Key.Length;
-            foreach (KeyValuePair<string, SearchTermPosting> kv in entry.Terms) bytes += 40 + 2L * kv.Key.Length + 4L * kv.Value.Offsets.Count;
-            foreach (List<double> nums in entry.Numerics.Values) bytes += 16 + 8L * nums.Count;
-            foreach (List<string> tags in entry.Tags.Values)
+            for (int i = 0; i < entry.TermCount; i++) bytes += 40 + 2L * entry.TermKeys[i].Length + 4L * entry.TermPostings[i].Offsets.Length;
+            foreach (KeyValuePair<int, object> slot in entry.Slots())
             {
-                bytes += 16;
-                foreach (string t in tags) bytes += 32 + 2L * t.Length;
+                double[]? nums = NumericsOf(entry, slot.Key);
+                if (nums != null) bytes += 16 + 8L * nums.Length;
+                string[]? tags = TagsOf(entry, slot.Key);
+                if (tags != null)
+                {
+                    bytes += 16;
+                    foreach (string t in tags) bytes += 32 + 2L * t.Length;
+                }
+                double[][]? pts = GeoPointsOf(entry, slot.Key);
+                if (pts != null) bytes += 16 + 24L * pts.Length;
+                double[]? v = VectorOf(entry, slot.Key);
+                if (v != null) bytes += 24 + 8L * v.Length;
+                SearchGeometry[]? g = GeometriesOf(entry, slot.Key);
+                if (g != null) bytes += 64L * g.Length;
             }
-            foreach (List<double[]> pts in entry.GeoPoints.Values) bytes += 16 + 24L * pts.Count;
-            foreach (double[] v in entry.Vectors.Values) bytes += 24 + 8L * v.Length;
-            foreach (List<SearchGeometry> g in entry.Geometries.Values) bytes += 64L * g.Count;
-            foreach (IReadOnlyList<SearchFieldValue> vals in entry.Metadata.Values.Values)
-            {
-                foreach (SearchFieldValue v in vals) bytes += 24 + (v.Text != null ? 2L * v.Text.Length : 8);
-            }
+            bytes += entry.Metadata.EstimateValueBytes();
             return bytes;
+        }
+
+        private bool FieldIs(int index, SearchFieldTypeEnum type)
+        {
+            return index >= 0 && index < Definition.Fields.Count && (Definition.Fields[index].Type & type) != 0;
+        }
+
+        private double[]? NumericsOf(SearchDocumentEntry e, int index)
+        {
+            return FieldIs(index, SearchFieldTypeEnum.Numeric) ? e.Slot(index) as double[] : null;
+        }
+
+        private string[]? TagsOf(SearchDocumentEntry e, int index)
+        {
+            return FieldIs(index, SearchFieldTypeEnum.Tag) ? e.Slot(index) as string[] : null;
+        }
+
+        private double[][]? GeoPointsOf(SearchDocumentEntry e, int index)
+        {
+            return FieldIs(index, SearchFieldTypeEnum.Geo) ? e.Slot(index) as double[][] : null;
+        }
+
+        private SearchGeometry[]? GeometriesOf(SearchDocumentEntry e, int index)
+        {
+            return FieldIs(index, SearchFieldTypeEnum.Geometry) ? e.Slot(index) as SearchGeometry[] : null;
+        }
+
+        private double[]? VectorOf(SearchDocumentEntry e, int index)
+        {
+            return FieldIs(index, SearchFieldTypeEnum.Vector) ? e.Slot(index) as double[] : null;
+        }
+
+        private static bool IsMissing(SearchDocumentEntry e, int index)
+        {
+            return ReferenceEquals(e.Slot(index), SearchDocumentEntry.MissingMarker);
         }
 
         private static int CastWeight(double w)
@@ -487,18 +565,18 @@ namespace PepperX.Core.DataTypes.Search.Index
             return (int)Math.Max(1u, Math.Min(u, (uint)Int32.MaxValue));
         }
 
-        private void AddTerm(SearchDocumentEntry entry, string term, int freq, int position, UInt128 fieldBit)
+        private void AddTerm(string term, int freq, int position, UInt128 fieldBit)
         {
             SearchTermPosting? p;
-            if (!entry.Terms.TryGetValue(term, out p))
+            if (!_BuildTerms.TryGetValue(term, out p))
             {
                 p = new SearchTermPosting();
-                entry.Terms[term] = p;
+                _BuildTerms[term] = p;
             }
             p.Frequency += Definition.NoFrequencies ? 0 : freq;
             if (Definition.NoFrequencies) p.Frequency = 1;
             p.FieldMask |= Definition.NoFields ? UInt128.MaxValue : fieldBit;
-            if (!Definition.NoOffsets) p.Offsets.Add(position);
+            if (!Definition.NoOffsets) p.AddOffset(position);
         }
 
         private bool Build(ISearchDocument doc, SearchDocumentEntry entry, out string? error)
@@ -541,14 +619,15 @@ namespace PepperX.Core.DataTypes.Search.Index
             tokenizer.Language = md.Language;
             tokenizer.StopWords = StopWords.For(Definition.StopWords);
             int docLen = 0;
+            int fieldCount = Definition.Fields.Count;
             foreach (SearchFieldDefinition f in Definition.Fields)
             {
                 if (!doc.TryGetValues(f.Path, out vals))
                 {
-                    if (f.IndexMissing) entry.Missing.Add(f.Index);
+                    if (f.IndexMissing) entry.SetSlot(f.Index, fieldCount, SearchDocumentEntry.MissingMarker);
                     continue;
                 }
-                md.Values[f.Name] = vals;
+                md.SetValues(f.Index, fieldCount, vals);
                 if (f.NoIndex) continue;
                 if ((f.Type & SearchFieldTypeEnum.Text) != 0)
                 {
@@ -564,14 +643,14 @@ namespace PepperX.Core.DataTypes.Search.Index
                         foreach (SearchToken t in tokens)
                         {
                             if (t.Term.Length == 0 && !f.IndexEmpty) continue;
-                            AddTerm(entry, t.Term, weight, t.Position, bit);
+                            AddTerm(t.Term, weight, t.Position, bit);
                             docLen += weight;
-                            if (t.Stem != null) AddTerm(entry, t.Stem, stemWeight, t.Position, bit);
-                            if (t.Phonetic != null) AddTerm(entry, t.Phonetic, weight, t.Position, bit);
+                            if (t.Stem != null) AddTerm(t.Stem, stemWeight, t.Position, bit);
+                            if (t.Phonetic != null) AddTerm(t.Phonetic, weight, t.Position, bit);
                             if (Synonyms != null && t.Term.Length > 0)
                             {
                                 IReadOnlyList<string>? groups = Synonyms(t.Term);
-                                if (groups != null) foreach (string g in groups) AddTerm(entry, g, weight, t.Position, bit);
+                                if (groups != null) foreach (string g in groups) AddTerm(g, weight, t.Position, bit);
                             }
                         }
                         tokenizer.LastPosition += delta;
@@ -593,7 +672,7 @@ namespace PepperX.Core.DataTypes.Search.Index
                         }
                         nums.Add(d);
                     }
-                    entry.Numerics[f.Index] = nums;
+                    entry.SetSlot(f.Index, fieldCount, nums.ToArray());
                 }
                 if ((f.Type & SearchFieldTypeEnum.Tag) != 0)
                 {
@@ -607,7 +686,7 @@ namespace PepperX.Core.DataTypes.Search.Index
                             if (!tags.Contains(tag)) tags.Add(tag);
                         }
                     }
-                    entry.Tags[f.Index] = tags;
+                    entry.SetSlot(f.Index, fieldCount, tags.ToArray());
                 }
                 if ((f.Type & SearchFieldTypeEnum.Geo) != 0)
                 {
@@ -623,7 +702,7 @@ namespace PepperX.Core.DataTypes.Search.Index
                         }
                         points.Add(pt);
                     }
-                    entry.GeoPoints[f.Index] = points;
+                    entry.SetSlot(f.Index, fieldCount, points.ToArray());
                 }
                 if ((f.Type & SearchFieldTypeEnum.Geometry) != 0)
                 {
@@ -639,7 +718,7 @@ namespace PepperX.Core.DataTypes.Search.Index
                         }
                         shapes.Add(g);
                     }
-                    entry.Geometries[f.Index] = shapes;
+                    entry.SetSlot(f.Index, fieldCount, shapes.ToArray());
                 }
                 if ((f.Type & SearchFieldTypeEnum.Vector) != 0)
                 {
@@ -651,7 +730,7 @@ namespace PepperX.Core.DataTypes.Search.Index
                             error = "Could not add vector with blob size " + vals[0].Bytes!.Length.ToString(CultureInfo.InvariantCulture);
                             return false;
                         }
-                        entry.Vectors[f.Index] = vec;
+                        entry.SetSlot(f.Index, fieldCount, vec);
                     }
                     else if (vals.Count > 0)
                     {
@@ -662,13 +741,13 @@ namespace PepperX.Core.DataTypes.Search.Index
                             error = "Invalid vector length";
                             return false;
                         }
-                        entry.Vectors[f.Index] = comps.ToArray();
+                        entry.SetSlot(f.Index, fieldCount, comps.ToArray());
                     }
                 }
             }
             md.DocLength = docLen;
             int maxFreq = 0;
-            foreach (SearchTermPosting p in entry.Terms.Values) maxFreq = Math.Max(maxFreq, p.Frequency);
+            foreach (SearchTermPosting p in _BuildTerms.Values) maxFreq = Math.Max(maxFreq, p.Frequency);
             md.MaxTermFrequency = maxFreq;
             return true;
         }
@@ -816,11 +895,9 @@ namespace PepperX.Core.DataTypes.Search.Index
                 SearchScoreExplanation? exp = request.ExplainScore ? new SearchScoreExplanation() : null;
                 double score = scorer.Score(ctx, result, md, 0, ref exp);
                 if (!collector.Accepts(score, result.DocId)) continue;
-                MemorySearchHit hit = new MemorySearchHit();
-                hit.Document = md;
+                MemorySearchHit hit = new MemorySearchHit(md, result);
                 hit.Score = score;
                 hit.Explanation = exp;
-                hit.Result = result;
                 collector.Add(hit);
             }
             return collector.Drain();
@@ -856,14 +933,52 @@ namespace PepperX.Core.DataTypes.Search.Index
                 SearchScoreExplanation? exp = request.ExplainScore ? new SearchScoreExplanation() : null;
                 double score = scorer.Score(ctx, scratch, md, 0, ref exp);
                 if (!collector.Accepts(score, p.DocId)) continue;
-                MemorySearchHit hit = new MemorySearchHit();
-                hit.Document = md;
+                MemorySearchHit hit = new MemorySearchHit(md, TermRecord(term, weight, idf, bm25Idf, p));
                 hit.Score = score;
                 hit.Explanation = exp;
-                hit.Result = TermRecord(term, weight, idf, bm25Idf, p);
                 collector.Add(hit);
             }
             return collector.Drain();
+        }
+
+        /// <summary>
+        /// A one-term query scored straight from the term's postings, every hit kept and sorted as
+        /// <see cref="ScoreAll"/> sorts them, for a caller that reads no match records
+        /// (<see cref="MemorySearchRequest.KeepRecords"/>): each posting is scored through one reused record and
+        /// every hit shares an empty one (PF7: an aggregate over 1,000 matches built 1,000 records it never read).
+        /// </summary>
+        private List<MemorySearchHit> ScoreTermAll(string term, double weight, UInt128 mask, MemorySearchRequest request, SearchScorer scorer, SearchScoringContext ctx)
+        {
+            SearchPostingList? postings;
+            if (!_Terms.TryGetValue(term, out postings) || postings.Count == 0) return new List<MemorySearchHit>();
+            double idf;
+            double bm25Idf;
+            TermIdf(postings.Count, out idf, out bm25Idf);
+            SearchIndexResult scratch = TermRecord(term, weight, idf, bm25Idf, null);
+            List<MemorySearchHit> hits = new List<MemorySearchHit>(postings.Count);
+            double max = 0;
+            foreach (SearchPostingSlot slot in postings.Slots)
+            {
+                SearchTermPosting? p = slot.Posting;
+                if (p == null || (p.FieldMask & mask) == UInt128.Zero) continue;
+                SearchDocumentMetadata md = p.Document ?? _DocsById[p.DocId].Metadata;
+                scratch.DocId = p.DocId;
+                scratch.Frequency = p.Frequency;
+                scratch.FieldMask = p.FieldMask;
+                scratch.Offsets = p.Offsets;
+                SearchScoreExplanation? exp = null;
+                double score = scorer.Score(ctx, scratch, md, 0, ref exp);
+                MemorySearchHit hit = new MemorySearchHit(md, _NoRecord);
+                hit.Score = score;
+                hits.Add(hit);
+                max = Math.Max(max, score);
+            }
+            if (scorer.NormalizeByMax && max != 0)
+            {
+                foreach (MemorySearchHit h in hits) h.Score = h.Score / max;
+            }
+            hits.Sort(SearchHitCollector.Compare);
+            return hits;
         }
 
         /// <summary>
@@ -1200,8 +1315,8 @@ namespace PepperX.Core.DataTypes.Search.Index
             {
                 SearchDocumentEntry? e;
                 if (!_DocsById.TryGetValue(id, out e)) continue;
-                List<double>? nums;
-                if (!e.Numerics.TryGetValue(fieldIndex, out nums)) continue;
+                double[]? nums = NumericsOf(e, fieldIndex);
+                if (nums == null) continue;
                 foreach (double d in nums)
                 {
                     if (!nf.Matches(d)) continue;
@@ -1249,7 +1364,7 @@ namespace PepperX.Core.DataTypes.Search.Index
             return count;
         }
 
-        private static int IndexedValueCount(List<double> values)
+        private static int IndexedValueCount(double[] values)
         {
             int n = 0;
             foreach (double d in values) if (!Double.IsNaN(d)) n++;
@@ -1308,8 +1423,8 @@ namespace PepperX.Core.DataTypes.Search.Index
             IEnumerable<SearchDocumentEntry> candidates = NumericCandidates(fieldIndex, nf);
             foreach (SearchDocumentEntry e in candidates)
             {
-                List<double>? nums;
-                if (!e.Numerics.TryGetValue(fieldIndex, out nums)) continue;
+                double[]? nums = NumericsOf(e, fieldIndex);
+                if (nums == null) continue;
                 foreach (double d in nums)
                 {
                     if (!nf.Matches(d)) continue;
@@ -1364,8 +1479,8 @@ namespace PepperX.Core.DataTypes.Search.Index
             SearchEvalSet set = new SearchEvalSet();
             foreach (SearchDocumentEntry e in _Docs.Values)
             {
-                List<double[]>? points;
-                if (!e.GeoPoints.TryGetValue(fieldIndex, out points)) continue;
+                double[][]? points = GeoPointsOf(e, fieldIndex);
+                if (points == null) continue;
                 foreach (double[] p in points)
                 {
                     double dist = GeoMath.Distance(gf.Longitude, gf.Latitude, p[0], p[1]);
@@ -1395,8 +1510,8 @@ namespace PepperX.Core.DataTypes.Search.Index
             SearchEvalSet set = new SearchEvalSet();
             foreach (SearchDocumentEntry e in _Docs.Values)
             {
-                List<SearchGeometry>? shapes;
-                if (!e.Geometries.TryGetValue(fieldIndex, out shapes)) continue;
+                SearchGeometry[]? shapes = GeometriesOf(e, fieldIndex);
+                if (shapes == null) continue;
                 foreach (SearchGeometry g in shapes)
                 {
                     bool match;
@@ -1442,7 +1557,7 @@ namespace PepperX.Core.DataTypes.Search.Index
             SearchEvalSet set = new SearchEvalSet();
             foreach (SearchDocumentEntry e in _Docs.Values)
             {
-                if (e.Missing.Contains(fieldIndex)) set.Results[e.Metadata.DocId] = Virtual(e.Metadata.DocId, 1.0, 1);
+                if (IsMissing(e, fieldIndex)) set.Results[e.Metadata.DocId] = Virtual(e.Metadata.DocId, 1.0, 1);
             }
             if (set.Results.Count == 0) return SearchEvalSet.Empty();
             set.Estimate = set.Results.Count;
@@ -1754,8 +1869,10 @@ namespace PepperX.Core.DataTypes.Search.Index
         private static void OfferVector(SearchDocumentEntry e, int fieldIndex, SearchFieldDefinition field, double[] query, bool f32, long k,
             PriorityQueue<KeyValuePair<long, double>, KeyValuePair<long, double>>? nearest, List<KeyValuePair<long, double>> candidates)
         {
-            double[]? v;
-            if (!e.Vectors.TryGetValue(fieldIndex, out v)) return;
+            // A NUMERIC field's slot is a double[] too: only a VECTOR field's slot is a vector.
+            if ((field.Type & SearchFieldTypeEnum.Vector) == 0) return;
+            double[]? v = e.Slot(fieldIndex) as double[];
+            if (v == null) return;
             double d = SearchVectorDistance.Compute(field.VectorDistanceMetric, query, v, f32);
             KeyValuePair<long, double> c = new KeyValuePair<long, double>(e.Metadata.DocId, d);
             if (nearest == null)

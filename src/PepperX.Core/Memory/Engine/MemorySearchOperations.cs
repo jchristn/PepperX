@@ -242,7 +242,7 @@ namespace PepperX.Core.Memory.Engine
             MemoryHashValue? hash = entry.Value as MemoryHashValue;
             if (hash != null)
             {
-                SearchLoadedDocument doc = new SearchLoadedDocument(entry.Key, ValueTypeEnum.Hash);
+                SearchLoadedDocument doc = new SearchLoadedDocument(entry.Key, ValueTypeEnum.Hash, (int)Math.Min(hash.MemberCount, 1024));
                 doc.ExpiresMs = entry.ExpiresAtMs;
                 long next = 0;
                 foreach (KeyValuePair<ByteKey, byte[]> f in hash.Fields)
@@ -256,9 +256,10 @@ namespace PepperX.Core.Memory.Engine
                             if (next == 0 || at < next) next = at;
                         }
                     }
-                    byte[] value = new byte[f.Value.Length];
-                    Buffer.BlockCopy(f.Value, 0, value, 0, value.Length);
-                    doc.Fields.Add(new KeyValuePair<byte[], byte[]>(f.Key.Bytes, value));
+                    // The stored array itself, not a copy: a hash field's value is replaced on every write, never
+                    // changed in place (HGET replies from the stored array too). An index keeps the values it reads
+                    // for SORTBY, so a copy here was a second copy of every indexed value.
+                    doc.Fields.Add(new KeyValuePair<byte[], byte[]>(f.Key.Bytes, f.Value));
                 }
                 doc.NextFieldExpiryMs = next;
                 return doc;
@@ -285,7 +286,7 @@ namespace PepperX.Core.Memory.Engine
             if (entry.Removed || entry.IsExpiredAt(nowMs)) return null;
             MemoryHashValue? hash = entry.Value as MemoryHashValue;
             if (hash == null) return Load(entry, nowMs);
-            SearchLoadedDocument doc = new SearchLoadedDocument(entry.Key, ValueTypeEnum.Hash);
+            SearchLoadedDocument doc = new SearchLoadedDocument(entry.Key, ValueTypeEnum.Hash, wanted.Count);
             doc.ExpiresMs = entry.ExpiresAtMs;
             long next = 0;
             foreach (ByteKey name in wanted)
@@ -301,9 +302,8 @@ namespace PepperX.Core.Memory.Engine
                         if (next == 0 || at < next) next = at;
                     }
                 }
-                byte[] value = new byte[stored.Length];
-                Buffer.BlockCopy(stored, 0, value, 0, value.Length);
-                doc.Fields.Add(new KeyValuePair<byte[], byte[]>(name.Bytes, value));
+                // The stored array, as in Load.
+                doc.Fields.Add(new KeyValuePair<byte[], byte[]>(name.Bytes, stored));
             }
             doc.NextFieldExpiryMs = next;
             return doc;

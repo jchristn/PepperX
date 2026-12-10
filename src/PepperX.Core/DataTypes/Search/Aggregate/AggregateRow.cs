@@ -72,7 +72,7 @@ namespace PepperX.Core.DataTypes.Search.Aggregate
             }
             if (_Count == _Names.Length)
             {
-                int size = _Count == 0 ? 4 : _Count * 2;
+                int size = _Count == 0 ? 2 : _Count * 2;
                 Array.Resize(ref _Names, size);
                 Array.Resize(ref _Values, size);
             }

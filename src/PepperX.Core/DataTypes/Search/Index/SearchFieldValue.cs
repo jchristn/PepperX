@@ -33,6 +33,12 @@ namespace PepperX.Core.DataTypes.Search.Index
         /// </summary>
         public bool IsNull => Text == null && Bytes == null && !Number.HasValue;
 
+        /// <summary>
+        /// Whether this is a hash field's bytes (<see cref="FromBytes"/>), whose <see cref="Text"/> is their UTF-8
+        /// decoding: the index keeps only the bytes of such a value and decodes them again when asked.
+        /// </summary>
+        public bool IsFromBytes => Bytes != null && !Number.HasValue;
+
         #endregion
 
         #region Constructors-and-Factories

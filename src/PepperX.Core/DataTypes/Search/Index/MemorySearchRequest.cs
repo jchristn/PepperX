@@ -46,6 +46,13 @@ namespace PepperX.Core.DataTypes.Search.Index
         public int TanhFactor { get; set; } = 4;
 
         /// <summary>
+        /// Whether each hit keeps its match record (<see cref="MemorySearchHit.Result"/>, for highlighting, yields,
+        /// and explanations). <c>FT.AGGREGATE</c> reads none of these, so a one-term aggregate scores every posting
+        /// through one reused record instead of building one per match (PF7). Default true.
+        /// </summary>
+        internal bool KeepRecords { get; set; } = true;
+
+        /// <summary>
         /// Only the first this many hits in the default order (score descending, ties by document id) are returned,
         /// for <c>FT.SEARCH</c> without <c>SORTBY</c> (<c>LIMIT</c> offset plus count; 0 counts the matches only), or
         /// -1 (the default) for every hit. The match count is reported in full either way.

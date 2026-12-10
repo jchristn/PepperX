@@ -275,7 +275,8 @@ namespace PepperX.Core.DataTypes.Search.Engine
                     ExplainScore = request.ExplainScore,
                     Payload = request.Payload,
                     TanhFactor = tanh,
-                    Top = top
+                    Top = top,
+                    KeepRecords = !(request is SearchAggregateRequest) || request.ExplainScore
                 };
                 long total;
                 List<MemorySearchHit> hits = index.Search(plan.Root, msr, out total);
@@ -289,7 +290,7 @@ namespace PepperX.Core.DataTypes.Search.Engine
                         Score = h.Score,
                         Explanation = h.Explanation,
                         Payload = h.Document.Payload,
-                        Values = h.Document.Values,
+                        Document = h.Document,
                         Result = h.Result
                     };
                     List<KeyValuePair<string, double>>? yields = null;
@@ -505,8 +506,8 @@ namespace PepperX.Core.DataTypes.Search.Engine
 
         private static SearchValue? SortKeyOf(SearchQueryHit hit, SearchFieldDefinition field)
         {
-            IReadOnlyList<SearchFieldValue>? values;
-            if (!hit.Values.TryGetValue(field.Name, out values) || values == null || values.Count == 0) return null;
+            IReadOnlyList<SearchFieldValue> values;
+            if (hit.Document == null || !hit.Document.TryGetValues(field, out values) || values.Count == 0) return null;
             SearchFieldValue v = values[0];
             if ((field.Type & SearchFieldTypeEnum.Numeric) != 0)
             {

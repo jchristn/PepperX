@@ -56,7 +56,7 @@ namespace PepperX.Core.DataTypes.Search.Index
         /// <summary>
         /// Term records: positions of the term in the document, ascending.
         /// </summary>
-        public List<int>? Offsets { get; set; } = null;
+        public IReadOnlyList<int>? Offsets { get; set; } = null;
 
         /// <summary>
         /// Numeric and metric records: the value.

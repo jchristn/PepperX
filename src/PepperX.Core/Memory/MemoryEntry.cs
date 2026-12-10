@@ -228,7 +228,7 @@ namespace PepperX.Core.Memory
             _Key = metadata.Key;
             _Metadata.ValueType = value.ValueType;
             _MetadataObjectBytes = metadataObjectBytes < 0 ? 0 : metadataObjectBytes;
-            _BaseBytes = MemoryAccountant.EntryBaseBytes(_Key, _Metadata.Labels, _Metadata.Tags, _MetadataObjectBytes);
+            _BaseBytes = MemoryAccountant.EntryBaseBytes(_Key, _Metadata.LabelsIfAny, _Metadata.TagsIfAny, _MetadataObjectBytes);
             _ExpiresAtMs = ToUnixMs(metadata.ExpiresUtc);
         }
 
@@ -279,8 +279,8 @@ namespace PepperX.Core.Memory
                 StorageDriver = source.StorageDriver,
                 StorageLocation = source.StorageLocation,
                 HasMetadataObject = source.HasMetadataObject,
-                Labels = new List<string>(source.Labels),
-                Tags = new Dictionary<string, string>(source.Tags),
+                Labels = source.LabelsIfAny != null ? new List<string>(source.LabelsIfAny) : null,
+                Tags = source.TagsIfAny != null ? new Dictionary<string, string>(source.TagsIfAny) : null,
                 ExpiresUtc = source.ExpiresUtc,
                 ValueType = value.ValueType,
                 Version = _Version,

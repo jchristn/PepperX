@@ -69,9 +69,9 @@ namespace PepperX.Core.DataTypes.Search.Engine
                 List<KeyValuePair<string, double>> list = new List<KeyValuePair<string, double>>();
                 foreach (SearchDocumentMetadata md in index.Documents())
                 {
-                    IReadOnlyList<SearchFieldValue>? vals;
-                    if (!md.Values.TryGetValue(field.Name, out vals) || vals == null || vals.Count == 0 || vals[0].Bytes == null) continue;
-                    double[]? v = MemorySearchIndex.DecodeVector(vals[0].Bytes!, field.VectorType, field.VectorDimension);
+                    byte[]? stored = md.FieldBytes(field.Index);
+                    if (stored == null) continue;
+                    double[]? v = MemorySearchIndex.DecodeVector(stored, field.VectorType, field.VectorDimension);
                     if (v == null) continue;
                     double d = SearchVectorDistance.Compute(field.VectorDistanceMetric, query, v, single);
                     if (h.Radius.HasValue && d > h.Radius.Value) continue;
