@@ -15,6 +15,7 @@ import '@testing-library/jest-dom/vitest';
 
 import i18n, { setLocale } from '../../i18n/index.js';
 import App from '../../App.jsx';
+import { kpiColumns } from '../views/HomeView.jsx';
 import { SESSION_KEY, TENANT_KEY } from '../auth/AuthContext.jsx';
 
 const BASE = 'http://127.0.0.1:9000';
@@ -176,6 +177,30 @@ describe('roles and missing routes', () => {
 
     expect(await screen.findByText('Success rate')).toBeInTheDocument();
     expect(screen.queryByText('Not available for your role.')).not.toBeInTheDocument();
+  });
+
+  it('leaves the tenant count off Home and fills the KPI row without a gap', async () => {
+    storeSession(ADMIN);
+    window.localStorage.setItem(TENANT_KEY, 'null');
+    vi.stubGlobal('fetch', mockServer());
+    const { container } = renderAt('/dashboard/home');
+
+    expect(await screen.findByText('Success rate')).toBeInTheDocument();
+    const row = container.querySelector('.warden-home-kpis');
+    expect(within(row).queryByText('Tenants')).not.toBeInTheDocument();
+    expect(row.children).toHaveLength(4);
+    expect(row.style.getPropertyValue('--kpi-columns')).toBe('4');
+  });
+
+  it('chooses KPI columns that leave no row short', () => {
+    expect(kpiColumns(1)).toEqual({ wide: 1, narrow: 1 });
+    expect(kpiColumns(4)).toEqual({ wide: 4, narrow: 2 });
+    expect(kpiColumns(6)).toEqual({ wide: 3, narrow: 2 });
+    for (let count = 1; count <= 8; count += 1) {
+      const { wide, narrow } = kpiColumns(count);
+      expect(count % wide).toBe(0);
+      expect(count % narrow).toBe(0);
+    }
   });
 
   it('shows "not allowed" when a viewer types an administration URL', async () => {

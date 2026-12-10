@@ -113,6 +113,25 @@
   min-height: 100vh;
 }
 
+/* ------------------------------------------------------------------ home */
+
+/* Home's KPI row: HomeView sets the column counts from the number of cards, so no row is left with a gap. */
+.metric-grid.warden-home-kpis {
+  grid-template-columns: repeat(var(--kpi-columns, 4), minmax(0, 1fr));
+}
+
+@media (max-width: 1100px) {
+  .metric-grid.warden-home-kpis {
+    grid-template-columns: repeat(var(--kpi-columns-narrow, 2), minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 720px) {
+  .metric-grid.warden-home-kpis {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
 /* ------------------------------------------------------------------ login */
 
 .warden-login {

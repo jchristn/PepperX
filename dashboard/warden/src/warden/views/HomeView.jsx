@@ -28,6 +28,18 @@ const RECENT_SHOWN = 6;
 /** Whether a failed load was refused for the caller's role (403), as opposed to missing or broken. */
 const isRefused = (error) => error?.status === 403;
 
+/**
+ * Columns for a row of `count` KPI cards, wide and narrow (up to 1100 px), chosen so every row is full: four or fewer
+ * share one row, six make two rows of three, and so on. Below 720 px the cards stack one per row.
+ */
+export function kpiColumns(count) {
+  const n = Math.max(1, count);
+  let wide = n;
+  if (n > 4) wide = n % 4 === 0 ? 4 : n % 3 === 0 ? 3 : n;
+  const narrow = n % 2 === 0 ? 2 : n === 3 ? 3 : 1;
+  return { wide, narrow };
+}
+
 /** Count a collection through one row of its first page; null when the route is missing or refused. */
 async function countOf(collection) {
   try {
@@ -104,7 +116,6 @@ export default function HomeView() {
     setRecentError(recentResult.status === 'rejected' ? recentResult.reason : null);
 
     const next = {};
-    if (allows('globalAdmin')) next.tenants = await countOf(api.collection('tenants'));
     if (tenantId && allows('tenantAdmin')) {
       next.users = await countOf(api.collection('users', tenantId));
       next.credentials = await countOf(api.collection('credentials', tenantId));
@@ -124,6 +135,8 @@ export default function HomeView() {
   const successRate = total > 0 ? (summary.totalSuccess ?? 0) / total : null;
   const countValue = (entry) => (entry && entry.value !== null ? formatters.number(entry.value) : t('warden.common.none'));
   const countNote = (entry) => (entry?.missing ? t('warden.home.needsW15') : null);
+  // Health, the three request KPIs when request history answers, and the tenant's user and credential counts.
+  const columns = kpiColumns(1 + (summaryRefused ? 0 : 3) + (counts.users ? 1 : 0) + (counts.credentials ? 1 : 0));
 
   const quickActions = [
     { key: 'addTenant', to: `${DASHBOARD}/tenants`, requires: 'globalAdmin' },
@@ -156,7 +169,7 @@ export default function HomeView() {
         }
       />
 
-      <div className="metric-grid">
+      <div className="metric-grid warden-home-kpis" style={{ '--kpi-columns': columns.wide, '--kpi-columns-narrow': columns.narrow }}>
         <Metric
           label={t('warden.home.kpiHealth')}
           value={<Badge tone={health.state === 'healthy' ? 'success' : health.state === 'checking' ? 'neutral' : 'danger'}>{t(`warden.health.${health.state}`)}</Badge>}
@@ -173,7 +186,6 @@ export default function HomeView() {
             <Metric label={t('warden.home.kpiLatency')} value={summary ? formatters.latency(summary.averageDurationMs) : t('warden.common.none')} />
           </>
         )}
-        {counts.tenants ? <Metric label={t('warden.nav.tenants')} value={countValue(counts.tenants)} note={countNote(counts.tenants)} /> : null}
         {counts.users ? <Metric label={t('warden.nav.users')} value={countValue(counts.users)} note={countNote(counts.users)} /> : null}
         {counts.credentials ? <Metric label={t('warden.nav.credentials')} value={countValue(counts.credentials)} note={countNote(counts.credentials)} /> : null}
       </div>
