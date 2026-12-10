@@ -22,6 +22,9 @@
  * | `WARDEN_QA_OUT` | `qa-output-live` | Screenshot directory |
  * | `WARDEN_QA_WIDTHS`, `WARDEN_QA_THEMES` | `1280,768,390`, `light,dark` | A subset, for a quick pass |
  * | `WARDEN_QA_DRAIN` | off | `1` drains the first node through the Proxy page and resumes it (use a node nobody else needs) |
+ * | `WARDEN_QA_PAGES` | every page | A comma-separated subset of pages (paths under `/dashboard/`), for a quick pass |
+ * | `WARDEN_QA_PAGES_ONLY` | off | `1` skips the dialogs, the tour, and the Proxy dialogs |
+ * | `WARDEN_TENANT_EMAIL`, `WARDEN_TENANT_PASSWORD`, `WARDEN_TENANT_ID` | none | A tenant administrator: when set, a second pass signs in as them and visits the tenant pages (Backups, Analytics, Capacity), and checks that the node pages (Clients, Node settings) are neither listed nor open |
  * | `WARDEN_QA_CORS_SHIM` | off | `1` papers over two server CORS defects (see HANDOFF.md) so the pages behind them can be checked: adds `Access-Control-Allow-Origin` to data plane answers Warden builds itself, and collapses the doubled header on the management `/openapi.json`. Off, the run reports them |
  */
 
@@ -38,11 +41,21 @@ const OUT = path.resolve(process.env.WARDEN_QA_OUT || 'qa-output-live');
 const WIDTHS = (process.env.WARDEN_QA_WIDTHS || '1280,768,390').split(',').map(Number);
 const THEMES = (process.env.WARDEN_QA_THEMES || 'light,dark').split(',');
 
-const PAGES = [
-  'home', 'setup', 'containers', 'objects', 'uploads', 'search', 'query', 'tenants', 'accounts', 'administrators', 'users', 'credentials',
-  'registry', 'roles', 'permissions', 'role-permissions', 'assignments', 'effective-permissions', 'sessions', 'audit', 'requests',
-  'explorer', 'proxy', 'settings', 'server',
+const ALL_PAGES = [
+  'home', 'setup', 'containers', 'objects', 'uploads', 'search', 'query', 'backups', 'clients', 'tenants', 'accounts', 'administrators',
+  'users', 'credentials', 'registry', 'roles', 'permissions', 'role-permissions', 'assignments', 'effective-permissions', 'sessions',
+  'audit', 'requests', 'analytics/protocols', 'analytics/latency', 'analytics/errors', 'analytics/hotspots', 'analytics/connections',
+  'analytics/capacity', 'capacity', 'explorer', 'proxy', 'settings', 'node-settings', 'server',
 ];
+const PAGES = process.env.WARDEN_QA_PAGES ? process.env.WARDEN_QA_PAGES.split(',') : ALL_PAGES;
+const PAGES_ONLY = process.env.WARDEN_QA_PAGES_ONLY === '1';
+
+/** The tenant administrator's pass (optional): the pages a tenant sees, and the node pages it must not. */
+const TENANT_EMAIL = process.env.WARDEN_TENANT_EMAIL;
+const TENANT_PASSWORD = process.env.WARDEN_TENANT_PASSWORD;
+const TENANT_ID = process.env.WARDEN_TENANT_ID;
+const TENANT_PAGES = ['home', 'backups', 'analytics/protocols', 'analytics/latency', 'analytics/errors', 'analytics/hotspots', 'capacity'];
+const NODE_ONLY_PAGES = ['clients', 'node-settings'];
 
 const DRAIN = process.env.WARDEN_QA_DRAIN === '1';
 
@@ -53,10 +66,11 @@ async function firstTenant() {
   return list.objects.find((tenant) => !tenant.isProtected) || list.objects[0];
 }
 
-async function signIn(page) {
+async function signIn(page, email = EMAIL, password = PASSWORD, tenantId = null) {
   await page.goto(`${APP}/`);
-  await page.getByLabel('Email').fill(EMAIL);
-  await page.getByLabel('Password', { exact: true }).fill(PASSWORD);
+  await page.getByLabel('Email').fill(email);
+  await page.getByLabel('Password', { exact: true }).fill(password);
+  if (tenantId) await page.getByLabel('Tenant', { exact: true }).fill(tenantId);
   await page.getByRole('button', { name: 'Sign in' }).click();
   await page.waitForURL('**/dashboard/home');
 }
@@ -89,7 +103,44 @@ async function openRowMenu(page, trigger) {
 }
 
 async function shot(page, name) {
-  await page.screenshot({ path: path.join(OUT, `${name}.png`), fullPage: true });
+  await page.screenshot({ path: path.join(OUT, `${name.replace(/\//g, '-')}.png`), fullPage: true });
+}
+
+/** The Capacity page's tenant view (a system administrator with a tenant chosen). */
+async function capacityTenant(page, prefix, failures) {
+  await page.goto(`${APP}/dashboard/capacity`);
+  await settle(page);
+  await page.getByRole('tab', { name: 'Tenant' }).click();
+  await settle(page);
+  if (!(await page.getByText(/What Warden can count for/).count())) failures.push(`${prefix}: the Capacity tenant view did not open`);
+  await check(page, `${prefix}/capacity-tenant`, failures);
+  await shot(page, `${prefix}-capacity-tenant`);
+}
+
+/** Sign in as a tenant administrator, visit the tenant pages, and check the node pages stay closed. */
+async function tenantPass(page, prefix, failures) {
+  await page.context().clearCookies();
+  await page.evaluate(() => window.localStorage.removeItem('warden.session'));
+  await signIn(page, TENANT_EMAIL, TENANT_PASSWORD, TENANT_ID);
+  let count = 0;
+  for (const name of TENANT_PAGES) {
+    await page.goto(`${APP}/dashboard/${name}`);
+    await settle(page);
+    await check(page, `${prefix}/tenant/${name}`, failures);
+    if (await page.getByText('Not allowed').count()) failures.push(`${prefix}/tenant/${name}: not allowed for a tenant administrator`);
+    await shot(page, `${prefix}-tenant-${name}`);
+    count += 1;
+  }
+  const nav = page.getByRole('navigation', { name: 'Main navigation' });
+  for (const name of ['Clients', 'Node settings']) {
+    if (await nav.getByText(name, { exact: true }).count()) failures.push(`${prefix}/tenant: the sidebar lists ${name}`);
+  }
+  for (const name of NODE_ONLY_PAGES) {
+    await page.goto(`${APP}/dashboard/${name}`);
+    await settle(page);
+    if (!(await page.getByText('Not allowed').count())) failures.push(`${prefix}/tenant/${name}: a tenant administrator can open a node page`);
+  }
+  return count;
 }
 
 /** Open the D18 dialogs on Tenants and Users, screenshot them, and cancel. */
@@ -252,11 +303,16 @@ async function run() {
         await shot(page, `${prefix}-${name}`);
         screenshots += 1;
       }
-      await dialogs(page, prefix, tenant, failures);
-      screenshots += 4;
-      await tour(page, prefix, failures);
-      screenshots += 2;
-      screenshots += await proxy(page, prefix, failures);
+      if (!PAGES_ONLY) {
+        await capacityTenant(page, prefix, failures);
+        screenshots += 1;
+        await dialogs(page, prefix, tenant, failures);
+        screenshots += 4;
+        await tour(page, prefix, failures);
+        screenshots += 2;
+        screenshots += await proxy(page, prefix, failures);
+      }
+      if (TENANT_EMAIL && TENANT_PASSWORD && TENANT_ID) screenshots += await tenantPass(page, prefix, failures);
 
       const unexpected = problems.filter((problem) => !/404 \(Not Found\)|Failed to load resource/.test(problem));
       failures.push(...unexpected.map((problem) => `${prefix}: ${problem}`));
@@ -269,7 +325,7 @@ async function run() {
     console.error(`Live QA failed (${failures.length}):\n${failures.map((line) => `  ${line}`).join('\n')}`);
     process.exit(1);
   }
-  console.log(`Live QA passed: ${PAGES.length} pages, the D18 dialogs, and the Proxy dialogs${DRAIN ? ' (with a drain and resume)' : ''} at ${WIDTHS.join(', ')} px in ${THEMES.join(' and ')}; ${screenshots} screenshots in ${OUT}.`);
+  console.log(`Live QA passed: ${PAGES.length} pages${TENANT_EMAIL ? `, ${TENANT_PAGES.length} tenant pages` : ''}, the D18 dialogs, and the Proxy dialogs${DRAIN ? ' (with a drain and resume)' : ''} at ${WIDTHS.join(', ')} px in ${THEMES.join(' and ')}; ${screenshots} screenshots in ${OUT}.`);
 }
 
 run().catch((error) => {

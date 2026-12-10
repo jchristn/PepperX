@@ -45,6 +45,17 @@ These were changed in the copy on purpose and are not drift:
   chosen, and Create stays disabled without one. A whole-node backup is for system administrators without a tenant,
   so the "Whole node" option would only answer 403. Any other client keeps the PepperX list. The Memory-mode branch is
   unchanged; Warden's `BackupsPage` asks the node first and shows its `409 NotSupportedInMode` answer instead.
+- `src/views/AnalyticsView.jsx`: reads `analyticsTabs` and `warden` from `AppContext`. `analyticsTabs` is passed to
+  the view selector, so a tenant is offered only the views Warden lets it read; with `warden` the Grafana link and
+  the Observability section (both point at the node's own monitoring stack) are left out.
+- `src/components/analytics/AnalyticsViewSelect.jsx`: an optional `views` prop limits the options; groups left empty
+  are dropped. Without it the select is unchanged.
+- `src/views/SettingsView.jsx` (Node settings): with `warden` in `AppContext` the Appearance card is left out, since
+  theme and language are in Warden's topbar and there is no PepperX setup wizard to run again.
+- W16.6 later pages route copied views through the data plane: `BackupsView` (tenant), `AnalyticsView` (tenant, with
+  `/analytics/:tab` redirected under `/dashboard`), and `CapacityView`, `ClientsView`, and `SettingsView` as node pages
+  (`nodePage` in `DataPlane.jsx`: no tenant needed, the node's own `/v1.0/admin/stats`). The data plane context sets
+  `warden: true`.
 - `src/main.jsx` imports `src/warden/warden.css` after the PepperX styles.
 - `src/utils/runtimeConfig.js` fetches `config.json` from the site root (`import.meta.env.BASE_URL`) instead of
   relative to the page, because Warden's routes are nested (`/dashboard/users` would otherwise fetch
