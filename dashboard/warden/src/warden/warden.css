@@ -136,7 +136,17 @@
 }
 
 .warden-login-method {
-  align-self: flex-start;
+  /* Full width, like the fields beneath it, at every breakpoint; the two options share it equally. */
+  display: flex;
+  align-self: stretch;
+  width: 100%;
+}
+
+.warden-login-method .segmented-option {
+  flex: 1 1 0;
+  min-width: 0;
+  padding-inline: var(--spacing-sm);
+  text-align: center;
 }
 
 .warden-login-servers {

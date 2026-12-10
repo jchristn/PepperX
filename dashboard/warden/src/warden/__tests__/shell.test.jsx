@@ -3,6 +3,10 @@
  * restore, role-gated navigation, the "not available on this server" state for W15 routes, and the pseudo locales.
  */
 
+import { readFileSync } from 'node:fs';
+import { dirname, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
+
 import React from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
@@ -111,6 +115,23 @@ describe('sign-in', () => {
     fireEvent.change(screen.getByLabelText('Password'), { target: { value: 'wrong' } });
     fireEvent.click(screen.getByRole('button', { name: 'Sign in' }));
     expect(await screen.findByText('Those credentials were not accepted.')).toBeInTheDocument();
+  });
+
+  it('lays the sign-in method switch out at the width of the fields beneath it', async () => {
+    vi.stubGlobal('fetch', mockServer());
+    renderAt('/');
+    const group = await screen.findByRole('group', { name: 'Sign-in method' });
+    expect(group).toHaveClass('warden-login-method');
+    expect(within(group).getAllByRole('button')).toHaveLength(2);
+
+    // jsdom does no layout, so the rule itself is checked: the switch stretches across the card and the options
+    // share it equally, at every breakpoint (no media query overrides it).
+    const css = readFileSync(resolve(dirname(fileURLToPath(import.meta.url)), '../warden.css'), 'utf8');
+    const rule = css.match(/\.warden-login-method \{([^}]*)\}/)[1];
+    expect(rule).toMatch(/align-self: stretch/);
+    expect(rule).toMatch(/width: 100%/);
+    expect(css).toMatch(/\.warden-login-method \.segmented-option \{[^}]*flex: 1 1 0/);
+    expect(css.match(/warden-login-method/g)).toHaveLength(2);
   });
 
   it('sends a signed-out visitor from a deep link back to login', async () => {
