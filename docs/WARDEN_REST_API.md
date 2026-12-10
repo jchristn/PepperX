@@ -1145,7 +1145,7 @@ Every bucket in the range is returned, empty ones as zeros. The example shows th
 
 The registry of the tenant's frontend containers and their backend names. Creating and deleting containers happens
 on the data plane (`PUT` and `DELETE /v1.0/containers/...` on the REST port, S3 `CreateBucket` and `DeleteBucket`,
-or a first write after RESP `SELECT`); these routes read the registry and do what only an operator should.
+or a RESP `SELECT` of an index or name the tenant has not used); these routes read the registry and do what only an operator should.
 
 | Route | Needs | Answers |
 |---|---|---|

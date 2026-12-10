@@ -493,8 +493,8 @@ only freed by deletes and expiry, so retries succeed only once something else re
 
 ## Through Warden
 
-PepperX.Warden (see `WARDEN_PLAN.md`) puts authentication and tenants in front of the S3 surface. Through
-Warden's S3 port, the static credentials and anonymous access above no longer apply:
+PepperX.Warden ([`WARDEN.md`](WARDEN.md)) puts authentication and tenants in front of the S3 surface. Through
+Warden's S3 port (8001 by default), the static credentials and anonymous access above no longer apply:
 
 - **Every request is signed** with AWS Signature Version 4 (`AWS4-HMAC-SHA256`), either in the
   `Authorization` header or as a presigned URL, using a Warden credential's access key and secret key. The
@@ -510,7 +510,7 @@ Warden's S3 port, the static credentials and anonymous access above no longer ap
   `X-Amz-Expires` seconds later, at most 7 days; after that they get `403 AccessDenied` ("Request has
   expired").
 - **Streaming uploads** (`STREAMING-AWS4-HMAC-SHA256-PAYLOAD`, what the SDKs send by default) are checked by
-  their seed signature. The per-chunk signatures are not verified (Q11). Every `x-amz-*` header must be
+  their seed signature. The per-chunk signatures are not verified. Every `x-amz-*` header must be
   signed.
 - **Failures do not say why.** A wrong secret, an unknown access key, and a disabled credential, owner, or
   tenant all get `403 AccessDenied` with the message "Authentication failed." Repeated failures from one
