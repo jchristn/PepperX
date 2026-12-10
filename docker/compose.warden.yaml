@@ -225,6 +225,46 @@ services:
       - pepperx-warden
 
   # ---------------------------------------------------------------------------------------------------
+  # Benchmark (the "bench" profile, WARDEN_PLAN.md W19; bench/warden.sh starts and removes these). A
+  # vanilla Switchboard in front of the same nodes, configured as compose.yaml's (warden/bench/sb.json,
+  # its configuration in memory), for the "today's stack" arm, and the harness that runs
+  # Test.Performance --mode warden on the compose network. Neither publishes a port.
+  # ---------------------------------------------------------------------------------------------------
+
+  bench-switchboard:
+    profiles: ["bench"]
+    image: ${SWITCHBOARD_IMAGE:-jchristn77/switchboard}:${SWITCHBOARD_VERSION:-v7.0.0}
+    container_name: ${WARDEN_PROJECT_NAME:-pepperx-warden}-bench-switchboard
+    depends_on:
+      node:
+        condition: service_healthy
+    volumes:
+      - ./warden/bench/sb.json:/app/sb.json:ro
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fsk \"$$(cat /tmp/switchboard-health-url 2>/dev/null || echo http://127.0.0.1:9000/_sb/health)\" || exit 1"]
+      interval: 5s
+      timeout: 5s
+      retries: 2
+    networks:
+      - pepperx-warden
+
+  bench-harness:
+    profiles: ["bench"]
+    image: mcr.microsoft.com/dotnet/sdk:10.0
+    working_dir: /work
+    environment:
+      DOTNET_CLI_TELEMETRY_OPTOUT: "1"
+      DOTNET_NOLOGO: "1"
+    volumes:
+      - ../src:/repo/src:ro
+      - ../bench/results:/results
+      - bench-nuget:/root/.nuget/packages
+      - bench-build:/work
+    entrypoint: ["/bin/bash", "-c"]
+    networks:
+      - pepperx-warden
+
+  # ---------------------------------------------------------------------------------------------------
   # Observability (the "telemetry" profile), pinned to the versions compose.yaml uses. The nodes, the
   # Warden replicas, and the edge push OTLP to the collector, which feeds metrics to Prometheus, traces
   # to Tempo, and logs to Loki. Grafana is served through the edge on 3001 with the PepperX.Warden,
@@ -351,6 +391,8 @@ volumes:
   tempo-data:
   loki-data:
   grafana-data:
+  bench-nuget:
+  bench-build:
 
 networks:
   pepperx-warden:

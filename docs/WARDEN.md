@@ -32,6 +32,7 @@ Warden is optional. PepperX alone, and PepperX behind a vanilla Switchboard (`do
 - [Authentication](#authentication)
 - [Accounting](#accounting)
 - [High availability](#high-availability)
+- [Performance](#performance)
 - [Configuration](#configuration)
 - [Running Warden locally](#running-warden-locally)
 - [See also](#see-also)
@@ -604,6 +605,59 @@ restart a whole stack one container at a time.
 
 The failover drills (stopping a node, a Warden replica, the shared state node, and PostgreSQL under load, W14.7) have
 not been run yet.
+
+---
+
+## Performance
+
+What Warden costs, measured with `bench/warden.sh` (W19) on the Docker stack: the same workloads sent to one
+PepperX node (`direct`), a vanilla Switchboard in front of both nodes (`switchboard`, today's stack), one Warden
+replica (`warden`), and the whole stack through the edge (`edge`). The Warden arms authenticate every HTTP request
+with an access key and secret key, and RESP once per connection with `AUTH`. Sixteen closed-loop workers, 10
+seconds measured after 3 seconds of warmup, three runs per arm in rotating order, the median run by throughput.
+The full results, with commit, image digests, and host, are in
+`bench/results/warden-0b7f9c3+dirty-20261210T033322Z.json`; the method is in [bench/README.md](../bench/README.md).
+
+Docker Desktop on an Apple silicon Mac (18 CPUs, 7.7 GiB for the VM), nodes in Durable mode on PostgreSQL 17,
+Switchboard 7.2.0 at the edge and 7.2.1 inside Warden.
+
+| Workload | `switchboard` ops/s | `warden` ops/s | `warden` / `switchboard` | p50 added by Warden | `edge` ops/s |
+|---|---:|---:|---:|---:|---:|
+| REST GET, 1 KiB | 6,233 | 1,081 | 17% | +11.7 ms | 972 |
+| REST PUT, 1 KiB | 687 | 596 | 87% | +7.2 ms | 557 |
+| S3 GetObject, 1 KiB | 3,223 | 878 | 27% | +13.9 ms | 739 |
+| RESP GET | 9,353 | 8,944 | 96% | +0.11 ms | 8,168 |
+| RESP GET, 16-deep pipeline | 17,176 | 15,501 | 90% | +1.3 ms | 15,448 |
+| RESP connect, `AUTH`, `PING` | 3,257 | 1,113 | 34% | +5.0 ms | 948 |
+| S3 256 MiB PUT and GET | 372 MiB/s | 364 MiB/s | 98% | | 326 MiB/s |
+
+Against the hypotheses written before the first run:
+
+| Hypothesis | Result |
+|---|---|
+| REST small-object p50 within 1 ms of `switchboard` | Missed: +11.7 ms, and a sixth of the throughput |
+| S3 large-object throughput within 10 percent | Met: 98% (the edge's second hop: 88%) |
+| RESP pipelined throughput at least 70 percent | Met: 90% |
+| Authorization cache hit rate above 99 percent at steady state | Met: 42,893 hits and no misses in two minutes of REST load (`warden_cache_events_total{cache="authorization"}`) |
+
+Where the REST and S3 time goes. Under this load Warden's `authenticate` stage averages 12.6 ms
+(`warden_request_duration_seconds{stage="authenticate"}`); authorization, classification, and rewriting together
+stay under 0.03 ms. Authenticating an access key reads two failed-sign-in counters (the client address and the
+key) from the shared state container on a node, then the credential, its owner, and the tenant from Warden's
+database, and every request writes a request history row. The same requests with a bearer token run about 2.4
+times faster. The first round found the shared state store sending every command over one connection behind a
+lock; it now keeps a pool (this table is after that fix: before it, the stack reached 733 REST GETs a second with
+22 ms in `authenticate`). Caching an authenticated key between requests, and checking the failed-sign-in counters
+without a round trip on every success, are the follow-ups that would close the gap; both change when a revoked key
+or a new failure takes effect, so they are design decisions, not done here. RESP pays the authentication once per
+connection, which is why its overhead is small; a client that reconnects for every command pays it every time
+(`resp-connect-auth`).
+
+Caveats. In some runs the `direct` arm drove PostgreSQL past its 100 connections (`53300: sorry, too many clients
+already`, surfacing as 500s from the node) and the connect-heavy arms ran the harness out of ephemeral ports; the
+median runs above carry at most 160 such errors out of 74,788 operations. The S3 object is 256 MiB rather than
+W19's 1 GiB, to fit the 7.7 GiB VM. W19.4, a CI regression gate, is not done: the repository's benchmark gate runs
+in-process, and these numbers come from a Docker stack with four containers per arm.
 
 ---
 
