@@ -211,6 +211,12 @@ services:
       # The addresses the browser uses: the edge's management port and its REST data port.
       WARDEN_MANAGEMENT_URL: "${WARDEN_DASHBOARD_MANAGEMENT_URL:-http://127.0.0.1:9000}"
       WARDEN_DATA_URL: "${WARDEN_DASHBOARD_DATA_URL:-http://127.0.0.1:8000}"
+    healthcheck:
+      # nginx answers /health itself.
+      test: ["CMD", "curl", "--fail", "--silent", "http://127.0.0.1:80/health"]
+      interval: 5s
+      timeout: 5s
+      retries: 2
     networks:
       - pepperx-warden
 
