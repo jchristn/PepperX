@@ -131,7 +131,7 @@ def test_health_ready_openapi(s: Session) -> None:
     health = client.health()
     assert health.status and health.product == "PepperX.Warden"
     ready = client.ready()
-    assert ready.ready and not ready.draining and {c.name for c in ready.checks} >= {"database"}
+    assert ready.ready and not ready.draining and {c.name for c in ready.checks} >= {"database"}, ready
     assert "/v1.0/tenants" in client.open_api()["paths"]
 
 

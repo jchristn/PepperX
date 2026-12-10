@@ -266,6 +266,12 @@ All notable changes to PepperX are documented here. The format follows
 
 - **PepperX.Warden readiness** reports ready only when the embedded Switchboard sees a healthy node on every
   enabled surface, so the first forwarded requests no longer fail with "no origin servers available".
+- **PepperX.Warden readiness during startup.** The management API starts before the data plane, and
+  `/v1.0/api/ready` used to answer `200` in between (the `proxy` check passed with "data plane not running" and the
+  `dataplane` check was not registered yet), then `503` until Switchboard saw the node. The `proxy` check now fails
+  with "data plane not started yet" while a configured data plane is not running, and the `dataplane` check is
+  registered before Switchboard starts, so readiness goes from `503` to `200` once and stays there. The Python
+  SDK's test harness waits for that answer, with a ready `dataplane` check, instead of a probe that passed early.
 - **PepperX.Warden CORS.** Answers Warden builds on the REST, MCP over HTTP, and S3 ports, and their preflights,
   follow `Management.CorsOrigins`; a node's own `Access-Control-*` headers are replaced on forwarded responses;
   `/openapi.json` carries one `Access-Control-Allow-Origin`.

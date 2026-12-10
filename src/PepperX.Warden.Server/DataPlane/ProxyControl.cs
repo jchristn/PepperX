@@ -67,6 +67,23 @@ namespace PepperX.Warden.Server.DataPlane
         /// </summary>
         public static readonly TimeSpan StaleAfter = TimeSpan.FromMinutes(10);
 
+        /// <summary>
+        /// Whether this replica starts a data plane. While it is expected but not running yet (the management API
+        /// starts first), the check reports not ready, so readiness never answers <c>200</c> before the data plane
+        /// listens. Default false.
+        /// </summary>
+        public bool DataPlaneExpected
+        {
+            get
+            {
+                return Volatile.Read(ref _DataPlaneExpected);
+            }
+            set
+            {
+                Volatile.Write(ref _DataPlaneExpected, value);
+            }
+        }
+
         /// <inheritdoc />
         public string Name
         {
@@ -93,6 +110,7 @@ namespace PepperX.Warden.Server.DataPlane
         private readonly IDisposable? _Subscription;
         private readonly SemaphoreSlim _SyncGate = new SemaphoreSlim(1, 1);
         private int _Disposed = 0;
+        private bool _DataPlaneExpected = false;
 
         /// <summary>
         /// Instantiate and, with a shared store, subscribe to <see cref="Channel"/>.
@@ -366,7 +384,12 @@ namespace PepperX.Warden.Server.DataPlane
         public Task<ReadinessCheckResult> CheckAsync(CancellationToken token)
         {
             SwitchboardDaemon? daemon = _Host()?.Daemon;
-            if (daemon == null) return Task.FromResult(new ReadinessCheckResult(Name, true, "data plane not running"));
+            if (daemon == null)
+            {
+                if (DataPlaneExpected) return Task.FromResult(new ReadinessCheckResult(Name, false, "data plane not started yet"));
+                return Task.FromResult(new ReadinessCheckResult(Name, true, "data plane not running"));
+            }
+
             List<ProxyNode> nodes = BuildNodes(daemon, null);
             int inRotation = 0;
             List<string> down = new List<string>();
