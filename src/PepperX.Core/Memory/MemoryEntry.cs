@@ -342,12 +342,14 @@ namespace PepperX.Core.Memory
 
         internal void SetLruClock(uint clock)
         {
-            _LruClock = clock;
+            // Readers of a hot key touch it from every core; storing an unchanged clock would still take the entry's
+            // cache line away from the other cores.
+            if (_LruClock != clock) _LruClock = clock;
         }
 
         internal void SetLfuState(uint state)
         {
-            _LfuState = state;
+            if (_LfuState != state) _LfuState = state;
         }
 
         internal void SetChargedValueBytes(long bytes)

@@ -15,6 +15,7 @@ namespace Test.Shared.Suites
     /// may bring its critical section; the stripe's holder runs the queued sections at the head of the writer queue
     /// before releasing (flat combining), up to a budget, stopping at a writer without one and while readers wait.
     /// <c>INCR</c> and its family use it, so a hot counter's increments run back to back on one thread and stay exact.
+    /// Statistics that every core updates on every read are striped and stay exact.
     /// </summary>
     public static class MemoryHotKeyWriteSuite
     {
@@ -208,7 +209,38 @@ namespace Test.Shared.Suites
                 }
             }));
 
-            return new TestSuiteDescriptor(Suite, "Memory hot-key writes (T-HKW)", cases);
+            cases.Add(Case("T-HKW-06", "Statistics counted from every core stay exact: keyspace hits and misses under concurrent GETs, then reset", async ct =>
+            {
+                using (MemoryStore store = TestTarget.NewStore())
+                using (EngineHarness h = new EngineHarness(store))
+                {
+                    await h.OkAsync("SET", "hot", "v").ConfigureAwait(false);
+                    store.Statistics.Reset();
+                    const int readers = 8;
+                    const int perReader = 2000;
+                    List<Task> tasks = new List<Task>();
+                    for (int r = 0; r < readers; r++)
+                    {
+                        tasks.Add(Task.Run(async () =>
+                        {
+                            for (int i = 0; i < perReader; i++)
+                            {
+                                await h.RunAsync(h.Context, ct, "GET", "hot").ConfigureAwait(false);
+                                await h.RunAsync(h.Context, ct, "GET", "missing").ConfigureAwait(false);
+                            }
+                        }, ct));
+                    }
+
+                    await Task.WhenAll(tasks).WaitAsync(TimeSpan.FromSeconds(120), ct).ConfigureAwait(false);
+                    Check.Equal((long)readers * perReader, store.Statistics.KeyspaceHits, "every hit counted");
+                    Check.Equal((long)readers * perReader, store.Statistics.KeyspaceMisses, "every miss counted");
+                    store.Statistics.Reset();
+                    Check.Equal(0L, store.Statistics.KeyspaceHits, "hits reset");
+                    Check.Equal(0L, store.Statistics.KeyspaceMisses, "misses reset");
+                }
+            }));
+
+            return new TestSuiteDescriptor(Suite, "Memory hot-key paths (T-HKW)", cases);
         }
 
         #region Helpers
