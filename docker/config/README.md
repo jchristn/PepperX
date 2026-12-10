@@ -23,7 +23,7 @@ Edit the file and restart the nodes, one at a time so the cluster stays up:
 
 ```bash
 cd docker
-SB=http://localhost:9000 ./switchboard/rolling-restart.sh
+SB=http://127.0.0.1:9000 ./switchboard/rolling-restart.sh
 ```
 
 Settings are read once at startup. The dashboard's Settings page can edit a curated subset (log

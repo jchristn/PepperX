@@ -137,7 +137,7 @@ services:
       # Development keys from .env. Both are base64 of 32 bytes that spell out "not for production".
       PEPPERX_WARDEN_AUTH_TOKEN_KEY: "${WARDEN_TOKEN_KEY:-ZGV2LXRva2VuLWtleS1ub3QtZm9yLXByb2R1Y3Rpb24=}"
       PEPPERX_WARDEN_AUTH_SECRET_KEY: "${WARDEN_SECRET_KEY:-ZGV2LXNlY3JldGtleS1ub3QtZm9yLXByb2R1Y3Rpb24=}"
-      # Bootstrap administrator API key (AUTHENTICATION.md); empty for none.
+      # Administrator API key (x-api-key on the management port; docs/WARDEN.md); empty for none.
       PEPPERX_WARDEN_ADMIN_API_KEY: "${WARDEN_ADMIN_API_KEY:-pepperx-warden-dev-admin-key-not-for-production}"
       # Where Warden sends OTLP metrics and traces. Empty turns export off.
       PEPPERX_WARDEN_OTLP_ENDPOINT: "${WARDEN_OTLP_ENDPOINT-http://otel-collector:4317}"
