@@ -39,8 +39,6 @@
 #   telemetry   otel-collector, Prometheus, Tempo, Loki, and Grafana, as in compose.yaml. Grafana adds a
 #               PepperX.Warden folder. Leave it out to send OTLP elsewhere (WARDEN_OTLP_ENDPOINT,
 #               PEPPERX_OTLP_ENDPOINT) or to run without telemetry.
-#   dashboard   the Warden dashboard. Its image does not exist until WARDEN_PLAN.md W16 ships, so the
-#               profile stays off and the edge's port 3000 answers 502 until then.
 
 name: ${WARDEN_PROJECT_NAME:-pepperx-warden}
 
@@ -200,10 +198,9 @@ services:
     networks:
       - pepperx-warden
 
-  # The Warden dashboard (WARDEN_PLAN.md W16), served through the edge on 3000. The image is built by
-  # build-warden-dashboard.sh, and the "dashboard" profile turns it on.
+  # The Warden dashboard, served through the edge on 3000. A static app: the browser calls Warden's
+  # management API (9000) and REST data port (8000) through the edge itself.
   warden-dashboard:
-    profiles: ["dashboard"]
     image: ${WARDEN_DASHBOARD_IMAGE:-jchristn77/pepperx-warden-dashboard}:${WARDEN_VERSION:-v0.2.0}
     container_name: ${WARDEN_PROJECT_NAME:-pepperx-warden}-dashboard
     restart: unless-stopped
@@ -211,6 +208,14 @@ services:
       # The addresses the browser uses: the edge's management port and its REST data port.
       WARDEN_MANAGEMENT_URL: "${WARDEN_DASHBOARD_MANAGEMENT_URL:-http://127.0.0.1:9000}"
       WARDEN_DATA_URL: "${WARDEN_DASHBOARD_DATA_URL:-http://127.0.0.1:8000}"
+      WARDEN_GRAFANA_URL: "http://127.0.0.1:${WARDEN_GRAFANA_PORT:-3001}"
+      WARDEN_EDGE_UI_URL: "http://127.0.0.1:${WARDEN_EDGE_UI_PORT:-3002}"
+    healthcheck:
+      # nginx answers /health itself.
+      test: ["CMD", "curl", "--fail", "--silent", "http://127.0.0.1:80/health"]
+      interval: 5s
+      timeout: 5s
+      retries: 2
     networks:
       - pepperx-warden
 

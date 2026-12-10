@@ -9,12 +9,18 @@ PepperX. Exits 0 when every check passes and 1 on any mismatch.
     python3 tests/redis-py/interop.py --port 6379
     python3 tests/redis-py/interop.py --port 6391 --db 13      # the reference Redis of docker/compose.test.yaml
 
+Through PepperX.Warden, authenticate with a credential: AUTH <access key> <secret key>. The secret comes from the
+environment, never the command line:
+
+    PEPPERX_RESP_USER=<access key> PEPPERX_RESP_PASSWORD=<secret key> python3 tests/redis-py/interop.py --port 6379
+
 Every key starts with a fresh random prefix and is deleted at the end; the script never runs FLUSHDB, FLUSHALL, or
 CONFIG SET. Families the server does not implement yet (it answers "unknown command") are reported as SKIP and do
 not fail the run unless --strict is given.
 """
 
 import argparse
+import os
 import sys
 import time
 import traceback
@@ -28,6 +34,14 @@ try:
 except ImportError as exc:  # pragma: no cover
     print("redis-py 6 or later is required: python3 -m pip install 'redis>=6' (" + str(exc) + ")", file=sys.stderr)
     sys.exit(2)
+
+
+def auth():
+    """AUTH arguments from PEPPERX_RESP_USER and PEPPERX_RESP_PASSWORD (for PepperX.Warden); none when unset."""
+    password = os.environ.get("PEPPERX_RESP_PASSWORD")
+    if not password:
+        return {}
+    return {"username": os.environ.get("PEPPERX_RESP_USER") or None, "password": password}
 
 
 class Mismatch(Exception):
@@ -74,9 +88,9 @@ class Run:
         self.index = None
         self.search_client = None
         self.r = redis.Redis(host=args.host, port=args.port, db=args.db, protocol=protocol, decode_responses=True,
-                             socket_timeout=30)
+                             socket_timeout=30, **auth())
         self.raw = redis.Redis(host=args.host, port=args.port, db=args.db, protocol=protocol, decode_responses=False,
-                               socket_timeout=30)
+                               socket_timeout=30, **auth())
 
     def k(self, name):
         # Each family has its own keys, so one family's leftovers never meet another's commands.
@@ -428,7 +442,7 @@ class Run:
     def search(self):
         # Redis creates indexes in database 0 only, so the Query Engine check always uses database 0.
         r = redis.Redis(host=self.args.host, port=self.args.port, db=0, protocol=self.protocol, decode_responses=True,
-                        socket_timeout=30)
+                        socket_timeout=30, **auth())
         k = self.k
         self.index = k("idx")
         idx = r.ft(self.index)

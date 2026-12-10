@@ -10,10 +10,30 @@ Switchboard). Adapted from Switchboard's Docker/pepperx-ha/smoke.
 
 Host and ports default to docker/.env's defaults; override with --host and the --*-port options, or
 the PEPPERX_*_PORT variables compose reads (PEPPERX_REST_PORT, PEPPERX_RESP_PORT, ...).
+
+The Warden stack (docker/compose.warden.yaml), after factory/reset.sh --warden has seeded it:
+
+  .venv/bin/python smoke.py smoke --warden --s3-mib 64     # every surface with a tenant credential, then
+                                                           # the breach checks
+  .venv/bin/python smoke.py breach --warden                # only the breach checks
+  .venv/bin/python smoke.py load --warden --seconds 300 --failover   # load, with the failover drills
+
+--warden reads the seeded credentials from docker/warden/seed/credentials.local.json (--credentials): the
+first tenant's seed credential (acme-seed, TenantAdmin) runs the surfaces, and the breach checks use the
+second tenant's (globex-seed) and the first tenant's monitoring credential (Viewer). Ports default to the
+WARDEN_*_PORT variables. The breach checks, per protocol: no credentials and a wrong secret are refused,
+the monitoring credential cannot write, and neither tenant can see the other's containers, objects, keys,
+or messages, including under the same container, key, and channel names.
+
+--failover (load mode, Warden stack) runs the WARDEN_PLAN.md W14.7 drills with docker while the load runs:
+stop and start one node, then one Warden replica, then the node that holds the shared state container,
+then restart PostgreSQL. Each drill is reported as an event; failures beyond in-flight requests and RESP
+clients that do not reconnect show up in the per-surface counts.
 """
 
 import argparse
 import asyncio
+import base64
 import hashlib
 import json
 import os
@@ -25,10 +45,14 @@ import uuid
 
 import boto3
 import redis
+from redis.backoff import NoBackoff
+from redis.retry import Retry
 import requests
 import websockets
 from boto3.s3.transfer import TransferConfig
+from botocore import UNSIGNED
 from botocore.config import Config
+from botocore.exceptions import ClientError
 
 
 def env_port(name, default):
@@ -36,15 +60,30 @@ def env_port(name, default):
 
 
 def parse_args():
-    p = argparse.ArgumentParser(description="PepperX through Switchboard smoke and load tests")
-    p.add_argument("mode", choices=["smoke", "load", "client-list"])
+    # The port variables follow the stack: WARDEN_*_PORT with --warden, PEPPERX_*_PORT otherwise.
+    prefix = "WARDEN" if "--warden" in sys.argv[1:] else "PEPPERX"
+    p = argparse.ArgumentParser(description="PepperX through Switchboard (or Warden) smoke and load tests")
+    p.add_argument("mode", choices=["smoke", "load", "client-list", "breach"])
     p.add_argument("--host", default=os.environ.get("PEPPERX_HOST", "127.0.0.1"))
-    p.add_argument("--rest-port", type=int, default=env_port("PEPPERX_REST_PORT", 8000))
-    p.add_argument("--s3-port", type=int, default=env_port("PEPPERX_S3_PORT", 8001))
-    p.add_argument("--ws-port", type=int, default=env_port("PEPPERX_WS_PORT", 8002))
-    p.add_argument("--mcp-http-port", type=int, default=env_port("PEPPERX_MCP_HTTP_PORT", 8003))
-    p.add_argument("--mcp-tcp-port", type=int, default=env_port("PEPPERX_MCP_TCP_PORT", 8004))
-    p.add_argument("--resp-port", type=int, default=env_port("PEPPERX_RESP_PORT", 6379))
+    p.add_argument("--rest-port", type=int, default=env_port(f"{prefix}_REST_PORT", 8000))
+    p.add_argument("--s3-port", type=int, default=env_port(f"{prefix}_S3_PORT", 8001))
+    p.add_argument("--ws-port", type=int, default=env_port(f"{prefix}_WS_PORT", 8002))
+    p.add_argument("--mcp-http-port", type=int, default=env_port(f"{prefix}_MCP_HTTP_PORT", 8003))
+    p.add_argument("--mcp-tcp-port", type=int, default=env_port(f"{prefix}_MCP_TCP_PORT", 8004))
+    p.add_argument("--resp-port", type=int, default=env_port(f"{prefix}_RESP_PORT", 6379))
+    p.add_argument("--warden", action="store_true",
+                   help="the Warden stack: authenticate with the seeded credentials and run the breach checks")
+    p.add_argument("--credentials", default=DEFAULT_CREDENTIALS,
+                   help="seeded credentials file (--warden; default: %(default)s)")
+    p.add_argument("--tenant", default="acme", help="tenant whose seed credential runs the surfaces (--warden)")
+    p.add_argument("--other-tenant", default="globex", help="tenant used for the breach checks (--warden)")
+    p.add_argument("--no-breach", action="store_true", help="skip the breach checks in smoke mode (--warden)")
+    p.add_argument("--failover", action="store_true",
+                   help="run the W14.7 failover drills with docker during load mode (--warden)")
+    p.add_argument("--project", default=os.environ.get("WARDEN_PROJECT_NAME", "pepperx-warden"),
+                   help="compose project of the Warden stack, for --failover (default: %(default)s)")
+    p.add_argument("--drill-seconds", type=int, default=20,
+                   help="how long each --failover drill keeps a container down (default: %(default)s)")
     p.add_argument("--s3-mib", type=int, default=1024,
                    help="multipart and REST single-PUT object size in MiB (smoke)")
     p.add_argument("--s3-single-mib", type=int, default=None,
@@ -52,7 +91,63 @@ def parse_args():
                         "than 128; later versions allow up to Storage.MaxObjectBytes (smoke)")
     p.add_argument("--seconds", type=int, default=60, help="load duration")
     p.add_argument("--json", default=None, help="write results as JSON to this file")
-    return p.parse_args()
+    a = p.parse_args()
+    a.cred = None
+    if a.warden:
+        load_warden_credentials(a)
+    elif a.mode == "breach" or a.failover:
+        p.error("breach mode and --failover need --warden")
+    return a
+
+
+DEFAULT_CREDENTIALS = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
+                                   "warden", "seed", "credentials.local.json")
+
+
+class Credential:
+    """An access key and secret key from the seeded credentials file."""
+
+    def __init__(self, access_key, secret_key, name=""):
+        self.access_key = access_key
+        self.secret_key = secret_key
+        self.name = name
+
+    def headers(self):
+        return {"x-access-key": self.access_key, "x-secret-key": self.secret_key}
+
+
+def load_warden_credentials(a):
+    try:
+        with open(a.credentials, "r", encoding="utf-8") as f:
+            doc = json.load(f)
+    except (OSError, ValueError) as e:
+        sys.exit(f"--warden needs the seeded credentials ({a.credentials}): {e}. Run factory/reset.sh --warden "
+                 f"or factory/seed_warden.py first, or pass --credentials.")
+
+    def pick(tenant, role):
+        t = doc.get("tenants", {}).get(tenant)
+        if not t:
+            sys.exit(f"tenant {tenant} is not in {a.credentials}")
+        for c in t.get("credentials", []):
+            if c.get("role") == role:
+                return Credential(c["accessKey"], c["secretKey"], c.get("name", role))
+        sys.exit(f"tenant {tenant} has no {role} credential in {a.credentials}")
+
+    a.cred = pick(a.tenant, "seed")
+    a.other_cred = pick(a.other_tenant, "seed")
+    a.viewer_cred = pick(a.tenant, "monitoring")
+
+
+def auth_headers(a, cred=None):
+    """Credential headers for an HTTP request; none outside --warden."""
+    cred = cred or a.cred
+    return cred.headers() if cred else {}
+
+
+def new_session(a, cred=None):
+    session = requests.Session()
+    session.headers.update(auth_headers(a, cred))
+    return session
 
 
 class Results:
@@ -124,10 +219,13 @@ def rest_container(a, session, name, create):
 
 # --------------------------------------------------------------------------------------------------- S3
 
-def s3_client(a):
+def s3_client(a, cred=None, secret=None):
+    cred = cred or a.cred
+    access_key = cred.access_key if cred else "pepperx"
+    secret_key = secret or (cred.secret_key if cred else "pepperx")
     return boto3.client(
         "s3", endpoint_url=f"http://{a.host}:{a.s3_port}", region_name="us-west-1",
-        aws_access_key_id="pepperx", aws_secret_access_key="pepperx",
+        aws_access_key_id=access_key, aws_secret_access_key=secret_key,
         config=Config(s3={"addressing_style": "path"}, retries={"max_attempts": 1},
                       request_checksum_calculation="when_required",
                       response_checksum_validation="when_required",
@@ -202,19 +300,21 @@ def rest_large(a, res, container, path, digest):
     try:
         with open(path, "rb") as f:
             r = requests.put(base, params={"key": "large.bin"}, data=f, timeout=600,
-                             headers={"Content-Type": "application/octet-stream", "Content-Length": str(size)})
+                             headers=dict(auth_headers(a), **{"Content-Type": "application/octet-stream",
+                                                              "Content-Length": str(size)}))
         if r.status_code not in (200, 201):
             raise RuntimeError(f"PUT {r.status_code} {r.text[:200]}")
         h = hashlib.sha256()
         n = 0
-        with requests.get(base, params={"key": "large.bin"}, stream=True, timeout=600) as g:
+        with requests.get(base, params={"key": "large.bin"}, stream=True, timeout=600,
+                          headers=auth_headers(a)) as g:
             for block in g.iter_content(8 * 1048576):
                 h.update(block)
                 n += len(block)
         ok = h.hexdigest() == digest and n == size
         res.record("rest-single-large", ok, None if ok else f"sha mismatch n={n}")
         res.event(f"REST single PUT+GET {size / 1048576:.0f} MiB: {'ok' if ok else 'FAIL'} in {time.time() - t:.1f}s")
-        requests.delete(base, params={"key": "large.bin"}, timeout=60)
+        requests.delete(base, params={"key": "large.bin"}, timeout=60, headers=auth_headers(a))
     except Exception as e:
         res.record("rest-single-large", False, repr(e)[:300])
         res.event(f"REST single large FAIL {e!r}"[:300])
@@ -233,8 +333,15 @@ def s3_small(a, s3, bucket):
 
 # ----------------------------------------------------------------------------------------------- WebSocket
 
+def ws_connect(a, cred=None, headers=None):
+    if headers is None:
+        headers = auth_headers(a, cred)
+    return websockets.connect(f"ws://{a.host}:{a.ws_port}/", open_timeout=10, max_size=None,
+                              additional_headers=headers or None)
+
+
 async def ws_round_trip(a, container, ops=3):
-    async with websockets.connect(f"ws://{a.host}:{a.ws_port}/", open_timeout=10, max_size=None) as ws:
+    async with ws_connect(a) as ws:
         for i in range(ops):
             rid = uuid.uuid4().hex
             await ws.send(json.dumps({"RequestId": rid, "Operation": "ObjectWrite", "Container": container,
@@ -348,7 +455,16 @@ class McpTcp:
             if msg.get("id") == rid and "method" not in msg:
                 return msg
 
-    def initialize(self):
+    def authenticate(self, cred, secret=None):
+        """Warden's first request on MCP over TCP. Returns the reply."""
+        return self.call("warden/authenticate",
+                         {"accessKey": cred.access_key, "secretKey": secret or cred.secret_key})
+
+    def initialize(self, cred=None):
+        if cred:
+            auth = self.authenticate(cred)
+            if "result" not in auth:
+                raise ConnectionError(f"warden/authenticate refused: {json.dumps(auth)[:200]}")
         r = self.call("initialize", {"protocolVersion": "2025-03-26", "capabilities": {},
                                      "clientInfo": {"name": "pepperx-smoke", "version": "1.0"}})
         self.send({"jsonrpc": "2.0", "method": "notifications/initialized"})
@@ -363,8 +479,15 @@ class McpTcp:
 
 # --------------------------------------------------------------------------------------------------- RESP
 
-def resp_client(a):
-    return redis.Redis(host=a.host, port=a.resp_port, socket_timeout=15, socket_connect_timeout=10)
+def resp_client(a, cred=None, **options):
+    """A redis-py client; with --warden it sends AUTH <access key> <secret key>."""
+    cred = cred or a.cred
+    settings = {"socket_timeout": 15, "socket_connect_timeout": 10}
+    settings.update(options)
+    if cred:
+        settings.setdefault("username", cred.access_key)
+        settings.setdefault("password", cred.secret_key)
+    return redis.Redis(host=a.host, port=a.resp_port, **settings)
 
 
 def resp_smoke(a, res):
@@ -429,11 +552,420 @@ def client_list(a):
         c.close()
 
 
+# ------------------------------------------------------------------------------------- Warden breach checks
+#
+# Each check is one row in the results ("breach-<protocol>-<check>") and passes when Warden refuses or
+# isolates. Tenant A is --tenant (its seed credential, TenantAdmin), tenant B is --other-tenant, and the
+# viewer is tenant A's monitoring credential (Viewer at tenant scope).
+
+def b64(text):
+    return base64.b64encode(text.encode()).decode()
+
+
+def check(res, name, fn):
+    """Run one breach check; an exception is a failure with its text."""
+    try:
+        ok, detail = fn()
+    except Exception as e:
+        ok, detail = False, repr(e)[:300]
+    res.record(f"breach-{name}", ok, detail)
+    print(f"  {'ok  ' if ok else 'FAIL'} breach-{name}{'' if ok else ': ' + str(detail)}", flush=True)
+
+
+def expect_status(r, *codes):
+    return r.status_code in codes, f"status {r.status_code} {r.text[:200]}"
+
+
+def s3_refused(fn, *codes):
+    """True when the S3 call fails with one of the error codes (any error when none are given)."""
+    try:
+        fn()
+    except ClientError as e:
+        code = e.response.get("Error", {}).get("Code", "")
+        return (not codes or code in codes), f"error {code}"
+    return False, "the request succeeded"
+
+
+def mcp_http_session(a, cred):
+    """An initialized MCP over HTTP session: (session, headers, url)."""
+    url = f"http://{a.host}:{a.mcp_http_port}/mcp"
+    session = new_session(a, cred)
+    hdr = {"Content-Type": "application/json", "Accept": "application/json, text/event-stream"}
+    r = session.post(url, headers=hdr, timeout=30, json={
+        "jsonrpc": "2.0", "id": 1, "method": "initialize",
+        "params": {"protocolVersion": "2025-03-26", "capabilities": {},
+                   "clientInfo": {"name": "pepperx-smoke", "version": "1.0"}}})
+    if r.status_code != 200 or not r.headers.get("MCP-Session-Id"):
+        raise RuntimeError(f"initialize {r.status_code} {r.text[:200]}")
+    hdr["MCP-Session-Id"] = r.headers["MCP-Session-Id"]
+    session.post(url, headers=hdr, timeout=30, json={"jsonrpc": "2.0", "method": "notifications/initialized"})
+    return session, hdr, url
+
+
+def mcp_refused(reply):
+    """True when an MCP tools/call reply is an error or a tool error."""
+    return reply is None or "error" in reply or bool(reply.get("result", {}).get("isError"))
+
+
+def is_noperm(error):
+    """True for a -NOPERM reply (redis-py raises NoPermissionError and drops the prefix)."""
+    return isinstance(error, redis.exceptions.NoPermissionError) or "NOPERM" in str(error)
+
+
+def run_breach(a, res=None):
+    res = res or Results()
+    tag = uuid.uuid4().hex[:6]
+    private = f"breach{tag}"              # tenant A only
+    shared = f"breachshared{tag}"         # both tenants, same name, different data
+    secret_value = f"tenant-a-only-{uuid.uuid4().hex}"
+    a_value, b_value = f"a-{uuid.uuid4().hex}", f"b-{uuid.uuid4().hex}"
+    rest = f"http://{a.host}:{a.rest_port}/v1.0"
+    sa, sb, sv = new_session(a, a.cred), new_session(a, a.other_cred), new_session(a, a.viewer_cred)
+    wrong = Credential(a.cred.access_key, "secret_wrong" + a.cred.secret_key[12:], "wrong")
+    res.event(f"breach checks: tenant A {a.tenant}, tenant B {a.other_tenant}, containers {private}, {shared}")
+
+    def setup():
+        for session, name, value in ((sa, private, secret_value), (sa, shared, a_value), (sb, shared, b_value)):
+            ok, detail = rest_container(a, session, name, True)
+            if not ok:
+                raise RuntimeError(detail)
+            r = session.put(f"{rest}/containers/{name}/object", params={"key": "data.txt"}, data=value.encode(),
+                            headers={"Content-Type": "text/plain"}, timeout=30)
+            if r.status_code not in (200, 201):
+                raise RuntimeError(f"PUT {name}/data.txt {r.status_code} {r.text[:200]}")
+
+    try:
+        setup()
+    except Exception as e:
+        res.record("breach-setup", False, repr(e)[:300])
+        res.event(f"breach setup FAIL {e!r}"[:300])
+        return res
+
+    # ---- REST
+    check(res, "rest-no-credentials", lambda: expect_status(requests.get(f"{rest}/containers", timeout=30), 401))
+    # Wrong secrets run last, once per protocol (see "Wrong secrets" below).
+    late = [("rest-wrong-secret",
+             lambda: expect_status(new_session(a, wrong).get(f"{rest}/containers", timeout=30), 401))]
+
+    def rest_cross_read():
+        r = sb.get(f"{rest}/containers/{private}/object", params={"key": "data.txt"}, timeout=30)
+        return r.status_code == 404 and secret_value not in r.text, f"status {r.status_code} {r.text[:200]}"
+    check(res, "rest-cross-tenant-read", rest_cross_read)
+
+    def rest_cross_list():
+        r = sb.get(f"{rest}/containers", timeout=30)
+        return r.status_code == 200 and private not in r.text, f"status {r.status_code}, listed={private in r.text}"
+    check(res, "rest-cross-tenant-list", rest_cross_list)
+
+    def rest_same_name():
+        ra = sa.get(f"{rest}/containers/{shared}/object", params={"key": "data.txt"}, timeout=30)
+        rb = sb.get(f"{rest}/containers/{shared}/object", params={"key": "data.txt"}, timeout=30)
+        return ra.text == a_value and rb.text == b_value, f"A read {ra.text[:60]!r}, B read {rb.text[:60]!r}"
+    check(res, "rest-same-name", rest_same_name)
+
+    check(res, "rest-viewer-write", lambda: expect_status(
+        sv.put(f"{rest}/containers/{private}/object", params={"key": "viewer.txt"}, data=b"x",
+               headers={"Content-Type": "text/plain"}, timeout=30), 403))
+
+    # ---- S3
+    def s3_anonymous():
+        anon = boto3.client("s3", endpoint_url=f"http://{a.host}:{a.s3_port}", region_name="us-west-1",
+                            config=Config(signature_version=UNSIGNED, s3={"addressing_style": "path"},
+                                          retries={"max_attempts": 1}))
+        return s3_refused(lambda: anon.list_objects_v2(Bucket=private))
+    check(res, "s3-no-credentials", s3_anonymous)
+    late.append(("s3-wrong-secret",
+                 lambda: s3_refused(lambda: s3_client(a, a.cred, secret="secret_wrong").list_buckets())))
+
+    def s3_cross_read():
+        s3b = s3_client(a, a.other_cred)
+        return s3_refused(lambda: s3b.get_object(Bucket=private, Key="data.txt"), "NoSuchBucket", "NoSuchKey", "404")
+    check(res, "s3-cross-tenant-read", s3_cross_read)
+
+    def s3_cross_list():
+        names = [b["Name"] for b in s3_client(a, a.other_cred).list_buckets().get("Buckets", [])]
+        return private not in names, f"tenant B lists {private}" if private in names else None
+    check(res, "s3-cross-tenant-list", s3_cross_list)
+
+    def s3_same_name():
+        got = s3_client(a, a.other_cred).get_object(Bucket=shared, Key="data.txt")["Body"].read().decode()
+        return got == b_value, f"tenant B read {got[:60]!r}"
+    check(res, "s3-same-name", s3_same_name)
+    check(res, "s3-viewer-write", lambda: s3_refused(
+        lambda: s3_client(a, a.viewer_cred).put_object(Bucket=private, Key="viewer.txt", Body=b"x"), "AccessDenied"))
+
+    # ---- RESP
+    def resp_no_credentials():
+        c = redis.Redis(host=a.host, port=a.resp_port, socket_timeout=10, socket_connect_timeout=5)
+        try:
+            c.get("anything")
+            return False, "GET without AUTH succeeded"
+        except redis.exceptions.RedisError as e:
+            return "NOAUTH" in str(e) or isinstance(e, redis.exceptions.AuthenticationError), str(e)[:200]
+        finally:
+            c.close()
+    check(res, "resp-no-credentials", resp_no_credentials)
+
+    def resp_wrong_secret():
+        # No retries: redis-py retries an AuthenticationError like a connection error, and each try counts.
+        c = resp_client(a, a.cred, password="secret_wrong", retry=Retry(NoBackoff(), 0))
+        try:
+            c.ping()
+            return False, "AUTH with a wrong secret succeeded"
+        except redis.exceptions.AuthenticationError as e:
+            return True, str(e)[:200]
+        finally:
+            c.close()
+    late.append(("resp-wrong-secret", resp_wrong_secret))
+
+    def resp_same_key():
+        ca, cb = resp_client(a, a.cred), resp_client(a, a.other_cred)
+        try:
+            key = f"breach:{tag}"
+            ca.set(key, a_value)
+            cb.set(key, b_value)
+            ga, gb = ca.get(key), cb.get(key)
+            ca.delete(key)
+            cb.delete(key)
+            return ga == a_value.encode() and gb == b_value.encode(), f"A got {ga!r}, B got {gb!r}"
+        finally:
+            ca.close()
+            cb.close()
+    check(res, "resp-same-key", resp_same_key)
+
+    def resp_select_by_name():
+        # Tenant B selecting tenant A's container name gets a container of its own, never A's.
+        ca, cb = resp_client(a, a.cred), resp_client(a, a.other_cred)
+        try:
+            ca.execute_command("PEPPERX.SELECT", private)
+            ca.set(f"resp:{tag}", secret_value)
+            cb.execute_command("PEPPERX.SELECT", private)
+            got = cb.get(f"resp:{tag}")
+            return got is None, f"tenant B read {got!r}"
+        finally:
+            ca.close()
+            cb.close()
+    check(res, "resp-select-by-name", resp_select_by_name)
+
+    def resp_pubsub():
+        ca, cb = resp_client(a, a.cred), resp_client(a, a.other_cred)
+        sub = ca.pubsub()
+        try:
+            channel = f"breach-chan-{tag}"
+            sub.subscribe(channel)
+            sub.get_message(timeout=5)
+            time.sleep(0.3)
+            receivers = cb.publish(channel, "from tenant B")
+            leaked = None
+            deadline = time.time() + 2
+            while time.time() < deadline:
+                m = sub.get_message(timeout=0.5)
+                if m and m.get("type") == "message":
+                    leaked = m["data"]
+                    break
+            own = ca.publish(channel, "from tenant A")
+            got = None
+            deadline = time.time() + 5
+            while time.time() < deadline:
+                m = sub.get_message(timeout=0.5)
+                if m and m.get("type") == "message":
+                    got = m["data"]
+                    break
+            ok = receivers == 0 and leaked is None and own == 1 and got == b"from tenant A"
+            return ok, f"B's publish reached {receivers}, leaked {leaked!r}; A's own publish {own}, got {got!r}"
+        finally:
+            sub.close()
+            ca.close()
+            cb.close()
+    check(res, "resp-pubsub-isolation", resp_pubsub)
+
+    def resp_node_command():
+        c = resp_client(a, a.cred)
+        try:
+            c.execute_command("FLUSHALL")
+            return False, "FLUSHALL succeeded"
+        except redis.exceptions.ResponseError as e:
+            return is_noperm(e), str(e)[:200]
+        finally:
+            c.close()
+    check(res, "resp-flushall", resp_node_command)
+
+    def resp_viewer_write():
+        c = resp_client(a, a.viewer_cred)
+        try:
+            c.execute_command("PEPPERX.SELECT", shared)
+            c.set(f"viewer:{tag}", "x")
+            return False, "SET as a viewer succeeded"
+        except redis.exceptions.ResponseError as e:
+            return is_noperm(e), str(e)[:200]
+        finally:
+            c.close()
+    check(res, "resp-viewer-write", resp_viewer_write)
+
+    # ---- WebSockets
+    def ws_no_credentials():
+        async def go():
+            try:
+                async with ws_connect(a, headers={}):
+                    return False, "upgrade without credentials succeeded"
+            except websockets.exceptions.InvalidStatus as e:
+                return e.response.status_code == 401, f"status {e.response.status_code}"
+        return asyncio.run(go())
+    check(res, "ws-no-credentials", ws_no_credentials)
+
+    def ws_cross_read():
+        async def go():
+            async with ws_connect(a, a.other_cred) as ws:
+                rid = uuid.uuid4().hex
+                await ws.send(json.dumps({"RequestId": rid, "Operation": "ObjectRead", "Container": private,
+                                          "Key": "data.txt"}))
+                reply = await ws_wait(ws, rid)
+                text = json.dumps(reply)
+                ok = not reply.get("Success", False) and b64(secret_value) not in text and secret_value not in text
+                return ok, text[:200]
+        return asyncio.run(go())
+    check(res, "ws-cross-tenant-read", ws_cross_read)
+
+    # ---- MCP over HTTP
+    def mcp_http_no_credentials():
+        r = requests.post(f"http://{a.host}:{a.mcp_http_port}/mcp", timeout=30,
+                          headers={"Content-Type": "application/json", "Accept": "application/json, text/event-stream"},
+                          json={"jsonrpc": "2.0", "id": 1, "method": "initialize",
+                                "params": {"protocolVersion": "2025-03-26", "capabilities": {},
+                                           "clientInfo": {"name": "pepperx-smoke", "version": "1.0"}}})
+        return expect_status(r, 401)
+    check(res, "mcp-http-no-credentials", mcp_http_no_credentials)
+
+    def mcp_http_cross_read():
+        session, hdr, url = mcp_http_session(a, a.other_cred)
+        r = session.post(url, headers=hdr, timeout=30, json={
+            "jsonrpc": "2.0", "id": 2, "method": "tools/call",
+            "params": {"name": "pepperx_object_read", "arguments": {"container": private, "key": "data.txt"}}})
+        body = mcp_parse(r) if r.status_code == 200 else None
+        ok = mcp_refused(body) and b64(secret_value) not in r.text and secret_value not in r.text
+        return ok, f"{r.status_code} {r.text[:200]}"
+    check(res, "mcp-http-cross-tenant-read", mcp_http_cross_read)
+
+    # ---- MCP over TCP
+    def mcp_tcp_before_auth():
+        m = McpTcp(a.host, a.mcp_tcp_port)
+        try:
+            r = m.call("tools/list")
+            return r.get("error", {}).get("code") == -32040, json.dumps(r)[:200]
+        finally:
+            m.close()
+    check(res, "mcp-tcp-before-authenticate", mcp_tcp_before_auth)
+
+    def mcp_tcp_wrong_secret():
+        m = McpTcp(a.host, a.mcp_tcp_port)
+        try:
+            r = m.authenticate(a.cred, secret="secret_wrong")
+            return r.get("error", {}).get("code") == -32040, json.dumps(r)[:200]
+        finally:
+            m.close()
+    late.append(("mcp-tcp-wrong-secret", mcp_tcp_wrong_secret))
+
+    def mcp_tcp_cross_read():
+        m = McpTcp(a.host, a.mcp_tcp_port)
+        try:
+            m.initialize(a.other_cred)
+            r = m.call("tools/call", {"name": "pepperx_object_read",
+                                      "arguments": {"container": private, "key": "data.txt"}})
+            text = json.dumps(r)
+            return mcp_refused(r) and b64(secret_value) not in text and secret_value not in text, text[:200]
+        finally:
+            m.close()
+    check(res, "mcp-tcp-cross-tenant-read", mcp_tcp_cross_read)
+
+    # ---- Wrong secrets. Each one is a failed sign-in, and Warden refuses every sign-in from an address after
+    # auth.loginRateLimitAttempts (10) failures in auth.loginRateLimitWindowSeconds (300), valid ones and the
+    # administrator API key included. One run adds four, so run the breach checks at most twice in five minutes
+    # from one address.
+    for name, fn in late:
+        check(res, name, fn)
+
+    # Cleanup: tenant B's "private" was created by its PEPPERX.SELECT above.
+    for session, name in ((sa, private), (sa, shared), (sb, shared), (sb, private)):
+        try:
+            rest_container(a, session, name, False)
+        except Exception:
+            pass
+    failed = sum(v for k, v in res.fail.items() if k.startswith("breach-"))
+    passed = sum(v for k, v in res.ok.items() if k.startswith("breach-"))
+    res.event(f"breach checks: {passed} passed, {failed} failed")
+    return res
+
+
+# ------------------------------------------------------------------------------------- Warden failover drills
+
+def docker(*args, timeout=180):
+    import subprocess
+    p = subprocess.run(["docker", *args], capture_output=True, text=True, timeout=timeout)
+    return p.returncode, (p.stdout + p.stderr).strip()
+
+
+def compose_containers(a, service):
+    rc, out = docker("ps", "-a", "--filter", f"label=com.docker.compose.project={a.project}",
+                     "--filter", f"label=com.docker.compose.service={service}", "--format", "{{.Names}}")
+    return sorted(out.split()) if rc == 0 else []
+
+
+def wait_healthy(name, seconds=180):
+    deadline = time.time() + seconds
+    while time.time() < deadline:
+        rc, out = docker("inspect", "--format", "{{if .State.Health}}{{.State.Health.Status}}{{else}}{{.State.Status}}{{end}}", name)
+        if rc == 0 and out in ("healthy", "running"):
+            return True
+        time.sleep(2)
+    return False
+
+
+def run_drills(a, res, stop):
+    """W14.7: stop a node, a Warden replica, the shared state node, and restart PostgreSQL, under load."""
+    time.sleep(10)
+    nodes = compose_containers(a, "node")
+    wardens = compose_containers(a, "warden")
+    postgres = compose_containers(a, "postgres")
+    drills = []
+    if len(nodes) > 1:
+        drills.append(("stop a node", nodes[-1], "stop"))
+    else:
+        res.event("drill skipped: stopping a node needs at least two nodes")
+    if len(wardens) > 1:
+        drills.append(("stop a Warden replica", wardens[-1], "stop"))
+    else:
+        res.event("drill skipped: stopping a Warden replica needs at least two replicas")
+    # The shared state container (wx-system-state) lives in the stack's shared storage, and each replica reaches it
+    # through whichever node it is connected to. Stopping the other node too means every replica's shared state
+    # connection has lost its node once.
+    if len(nodes) > 1:
+        drills.append(("stop the other node (shared state)", nodes[0], "stop"))
+    if postgres:
+        drills.append(("restart PostgreSQL", postgres[0], "restart"))
+    for title, name, action in drills:
+        if stop.is_set():
+            return
+        res.event(f"drill: {title} ({name})")
+        if action == "stop":
+            rc, out = docker("stop", name)
+            if rc != 0:
+                res.record("drill", False, f"{title}: docker stop {out[:200]}")
+                continue
+            stop.wait(a.drill_seconds)
+            rc, out = docker("start", name)
+        else:
+            rc, out = docker("restart", name)
+        healthy = rc == 0 and wait_healthy(name)
+        res.record("drill", healthy, None if healthy else f"{title}: {name} did not come back ({out[:200]})")
+        res.event(f"drill: {title}: {name} {'is back' if healthy else 'did NOT come back'}")
+        stop.wait(15)
+
+
 # ----------------------------------------------------------------------------------------------- smoke mode
 
 def run_smoke(a):
     res = Results()
-    session = requests.Session()
+    session = new_session(a)
     container = f"smoke{uuid.uuid4().hex[:6]}"
     ok, detail = rest_container(a, session, container, True)
     res.record("rest-crud", ok, detail)
@@ -448,13 +980,13 @@ def run_smoke(a):
     res.event(f"WebSocket round trips: {res.ok.get('ws', 0)} ok, {res.fail.get('ws', 0)} failed")
 
     for _ in range(4):
-        ok, detail, origin = mcp_http(a, requests.Session(), container)
+        ok, detail, origin = mcp_http(a, new_session(a), container)
         res.record("mcp-http", ok, detail, origin)
     res.event(f"MCP HTTP initialize + tools/call: {res.ok.get('mcp-http', 0)} ok, {res.fail.get('mcp-http', 0)} failed")
 
     try:
         m = McpTcp(a.host, a.mcp_tcp_port)
-        init = m.initialize()
+        init = m.initialize(a.cred)
         ok = "result" in init
         if ok:
             ok, r = m.write(container)
@@ -486,6 +1018,8 @@ def run_smoke(a):
         rest_large(a, res, container, path, digest)
     rest_container(a, session, bucket, False)
     rest_container(a, session, container, False)
+    if a.warden and not a.no_breach:
+        run_breach(a, res)
     return res
 
 
@@ -495,7 +1029,7 @@ def run_load(a):
     res = Results()
     stop = threading.Event()
     container = f"smokeload{uuid.uuid4().hex[:6]}"
-    rest_container(a, requests.Session(), container, True)
+    rest_container(a, new_session(a), container, True)
     bucket = f"smokeloadbucket{uuid.uuid4().hex[:6]}"
     s3_client(a).create_bucket(Bucket=bucket)
 
@@ -507,7 +1041,7 @@ def run_load(a):
                 res.record(name, False, repr(e)[:300])
             time.sleep(pause)
 
-    def rest_fn(session=requests.Session()):
+    def rest_fn(session=new_session(a)):
         ok, detail, origin = rest_crud(a, session, container)
         res.record("rest-crud", ok, detail, origin)
 
@@ -522,7 +1056,7 @@ def run_load(a):
         res.record("ws", ok, detail)
 
     def mcp_fn():
-        ok, detail, origin = mcp_http(a, requests.Session(), container)
+        ok, detail, origin = mcp_http(a, new_session(a), container)
         res.record("mcp-http", ok, detail, origin)
 
     # Long-lived TCP clients: they keep one connection, report when it drops, and reconnect.
@@ -532,7 +1066,7 @@ def run_load(a):
             try:
                 if conn is None:
                     conn = McpTcp(a.host, a.mcp_tcp_port)
-                    conn.initialize()
+                    conn.initialize(a.cred)
                     res.event("mcp-tcp connected")
                 ok, r = conn.write(container)
                 res.record("mcp-tcp", ok, None if ok else json.dumps(r)[:200])
@@ -550,8 +1084,7 @@ def run_load(a):
         while not stop.is_set():
             try:
                 if c is None:
-                    c = redis.Redis(host=a.host, port=a.resp_port, socket_timeout=10, socket_connect_timeout=5,
-                                    retry_on_timeout=False)
+                    c = resp_client(a, socket_timeout=10, socket_connect_timeout=5, retry_on_timeout=False)
                     laddr = dict(x.split("=", 1) for x in c.execute_command("CLIENT", "INFO").decode().split()
                                  if "=" in x).get("laddr")
                     res.event(f"resp connected (node {laddr})")
@@ -569,7 +1102,7 @@ def run_load(a):
         while not stop.is_set():
             c = None
             try:
-                c = redis.Redis(host=a.host, port=a.resp_port, socket_timeout=None, socket_connect_timeout=5)
+                c = resp_client(a, socket_timeout=None, socket_connect_timeout=5)
                 p = c.pubsub()
                 p.subscribe("smoke-load-chan")
                 res.event("subscriber connected")
@@ -590,7 +1123,7 @@ def run_load(a):
         while not stop.is_set():
             try:
                 if c is None:
-                    c = redis.Redis(host=a.host, port=a.resp_port, socket_timeout=10, socket_connect_timeout=5)
+                    c = resp_client(a, socket_timeout=10, socket_connect_timeout=5)
                 c.publish("smoke-load-chan", "tick")
             except Exception:
                 c = None
@@ -602,8 +1135,8 @@ def run_load(a):
         while not stop.is_set():
             try:
                 if c is None:
-                    c = redis.Redis(host=a.host, port=a.resp_port, socket_timeout=20, socket_connect_timeout=5)
-                    p = redis.Redis(host=a.host, port=a.resp_port, socket_timeout=10, socket_connect_timeout=5)
+                    c = resp_client(a, socket_timeout=20, socket_connect_timeout=5)
+                    p = resp_client(a, socket_timeout=10, socket_connect_timeout=5)
                 lst = f"smoke:q:{uuid.uuid4().hex[:6]}"
                 threading.Timer(0.3, lambda: p.lpush(lst, "x")).start()
                 v = c.blpop([lst], timeout=10)
@@ -624,6 +1157,8 @@ def run_load(a):
                threading.Thread(target=subscriber_loop, daemon=True),
                threading.Thread(target=publisher_loop, daemon=True),
                threading.Thread(target=blpop_loop, daemon=True)]
+    if a.failover:
+        threads.append(threading.Thread(target=run_drills, args=(a, res, stop), daemon=True))
     for t in threads:
         t.start()
     end = time.time() + a.seconds
@@ -636,7 +1171,7 @@ def run_load(a):
     for t in threads:
         t.join(25)
     try:
-        rest_container(a, requests.Session(), container, False)
+        rest_container(a, new_session(a), container, False)
     except Exception:
         pass
     return res
@@ -647,7 +1182,12 @@ def main():
     if a.mode == "client-list":
         client_list(a)
         return 0
-    res = run_smoke(a) if a.mode == "smoke" else run_load(a)
+    if a.mode == "breach":
+        res = run_breach(a)
+    elif a.mode == "smoke":
+        res = run_smoke(a)
+    else:
+        res = run_load(a)
     s = res.summary()
     print(json.dumps(s, indent=2))
     if a.json:

@@ -48,7 +48,7 @@ rolling restarts, upgrades, backups, and troubleshooting.
 | `switchboard/sb.json` | Switchboard settings: listeners, origins, endpoints, TCP endpoints, telemetry |
 | `switchboard/rolling-restart.sh` | Restarts every node, one at a time, through Switchboard's drain API |
 | `postgres-init/` | Creates Switchboard's role and database in the shared PostgreSQL on a fresh volume |
-| `smoke/` | Smoke and load tests for the highly available stack |
+| `smoke/` | Smoke and load tests for the highly available stack and, with `--warden`, the Warden stack |
 | `server/Dockerfile`, `dashboard/Dockerfile` | The PepperX images |
 | `otel-collector/`, `prometheus/`, `tempo/`, `loki/`, `grafana/` | The observability stack. Grafana has a `PepperX` folder and four `Switchboard` folders, plus a `PepperX.Warden` folder in the Warden stack |
 | `factory/` | Reset-and-seed scripts |
@@ -277,6 +277,26 @@ The script reads the same `PEPPERX_*_PORT` variables as compose (load them with
 - **`load`:** keeps every surface busy and reports failures per surface. Use it while you stop a node,
   scale, or run `switchboard/rolling-restart.sh`.
 
+For the Warden stack, seed it first (`factory/reset.sh --warden`), then add `--warden`:
+
+```bash
+.venv/bin/python smoke.py smoke --warden --s3-mib 64                # every surface, then the breach checks
+.venv/bin/python smoke.py breach --warden                           # only the breach checks
+.venv/bin/python smoke.py load --warden --seconds 300 --failover    # load with the failover drills
+```
+
+- **Credentials** come from `warden/seed/credentials.local.json` (`--credentials`): tenant `acme`'s seed
+  credential runs every surface. Ports default to the `WARDEN_*_PORT` variables.
+- **Breach checks** (in `smoke`, or alone with `breach`), per protocol: no credentials and a wrong
+  secret are refused, `acme`'s Viewer credential cannot write, and `globex` cannot read, list, select,
+  or subscribe its way to `acme`'s containers, keys, or messages, even under the same names.
+- **Failover drills** (`--failover`, needs `docker`): while the load runs, stop one node, then one
+  Warden replica, then the other node, starting each again after `--drill-seconds` (20), then restart
+  PostgreSQL. The per-surface counts show what failed.
+- The four wrong-secret checks count as failed sign-ins. Warden refuses every sign-in from an address
+  after 10 failures in 5 minutes (the administrator API key too), so run the breach checks at most
+  twice in five minutes from one machine.
+
 ---
 
 ## Memory mode
@@ -324,9 +344,8 @@ has no authentication: `compose.yaml` and `compose.memory.yaml` keep working exa
 ships as container images and compose files only; there are no native installers.
 
 > **Not released yet.** All six data planes and the management API work, and the stack starts and
-> reports ready. The **Warden dashboard** (W16) works but is still being finished, and **seeding**
-> (W17.6), `smoke.py --warden` (W17.8), and the failover drills (W14.7) are not built yet. See
-> `WARDEN_PLAN.md`.
+> reports ready, with the Warden dashboard on 3000. The failover drills (W14.7,
+> `smoke.py load --warden --failover`) have not been run yet. See `WARDEN_PLAN.md`.
 
 ```bash
 cd docker
@@ -340,14 +359,15 @@ variables are `WARDEN_PROJECT_NAME` and the `WARDEN_*_PORT` variables below).
 
 ### Images
 
-Neither `jchristn77/pepperx-warden` nor a PepperX server with the changes Warden needs (newer than
-v0.2.0) is published yet, so build both from this repository and point the stack at them:
+Neither the Warden images nor a PepperX server with the changes Warden needs (newer than v0.2.0) are
+published yet, so build them from this repository and point the stack at them:
 
 ```bash
 docker build -f docker/warden/server/Dockerfile -t pepperx-warden:local .   # from the repository root
+docker build -f docker/warden/dashboard/Dockerfile -t pepperx-warden-dashboard:local .
 docker build -f docker/server/Dockerfile -t pepperx-server:local .
 cd docker
-WARDEN_IMAGE=pepperx-warden WARDEN_VERSION=local \
+WARDEN_IMAGE=pepperx-warden WARDEN_DASHBOARD_IMAGE=pepperx-warden-dashboard WARDEN_VERSION=local \
   WARDEN_NODE_IMAGE=pepperx-server WARDEN_NODE_VERSION=local \
   docker compose -f compose.warden.yaml up -d
 ```
@@ -403,7 +423,7 @@ Host ports are the defaults in `.env`.
 | `pepperx-warden-warden-<n>` | `jchristn77/pepperx-warden:v0.2.0` | `8000` REST, `8001` S3, `8002` WebSockets, `8003` MCP over HTTP, `8004` MCP over TCP, `6379` RESP, `9000` management API | `warden:8000`-`8004`, `warden:6379`, `warden:9000` | Warden replicas (`WARDEN_REPLICAS`) |
 | `pepperx-warden-node-<n>` | `jchristn77/pepperx-server` (`WARDEN_NODE_VERSION`) | none | `node:8000`-`8004`, `node:6379` | PepperX nodes (`WARDEN_NODES`) |
 | `pepperx-warden-edge` | | `9001` edge management API | `edge:9001` | Switchboard's management API (`/_sb/v1.0/`) |
-| `pepperx-warden-dashboard` | `jchristn77/pepperx-warden-dashboard:v0.2.0` | `3000` | `warden-dashboard:80` | Warden dashboard (`dashboard` profile; without it, 3000 answers 502) |
+| `pepperx-warden-dashboard` | `jchristn77/pepperx-warden-dashboard:v0.2.0` | `3000` | `warden-dashboard:80` | Warden dashboard |
 | `pepperx-warden-grafana` | `grafana/grafana:11.4.0` | `3001` | `grafana:3000` | Grafana (`telemetry` profile) |
 | `pepperx-warden-edge-ui` | `jchristn77/switchboard-ui:v7.0.0` | `3002` | `edge-ui:80` | The edge's dashboard |
 | `pepperx-warden-postgres` | `postgres:17` | none | `postgres:5432` | Databases `pepperx`, `warden`, and `edge` |
@@ -420,7 +440,8 @@ else.
 | Warden administrator API key | `x-api-key: <key>` on the management API (`http://127.0.0.1:9000`); acts as a system administrator | `pepperx-warden-dev-admin-key-not-for-production` | `WARDEN_ADMIN_API_KEY` in `.env` (empty for none) |
 | Warden token key | Encrypts and signs every bearer token; shared by every replica | base64 of `dev-token-key-not-for-production` | `WARDEN_TOKEN_KEY` (`openssl rand -base64 32`). Changing it signs everyone out |
 | Warden secret key | Encrypts stored credential secrets | base64 of `dev-secretkey-not-for-production` | `WARDEN_SECRET_KEY`. Stored secrets need the old key: rotate, do not just replace |
-| Tenants, users, and credentials | Sign-in and data-plane requests | none: seeding (W17.6) is not built yet | Through the management API or the Warden dashboard |
+| Seeded users (`factory/reset.sh --warden`) | Sign-in: `admin@`, `editor@`, `viewer@acme.example` and `@globex.example` | `acme-password-not-for-production`, `globex-password-not-for-production` | Through the management API or the Warden dashboard, or `--empty` to seed nothing |
+| Seeded credentials | `x-access-key` and `x-secret-key`, S3, RESP `AUTH` | generated at seeding, in `warden/seed/credentials.local.json` (git-ignored) | Rotate through the management API; re-running `factory/seed_warden.py` keeps working secrets in the file |
 | PostgreSQL, Warden database | `docker exec -it pepperx-warden-postgres psql -U warden -d warden` | `warden` / `warden` | `warden/postgres-init/10-warden.sql` and `warden/warden.json` (`database`) |
 | PostgreSQL, PepperX database | `docker exec -it pepperx-warden-postgres psql -U pepperx` | `pepperx` / `pepperx` | `compose.warden.yaml` (`POSTGRES_*`) and `warden/node.json` (`Database`) |
 | PostgreSQL, edge database | `docker exec -it pepperx-warden-postgres psql -U edge -d edge` | `edge` / `edge` | `warden/postgres-init/10-warden.sql` and `warden/edge/sb.json` (`Database`) |
@@ -447,7 +468,7 @@ without TLS. Put TLS on the edge's listeners before using real credentials.
 | `WARDEN_REST_PORT` ... `WARDEN_S3_PORT`, `WARDEN_WS_PORT`, `WARDEN_MCP_HTTP_PORT`, `WARDEN_MCP_TCP_PORT`, `WARDEN_RESP_PORT` | `8000`-`8004`, `6379` | The edge's data-plane listeners |
 | `WARDEN_MANAGEMENT_PORT`, `WARDEN_EDGE_MANAGEMENT_PORT` | `9000`, `9001` | Warden's management API; the edge's own |
 | `WARDEN_DASHBOARD_PORT`, `WARDEN_GRAFANA_PORT`, `WARDEN_EDGE_UI_PORT` | `3000`, `3001`, `3002` | The web UIs, through the edge |
-| `WARDEN_DASHBOARD_SERVER_URL` | `http://127.0.0.1:9000` | Pre-filled on the Warden dashboard's sign-in screen; keep in step with `WARDEN_MANAGEMENT_PORT` |
+| `WARDEN_DASHBOARD_MANAGEMENT_URL`, `WARDEN_DASHBOARD_DATA_URL` | `http://127.0.0.1:9000`, `http://127.0.0.1:8000` | The management API and REST data port as the browser reaches them; keep them in step with `WARDEN_MANAGEMENT_PORT` and `WARDEN_REST_PORT` |
 
 ### Operations
 
@@ -472,8 +493,12 @@ docker compose -f compose.warden.yaml up -d --scale warden=3 --scale node=3
   replica (drained on the edge), one at a time; `--dry-run` shows the steps first
   ([warden/README.md](warden/README.md#rolling-restartsh)).
 - **Factory reset.** `factory/reset.sh --warden` (or `reset.bat --warden`) removes every volume, starts
-  the stack, and waits for readiness through the edge. Seeding tenants, users, and credentials (W17.6)
-  is not built yet, so for now the stack is left empty; pass `--empty` to skip the notice.
+  the stack, waits for readiness through the edge, and seeds it with `factory/seed_warden.py`: tenants
+  `acme` and `globex`, each with a tenant administrator, an editor, and a viewer, a seeding credential, a
+  CI credential (`Editor` on the `builds` container), a monitoring credential (`Viewer`), a custom role,
+  the containers `reports`, `builds`, and `assets` with different data in each tenant, and some traffic.
+  The credentials are printed once and written to `warden/seed/credentials.local.json`. The seed is safe
+  to run again on its own (`python3 factory/seed_warden.py`); `--empty` skips it.
 - **Observability.** With the `telemetry` profile, Grafana (http://127.0.0.1:3001) has a
   `PepperX.Warden` folder (Overview, Authentication, Authorization, Protocols, Backend, High
   availability), the `PepperX` folder for the nodes, and the `Switchboard` folders for the edge.

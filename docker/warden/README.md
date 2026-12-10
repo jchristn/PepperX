@@ -14,8 +14,9 @@ described in [docker/README.md](../README.md#pepperxwarden).
 | `dashboard/Dockerfile`, `dashboard/entrypoint.sh`, `dashboard/nginx.conf` | The `pepperx-warden-dashboard` image: nginx with `/health`, and `config.json` written at start from `WARDEN_MANAGEMENT_URL` and `WARDEN_DATA_URL` |
 | `rolling-restart.sh` | Restarts every node, then every Warden replica, one at a time with drains (see below) |
 
-Not built yet (WARDEN_PLAN.md W17.6): `seed/` and `docker/factory/seed_warden.py`, which will create sample
-tenants, users, and credentials through the management API.
+`seed/credentials.local.json` is written by `docker/factory/seed_warden.py` (run by `factory/reset.sh --warden`):
+the seeded users' passwords and every seeded credential's access and secret key. It is git-ignored and readable
+only by its owner.
 
 ## rolling-restart.sh
 

@@ -178,13 +178,12 @@ if "!READY!"=="0" (
     goto :fail
 )
 
-rem TODO(W17.6): seed through Warden's management API once it exists (W15):
-rem   python "%SCRIPT_DIR%seed_warden.py" http://127.0.0.1:%WARDEN_MANAGEMENT_PORT% http://127.0.0.1:%WARDEN_REST_PORT%
-rem with tenants acme and globex, their users and credentials, and sample traffic, writing the
-rem credentials to docker\warden\seed\credentials.local.json. Until then the stack is left empty.
 if "%SEED%"=="1" (
-    echo ==^> Seeding skipped: seeding the Warden stack needs Warden's management API ^(WARDEN_PLAN.md W15, W17.6^).
-    echo     The stack is empty. Pass --empty to skip this notice.
+    rem Tenants acme and globex, their users, credentials, and containers, and sample traffic, through
+    rem Warden's management API and REST data port. Credentials go to docker\warden\seed\credentials.local.json.
+    echo ==^> Seeding through Warden
+    python "%SCRIPT_DIR%seed_warden.py" http://127.0.0.1:%WARDEN_MANAGEMENT_PORT% http://127.0.0.1:%WARDEN_REST_PORT%
+    if errorlevel 1 goto :fail
 )
 
 echo.
