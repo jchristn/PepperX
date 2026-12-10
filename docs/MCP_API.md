@@ -629,7 +629,7 @@ database. Each replica restarts the route's lifetime at most once every quarter 
 replica learns on its own. Affinity is routing, not access control (bindings decide who may use a session), so it
 fails open: while the store is unreachable, a replica keeps routing the sessions it served itself from memory and
 balances the rest, and a session sent to a node that does not hold it answers `404` (`-32001`) so the client starts
-a new one. A replica that briefly sees the session's node as unhealthy balances that request but keeps the route.
+a new one. A replica that briefly sees the session's node as unhealthy balances that request but keeps the route. When a session ends (`DELETE /mcp`), its binding lapses, or Warden cannot bind it, Warden forgets its route on every replica sharing the store.
 
 **CORS.** Warden answers `OPTIONS` preflights itself and applies its management port's CORS policy
 (`management.corsOrigins`, read live) to the preflight, to every answer it builds itself, and to every reply it

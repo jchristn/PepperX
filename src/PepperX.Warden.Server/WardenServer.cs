@@ -372,6 +372,7 @@ namespace PepperX.Warden.Server
                 if (_Settings.DataPlane.McpHttp.Enabled && surface != null)
                 {
                     McpSessionBinder bindings = new McpSessionBinder(Database, TimeSpan.FromSeconds(_Settings.DataPlane.McpProtocol.SessionTtlSeconds), _Logging);
+                    bindings.ForgetRoute = ForgetMcpRouteAsync;
                     Mcp = new McpDecisionHandler(surface, bindings, _Settings.DataPlane.McpProtocol);
                     Mcp.Register(host.Gate);
                 }
@@ -641,6 +642,13 @@ namespace PepperX.Warden.Server
                 if (passwordFile != null) _Logging.Info(_Header + "bootstrap administrator " + result.AdministratorEmail + " created; its generated password is in " + passwordFile + " (readable only by this user). Sign in, change it, and delete the file.");
                 else _Logging.Info(_Header + "bootstrap administrator " + result.AdministratorEmail + " created with the configured password");
             }
+        }
+
+        private async Task ForgetMcpRouteAsync(string mcpSessionId, CancellationToken token)
+        {
+            Switchboard.Core.SwitchboardDaemon? daemon = DataPlane?.Daemon;
+            if (daemon == null || !daemon.IsStarted) return;
+            await daemon.LearnedAffinity.ForgetAsync(DataPlaneIds.McpHttpEndpoint, mcpSessionId, token).ConfigureAwait(false);
         }
 
         private async Task ShutdownAsync()

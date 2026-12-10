@@ -38,7 +38,7 @@ namespace Test.Shared.Suites.Warden
                 cases: new List<TestCaseDescriptor>
                 {
                     new TestCaseDescriptor(_SuiteId, "McpHttp", "MCP through Warden to PepperX: sessions, tenants, roles, batches, rewrites, replicas", ct => McpAsync(ct)),
-                    new TestCaseDescriptor(_SuiteId, "SharedAffinity", "Two replicas sharing the store: a session initialized on one routes and works through the other (W10.5)", ct => SharedAffinityAsync(ct))
+                    new TestCaseDescriptor(_SuiteId, "SharedAffinity", "Two replicas sharing the store: a session initialized on one routes and works through the other (W10.5); ending a binding forgets the route (SB-3)", ct => SharedAffinityAsync(ct))
                 });
         }
 
@@ -383,6 +383,20 @@ namespace Test.Shared.Suites.Warden
                 Check.False(IsToolError(reply), "a tool call through replica 2: " + reply);
                 reply = await CallAsync(http, mcp1, adminA, session, 4, "pepperx_container_read", "{\"container\":\"images\"}", ct).ConfigureAwait(false);
                 Check.Equal("images", Structured(reply).GetProperty("Name").GetString(), "and back through replica 1: " + reply);
+
+                // SB-3: when Warden ends a binding itself (not a proxied DELETE), the shared route goes with it.
+                string revoked = await InitializeAsync(http, mcp1, adminA, ct).ConfigureAwait(false);
+                Check.True(await LearnedAsync(replica, revoked, true, ct).ConfigureAwait(false) != null, "the second session's route is shared");
+                await h.Server.Mcp!.Sessions.EndAsync(revoked, ct).ConfigureAwait(false);
+                Check.True(await LearnedAsync(replica, revoked, false, ct).ConfigureAwait(false) == null, "ending the binding forgets the route on every replica");
+                Check.True(await LearnedAsync(replica, session, true, ct).ConfigureAwait(false) != null, "and leaves other sessions' routes alone");
+                reply = await PostAsync(http, mcp2, With(adminA, revoked), Request(5, "ping", null), ct).ConfigureAwait(false);
+                Check.Equal(404, reply.Status, "the ended session is refused: " + reply);
+
+                // A proxied DELETE ends the session at the node, the binding, and the route.
+                reply = await SendAsync(http, HttpMethod.Delete, mcp2, With(adminA, session), null, ct).ConfigureAwait(false);
+                Check.True(reply.Status == 200 || reply.Status == 204, "DELETE ends the session: " + reply);
+                Check.True(await LearnedAsync(h.Server, session, false, ct).ConfigureAwait(false) == null, "and its route is gone on replica 1 too");
             }
         }
 
