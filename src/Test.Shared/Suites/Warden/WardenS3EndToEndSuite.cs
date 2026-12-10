@@ -43,8 +43,88 @@ namespace Test.Shared.Suites.Warden
                 cases: new List<TestCaseDescriptor>
                 {
                     new TestCaseDescriptor("WardenS3EndToEnd", "AwsSdk", "AWS SDK through Warden to PepperX: tenants, RBAC, rewrites, presigned URLs", ct => AwsSdkAsync(false, ct)),
-                    new TestCaseDescriptor("WardenS3EndToEnd", "AwsSdkNamespace", "The same through Warden's own container namespace (W7): buckets are frontend containers", ct => AwsSdkAsync(true, ct))
+                    new TestCaseDescriptor("WardenS3EndToEnd", "AwsSdkNamespace", "The same through Warden's own container namespace (W7): buckets are frontend containers", ct => AwsSdkAsync(true, ct)),
+                    new TestCaseDescriptor("WardenS3EndToEnd", "ForwardedContentType", "A body-less request whose signed Content-Type an edge dropped authenticates from X-Forwarded-Content-Type, only from a trusted proxy", ct => ForwardedContentTypeAsync(ct))
                 });
+        }
+
+        private static async Task ForwardedContentTypeAsync(CancellationToken ct)
+        {
+            // The rule itself.
+            Dictionary<string, string> dropped = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase) { { S3ForwardedContentType.HeaderName, "video/mp4" } };
+            Check.True(S3ForwardedContentType.Restore(dropped, true, 0), "restored on a body-less request from a trusted proxy");
+            Check.Equal("video/mp4", dropped["Content-Type"], "restored value");
+            Dictionary<string, string> untrusted = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase) { { S3ForwardedContentType.HeaderName, "video/mp4" } };
+            Check.False(S3ForwardedContentType.Restore(untrusted, false, 0), "never from an untrusted peer");
+            Check.False(untrusted.ContainsKey("Content-Type"), "untrusted: no Content-Type");
+            Dictionary<string, string> withBody = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase) { { S3ForwardedContentType.HeaderName, "video/mp4" } };
+            Check.False(S3ForwardedContentType.Restore(withBody, true, 3), "never on a request with a body");
+            Dictionary<string, string> present = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase) { { "Content-Type", "text/plain" }, { S3ForwardedContentType.HeaderName, "video/mp4" } };
+            Check.False(S3ForwardedContentType.Restore(present, true, 0), "never replaces a Content-Type that arrived");
+            Check.Equal("text/plain", present["Content-Type"], "the Content-Type that arrived is kept");
+            Check.False(S3ForwardedContentType.Restore(new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase), true, 0), "nothing to restore");
+
+            // Through Warden: the client signs content-type, the request arrives without it (as from an edge on Switchboard
+            // before 7.2.2), and the edge's X-Forwarded-Content-Type carries the value.
+            WardenHarnessOptions options = new WardenHarnessOptions();
+            options.NodeCount = 1;
+            options.Websockets = false;
+            options.McpHttp = false;
+            options.McpTcp = false;
+            options.Resp = false;
+            options.Configure = w => w.DataPlane.S3.TrustedProxies = new List<string> { "127.0.0.1/32" };
+            await using (WardenHarness h = await WardenHarness.StartAsync(options, ct).ConfigureAwait(false))
+            {
+                int port = h.Settings.DataPlane.S3.Port;
+                Tenant tenant = await h.Tenants.CreateAsync(new Tenant { Name = "tenant-ct" }, ct).ConfigureAwait(false);
+                CredentialSecret admin = await CredentialAsync(h, tenant.Id, "admin@ct.example", BuiltInRoles.TenantAdmin, ct).ConfigureAwait(false);
+                using (AmazonS3Client s3 = h.S3Client(admin))
+                {
+                    await s3.PutBucketAsync("typed", ct).ConfigureAwait(false);
+                }
+
+                using (HttpResponseMessage restored = await DroppedContentTypeAsync(h.Http, port, admin, "video/mp4", ct).ConfigureAwait(false))
+                {
+                    string body = await restored.Content.ReadAsStringAsync(ct).ConfigureAwait(false);
+                    Check.Equal(200, (int)restored.StatusCode, "CreateMultipartUpload authenticates with the forwarded Content-Type: " + body);
+                    Check.True(body.Contains("<UploadId>", StringComparison.Ordinal), "an upload was created");
+                }
+
+                using (HttpResponseMessage missing = await DroppedContentTypeAsync(h.Http, port, admin, null, ct).ConfigureAwait(false))
+                {
+                    Check.Equal(403, (int)missing.StatusCode, "without the forwarded header the signature does not check");
+                }
+
+                using (HttpResponseMessage wrong = await DroppedContentTypeAsync(h.Http, port, admin, "text/plain", ct).ConfigureAwait(false))
+                {
+                    Check.Equal(403, (int)wrong.StatusCode, "a forwarded value other than the signed one does not check");
+                }
+            }
+        }
+
+        private static async Task<HttpResponseMessage> DroppedContentTypeAsync(HttpClient http, int port, CredentialSecret credential, string? forwarded, CancellationToken ct)
+        {
+            SigV4Request request = new SigV4Request();
+            request.Method = "POST";
+            request.RawPath = "/typed/clip.mp4";
+            request.RawQuery = "uploads=";
+            Dictionary<string, string> headers = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+            headers["Host"] = "127.0.0.1:" + port;
+            headers["Content-Type"] = "video/mp4";
+            request.Headers = headers;
+            WardenS3Suite.SignHeader(request, credential.Credential.AccessKey, credential.SecretKey, DateTime.UtcNow);
+            using (HttpRequestMessage message = new HttpRequestMessage(HttpMethod.Post, "http://127.0.0.1:" + port + "/typed/clip.mp4?uploads="))
+            {
+                foreach (KeyValuePair<string, string> header in request.Headers)
+                {
+                    if (String.Equals(header.Key, "Host", StringComparison.OrdinalIgnoreCase)) message.Headers.Host = header.Value;
+                    else if (String.Equals(header.Key, "Content-Type", StringComparison.OrdinalIgnoreCase)) continue;
+                    else message.Headers.TryAddWithoutValidation(header.Key, header.Value);
+                }
+
+                if (forwarded != null) message.Headers.TryAddWithoutValidation(S3ForwardedContentType.HeaderName, forwarded);
+                return await http.SendAsync(message, ct).ConfigureAwait(false);
+            }
         }
 
         private static async Task<List<AuditRecord>> ContainerEventsAsync(WardenServer server, string tenantId, CancellationToken ct)
@@ -164,6 +244,19 @@ namespace Test.Shared.Suites.Warden
                     Check.False((completed.Location ?? String.Empty).Contains("wx-", StringComparison.Ordinal), "Location names the frontend bucket: " + completed.Location);
                     GetObjectMetadataResponse bigHead = await s3a.GetObjectMetadataAsync("images", "big.bin", ct).ConfigureAwait(false);
                     Check.Equal((long)(part1.Length + part2.Length), bigHead.ContentLength, "assembled size");
+
+                    // A body-less request that signs its Content-Type (CreateMultipartUpload with a content type, an empty
+                    // PutObject) authenticates, and the type reaches the node.
+                    InitiateMultipartUploadResponse typedInit = await s3a.InitiateMultipartUploadAsync(new InitiateMultipartUploadRequest { BucketName = "images", Key = "typed.bin", ContentType = "application/x-warden-mpu" }, ct).ConfigureAwait(false);
+                    UploadPartResponse typedPart = await s3a.UploadPartAsync(new UploadPartRequest { BucketName = "images", Key = "typed.bin", UploadId = typedInit.UploadId, PartNumber = 1, InputStream = new MemoryStream(part2) }, ct).ConfigureAwait(false);
+                    CompleteMultipartUploadRequest typedComplete = new CompleteMultipartUploadRequest { BucketName = "images", Key = "typed.bin", UploadId = typedInit.UploadId };
+                    typedComplete.AddPartETags(new List<PartETag> { new PartETag(1, typedPart.ETag) });
+                    await s3a.CompleteMultipartUploadAsync(typedComplete, ct).ConfigureAwait(false);
+                    Check.Equal("application/x-warden-mpu", (await s3a.GetObjectMetadataAsync("images", "typed.bin", ct).ConfigureAwait(false)).Headers.ContentType, "CreateMultipartUpload with a Content-Type keeps it");
+                    await s3a.PutObjectAsync(new PutObjectRequest { BucketName = "images", Key = "empty.txt", InputStream = new MemoryStream(Array.Empty<byte>()), ContentType = "text/x-empty" }, ct).ConfigureAwait(false);
+                    Check.Equal("text/x-empty", (await s3a.GetObjectMetadataAsync("images", "empty.txt", ct).ConfigureAwait(false)).Headers.ContentType, "an empty PutObject keeps its Content-Type");
+                    await s3a.DeleteObjectAsync("images", "typed.bin", ct).ConfigureAwait(false);
+                    await s3a.DeleteObjectAsync("images", "empty.txt", ct).ConfigureAwait(false);
 
                     // Error bodies name the frontend bucket (raw request signed by the test's own signer).
                     using (HttpResponseMessage missing = await SignedAsync(http, HttpMethod.Get, port, "/images/missing.txt", "", adminA, DateTime.UtcNow, ct).ConfigureAwait(false))

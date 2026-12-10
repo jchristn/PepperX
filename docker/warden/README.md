@@ -134,6 +134,12 @@ Built from `switchboard/sb.json` with these differences:
 - The endpoints in front of Warden (REST, S3, WebSockets, MCP over HTTP, and management) set
   `PreserveHost`, so Warden sees the `Host` the client sent. S3 and REST signatures sign `Host`; without
   it every signed request through the edge fails with a signature mismatch.
+- The S3 endpoint copies the client's `Content-Type` into `X-Forwarded-Content-Type` (a request `HeaderRules`
+  entry). Switchboard before 7.2.2 forwards a request without a body without its `Content-Type`, so a
+  `CreateMultipartUpload`, an empty `PutObject`, or a `CopyObject` that replaces metadata, signed with
+  `content-type`, failed authentication; Warden now checks such a request against the forwarded value. The node
+  still stores those objects as `application/octet-stream` until the edge runs Switchboard 7.2.2 or later
+  ([S3_API.md](../../docs/S3_API.md#through-warden)).
 - The same endpoints set `Timeouts.ConnectTimeoutMs` to 2000: a replica that dies without closing its
   connections costs a request 2 seconds and a retry on another replica, not a hang until the client gives up.
 - The RESP and MCP over TCP origins set `MaxParallelRequests` to 10000. For a TCP origin it caps open

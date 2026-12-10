@@ -356,6 +356,14 @@
         "warden-s3"
       ],
       "PreserveHost": true,
+      "HeaderRules": [
+        {
+          "Phase": "Request",
+          "Action": "Set",
+          "Name": "X-Forwarded-Content-Type",
+          "Value": "{header:Content-Type}"
+        }
+      ],
       "LoadBalancing": "RoundRobin",
       "MaxRetries": 1,
       "MaxRequestBodySize": 0,

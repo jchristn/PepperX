@@ -394,6 +394,13 @@ These changed during development, before any release; they matter to anyone who 
   metric that does not exist; four panels were always empty.
 - **The shared state store pools its connections** (up to 16), so key-authenticated requests no longer queue behind
   one round trip at a time.
+- **S3 requests without a body that sign their `Content-Type` failed through the Docker edge.** The edge runs
+  Switchboard 7.0.0, which forwards a body-less request without the client's content headers (fixed in Switchboard
+  7.2.2), so `CreateMultipartUpload` with a content type (what `aws s3 cp` and boto3 send), an empty `PutObject`, and a
+  `CopyObject` that replaces metadata reached Warden without the `Content-Type` they signed and got `403`. The edge now
+  copies the client's `Content-Type` into `X-Forwarded-Content-Type`, and Warden uses it for the signature check on a
+  body-less request from a trusted proxy that arrived without one. Until the edge runs Switchboard 7.2.2 the node
+  still does not receive that content type (see [S3_API.md](docs/S3_API.md#through-warden)).
 
 #### Dashboards and Docker
 

@@ -632,6 +632,15 @@ listeners can also terminate TLS ([`WARDEN.md`](WARDEN.md#listener-tls)), which 
   their seed signature. The per-chunk signatures are not verified. Every `x-amz-*` header must be
   signed (`403 AccessDenied` otherwise), and `x-amz-content-sha256` is required on a header-signed request
   (`400 InvalidRequest` when missing, `400 XAmzContentSHA256Mismatch` when it does not match the body).
+- **A `Content-Type` a proxy dropped.** Switchboard before 7.2.2 forwards a request without a body without the
+  client's content headers. The Docker stack's edge runs 7.0.0, so it copies the client's `Content-Type` into
+  `X-Forwarded-Content-Type` (a request header rule in `docker/warden/edge/sb.json`), and Warden checks the
+  signature of a body-less request that arrived without `Content-Type` against that value, only when the request
+  comes from an address in the S3 listener's `trustedProxies`. A load balancer of your own that drops content
+  headers can do the same. The node still receives no `Content-Type` on such a request, so through that edge
+  `CreateMultipartUpload`, an empty `PutObject`, and a `CopyObject` with `x-amz-metadata-directive: REPLACE` store
+  `application/octet-stream` instead of the type the client sent, until the edge runs Switchboard 7.2.2 or later.
+  Requests to Warden's own S3 port keep their type.
 - **Failures do not say why.** A wrong secret, an unknown access key, and a disabled credential, owner, or
   tenant all get `403 AccessDenied` with the message "Authentication failed." Repeated failures from one
   address or access key get `503 SlowDown` with `Retry-After`.
