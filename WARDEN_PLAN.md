@@ -77,7 +77,7 @@ Version numbers are not changed as part of any item ([W23](#w23-release)).
 | W17 | Docker deployment, factory reset, and observability | W14, W15, W16 | In progress |
 | W18 | SDKs | W15 | Done |
 | W19 | Benchmarks | W17, SB-E12 | Not started |
-| W20 | Documentation and Postman | all W items | In progress |
+| W20 | Documentation and Postman | all W items | Done |
 | W21 | Test coverage gates and CI | W8 to W13 | In progress |
 | W22 | Simulated user testing | W17, W20 | Not started |
 | W23 | Release | all | Not started |
