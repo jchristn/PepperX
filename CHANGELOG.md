@@ -205,6 +205,12 @@ All notable changes to PepperX are documented here. The format follows
   the count, and a list of the rows that could not be deleted and why (they stay selected). Protected rows (the system
   tenant, protected administrators, built-in roles, the caller itself, the caller's own session) cannot be selected,
   and a caller who may not delete gets no checkboxes.
+- **Warden first-run example data.** On the first start Warden puts an example container, `example`, in the default
+  tenant, holding `hello.txt` (`text/plain`), which explains what it is and how to fetch it over REST and S3. It is
+  seeded once, by one replica, after the data plane is ready and a node is healthy (retrying with backoff, never
+  blocking startup), audited as a system `ContainerProvisioned` event, and never created again once deleted. An
+  upgraded database gets it only if its default tenant has no containers. Turn it off with `bootstrap.exampleData`
+  (`PEPPERX_WARDEN_BOOTSTRAP_EXAMPLE_DATA=false`).
 
 ### Changed
 

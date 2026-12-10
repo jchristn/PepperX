@@ -114,7 +114,8 @@ The telemetry containers run only with the `telemetry` profile.
 
 See [PepperX.Warden](#pepperxwarden): only the edge Switchboard publishes ports. The Warden dashboard
 (http://127.0.0.1:3000) signs in the system administrator `admin@pepperx` with `password`, Warden's built-in
-default. Change it in production.
+default. Change it in production. On the first start the default tenant gets an example container, `example`,
+holding `hello.txt` ([warden/README.md](warden/README.md#signing-in)).
 
 ### Test dependencies (`compose.test.yaml`)
 
