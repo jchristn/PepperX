@@ -48,7 +48,7 @@ rolling restarts, upgrades, backups, and troubleshooting.
 | `switchboard/sb.json` | Switchboard settings: listeners, origins, endpoints, TCP endpoints, telemetry |
 | `switchboard/rolling-restart.sh` | Restarts every node, one at a time, through Switchboard's drain API |
 | `postgres-init/` | Creates Switchboard's role and database in the shared PostgreSQL on a fresh volume |
-| `smoke/` | Smoke and load tests for the highly available stack |
+| `smoke/` | Smoke and load tests for the highly available stack and, with `--warden`, the Warden stack |
 | `server/Dockerfile`, `dashboard/Dockerfile` | The PepperX images |
 | `otel-collector/`, `prometheus/`, `tempo/`, `loki/`, `grafana/` | The observability stack. Grafana has a `PepperX` folder and four `Switchboard` folders, plus a `PepperX.Warden` folder in the Warden stack |
 | `factory/` | Reset-and-seed scripts |
@@ -277,6 +277,26 @@ The script reads the same `PEPPERX_*_PORT` variables as compose (load them with
 - **`load`:** keeps every surface busy and reports failures per surface. Use it while you stop a node,
   scale, or run `switchboard/rolling-restart.sh`.
 
+For the Warden stack, seed it first (`factory/reset.sh --warden`), then add `--warden`:
+
+```bash
+.venv/bin/python smoke.py smoke --warden --s3-mib 64                # every surface, then the breach checks
+.venv/bin/python smoke.py breach --warden                           # only the breach checks
+.venv/bin/python smoke.py load --warden --seconds 300 --failover    # load with the failover drills
+```
+
+- **Credentials** come from `warden/seed/credentials.local.json` (`--credentials`): tenant `acme`'s seed
+  credential runs every surface. Ports default to the `WARDEN_*_PORT` variables.
+- **Breach checks** (in `smoke`, or alone with `breach`), per protocol: no credentials and a wrong
+  secret are refused, `acme`'s Viewer credential cannot write, and `globex` cannot read, list, select,
+  or subscribe its way to `acme`'s containers, keys, or messages, even under the same names.
+- **Failover drills** (`--failover`, needs `docker`): while the load runs, stop one node, then one
+  Warden replica, then the other node, starting each again after `--drill-seconds` (20), then restart
+  PostgreSQL. The per-surface counts show what failed.
+- The four wrong-secret checks count as failed sign-ins. Warden refuses every sign-in from an address
+  after 10 failures in 5 minutes (the administrator API key too), so run the breach checks at most
+  twice in five minutes from one machine.
+
 ---
 
 ## Memory mode
@@ -324,8 +344,8 @@ has no authentication: `compose.yaml` and `compose.memory.yaml` keep working exa
 ships as container images and compose files only; there are no native installers.
 
 > **Not released yet.** All six data planes and the management API work, and the stack starts and
-> reports ready. The **Warden dashboard** (W16) works but is still being finished, and
-> `smoke.py --warden` (W17.8) and the failover drills (W14.7) are not built yet. See `WARDEN_PLAN.md`.
+> reports ready. The **Warden dashboard** (W16) works but is still being finished, and the failover
+> drills (W14.7, `smoke.py load --warden --failover`) have not been run yet. See `WARDEN_PLAN.md`.
 
 ```bash
 cd docker
