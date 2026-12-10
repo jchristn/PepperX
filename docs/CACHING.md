@@ -71,7 +71,7 @@ resets every container's cache to the enabled default.
 ### When creating a container
 
 ```bash
-curl -X PUT http://localhost:8000/v1.0/containers/sessions \
+curl -X PUT http://127.0.0.1:8000/v1.0/containers/sessions \
   -H 'Content-Type: application/json' \
   -d '{"Cache": {"Enabled": true, "Policy": "LRU", "MaxObjects": 50000, "MaxMemoryBytes": 536870912, "EvictCount": 100, "MaxCacheableObjectBytes": 65536}}'
 ```
@@ -83,7 +83,7 @@ again.
 ### Changing it later
 
 ```bash
-curl -X PUT http://localhost:8000/v1.0/containers/sessions/cache \
+curl -X PUT http://127.0.0.1:8000/v1.0/containers/sessions/cache \
   -H 'Content-Type: application/json' \
   -d '{"Enabled": true, "Policy": "FIFO", "MaxObjects": 10000, "MaxMemoryBytes": 0, "EvictCount": 50, "MaxCacheableObjectBytes": 1048576}'
 ```

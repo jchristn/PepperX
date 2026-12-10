@@ -22,6 +22,9 @@ on the console runner, with the same suites run by xUnit and NUnit, on .NET 10, 
 scripts that compare replies with a real Redis 8.12.1. It has not been run in production. Interfaces,
 the database schema, and the on-disk extent format may change before 1.0. Pin your versions.
 
+PepperX.Warden, the authentication and multi-tenancy layer described below, is built in this repository and has
+not shipped in a release yet ([CHANGELOG](CHANGELOG.md#unreleased)).
+
 ---
 
 ## What it is
@@ -49,7 +52,7 @@ copy, so there is nothing to synchronize.
 | [**S3**](docs/S3_API.md) | 8001 | Object storage for anything already built on S3 (data pipelines, backup and archive targets, existing S3 applications), using the AWS CLI and SDKs unchanged, including multipart upload for large objects. |
 | [**Redis RESP**](docs/RESP_API.md) | 6379 | Code that already speaks Redis: strings, every core and Redis 8 data type, the Query Engine, transactions, pub/sub, keyspace notifications, and blocking commands. |
 | [**WebSockets**](docs/WEBSOCKETS_API.md) | 8002 | REST-equivalent operations over one long-lived connection, plus change notifications, for services doing high request volume without per-call HTTP overhead. |
-| [**MCP**](docs/MCP_API.md) | 8003 / 8004 | Tool access for LLM agents: store, read, search, and run data-type commands as discoverable tool calls, each with a full JSON Schema. |
+| [**MCP**](docs/MCP_API.md) | 8003 (HTTP), 8004 (TCP) | Tool access for LLM agents: store, read, search, and run data-type commands as discoverable tool calls, each with a full JSON Schema. |
 
 ### Two modes
 
@@ -67,6 +70,33 @@ Every node runs in one of two modes, chosen at startup. See [MEMORY_MODE.md](doc
 Both modes run the same data types, commands, and protocols with the same replies. A Memory node
 shares nothing with any other node, so two Memory-mode nodes behind a load balancer are two unrelated
 datasets.
+
+---
+
+## Two ways to deploy
+
+PepperX itself has **no authentication**, by design: every port answers anyone who can reach it. That gives two
+deployments, both supported, both run from the Docker files in [`docker/`](docker/):
+
+- **(B) An unauthenticated backend service.** PepperX alone, on a private network, behind your own application.
+  Your application authenticates its users and decides what each may do; PepperX stores the data. This is the
+  simplest and fastest setup, and the one PepperX was built for. [Example](#b-pepperx-as-an-unauthenticated-backend-service).
+- **(A) A standalone multi-protocol storage platform.** PepperX behind **PepperX.Warden**, which takes over every
+  port and adds multi-tenant authentication and authorization, an audit trail, a dashboard for administrators and
+  tenants, and high availability. Clients connect straight to it with their own credentials, over the same five
+  protocols. [Example](#a-pepperx-as-a-standalone-storage-platform-with-pepperxwarden).
+
+| | **(B) Backend service, without Warden** | **(A) Storage platform, with Warden** |
+|---|---|---|
+| Who connects | Your application's servers only | People, applications, and agents directly, each with a credential |
+| Authentication | None in PepperX: your application does it | Sessions, access keys, signed requests, S3 Signature Version 4, RESP `AUTH` |
+| Authorization and tenants | Your application's business | Tenants with their own container names, roles, and grants, enforced on every protocol |
+| Audit | Request history on the node | Audit records for every sign-in, change, and denial, plus request history per tenant |
+| Network | Private only: **never expose a bare node to untrusted networks** | Warden's ports may face clients (put TLS in front, or enable it on Warden's listeners) |
+| Overhead | None | One extra hop; see the benchmark summary in [WARDEN.md](docs/WARDEN.md) |
+| Docker | `compose.yaml` (highly available), `compose.memory.yaml` (one Memory node) | `compose.warden.yaml` |
+| Dashboard | PepperX dashboard, no sign-in | Warden dashboard, sign-in per user, tenant switcher |
+| Choose it when | You already have an application tier with its own users and access control | You want to offer storage to several teams, customers, or tools, or to clients you do not control |
 
 ---
 
@@ -108,12 +138,12 @@ when you want typed REST and WebSocket clients, including the data types.
 **A backend to build a platform on.** A larger storage or data platform (protocol front ends, tenancy,
 policy, placement) can sit on top of one recoverable namespace instead of reimplementing storage for
 each protocol it exposes. PepperX owns the storage, metadata, and recovery; the layer above owns
-access control and business logic.
+access control and business logic. PepperX.Warden is that layer, built in this repository.
 
 ### What it is not
 
-- **Not authenticated.** PepperX is backend infrastructure meant to sit behind a service that does its
-  own access control. See [Security](#security).
+- **Not authenticated by itself.** A PepperX node is backend infrastructure meant to sit behind a service that does
+  its own access control: your application, or [PepperX.Warden](#pepperxwarden). See [Security](#security).
 - **Not all of Redis.** Durable mode pays a PostgreSQL transaction per command, so it is slower than
   Redis and is chosen for persistence and multiple nodes, not latency. Memory mode is the low-latency
   mode, but it is one node with no persistence. Neither mode supports Lua scripting or functions
@@ -122,7 +152,7 @@ access control and business logic.
   0.2.0. [RESP_API.md](docs/RESP_API.md) lists every command and every known difference.
 - **Not a full S3.** Buckets and objects, with ranged and large-object reads, multi-object delete,
   server-side `CopyObject`, bucket and object tags, and the full multipart lifecycle. No versioning,
-  ACLs, or lifecycle rules.
+  ACLs, or lifecycle rules: those operations answer `501 NotImplemented`.
 
 ---
 
@@ -142,13 +172,14 @@ access control and business logic.
 | **Metadata search** | Filter by label, tag, key prefix, suffix, value type, and creation window, within a container or across all of them. |
 | **Rehydration** | `POST /v1.0/admin/rehydrate` verifies, repairs, or rebuilds the metadata database from raw storage, including structured values as of their last snapshot. |
 | **Safe deletes** | Deletes tombstone, drain in-flight read leases cluster-wide, then destroy. A read that has begun always completes. |
-| **Per-container caching** | Durable mode: an optional in-memory read and write-through cache per container for strings (FIFO or LRU, size- and memory-bounded). See [CACHING.md](archive/CACHING_PLAN.md). |
+| **Per-container caching** | Durable mode: an optional in-memory read and write-through cache per container for strings (FIFO or LRU, size- and memory-bounded). See [CACHING.md](docs/CACHING.md). |
 | **Object expiry** | An expiry per key on every protocol (REST, S3 user metadata, Redis `EXPIRE`/`SET EX`, WebSockets, MCP), with an optional per-container default TTL. Expired keys are invisible at once. |
 | **Change notifications** | WebSocket clients subscribe to writes, in-place modifications, metadata updates, deletes, expiry changes, expirations, and backup events, filtered by container, key prefix, event type, and value type, from every node in the cluster. |
 | **Checksums** | SHA-256 on every string payload, returned on every read, optionally verified on read. |
 | **Observability** | OpenTelemetry metrics, traces, and logs with provisioned Grafana dashboards, including Memory and Data Types dashboards. See [TELEMETRY.md](docs/TELEMETRY.md). Every request is also captured with timing, headers, and bodies. |
-| **Analytics** | Built in, with no telemetry stack needed: request counts, errors, throughput, and latency split into time to first byte and total (p50 to p99.9) for every protocol and operation, plus connections, multipart uploads, capacity, slow requests, and top keys, over the last hour, day, week, or month. Merged across nodes in Durable mode, bounded in memory in Memory mode. See [ANALYTICS.md](docs/ANALYTICS.md). |
-| **Admin dashboard** | React console in six languages (English, Spanish, French, German, Chinese, Japanese), with light and dark themes, a viewer and editor for every data type, a command console, a Query Engine view, and backups. |
+| **Analytics** | Built in, with no telemetry stack needed: request counts, errors, throughput, and latency split into time to first byte and total (p50 to p99.9) for every protocol and operation, plus connections, multipart uploads, capacity, slow requests, and top keys, from the last hour to the last 90 days, optionally narrowed to a list of containers. Merged across nodes in Durable mode, bounded in memory in Memory mode. See [ANALYTICS.md](docs/ANALYTICS.md). |
+| **Admin dashboard** | React console in six languages (English, Spanish, French, German, Chinese, Japanese), with light and dark themes, a viewer and editor for every data type, a command console, a Query Engine view, backups, and multi-select delete on every table. |
+| **PepperX.Warden** | Optional: multi-tenant authentication, role-based access control, audit, and its own dashboard in front of the nodes, on every protocol. See [PepperX.Warden](#pepperxwarden). |
 
 ---
 
@@ -156,70 +187,141 @@ access control and business logic.
 
 PepperX is deployed with the [Docker](https://docs.docker.com/get-docker/) environment in this
 repository, which wires the pieces together the way the platform expects. Docker is the supported
-path; running the server binary yourself is only appropriate for reading the code.
+path; running the server binary yourself is only appropriate for development and reading the code.
 
-### Durable mode
+You need Docker with Compose v2 (`docker compose`), `git`, and, for the examples, `curl`, `jq`, the AWS CLI, and
+`redis-cli`. Every address below uses `127.0.0.1`.
 
 ```bash
 git clone https://github.com/jchristn/PepperX.git
 cd PepperX/docker
-docker compose up -d
 ```
 
-That brings up a highly available cluster: two PepperX nodes behind
-[Switchboard](https://github.com/jchristn/switchboard) v7, which health-checks them, spreads requests
-across them, and fails over when one stops. It also starts PostgreSQL, the PepperX and Switchboard
-dashboards, and an OpenTelemetry stack (collector, Prometheus, Tempo, Loki, Grafana). Only Switchboard
-publishes ports, on PepperX's usual port layout:
+[`docker/README.md`](docker/README.md) is the full reference for both deployments: every service, port, credential,
+variable, profile, reset, update, backup, and troubleshooting step.
 
-| | |
-|---|---|
-| **Dashboard** | http://localhost:3000 (connect it to `http://localhost:8000`) |
-| REST | http://localhost:8000, Swagger UI at `/swagger` |
-| S3, WebSockets, MCP | `:8001`, `:8002`, `:8003` (HTTP) and `:8004` (TCP) |
-| RESP | `redis-cli -p 6379` |
-| Switchboard management | http://localhost:9000 (API), http://localhost:3002 (dashboard) |
-| Grafana | http://localhost:3001 (`admin` / `admin`) |
+### (B) PepperX as an unauthenticated backend service
 
-Add a node with `docker compose up -d --scale node=3`. See
-[High availability](docs/HIGH_AVAILABILITY.md) and [Operations](docs/OPERATIONS.md).
+> [!WARNING]
+> **A bare PepperX node has no authentication.** Anyone who can reach its ports can read, overwrite, and delete
+> everything, including `FLUSHALL`, backups, restores, and rehydration. Never publish its ports to the internet or
+> to any network you do not trust. Keep it on a private network that only your application can reach, and let your
+> application decide who may do what.
 
-### Memory mode
+```
+   users ──> your application (authentication, authorization, business rules)
+                    │  private network only
+                    ▼
+   PepperX: REST 8000, S3 8001, WebSockets 8002, MCP 8003/8004, RESP 6379
+```
+
+Start the highly available stack: two Durable-mode nodes behind [Switchboard](https://github.com/jchristn/switchboard)
+v7, PostgreSQL, the PepperX dashboard, and an OpenTelemetry stack (collector, Prometheus, Tempo, Loki, Grafana).
+Only Switchboard publishes ports, on PepperX's usual layout.
 
 ```bash
-cd PepperX/docker
-docker compose -f compose.memory.yaml up -d
+docker compose up -d
+curl http://127.0.0.1:8000/v1.0/api/health
+# {"Status":"Healthy","Product":"PepperX","Version":"0.2.0","Mode":"Durable"}
 ```
-
-That brings up one Memory-mode node and its dashboard, with no PostgreSQL and no extent volume. Its
-container has a 2 GB memory limit (`PEPPERX_MEMORY_LIMIT`), and the node's data limit follows from it.
 
 | | |
 |---|---|
-| **Dashboard** | http://localhost:3010 (connect it to `http://localhost:8100`) |
-| node REST | http://localhost:8100, Swagger UI at `/swagger` |
-| RESP | `redis-cli -p 6381` |
-| Grafana | http://localhost:3011 (with the `telemetry` profile) |
+| REST | http://127.0.0.1:8000, Swagger UI at `/swagger` |
+| S3 | http://127.0.0.1:8001 (access key `pepperx`, secret key `pepperx`, region `us-west-1`; signatures are accepted, not verified) |
+| WebSockets | ws://127.0.0.1:8002 |
+| MCP | http://127.0.0.1:8003/mcp, or TCP `127.0.0.1:8004` |
+| RESP | `redis-cli -h 127.0.0.1 -p 6379` |
+| PepperX dashboard | http://127.0.0.1:3000 (connect it to `http://127.0.0.1:8000`; there is no sign-in) |
+| Switchboard | http://127.0.0.1:9000 (management API, admin token `sbadmin`), http://127.0.0.1:3002 (dashboard) |
+| Grafana | http://127.0.0.1:3001 (`admin` / `admin`) |
 
-The two stacks use different ports and project names, so both can run on one host. The dashboard
-shows a permanent banner on a Memory-mode node: "Memory mode: single node, data is lost on restart."
+Then, from your application's side, store and find something over REST:
 
-Want sample data to look at? `./factory/reset.sh` (or `reset.bat`) rebuilds the Durable stack from
-scratch and seeds containers, objects, and traffic; `./factory/reset.sh --memory` does the same for the
-Memory stack.
+```bash
+curl -X PUT http://127.0.0.1:8000/v1.0/containers \
+  -H 'Content-Type: application/json' -d '{"Name":"orders"}'
 
-### Deployment shapes
+curl -X PUT 'http://127.0.0.1:8000/v1.0/containers/orders/object?key=2026/order-1001.json' \
+  -H 'Content-Type: application/json' \
+  -H 'x-pepperx-labels: order,paid' \
+  -H 'x-pepperx-tags: customer=acme&region=us-west' \
+  -d '{"total":42.50}'
 
-Every published port, image version, the node count, and the OTLP endpoint come from
-[`docker/.env`](docker/.env). Change them there or override any of them in the shell.
+curl 'http://127.0.0.1:8000/v1.0/containers/orders/object?key=2026/order-1001.json'
+# {"total":42.50}
+
+# Find it by metadata, across every container
+curl -X POST http://127.0.0.1:8000/v1.0/objects/enumerate \
+  -H 'Content-Type: application/json' \
+  -d '{"Labels":["paid"],"Tags":{"customer":"acme"}}'
+```
+
+The same container is an S3 bucket:
+
+```bash
+export AWS_ACCESS_KEY_ID=pepperx AWS_SECRET_ACCESS_KEY=pepperx AWS_DEFAULT_REGION=us-west-1
+aws --endpoint-url http://127.0.0.1:8001 s3 ls s3://orders/ --recursive
+aws --endpoint-url http://127.0.0.1:8001 s3 cp report.pdf s3://orders/reports/report.pdf
+```
+
+Redis clients work unchanged. `SELECT n` picks the container `resp<n>`, so these keys land in `resp0`:
+
+```bash
+redis-cli -h 127.0.0.1 -p 6379 SET greeting hello
+redis-cli -h 127.0.0.1 -p 6379 HSET session:42 user ada visits 1
+
+# The hash, read over REST as a JSON envelope, and a command run without a Redis client
+curl 'http://127.0.0.1:8000/v1.0/containers/resp0/object?key=session:42'
+# {"Type":"Hash","Encoding":"Utf8","Count":2,"Value":{"user":"ada","visits":"1"}}
+curl -X POST 'http://127.0.0.1:8000/v1.0/containers/resp0/command?key=session:42' \
+  -H 'Content-Type: application/json' -d '{"Command":"HINCRBY","Arguments":["visits",1]}'
+# {"Reply":2}
+```
+
+An LLM agent uses MCP. An MCP client does this for you; by hand, open a session, then call a tool:
+
+```bash
+SID=$(curl -s -D - -o /dev/null -X POST http://127.0.0.1:8003/mcp -H 'Content-Type: application/json' \
+  -d '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"curl","version":"1"}}}' \
+  | awk 'tolower($1)=="mcp-session-id:" {print $2}' | tr -d '\r')
+
+curl -X POST http://127.0.0.1:8003/mcp -H 'Content-Type: application/json' -H "MCP-Session-Id: $SID" \
+  -d '{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"pepperx_object_read","arguments":{"container":"orders","key":"2026/order-1001.json"}}}'
+```
+
+[DATA_TYPES.md](docs/DATA_TYPES.md) describes the JSON envelope for every type, and the command and transaction
+interfaces. The [SDKs](sdk/) cover REST and WebSockets with typed clients:
+
+```python
+from pepperx import PepperXClient
+
+with PepperXClient("http://127.0.0.1:8000") as client:
+    client.create_container("telemetry")
+    client.write_object("telemetry", "metrics/cpu.json", b'{"cpu":0.42}',
+                        labels=["metric", "cpu"], tags={"resolution": "1m"})
+    print(client.read_object("telemetry", "metrics/cpu.json").data)
+```
+
+**Other shapes without Warden.** Every published port, image version, the node count, and the OTLP endpoint come from
+[`docker/.env`](docker/.env).
 
 | Shape | How |
 |---|---|
-| **Highly available** (default) | `docker compose up -d`: `PEPPERX_NODES` nodes (2) behind Switchboard |
-| **Single Durable node** | `PEPPERX_NODES=1` |
-| **Memory** | `docker compose -f compose.memory.yaml up -d` |
-| **Behind PepperX.Warden** | `docker compose -f compose.warden.yaml up -d`: authentication and tenants in front of the nodes ([PepperX.Warden](#pepperxwarden)) |
+| **Highly available** (default) | `docker compose up -d`: `PEPPERX_NODES` Durable nodes (2) behind Switchboard. Add one with `docker compose up -d --scale node=3` |
+| **Single Durable node** | `PEPPERX_NODES=1 docker compose up -d` |
+| **Memory mode** | `docker compose -f compose.memory.yaml up -d`: one Memory-mode node on REST 8100, S3 8101, WebSockets 8102, MCP 8103 and 8104, RESP 6381, dashboard 3010. It runs beside the highly available stack |
 | **No bundled telemetry** | `COMPOSE_PROFILES=` and `PEPPERX_OTLP_ENDPOINT` pointing at your collector |
+| **One node inside your own compose file** | Mount a settings file at `/app/pepperx.json` (see [`docker/config/`](docker/config/)) and do not publish ports beyond the host's loopback or your application's network |
+
+A single node in your own setup, for example a Memory-mode node published only on the loopback address:
+
+```bash
+docker run -d --name pepperx \
+  -p 127.0.0.1:8000:8000 -p 127.0.0.1:8001:8001 -p 127.0.0.1:8003:8003 -p 127.0.0.1:6379:6379 \
+  -v "$PWD/config/memory.json:/app/pepperx.json:ro" \
+  jchristn77/pepperx-server:v0.2.0
+```
 
 **A single Durable node is a supported production configuration.** Everything works the same: every
 protocol and data type, expiry, notifications, backups, rehydration. What you give up is failover and
@@ -227,119 +329,172 @@ rolling restarts: when the node stops, every protocol is down until it is back. 
 lost, because PostgreSQL and the extent files are the record. A single Durable node is not Memory mode:
 it keeps everything on disk and can grow to more nodes later with no migration.
 
-**Upgrading.** Read the release's CHANGELOG entry. A release that changes the schema (0.1.x to 0.2.0)
-needs every node stopped first; do not mix versions against one database. See
-[Operations: Upgrading](docs/OPERATIONS.md#upgrading).
+Want sample data to look at? `./factory/reset.sh` (or `reset.bat`) rebuilds the Durable stack from scratch and
+seeds containers, objects, and traffic; `./factory/reset.sh --memory` does the same for the Memory stack. Both
+delete every object first.
 
-**Running beside another stack.** Set the `PEPPERX_*_PORT` variables and `PEPPERX_PROJECT_NAME` to free
-values (an `--env-file` works well), drop `telemetry` from `COMPOSE_PROFILES`, and point
-`PEPPERX_OTLP_ENDPOINT` at the existing collector. See
-[`docker/README.md`](docker/README.md#running-beside-another-stack).
+### (A) PepperX as a standalone storage platform, with PepperX.Warden
 
-### Store and find something
+```
+   people, applications, agents, each with a credential
+                    │  REST 8000, S3 8001, WebSockets 8002, MCP 8003/8004, RESP 6379,
+                    │  management API 9000, Warden dashboard 3000
+                    ▼
+   edge Switchboard ──> Warden replicas ──> PepperX nodes (no published ports) ──> PostgreSQL
+```
+
+`compose.warden.yaml` runs an edge Switchboard (the only container that publishes ports) in front of two Warden
+replicas, in front of two Durable-mode PepperX nodes, with PostgreSQL holding the `pepperx`, `warden`, and `edge`
+databases, the Warden dashboard, and the telemetry profile. The nodes publish nothing: in this stack PepperX is
+reachable only through Warden.
+
+The Warden images, and a PepperX server image with the changes Warden needs (newer than v0.2.0), are not published
+yet, so build them from this repository first (from the repository root, then back in `docker/`):
 
 ```bash
-curl -X PUT http://localhost:8000/v1.0/containers \
-  -H 'Content-Type: application/json' -d '{"Name":"telemetry"}'
+cd ..
+docker build -f docker/warden/server/Dockerfile -t pepperx-warden:local .
+docker build -f docker/warden/dashboard/Dockerfile -t pepperx-warden-dashboard:local .
+docker build -f docker/server/Dockerfile -t pepperx-server:local .
+cd docker
 
-curl -X PUT 'http://localhost:8000/v1.0/containers/telemetry/object?key=metrics/cpu.json' \
-  -H 'Content-Type: application/json' \
-  -H 'x-pepperx-labels: metric,cpu' \
-  -H 'x-pepperx-tags: resolution=1m&host=web-01' \
-  -d '{"cpu":0.42}'
-
-# Find it by metadata, across every container
-curl -X POST http://localhost:8000/v1.0/objects/enumerate \
-  -H 'Content-Type: application/json' \
-  -d '{"Labels":["metric"],"Tags":{"host":"web-01"}}'
+export WARDEN_IMAGE=pepperx-warden WARDEN_DASHBOARD_IMAGE=pepperx-warden-dashboard WARDEN_VERSION=local \
+  WARDEN_NODE_IMAGE=pepperx-server WARDEN_NODE_VERSION=local
+docker compose -f compose.warden.yaml up -d
+curl http://127.0.0.1:8000/v1.0/api/ready      # {"ready":true,...} once a replica and a node are up
 ```
 
-The same data over the other protocols:
+It uses the same published ports as `compose.yaml`, so run one of the two at a time (or move one; see
+[`docker/README.md`](docker/README.md#running-beside-another-stack)).
+
+**Sign in.** Open the Warden dashboard at http://127.0.0.1:3000 and sign in as the system administrator
+**`admin@pepperx`** with password **`password`**. On its first start Warden creates the protected default tenant,
+whose ID is **`default`**, and puts an example container, `example`, in it, holding `hello.txt`. The same sign-in
+works from the command line:
 
 ```bash
-aws --endpoint-url http://localhost:8001 s3 ls s3://telemetry/
-redis-cli -p 6379 SET greeting "hello"        # lands in container resp0
+TOKEN=$(curl -s -X POST http://127.0.0.1:9000/v1.0/token \
+  -H "x-email: admin@pepperx" -H "x-password: password" | jq -r .token)
+
+# An administrator names the tenant on the data plane
+curl -H "Authorization: Bearer $TOKEN" -H "x-tenant-guid: default" \
+  "http://127.0.0.1:8000/v1.0/containers/example/object?key=hello.txt"
+# Hello from PepperX.Warden! ...
 ```
 
-### Use a data type
+> [!WARNING]
+> `admin@pepperx` / `password`, the administrator API key, and the token and secret keys in `docker/.env` are public
+> development defaults. Change them, and put TLS in front of the edge, before the stack is reachable by anyone
+> else. [`docker/README.md`](docker/README.md#warden-credentials) lists every credential and where to change it.
 
-Write a hash over RESP, then read it and run a command over REST:
+**Create a tenant, a user, and a credential** on the management API (port 9000). The same steps are in the
+dashboard (Tenants, then Access), and its setup wizard walks through them.
 
 ```bash
-redis-cli -p 6379 HSET session:42 user ada visits 1
+# A tenant
+TENANT=$(curl -s -X PUT http://127.0.0.1:9000/v1.0/tenants \
+  -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" \
+  -d '{"name":"acme"}' | jq -r .id)
 
-# Read it as a JSON envelope
-curl 'http://localhost:8000/v1.0/containers/resp0/object?key=session:42'
-# {"Type":"Hash","Encoding":"Utf8","Count":2,"Value":{"user":"ada","visits":"1"}}
+# A user who administers that tenant (and can sign in to the dashboard with the tenant ID)
+USER_ID=$(curl -s -X PUT http://127.0.0.1:9000/v1.0/tenants/$TENANT/users \
+  -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" \
+  -d '{"firstName":"Ana","email":"ana@acme.example","password":"correct-horse-1","isTenantAdmin":true}' | jq -r .id)
 
-# Run a command without a Redis client
-curl -X POST 'http://localhost:8000/v1.0/containers/resp0/command?key=session:42' \
-  -H 'Content-Type: application/json' -d '{"Command":"HINCRBY","Arguments":["visits",1]}'
-# {"Reply":2}
+# A credential (an access key and a secret key) owned by that user. The secret is shown once.
+CRED=$(curl -s -X PUT http://127.0.0.1:9000/v1.0/tenants/$TENANT/credentials \
+  -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" \
+  -d "{\"userId\":\"$USER_ID\",\"name\":\"app\"}")
+CRED_ID=$(echo "$CRED" | jq -r .credential.id)
+ACCESS_KEY=$(echo "$CRED" | jq -r .credential.accessKey)
+SECRET_KEY=$(echo "$CRED" | jq -r .secretKey)
+
+# A credential gets nothing until it is granted something: here, every container operation in the tenant
+curl -s -X PUT http://127.0.0.1:9000/v1.0/tenants/$TENANT/credentialscopeassignments \
+  -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" \
+  -d "{\"credentialId\":\"$CRED_ID\",\"roleName\":\"ContainerAdmin\",\"resourceScope\":\"Tenant\"}"
 ```
 
-[DATA_TYPES.md](docs/DATA_TYPES.md) describes the envelope for every type, how each protocol reads and
-writes it, and the command and transaction interfaces.
+**Use it on every protocol.** The credential belongs to `acme`, so it sees only `acme`'s containers, under the
+names `acme` gave them; another tenant may have its own `images`, and neither can see the other's.
 
-### Using an SDK
+```bash
+# REST: access key and secret key headers (or a session token from POST /v1.0/token, or a signed request)
+curl -X PUT http://127.0.0.1:8000/v1.0/containers \
+  -H "x-access-key: $ACCESS_KEY" -H "x-secret-key: $SECRET_KEY" \
+  -H "Content-Type: application/json" -d '{"Name":"images"}'
+curl -X PUT "http://127.0.0.1:8000/v1.0/containers/images/object?key=hello.txt" \
+  -H "x-access-key: $ACCESS_KEY" -H "x-secret-key: $SECRET_KEY" \
+  -H "Content-Type: text/plain" -d 'hello from acme'
 
-```python
-from pepperx import PepperXClient
+# S3: the same keys, with Signature Version 4 (verified), region us-west-1, path-style
+AWS_ACCESS_KEY_ID=$ACCESS_KEY AWS_SECRET_ACCESS_KEY=$SECRET_KEY AWS_DEFAULT_REGION=us-west-1 \
+  aws --endpoint-url http://127.0.0.1:8001 s3 ls s3://images/
 
-with PepperXClient("http://localhost:8000") as client:
-    client.create_container("telemetry")
-    client.write_object("telemetry", "metrics/cpu.json", b'{"cpu":0.42}',
-                        labels=["metric", "cpu"], tags={"resolution": "1m"})
-    print(client.read_object("telemetry", "metrics/cpu.json").data)
+# RESP: AUTH <access key> <secret key>, which redis-cli sends for --user and --pass
+redis-cli -h 127.0.0.1 -p 6379 --user "$ACCESS_KEY" --pass "$SECRET_KEY" SET greeting hello
+redis-cli -h 127.0.0.1 -p 6379 --user "$ACCESS_KEY" --pass "$SECRET_KEY" GET greeting
+
+# MCP over HTTP: the same headers on every request
+H=(-H "x-access-key: $ACCESS_KEY" -H "x-secret-key: $SECRET_KEY" -H "Content-Type: application/json")
+SID=$(curl -s -D - -o /dev/null -X POST http://127.0.0.1:8003/mcp "${H[@]}" \
+  -d '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"curl","version":"1"}}}' \
+  | awk 'tolower($1)=="mcp-session-id:" {print $2}' | tr -d '\r')
+curl -X POST http://127.0.0.1:8003/mcp "${H[@]}" -H "MCP-Session-Id: $SID" \
+  -d '{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"pepperx_object_read","arguments":{"container":"images","key":"hello.txt"}}}'
 ```
 
-The C#, Python, and JavaScript clients cover REST and WebSockets, including typed reads and writes of
-every data type, the command and transaction interfaces, and backups. See [`sdk/`](sdk/). For S3,
-RESP, and MCP, use the standard client for that protocol.
+WebSockets take the same headers on the upgrade (or `access_token` in the query string, for browsers), and MCP over
+TCP starts with a `warden/authenticate` request. [WARDEN.md](docs/WARDEN.md) explains tenants, roles, and every
+authentication scheme; [WARDEN_REST_API.md](docs/WARDEN_REST_API.md) is the management API reference.
+
+Want a populated stack? `./factory/reset.sh --warden` deletes everything, restarts the stack, and seeds the tenants
+`acme` and `globex` with users, credentials, roles, containers, and traffic; the seeded keys are written to
+`docker/warden/seed/credentials.local.json`. `--empty` skips the seed.
 
 ### Building the images
 
-`docker/compose.yaml` and `docker/compose.memory.yaml` pull published images. To build and push your
-own:
+`docker/compose.yaml` and `docker/compose.memory.yaml` pull published images. To build and push multi-architecture
+images (`linux/amd64` and `linux/arm64/v8`) to Docker Hub with Docker Build Cloud:
 
-```bat
-build-all.bat v0.2.0
+```bash
+./build-all.sh v0.2.0          # build-all.bat on Windows
 ```
 
-On macOS or Linux, use `./build-all.sh v0.2.0` (and `build-server.sh` / `build-dashboard.sh`).
+That builds `jchristn77/pepperx-server`, `jchristn77/pepperx-dashboard`, `jchristn77/pepperx-warden`, and
+`jchristn77/pepperx-warden-dashboard`, tagged with the version and `latest`. `build-server.*`, `build-dashboard.*`,
+`build-warden.*`, and `build-warden-dashboard.*` do one each. For a single-architecture image on your own machine,
+use `docker build` as above; [`docker/README.md`](docker/README.md#running-a-local-build) shows how to run it.
 
-This produces multi-architecture images (`linux/amd64` and `linux/arm64/v8`) for
-`jchristn77/pepperx-server` and `jchristn77/pepperx-dashboard`, tagged with the version and `latest`.
-`build-server.bat` and `build-dashboard.bat` do one each. `build-warden.*` and `build-warden-dashboard.*` build
-`jchristn77/pepperx-warden` and `jchristn77/pepperx-warden-dashboard` the same way. See [`docker/`](docker/) for
-building a single-architecture image locally.
+**Upgrading.** Read the release's CHANGELOG entry. A release that changes the schema (0.1.x to 0.2.0)
+needs every node stopped first; do not mix versions against one database. See
+[Operations: Upgrading](docs/OPERATIONS.md#upgrading) and `docker/update.sh`.
 
 ---
 
 ## Using the dashboard
 
-Open http://localhost:3000 (or 3010 for the Memory stack) and enter a node's REST endpoint. There is
-no login: PepperX is unauthenticated, so the connect screen only establishes which node you are
-operating. That address and the node's mode stay visible in the header, because with several
-interchangeable nodes it is the only thing telling you where a destructive action will land.
+**Without Warden**, open http://127.0.0.1:3000 (or 3010 for the Memory stack) and enter a node's REST endpoint.
+There is no login: PepperX is unauthenticated, so the connect screen only establishes which node you are
+operating. That address and the node's mode stay visible in the header, because with several interchangeable nodes
+it is the only thing telling you where a destructive action will land.
 
 | View | What it's for |
 |---|---|
 | **Home** | Node state at a glance: counts, keys by type, storage, traffic over time, and anything needing attention. In Memory mode, a memory gauge, hit rate, evictions, and the policy; in Durable mode, snapshot lag. |
-| **Containers** | Create, tag, browse, and delete. Deleting a non-empty container makes you type its name. |
-| **Objects** | Upload with labels, tags, and freeform JSON; filter by prefix, label, tag, or value type; a viewer for every data type, an envelope editor, and a command console on each key. |
-| **Uploads** | S3 multipart uploads in progress. |
-| **Find objects** | Metadata filters (key prefix, label, tag) across every container at once. |
-| **Query engine** | Queries inside hashes and JSON documents through search indexes: indexes with their `FT.INFO` details, a query box, results with scores, and an aggregate builder. |
-| **Capacity** | Where storage or memory is going, per container and per type, and which cluster nodes are alive. Rehydration lives here. |
-| **Backups** | Durable mode: create, restore, and delete backups. |
-| **Analytics** | Request history (every REST request, with full detail and success/failure filters) and traffic, latency, errors, connections, uploads, capacity, and inventory over time on every protocol. Click a bar in a chart to narrow to that moment. At the bottom, links to Grafana, Prometheus, Tempo, and Loki, including the Memory and Data Types dashboards. |
-| **API Explorer** | Run any endpoint against the live node. Operations come from the node's own OpenAPI document. Container parameters are chosen from a list, and a credential (bearer token, Basic, or an API key in a header or the query string) can be attached for a gateway in front of PepperX, such as Switchboard. |
-| **Connect** | Where each protocol listens, what the mode means for a client, and client snippets for hashes, streams, transactions, pub/sub, and the command endpoint. |
-| **Settings** | How this node is configured, including the mode, memory limit and eviction policy, snapshot delay, and keyspace notifications; which changes apply live and which need a restart. |
+| **Data** | Tabs for Containers (create, tag, browse, delete; deleting a non-empty container makes you type its name), Objects (upload with labels, tags, and freeform JSON; filter by prefix, label, tag, or value type; a viewer for every data type, an envelope editor, and a command console on each key), Uploads (S3 multipart uploads in progress), Search (metadata filters across every container), Query (search indexes, a query box, and an aggregate builder), and Backups (Durable mode). Tables of deletable records offer multi-select and "Delete selected". |
+| **Analytics** | Request history (every REST request, with full detail and success and failure filters) and traffic, latency, errors, connections, uploads, capacity, and inventory over time on every protocol, up to the last 90 days. Click a bar in a chart to narrow to that moment. Links to Grafana, Prometheus, Tempo, and Loki. |
+| **API Explorer** | Run any endpoint against the live node. Operations come from the node's own OpenAPI document. Container parameters are chosen from a list, and a credential (bearer token, Basic, or an API key in a header or the query string) can be attached for a gateway in front of PepperX. |
+| **Node** | Tabs for Capacity (where storage or memory is going, which cluster nodes are alive, and rehydration), Connect (where each protocol listens, and client snippets), and Settings (how this node is configured; which changes apply live and which need a restart). |
 
 Theme and language are in the header. First run against an empty node offers a short setup path that
 explains both modes; you can relaunch it from Settings.
+
+**With Warden**, the Warden dashboard (http://127.0.0.1:3000 in the Warden stack) signs in with an email and password
+(or an access key), shows only what the signed-in role may open, and has a tenant switcher for administrators. It
+adds request history, audit, and administration of tenants, users, credentials, roles, and grants, plus the proxy's
+nodes and replicas, and serves the same data, analytics, backup, and capacity views through Warden for the selected
+tenant. See [`dashboard/warden/`](dashboard/warden/).
 
 ---
 
@@ -349,37 +504,26 @@ PepperX trusts whoever can reach its ports. That is fine on a private network wi
 and wrong the moment two teams, two customers, or a browser need to share a cluster. PepperX.Warden is the answer
 that lives in this repository: a separate server that takes over every port PepperX exposes and puts
 authentication, tenants, role-based access control, and an audit trail in front of the nodes. The nodes themselves
-do not change.
+do not change, and PepperX without Warden keeps working exactly as before.
 
 Clients keep their protocols, their ports, and their tools. What they add is a credential: a bearer token or an
 access key on REST, WebSockets, and MCP, AWS Signature Version 4 on S3, `AUTH` on RESP, and a
 `warden/authenticate` request on MCP over TCP. Each tenant gets its own container namespace, so two tenants can both
 own a container called `images`, and neither can see, list, search, subscribe to, or back up the other's. Warden
 rewrites names in both directions on every protocol, and anything it cannot classify is refused rather than passed
-through.
-
-```bash
-cd docker
-docker compose -f compose.warden.yaml up -d
-curl http://127.0.0.1:8000/v1.0/api/ready
-curl -H "x-api-key: pepperx-warden-dev-admin-key-not-for-production" http://127.0.0.1:9000/v1.0/whoami
-```
-
-That stack is an edge Switchboard in front of two Warden replicas in front of two PepperX nodes, with PostgreSQL
-holding PepperX's database and Warden's. Tenants, users, credentials, roles, and grants are managed through Warden's
-management API on port 9000; the admin API key above is a public development value, so change it in `docker/.env`
-before the stack is reachable by anyone else.
+through: an unknown REST route is a `404`, an S3 operation PepperX does not implement a `501`.
 
 | What | State |
 |---|---|
 | All six data planes (REST, S3, WebSockets, MCP over HTTP, MCP over TCP, RESP), authentication, RBAC, audit, request history | Built; the suites run with Warden's database on SQLite, PostgreSQL, MySQL, and SQL Server |
-| Management API, OpenAPI, node status and drain, rolling restarts | Built |
-| Warden dashboard (`dashboard/warden`) | Usable, still being finished |
-| Seed data for the Warden stack, `smoke.py --warden`, the failover drills | Not built yet |
-| MCP over HTTP sessions that move between replicas, and long streamed MCP replies | Depend on a Switchboard change; see [MCP_API.md](docs/MCP_API.md#through-warden) |
+| Management API, OpenAPI, node status and drain, rolling restarts, listener TLS | Built |
+| Warden dashboard (`dashboard/warden`) | Built |
+| Docker stack, factory reset and seed data, `smoke.py --warden` with breach checks | Built |
+| Failover drills under load in the Docker stack (`smoke.py load --warden --failover`) | Not run yet |
 
 Warden has not shipped in a release; [`WARDEN_PLAN.md`](WARDEN_PLAN.md) tracks what is left. Start with
-[WARDEN.md](docs/WARDEN.md) for the design and [WARDEN_REST_API.md](docs/WARDEN_REST_API.md) for the management API.
+[WARDEN.md](docs/WARDEN.md) for the design and settings and [WARDEN_REST_API.md](docs/WARDEN_REST_API.md) for the
+management API.
 
 ### AOT support
 
@@ -391,19 +535,25 @@ the ordinary .NET runtime.
 
 ## Security
 
-**There is no authentication anywhere in PepperX.** This is a design decision: it is meant to run
-inside a trusted network behind a service that performs its own access control.
+**There is no authentication anywhere in PepperX itself.** This is a design decision: a node is meant to run inside
+a trusted network behind a service that performs its own access control.
 
-- Every endpoint is reachable by anyone who can reach the port, including container deletion,
+- Every endpoint of a node is reachable by anyone who can reach the port, including container deletion,
   `FLUSHALL`, backups, restores, and rehydration.
 - The S3 static credentials are not a security control. They exist because most S3 clients refuse
   to send an unsigned request; signatures are accepted, not verified.
-- RESP `AUTH` is not supported; a Redis client configured with a password gets an error.
-- **Do not publish these ports to the internet.** Bind them to a private network and put an
-  authenticated service in front: your own, or [PepperX.Warden](#pepperxwarden).
+- RESP `AUTH` is not supported on a node; a Redis client configured with a password gets an error.
+- **Do not publish a node's ports to the internet** or to any network you do not trust. Bind them to a private
+  network and put an authenticated service in front: your own application (deployment B), or
+  [PepperX.Warden](#pepperxwarden) (deployment A).
 
 The one thing PepperX does protect is credentials in its own configuration:
 `GET /v1.0/admin/settings` omits the database password and S3 keys.
+
+With Warden, the nodes must still be unreachable except from Warden (the Warden stack publishes no node port).
+Warden's own defaults are public development values; change the administrator password, the administrator API key,
+and the token and secret keys, and terminate TLS at the edge or on Warden's listeners before real use. See
+[WARDEN.md](docs/WARDEN.md) and [Operations: Security](docs/OPERATIONS.md#security).
 
 ---
 
@@ -412,7 +562,7 @@ The one thing PepperX does protect is credentials in its own configuration:
 | | |
 |---|---|
 | [REST API](docs/REST_API.md) | The complete surface |
-| [S3](docs/S3_API.md) · [RESP](docs/RESP_API.md) · [WebSockets](docs/WEBSOCKETS_API.md) · [MCP](docs/MCP_API.md) | Per-protocol references |
+| [S3](docs/S3_API.md), [RESP](docs/RESP_API.md), [WebSockets](docs/WEBSOCKETS_API.md), [MCP](docs/MCP_API.md) | Per-protocol references, each with a "Through Warden" section |
 | [Data types](docs/DATA_TYPES.md) | Every type, the JSON envelope, how each protocol reads and writes it, and the command interface |
 | [Search](docs/SEARCH.md) | The Query Engine (`FT.*`) |
 | [Memory mode](docs/MEMORY_MODE.md) | Choosing a mode, memory limits and eviction, sizing, and moving from Redis |
@@ -420,18 +570,19 @@ The one thing PepperX does protect is credentials in its own configuration:
 | [Telemetry](docs/TELEMETRY.md) | Metrics, traces, logs, and the Grafana dashboards |
 | [Analytics](docs/ANALYTICS.md) | Built-in request, latency, and capacity analytics: what is measured, tiers, privacy, and the routes |
 | [Caching](docs/CACHING.md) | The per-container object cache: settings, coherence across nodes, tuning |
-| [High availability](docs/HIGH_AVAILABILITY.md) | Running nodes behind Switchboard: balancing, failover, PROXY protocol, single points of failure |
-| [Operations](docs/OPERATIONS.md) | Configuration, scaling, rolling restarts, upgrades, backups, monitoring, troubleshooting |
-| [Warden](docs/WARDEN.md) · [Warden management API](docs/WARDEN_REST_API.md) | Authentication, tenants, and access control in front of PepperX |
-| [`sdk/`](sdk/) | C#, Python, and JavaScript clients |
-| [`docker/`](docker/) | The highly available and Memory compose stacks, smoke tests, images |
-| [`dashboard/`](dashboard/) | Console architecture and conventions |
+| [High availability](docs/HIGH_AVAILABILITY.md) | Running nodes behind Switchboard or Warden: balancing, failover, PROXY protocol, single points of failure |
+| [Operations](docs/OPERATIONS.md) | Configuration, scaling, rolling restarts, upgrades, backups, monitoring, troubleshooting, security |
+| [Warden](docs/WARDEN.md), [Warden management API](docs/WARDEN_REST_API.md) | Authentication, tenants, and access control in front of PepperX |
+| [`docker/`](docker/) | Both deployments: the highly available, Memory, and Warden compose stacks, resets, updates, smoke tests, images |
+| [`sdk/`](sdk/) | C#, Python, and JavaScript clients, with Warden authentication and management clients |
+| [`dashboard/`](dashboard/), [`dashboard/warden/`](dashboard/warden/) | The PepperX and Warden dashboards |
 | [`postman/`](postman/) | Postman collections and environments for PepperX and Warden |
 | [CHANGELOG](CHANGELOG.md) | Release history |
 | [`docs/`](docs/) | Every document above, indexed |
 | [`archive/`](archive/) | Completed design plans (caching, multipart, HA, 0.2.0) |
 
-A running node always serves its own contract at `/openapi.json`, with Swagger UI at `/swagger`.
+A running node always serves its own contract at `/openapi.json`, with Swagger UI at `/swagger`. Warden serves its
+management API's contract at `/openapi.json` on port 9000.
 
 ---
 
@@ -451,11 +602,13 @@ always run, and Durable-mode cases skip rather than fail when PostgreSQL is unre
 compose file also starts Redis 8.12.1 on port 6391; the parity suites run the same command scripts
 against PepperX in both modes and against that Redis, in RESP2 and RESP3, and require identical
 replies (they skip that half when Redis is not running). The console runner takes `--suite <id>`
-(repeatable) to run a subset, for example `--suite RespHash --suite ObjectExpiry`.
+(repeatable) to run a subset, for example `--suite RespHash --suite ObjectExpiry`, and `--provider <name>`
+(`postgresql`, `mysql`, `sqlserver`) to run Warden's suites on another database than SQLite.
 
 `tests/` holds client interop scripts (redis-py, ioredis), a `redis-benchmark` wrapper, and a Newman
 runner for the Postman collection, each exiting non-zero on a mismatch. `Test.Performance` runs a
-workload gauntlet reporting throughput and latency percentiles.
+workload gauntlet reporting throughput and latency percentiles, and `--mode warden` measures Warden's overhead
+([`bench/`](bench/)).
 
 ---
 
@@ -466,8 +619,9 @@ workload gauntlet reporting throughput and latency percentiles.
 Bugs and feature requests: **https://github.com/jchristn/PepperX/issues**
 
 A good report includes the PepperX version (`GET /` returns it), the mode, which protocol you were
-using, what you expected, and what happened. If a node is involved, `GET /v1.0/admin/settings` gives a
-credential-free view of its configuration that is usually the fastest way to see the problem.
+using, whether Warden is in front, what you expected, and what happened. If a node is involved,
+`GET /v1.0/admin/settings` gives a credential-free view of its configuration that is usually the fastest way to
+see the problem.
 
 ### Starting a discussion
 

@@ -64,16 +64,18 @@ Warden is optional. PepperX alone, and PepperX behind a vanilla Switchboard (`do
 | MCP over TCP data plane (W13) | Built: see [MCP over TCP through Warden](MCP_API.md#mcp-over-tcp-through-warden) in `MCP_API.md` |
 | Management API: accounts, administrators, tenants (with delete and nuke), users (with the admin flags and user nuke), credentials, sessions, roles, permissions, assignments, audit, request history, the container registry, settings, and restart (W15) | Built: see [`WARDEN_REST_API.md`](WARDEN_REST_API.md) |
 | Node status and drain through the API (W14.5), `docker/warden/rolling-restart.sh` (W14.6) | Built: see [Proxy](WARDEN_REST_API.md#proxy) |
-| Failover drills under load (W14.7) | Not built yet |
-| Warden dashboard (W16) | Usable under `dashboard/warden`, every page wired: the data pages (Backups, Analytics, and Capacity included) through the REST data plane, and Clients and node settings for system administrators |
-| `docker/compose.warden.yaml`, images, factory reset, Grafana dashboards (W17) | Built ([`docker/README.md`](../docker/README.md#pepperxwarden)). Seed data (W17.6) and `smoke.py --warden` (W17.8) are not built yet |
+| Failover drills under load (W14.7) | Scripted (`smoke.py load --warden --failover`), not run against the stack yet |
+| Warden dashboard (W16) | Built under `dashboard/warden`, every page wired: the data pages (Backups, Analytics, and Capacity included) through the REST data plane, and Clients and node settings for system administrators |
+| `docker/compose.warden.yaml`, images, factory reset, Grafana dashboards (W17) | Built ([`docker/README.md`](../docker/README.md#pepperxwarden)), with seed data (`factory/reset.sh --warden`, W17.6) and `smoke.py --warden` with breach checks (W17.8) |
 
 The data-plane listeners all open, and each one refuses anything it cannot classify. The REST, S3, WebSocket,
 MCP over HTTP, RESP, and MCP over TCP ports forward PepperX's APIs for authenticated, authorized callers. That is
 the fail-closed rule (decision D6): a request, message, command, or tool Warden has no row for is refused, never
 forwarded, and audited. On the REST port, a method and path that PepperX itself does not serve gets `404 NotFound`;
 a route PepperX has but Warden refuses (a system-only route for a tenant caller, a command Warden has not mapped)
-gets `403`. On the S3 port, an operation PepperX does not implement gets PepperX's own `501 NotImplemented`.
+gets `403`. On the S3 port, an operation PepperX does not implement gets `501 NotImplemented`, the answer the node
+itself would give; Warden answers it after authentication, audits it, and never forwards it. An unsigned S3 request
+is `403 AccessDenied` before that.
 
 ---
 
@@ -226,6 +228,27 @@ On top of the mapping:
 
 The registry and these operator routes are in [WARDEN_REST_API.md](WARDEN_REST_API.md#containers).
 
+### Analytics through Warden
+
+PepperX keeps analytics per node, and Warden narrows the per-container views (`series`, `breakdown`, `histogram`,
+`slow-requests`, `top-keys`, over REST, WebSockets, and MCP) to the containers the caller may read analytics for
+(`Analytics:Read`). The node always receives a `containers` list, so another tenant's traffic is never counted:
+
+- **No container named.** Warden sends every container of the tenant the caller can read analytics for. A tenant
+  with no containers yet gets the node's empty answer, `200`, not a `403`.
+- **`containers` named.** The list is narrowed to the caller's own names; when none is left the answer is
+  `403 AuthorizationDenied` ("the caller can read analytics for none of the named containers").
+- **`container` named.** A name the tenant does not have is `404`.
+- **Groupings the node does not keep per container.** With a container list, `groupBy` `operation`, `statusClass`,
+  `statusCode`, `commandFamily`, `client`, or `errorKind`, the `operation` filter, and a histogram `measure` other
+  than `total` answer the node's `400`. The Warden dashboard does not ask for them: those charts say
+  "Not kept per container".
+
+A system administrator who sends `x-tenant-guid` sees that tenant's containers, as its principals do. The node-wide
+views (`gauges`, `live`, `catalog`, and clearing analytics) are for system administrators only. The details are in
+[REST_API.md, Through Warden](REST_API.md#through-warden) and
+[ANALYTICS.md](ANALYTICS.md#restricting-to-a-set-of-containers).
+
 ---
 
 ## Identity
@@ -281,10 +304,11 @@ A few more rules shape what the management API allows:
 
 ### First run
 
-At every start Warden seeds the built-in roles. When `bootstrap.enabled` is true (the default), it also creates,
-if they are missing, a protected default account (`acc_default`, `bootstrap.accountName`), a protected default
-tenant (ID `default`, `bootstrap.tenantName`), and a protected administrator (`adm_default`,
-`bootstrap.administratorEmail`, `admin@pepperx` by default).
+At every start Warden seeds the built-in roles. When `bootstrap.enabled` is true (the default), it also creates a
+protected default account (`acc_default`, `bootstrap.accountName`), a protected default tenant (ID `default`,
+`bootstrap.tenantName`), and a protected administrator (`adm_default`, `bootstrap.administratorEmail`,
+`admin@pepperx` by default). Each is created only while there is no record of its kind at all: a database that
+already has an account, a tenant, or an administrator gets no default one beside it.
 
 The administrator's password comes from `bootstrap.administratorPassword` (or `PEPPERX_WARDEN_BOOTSTRAP_PASSWORD`),
 `password` by default. `admin@pepperx` / `password` are public development defaults: change the password, or set
@@ -305,12 +329,13 @@ prints the password:
 [WardenServer] bootstrap administrator admin@pepperx created; its generated password is in /srv/warden/data/bootstrap-admin.txt (readable only by this user). Sign in, change it, and delete the file.
 ```
 
-Databases created by earlier releases keep their system tenant under the old ID `ten_default`. When that tenant
-exists, Warden does not create a second system tenant named `default` beside it; it logs an Info line and carries
-on. The administrator those databases already have is kept as it is.
-
 If the file cannot be written, the administrator is not created, so there is never an administrator nobody can
 sign in as. An administrator API key (`Auth.AdminApiKeys`) works as well, on the management port only.
+
+Legacy note: databases created by earlier releases keep their system tenant under the old ID `ten_default`. When
+that tenant exists, Warden does not create a second system tenant `default` beside it; it logs an Info line and
+carries on, and the [example data](#example-data) goes into `ten_default` instead. The administrator those
+databases already have is kept as it is, with its email and password.
 
 #### Example data
 
@@ -646,6 +671,8 @@ false), so tenant data does not end up in Warden's database. Credentials are scr
 `Authorization`, `Proxy-Authorization`, cookies, and any header, query value, or JSON property whose name contains
 `token`, `secret`, `password`, `signature`, or `apikey`. Writes go through a bounded queue
 (`RequestHistory.QueueCapacity`); when it is full, entries are dropped and counted in `warden_history_dropped_total`.
+Entries are kept `RequestHistory.RetentionDays`: 30 days by default, and 60 days in the Docker stack
+(`docker/warden/warden.json`).
 
 The request history routes are on the management port:
 
@@ -653,7 +680,7 @@ The request history routes are on the management port:
 |---|---|
 | `GET /v1.0/api/request-history` | List, with filters |
 | `POST /v1.0/api/request-history/enumerate` | List with a JSON query |
-| `GET /v1.0/api/request-history/summary` | Counts in time buckets |
+| `GET /v1.0/api/request-history/summary` | Counts in time buckets, at most 1000 per answer (a 60-day range needs buckets of 87 minutes or more) |
 | `GET /v1.0/api/request-history/{id}` | Read one entry |
 | `DELETE /v1.0/api/request-history/{id}` | Delete one entry |
 | `DELETE /v1.0/api/request-history` | Delete by filter |
@@ -876,7 +903,7 @@ JSON property names are camelCase. A file generated by this version (keys shorte
     "hookTimeoutMs": 5000, "hookBufferBudgetBytes": 1073741824
   },
   "backend": {
-    "nodeHostname": "node", "restPort": 8000, "s3Port": 8001, "websocketsPort": 8002, "mcpHttpPort": 8003,
+    "nodes": [], "nodeHostname": "node", "restPort": 8000, "s3Port": 8001, "websocketsPort": 8002, "mcpHttpPort": 8003,
     "mcpTcpPort": 8004, "respPort": 6379, "dnsRefreshSeconds": 10, "healthCheckIntervalMs": 2000,
     "healthCheckTimeoutMs": 1500, "proxyProtocol": true, "maxParallelRequests": 256, "maxTcpConnections": 10000,
     "requestTimeoutMs": 300000, "connectTimeoutMs": 2000, "retries": 1
@@ -915,9 +942,17 @@ JSON property names are camelCase. A file generated by this version (keys shorte
 }
 ```
 
-Fields that default to null (`database.username`, `database.password`, `telemetry.otlpEndpoint`,
-`bootstrap.administratorPassword`, and each listener's `pfxCertificateFile`, `pfxCertificatePassword`,
-`pemCertificateFile`, and `pemPrivateKeyFile`) are left out of the generated file. Out-of-range values are refused when the file loads, with the field and its limits in the message.
+Fields that default to null (`database.username`, `database.password`, `telemetry.otlpEndpoint`, and each
+listener's `pfxCertificateFile`, `pfxCertificatePassword`, `pemCertificateFile`, and `pemPrivateKeyFile`) are left
+out of the generated file. A section or field left out of an existing file takes its default. Out-of-range values
+are refused when the file loads, with the field and its limits in the message.
+
+The Docker stack's `docker/warden/warden.json` differs from these defaults in a few places, among them: the
+database is PostgreSQL with `database.maxPoolSize` 50, `requestHistory.retentionDays` is 60, the listeners bind
+`0.0.0.0` and trust the private address ranges, the edge's RESP and MCP over TCP connections carry PROXY v2
+(`acceptProxyProtocol`),
+`security.allowSecretsWithoutTls` is true, metrics and traces are exported, and the keys come from environment
+variables.
 
 | Section | What it controls | Notes for this version |
 |---|---|---|
@@ -932,15 +967,18 @@ Fields that default to null (`database.username`, `database.password`, `telemetr
 | `security` | `allowSecretsWithoutTls`, `allowInsecureDefaultKeys`, and `requireTenantHeaderForAdmins` | `requireTenantHeaderForAdmins` is enforced on the REST data plane: an administrator calling a tenant route without `x-tenant-guid` gets `400 TenantRequired` |
 | `namespace` | Backend name prefix, RESP indexes per tenant, reserved frontend names, how long a replica caches a resolved name (`cacheSeconds` with the shared channel, `fallbackCacheMs` without), the reconciler interval, and how long an in-flight create or delete is left alone before the reconciler acts (`pendingGraceSeconds`) | |
 | `sharedState` | Whether the `wx-system-state` container is used, its name, the authorization channel, and the container-name invalidation channel. It also holds learned MCP session routes (`MCP-Session-Id` to node), so every replica sends a session to the node that issued it | When `enabled` is false, each replica keeps its rate limits and MCP session routes in memory |
-| `requestHistory` | Recording, body capture and size cap, retention, sampling of data-plane requests, queue size, prune interval, health probe capture | |
+| `requestHistory` | Recording, body capture and size cap, retention (`retentionDays`, default 30, from 1 to 3650), sampling of data-plane requests, queue size, prune interval, and `captureHealthChecks` (default false: health and readiness probes on the management port and the REST data port are not recorded) | The Docker stack keeps 60 days. `retentionDays` applies live through `PUT /v1.0/settings` |
 | `audit` | Retention in days, and `credentialUsedIntervalSeconds`, the shortest gap between two `CredentialUsed` records for one credential (0 turns them off) | |
 | `logging` | Console and file logging, minimum severity, syslog servers as `host:port` | A syslog server that does not resolve at start is skipped with a warning |
 | `telemetry` | OTLP export of metrics (`enableMetrics`), traces (`enableTracing`), and log lines (`enableLogs`) to `otlpEndpoint` | Nothing is exported until `otlpEndpoint` is set |
 | `shutdown` | `readinessGraceMs`, the wait for the edge to notice a stopping replica, and `drainTimeoutMs`, the one drain deadline: how long a drained node keeps its WebSockets, TCP sessions, and MCP session pins, and how long a stopping replica waits for work in flight before closing its WebSockets with `1001` | A changed `drainTimeoutMs` applies to the next node drain at once and to shutdown after a restart |
 | `bootstrap` | The [first run](#first-run): whether it runs, whether it seeds the [example data](#example-data) (`exampleData`), the default account and tenant names, the administrator's email, password, and password file | |
 
-The authorization options (the owner ceiling, the unassigned fallback of D17, the permission cache size, and the
-version poll interval) are not in `warden.json` in this version; they run at their defaults.
+The authorization options are not in `warden.json` in this version; they run at their defaults: the owner ceiling
+on, the unassigned fallback of D17 off, at most 100,000 cached effective permission sets per replica (the cache is
+cleared when it fills), and the authorization version counters polled every second. The other caches are set
+here: the access key cache by `auth.keyCacheSeconds` and the container name cache by `namespace.cacheSeconds` and
+`namespace.fallbackCacheMs`.
 
 ### Environment variables
 

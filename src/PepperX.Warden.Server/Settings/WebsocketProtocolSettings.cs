@@ -12,7 +12,7 @@ namespace PepperX.Warden.Server.Settings
         /// <summary>
         /// Largest WebSocket message, in bytes, in either direction (Switchboard's <c>Hooks.WebSocketMaxMessageBytes</c>).
         /// A larger message closes the connection with 1009. Default and maximum 128 MiB (PepperX's own
-        /// <c>Websockets.MaxMessageBytes</c>; Switchboard 7.2 inspects up to 256 MiB), minimum 1 KiB. A message being
+        /// <c>Websocket.MaxMessageBytes</c>; Switchboard 7.2 inspects up to 256 MiB), minimum 1 KiB. A message being
         /// reassembled is held in memory within <c>DataPlane.HookBufferBudgetBytes</c>; when the budget is spent the
         /// connection closes with 1013 (try again later).
         /// </summary>

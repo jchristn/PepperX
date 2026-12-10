@@ -83,8 +83,9 @@ described in [`MEMORY_MODE.md`](MEMORY_MODE.md).
 | Value | A string payload, or a structured value of one of the types in [`DATA_TYPES.md`](DATA_TYPES.md) |
 
 `SELECT 0` targets the container `resp0`, `SELECT 3` targets `resp3`, and so on up to
-`Resp.DatabaseCount` (16 by default). The prefix is set by `Resp.ContainerPrefix`. An index at or
-above `Resp.DatabaseCount` fails with `ERR DB index is out of range`.
+`Resp.DatabaseCount` (16 by default, 1 to 256), which `CONFIG GET databases` reports. The prefix is set
+by `Resp.ContainerPrefix`. An index at or above `Resp.DatabaseCount` fails with
+`ERR DB index is out of range`.
 
 Containers are created on first write. A read against a database whose container does not exist
 behaves as an empty database: `GET` returns nil, `DBSIZE` returns 0.
@@ -102,11 +103,11 @@ claimed still resolves to `resp{index}`.
 
 ```bash
 # Make SELECT 5 address the container "foo"
-curl -X PUT http://localhost:8000/v1.0/containers/foo/resp-index \
+curl -X PUT http://127.0.0.1:8000/v1.0/containers/foo/resp-index \
   -H 'Content-Type: application/json' -d '{"Index":5}'
 
 # Clear the mapping
-curl -X PUT http://localhost:8000/v1.0/containers/foo/resp-index \
+curl -X PUT http://127.0.0.1:8000/v1.0/containers/foo/resp-index \
   -H 'Content-Type: application/json' -d '{"Index":null}'
 ```
 
@@ -195,7 +196,7 @@ OK
 ```python
 import redis
 
-client = redis.Redis(host="localhost", port=6379, db=0, decode_responses=True)
+client = redis.Redis(host="127.0.0.1", port=6379, db=0, decode_responses=True)
 client.set("metrics:cpu", "0.42")
 client.zadd("leaderboard", {"ada": 120, "grace": 99.5})
 print(client.zrange("leaderboard", 0, -1, withscores=True))
@@ -204,7 +205,7 @@ print(client.zrange("leaderboard", 0, -1, withscores=True))
 ### StackExchange.Redis
 
 ```csharp
-using ConnectionMultiplexer redis = await ConnectionMultiplexer.ConnectAsync("localhost:6379");
+using ConnectionMultiplexer redis = await ConnectionMultiplexer.ConnectAsync("127.0.0.1:6379");
 IDatabase db = redis.GetDatabase(0);
 
 await db.StringSetAsync("metrics:cpu", "0.42");
@@ -222,8 +223,13 @@ RedisValue next = await db.ListLeftPopAsync("jobs");
   quoting rules (`"a b\n"` with escapes, `'it\'s'`) and are limited to 64 KiB. A malformed request
   is answered with `-ERR Protocol error: ...` after the replies to earlier requests, and the
   connection is closed, as Redis does.
-- **No authentication.** `AUTH` answers as a Redis server with no password configured. Run PepperX
-  on a trusted network.
+- **No authentication.** `AUTH` answers as a Redis server with no password configured: `AUTH <password>`
+  fails with `ERR AUTH <password> called without any password configured for the default user...`, and
+  `AUTH default <anything>` replies `OK`. Run PepperX on a trusted network, or put
+  [Warden](#through-warden) in front of it.
+- **No TLS.** The RESP listener speaks plain TCP and has no TLS setting, and it listens on every
+  interface (`Resp.Port`, or `PEPPERX_RESP_PORT`; there is no `Hostname` setting). Terminate TLS in front
+  of the node, for example at Warden ([`WARDEN.md`](WARDEN.md#listener-tls)).
 - **Handshakes.** `HELLO`, `CLIENT SETNAME`, `CLIENT SETINFO`, `COMMAND`, `COMMAND DOCS`,
   `CONFIG GET`, and `INFO` return real values, so clients that probe the server at connect time work
   unchanged.
@@ -245,7 +251,8 @@ protocol v2 header can carry the client's real address instead. It is off by def
 ```
 
 The environment variables `PEPPERX_RESP_PROXY_PROTOCOL` (`true` or `false`) and
-`PEPPERX_RESP_TRUSTED_PROXIES` (addresses or CIDR ranges, comma-separated) set the same values.
+`PEPPERX_RESP_TRUSTED_PROXIES` (addresses or CIDR ranges, comma-separated) set `Enabled` and
+`TrustedProxies`. `HeaderTimeoutMs` is 100 to 60,000 (default 5000).
 
 - The header is honoured only from an address in `TrustedProxies` (addresses or CIDR ranges). A connection from
   anywhere else is read as plain RESP, so a client cannot claim another address. Enabling it with an empty list
@@ -263,8 +270,9 @@ The environment variables `PEPPERX_RESP_PROXY_PROTOCOL` (`true` or `false`) and
 ## Through Warden
 
 PepperX.Warden ([`WARDEN.md`](WARDEN.md)) is a multi-tenant proxy in front of PepperX nodes. Its RESP listener
-(6379 by default) speaks the same protocol as a node, so the clients and examples above work unchanged; Warden authenticates each connection, authorizes each
-command, and maps the tenant's view onto the node. This section lists what differs.
+(6379 by default) speaks the same protocol as a node, so the clients and examples above work unchanged; Warden
+authenticates each connection, authorizes each command, and maps the tenant's view onto the node. Unlike a node's,
+Warden's RESP listener can terminate TLS ([`WARDEN.md`](WARDEN.md#listener-tls)). This section lists what differs.
 
 ### Authentication
 
@@ -275,11 +283,13 @@ Before `AUTH`, Warden answers only `AUTH`, `HELLO`, `PING`, `QUIT`, and `RESET`.
 |------|---------|
 | `AUTH <token>` | A Warden session token. |
 | `AUTH default <token>` | The same, for clients that always send a user name. |
-| `AUTH <access key> <secret key>` | A credential whose mode allows direct authentication (`DirectHeader` or `Hybrid`). |
+| `AUTH <access key> <secret key>` | A credential whose mode allows direct authentication (`DirectHeader` or `Hybrid`). The secret is accepted only over TLS unless `Security.AllowSecretsWithoutTls` is set (the compose stack sets it); otherwise the reply is `-ERR Passwords and secret keys are accepted only over TLS.` |
 | `HELLO 3 AUTH <user> <password>` | Any of the forms above, with the protocol switch. |
 
-Email and password are not accepted over RESP; get a token from the management API first. A failure answers
-`-WRONGPASS ...` (also after too many failures from one address). Warden connects to a node only after a
+Email and password are not accepted over RESP; get a token from the management API first (on a fresh install the
+bootstrap administrator is `admin@pepperx` with the password `password`, and the default tenant's ID is `default`;
+see [`WARDEN.md`](WARDEN.md#first-run)). A failure answers `-WRONGPASS ...` (also after too many failures from one
+address or access key). Warden connects to a node only after a
 successful `AUTH`. `AUTH` again on an open connection may refresh the token but cannot change the tenant.
 `RESET` closes the node connection and returns the connection to the unauthenticated state.
 
@@ -295,11 +305,24 @@ Redis replication and needs a channel permission. `SELECT` works through Warden,
 
 ### Databases and containers
 
-Each tenant has `RespDatabasesPerTenant` databases (default 16). `SELECT n` selects the tenant's container for
+Each tenant has `Namespace.RespDatabasesPerTenant` databases (default 16, 1 to 256). `SELECT n` selects the tenant's container for
 database `n` and Warden rewrites it to `PEPPERX.SELECT <container>` on the node; `PEPPERX.SELECT <name>` selects
 one of the tenant's containers by name. Tenants never see each other's keys, and `CONFIG GET databases` reports
-the tenant's count. `SELECT` outside the range answers `-ERR DB index is out of range`. `COPY ... DB n` is not
-available through Warden.
+the tenant's count. `SELECT` outside the range answers `-ERR DB index is out of range`. A command that names
+another database by number could reach another tenant's container on the node, so it is refused for every tenant
+connection: `COPY ... DB n` answers `-NOPERM COPY ... DB is not available through Warden` and `MOVE` answers
+`-NOPERM MOVE is not available through Warden`. (`SWAPDB` is not a PepperX command; see
+[Not supported](#not-supported).)
+
+On a first run Warden creates the container `example`, holding the string `hello.txt`, in the tenant `default`
+([`WARDEN.md`](WARDEN.md#example-data)). With a token of that tenant that may read it:
+
+```
+> PEPPERX.SELECT example
+OK
+> GET hello.txt
+"Hello from PepperX.Warden!\n..."
+```
 
 Selecting an index or a name the tenant has no container for creates one at once, when the principal holds
 `Container:Create`, the way a node creates `resp<n>` on first use. A principal without it gets `-NOPERM` at
@@ -311,9 +334,12 @@ a new, empty container of your own, never theirs.
 
 Every command needs a permission on the selected container (or on the tenant's channels for pub/sub), granted by
 the principal's roles. A command the principal may not run answers `-NOPERM ...` naming the command and the
-permission it needs; the denial is audited and the connection stays open. Commands Warden does not recognize
-are refused (`-NOPERM '<command>' is not available through Warden`). Node-wide commands (`FLUSHALL`,
-`CONFIG SET`, `CLIENT KILL`, `DEBUG`, and similar) are reserved to system administrators.
+permission it needs; the denial is audited and the connection stays open. Commands Warden does not recognize,
+which include every command in [Not supported](#not-supported) (`SWAPDB`, `WAIT`, `DEBUG`, `CLIENT KILL`, and
+the rest), are refused for every principal (`-NOPERM '<command>' is not available through Warden`). Node-wide
+commands (`FLUSHALL`, `CONFIG SET`, `CONFIG RESETSTAT`, `CLIENT UNBLOCK`, `FT.CONFIG GET`, and `FT.CONFIG SET`)
+are reserved to system administrators; `INFO`, `CONFIG GET`, and `CLIENT LIST` are too, but Warden answers them
+itself for tenants ([below](#node-wide-commands-answered-by-warden)).
 
 When a principal's session or credential stops being valid (deleted, deactivated, or revoked), Warden writes
 `-ERR Warden closed the connection: its session or credential is no longer valid` and closes the connection.
@@ -336,18 +362,22 @@ System administrators get the node's own replies.
 ### Pub/sub
 
 Channel names are private to the tenant: `SUBSCRIBE news` in one tenant and `PUBLISH news` in another never
-meet. Patterns match only the tenant's channels. Messages, confirmations, `PUBSUB CHANNELS`,
+meet. On the node, Warden prefixes every channel with `t:<tenant id>:` (so `news` in the tenant `default` is
+`t:default:news`), and every pattern with the same prefix, its glob characters escaped, so a pattern matches only
+the tenant's channels. Messages, confirmations, `PUBSUB CHANNELS`,
 `PUBSUB SHARDCHANNELS`, `PUBSUB NUMSUB`, and `PUBSUB SHARDNUMSUB` show the names the tenant used.
-`PUBSUB NUMPAT` counts every tenant's patterns and is denied. Keyspace notifications (`__keyspace@...`,
-`__keyevent@...`) are not available through Warden.
+`PUBSUB NUMPAT` counts every tenant's patterns and is denied to tenants. Keyspace notifications
+(`__keyspace@...`, `__keyevent@...`) are not available through Warden: subscribing to them answers
+`-NOPERM keyspace notifications are not available through Warden`.
 
 ### Transactions
 
 `MULTI`, `EXEC`, `DISCARD`, and `WATCH` behave as on a node. A command inside `MULTI` that the principal may not
 run answers `-NOPERM ...` at once, and the following `EXEC` answers
 `-EXECABORT Transaction discarded because of previous errors.` without running anything, as Redis does for a
-command rejected while queuing. `SELECT`, `PEPPERX.SELECT`, `AUTH`, `HELLO`, the subscribe commands, `PUBSUB`,
-and the commands Warden answers itself are not allowed inside `MULTI` and abort the transaction the same way.
+command rejected while queuing. `SELECT`, `PEPPERX.SELECT`, `AUTH`, `HELLO`, the subscribe and unsubscribe
+commands, `PUBSUB`, and (for tenants) the commands Warden answers itself are not allowed inside `MULTI`: each
+answers `-ERR Command not allowed inside a transaction through Warden` and aborts the transaction the same way.
 
 ### Blocking commands and draining
 
@@ -478,7 +508,7 @@ front PepperX, leave it off.
 - **Durable mode:** a string is an immutable extent file. Every change (`APPEND`, `SETRANGE`, `INCR`,
   `SETBIT`, and the rest) writes a new file of the whole value, so repeatedly appending to a large
   string costs the full length each time. Strings are cached per container; see
-  [`CACHING.md`](../archive/CACHING_PLAN.md).
+  [`CACHING.md`](CACHING.md).
 - **Memory mode:** a string is an immutable buffer, replaced on each change.
 
 ### Bitmaps and bitfields

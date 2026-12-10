@@ -133,6 +133,8 @@ contains it can never disagree.
 
 - **Buckets are aligned to UTC.** A six-hour bucket starts at 00:00, 06:00, 12:00, or 18:00 UTC. The
   `FromUtc` and `ToUtc` in a response are the aligned bounds.
+- **Past a month.** `range` stops at `month`. For longer windows send `fromUtc` and `toUtc`; the
+  dashboards' "Last 90 days" sends the last 90 days with `bucketMinutes=360`.
 - **A custom window** (`fromUtc` and `toUtc`) gets the smallest bucket of 1, 15, 60, or 360 minutes
   that gives at most 360 points, raised to the next tier when the window starts before the finer
   tier's retention. `bucketMinutes` overrides the choice; a window that would return more than 1,000
@@ -307,7 +309,7 @@ All settings are in the `Analytics` block of `pepperx.json`. Most apply at once.
 `RestartRequired`). `GET /v1.0/admin/settings` returns the block as `Analytics`.
 
 ```bash
-curl -X PUT http://localhost:8000/v1.0/admin/settings \
+curl -X PUT http://127.0.0.1:8000/v1.0/admin/settings \
   -H 'Content-Type: application/json' \
   -d '{ "AnalyticsCaptureKeys": false, "AnalyticsSlowRequestThresholdMs": 250 }'
 ```
@@ -383,9 +385,20 @@ Per-container rollups keep counts per protocol, not per operation or status code
 `measure` other than `total` are refused with `400`. `breakdown` therefore needs `groupBy` of
 `protocol`, `container`, or `node` with `containers`. A list that matches no existing container is
 the exception: the answer is empty whatever else the query asks, which is what a gateway scoping a
-tenant with no containers yet (Warden) sends. The single `container` filter cannot narrow the status
-code, client, or error kind groupings either, so those combinations are a `400` too rather than a
-node-wide answer. In Durable mode the filter is applied in the SQL that reads the rollups.
+tenant with no containers yet (Warden) sends. The single `container` filter has the same limits
+(except `excludeStatus`): the `operation` filter, those groupings, and a histogram `measure` other
+than `total` are a `400` rather than a node-wide answer. In Durable mode the filter is applied in the
+SQL that reads the rollups.
+
+Both dashboards follow these rules. With a container scope (the container filter in the PepperX
+dashboard, or a tenant selected in the PepperX.Warden dashboard, which sends the tenant's containers
+on every query), the charts that need node-wide figures (RESP command families, the "by API" tables,
+the size and first-byte histograms, the status code, error kind, and client tables, and the "hide 404"
+toggle) say "Not kept per container" without asking the node.
+
+Through Warden, analytics is narrowed to the caller's permitted containers. A caller with tenant-level
+analytics read in a tenant that has no containers gets the node's empty answer (`200`), not a `403`;
+`403` is for a caller without that permission, or one naming only containers it cannot read.
 
 ```bash
 curl 'http://127.0.0.1:8000/v1.0/admin/analytics/breakdown?range=day&groupBy=container&containers=orders,users'
@@ -420,13 +433,13 @@ written against the first draft. In `Nodes`, `Id` and `NodeId` are the same valu
 
 ```bash
 # Requests per protocol over the last hour
-curl 'http://localhost:8000/v1.0/admin/analytics/series?metric=requests&range=hour&groupBy=protocol'
+curl 'http://127.0.0.1:8000/v1.0/admin/analytics/series?metric=requests&range=hour&groupBy=protocol'
 
 # p50 to p99.9 time to first byte of RESP GET over the last week
-curl 'http://localhost:8000/v1.0/admin/analytics/series?metric=latency&range=week&latency=ttfb&protocol=Resp&operation=GET'
+curl 'http://127.0.0.1:8000/v1.0/admin/analytics/series?metric=latency&range=week&latency=ttfb&protocol=Resp&operation=GET'
 
 # A custom window
-curl 'http://localhost:8000/v1.0/admin/analytics/series?metric=errors&fromUtc=2026-12-06T08:00:00Z&toUtc=2026-12-06T10:00:00Z'
+curl 'http://127.0.0.1:8000/v1.0/admin/analytics/series?metric=errors&fromUtc=2026-12-06T08:00:00Z&toUtc=2026-12-06T10:00:00Z'
 ```
 
 ```json
@@ -470,10 +483,10 @@ merged into `(other)`, so `SharePercent` (of `TotalCount`) adds up to 100 only w
 
 ```bash
 # The slowest operations of the day
-curl 'http://localhost:8000/v1.0/admin/analytics/breakdown?groupBy=operation&orderBy=p99&range=day'
+curl 'http://127.0.0.1:8000/v1.0/admin/analytics/breakdown?groupBy=operation&orderBy=p99&range=day'
 
 # Status codes and RESP error kinds
-curl 'http://localhost:8000/v1.0/admin/analytics/breakdown?groupBy=statusCode&range=day'
+curl 'http://127.0.0.1:8000/v1.0/admin/analytics/breakdown?groupBy=statusCode&range=day'
 ```
 
 ```json
@@ -508,7 +521,7 @@ keep at most 64 status values and 32 clients per bucket.
 bins are merged. `Unit` is `ms` or `bytes`.
 
 ```bash
-curl 'http://localhost:8000/v1.0/admin/analytics/histogram?measure=total&protocol=Rest&range=day'
+curl 'http://127.0.0.1:8000/v1.0/admin/analytics/histogram?measure=total&protocol=Rest&range=day'
 ```
 
 ```json
@@ -533,10 +546,10 @@ per node.
 
 ```bash
 # Connections per protocol over the last hour
-curl 'http://localhost:8000/v1.0/admin/analytics/gauges?metric=Connections,ConnectionsPeak&groupBy=protocol&range=hour'
+curl 'http://127.0.0.1:8000/v1.0/admin/analytics/gauges?metric=Connections,ConnectionsPeak&groupBy=protocol&range=hour'
 
 # Database growth over the month, with a projection
-curl 'http://localhost:8000/v1.0/admin/analytics/gauges?metric=DatabaseBytes&range=month'
+curl 'http://127.0.0.1:8000/v1.0/admin/analytics/gauges?metric=DatabaseBytes&range=month'
 ```
 
 ```json
@@ -568,7 +581,7 @@ fit, 0 to 1), repeated on the capacity series. A series with a container dimensi
 The present, read now rather than from rollups. `maxUploads` caps the upload list: 1 to 100, default 20; a larger value is clamped to 100.
 
 ```bash
-curl 'http://localhost:8000/v1.0/admin/analytics/live'
+curl 'http://127.0.0.1:8000/v1.0/admin/analytics/live'
 ```
 
 ```json
@@ -605,7 +618,7 @@ Requests whose total time reached `Analytics.SlowRequestThresholdMs`, newest fir
 `SlowRequestMaxPerMinute` per minute. `limit` defaults to 100.
 
 ```bash
-curl 'http://localhost:8000/v1.0/admin/analytics/slow-requests?limit=20'
+curl 'http://127.0.0.1:8000/v1.0/admin/analytics/slow-requests?limit=20'
 ```
 
 ```json
@@ -625,7 +638,7 @@ curl 'http://localhost:8000/v1.0/admin/analytics/slow-requests?limit=20'
 The most requested keys, optionally in one `container`; `limit` defaults to 20.
 
 ```bash
-curl 'http://localhost:8000/v1.0/admin/analytics/top-keys?container=cache&range=hour'
+curl 'http://127.0.0.1:8000/v1.0/admin/analytics/top-keys?container=cache&range=hour'
 ```
 
 ```json
@@ -650,7 +663,7 @@ stored, the Memory-mode bound (`MaxBytes`, null in Durable mode), the number of 
 went to `(other)`, and the settings.
 
 ```bash
-curl 'http://localhost:8000/v1.0/admin/analytics/catalog?range=day'
+curl 'http://127.0.0.1:8000/v1.0/admin/analytics/catalog?range=day'
 ```
 
 ```json
@@ -686,7 +699,7 @@ that same minute; counting starts again at the next minute. Without `confirm=tru
 `400` (`"Error": "BadRequest"`) and deletes nothing.
 
 ```bash
-curl -X DELETE 'http://localhost:8000/v1.0/admin/analytics?confirm=true'
+curl -X DELETE 'http://127.0.0.1:8000/v1.0/admin/analytics?confirm=true'
 ```
 
 ```json
@@ -704,8 +717,9 @@ parameter at fault:
 - `bucketMinutes` that is not 1, 15, 60, or 360, or that the window and retention cannot serve;
 - `top` outside 1 to 50, or an `excludeStatus` code outside 400 to 599;
 - a `container` that does not exist;
-- more than 1000 `containers`, or `containers` with a filter or grouping that per-container rollups
-  cannot answer (see [Restricting to a set of containers](#restricting-to-a-set-of-containers));
+- more than 1000 `containers`, or `container` or `containers` with a filter, grouping, or measure that
+  per-container rollups cannot answer (see
+  [Restricting to a set of containers](#restricting-to-a-set-of-containers));
 - `protocol` or `operation` on the `gauges` route, or a `groupBy` the route does not take (`valueType`
   outside `gauges`);
 - `DELETE` without `confirm=true`.

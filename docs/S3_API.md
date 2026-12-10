@@ -5,8 +5,9 @@ SDKs, `s3cmd`, `rclone`) works against it unchanged for the operations it suppor
 S3 compatibility for its own sake; it is that you do not have to write a PepperX client to use PepperX
 from a language that already has an S3 one.
 
-The surface is narrow: buckets, objects, and tags. Everything else returns `NotImplemented`. See
-[what is not implemented](#what-is-not-implemented) for why.
+The surface is narrow: buckets, objects, and tags. See
+[what is not implemented](#what-is-not-implemented) for what is left out, why, and how a node answers
+it.
 
 Default port: **8001**. The S3 surface works the same in Durable and Memory mode (see
 [`MEMORY_MODE.md`](MEMORY_MODE.md)).
@@ -17,6 +18,7 @@ Default port: **8001**. The S3 surface works the same in Durable and Memory mode
 
 - [Mapping onto PepperX concepts](#mapping-onto-pepperx-concepts)
 - [Authentication](#authentication)
+- [Listener settings](#listener-settings)
 - [Connecting](#connecting)
 - [Supported operations](#supported-operations)
 - [Structured values](#structured-values)
@@ -73,14 +75,40 @@ of the uploaded bytes and reject the response otherwise. Treat `ETag` as an S3 p
 
 ## Authentication
 
-By default the S3 surface accepts anonymous requests (`S3.AllowAnonymous: true`), consistent with
-PepperX being unauthenticated infrastructure.
+A node's S3 surface does not authenticate, consistent with PepperX being unauthenticated
+infrastructure. It accepts unsigned requests and requests signed with any access key and any secret,
+Signature Version 4 or 2, and it does not verify signatures.
 
 Static credentials exist (`S3.StaticAccessKey` / `S3.StaticSecretKey`, both `pepperx` by default) only
 because most S3 clients refuse to send an unsigned request; the AWS SDKs in particular will not
-construct one. They are a client-compatibility affordance, not a security control: signatures are
-accepted rather than verified against a credential store, and anonymous access remains enabled. Do
-not treat configuring them as access control.
+construct one. Configure any client with them (or with any other pair). They are a
+client-compatibility affordance, not a security control.
+
+`S3.AllowAnonymous` (default `true`) does not change this in PepperX 0.2.0: with it set to `false`, a
+node still answers unsigned requests and requests with a wrong secret. Do not treat any of these
+settings as access control. For authenticated, per-tenant S3, put [Warden](#through-warden) in front
+of the node.
+
+---
+
+## Listener settings
+
+The `S3` section of the node's settings file:
+
+| Setting | Default | Meaning |
+|---|---|---|
+| `Enabled` | `true` | Whether the S3 listener starts |
+| `Hostname`, `Port` | `*`, `8001` | Bind address and port (`PEPPERX_S3_PORT` overrides the port) |
+| `Ssl` | `false` | Leave `false`. The node has no setting for a certificate, so with `true` it fails to start (`SSL is enabled but no certificate is configured`). Terminate TLS in front of the node, at a load balancer or at Warden ([`WARDEN.md`](WARDEN.md#listener-tls)) |
+| `Region` | `us-west-1` | The region `GetBucketLocation` reports |
+| `AllowAnonymous`, `StaticAccessKey`, `StaticSecretKey` | `true`, `pepperx`, `pepperx` | See [Authentication](#authentication) |
+| `MultipartEnabled` | `true` | With `false`, the multipart operations answer `501 NotImplemented` |
+| `MultipartUploadExpiryDays` | `7` | 1 to 365; see [Multipart upload](#multipart-upload) |
+| `MultipartMinPartBytes` | `5242880` (5 MiB) | Minimum size of every part but the last; `0` turns the check off |
+| `MultipartMaxParts` | `10000` | 1 to 10,000 |
+| `TrustedProxies` | `[]` | Addresses or CIDR ranges of the load balancers in front of the node. A request from one of them may carry the client's address in `X-Forwarded-For`, which analytics then records; from any other peer the header is ignored. `PEPPERX_S3_TRUSTED_PROXIES` (comma-separated) sets it. See [`HIGH_AVAILABILITY.md`](HIGH_AVAILABILITY.md#forwarded-client-addresses-on-http) |
+
+The largest single `PutObject` is `Storage.MaxObjectBytes`; see [Multipart upload](#multipart-upload).
 
 ---
 
@@ -96,7 +124,7 @@ aws configure set aws_access_key_id pepperx
 aws configure set aws_secret_access_key pepperx
 aws configure set region us-west-1
 
-alias pxs3='aws --endpoint-url http://localhost:8001 s3'
+alias pxs3='aws --endpoint-url http://127.0.0.1:8001 s3'
 
 pxs3 mb s3://telemetry
 pxs3 cp ./cpu.json s3://telemetry/metrics/cpu.json
@@ -113,12 +141,12 @@ from botocore.config import Config
 
 s3 = boto3.client(
     "s3",
-    endpoint_url="http://localhost:8001",
+    endpoint_url="http://127.0.0.1:8001",
     aws_access_key_id="pepperx",
     aws_secret_access_key="pepperx",
     region_name="us-west-1",
-    # Path-style is required; the default virtual-host style would resolve
-    # telemetry.localhost, which does not exist.
+    # Path-style is required; the default virtual-host style would put the
+    # bucket name in the host name, which does not resolve.
     config=Config(s3={"addressing_style": "path"}),
 )
 
@@ -138,7 +166,7 @@ print(s3.get_object(Bucket="telemetry", Key="metrics/cpu.json")["Body"].read())
 ```csharp
 AmazonS3Config config = new AmazonS3Config
 {
-    ServiceURL = "http://localhost:8001",
+    ServiceURL = "http://127.0.0.1:8001",
     ForcePathStyle = true,
     AuthenticationRegion = "us-west-1"
 };
@@ -227,8 +255,8 @@ reports).
   (`Storage.MaxKeyBytes`). A refused copy writes nothing.
 
 ```bash
-aws --endpoint-url http://localhost:8001 s3 cp s3://telemetry/metrics/cpu.json s3://archive/cpu.json
-aws --endpoint-url http://localhost:8001 s3api copy-object --bucket archive --key cpu.json \
+aws --endpoint-url http://127.0.0.1:8001 s3 cp s3://telemetry/metrics/cpu.json s3://archive/cpu.json
+aws --endpoint-url http://127.0.0.1:8001 s3api copy-object --bucket archive --key cpu.json \
   --copy-source telemetry/metrics/cpu.json --metadata-directive REPLACE \
   --content-type application/json --metadata pepperx-ttl-seconds=86400
 ```
@@ -249,7 +277,7 @@ The AWS CLI and every AWS SDK switch to multipart automatically once an upload c
 (8 MiB for `aws s3 cp` by default), so a large upload needs nothing special:
 
 ```bash
-aws --endpoint-url http://localhost:8001 s3 cp ./4gb.bin s3://telemetry/4gb.bin
+aws --endpoint-url http://127.0.0.1:8001 s3 cp ./4gb.bin s3://telemetry/4gb.bin
 ```
 
 A single `PutObject` may be as large as any object, `Storage.MaxObjectBytes` (5 GiB by default);
@@ -325,7 +353,7 @@ returned truncated, with `"Truncated": true` in the envelope. Use REST `?offset=
 through a large value ([`REST_API.md`](REST_API.md#structured-values-on-the-object-routes)).
 
 ```bash
-aws --endpoint-url http://localhost:8001 s3 cp s3://users/user:42 -
+aws --endpoint-url http://127.0.0.1:8001 s3 cp s3://users/user:42 -
 # {"Type":"Hash","Encoding":"Utf8","Count":2,"Value":{"name":"Ada","visits":"42"}}
 ```
 
@@ -337,7 +365,7 @@ as a string, byte for byte. The value type metadata is reported on reads; it is 
 where the content type alone decides.
 
 ```bash
-aws --endpoint-url http://localhost:8001 s3api put-object \
+aws --endpoint-url http://127.0.0.1:8001 s3api put-object \
   --bucket users --key user:42 \
   --content-type application/vnd.pepperx.value+json \
   --body hash.json
@@ -407,11 +435,11 @@ accepted as well, for clients that set raw headers.
 when the object has one, so SDKs surface it in their user-metadata collection:
 
 ```bash
-aws --endpoint-url http://localhost:8001 s3api put-object \
+aws --endpoint-url http://127.0.0.1:8001 s3api put-object \
   --bucket sessions --key user-42 --body session.json \
   --metadata pepperx-ttl-seconds=3600
 
-aws --endpoint-url http://localhost:8001 s3api head-object --bucket sessions --key user-42
+aws --endpoint-url http://127.0.0.1:8001 s3api head-object --bucket sessions --key user-42
 # "Metadata": { "pepperx-expires-utc": "2026-12-05T18:44:16.800Z", "pepperx-value-type": "String" }
 ```
 
@@ -432,7 +460,7 @@ default, use `PUT /v1.0/containers/{bucket}/default-ttl`. See [`REST_API.md`](RE
 
 ## What is not implemented
 
-Returns `NotImplemented`:
+PepperX does not model:
 
 - **Versioning.** Every string write creates a new immutable extent, but only the current one is
   addressable by key. There is no version ID to expose.
@@ -451,6 +479,53 @@ Returns `NotImplemented`:
 If you need something here, the REST API is the more complete surface. This list is what S3 models
 that PepperX does not, rather than a list of things PepperX cannot do.
 
+### How a node answers them
+
+A node answers the requests its S3 library recognizes but PepperX does not implement with
+`501 Not Implemented` and this body (the `RequestId` and `HostId` vary):
+
+```xml
+<?xml version="1.0" encoding="utf-8"?><Error><Code>NotImplemented</Code><Message>A header you provided implies functionality that is not implemented.</Message><RequestId>req_...</RequestId><HostId>trace_...</HostId></Error>
+```
+
+These are:
+
+| Subresource | Requests |
+|---|---|
+| `?acl` | Bucket and object ACLs (`GetBucketAcl`, `PutObjectAcl`, and the rest) |
+| `?versioning`, `?versions` | `GetBucketVersioning`, `PutBucketVersioning`, `ListObjectVersions` |
+| `?website` | `GetBucketWebsite`, `PutBucketWebsite`, `DeleteBucketWebsite` |
+| `?logging` | `GetBucketLogging`, `PutBucketLogging` |
+| `?retention`, `?legal-hold` | `GetObjectRetention`, `PutObjectRetention`, `GetObjectLegalHold`, `PutObjectLegalHold` |
+| `?select` | `SelectObjectContent` (S3 Select) |
+| `?restore` | `RestoreObject` |
+
+The multipart operations answer the same way when `S3.MultipartEnabled` is `false`.
+
+**Other subresources are not refused by a node.** The node's S3 library does not recognize the
+remaining S3 subresources (`?lifecycle`, `?policy`, `?cors`, `?encryption`, `?notification`,
+`?object-lock`, `?replication`, `?requestPayment`, `?publicAccessBlock`, `?torrent`, `?attributes`,
+and the like), so it ignores the query parameter and runs the plain operation for the method and path:
+
+- `GET /{bucket}?policy` (and the other bucket `GET`s) is `ListObjects`, so `aws s3api
+  get-bucket-policy` prints a `ListBucketResult` as the policy.
+- `PUT /{bucket}?cors` is `CreateBucket`: it creates the bucket, or fails with `409 BucketAlreadyExists`.
+- **`DELETE /{bucket}?lifecycle` is `DeleteBucket`**: on an empty bucket it deletes the bucket
+  (`204`), and on a bucket with keys it fails with `409 BucketNotEmpty`. `aws s3api
+  delete-bucket-lifecycle`, `delete-bucket-policy`, `delete-bucket-cors`, and their like therefore
+  delete an empty bucket. The same holds for a bucket `DELETE` with `?versioning` or `?logging`.
+- On an object, `PUT /{bucket}/{key}?torrent` is `PutObject`, `GET` is `GetObject`, and a `DELETE`
+  with a subresource other than `?tagging`, `?uploadId`, or `?acl` (for example `?retention`) is
+  `DeleteObject`.
+
+Do not point tools that manage these configurations at a node. A `versionId` query parameter is
+ignored too: `GetObject` returns, and `DeleteObject` deletes, the current object whatever the
+`versionId`. Through Warden, every subresource PepperX does not implement gets `501 NotImplemented`
+and is never forwarded ([Through Warden](#through-warden)).
+
+A request whose method and path match no S3 operation at all (`PUT /`, `POST /{bucket}/{key}`
+without `?uploads` or `?uploadId`, `PATCH`) gets `400 InvalidRequest`.
+
 ---
 
 ## Errors
@@ -463,7 +538,7 @@ Errors are returned as S3 XML with the conventional codes, so S3 clients handle 
 | Object not found or expired | `NoSuchKey` | 404 |
 | Bucket already exists | `BucketAlreadyExists` | 409 |
 | Bucket not empty | `BucketNotEmpty` | 409 |
-| Payload too large, or envelope over `Storage.MaxStructuredWriteBytes` | `EntityTooLarge` | 413 |
+| Payload over `Storage.MaxObjectBytes`, or envelope over `Storage.MaxStructuredWriteBytes` | `EntityTooLarge` | 400 |
 | A key containing NUL on `PutObject`, `CopyObject`, or `CreateMultipartUpload` | `InvalidArgument` | 400 |
 | Malformed request (a bad expiry or directive value, a malformed `x-amz-copy-source`, a bad `max-keys`), malformed envelope (`InvalidValueEnvelope`), or invalid expiry metadata | `InvalidArgument` | 400 |
 | Memory mode: the write needs more memory than `Storage.Memory.MaxMemoryBytes` allows and nothing can be evicted | `SlowDown` | 503 |
@@ -483,7 +558,8 @@ Errors are returned as S3 XML with the conventional codes, so S3 clients handle 
 | `ListObjectsV2` with a malformed `continuation-token` | `InvalidArgument` | 400 |
 | `CopyObject` source `versionId` other than `null` | `InvalidArgument` | 400 |
 | `CopyObject` of a type RESP `COPY` refuses, or new tags for a structured copy | `NotImplemented` | 501 |
-| Unsupported operation | `NotImplemented` | 501 |
+| A subresource the node recognizes but PepperX does not implement ([list](#how-a-node-answers-them)) | `NotImplemented` | 501 |
+| A method and path that match no S3 operation | `InvalidRequest` | 400 |
 
 `SlowDown` is what S3 clients already treat as retryable back-pressure: the AWS SDKs retry it with
 backoff, which gives eviction or expiry time to free memory. Under the `noeviction` policy memory is
@@ -494,14 +570,16 @@ only freed by deletes and expiry, so retries succeed only once something else re
 ## Through Warden
 
 PepperX.Warden ([`WARDEN.md`](WARDEN.md)) puts authentication and tenants in front of the S3 surface. Through
-Warden's S3 port (8001 by default), the static credentials and anonymous access above no longer apply:
+Warden's S3 port (8001 by default), the static credentials and anonymous access above no longer apply. Warden's
+listeners can also terminate TLS ([`WARDEN.md`](WARDEN.md#listener-tls)), which a node's S3 listener cannot.
 
 - **Every request is signed** with AWS Signature Version 4 (`AWS4-HMAC-SHA256`), either in the
   `Authorization` header or as a presigned URL, using a Warden credential's access key and secret key. The
   credential's mode must be `SignedRequest` or `Hybrid`. Anonymous requests get `403 AccessDenied`, and
   Signature Version 2 gets `400 InvalidRequest`.
 - **The tenant comes from the credential.** Access keys are unique across tenants, so a client names no
-  tenant. A `x-tenant-guid` header, if sent, must name the credential's own tenant.
+  tenant. A `x-tenant-guid` header, if sent, must name the credential's own tenant (`400 InvalidRequest`
+  otherwise).
 - **Region and service.** The credential scope must name an accepted region (`DataPlane.S3Protocol.Regions`,
   `us-west-1` by default) and the service `s3`. Any other region gets `400 AuthorizationHeaderMalformed`
   with the expected region in the message.
@@ -511,7 +589,8 @@ Warden's S3 port (8001 by default), the static credentials and anonymous access 
   expired").
 - **Streaming uploads** (`STREAMING-AWS4-HMAC-SHA256-PAYLOAD`, what the SDKs send by default) are checked by
   their seed signature. The per-chunk signatures are not verified. Every `x-amz-*` header must be
-  signed.
+  signed (`403 AccessDenied` otherwise), and `x-amz-content-sha256` is required on a header-signed request
+  (`400 InvalidRequest` when missing, `400 XAmzContentSHA256Mismatch` when it does not match the body).
 - **Failures do not say why.** A wrong secret, an unknown access key, and a disabled credential, owner, or
   tenant all get `403 AccessDenied` with the message "Authentication failed." Repeated failures from one
   address or access key get `503 SlowDown` with `Retry-After`.
@@ -522,31 +601,41 @@ own backend container and rewrites the name in the path, in `x-amz-copy-source`,
 `ListBuckets` is answered by Warden and lists only the tenant's buckets that the caller may read.
 `CreateBucket` and `DeleteBucket` also update Warden's record of the tenant's buckets.
 
-Each operation is authorized against the caller's roles: reads (`GetObject`, `HeadObject`, lists) need
-`Object:Read` on the bucket, writes (`PutObject`, `CopyObject`, multipart, object tags) need
-`Object:Update`, deletes need `Object:Delete`, bucket tags need `Container:Update`, and `CreateBucket` and
-`DeleteBucket` need `Container:Create` and `Container:Delete`. `CopyObject` and `UploadPartCopy` also need
-`Object:Read` on the source bucket. A denied request gets `403 AccessDenied` and an audit record. A bucket
-the tenant does not have gets `404 NoSuchBucket`, whether or not another tenant uses the name.
+Each operation is authorized against the caller's roles: object reads (`GetObject`, `HeadObject`,
+`ListObjects`, `ListObjectsV2`, `GetObjectTagging`, `ListParts`, `ListMultipartUploads`) need `Object:Read` on
+the bucket; object writes (`PutObject`, `CopyObject`, `PutObjectTagging`, `DeleteObjectTagging`, and the
+multipart writes) need `Object:Update`; `DeleteObject` and `DeleteObjects` need `Object:Delete`; `HeadBucket`,
+`GetBucketLocation`, and `GetBucketTagging` need `Container:Read`; `PutBucketTagging` and
+`DeleteBucketTagging` need `Container:Update`; and `CreateBucket` and `DeleteBucket` need `Container:Create`
+and `Container:Delete`. `CopyObject` and `UploadPartCopy` also need `Object:Read` on the source bucket. A
+denied request gets `403 AccessDenied` and an audit record. A bucket the tenant does not have gets
+`404 NoSuchBucket`, whether or not another tenant uses the name (a caller whose roles do not allow the
+operation at all gets `403 AccessDenied` first).
 
 CORS follows Warden's management port policy (`management.corsOrigins`, read live), not per-bucket CORS
 configuration: Warden answers a preflight (`OPTIONS` with `Origin` and `Access-Control-Request-Method`) itself,
 applies the policy to every answer it builds, and replaces the node's own CORS headers on forwarded responses, so
 a browser sees one set. `ETag`, `x-amz-request-id`, and `x-amz-version-id` are exposed to scripts.
 
-What Warden refuses on top of the [unsupported list](#what-is-not-implemented):
+What Warden refuses on top of the [unsupported list](#what-is-not-implemented). Unlike a node, Warden refuses
+every S3 subresource PepperX does not implement, including the ones a node
+[does not recognize](#how-a-node-answers-them) (`?lifecycle`, `?policy`, `?cors`, and the rest), so through
+Warden a `DELETE /{bucket}?lifecycle` cannot delete the bucket:
 
 | Request | Code | HTTP |
 |---|---|---|
 | Unsigned request | `AccessDenied` | 403 |
 | Signature Version 2, or a header and a presigned signature together | `InvalidRequest` | 400 |
+| `x-tenant-guid` naming another tenant, or `x-amz-content-sha256` missing | `InvalidRequest` | 400 |
+| `x-amz-content-sha256` not matching the body | `XAmzContentSHA256Mismatch` | 400 |
 | Malformed `Authorization`, wrong region or service, scope date not the signing date | `AuthorizationHeaderMalformed` | 400 |
 | Malformed or too long presigned parameters | `AuthorizationQueryParametersError` | 400 |
 | Signing time more than 15 minutes off | `RequestTimeTooSkewed` | 403 |
-| Expired presigned URL, failed authentication, denied operation | `AccessDenied` | 403 |
-| An operation PepperX does not implement (ACLs, policies, versioning, and the rest of the [unsupported list](#what-is-not-implemented)): answered by Warden as the node would, audited, never forwarded | `NotImplemented` | 501 |
+| Expired presigned URL, an unsigned `x-amz-*` header, failed authentication, denied operation | `AccessDenied` | 403 |
+| An operation PepperX does not implement (a subresource such as `?acl`, `?versioning`, `?policy`, `?lifecycle`, or `?cors`; `ListObjects` with a `list-type` other than `2`; a method with no S3 operation): answered by Warden after authentication, audited, never forwarded | `NotImplemented` | 501 |
 | A `CopyObject` or `UploadPartCopy` whose `x-amz-copy-source` does not parse, or names an access point | `AccessDenied` | 403 |
 | Virtual-host style request to a tenant's `s3basedomain` | `InvalidRequest` | 400 |
+| `CreateBucket` with a name that breaks the bucket naming rules | `InvalidBucketName` | 400 |
 | `CreateBucket` with a name the tenant already uses | `BucketAlreadyOwnedByYou` | 409 |
 | A key with a `.` or `..` path segment (refused on purpose: a node that resolved such a segment could reach outside the tenant's bucket) | `InvalidArgument` | 400 |
 | Too many failed attempts | `SlowDown` | 503 |
@@ -559,6 +648,16 @@ aws configure set aws_secret_access_key ...
 aws configure set region us-west-1
 aws --endpoint-url http://127.0.0.1:8001 s3 ls
 ```
+
+On a first run Warden puts a bucket `example` holding `hello.txt` in the tenant `default`
+([`WARDEN.md`](WARDEN.md#example-data)). With a credential of that tenant that may read it:
+
+```bash
+aws --endpoint-url http://127.0.0.1:8001 s3 cp s3://example/hello.txt -
+```
+
+S3 has no sign-in of its own: the bootstrap administrator (`admin@pepperx`, password `password` until you change
+it) signs in on the management API and creates the credential there.
 
 ---
 

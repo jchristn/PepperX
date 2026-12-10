@@ -28,7 +28,7 @@ Targets `net10.0`.
 using PepperX.Sdk;
 using PepperX.Sdk.Models;
 
-using (PepperXRestClient client = new PepperXRestClient("http://localhost:8000"))
+using (PepperXRestClient client = new PepperXRestClient("http://127.0.0.1:8000"))
 {
     await client.CreateContainerAsync("photos");
 
@@ -179,7 +179,7 @@ await client.SetContainerDefaultTtlAsync("cache", null);   // remove it
 Use it when you issue many operations and want to avoid per-request connection overhead. Requests are correlated by identifier, so concurrent calls on one client are safe.
 
 ```csharp
-await using (PepperXWebsocketClient client = new PepperXWebsocketClient("ws://localhost:8002/"))
+await using (PepperXWebsocketClient client = new PepperXWebsocketClient("ws://127.0.0.1:8002/"))
 {
     await client.ConnectAsync();
 
@@ -201,7 +201,7 @@ Subscribe to object events on a connected `PepperXWebsocketClient` and handle th
 `NotificationReceived`. Every filter field is optional; a null field matches everything.
 
 ```csharp
-await using (PepperXWebsocketClient client = new PepperXWebsocketClient("ws://localhost:8002/"))
+await using (PepperXWebsocketClient client = new PepperXWebsocketClient("ws://127.0.0.1:8002/"))
 {
     client.NotificationReceived += (sender, e) =>
     {
@@ -546,14 +546,14 @@ slow requests, and top keys. `PepperXRestClient` has `AnalyticsSeriesAsync`,
 
 Each read takes an optional `AnalyticsQuery`: a `Range` (`AnalyticsRangeEnum.Hour`, `Day`, `Week`,
 `Month`) or `FromUtc` and `ToUtc`, `BucketMinutes`, filters (`Protocols`, `Operations`, `Container`,
-`Node`, `StatusClass`), `GroupBy`, `Top`, `Latency` (`Ttfb` or `Total`), and `ExcludeBlocking`. Every
+`Node`, `StatusClass`, `ExcludeStatus`), `GroupBy`, `Top`, `Latency` (`Ttfb` or `Total`), and `ExcludeBlocking`. Every
 windowed response carries `Mode`, `FromUtc`, `ToUtc`, `BucketMinutes`, `Resolution`, `Partial`, and
 `Nodes`.
 
 Watch your traffic:
 
 ```csharp
-using (PepperXRestClient client = new PepperXRestClient("http://localhost:8000"))
+using (PepperXRestClient client = new PepperXRestClient("http://127.0.0.1:8000"))
 {
     // Requests per protocol over the last hour, one point per minute
     AnalyticsSeriesResponse requests = await client.AnalyticsSeriesAsync(
@@ -613,7 +613,14 @@ PepperXWebsocketClient ws = new PepperXWebsocketClient("ws://127.0.0.1:8002/", c
 
 `TenantId` is sent as `x-tenant-guid`. Token helpers call Warden's token routes directly:
 `IssueTokenAsync`, `IssueCredentialTokenAsync`, `RefreshTokenAsync`, `RevokeTokenAsync`,
-`ValidateTokenAsync`, `TokenDetailsAsync`, `WhoAmIAsync`, and `LogoutAsync`. `PepperXRequestSigner`
+`ValidateTokenAsync`, `TokenDetailsAsync`, `WhoAmIAsync`, and `LogoutAsync`.
+
+Warden writes its enums in camelCase (`"administrator"`, `"tenant"`). The SDK reads them into the
+`PepperX.Sdk.Warden` enums in any case, and an unknown value reads as `null`: `TokenDetails.PrincipalType`
+and `Scheme`, `TokenResponse.PrincipalType`, `TokenPermission.Type`, `Scope`, `ResourceTypes`, and
+`OperationTypes`, `WardenEffectivePermissions.PrincipalType`, `WardenPermissionSummary.Type` and `Scope`, and
+`WardenAuditRecord.ResourceType`. Compare with the enum members (`WardenPrincipalTypeEnum.Administrator`), not
+with strings. `PepperXRequestSigner`
 exposes the signing function on its own; it matches Warden's signer byte for byte (checked against
 `sdk/fixtures/auth/signing-vectors.json`, which Warden's test suite generates).
 

@@ -1,7 +1,8 @@
 # Warden stack configuration
 
 Files read by `docker/compose.warden.yaml`. The stack itself, its services, ports, and credentials are
-described in [docker/README.md](../README.md#pepperxwarden).
+described in [docker/README.md](../README.md#pepperxwarden), which also covers starting and stopping it, its
+variables, profiles, factory reset, updates, backups, and troubleshooting.
 
 | Path | Contents |
 |---|---|
@@ -10,6 +11,7 @@ described in [docker/README.md](../README.md#pepperxwarden).
 | `edge/sb.json` | The edge Switchboard: listeners, origins (the `warden` service), endpoints, TCP endpoints with PROXY v2 |
 | `postgres-init/10-warden.sql` | Creates the `warden` and `edge` roles and databases on a fresh PostgreSQL volume |
 | `grafana/dashboards.yaml` | Grafana dashboard providers for this stack: `PepperX.Warden`, `PepperX`, and the `Switchboard` folders |
+| `bench/sb.json` | The vanilla Switchboard of the `bench` profile, for `bench/warden.sh` |
 | `server/Dockerfile` | The `pepperx-warden` image |
 | `dashboard/Dockerfile`, `dashboard/entrypoint.sh`, `dashboard/nginx.conf` | The `pepperx-warden-dashboard` image: nginx with `/health`, and `config.json` written at start from `WARDEN_MANAGEMENT_URL` and `WARDEN_DATA_URL` |
 | `rolling-restart.sh` | Restarts every node, then every Warden replica, one at a time with drains (see below) |
@@ -22,9 +24,9 @@ only by its owner.
 
 `docker/update.sh --warden` (`update.bat --warden` on Windows) is for registry images: it pulls them, then runs
 `down` and `up -d`, keeping the volumes. A locally built stack (`WARDEN_VERSION=local`, see
-[Images](../README.md#images-1)) has nothing to pull: the pull fails with "pull access denied", and the script
+[Warden images](../README.md#warden-images)) has nothing to pull: the pull fails with "pull access denied", and the script
 stops before touching the stack and prints which images are local. Update a local build with the `docker build`
-commands in [Images](../README.md#images-1), then `docker compose -f compose.warden.yaml up -d` with the same image
+commands in [Warden images](../README.md#warden-images), then `docker compose -f compose.warden.yaml up -d` with the same image
 variables.
 
 ## rolling-restart.sh
@@ -64,8 +66,22 @@ Defaults are documented in `src/PepperX.Warden.Server/Settings/`. What this file
   replicas.
 - `security.allowSecretsWithoutTls` is `true`: passwords and credential secrets cross the edge and the compose
   network without TLS. Put TLS on the edge before the stack is reachable by anyone else.
+- Every listener has `"ssl": false`. To terminate TLS on Warden itself instead of in front of the edge, set
+  `ssl` to `true` on a listener and give it `pfxCertificateFile` (and `pfxCertificatePassword`), or
+  `pemCertificateFile` and `pemPrivateKeyFile`, mounted into the container; a listener with `ssl` and no usable
+  certificate stops startup. See [Listener TLS](../../docs/WARDEN.md#listener-tls).
+- `requestHistory.retentionDays` is `60` (the default is 30), so the dashboard's "Last 60 days" has data, and
+  `requestHistory.captureHealthChecks` is `false`: the edge's readiness probes and other `/v1.0/api/health` and
+  `/v1.0/api/ready` requests are not recorded, on the management port or the REST data port.
+  `audit.retentionDays` is 365.
 - `logging.fileLogging` is `false`: logs go to the console, so `docker logs` shows them.
 - `telemetry` exports metrics and traces. The endpoint comes from `WARDEN_OTLP_ENDPOINT`.
+- There is no `bootstrap` section, so Warden's defaults apply: administrator `admin@pepperx` with password
+  `password`, system tenant `default`, and the example container. Add the section before the first start to change
+  them ([docs/WARDEN.md](../../docs/WARDEN.md#first-run)).
+
+The file is mounted read-write: settings saved through the management API (`PUT /v1.0/settings`, or the dashboard's
+Settings page) are written back to it, and some need a restart of every replica.
 
 The keys are not in the file. Compose sets them from `docker/.env` through Warden's environment overrides:
 
@@ -83,7 +99,7 @@ The dashboard (http://127.0.0.1:3000) has no API-key sign-in. Sign in with an em
 | Who | Email | Password | How to change it |
 |---|---|---|---|
 | System administrator | `admin@pepperx` | `password` | In the dashboard or the management API |
-| Seeded users (`factory/reset.sh --warden`) | See [docker/README.md](../README.md#services-ports-and-credentials-1) | | |
+| Seeded users (`factory/reset.sh --warden`) | See [docker/README.md](../README.md#warden-credentials) | | |
 
 **These are public development defaults. Change them in production**, before the stack is reachable by anyone
 else.

@@ -118,9 +118,9 @@ Invalid settings stop the node at startup with a line naming the field and the f
 | Switchboard `GET /_sb/v1.0/origins/pepperx-rest/health` | Each node as Switchboard sees it: health, latency, connections, drain state |
 
 ```bash
-curl -s http://localhost:8000/v1.0/api/health
-curl -s http://localhost:8000/v1.0/admin/nodes
-curl -s -H 'Authorization: Bearer sbadmin' http://localhost:9000/_sb/v1.0/origins/pepperx-rest/health
+curl -s http://127.0.0.1:8000/v1.0/api/health
+curl -s http://127.0.0.1:8000/v1.0/admin/nodes
+curl -s -H 'Authorization: Bearer sbadmin' http://127.0.0.1:9000/_sb/v1.0/origins/pepperx-rest/health
 ```
 
 Nodes send a heartbeat every `Cluster.HeartbeatIntervalSeconds` (5). A node with no heartbeat for
@@ -155,7 +155,7 @@ four nodes at the default pool size plus Switchboard; the comment there shows th
 
 ```bash
 cd docker
-SB=http://localhost:9000 ./switchboard/rolling-restart.sh
+SB=http://127.0.0.1:9000 ./switchboard/rolling-restart.sh
 ```
 
 For each node in turn, the script:
@@ -178,9 +178,9 @@ to move to a new image of the same minor version ([Upgrading](#upgrading)).
 
 ```bash
 ip=$(docker inspect -f '{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}' pepperx-node-2)
-curl -s -X POST -H 'Authorization: Bearer sbadmin' "http://localhost:9000/_sb/v1.0/origins/pepperx-rest%40$ip/drain"
-curl -s -H 'Authorization: Bearer sbadmin' "http://localhost:9000/_sb/v1.0/origins/pepperx-rest%40$ip/drain"   # status
-curl -s -X POST -H 'Authorization: Bearer sbadmin' "http://localhost:9000/_sb/v1.0/origins/pepperx-rest%40$ip/undrain"
+curl -s -X POST -H 'Authorization: Bearer sbadmin' "http://127.0.0.1:9000/_sb/v1.0/origins/pepperx-rest%40$ip/drain"
+curl -s -H 'Authorization: Bearer sbadmin' "http://127.0.0.1:9000/_sb/v1.0/origins/pepperx-rest%40$ip/drain"   # status
+curl -s -X POST -H 'Authorization: Bearer sbadmin' "http://127.0.0.1:9000/_sb/v1.0/origins/pepperx-rest%40$ip/undrain"
 ```
 
 Draining the node's REST instance drains its other surfaces with it. A drain is held by the Switchboard
@@ -235,14 +235,17 @@ images: for a local build, run its `docker build` commands again and then `docke
 Warden. Warden migrates its own database at start under a cross-process lock, so replicas starting together are safe.
 
 **Factory reset.** `./factory/reset.sh --warden` (or `reset.bat --warden`) deletes the stack's volumes, starts it,
-and waits for readiness through the edge. Seeding tenants and users is not built yet, so the stack comes back with
-only the admin API key and the bootstrap administrator, `admin@pepperx` with password `password` (public
-development defaults; change them in production). `--empty` skips the notice that says so.
+waits for readiness through the edge, and seeds two tenants, `acme` and `globex`, with users, credentials, containers,
+and sample traffic (`factory/seed_warden.py`; the credentials are written to
+`docker/warden/seed/credentials.local.json`). `--empty` skips the seed. Either way the stack has the admin API key, the
+bootstrap administrator `admin@pepperx` with password `password` (public development defaults; change them in
+production), and the `example` container with `hello.txt` that Warden puts in the `default` tenant on first start.
 
 **Monitoring.** With the `telemetry` profile, Grafana at http://127.0.0.1:3001 has a `PepperX.Warden` folder
 (Overview, Authentication, Authorization, Protocols, Backend, High availability) next to the `PepperX` and
 `Switchboard` folders. Warden's audit records and request history are on its management API and in the Warden
-dashboard. Worth alerting on, besides the node alerts in [Monitoring](#monitoring): a replica out of the edge's
+dashboard; the stack keeps request history 60 days (`requestHistory.retentionDays` in `warden/warden.json`) and
+leaves health and readiness probes out of it. Worth alerting on, besides the node alerts in [Monitoring](#monitoring): a replica out of the edge's
 rotation, a rise in authentication failures or `429`s, `warden_audit_write_errors_total`, and
 `warden_history_dropped_total`.
 
@@ -312,10 +315,10 @@ them. They recover from mistakes such as a deleted container or an overwritten k
 protect against losing a volume, because they live on the same volumes.
 
 ```bash
-curl -X POST http://localhost:8000/v1.0/backups -H 'Content-Type: application/json' \
+curl -X POST http://127.0.0.1:8000/v1.0/backups -H 'Content-Type: application/json' \
   -d '{"Name":"before-cleanup","Container":"documents"}'
-curl http://localhost:8000/v1.0/backups
-curl -X POST http://localhost:8000/v1.0/backups/<id>/restore -H 'Content-Type: application/json' \
+curl http://127.0.0.1:8000/v1.0/backups
+curl -X POST http://127.0.0.1:8000/v1.0/backups/<id>/restore -H 'Content-Type: application/json' \
   -d '{"TargetContainer":"documents-restored"}'
 ```
 
@@ -357,10 +360,10 @@ storage alone). They run through the REST endpoint, or on the command line in a 
 
 | Tool | What | Where |
 |---|---|---|
-| **Grafana** | PepperX dashboards (HTTP, S3, RESP, MCP, storage, database, runtime, logs, and more) and Switchboard dashboards (traffic, latency, TCP connections, origins, failover) | http://localhost:3001 ([TELEMETRY.md](TELEMETRY.md)) |
+| **Grafana** | PepperX dashboards (HTTP, S3, RESP, MCP, storage, database, runtime, logs, and more) and Switchboard dashboards (traffic, latency, TCP connections, origins, failover) | http://127.0.0.1:3001 ([TELEMETRY.md](TELEMETRY.md)) |
 | **Analytics** | Requests, errors, latency, throughput, top keys, and capacity from the last hour to the last month, with no telemetry stack needed | The dashboard's Analytics page, or `GET /v1.0/admin/analytics/*` ([ANALYTICS.md](ANALYTICS.md)) |
 | **Request history** | Every REST request with its status and timings | The dashboard's Request history page |
-| **Switchboard dashboard** | Origins, health, drain state, live traffic | http://localhost:3002 |
+| **Switchboard dashboard** | Origins, health, drain state, live traffic | http://127.0.0.1:3002 |
 | **Logs** | `docker compose logs -f node`, `docker compose logs -f switchboard`, or Loki in Grafana | |
 
 What to alert on:
@@ -393,16 +396,16 @@ demonstrations.
 Run this after changing any listener configuration. Ports come from `docker/.env`.
 
 ```bash
-curl -fsS http://localhost:8000/v1.0/api/health && echo "REST ok"
-curl -fsS -o /dev/null http://localhost:8001/ && echo "S3 ok"
+curl -fsS http://127.0.0.1:8000/v1.0/api/health && echo "REST ok"
+curl -fsS -o /dev/null http://127.0.0.1:8001/ && echo "S3 ok"
 redis-cli -p 6379 PING
-curl -fsS http://localhost:8003/mcp \
+curl -fsS http://127.0.0.1:8003/mcp \
   -H 'Content-Type: application/json' -H 'Accept: application/json, text/event-stream' \
   -d '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-03-26","capabilities":{},"clientInfo":{"name":"smoke","version":"1"}}}' | head -c 80
 curl -s -o /dev/null -w '%{http_code}\n' --max-time 3 \
   -H 'Connection: Upgrade' -H 'Upgrade: websocket' \
   -H 'Sec-WebSocket-Version: 13' -H 'Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==' \
-  http://localhost:8002/                                           # expects 101
+  http://127.0.0.1:8002/                                           # expects 101
 ```
 
 `docker/smoke/smoke.py smoke` checks every surface end to end, including large uploads
@@ -420,7 +423,7 @@ Checked by hand before a release, against the highly available stack and the Mem
 **Highly available stack:** `smoke.py smoke` passes. `smoke.py load` shows no failures while one node is
 stopped and started, while the stack scales from 2 to 3 nodes, and during `rolling-restart.sh`.
 
-**RedisInsight**, connected to `localhost:6379` (through Switchboard) and `localhost:6381` (Memory):
+**RedisInsight**, connected to `127.0.0.1:6379` (through Switchboard) and `127.0.0.1:6381` (Memory):
 
 - [ ] The connection opens without warnings, and the database list shows `db0` to `db15`.
 - [ ] The browser lists keys, filters by pattern and by type, and shows TTLs.

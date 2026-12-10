@@ -6,331 +6,399 @@ All notable changes to PepperX are documented here. The format follows
 
 ## [Unreleased]
 
+The main addition since 0.2.0 is **PepperX.Warden**, an optional server that puts multi-tenant authentication,
+authorization, and audit in front of PepperX on every protocol, with its own dashboard and Docker stack. PepperX
+without Warden is unchanged and stays a supported, unauthenticated deployment: every PepperX change below is
+additive, and a client, script, SDK, or compose file that does not use it sees no difference. Warden has not been
+released yet; `WARDEN_PLAN.md` tracks what is left.
+
 ### Added
 
-- **Documentation: Redis differences.** `docs/MEMORY_MODE.md` compares PepperX's memory accounting with
-  Redis's (why PepperX holds more keys under the same limit, and how to match key counts) and states that
-  Memory mode is volatile by design; `docs/RESP_API.md` explains why `WAIT` and replication do not apply and
-  lists the standalone client to use in each library instead of a cluster client.
-- **PepperX.Warden (in progress, `WARDEN_PLAN.md`).** New projects `src/PepperX.Warden.Core` and
-  `src/PepperX.Warden.Server` (executable `PepperX.Warden`), built on `SwitchboardApplicationProxy` 7.1.0. This
-  first step (W1) loads `warden.json` (path from `PEPPERX_WARDEN_SETTINGS_FILE`) with `PEPPERX_WARDEN_*`
-  environment overrides, refuses missing or all-zero token and secret keys, serves anonymous
-  `GET /v1.0/api/health` and `GET /v1.0/api/ready` on the management port (9000), and drains on SIGINT or
-  SIGTERM. Later steps, listed below, add the data planes and the management API. PepperX without Warden is
-  unchanged.
-- **PepperX.Warden database layer (W2).** Warden stores its records in SQLite (default), MySQL 8.4,
-  PostgreSQL, or SQL Server 2022, with handwritten SQL per provider, versioned migrations that several replicas can
-  run at once, and a `database` health check. `docker/compose.test.yaml` adds MySQL and SQL Server for the
-  provider tests (`Test.Automated --provider <name>`).
-- **PepperX.Warden identity (W3).** Accounts, tenants, administrators, users, credentials, sessions, roles,
-  permissions, and role assignments, with tenant isolation on every method, cascading deletes, PBKDF2-SHA256
-  passwords, and credential secrets encrypted with AES-256-GCM and shown once. Managed through the management API (W15).
-- **PepperX.Warden authentication (W4).** Session tokens (AES-256-GCM, key rotation through
-  `Auth.PreviousTokenEncryptionKeys`) issued by `POST /v1.0/token` for users, administrators, and credentials, with
-  refresh, validation, details, logout, and `GET /v1.0/whoami` on the management port. Direct access keys, signed
-  requests (HMAC-SHA256 with replay protection shared by every replica), and administrator API keys. One scheme per
-  request, tenant hints that must agree, failed-attempt rate limits with `Retry-After`, and passwords and secret keys
-  refused without TLS unless `Security.AllowSecretsWithoutTls`.
-- **PepperX.Warden data plane host (W14.1).** Warden embeds Switchboard and listens on the REST (8000), S3 (8001),
-  WebSocket (8002), MCP over HTTP (8003), MCP over TCP (8004), and RESP (6379) ports, with node origins expanded
-  from DNS and health-checked through the node's REST port. The token routes answer on the REST port; each
-  surface forwards traffic through its handler (W8 to W13). Each listener can be turned off with
-  `DataPlane.<Surface>.Enabled`.
-- **PepperX.Warden shared state (W14.3, W14.4).** Replicas share failed-login limits through the reserved
-  `wx-system-state` container on the nodes (`SharedState.Enabled`, `SharedState.Container`), falling back to
-  per-replica limits with a degraded readiness check when it is unreachable. Singleton jobs such as pruning run on
-  one replica at a time through database leases.
-- **PepperX.Warden authorization (W5).** Eight built-in roles (TenantAdmin, SecurityAdmin, Auditor,
-  ContainerAdmin, Editor, Viewer, TenantMember, Custom) seeded with stable IDs on every start, safely from several
-  replicas; built-in roles can be cloned into editable tenant roles. An evaluator applies the administrator,
-  IsAdmin, and IsTenantAdmin bypasses, then tenant and resource-scoped RBAC with explicit deny winning and an owner
-  ceiling on credentials. An operation scope map classifies every PepperX REST route, S3 operation, WebSocket
-  operation, MCP tool, and RESP command; unknown commands are denied. Effective permissions are cached and
-  invalidated through per-tenant version counters polled every second. Applied to every management and
-  data-plane request.
-- **PepperX.Warden accounting (W6).** An audit store and `AuditService` with an event kind for every
-  authentication, session, identity, RBAC, authorization, settings, and container event, recorded with request,
-  correlation, and trace IDs. Request history on all four databases, with redacted headers, URLs, and JSON bodies,
-  a bounded write queue that drops (and counts) instead of blocking, hourly pruning, and data-plane bodies off by
-  default (`RequestHistory.CaptureDataPlaneBodies`). The management port serves `/v1.0/api/request-history`
-  (list, enumerate, summary, read, delete, bulk delete) and records its own requests. Metrics and stage spans are
-  published under `PepperX.Warden` and exported over OTLP when `Telemetry` is configured.
-- **PepperX.Warden container namespace (W7).** Each tenant names its own containers; Warden maps each frontend
-  name to a `wx-` backend container on the nodes, so two tenants can use the same name. Records move through
-  Provisioning, Active, and Deleting on all four databases, with one retry on a backend 409 and an existence check
-  for an unanswered call. Each replica caches the mapping (`Namespace.CacheSeconds`, `Namespace.FallbackCacheMs`)
-  and drops entries on invalidations over the shared `wx.containers` channel. A reconciler, run by one replica
-  through a lease, finishes or rolls back records older than `Namespace.PendingGraceSeconds` and reports orphaned
-  `wx-` containers and mappings whose backend is gone, without deleting backend data. A tenant's `SELECT n` maps to
-  its own `resp<n>`, created on first use, or to the container set with `PUT /v1.0/containers/{c}/resp-index`.
-  `wx-system-*` and `Namespace.ReservedNames` cannot be created or adopted; administrators can adopt an existing
-  backend container and release a mapping without deleting data. Every outcome is audited.
-- **PepperX.Warden REST data plane (W8).** The REST port forwards PepperX's REST API for authenticated, authorized
-  callers. Every request is classified by the operation scope map (commands and transactions from their bodies),
-  and an unmapped route is refused with 403. Container names are rewritten to backend names in the path, query,
-  body, and copy source, and back to frontend names in replies, error text included; rows from other tenants are
-  dropped. Warden answers container create, delete, list, and `resp-index` itself, and narrows search, analytics,
-  and backups to the caller's permitted containers. `DataPlane.RestProtocol` sets the body and buffer limits and the
-  list page cap.
-- **PepperX.Warden S3 data plane (W9).** AWS Signature Version 4 in the `Authorization` header or presigned, with
-  the tenant found from the access key, the credential's regions and service (`us-west-1` and `s3` by default),
-  15 minutes of clock skew, and presigned lifetimes up to 7 days. Streaming uploads have their seed signature
-  checked. Path-style requests only; anonymous and virtual-host requests and unsupported subresources are refused
-  with S3 XML errors. Buckets are the tenant's frontend containers: `ListBuckets` is answered from the namespace,
-  `CreateBucket` and `DeleteBucket` go through it, and bucket names are rewritten in paths, `x-amz-copy-source`,
-  list, multipart, and error bodies, and `Location`.
-- **PepperX.Warden WebSocket data plane (W11).** The upgrade is authenticated with the usual headers or an
-  `access_token` query parameter (redacted) for browsers. Every message is classified and authorized, container
-  names are rewritten both ways, and pushed events are confined to the containers the subscription may read. A
-  connection is closed with 4401 when its credentials stop authenticating and with 4403 after
-  `DataPlane.WebsocketProtocol.CloseAfterDenials` denials. Messages are capped at 64 MiB (close 1009 above it).
-- **PepperX.Warden MCP over HTTP data plane (W10).** Every request is authenticated, and `MCP-Session-Id` is bound
-  to its principal and tenant (404 for anyone else). Every JSON-RPC message of a body or batch is classified;
-  unknown methods and tools get JSON-RPC errors. Tool calls are authorized with their container arguments
-  rewritten; container create, delete, and list go through the namespace; search, analytics, and backups are
-  narrowed to the caller's containers; replies and server-sent events are rewritten back. `tools/list` shows only
-  the tools the caller may call, and a batch joins Warden's refusals with the node's replies.
-  `DataPlane.McpProtocol` sets the body and reply limits and the session binding lifetime.
-- **PepperX.Warden RESP data plane (W12).** `AUTH <token>`, `AUTH <accessKey> <secretKey>`, and `HELLO 3 AUTH` with
-  the same forms; before that only `AUTH`, `HELLO`, `PING`, `QUIT`, and `RESET` are answered. Each authenticated
-  client gets its own node connection. Every command is authorized (`-NOPERM` and an audit record on denial),
-  `SELECT n` and `PEPPERX.SELECT` resolve through the namespace, pub/sub channels carry a per-tenant prefix both
-  ways, a denial inside `MULTI` aborts with `EXECABORT`, and Warden answers server-wide commands itself for tenants
-  (D16). `MOVE` and `COPY ... DB` are refused for tenants, `SWAPDB` is unmapped, and `FLUSHALL` is for system
-  administrators only. A change that revokes the credentials closes the connection.
-- **PepperX.Warden MCP over TCP data plane (W13).** Accepts both PepperX framings (`Content-Length` and
-  newline-delimited JSON) and replies in the client's. The first request must be `warden/authenticate` with a token
-  or an access and secret key pair and an optional `tenantGuid`; until then every request is `-32040`, and a
-  connection that does not authenticate within 30 seconds is closed. Re-authentication and the admin API key are
-  refused. Warden then dials one node connection with PROXY protocol v2 and applies the MCP over HTTP
-  classification and rewriting to every message, node pings and notifications included.
-- **PepperX.Warden proxy routes and rolling restarts (W14.5, W14.6).** For system administrators only,
-  `GET /v1.0/proxy/nodes` and `GET /v1.0/proxy/instances` (paged, with counts from the replica that answered) and
-  `POST /v1.0/proxy/nodes/{nodeId}/drain` and `/undrain`. A drain is recorded as a lease so every replica applies
-  it, closes WebSockets with 1001 after `Shutdown.DrainTimeoutMs`, and is audited (`NodeDrained`,
-  `NodeUndrained`). Each replica renews a heartbeat lease every 10 seconds to be listed. A `proxy` readiness check
-  reports degraded while no node is in rotation. `docker/warden/rolling-restart.sh` drains, restarts, and undrains
-  every node, then every Warden replica, one at a time; it refuses to drain the last one in rotation without
-  `--force`, and takes `--dry-run` and `WAIT_TCP=1`. There is no `.bat` twin.
-- **PepperX.Warden management API (W15).** The management port serves accounts, administrators, tenants, users,
-  credentials (secret shown once, rotation), sessions, roles (built-in, clone), permissions, assignments, credential
-  scopes, audit, request history, the container registry and reconcile findings, settings, and restart, with
-  OpenAPI at `/openapi.json` and CORS preflights from `Management.CorsOrigins`. Every route is authorized through
-  the evaluator and the scope map, and every identity and RBAC write invalidates cached permissions. At first run
-  Warden creates a protected default account, tenant, and administrator, writing a generated password to
-  `bootstrap.passwordFile` and never to the log. Deleting a tenant that still has containers is
-  `409 TenantHasContainers`. `DELETE /v1.0/tenants/{tenantGuid}/nuke` (system administrators; `confirm` must equal
-  the tenant ID) deletes the tenant, its backend containers, and everything it owns, leaving one `tenantNuked`
-  system audit record. When a backend container cannot be deleted it answers `503 TenantNukeIncomplete` and can be
-  run again: it is resumable, not idempotent, so a repeat after success is 404.
-  `DELETE /v1.0/tenants/{tenantGuid}/users/{userGuid}/nuke` does the same for one user. Only a system administrator
-  may set `IsAdmin` or change a user that has it; a tenant administrator may set `IsTenantAdmin` in its own tenant;
-  nobody may delete or nuke themselves.
-- **PepperX.Warden dashboard (W16).** `dashboard/warden`, a React app started from a copy of `dashboard/`. Sign-in
-  with email and password or an access key; a sidebar that hides what the role cannot open; a tenant switcher; Home,
-  request history, an API Explorer driven by `/openapi.json`, Server, Settings, every administration page (with the
-  tenant and user nuke dialogs and the admin flag rules), Proxy (node drain and resume, replicas), and PepperX's
-  container, object, upload, search, and query views through Warden's REST data plane. A setup wizard and a
-  replayable tour. Strings in six locales, two pseudo-locales, and `npm run i18n:check`. Image
-  `pepperx-warden-dashboard` (nginx, `/health`, `config.json` written from `WARDEN_MANAGEMENT_URL` and
-  `WARDEN_DATA_URL`). Backups, Analytics, Capacity, Clients, and node settings are not wired yet.
-- **PepperX.Warden Docker stack and observability (W17).** `docker/compose.warden.yaml`: an edge Switchboard (the
-  only published service), `WARDEN_REPLICAS` Warden replicas, `WARDEN_NODES` PepperX nodes, PostgreSQL with the
-  `pepperx`, `warden`, and `edge` databases, the edge dashboard, the Warden dashboard, and the telemetry profile,
-  with healthchecks on every HTTP service. `reset.sh` and `reset.bat --warden` (with `--empty`), `update.sh` and
-  `update.bat --warden`, and `build-warden` and `build-warden-dashboard` scripts. Six Grafana dashboards in the
-  PepperX.Warden folder: Overview, Authentication, Authorization, Protocols, Backend, and High availability. Seed
-  data (W17.6) and `smoke.py --warden` (W17.8) are not built yet.
-- **SDK support for PepperX.Warden (W18).** The C#, JavaScript, and Python SDKs take an optional authentication
-  setting: a fixed bearer or `x-token`, a managed session (email and password or credential exchange, refreshed
-  before expiry), direct access keys, or signed requests matching Warden's signer (shared vectors in
-  `sdk/fixtures/auth/signing-vectors.json`). The WebSocket clients send the same headers or `access_token`. Each SDK
-  adds a `WardenManagementClient` (Python also `AsyncWardenManagementClient`) over every management route, with
-  list, enumerate, and all-pages helpers, `WardenException` or `WardenError` carrying the server's code and request
-  ID, a new `Forbidden` error type, and a live suite against a self-started node and Warden.
-- **PepperX.Warden documentation and Postman (W20).** `docs/WARDEN.md` and `docs/WARDEN_REST_API.md` (every
-  management route, with captured examples); "Through Warden" sections in `REST_API.md`, `S3_API.md`,
-  `WEBSOCKETS_API.md`, `MCP_API.md`, and `RESP_API.md`; Warden in `HIGH_AVAILABILITY.md`, `OPERATIONS.md`,
-  `README.md`, `DOCKERHUB_README.md`, and the Docker READMEs. `postman/PepperX.Warden.postman_collection.json`
-  (143 requests in 20 folders, passing in Newman 6) and its environment.
-- **PepperX.Warden tests and CI (W21).** `WardenCoverage` fails when a PepperX REST route, WebSocket operation, MCP
-  tool, or RESP command has no row in the operation scope map, or a row names something PepperX does not expose.
-  `WardenHarness` runs in-process nodes behind Warden on the selected database and opens the real clients for every
-  protocol, with replicas and failover. `WardenBreach` has tenant A try tenant B's containers, sessions, channels,
-  and backups, the administrator routes, and role escalations over every protocol, and requires each attempt to be
-  refused, leak nothing, and be audited. CI builds Warden, runs every suite on PostgreSQL, MySQL, and SQL Server,
-  and adds dashboard and SDK jobs. `McpClientTest` and `WebsocketClientTest` take Warden credentials.
+#### PepperX server
+
+- **`PEPPERX.SELECT <container>` (RESP).** Selects a container by name for the connection, the way `SELECT n`
+  selects `resp<n>`, with no limit on the number of containers (`Resp.DatabaseCount` applies only to `SELECT`). The
+  container is created the first time a command uses it, and the name must follow the container naming rules.
+  `CLIENT INFO` and `CLIENT LIST` add `container=<name>` while a name is selected. `MULTI`, `WATCH`, blocking
+  commands, and keyspace notifications work as they do after `SELECT`. Listed by `COMMAND` as `pepperx.select`.
+  See `docs/RESP_API.md`.
+- **Container enumeration by name list.** `POST /v1.0/containers/enumerate` takes `Names`, up to 1000 exact
+  container names, and returns only those containers, with paging, ordering, and the other filters working as
+  usual; names that match no container are skipped. `GET /v1.0/containers` takes the same list as `names=a,b,c`,
+  the WebSocket `ContainerList` and `ContainerEnumerate` operations take `Names`, and the MCP
+  `pepperx_container_list` and `pepperx_container_enumerate` tools take `names`. More than 1000 names is a `400`.
+- **Container filters on analytics and backups.** Every `/v1.0/admin/analytics/*` view takes `containers`, up to
+  1000 container names (comma-separated on REST, an array or comma-joined string over the WebSocket `Analytics`
+  operation and the MCP `pepperx_analytics` tool), and answers for those containers only: series, breakdown,
+  histogram, slow requests, and top keys from the per-container rows, gauges for the per-container gauges, the live
+  view's multipart upload list, and the catalog's container list. A list that matches no existing container answers
+  empty (`200`) for every grouping, measure, and filter. Combinations the per-container rows cannot answer (grouping
+  by operation, command family, status class, status code, client, or error kind, the `operation` filter,
+  `excludeStatus`, and histogram measures other than `total`) are a `400` with a container filter, and the single
+  `container` filter grouped by status code, client, or error kind is a `400` instead of a node-wide answer.
+  `GET /v1.0/backups` takes `containers=a,b,c`, the new `POST /v1.0/backups/enumerate` takes the same query as a
+  JSON body (`MaxResults`, `ContinuationToken`, `Container`, `Containers`), and the WebSocket `BackupList` operation
+  and MCP `pepperx_backup_list` tool take `Containers` and `containers`. More than 1000 names is a `400`. In
+  Durable mode the filters run in SQL. Without a filter, every route answers as before.
 - **Trusted forwarded client addresses on HTTP.** `Rest.TrustedProxies`, `S3.TrustedProxies`,
   `Websocket.TrustedProxies`, and `Mcp.HttpTrustedProxies` (addresses or CIDR ranges, IPv4 and IPv6; environment
   `PEPPERX_REST_TRUSTED_PROXIES`, `PEPPERX_S3_TRUSTED_PROXIES`, `PEPPERX_WS_TRUSTED_PROXIES`,
   `PEPPERX_MCP_HTTP_TRUSTED_PROXIES`). From a trusted peer, `X-Forwarded-For` sets the client address in request
   history and on analytics slow requests. The lists are empty by default, and a node without them ignores the
   header as before. See `docs/HIGH_AVAILABILITY.md`, "Forwarded client addresses on HTTP".
-- **`PEPPERX.SELECT <container>` (RESP).** Selects a container by name for the connection, the way
-  `SELECT n` selects `resp<n>`, with no limit on the number of containers (`Resp.DatabaseCount` applies
-  only to `SELECT`). The container is created the first time a command uses it, and the name must follow
-  the container naming rules. `CLIENT INFO` and `CLIENT LIST` add `container=<name>` while a name is
-  selected. `MULTI`, `WATCH`, blocking commands, and keyspace notifications work as they do after
-  `SELECT`. Listed by `COMMAND` as `pepperx.select`. Connections that never send it are unchanged. See
-  `docs/RESP_API.md`.
-- **Container enumeration by name list (P2).** `POST /v1.0/containers/enumerate` takes `Names`, up to
-  1000 exact container names, and returns only those containers, with paging, ordering, and the other
-  filters working as usual. Names that match no container are skipped. `GET /v1.0/containers` takes the
-  same list as `names=a,b,c`, the WebSocket `ContainerList` and `ContainerEnumerate` operations take
-  `Names` in the body, and the MCP `pepperx_container_list` and `pepperx_container_enumerate` tools take
-  `names`. More than 1000 names is a `400`. The filter runs in SQL in Durable mode and by name lookup in
-  Memory mode. Without `Names`, enumeration is unchanged.
-- **Container filters on analytics and backups (P5).** Every `/v1.0/admin/analytics/*` view takes
-  `containers`, up to 1000 container names (comma-separated on REST, an array or comma-joined string
-  over the WebSocket `Analytics` operation and the MCP `pepperx_analytics` tool), and answers for those
-  containers only: series, breakdown, histogram, slow requests, and top keys from the per-container
-  rows, gauges for the per-container gauges, the live view's multipart upload list, and the catalog's
-  container list. `GET /v1.0/backups` takes `containers=a,b,c`, the new `POST /v1.0/backups/enumerate`
-  takes the same query as a JSON body (`MaxResults`, `ContinuationToken`, `Container`, `Containers`),
-  and the WebSocket `BackupList` operation and MCP `pepperx_backup_list` tool take `Containers` and
-  `containers`. More than 1000 names is a `400`, and names that match no container match nothing. In
-  Durable mode the filters run in the SQL that reads analytics rows and backups. Without the filter,
-  every route answers as before.
 - **Command catalog in PepperX.Core.** `PepperX.Core.DataTypes.DataTypeCommandCatalog` lists every command PepperX
-  accepts over RESP, data-type commands and connection and server commands alike, with arity, flags, ACL
-  categories, key specs, and subcommands, so a library can classify a command (read-only or write,
-  container-wide, blocking, key positions) without PepperX.Server. `TryGet` and `TryResolve` ignore case and do
-  not allocate. To make it complete, the RESP command table (`RespCommandTable`, `RespCommandSpec`,
-  `RespKeySpec`), the list of server commands (`RespServerCommandNames`), and the embedded Redis `COMMAND INFO`
-  and `COMMAND DOCS` captures moved from PepperX.Server to `PepperX.Core.Resp`; the handlers stay in
-  PepperX.Server. `RespCommandSpec` gains `CommandFlags` and `IsReadOnly`. No behavior change for PepperX.
-- **Dashboards: multi-delete on tables.** In both dashboards, tables of deletable records have a checkbox column with
-  a select-all for the page, a bar with the count, "Delete selected", and "Clear selection", a confirmation that names
-  the count, and a list of the rows that could not be deleted and why (they stay selected). Protected rows (the system
-  tenant, protected administrators, built-in roles, the caller itself, the caller's own session) cannot be selected,
-  and a caller who may not delete gets no checkboxes.
-- **Dashboard time ranges past a month.** The Analytics range picker offers "Last 90 days" (the node keeps 6-hour
-  buckets for 90 days; the window is sent as `fromUtc`, `toUtc`, and `bucketMinutes=360`, since the node's `range`
-  stops at `month`), in both dashboards. The Warden dashboard's Home and Request history offer "Last 60 days" in
-  6-hour buckets, matching the Docker stack's 60-day request history. The PepperX dashboard's Home and request
-  history keep the four presets: a node keeps 30 days of request history by default.
-- **Warden first-run example data.** On the first start Warden puts an example container, `example`, in the default
-  tenant, holding `hello.txt` (`text/plain`), which explains what it is and how to fetch it over REST and S3. It is
-  seeded once, by one replica, after the data plane is ready and a node is healthy (retrying with backoff, never
-  blocking startup), audited as a system `ContainerProvisioned` event, and never created again once deleted. An
-  upgraded database gets it only if its default tenant has no containers. Turn it off with `bootstrap.exampleData`
-  (`PEPPERX_WARDEN_BOOTSTRAP_EXAMPLE_DATA=false`).
+  accepts over RESP, with arity, flags, ACL categories, key specs, and subcommands, so a library can classify a
+  command (read-only or write, container-wide, blocking, key positions) without PepperX.Server. `TryGet` and
+  `TryResolve` ignore case and do not allocate. The RESP command table (`RespCommandTable`, `RespCommandSpec`,
+  `RespKeySpec`), the list of server commands (`RespServerCommandNames`), and the embedded Redis `COMMAND INFO` and
+  `COMMAND DOCS` captures moved from PepperX.Server to `PepperX.Core.Resp`; `RespCommandSpec` gains `CommandFlags`
+  and `IsReadOnly`. No behavior change for PepperX.
+
+#### PepperX.Warden
+
+- **A new server, `PepperX.Warden`** (projects `src/PepperX.Warden.Core` and `src/PepperX.Warden.Server`), built on
+  `SwitchboardApplicationProxy` 7.2.2. It loads `warden.json` (path from `PEPPERX_WARDEN_SETTINGS_FILE`) with
+  `PEPPERX_WARDEN_*` environment overrides, refuses missing or all-zero token and secret keys, serves anonymous
+  `GET /v1.0/api/health` and `GET /v1.0/api/ready` on the management port (9000) and the REST data port, and drains
+  on SIGINT or SIGTERM. See `docs/WARDEN.md` and `docs/WARDEN_REST_API.md`.
+- **Database.** Warden stores its records in SQLite (default), MySQL 8.4, PostgreSQL, or SQL Server 2022, with
+  handwritten SQL per provider, versioned migrations that several replicas can run at once, and a `database` health
+  check. `database.maxPoolSize` (default 100, from 1 to 1000) caps the PostgreSQL, MySQL, and SQL Server pools.
+- **Identity.** Accounts, tenants, administrators, users, credentials, sessions, roles, permissions, and role
+  assignments, with tenant isolation on every method, cascading deletes, PBKDF2-SHA256 passwords, and credential
+  secrets encrypted with AES-256-GCM and shown once. Tenant names are unique, ignoring case: a create or rename to a
+  name another tenant has is `409 Conflict` (tenants that already shared a name are left as they are, with a
+  warning and a `ConfigurationWarning` audit record at every start).
+- **First run.** Warden creates a protected default account, a protected default tenant with ID `default`, and a
+  protected system administrator, `admin@pepperx` with password `password`. These are public development defaults:
+  Warden logs a warning when it creates the administrator with the default password. Setting
+  `bootstrap.administratorPassword` (or `PEPPERX_WARDEN_BOOTSTRAP_PASSWORD`) to an empty string generates a password
+  into `bootstrap.passwordFile` instead, never into the log. Once a node is healthy, one replica also puts an
+  example container, `example`, in the default tenant, holding `hello.txt` (`text/plain`), which explains how to
+  fetch it over REST and S3. It is seeded once, with retries and without blocking startup, audited as a system
+  `ContainerProvisioned` event, and never created again once deleted; an upgraded database gets it only if its
+  default tenant has no containers. `bootstrap.exampleData` (`PEPPERX_WARDEN_BOOTSTRAP_EXAMPLE_DATA=false`) turns it
+  off.
+- **Authentication.** Session tokens (AES-256-GCM, key rotation through `Auth.PreviousTokenEncryptionKeys`) issued by
+  `POST /v1.0/token` for users, administrators, and credentials, with refresh, validation, details, logout, and
+  `GET /v1.0/whoami` on the management port and the REST data port. Direct access keys, signed requests
+  (HMAC-SHA256 with replay protection shared by every replica), and administrator API keys (`x-api-key`,
+  management port only). One scheme per request, tenant hints that must agree, failed-attempt rate limits with
+  `Retry-After` (`429 TooManyRequests`), and passwords and secret keys refused without TLS unless
+  `Security.AllowSecretsWithoutTls`. Each replica caches the access keys that authenticated recently for
+  `auth.keyCacheSeconds` (default 30, 0 to 300, 0 turns it off); a hit still checks the secret or signature, the
+  expiry, and authorization, and any authorization change evicts it.
+- **Authorization.** Eight built-in roles (TenantAdmin, SecurityAdmin, Auditor, ContainerAdmin, Editor, Viewer,
+  TenantMember, Custom) seeded with stable IDs on every start; built-in roles can be cloned into editable tenant
+  roles. An evaluator applies the administrator, `IsAdmin`, and `IsTenantAdmin` bypasses, then tenant and
+  resource-scoped RBAC with explicit deny winning and an owner ceiling on credentials. An operation scope map
+  classifies every PepperX REST route, S3 operation, WebSocket operation, MCP tool, and RESP command; anything
+  unmapped is refused and never forwarded. Effective permissions are cached and invalidated through per-tenant
+  version counters polled every second.
+- **Accounting.** Audit records for every authentication, session, identity, RBAC, authorization, settings, and
+  container event, with request, correlation, and trace IDs, including `SessionExpired`, `CredentialUsed` (at most
+  one per credential per `Audit.CredentialUsedIntervalSeconds`), and `ConfigurationWarning` for insecure settings.
+  A failed sign-in records the access key or email it attempted (never a password, secret, signature, token, or
+  API key), in the credential's tenant when the key names one. Request history on all four databases with redacted
+  headers, URLs, and JSON bodies, a bounded write queue that drops (and counts) instead of blocking, hourly pruning,
+  data-plane bodies off by default, and health and readiness probes left out unless
+  `RequestHistory.CaptureHealthChecks`. Metrics, stage spans, and (with `Telemetry.EnableLogs`) log lines are
+  exported over OTLP.
+- **Container namespace.** Each tenant names its own containers; Warden maps each frontend name to a `wx-` backend
+  container, so two tenants can use the same name. A reconciler finishes or rolls back interrupted creates and
+  deletes and reports orphans without deleting backend data. A tenant's `SELECT n` maps to its own `resp<n>`, or to
+  the container set with `PUT /v1.0/containers/{c}/resp-index`. Administrators can adopt an existing backend
+  container and release a mapping without deleting data.
+- **Six data planes**, on PepperX's own ports so clients only add credentials, each refusing anything it cannot
+  classify:
+  - **REST (8000).** Container names are rewritten in the path, query, body, and copy source, and back in replies,
+    error text included. Warden answers container create, delete, list, and `resp-index` itself, and narrows search,
+    analytics, and backups to the caller's containers. An unknown route is `404 NotFound`; a route the caller may not
+    use is `403`.
+  - **S3 (8001).** AWS Signature Version 4 in the `Authorization` header or presigned (up to 7 days), with the tenant
+    found from the access key, the credential's regions (`us-west-1` by default), and 15 minutes of clock skew.
+    Path-style requests only. Buckets are the tenant's frontend containers. An operation PepperX does not implement
+    is `501 NotImplemented`, audited and never forwarded. Keys with `.` or `..` path segments are refused.
+  - **WebSockets (8002).** The upgrade is authenticated with the usual headers or an `access_token` query parameter;
+    every message is classified and authorized, names are rewritten both ways, and pushed events are confined to the
+    containers the subscription may read. Closes with 4401 when the credentials stop authenticating, 4403 after
+    `DataPlane.WebsocketProtocol.CloseAfterDenials` denials, and 1009 above the message limit (128 MiB).
+  - **MCP over HTTP (8003).** `MCP-Session-Id` is bound to its principal and tenant (404 for anyone else), every
+    JSON-RPC message is classified, tool arguments are rewritten, `tools/list` shows only the tools the caller may
+    call, and streamed replies are rewritten event by event. A session's node is shared between replicas through the
+    shared state store.
+  - **MCP over TCP (8004).** Both PepperX framings; the first request must be `warden/authenticate` (`-32040` until
+    then, and the connection closes after 30 seconds without it).
+  - **RESP (6379).** `AUTH <token>`, `AUTH <accessKey> <secretKey>`, and `HELLO 3 AUTH`; every command authorized
+    (`-NOPERM` and an audit record on denial), `SELECT n` and `PEPPERX.SELECT` resolved through the namespace, pub/sub
+    channels prefixed per tenant, and server-wide commands answered by Warden itself for tenants. `MOVE`,
+    `COPY ... DB`, and `SWAPDB` are refused for tenants, and `FLUSHALL` is for system administrators only.
+- **High availability.** Replicas share failed-login limits, MCP session routes, and invalidations through the
+  reserved `wx-system-state` container on the nodes (`SharedState.Enabled`), falling back to per-replica state with a
+  degraded readiness check. Singleton jobs run on one replica at a time through database leases. Nodes are found by
+  DNS (`Backend.NodeHostname`) or listed in `Backend.Nodes` (name, host, and per-surface ports).
+  `Backend.ConnectTimeoutMs` (2000) makes a stopped node fail fast so the request is retried on another, and
+  `Backend.MaxTcpConnections` (10000) caps RESP and MCP over TCP connections per node. Readiness reports ready only
+  once Switchboard sees a healthy node on every enabled surface.
+- **Proxy routes and rolling restarts.** For system administrators, `GET /v1.0/proxy/nodes` and
+  `GET /v1.0/proxy/instances`, and `POST /v1.0/proxy/nodes/{nodeId}/drain` and `/undrain`. A drain is recorded as a
+  lease so every replica applies it, closes the node's WebSockets with 1001 at the `Shutdown.DrainTimeoutMs`
+  deadline, and is audited. `docker/warden/rolling-restart.sh` drains, restarts, and undrains every node, then every
+  replica, one at a time (`--dry-run`, `--force`, `WAIT_TCP=1`).
+- **Listener TLS.** The management port and every data-plane listener take a PFX file and password, or a PEM
+  certificate and private key (`ssl`, `pfxCertificateFile`, `pfxCertificatePassword`, `pemCertificateFile`,
+  `pemPrivateKeyFile`). A listener with `ssl` and no usable certificate stops startup with a message naming the
+  setting.
+- **Management API.** Accounts, administrators, tenants, users, credentials (secret shown once, rotation),
+  sessions, roles (built-in, clone), permissions, assignments, credential scopes, audit, request history, the
+  container registry and reconcile findings, settings, and restart, with OpenAPI at `/openapi.json` and CORS from
+  `Management.CorsOrigins`. Deleting a tenant that still has containers is `409 TenantHasContainers`.
+  `DELETE /v1.0/tenants/{tenantGuid}/nuke` (system administrators; `confirm` must equal the tenant ID) deletes the
+  tenant, its backend containers, and everything it owns; it is resumable (`503 TenantNukeIncomplete`), not
+  idempotent. `DELETE /v1.0/tenants/{tenantGuid}/users/{userGuid}/nuke` does the same for one user. Only a system
+  administrator may set `IsAdmin` or change a user that has it; a tenant administrator may set `IsTenantAdmin` in
+  its own tenant; nobody may delete or nuke themselves.
+- **Benchmark.** `Test.Performance --mode warden` and `bench/warden.sh` measure what Warden costs on the Docker stack
+  against one node, a vanilla Switchboard, one replica, and the whole stack. The first results are summarized in
+  `docs/WARDEN.md`.
+
+#### Dashboards
+
+- **The Warden dashboard** (`dashboard/warden`, image `pepperx-warden-dashboard`), started from a copy of
+  `dashboard/`. Sign-in with email and password (and an optional tenant) or an access key; a sidebar of ten entries
+  with tabs that hides what the role cannot open; a tenant switcher; Home with health, request KPIs, an activity
+  chart, recent denials, and links to Grafana, Prometheus, and Tempo; request history; an API Explorer driven by
+  `/openapi.json`; every administration page (tenant and user nuke, the admin flag rules, a credential owner picker
+  that searches the tenant's users, the one-time secret dialog); Proxy (node drain and resume, replicas); Server and
+  Settings; and PepperX's container, object, upload, search, query, backup, analytics, and capacity views through
+  Warden's REST data plane, with Clients and node settings for system administrators. A setup wizard, a replayable
+  tour, and strings in six locales with two pseudo-locales and `npm run i18n:check`.
+- **Multi-select delete on tables (both dashboards).** Tables of deletable records have a checkbox column with a
+  select-all for the page, a bar with the count, "Delete selected", and "Clear selection", a confirmation that names
+  the count, and a list of the rows that could not be deleted and why (they stay selected). Protected rows (the
+  system tenant, protected administrators, built-in roles, the caller itself, the caller's own session) cannot be
+  selected, and a caller who may not delete gets no checkboxes.
+- **Longer time ranges.** The Analytics range picker offers "Last 90 days" in both dashboards (sent as `fromUtc`,
+  `toUtc`, and `bucketMinutes=360`, since the node's `range` stops at `month`). The Warden dashboard's Home and
+  Request history offer "Last 60 days" in 6-hour buckets, matching the Docker stack's 60-day request history; the
+  PepperX dashboard's keep four presets, since a node keeps 30 days of request history by default.
+- **Navigation in sections with tabs.** The PepperX dashboard's sidebar has five entries (Home, Data, Analytics,
+  API Explorer, Node), with Containers, Objects, Uploads, Search, Query, and Backups as tabs of Data and Capacity,
+  Connect, and Settings as tabs of Node. Each tab has its own URL, and the old URLs redirect.
+
+#### SDKs
+
+- **PepperX.Warden support in the C#, JavaScript, and Python SDKs.** An optional authentication setting: a fixed
+  bearer or `x-token`, a managed session (email and password or credential exchange, refreshed before expiry),
+  direct access keys, or signed requests matching Warden's signer (shared vectors in
+  `sdk/fixtures/auth/signing-vectors.json`). The WebSocket clients send the same headers or `access_token`. Each SDK
+  adds a `WardenManagementClient` (Python also `AsyncWardenManagementClient`) over every management route, with list,
+  enumerate, and all-pages helpers, `WardenException` or `WardenError` carrying the server's code and request ID, a
+  `Forbidden` error type, and a live suite against a self-started node and Warden. Warden's camelCase enums are read
+  as typed values in any case (C#: the `PepperX.Sdk.Warden` enums, an unknown value reads as null; Python: the
+  `Warden*` enums, including the new `WardenAuthScheme`, `WardenAuthenticationResult`, and
+  `WardenAuthorizationResult`, an unknown value stays the raw string). Compare with enum members, not strings.
+
+#### Docker
+
+- **The Warden stack, `docker/compose.warden.yaml`.** An edge Switchboard (the only service that publishes ports, with
+  `PreserveHost` so signatures survive and a 2-second connect timeout), `WARDEN_REPLICAS` Warden replicas (45-second
+  stop grace period), `WARDEN_NODES` PepperX nodes that publish nothing, PostgreSQL with the `pepperx`, `warden`, and
+  `edge` databases, the Warden dashboard, the edge's dashboard, and the `telemetry` profile, with Prometheus and Tempo
+  also published on `127.0.0.1:9090` and `127.0.0.1:3200` for the dashboard's links, and healthchecks on every HTTP
+  service. Request history is kept 60 days. Six Grafana dashboards in a `PepperX.Warden` folder (Overview,
+  Authentication, Authorization, Protocols, Backend, High availability). A `bench` profile for `bench/warden.sh`.
+- **Warden scripts.** `factory/reset.sh` and `reset.bat --warden` (with `--empty`) reset the stack and seed it through
+  `factory/seed_warden.py`: tenants `acme` and `globex` with users, credentials, a custom role, containers, and
+  traffic, the credentials written to `warden/seed/credentials.local.json`. `update.sh` and `update.bat --warden`;
+  `build-warden.*` and `build-warden-dashboard.*`, also run by `build-all.*`. `smoke/smoke.py --warden` runs every
+  surface with a seeded credential, breach checks between tenants (also alone as `breach`), and failover drills
+  under load (`load --failover`, with a per-drill summary).
+
+#### Tests and documentation
+
+- **Warden tests and CI.** `WardenCoverage` fails when a PepperX REST route, WebSocket operation, MCP tool, or RESP
+  command has no row in the operation scope map, or a row names something PepperX does not expose. `WardenHarness`
+  runs in-process nodes behind Warden (one, or several balanced with `Backend.Nodes`) on the selected database and
+  opens the real clients for every protocol. `WardenBreach` has tenant A try tenant B's containers, sessions,
+  channels, and backups, the administrator routes, and role escalations over every protocol. CI builds Warden, runs
+  every suite on PostgreSQL, MySQL, and SQL Server (`Test.Automated --provider <name>`; `docker/compose.test.yaml`
+  adds MySQL and SQL Server), and adds dashboard and SDK jobs. The AWS CLI, redis-py, ioredis, `redis-benchmark`,
+  MCP, and WebSocket client tests take Warden credentials.
+- **Documentation.** `docs/WARDEN.md` and `docs/WARDEN_REST_API.md`; "Through Warden" sections in every protocol
+  reference; Warden in `HIGH_AVAILABILITY.md`, `OPERATIONS.md`, `DOCKERHUB_README.md`, and the Docker READMEs; a
+  README that shows both deployments, without Warden as an unauthenticated backend service and with Warden as a
+  standalone storage platform. `docs/MEMORY_MODE.md` compares PepperX's memory accounting with Redis's and states
+  that Memory mode is volatile by design; `docs/RESP_API.md` explains why `WAIT` and replication do not apply and
+  which standalone client to use in each library. `postman/PepperX.Warden.postman_collection.json` (148 requests in
+  21 folders) and its environment.
 
 ### Changed
 
-- **Warden default credentials and tenant ID.** The bootstrap administrator now defaults to `admin@pepperx`
-  with password `password` (was `admin@pepperx.warden` with a generated password), and the protected system
-  tenant's ID is `default` (was `ten_default`). These are public development defaults: Warden logs a warning
-  when it creates the administrator with the default password, and it must be changed before the server is
-  reachable by others. Set `bootstrap.administratorPassword` (or `PEPPERX_WARDEN_BOOTSTRAP_PASSWORD`) to an
-  empty string to keep the old behaviour of generating a password into `bootstrap.passwordFile`. A database
-  that already has the `ten_default` tenant keeps it, and no second system tenant is created beside it; its
-  existing administrator is unchanged. The Docker Warden stack drops `WARDEN_BOOTSTRAP_PASSWORD` and signs in
-  with the built-in defaults; the Postman environment, SDK examples, and docs use them too.
+#### PepperX server
+
 - **The RESP request parser and reply reader live in PepperX.Core** (`PepperX.Core.Resp`: `RespRequestParser`,
   `RespParseStatusEnum`, `RespReplyReader`), so a library such as Warden can parse pipelined client commands and
-  RESP2 and RESP3 replies without referencing PepperX.Server. The request parser moved unchanged (only its
-  namespace changed). The reply reader gained `TryMeasure` (finds a reply's length without allocating) and
-  `TryRead` (incremental, returns `Incomplete` until a whole reply has arrived), reads RESP3 bulk errors, and
-  drops RESP3 attributes. No behavior change for PepperX.
-- **PepperX.Warden: every 401 carries `NotAuthorized`**, replacing `AuthorizationDenied` for a data-plane request
-  without credentials and the undocumented `AuthenticationFailed` on REST and WebSocket.
-- **PepperX.Warden: every JSON enum is camelCase**, including effective-permission summaries (`whoami`,
-  `token/details`, `.../permissions`), `principalType` and `scheme` on token answers, and audit `resourceType`.
-  Metric labels are unchanged.
-- **SDKs read Warden's camelCase enums as typed values.** In the C# SDK, `TokenDetails.PrincipalType` and `Scheme`,
-  `TokenResponse.PrincipalType`, `TokenPermission.Type`, `Scope`, `ResourceTypes`, and `OperationTypes`,
-  `WardenEffectivePermissions.PrincipalType`, `WardenPermissionSummary.Type` and `Scope`, and
-  `WardenAuditRecord.ResourceType` are the `PepperX.Sdk.Warden` enums instead of strings, read in any case (an
-  unknown value reads as null). In the Python SDK, `TokenResult`, `TokenDetails`, and `TokenPermission`, and the
-  audit record's and session's `auth_scheme`, `authentication_result`, `authorization_result`, and `resource_type`,
-  parse to the `Warden*` enums in any case (an unknown value stays the raw string); `WardenAuthScheme`,
-  `WardenAuthenticationResult`, and `WardenAuthorizationResult` are new. Compare with the enum members, for example
-  `WardenPrincipalTypeEnum.Administrator` or `WardenPrincipalType.ADMINISTRATOR`, not with `"Administrator"`.
-- **PepperX.Warden: permissions read `resourceType:operationType`** (for example `tenant:admin`) in denial details,
-  audit `requiredPermission` (previously the operation alone), RESP `NOPERM` text, and the REST OpenAPI extension.
-- **PepperX.Warden: deactivating a tenant closes its open data-plane sessions** on RESP, MCP over TCP, and
-  WebSocket, as the tenant nuke already did.
-- **PepperX.Warden: 404 refusals are audited.** A 404 that hides another tenant's container, bucket, or backup is
-  recorded as `AuthorizationDenied` with result `NotFound` and status 404 on every protocol.
+  RESP2 and RESP3 replies without PepperX.Server. The reply reader gained `TryMeasure` and `TryRead` (incremental),
+  reads RESP3 bulk errors, and drops RESP3 attributes. No behavior change for PepperX.
+- **Performance.** Measured with Docker on a development machine (4 cores per server, against Redis 8.12.1; not the
+  reference environment):
+  - Large values: the RESP reader receives each bulk string straight into its final array, and Memory mode stores a
+    string as the array it arrived in. Objects below 1.0625 MiB (1,114,112 bytes; the .NET default is 85,000) stay
+    off the large-object heap (`PepperX.Server.csproj`, override with `DOTNET_GCLOHThreshold`). `value-size-1m` went
+    from 0.56x of Redis (p99 38 ms) to 1.92x (p99 14 ms), for about 0.8 GB more working set under that load.
+  - Shared read locks: Memory-mode lock stripes are reader-writer locks, and read-only commands hold them shared, so
+    reads of one hot key use every core (`get-hot-key` 1.32x). Keys that need lazy expiry are still read
+    exclusively.
+  - Hot-key writes: the holder of a contended Memory-mode stripe runs the `INCR`, `INCRBY`, `DECR`, and `DECRBY`
+    calls queued behind it before releasing it (at most 32), instead of handing the lock over once per write.
+    Keyspace hit and miss counters and the analytics per-container and per-client counters are striped per
+    processor, and a read stores an entry's LRU clock only when it changed. Replies and counts are unchanged.
+  - Full-text search: postings are sorted arrays, a one-term query is scored from its postings, and without
+    `SORTBY` only the top `LIMIT` hits are kept. `ft-search-text` went from 0.24x to 1.46x (2.31x at 1M documents).
+  - Aggregation: `FT.AGGREGATE` loads only the fields its pipeline references and allocates less per row.
+    `ft-aggregate` went from 0.68x (p99 138 ms) to 2.12x (p99 15 ms).
+  - Hybrid search: the pre-filter is tested inside the KNN scan, and numeric ranges are counted from a sorted
+    snapshot. `ft-search-hybrid` went from 0.55x to 2.33x. Results are unchanged.
+  - Search memory: compact per-document index entries, hash values indexed without copies, and no empty labels,
+    tags, or field-expiry maps per key. The 1M-document search dataset, which ran out of memory under a 6 GiB limit,
+    now peaks at 3.84 GB RSS (6.96 GB before).
+
+#### PepperX.Warden
+
+These changed during development, before any release; they matter to anyone who ran a development build.
+
+- **Default credentials and tenant ID.** The bootstrap administrator is `admin@pepperx` with password `password`
+  (was `admin@pepperx.warden` with a generated password), and the system tenant's ID is `default` (was
+  `ten_default`). A database that already has the `ten_default` tenant keeps it, and no second system tenant is
+  created beside it; its administrator is unchanged.
+- **Error bodies and casing.** Every 401 carries `NotAuthorized` (replacing `AuthorizationDenied` and
+  `AuthenticationFailed`). Every JSON enum is camelCase, including effective-permission summaries, `principalType`
+  and `scheme` on token answers, and audit `resourceType`; metric labels are unchanged. Permissions read
+  `resourceType:operationType` (for example `tenant:admin`) in denial details, audit `requiredPermission`, RESP
+  `NOPERM` text, and the OpenAPI extension.
+- **Unknown routes and unsupported operations.** On the REST data port, an authenticated request whose method and
+  path match no PepperX route is `404 NotFound` (was `403 AuthorizationDenied`), audited and never forwarded. On the
+  S3 port, an operation PepperX does not implement (ACLs, versioning, lifecycle, an unknown method) is
+  `501 NotImplemented` (was `403`). 404 refusals that hide another tenant's container, bucket, or backup are audited
+  as `AuthorizationDenied` with result `NotFound`.
+- **Analytics for a tenant with no containers** answers the node's empty result (`200`) to a caller with
+  tenant-level `Analytics` read, through a container filter that matches nothing (never an unscoped query). `403`
+  is left for a caller without the permission and for naming only containers the caller cannot read. The empty
+  `default` tenant no longer fills Home's "Recent denials" with the dashboard's own analytics requests.
+- **Deactivating a tenant closes its open data-plane sessions** on RESP, MCP over TCP, and WebSocket, as the tenant
+  nuke does.
+- **Inspection limits.** The REST and MCP body and reply limits and the WebSocket message limit go up to 128 MiB,
+  PepperX's largest message; the WebSocket default is 128 MiB (was 64 MiB). `DataPlane.HookBufferBudgetBytes`
+  (default 1 GiB) bounds the memory held for inspection across surfaces: a body refused for the budget is `503` with
+  `Retry-After: 1` on REST and MCP, and a WebSocket closes with 1013.
+- **`Backend.HealthCheckIntervalMs`** accepts 250 to 60000 (Switchboard 7.2's minimum).
+- **Switchboard 7.2.2** (from 7.1.0): shared MCP session affinity, per-event rewriting of streamed MCP replies, keyed
+  transform registries, one drain deadline, and `CopyObject` with `MetadataDirective` `REPLACE` keeping its new
+  `Content-Type`.
+
+#### Dashboards and SDKs
+
+- **Analytics charts the node cannot narrow to containers** (RESP command families, the "by API" tables, the size
+  histograms, the status code, error kind, and client tables, and the "hide 404" toggle) say "Not kept per
+  container" without asking the node when a container filter or a Warden tenant is in effect, and every other chart
+  on the tab loads. A `403` on an analytics chart shows "Not available for your role" instead of an error banner, and
+  so does a refused request history on the Warden dashboard's Home. Both dashboards.
+- **Native controls follow the theme** (checkboxes and other native controls are dark in the dark theme). Both
+  dashboards.
 - **SDK error mapping.** The C#, JavaScript, and Python SDKs keep PepperX's error codes, map Warden's through one
   table (`AuthorizationDenied` and `AuthorizationFailed` are `NotAuthorized` at 401 and `Forbidden` otherwise), and
   fall back to the HTTP status for a missing or unknown code, where a Warden refusal used to read as
-  `InternalError`. REST, WebSocket, and management errors share the classifier.
-- **PepperX server performance (PF3, PF5 to PF8).** Measured with Docker on a development machine (4 cores per
-  server, against Redis 8.12.1; not the reference environment):
-  - Large values (PF3): the RESP reader receives each bulk string straight into its final array, and Memory mode
-    stores a string as the array it arrived in. Objects below 1.0625 MiB (1,114,112 bytes; the .NET default is
-    85,000) stay off the large-object heap (`PepperX.Server.csproj`, override with `DOTNET_GCLOHThreshold`).
-    `value-size-1m` went from 0.56x of Redis (p99 38 ms) to 1.92x (p99 14 ms), for about 0.8 GB more working set
-    under that load.
-  - Shared read locks (PF5): Memory-mode lock stripes are reader-writer locks, and read-only commands hold them
-    shared, so reads of one hot key use every core (`get-hot-key` 1.32x). Keys that need lazy expiry are still read
-    exclusively.
-  - Full-text search (PF6): postings are sorted arrays, a one-term query is scored from its postings, and without
-    `SORTBY` only the top `LIMIT` hits are kept. `ft-search-text` went from 0.24x to 1.46x (2.31x at 1M documents).
-  - Aggregation (PF7): `FT.AGGREGATE` loads only the fields its pipeline references and allocates less per row.
-    `ft-aggregate` went from 0.68x (p99 138 ms) to 2.12x (p99 15 ms).
-  - Hybrid search (PF8): the pre-filter is tested inside the KNN scan, and numeric ranges are counted from a sorted
-    snapshot. `ft-search-hybrid` went from 0.55x to 2.33x. Results are unchanged.
-  - Search memory: compact per-document index entries, hash values indexed without copies, and no empty labels,
-    tags, or field-expiry maps per key. The 1M-document search dataset, which ran out of memory under a 6 GiB
-    limit, now peaks at 3.84 GB RSS (6.96 GB before).
+  `InternalError`.
+
+#### Docker
+
+- **PostgreSQL allows 600 connections** in `compose.yaml` and `compose.warden.yaml` (was the default 100, which the
+  nodes' and Switchboard's pools could exhaust under load, answering `500`). Each file explains the sizing.
+- **`compose.yaml`'s RESP and MCP over TCP origins allow 10000 connections per node** (`MaxParallelRequests`);
+  Switchboard's default of 10 refused the 21st RESP client of a two-node stack.
+- **`update.sh` and `update.bat` say how to update a local build.** When the pull fails, they list the stack's
+  images that are local builds and say to rebuild them and run `docker compose up -d`; with `--warden` they pull
+  before stopping anything.
 
 ### Fixed
 
-- **PepperX.Warden readiness** reports ready only when the embedded Switchboard sees a healthy node on every
-  enabled surface, so the first forwarded requests no longer fail with "no origin servers available".
-- **PepperX.Warden readiness during startup.** The management API starts before the data plane, and
-  `/v1.0/api/ready` used to answer `200` in between (the `proxy` check passed with "data plane not running" and the
-  `dataplane` check was not registered yet), then `503` until Switchboard saw the node. The `proxy` check now fails
-  with "data plane not started yet" while a configured data plane is not running, and the `dataplane` check is
-  registered before Switchboard starts, so readiness goes from `503` to `200` once and stays there. The Python
-  SDK's test harness waits for that answer, with a ready `dataplane` check, instead of a probe that passed early.
-- **PepperX.Warden CORS.** Answers Warden builds on the REST, MCP over HTTP, and S3 ports, and their preflights,
-  follow `Management.CorsOrigins`; a node's own `Access-Control-*` headers are replaced on forwarded responses;
+#### PepperX server
+
+- **Analytics container filters.** A `containers` list that matches no existing container answered `400`; it now
+  answers empty. The single `container` filter grouped by status code, client, or error kind answered counts from
+  the whole node; it is now a `400`.
+- **The server image installs `krb5-libs`**, so a Durable node no longer logs "Cannot load library
+  libgssapi_krb5.so.2" at its first PostgreSQL connection.
+
+#### PepperX.Warden
+
+- **Readiness.** `/v1.0/api/ready` answered `200` between the management API starting and the data plane starting,
+  then `503` until Switchboard saw a node. It now goes from `503` to `200` once, and only when Switchboard sees a
+  healthy node on every enabled surface.
+- **Request history and health probes.** `RequestHistory.CaptureHealthChecks` applied only to the management port,
+  so the edge's readiness probes on the REST data port (about 60 a minute) filled request history and the Home
+  activity chart. Both ports now skip `/v1.0/api/health` and `/v1.0/api/ready` (any case, query string, or trailing
+  slash) unless the setting is true.
+- **Uploads over 512 MiB** through the REST and S3 data planes answered `413` (and `502` at the edge); they now go up
+  to the node's `Storage.MaxObjectBytes`.
+- **More than ten TCP clients per node.** RESP and MCP over TCP connections were capped at ten per node per replica
+  (the 21st RESP client of a two-node stack got "no PepperX node is available"); see `Backend.MaxTcpConnections`.
+- **A stopped node** made requests sent to it wait for the 300-second request timeout until the health check took it
+  out; they now fail over after `Backend.ConnectTimeoutMs`.
+- **Rate-limited sign-ins** on the REST and WebSocket data planes carried `BadRequest`; they carry `TooManyRequests`.
+- **Settings.** Undoing a change that waits for a restart through `PUT /v1.0/settings` was not saved, so the next
+  restart applied the undone value. A busy management port logs and exits 1 instead of aborting; console logging
+  works in containers without a terminal; `Telemetry.EnableLogs` had no effect and now exports log lines.
+- **CORS.** Answers Warden builds on the REST, MCP over HTTP, and S3 ports, and their preflights, follow
+  `Management.CorsOrigins`; a node's own `Access-Control-*` headers are replaced on forwarded responses;
   `/openapi.json` carries one `Access-Control-Allow-Origin`.
-- **PepperX.Warden object write replies** show Warden's container ID, not the node's `ctr_` ID.
-- **PepperX.Warden `token/details`** reports `fullAccess`, roles, and permissions as `whoami` does.
-- **PepperX.Warden backup lists** that select no container ask the node, so a Memory-mode node's
-  `NotSupportedInMode` reaches the caller instead of an empty page.
-- **PepperX.Warden S3 `CreateBucket` and `DeleteBucket`** write the same container audit events as the REST
-  routes.
-- **PepperX.Warden error bodies.** Adopt, release, and RESP index denials use the standard `AuthorizationDenied`
-  body with details, the request-history 403 carries `requestId`, messages no longer end with .NET's
-  `(Parameter 'name')`, and MCP argument errors use the node's wording.
-- **PepperX.Warden OpenAPI** lists the user, role, permission, and credential filters, the creation-time filters,
-  and the name orderings, and gives the right shapes for `GET roles/builtin` and credential create.
-- **PepperX.Warden startup.** `Backend.HealthCheckIntervalMs` has a minimum of 1000, as Switchboard requires; a
-  busy management port logs and exits 1 instead of aborting; console logging works in containers without a
-  terminal.
-- **PepperX.Warden dashboard.** The tenant switcher lists every tenant, the summary cards count only the active
-  tenant's data, and object downloads send the session token.
-- **PepperX.Warden request history and health probes.** `RequestHistory.CaptureHealthChecks` applied only to the
-  management port, but the edge probes `GET /v1.0/api/ready` on the REST data port, about 60 times a minute, and
-  those probes went through the data-plane recorder, which had no probe filter; they filled request history and the
-  Home activity chart. Both ports now skip `/v1.0/api/health` and `/v1.0/api/ready` (any case, query string, or
-  trailing slash) unless the setting is true.
-- **PepperX.Warden analytics for a tenant with no containers.** The per-container analytics views (`series`,
-  `breakdown`, `histogram`, `slow-requests`, `top-keys`, over REST, WebSockets, and MCP) answered `403` "the caller
-  can read analytics for none of the named containers" when the tenant had no containers, although none were named;
-  the dashboard's Analytics page, refreshing every 30 seconds for a system administrator with the empty `default`
-  tenant selected, filled Home's "Recent denials" with them. A caller with tenant-level `Analytics` read now gets the
-  node's empty answer to a container filter that matches nothing (never an unscoped query); `403` is left for a
-  caller without that permission and for naming only containers the caller cannot read.
-- **Analytics container filters.** A `containers` list that matches no existing container answers empty for every
-  grouping, measure, and filter instead of `400`; the single `container` filter with `groupBy` `statusCode`,
-  `client`, or `errorKind` is a `400` instead of an answer counted across the whole node.
-- **Dashboard analytics charts** show "Not available for your role" (an empty state, no retry) when the server
-  answers `403`, instead of the error banner "The request is not permitted." Both dashboards.
-- **Analytics charts the node cannot narrow to containers** no longer answer `400`. With a tenant selected in the
-  Warden dashboard (Warden sends the node the tenant's containers on every query), or with the container filter in
-  the PepperX dashboard, the RESP command families, the "by API" tables (throughput, latency, errors), the request
-  and response size histograms, a first-byte latency histogram, the status code, error kind, and client tables, and
-  the "hide 404" toggle asked for figures the node keeps for the whole node only, and the node refused them
-  ("Container rollups are kept per protocol..."). Those charts now say "Not kept per container" without asking the
-  node, and every other chart on the tab loads. Both dashboards.
+- **Replies and bodies.** Object write replies show Warden's container ID, not the node's `ctr_` ID.
+  `token/details` reports `fullAccess`, roles, and permissions as `whoami` does. Backup lists that select no
+  container ask the node, so a Memory-mode node's `NotSupportedInMode` reaches the caller. S3 `CreateBucket` and
+  `DeleteBucket` write the same container audit events as REST. Adopt, release, and RESP index denials use the
+  standard `AuthorizationDenied` body, the request-history 403 carries `requestId`, messages no longer end with
+  .NET's `(Parameter 'name')`, and MCP argument errors use the node's wording.
+- **OpenAPI** lists the user, role, permission, and credential filters, the creation-time filters, and the name
+  orderings, and gives the right shapes for `GET roles/builtin` and credential create.
+- **Telemetry.** The shared state store's calls, the backend stage, and the permission cache's hits and misses
+  (`warden_cache_events_total`) were never recorded, and the Grafana dashboards counted replicas and nodes from a
+  metric that does not exist; four panels were always empty.
+- **The shared state store pools its connections** (up to 16), so key-authenticated requests no longer queue behind
+  one round trip at a time.
+
+#### Dashboards and Docker
+
+- **Warden dashboard.** The tenant switcher lists every tenant; the summary cards count only the active tenant's
+  data; object downloads send the session token; a remembered tenant that no longer exists is forgotten; the topbar
+  no longer overlaps at 768 px; there is no gap between a table's pagination strip and its rows (both dashboards).
+- **Warden stack.** Every SigV4 request through the edge failed with a signature mismatch until the edge preserved
+  `Host`; `docker stop` killed a replica after 3 seconds while the edge still routed to it; the edge capped TCP
+  connections per replica at ten; `.env` set a dashboard URL variable nothing read.
+
+### Removed
+
+- **`WARDEN_BOOTSTRAP_PASSWORD`** from `docker/.env` and `compose.warden.yaml`: Warden's built-in default is the
+  development password. Set `PEPPERX_WARDEN_BOOTSTRAP_PASSWORD` on the Warden service to choose another before the
+  first start.
+- **The Warden dashboard's "dashboard" compose profile**: the dashboard is a regular service of the Warden stack.
+- **The Warden dashboard's Quick actions card and the Tenants, Users, and Credentials KPI cards**, replaced by
+  call-to-action cards on Home.
+
+### Security
+
+- **PepperX remains unauthenticated by design.** A bare node, or the stacks in `compose.yaml` and
+  `compose.memory.yaml`, must stay on a private network behind an application that does its own access control.
+  Warden is the in-repository option for everything else.
+- **Warden's Docker defaults are public**: `admin@pepperx` / `password`, the administrator API key, the token and
+  secret keys, and `security.allowSecretsWithoutTls: true`. Change them, and terminate TLS, before the stack is
+  reachable by anyone else. Warden logs a warning and writes a `ConfigurationWarning` audit record for insecure
+  settings at every start.
+- **Tenant isolation is checked on every protocol** by the `WardenBreach` suite and `smoke.py --warden breach`.
+  Requests Warden cannot classify are refused, never forwarded; S3 keys with `.` or `..` segments are refused so the
+  bucket a request names is the bucket the node sees.
+- **No secrets in audit or history.** Failed sign-ins record the attempted access key or email only; request history
+  redacts credentials in headers, query strings, and JSON bodies.
 
 ## [0.2.0] - 2026-12-07
 
@@ -997,6 +1065,7 @@ All five share one namespace: an object written over any protocol is readable ov
 PepperX is unauthenticated by design. It is backend infrastructure meant to sit behind a service
 that performs its own access control. See [Security](README.md#security) before deploying.
 
+[Unreleased]: https://github.com/jchristn/PepperX/compare/v0.2.0...HEAD
 [0.2.0]: https://github.com/jchristn/PepperX/compare/v0.1.4...v0.2.0
 [0.1.4]: https://github.com/jchristn/PepperX/compare/v0.1.3...v0.1.4
 [0.1.3]: https://github.com/jchristn/PepperX/compare/v0.1.1...v0.1.3

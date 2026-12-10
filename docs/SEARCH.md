@@ -390,13 +390,13 @@ key with an `FT.*` command is a `400`.
 
 ```bash
 # Create an index on hashes under user:
-curl -X POST 'http://localhost:8000/v1.0/containers/app/command' \
+curl -X POST 'http://127.0.0.1:8000/v1.0/containers/app/command' \
   -H 'Content-Type: application/json' \
   -d '{"Command":"FT.CREATE","Arguments":["users","ON","HASH","PREFIX",1,"user:","SCHEMA","name","TEXT","city","TAG","age","NUMERIC","SORTABLE"]}'
 # 200 {"Reply":"OK"}
 
 # Search
-curl -X POST 'http://localhost:8000/v1.0/containers/app/command' \
+curl -X POST 'http://127.0.0.1:8000/v1.0/containers/app/command' \
   -H 'Content-Type: application/json' \
   -d '{"Command":"FT.SEARCH","Arguments":["users","@age:[30 40]","RETURN",1,"name"]}'
 ```

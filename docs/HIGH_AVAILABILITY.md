@@ -22,7 +22,7 @@ puts a tier of its own between Switchboard and the nodes, and that tier has its 
 ```
              clients, browsers, operators
                            │
-   8000 REST  8001 S3  8002 WS  8003 MCP  8004 MCP/TCP  6379 RESP     (data plane)
+   8000 REST  8001 S3  8002 WS  8003 MCP  8004 MCP over TCP  6379 RESP     (data plane)
    9000 Switchboard management   3000 / 3001 / 3002 web UIs           (management)
                            │
                   ┌────────┴────────┐
@@ -179,7 +179,9 @@ How a node picks the address:
 - On WebSocket the address is read once, from the upgrade request, and kept for the connection.
 
 The lists are empty by default. A node with no `TrustedProxies` ignores `X-Forwarded-For` and records the peer
-address. The shipped compose files do not set them.
+address. The plain stack (`docker/compose.yaml`) does not set them. The Warden stack's nodes
+(`docker/warden/node.json`) trust the compose network's private ranges on every HTTP surface, so they record the
+client addresses Warden forwards.
 
 ## Single points of failure
 
@@ -210,7 +212,7 @@ them without passing Warden.
    8000 to 8004 and 6379 (data plane)   9000 Warden management   9001 edge management
                            │
                   ┌────────┴────────┐
-                  │ edge Switchboard│        L7 pass-through for HTTP; L4 with PROXY v2 for RESP and MCP/TCP
+                  │ edge Switchboard│        L7 pass-through for HTTP; L4 with PROXY v2 for RESP and MCP over TCP
                   └────────┬────────┘
              ┌─────────────┴─────────────┐
          warden-1                     warden-2      authenticate, authorize, rewrite; each embeds Switchboard
@@ -228,6 +230,10 @@ Warden needs to remember is in two places.
 |---|---|---|
 | Identity, sessions, signed-request nonces, roles and grants, audit, request history, MCP session bindings, the container registry, leases, node drains | Warden's database (`warden` on the stack's PostgreSQL) | Warden cannot authenticate anyone. Readiness fails and the edge stops sending traffic |
 | Failed-login counters, learned MCP session routes, the authorization change channel, and the drain and container-name channels | `wx-system-state`, a reserved container on the PepperX nodes, reached over RESP | Warden keeps serving. Rate limits fall back to per-replica counters, each replica routes the MCP sessions it served itself from memory, and replicas pick up changes by polling the database (about every second for authorization, every 10 seconds for drains) |
+
+The client's address survives both hops. The edge sends Warden a PROXY protocol v2 header on RESP and MCP over TCP
+and `X-Forwarded-For` on HTTP; Warden sends the nodes the same (`backend.proxyProtocol`, on by default, for the TCP
+surfaces), and the stack's nodes trust both from the compose network.
 
 Every replica must also carry the same `Auth.TokenEncryptionKey` and `Auth.SecretEncryptionKey`. With different
 keys, a token issued by one replica is refused by the other, and the failure looks random because the edge picks

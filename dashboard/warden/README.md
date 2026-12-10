@@ -1,7 +1,14 @@
-# PepperX Warden Dashboard
+# PepperX.Warden Dashboard
 
-The administrative console for PepperX Warden (`WARDEN_PLAN.md`, W16): sign in against Warden's management API,
+The administrative console for PepperX.Warden (`WARDEN_PLAN.md`, W16): sign in against Warden's management API,
 provision tenants, users, and credentials, govern roles and permissions, and observe requests, audit, and the proxy.
+The default sign-in is `admin@pepperx` with password `password` (public development defaults; change them before the
+server is reachable by others).
+
+Tables of deletable records select several rows for one "Delete selected" (protected rows, such as the system
+tenant, built-in roles, and your own session, cannot be selected). Home and Request history offer "Last 60 days",
+matching the Docker stack's 60-day request history, and Analytics offers "Last 90 days". The light and dark themes
+apply to native controls too.
 
 ```bash
 npm install
@@ -32,7 +39,9 @@ writes at start (`docker/warden/dashboard/`); `public/config.json` serves the de
   (`admin/resources.jsx` configures each record table; `admin/AdminViews.jsx` adds the special pages).
 - `src/i18n/warden/<locale>.json`: Warden's strings, merged under the `warden` key, in English, Spanish, French,
   German, Simplified Chinese, and Japanese.
-- `qa/warden-smoke.mjs`: a Playwright smoke test against a mocked API (instructions in the file).
+- `qa/warden-smoke.mjs`: a Playwright smoke test against a mocked API, and `qa/warden-live.mjs`, a visual sweep
+  against a live Warden (instructions in each file). The other `qa/` scripts are described in
+  [`qa/README.md`](qa/README.md).
 
 ## Conventions
 

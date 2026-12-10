@@ -122,12 +122,12 @@ until it finishes, whatever happens to the row.
 
 ```bash
 # One container
-curl -X POST http://localhost:8000/v1.0/backups \
+curl -X POST http://127.0.0.1:8000/v1.0/backups \
   -H 'Content-Type: application/json' \
   -d '{"Name":"before-cleanup","Container":"documents","RetentionDays":7}'
 
 # The whole node (every container)
-curl -X POST http://localhost:8000/v1.0/backups \
+curl -X POST http://127.0.0.1:8000/v1.0/backups \
   -H 'Content-Type: application/json' -d '{"Name":"nightly"}'
 ```
 
@@ -213,15 +213,15 @@ still being taken: `409 Conflict`.
 
 ```bash
 # Into the original containers
-curl -X POST http://localhost:8000/v1.0/backups/bkp_01JEXAMPLE/restore \
+curl -X POST http://127.0.0.1:8000/v1.0/backups/bkp_01JEXAMPLE/restore \
   -H 'Content-Type: application/json' -d '{}'
 
 # Into a new container, leaving the original alone
-curl -X POST http://localhost:8000/v1.0/backups/bkp_01JEXAMPLE/restore \
+curl -X POST http://127.0.0.1:8000/v1.0/backups/bkp_01JEXAMPLE/restore \
   -H 'Content-Type: application/json' -d '{"TargetContainer":"documents-restored"}'
 
 # One container out of a whole-node backup, replacing everything in it
-curl -X POST http://localhost:8000/v1.0/backups/bkp_01JNIGHTLY/restore \
+curl -X POST http://127.0.0.1:8000/v1.0/backups/bkp_01JNIGHTLY/restore \
   -H 'Content-Type: application/json' \
   -d '{"SourceContainer":"documents","ClearTarget":true}'
 ```
@@ -295,7 +295,7 @@ first, as `ClearTarget` does.
 Over REST, the same thing:
 
 ```bash
-curl -X POST http://localhost:8000/v1.0/admin/rehydrate \
+curl -X POST http://127.0.0.1:8000/v1.0/admin/rehydrate \
   -H 'Content-Type: application/json' \
   -d '{"FromBackup":"bkp_01JNIGHTLY","ClearTarget":true}'
 ```

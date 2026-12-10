@@ -204,9 +204,9 @@ and `POST .../enumerate` with an `EnumerationQuery` body. They answer an `Enumer
 | `maxResults` | `maxResults` | Page size. Default 100. Values outside 1 to 1000 are clamped, not refused. |
 | `skip` | `skip` | Records to skip. Ignored when `continuationToken` is set. |
 | `continuationToken` | `continuationToken` | The `continuationToken` of the previous page. An unknown token is a `400`. |
-| `ordering` | `ordering` | `CreatedDescending` (default), `CreatedAscending`, `NameAscending`, `NameDescending`. The OpenAPI document lists only the first two. |
+| `ordering` | `ordering` | `CreatedDescending` (default), `CreatedAscending`, `NameAscending`, `NameDescending`. The OpenAPI document lists only the first two. The name orderings sort accounts, tenants, roles, permissions, credentials, and containers by name, and users and administrators by email; on sessions, the maps and assignments, audit, and request history they are a `400` ("This resource cannot be ordered by name."). |
 | `createdAfterUtc`, `createdBeforeUtc` | same names | Exclusive bounds on `createdUtc`. Not listed in the OpenAPI document for the `GET` routes. |
-| `search` | `search` | Case-insensitive substring of the record's name, or email for users and administrators. |
+| `search` | `search` | Case-insensitive substring of the record's name (and access key, for credentials), of first name, last name, or email for users and administrators, of source IP or user agent for sessions, of path, request type, denial reason, or status description for audit records, and of path or URL for request history. Ignored on the maps and assignments. |
 
 `EnumerationResult<T>`:
 
@@ -263,7 +263,7 @@ tracing is on. `details` appears on some errors and is described with them.
 | `InvalidName`, `ReservedName`, `IndexOutOfRange` | 400 | Container adoption and RESP index errors |
 | `NotAuthorized` | 401 | No credentials, or authentication failed, on the management API and every JSON data-plane surface (REST, WebSocket); Warden never answers `AuthenticationFailed` |
 | `AuthorizationDenied` | 403 | The operation scope map or RBAC refused the request; `details` says what was needed |
-| `Forbidden` | 403 | One of the identity rules above refused the change |
+| `Forbidden` | 403 | One of the identity rules above refused the change, or a tenant caller named another tenant in request history |
 | `NotFound` | 404 | No such record, no such route, or a tenant the caller may not name. On the REST data port, also a method and path PepperX does not serve (audited, never forwarded); a PepperX route Warden refuses is `AuthorizationDenied` |
 | `BackendContainerNotFound` | 404 | Adoption named a PepperX container that does not exist |
 | `Conflict` | 409 | A duplicate name or email (tenant names are compared ignoring case) |
@@ -272,8 +272,10 @@ tracing is on. `details` appears on some errors and is described with them.
 | `TenantHasContainers` | 409 | Tenant delete while the tenant still has containers; `details.containerCount` |
 | `IndexInUse` | 409 | Another container in the tenant holds that RESP index |
 | `TooManyRequests` | 429 | Too many failed sign-ins; see `Retry-After` |
+| `Cancelled` | 499 | The client went away before the answer was ready |
 | `TenantNukeIncomplete` | 503 | A tenant nuke could not delete every backend container; `details` is the nuke result |
 | `BackendUnavailable`, `Unavailable` | 503 | The container services, the audit service, or restart are not available in this process |
+| `DataPlaneUnavailable` | 503 | A node drain or undrain on a replica with no data plane running |
 
 ---
 
@@ -296,21 +298,26 @@ curl http://127.0.0.1:9000/v1.0/api/health
 { "status": "Healthy", "product": "PepperX.Warden", "version": "0.2.0", "startTimeUtc": "2026-12-09T22:02:09.500399Z", "uptimeMs": 234228.545 }
 ```
 
-Readiness has four checks. With the node stopped it answers `503`:
+Readiness has five checks (`nodes`, `database`, `sharedstate`, `proxy`, `dataplane`; what each means is in
+[WARDEN.md](WARDEN.md#health-and-readiness)). With the node stopped it answers `503`:
 
 ```json
 {
   "ready": false,
   "draining": false,
-  "timestampUtc": "2026-12-09T22:05:39.949093Z",
+  "timestampUtc": "2026-12-10T18:02:12.955876Z",
   "checks": [
-    { "name": "nodes", "ready": false, "detail": "0 of 1 nodes healthy", "degraded": false, "durationMs": 0.5215 },
-    { "name": "database", "ready": true, "detail": "Sqlite, schema version 1", "degraded": false, "durationMs": 0.1513 },
-    { "name": "sharedstate", "ready": true, "detail": "degraded: per-replica fallback (The node closed the connection.)", "degraded": true, "durationMs": 0.2033 },
-    { "name": "dataplane", "ready": false, "detail": "listening, no healthy node yet (0 of 1)", "degraded": false, "durationMs": 0.0039 }
+    { "name": "nodes", "ready": false, "detail": "0 of 1 nodes healthy", "degraded": false, "durationMs": 0.5758 },
+    { "name": "database", "ready": true, "detail": "Sqlite, schema version 1", "degraded": false, "durationMs": 0.1431 },
+    { "name": "sharedstate", "ready": true, "detail": "degraded: per-replica fallback (The node closed the connection.)", "degraded": true, "durationMs": 0.2605 },
+    { "name": "proxy", "ready": true, "detail": "0 of 1 node(s) in rotation; unhealthy: 127.0.0.1", "degraded": true, "durationMs": 0.1828 },
+    { "name": "dataplane", "ready": false, "detail": "listening, no healthy node yet (0 of 1)", "degraded": false, "durationMs": 0.0586 }
   ]
 }
 ```
+
+Neither probe is written to request history unless `requestHistory.captureHealthChecks` is true, on this port or on
+the REST data port.
 
 `OPTIONS` on any path is a CORS preflight, answered `204` with the `Access-Control-*` headers for the origins in
 `management.corsOrigins`. `GET /openapi.json` always answers `Access-Control-Allow-Origin: *` (the document is
@@ -1015,7 +1022,7 @@ Event types: `AuthSuccess`, `AuthFailure`, `AdminApiKeyUsed`, `RateLimited`, `Te
 `AuthorizationDenied`, `AuthorizationBypass`, `SettingsChanged`, `ConfigurationWarning`, `RestartRequested`,
 `ContainerProvisioned`, `ContainerProvisionFailed`, `ContainerDeleted`, `ContainerAdopted`, `ContainerReleased`,
 `ReconcileFinding`, `AuditPurged`, `AccountCreated`, `AccountUpdated`, `AccountDeleted`, `TenantNuked`,
-`TenantNukeIncomplete`, `UserNuked`. In a body, an unknown event type is a `400`; records return them in camelCase.
+`TenantNukeIncomplete`, `UserNuked`, `NodeDrained`, `NodeUndrained`. In a body, an unknown event type is a `400`; records return them in camelCase.
 
 Events written by authentication and at startup, rather than by a management route:
 
@@ -1070,8 +1077,10 @@ Records are kept `audit.retentionDays` (365) and pruned by the replica holding t
 ## Request history
 
 Every management request and every proxied HTTP request is recorded; a RESP or MCP over TCP connection is one entry.
-Credentials are scrubbed before anything is stored, and data-plane bodies are not captured unless
-`requestHistory.captureDataPlaneBodies` is true.
+Health and readiness probes (`/v1.0/api/health` and `/v1.0/api/ready`, on this port and the REST data port) are
+not recorded unless `requestHistory.captureHealthChecks` is true. Credentials are scrubbed before anything is
+stored, and data-plane bodies are not captured unless `requestHistory.captureDataPlaneBodies` is true. Entries are
+kept `requestHistory.retentionDays`: 30 by default, 60 in the Docker stack (`docker/warden/warden.json`).
 
 | Route | Needs | Answers |
 |---|---|---|
@@ -1084,8 +1093,12 @@ Credentials are scrubbed before anything is stored, and data-plane bodies are no
 
 Filters: `tenantId`, `userId`, `method`, `statusCode`, `pathContains` (case-insensitive), `protocol` (`Management`,
 `Rest`, `S3`, `WebSocket`, `McpHttp`, `McpTcp`, `Resp`), `fromUtc` (inclusive), `toUtc` (exclusive), plus
-`maxResults`, `skip`, `continuationToken`, and `ordering` (`CreatedDescending` or `CreatedAscending`) on the lists.
-The summary needs `fromUtc`, `toUtc`, and `bucketMinutes`, and refuses a range of more than 1000 buckets with `400`.
+`maxResults`, `skip`, `continuationToken`, `search` (path or URL), and `ordering` (`CreatedDescending` or
+`CreatedAscending`; a name ordering is a `400`) on the lists. `POST .../enumerate` takes the same filters and paging
+as properties of its body. The summary needs `fromUtc`, `toUtc`, and `bucketMinutes`, and refuses a range of more
+than 1000 buckets with `400` ("The range needs 1464 buckets of 60 minutes; at most 1000 are allowed."). A 60-day
+range therefore needs `bucketMinutes` of at least 87; with 1440 it is 60 daily buckets. A list or summary while
+`requestHistory.enabled` is false answers empty.
 
 A tenant caller sees only its own tenant's entries. Naming another tenant with `tenantId` is a `403`:
 
@@ -1288,7 +1301,7 @@ A failed update is a `400` with one entry per bad field:
   "error": "InvalidSettings",
   "message": "The settings were not changed: 1 field(s) are invalid.",
   "requestId": "221c5c3b-126b-4c8f-9a14-61c4c2d53134",
-  "details": [ { "field": "RequestHistory.RetentionDays", "message": "RetentionDays must be between 1 and 3650. (Parameter 'RetentionDays')" } ]
+  "details": [ { "field": "RequestHistory.RetentionDays", "message": "RetentionDays must be between 1 and 3650." } ]
 }
 ```
 
