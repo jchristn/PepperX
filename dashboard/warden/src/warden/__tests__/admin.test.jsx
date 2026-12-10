@@ -53,6 +53,8 @@ function mockServer({ whoami = ADMIN, nukeAnswers = [] } = {}) {
     if (pathname === '/v1.0/api/health') return reply(200, { status: 'Healthy', product: 'Warden', version: '0.2.0', uptimeMs: 1 });
     if (pathname === '/v1.0/whoami') return reply(200, whoami);
     if (pathname === '/v1.0/tenants' && method === 'GET') return reply(200, { objects: [ACME], totalRecords: 1 });
+    if (pathname === '/v1.0/tenants/ten_acme' && method === 'GET') return reply(200, ACME);
+    if (pathname === '/v1.0/tenants/ten_gone' && method === 'GET') return reply(404, { error: 'NotFound', message: 'Not found.' });
     if (pathname === '/v1.0/tenants/ten_acme' && method === 'DELETE') {
       return reply(409, { error: 'TenantHasContainers', message: 'The tenant still has 2 container(s).', details: { containerCount: 2 } });
     }
@@ -174,6 +176,16 @@ describe('users (D18 flags and nuke)', () => {
     fireEvent.click(screen.getAllByRole('button', { name: 'Nuke user' }).at(-1));
     await waitFor(() => expect(fetchMock.mock.calls.some(([url, init]) => url === `${BASE}/v1.0/tenants/ten_acme/users/usr_ed/nuke` && init.method === 'DELETE')).toBe(true));
     expect(await screen.findByText(/Done\./)).toBeInTheDocument();
+  });
+});
+
+describe('remembered tenant', () => {
+  it('forgets a tenant that no longer exists, so tenant pages ask for one', async () => {
+    window.localStorage.setItem(TENANT_KEY, JSON.stringify('ten_gone'));
+    vi.stubGlobal('fetch', mockServer());
+    renderAt('/dashboard/users', ADMIN);
+    expect(await screen.findByText('Choose a tenant')).toBeInTheDocument();
+    expect(window.localStorage.getItem(TENANT_KEY)).toBeNull();
   });
 });
 

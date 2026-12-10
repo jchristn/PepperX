@@ -274,6 +274,24 @@ export function AuthProvider({ children }) {
     [whoami],
   );
 
+  // An administrator's remembered tenant can be gone (deleted, or the database was reset): forget it, so tenant pages
+  // ask for a tenant instead of answering "Not found" for every request.
+  useEffect(() => {
+    if (status !== 'authenticated' || !isGlobalAdmin(whoami) || !activeTenantId) return undefined;
+    let cancelled = false;
+    api
+      .collection('tenants')
+      .read(activeTenantId)
+      .catch((error) => {
+        if (cancelled || error?.status !== 404) return;
+        setActiveTenantState(null);
+        writeJson(TENANT_KEY, null);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [status, whoami, activeTenantId, api]);
+
   const tenantId = isGlobalAdmin(whoami) ? activeTenantId : whoami?.tenantId || null;
   const getToken = useCallback(() => tokenRef.current, []);
 
