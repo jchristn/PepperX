@@ -69,7 +69,7 @@ if "%MEMORY%"=="1" (
     set "PEPPERX_RESP_PORT=!PEPPERX_MEMORY_RESP_PORT!"
     set "PEPPERX_DASHBOARD_PORT=!PEPPERX_MEMORY_DASHBOARD_PORT!"
 )
-set "HEALTH_URL=http://localhost:%PEPPERX_REST_PORT%/v1.0/api/health"
+set "HEALTH_URL=http://127.0.0.1:%PEPPERX_REST_PORT%/v1.0/api/health"
 
 echo ==^> Stopping the stack and removing its volumes
 rem -v is what makes this a factory reset rather than a restart: without it the Postgres data and the
@@ -112,21 +112,21 @@ if "%MEMORY%"=="1" (
 
 if "%SEED%"=="1" (
     echo ==^> Seeding sample data
-    python "%SCRIPT_DIR%seed.py" http://localhost:%PEPPERX_REST_PORT%
+    python "%SCRIPT_DIR%seed.py" http://127.0.0.1:%PEPPERX_REST_PORT%
     if errorlevel 1 goto :fail
 )
 
 echo.
 echo Ready.
-echo   Dashboard  http://localhost:%PEPPERX_DASHBOARD_PORT%  (connect to http://localhost:%PEPPERX_REST_PORT%^)
+echo   Dashboard  http://127.0.0.1:%PEPPERX_DASHBOARD_PORT%  (connect to http://127.0.0.1:%PEPPERX_REST_PORT%^)
 if "%MEMORY%"=="1" (
-    echo   node REST  http://localhost:%PEPPERX_REST_PORT%
+    echo   node REST  http://127.0.0.1:%PEPPERX_REST_PORT%
     echo   Memory mode keeps nothing: restarting the node container empties it.
 ) else (
-    echo   REST       http://localhost:%PEPPERX_REST_PORT% ^(Switchboard, every node^)
-    echo   Switchboard management  http://localhost:%PEPPERX_MANAGEMENT_PORT%
+    echo   REST       http://127.0.0.1:%PEPPERX_REST_PORT% ^(Switchboard, every node^)
+    echo   Switchboard management  http://127.0.0.1:%PEPPERX_MANAGEMENT_PORT%
 )
-echo   S3         http://localhost:%PEPPERX_S3_PORT%    RESP  localhost:%PEPPERX_RESP_PORT%
+echo   S3         http://127.0.0.1:%PEPPERX_S3_PORT%    RESP  127.0.0.1:%PEPPERX_RESP_PORT%
 popd
 exit /b 0
 

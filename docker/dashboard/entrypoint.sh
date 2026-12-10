@@ -11,7 +11,7 @@ set -e
 # Deliberately not a template substitution over index.html: the bundle's asset hashes change every
 # build, and rewriting hashed files is a good way to break integrity checks later.
 
-SERVER_URL="${PEPPERX_SERVER_URL:-http://localhost:8000}"
+SERVER_URL="${PEPPERX_SERVER_URL:-http://127.0.0.1:8000}"
 
 cat > /usr/share/nginx/html/config.json <<EOF
 {

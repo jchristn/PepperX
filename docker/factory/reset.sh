@@ -120,7 +120,7 @@ else
   MANAGEMENT="$(env_value PEPPERX_MANAGEMENT_PORT 9000)"
   DASHBOARD="$(env_value PEPPERX_DASHBOARD_PORT 3000)"
 fi
-HEALTH_URL="http://localhost:${NODE1_REST}/v1.0/api/health"
+HEALTH_URL="http://127.0.0.1:${NODE1_REST}/v1.0/api/health"
 
 echo "==> Stopping the stack and removing its volumes"
 # -v is what makes this a factory reset rather than a restart: without it the Postgres data and the
@@ -154,17 +154,17 @@ fi
 
 if [ "$SEED" -eq 1 ]; then
   echo "==> Seeding sample data"
-  python3 "${SCRIPT_DIR}/seed.py" "http://localhost:${NODE1_REST}"
+  python3 "${SCRIPT_DIR}/seed.py" "http://127.0.0.1:${NODE1_REST}"
 fi
 
 echo
 echo "Ready (${MODE} mode)."
-echo "  Dashboard  http://localhost:${DASHBOARD}  (connect to http://localhost:${NODE1_REST})"
+echo "  Dashboard  http://127.0.0.1:${DASHBOARD}  (connect to http://127.0.0.1:${NODE1_REST})"
 if [ "$MEMORY" -eq 1 ]; then
-  echo "  node REST  http://localhost:${NODE1_REST}"
+  echo "  node REST  http://127.0.0.1:${NODE1_REST}"
   echo "  Memory mode keeps nothing: restarting the node container empties it."
 else
-  echo "  REST       http://localhost:${NODE1_REST} (Switchboard, every node)"
-  echo "  Switchboard management  http://localhost:${MANAGEMENT}"
+  echo "  REST       http://127.0.0.1:${NODE1_REST} (Switchboard, every node)"
+  echo "  Switchboard management  http://127.0.0.1:${MANAGEMENT}"
 fi
-echo "  S3         http://localhost:${NODE1_S3}    RESP  localhost:${NODE1_RESP}"
+echo "  S3         http://127.0.0.1:${NODE1_S3}    RESP  127.0.0.1:${NODE1_RESP}"
