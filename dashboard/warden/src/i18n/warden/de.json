@@ -888,5 +888,9 @@
     "finishTitle": "Ende des Rundgangs",
     "finish": "Sie können ihn jederzeit von der Startseite aus wiederholen.",
     "finishSetup": "Sie können ihn jederzeit von der Startseite aus wiederholen. Um einen Mandanten vollständig einzurichten, öffnen Sie den Einrichtungsassistenten."
+  },
+  "backups": {
+    "notSupportedTitle": "Dieser Knoten speichert keine Sicherungen",
+    "notSupportedMessage": "Der Knoten hat oben über Warden geantwortet. Ein Knoten im Memory-Modus hält keine Extents und kann daher keine Sicherungen erstellen, auflisten oder wiederherstellen. Sicherungen brauchen einen Knoten im Durable-Modus."
   }
 }

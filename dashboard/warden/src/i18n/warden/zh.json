@@ -888,5 +888,9 @@
     "finishTitle": "导览结束",
     "finish": "可以随时从首页重新开始导览。",
     "finishSetup": "可以随时从首页重新开始导览。要完整配置一个租户，请打开设置向导。"
+  },
+  "backups": {
+    "notSupportedTitle": "此节点不保留备份",
+    "notSupportedMessage": "以上是节点经由 Warden 给出的回答。Memory 模式的节点不保留数据段，因此无法创建、列出或恢复备份。备份需要 Durable 模式的节点。"
   }
 }

@@ -888,5 +888,9 @@
     "finishTitle": "Fin del recorrido",
     "finish": "Puedes repetirlo en cualquier momento desde Inicio.",
     "finishSetup": "Puedes repetirlo en cualquier momento desde Inicio. Para aprovisionar un inquilino de principio a fin, abre el asistente de configuración."
+  },
+  "backups": {
+    "notSupportedTitle": "Este nodo no guarda copias de seguridad",
+    "notSupportedMessage": "El nodo respondió lo anterior a través de Warden. Un nodo en modo Memory no guarda extents, así que no puede crear, listar ni restaurar copias de seguridad. Las copias de seguridad necesitan un nodo en modo Durable."
   }
 }

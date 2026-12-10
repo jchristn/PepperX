@@ -888,5 +888,9 @@
     "finishTitle": "That's the tour",
     "finish": "Replay it any time from Home.",
     "finishSetup": "Replay it any time from Home. To provision a tenant end to end, open the setup wizard."
+  },
+  "backups": {
+    "notSupportedTitle": "This node does not keep backups",
+    "notSupportedMessage": "The node answered above through Warden. A node in Memory mode keeps no extents, so it cannot take, list, or restore backups. Backups need a node in Durable mode."
   }
 }

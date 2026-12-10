@@ -31,6 +31,7 @@ import RequestHistoryView from './warden/views/RequestHistoryView.jsx';
 import ServerInfoView from './warden/views/ServerInfoView.jsx';
 import SettingsView from './warden/views/SettingsView.jsx';
 import SetupView from './warden/views/SetupView.jsx';
+import BackupsPage from './warden/views/dataPlane/BackupsPage.jsx';
 import {
   AccountsView,
   AdministratorsView,
@@ -60,6 +61,7 @@ export const PAGES = {
   uploads: dataPlanePage(UploadsView),
   search: dataPlanePage(SearchView),
   query: dataPlanePage(QueryView),
+  backups: BackupsPage,
   tenants: TenantsView,
   accounts: AccountsView,
   administrators: AdministratorsView,

@@ -7,6 +7,11 @@
  * Before the view renders, the page checks that the data plane answers. A system administrator with no tenant chosen
  * is asked to choose one (PepperX containers belong to a tenant in Warden); an unreachable data plane says where it
  * looked instead of letting every view fail on its own.
+ *
+ * Node pages (`nodePage`: Capacity for system administrators, Clients, Node settings) call the node-wide admin routes
+ * Warden forwards to system administrators unchanged, so they need no tenant; the client reads the node's own
+ * statistics there. The context also carries `warden: true`, which the copied views read to leave out what the
+ * Warden shell already has (PARITY.md).
  */
 
 import React, { useEffect, useMemo, useState } from 'react';
@@ -16,14 +21,19 @@ import EmptyState, { LoadingState } from '@components/EmptyState.jsx';
 import { AlertIcon } from '@components/Icons.jsx';
 import AppContext, { useApp } from '@context/AppContext.jsx';
 import { nodeMode } from '@utils/valueTypes.js';
+import { isGlobalAdmin } from '../auth/access.js';
 import { useAuth } from '../auth/AuthContext.jsx';
 import WardenDataClient from '../api/dataPlaneClient.js';
 import { ChooseTenantState } from './UnavailableState.jsx';
 
-export function DataPlaneProvider({ children }) {
+export function DataPlaneProvider({ children, nodeScope = false, extra = null }) {
   const app = useApp();
-  const { dataUrl, getToken, tenantId } = useAuth();
-  const client = useMemo(() => new WardenDataClient(dataUrl, { getToken, getTenantId: () => tenantId }), [dataUrl, getToken, tenantId]);
+  const { dataUrl, getToken, tenantId, whoami } = useAuth();
+  const systemAdmin = isGlobalAdmin(whoami);
+  const client = useMemo(
+    () => new WardenDataClient(dataUrl, { getToken, getTenantId: () => tenantId, nodeScope, systemAdmin }),
+    [dataUrl, getToken, tenantId, nodeScope, systemAdmin],
+  );
   const [state, setState] = useState({ status: 'checking', serverInfo: null, error: null });
 
   useEffect(() => {
@@ -39,8 +49,17 @@ export function DataPlaneProvider({ children }) {
   }, [client]);
 
   const value = useMemo(
-    () => ({ ...app, client, endpoint: dataUrl, serverInfo: state.serverInfo, mode: nodeMode(state.serverInfo), health: state.status === 'ready' ? 'healthy' : 'checking' }),
-    [app, client, dataUrl, state.serverInfo, state.status],
+    () => ({
+      ...app,
+      ...(extra || {}),
+      client,
+      endpoint: dataUrl,
+      serverInfo: state.serverInfo,
+      mode: nodeMode(state.serverInfo),
+      health: state.status === 'ready' ? 'healthy' : 'checking',
+      warden: true,
+    }),
+    [app, extra, client, dataUrl, state.serverInfo, state.status],
   );
 
   if (state.status === 'checking') return <LoadingState />;
@@ -79,4 +98,22 @@ export function dataPlanePage(View) {
   }
   DataPlanePage.displayName = `DataPlane(${View.displayName || View.name || 'View'})`;
   return DataPlanePage;
+}
+
+/**
+ * Wrap a view that reads node-wide admin routes (system administrators only): no tenant is required, and the
+ * client's `statistics()` is the node's `/v1.0/admin/stats`. The active tenant, when one is chosen, is still sent,
+ * so container pickers list that tenant's containers.
+ */
+export function nodePage(View) {
+  function NodePage() {
+    const { tenantId } = useAuth();
+    return (
+      <DataPlaneProvider key={tenantId || 'node'} nodeScope>
+        <View />
+      </DataPlaneProvider>
+    );
+  }
+  NodePage.displayName = `NodePage(${View.displayName || View.name || 'View'})`;
+  return NodePage;
 }

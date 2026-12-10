@@ -468,3 +468,19 @@ a.button-primary:hover {
   gap: var(--spacing-xs);
   align-items: flex-start;
 }
+
+/* ------------------------------------------------------------ node answers */
+
+/* A node's refusal shown as the page's state (Backups on a Memory-mode node): the status and code, then the message. */
+.warden-node-answer {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: var(--spacing-sm);
+}
+
+.warden-node-answer-hint {
+  display: block;
+  margin-top: var(--spacing-sm);
+}

@@ -19,6 +19,9 @@ const STATS_PAGE_SIZE = 100;
 /** Containers whose objects are counted for the summary cards; past this the object total is unknown. */
 export const STATS_CONTAINER_LIMIT = 200;
 
+/** Containers listed in a tenant's analytics catalog (the toolbar's container filter). */
+export const CATALOG_CONTAINER_LIMIT = 1000;
+
 /** Object counts requested at once. */
 const STATS_CONCURRENCY = 6;
 
@@ -48,10 +51,22 @@ export default class WardenDataClient extends ApiClient {
    * @param {() => (string|null)} options.getToken
    * @param {() => (string|null)} [options.getTenantId]
    */
-  constructor(baseUrl, { getToken, getTenantId = () => null }) {
+  constructor(baseUrl, { getToken, getTenantId = () => null, nodeScope = false, systemAdmin = false }) {
     super(baseUrl);
     this.getToken = getToken;
     this.getTenantId = getTenantId;
+    /** Node pages (Capacity for system administrators, Clients, Node settings) read the node's own figures. */
+    this.nodeScope = Boolean(nodeScope);
+    /** Whether the caller is a system administrator, who may read the node-wide analytics views. */
+    this.systemAdmin = Boolean(systemAdmin);
+  }
+
+  /**
+   * True on the tenant's data pages: what the copied views show is the active tenant's, and node-wide choices (a
+   * whole-node backup, say) are not offered.
+   */
+  get tenantScoped() {
+    return !this.nodeScope;
   }
 
   /** The headers Warden needs on every data plane call. */
@@ -95,7 +110,15 @@ export default class WardenDataClient extends ApiClient {
    * @returns {Promise<{ContainerCount: number, ObjectCount: (number|null), TotalBytes: null, StorageFreeBytes: null,
    *   Containers: {Name: string, ObjectCount: (number|null), TotalBytes: null}[], TenantScoped: true}>}
    */
-  async statistics() {
+  statistics() {
+    return this.nodeScope ? super.statistics() : this.tenantStatistics();
+  }
+
+  /**
+   * The tenant figures above for the active tenant, whatever the page (the Capacity page's tenant view calls it).
+   * @returns {Promise<object>}
+   */
+  async tenantStatistics() {
     const containers = [];
     let containerCount = 0;
     for (let skip = 0; ; ) {
@@ -150,6 +173,35 @@ export default class WardenDataClient extends ApiClient {
     const name = downloadFileName(key);
     downloadBlob(blob, name, doc);
     return name;
+  }
+
+  /**
+   * The analytics catalog. Warden answers `/v1.0/admin/analytics/catalog` to system administrators only, because it
+   * lists every container on the node and node-wide operation counts. For anyone else the catalog is built here
+   * from what the tenant may see: its containers (the toolbar's container filter) and no operations, nodes, or
+   * storage figures. `TenantScoped` marks it, and `Enabled` is unknown (null) so no "recording is off" banner shows.
+   * @param {object} [query]
+   * @returns {Promise<object>}
+   */
+  async analyticsCatalog(query = {}) {
+    if (this.systemAdmin) return super.analyticsCatalog(query);
+    const containers = [];
+    for (let skip = 0; containers.length < CATALOG_CONTAINER_LIMIT; ) {
+      const page = await this.enumerateContainers({ pageSize: STATS_PAGE_SIZE, skip });
+      containers.push(...page.items);
+      skip += page.items.length;
+      if (page.items.length === 0 || page.endOfResults || skip >= page.totalCount) break;
+    }
+    return {
+      Enabled: null,
+      CaptureKeys: true,
+      Protocols: [],
+      Operations: [],
+      Containers: containers.map((container) => ({ Id: container.Id, Name: container.Name })),
+      Tiers: [],
+      Nodes: [],
+      TenantScoped: true,
+    };
   }
 
   /** The API Explorer's raw execution, with the same headers unless the caller set its own `Authorization`. */

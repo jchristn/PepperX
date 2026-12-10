@@ -888,5 +888,9 @@
     "finishTitle": "Fin de la visite",
     "finish": "Vous pouvez la relancer à tout moment depuis l'accueil.",
     "finishSetup": "Vous pouvez la relancer à tout moment depuis l'accueil. Pour provisionner un locataire de bout en bout, ouvrez l'assistant de configuration."
+  },
+  "backups": {
+    "notSupportedTitle": "Ce nœud ne conserve pas de sauvegardes",
+    "notSupportedMessage": "Le nœud a répondu ci-dessus via Warden. Un nœud en mode Memory ne conserve aucun extent : il ne peut ni créer, ni lister, ni restaurer de sauvegardes. Les sauvegardes demandent un nœud en mode Durable."
   }
 }

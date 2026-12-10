@@ -40,6 +40,11 @@ These were changed in the copy on purpose and are not drift:
   does), the download is a button that fetches the payload with the session headers and saves it from a blob
   (failures go to a toast); otherwise the PepperX link to `client.objectUrl` stays. A plain link carries no token,
   so it answered 401 through Warden.
+- `src/views/BackupsView.jsx` (`CreateBackupModal`): when the client is tenant-scoped (`client.tenantScoped`, the
+  Warden data plane client on a tenant page) the scope list has only the tenant's containers, the first one is
+  chosen, and Create stays disabled without one. A whole-node backup is for system administrators without a tenant,
+  so the "Whole node" option would only answer 403. Any other client keeps the PepperX list. The Memory-mode branch is
+  unchanged; Warden's `BackupsPage` asks the node first and shows its `409 NotSupportedInMode` answer instead.
 - `src/main.jsx` imports `src/warden/warden.css` after the PepperX styles.
 - `src/utils/runtimeConfig.js` fetches `config.json` from the site root (`import.meta.env.BASE_URL`) instead of
   relative to the page, because Warden's routes are nested (`/dashboard/users` would otherwise fetch
