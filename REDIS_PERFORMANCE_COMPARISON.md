@@ -552,6 +552,19 @@ measurement. With the LOH threshold at 1 MiB, `value-size-1m` was 1.55x with p99
 value and its array header are gen0 allocations, which removed most gen2 collections in that workload. The
 threshold is now 1.0625 MiB in `PepperX.Server.csproj`.
 
+**PF5 hot keys, Docker s1, 2026-12-10** (`bench/results/s1-4c-d2db4dd-pf5-hotkey-*.json`). INCR on one key now runs
+its queued critical sections on the lock holder's thread (flat combining), and the keyspace and analytics counters are
+striped per processor:
+
+| Workload | PepperX/s | Redis/s | Ratio | PepperX p50 / p99 / p99.9 ms | Redis p50 / p99 / p99.9 ms | Verdict |
+|---|---|---|---|---|---|---|
+| get-set-small | 297,539 | 234,227 | 1.27 | 0.15 / 0.44 / 1.26 | 0.21 / 0.39 / 0.53 | met |
+| incr-hot-key | 303,043 | 247,680 | 1.22 | 0.60 / 1.82 / 3.12 | 0.79 / 1.56 / 2.12 | met |
+| get-hot-key | 322,324 | 237,645 | 1.36 | 0.14 / 0.41 / 1.04 | 0.21 / 0.39 / 0.54 | recorded |
+
+`incr-hot-key` went from 1.01x to 1.22x and `get-hot-key` from 1.32x to 1.36x; `get-set-small` held at 1.27x, which
+also serves as the P4.2 check that the shared RESP parser costs the hot path nothing.
+
 The fast survey's module workloads (JSON, Bloom, Top-K, TimeSeries, Search) first ran against a Redis without
 its modules, which answered every module command with an error; those rows were discarded and re-run once
 `bench/compose.yaml` started Redis through its entrypoint.
