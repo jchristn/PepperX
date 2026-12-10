@@ -236,8 +236,8 @@ Warden. Warden migrates its own database at start under a cross-process lock, so
 
 **Factory reset.** `./factory/reset.sh --warden` (or `reset.bat --warden`) deletes the stack's volumes, starts it,
 and waits for readiness through the edge. Seeding tenants and users is not built yet, so the stack comes back with
-only the admin API key and the bootstrap administrator, whose generated password is in `data/bootstrap-admin.txt`
-inside the replica that created it. `--empty` skips the notice that says so.
+only the admin API key and the bootstrap administrator, `admin@pepperx` with password `password` (public
+development defaults; change them in production). `--empty` skips the notice that says so.
 
 **Monitoring.** With the `telemetry` profile, Grafana at http://127.0.0.1:3001 has a `PepperX.Warden` folder
 (Overview, Authentication, Authorization, Protocols, Backend, High availability) next to the `PepperX` and

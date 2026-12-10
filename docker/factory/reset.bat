@@ -190,7 +190,7 @@ if "%SEED%"=="1" (
 echo.
 echo Ready ^(Warden^).
 echo   REST       http://127.0.0.1:%WARDEN_REST_PORT%    S3  http://127.0.0.1:%WARDEN_S3_PORT%    RESP  127.0.0.1:%WARDEN_RESP_PORT%
-echo   Warden dashboard           http://127.0.0.1:%WARDEN_DASHBOARD_PORT%  ^(admin@pepperx.warden, password: WARDEN_BOOTSTRAP_PASSWORD in .env^)
+echo   Warden dashboard           http://127.0.0.1:%WARDEN_DASHBOARD_PORT%  ^(admin@pepperx, password: password^)
 echo   Warden management API      http://127.0.0.1:%WARDEN_MANAGEMENT_PORT%  ^(admin API key: WARDEN_ADMIN_API_KEY in .env^)
 echo   Edge Switchboard management  http://127.0.0.1:%WARDEN_EDGE_MANAGEMENT_PORT%
 echo   Grafana    http://127.0.0.1:%WARDEN_GRAFANA_PORT%  ^(telemetry profile^)

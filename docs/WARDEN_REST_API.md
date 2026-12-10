@@ -343,9 +343,9 @@ Three ways in, all with headers and no body:
 | `x-access-key`, `x-secret-key` | A credential in `SessionExchange` or `Hybrid` mode |
 
 ```bash
-# An administrator
+# An administrator (the bootstrap default; change its password in production)
 curl -X POST http://127.0.0.1:9000/v1.0/token \
-  -H "x-email: admin@pepperx.warden" -H "x-password: $ADMIN_PASSWORD"
+  -H "x-email: admin@pepperx" -H "x-password: password"
 ```
 
 ```json
@@ -487,7 +487,7 @@ curl -X PUT http://127.0.0.1:9000/v1.0/admins -H "Authorization: Bearer $TOKEN" 
 `TenantRequest` has `name` (1 to 256 characters, required on create), `accountId`, `parentId`, `region`,
 `restBaseDomain`, `s3BaseDomain`, and `active`. A host matching `restBaseDomain` or `s3BaseDomain` is a tenant hint
 on the data plane. Only a system administrator may change `active` or `accountId`; a tenant administrator who tries
-gets `403 Forbidden`. A protected tenant (the bootstrap `ten_default`) cannot be disabled, deleted, or nuked.
+gets `403 Forbidden`. A protected tenant (the bootstrap `default`) cannot be disabled, deleted, or nuked.
 
 Tenant names are unique, ignoring case: creating a tenant, or renaming one, to a name another tenant already has
 (`Acme` when `acme` exists) is `409 Conflict`, "A tenant with that name already exists." A tenant may change the case

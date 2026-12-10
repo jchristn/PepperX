@@ -142,7 +142,7 @@ import { listAll, toEnumerationQuery, toPage } from './enumeration.js';
  * salts, or encrypted secrets. Every record also carries `isProtected`, `active`, `createdUtc`, and `lastUpdateUtc`.
  *
  * @typedef {object} Tenant
- * @property {string} id `ten_...`
+ * @property {string} id `ten_...` (the bootstrap system tenant is `default`)
  * @property {string} [accountId]
  * @property {string} [parentId]
  * @property {string} name

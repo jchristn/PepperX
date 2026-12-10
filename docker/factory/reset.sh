@@ -95,7 +95,7 @@ if [ "$WARDEN" -eq 1 ]; then
   echo
   echo "Ready (Warden)."
   echo "  REST       http://127.0.0.1:${REST}    S3  http://127.0.0.1:${S3}    RESP  127.0.0.1:${RESP}"
-  echo "  Warden dashboard           http://127.0.0.1:${DASHBOARD}  (admin@pepperx.warden, password: WARDEN_BOOTSTRAP_PASSWORD in .env)"
+  echo "  Warden dashboard           http://127.0.0.1:${DASHBOARD}  (admin@pepperx, password: password)"
   echo "  Warden management API      http://127.0.0.1:${MANAGEMENT}  (admin API key: WARDEN_ADMIN_API_KEY in .env)"
   echo "  Edge Switchboard management  http://127.0.0.1:${EDGE_MANAGEMENT}"
   echo "  Grafana    http://127.0.0.1:${GRAFANA}  (telemetry profile)"

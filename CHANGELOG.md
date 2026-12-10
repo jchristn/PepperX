@@ -203,6 +203,15 @@ All notable changes to PepperX are documented here. The format follows
 
 ### Changed
 
+- **Warden default credentials and tenant ID.** The bootstrap administrator now defaults to `admin@pepperx`
+  with password `password` (was `admin@pepperx.warden` with a generated password), and the protected system
+  tenant's ID is `default` (was `ten_default`). These are public development defaults: Warden logs a warning
+  when it creates the administrator with the default password, and it must be changed before the server is
+  reachable by others. Set `bootstrap.administratorPassword` (or `PEPPERX_WARDEN_BOOTSTRAP_PASSWORD`) to an
+  empty string to keep the old behaviour of generating a password into `bootstrap.passwordFile`. A database
+  that already has the `ten_default` tenant keeps it, and no second system tenant is created beside it; its
+  existing administrator is unchanged. The Docker Warden stack drops `WARDEN_BOOTSTRAP_PASSWORD` and signs in
+  with the built-in defaults; the Postman environment, SDK examples, and docs use them too.
 - **The RESP request parser and reply reader live in PepperX.Core** (`PepperX.Core.Resp`: `RespRequestParser`,
   `RespParseStatusEnum`, `RespReplyReader`), so a library such as Warden can parse pipelined client commands and
   RESP2 and RESP3 replies without referencing PepperX.Server. The request parser moved unchanged (only its

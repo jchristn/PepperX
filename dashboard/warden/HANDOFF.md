@@ -182,7 +182,7 @@ Run on 2026-12-09 in `dashboard/warden/`:
   the proxy client tests in `api.test.js` (every page read, node IDs encoded, `node-rest@...` accepted).
 - `npm run lint` clean; `npm run i18n:check` 2001 keys, clean; `npm run build` succeeds.
 - Live, no Docker: a PepperX node in Memory mode and a Warden built from this branch (`PepperX.Warden.dll`, SQLite,
-  management, data plane, and node on free 127.0.0.1 ports, bootstrap administrator from `data/bootstrap-admin.txt`).
+  management, data plane, and node on free 127.0.0.1 ports, bootstrap administrator `admin@pepperx` / `password`).
   Checked with curl first: both lists paged, drain by `node-rest@127.0.0.1` and undrain by address, 404 for an
   unknown node, 403 for a tenant administrator. Then `WARDEN_QA_DRAIN=1 node qa/warden-live.mjs` at 1280, 768, and
   390 px in light and dark: 25 pages, the D18 dialogs, the node details and drain dialogs, and a real drain and

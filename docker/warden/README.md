@@ -74,7 +74,6 @@ The keys are not in the file. Compose sets them from `docker/.env` through Warde
 | `WARDEN_TOKEN_KEY` | `PEPPERX_WARDEN_AUTH_TOKEN_KEY` | `Auth.TokenEncryptionKey` |
 | `WARDEN_SECRET_KEY` | `PEPPERX_WARDEN_AUTH_SECRET_KEY` | `Auth.SecretEncryptionKey` |
 | `WARDEN_ADMIN_API_KEY` | `PEPPERX_WARDEN_ADMIN_API_KEY` | `Auth.AdminApiKeys` (one key) |
-| `WARDEN_BOOTSTRAP_PASSWORD` | `PEPPERX_WARDEN_BOOTSTRAP_PASSWORD` | `Bootstrap.AdministratorPassword` |
 | `WARDEN_OTLP_ENDPOINT` | `PEPPERX_WARDEN_OTLP_ENDPOINT` | `Telemetry.OtlpEndpoint` |
 
 ### Signing in
@@ -83,17 +82,17 @@ The dashboard (http://127.0.0.1:3000) has no API-key sign-in. Sign in with an em
 
 | Who | Email | Password | How to change it |
 |---|---|---|---|
-| System administrator | `admin@pepperx.warden` | `pepperx-warden-dev-password-not-for-production` | `WARDEN_BOOTSTRAP_PASSWORD` in `.env`, before the first start on an empty database; afterwards, in the dashboard or the management API |
+| System administrator | `admin@pepperx` | `password` | In the dashboard or the management API |
 | Seeded users (`factory/reset.sh --warden`) | See [docker/README.md](../README.md#services-ports-and-credentials-1) | | |
 
 **These are public development defaults. Change them in production**, before the stack is reachable by anyone
 else.
 
-Every replica gets the same `PEPPERX_WARDEN_BOOTSTRAP_PASSWORD`. The administrator is created once, in the shared
-`warden` database, by whichever replica starts first, so the sign-in works whichever replica answers and after a
-replica is recreated. The password applies only while the database has no administrator; once it exists, changing
-the variable changes nothing. Left empty, Warden generates a password into `/app/data/bootstrap-admin.txt` inside
-the replica that created the administrator, and it is lost when that container is recreated.
+The system administrator is Warden's built-in bootstrap default (`Bootstrap.AdministratorEmail` and
+`Bootstrap.AdministratorPassword`); the stack does not override it. It is created once, in the shared `warden`
+database, by whichever replica starts first, so the sign-in works whichever replica answers and after a replica is
+recreated. Once it exists, only the dashboard or the management API changes its password. The system tenant's ID
+is `default`.
 
 Other overrides Warden reads: `PEPPERX_WARDEN_DB_TYPE`, `_DB_SERVER`, `_DB_PORT`, `_DB_DATABASE`, `_DB_USERNAME`,
 `_DB_PASSWORD`, `PEPPERX_WARDEN_NODE_HOSTNAME`, and `PEPPERX_WARDEN_SETTINGS_FILE`.

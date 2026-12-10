@@ -13,6 +13,7 @@ namespace Test.Shared.Suites.Warden
     using PepperX.Warden.Core.Responses;
     using PepperX.Warden.Core.Security;
     using PepperX.Warden.Core.Services;
+    using PepperX.Warden.Server.Settings;
     using Touchstone.Core;
 
     /// <summary>
@@ -38,6 +39,7 @@ namespace Test.Shared.Suites.Warden
                 cases: new List<TestCaseDescriptor>
                 {
                     new TestCaseDescriptor(_SuiteId, "Bootstrap", p + ": the first start seeds the default account, protected tenant, and administrator once; a generated password goes to a private file, never the log", _ => BootstrapAsync()),
+                    new TestCaseDescriptor(_SuiteId, "BootstrapDefaults", p + ": with no bootstrap settings the administrator is admin@pepperx with password password in tenant default, flagged as default credentials; a database with the legacy ten_default tenant gets no second system tenant", _ => BootstrapDefaultsAsync()),
                     new TestCaseDescriptor(_SuiteId, "RouteMatrix", p + ": every management route answers each built-in role, admin flag, and system administrator exactly as the operation scope map and evaluator decide", _ => RouteMatrixAsync()),
                     new TestCaseDescriptor(_SuiteId, "Enumeration", p + ": every collection lists through GET and POST enumerate with paging", _ => EnumerationAsync()),
                     new TestCaseDescriptor(_SuiteId, "Secrets", p + ": password hashes, encrypted secrets, token IDs, and keys never leave the server; a credential secret is shown once", _ => SecretsAsync()),
@@ -92,7 +94,7 @@ namespace Test.Shared.Suites.Warden
             string file = Path.Combine(Path.GetTempPath(), "warden-bootstrap-" + Guid.NewGuid().ToString("N") + ".txt");
             await using (WardenManagementFixture g = await WardenManagementFixture.StartAsync(s =>
             {
-                s.Bootstrap.AdministratorPassword = null;
+                s.Bootstrap.AdministratorPassword = String.Empty;
                 s.Bootstrap.PasswordFile = file;
             }).ConfigureAwait(false))
             {
@@ -119,6 +121,53 @@ namespace Test.Shared.Suites.Warden
                 {
                     if (File.Exists(file)) File.Delete(file);
                 }
+            }
+        }
+
+        private static async Task BootstrapDefaultsAsync()
+        {
+            FirstRunOptions options = new FirstRunOptions();
+            Check.Equal("admin@pepperx", options.AdministratorEmail, "the default administrator email");
+            Check.Equal("password", options.AdministratorPassword, "the default administrator password");
+            Check.Equal("default", FirstRunOptions.TenantId, "the default tenant ID");
+
+            await using (WardenManagementFixture f = await WardenManagementFixture.StartAsync(s => s.Bootstrap = new BootstrapSettings()).ConfigureAwait(false))
+            {
+                FirstRunResult first = f.Server.FirstRun!;
+                Check.True(first.AdministratorCreated && first.DefaultPassword, "the administrator is created with the default password and flagged");
+                Check.Equal("admin@pepperx", first.AdministratorEmail, "the administrator has the default email");
+                Dictionary<string, string> root = await f.LoginAsync(null, "admin@pepperx", "password").ConfigureAwait(false);
+                ManagementAnswer tenant = await f.ExpectAsync(HttpMethod.Get, "/v1.0/tenants/default", root, null, 200, "the default tenant is read by its prefix-less ID").ConfigureAwait(false);
+                Check.Equal("default", tenant.Get("name"), "the default tenant is named default");
+
+                // A prefix-less tenant ID works in routes and in x-tenant-guid.
+                await f.CreateUserAsync(FirstRunOptions.TenantId, "user@default.test").ConfigureAwait(false);
+                Dictionary<string, string> user = await f.LoginAsync(FirstRunOptions.TenantId, "user@default.test").ConfigureAwait(false);
+                await f.ExpectAsync(HttpMethod.Get, "/v1.0/tenants/default/users", root, null, 200, "the default tenant's users are listed").ConfigureAwait(false);
+                await f.ExpectAsync(HttpMethod.Get, "/v1.0/whoami", user, null, 200, "a user of the default tenant is signed in").ConfigureAwait(false);
+            }
+
+            DatabaseSettings settings = WardenTestDatabase.NewSettings();
+            try
+            {
+                await using (DatabaseDriverBase db = await WardenTestDatabase.OpenAsync(settings).ConfigureAwait(false))
+                {
+                    Tenant legacy = new Tenant();
+                    legacy.Id = FirstRunOptions.LegacyTenantId;
+                    legacy.Name = "default";
+                    legacy.IsProtected = true;
+                    await db.Tenants.CreateAsync(legacy).ConfigureAwait(false);
+
+                    FirstRunResult result = await new FirstRunSeeder(db).SeedAsync(new FirstRunOptions()).ConfigureAwait(false);
+                    Check.False(result.TenantCreated, "no tenant is created beside the legacy ten_default");
+                    Check.True(await db.Tenants.ReadAsync(FirstRunOptions.TenantId).ConfigureAwait(false) == null, "no tenant default exists");
+                    Check.Equal(1L, (await db.Tenants.EnumerateAsync(new EnumerationQuery()).ConfigureAwait(false)).TotalRecords, "still one tenant");
+                    Check.True(result.AccountCreated && result.AdministratorCreated, "the account and administrator are still created");
+                }
+            }
+            finally
+            {
+                await WardenTestDatabase.DropAsync(settings).ConfigureAwait(false);
             }
         }
 

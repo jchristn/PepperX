@@ -515,7 +515,7 @@ namespace PepperX.Sdk.Test.Automated
                     WardenException wrongConfirm = await ExpectAsync(() => admin.Tenants.NukeAsync(doomedId, "not-the-tenant", ct), 400, "ConfirmationRequired", "a wrong confirmation").ConfigureAwait(false);
                     SdkSuites.AssertEqual(ApiErrorEnum.BadRequest, wrongConfirm.ErrorType, "classification");
                     SdkSuites.Assert(ThrowsArgument(() => admin.Tenants.NukeAsync(doomedId, String.Empty, ct)), "the client requires a confirmation");
-                    await ExpectAsync(() => admin.Tenants.NukeAsync("ten_default", "ten_default", ct), 409, "Protected", "the protected default tenant").ConfigureAwait(false);
+                    await ExpectAsync(() => admin.Tenants.NukeAsync("default", "default", ct), 409, "Protected", "the protected default tenant").ConfigureAwait(false);
                     SdkSuites.Assert(await admin.Tenants.ReadAsync(doomedId, ct).ConfigureAwait(false) != null, "nothing happened yet");
 
                     WardenTenantNukeResult result = await admin.Tenants.NukeAsync(doomedId, doomedId, ct).ConfigureAwait(false);

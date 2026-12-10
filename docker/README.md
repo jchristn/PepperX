@@ -113,8 +113,8 @@ The telemetry containers run only with the `telemetry` profile.
 ### The Warden stack (`compose.warden.yaml`)
 
 See [PepperX.Warden](#pepperxwarden): only the edge Switchboard publishes ports. The Warden dashboard
-(http://127.0.0.1:3000) signs in the system administrator `admin@pepperx.warden` with
-`pepperx-warden-dev-password-not-for-production` (`WARDEN_BOOTSTRAP_PASSWORD`). Change it in production.
+(http://127.0.0.1:3000) signs in the system administrator `admin@pepperx` with `password`, Warden's built-in
+default. Change it in production.
 
 ### Test dependencies (`compose.test.yaml`)
 
@@ -448,7 +448,7 @@ else.
 
 | What | Where you use it | Credential | How to change it |
 |---|---|---|---|
-| Warden system administrator | Dashboard sign-in (http://127.0.0.1:3000) and `POST /v1.0/token` on the management API | `admin@pepperx.warden` / `pepperx-warden-dev-password-not-for-production` | `WARDEN_BOOTSTRAP_PASSWORD` in `.env`, before the first start on an empty database; afterwards, in the dashboard or the management API. Change it in production |
+| Warden system administrator | Dashboard sign-in (http://127.0.0.1:3000) and `POST /v1.0/token` on the management API | `admin@pepperx` / `password` (Warden's built-in default) | In the dashboard or the management API. Change it in production |
 | Warden administrator API key | `x-api-key: <key>` on the management API (`http://127.0.0.1:9000`); acts as a system administrator | `pepperx-warden-dev-admin-key-not-for-production` | `WARDEN_ADMIN_API_KEY` in `.env` (empty for none) |
 | Warden token key | Encrypts and signs every bearer token; shared by every replica | base64 of `dev-token-key-not-for-production` | `WARDEN_TOKEN_KEY` (`openssl rand -base64 32`). Changing it signs everyone out |
 | Warden secret key | Encrypts stored credential secrets | base64 of `dev-secretkey-not-for-production` | `WARDEN_SECRET_KEY`. Stored secrets need the old key: rotate, do not just replace |
@@ -465,15 +465,13 @@ else.
 `warden/warden.json` also sets `security.allowSecretsWithoutTls`: passwords and secrets cross the edge
 without TLS. Put TLS on the edge's listeners before using real credentials.
 
-**Signing in to the dashboard.** Open http://127.0.0.1:3000 and sign in as `admin@pepperx.warden` with
-`WARDEN_BOOTSTRAP_PASSWORD`. The dashboard has no API-key sign-in; the administrator API key is for the
-management API and scripts. Every replica gets the same `WARDEN_BOOTSTRAP_PASSWORD`, and the administrator is
-created once, in the shared `warden` database, by whichever replica starts first, so the sign-in works whichever
-replica answers and after replicas are recreated. The password applies only while the database has no
-administrator: changing it in `.env` later changes nothing, so change the password in the dashboard, or start
-over with `factory/reset.sh --warden`. With `WARDEN_BOOTSTRAP_PASSWORD` empty, Warden generates a password into
-`/app/data/bootstrap-admin.txt` inside the replica that created the administrator, and it is lost when that
-container is recreated. `factory/seed_warden.py` prints this sign-in and checks that it works.
+**Signing in to the dashboard.** Open http://127.0.0.1:3000 and sign in as `admin@pepperx` with `password`,
+Warden's built-in bootstrap administrator; the system tenant's ID is `default`. The dashboard has no API-key
+sign-in; the administrator API key is for the management API and scripts. The administrator is created once, in
+the shared `warden` database, by whichever replica starts first, so the sign-in works whichever replica answers and
+after replicas are recreated. Change the password in the dashboard, or start over with `factory/reset.sh --warden`.
+A database created by an earlier release keeps its administrator and its system tenant `ten_default`; reset to
+get the new defaults. `factory/seed_warden.py` prints this sign-in and checks that it works.
 
 ### Variables
 
@@ -486,7 +484,6 @@ container is recreated. `factory/seed_warden.py` prints this sign-in and checks 
 | `WARDEN_NODE_IMAGE`, `WARDEN_NODE_VERSION` | `jchristn77/pepperx-server`, `v0.2.0` | The nodes behind Warden; they need a server newer than v0.2.0 ([Images](#images-1)) |
 | `WARDEN_TOKEN_KEY`, `WARDEN_SECRET_KEY` | development keys | Base64 of 32 bytes each; see the credentials above |
 | `WARDEN_ADMIN_API_KEY` | `pepperx-warden-dev-admin-key-not-for-production` | Empty for none |
-| `WARDEN_BOOTSTRAP_PASSWORD` | `pepperx-warden-dev-password-not-for-production` | Password of the bootstrap system administrator `admin@pepperx.warden`; see below |
 | `WARDEN_OTLP_ENDPOINT` | `http://otel-collector:4317` | Where Warden sends metrics and traces; empty turns export off |
 | `WARDEN_REST_PORT` ... `WARDEN_S3_PORT`, `WARDEN_WS_PORT`, `WARDEN_MCP_HTTP_PORT`, `WARDEN_MCP_TCP_PORT`, `WARDEN_RESP_PORT` | `8000`-`8004`, `6379` | The edge's data-plane listeners |
 | `WARDEN_MANAGEMENT_PORT`, `WARDEN_EDGE_MANAGEMENT_PORT` | `9000`, `9001` | Warden's management API; the edge's own |

@@ -17,7 +17,8 @@ namespace PepperX.Warden.Core.Services
     /// install can be signed in to. Runs at every start and creates each record only when its table is empty and the
     /// record's fixed ID is absent, so it is idempotent, never recreates what an operator deleted on purpose, and two
     /// replicas starting together create each record once (the loser of the race finds the winner's record). Never logs
-    /// a password. Thread-safe.
+    /// a password. A tenant with the legacy ID <see cref="FirstRunOptions.LegacyTenantId"/> stands in for the default
+    /// tenant. Thread-safe.
     /// </summary>
     public sealed class FirstRunSeeder
     {
@@ -67,7 +68,13 @@ namespace PepperX.Warden.Core.Services
             }
 
             bool accountExists = await _Database.Accounts.ReadAsync(FirstRunOptions.AccountId, token).ConfigureAwait(false) != null;
-            if (await _Database.Tenants.ReadAsync(FirstRunOptions.TenantId, token).ConfigureAwait(false) == null
+            if (await _Database.Tenants.ReadAsync(FirstRunOptions.LegacyTenantId, token).ConfigureAwait(false) != null)
+            {
+                // A database from an earlier release already has its system tenant under the old ID (and, since tenant
+                // names are unique, the default name); a second system tenant is never created beside it.
+                _Logging?.Info(_Header + "the system tenant " + FirstRunOptions.LegacyTenantId + " from an earlier release exists; the default tenant " + FirstRunOptions.TenantId + " is not created");
+            }
+            else if (await _Database.Tenants.ReadAsync(FirstRunOptions.TenantId, token).ConfigureAwait(false) == null
                 && (await _Database.Tenants.EnumerateAsync(one, token).ConfigureAwait(false)).TotalRecords == 0)
             {
                 Tenant tenant = new Tenant();
@@ -98,6 +105,11 @@ namespace PepperX.Warden.Core.Services
                 {
                     result.AdministratorEmail = admin.Email;
                     if (String.IsNullOrEmpty(options.AdministratorPassword)) result.GeneratedPassword = password;
+                    if (String.Equals(password, FirstRunOptions.DefaultAdministratorPassword, StringComparison.Ordinal))
+                    {
+                        result.DefaultPassword = true;
+                        _Logging?.Warn(_Header + "the bootstrap administrator " + admin.Email + " uses the default credentials; change the password before this server is reachable by others");
+                    }
                 }
             }
 
