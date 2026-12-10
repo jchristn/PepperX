@@ -73,7 +73,7 @@ Version numbers are not changed as part of any item ([W23](#w23-release)).
 | W13 | MCP over TCP data plane | W10, SB-E8, SB-E9 | Done |
 | W14 | Embedded Switchboard host and high availability | W1, SB-E1, SB-E2, SB-E9, SB-E10 | In progress |
 | W15 | Management REST API and OpenAPI | W3, W4, W5, W6, W7, W14 | Done |
-| W16 | Warden dashboard | W15 | In progress |
+| W16 | Warden dashboard | W15 | Done |
 | W17 | Docker deployment, factory reset, and observability | W14, W15, W16 | In progress |
 | W18 | SDKs | W15 | Done |
 | W19 | Benchmarks | W17, SB-E12 | Not started |
@@ -1130,15 +1130,15 @@ Log:
 
 Status: Not started · Depends on: W4, W5, W7, SB-E3, SB-E5
 
-- [ ] W9.1 SigV4 verification for header and presigned-query signatures (`AWS4-HMAC-SHA256`), with the credential found
+- [x] W9.1 SigV4 verification for header and presigned-query signatures (`AWS4-HMAC-SHA256`), with the credential found
       by access key (globally unique, so the tenant comes from the credential) and the decrypted secret. The region
       and service are accepted from settings (`us-west-1`, `s3` by default). Clock skew 15 minutes, as AWS does.
-- [ ] W9.2 Streaming payloads: the seed signature is verified; chunk signatures are not (Q11).
-- [ ] W9.3 Path-style bucket rewrite in the path; `x-amz-copy-source` rewrite; virtual-host style refused with the
+- [x] W9.2 Streaming payloads: the seed signature is verified; chunk signatures are not (Q11).
+- [x] W9.3 Path-style bucket rewrite in the path; `x-amz-copy-source` rewrite; virtual-host style refused with the
       standard S3 error, as PepperX does.
-- [ ] W9.4 `ListBuckets` answered by Warden from the `containers` table in S3 XML. `CreateBucket` and `DeleteBucket` go
+- [x] W9.4 `ListBuckets` answered by Warden from the `containers` table in S3 XML. `CreateBucket` and `DeleteBucket` go
       through W7. Error XML and `Location` headers rewritten (SB-E5).
-- [ ] W9.5 Anonymous requests refused. S3 operations mapped in the scope map (`GetObject` is `Object:Read`,
+- [x] W9.5 Anonymous requests refused. S3 operations mapped in the scope map (`GetObject` is `Object:Read`,
       `PutObject` and multipart are `Object:Update`, `DeleteObject` and `DeleteObjects` are `Object:Delete`, bucket
       tagging is `Container:Update`).
 - [ ] W9.6 Tests with AWSSDK.S3 and the AWS CLI (`tests/AwsCliTest`): CRUD, multipart, copy, presigned URLs, wrong
@@ -1200,28 +1200,28 @@ Log:
 
 Status: Not started · Depends on: W4, W5, W7, P1, P3, P4, SB-E6, SB-E8, SB-E9
 
-- [ ] W12.1 `RespSessionHandler : ITcpSessionHandler` on the RESP TCP endpoint: inbound PROXY v2 from the edge, outbound
+- [x] W12.1 `RespSessionHandler : ITcpSessionHandler` on the RESP TCP endpoint: inbound PROXY v2 from the edge, outbound
       PROXY v2 to the node, one backend connection per client connection (dialed after authentication with
       `TcpSessionContext.DialOriginAsync`; a `TcpOriginDialException` becomes `-ERR` and a close). The handler runs its
       own read loop (every command is inspected, so `TcpRelay.PumpAsync` is not used), honors the session token and
       `DrainToken`, and keeps per-connection counters in `State` for the W6 summary, since Switchboard's byte counts
       for handler sessions are the client side only.
-- [ ] W12.2 Before authentication only `AUTH`, `HELLO`, `PING`, `QUIT`, and `RESET` are answered (by Warden); anything
+- [x] W12.2 Before authentication only `AUTH`, `HELLO`, `PING`, `QUIT`, and `RESET` are answered (by Warden); anything
       else is `-NOAUTH Authentication required.` `AUTH` and `HELLO ... AUTH` follow Q8; failures are `-WRONGPASS` and
       audited, with the W4.10 rate limits.
-- [ ] W12.3 After authentication, every command is parsed (P4), classified (P3), and authorized against the selected
+- [x] W12.3 After authentication, every command is parsed (P4), classified (P3), and authorized against the selected
       frontend container. A denial is `-NOPERM` with the request type and is audited. Pipelined commands keep their
       order; replies are relayed in order, with Warden's own replies interleaved correctly.
-- [ ] W12.4 Rewrites: `SELECT n` becomes `PEPPERX.SELECT <backend>` (P1); `MOVE`, `COPY ... DB`, `SWAPDB`, `FLUSHALL`,
+- [x] W12.4 Rewrites: `SELECT n` becomes `PEPPERX.SELECT <backend>` (P1); `MOVE`, `COPY ... DB`, `SWAPDB`, `FLUSHALL`,
       `CONFIG`, `DEBUG`, `MONITOR`, `CLIENT LIST`, `CLIENT KILL`, `SHUTDOWN`, `ACL`, `MIGRATE` are denied; `INFO`
       returns only the `server` and `clients` sections for this connection; `CLIENT SETNAME`, `GETNAME`, `ID`, and
       `INFO` pass through.
-- [ ] W12.5 Pub/sub: channel and pattern names get a per-tenant prefix (`t:<tenantId>:`) on `SUBSCRIBE`, `PSUBSCRIBE`,
+- [x] W12.5 Pub/sub: channel and pattern names get a per-tenant prefix (`t:<tenantId>:`) on `SUBSCRIBE`, `PSUBSCRIBE`,
       `SSUBSCRIBE`, `PUBLISH`, `SPUBLISH`, `PUBSUB CHANNELS` and `NUMSUB`; the prefix is removed from pushes and
       replies; patterns cannot match outside the prefix. Keyspace notification channels are denied (Q10).
-- [ ] W12.6 `MULTI` and `EXEC`: each queued command is authorized when queued; a denial aborts the transaction the way
+- [x] W12.6 `MULTI` and `EXEC`: each queued command is authorized when queued; a denial aborts the transaction the way
       Redis does with `EXECABORT`. `WATCH` is allowed on readable keys.
-- [ ] W12.7 Blocking commands and subscribers survive for hours; idle and lifetime limits are those of the TCP endpoint.
+- [x] W12.7 Blocking commands and subscribers survive for hours; idle and lifetime limits are those of the TCP endpoint.
       Revocation (W5.8) closes the connection with an error reply first.
 - [ ] W12.8 Performance budget: no per-command allocation for the common commands beyond the parser's; the
       authorization check hits the cache; W19 measures the cost.
@@ -1383,38 +1383,38 @@ Log:
 
 Status: Not started · Depends on: W15
 
-- [ ] W16.1 Create the app at the Q4 location from a copy of `dashboard/` at a recorded commit (Q5), keeping React 19,
+- [x] W16.1 Create the app at the Q4 location from a copy of `dashboard/` at a recorded commit (Q5), keeping React 19,
       Vite 6, React Router 7, i18next, the hand-rolled `ApiClient`, and hand-rolled SVG charts.
-- [ ] W16.2 Write the route inventory before coding (Route, User job, Primary roles, Backend resources, Table and
+- [x] W16.2 Write the route inventory before coding (Route, User job, Primary roles, Backend resources, Table and
       filter needs, Actions and modals, Empty and error states) in `dashboard/warden/ROUTES.md`.
-- [ ] W16.3 Auth: login at `/` (server URLs for management and data plane, email, password, tenant; or access and
+- [x] W16.3 Auth: login at `/` (server URLs for management and data plane, email, password, tenant; or access and
       secret key; default local credentials shown in development; language selector), token in `AuthContext`,
       `Authorization` on every call, refresh before expiry, `auth:unauthorized` handling, logout.
-- [ ] W16.4 Shell: grouped sidebar (Start, Data, Provision, Govern, Observe, System), topbar with server, tenant,
+- [x] W16.4 Shell: grouped sidebar (Start, Data, Provision, Govern, Observe, System), topbar with server, tenant,
       principal, role badge (global admin, tenant admin, operator, viewer), health, repository link, theme toggle,
       logout. Tenant switcher for system administrators.
-- [ ] W16.5 Required pages: Home (KPIs, health, activity chart, recent denials, external services card with Grafana,
+- [x] W16.5 Required pages: Home (KPIs, health, activity chart, recent denials, external services card with Grafana,
       Prometheus, Tempo, edge UI), Request History (filters, inspector modal), API Explorer (OpenAPI-driven, for the
       management API and the tenant data-plane OpenAPI, inheriting login), Settings (form, masked secrets,
       restart-required badges, restart flow), Server Info.
-- [ ] W16.6 Every existing PepperX dashboard view, tenant-scoped through the data plane: Containers, Container detail,
+- [x] W16.6 Every existing PepperX dashboard view, tenant-scoped through the data plane: Containers, Container detail,
       Objects, Uploads, Search, Query, Capacity, Analytics (per container for tenants; cluster tabs for system
       administrators), Clients (system administrators), Backups, Settings for PepperX nodes (system administrators).
-- [ ] W16.7 Administration pages: Tenants, Accounts, Administrators, Users, Credentials (one-time secret dialog),
+- [x] W16.7 Administration pages: Tenants, Accounts, Administrators, Users, Credentials (one-time secret dialog),
       Sessions, Roles (clone built-ins), Permissions, Role permission maps, Assignments (user and credential, tenant and
       resource scope), Effective permissions viewer, Audit, Container registry (adopt, release, findings), Proxy
       (nodes, drain).
-- [ ] W16.8 Data tables follow every rule: server-side paging with the pager above, column selector, row menu (View,
+- [x] W16.8 Data tables follow every rule: server-side paging with the pager above, column selector, row menu (View,
       Edit, View JSON, Duplicate, Delete), row click opens Edit, `+ Add` forms, custom confirm dialogs, no browser
       dialogs. UI gating uses `whoami` and effective permissions; the server still enforces.
-- [ ] W16.9 i18n in the same locales as the PepperX dashboard, with the missing, orphan, and hard-coded string checks;
+- [x] W16.9 i18n in the same locales as the PepperX dashboard, with the missing, orphan, and hard-coded string checks;
       formatters with explicit locales; RTL and pseudo-locale smoke tests.
-- [ ] W16.10 Setup wizard (first tenant, first user, first credential, first container) and a replayable tour.
-- [ ] W16.11 Visual QA with Playwright at 1280, 768, and 390 px in light and dark themes; `npm test` and `npm run lint`
+- [x] W16.10 Setup wizard (first tenant, first user, first credential, first container) and a replayable tour.
+- [x] W16.11 Visual QA with Playwright at 1280, 768, and 390 px in light and dark themes; `npm test` and `npm run lint`
       in CI.
-- [ ] W16.12 `docker/warden/dashboard/Dockerfile` (node build, nginx with `/health`, `curl` installed, `config.json`
+- [x] W16.12 `docker/warden/dashboard/Dockerfile` (node build, nginx with `/health`, `curl` installed, `config.json`
       written at start with both server URLs).
-- [ ] W16.13 Handoff notes: route inventory, reference dashboards used and why, missing backend capabilities, QA done.
+- [x] W16.13 Handoff notes: route inventory, reference dashboards used and why, missing backend capabilities, QA done.
 
 Acceptance criteria: a tenant admin can do everything the PepperX dashboard does, confined to the tenant, and a system
 administrator can provision a tenant end to end from the UI.
@@ -1512,14 +1512,14 @@ Status: Not started · Depends on: all W items
       identity model, roles and permissions, every authentication scheme by protocol, HA and failover, operations.
 - [x] W20.2 `docs/WARDEN_REST_API.md`: every management endpoint with method, path, parameters, bodies, status codes,
       authentication, and examples, with `EnumerationQuery` and `EnumerationResult<T>` documented.
-- [ ] W20.3 "Through Warden" sections in `REST_API.md`, `S3_API.md`, `WEBSOCKETS_API.md`, `MCP_API.md`,
+- [x] W20.3 "Through Warden" sections in `REST_API.md`, `S3_API.md`, `WEBSOCKETS_API.md`, `MCP_API.md`,
       `RESP_API.md`; `HIGH_AVAILABILITY.md` and `OPERATIONS.md` updated.
 - [x] W20.4 `postman/PepperX.Warden.postman_collection.json` and an environment file: folders by resource, collection,
       folder, and request descriptions, variables for every URL, port, and credential, paging requests with `skip` and
       `continuationToken`.
 - [ ] W20.5 `README.md` (Warden section, `AOT support`), `docs/DOCKERHUB_README.md` for the Warden image, `CHANGELOG.md`,
       `src/CLAUDE.md` rules (mirror dashboard changes, update the scope map with every new route or command).
-- [ ] W20.6 Human-voice review of every new document (`WRITING_DOCUMENTS.md`).
+- [x] W20.6 Human-voice review of every new document (`WRITING_DOCUMENTS.md`).
 
 Acceptance criteria: every Postman request runs green against a fresh seeded stack, and every documented example works
 as written.
