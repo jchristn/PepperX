@@ -339,7 +339,7 @@ export const credentialsConfig = {
   ],
   fields: [
     { name: 'name', labelKey: 'warden.fields.name', type: 'text', required: true },
-    { name: 'userId', labelKey: 'warden.fields.owner', type: 'text', required: true, mono: true, createOnly: true, helpKey: 'warden.help.credentialOwner' },
+    { name: 'userId', labelKey: 'warden.fields.ownerUser', type: 'user', required: true, mono: true, createOnly: true, helpKey: 'warden.help.credentialOwner' },
     { name: 'authMode', labelKey: 'warden.fields.authMode', type: 'select', required: true, enumFamily: 'authMode', options: options(AUTH_MODES), helpKey: 'warden.help.authMode' },
     { name: 'expiresUtc', labelKey: 'warden.fields.expires', type: 'text', mono: true, helpKey: 'warden.help.expires' },
     activeField,

@@ -133,7 +133,7 @@ exit /b 0
 :warden
 rem The Warden stack: the edge Switchboard in front of the Warden replicas in front of the nodes.
 rem Every port below is an edge listener; each comes from docker\.env unless set in the environment.
-for %%V in (WARDEN_REST_PORT WARDEN_S3_PORT WARDEN_RESP_PORT WARDEN_MANAGEMENT_PORT WARDEN_EDGE_MANAGEMENT_PORT WARDEN_GRAFANA_PORT) do (
+for %%V in (WARDEN_REST_PORT WARDEN_S3_PORT WARDEN_RESP_PORT WARDEN_MANAGEMENT_PORT WARDEN_EDGE_MANAGEMENT_PORT WARDEN_GRAFANA_PORT WARDEN_DASHBOARD_PORT) do (
     if not defined %%V if exist .env (
         for /f "usebackq tokens=1,* delims==" %%A in (".env") do if /I "%%A"=="%%V" set "%%V=%%B"
     )
@@ -144,6 +144,7 @@ if not defined WARDEN_RESP_PORT set "WARDEN_RESP_PORT=6379"
 if not defined WARDEN_MANAGEMENT_PORT set "WARDEN_MANAGEMENT_PORT=9000"
 if not defined WARDEN_EDGE_MANAGEMENT_PORT set "WARDEN_EDGE_MANAGEMENT_PORT=9001"
 if not defined WARDEN_GRAFANA_PORT set "WARDEN_GRAFANA_PORT=3001"
+if not defined WARDEN_DASHBOARD_PORT set "WARDEN_DASHBOARD_PORT=3000"
 
 rem Readiness through the edge: the edge has a ready Warden replica, and that replica has its
 rem database and at least one healthy node.
@@ -189,6 +190,7 @@ if "%SEED%"=="1" (
 echo.
 echo Ready ^(Warden^).
 echo   REST       http://127.0.0.1:%WARDEN_REST_PORT%    S3  http://127.0.0.1:%WARDEN_S3_PORT%    RESP  127.0.0.1:%WARDEN_RESP_PORT%
+echo   Warden dashboard           http://127.0.0.1:%WARDEN_DASHBOARD_PORT%  ^(admin@pepperx.warden, password: WARDEN_BOOTSTRAP_PASSWORD in .env^)
 echo   Warden management API      http://127.0.0.1:%WARDEN_MANAGEMENT_PORT%  ^(admin API key: WARDEN_ADMIN_API_KEY in .env^)
 echo   Edge Switchboard management  http://127.0.0.1:%WARDEN_EDGE_MANAGEMENT_PORT%
 echo   Grafana    http://127.0.0.1:%WARDEN_GRAFANA_PORT%  ^(telemetry profile^)

@@ -162,6 +162,13 @@
     "fixErrors_one": "Corrige {{count}} campo para continuar.",
     "fixErrors_other": "Corrige {{count}} campos para continuar."
   },
+  "userPicker": {
+    "search": "Busque usuarios por nombre o correo electrónico, o pegue un ID de usuario",
+    "results": "Usuarios coincidentes",
+    "noMatches": "Ningún usuario coincide. Aún puede pegar un ID de usuario.",
+    "selected": "Seleccionado: {{name}}",
+    "unavailable": "La lista de usuarios no está disponible. Pegue el ID de usuario."
+  },
   "modal": {
     "view": "Ver {{noun}}",
     "create": "Añadir {{noun}}",
@@ -253,6 +260,7 @@
     "secretKey": "Clave secreta",
     "authMode": "Modo de autenticación",
     "owner": "Propietario (ID de usuario)",
+    "ownerUser": "Propietario",
     "lastUsed": "Último uso",
     "expires": "Caduca",
     "backendName": "Nombre en el backend",
@@ -687,6 +695,7 @@
     },
     "activity": "Actividad de solicitudes",
     "historyUnavailable": "El historial de solicitudes no está disponible.",
+    "notForRole": "No disponible para su rol.",
     "recentFailures": "Denegaciones recientes",
     "recentFailuresHelp": "Solicitudes rechazadas con 401 o 403 entre las últimas {{count}}.",
     "viewAll": "Ver todo",

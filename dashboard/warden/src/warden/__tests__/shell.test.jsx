@@ -35,7 +35,7 @@ function reply(status, json) {
 }
 
 /** A management API with the W1, W4, and W6 routes; every W15 route answers 404 "No route matches". */
-function mockServer({ whoami = ADMIN, login = 'ok' } = {}) {
+function mockServer({ whoami = ADMIN, login = 'ok', history = 'ok' } = {}) {
   return vi.fn(async (url, init = {}) => {
     const { pathname } = new URL(url);
     const method = init.method || 'GET';
@@ -47,6 +47,9 @@ function mockServer({ whoami = ADMIN, login = 'ok' } = {}) {
     }
     if (pathname === '/v1.0/token' && method === 'DELETE') return reply(204);
     if (pathname === '/v1.0/whoami') return reply(200, whoami);
+    if (pathname.startsWith('/v1.0/api/request-history') && history === 'forbidden') {
+      return reply(403, { error: 'AuthorizationDenied', message: 'You are not allowed to do that.' });
+    }
     if (pathname === '/v1.0/api/request-history/summary') return reply(200, { totalCount: 0, totalSuccess: 0, totalFailure: 0, buckets: [] });
     if (pathname === '/v1.0/api/request-history') return reply(200, { objects: [], totalRecords: 0 });
     return reply(404, { error: 'NotFound', message: `No route matches ${method} ${pathname}` });
@@ -128,6 +131,30 @@ describe('roles and missing routes', () => {
     expect(within(nav).queryByText('Users')).not.toBeInTheDocument();
     expect(within(nav).getByText('Request history')).toBeInTheDocument();
     expect(await screen.findByText('Viewer')).toBeInTheDocument();
+  });
+
+  it('says request history is not available for the role on Home when it is refused (UT-08)', async () => {
+    storeSession(VIEWER);
+    const fetchMock = mockServer({ whoami: VIEWER, history: 'forbidden' });
+    vi.stubGlobal('fetch', fetchMock);
+    renderAt('/dashboard/home');
+
+    await waitFor(() => expect(screen.getAllByText('Not available for your role.')).toHaveLength(2));
+    expect(fetchMock.mock.calls.some(([url]) => new URL(url).pathname === '/v1.0/api/request-history/summary')).toBe(true);
+    expect(screen.queryByText('None')).not.toBeInTheDocument();
+    expect(screen.queryByText('No activity in this window.')).not.toBeInTheDocument();
+    expect(screen.queryByText('Requests')).not.toBeInTheDocument();
+    expect(screen.queryByText('Success rate')).not.toBeInTheDocument();
+    expect(screen.queryByText('Inspect access denials')).not.toBeInTheDocument();
+  });
+
+  it('keeps the request KPIs on Home when request history answers', async () => {
+    storeSession(VIEWER);
+    vi.stubGlobal('fetch', mockServer({ whoami: VIEWER }));
+    renderAt('/dashboard/home');
+
+    expect(await screen.findByText('Success rate')).toBeInTheDocument();
+    expect(screen.queryByText('Not available for your role.')).not.toBeInTheDocument();
   });
 
   it('shows "not allowed" when a viewer types an administration URL', async () => {

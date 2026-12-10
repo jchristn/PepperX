@@ -4,8 +4,9 @@
  * section, never the editor.
  *
  * Field configuration: `{ name, labelKey, type, required, options, enumFamily, helpKey, createOnly, mono, readOnly }`
- * where `type` is `text`, `email`, `password`, `number`, `textarea`, `checkbox`, `select`, or `multiselect`.
- * `password` fields are write-only: empty means "leave unchanged" when editing.
+ * where `type` is `text`, `email`, `password`, `number`, `textarea`, `checkbox`, `select`, `multiselect`, or `user`.
+ * `password` fields are write-only: empty means "leave unchanged" when editing. A `user` field is a user ID chosen
+ * with `UserPicker`: search the tenant's users by name or email, or paste an ID.
  */
 
 import React, { useEffect, useMemo, useState } from 'react';
@@ -18,6 +19,7 @@ import Modal from '@components/Modal.jsx';
 import useFormatters from '@hooks/useFormatters.js';
 import { enumLabel } from '../format.js';
 import { FailureState } from './UnavailableState.jsx';
+import UserPicker from './UserPicker.jsx';
 
 /**
  * Match a wire value to a field option whatever its case: Warden returns enums camelCase (`hybrid`, `permit`) while
@@ -69,7 +71,7 @@ export function toBody(fields, values, mode) {
     if (field.type === 'number') {
       if (value === '' || value === null || value === undefined) continue;
       body[field.name] = Number(value);
-    } else if (field.type === 'text' || field.type === 'email' || field.type === 'textarea' || field.type === 'select') {
+    } else if (field.type === 'text' || field.type === 'email' || field.type === 'textarea' || field.type === 'select' || field.type === 'user') {
       const trimmed = String(value ?? '').trim();
       if (trimmed === '' && !field.sendEmpty) continue;
       body[field.name] = trimmed;
@@ -134,6 +136,9 @@ function FieldControl({ field, value, onChange, error, disabled }) {
           })}
         </div>
       );
+      break;
+    case 'user':
+      control = <UserPicker id={id} value={value} disabled={disabled} className={field.mono ? 'mono' : undefined} onChange={onChange} />;
       break;
     case 'textarea':
       control = <textarea id={id} rows={3} value={value ?? ''} disabled={disabled} className={field.mono ? 'mono' : undefined} onChange={(event) => onChange(event.target.value)} />;

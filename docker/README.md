@@ -52,7 +52,7 @@ rolling restarts, upgrades, backups, and troubleshooting.
 | `server/Dockerfile`, `dashboard/Dockerfile` | The PepperX images |
 | `otel-collector/`, `prometheus/`, `tempo/`, `loki/`, `grafana/` | The observability stack. Grafana has a `PepperX` folder and four `Switchboard` folders, plus a `PepperX.Warden` folder in the Warden stack |
 | `factory/` | Reset-and-seed scripts |
-| `update.sh`, `update.bat` | Pull the latest images and restart, keeping data |
+| `update.sh`, `update.bat` | Pull the latest registry images and restart, keeping data (not for local builds) |
 
 ---
 
@@ -112,7 +112,9 @@ The telemetry containers run only with the `telemetry` profile.
 
 ### The Warden stack (`compose.warden.yaml`)
 
-See [PepperX.Warden](#pepperxwarden): only the edge Switchboard publishes ports.
+See [PepperX.Warden](#pepperxwarden): only the edge Switchboard publishes ports. The Warden dashboard
+(http://127.0.0.1:3000) signs in the system administrator `admin@pepperx.warden` with
+`pepperx-warden-dev-password-not-for-production` (`WARDEN_BOOTSTRAP_PASSWORD`). Change it in production.
 
 ### Test dependencies (`compose.test.yaml`)
 
@@ -258,6 +260,11 @@ PEPPERX_SERVER_IMAGE=pepperx-server PEPPERX_DASHBOARD_IMAGE=pepperx-dashboard \
 `build-all.sh` and `build-all.bat` (and `build-server.*` and `build-dashboard.*`) in the repository
 root build multi-architecture images (`linux/amd64`, `linux/arm64/v8`) on Docker Build Cloud and push
 them.
+
+To update a local build, run the same `docker build` commands again, then the same `docker compose up -d`:
+compose recreates the containers whose image changed and keeps the volumes. `update.sh` and `update.bat` are
+for registry images: a local tag has nothing to pull, so their pull fails ("pull access denied"), and they
+name the local images and stop. They stop the stack before pulling, so start it again with `docker compose up -d`.
 
 ---
 
@@ -441,10 +448,11 @@ else.
 
 | What | Where you use it | Credential | How to change it |
 |---|---|---|---|
+| Warden system administrator | Dashboard sign-in (http://127.0.0.1:3000) and `POST /v1.0/token` on the management API | `admin@pepperx.warden` / `pepperx-warden-dev-password-not-for-production` | `WARDEN_BOOTSTRAP_PASSWORD` in `.env`, before the first start on an empty database; afterwards, in the dashboard or the management API. Change it in production |
 | Warden administrator API key | `x-api-key: <key>` on the management API (`http://127.0.0.1:9000`); acts as a system administrator | `pepperx-warden-dev-admin-key-not-for-production` | `WARDEN_ADMIN_API_KEY` in `.env` (empty for none) |
 | Warden token key | Encrypts and signs every bearer token; shared by every replica | base64 of `dev-token-key-not-for-production` | `WARDEN_TOKEN_KEY` (`openssl rand -base64 32`). Changing it signs everyone out |
 | Warden secret key | Encrypts stored credential secrets | base64 of `dev-secretkey-not-for-production` | `WARDEN_SECRET_KEY`. Stored secrets need the old key: rotate, do not just replace |
-| Seeded users (`factory/reset.sh --warden`) | Sign-in: `admin@`, `editor@`, `viewer@acme.example` and `@globex.example` | `acme-password-not-for-production`, `globex-password-not-for-production` | Through the management API or the Warden dashboard, or `--empty` to seed nothing |
+| Seeded users (`factory/reset.sh --warden`) | Dashboard sign-in, in tenant `acme` or `globex`: `admin@` (tenant administrator, badged Tenant admin), `editor@` (`Editor`, badged Operator), `viewer@` (`Viewer` only, badged Viewer), and `publisher@` (`Viewer`, plus the custom `ReportPublisher` role on `reports`, badged Operator because it may write objects), each `@acme.example` and `@globex.example` | `acme-password-not-for-production`, `globex-password-not-for-production` | Through the management API or the Warden dashboard, or `--empty` to seed nothing |
 | Seeded credentials | `x-access-key` and `x-secret-key`, S3, RESP `AUTH` | generated at seeding, in `warden/seed/credentials.local.json` (git-ignored) | Rotate through the management API; re-running `factory/seed_warden.py` keeps working secrets in the file |
 | PostgreSQL, Warden database | `docker exec -it pepperx-warden-postgres psql -U warden -d warden` | `warden` / `warden` | `warden/postgres-init/10-warden.sql` and `warden/warden.json` (`database`) |
 | PostgreSQL, PepperX database | `docker exec -it pepperx-warden-postgres psql -U pepperx` | `pepperx` / `pepperx` | `compose.warden.yaml` (`POSTGRES_*`) and `warden/node.json` (`Database`) |
@@ -457,6 +465,16 @@ else.
 `warden/warden.json` also sets `security.allowSecretsWithoutTls`: passwords and secrets cross the edge
 without TLS. Put TLS on the edge's listeners before using real credentials.
 
+**Signing in to the dashboard.** Open http://127.0.0.1:3000 and sign in as `admin@pepperx.warden` with
+`WARDEN_BOOTSTRAP_PASSWORD`. The dashboard has no API-key sign-in; the administrator API key is for the
+management API and scripts. Every replica gets the same `WARDEN_BOOTSTRAP_PASSWORD`, and the administrator is
+created once, in the shared `warden` database, by whichever replica starts first, so the sign-in works whichever
+replica answers and after replicas are recreated. The password applies only while the database has no
+administrator: changing it in `.env` later changes nothing, so change the password in the dashboard, or start
+over with `factory/reset.sh --warden`. With `WARDEN_BOOTSTRAP_PASSWORD` empty, Warden generates a password into
+`/app/data/bootstrap-admin.txt` inside the replica that created the administrator, and it is lost when that
+container is recreated. `factory/seed_warden.py` prints this sign-in and checks that it works.
+
 ### Variables
 
 | Variable | Default | Notes |
@@ -468,6 +486,7 @@ without TLS. Put TLS on the edge's listeners before using real credentials.
 | `WARDEN_NODE_IMAGE`, `WARDEN_NODE_VERSION` | `jchristn77/pepperx-server`, `v0.2.0` | The nodes behind Warden; they need a server newer than v0.2.0 ([Images](#images-1)) |
 | `WARDEN_TOKEN_KEY`, `WARDEN_SECRET_KEY` | development keys | Base64 of 32 bytes each; see the credentials above |
 | `WARDEN_ADMIN_API_KEY` | `pepperx-warden-dev-admin-key-not-for-production` | Empty for none |
+| `WARDEN_BOOTSTRAP_PASSWORD` | `pepperx-warden-dev-password-not-for-production` | Password of the bootstrap system administrator `admin@pepperx.warden`; see below |
 | `WARDEN_OTLP_ENDPOINT` | `http://otel-collector:4317` | Where Warden sends metrics and traces; empty turns export off |
 | `WARDEN_REST_PORT` ... `WARDEN_S3_PORT`, `WARDEN_WS_PORT`, `WARDEN_MCP_HTTP_PORT`, `WARDEN_MCP_TCP_PORT`, `WARDEN_RESP_PORT` | `8000`-`8004`, `6379` | The edge's data-plane listeners |
 | `WARDEN_MANAGEMENT_PORT`, `WARDEN_EDGE_MANAGEMENT_PORT` | `9000`, `9001` | Warden's management API; the edge's own |
@@ -482,7 +501,7 @@ curl http://127.0.0.1:8000/v1.0/api/ready                                 # read
 curl http://127.0.0.1:9000/v1.0/api/health                                # liveness of a replica
 docker compose -f compose.warden.yaml logs -f warden                      # every replica's log
 docker compose -f compose.warden.yaml up -d --scale warden=3 --scale node=3
-./update.sh --warden                                                      # pull, restart, keep data
+./update.sh --warden                                                      # pull registry images, restart, keep data
 ./warden/rolling-restart.sh                                               # restart nodes, then replicas, with drains
 ./factory/reset.sh --warden --empty                                       # delete everything and restart
 ```
@@ -498,13 +517,20 @@ docker compose -f compose.warden.yaml up -d --scale warden=3 --scale node=3
   restarts every node (drained through Warden's `/v1.0/proxy/nodes/{address}/drain`) and then every
   replica (drained on the edge), one at a time; `--dry-run` shows the steps first
   ([warden/README.md](warden/README.md#rolling-restartsh)).
+- **Updating.** `update.sh --warden` (or `update.bat --warden`) is for registry images: it pulls, then
+  runs `down` and `up -d`, and volumes survive. A local build ([Images](#images-1), `WARDEN_VERSION=local`)
+  has nothing to pull, so the pull fails with "pull access denied" and the script stops before touching the
+  stack, saying which images are local. Update a local build by running the `docker build` commands in
+  [Images](#images-1) again (the `build-*.sh` scripts build and push the published images instead), then
+  `docker compose -f compose.warden.yaml up -d` with the same `WARDEN_*_IMAGE` and `_VERSION` variables:
+  compose recreates the containers whose image changed and keeps the volumes.
 - **Factory reset.** `factory/reset.sh --warden` (or `reset.bat --warden`) removes every volume, starts
   the stack, waits for readiness through the edge, and seeds it with `factory/seed_warden.py`: tenants
-  `acme` and `globex`, each with a tenant administrator, an editor, and a viewer, a seeding credential, a
-  CI credential (`Editor` on the `builds` container), a monitoring credential (`Viewer`), a custom role,
-  the containers `reports`, `builds`, and `assets` with different data in each tenant, and some traffic.
-  The credentials are printed once and written to `warden/seed/credentials.local.json`. The seed is safe
-  to run again on its own (`python3 factory/seed_warden.py`); `--empty` skips it.
+  `acme` and `globex`, each with a tenant administrator, an editor, a viewer, and a report publisher, a
+  seeding credential, a CI credential (`Editor` on the `builds` container), a monitoring credential
+  (`Viewer`), a custom role (`ReportPublisher`, given to the publisher on `reports`), the containers
+  `reports`, `builds`, and `assets` with different data in each tenant, and some traffic. The credentials
+  are printed once and written to `warden/seed/credentials.local.json`. The seed is safe to run again on its own (`python3 factory/seed_warden.py`); `--empty` skips it.
 - **Observability.** With the `telemetry` profile, Grafana (http://127.0.0.1:3001) has a
   `PepperX.Warden` folder (Overview, Authentication, Authorization, Protocols, Backend, High
   availability), the `PepperX` folder for the nodes, and the `Switchboard` folders for the edge.

@@ -57,6 +57,7 @@ if [ "$WARDEN" -eq 1 ]; then
   MANAGEMENT="$(env_value WARDEN_MANAGEMENT_PORT 9000)"
   EDGE_MANAGEMENT="$(env_value WARDEN_EDGE_MANAGEMENT_PORT 9001)"
   GRAFANA="$(env_value WARDEN_GRAFANA_PORT 3001)"
+  DASHBOARD="$(env_value WARDEN_DASHBOARD_PORT 3000)"
   # Readiness through the edge: the edge has a ready Warden replica, and that replica has its
   # database and at least one healthy node.
   READY_URL="http://127.0.0.1:${REST}/v1.0/api/ready"
@@ -94,6 +95,7 @@ if [ "$WARDEN" -eq 1 ]; then
   echo
   echo "Ready (Warden)."
   echo "  REST       http://127.0.0.1:${REST}    S3  http://127.0.0.1:${S3}    RESP  127.0.0.1:${RESP}"
+  echo "  Warden dashboard           http://127.0.0.1:${DASHBOARD}  (admin@pepperx.warden, password: WARDEN_BOOTSTRAP_PASSWORD in .env)"
   echo "  Warden management API      http://127.0.0.1:${MANAGEMENT}  (admin API key: WARDEN_ADMIN_API_KEY in .env)"
   echo "  Edge Switchboard management  http://127.0.0.1:${EDGE_MANAGEMENT}"
   echo "  Grafana    http://127.0.0.1:${GRAFANA}  (telemetry profile)"

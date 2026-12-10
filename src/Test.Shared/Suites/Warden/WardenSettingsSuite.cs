@@ -102,6 +102,19 @@ namespace Test.Shared.Suites.Warden
                         return Task.CompletedTask;
                     }),
 
+                    new TestCaseDescriptor("WardenSettings", "DatabasePoolSize", "Database.MaxPoolSize defaults to 100, is range-checked, and caps every server provider's pool", _ =>
+                    {
+                        WardenSettings settings = new WardenSettings();
+                        Check.Equal(100, settings.Database.MaxPoolSize, "default, the providers' own");
+                        Check.Throws<ArgumentOutOfRangeException>(() => settings.Database.MaxPoolSize = 0, "pool size 0");
+                        Check.Throws<ArgumentOutOfRangeException>(() => settings.Database.MaxPoolSize = 1001, "pool size 1001");
+                        settings.Database.MaxPoolSize = 40;
+                        Check.Equal(40, PepperX.Warden.Core.Database.Postgresql.PostgresqlDatabaseDriver.Build(settings.Database, "warden").MaxPoolSize, "PostgreSQL pool");
+                        Check.Equal(40u, PepperX.Warden.Core.Database.Mysql.MysqlDatabaseDriver.Build(settings.Database, "warden").MaximumPoolSize, "MySQL pool");
+                        Check.Equal(40, PepperX.Warden.Core.Database.SqlServer.SqlServerDatabaseDriver.Build(settings.Database, "warden").MaxPoolSize, "SQL Server pool");
+                        return Task.CompletedTask;
+                    }),
+
                     new TestCaseDescriptor("WardenSettings", "SyslogServers", "Syslog servers parse as host:port and bad entries are refused", _ =>
                     {
                         WardenSettings settings = new WardenSettings();

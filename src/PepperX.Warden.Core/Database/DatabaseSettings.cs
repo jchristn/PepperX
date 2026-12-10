@@ -99,6 +99,25 @@ namespace PepperX.Warden.Core.Database
         }
 
         /// <summary>
+        /// Most connections this process keeps open to the database server (MySQL, PostgreSQL, SQL Server): the
+        /// connection pool's maximum size. Default 100, the providers' own default; minimum 1, maximum 1000. Size the
+        /// server's connection limit for every process that shares it, replicas included.
+        /// </summary>
+        /// <exception cref="ArgumentOutOfRangeException">The value is outside 1 to 1000.</exception>
+        public int MaxPoolSize
+        {
+            get
+            {
+                return _MaxPoolSize;
+            }
+            set
+            {
+                if (value < 1 || value > 1000) throw new ArgumentOutOfRangeException(nameof(MaxPoolSize), "MaxPoolSize must be between 1 and 1000.");
+                _MaxPoolSize = value;
+            }
+        }
+
+        /// <summary>
         /// Whether to require TLS to the database server (MySQL, PostgreSQL, SQL Server). Default false.
         /// </summary>
         public bool RequireTls { get; set; } = false;
@@ -117,6 +136,7 @@ namespace PepperX.Warden.Core.Database
         private string _Hostname = "127.0.0.1";
         private int _Port = 0;
         private int _CommandTimeoutSeconds = 30;
+        private int _MaxPoolSize = 100;
         private string _DatabaseName = "warden";
     }
 }

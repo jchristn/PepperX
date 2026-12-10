@@ -146,7 +146,8 @@ requests sent to it while it stops are retried on another node. To remove one wi
 at all, [drain it](#draining-one-node) first.
 
 Each node is a separate PostgreSQL client. Check `Database.MaxPoolSize` against `max_connections`
-before adding many.
+before adding many. The bundled PostgreSQL in `docker/compose.yaml` allows 600 connections, enough for
+four nodes at the default pool size plus Switchboard; the comment there shows the sizing.
 
 ---
 
@@ -228,9 +229,10 @@ cd docker
 It needs `docker`, `curl`, and `jq`, and reads `WARDEN_ADMIN_API_KEY` and the ports from `docker/.env`. It refuses to
 drain the last node or replica in rotation unless given `--force`. On Windows, run it from Git Bash or WSL.
 
-**Upgrading.** `./update.sh --warden` pulls the images and restarts the stack, keeping its volumes. Upgrade the nodes
-first, as in [Upgrading](#upgrading), then Warden. Warden migrates its own database at start under a cross-process
-lock, so replicas starting together are safe.
+**Upgrading.** `./update.sh --warden` pulls the images and restarts the stack, keeping its volumes. It is for registry
+images: for a local build, run its `docker build` commands again and then `docker compose -f compose.warden.yaml up -d`
+([docker/README.md](../docker/README.md#operations)). Upgrade the nodes first, as in [Upgrading](#upgrading), then
+Warden. Warden migrates its own database at start under a cross-process lock, so replicas starting together are safe.
 
 **Factory reset.** `./factory/reset.sh --warden` (or `reset.bat --warden`) deletes the stack's volumes, starts it,
 and waits for readiness through the edge. Seeding tenants and users is not built yet, so the stack comes back with
