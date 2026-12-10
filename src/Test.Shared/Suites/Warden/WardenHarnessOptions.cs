@@ -48,6 +48,16 @@ namespace Test.Shared.Suites.Warden
         }
 
         /// <summary>
+        /// Put every node behind Warden at once instead of one at a time: Warden gets a static node list
+        /// (<c>Backend.Nodes</c>, one entry per node named <see cref="WardenHarness.NodeName"/>, each on 127.0.0.1 with
+        /// its own ports), balances across the nodes, and fails over between them. Container creates and deletes go to
+        /// every node (<see cref="MirroredBackendClient"/>), standing in for the shared storage of a Durable cluster;
+        /// objects do not follow, so each object is only on the node that served its write. <see cref="ActiveNode"/>
+        /// and <see cref="WardenHarness.FailOverAsync"/> do not apply. Default false.
+        /// </summary>
+        public bool Balanced { get; set; } = false;
+
+        /// <summary>
         /// Warden's REST data plane. Default true.
         /// </summary>
         public bool Rest { get; set; } = true;

@@ -31,10 +31,13 @@ namespace Test.Shared.Suites.Warden
     /// Audit helpers read Warden's audit store.
     /// </summary>
     /// <remarks>
-    /// Warden reaches its nodes through one hostname with one port per surface (W14), and in-process nodes on 127.0.0.1
-    /// need distinct ports, so Warden fronts one node at a time (<see cref="ActiveNode"/>); the others are standbys that
-    /// <see cref="FailOverAsync"/> moves Warden to, keeping its database. Memory nodes share no data, so a container
-    /// created before a failover has no backend container on the new node.
+    /// By default Warden reaches its nodes through one hostname with one port per surface (W14), and in-process nodes on
+    /// 127.0.0.1 need distinct ports, so Warden fronts one node at a time (<see cref="ActiveNode"/>); the others are
+    /// standbys that <see cref="FailOverAsync"/> moves Warden to, keeping its database. Memory nodes share no data, so a
+    /// container created before a failover has no backend container on the new node. With
+    /// <see cref="WardenHarnessOptions.Balanced"/>, Warden instead gets a static node list (<c>Backend.Nodes</c>) naming
+    /// every node with its own ports, and balances and fails over across all of them; <see cref="StopNodeAsync"/> stops
+    /// one mid-run.
     /// </remarks>
     public sealed class WardenHarness : IAsyncDisposable
     {
@@ -65,9 +68,21 @@ namespace Test.Shared.Suites.Warden
         }
 
         /// <summary>
-        /// Index of the node Warden fronts.
+        /// Index of the node Warden fronts. Always 0 when <see cref="Balanced"/>.
         /// </summary>
         public int ActiveNode { get; private set; } = 0;
+
+        /// <summary>
+        /// Whether Warden fronts every node at once through <c>Backend.Nodes</c>
+        /// (<see cref="WardenHarnessOptions.Balanced"/>).
+        /// </summary>
+        public bool Balanced
+        {
+            get
+            {
+                return _Options.Balanced;
+            }
+        }
 
         /// <summary>
         /// The node Warden fronts.
@@ -219,6 +234,8 @@ namespace Test.Shared.Suites.Warden
         private readonly List<Task> _Runs = new List<Task>();
         private readonly List<CancellationTokenSource> _Stops = new List<CancellationTokenSource>();
         private readonly byte[] _SecretKey;
+        private readonly HashSet<int> _StoppedNodes = new HashSet<int>();
+        private readonly List<MirroredBackendClient> _Mirrors = new List<MirroredBackendClient>();
         private bool _Disposed = false;
 
         private WardenHarness(List<RestTestServer> nodes, WardenHarnessOptions options, WardenSettings settings, int active)
@@ -249,6 +266,7 @@ namespace Test.Shared.Suites.Warden
         {
             WardenHarnessOptions o = options ?? new WardenHarnessOptions();
             if (o.ActiveNode >= o.NodeCount) throw new ArgumentOutOfRangeException(nameof(options), "ActiveNode must name one of the nodes.");
+            if (o.Balanced && o.ActiveNode != 0) throw new ArgumentOutOfRangeException(nameof(options), "ActiveNode does not apply to a balanced harness.");
             List<RestTestServer> nodes = new List<RestTestServer>();
             WardenHarness? harness = null;
             try
@@ -267,7 +285,8 @@ namespace Test.Shared.Suites.Warden
                 }
 
                 WardenSettings settings = NewSettings(o);
-                Point(settings, nodes[o.ActiveNode]);
+                if (o.Balanced) PointAll(settings, nodes);
+                else Point(settings, nodes[o.ActiveNode]);
                 o.Configure?.Invoke(settings);
                 harness = new WardenHarness(nodes, o, settings, o.ActiveNode);
                 harness.Server = await harness.RunAsync(settings, token).ConfigureAwait(false);
@@ -303,8 +322,10 @@ namespace Test.Shared.Suites.Warden
         /// <param name="token">Cancellation token.</param>
         /// <returns>A task.</returns>
         /// <exception cref="ArgumentOutOfRangeException"><paramref name="nodeIndex"/> is not a node.</exception>
+        /// <exception cref="InvalidOperationException">The harness is <see cref="Balanced"/>.</exception>
         public async Task FailOverAsync(int nodeIndex, CancellationToken token)
         {
+            if (Balanced) throw new InvalidOperationException("A balanced harness fronts every node already; stop one with StopNodeAsync.");
             if (nodeIndex < 0 || nodeIndex >= _Nodes.Count) throw new ArgumentOutOfRangeException(nameof(nodeIndex));
             int index = _Servers.IndexOf(Server);
             await StopAsync(index).ConfigureAwait(false);
@@ -323,13 +344,69 @@ namespace Test.Shared.Suites.Warden
         public async Task<WardenSettings> StartReplicaAsync(CancellationToken token)
         {
             WardenSettings settings = NewSettings(_Options);
-            Point(settings, Node);
+            if (Balanced) PointAll(settings, _Nodes);
+            else Point(settings, Node);
             _Options.Configure?.Invoke(settings);
             settings.Database = Settings.Database;
             settings.Auth.TokenEncryptionKey = Settings.Auth.TokenEncryptionKey;
             settings.Auth.SecretEncryptionKey = Settings.Auth.SecretEncryptionKey;
             await RunAsync(settings, token).ConfigureAwait(false);
             return settings;
+        }
+
+        /// <summary>
+        /// The name a node has in Warden's node list when the harness is <see cref="Balanced"/>: <c>node-{index}</c>. It
+        /// is the node's ID in the proxy API and the suffix of its origins (<c>node-rest@node-0</c>).
+        /// </summary>
+        /// <param name="index">Node index.</param>
+        /// <returns>The name.</returns>
+        public static string NodeName(int index)
+        {
+            return "node-" + index.ToString(System.Globalization.CultureInfo.InvariantCulture);
+        }
+
+        /// <summary>
+        /// Stop one node mid-run, as a crash would: its listeners close and it answers nothing. Warden is not told.
+        /// </summary>
+        /// <param name="index">Node index.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>A task.</returns>
+        /// <exception cref="ArgumentOutOfRangeException"><paramref name="index"/> is not a node.</exception>
+        public async Task StopNodeAsync(int index, CancellationToken token)
+        {
+            if (index < 0 || index >= _Nodes.Count) throw new ArgumentOutOfRangeException(nameof(index));
+            token.ThrowIfCancellationRequested();
+            if (!_StoppedNodes.Add(index)) return;
+            await _Nodes[index].DisposeAsync().ConfigureAwait(false);
+        }
+
+        /// <summary>
+        /// How many REST requests one node has recorded in its own request history whose path contains
+        /// <paramref name="pathContains"/>, optionally of one method. Request history is written in the background, so
+        /// a count can lag the request by a moment.
+        /// </summary>
+        /// <param name="index">Node index.</param>
+        /// <param name="method">HTTP method, or null for any.</param>
+        /// <param name="pathContains">Path fragment, for example a backend container name.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>The count.</returns>
+        /// <exception cref="ArgumentOutOfRangeException"><paramref name="index"/> is not a node.</exception>
+        public async Task<long> NodeRequestsAsync(int index, string? method, string pathContains, CancellationToken token)
+        {
+            if (index < 0 || index >= _Nodes.Count) throw new ArgumentOutOfRangeException(nameof(index));
+            string url = _Nodes[index].BaseUrl.TrimEnd('/') + "/v1.0/api/request-history?pageSize=1&pathContains=" + Uri.EscapeDataString(pathContains);
+            if (method != null) url += "&method=" + Uri.EscapeDataString(method);
+            WardenRestReply reply = await HttpAsync(HttpMethod.Get, url, null, null, token).ConfigureAwait(false);
+            if (reply.Status != 200) throw new InvalidOperationException(_Header + "node " + index + " request history answered " + reply.Status + ": " + reply.Body);
+            using (System.Text.Json.JsonDocument doc = System.Text.Json.JsonDocument.Parse(reply.Body))
+            {
+                foreach (System.Text.Json.JsonProperty property in doc.RootElement.EnumerateObject())
+                {
+                    if (String.Equals(property.Name, "TotalCount", StringComparison.OrdinalIgnoreCase)) return property.Value.GetInt64();
+                }
+            }
+
+            throw new InvalidOperationException(_Header + "node " + index + " request history has no total: " + reply.Body);
         }
 
         /// <summary>
@@ -678,17 +755,19 @@ namespace Test.Shared.Suites.Warden
             if (_Disposed) return;
             _Disposed = true;
             for (int i = 0; i < _Servers.Count; i++) await StopAsync(i).ConfigureAwait(false);
-            foreach (RestTestServer node in _Nodes)
+            for (int i = 0; i < _Nodes.Count; i++)
             {
+                if (_StoppedNodes.Contains(i)) continue;
                 try
                 {
-                    await node.DisposeAsync().ConfigureAwait(false);
+                    await _Nodes[i].DisposeAsync().ConfigureAwait(false);
                 }
                 catch (Exception)
                 {
                 }
             }
 
+            foreach (MirroredBackendClient mirror in _Mirrors) mirror.Dispose();
             Http.Dispose();
             await WardenTestDatabase.DropAsync(Settings.Database).ConfigureAwait(false);
         }
@@ -729,6 +808,15 @@ namespace Test.Shared.Suites.Warden
             LoggingModule logging = new LoggingModule();
             logging.Settings.EnableConsole = false;
             WardenServer server = new WardenServer(settings, logging);
+            if (Balanced)
+            {
+                List<string> urls = new List<string>();
+                foreach (RestTestServer node in _Nodes) urls.Add(node.BaseUrl);
+                MirroredBackendClient mirror = new MirroredBackendClient(urls);
+                _Mirrors.Add(mirror);
+                server.ContainerBackend = mirror;
+            }
+
             _Options.BeforeStart?.Invoke(server);
             TaskCompletionSource<bool> started = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
             server.Started += (s, e) => started.TrySetResult(true);
@@ -771,6 +859,19 @@ namespace Test.Shared.Suites.Warden
             if (settings.DataPlane.McpHttp.Enabled) origins.Add(DataPlaneIds.McpHttpOrigin);
             if (settings.DataPlane.McpTcp.Enabled) origins.Add(DataPlaneIds.McpTcpOrigin);
             if (settings.DataPlane.Resp.Enabled) origins.Add(DataPlaneIds.RespOrigin);
+
+            // With a node list, every node's origin of every surface must be healthy, so balancing starts on all nodes.
+            if (settings.Backend.HasNodeList())
+            {
+                List<string> perNode = new List<string>();
+                foreach (string origin in origins)
+                {
+                    foreach (BackendNode node in settings.Backend.Nodes) perNode.Add(DataPlaneIds.NodeOrigin(origin, node.Name));
+                }
+
+                origins = perNode;
+            }
+
             DateTime deadline = DateTime.UtcNow.AddSeconds(30);
             List<string> waiting = new List<string>(origins);
             while (DateTime.UtcNow < deadline)
@@ -779,7 +880,7 @@ namespace Test.Shared.Suites.Warden
                 HashSet<string> healthy = new HashSet<string>(StringComparer.Ordinal);
                 foreach (Switchboard.Core.Models.OriginStatus status in server.DataPlane!.Daemon!.Origins.List())
                 {
-                    if (status.Health.HealthyInstanceCount > 0) healthy.Add(status.Identifier);
+                    if (status.Health.HealthyInstanceCount > 0 || (status.Health.Instances == null && status.Health.IsHealthy)) healthy.Add(status.Identifier);
                 }
 
                 foreach (string origin in origins)
@@ -803,6 +904,27 @@ namespace Test.Shared.Suites.Warden
             if (node.McpHttpPort > 0) settings.Backend.McpHttpPort = node.McpHttpPort;
             if (node.McpTcpPort > 0) settings.Backend.McpTcpPort = node.McpTcpPort;
             if (node.RespPort > 0) settings.Backend.RespPort = node.RespPort;
+        }
+
+        private static void PointAll(WardenSettings settings, List<RestTestServer> nodes)
+        {
+            List<BackendNode> list = new List<BackendNode>();
+            for (int i = 0; i < nodes.Count; i++)
+            {
+                RestTestServer node = nodes[i];
+                BackendNode entry = new BackendNode();
+                entry.Name = NodeName(i);
+                entry.Hostname = "127.0.0.1";
+                entry.RestPort = new Uri(node.BaseUrl).Port;
+                if (node.S3ServiceUrl != null) entry.S3Port = new Uri(node.S3ServiceUrl).Port;
+                if (node.WsPort > 0) entry.WebsocketsPort = node.WsPort;
+                if (node.McpHttpPort > 0) entry.McpHttpPort = node.McpHttpPort;
+                if (node.McpTcpPort > 0) entry.McpTcpPort = node.McpTcpPort;
+                if (node.RespPort > 0) entry.RespPort = node.RespPort;
+                list.Add(entry);
+            }
+
+            settings.Backend.Nodes = list;
         }
 
         private static WardenSettings NewSettings(WardenHarnessOptions options)
