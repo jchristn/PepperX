@@ -137,6 +137,13 @@ namespace Test.Shared.Suites.Warden
                     await s3a.CopyObjectAsync(new CopyObjectRequest { SourceBucket = "images", SourceKey = "hello.txt", DestinationBucket = "images", DestinationKey = "copy.txt" }, ct).ConfigureAwait(false);
                     await s3a.CopyObjectAsync(new CopyObjectRequest { SourceBucket = "images", SourceKey = "hello.txt", DestinationBucket = "archive", DestinationKey = "hello.txt" }, ct).ConfigureAwait(false);
                     Check.Equal("hello from tenant a", await ReadAsync(s3a, "archive", "hello.txt", ct).ConfigureAwait(false), "cross-bucket copy");
+
+                    // Copy with a replaced metadata set: the request has no body, so its Content-Type reaches the node only
+                    // because Switchboard 7.2.2 forwards content headers on body-less requests (SB-10).
+                    await s3a.CopyObjectAsync(new CopyObjectRequest { SourceBucket = "images", SourceKey = "hello.txt", DestinationBucket = "archive", DestinationKey = "typed.txt", MetadataDirective = S3MetadataDirective.REPLACE, ContentType = "application/x-warden-test" }, ct).ConfigureAwait(false);
+                    GetObjectMetadataResponse typed = await s3a.GetObjectMetadataAsync("archive", "typed.txt", ct).ConfigureAwait(false);
+                    Check.Equal("application/x-warden-test", typed.Headers.ContentType, "CopyObject with MetadataDirective REPLACE keeps the new Content-Type");
+                    await s3a.DeleteObjectAsync("archive", "typed.txt", ct).ConfigureAwait(false);
                     await ExpectErrorAsync(() => s3a.CopyObjectAsync(new CopyObjectRequest { SourceBucket = "nothere", SourceKey = "x", DestinationBucket = "images", DestinationKey = "y" }, ct), 404, "NoSuchBucket", "copy from a missing bucket").ConfigureAwait(false);
 
                     // Multipart: results carry frontend names.
