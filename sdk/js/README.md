@@ -581,9 +581,10 @@ on the management port only). `auth` and `apiKey` are mutually exclusive.
 ```ts
 import { WardenManagementClient } from '@joelchristner/pepperx-sdk';
 
-// The bootstrap administrator: no tenantId. Token routes go to the management URL.
+// The bootstrap administrator: no tenantId. Token routes go to the management URL. admin@pepperx / password
+// are Warden's public development defaults: change the password in production.
 const warden = new WardenManagementClient('http://127.0.0.1:9000', {
-  auth: { email: 'admin@pepperx.warden', password },
+  auth: { email: 'admin@pepperx', password: 'password' },
 });
 // Or: new WardenManagementClient('http://127.0.0.1:9000', { apiKey: process.env.WARDEN_ADMIN_KEY });
 

@@ -333,10 +333,12 @@ The settings that matter most can come from the environment:
 | `PEPPERX_WARDEN_DB_TYPE`, `_DB_SERVER`, `_DB_PORT`, `_DB_DATABASE`, `_DB_USERNAME`, `_DB_PASSWORD` | Warden's own database: SQLite, MySQL, PostgreSQL, or SQL Server. Use a server database for more than one replica |
 | `PEPPERX_WARDEN_NODE_HOSTNAME` | The PepperX nodes, by a host name that resolves to every node (`node` by default) |
 | `PEPPERX_WARDEN_OTLP_ENDPOINT` | OTLP collector for metrics and traces |
-| `PEPPERX_WARDEN_BOOTSTRAP_EMAIL`, `PEPPERX_WARDEN_BOOTSTRAP_PASSWORD` | The first administrator, created on first start |
+| `PEPPERX_WARDEN_BOOTSTRAP_EMAIL`, `PEPPERX_WARDEN_BOOTSTRAP_PASSWORD` | The first administrator, created on first start (default `admin@pepperx` / `password`) |
 
-Without a bootstrap password, Warden generates one on first start and writes it to `/app/data/bootstrap-admin.txt`;
-the log says where and never prints it. Passwords and secret keys are refused over plain HTTP unless
+The default administrator is `admin@pepperx` with password `password`, public development defaults that must be
+changed in production; Warden logs a warning when it creates the administrator with them. With
+`PEPPERX_WARDEN_BOOTSTRAP_PASSWORD` set to an empty value, Warden instead generates a password on first start and
+writes it to `/app/data/bootstrap-admin.txt`; the log says where and never prints it. Passwords and secret keys are refused over plain HTTP unless
 `security.allowSecretsWithoutTls` is set, so put TLS in front or keep the network private.
 
 `jchristn77/pepperx-warden-dashboard` serves the Warden dashboard. It reads `WARDEN_MANAGEMENT_URL` and

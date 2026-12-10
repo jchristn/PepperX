@@ -148,8 +148,8 @@ set their own auth.
 |---|---|---|
 | `baseUrl` | `http://127.0.0.1:9000` | Warden's management port |
 | `restUrl` | `http://127.0.0.1:8000` | Warden's REST data port |
-| `adminEmail` | `admin@pepperx.warden` | The bootstrap administrator |
-| `adminPassword` | *(empty)* | From `data/bootstrap-admin.txt` or `PEPPERX_WARDEN_BOOTSTRAP_PASSWORD` |
+| `adminEmail` | `admin@pepperx` | The bootstrap administrator (Warden's default) |
+| `adminPassword` | `password` | Warden's default bootstrap password; change it to match a server where it was changed or set with `PEPPERX_WARDEN_BOOTSTRAP_PASSWORD` |
 | `adminApiKey` | *(empty)* | One of `auth.adminApiKeys`; the API key requests need it |
 | `allowRestart` | `false` | `true` lets **Nuke and cleanup > Restart Warden** run; otherwise it is skipped |
 

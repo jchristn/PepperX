@@ -586,8 +586,9 @@ its token routes on the management port, or an admin API key (`x-api-key`, manag
 ```python
 from pepperx import WardenManagementClient
 
-# The bootstrap administrator signs in without a tenant.
-warden = WardenManagementClient("http://127.0.0.1:9000", auth={"email": "admin@pepperx.warden", "password": password})
+# The bootstrap administrator signs in without a tenant. admin@pepperx / password are Warden's public
+# development defaults: change the password in production.
+warden = WardenManagementClient("http://127.0.0.1:9000", auth={"email": "admin@pepperx", "password": "password"})
 
 # Or an admin API key from Warden's settings (not together with auth).
 warden = WardenManagementClient("http://127.0.0.1:9000", api_key=admin_key)

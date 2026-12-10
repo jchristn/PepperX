@@ -627,7 +627,8 @@ accepted on the management port only). Session tokens are issued against the man
 ```csharp
 using PepperX.Sdk.Warden;
 
-using (WardenManagementClient warden = new WardenManagementClient("http://127.0.0.1:9000", PepperXAuthOptions.FromLogin("admin@pepperx.warden", password)))
+// Warden's bootstrap administrator defaults: public development values, change the password in production.
+using (WardenManagementClient warden = new WardenManagementClient("http://127.0.0.1:9000", PepperXAuthOptions.FromLogin("admin@pepperx", "password")))
 {
     WardenHealth health = await warden.HealthAsync();      // no credentials needed; ReadyAsync returns its body on 503 too
     TokenDetails me = await warden.WhoAmIAsync();          // PrincipalType, IsAdmin, IsTenantAdmin, roles, permissions
