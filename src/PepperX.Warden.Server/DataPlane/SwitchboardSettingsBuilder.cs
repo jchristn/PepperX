@@ -167,6 +167,10 @@ namespace PepperX.Warden.Server.DataPlane
             {
                 origin.HealthCheckUrl = PepperX.Warden.Core.Constants.NodeHealthPath;
                 origin.HealthCheckIntervalMs = backend.HealthCheckIntervalMs;
+
+                // A probe timeout longer than the interval draws Switchboard's HealthCheckTimeoutExceedsInterval
+                // warning (checks of one target never overlap, so a slow probe would only delay the next one).
+                origin.HealthCheckRules.TimeoutMs = Math.Min(origin.HealthCheckRules.TimeoutMs, backend.HealthCheckIntervalMs);
             }
 
             if (type == OriginTypeEnum.Http) origin.MaxParallelRequests = backend.MaxParallelRequests;
