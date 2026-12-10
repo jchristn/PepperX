@@ -93,7 +93,7 @@ export const NAV_GROUPS = [
     items: [
       { id: 'requests', path: 'requests', Icon: HistoryIcon, requires: 'any', status: 'built' },
       { id: 'analytics', path: 'analytics', Icon: AnalyticsIcon, requires: { resource: 'Analytics', operation: 'Read' }, status: 'built' },
-      { id: 'capacity', path: 'capacity', Icon: CapacityIcon, requires: GLOBAL_ADMIN, status: 'later', planItem: 'W16.6' },
+      { id: 'capacity', path: 'capacity', Icon: CapacityIcon, requires: { resource: 'Container', operation: 'Read' }, status: 'built' },
       { id: 'explorer', path: 'explorer', Icon: ExplorerIcon, requires: 'any', status: 'built' },
     ],
   },

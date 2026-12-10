@@ -896,5 +896,20 @@
   "analytics": {
     "tenantNote": "Analytics for this tenant's containers only. Warden asks the node for the containers you can read analytics for, so no other tenant's traffic is counted. The node keeps per-container figures by protocol, not by operation or status, so charts that need those answer with the node's explanation. Node-wide views (connections, uploads, capacity, inventory, keyspace, and the node's request history) are for system administrators.",
     "systemNote": "Traffic, latency, error, and hotspot views show the tenant chosen in the topbar, narrowed by Warden as for its own users. Connections, uploads, capacity, inventory, keyspace, and request history are the node's own views and cover every tenant, with containers named by their backend names."
+  },
+  "nodePages": {
+    "answeredBy": "{{name}} {{version}} in {{mode}} mode, through the Warden data plane at {{url}}."
+  },
+  "capacity": {
+    "nodeNote": "These figures are the whole node's, across every tenant, and name containers by their backend (wx-) names. The Tenant view shows what Warden counts for the tenant chosen in the topbar.",
+    "tenantSubtitle": "What Warden can count for {{tenant}}: its containers and the objects in each.",
+    "objectsIncomplete": "Counted only up to {{count}} containers, or a count failed",
+    "noTenantBytes": "Not reported per tenant",
+    "byContainerHelp": "Object counts come from the data plane, one container at a time. The node reports sizes only for the whole node, so sizes show -.",
+    "containersLimited": "Showing {{shown}} of {{total}} containers.",
+    "views": {
+      "node": "Node",
+      "tenant": "Tenant"
+    }
   }
 }

@@ -896,5 +896,20 @@
   "analytics": {
     "tenantNote": "仅此租户容器的分析。Warden 只向节点请求您可以读取分析的容器，因此不会统计其他租户的流量。节点按协议而不是按操作或状态保存每个容器的数据，需要这些数据的图表会显示节点的说明。节点范围的视图（连接、上传、容量、清单、键空间以及节点的请求历史）仅供系统管理员使用。",
     "systemNote": "流量、延迟、错误和热点视图显示顶栏中选择的租户，由 Warden 像对待其自己的用户一样进行限定。连接、上传、容量、清单、键空间和请求历史是节点自身的视图，涵盖所有租户，容器以后端名称显示。"
+  },
+  "nodePages": {
+    "answeredBy": "{{name}} {{version}}，{{mode}} 模式，经由 {{url}} 上的 Warden 数据平面。"
+  },
+  "capacity": {
+    "nodeNote": "这些数据是整个节点、所有租户的数据，容器以后端名称（wx-）显示。“租户”视图显示 Warden 为顶栏中所选租户统计的数据。",
+    "tenantSubtitle": "Warden 能为 {{tenant}} 统计的内容：其容器以及每个容器中的对象。",
+    "objectsIncomplete": "最多只统计 {{count}} 个容器，或某次统计失败",
+    "noTenantBytes": "不按租户报告",
+    "byContainerHelp": "对象数来自数据平面，逐个容器统计。节点只报告整个节点的大小，因此大小显示为 -。",
+    "containersLimited": "显示 {{total}} 个容器中的 {{shown}} 个。",
+    "views": {
+      "node": "节点",
+      "tenant": "租户"
+    }
   }
 }

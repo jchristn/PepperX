@@ -896,5 +896,20 @@
   "analytics": {
     "tenantNote": "Analíticas solo de los contenedores de este inquilino. Warden pide al nodo los contenedores cuyas analíticas puede leer, así que no se cuenta el tráfico de ningún otro inquilino. El nodo guarda las cifras por contenedor por protocolo, no por operación ni estado, de modo que los gráficos que los necesitan muestran la explicación del nodo. Las vistas de todo el nodo (conexiones, cargas, capacidad, inventario, espacio de claves y el historial de solicitudes del nodo) son para administradores del sistema.",
     "systemNote": "Las vistas de tráfico, latencia, errores y puntos calientes muestran el inquilino elegido en la barra superior, acotado por Warden igual que para sus propios usuarios. Conexiones, cargas, capacidad, inventario, espacio de claves e historial de solicitudes son vistas del propio nodo y abarcan todos los inquilinos, con los contenedores nombrados por su nombre de backend."
+  },
+  "nodePages": {
+    "answeredBy": "{{name}} {{version}} en modo {{mode}}, a través del plano de datos de Warden en {{url}}."
+  },
+  "capacity": {
+    "nodeNote": "Estas cifras son de todo el nodo, de todos los inquilinos, y nombran los contenedores por su nombre de backend (wx-). La vista Inquilino muestra lo que Warden cuenta para el inquilino elegido en la barra superior.",
+    "tenantSubtitle": "Lo que Warden puede contar para {{tenant}}: sus contenedores y los objetos de cada uno.",
+    "objectsIncomplete": "Contado solo hasta {{count}} contenedores, o falló un recuento",
+    "noTenantBytes": "No se informa por inquilino",
+    "byContainerHelp": "Los recuentos de objetos vienen del plano de datos, contenedor a contenedor. El nodo solo informa tamaños de todo el nodo, así que los tamaños muestran -.",
+    "containersLimited": "Se muestran {{shown}} de {{total}} contenedores.",
+    "views": {
+      "node": "Nodo",
+      "tenant": "Inquilino"
+    }
   }
 }
