@@ -3,6 +3,7 @@ namespace Test.Shared.Suites.Warden
     using System;
     using System.Collections.Generic;
     using System.Net.Http;
+    using System.Net.Sockets;
     using System.Text;
     using System.Threading;
     using System.Threading.Tasks;
@@ -47,7 +48,8 @@ namespace Test.Shared.Suites.Warden
                     new TestCaseDescriptor("WardenResp", "TenantNukeAndDeactivate", "Nuking or deactivating a tenant through the management API closes its open connections; other tenants stay open", _ => TenantNukeAndDeactivateAsync()),
                     new TestCaseDescriptor("WardenResp", "StackExchangeRedis", "StackExchange.Redis works through Warden", _ => StackExchangeAsync()),
                     new TestCaseDescriptor("WardenResp", "Namespace", "Containers come from the namespace (W7): tenants isolated by name, SELECT n creates resp<n> for creators only", _ => NamespaceAsync()),
-                    new TestCaseDescriptor("WardenResp", "CrossDatabase", "MOVE, COPY ... DB, SWAPDB, and FLUSHALL cannot reach another container", _ => CrossDatabaseAsync())
+                    new TestCaseDescriptor("WardenResp", "CrossDatabase", "MOVE, COPY ... DB, SWAPDB, and FLUSHALL cannot reach another container", _ => CrossDatabaseAsync()),
+                    new TestCaseDescriptor("WardenResp", "AllocationBudget", "Pipelined GET and SET through Warden allocate no more per command than the parser's share (W12.8)", _ => AllocationBudgetAsync())
                 });
         }
 
@@ -550,6 +552,99 @@ namespace Test.Shared.Suites.Warden
                     Check.Equal("+OK\r\n", await node.CommandAsync("SELECT", "1").ConfigureAwait(false), "node SELECT 1");
                     Check.Equal(":0\r\n", await node.CommandAsync("EXISTS", "k").ConfigureAwait(false), "nothing reached the node's global database 1");
                 }
+            }
+        }
+
+        private static async Task AllocationBudgetAsync()
+        {
+            // W12.8: the hot path (parse, classify, the cached authorization check, relay) allocates nothing per command
+            // beyond the parser's argument list. Measured as the process-wide bytes allocated per command through Warden
+            // minus the same commands sent straight to the node, both in this process, pipelined so that the per-read
+            // cost of the sockets is shared. The parser's share is about 150 bytes for GET and 210 for SET; the budget
+            // leaves room for background work (health checks) running during the measurement.
+            const int budget = 512;
+            await using (WardenRespFixture f = await WardenRespFixture.StartAsync().ConfigureAwait(false))
+            {
+                Tenant tenant = await f.TenantAsync("Alloc").ConfigureAwait(false);
+                User user = await f.UserAsync(tenant.Id, "alloc@example.com", BuiltInRoles.Editor).ConfigureAwait(false);
+                string token = await f.TokenAsync(tenant.Id, user.Email).ConfigureAwait(false);
+                byte[] set = RespCommand("SET", "alloc:key", new string('v', 32));
+                byte[] get = RespCommand("GET", "alloc:key");
+                int setReply = 5;
+                int getReply = 39;
+
+                using (Socket warden = await AllocationSocketAsync(f.Port, new[] { RespCommand("AUTH", token), RespCommand("SELECT", "0") }).ConfigureAwait(false))
+                using (Socket node = await AllocationSocketAsync(f.Node.RespPort, new[] { RespCommand("PEPPERX.SELECT", FakeRespContainerResolver.Backend(tenant.Id, "resp0")) }).ConfigureAwait(false))
+                {
+                    double directSet = await AllocatedPerCommandAsync(node, set, setReply).ConfigureAwait(false);
+                    double wardenSet = await AllocatedPerCommandAsync(warden, set, setReply).ConfigureAwait(false);
+                    double directGet = await AllocatedPerCommandAsync(node, get, getReply).ConfigureAwait(false);
+                    double wardenGet = await AllocatedPerCommandAsync(warden, get, getReply).ConfigureAwait(false);
+                    Check.True(wardenSet - directSet < budget, "SET: Warden adds " + (wardenSet - directSet).ToString("F0") + " bytes per command (budget " + budget + ")");
+                    Check.True(wardenGet - directGet < budget, "GET: Warden adds " + (wardenGet - directGet).ToString("F0") + " bytes per command (budget " + budget + ")");
+                }
+            }
+        }
+
+        private static byte[] RespCommand(params string[] parts)
+        {
+            StringBuilder sb = new StringBuilder();
+            sb.Append('*').Append(parts.Length).Append("\r\n");
+            foreach (string part in parts) sb.Append('$').Append(Encoding.UTF8.GetByteCount(part)).Append("\r\n").Append(part).Append("\r\n");
+            return Encoding.UTF8.GetBytes(sb.ToString());
+        }
+
+        private static async Task<Socket> AllocationSocketAsync(int port, byte[][] setup)
+        {
+            Socket socket = new Socket(AddressFamily.InterNetwork, SocketType.Stream, ProtocolType.Tcp);
+            socket.NoDelay = true;
+            await socket.ConnectAsync("127.0.0.1", port).ConfigureAwait(false);
+            byte[] buffer = new byte[4096];
+            foreach (byte[] command in setup)
+            {
+                await socket.SendAsync(command, SocketFlags.None).ConfigureAwait(false);
+                int read = await socket.ReceiveAsync(buffer, SocketFlags.None).ConfigureAwait(false);
+                string reply = Encoding.ASCII.GetString(buffer, 0, read);
+                if (!reply.StartsWith("+OK", StringComparison.Ordinal))
+                {
+                    socket.Dispose();
+                    throw new Exception("Assertion failed: setup answered " + reply);
+                }
+            }
+
+            return socket;
+        }
+
+        private static async Task<double> AllocatedPerCommandAsync(Socket socket, byte[] command, int replyBytes)
+        {
+            const int pipeline = 100;
+            const int commands = 20000;
+            byte[] batch = new byte[command.Length * pipeline];
+            for (int i = 0; i < pipeline; i++) Buffer.BlockCopy(command, 0, batch, i * command.Length, command.Length);
+            byte[] replies = new byte[replyBytes * pipeline * 2];
+            await PipelineAsync(socket, batch, replies, 5000 / pipeline, replyBytes * pipeline).ConfigureAwait(false);
+            GC.Collect();
+            GC.WaitForPendingFinalizers();
+            long before = GC.GetTotalAllocatedBytes(true);
+            await PipelineAsync(socket, batch, replies, commands / pipeline, replyBytes * pipeline).ConfigureAwait(false);
+            long after = GC.GetTotalAllocatedBytes(true);
+            return (after - before) / (double)commands;
+        }
+
+        private static async Task PipelineAsync(Socket socket, byte[] batch, byte[] replies, int rounds, int replyBytes)
+        {
+            for (int round = 0; round < rounds; round++)
+            {
+                await socket.SendAsync(batch, SocketFlags.None).ConfigureAwait(false);
+                int received = 0;
+                while (received < replyBytes)
+                {
+                    int read = await socket.ReceiveAsync(replies, SocketFlags.None).ConfigureAwait(false);
+                    if (read == 0) throw new Exception("Assertion failed: the connection closed after " + received + " of " + replyBytes + " reply bytes");
+                    received += read;
+                }
+
+                if (received != replyBytes) throw new Exception("Assertion failed: " + received + " reply bytes, expected " + replyBytes);
             }
         }
 
