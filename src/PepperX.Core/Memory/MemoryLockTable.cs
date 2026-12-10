@@ -159,6 +159,30 @@ namespace PepperX.Core.Memory
         }
 
         /// <summary>
+        /// Wait for a stripe exclusively, or have its holder run <paramref name="work"/> for the caller (see
+        /// <see cref="MemoryStripeLock.WaitWorkAsync"/>).
+        /// </summary>
+        /// <param name="stripe">Stripe index.</param>
+        /// <param name="work">The caller's critical section.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>True when the caller holds the stripe; false when the holder ran the work.</returns>
+        internal Task<bool> WaitWorkAsync(int stripe, MemoryStripeWork work, CancellationToken token = default)
+        {
+            return _Stripes[stripe].WaitWorkAsync(work, token);
+        }
+
+        /// <summary>
+        /// Release a stripe held exclusively after running the queued work of up to <paramref name="budget"/> writers
+        /// (see <see cref="MemoryStripeLock.ReleaseRunningWork"/>).
+        /// </summary>
+        /// <param name="stripe">Stripe index.</param>
+        /// <param name="budget">Most work items to run.</param>
+        internal void ReleaseRunningWork(int stripe, int budget)
+        {
+            _Stripes[stripe].ReleaseRunningWork(budget);
+        }
+
+        /// <summary>
         /// Release a stripe held shared.
         /// </summary>
         /// <param name="stripe">Stripe index.</param>

@@ -4,7 +4,9 @@ namespace PepperX.Core.Analytics
 
     /// <summary>
     /// A recorder container accumulator: one container and protocol, holding a count, an error count, bytes in
-    /// and out, and a total-time histogram. Smaller than a series and not striped. Resolved through
+    /// and out, and a total-time histogram. Striped by processor like a series (one status class rather than
+    /// three), with each stripe allocated the first time it is recorded on, because every request of a busy
+    /// container lands here from every core. Resolved through
     /// <see cref="AnalyticsRecorder.GetContainer(string, AnalyticsProtocolEnum)"/> (RESP caches it per connection) and valid for the life of its
     /// recorder.
     /// </summary>
@@ -31,32 +33,31 @@ namespace PepperX.Core.Analytics
 
         #region Internal-Members
 
-        internal const int CountCell = 0;
-        internal const int ErrorCell = 1;
-        internal const int BytesInCell = 2;
-        internal const int BytesOutCell = 3;
-        internal const int TotalSumCell = 4;
-        internal const int TotalMaxCell = 5;
-        internal const int ServerErrorCell = 6;
-        internal const int TotalCells = 7;
+        /// <summary>
+        /// Per-processor stripes, null until first recorded on.
+        /// </summary>
+        internal readonly AnalyticsContainerStripe?[] Stripes;
 
         /// <summary>
-        /// Estimated heap bytes of one accumulator, excluding the container id string.
+        /// Estimated heap bytes of one accumulator before any stripe is allocated, excluding the container id string.
         /// </summary>
-        internal const long EstimatedBytes = 48 + (24 + 8L * TotalCells) + (24 + 4L * AnalyticsHistogram.Buckets) + 64;
-
-        internal readonly long[] Totals = new long[TotalCells];
-        internal readonly int[] TotalBuckets = new int[AnalyticsHistogram.Buckets];
+        /// <param name="stripes">Stripe count.</param>
+        /// <returns>Bytes.</returns>
+        internal static long BaseBytes(int stripes)
+        {
+            return 48 + (24 + 8L * stripes) + 64;
+        }
 
         #endregion
 
         #region Constructors-and-Factories
 
-        internal AnalyticsContainerHandle(string containerId, AnalyticsProtocolEnum protocol, bool isOverflow)
+        internal AnalyticsContainerHandle(string containerId, AnalyticsProtocolEnum protocol, bool isOverflow, int stripes)
         {
             ContainerId = containerId;
             Protocol = protocol;
             IsOverflow = isOverflow;
+            Stripes = new AnalyticsContainerStripe?[stripes];
         }
 
         #endregion

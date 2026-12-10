@@ -1,11 +1,14 @@
 namespace PepperX.Core.Memory
 {
     using System.Threading;
+    using PepperX.Core.Helpers;
 
     /// <summary>
     /// Memory-mode counters in the shape of Redis <c>INFO stats</c>: evictions, expirations, OOM refusals, and
     /// keyspace hits and misses. Every counter is updated atomically; <see cref="Reset"/> is
-    /// <c>CONFIG RESETSTAT</c>. This type is thread-safe.
+    /// <c>CONFIG RESETSTAT</c>. Hits and misses, counted on every read from every core, are
+    /// <see cref="StripedCounter"/>s, so a read does not write a cache line every core shares. This type is
+    /// thread-safe.
     /// </summary>
     public sealed class MemoryStatistics
     {
@@ -95,7 +98,7 @@ namespace PepperX.Core.Memory
         {
             get
             {
-                return Interlocked.Read(ref _KeyspaceHits);
+                return _KeyspaceHits.Value;
             }
         }
 
@@ -106,7 +109,7 @@ namespace PepperX.Core.Memory
         {
             get
             {
-                return Interlocked.Read(ref _KeyspaceMisses);
+                return _KeyspaceMisses.Value;
             }
         }
 
@@ -121,8 +124,8 @@ namespace PepperX.Core.Memory
         private long _OomRejections = 0;
         private long _EvictionPasses = 0;
         private long _ActiveExpiryPasses = 0;
-        private long _KeyspaceHits = 0;
-        private long _KeyspaceMisses = 0;
+        private readonly StripedCounter _KeyspaceHits = new StripedCounter();
+        private readonly StripedCounter _KeyspaceMisses = new StripedCounter();
 
         #endregion
 
@@ -196,8 +199,8 @@ namespace PepperX.Core.Memory
         /// <param name="hit">Whether the key was found.</param>
         public void RecordLookup(bool hit)
         {
-            if (hit) Interlocked.Increment(ref _KeyspaceHits);
-            else Interlocked.Increment(ref _KeyspaceMisses);
+            if (hit) _KeyspaceHits.Increment();
+            else _KeyspaceMisses.Increment();
         }
 
         /// <summary>
@@ -212,8 +215,8 @@ namespace PepperX.Core.Memory
             Interlocked.Exchange(ref _OomRejections, 0);
             Interlocked.Exchange(ref _EvictionPasses, 0);
             Interlocked.Exchange(ref _ActiveExpiryPasses, 0);
-            Interlocked.Exchange(ref _KeyspaceHits, 0);
-            Interlocked.Exchange(ref _KeyspaceMisses, 0);
+            _KeyspaceHits.Drain();
+            _KeyspaceMisses.Drain();
         }
 
         #endregion

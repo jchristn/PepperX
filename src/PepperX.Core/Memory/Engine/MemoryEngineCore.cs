@@ -89,6 +89,10 @@ namespace PepperX.Core.Memory.Engine
 
         private static readonly MemoryKeyLock _NoLock = new MemoryKeyLock(null, null, -1, false);
 
+        // Most queued writes a holder of a contended stripe runs for others before it releases the stripe: bounds the
+        // delay of the holder's own reply and lets the lock move to another thread now and then.
+        private const int _CombineBudget = 32;
+
         #endregion
 
         #region Constructors-and-Factories
@@ -261,6 +265,44 @@ namespace PepperX.Core.Memory.Engine
 
             if (wait.IsCompletedSuccessfully) return new ValueTask<MemoryKeyLock>(new MemoryKeyLock(container, Store, stripe, true));
             return LockKeyWaitAsync(container, stripe, wait);
+        }
+
+        /// <summary>
+        /// Run a short, synchronous single-key write with the container gate's read side and the key's stripe held
+        /// exclusively, creating the container when missing. When the stripe is contended, the write is queued with
+        /// its body and the stripe's holder may run it before releasing (flat combining, <see cref="MemoryStripeWork"/>),
+        /// so the writes of one hot key run back to back instead of handing the stripe to a new thread for each. The
+        /// holder of the stripe runs up to <c>32</c> queued writes before releasing it. In a transaction the body runs
+        /// directly, as every lock is already held. Allocation-free when uncontended.
+        /// </summary>
+        /// <typeparam name="TState">State passed to the body.</typeparam>
+        /// <typeparam name="TResult">Result of the body.</typeparam>
+        /// <param name="context">Context.</param>
+        /// <param name="key">Key.</param>
+        /// <param name="state">State passed to the body (the request).</param>
+        /// <param name="body">Critical section: synchronous, short, and independent of the thread it runs on; it must not
+        /// take other stripes or wait.</param>
+        /// <param name="token">Cancellation token; a write canceled while queued does not run.</param>
+        /// <returns>The body's result.</returns>
+        internal ValueTask<TResult> RunKeyWriteAsync<TState, TResult>(DataTypeContext context, string key, TState state, Func<MemoryContainer, TState, TResult> body, CancellationToken token)
+        {
+            MemoryContainer container = EnsureContainer(context.Container);
+            if (InTransaction) return new ValueTask<TResult>(body(container, state));
+
+            ValueTask gate = container.Gate.EnterReadAsync(token);
+            if (!gate.IsCompletedSuccessfully) return RunKeyWriteSlowAsync(container, key, state, body, gate, token);
+            gate.GetAwaiter().GetResult();
+
+            int stripe = Store.Locks.GetStripe(container.Id, key);
+            if (!Store.Locks.TryWait(stripe)) return RunKeyWriteWaitAsync(container, stripe, state, body, token);
+            try
+            {
+                return new ValueTask<TResult>(RunKeyWriteHeld(container, stripe, state, body));
+            }
+            finally
+            {
+                container.Gate.ExitRead();
+            }
         }
 
         /// <summary>
@@ -1259,6 +1301,51 @@ namespace PepperX.Core.Memory.Engine
             }
 
             return new MemoryKeyLock(container, Store, stripe, true, false);
+        }
+
+        private TResult RunKeyWriteHeld<TState, TResult>(MemoryContainer container, int stripe, TState state, Func<MemoryContainer, TState, TResult> body)
+        {
+            // The caller holds the stripe exclusively; it runs queued writes of others before releasing, even when its
+            // own body throws.
+            try
+            {
+                return body(container, state);
+            }
+            finally
+            {
+                Store.Locks.ReleaseRunningWork(stripe, _CombineBudget);
+            }
+        }
+
+        private async ValueTask<TResult> RunKeyWriteSlowAsync<TState, TResult>(MemoryContainer container, string key, TState state, Func<MemoryContainer, TState, TResult> body, ValueTask gate, CancellationToken token)
+        {
+            await gate.ConfigureAwait(false);
+            int stripe = Store.Locks.GetStripe(container.Id, key);
+            if (!Store.Locks.TryWait(stripe)) return await RunKeyWriteWaitAsync(container, stripe, state, body, token).ConfigureAwait(false);
+            try
+            {
+                return RunKeyWriteHeld(container, stripe, state, body);
+            }
+            finally
+            {
+                container.Gate.ExitRead();
+            }
+        }
+
+        private async ValueTask<TResult> RunKeyWriteWaitAsync<TState, TResult>(MemoryContainer container, int stripe, TState state, Func<MemoryContainer, TState, TResult> body, CancellationToken token)
+        {
+            // The caller holds the gate's read side and releases it however the wait ends.
+            try
+            {
+                MemoryKeyWork<TState, TResult> work = new MemoryKeyWork<TState, TResult>(container, state, body);
+                bool held = await Store.Locks.WaitWorkAsync(stripe, work, token).ConfigureAwait(false);
+                if (held) return RunKeyWriteHeld(container, stripe, state, body);
+                return work.GetResult();
+            }
+            finally
+            {
+                container.Gate.ExitRead();
+            }
         }
 
         private async ValueTask<MemoryKeyLock> LockKeyWaitAsync(MemoryContainer container, int stripe, Task wait)
