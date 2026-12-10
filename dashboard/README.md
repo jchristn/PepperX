@@ -7,7 +7,7 @@ history, and an API explorer. Version 0.2.0, alpha.
 
 ```bash
 npm install
-npm run dev      # http://localhost:3000
+npm run dev      # http://127.0.0.1:3000
 ```
 
 The dashboard is a static single-page app. It talks to a node directly from the browser and has no
@@ -74,6 +74,11 @@ binds the active locale so components do not have to thread it through.
 **Tables use `TableFrame`.** It composes the pagination strip, optional bulk-action bar, and table so
 paging behaves identically everywhere. `DataTable` alone is for inline card tables with no paging.
 
+**Multi-delete.** Tables of deletable records (containers, objects, multipart uploads, backups, request
+history) have a checkbox column with a select-all for the page, a bar with the count, "Delete selected",
+and "Clear selection", a confirmation that names the count, and a list of the rows that could not be
+deleted and why (they stay selected).
+
 **Related pages are tabs, not sidebar entries.** The sidebar has five entries: Home, Data, Analytics,
 API Explorer, and Node. Data (`/data/<tab>`) holds Containers, Objects, Uploads, Search, Query, and
 Backups; Node (`/node/<tab>`) holds Capacity, Connect, and Settings. Each tab is a link with its own
@@ -100,9 +105,11 @@ techniques it relies on:
 Axis labels are thinned by measuring a real rendered label rather than guessing a character count,
 because label width varies widely across locales.
 
-The last hour / day / week / month control is `components/TimeRangeControl.jsx`, an `aria-pressed`
-button group inside `role="group"`. `ActivityChart` renders it by default (`showRangeControl`), so Home
-is unchanged; the Analytics page turns it off and puts one control in its toolbar instead.
+The range control is `components/TimeRangeControl.jsx`, an `aria-pressed` button group inside
+`role="group"`: last hour, day, week, or month everywhere, and "Last 90 days" on Analytics.
+`ActivityChart` renders it by default (`showRangeControl`), so Home keeps the four presets (a node keeps
+30 days of request history by default); the Analytics page turns it off and puts one control in its
+toolbar instead.
 
 ---
 
@@ -111,7 +118,8 @@ is unchanged; the Analytics page turns it off and puts one control in its toolba
 The Analytics page, `/analytics/:tab` (`views/AnalyticsView.jsx`) in the Observability group of the
 sidebar, charts the node's built-in analytics: requests, errors, latency (time to first byte and
 total), throughput, connections, capacity, keyspace counters, and hot spots, over the last hour, day,
-week, or month. It reads only the rollups of Phase M25 from `GET /v1.0/admin/analytics/{series,
+week, month, or 90 days. The node's `range` stops at `month`, so "Last 90 days" is sent as `fromUtc`,
+`toUtc`, and `bucketMinutes=360` (the six-hour tier keeps 90 days). It reads only the rollups of Phase M25 from `GET /v1.0/admin/analytics/{series,
 breakdown,histogram,gauges,live,slow-requests,top-keys,catalog}` through `ApiClient.analytics*()`
 methods, one per route, with the field names of the M25.6 contract; the catalog fills the filters.
 What the numbers mean, per protocol, is in [`ANALYTICS.md`](../docs/ANALYTICS.md).
@@ -147,6 +155,12 @@ toolbar filter. Gauges take only `container` (where the gauge has a container di
 narrow says so in a note ("Not narrowed by Protocol: ..."). Connection gauges carry a protocol
 dimension, so the Connections view narrows them to the chosen protocols itself. Hide 404 on Error rates
 sends `excludeStatus=404`, so chart, tiles, and table agree.
+
+**Not kept per container.** With the container filter set, the charts that need figures the node keeps
+node-wide only (RESP command families, the "by API" tables, the size and first-byte histograms, the
+status code, error kind, and client tables, and the "hide 404" toggle) say "Not kept per container"
+without asking the node, and every other chart on the tab loads. A `403` shows "Not available for your
+role" rather than an error banner.
 
 **Disk per node.** On Capacity (Durable), "Disk used and free" shows one node or, under "All nodes"
 (the default), the per-bucket sum of used and of free over every node, with a note that nodes sharing

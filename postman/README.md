@@ -1,6 +1,7 @@
 # Postman collection
 
-About two hundred requests covering the PepperX REST API and its S3 surface, grouped by concern.
+270 requests covering the PepperX REST API (243, in the **REST** folder) and its S3 surface (27, in
+**S3**), grouped by concern.
 Every request has `pm.test` assertions, so the whole collection runs clean in
 [Newman](https://github.com/postmanlabs/newman), and every request carries a description of the
 behavior it shows: why object keys are a query parameter, why deletes wait, why `null` and
@@ -20,9 +21,10 @@ behavior it shows: why object keys are a query parameter, why deletes wait, why 
 
 | Variable | Default | Notes |
 |---|---|---|
-| `baseUrl` | `http://localhost:8000` | REST endpoint of the node under test (Durable or Memory mode) |
-| `memoryBaseUrl` | `http://localhost:8100` | REST endpoint of a Memory-mode node (`docker/compose.memory.yaml` publishes it on 8100). Used by the **Memory mode** folder and the backup refusal. Empty: use `baseUrl` when it is a Memory node, otherwise skip those requests. |
-| `s3BaseUrl` | `http://localhost:8001` | S3 endpoint of the node under test |
+| `baseUrl` | `http://127.0.0.1:8000` | REST endpoint of the node under test (Durable or Memory mode) |
+| `memoryBaseUrl` | `http://127.0.0.1:8100` | REST endpoint of a Memory-mode node (`docker/compose.memory.yaml` publishes it on 8100). Used by the **Memory mode** folder and the backup refusal. Empty: use `baseUrl` when it is a Memory node, otherwise skip those requests. |
+| `s3BaseUrl` | `http://127.0.0.1:8001` | S3 endpoint of the node under test |
+| `s3AccessKey`, `s3SecretKey`, `s3Region` | `pepperx`, `pepperx`, `us-west-1` | Collection variables: the node's `S3.StaticAccessKey`, `S3.StaticSecretKey`, and `S3.Region` defaults |
 | `container` | `telemetry` | Container used throughout. Use a throwaway name: the run deletes it. |
 | `objectKey` | `metrics/cpu.json` | Object key. URL-encode reserved characters. |
 | `serverMode` | *(set by Server info)* | `Durable` or `Memory`. Set it yourself to force the expectations. |
@@ -105,17 +107,17 @@ already running and exits non-zero on any failure. It uses `newman` from `PATH`,
 
 ```bash
 # A Durable node, plus a Memory node for the Memory mode folder
-tests/newman.sh http://localhost:8000 --memory-endpoint http://localhost:8100
+tests/newman.sh http://127.0.0.1:8000 --memory-endpoint http://127.0.0.1:8100
 
 # A Memory node alone: Durable-only requests are skipped, the Memory mode folder runs against it
-tests/newman.sh http://localhost:8100
+tests/newman.sh http://127.0.0.1:8100
 
 # One folder
-tests/newman.sh http://localhost:8000 --folder "Data types"
+tests/newman.sh http://127.0.0.1:8000 --folder "Data types"
 
 # The Analytics folder alone (T-PST-07), and against a Memory node (T-PST-08)
-tests/newman.sh http://localhost:8000 --folder "Analytics"
-tests/newman.sh http://localhost:8100 --folder "Analytics"
+tests/newman.sh http://127.0.0.1:8000 --folder "Analytics"
+tests/newman.sh http://127.0.0.1:8100 --folder "Analytics"
 ```
 
 The script derives the S3 endpoint from the REST port (+1) unless `--s3-endpoint` is given, and
@@ -135,7 +137,8 @@ from the same route definitions it serves.
 
 ## PepperX.Warden collection
 
-`PepperX.Warden.postman_collection.json` and `PepperX.Warden.postman_environment.json` cover the
+`PepperX.Warden.postman_collection.json` (148 requests in 21 folders) and
+`PepperX.Warden.postman_environment.json` cover the
 Warden management API ([docs/WARDEN_REST_API.md](../docs/WARDEN_REST_API.md)), the token routes on
 both ports, node status and drain refusals, and one container create through Warden's REST data
 port. Unlike the node, Warden authenticates everything, so the collection uses a bearer token at the

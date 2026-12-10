@@ -32,7 +32,7 @@ Requires Python 3.9 or newer.
 ```python
 from pepperx import PepperXClient
 
-with PepperXClient("http://localhost:8000") as client:
+with PepperXClient("http://127.0.0.1:8000") as client:
     client.create_container("photos")
 
     written = client.write_object(
@@ -152,11 +152,11 @@ import asyncio
 from pepperx import AsyncPepperXClient, AsyncPepperXWebsocketClient
 
 async def main():
-    async with AsyncPepperXClient("http://localhost:8000") as client:
+    async with AsyncPepperXClient("http://127.0.0.1:8000") as client:
         await client.create_container("events")
         await client.write_object("events", "e-1", b"payload")
 
-    async with AsyncPepperXWebsocketClient("ws://localhost:8002/") as ws:
+    async with AsyncPepperXWebsocketClient("ws://127.0.0.1:8002/") as ws:
         # Concurrent calls on one connection are correlated by request id.
         results = await asyncio.gather(*[ws.health() for _ in range(16)])
 
@@ -177,7 +177,7 @@ subscriptions end when the connection closes.
 ```python
 from pepperx import AsyncPepperXWebsocketClient, ObjectEventType
 
-async with AsyncPepperXWebsocketClient("ws://localhost:8002/") as ws:
+async with AsyncPepperXWebsocketClient("ws://127.0.0.1:8002/") as ws:
     @ws.on_notification
     def changed(notification):
         event = notification.event
@@ -505,7 +505,7 @@ only.
 
 Each read takes an optional `AnalyticsQuery`: `range` (`AnalyticsRange.HOUR`, `DAY`, `WEEK`, `MONTH`)
 or `from_utc` and `to_utc`, `bucket_minutes`, filters (`protocols`, `operations`, `container`, `node`,
-`status_class`), `group_by`, `top`, `latency` (`TTFB` or `TOTAL`), and `exclude_blocking`. Enum
+`status_class`, `exclude_status`), `group_by`, `top`, `latency` (`TTFB` or `TOTAL`), and `exclude_blocking`. Enum
 arguments also accept their wire strings (`"hour"`, `"p99"`). Every windowed response carries `mode`,
 `from_utc`, `to_utc`, `bucket_minutes`, `resolution`, `partial`, and `nodes`.
 
@@ -516,7 +516,7 @@ from pepperx import (
     AnalyticsGroupBy, AnalyticsMetric, AnalyticsOrderBy, AnalyticsQuery, AnalyticsRange, PepperXClient,
 )
 
-with PepperXClient("http://localhost:8000") as client:
+with PepperXClient("http://127.0.0.1:8000") as client:
     # Requests per protocol over the last hour, one point per minute
     requests = client.analytics_series(
         AnalyticsMetric.REQUESTS, AnalyticsQuery(range=AnalyticsRange.HOUR, group_by=AnalyticsGroupBy.PROTOCOL)
@@ -576,6 +576,13 @@ ws = AsyncPepperXWebsocketClient("ws://127.0.0.1:8002/", auth=client.auth)
 `token_details`, `who_am_i`, and `logout`. `signature_headers` and `canonical_for_url` expose the
 signing function on its own; it matches Warden's signer byte for byte (checked against
 `sdk/fixtures/auth/signing-vectors.json`, which Warden's test suite generates).
+
+Warden writes its enums in camelCase (`"administrator"`, `"tenant"`). `TokenResult`, `TokenDetails`, and
+`TokenPermission`, and the audit record's and session's `auth_scheme`, `authentication_result`,
+`authorization_result`, and `resource_type`, parse them into the `Warden*` enums in any case
+(`WardenPrincipalType`, `WardenAuthScheme`, `WardenAuthenticationResult`, `WardenAuthorizationResult`, and the
+rest); a value the SDK does not know stays the raw string. Compare with the enum members
+(`WardenPrincipalType.ADMINISTRATOR`), not with `"Administrator"`.
 
 ## Managing Warden
 
@@ -671,8 +678,8 @@ either flag.
 Management errors raise `WardenError`, a `PepperXError` with `code` (Warden's error string, such as
 `AuthorizationDenied`, `Protected`, or `ConfirmationRequired`), `status_code`, `error_type` from the
 status (`FORBIDDEN` for 403, `NOT_FOUND`, `CONFLICT`, and so on), `message`, `request_id`,
-`trace_id`, and the raw `details`. A partial tenant nuke raises `TenantNukeIncomplete` with the
-partial result in `nuke_result`.
+`trace_id`, and the raw `details`. A partial tenant nuke raises `WardenError` with code
+`TenantNukeIncomplete` and the partial result in `nuke_result`; run the nuke again to finish.
 
 ```python
 from pepperx import ApiError, WardenError
@@ -701,8 +708,8 @@ references in the [repository root](../../README.md).
 ```bash
 pip install -e ".[dev]"
 
-export PEPPERX_URL=http://localhost:8000
-export PEPPERX_WS_URL=ws://localhost:8002/
+export PEPPERX_URL=http://127.0.0.1:8000
+export PEPPERX_WS_URL=ws://127.0.0.1:8002/
 
 pytest                        # unit tests always; live tests skip when no node is reachable
 PEPPERX_M24=1 pytest tests/test_keys_live.py   # binary and empty keys; needs a node with M24

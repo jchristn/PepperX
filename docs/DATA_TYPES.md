@@ -93,7 +93,7 @@ versions, with the content type it was written with.
 A REST read of a hash:
 
 ```bash
-curl -i "http://localhost:8000/v1.0/containers/app/object?key=user:1"
+curl -i "http://127.0.0.1:8000/v1.0/containers/app/object?key=user:1"
 ```
 
 ```
@@ -226,7 +226,7 @@ JSON paths, `JSON.GET` formatting (`INDENT`, `NEWLINE`, `SPACE`, matched byte fo
 of the `JSON.*` family are reached through RESP or the command interface:
 
 ```bash
-curl -X POST "http://localhost:8000/v1.0/containers/app/command?key=doc:1" \
+curl -X POST "http://127.0.0.1:8000/v1.0/containers/app/command?key=doc:1" \
   -H 'Content-Type: application/json' \
   -d '{"Command":"JSON.GET","Arguments":["$.langs[0]"]}'
 # {"Reply":"[\"en\"]"}
@@ -384,7 +384,7 @@ string write.
 ### REST
 
 ```bash
-curl -X PUT "http://localhost:8000/v1.0/containers/app/object?key=user:2" \
+curl -X PUT "http://127.0.0.1:8000/v1.0/containers/app/object?key=user:2" \
   -H 'Content-Type: application/vnd.pepperx.value+json' \
   -H 'x-pepperx-labels: team-a' \
   -H 'x-pepperx-ttl-seconds: 3600' \
@@ -403,12 +403,12 @@ curl -X PUT "http://localhost:8000/v1.0/containers/app/object?key=user:2" \
 ### S3
 
 ```bash
-aws --endpoint-url http://localhost:8001 s3api put-object \
+aws --endpoint-url http://127.0.0.1:8001 s3api put-object \
   --bucket app --key user:2 \
   --content-type application/vnd.pepperx.value+json \
   --body user2.json
 
-aws --endpoint-url http://localhost:8001 s3api get-object --bucket app --key user:2 out.json
+aws --endpoint-url http://127.0.0.1:8001 s3api get-object --bucket app --key user:2 out.json
 # out.json holds the envelope; the response metadata includes "pepperx-value-type": "Hash"
 ```
 
@@ -539,11 +539,11 @@ for commands that have one, after `numkeys` for `LMPOP`, `ZMPOP`, `SINTERCARD`, 
 
 ```bash
 # XGROUP CREATE temps workers 0
-curl -X POST "http://localhost:8000/v1.0/containers/app/command?key=temps" \
+curl -X POST "http://127.0.0.1:8000/v1.0/containers/app/command?key=temps" \
   -H 'Content-Type: application/json' -d '{"Command":"XGROUP CREATE","Arguments":["workers","0"]}'
 
 # XREADGROUP GROUP workers w1 COUNT 1 STREAMS temps >
-curl -X POST "http://localhost:8000/v1.0/containers/app/command?key=temps" \
+curl -X POST "http://127.0.0.1:8000/v1.0/containers/app/command?key=temps" \
   -H 'Content-Type: application/json' \
   -d '{"Command":"XREADGROUP","Arguments":["GROUP","workers","w1","COUNT",1,"STREAMS",">"]}'
 # {"Reply":{"temps":[["1733400000000-0",["temp","21.5"]]]}}
@@ -559,7 +559,7 @@ otherwise they fail with `CommandNotAllowed`.
 `RANDOMKEY`, and `FLUSHDB`. Sending a key with one of them is a `400`.
 
 ```bash
-curl -X POST "http://localhost:8000/v1.0/containers/app/command" \
+curl -X POST "http://127.0.0.1:8000/v1.0/containers/app/command" \
   -H 'Content-Type: application/json' -d '{"Command":"TS.MGET","Arguments":["FILTER","sensor=t1"]}'
 # {"Reply":{"t1":[{},[1733400060000,21.7]]}}
 ```

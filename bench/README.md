@@ -26,6 +26,15 @@ Workloads, each closed loop with 16 workers unless noted: `rest-get-1k` and `res
 256 MiB `PutObject` and `GetObject`, twice). Each workload runs on every arm before the next starts, the arm order
 rotates every run, and the median run by throughput is reported.
 
+The Warden arms read tenant `acme`'s seed credential from `docker/warden/seed/credentials.local.json`, so seed the
+stack first:
+
+```bash
+docker/factory/reset.sh --warden
+bench/warden.sh                                        # 16 workers, 5 s warmup, 15 s measured, 3 runs
+bench/warden.sh -- --workload resp-get,resp-pipeline-16 --runs 5
+```
+
 ### Hypotheses (written before round 0)
 
 From W19.1, with Switchboard's measured hook costs (`~/Code/Switchboard/benchmarks/RESULTS.md`, E12) as the floor:

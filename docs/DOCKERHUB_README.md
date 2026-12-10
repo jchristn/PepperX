@@ -89,7 +89,7 @@ services:
     image: jchristn77/pepperx-dashboard:v0.2.0
     environment:
       # Pre-filled on the connect screen. Resolved by the browser, not the container.
-      PEPPERX_SERVER_URL: http://localhost:8000
+      PEPPERX_SERVER_URL: http://127.0.0.1:8000
     ports:
       - "3000:80"
 
@@ -103,7 +103,7 @@ curl -O https://raw.githubusercontent.com/jchristn/PepperX/main/docker/config/no
 docker compose up -d
 ```
 
-Then open http://localhost:3000 and connect the dashboard to `http://localhost:8000`.
+Then open http://127.0.0.1:3000 and connect the dashboard to `http://127.0.0.1:8000`.
 
 For several nodes behind a load balancer, with failover, use the highly available stack in the
 repository's [`docker/`](https://github.com/jchristn/PepperX/tree/main/docker) directory (PepperX nodes
@@ -140,7 +140,7 @@ services:
   dashboard:
     image: jchristn77/pepperx-dashboard:v0.2.0
     environment:
-      PEPPERX_SERVER_URL: http://localhost:8000
+      PEPPERX_SERVER_URL: http://127.0.0.1:8000
     ports:
       - "3000:80"
 ```
@@ -228,7 +228,7 @@ object. Memory mode writes nothing to disk.
 | Port | Protocol |
 |---|---|
 | 8000 | REST (plus Swagger UI at `/swagger`) |
-| 8001 | S3 (buckets, objects, tags, and multipart upload) |
+| 8001 | S3 (buckets, objects, tags, and multipart upload; other S3 operations answer `501 NotImplemented`) |
 | 8002 | WebSockets |
 | 8003 | MCP over Streamable HTTP |
 | 8004 | MCP over TCP JSON-RPC |
@@ -320,7 +320,7 @@ two nodes, and PostgreSQL together. The image itself is small to describe:
 |---|---|
 | Ports | `9000` management API, `8000` REST, `8001` S3, `8002` WebSockets, `8003` MCP over HTTP, `8004` MCP over TCP, `6379` RESP |
 | Settings | `/app/warden.json`; written with defaults and fresh keys on first start when missing |
-| Data and logs | `/app/data` (SQLite, and the bootstrap password file) and `/app/logs` |
+| Data and logs | `/app/data` (SQLite, and the bootstrap password file when Warden generates one) and `/app/logs` |
 | User | Non-root (`warden`) |
 | Health | `HEALTHCHECK` on `GET /v1.0/api/health` (port 9000); use `GET /v1.0/api/ready` in a load balancer |
 
@@ -334,7 +334,7 @@ The settings that matter most can come from the environment:
 | `PEPPERX_WARDEN_NODE_HOSTNAME` | The PepperX nodes, by a host name that resolves to every node (`node` by default) |
 | `PEPPERX_WARDEN_OTLP_ENDPOINT` | OTLP collector for metrics and traces |
 | `PEPPERX_WARDEN_BOOTSTRAP_EMAIL`, `PEPPERX_WARDEN_BOOTSTRAP_PASSWORD` | The first administrator, created on first start (default `admin@pepperx` / `password`) |
-| `PEPPERX_WARDEN_BOOTSTRAP_EXAMPLE_DATA` | `false` to skip the example container (`example`, holding `hello.txt`) that the first start puts in the default tenant (default `true`) |
+| `PEPPERX_WARDEN_BOOTSTRAP_EXAMPLE_DATA` | `false` to skip the example container (`example`, holding `hello.txt`) that the first start puts in the default tenant, `default` (default `true`) |
 
 The default administrator is `admin@pepperx` with password `password`, public development defaults that must be
 changed in production; Warden logs a warning when it creates the administrator with them. With

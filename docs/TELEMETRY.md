@@ -66,7 +66,7 @@ it on wherever you have a collector to receive it.
 {
   "Telemetry": {
     "Enabled": false,                         // master switch
-    "OtlpEndpoint": "http://localhost:4317",  // collector endpoint
+    "OtlpEndpoint": "http://127.0.0.1:4317",  // collector endpoint
     "OtlpProtocol": "grpc",                   // "grpc" (4317) or "http" (4318, OTLP/HTTP protobuf)
     "Metrics": true,                          // export the metrics pillar
     "Traces": true,                           // export the traces pillar
@@ -104,14 +104,14 @@ Switchboard push OTLP to the collector.
 cd docker
 docker compose up -d
 # open Grafana:
-open http://localhost:3001      # login admin / admin
+open http://127.0.0.1:3001      # login admin / admin
 ```
 
 ### Services and ports
 
 | Service | Container | Reachable at | Default credentials | Purpose |
 |---|---|---|---|---|
-| **Grafana** | `pepperx-grafana` | http://localhost:3001, through Switchboard | `admin` / `admin` | Dashboards and exploration (the main UI) |
+| **Grafana** | `pepperx-grafana` | http://127.0.0.1:3001, through Switchboard | `admin` / `admin` | Dashboards and exploration (the main UI) |
 | **Prometheus** | `pepperx-prometheus` | `prometheus:9090` on the compose network | none | Metrics store and query |
 | **Tempo** | `pepperx-tempo` | `tempo:3200` on the compose network | none | Trace store (query through Grafana) |
 | **Loki** | `pepperx-loki` | `loki:3100` on the compose network | none | Log store (query through Grafana) |
@@ -120,7 +120,7 @@ open http://localhost:3001      # login admin / admin
 In the highly available stack only Switchboard publishes ports, so Grafana is the one telemetry UI
 reachable from outside; Prometheus, Tempo, and Loki are queried through it. Grafana is on `3001`,
 not its default `3000`, because the PepperX dashboard owns `3000`. To reach Prometheus directly, run
-`docker compose exec prometheus wget -qO- 'localhost:9090/api/v1/query?query=up'`, or add a port
+`docker compose exec prometheus wget -qO- '127.0.0.1:9090/api/v1/query?query=up'`, or add a port
 mapping in a `compose.override.yaml`. The same links, with their credentials, are listed on the
 dashboard's **Observability** page.
 
@@ -573,6 +573,11 @@ passes appear as spans in Tempo rather than as panels.
 
 A dashboard variable `instance` filters by `service_instance_id` (node). To add your own, drop JSON into
 `docker/grafana/dashboards/pepperx/`; it is picked up within 30s.
+
+The PepperX.Warden stack (`docker/compose.warden.yaml`, `telemetry` profile) adds a `PepperX.Warden` folder with
+six dashboards (Overview, Authentication, Authorization, Protocols, Backend, and High availability), from
+`docker/grafana/dashboards/warden/`. Warden publishes its metrics and spans under `PepperX.Warden`; see
+[WARDEN.md](WARDEN.md).
 
 ---
 

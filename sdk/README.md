@@ -6,9 +6,9 @@ including binary payloads, labels, tags, the freeform JSON metadata object, and 
 
 | Language | Package | Version | Clients | Docs |
 |---|---|---|---|---|
-| C# | `PepperX.Sdk` | 0.2.0 | `PepperXRestClient`, `PepperXWebsocketClient` | [csharp/](csharp/README.md) |
-| Python | `pepperx` | 0.2.0 | `PepperXClient`, `AsyncPepperXClient`, `AsyncPepperXWebsocketClient` | [python/](python/README.md) |
-| JavaScript | `@joelchristner/pepperx-sdk` | 0.2.0 | `PepperXClient`, `PepperXWebsocketClient` | [js/](js/README.md) |
+| C# | `PepperX.Sdk` | 0.2.0 | `PepperXRestClient`, `PepperXWebsocketClient`, `WardenManagementClient` | [csharp/](csharp/README.md) |
+| Python | `pepperx` | 0.2.0 | `PepperXClient`, `AsyncPepperXClient`, `AsyncPepperXWebsocketClient`, `WardenManagementClient`, `AsyncWardenManagementClient` | [python/](python/README.md) |
+| JavaScript | `@joelchristner/pepperx-sdk` | 0.2.0 | `PepperXClient`, `PepperXWebsocketClient`, `WardenManagementClient` | [js/](js/README.md) |
 
 Shared conventions across all three:
 
@@ -16,8 +16,14 @@ Shared conventions across all three:
 - Server errors raise a typed error carrying the server's classification and HTTP status code.
 - Reads of missing resources return null rather than raising.
 - Label and tag filters use AND semantics.
-- No credentials: PepperX is unauthenticated backend infrastructure, and access control belongs to
-  the application in front of it.
+- No credentials by default: PepperX itself is unauthenticated backend infrastructure. Behind
+  PepperX.Warden, pass an authentication option (a fixed token, a managed session from email and password
+  or from a credential, direct access keys, or signed requests matching Warden's signer); the WebSocket
+  clients send the same credentials on the upgrade. `WardenManagementClient` covers Warden's management
+  API. See "Authenticating through Warden" and "Managing Warden" in each SDK's README.
+- Errors keep PepperX's codes and map Warden's through one table: `AuthorizationDenied` and
+  `AuthorizationFailed` read as `NotAuthorized` at 401 and `Forbidden` otherwise, and a missing or
+  unknown code falls back to the HTTP status.
 
 ## Data types
 

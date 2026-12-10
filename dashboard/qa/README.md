@@ -28,16 +28,17 @@ The scripts read these environment variables:
 | `PEPPERX_DASHBOARD` | `http://localhost:3000` | The dev server |
 | `PEPPERX_ENDPOINT` | `http://localhost:8100` | The node's REST endpoint |
 | `PEPPERX_QA_PREFIX` | none | Prefix for screenshot and report names, so a Durable and a Memory sweep can share one directory |
+| `PEPPERX_QA_BULK` | on | `visual.mjs` only: `0` skips the multi-delete pass |
 | `PEPPERX_ANALYTICS_MOCK_MODE` | none | With the mock, answer as `Durable` (three nodes, one not live) or `Memory`, whatever the node's mode |
-| `PEPPERX_DOWNLOAD_BASES` | `PEPPERX_DASHBOARD=PEPPERX_ENDPOINT` | `downloads.mjs` only: space-separated `dashboard=endpoint` pairs, for example a loopback and a LAN address, so an insecure non-localhost origin is covered |
+| `PEPPERX_DOWNLOAD_BASES` | `PEPPERX_DASHBOARD=PEPPERX_ENDPOINT` | `downloads.mjs` only: space-separated `dashboard=endpoint` pairs, for example a loopback and a LAN address, so an insecure non-loopback origin is covered |
 | `PEPPERX_ANALYTICS_MOCK` | none | Turns on the dashboard's dev-only analytics mock (`data`, `empty`, `disabled`, `partial`, `nokeys`) so the Analytics tabs have data on a node without `/v1.0/admin/analytics`. Needs the dev server, not a production build |
 
 Run each sweep once against a Durable node and once against a Memory node: several views and dialogs
 differ by mode.
 
 ```bash
-PEPPERX_ENDPOINT=http://localhost:8000 PEPPERX_QA_PREFIX=durable node qa/visual.mjs ./qa-output
-PEPPERX_ENDPOINT=http://localhost:8100 PEPPERX_QA_PREFIX=memory node qa/visual.mjs ./qa-output
+PEPPERX_ENDPOINT=http://127.0.0.1:8000 PEPPERX_QA_PREFIX=durable node qa/visual.mjs ./qa-output
+PEPPERX_ENDPOINT=http://127.0.0.1:8100 PEPPERX_QA_PREFIX=memory node qa/visual.mjs ./qa-output
 ```
 
 ## visual.mjs
@@ -49,6 +50,11 @@ redirect. Without the mock, a node that lacks the analytics routes answers them 
 show their "not available on this node" state; those 404s are counted in the report, not failed. On
 the Analytics routes it also fails on any element that scrolls sideways, at every width; a data table
 wider than the viewport scrolls inside its frame and is listed in the report as a note.
+
+It also runs a multi-delete pass on the Containers page at 1280 and 390 px in both themes: it creates
+three `qa-bulk-` containers (one holding an object), selects them, deletes one behind the page's back so
+the run shows a partial failure, and deletes the rest from the page. It touches only the containers it
+creates; `PEPPERX_QA_BULK=0` skips it.
 
 ```bash
 node qa/visual.mjs ./qa-output
@@ -105,7 +111,7 @@ On every Analytics view, in both themes, downloads one CSV and one PNG through a
 (Playwright's download event) and checks them: the CSV has a UTF-8 byte order mark, a header row, and
 a safe `pepperx-...` file name; the PNG has the PNG signature, decodes, is at least 2x, and is not
 blank. Hot spots has tables only, so it must offer CSV and no PNG. Run it with a loopback base and a
-LAN address in `PEPPERX_DOWNLOAD_BASES` to cover plain http on a non-localhost host.
+LAN address in `PEPPERX_DOWNLOAD_BASES` to cover plain http on a non-loopback host.
 
 ```bash
 node qa/downloads.mjs ./qa-output-dl

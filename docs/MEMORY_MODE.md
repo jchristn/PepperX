@@ -407,7 +407,7 @@ reply at once, so RESP traffic allocates nothing extra.
 the loss:
 
 ```bash
-curl -X POST 'http://localhost:8000/v1.0/admin/restart?confirmDataLoss=true'
+curl -X POST 'http://127.0.0.1:8000/v1.0/admin/restart?confirmDataLoss=true'
 ```
 
 Without `confirmDataLoss=true` the answer is `409 DataLossConfirmationRequired`, with a message

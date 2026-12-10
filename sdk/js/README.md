@@ -30,7 +30,7 @@ Requires Node 18 or newer (for the built-in `fetch`), or any modern browser.
 ```ts
 import { PepperXClient } from '@joelchristner/pepperx-sdk';
 
-const client = new PepperXClient('http://localhost:8000');
+const client = new PepperXClient('http://127.0.0.1:8000');
 
 await client.createContainer('photos');
 
@@ -443,7 +443,7 @@ Browsers supply a `WebSocket` global; on Node, pass an implementation such as [`
 import WebSocket from 'ws';
 import { PepperXWebsocketClient } from '@joelchristner/pepperx-sdk';
 
-const client = new PepperXWebsocketClient('ws://localhost:8002/', { WebSocketImpl: WebSocket });
+const client = new PepperXWebsocketClient('ws://127.0.0.1:8002/', { WebSocketImpl: WebSocket });
 await client.connect();
 
 await client.createContainer('events');
@@ -503,7 +503,7 @@ the same reads through the `Analytics` operation; reset is REST only.
 
 Each read takes an optional `AnalyticsQuery`: `range` (`'hour'`, `'day'`, `'week'`, `'month'`) or
 `fromUtc` and `toUtc`, `bucketMinutes`, filters (`protocols`, `operations`, `container`, `node`,
-`statusClass`), `groupBy`, `top`, `latency` (`'ttfb'` or `'total'`), and `excludeBlocking`. Every
+`statusClass`, `excludeStatus`), `groupBy`, `top`, `latency` (`'ttfb'` or `'total'`), and `excludeBlocking`. Every
 windowed response carries `mode`, `fromUtc`, `toUtc`, `bucketMinutes`, `resolution`, `partial`, and
 `nodes`.
 
@@ -512,7 +512,7 @@ Watch your traffic:
 ```ts
 import { PepperXClient } from '@joelchristner/pepperx-sdk';
 
-const client = new PepperXClient('http://localhost:8000');
+const client = new PepperXClient('http://127.0.0.1:8000');
 
 // Requests per protocol over the last hour, one point per minute
 const requests = await client.analyticsSeries('requests', { range: 'hour', groupBy: 'protocol' });
@@ -691,8 +691,8 @@ npm run build          # emits dist/ with .d.ts declarations
 npm run lint           # type-check without emitting
 npm run typecheck      # type-check the sources and tests, including test/types.check.ts
 
-export PEPPERX_URL=http://localhost:8000
-export PEPPERX_WS_URL=ws://localhost:8002/
+export PEPPERX_URL=http://127.0.0.1:8000
+export PEPPERX_WS_URL=ws://127.0.0.1:8002/
 
 npm test                        # unit tests always; live tests skip when no node is reachable
 node examples/console.mjs       # narrated end-to-end walkthrough
