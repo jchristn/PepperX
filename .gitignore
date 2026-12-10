@@ -67,3 +67,6 @@ build/
 
 # Agent worktrees created inside the repository
 .claude/worktrees/
+
+# Simulated user testing evidence (SIMULATED_USER_TESTING.md): screenshots and captures stay local.
+user-testing/evidence/
