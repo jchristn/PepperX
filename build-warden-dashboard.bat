@@ -10,10 +10,10 @@ set "DOCKER_BUILD_CLOUD_REF=jchristn77/jchristn77"
 set "DOCKER_BUILD_CLOUD_BUILDER=cloud-jchristn77-jchristn77"
 set "DOCKERFILE=docker\warden\dashboard\Dockerfile"
 
-rem The Warden dashboard is WARDEN_PLAN.md W16. Until it ships there is nothing to build; fail clearly so
+rem Fail clearly if the dashboard Dockerfile is missing, so
 rem build-all.bat stops here instead of publishing a stale or empty image.
 if not exist "%~dp0%DOCKERFILE%" (
-    echo PepperX.Warden Dashboard cannot be built yet: %DOCKERFILE% does not exist ^(WARDEN_PLAN.md W16, pending^). 1>&2
+    echo PepperX.Warden Dashboard cannot be built: %DOCKERFILE% does not exist. 1>&2
     exit /b 1
 )
 

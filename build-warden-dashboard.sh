@@ -15,10 +15,10 @@ DOCKERFILE="docker/warden/dashboard/Dockerfile"
 
 cd "$(dirname "$0")"
 
-# The Warden dashboard is WARDEN_PLAN.md W16. Until it ships there is nothing to build; fail clearly so
+# Fail clearly if the dashboard Dockerfile is missing, so
 # build-all.sh stops here instead of publishing a stale or empty image.
 if [ ! -f "${DOCKERFILE}" ]; then
-    echo "PepperX.Warden Dashboard cannot be built yet: ${DOCKERFILE} does not exist (WARDEN_PLAN.md W16, pending)." >&2
+    echo "PepperX.Warden Dashboard cannot be built: ${DOCKERFILE} does not exist." >&2
     exit 1
 fi
 

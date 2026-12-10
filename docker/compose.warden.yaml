@@ -8,7 +8,7 @@
 # Only the edge publishes ports, and the edge reaches only Warden. The nodes publish nothing: in this
 # stack a PepperX node is reachable only through Warden (WARDEN_PLAN.md D12).
 #
-#   8000  REST                     8004  MCP over TCP             3000  Warden dashboard (pending)
+#   8000  REST                     8004  MCP over TCP             3000  Warden dashboard
 #   8001  S3                       6379  RESP                     3001  Grafana (telemetry profile)
 #   8002  WebSockets               9000  Warden management API    3002  edge Switchboard dashboard
 #   8003  MCP over HTTP            9001  edge management API
@@ -200,16 +200,17 @@ services:
     networks:
       - pepperx-warden
 
-  # The Warden dashboard (WARDEN_PLAN.md W16), served through the edge on 3000. Pending: the image is
-  # built by build-warden-dashboard.sh once W16 ships, and the "dashboard" profile turns it on.
+  # The Warden dashboard (WARDEN_PLAN.md W16), served through the edge on 3000. The image is built by
+  # build-warden-dashboard.sh, and the "dashboard" profile turns it on.
   warden-dashboard:
     profiles: ["dashboard"]
     image: ${WARDEN_DASHBOARD_IMAGE:-jchristn77/pepperx-warden-dashboard}:${WARDEN_VERSION:-v0.2.0}
     container_name: ${WARDEN_PROJECT_NAME:-pepperx-warden}-dashboard
     restart: unless-stopped
     environment:
-      # Pre-filled on the sign-in screen: the edge's management port. The browser resolves it.
-      WARDEN_SERVER_URL: "${WARDEN_DASHBOARD_SERVER_URL:-http://127.0.0.1:9000}"
+      # The addresses the browser uses: the edge's management port and its REST data port.
+      WARDEN_MANAGEMENT_URL: "${WARDEN_DASHBOARD_MANAGEMENT_URL:-http://127.0.0.1:9000}"
+      WARDEN_DATA_URL: "${WARDEN_DASHBOARD_DATA_URL:-http://127.0.0.1:8000}"
     networks:
       - pepperx-warden
 
