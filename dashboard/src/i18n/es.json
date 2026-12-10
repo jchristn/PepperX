@@ -108,7 +108,18 @@
     "selected": "{{count}} seleccionados",
     "clearSelection": "Borrar selección",
     "sortAscending": "Orden ascendente",
-    "sortDescending": "Orden descendente"
+    "sortDescending": "Orden descendente",
+    "selectPage": "Seleccionar todas las filas de esta página",
+    "selectRow": "Seleccionar {{name}}",
+    "selectRowDisabled": "{{name}} no se puede seleccionar: {{reason}}",
+    "bulkActions": "Acciones sobre las filas seleccionadas",
+    "deleteSelected": "Eliminar selección",
+    "bulkConfirm": "¿Eliminar los registros seleccionados ({{count}})? No se puede deshacer.",
+    "bulkTypeCount": "Escriba {{count}} para confirmar",
+    "bulkProgress": "Eliminando {{done}} de {{total}}…",
+    "bulkDeleted": "Registros eliminados: {{count}}.",
+    "bulkPartial": "Eliminados {{deleted}} de {{total}}. Estos no se pudieron eliminar y siguen seleccionados:",
+    "bulkUnknownError": "El servidor no indicó el motivo."
   },
   "home": {
     "title": "Inicio",
@@ -191,7 +202,8 @@
     "empty": "Aún no hay contenedores.",
     "emptyHint": "Crea uno para empezar a almacenar objetos.",
     "browse": "Explorar objetos",
-    "browseUploads": "Explorar cargas"
+    "browseUploads": "Explorar cargas",
+    "bulkNotEmpty": "Contenedores seleccionados con objetos: {{count}}. Sus objetos se eliminan con ellos."
   },
   "cache": {
     "section": "Almacenamiento en caché",
@@ -279,7 +291,11 @@
     "deletePart": "Eliminar parte",
     "deletePartTitle": "Eliminar parte",
     "deletePartConfirm": "¿Eliminar la parte {{partNumber}}? Sus datos se descartan y no se podrá completar la carga hasta que se vuelva a cargar.",
-    "partDeleted": "Parte eliminada."
+    "partDeleted": "Parte eliminada.",
+    "abortSelected": "Cancelar selección",
+    "bulkAbortConfirm": "¿Cancelar las cargas seleccionadas ({{count}})? Se descartan las partes ya subidas.",
+    "bulkAborted": "Cargas canceladas: {{count}}.",
+    "bulkPartsConfirm": "¿Eliminar las partes seleccionadas ({{count}})? La carga no podrá completarse hasta volver a subirlas."
   },
   "objects": {
     "title": "Objetos en {{container}}",
@@ -1068,7 +1084,8 @@
     "deleteDetail": "Se eliminan los extents a los que solo hace referencia esta copia. Esta acción no se puede deshacer.",
     "deleted": "Copia de seguridad {{name}} eliminada.",
     "restored": "Objetos restaurados: {{count}}.",
-    "total": "Copias de seguridad: {{count}}"
+    "total": "Copias de seguridad: {{count}}",
+    "bulkCreating": "Todavía en curso"
   },
   "clients": {
     "title": "Conectar",

@@ -101,7 +101,18 @@
     "selected": "{{count}} ausgewählt",
     "clearSelection": "Auswahl aufheben",
     "sortAscending": "Aufsteigend sortiert",
-    "sortDescending": "Absteigend sortiert"
+    "sortDescending": "Absteigend sortiert",
+    "selectPage": "Alle Zeilen auf dieser Seite auswählen",
+    "selectRow": "{{name}} auswählen",
+    "selectRowDisabled": "{{name}} kann nicht ausgewählt werden: {{reason}}",
+    "bulkActions": "Aktionen für die ausgewählten Zeilen",
+    "deleteSelected": "Auswahl löschen",
+    "bulkConfirm": "Die ausgewählten Einträge ({{count}}) löschen? Das lässt sich nicht rückgängig machen.",
+    "bulkTypeCount": "Zur Bestätigung {{count}} eingeben",
+    "bulkProgress": "Lösche {{done}} von {{total}}…",
+    "bulkDeleted": "Gelöschte Einträge: {{count}}.",
+    "bulkPartial": "{{deleted}} von {{total}} gelöscht. Diese konnten nicht gelöscht werden und bleiben ausgewählt:",
+    "bulkUnknownError": "Der Server nannte keinen Grund."
   },
   "home": {
     "title": "Start",
@@ -177,7 +188,8 @@
     "deleteTypeName": "Zur Bestätigung den Containernamen eingeben",
     "empty": "Noch keine Container.",
     "browse": "Objekte durchsuchen",
-    "browseUploads": "Uploads durchsuchen"
+    "browseUploads": "Uploads durchsuchen",
+    "bulkNotEmpty": "Ausgewählte Container mit Objekten: {{count}}. Ihre Objekte werden mitgelöscht."
   },
   "cache": {
     "section": "Zwischenspeicherung",
@@ -263,7 +275,11 @@
     "deletePart": "Teil löschen",
     "deletePartTitle": "Teil löschen",
     "deletePartConfirm": "Teil {{partNumber}} löschen? Seine Daten werden verworfen und der Upload kann erst abgeschlossen werden, wenn der Teil erneut hochgeladen wurde.",
-    "partDeleted": "Teil gelöscht."
+    "partDeleted": "Teil gelöscht.",
+    "abortSelected": "Auswahl abbrechen",
+    "bulkAbortConfirm": "Die ausgewählten Uploads ({{count}}) abbrechen? Bereits hochgeladene Teile werden verworfen.",
+    "bulkAborted": "Abgebrochene Uploads: {{count}}.",
+    "bulkPartsConfirm": "Die ausgewählten Teile ({{count}}) löschen? Der Upload lässt sich erst abschließen, wenn sie erneut hochgeladen sind."
   },
   "objects": {
     "title": "Objekte in {{container}}",
@@ -1023,7 +1039,8 @@
     "deleteDetail": "Extents, die nur dieses Backup referenziert, werden entfernt. Dies kann nicht rückgängig gemacht werden.",
     "deleted": "Backup {{name}} gelöscht.",
     "restored": "Wiederhergestellte Objekte: {{count}}.",
-    "total": "Backups: {{count}}"
+    "total": "Backups: {{count}}",
+    "bulkCreating": "Wird noch erstellt"
   },
   "clients": {
     "title": "Verbinden",

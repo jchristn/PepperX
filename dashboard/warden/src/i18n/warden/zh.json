@@ -937,5 +937,18 @@
       "node": "节点",
       "tenant": "租户"
     }
+  },
+  "bulk": {
+    "protected": "受保护的记录无法删除",
+    "systemTenant": "系统租户无法删除",
+    "self": "不能删除自己",
+    "adminOnly": "只有系统管理员可以删除系统管理员",
+    "builtIn": "内置角色无法删除",
+    "revoked": "已撤销",
+    "ownSession": "这是您当前的会话，请改为退出登录",
+    "notDeletable": "此记录无法删除",
+    "revokeSelected": "撤销所选",
+    "revokeConfirm": "撤销所选会话（{{count}} 个）？其令牌将立即失效。",
+    "revokedCount": "已撤销会话：{{count}} 个。"
   }
 }

@@ -128,6 +128,73 @@ for (const theme of ['light', 'dark']) {
   }
 }
 
+// Multi-delete on the Containers page (the shared table checkboxes), at 1280 and 390 px in both themes. Each pass
+// creates three `qa-bulk-` containers (one holding an object, so the confirmation asks for the count), selects them,
+// deletes one behind the page's back so the run shows a partial failure, and deletes the rest from the page. It
+// touches only the containers it creates. Set PEPPERX_QA_BULK=0 to skip it.
+async function nodeCall(method, path, body, contentType = 'application/json') {
+  const response = await fetch(`${ENDPOINT}${path}`, {
+    method,
+    headers: body === undefined ? {} : { 'Content-Type': contentType },
+    body: body === undefined ? undefined : typeof body === 'string' ? body : JSON.stringify(body),
+  });
+  return response.status;
+}
+
+if (process.env.PEPPERX_QA_BULK !== '0') {
+  for (const theme of ['light', 'dark']) {
+    for (const viewport of VIEWPORTS.filter((entry) => entry.name !== 'tablet')) {
+      const label = `${theme}/${viewport.name}/bulk`;
+      const stamp = `qa-bulk-${theme}-${viewport.name}-${Date.now().toString(36)}`;
+      const names = [`${stamp}-a`, `${stamp}-b`, `${stamp}-c`];
+      for (const name of names) await nodeCall('PUT', '/v1.0/containers', { Name: name });
+      await nodeCall('PUT', `/v1.0/containers/${names[1]}/object?key=keep`, 'kept', 'text/plain');
+
+      const context = await browser.newContext({ viewport: { width: viewport.width, height: viewport.height } });
+      await context.addInitScript(
+        ([endpoint, themeValue]) => {
+          window.localStorage.setItem('pepperx.endpoint', endpoint);
+          window.localStorage.setItem('pepperx.theme', themeValue);
+          window.localStorage.setItem('pepperx.setupDismissed', 'true');
+        },
+        [ENDPOINT, theme],
+      );
+      const page = await context.newPage();
+      page.on('console', (message) => {
+        // The container deleted behind the page's back answers 404 on purpose.
+        if (message.type() === 'error' && !/status of 404/.test(message.text())) problems.push(`[console ${label}] ${message.text()}`);
+      });
+      page.on('pageerror', (error) => problems.push(`[pageerror ${label}] ${error.message}`));
+      const shot = (name) => page.screenshot({ path: `${OUT}/${PREFIX}${theme}-${viewport.name}-${name}.png`, fullPage: true });
+
+      await page.goto(`${BASE}/data/containers`, { waitUntil: 'networkidle' });
+      for (const name of names) await page.getByRole('checkbox', { name: `Select ${name}` }).check();
+      if (!(await page.getByText('3 selected').count())) problems.push(`[bulk ${label}] the bar does not count three rows`);
+      const overflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
+      if (overflow > 1) problems.push(`[overflow ${label}] ${overflow}px horizontal scroll`);
+      await shot('bulk-selected');
+
+      await nodeCall('DELETE', `/v1.0/containers/${names[2]}`);
+      await page.getByRole('button', { name: 'Delete selected' }).click();
+      const dialog = page.getByRole('dialog');
+      if (!(await dialog.getByText('Delete the selected records (3)? This cannot be undone.').count())) problems.push(`[bulk ${label}] the confirmation does not name the count`);
+      await dialog.getByLabel('Type 3 to confirm').fill('3');
+      await shot('bulk-confirm');
+      await dialog.getByRole('button', { name: 'Delete selected' }).click();
+
+      const report = page.getByRole('alert').filter({ hasText: 'could not be deleted' });
+      await report.waitFor({ timeout: 10000 }).catch(() => problems.push(`[bulk ${label}] no partial-failure report`));
+      if (!(await report.getByText(names[2]).count())) problems.push(`[bulk ${label}] the failure list does not name ${names[2]}`);
+      await page.waitForTimeout(500);
+      await shot('bulk-partial');
+      for (const name of names.slice(0, 2)) {
+        if ((await nodeCall('GET', `/v1.0/containers/${name}`)) !== 404) problems.push(`[bulk ${label}] ${name} was not deleted`);
+      }
+      await context.close();
+    }
+  }
+}
+
 // Connect screen has no endpoint, so it gets its own pass.
 for (const theme of ['light', 'dark']) {
   const context = await browser.newContext({ viewport: { width: 1280, height: 900 } });

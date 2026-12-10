@@ -200,6 +200,11 @@ All notable changes to PepperX are documented here. The format follows
   `RespKeySpec`), the list of server commands (`RespServerCommandNames`), and the embedded Redis `COMMAND INFO`
   and `COMMAND DOCS` captures moved from PepperX.Server to `PepperX.Core.Resp`; the handlers stay in
   PepperX.Server. `RespCommandSpec` gains `CommandFlags` and `IsReadOnly`. No behavior change for PepperX.
+- **Dashboards: multi-delete on tables.** In both dashboards, tables of deletable records have a checkbox column with
+  a select-all for the page, a bar with the count, "Delete selected", and "Clear selection", a confirmation that names
+  the count, and a list of the rows that could not be deleted and why (they stay selected). Protected rows (the system
+  tenant, protected administrators, built-in roles, the caller itself, the caller's own session) cannot be selected,
+  and a caller who may not delete gets no checkboxes.
 
 ### Changed
 

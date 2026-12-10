@@ -317,7 +317,9 @@ export function CacheMemoryNote() {
 
 export default function ContainersView() {
   const { t } = useTranslation();
-  const { client, notify, mode } = useApp();
+  const { client, notify, mode, mayDelete } = useApp();
+  // A Warden data plane says whether the caller may delete containers; a PepperX node lets anyone with access.
+  const canDelete = mayDelete ? mayDelete('Container') : true;
   const formatters = useFormatters();
   const navigate = useNavigate();
 
@@ -583,6 +585,21 @@ export default function ContainersView() {
         emptyMessage={t('containers.empty')}
         rowId={(item) => item.Id}
         onRowClick={(item) => openDetail(item, 'edit')}
+        bulkDelete={{
+          enabled: canDelete,
+          deleteOne: (item) => client.deleteContainer(item.Name, item.ObjectCount > 0),
+          rowLabel: (item) => item.Name,
+          // A container with objects takes them with it, so that needs the count typed, as one needs its name.
+          requireCount: (items) => items.some((item) => item.ObjectCount > 0),
+          confirmDetail: (items) => {
+            const filled = items.filter((item) => item.ObjectCount > 0).length;
+            return filled ? t('containers.bulkNotEmpty', { count: filled }) : null;
+          },
+          onDone: async () => {
+            await load();
+            loadStats();
+          },
+        }}
       />
 
       <Modal
@@ -723,7 +740,7 @@ export default function ContainersView() {
  */
 function ContainerDetailModal({ container, mode, onClose, onSaved }) {
   const { t } = useTranslation();
-  const { client, notify, mode: serverMode } = useApp();
+  const { client, notify, mode: serverMode, mayDelete } = useApp();
   const formatters = useFormatters();
 
   const editable = mode === 'edit';
@@ -1125,6 +1142,15 @@ function ContainerDetailModal({ container, mode, onClose, onSaved }) {
           items={uploads}
           rowId={(item) => item.UploadId}
           emptyMessage={t('multipart.empty')}
+          bulkDelete={{
+            enabled: mayDelete ? mayDelete('Object') : true,
+            deleteOne: (item) => client.abortMultipartUpload(container.Name, item.UploadId),
+            rowLabel: (item) => item.Key,
+            actionLabel: t('multipart.abortSelected'),
+            confirmMessage: (count) => t('multipart.bulkAbortConfirm', { count }),
+            successMessage: (count) => t('multipart.bulkAborted', { count }),
+            onDone: () => loadUploads(),
+          }}
         />
       )}
     </Modal>

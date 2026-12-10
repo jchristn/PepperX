@@ -64,7 +64,7 @@ function ProgressBar({ backup }) {
 
 export default function BackupsView() {
   const { t } = useTranslation();
-  const { client, mode, notify, serverInfo } = useApp();
+  const { client, mode, notify, serverInfo, mayDelete } = useApp();
   const formatters = useFormatters();
 
   const [containerFilter, setContainerFilter] = useState('');
@@ -268,6 +268,16 @@ export default function BackupsView() {
           emptyMessage={t('backups.empty')}
           rowId={(item) => item.Id}
           onRowClick={(item) => setDetail(item)}
+          selectionKey={`${currentToken ?? ''}|${containerFilter}|${pageSize}`}
+          bulkDelete={{
+            enabled: mayDelete ? mayDelete('Backup') : true,
+            deleteOne: (item) => client.deleteBackup(item.Id),
+            rowLabel: (item) => item.Name || item.Id,
+            // The server refuses to delete a backup still being taken (409).
+            disabledReason: (item) => (item.State === 'Creating' ? t('backups.bulkCreating') : null),
+            confirmDetail: () => t('backups.deleteDetail'),
+            onDone: () => load(),
+          }}
         />
         <div className="table-pagination">
           <span className="table-pagination-summary">{t('backups.total', { count: page?.totalCount ?? 0 })}</span>
