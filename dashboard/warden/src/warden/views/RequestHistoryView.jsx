@@ -24,7 +24,7 @@ import { persistedPageSize } from '@components/TablePagination.jsx';
 import { useApp } from '@context/AppContext.jsx';
 import useFormatters from '@hooks/useFormatters.js';
 import { useAuth } from '../auth/AuthContext.jsx';
-import { enumLabel } from '../format.js';
+import { enumLabel, isConnectionEntry } from '../format.js';
 import { FailureState, UnavailableState } from '../components/UnavailableState.jsx';
 
 export const PROTOCOLS = ['Management', 'Rest', 'S3', 'WebSocket', 'McpHttp', 'McpTcp', 'Resp'];
@@ -77,8 +77,17 @@ export function RequestInspector({ entry, onClose }) {
         <dl className="detail-grid">
           <dt>{t('warden.fields.protocol')}</dt>
           <dd>{enumLabel(t, 'protocol', entry.protocol)}</dd>
-          <dt>{t('warden.fields.duration')}</dt>
-          <dd>{formatters.latency(entry.durationMs)}</dd>
+          {isConnectionEntry(entry) ? (
+            <>
+              <dt>{t('warden.requests.connectionOpen')}</dt>
+              <dd>{formatters.duration(entry.durationMs)}</dd>
+            </>
+          ) : (
+            <>
+              <dt>{t('warden.fields.duration')}</dt>
+              <dd>{formatters.latency(entry.durationMs)}</dd>
+            </>
+          )}
           <dt>{t('warden.fields.principal')}</dt>
           <dd>{entry.principalName || entry.userId || t('warden.common.none')}</dd>
           <dt>{t('warden.fields.tenant')}</dt>
@@ -216,7 +225,7 @@ export default function RequestHistoryView() {
     { key: 'method', label: t('warden.fields.method'), render: (item) => <MethodBadge method={item.method} /> },
     { key: 'path', label: t('warden.fields.path'), cellClass: 'mono break-all', render: (item) => item.path },
     { key: 'statusCode', label: t('warden.fields.status'), render: (item) => <StatusBadge status={item.statusCode} /> },
-    { key: 'durationMs', label: t('warden.fields.duration'), align: 'right', render: (item) => formatters.latency(item.durationMs) },
+    { key: 'durationMs', label: t('warden.fields.duration'), align: 'right', render: (item) => (isConnectionEntry(item) ? formatters.duration(item.durationMs) : formatters.latency(item.durationMs)) },
     { key: 'protocol', label: t('warden.fields.protocol'), render: (item) => enumLabel(t, 'protocol', item.protocol) },
     { key: 'principal', label: t('warden.fields.principal'), render: (item) => item.principalName || item.userId || t('warden.common.none') },
     {
@@ -259,7 +268,7 @@ export default function RequestHistoryView() {
             <Metric label={t('warden.requests.kpiTotal')} value={summary ? formatters.number(total) : t('warden.common.none')} />
             <Metric label={t('warden.requests.kpiSuccessRate')} value={successRate === null ? t('warden.common.none') : formatters.percent(successRate)} tone={successRate !== null && successRate < 0.95 ? 'warning' : null} />
             <Metric label={t('warden.requests.kpiFailures')} value={summary ? formatters.number(summary.totalFailure ?? 0) : t('warden.common.none')} tone={summary?.totalFailure ? 'danger' : null} />
-            <Metric label={t('warden.requests.kpiAverage')} value={summary ? formatters.latency(summary.averageDurationMs) : t('warden.common.none')} />
+            <Metric label={t('warden.requests.kpiAverage')} value={summary ? formatters.latency(summary.averageDurationMs) : t('warden.common.none')} note={t('warden.requests.latencyNote')} />
           </div>
 
           <Card>

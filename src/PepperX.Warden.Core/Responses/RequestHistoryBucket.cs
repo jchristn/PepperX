@@ -28,7 +28,13 @@ namespace PepperX.Warden.Core.Responses
         public long FailureCount { get; set; } = 0;
 
         /// <summary>
-        /// Average duration in milliseconds; 0 for an empty bucket.
+        /// Entries that record a whole connection, included in <see cref="SuccessCount"/> and
+        /// <see cref="FailureCount"/>.
+        /// </summary>
+        public long ConnectionCount { get; set; } = 0;
+
+        /// <summary>
+        /// Average request latency in milliseconds, over the entries that are not connections; 0 when there are none.
         /// </summary>
         public double AverageDurationMs { get; set; } = 0;
     }

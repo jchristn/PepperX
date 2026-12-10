@@ -113,7 +113,7 @@ import { listAll, toEnumerationQuery, toPage } from './enumeration.js';
  * @property {string} path
  * @property {string} url
  * @property {number} statusCode
- * @property {number} durationMs
+ * @property {number} durationMs Latency; for a connection entry (`isConnectionEntry`), how long it was open.
  * @property {string} [sourceIp]
  * @property {Object<string,string>} [requestHeaders]
  * @property {string} [requestBody]
@@ -133,8 +133,9 @@ import { listAll, toEnumerationQuery, toPage } from './enumeration.js';
  * @property {number} totalCount
  * @property {number} totalSuccess
  * @property {number} totalFailure
- * @property {number} averageDurationMs
- * @property {{bucketStartUtc: string, bucketEndUtc: string, successCount: number, failureCount: number, averageDurationMs: number}[]} buckets
+ * @property {number} totalConnections Connection entries (RESP and MCP/TCP `SESSION`, accepted WebSocket upgrades).
+ * @property {number} averageDurationMs Average request latency; connection entries are left out.
+ * @property {{bucketStartUtc: string, bucketEndUtc: string, successCount: number, failureCount: number, connectionCount: number, averageDurationMs: number}[]} buckets
  */
 
 /**

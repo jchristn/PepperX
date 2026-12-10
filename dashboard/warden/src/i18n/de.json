@@ -164,7 +164,7 @@
     "success": "Erfolgreich",
     "failure": "Fehlgeschlagen",
     "total": "Gesamt",
-    "avgDuration": "Ø Dauer",
+    "avgDuration": "Ø Latenz",
     "noData": "Keine Aktivität in diesem Zeitraum."
   },
   "containers": {

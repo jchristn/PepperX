@@ -30,7 +30,12 @@ namespace PepperX.Sdk.Warden
         public long FailureCount { get; set; } = 0;
 
         /// <summary>
-        /// Average duration in milliseconds.
+        /// Entries that record a whole connection, included in the success and failure counts.
+        /// </summary>
+        public long ConnectionCount { get; set; } = 0;
+
+        /// <summary>
+        /// Average request latency in milliseconds, connection entries left out.
         /// </summary>
         public double AverageDurationMs { get; set; } = 0;
 

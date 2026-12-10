@@ -703,6 +703,9 @@ export interface WardenRequestHistorySummaryBucket {
   bucketEndUtc: Date;
   successCount: number;
   failureCount: number;
+  /** Entries that record a whole connection, included in the success and failure counts. */
+  connectionCount: number;
+  /** Average request latency; connection entries are left out. */
   averageDurationMs: number;
 }
 
@@ -711,6 +714,9 @@ export interface WardenRequestHistorySummary {
   totalCount: number;
   totalSuccess: number;
   totalFailure: number;
+  /** Entries that record a whole connection (RESP and MCP over TCP `SESSION`, accepted WebSocket upgrades). */
+  totalConnections: number;
+  /** Average request latency; connection entries, whose duration is how long they were open, are left out. */
   averageDurationMs: number;
   buckets: WardenRequestHistorySummaryBucket[];
 }

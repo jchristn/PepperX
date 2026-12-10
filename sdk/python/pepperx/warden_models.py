@@ -439,7 +439,10 @@ class WardenRequestHistoryBucket(_WireRecord):
     bucket_end_utc: datetime | None = None
     success_count: int = 0
     failure_count: int = 0
+    connection_count: int = 0
+    """Entries that record a whole connection, included in the success and failure counts."""
     average_duration_ms: float = 0.0
+    """Average request latency; connection entries are left out."""
     raw: dict[str, Any] = field(default_factory=dict, repr=False, compare=False)
 
 
@@ -450,7 +453,10 @@ class WardenRequestHistorySummary(_WireRecord):
     total_count: int = 0
     total_success: int = 0
     total_failure: int = 0
+    total_connections: int = 0
+    """Entries that record a whole connection (RESP and MCP over TCP ``SESSION``, accepted WebSocket upgrades)."""
     average_duration_ms: float = 0.0
+    """Average request latency; connection entries, whose duration is how long they were open, are left out."""
     buckets: list[WardenRequestHistoryBucket] = field(
         default_factory=list, metadata=_parse_with(_records(WardenRequestHistoryBucket.from_wire))
     )

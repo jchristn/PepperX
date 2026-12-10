@@ -19,6 +19,12 @@ namespace PepperX.Warden.Core.Models
         public const string SessionMethod = "SESSION";
 
         /// <summary>
+        /// Status of an accepted WebSocket upgrade (101 Switching Protocols). Such an entry is written when the
+        /// connection closes, so its duration is the connection's lifetime.
+        /// </summary>
+        public const int SwitchingProtocolsStatus = 101;
+
+        /// <summary>
         /// Identifier, a 24-character PrettyId with the <c>req_</c> prefix. Generated on construction.
         /// </summary>
         /// <exception cref="ArgumentNullException">The value is null or empty.</exception>
@@ -76,7 +82,8 @@ namespace PepperX.Warden.Core.Models
         public int StatusCode { get; set; } = 0;
 
         /// <summary>
-        /// Duration in milliseconds.
+        /// Duration in milliseconds: the request's latency, or, for a connection entry (see <see cref="IsConnection"/>),
+        /// how long the connection was open.
         /// </summary>
         public double DurationMs { get; set; } = 0;
 
@@ -164,6 +171,19 @@ namespace PepperX.Warden.Core.Models
         /// When the response completed (UTC), or null.
         /// </summary>
         public DateTime? CompletedUtc { get; set; } = null;
+
+        /// <summary>
+        /// Whether an entry records a whole connection rather than one request: a RESP or MCP over TCP connection
+        /// (<see cref="SessionMethod"/>) or an accepted WebSocket upgrade (<see cref="SwitchingProtocolsStatus"/>). Its
+        /// duration is how long the connection was open, so latency aggregates leave it out.
+        /// </summary>
+        /// <param name="method">Method.</param>
+        /// <param name="statusCode">Status code.</param>
+        /// <returns>True for a connection entry.</returns>
+        public static bool IsConnection(string? method, int statusCode)
+        {
+            return String.Equals(method, SessionMethod, StringComparison.Ordinal) || statusCode == SwitchingProtocolsStatus;
+        }
 
         private string _Id = IdGenerator.RequestHistoryId();
         private Dictionary<string, string> _RequestHeaders = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);

@@ -1076,7 +1076,10 @@ Records are kept `audit.retentionDays` (365) and pruned by the replica holding t
 
 ## Request history
 
-Every management request and every proxied HTTP request is recorded; a RESP or MCP over TCP connection is one entry.
+Every management request and every proxied HTTP request is recorded; a RESP or MCP over TCP connection is one entry
+(method `SESSION`, with `sessionCommands` and `sessionDenials`), and so is an accepted WebSocket upgrade (status
+`101`). A connection entry is written when the connection closes, and its `durationMs` is how long it was open,
+not a request latency; filter by `protocol` or `method=SESSION` to look at them.
 Health and readiness probes (`/v1.0/api/health` and `/v1.0/api/ready`, on this port and the REST data port) are
 not recorded unless `requestHistory.captureHealthChecks` is true. Credentials are scrubbed before anything is
 stored, and data-plane bodies are not captured unless `requestHistory.captureDataPlaneBodies` is true. Entries are
@@ -1162,14 +1165,31 @@ curl "http://127.0.0.1:9000/v1.0/api/request-history/summary?bucketMinutes=60&fr
   "totalCount": 87,
   "totalSuccess": 58,
   "totalFailure": 29,
+  "totalConnections": 4,
   "averageDurationMs": 8.40027011494253,
   "buckets": [
-    { "bucketStartUtc": "2026-12-09T00:00:00Z", "bucketEndUtc": "2026-12-09T01:00:00Z", "successCount": 0, "failureCount": 0, "averageDurationMs": 0 }
+    { "bucketStartUtc": "2026-12-09T00:00:00Z", "bucketEndUtc": "2026-12-09T01:00:00Z", "successCount": 0, "failureCount": 0, "connectionCount": 0, "averageDurationMs": 0 }
   ]
 }
 ```
 
 Every bucket in the range is returned, empty ones as zeros. The example shows the first of 24.
+
+| Field | Meaning |
+|---|---|
+| `totalCount` | Entries in the range, connection entries included |
+| `totalSuccess`, `totalFailure` | Entries with a status below 400, and of 400 or above (an accepted WebSocket upgrade, `101`, is a success) |
+| `totalConnections` | Connection entries in the range: RESP and MCP over TCP connections (`SESSION`) and accepted WebSocket upgrades (`101`) |
+| `averageDurationMs` | Average request latency over the entries that are not connections; `0` when there are none |
+| `buckets[].successCount`, `buckets[].failureCount` | The bucket's entries, connection entries included |
+| `buckets[].connectionCount` | The bucket's connection entries |
+| `buckets[].averageDurationMs` | The bucket's average request latency, connections left out; `0` when it has no requests |
+
+Connection entries are left out of the averages because their duration is how long the connection stayed open: a
+RESP client that holds a connection for an hour would otherwise add an hour to the average. A filter that matches
+only connections (`protocol=Resp`, say) answers `averageDurationMs` of `0`. The time Warden spends on each command
+of a connection, by stage, is the `warden_request_duration_seconds` histogram (see `docs/WARDEN.md`), not
+request history.
 
 ---
 

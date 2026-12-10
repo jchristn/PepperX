@@ -164,7 +164,7 @@
     "success": "成功",
     "failure": "失敗",
     "total": "合計",
-    "avgDuration": "平均所要時間",
+    "avgDuration": "平均レイテンシ",
     "noData": "この期間の活動はありません。"
   },
   "containers": {

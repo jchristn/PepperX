@@ -28,6 +28,15 @@ export function enumList(t, formatters, family, values) {
   return list.length ? formatters.list(list) : t('warden.common.none');
 }
 
+/**
+ * Whether a request history entry records a whole connection rather than one request: a RESP or MCP over TCP
+ * connection (method `SESSION`) or an accepted WebSocket upgrade (status 101). Its `durationMs` is how long the
+ * connection was open, and the server leaves it out of latency averages (`RequestHistoryEntry.IsConnection`).
+ */
+export function isConnectionEntry(entry) {
+  return entry?.method === 'SESSION' || entry?.statusCode === 101;
+}
+
 /** A person's display name from first and last name, falling back to email. */
 export function personName(record) {
   const name = [record?.firstName, record?.lastName].filter(Boolean).join(' ').trim();

@@ -15,7 +15,8 @@ namespace Test.Shared.Suites.Warden
     /// <summary>
     /// W6.3: the request history store on the provider <see cref="WardenTestDatabase.Provider"/> selects. Entries with
     /// headers and session counters, filters and paging, tenant isolation, deletes that take the header rows with
-    /// them, pruning, and summaries with every bucket filled and more than 1000 buckets refused.
+    /// them, pruning, and summaries with every bucket filled, connection entries left out of latency averages, and more
+    /// than 1000 buckets refused.
     /// </summary>
     public static class WardenRequestHistorySuite
     {
@@ -37,6 +38,7 @@ namespace Test.Shared.Suites.Warden
                     Case("Deletes", p + ": single and bulk deletes remove the entries' header rows", DeletesAsync),
                     Case("Prune", p + ": pruning removes old entries and their header rows", PruneAsync),
                     Case("Summary", p + ": every bucket is filled, counts and averages are right, the last bucket ends at the range end", SummaryAsync),
+                    Case("SummaryConnections", p + ": connection entries are counted but left out of latency averages, and keep their durations", SummaryConnectionsAsync),
                     Case("SummaryLimits", p + ": more than 1000 buckets, an empty range, or a missing range is refused", SummaryLimitsAsync)
                 });
         }
@@ -310,6 +312,66 @@ namespace Test.Shared.Suites.Warden
             RequestHistorySummary thousand = await db.RequestHistory.SummarizeAsync(fine).ConfigureAwait(false);
             Check.Equal(1000, thousand.Buckets.Count, "exactly 1000 buckets allowed");
             Check.Equal(6L, thousand.TotalCount, "system summary over every tenant");
+        }
+
+        private static RequestHistoryEntry Connection(DateTime created, ProtocolEnum protocol, string method, int status, double durationMs)
+        {
+            RequestHistoryEntry entry = Entry("ten_a", created, status, durationMs, "/" + protocol.ToString().ToLowerInvariant());
+            entry.Protocol = protocol;
+            entry.Method = method;
+            if (method == RequestHistoryEntry.SessionMethod)
+            {
+                entry.SessionCommands = 12;
+                entry.SessionDenials = 0;
+            }
+
+            return entry;
+        }
+
+        private static async Task SummaryConnectionsAsync(DatabaseDriverBase db)
+        {
+            Check.True(RequestHistoryEntry.IsConnection("SESSION", 200), "SESSION is a connection");
+            Check.True(RequestHistoryEntry.IsConnection("GET", 101), "an accepted upgrade is a connection");
+            Check.False(RequestHistoryEntry.IsConnection("GET", 401), "a refused upgrade is a request");
+            Check.False(RequestHistoryEntry.IsConnection("session", 200), "the method match is exact");
+            Check.False(RequestHistoryEntry.IsConnection(null, 200), "no method is a request");
+
+            DateTime from = new DateTime(2026, 12, 1, 12, 0, 0, DateTimeKind.Utc);
+            DateTime to = from.AddMinutes(30);
+            RequestHistoryEntry resp = Connection(from.AddMinutes(1), ProtocolEnum.Resp, RequestHistoryEntry.SessionMethod, 200, 830000);
+            await db.RequestHistory.CreateAsync(Entry("ten_a", from, 200, 10)).ConfigureAwait(false);
+            await db.RequestHistory.CreateAsync(Entry("ten_a", from.AddMinutes(2), 404, 30)).ConfigureAwait(false);
+            await db.RequestHistory.CreateAsync(resp).ConfigureAwait(false);
+            await db.RequestHistory.CreateAsync(Connection(from.AddMinutes(3), ProtocolEnum.WebSocket, "GET", 101, 380000)).ConfigureAwait(false);
+            await db.RequestHistory.CreateAsync(Connection(from.AddMinutes(4), ProtocolEnum.WebSocket, "GET", 401, 2)).ConfigureAwait(false);
+            await db.RequestHistory.CreateAsync(Connection(from.AddMinutes(20), ProtocolEnum.McpTcp, RequestHistoryEntry.SessionMethod, 504, 39000)).ConfigureAwait(false);
+
+            RequestHistoryFilter filter = new RequestHistoryFilter { FromUtc = from, ToUtc = to, BucketMinutes = 15 };
+            RequestHistorySummary summary = await db.RequestHistory.SummarizeAsync("ten_a", filter).ConfigureAwait(false);
+            Check.Equal(6L, summary.TotalCount, "connections are counted");
+            Check.Equal(3L, summary.TotalSuccess, "a 101 upgrade is a success");
+            Check.Equal(3L, summary.TotalFailure, "404, refused upgrade, and the 504 connection");
+            Check.Equal(3L, summary.TotalConnections, "two SESSION entries and one accepted upgrade");
+            Check.Equal(14.0, summary.AverageDurationMs, "average over the three requests only: (10 + 30 + 2) / 3");
+            Check.Equal(2L, summary.Buckets[0].ConnectionCount, "bucket 0 connections");
+            Check.Equal(14.0, summary.Buckets[0].AverageDurationMs, "bucket 0 average leaves connections out");
+            Check.Equal(1L, summary.Buckets[1].ConnectionCount, "bucket 1 connections");
+            Check.Equal(1L, summary.Buckets[1].FailureCount, "bucket 1 still counts the connection");
+            Check.Equal(0.0, summary.Buckets[1].AverageDurationMs, "a bucket with only connections has no latency");
+
+            RequestHistoryFilter respOnly = new RequestHistoryFilter { FromUtc = from, ToUtc = to, BucketMinutes = 15, Protocol = ProtocolEnum.Resp };
+            RequestHistorySummary respSummary = await db.RequestHistory.SummarizeAsync("ten_a", respOnly).ConfigureAwait(false);
+            Check.Equal(1L, respSummary.TotalCount, "protocol filter applies");
+            Check.Equal(1L, respSummary.TotalConnections, "the RESP connection");
+            Check.Equal(0.0, respSummary.AverageDurationMs, "no request latency among connections");
+
+            RequestHistoryEntry? read = await db.RequestHistory.ReadAsync("ten_a", resp.Id).ConfigureAwait(false);
+            Check.NotNull(read, "connection entry readable");
+            Check.Equal(830000.0, read!.DurationMs, "the connection keeps how long it was open");
+
+            RequestHistorySummary empty = RequestHistorySummaryBuilder.Build(filter, RequestHistorySummaryBuilder.Validate(filter), new DataTable());
+            Check.Equal(0L, empty.TotalConnections, "no rows, no connections");
+            Check.Equal(0.0, empty.AverageDurationMs, "no rows, no average");
         }
 
         private static async Task SummaryLimitsAsync(DatabaseDriverBase db)

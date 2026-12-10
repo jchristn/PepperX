@@ -164,7 +164,7 @@
     "success": "成功",
     "failure": "失败",
     "total": "总计",
-    "avgDuration": "平均耗时",
+    "avgDuration": "平均延迟",
     "noData": "此时间段内无活动。"
   },
   "containers": {

@@ -340,6 +340,13 @@ These changed during development, before any release; they matter to anyone who 
   so the edge's readiness probes on the REST data port (about 60 a minute) filled request history and the Home
   activity chart. Both ports now skip `/v1.0/api/health` and `/v1.0/api/ready` (any case, query string, or trailing
   slash) unless the setting is true.
+- **Average latency counted connection lifetimes.** A RESP or MCP over TCP connection and an accepted WebSocket
+  upgrade are each one request history entry whose `durationMs` is how long the connection was open (minutes or
+  hours), and the summary averaged them with HTTP requests, so the Home KPI and the activity chart showed a request
+  latency of about 24 seconds. The summary's `averageDurationMs` (and each bucket's) now covers requests only, and
+  the new `totalConnections` and `buckets[].connectionCount` count the connection entries, which still count toward
+  `totalCount` and keep their durations; the C#, JavaScript, and Python SDKs carry both. The Warden dashboard labels the figures "Average latency" ("Requests only,
+  not open connections"), and the request inspector and list show a connection's duration as "Connection open".
 - **Uploads over 512 MiB** through the REST and S3 data planes answered `413` (and `502` at the edge); they now go up
   to the node's `Storage.MaxObjectBytes`.
 - **More than ten TCP clients per node.** RESP and MCP over TCP connections were capped at ten per node per replica

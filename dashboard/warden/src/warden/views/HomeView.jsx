@@ -151,7 +151,7 @@ export default function HomeView() {
               value={successRate === null ? t('warden.common.none') : formatters.percent(successRate)}
               tone={successRate !== null && successRate < 0.95 ? 'warning' : null}
             />
-            <Metric label={t('warden.home.kpiLatency')} value={summary ? formatters.latency(summary.averageDurationMs) : t('warden.common.none')} />
+            <Metric label={t('warden.home.kpiLatency')} value={summary ? formatters.latency(summary.averageDurationMs) : t('warden.common.none')} note={t('warden.requests.latencyNote')} />
           </>
         )}
       </div>

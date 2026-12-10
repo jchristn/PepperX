@@ -29,7 +29,14 @@ namespace PepperX.Warden.Core.Responses
         public long TotalFailure { get; set; } = 0;
 
         /// <summary>
-        /// Average duration in milliseconds; 0 when there are no entries.
+        /// Entries that record a whole connection (RESP and MCP over TCP connections, accepted WebSocket upgrades),
+        /// included in <see cref="TotalCount"/>.
+        /// </summary>
+        public long TotalConnections { get; set; } = 0;
+
+        /// <summary>
+        /// Average request latency in milliseconds, over the entries that are not connections; 0 when there are none.
+        /// A connection entry's duration is how long it was open, so it is left out.
         /// </summary>
         public double AverageDurationMs { get; set; } = 0;
 

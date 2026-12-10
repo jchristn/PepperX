@@ -93,7 +93,7 @@ namespace PepperX.Warden.Core.Database.Mysql.Queries
         /// <summary>
         /// Summary prefix; a filter predicate (which bounds the range) and <see cref="SummaryGroup"/> follow.
         /// </summary>
-        public const string SummarySelect = "SELECT b, COUNT(*) AS c, SUM(CASE WHEN statuscode < 400 THEN 1 ELSE 0 END) AS s, SUM(durationms) AS d FROM (SELECT FLOOR(TIMESTAMPDIFF(MICROSECOND, @f_from, createdutc) / (@bucketms * 1000)) AS b, statuscode, durationms FROM requesthistory";
+        public const string SummarySelect = "SELECT " + RequestHistorySummaryBuilder.AggregateColumns + " FROM (SELECT FLOOR(TIMESTAMPDIFF(MICROSECOND, @f_from, createdutc) / (@bucketms * 1000)) AS b, statuscode, durationms, method FROM requesthistory";
 
         /// <summary>
         /// Summary suffix.

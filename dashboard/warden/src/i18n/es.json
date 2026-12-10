@@ -164,7 +164,7 @@
     "success": "Correctas",
     "failure": "Fallidas",
     "total": "Total",
-    "avgDuration": "Duración media",
+    "avgDuration": "Latencia media",
     "noData": "Sin actividad en este intervalo."
   },
   "containers": {

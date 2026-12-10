@@ -42,6 +42,7 @@ function generateBuckets(startMs, endMs, stepMs) {
       bucketEndUtc: new Date(time + stepMs).toISOString(),
       successCount: 0,
       failureCount: 0,
+      connectionCount: 0,
       averageDurationMs: 0,
     });
   }
@@ -66,6 +67,7 @@ function mergeBuckets(skeleton, serverBuckets, stepMs) {
       ...bucket,
       successCount: match.SuccessCount ?? match.successCount ?? 0,
       failureCount: match.FailureCount ?? match.failureCount ?? 0,
+      connectionCount: match.ConnectionCount ?? match.connectionCount ?? 0,
       averageDurationMs: match.AverageDurationMs ?? match.averageDurationMs ?? 0,
     };
   });
@@ -123,8 +125,10 @@ export default function ActivityChart({
     for (const bucket of buckets) {
       success += bucket.successCount;
       failure += bucket.failureCount;
+      // A bucket's average covers requests only: Warden's connection entries (`connectionCount`) record how long a
+      // connection was open, not a latency, so they carry no weight here.
       if (bucket.averageDurationMs > 0) {
-        const count = bucket.successCount + bucket.failureCount;
+        const count = Math.max(0, bucket.successCount + bucket.failureCount - bucket.connectionCount);
         durationSum += bucket.averageDurationMs * count;
         durationCount += count;
       }
@@ -214,7 +218,7 @@ export default function ActivityChart({
             <span className="activity-stat-label">{t('chart.failure')}</span>
           </div>
           <div className="activity-stat">
-            <span className="activity-stat-value">{formatters.duration(totals.averageDuration)}</span>
+            <span className="activity-stat-value">{formatters.latency(totals.averageDuration)}</span>
             <span className="activity-stat-label">{t('chart.avgDuration')}</span>
           </div>
         </div>

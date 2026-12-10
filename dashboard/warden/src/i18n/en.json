@@ -164,7 +164,7 @@
     "success": "Success",
     "failure": "Failed",
     "total": "Total",
-    "avgDuration": "Avg duration",
+    "avgDuration": "Avg latency",
     "noData": "No activity in this window."
   },
   "containers": {
