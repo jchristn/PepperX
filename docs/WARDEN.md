@@ -111,13 +111,53 @@ services, ports, and default credentials.
 | **`wx-system-state`** | A reserved PepperX container that holds hot shared state: rate-limit counters and the authorization change channel. Warden reaches it directly over RESP, not through its own data plane. |
 
 Inside a replica, the embedded Switchboard has one origin per surface, all pointing at `Backend.NodeHostname` with
-DNS expansion, so every address that name resolves to becomes a node. Only the REST origin is health-checked
+DNS expansion, so every address that name resolves to becomes a node (or, with `Backend.Nodes`, one origin per surface
+for each listed node; see [A static node list](#a-static-node-list)). Only the REST origin is health-checked
 (`GET /v1.0/api/health` every `Backend.HealthCheckIntervalMs`); the other five take their health from it, so a node
 leaves and rejoins every surface together. Switchboard's own management API, request history, and analytics are
 turned off, and its configuration lives in an in-memory store, so Warden needs no second database for it. Warden
 sends a PROXY v2 header to the nodes' RESP and MCP over TCP ports when `Backend.ProxyProtocol` is true (the default),
 so a node that accepts the header records the real client address rather than Warden's
 ([HIGH_AVAILABILITY.md](HIGH_AVAILABILITY.md#proxy-protocol)).
+
+### A static node list
+
+DNS discovery needs one name that resolves to every node, with every node on the same ports. When that does not fit
+(nodes on hosts with no shared DNS name, a fixed inventory you would rather list, or several nodes on one host, each on
+its own ports), list the nodes in `backend.nodes` instead:
+
+```json
+"backend": {
+  "restPort": 8000,
+  "nodes": [
+    { "name": "node-1", "hostname": "10.0.1.11" },
+    { "name": "node-2", "hostname": "10.0.2.11" },
+    { "name": "node-3", "hostname": "10.0.2.12", "restPort": 18000, "s3Port": 18001, "websocketsPort": 18002,
+      "mcpHttpPort": 18003, "mcpTcpPort": 18004, "respPort": 16379 }
+  ]
+}
+```
+
+| Field | Meaning |
+|---|---|
+| `name` | Required. The node's ID in the proxy API (`/v1.0/proxy/nodes/node-1/drain`) and the suffix of its origins. 1 to 32 lowercase letters, digits, and hyphens, starting and ending with a letter or digit; unique in the list |
+| `hostname` | Required. A host name or address. It names one node: unlike `nodeHostname`, it is not expanded to every address it resolves to |
+| `restPort`, `s3Port`, `websocketsPort`, `mcpHttpPort`, `mcpTcpPort`, `respPort` | The node's port for that surface. 0 or left out takes the `backend` port of the same name, so nodes on their own hosts need only a name and a host |
+
+An empty list (the default) keeps `nodeHostname` discovery exactly as described above. A non-empty list replaces it:
+`nodeHostname` and `dnsRefreshSeconds` are not used. Each listed node becomes one origin per surface, named
+`node-rest@node-1`, `node-s3@node-1`, and so on; the node's REST origin is health-checked and its other five follow it,
+so a listed node leaves and rejoins every surface together, as an expanded one does. Every surface balances across all
+listed nodes and fails over between them, with the same health checks, retries, PROXY v2, concurrency limits, drains,
+and MCP session affinity as DNS discovery. The proxy API names a listed node by its `name` (or by any of its origin
+names, `node-rest@node-1`), and `hostname` in its answer is the configured host.
+
+Warden's own calls to the nodes (container create and delete, the container reconciler, the reads the REST data plane
+makes for itself, the `nodes` readiness check, and the `wx-system-state` connection) use the list too: the readiness
+check probes every listed node, and the other calls go to one node and move to the next listed node only when a
+connection cannot be made, so they never wait on a node that is down. The list is checked when the settings load:
+a node without a name or host, a repeated name, two nodes on one REST endpoint, or more than 64 nodes stops startup.
+Changing the list through `PUT /v1.0/settings` is saved and needs a restart, like every other `backend` field.
 
 ---
 
@@ -531,7 +571,7 @@ anyone else can take over. On shutdown, a replica releases its leases so another
 renews a heartbeat lease, which is how `GET /v1.0/proxy/instances` lists the replicas.
 
 **Hot shared state lives in `wx-system-state`.** Warden opens its own RESP connection to `Backend.NodeHostname` on
-`Backend.RespPort`, selects the reserved container with `PEPPERX.SELECT`, and prefixes every key with `wx:`.
+`Backend.RespPort` (with `Backend.Nodes`, to one listed node, moving to the next when it cannot connect), selects the reserved container with `PEPPERX.SELECT`, and prefixes every key with `wx:`.
 Rate-limit counters, the `wx.authz` channel, the `wx.containers` name-cache channel, and the `wx.proxy` drain
 channel live there. Any node can serve
 it, because PepperX keeps data and pub/sub cluster-wide; a broken connection is reopened and may land on another node.
@@ -558,7 +598,9 @@ Both are anonymous. Readiness reports five checks:
 - `nodes`: at least one PepperX node answers its health route.
 - `database`: Warden's database answers, with its provider and schema version.
 - `sharedstate`: `wx-system-state` is reachable. When it is not, the check is degraded but stays ready.
-- `proxy`: how many nodes are in rotation (not drained). Degraded, but still ready, when none is.
+- `proxy`: how many nodes are in rotation (healthy and not drained). Degraded, but still ready, when none is, and
+  when a node that is not drained fails its health checks (the detail names it): the replica still serves through
+  the other nodes, but has lost capacity. A drained node is out of rotation on purpose and does not count.
 - `dataplane`: the embedded Switchboard is listening, and its own health checks see a healthy node for every
   enabled surface, so the first data-plane request after a `200` finds a node on any protocol.
 
@@ -691,7 +733,7 @@ Fields that default to null (`database.username`, `database.password`, `telemetr
 |---|---|---|
 | `management` | The management API listener (port 9000) and `corsOrigins`, the origins allowed by CORS | `corsOrigins` changes apply live through `PUT /v1.0/settings` |
 | `dataPlane` | One listener per surface, on PepperX's own ports so clients only add credentials. `acceptProxyProtocol` and `trustedProxies` take the client address from the edge: PROXY v2 on RESP and MCP over TCP, `X-Forwarded-For` on the HTTP surfaces. `hookTimeoutMs` bounds each Switchboard hook call. `hookBufferBudgetBytes` (default 1 GiB, 0 for no limit) bounds the memory every surface holds at once for bodies, replies, events, and WebSocket messages being inspected; when it is spent, a REST or MCP body is `503` with `Retry-After: 1` and a WebSocket closes with `1013`. The inspection limits of `restProtocol`, `mcpProtocol`, and `websocketProtocol` go up to 128 MiB, PepperX's largest message | Changing a listener, `hookTimeoutMs`, or `hookBufferBudgetBytes` needs a restart |
-| `backend` | The PepperX nodes: hostname (resolved to every address it has), ports, DNS refresh, health checks (`healthCheckIntervalMs`, default 2000, from 250 to 60000; the embedded Switchboard's probe timeout is capped at the interval), PROXY v2 toward the nodes, per-node concurrency, request timeout, and retries | `PUT /v1.0/settings` saves changes and its answer says which apply live and which need a restart |
+| `backend` | The PepperX nodes: hostname (resolved to every address it has) or a static list of nodes (`nodes`, see [A static node list](#a-static-node-list)), ports, DNS refresh, health checks (`healthCheckIntervalMs`, default 2000, from 250 to 60000; the embedded Switchboard's probe timeout is capped at the interval), PROXY v2 toward the nodes, per-node concurrency, request timeout, and retries | `PUT /v1.0/settings` saves changes and its answer says which apply live and which need a restart |
 | `database` | Warden's own database: `sqlite`, `mysql`, `postgresql`, or `sqlServer`. Port 0 means the provider's default | Migrations run at start, under a cross-process lock |
 | `auth` | Token and secret keys, previous token keys for rotation, administrator API keys, token and session lifetimes, signed-request clock skew, failed-login limits | Administrator tokens are capped at 900 seconds whatever `accessTokenLifetimeSeconds` says |
 | `dataPlane.s3Protocol` | S3 data plane: accepted regions and service, clock skew, longest presigned expiry, and buffer limits for list and error bodies Warden rewrites | |
@@ -751,7 +793,10 @@ Two things catch people out on one machine.
 First, Warden's data ports default to PepperX's own ports, and Warden looks for nodes at the host name `node`, which
 only resolves inside the compose network. To put Warden in front of a node on the same host, move one set of ports.
 Pointing `backend.nodeHostname` at `127.0.0.1` without doing so makes Warden probe its own REST port and its own RESP
-port: readiness then reports `1 of 1 nodes healthy` while no node is involved at all.
+port: readiness then reports `1 of 1 nodes healthy` while no node is involved at all. To run two or more nodes on
+this machine behind one Warden, give each node its own ports and list them in
+[`backend.nodes`](#a-static-node-list), all with `"hostname": "127.0.0.1"`; a hostname cannot do it, because every
+address it resolves to gets the same ports.
 
 Second, the way in. Sign in with the bootstrap administrator, whose password is in `data/bootstrap-admin.txt` (or
 set `PEPPERX_WARDEN_BOOTSTRAP_PASSWORD` before the first run), or set an API key:

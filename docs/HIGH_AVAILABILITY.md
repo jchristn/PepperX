@@ -243,7 +243,30 @@ cannot reach any node therefore leaves the edge's rotation rather than answering
 
 Each replica runs its own embedded Switchboard, which checks the nodes' `GET /v1.0/api/health` every
 `Backend.HealthCheckIntervalMs` (2000 ms) and fails over between them exactly as the plain stack's Switchboard does.
-Two replicas can briefly disagree about a node that is flapping; each one acts on what it sees.
+Two replicas can briefly disagree about a node that is flapping; each one acts on what it sees. While a node that is
+not drained fails its checks, the replica's `proxy` readiness check is degraded (and names the node) but the replica
+stays ready, because the other nodes still serve.
+
+### Finding the nodes
+
+By default a replica finds the nodes through one DNS name, `backend.nodeHostname` (`node` in compose): every address
+the name resolves to is a node, re-resolved every `backend.dnsRefreshSeconds`, and every node uses the same ports. That
+is what the compose stack does, and scaling the `node` service needs no Warden change.
+
+Where there is no such name, list the nodes instead in `backend.nodes`, each with a `name`, a `hostname`, and,
+where they differ from the `backend` defaults, its own ports ([WARDEN.md](WARDEN.md#a-static-node-list)). Typical
+cases are nodes on separate hosts or networks with no shared DNS name, a fixed inventory managed by configuration, and
+several nodes on one host (the in-process test harness runs two Memory nodes on 127.0.0.1 this way). A listed node
+gets one origin per surface (`node-rest@node-1`, ...), takes its other surfaces' health from its REST check, is
+balanced, failed over, and drained like an expanded node, and is named by its `name` in the proxy API. Warden's own
+calls to the nodes (container provisioning, the reconciler, `wx-system-state`) move to the next listed node when one
+cannot be reached. The list is static: adding or removing a node is a settings change and a rolling restart of the
+Warden replicas, where DNS discovery picks new nodes up within `dnsRefreshSeconds`.
+
+Warden assigns no node to a container or an object and keeps no placement or affinity for them (MCP over HTTP sessions
+are the one exception: they are routed to the node that issued them). Any node may serve any request, which is
+correct because Durable nodes share PostgreSQL and the extent store. Memory-mode nodes share nothing and must not be
+put behind one Warden in production: a write served by one node would be missing on the other.
 
 ### When something stops
 
@@ -264,7 +287,8 @@ is routed to its node is described in [MCP_API.md](MCP_API.md#through-warden).
 
 ### Draining and rolling restarts
 
-A node is drained through Warden's management API (`POST /v1.0/proxy/nodes/{nodeId}/drain`, documented in
+A node is drained through Warden's management API (`POST /v1.0/proxy/nodes/{nodeId}/drain`, where `nodeId` is the
+node's address, or its `name` with `backend.nodes`; documented in
 [WARDEN_REST_API.md](WARDEN_REST_API.md#proxy)), not through a Switchboard. The drain is written to Warden's database,
 so every replica applies it with the same deadline (the drain start plus `shutdown.drainTimeoutMs`), at which each
 replica's embedded Switchboard closes its WebSocket and TCP connections to the node and moves its MCP session pins. A Warden replica is drained on the edge Switchboard instead. `docker/warden/rolling-restart.sh` does both,
@@ -280,7 +304,11 @@ at the same writer endpoint as the nodes.
 
 The failover drills planned for this stack (a node, a Warden replica, the shared state node, and PostgreSQL, each
 stopped under load) have not been run yet; they are WARDEN_PLAN.md item W14.7. Until they are, the table above
-describes how the code is built to behave, not a measured result.
+describes how the code is built to behave, not a measured result. Outside Docker, the `WardenBalance` test suite puts
+two in-process nodes behind one Warden through `backend.nodes` and checks that requests are balanced across both
+(counted in each node's own request history), that reads right after a node stops still succeed and later ones all
+land on the other node while readiness turns degraded, and that a drain moves new traffic off a node. It runs Memory
+nodes without load, so it covers Warden's routing, not the drills.
 
 ## Switchboard configuration
 
