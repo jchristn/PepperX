@@ -47,7 +47,7 @@ namespace PepperX.Warden.Core.Enums
         SessionRevoked,
 
         /// <summary>
-        /// A session was presented after it expired.
+        /// A session token was presented after it or its session expired (written in place of <c>AuthFailure</c>).
         /// </summary>
         SessionExpired,
 
@@ -82,7 +82,8 @@ namespace PepperX.Warden.Core.Enums
         CredentialDeleted,
 
         /// <summary>
-        /// A credential authenticated (optional: high volume; data-plane use belongs in request history).
+        /// A credential authenticated. Written at most once per credential per <c>Audit.CredentialUsedIntervalSeconds</c>
+        /// on each replica; every request is in request history.
         /// </summary>
         CredentialUsed,
 
@@ -217,7 +218,8 @@ namespace PepperX.Warden.Core.Enums
         SettingsChanged,
 
         /// <summary>
-        /// Applying configuration to the embedded proxy returned a warning.
+        /// A settings warning at startup (an insecure default, secrets accepted without TLS, ignored certificate
+        /// settings), or a warning the embedded proxy returned when configuration was applied.
         /// </summary>
         ConfigurationWarning,
 

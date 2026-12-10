@@ -79,6 +79,12 @@ namespace PepperX.Warden.Server.DataPlane
         /// </summary>
         public ListenerCertificates? Certificates { get; set; } = null;
 
+        /// <summary>
+        /// Called with each warning Switchboard returns when configuration is applied (at start and on a settings
+        /// change), as <c>CODE: message</c>; Warden audits them as <c>ConfigurationWarning</c>. Null to only log them.
+        /// </summary>
+        public Action<string>? ConfigurationWarning { get; set; } = null;
+
         private const string _Header = "[SwitchboardHost] ";
         private WardenSettings _Settings;
         private SwitchboardDaemon? _Daemon = null;
@@ -165,6 +171,7 @@ namespace PepperX.Warden.Server.DataPlane
                 {
                     if (warning.Code == HookHandlerNotRegisteredCode) throw new WardenConfigurationException("Data plane handler not registered: " + warning.Message);
                     _Logging.Warn(_Header + "configuration warning " + warning.Code + ": " + warning.Message);
+                    ConfigurationWarning?.Invoke(warning.Code + ": " + warning.Message);
                 }
 
                 await daemon.StartAsync(token).ConfigureAwait(false);
@@ -214,6 +221,7 @@ namespace PepperX.Warden.Server.DataPlane
             {
                 result.Warnings.Add(warning.Code + ": " + warning.Message);
                 _Logging.Warn(_Header + "configuration warning " + warning.Code + ": " + warning.Message);
+                ConfigurationWarning?.Invoke(warning.Code + ": " + warning.Message);
             }
 
             foreach (string field in result.RestartRequired) _Logging.Warn(_Header + field + " changed; restart to apply");

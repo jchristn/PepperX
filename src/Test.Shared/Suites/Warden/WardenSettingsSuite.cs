@@ -47,6 +47,36 @@ namespace Test.Shared.Suites.Warden
                         return Task.CompletedTask;
                     }),
 
+                    new TestCaseDescriptor("WardenSettings", "Warnings", "Settings warnings name insecure defaults, secrets without TLS, and ignored certificate settings", _ =>
+                    {
+                        WardenSettings quiet = new WardenSettings();
+                        Check.Equal(0, WardenSettingsManager.Warnings(quiet).Count, "defaults warn about nothing: " + String.Join(" | ", WardenSettingsManager.Warnings(quiet)));
+
+                        WardenSettings loud = new WardenSettings();
+                        loud.Security.AllowSecretsWithoutTls = true;
+                        loud.Security.RequireTenantHeaderForAdmins = false;
+                        loud.Auth.AdminApiKeys = new List<string> { "key" };
+                        loud.DataPlane.S3.Enabled = false;
+                        loud.DataPlane.Resp.Ssl = true;
+                        loud.DataPlane.Rest.PemCertificateFile = "/etc/warden/rest.crt";
+                        loud.Management.PfxCertificateFile = "/etc/warden/management.pfx";
+                        List<string> warnings = WardenSettingsManager.Warnings(loud);
+                        string all = String.Join(" | ", warnings);
+                        Check.Equal(5, warnings.Count, "five warnings: " + all);
+                        Check.True(warnings[0].StartsWith("Security.AllowSecretsWithoutTls is true", StringComparison.Ordinal), "secrets without TLS: " + all);
+                        Check.True(warnings[0].Contains("Management, DataPlane.Rest, DataPlane.Websockets", StringComparison.Ordinal), "names the plaintext listeners: " + warnings[0]);
+                        Check.False(warnings[0].Contains("DataPlane.S3", StringComparison.Ordinal) || warnings[0].Contains("DataPlane.Resp", StringComparison.Ordinal), "skips disabled and TLS listeners: " + warnings[0]);
+                        Check.True(all.Contains("Auth.AdminApiKeys", StringComparison.Ordinal), "API keys without TLS: " + all);
+                        Check.True(all.Contains("Security.RequireTenantHeaderForAdmins is false", StringComparison.Ordinal), "tenant header off: " + all);
+                        Check.True(all.Contains("Management has certificate settings but Ssl is false", StringComparison.Ordinal), "ignored management certificate: " + all);
+                        Check.True(all.Contains("DataPlane.Rest has certificate settings but Ssl is false", StringComparison.Ordinal), "ignored listener certificate: " + all);
+                        foreach (string warning in warnings) Check.True(warning.Length < 256, "fits an audit description: " + warning);
+
+                        loud.Security.AllowSecretsWithoutTls = false;
+                        Check.Equal(4, WardenSettingsManager.Warnings(loud).Count, "secrets warning gone with the setting");
+                        return Task.CompletedTask;
+                    }),
+
                     new TestCaseDescriptor("WardenSettings", "RangeValidation", "Out-of-range values are refused", _ =>
                     {
                         WardenSettings settings = new WardenSettings();

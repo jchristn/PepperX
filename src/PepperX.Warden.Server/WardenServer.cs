@@ -238,6 +238,13 @@ namespace PepperX.Warden.Server
         }
 
         /// <summary>
+        /// Warnings found before the server was built (the key warnings of <c>WardenSettingsManager.ValidateKeys</c>),
+        /// already logged by the caller. <see cref="RunAsync"/> writes each as a <c>ConfigurationWarning</c> audit record,
+        /// together with <c>WardenSettingsManager.Warnings</c>, which it also logs. Never null.
+        /// </summary>
+        public List<string> StartupWarnings { get; } = new List<string>();
+
+        /// <summary>
         /// Raised once the management listener accepts requests. Used by tests and the bootstrapper.
         /// </summary>
         public event EventHandler? Started;
@@ -313,6 +320,7 @@ namespace PepperX.Warden.Server
             _HealthRoutes = new HealthRoutes(_StartUtc, Readiness, () => _DatabaseCheck);
             Readiness.Add(_DatabaseCheck);
             StartAccounting(Database);
+            await AuditConfigurationWarningsAsync(token).ConfigureAwait(false);
 
             if (_Settings.SharedState.Enabled)
             {
@@ -347,6 +355,7 @@ namespace PepperX.Warden.Server
                 SwitchboardHost host = new SwitchboardHost(_Settings, _Logging, gate);
                 if (SharedStore != null) host.AffinityStore = new SwitchboardStateStore(SharedStore);
                 host.Certificates = _Certificates;
+                host.ConfigurationWarning = OnDataPlaneWarning;
                 host.RequestCompleted = summary => RequestHistory?.RecordRequestCompleted(summary, DataPlaneIds.ProtocolOf(summary.ListenerId));
                 host.TcpSessionCompleted = summary => RequestHistory?.RecordTcpSessionCompleted(summary, DataPlaneIds.ProtocolOf(summary.ListenerId));
                 if (S3Containers != null && Authorization != null && _Settings.DataPlane.S3.Enabled)
@@ -822,6 +831,7 @@ namespace PepperX.Warden.Server
             options.RateLimitWindowSeconds = _Settings.Auth.LoginRateLimitWindowSeconds;
             options.AllowSecretsWithoutTls = _Settings.Security.AllowSecretsWithoutTls;
             options.AdminApiKeys = new List<string>(_Settings.Auth.AdminApiKeys);
+            options.CredentialUsedAuditInterval = TimeSpan.FromSeconds(_Settings.Audit.CredentialUsedIntervalSeconds);
 
             IRateLimiter limiter = new InMemoryRateLimiter(options.RateLimitAttempts, TimeSpan.FromSeconds(options.RateLimitWindowSeconds));
             if (SharedStore != null) limiter = new SharedRateLimiter(SharedStore, options.RateLimitAttempts, TimeSpan.FromSeconds(options.RateLimitWindowSeconds), limiter);
@@ -891,6 +901,30 @@ namespace PepperX.Warden.Server
             _Pruner.Interval = TimeSpan.FromMinutes(_Settings.RequestHistory.PruneIntervalMinutes);
             _Pruner.ShouldRun = () => Leases == null || Leases.IsHeld(MaintenanceLease);
             _Pruner.Start();
+        }
+
+        private async Task AuditConfigurationWarningsAsync(CancellationToken token)
+        {
+            List<string> warnings = new List<string>(StartupWarnings);
+            foreach (string warning in WardenSettingsManager.Warnings(_Settings))
+            {
+                _Logging.Warn(_Header + warning);
+                if (!warnings.Contains(warning)) warnings.Add(warning);
+            }
+
+            AuditService? audit = Audit;
+            if (audit == null) return;
+            foreach (string warning in warnings)
+            {
+                await audit.RecordSystemAsync(AuditEventTypeEnum.ConfigurationWarning, null, warning, token).ConfigureAwait(false);
+            }
+        }
+
+        private void OnDataPlaneWarning(string warning)
+        {
+            AuditService? audit = Audit;
+            if (audit == null) return;
+            _ = Task.Run(() => audit.RecordSystemAsync(AuditEventTypeEnum.ConfigurationWarning, null, "Data plane: " + warning));
         }
 
         private static RequestContext? ContextOf(HttpContextBase context)

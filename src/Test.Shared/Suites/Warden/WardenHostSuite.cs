@@ -7,6 +7,10 @@ namespace Test.Shared.Suites.Warden
     using System.Net.Sockets;
     using System.Threading;
     using System.Threading.Tasks;
+    using PepperX.Warden.Core.Enums;
+    using PepperX.Warden.Core.Models;
+    using PepperX.Warden.Core.Requests;
+    using PepperX.Warden.Core.Responses;
     using PepperX.Warden.Core.Security;
     using PepperX.Warden.Server;
     using PepperX.Warden.Server.Settings;
@@ -127,6 +131,41 @@ namespace Test.Shared.Suites.Warden
                             finally
                             {
                                 squatter.Stop();
+                            }
+                        }
+                    }),
+                    new TestCaseDescriptor("WardenHost", "ConfigurationWarnings", "Each settings warning and each warning handed in by the bootstrapper is audited as ConfigurationWarning at start", async _ =>
+                    {
+                        using (FakeNode node = new FakeNode())
+                        {
+                            WardenSettings settings = NewSettings(node.Port);
+                            settings.Security.AllowSecretsWithoutTls = true;
+                            settings.Auth.AdminApiKeys = new List<string> { "admin-key-for-tests" };
+                            LoggingModule logging = new LoggingModule();
+                            logging.Settings.EnableConsole = false;
+                            using (CancellationTokenSource cts = new CancellationTokenSource())
+                            using (WardenServer server = new WardenServer(settings, logging))
+                            {
+                                server.StartupWarnings.Add("Security.AllowInsecureDefaultKeys is true: do not use this configuration in production.");
+                                TaskCompletionSource<bool> started = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+                                server.Started += (s, e) => started.TrySetResult(true);
+                                Task run = server.RunAsync(cts.Token);
+                                await Task.WhenAny(started.Task, run, Task.Delay(10000)).ConfigureAwait(false);
+                                Check.True(started.Task.IsCompleted, "server started");
+
+                                AuditFilter filter = new AuditFilter();
+                                filter.EventTypes = new List<AuditEventTypeEnum> { AuditEventTypeEnum.ConfigurationWarning };
+                                EnumerationResult<AuditRecord> page = await server.Audit!.EnumerateSystemAsync(filter, null).ConfigureAwait(false);
+                                List<string> descriptions = page.Objects.ConvertAll(r => r.StatusDescription ?? String.Empty);
+                                string all = String.Join(" | ", descriptions);
+                                Check.Equal(3, page.Objects.Count, "three warnings audited: " + all);
+                                Check.True(descriptions.Contains("Security.AllowInsecureDefaultKeys is true: do not use this configuration in production."), "bootstrapper warning audited: " + all);
+                                Check.True(descriptions.Exists(d => d.StartsWith("Security.AllowSecretsWithoutTls is true", StringComparison.Ordinal)), "secrets without TLS audited: " + all);
+                                Check.True(descriptions.Exists(d => d.StartsWith("Auth.AdminApiKeys is set", StringComparison.Ordinal)), "API keys without TLS audited: " + all);
+                                foreach (AuditRecord record in page.Objects) Check.True(record.TenantId == null, "platform record");
+
+                                cts.Cancel();
+                                await Task.WhenAny(run, Task.Delay(20000)).ConfigureAwait(false);
                             }
                         }
                     })

@@ -1010,6 +1010,18 @@ Event types: `AuthSuccess`, `AuthFailure`, `AdminApiKeyUsed`, `RateLimited`, `Te
 `ReconcileFinding`, `AuditPurged`, `AccountCreated`, `AccountUpdated`, `AccountDeleted`, `TenantNuked`,
 `TenantNukeIncomplete`, `UserNuked`. In a body, an unknown event type is a `400`; records return them in camelCase.
 
+Events written by authentication and at startup, rather than by a management route:
+
+| Event | Written when | Notes |
+|---|---|---|
+| `AuthFailure` | Authentication fails for any reason not listed below | `denialReason` says why (never which part of a secret was wrong) |
+| `RateLimited` | A request is refused with `429` (or S3 `SlowDown`) after too many failures | |
+| `TenantConflict` | The request names a tenant other than the caller's | |
+| `SessionExpired` | A session token is presented after the token or its session expired | Written instead of `AuthFailure`, with `sessionId` and the token's tenant, so tenant administrators see it; `authenticationResult` is `inactive` and `statusCode` 401 |
+| `CredentialUsed` | A credential authenticates (access key and secret, signature, SigV4, or a session token it was exchanged for) | At most one per credential per `audit.credentialUsedIntervalSeconds` (300; 0 turns it off) on each replica, so a busy credential does not write a row per request. Every request is in request history. The credential's `lastUsedUtc` is updated at most once a minute |
+| `AdminApiKeyUsed` | An administrator API key authenticates | Every use |
+| `ConfigurationWarning` | At startup, once per settings warning: insecure keys allowed, `allowSecretsWithoutTls` with listeners that have no TLS, administrator API keys on a management port without TLS, `requireTenantHeaderForAdmins` off, certificate settings on a listener whose `ssl` is false; and each warning the embedded Switchboard returns when configuration is applied | No tenant; `statusDescription` is the warning. Each replica writes its own on every start |
+
 ```bash
 curl "http://127.0.0.1:9000/v1.0/tenants/ten_mxgodfhy_CXurpQqrgZ9/audit?eventType=UserCreated,TenantUpdated&maxResults=2" \
   -H "Authorization: Bearer $TOKEN"

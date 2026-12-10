@@ -172,6 +172,58 @@ namespace PepperX.Warden.Server.Settings
         }
 
         /// <summary>
+        /// Settings that start but deserve an operator's attention (W6.2 <c>ConfigurationWarning</c>): insecure defaults
+        /// that are switched on, secrets accepted on listeners without TLS, administrator API keys on a management port
+        /// without TLS, and certificate settings that are ignored because the listener's <c>Ssl</c> is false. Key
+        /// problems that <see cref="ValidateKeys"/> reports are not repeated. Does not change the settings.
+        /// </summary>
+        /// <param name="settings">Settings.</param>
+        /// <returns>One sentence per warning, each under 256 characters. Never null.</returns>
+        /// <exception cref="ArgumentNullException"><paramref name="settings"/> is null.</exception>
+        public static List<string> Warnings(WardenSettings settings)
+        {
+            ArgumentNullException.ThrowIfNull(settings);
+            List<string> warnings = new List<string>();
+            List<string> plaintext = new List<string>();
+            if (!settings.Management.Ssl) plaintext.Add("Management");
+            foreach (KeyValuePair<string, ListenerSettings> listener in Listeners(settings))
+            {
+                if (listener.Value.Enabled && !listener.Value.Ssl) plaintext.Add(listener.Key);
+            }
+
+            if (settings.Security.AllowSecretsWithoutTls && plaintext.Count > 0)
+            {
+                warnings.Add("Security.AllowSecretsWithoutTls is true: passwords and secret keys are accepted without TLS on " + String.Join(", ", plaintext) + ".");
+            }
+
+            if (settings.Auth.AdminApiKeys.Count > 0 && !settings.Management.Ssl)
+            {
+                warnings.Add("Auth.AdminApiKeys is set and Management.Ssl is false: administrator API keys travel without TLS unless an edge terminates it.");
+            }
+
+            if (!settings.Security.RequireTenantHeaderForAdmins)
+            {
+                warnings.Add("Security.RequireTenantHeaderForAdmins is false: administrators reach tenant routes on the REST data plane without naming a tenant.");
+            }
+
+            if (!settings.Management.Ssl && HasCertificate(settings.Management.PfxCertificateFile, settings.Management.PemCertificateFile, settings.Management.PemPrivateKeyFile))
+            {
+                warnings.Add("Management has certificate settings but Ssl is false; they are ignored.");
+            }
+
+            foreach (KeyValuePair<string, ListenerSettings> listener in Listeners(settings))
+            {
+                ListenerSettings l = listener.Value;
+                if (l.Enabled && !l.Ssl && HasCertificate(l.PfxCertificateFile, l.PemCertificateFile, l.PemPrivateKeyFile))
+                {
+                    warnings.Add(listener.Key + " has certificate settings but Ssl is false; they are ignored.");
+                }
+            }
+
+            return warnings;
+        }
+
+        /// <summary>
         /// The settings file a load with this path would use: the path, else <see cref="SettingsFileVariable"/>, else
         /// <see cref="DefaultSettingsFile"/>.
         /// </summary>
@@ -180,6 +232,24 @@ namespace PepperX.Warden.Server.Settings
         public static string ResolveSettingsPath(string? path = null)
         {
             return ResolvePath(path);
+        }
+
+        private static List<KeyValuePair<string, ListenerSettings>> Listeners(WardenSettings settings)
+        {
+            return new List<KeyValuePair<string, ListenerSettings>>
+            {
+                new KeyValuePair<string, ListenerSettings>("DataPlane.Rest", settings.DataPlane.Rest),
+                new KeyValuePair<string, ListenerSettings>("DataPlane.S3", settings.DataPlane.S3),
+                new KeyValuePair<string, ListenerSettings>("DataPlane.Websockets", settings.DataPlane.Websockets),
+                new KeyValuePair<string, ListenerSettings>("DataPlane.McpHttp", settings.DataPlane.McpHttp),
+                new KeyValuePair<string, ListenerSettings>("DataPlane.McpTcp", settings.DataPlane.McpTcp),
+                new KeyValuePair<string, ListenerSettings>("DataPlane.Resp", settings.DataPlane.Resp)
+            };
+        }
+
+        private static bool HasCertificate(string? pfx, string? pemCertificate, string? pemKey)
+        {
+            return !String.IsNullOrEmpty(pfx) || !String.IsNullOrEmpty(pemCertificate) || !String.IsNullOrEmpty(pemKey);
         }
 
         private static string ResolvePath(string? path)

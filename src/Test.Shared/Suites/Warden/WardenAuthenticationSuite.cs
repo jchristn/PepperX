@@ -8,6 +8,7 @@ namespace Test.Shared.Suites.Warden
     using PepperX.Warden.Core.Database;
     using PepperX.Warden.Core.Enums;
     using PepperX.Warden.Core.Models;
+    using PepperX.Warden.Core.Requests;
     using PepperX.Warden.Core.Security;
     using PepperX.Warden.Core.Services;
     using Touchstone.Core;
@@ -45,6 +46,8 @@ namespace Test.Shared.Suites.Warden
                     Case("RateLimit", p + ": repeated failures are limited per source and per key with Retry-After", RateLimitAsync),
                     Case("TlsRule", p + ": passwords and secret keys are refused without TLS unless allowed", TlsRuleAsync),
                     Case("Audit", p + ": failures, API key use, sign-in, and logout are audited", AuditAsync),
+                    Case("SessionExpiredAudit", p + ": an expired token or session writes SessionExpired in its tenant, not AuthFailure", SessionExpiredAuditAsync),
+                    Case("CredentialUsedAudit", p + ": a credential's successful authentication writes CredentialUsed at most once per interval and touches last-used", CredentialUsedAuditAsync),
                     Case("AdminApiKeys", p + ": administrator API keys work on the management port only", AdminApiKeysAsync)
                 });
         }
@@ -493,6 +496,130 @@ namespace Test.Shared.Suites.Warden
             }
 
             Check.Equal(0, missing.Count, "audit events missing: " + String.Join(", ", missing));
+        }
+
+        private static AuthenticationService AuditedService(WardenAuthFixture f, AuditService audit)
+        {
+            return new AuthenticationService(
+                f.Identity.Database,
+                new TokenCodec(f.TokenKey),
+                new CredentialService(f.Identity.Database, new SecretProtector(f.SecretKey)),
+                new UserService(f.Identity.Database, f.Identity.Options),
+                new AdministratorService(f.Identity.Database, f.Identity.Options),
+                f.Options,
+                null,
+                () => f.Now,
+                audit);
+        }
+
+        private static async Task<List<AuditRecord>> AuditedAsync(AuditService audit, AuditEventTypeEnum type, int atLeast, int waitMs = 5000)
+        {
+            AuditFilter filter = new AuditFilter();
+            filter.EventTypes = new List<AuditEventTypeEnum> { type };
+            DateTime deadline = DateTime.UtcNow.AddMilliseconds(waitMs);
+            while (true)
+            {
+                PepperX.Warden.Core.Responses.EnumerationResult<AuditRecord> page = await audit.EnumerateSystemAsync(filter, null).ConfigureAwait(false);
+                if (page.Objects.Count >= atLeast || DateTime.UtcNow > deadline) return page.Objects;
+                await Task.Delay(50).ConfigureAwait(false);
+            }
+        }
+
+        private static async Task SessionExpiredAuditAsync(WardenAuthFixture f)
+        {
+            AuditService audit = new AuditService(f.Identity.Database);
+            AuthenticationService auth = AuditedService(f, audit);
+            Tenant tenant = await f.Identity.TenantAsync("expiry").ConfigureAwait(false);
+            User user = await f.Identity.UserAsync(tenant.Id, "expiry@example.com").ConfigureAwait(false);
+            TokenResult issued = await auth.IssueTokenAsync(PasswordRequest(user.Email, _Password, tenant.Id, "10.0.0.8"), new RequestContext()).ConfigureAwait(false);
+            Check.NotNull(issued.Issue, "token issued");
+
+            DateTime start = f.Now;
+            f.Now = issued.Issue!.ExpiresUtc.AddSeconds(1);
+            RequestContext expired = new RequestContext();
+            AuthenticationOutcome outcome = await auth.AuthenticateAsync(WardenAuthFixture.Request(ProtocolEnum.Rest, "x-token", issued.Issue.Token), expired).ConfigureAwait(false);
+            Check.Equal(401, outcome.StatusCode, "expired token refused");
+            Check.False(expired.IsAuthenticated, "not authenticated");
+
+            List<AuditRecord> records = await AuditedAsync(audit, AuditEventTypeEnum.SessionExpired, 1).ConfigureAwait(false);
+            Check.Equal(1, records.Count, "one SessionExpired record");
+            Check.Equal(issued.Issue.Session.Id, records[0].SessionId, "record names the session");
+            Check.Equal(tenant.Id, records[0].TenantId, "record is in the token's tenant");
+            Check.Equal((AuthenticationResultEnum?)AuthenticationResultEnum.Inactive, records[0].AuthenticationResult, "result inactive");
+            Check.Equal((int?)401, records[0].StatusCode, "status 401");
+            AuditFilter expiredOnly = new AuditFilter { EventTypes = new List<AuditEventTypeEnum> { AuditEventTypeEnum.SessionExpired } };
+            Check.Equal(1L, (await audit.EnumerateAsync(tenant.Id, expiredOnly, null).ConfigureAwait(false)).TotalRecords, "tenant administrators see it");
+
+            // A token whose own expiry is later than its session's: the session expiring is audited the same way.
+            f.Now = start;
+            TokenResult second = await auth.IssueTokenAsync(PasswordRequest(user.Email, _Password, tenant.Id, "10.0.0.8"), new RequestContext()).ConfigureAwait(false);
+            AuthSession session = second.Issue!.Session;
+            TokenIssue longLived = await ReissueAsync(f, session.Id, session.TokenId, tenant.Id, f.Now.AddDays(1)).ConfigureAwait(false);
+            f.Now = session.ExpiresUtc.AddSeconds(1);
+            await auth.AuthenticateAsync(WardenAuthFixture.Request(ProtocolEnum.Rest, "x-token", longLived.Token), new RequestContext()).ConfigureAwait(false);
+            records = await AuditedAsync(audit, AuditEventTypeEnum.SessionExpired, 2).ConfigureAwait(false);
+            Check.Equal(2, records.Count, "session expiry audited too");
+
+            await auth.AuthenticateAsync(WardenAuthFixture.Request(ProtocolEnum.Rest, "x-token", "not-a-token"), new RequestContext()).ConfigureAwait(false);
+            List<AuditRecord> failures = await AuditedAsync(audit, AuditEventTypeEnum.AuthFailure, 1).ConfigureAwait(false);
+            Check.Equal(1, failures.Count, "a bad token is still AuthFailure");
+            Check.Equal(2, (await AuditedAsync(audit, AuditEventTypeEnum.SessionExpired, 3, 500).ConfigureAwait(false)).Count, "and not SessionExpired");
+        }
+
+        private static async Task CredentialUsedAuditAsync(WardenAuthFixture f)
+        {
+            AuditService audit = new AuditService(f.Identity.Database);
+            AuthenticationService auth = AuditedService(f, audit);
+            Tenant tenant = await f.Identity.TenantAsync("used").ConfigureAwait(false);
+            User owner = await f.Identity.UserAsync(tenant.Id, "used@example.com").ConfigureAwait(false);
+            CredentialSecret credential = await f.CredentialAsync(tenant.Id, owner.Id, AuthModeEnum.Hybrid).ConfigureAwait(false);
+            Check.True(credential.Credential.LastUsedUtc == null, "never used");
+
+            for (int i = 0; i < 20; i++)
+            {
+                RequestContext context = new RequestContext();
+                AuthenticationOutcome ok = await auth.AuthenticateAsync(WardenAuthFixture.Request(ProtocolEnum.Rest, "x-access-key", credential.Credential.AccessKey, "x-secret-key", credential.SecretKey), context).ConfigureAwait(false);
+                Check.True(ok.Continue && context.IsAuthenticated, "credential authenticates " + i);
+            }
+
+            await auth.AuthenticateAsync(WardenAuthFixture.Request(ProtocolEnum.Rest, "x-access-key", credential.Credential.AccessKey, "x-secret-key", "secret_wrong"), new RequestContext()).ConfigureAwait(false);
+            await Task.Delay(300).ConfigureAwait(false);
+            List<AuditRecord> records = await AuditedAsync(audit, AuditEventTypeEnum.CredentialUsed, 1).ConfigureAwait(false);
+            Check.Equal(1, records.Count, "twenty uses inside the interval write one record");
+            Check.Equal(credential.Credential.Id, records[0].CredentialId, "record names the credential");
+            Check.Equal(tenant.Id, records[0].TenantId, "record is in the credential's tenant");
+            Check.Equal((AuthSchemeEnum?)AuthSchemeEnum.AccessKeySecret, records[0].AuthScheme, "scheme recorded");
+            Credential? touched = await f.Identity.Database.Credentials.ReadAsync(tenant.Id, credential.Credential.Id).ConfigureAwait(false);
+            Check.True(touched != null && touched.LastUsedUtc != null, "last-used time updated");
+
+            f.Now = f.Now.Add(f.Options.CredentialUsedAuditInterval).AddSeconds(1);
+            await auth.AuthenticateAsync(WardenAuthFixture.Request(ProtocolEnum.Rest, "x-access-key", credential.Credential.AccessKey, "x-secret-key", credential.SecretKey), new RequestContext()).ConfigureAwait(false);
+            records = await AuditedAsync(audit, AuditEventTypeEnum.CredentialUsed, 2).ConfigureAwait(false);
+            Check.Equal(2, records.Count, "a use after the interval writes another");
+
+            TokenResult exchanged = await auth.IssueTokenAsync(WardenAuthFixture.Request(ProtocolEnum.Rest, "x-access-key", credential.Credential.AccessKey, "x-secret-key", credential.SecretKey), new RequestContext()).ConfigureAwait(false);
+            Check.NotNull(exchanged.Issue, "exchanged for a token");
+            await auth.AuthenticateAsync(WardenAuthFixture.Request(ProtocolEnum.Rest, "x-token", exchanged.Issue!.Token), new RequestContext()).ConfigureAwait(false);
+            await Task.Delay(300).ConfigureAwait(false);
+            Check.Equal(2, (await AuditedAsync(audit, AuditEventTypeEnum.CredentialUsed, 3, 500).ConfigureAwait(false)).Count, "token use inside the interval writes nothing more");
+
+            TimeSpan previous = f.Options.CredentialUsedAuditInterval;
+            f.Options.CredentialUsedAuditInterval = TimeSpan.Zero;
+            try
+            {
+                f.Now = f.Now.AddHours(1);
+                await auth.AuthenticateAsync(WardenAuthFixture.Request(ProtocolEnum.Rest, "x-access-key", credential.Credential.AccessKey, "x-secret-key", credential.SecretKey), new RequestContext()).ConfigureAwait(false);
+                await Task.Delay(300).ConfigureAwait(false);
+                Check.Equal(2, (await AuditedAsync(audit, AuditEventTypeEnum.CredentialUsed, 3, 500).ConfigureAwait(false)).Count, "an interval of zero turns the record off");
+            }
+            finally
+            {
+                f.Options.CredentialUsedAuditInterval = previous;
+            }
+
+            await auth.AuthenticateAsync(WardenAuthFixture.Request(ProtocolEnum.Management, "x-api-key", "admin-api-key-for-tests"), new RequestContext()).ConfigureAwait(false);
+            await Task.Delay(300).ConfigureAwait(false);
+            Check.Equal(2, (await AuditedAsync(audit, AuditEventTypeEnum.CredentialUsed, 3, 500).ConfigureAwait(false)).Count, "other principals write no CredentialUsed");
         }
 
         private static void Bad(AuthenticationRequest request, string message)

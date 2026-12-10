@@ -3,7 +3,7 @@ namespace PepperX.Warden.Server.Settings
     using System;
 
     /// <summary>
-    /// Audit retention.
+    /// Audit retention and sampling.
     /// </summary>
     public class AuditSettings
     {
@@ -24,6 +24,26 @@ namespace PepperX.Warden.Server.Settings
             }
         }
 
+        /// <summary>
+        /// Shortest interval, in seconds, between two <c>CredentialUsed</c> records for one credential on one replica, so
+        /// a credential used on every request writes one record per interval. 0 turns the record off. Default 300,
+        /// minimum 0, maximum 86400.
+        /// </summary>
+        /// <exception cref="ArgumentOutOfRangeException">The value is outside 0 to 86400.</exception>
+        public int CredentialUsedIntervalSeconds
+        {
+            get
+            {
+                return _CredentialUsedIntervalSeconds;
+            }
+            set
+            {
+                if (value < 0 || value > 86400) throw new ArgumentOutOfRangeException(nameof(CredentialUsedIntervalSeconds), "CredentialUsedIntervalSeconds must be between 0 and 86400.");
+                _CredentialUsedIntervalSeconds = value;
+            }
+        }
+
         private int _RetentionDays = 365;
+        private int _CredentialUsedIntervalSeconds = 300;
     }
 }

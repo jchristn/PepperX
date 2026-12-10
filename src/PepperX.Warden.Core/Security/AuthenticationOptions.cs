@@ -69,6 +69,13 @@ namespace PepperX.Warden.Core.Security
         /// </summary>
         public TimeSpan TouchInterval { get; set; } = TimeSpan.FromMinutes(1);
 
+        /// <summary>
+        /// Shortest interval between two <c>CredentialUsed</c> audit records for one credential on this replica, so a
+        /// credential on a hot path writes one record per interval rather than one per request. Zero or less turns the
+        /// record off. Default five minutes.
+        /// </summary>
+        public TimeSpan CredentialUsedAuditInterval { get; set; } = TimeSpan.FromMinutes(5);
+
         private List<string> _AdminApiKeys = new List<string>();
     }
 }

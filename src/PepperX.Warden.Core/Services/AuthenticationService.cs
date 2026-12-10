@@ -35,6 +35,8 @@ namespace PepperX.Warden.Core.Services
         private readonly Func<DateTime> _Clock;
         private readonly AuditService? _Audit;
         private readonly ConcurrentDictionary<string, CachedTenantHost> _HostTenants = new ConcurrentDictionary<string, CachedTenantHost>(StringComparer.Ordinal);
+        private readonly ConcurrentDictionary<string, DateTime> _CredentialUseAudited = new ConcurrentDictionary<string, DateTime>(StringComparer.Ordinal);
+        private const int _CredentialUseAuditedMax = 100000;
 
         /// <summary>
         /// Instantiate.
@@ -88,12 +90,19 @@ namespace PepperX.Warden.Core.Services
             if (auth.Scheme != null || outcome.Result != AuthenticationResultEnum.None) WardenTelemetry.RecordAuthentication(auth.Scheme, outcome.Result);
             if (!outcome.Continue)
             {
-                AuditEventTypeEnum kind = outcome.StatusCode == 429 ? AuditEventTypeEnum.RateLimited : outcome.Result == AuthenticationResultEnum.Conflict ? AuditEventTypeEnum.TenantConflict : AuditEventTypeEnum.AuthFailure;
+                AuditEventTypeEnum kind = outcome.StatusCode == 429 ? AuditEventTypeEnum.RateLimited
+                    : outcome.Result == AuthenticationResultEnum.Conflict ? AuditEventTypeEnum.TenantConflict
+                    : auth.SessionExpired ? AuditEventTypeEnum.SessionExpired
+                    : AuditEventTypeEnum.AuthFailure;
                 Audit(kind, context, auth.FailureReason, outcome.StatusCode);
             }
             else if (auth.Scheme == AuthSchemeEnum.AdminApiKey)
             {
                 Audit(AuditEventTypeEnum.AdminApiKeyUsed, context, null, null);
+            }
+            else
+            {
+                AuditCredentialUse(context);
             }
 
             return outcome;
@@ -218,6 +227,10 @@ namespace PepperX.Warden.Core.Services
             {
                 AuditEventTypeEnum kind = outcome.ErrorCode == S3ErrorCodes.SlowDown ? AuditEventTypeEnum.RateLimited : outcome.Result == AuthenticationResultEnum.Conflict ? AuditEventTypeEnum.TenantConflict : AuditEventTypeEnum.AuthFailure;
                 Audit(kind, context, auth.FailureReason, outcome.StatusCode);
+            }
+            else
+            {
+                AuditCredentialUse(context);
             }
 
             return outcome;
@@ -468,12 +481,12 @@ namespace PepperX.Warden.Core.Services
             TokenPayload? payload;
             if (!_Tokens.TryDecode(tokenText, out payload) || payload == null) return Fail(auth, 401, AuthenticationResultEnum.Invalid, _Unauthorized, "token does not decrypt");
             DateTime now = _Clock();
-            if (payload.ExpiresUtc <= now) return Fail(auth, 401, AuthenticationResultEnum.Inactive, _Unauthorized, "token expired");
+            if (payload.ExpiresUtc <= now) return Expired(auth, payload, "token expired");
             AuthSession? session = await _Database.Sessions.ReadAsync(payload.SessionId, token).ConfigureAwait(false);
             if (session == null) return Fail(auth, 401, AuthenticationResultEnum.NotFound, _Unauthorized, "session not found");
             if (!FixedEquals(session.TokenId, payload.Nonce)) return Fail(auth, 401, AuthenticationResultEnum.Invalid, _Unauthorized, "token superseded");
             if (session.RevokedUtc != null || !session.Active) return Fail(auth, 401, AuthenticationResultEnum.Inactive, _Unauthorized, "session revoked");
-            if (session.ExpiresUtc <= now) return Fail(auth, 401, AuthenticationResultEnum.Inactive, _Unauthorized, "session expired");
+            if (session.ExpiresUtc <= now) return Expired(auth, payload, "session expired");
             if (session.PrincipalType != payload.PrincipalType || !String.Equals(session.TenantId, payload.TenantId, StringComparison.Ordinal))
             {
                 return Fail(auth, 401, AuthenticationResultEnum.Invalid, _Unauthorized, "token does not match its session");
@@ -758,6 +771,52 @@ namespace PepperX.Warden.Core.Services
             AuditService? audit = _Audit;
             if (audit == null) return;
             _ = Task.Run(() => audit.RecordAsync(kind, context, description, statusCode));
+        }
+
+        /// <summary>
+        /// Write one <c>CredentialUsed</c> record for a credential that authenticated, at most once per credential per
+        /// <see cref="AuthenticationOptions.CredentialUsedAuditInterval"/> on this replica, so a hot path does not write a
+        /// row per request. The credential's <c>lastusedutc</c> is kept by <see cref="CredentialPrincipalAsync"/>.
+        /// </summary>
+        private void AuditCredentialUse(RequestContext context)
+        {
+            AuthenticationContext auth = context.Authentication;
+            if (_Audit == null || auth.Result != AuthenticationResultEnum.Success || auth.PrincipalType != PrincipalTypeEnum.Credential || auth.Credential == null) return;
+            TimeSpan interval = _Options.CredentialUsedAuditInterval;
+            if (interval <= TimeSpan.Zero) return;
+            string id = auth.Credential.Id;
+            DateTime now = _Clock();
+            while (true)
+            {
+                DateTime last;
+                if (_CredentialUseAudited.TryGetValue(id, out last))
+                {
+                    if (now - last < interval && now >= last) return;
+                    if (_CredentialUseAudited.TryUpdate(id, now, last)) break;
+                }
+                else if (_CredentialUseAudited.TryAdd(id, now))
+                {
+                    break;
+                }
+            }
+
+            if (_CredentialUseAudited.Count > _CredentialUseAuditedMax)
+            {
+                foreach (KeyValuePair<string, DateTime> entry in _CredentialUseAudited)
+                {
+                    if (now - entry.Value >= interval) _CredentialUseAudited.TryRemove(entry.Key, out _);
+                }
+            }
+
+            Audit(AuditEventTypeEnum.CredentialUsed, context, "credential " + id + " (" + auth.Scheme + ")", null);
+        }
+
+        private static AuthenticationOutcome Expired(AuthenticationContext auth, TokenPayload payload, string reason)
+        {
+            auth.SessionExpired = true;
+            auth.SessionId = payload.SessionId;
+            auth.FailedTenantId = payload.TenantId;
+            return Fail(auth, 401, AuthenticationResultEnum.Inactive, _Unauthorized, reason);
         }
 
         private static AuthenticationOutcome S3Fail(AuthenticationContext auth, int status, AuthenticationResultEnum result, string code, string message, string reason)
