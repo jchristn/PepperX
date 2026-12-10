@@ -33,8 +33,9 @@ LABEL org.opencontainers.image.title="PepperX" \
       org.opencontainers.image.licenses="MIT"
 
 # curl is used by the healthcheck below and is genuinely useful when debugging a node from inside
-# its own container.
-RUN apk add --no-cache curl icu-libs
+# its own container. krb5-libs is the GSSAPI library (libgssapi_krb5.so.2) Npgsql probes for at its
+# first PostgreSQL connection; without it every start logs "Cannot load library libgssapi_krb5.so.2".
+RUN apk add --no-cache curl icu-libs krb5-libs
 
 # Globalization stays on: object keys, container names, and metadata are user data in any language,
 # and invariant mode would change how they compare and sort.
