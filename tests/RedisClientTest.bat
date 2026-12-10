@@ -304,9 +304,13 @@ if errorlevel 1 (
     goto teardown
 )
 call "%PXLIB%" :host REDIS_BENCHMARK %RHOST%
+:: redis-benchmark does not read REDISCLI_AUTH, so through Warden the password goes on its command line.
+set "BAUTH="
+if defined RPASS set "BAUTH=-a !RPASS!"
+if defined RPASS if defined RUSER set "BAUTH=!BAUTH! --user !RUSER!"
 for %%P in (1 16) do (
     set "OUT="
-    for /f "usebackq tokens=1 delims=," %%a in (`!PX_CMD_REDIS_BENCHMARK! -h !PX_HOST! -p %RPORT% --dbnum %RDB% -t set^,get^,incr^,lpush^,hset -n 2000 -P %%P --csv 2^>^&1`) do (
+    for /f "usebackq tokens=1 delims=," %%a in (`!PX_CMD_REDIS_BENCHMARK! -h !PX_HOST! -p %RPORT% !BAUTH! --dbnum %RDB% -t set^,get^,incr^,lpush^,hset -n 2000 -P %%P --csv 2^>^&1`) do (
         set "N=%%~a"
         if not "!N!"=="test" (
             if defined OUT (set "OUT=!OUT! !N!") else (set "OUT=!N!")
