@@ -130,13 +130,47 @@ describe('enumeration', () => {
 });
 
 describe('route table', () => {
-  it('matches the live server: every confirmed route exists, every assumed one does not', () => {
+  it('matches the live server: every route exists, none is assumed', () => {
     const server = new Set(SERVER_ROUTES.routes);
     for (const [id, route] of Object.entries(WARDEN_ROUTES)) {
       expect(route.path.startsWith('/'), id).toBe(true);
       expect(server.has(`${route.method} ${route.path}`), `${id} ${route.method} ${route.path}`).toBe(!route.assumed);
     }
-    expect(ASSUMED_ROUTE_IDS).toEqual(['proxyNodes', 'proxyInstances', 'proxyDrain', 'proxyUndrain']);
+    expect(ASSUMED_ROUTE_IDS).toEqual([]);
+  });
+
+  it('lists proxy nodes and instances through every page of the standard paged result', async () => {
+    const nodes = Array.from({ length: 3 }, (_, index) => ({ id: `10.0.0.${index + 1}`, hostname: `10.0.0.${index + 1}`, healthy: true, reportedBy: 'warden-a' }));
+    const fetchImpl = vi.fn(async (url) => {
+      const { pathname, searchParams } = new URL(url);
+      const skip = Number(searchParams.get('skip'));
+      if (pathname === '/v1.0/proxy/nodes') {
+        // The server pages at 2 here, below the size asked for.
+        const objects = nodes.slice(skip, skip + 2);
+        return reply(200, { success: true, objects, totalRecords: nodes.length, recordsRemaining: nodes.length - skip - objects.length, endOfResults: skip + objects.length >= nodes.length });
+      }
+      return reply(200, { success: true, objects: [{ id: 'warden-a', self: true, alive: true, leases: ['maintenance'] }], totalRecords: 1, endOfResults: true });
+    });
+    const api = new WardenApi({ baseUrl: BASE, getToken: () => 't', fetchImpl });
+    expect((await api.proxyNodes()).map((node) => node.id)).toEqual(['10.0.0.1', '10.0.0.2', '10.0.0.3']);
+    expect(await api.proxyInstances()).toEqual([{ id: 'warden-a', self: true, alive: true, leases: ['maintenance'] }]);
+    const paths = fetchImpl.mock.calls.map(([url]) => new URL(url).pathname + '?skip=' + new URL(url).searchParams.get('skip'));
+    expect(paths).toEqual(['/v1.0/proxy/nodes?skip=0', '/v1.0/proxy/nodes?skip=2', '/v1.0/proxy/instances?skip=0']);
+  });
+
+  it('drains by address or instance name and undrains, with the node ID encoded', async () => {
+    const fetchImpl = vi.fn(async () => reply(200, { id: '10.0.0.7', drainRequested: true }));
+    const api = new WardenApi({ baseUrl: BASE, getToken: () => 't', fetchImpl });
+    await api.drainNode('10.0.0.7');
+    await api.drainNode('node-rest@10.0.0.7');
+    await api.undrainNode('10.0.0.7');
+    await api.drainNode('fd00::7', false);
+    expect(fetchImpl.mock.calls.map(([url, init]) => `${init.method} ${url.replace(BASE, '')}`)).toEqual([
+      'POST /v1.0/proxy/nodes/10.0.0.7/drain',
+      'POST /v1.0/proxy/nodes/node-rest%4010.0.0.7/drain',
+      'POST /v1.0/proxy/nodes/10.0.0.7/undrain',
+      'POST /v1.0/proxy/nodes/fd00%3A%3A7/undrain',
+    ]);
   });
 
   it('has a route for everything the server offers except the Swagger page', () => {

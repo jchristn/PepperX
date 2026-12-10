@@ -1,5 +1,5 @@
 {
-  "source": "GET /openapi.json on a live Warden v0.2.0, 2026-12-09 (W15)",
+  "source": "GET /openapi.json on a live Warden v0.2.0, 2026-12-09 (W15, with the W14.5 proxy routes)",
   "routes": [
     "DELETE /v1.0/accounts/{accountGuid}",
     "DELETE /v1.0/admins/{adminGuid}",
@@ -35,6 +35,8 @@
     "GET /v1.0/audit",
     "GET /v1.0/audit/{auditGuid}",
     "GET /v1.0/containers/findings",
+    "GET /v1.0/proxy/instances",
+    "GET /v1.0/proxy/nodes",
     "GET /v1.0/settings",
     "GET /v1.0/tenants",
     "GET /v1.0/tenants/{tenantGuid}",
@@ -71,6 +73,8 @@
     "POST /v1.0/audit/delete",
     "POST /v1.0/audit/enumerate",
     "POST /v1.0/audit/prune",
+    "POST /v1.0/proxy/nodes/{nodeId}/drain",
+    "POST /v1.0/proxy/nodes/{nodeId}/undrain",
     "POST /v1.0/restart",
     "POST /v1.0/tenants/enumerate",
     "POST /v1.0/tenants/{tenantGuid}/audit/delete",

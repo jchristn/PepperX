@@ -8,7 +8,7 @@ Two servers sit behind every page. The **management API** (port 9000 in compose)
 audit, request history, settings, and proxy status. The **data plane** (the PepperX REST surface on port 8000, behind
 Warden) owns containers, objects, search, and the rest of what the PepperX dashboard already does. A route's
 "Backend resources" column names the server. Every management path lives in one module, `src/warden/api/wardenApi.js`,
-reconciled with the server's `/openapi.json` (W15); only the four W14 proxy routes are still assumed.
+reconciled with the server's `/openapi.json` (W15 and the W14.5 proxy routes); none is assumed now.
 
 Roles use the plan's four badges. **Global admin** is a Warden administrator or a user with `IsAdmin`. **Tenant
 admin** is a user with `IsTenantAdmin`, confined to their tenant. **Operator** is anyone whose effective permissions
@@ -21,7 +21,7 @@ decides.
 | Status | Meaning |
 |---|---|
 | Built | Works against the live server: management routes confirmed by W15's OpenAPI, or the data plane (W8). |
-| Skeleton | Page, table, forms, and states are built against the typed client; the backing routes are assumed (only the W14 proxy routes now). The page shows a "not available on this server" state while the route answers 404. |
+| Skeleton | Page, table, forms, and states are built against the typed client; the backing routes are assumed. No page is in this state now; the Proxy page was the last. |
 | Later | Not built in this pass. The plan item that delivers it is named. The sidebar entry is present and opens a page that says which backend item it is waiting for. |
 
 ## Start
@@ -86,7 +86,7 @@ says where it looked.
 
 | Route | User job | Primary roles | Backend resources | Table and filter needs | Actions and modals | Empty and error states | Status |
 |---|---|---|---|---|---|---|---|
-| `/dashboard/proxy` | See PepperX nodes and Warden replicas; drain and undrain nodes | Global admin | `/v1.0/proxy/nodes`, `/proxy/instances`, `/proxy/nodes/{n}/drain`, `/undrain` | None (bounded lists) | Drain and undrain with confirmation, View JSON | W14 routes not registered: "not available on this server" | Skeleton (W14) |
+| `/dashboard/proxy` | See PepperX nodes and Warden replicas; drain and undrain nodes; know when a drained node is idle | Global admin (the server answers 403 to anyone else, tenant admins included) | `GET /v1.0/proxy/nodes` and `/proxy/instances` (paged `EnumerationResult`, every page read), `POST /proxy/nodes/{nodeId}/drain` and `/undrain` (address or instance name such as `node-rest@10.0.0.7`) | None (bounded lists). Nodes: address and port, health with the last check (error on hover), state (in rotation, draining, drain recorded, leaving DNS, no longer resolves) with an Idle badge, drain deadline, requests, TCP sessions, and WebSockets in flight. Replicas: ID with "This replica", alive or expired, shutting down, version (only the answering replica's), started, heartbeat and its expiry, leases | Drain (danger) and Resume with confirmation, node details (each surface's instance, port, health, drain, counts, and the JSON), replica JSON. A banner names the replica that answered, since the counts are its own; the page refreshes every 5 seconds while a node drains | No nodes resolve; a list that fails shows its error and Retry; 403 says the role is not allowed; drain of an unknown node shows the server's 404 message; 503 `DataPlaneUnavailable` likewise | Built |
 | `/dashboard/settings` | Edit `warden.json` through a form; restart | Global admin (edit), others read | `GET` and `PUT /v1.0/settings`, `POST /v1.0/restart` | None | Save, restart with confirmation, restart-required banner, warnings, "not persisted" banner | Secrets masked as `[redacted]` and sent only when changed; per-field errors from 400 `InvalidSettings` | Built |
 | `/dashboard/node-settings` | Edit PepperX node settings | Global admin | Data plane `/v1.0/admin/settings` (Q9) | None | As PepperX | As PepperX | Later (W16.6) |
 | `/dashboard/server` | Confirm which server, version, session, and identity are in use | All | `GET /v1.0/api/health`, `/v1.0/api/ready`, `GET /v1.0/token/details`, `GET /v1.0/whoami` | None | Copy server URLs and IDs | Unreachable | Built |

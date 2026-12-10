@@ -1,11 +1,10 @@
 /**
  * The typed Warden management API client: every route the dashboard calls, in one table, with the response shapes.
  *
- * Reconciled on 2026-12-09 against the `/openapi.json` of a live Warden (W15): every route below exists on the
- * management port with the method, path, and shapes shown, except the four `proxy*` routes, which stay
- * `assumed: true` because W14's proxy routes are not registered yet (they answer 404 "No route matches" and the
- * Proxy page shows "not available on this server"). `__tests__/fixtures/management-routes.json` is the server's
- * route list at reconciliation; a test keeps this table and that list in step. Collections are `GET` list,
+ * Reconciled on 2026-12-09 against the `/openapi.json` of a live Warden (W15, with the W14.5 proxy routes): every
+ * route below exists on the management port with the method, path, and shapes shown. A route marked
+ * `assumed: true` would be one the server does not register yet; none is now. `__tests__/fixtures/management-routes.json`
+ * is the server's route list at reconciliation; a test keeps this table and that list in step. Collections are `GET` list,
  * `POST .../enumerate`, `PUT` create on the collection, and `GET`/`PUT`/`DELETE` on the item.
  *
  * Wire format: camelCase JSON, string enums (`WardenSerializer`). Enum values arrive camelCase everywhere (`hybrid`,
@@ -15,7 +14,7 @@
  */
 
 import { createTransport, fillPath } from './transport.js';
-import { toEnumerationQuery, toPage } from './enumeration.js';
+import { listAll, toEnumerationQuery, toPage } from './enumeration.js';
 
 // ------------------------------------------------------------------------------------------------ shapes
 
@@ -381,21 +380,50 @@ import { toEnumerationQuery, toPage } from './enumeration.js';
  * @property {number} requestHistoryDeleted
  * @property {string} [auditRecordId]
  *
- * @typedef {object} ProxyNode Assumed (W14, not registered yet): a PepperX origin as the embedded Switchboard sees it.
- * @property {string} id
- * @property {string} [hostname]
- * @property {number} [port]
+ * @typedef {object} ProxyNode `GET /v1.0/proxy/nodes` (paged) and the drain routes (W14.5): one PepperX node as the
+ *   embedded Switchboard of the replica that answered sees it. The counts are that replica's own.
+ * @property {string} id The node's address as the node hostname resolves (`172.18.0.5`). The drain routes take it,
+ *   or an instance identifier such as `node-rest@172.18.0.5`.
+ * @property {string} hostname The address again.
+ * @property {number} port The node's REST port.
+ * @property {boolean} present False for a node drained in the database that no longer resolves; undrain removes it.
+ * @property {boolean} healthy The REST health check passes.
+ * @property {boolean} draining No new requests or connections on this replica (drained through Warden, or leaving
+ *   the DNS answer).
+ * @property {boolean} drainRequested A drain is recorded in Warden's database, so every replica applies it.
+ * @property {string|null} drainStartedUtc
+ * @property {string|null} drainDeadlineUtc When intercepted WebSockets and TCP sessions to the node are closed: the
+ *   drain start plus `Shutdown.DrainTimeoutMs`. Null without a recorded drain.
+ * @property {string|null} lastCheckUtc
+ * @property {string|null} lastError The last health check error.
+ * @property {number} inFlightRequests HTTP requests in flight to the node on this replica, every surface.
+ * @property {number} tcpConnections TCP sessions (RESP, MCP over TCP) relayed by this replica.
+ * @property {number} webSocketConnections Intercepted WebSocket connections on this replica.
+ * @property {boolean} idle Nothing in flight to the node on this replica.
+ * @property {ProxyNodeSurface[]} surfaces The node's instance of each surface's origin.
+ * @property {string|null} reportedBy The instance ID of the replica that answered.
+ *
+ * @typedef {object} ProxyNodeSurface
+ * @property {string} origin `node-rest`, `node-s3`, `node-resp`, ...
+ * @property {string} instance `node-rest@172.18.0.5`.
+ * @property {number} port
  * @property {boolean} healthy
  * @property {boolean} draining
- * @property {string} [lastCheckUtc]
+ * @property {number} inFlightRequests
+ * @property {number} tcpConnections
  *
- * @typedef {object} WardenInstance Assumed (W14, not registered yet): a Warden replica.
- * @property {string} id
- * @property {string} [hostname]
- * @property {string} [version]
- * @property {boolean} draining
- * @property {string} [startedUtc]
- * @property {string} [lastHeartbeatUtc]
+ * @typedef {object} WardenInstance `GET /v1.0/proxy/instances` (paged, W14.5): a Warden replica, from the heartbeat
+ *   lease each renews in the shared database.
+ * @property {string} id The lease holder ID (host name plus a random suffix).
+ * @property {string} hostname
+ * @property {string|null} version Known only for the replica that answered.
+ * @property {boolean} self The replica that answered.
+ * @property {boolean} alive The heartbeat lease has not expired.
+ * @property {boolean} draining The replica is shutting down (not ready, finishing its work). Not a node drain.
+ * @property {string|null} startedUtc
+ * @property {string|null} lastHeartbeatUtc
+ * @property {string|null} expiresUtc When the heartbeat lease expires.
+ * @property {string[]} leases Singleton leases held now (`maintenance`, `reconciler`).
  *
  * @typedef {object} SettingsUpdateResult `PUT /v1.0/settings`. A 400 `InvalidSettings` changes nothing and carries
  *   the per-field errors, `[{ field, message }]`, as `ErrorResponse.details`.
@@ -411,8 +439,8 @@ import { toEnumerationQuery, toPage } from './enumeration.js';
 const T = '/v1.0/tenants/{tenantGuid}';
 
 /**
- * Every route the dashboard calls. `source` names the plan item that owns it; `assumed` marks routes the server does
- * not register yet (the W14 proxy routes). `returns` names the typedef above.
+ * Every route the dashboard calls. `source` names the plan item that owns it; `assumed` marks a route the server does
+ * not register yet (none now). `returns` names the typedef above.
  */
 export const WARDEN_ROUTES = Object.freeze({
   // Health and OpenAPI (W1).
@@ -467,11 +495,11 @@ export const WARDEN_ROUTES = Object.freeze({
   restart: { method: 'POST', path: '/v1.0/restart', source: 'W15', assumed: false, returns: '202' },
   containerFindings: { method: 'GET', path: '/v1.0/containers/findings', source: 'W15', assumed: false, returns: 'EnumerationResult<ReconcileFinding>' },
 
-  // W14 proxy routes: not registered by the server yet.
-  proxyNodes: { method: 'GET', path: '/v1.0/proxy/nodes', source: 'W14', assumed: true, returns: 'ProxyNode[]' },
-  proxyInstances: { method: 'GET', path: '/v1.0/proxy/instances', source: 'W14', assumed: true, returns: 'WardenInstance[]' },
-  proxyDrain: { method: 'POST', path: '/v1.0/proxy/nodes/{nodeId}/drain', source: 'W14', assumed: true, returns: 'ProxyNode' },
-  proxyUndrain: { method: 'POST', path: '/v1.0/proxy/nodes/{nodeId}/undrain', source: 'W14', assumed: true, returns: 'ProxyNode' },
+  // W14.5 proxy status and node drain: system administrators only (403 for anyone else).
+  proxyNodes: { method: 'GET', path: '/v1.0/proxy/nodes', source: 'W14', assumed: false, returns: 'EnumerationResult<ProxyNode>' },
+  proxyInstances: { method: 'GET', path: '/v1.0/proxy/instances', source: 'W14', assumed: false, returns: 'EnumerationResult<WardenInstance>' },
+  proxyDrain: { method: 'POST', path: '/v1.0/proxy/nodes/{nodeId}/drain', source: 'W14', assumed: false, returns: 'ProxyNode; 404 NotFound (unknown node), 503 DataPlaneUnavailable' },
+  proxyUndrain: { method: 'POST', path: '/v1.0/proxy/nodes/{nodeId}/undrain', source: 'W14', assumed: false, returns: 'ProxyNode; 404 NotFound (unknown node), 503 DataPlaneUnavailable' },
 
   // Tenant-scoped (W15).
   userList: { method: 'GET', path: `${T}/users`, source: 'W15', assumed: false, returns: 'EnumerationResult<User>' },
@@ -546,7 +574,7 @@ export const WARDEN_ROUTES = Object.freeze({
   containerRespIndex: { method: 'PUT', path: `${T}/containers/{containerGuid}/resp-index`, source: 'W15', assumed: false, returns: 'ContainerRegistryEntry (body { index })' },
 });
 
-/** Route IDs the server does not register yet (W14 proxy routes). */
+/** Route IDs the server does not register yet (none now). */
 export const ASSUMED_ROUTE_IDS = Object.freeze(Object.keys(WARDEN_ROUTES).filter((id) => WARDEN_ROUTES[id].assumed));
 
 // ----------------------------------------------------------------------------------------- collections
@@ -572,6 +600,8 @@ export const COLLECTIONS = Object.freeze({
   auditAll: { scope: 'system', idParam: 'auditGuid', routes: { list: 'auditListAll', enumerate: 'auditEnumerateAll', read: 'auditReadAll', remove: 'auditDeleteAll' } },
   registry: { scope: 'tenant', idParam: 'containerGuid', routes: { list: 'registryList', enumerate: 'registryEnumerate', read: 'registryRead' } },
   findings: { scope: 'system', idParam: 'id', routes: { list: 'containerFindings' } },
+  proxyNodes: { scope: 'system', idParam: 'nodeId', routes: { list: 'proxyNodes' } },
+  proxyInstances: { scope: 'system', idParam: 'id', routes: { list: 'proxyInstances' } },
 });
 
 // ---------------------------------------------------------------------------------------------- client
@@ -835,18 +865,34 @@ export default class WardenApi {
     return this.call('userNuke', { params: { tenantGuid: tenantId, userGuid: userId } });
   }
 
-  /** @returns {Promise<ProxyNode[]>} */
+  /**
+   * Every PepperX node, as the replica that answered sees it (the route is paged; this gathers every page).
+   * @returns {Promise<ProxyNode[]>}
+   */
   proxyNodes() {
-    return this.call('proxyNodes');
+    return listAll(this.collection('proxyNodes').list);
   }
 
-  /** @returns {Promise<WardenInstance[]>} */
+  /**
+   * Every Warden replica sharing this database (every page).
+   * @returns {Promise<WardenInstance[]>}
+   */
   proxyInstances() {
-    return this.call('proxyInstances');
+    return listAll(this.collection('proxyInstances').list);
   }
 
+  /**
+   * Drain a node on every replica, or end its drain. `nodeId` is the node's address or an instance identifier such
+   * as `node-rest@10.0.0.7`.
+   * @returns {Promise<ProxyNode>}
+   */
   drainNode(nodeId, drain = true) {
     return this.call(drain ? 'proxyDrain' : 'proxyUndrain', { params: { nodeId } });
+  }
+
+  /** @returns {Promise<ProxyNode>} */
+  undrainNode(nodeId) {
+    return this.drainNode(nodeId, false);
   }
 
   /** @returns {Promise<object>} Redacted settings; secrets read `[redacted]`. */

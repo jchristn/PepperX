@@ -1,20 +1,18 @@
 /**
  * The administration pages (W16.7). Most are a `ResourcePage` over a configuration in `resources.jsx`; Assignments,
- * Audit, the Container registry, Proxy, and Effective permissions add the pieces a plain record table lacks.
+ * Audit, the Container registry, Proxy (`ProxyView.jsx`), and Effective permissions add the pieces a plain record
+ * table lacks.
  */
 
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 
 import { Badge } from '@components/Badges.jsx';
-import ConfirmModal from '@components/ConfirmModal.jsx';
 import DataTable from '@components/DataTable.jsx';
 import EmptyState, { LoadingState } from '@components/EmptyState.jsx';
-import JsonViewer from '@components/JsonViewer.jsx';
 import Modal from '@components/Modal.jsx';
 import PageHeader, { Card } from '@components/PageHeader.jsx';
-import { RefreshIcon } from '@components/Icons.jsx';
 import { useApp } from '@context/AppContext.jsx';
 import useFormatters from '@hooks/useFormatters.js';
 import { useAuth } from '../../auth/AuthContext.jsx';
@@ -38,6 +36,8 @@ import {
   userRoleMapsConfig,
   usersConfig,
 } from './resources.jsx';
+
+export { default as ProxyView } from './ProxyView.jsx';
 
 export const TenantsView = () => <ResourcePage config={tenantsConfig} />;
 export const AccountsView = () => <ResourcePage config={accountsConfig} />;
@@ -167,108 +167,6 @@ export function RegistryView() {
         </div>
       </Modal>
     </>
-  );
-}
-
-/** Proxy: PepperX nodes as Warden's embedded Switchboard sees them, Warden replicas, and node drain. */
-export function ProxyView() {
-  const { t } = useTranslation();
-  const formatters = useFormatters();
-  const { api } = useAuth();
-  const { notify } = useApp();
-  const [state, setState] = useState({ loading: true, nodes: [], instances: [], error: null });
-  const [json, setJson] = useState(null);
-  const [drain, setDrain] = useState(null);
-
-  const load = useCallback(async () => {
-    setState((previous) => ({ ...previous, loading: true, error: null }));
-    try {
-      const [nodes, instances] = await Promise.all([api.proxyNodes(), api.proxyInstances()]);
-      setState({ loading: false, nodes: nodes?.objects ?? nodes ?? [], instances: instances?.objects ?? instances ?? [], error: null });
-    } catch (error) {
-      setState({ loading: false, nodes: [], instances: [], error });
-    }
-  }, [api]);
-
-  useEffect(() => {
-    void load();
-  }, [load]);
-
-  const bool = (value, yes, no) => (value ? <Badge tone="success">{yes}</Badge> : <Badge tone="danger">{no}</Badge>);
-  const nodeColumns = [
-    { key: 'id', label: t('warden.fields.node'), cellClass: 'mono', render: (item) => item.id || item.hostname },
-    { key: 'address', label: t('warden.fields.address'), cellClass: 'mono', render: (item) => (item.hostname ? `${item.hostname}${item.port ? `:${item.port}` : ''}` : t('warden.common.none')) },
-    { key: 'healthy', label: t('warden.fields.health'), render: (item) => bool(item.healthy, t('warden.health.healthy'), t('warden.health.unhealthy')) },
-    { key: 'draining', label: t('warden.fields.draining'), render: (item) => (item.draining ? <Badge tone="warning">{t('warden.pages.proxy.draining')}</Badge> : <span className="muted">{t('warden.common.no')}</span>) },
-    { key: 'lastCheckUtc', label: t('warden.fields.lastCheck'), render: (item) => (item.lastCheckUtc ? formatters.relative(item.lastCheckUtc) : t('warden.common.none')) },
-    {
-      key: 'actions',
-      label: <span className="visually-hidden">{t('warden.table.actions')}</span>,
-      render: (item) => (
-        <span className="row">
-          <button type="button" className="button-secondary button-small" onClick={() => setDrain(item)}>
-            {item.draining ? t('warden.actions.undrain') : t('warden.actions.drain')}
-          </button>
-          <button type="button" className="button-secondary button-small" onClick={() => setJson(item)}>
-            {t('warden.actions.viewJson')}
-          </button>
-        </span>
-      ),
-    },
-  ];
-  const instanceColumns = [
-    { key: 'id', label: t('warden.fields.instance'), cellClass: 'mono', render: (item) => item.id || item.hostname },
-    { key: 'version', label: t('warden.fields.version'), render: (item) => item.version || t('warden.common.none') },
-    { key: 'draining', label: t('warden.fields.draining'), render: (item) => (item.draining ? t('warden.common.yes') : t('warden.common.no')) },
-    { key: 'lastHeartbeatUtc', label: t('warden.fields.lastHeartbeat'), render: (item) => (item.lastHeartbeatUtc ? formatters.relative(item.lastHeartbeatUtc) : t('warden.common.none')) },
-  ];
-
-  const refresh = (
-    <button type="button" className="button-icon" onClick={() => void load()} title={t('warden.common.refresh')} aria-label={t('warden.common.refresh')}>
-      <RefreshIcon size={16} />
-    </button>
-  );
-
-  return (
-    <div className="page">
-      <PageHeader title={t('warden.nav.proxy')} subtitle={t('warden.pages.proxy.summary')} actions={refresh} />
-      {state.error?.isMissingRoute ? (
-        <UnavailableState route="GET /v1.0/proxy/nodes" planItem="W14" />
-      ) : state.loading ? (
-        <LoadingState />
-      ) : (
-        <>
-          {state.error ? <FailureState error={state.error} onRetry={() => void load()} /> : null}
-          <Card title={t('warden.pages.proxy.nodes')} help={t('warden.pages.proxy.nodesHelp')}>
-            <DataTable columns={nodeColumns} items={state.nodes} rowId={(item) => item.id || item.hostname} emptyMessage={t('warden.pages.proxy.noNodes')} />
-          </Card>
-          <Card title={t('warden.pages.proxy.instances')} help={t('warden.pages.proxy.instancesHelp')}>
-            <DataTable columns={instanceColumns} items={state.instances} rowId={(item) => item.id || item.hostname} emptyMessage={t('warden.pages.proxy.noInstances')} />
-          </Card>
-        </>
-      )}
-      <Modal open={Boolean(json)} onClose={() => setJson(null)} title={t('warden.actions.viewJson')} size="large">
-        <JsonViewer value={json} />
-      </Modal>
-      <ConfirmModal
-        open={Boolean(drain)}
-        danger={!drain?.draining}
-        title={drain?.draining ? t('warden.confirm.undrainTitle') : t('warden.confirm.drainTitle')}
-        message={t(drain?.draining ? 'warden.confirm.undrainMessage' : 'warden.confirm.drainMessage', { node: drain?.id || drain?.hostname || '' })}
-        confirmLabel={drain?.draining ? t('warden.actions.undrain') : t('warden.actions.drain')}
-        onCancel={() => setDrain(null)}
-        onConfirm={async () => {
-          try {
-            await api.drainNode(drain.id, !drain.draining);
-            notify(t('warden.toasts.saved'), 'success');
-          } catch (error) {
-            notify(error?.message || t('warden.states.failed'), 'danger');
-          }
-          setDrain(null);
-          await load();
-        }}
-      />
-    </div>
   );
 }
 
