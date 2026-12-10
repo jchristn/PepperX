@@ -3,6 +3,10 @@
  * restore, role-gated navigation, the "not available on this server" state for W15 routes, and the pseudo locales.
  */
 
+import { readFileSync } from 'node:fs';
+import { dirname, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
+
 import React from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
@@ -11,6 +15,7 @@ import '@testing-library/jest-dom/vitest';
 
 import i18n, { setLocale } from '../../i18n/index.js';
 import App from '../../App.jsx';
+import { kpiColumns } from '../views/HomeView.jsx';
 import { SESSION_KEY, TENANT_KEY } from '../auth/AuthContext.jsx';
 
 const BASE = 'http://127.0.0.1:9000';
@@ -93,8 +98,9 @@ describe('sign-in', () => {
 
     await waitFor(() => {
       const nav = screen.getByRole('navigation', { name: 'Main navigation' });
-      expect(within(nav).getByText('Tenants')).toBeInTheDocument();
-      expect(within(nav).getByText('Settings')).toBeInTheDocument();
+      expect(within(nav).getAllByRole('link').map((link) => link.textContent)).toEqual([
+        'Home', 'Setup wizard', 'Data', 'Analytics', 'Tenants', 'Access', 'Activity', 'Node', 'System', 'API Explorer',
+      ]);
     });
     expect(await screen.findByText('System administrator')).toBeInTheDocument();
     expect(await screen.findByRole('heading', { name: 'Home' })).toBeInTheDocument();
@@ -113,6 +119,23 @@ describe('sign-in', () => {
     expect(await screen.findByText('Those credentials were not accepted.')).toBeInTheDocument();
   });
 
+  it('lays the sign-in method switch out at the width of the fields beneath it', async () => {
+    vi.stubGlobal('fetch', mockServer());
+    renderAt('/');
+    const group = await screen.findByRole('group', { name: 'Sign-in method' });
+    expect(group).toHaveClass('warden-login-method');
+    expect(within(group).getAllByRole('button')).toHaveLength(2);
+
+    // jsdom does no layout, so the rule itself is checked: the switch stretches across the card and the options
+    // share it equally, at every breakpoint (no media query overrides it).
+    const css = readFileSync(resolve(dirname(fileURLToPath(import.meta.url)), '../warden.css'), 'utf8');
+    const rule = css.match(/\.warden-login-method \{([^}]*)\}/)[1];
+    expect(rule).toMatch(/align-self: stretch/);
+    expect(rule).toMatch(/width: 100%/);
+    expect(css).toMatch(/\.warden-login-method \.segmented-option \{[^}]*flex: 1 1 0/);
+    expect(css.match(/warden-login-method/g)).toHaveLength(2);
+  });
+
   it('sends a signed-out visitor from a deep link back to login', async () => {
     vi.stubGlobal('fetch', mockServer());
     renderAt('/dashboard/users');
@@ -127,9 +150,9 @@ describe('roles and missing routes', () => {
     renderAt('/dashboard/home');
 
     const nav = await screen.findByRole('navigation', { name: 'Main navigation' });
-    expect(within(nav).queryByText('Tenants')).not.toBeInTheDocument();
-    expect(within(nav).queryByText('Users')).not.toBeInTheDocument();
-    expect(within(nav).getByText('Request history')).toBeInTheDocument();
+    // A viewer with Object:Read: Data (objects, uploads, search), Access (only their effective permissions), Activity
+    // (request history), System (only Server). No Tenants, Analytics, Node, or Setup.
+    expect(within(nav).getAllByRole('link').map((link) => link.textContent)).toEqual(['Home', 'Data', 'Access', 'Activity', 'System', 'API Explorer']);
     expect(await screen.findByText('Viewer')).toBeInTheDocument();
   });
 
@@ -155,6 +178,30 @@ describe('roles and missing routes', () => {
 
     expect(await screen.findByText('Success rate')).toBeInTheDocument();
     expect(screen.queryByText('Not available for your role.')).not.toBeInTheDocument();
+  });
+
+  it('leaves the tenant count off Home and fills the KPI row without a gap', async () => {
+    storeSession(ADMIN);
+    window.localStorage.setItem(TENANT_KEY, 'null');
+    vi.stubGlobal('fetch', mockServer());
+    const { container } = renderAt('/dashboard/home');
+
+    expect(await screen.findByText('Success rate')).toBeInTheDocument();
+    const row = container.querySelector('.warden-home-kpis');
+    expect(within(row).queryByText('Tenants')).not.toBeInTheDocument();
+    expect(row.children).toHaveLength(4);
+    expect(row.style.getPropertyValue('--kpi-columns')).toBe('4');
+  });
+
+  it('chooses KPI columns that leave no row short', () => {
+    expect(kpiColumns(1)).toEqual({ wide: 1, narrow: 1 });
+    expect(kpiColumns(4)).toEqual({ wide: 4, narrow: 2 });
+    expect(kpiColumns(6)).toEqual({ wide: 3, narrow: 2 });
+    for (let count = 1; count <= 8; count += 1) {
+      const { wide, narrow } = kpiColumns(count);
+      expect(count % wide).toBe(0);
+      expect(count % narrow).toBe(0);
+    }
   });
 
   it('shows "not allowed" when a viewer types an administration URL', async () => {

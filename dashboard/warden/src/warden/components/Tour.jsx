@@ -1,6 +1,6 @@
 /**
  * The replayable tour (W16.10): a short walk through the shell (the server, the tenant switcher, each sidebar group
- * the caller can see, and the setup wizard). Each step outlines its target, marked with `data-tour`, and a card at the
+ * the caller can see, the tabs inside a sidebar entry, and the setup wizard). Each step outlines its target, marked with `data-tour`, and a card at the
  * bottom of the screen carries the text and the controls. Nothing starts on its own: Home, the setup page, and the
  * sidebar link start it, so it can be replayed at any time. Escape ends it.
  */
@@ -10,7 +10,7 @@ import { createPortal } from 'react-dom';
 import { useTranslation } from 'react-i18next';
 
 import { useAuth } from '../auth/AuthContext.jsx';
-import { NAV_GROUPS } from '../navigation.js';
+import { visibleGroups } from '../navigation.js';
 
 const TourContext = createContext({ start: () => {}, active: false });
 
@@ -21,9 +21,12 @@ export function useTour() {
 
 const TARGET_CLASS = 'warden-tour-target';
 
-/** The steps for this caller: the shell, then each sidebar group they can see. */
+/**
+ * The steps for this caller: the shell, then each sidebar group they can see (a group is shown when one of its
+ * entries is: a page they may open, or a section with a tab left), then the tab strip of a section page.
+ */
 export function tourSteps(allows) {
-  const groups = NAV_GROUPS.filter((group) => group.items.some((item) => allows(item.requires))).map((group) => ({
+  const groups = visibleGroups(allows).map((group) => ({
     id: `group-${group.id}`,
     target: `[data-tour="group-${group.id}"]`,
     titleKey: `warden.nav.group.${group.id}`,
@@ -34,6 +37,7 @@ export function tourSteps(allows) {
     { id: 'server', target: '[data-tour="server"]', titleKey: 'warden.tour.serverTitle', bodyKey: 'warden.tour.server' },
     { id: 'tenant', target: '[data-tour="tenant"]', titleKey: 'warden.tour.tenantTitle', bodyKey: 'warden.tour.tenant' },
     ...groups,
+    { id: 'tabs', target: null, titleKey: 'warden.tour.tabsTitle', bodyKey: 'warden.tour.tabs' },
     { id: 'finish', target: null, titleKey: 'warden.tour.finishTitle', bodyKey: allows('tenantAdmin') ? 'warden.tour.finishSetup' : 'warden.tour.finish' },
   ];
 }

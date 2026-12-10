@@ -87,7 +87,7 @@ describe('setup wizard', () => {
     fireEvent.change(await screen.findByLabelText('Name'), { target: { value: 'images' } });
     fireEvent.click(screen.getByRole('button', { name: 'Create container' }));
 
-    expect(await screen.findByRole('link', { name: 'Open the container' })).toHaveAttribute('href', '/dashboard/containers/images');
+    expect(await screen.findByRole('link', { name: 'Open the container' })).toHaveAttribute('href', '/dashboard/data/containers/images');
     expect(screen.getByText('hank@globex.test')).toBeInTheDocument();
 
     const posted = calls.filter((call) => call.method === 'PUT').map((call) => `${call.origin} ${call.pathname}`);

@@ -532,8 +532,8 @@ export default function ContainersView() {
             { key: 'view', label: t('common.view'), onClick: () => openDetail(item, 'view') },
             { key: 'edit', label: t('common.edit'), onClick: () => openDetail(item, 'edit') },
             { key: 'json', label: t('common.viewJson'), onClick: () => setJsonTarget(item) },
-            { key: 'browse', label: t('containers.browse'), onClick: () => navigate(`/containers/${encodeURIComponent(item.Name)}`) },
-            { key: 'browseUploads', label: t('containers.browseUploads'), onClick: () => navigate(`/uploads?container=${encodeURIComponent(item.Name)}`) },
+            { key: 'browse', label: t('containers.browse'), onClick: () => navigate(`/data/containers/${encodeURIComponent(item.Name)}`) },
+            { key: 'browseUploads', label: t('containers.browseUploads'), onClick: () => navigate(`/data/uploads?container=${encodeURIComponent(item.Name)}`) },
             { key: 'delete', label: t('common.delete'), variant: 'danger', onClick: () => setDeleteTarget(item) },
           ]}
         />

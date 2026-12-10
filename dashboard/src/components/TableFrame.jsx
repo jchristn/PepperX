@@ -1,6 +1,9 @@
 /**
  * Pagination strip, optional bulk-action bar, and table as one unit.
  *
+ * The three sit in one `.table-frame` box, so the strip stays joined to the rows beneath it even when the page
+ * around it spaces its children apart (`.page` is a flex column with a gap).
+ *
  * Views that need paging use this instead of wiring the pieces together themselves, which keeps the
  * paging behavior identical everywhere.
  */
@@ -48,7 +51,7 @@ export default function TableFrame({
   };
 
   return (
-    <>
+    <div className="table-frame">
       <TablePagination
         totalRecords={totalRecords}
         pageNumber={pageNumber}
@@ -99,6 +102,6 @@ export default function TableFrame({
         onConfirm={runBulkDelete}
         onCancel={() => setConfirmOpen(false)}
       />
-    </>
+    </div>
   );
 }

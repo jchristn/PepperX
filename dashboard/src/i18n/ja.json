@@ -35,7 +35,10 @@
     "expand": "サイドバーを展開する",
     "query": "クエリエンジン",
     "clients": "接続",
-    "backups": "バックアップ"
+    "backups": "バックアップ",
+    "data": "データ",
+    "node": "ノード",
+    "sectionTabs": "{{section}} のページ"
   },
   "topbar": {
     "endpoint": "エンドポイント",

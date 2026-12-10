@@ -32,8 +32,8 @@ These were changed in the copy on purpose and are not drift:
 - W16.6 routes five copied PepperX views unchanged (`ContainersView`, `ObjectsView`, `UploadsView`, `SearchView`,
   `QueryView`) under `/dashboard/`. Each is wrapped by `src/warden/components/DataPlane.jsx`, which overrides the
   `AppContext` value with a `WardenDataClient` (`src/warden/api/dataPlaneClient.js`, a subclass of the copied
-  `ApiClient` that adds the bearer token and `x-tenant-guid`). The views' absolute links (`/containers/x`,
-  `/objects?...`) redirect under `/dashboard`. No copied file was edited for this. `Layout.jsx`, `Sidebar.jsx`,
+  `ApiClient` that adds the bearer token and `x-tenant-guid`). The views' absolute links (`/data/containers/x`,
+  `/data/objects?...`, `/node/settings#...`, and the older `/containers/x`) redirect under `/dashboard`. No copied file was edited for this. `Layout.jsx`, `Sidebar.jsx`,
   `Topbar.jsx`, `ConnectView.jsx`, `SetupWizard.jsx`, and the other PepperX views stay in place, unrouted.
 - Object downloads in `src/views/ObjectsView.jsx`, `src/components/ObjectModals.jsx` (`ObjectDetailModal`), and
   `src/components/values/ObjectValueModal.jsx`: when the client has `downloadObject` (the Warden data plane client
@@ -75,4 +75,5 @@ Add a row for every commit that touches `dashboard/` (outside `dashboard/warden/
 
 | PepperX commit | Date | Change | Warden status |
 |---|---|---|---|
-| (none yet) | | | |
+| `b0fb487` | 2026-12-09 | `TableFrame.jsx` wraps the pagination strip, bulk bar, and table in a `.table-frame` box (`styles/components.css`), so `.page`'s gap no longer opens between the strip and the rows; a `components.test.jsx` case checks it | Applied here in the same change (`src/components/TableFrame.jsx`, `src/styles/components.css`, `src/components/__tests__/components.test.jsx`) |
+| `4859e9b` | 2026-12-09 | Navigation by sections with tabs: `utils/navigation.js` (Data: containers, objects, uploads, search, query, backups; Node: capacity, clients, settings; the old paths), `components/SectionTabs.jsx` (a tab strip of links, one URL per tab), `App.jsx` (section routes, redirects from the old paths keeping query and hash), `Sidebar.jsx` (five entries), `Icons.jsx` (`NodeIcon`), `.section-tabs` styles in `styles/components.css`; internal links in `DataTypePanels.jsx`, `SetupWizard.jsx`, `ChartFrame.jsx`, `HomeView.jsx`, `ObjectsView.jsx`, `SearchView.jsx`, `ContainersView.jsx`, and the `Capacity`, `Hotspots`, and `Uploads` analytics panels point at `/data/...` and `/node/...`; `nav.data`, `nav.node`, `nav.sectionTabs` in the six catalogs; `navigation.test.jsx` and three test expectations; QA routes | Applied here with the same edits: `App.jsx`'s went to `PepperXApp.jsx`, the copied `navigation.test.jsx` imports `PepperXApp.jsx`, and the three keys are in the copied catalogs. Warden's own navigation (`src/warden/navigation.js`, `src/warden/components/SectionLayout.jsx`) draws its tabs with the copied `SectionTabs`, and `src/App.jsx` redirects the copied views' new absolute links (`/data/*`, `/node/*`, `/settings`) under `/dashboard`. The same commit restored CRLF line endings in `components.test.jsx` |

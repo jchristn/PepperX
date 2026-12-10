@@ -13,14 +13,14 @@ import { useTranslation } from 'react-i18next';
 import SettingsView from '@views/SettingsView.jsx';
 import { nodePage } from '../../components/DataPlane.jsx';
 import NodeScopeNote from '../../components/NodeScopeNote.jsx';
-import { DASHBOARD } from '../../navigation.js';
+import { pathFor } from '../../navigation.js';
 
 export function WardenNodeSettingsView() {
   const { t } = useTranslation();
   return (
     <div className="page">
       <NodeScopeNote>
-        {t('warden.nodePages.settingsNote')} <Link to={`${DASHBOARD}/settings`}>{t('warden.nodePages.wardenSettingsLink')}</Link>
+        {t('warden.nodePages.settingsNote')} <Link to={pathFor('settings')}>{t('warden.nodePages.wardenSettingsLink')}</Link>
       </NodeScopeNote>
       <SettingsView />
     </div>

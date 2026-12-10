@@ -1,8 +1,9 @@
 /**
  * Primary navigation.
  *
- * Grouped rather than flat because the nine routes split cleanly into what you store, what you
- * observe, and what you configure, and a flat list of nine is where scanning starts to cost time.
+ * Short and grouped: related pages sit under one entry as tabs (`utils/navigation.js`), so Data holds containers,
+ * objects, uploads, search, query, and backups, and Node holds capacity, clients, and settings. An entry stays
+ * active on every tab and detail page under it.
  */
 
 import React from 'react';
@@ -11,19 +12,12 @@ import { useTranslation } from 'react-i18next';
 
 import {
   AnalyticsIcon,
-  BackupIcon,
-  CapacityIcon,
   ChevronLeftIcon,
   ChevronRightIcon,
   ContainerIcon,
   ExplorerIcon,
-  FileIcon,
   HomeIcon,
-  QueryIcon,
-  SearchIcon,
-  SettingsIcon,
-  TerminalIcon,
-  UploadIcon,
+  NodeIcon,
 } from './Icons.jsx';
 
 const GROUPS = [
@@ -31,33 +25,20 @@ const GROUPS = [
     labelKey: 'nav.groupStore',
     items: [
       { to: '/', labelKey: 'nav.home', Icon: HomeIcon, end: true },
-      { to: '/containers', labelKey: 'nav.containers', Icon: ContainerIcon },
-      { to: '/objects', labelKey: 'nav.objects', Icon: FileIcon },
-      { to: '/uploads', labelKey: 'nav.uploads', Icon: UploadIcon },
-      { to: '/search', labelKey: 'nav.search', Icon: SearchIcon },
-      { to: '/query', labelKey: 'nav.query', Icon: QueryIcon },
+      { to: '/data', labelKey: 'nav.data', Icon: ContainerIcon },
     ],
   },
   {
     labelKey: 'nav.groupObservability',
-    items: [
-      { to: '/capacity', labelKey: 'nav.capacity', Icon: CapacityIcon },
-      { to: '/analytics', labelKey: 'nav.analytics', Icon: AnalyticsIcon },
-    ],
+    items: [{ to: '/analytics', labelKey: 'nav.analytics', Icon: AnalyticsIcon }],
   },
   {
     labelKey: 'nav.groupDeveloper',
-    items: [
-      { to: '/explorer', labelKey: 'nav.explorer', Icon: ExplorerIcon },
-      { to: '/clients', labelKey: 'nav.clients', Icon: TerminalIcon },
-    ],
+    items: [{ to: '/explorer', labelKey: 'nav.explorer', Icon: ExplorerIcon }],
   },
   {
     labelKey: 'nav.groupSystem',
-    items: [
-      { to: '/backups', labelKey: 'nav.backups', Icon: BackupIcon },
-      { to: '/settings', labelKey: 'nav.settings', Icon: SettingsIcon },
-    ],
+    items: [{ to: '/node', labelKey: 'nav.node', Icon: NodeIcon }],
   },
 ];
 

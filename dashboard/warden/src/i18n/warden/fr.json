@@ -20,7 +20,8 @@
     "pendingItem": "Disponible avec {{item}}",
     "version": "Version {{version}}",
     "expand": "Développer la barre latérale",
-    "collapse": "Réduire la barre latérale"
+    "collapse": "Réduire la barre latérale",
+    "sectionTabs": "Pages de {{section}}"
   },
   "common": {
     "none": "Aucun",
@@ -60,9 +61,7 @@
     "group": {
       "start": "Démarrer",
       "data": "Données",
-      "provision": "Provisionnement",
       "govern": "Gouvernance",
-      "observe": "Observation",
       "system": "Système"
     },
     "home": "Accueil",
@@ -94,7 +93,15 @@
     "settings": "Paramètres",
     "nodeSettings": "Paramètres du nœud",
     "server": "Serveur",
-    "setup": "Assistant de configuration"
+    "setup": "Assistant de configuration",
+    "section": {
+      "data": "Données",
+      "tenancy": "Locataires",
+      "access": "Accès",
+      "activity": "Activité",
+      "node": "Nœud",
+      "system": "Système"
+    }
   },
   "auth": {
     "restoring": "Restauration de votre session",
@@ -888,15 +895,15 @@
     "tenant": "Les pages propres à un locataire (utilisateurs, identifiants, rôles, conteneurs, objets) affichent le locataire choisi ici. Les administrateurs système peuvent changer de locataire ; les autres restent dans le leur.",
     "groups": {
       "start": "L'accueil résume le trafic et les refus récents. L'assistant de configuration guide la création d'un premier locataire, utilisateur, identifiant et conteneur.",
-      "data": "Les pages PepperX : conteneurs, objets, téléversements, recherche et requête, pour le locataire sélectionné, via le plan de données de Warden.",
-      "provision": "Qui existe : locataires, comptes, administrateurs, utilisateurs, identifiants et le registre des conteneurs qui relie les conteneurs des locataires à PepperX.",
-      "govern": "Ce que chacun peut faire : rôles, autorisations, attributions, autorisations effectives de tout principal, sessions et journal d'audit.",
-      "observe": "Ce qui s'est passé : chaque requête traitée par Warden, avec sa décision, et un explorateur pour appeler directement l'API de gestion.",
-      "system": "Warden lui-même : ses paramètres, les nœuds PepperX derrière lui, ainsi que la version et l'état du serveur."
+      "data": "Les pages PepperX du locataire sélectionné, via le plan de données de Warden. Données regroupe en onglets les conteneurs, les objets, les téléversements, la recherche, les requêtes, le registre des conteneurs et les sauvegardes ; Analytique trace le trafic.",
+      "govern": "Qui existe et ce que chacun peut faire. Locataires regroupe les locataires et les comptes ; Accès regroupe les utilisateurs, les identifiants, les rôles, les permissions, les attributions et les permissions effectives ; Activité regroupe l'historique des requêtes, l'audit et les sessions.",
+      "system": "Le nœud PepperX derrière Warden (capacité, connexions des clients et ses paramètres), Warden lui-même (ses paramètres, le proxy, les administrateurs, ainsi que la version et l'état du serveur) et un explorateur pour appeler l'API directement."
     },
     "finishTitle": "Fin de la visite",
     "finish": "Vous pouvez la relancer à tout moment depuis l'accueil.",
-    "finishSetup": "Vous pouvez la relancer à tout moment depuis l'accueil. Pour provisionner un locataire de bout en bout, ouvrez l'assistant de configuration."
+    "finishSetup": "Vous pouvez la relancer à tout moment depuis l'accueil. Pour provisionner un locataire de bout en bout, ouvrez l'assistant de configuration.",
+    "tabsTitle": "Onglets dans une page",
+    "tabs": "Une entrée de la barre latérale peut contenir plusieurs pages. Elles apparaissent sous forme d'onglets en haut de la page, chacune avec sa propre adresse : le bouton Précédent et les favoris fonctionnent. Vous ne voyez que les onglets que votre rôle peut utiliser."
   },
   "backups": {
     "notSupportedTitle": "Ce nœud ne conserve pas de sauvegardes",

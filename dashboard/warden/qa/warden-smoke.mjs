@@ -95,7 +95,7 @@ async function mockApi(page) {
   });
 }
 
-const PAGES = ['home', 'tenants', 'users', 'credentials', 'roles', 'assignments', 'effective-permissions', 'audit', 'requests', 'explorer', 'proxy', 'settings', 'server', 'containers'];
+const PAGES = ['home', 'tenancy/tenants', 'access/users', 'access/credentials', 'access/roles', 'access/assignments', 'access/effective-permissions', 'activity/audit', 'activity/requests', 'explorer', 'system/proxy', 'system/settings', 'system/server', 'data/containers'];
 
 async function run() {
   fs.mkdirSync(OUT, { recursive: true });
@@ -132,7 +132,7 @@ async function run() {
       if (check.overflow > 1) failures.push(`${theme}/${name}: ${check.overflow}px wider than the viewport`);
       if (check.rawKeys.length) failures.push(`${theme}/${name}: raw keys ${check.rawKeys.join(', ')}`);
       if (check.theme !== theme) failures.push(`${theme}/${name}: data-theme is ${check.theme}`);
-      await page.screenshot({ path: path.join(OUT, `${theme}-${name}.png`), fullPage: true });
+      await page.screenshot({ path: path.join(OUT, `${theme}-${name.replace(/\//g, '-')}.png`), fullPage: true });
     }
 
     // The 404s from W15 routes are expected; the browser logs every failed fetch as a console error.

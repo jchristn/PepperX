@@ -15,7 +15,7 @@ import WardenDataClient from '../api/dataPlaneClient.js';
 import { useAuth } from '../auth/AuthContext.jsx';
 import SecretDialog from '../components/SecretDialog.jsx';
 import { useTour } from '../components/Tour.jsx';
-import { DASHBOARD } from '../navigation.js';
+import { pathFor } from '../navigation.js';
 
 export const SETUP_STEPS = ['tenant', 'user', 'credential', 'container', 'done'];
 
@@ -305,11 +305,11 @@ export default function SetupView() {
                 {t('warden.setup.again')}
               </button>
               {made.container ? (
-                <Link className="button-primary" to={`${DASHBOARD}/containers/${encodeURIComponent(made.container.name)}`}>
+                <Link className="button-primary" to={`${pathFor('containers')}/${encodeURIComponent(made.container.name)}`}>
                   {t('warden.setup.openContainer')}
                 </Link>
               ) : (
-                <Link className="button-primary" to={`${DASHBOARD}/home`}>
+                <Link className="button-primary" to={pathFor('home')}>
                   {t('warden.setup.goHome')}
                 </Link>
               )}

@@ -130,7 +130,7 @@ describe('MemoryGauge and TypeCountGrid', () => {
         <TypeCountGrid keysByType={{ Hash: 3, Stream: 1 }} container="demo" />
       </MemoryRouter>,
     );
-    expect(screen.getByText('Hash').closest('a')).toHaveAttribute('href', '/objects?container=demo&valueType=Hash');
+    expect(screen.getByText('Hash').closest('a')).toHaveAttribute('href', '/data/objects?container=demo&valueType=Hash');
     expect(screen.getByText('Vector set')).toBeInTheDocument();
   });
 });

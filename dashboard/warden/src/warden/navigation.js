@@ -1,43 +1,21 @@
 /**
- * The Warden navigation, one table for the sidebar, the router, and page titles (ROUTES.md).
+ * The Warden navigation, one table for the sidebar, the router, the tab strips, the tour, and page titles (ROUTES.md).
  *
- * `requires` gates visibility (see `auth/access.js`). `status` is `built`, `skeleton` (the backing routes are assumed; none now), or
- * `later` (the item in `planItem` delivers it; the route opens a page that says so).
+ * The sidebar is short: related pages sit under one entry as tabs (the pattern Armada and Pneuma use). An entry is
+ * either a page (`home`, `setup`, `analytics`, `explorer`) or a section with `tabs`. Each tab has its own URL,
+ * `/dashboard/<section>/<tab>`, so back, forward, and bookmarks land on it; the section's URL opens the first tab
+ * the caller may open.
+ *
+ * `requires` gates visibility (see `auth/access.js`). A section shows only the tabs the caller may open, and is left
+ * out of the sidebar when none is left. `status` is `built`, `skeleton` (the backing routes are assumed; none now),
+ * or `later` (the item in `planItem` delivers it; the route opens a page that says so).
+ *
+ * Every page used to sit directly under `/dashboard/` (`/dashboard/users`, `/dashboard/node-settings`). `legacy` keeps
+ * that path, and the router redirects it to the tab, with its query string and hash.
  */
 
-import {
-  AnalyticsIcon,
-  BackupIcon,
-  CapacityIcon,
-  ContainerIcon,
-  ExplorerIcon,
-  FileIcon,
-  HistoryIcon,
-  HomeIcon,
-  PlayIcon,
-  QueryIcon,
-  SearchIcon,
-  SettingsIcon,
-  TerminalIcon,
-  UploadIcon,
-} from '@components/Icons.jsx';
-import {
-  AccountIcon,
-  AdminIcon,
-  AssignmentIcon,
-  AuditIcon,
-  EyeIcon,
-  KeyIcon,
-  LinkIcon,
-  PermissionIcon,
-  ProxyIcon,
-  RegistryIcon,
-  RoleIcon,
-  ServerIcon,
-  SessionIcon,
-  TenantIcon,
-  UserIcon,
-} from './components/WardenIcons.jsx';
+import { AnalyticsIcon, ContainerIcon, ExplorerIcon, HistoryIcon, HomeIcon, NodeIcon, PlayIcon, SettingsIcon } from '@components/Icons.jsx';
+import { KeyIcon, TenantIcon } from './components/WardenIcons.jsx';
 
 /** Base path of every authenticated route. */
 export const DASHBOARD = '/dashboard';
@@ -45,75 +23,147 @@ export const DASHBOARD = '/dashboard';
 const TENANT_ADMIN = 'tenantAdmin';
 const GLOBAL_ADMIN = 'globalAdmin';
 
+const tab = (id, path, requires, extra = {}) => ({ id, path, requires, status: 'built', legacy: path, ...extra });
+
 export const NAV_GROUPS = [
   {
     id: 'start',
-    items: [
+    entries: [
       { id: 'home', path: 'home', Icon: HomeIcon, requires: 'any', status: 'built' },
       { id: 'setup', path: 'setup', Icon: PlayIcon, requires: TENANT_ADMIN, status: 'built' },
     ],
   },
   {
     id: 'data',
-    items: [
-      { id: 'containers', path: 'containers', Icon: ContainerIcon, requires: { resource: 'Container', operation: 'Read' }, status: 'built' },
-      { id: 'objects', path: 'objects', Icon: FileIcon, requires: { resource: 'Object', operation: 'Read' }, status: 'built' },
-      { id: 'uploads', path: 'uploads', Icon: UploadIcon, requires: { resource: 'Object', operation: 'Read' }, status: 'built' },
-      { id: 'search', path: 'search', Icon: SearchIcon, requires: { resource: 'Object', operation: 'Read' }, status: 'built' },
-      { id: 'query', path: 'query', Icon: QueryIcon, requires: { resource: 'SearchIndex', operation: 'Read' }, status: 'built' },
-      { id: 'backups', path: 'backups', Icon: BackupIcon, requires: TENANT_ADMIN, status: 'built' },
-      { id: 'clients', path: 'clients', Icon: TerminalIcon, requires: GLOBAL_ADMIN, status: 'built' },
-    ],
-  },
-  {
-    id: 'provision',
-    items: [
-      { id: 'tenants', path: 'tenants', Icon: TenantIcon, requires: GLOBAL_ADMIN, status: 'built' },
-      { id: 'accounts', path: 'accounts', Icon: AccountIcon, requires: GLOBAL_ADMIN, status: 'built' },
-      { id: 'administrators', path: 'administrators', Icon: AdminIcon, requires: GLOBAL_ADMIN, status: 'built' },
-      { id: 'users', path: 'users', Icon: UserIcon, requires: TENANT_ADMIN, status: 'built', tenantScoped: true },
-      { id: 'credentials', path: 'credentials', Icon: KeyIcon, requires: TENANT_ADMIN, status: 'built', tenantScoped: true },
-      { id: 'registry', path: 'registry', Icon: RegistryIcon, requires: TENANT_ADMIN, status: 'built', tenantScoped: true },
+    entries: [
+      {
+        id: 'data',
+        path: 'data',
+        Icon: ContainerIcon,
+        tabs: [
+          tab('containers', 'containers', { resource: 'Container', operation: 'Read' }),
+          tab('objects', 'objects', { resource: 'Object', operation: 'Read' }),
+          tab('uploads', 'uploads', { resource: 'Object', operation: 'Read' }),
+          tab('search', 'search', { resource: 'Object', operation: 'Read' }),
+          tab('query', 'query', { resource: 'SearchIndex', operation: 'Read' }),
+          tab('registry', 'registry', TENANT_ADMIN, { tenantScoped: true }),
+          tab('backups', 'backups', TENANT_ADMIN),
+        ],
+      },
+      { id: 'analytics', path: 'analytics', Icon: AnalyticsIcon, requires: { resource: 'Analytics', operation: 'Read' }, status: 'built' },
     ],
   },
   {
     id: 'govern',
-    items: [
-      { id: 'roles', path: 'roles', Icon: RoleIcon, requires: TENANT_ADMIN, status: 'built', tenantScoped: true },
-      { id: 'permissions', path: 'permissions', Icon: PermissionIcon, requires: TENANT_ADMIN, status: 'built', tenantScoped: true },
-      { id: 'rolePermissions', path: 'role-permissions', Icon: LinkIcon, requires: TENANT_ADMIN, status: 'built', tenantScoped: true },
-      { id: 'assignments', path: 'assignments', Icon: AssignmentIcon, requires: TENANT_ADMIN, status: 'built', tenantScoped: true },
-      { id: 'effectivePermissions', path: 'effective-permissions', Icon: EyeIcon, requires: 'any', status: 'built' },
-      { id: 'sessions', path: 'sessions', Icon: SessionIcon, requires: TENANT_ADMIN, status: 'built', tenantScoped: true },
-      { id: 'audit', path: 'audit', Icon: AuditIcon, requires: { resource: 'Audit', operation: 'Read' }, status: 'built' },
-    ],
-  },
-  {
-    id: 'observe',
-    items: [
-      { id: 'requests', path: 'requests', Icon: HistoryIcon, requires: 'any', status: 'built' },
-      { id: 'analytics', path: 'analytics', Icon: AnalyticsIcon, requires: { resource: 'Analytics', operation: 'Read' }, status: 'built' },
-      { id: 'capacity', path: 'capacity', Icon: CapacityIcon, requires: { resource: 'Container', operation: 'Read' }, status: 'built' },
-      { id: 'explorer', path: 'explorer', Icon: ExplorerIcon, requires: 'any', status: 'built' },
+    entries: [
+      {
+        id: 'tenancy',
+        path: 'tenancy',
+        Icon: TenantIcon,
+        tabs: [tab('tenants', 'tenants', GLOBAL_ADMIN), tab('accounts', 'accounts', GLOBAL_ADMIN)],
+      },
+      {
+        id: 'access',
+        path: 'access',
+        Icon: KeyIcon,
+        tabs: [
+          tab('users', 'users', TENANT_ADMIN, { tenantScoped: true }),
+          tab('credentials', 'credentials', TENANT_ADMIN, { tenantScoped: true }),
+          tab('roles', 'roles', TENANT_ADMIN, { tenantScoped: true }),
+          tab('permissions', 'permissions', TENANT_ADMIN, { tenantScoped: true }),
+          tab('rolePermissions', 'role-permissions', TENANT_ADMIN, { tenantScoped: true }),
+          tab('assignments', 'assignments', TENANT_ADMIN, { tenantScoped: true }),
+          tab('effectivePermissions', 'effective-permissions', 'any'),
+        ],
+      },
+      {
+        id: 'activity',
+        path: 'activity',
+        Icon: HistoryIcon,
+        tabs: [
+          tab('requests', 'requests', 'any'),
+          tab('audit', 'audit', { resource: 'Audit', operation: 'Read' }),
+          tab('sessions', 'sessions', TENANT_ADMIN, { tenantScoped: true }),
+        ],
+      },
     ],
   },
   {
     id: 'system',
-    items: [
-      { id: 'proxy', path: 'proxy', Icon: ProxyIcon, requires: GLOBAL_ADMIN, status: 'built' },
-      { id: 'settings', path: 'settings', Icon: SettingsIcon, requires: GLOBAL_ADMIN, status: 'built' },
-      { id: 'nodeSettings', path: 'node-settings', Icon: SettingsIcon, requires: GLOBAL_ADMIN, status: 'built' },
-      { id: 'server', path: 'server', Icon: ServerIcon, requires: 'any', status: 'built' },
+    entries: [
+      {
+        id: 'node',
+        path: 'node',
+        Icon: NodeIcon,
+        tabs: [
+          tab('capacity', 'capacity', { resource: 'Container', operation: 'Read' }),
+          tab('clients', 'clients', GLOBAL_ADMIN),
+          tab('nodeSettings', 'settings', GLOBAL_ADMIN, { legacy: 'node-settings' }),
+        ],
+      },
+      {
+        id: 'system',
+        path: 'system',
+        Icon: SettingsIcon,
+        tabs: [
+          tab('settings', 'settings', GLOBAL_ADMIN),
+          tab('proxy', 'proxy', GLOBAL_ADMIN),
+          tab('administrators', 'administrators', GLOBAL_ADMIN),
+          tab('server', 'server', 'any'),
+        ],
+      },
+      { id: 'explorer', path: 'explorer', Icon: ExplorerIcon, requires: 'any', status: 'built' },
     ],
   },
 ];
 
-/** Every navigation item, flattened, with its group. */
-export const NAV_ITEMS = NAV_GROUPS.flatMap((group) => group.items.map((item) => ({ ...item, group: group.id })));
+/** Every sidebar entry, flattened, with its group. */
+export const NAV_ENTRIES = NAV_GROUPS.flatMap((group) => group.entries.map((entry) => ({ ...entry, group: group.id })));
 
-/** The item whose path the URL is under, or null. */
+/**
+ * Every page, flattened: the page entries, and each tab of each section. `path` is the full path under
+ * `/dashboard/` (`access/users`); `entry` is the sidebar entry the page belongs to.
+ */
+export const NAV_ITEMS = NAV_ENTRIES.flatMap((entry) =>
+  entry.tabs
+    ? entry.tabs.map((item) => ({ ...item, path: `${entry.path}/${item.path}`, tabPath: item.path, entry: entry.id, group: entry.group }))
+    : [{ ...entry, entry: entry.id }],
+);
+
+/** The page with this ID (`users`, `nodeSettings`). */
+export function navItem(id) {
+  return NAV_ITEMS.find((item) => item.id === id) ?? null;
+}
+
+/** The absolute URL of a page: `pathFor('users')` is `/dashboard/access/users`. */
+export function pathFor(id) {
+  const item = navItem(id);
+  return item ? `${DASHBOARD}/${item.path}` : `${DASHBOARD}/home`;
+}
+
+/** The tabs of a section the caller may open (`allows` from `useAuth`). */
+export function visibleTabs(entry, allows) {
+  return (entry.tabs || []).filter((item) => allows(item.requires));
+}
+
+/** Whether a sidebar entry is shown: a page the caller may open, or a section with a tab left. */
+export function entryVisible(entry, allows) {
+  return entry.tabs ? visibleTabs(entry, allows).length > 0 : allows(entry.requires);
+}
+
+/** The sidebar groups with only the entries the caller can use; a group with nothing left is dropped. */
+export function visibleGroups(allows) {
+  return NAV_GROUPS.map((group) => ({ ...group, entries: group.entries.filter((entry) => entryVisible(entry, allows)) })).filter(
+    (group) => group.entries.length > 0,
+  );
+}
+
+/** Old page paths under `/dashboard/` and the tab each one moved to (`users` to `access/users`). */
+export const LEGACY_PATHS = Object.fromEntries(NAV_ITEMS.filter((item) => item.legacy).map((item) => [item.legacy, item.path]));
+
+/** The page whose path the URL is under, or null: the section and tab first, then a page entry. */
 export function itemForPath(pathname) {
   const rest = String(pathname || '').replace(/^\/dashboard\/?/, '');
-  const head = rest.split('/')[0];
-  return NAV_ITEMS.find((item) => item.path === head) ?? null;
+  const [head, next] = rest.split('/');
+  return NAV_ITEMS.find((item) => item.path === `${head}/${next}`) ?? NAV_ITEMS.find((item) => item.path === head) ?? null;
 }

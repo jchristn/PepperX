@@ -149,7 +149,7 @@ export function AnalyticsEmpty({ kind, message = null }) {
       <EmptyState
         title={t('analytics.empty.disabledTitle')}
         message={t('analytics.empty.disabled')}
-        action={<Link className="link-text" to="/settings#analytics-settings">{t('analytics.empty.openSettings')}</Link>}
+        action={<Link className="link-text" to="/node/settings#analytics-settings">{t('analytics.empty.openSettings')}</Link>}
       />
     );
   }

@@ -20,7 +20,8 @@
     "pendingItem": "Arrives with {{item}}",
     "version": "Version {{version}}",
     "expand": "Expand sidebar",
-    "collapse": "Collapse sidebar"
+    "collapse": "Collapse sidebar",
+    "sectionTabs": "{{section}} pages"
   },
   "common": {
     "none": "None",
@@ -60,9 +61,7 @@
     "group": {
       "start": "Start",
       "data": "Data",
-      "provision": "Provision",
       "govern": "Govern",
-      "observe": "Observe",
       "system": "System"
     },
     "home": "Home",
@@ -94,7 +93,15 @@
     "settings": "Settings",
     "nodeSettings": "Node settings",
     "server": "Server",
-    "setup": "Setup wizard"
+    "setup": "Setup wizard",
+    "section": {
+      "data": "Data",
+      "tenancy": "Tenants",
+      "access": "Access",
+      "activity": "Activity",
+      "node": "Node",
+      "system": "System"
+    }
   },
   "auth": {
     "restoring": "Restoring your session",
@@ -888,15 +895,15 @@
     "tenant": "Pages that belong to one tenant (users, credentials, roles, containers, objects) show the tenant chosen here. System administrators can switch tenants; everyone else stays in their own.",
     "groups": {
       "start": "Home summarizes traffic and recent denials. The setup wizard walks through a first tenant, user, credential, and container.",
-      "data": "The PepperX pages: containers, objects, uploads, search, and query, for the selected tenant, through Warden's data plane.",
-      "provision": "Who exists: tenants, accounts, administrators, users, credentials, and the container registry that maps tenant containers to PepperX.",
-      "govern": "What each may do: roles, permissions, assignments, the effective permissions of any principal, sessions, and the audit trail.",
-      "observe": "What happened: every request Warden handled, with its decision, and an explorer to call the management API directly.",
-      "system": "Warden itself: its settings, the PepperX nodes behind it, and the server's version and health."
+      "data": "The PepperX pages for the selected tenant, through Warden's data plane. Data holds containers, objects, uploads, search, query, the container registry, and backups as tabs; Analytics charts the traffic.",
+      "govern": "Who exists and what each may do. Tenants holds tenants and accounts; Access holds users, credentials, roles, permissions, assignments, and effective permissions; Activity holds request history, the audit trail, and sessions.",
+      "system": "The PepperX node behind Warden (capacity, client connections, and its settings), Warden itself (its settings, the proxy, administrators, and the server's version and health), and an explorer to call the API directly."
     },
     "finishTitle": "That's the tour",
     "finish": "Replay it any time from Home.",
-    "finishSetup": "Replay it any time from Home. To provision a tenant end to end, open the setup wizard."
+    "finishSetup": "Replay it any time from Home. To provision a tenant end to end, open the setup wizard.",
+    "tabsTitle": "Tabs inside a page",
+    "tabs": "A sidebar entry can hold several pages. They appear as tabs across the top of the page, each with its own address, so the back button and bookmarks work. You see only the tabs your role can use."
   },
   "backups": {
     "notSupportedTitle": "This node does not keep backups",

@@ -22,13 +22,13 @@ const ANALYTICS_TABS = [
 const LOCALES = LOCALE_CODES;
 const ROUTES = [
   ['home', '/'],
-  ['containers', '/containers'],
-  ['objects-selected', '/objects?container=telemetry'],
-  ['search', '/search'],
-  ['capacity', '/capacity'],
+  ['containers', '/data/containers'],
+  ['objects-selected', '/data/objects?container=telemetry'],
+  ['search', '/data/search'],
+  ['capacity', '/node/capacity'],
   ['observability', '/analytics/protocols#observability'],
-  ['backups', '/backups'],
-  ['settings', '/settings'],
+  ['backups', '/data/backups'],
+  ['settings', '/node/settings'],
   ...ANALYTICS_TABS.map((tab) => [`analytics-${tab}`, `/analytics/${tab}?range=day`]),
 ];
 

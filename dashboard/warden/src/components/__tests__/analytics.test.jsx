@@ -354,7 +354,7 @@ describe('chart kit', () => {
     view.unmount();
     view = render(<MemoryRouter><ChartFrame title="Frame" state={{ empty: true, disabled: true }}><p>x</p></ChartFrame></MemoryRouter>);
     expect(view.getByText('Analytics is off')).toBeInTheDocument();
-    expect(view.getByRole('link', { name: 'Open Analytics settings' })).toHaveAttribute('href', '/settings#analytics-settings');
+    expect(view.getByRole('link', { name: 'Open Analytics settings' })).toHaveAttribute('href', '/node/settings#analytics-settings');
     view.unmount();
     view = frame({ unavailable: true });
     expect(view.getByText('Not available on this node')).toBeInTheDocument();

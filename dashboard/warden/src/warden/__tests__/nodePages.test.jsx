@@ -79,7 +79,7 @@ describe('node pages', () => {
 
   it('edit the node on Node settings, link to Warden settings, and leave out Appearance', async () => {
     const client = renderNode(<WardenNodeSettingsView />);
-    expect(screen.getByRole('link', { name: i18n.t('warden.nodePages.wardenSettingsLink') })).toHaveAttribute('href', '/dashboard/settings');
+    expect(screen.getByRole('link', { name: i18n.t('warden.nodePages.wardenSettingsLink') })).toHaveAttribute('href', '/dashboard/system/settings');
     expect(await screen.findByText(i18n.t('settings.protocols'))).toBeInTheDocument();
     expect(screen.queryByText(i18n.t('settings.appearance'))).toBeNull();
     expect(client.rawServerSettings).toHaveBeenCalled();

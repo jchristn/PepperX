@@ -119,7 +119,7 @@ export default function UploadsPanel() {
               key: 'ContainerName',
               label: t('analytics.columns.container'),
               render: (row) => (
-                <Link className="link-text" to={`/uploads?container=${encodeURIComponent(row.ContainerName)}`}>
+                <Link className="link-text" to={`/data/uploads?container=${encodeURIComponent(row.ContainerName)}`}>
                   {row.ContainerName}
                 </Link>
               ),

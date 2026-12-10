@@ -127,7 +127,7 @@ for (const theme of ['light', 'dark']) {
   // Value viewer for every type, opened through the ?key= link (the same path the top-keys table uses).
   for (const key of VALUE_KEYS) {
     const name = key.replace(':', '-');
-    await page.goto(`${BASE}/containers/${CONTAINER}?key=${encodeURIComponent(key)}`, { waitUntil: 'networkidle' });
+    await page.goto(`${BASE}/data/containers/${CONTAINER}?key=${encodeURIComponent(key)}`, { waitUntil: 'networkidle' });
     const dialog = await page.waitForSelector('[role="dialog"]', { timeout: 5000 }).catch(() => null);
     if (!dialog) {
       problems.push(`[value ${theme}/${key}] no dialog opened (key missing?)`);
@@ -143,7 +143,7 @@ for (const theme of ['light', 'dark']) {
     if (key === 'h:1' || key === 'stream:1') {
       orders.push([`${theme} value ${key}`, await checkDialog(page, `${theme}/value ${key}`, async () => {})]);
       // Console tab of the same object.
-      await page.goto(`${BASE}/containers/${CONTAINER}?key=${encodeURIComponent(key)}`, { waitUntil: 'networkidle' });
+      await page.goto(`${BASE}/data/containers/${CONTAINER}?key=${encodeURIComponent(key)}`, { waitUntil: 'networkidle' });
       await page.waitForSelector('[role="dialog"]');
       await page.click('#object-tab-console');
       await page.waitForTimeout(300);
@@ -164,7 +164,7 @@ for (const theme of ['light', 'dark']) {
   // command console; the listing shows both badges; and the empty key's row disables the actions that
   // need object routes, with the console offered instead.
   for (const [label, base64] of [['binary string', BINARY_KEY_BASE64], ['binary hash', BINARY_HASH_BASE64]]) {
-    await page.goto(`${BASE}/containers/${CONTAINER}?keyBase64=${encodeURIComponent(base64)}`, { waitUntil: 'networkidle' });
+    await page.goto(`${BASE}/data/containers/${CONTAINER}?keyBase64=${encodeURIComponent(base64)}`, { waitUntil: 'networkidle' });
     const dialog = await page.waitForSelector('[role="dialog"]', { timeout: 5000 }).catch(() => null);
     if (!dialog) {
       problems.push(`[keys ${theme}/${label}] no dialog opened for ?keyBase64=${base64} (key missing?)`);
@@ -178,7 +178,7 @@ for (const theme of ['light', 'dark']) {
     orders.push([`${theme} ${label}`, await checkDialog(page, `${theme}/${label}`, async () => {})]);
   }
 
-  await page.goto(`${BASE}/containers/${CONTAINER}?key=`, { waitUntil: 'networkidle' });
+  await page.goto(`${BASE}/data/containers/${CONTAINER}?key=`, { waitUntil: 'networkidle' });
   const emptyDialog = await page.waitForSelector('[role="dialog"]', { timeout: 5000 }).catch(() => null);
   if (!emptyDialog) {
     problems.push(`[keys ${theme}/empty] no dialog opened for ?key=`);
@@ -189,7 +189,7 @@ for (const theme of ['light', 'dark']) {
     await page.keyboard.press('Escape');
   }
 
-  await page.goto(`${BASE}/containers/${CONTAINER}`, { waitUntil: 'networkidle' });
+  await page.goto(`${BASE}/data/containers/${CONTAINER}`, { waitUntil: 'networkidle' });
   await page.waitForTimeout(500);
   const listing = await page.locator('main').innerText();
   if (!listing.includes(BINARY_KEY)) problems.push(`[keys ${theme}/listing] ${BINARY_KEY} not listed`);
@@ -209,7 +209,7 @@ for (const theme of ['light', 'dark']) {
   }
 
   // Envelope editor, from the New value button.
-  await page.goto(`${BASE}/containers/${CONTAINER}`, { waitUntil: 'networkidle' });
+  await page.goto(`${BASE}/data/containers/${CONTAINER}`, { waitUntil: 'networkidle' });
   const newValue = page.getByRole('button', { name: 'New value' });
   orders.push([
     `${theme} editor`,
@@ -217,7 +217,7 @@ for (const theme of ['light', 'dark']) {
   ]);
 
   // Restart confirmation.
-  await page.goto(`${BASE}/settings`, { waitUntil: 'networkidle' });
+  await page.goto(`${BASE}/node/settings`, { waitUntil: 'networkidle' });
   const restart = page.getByRole('button', { name: 'Restart node' });
   orders.push([
     `${theme} restart`,
@@ -327,7 +327,7 @@ for (const theme of ['light', 'dark']) {
     }
 
     // The Analytics reset confirmation in Settings.
-    await page.goto(`${BASE}/settings`, { waitUntil: 'networkidle' });
+    await page.goto(`${BASE}/node/settings`, { waitUntil: 'networkidle' });
     const reset = page.getByRole('button', { name: 'Reset analytics' });
     if (await reset.count()) {
       orders.push([
@@ -340,7 +340,7 @@ for (const theme of ['light', 'dark']) {
   }
 
   // Backup form. A Memory-mode node has no backups, so the page shows an explanation and no button.
-  await page.goto(`${BASE}/backups`, { waitUntil: 'networkidle' });
+  await page.goto(`${BASE}/data/backups`, { waitUntil: 'networkidle' });
   const create = page.locator('.page-header button.button-primary').first();
   if (await create.count()) {
     orders.push([

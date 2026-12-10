@@ -143,7 +143,7 @@ function DurableCapacity() {
         ]}
       />
       <p className="analytics-note">
-        {t('analytics.charts.capacityPageNote')} <Link className="link-text" to="/capacity">{t('nav.capacity')}</Link>
+        {t('analytics.charts.capacityPageNote')} <Link className="link-text" to="/node/capacity">{t('nav.capacity')}</Link>
       </p>
 
       <ChartFrame
@@ -223,7 +223,7 @@ function MemoryCapacity() {
         ]}
       />
       <p className="analytics-note">
-        {t('analytics.charts.capacityPageNote')} <Link className="link-text" to="/capacity">{t('nav.capacity')}</Link>
+        {t('analytics.charts.capacityPageNote')} <Link className="link-text" to="/node/capacity">{t('nav.capacity')}</Link>
       </p>
 
       <ChartFrame
