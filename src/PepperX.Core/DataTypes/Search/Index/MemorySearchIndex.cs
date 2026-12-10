@@ -400,6 +400,17 @@ namespace PepperX.Core.DataTypes.Search.Index
         }
 
         /// <summary>
+        /// Whether the tag field at a schema position has a tag index: true once a document with a value in the field
+        /// has been indexed, and still true after that document is removed, as in Redis.
+        /// </summary>
+        /// <param name="fieldIndex">Field position in the schema.</param>
+        /// <returns>True when the field has a tag index.</returns>
+        public bool HasTagIndex(int fieldIndex)
+        {
+            return _TagIndex.ContainsKey(fieldIndex);
+        }
+
+        /// <summary>
         /// The values of a tag field, sorted, with their document counts.
         /// </summary>
         /// <param name="fieldName">Tag field name.</param>

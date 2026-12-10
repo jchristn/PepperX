@@ -18,6 +18,7 @@ namespace PepperX.Server.Api.S3
     using PepperX.Core.Models;
     using PepperX.Core.Requests;
     using PepperX.Core.Responses;
+    using PepperX.Core.S3;
     using PepperX.Core.Services;
     using PepperX.Core.Settings;
     using PepperX.Core.Telemetry;
@@ -124,10 +125,18 @@ namespace PepperX.Server.Api.S3
 
             settings.AuthenticatedRequestHandler = AuthenticatedRequestAsync;
 
+            // S3.AllowAnonymous false: S3Server verifies every request. Unsigned ones get 403 AccessDenied, a signature
+            // made with another secret 403 SignatureDoesNotMatch, and an access key other than S3.StaticAccessKey 403
+            // AccessDenied. With true (the default, D14) nothing is verified, as before: S3Server only checks
+            // signatures when EnableSignatures is set, which it is not by default.
+            bool verify = !_Settings.AllowAnonymous;
+            settings.EnableSignatures = verify;
+            settings.EnableSignatureV2 = verify;
+
             _Server = new S3Server(settings);
 
             _Server.Service.IsAnonymousRequestAllowed = _ => Task.FromResult(_Settings.AllowAnonymous);
-            _Server.Service.GetSecretKey = _ => _Settings.StaticSecretKey;
+            _Server.Service.GetSecretKey = SecretKeyFor;
             _Server.Service.ListBuckets = InstrumentResult("ListBuckets", ListBucketsAsync);
 
             _Server.Bucket.Exists = InstrumentResult("BucketExists", BucketExistsAsync);
@@ -177,6 +186,48 @@ namespace PepperX.Server.Api.S3
         #endregion
 
         #region Private-Methods-Telemetry
+
+        private string? SecretKeyFor(S3Context ctx)
+        {
+            // Only the configured access key has a secret; any other is unknown (S3Server then answers AccessDenied).
+            string? accessKey = ctx?.Request?.AccessKey;
+            if (String.IsNullOrEmpty(_Settings.StaticSecretKey)) return null;
+            if (!String.Equals(accessKey, _Settings.StaticAccessKey, StringComparison.Ordinal)) return null;
+            return _Settings.StaticSecretKey;
+        }
+
+        /// <summary>
+        /// The body of a PutObject or UploadPart, with AWS chunked framing removed. When S3Server verified a
+        /// Signature Version 4 request whose payload is signed (no <c>x-amz-content-sha256</c>, or a hash), it read the
+        /// whole body to hash it and left the request stream at its end, so the bytes it kept are used instead.
+        /// </summary>
+        private Stream RequestPayload(S3Context ctx)
+        {
+            string? contentSha = ctx.Http.Request.Headers["x-amz-content-sha256"];
+            bool hashedByS3Server = !_Settings.AllowAnonymous
+                && ctx.Request.SignatureVersion == S3SignatureVersion.Version4
+                && !String.Equals(contentSha, "STREAMING-AWS4-HMAC-SHA256-PAYLOAD", StringComparison.Ordinal)
+                && !String.Equals(contentSha, "STREAMING-AWS4-HMAC-SHA256-PAYLOAD-TRAILER", StringComparison.Ordinal)
+                && !String.Equals(contentSha, "UNSIGNED-PAYLOAD", StringComparison.Ordinal);
+
+            Stream payload;
+            if (hashedByS3Server)
+            {
+                byte[]? bytes = ctx.Http.Request.DataAsBytes;
+                payload = bytes != null ? new MemoryStream(bytes, false) : Stream.Null;
+            }
+            else
+            {
+                payload = ctx.Request.Data ?? Stream.Null;
+            }
+
+            if (!String.IsNullOrEmpty(contentSha) && contentSha.StartsWith("STREAMING", StringComparison.OrdinalIgnoreCase))
+            {
+                payload = new AwsChunkedStream(payload);
+            }
+
+            return payload;
+        }
 
         private Task PostRequestAsync(S3Context ctx)
         {
@@ -564,12 +615,17 @@ namespace PepperX.Server.Api.S3
         }
 
         /// <summary>
-        /// Answers GetBucketTagging on a bucket without tags with Amazon S3's 404 <c>NoSuchTagSet</c>. S3Server
-        /// 8.1.2 only offers the code as <c>NoSuchTagSetError</c>, which SDKs do not recognize, so the reply is
-        /// written here; every other request continues to its callback.
+        /// Runs after authentication, before S3Server routes the request. A request whose query selects an S3 operation
+        /// PepperX does not implement (<c>?cors</c>, <c>?policy</c>, <c>?lifecycle</c>, a <c>versionId</c> naming a
+        /// version) gets <c>501 NotImplemented</c> from the allowlist Warden uses too (<see cref="S3Operations"/>):
+        /// S3Server knows only some subresources and runs the plain operation for the rest, so without this a
+        /// <c>DELETE /bucket?cors</c> deletes an empty bucket. Then GetBucketTagging on a bucket without tags is
+        /// answered with Amazon S3's 404 <c>NoSuchTagSet</c>: S3Server 8.1.2 only offers the code as
+        /// <c>NoSuchTagSetError</c>, which SDKs do not recognize. Every other request continues to its callback.
         /// </summary>
         private async Task<bool> AuthenticatedRequestAsync(S3Context ctx)
         {
+            RefuseUnsupported(ctx);
             if (ctx.Request.RequestType != S3RequestType.BucketReadTags) return false;
 
             ContainerResponse? container;
@@ -593,6 +649,25 @@ namespace PepperX.Server.Api.S3
             ctx.Response.ContentType = "application/xml";
             await ctx.Response.Send(xml).ConfigureAwait(false);
             return true;
+        }
+
+        private static void RefuseUnsupported(S3Context ctx)
+        {
+            string? raw = ctx.Http.Request.Url?.RawWithQuery;
+            int q = String.IsNullOrEmpty(raw) ? -1 : raw.IndexOf('?');
+            if (raw == null || q < 0) return;
+
+            S3RequestLevelEnum level = String.IsNullOrEmpty(ctx.Request.Bucket)
+                ? S3RequestLevelEnum.Service
+                : (String.IsNullOrEmpty(ctx.Request.Key) ? S3RequestLevelEnum.Bucket : S3RequestLevelEnum.Object);
+            Dictionary<string, string> query = S3Operations.ParseQuery(raw.Substring(q + 1));
+            bool copySource = !String.IsNullOrWhiteSpace(ctx.Request.RetrieveHeaderValue("x-amz-copy-source"));
+            S3OperationMatch match = S3Operations.Match(ctx.Http.Request.Method.ToString(), level, query, copySource);
+            if (!match.IsUnsupportedSubresource) return;
+
+            Error error = new Error(ErrorCode.NotImplemented);
+            error.Message = "PepperX does not implement the S3 operation selected by '" + match.UnsupportedParameter + "'.";
+            throw new S3Exception(error);
         }
 
         private async Task<Tagging> BucketReadTaggingAsync(S3Context ctx)
@@ -649,14 +724,7 @@ namespace PepperX.Server.Api.S3
             {
                 S3KeyRules.RequireWritable(ctx.Request.Key);
                 Dictionary<string, string>? tags = ParseAmzTagging(ctx);
-                Stream payload = ctx.Request.Data ?? Stream.Null;
-
-                string? contentSha = ctx.Http.Request.Headers["x-amz-content-sha256"];
-                if (!String.IsNullOrEmpty(contentSha) && contentSha.StartsWith("STREAMING", StringComparison.OrdinalIgnoreCase))
-                {
-                    payload = new AwsChunkedStream(payload);
-                }
-
+                Stream payload = RequestPayload(ctx);
                 PepperX.Core.Models.ObjectExpiry expiry = ParseExpiry(ctx);
                 if (_DataTypes != null && DataTypeService.IsEnvelopeContentType(ctx.Request.ContentType))
                 {
@@ -827,6 +895,14 @@ namespace PepperX.Server.Api.S3
                 {
                     // The empty key is reachable only over RESP and the command interface (D40).
                     result.Errors.Add(new Error(ErrorCode.InvalidArgument, obj.Key ?? String.Empty));
+                    continue;
+                }
+                if (!String.IsNullOrEmpty(obj.VersionId) && !String.Equals(obj.VersionId, S3Operations.NullVersionId, StringComparison.Ordinal))
+                {
+                    // PepperX keeps no versions: deleting a named version must not delete the current object.
+                    Error versionError = new Error(ErrorCode.NotImplemented, obj.Key);
+                    versionError.VersionId = obj.VersionId;
+                    result.Errors.Add(versionError);
                     continue;
                 }
                 try
@@ -1085,13 +1161,7 @@ namespace PepperX.Server.Api.S3
         {
             try
             {
-                Stream payload = ctx.Request.Data ?? Stream.Null;
-                string? contentSha = ctx.Http.Request.Headers["x-amz-content-sha256"];
-                if (!String.IsNullOrEmpty(contentSha) && contentSha.StartsWith("STREAMING", StringComparison.OrdinalIgnoreCase))
-                {
-                    payload = new AwsChunkedStream(payload);
-                }
-
+                Stream payload = RequestPayload(ctx);
                 PepperX.Core.Models.MultipartPart part = await _Multipart.UploadPartAsync(ctx.Request.Bucket, ctx.Request.UploadId, ctx.Request.PartNumber, payload, ctx.Http.Token).ConfigureAwait(false);
                 ctx.Response.Headers.Add("ETag", "\"" + part.Md5 + "\"");
             }

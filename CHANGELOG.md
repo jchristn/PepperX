@@ -331,8 +331,26 @@ These changed during development, before any release; they matter to anyone who 
 - **Analytics container filters.** A `containers` list that matches no existing container answered `400`; it now
   answers empty. The single `container` filter grouped by status code, client, or error kind answered counts from
   the whole node; it is now a `400`.
+- **Tag queries with escaped punctuation.** `FT.SEARCH idx "@category:{cold\-chain}"` found nothing, because the
+  tag looked up kept the backslash (`cold\-chain`): PepperX only lower-cased a tag query's values, where Redis also
+  removes the escapes. Tag values are now unescaped and case-folded (unless `CASESENSITIVE`) as Redis does, so
+  escaped hyphens, spaces, and other punctuation match in every dialect, in exact, prefix, suffix, and wildcard
+  tag matches and in `PARAMS` values, and `FT.EXPLAIN` prints them as Redis does. Indexing was already right: tags
+  are split only on the separator.
 - **The server image installs `krb5-libs`**, so a Durable node no longer logs "Cannot load library
   libgssapi_krb5.so.2" at its first PostgreSQL connection.
+- **S3 subresources PepperX does not implement answer `501 NotImplemented` on a node.** The node ran the plain
+  operation for the subresources its S3 library does not know: `DELETE /{bucket}?cors` (or `?lifecycle`, `?policy`)
+  deleted an empty bucket, `PUT /{bucket}?cors` created one, an object `DELETE ?retention` deleted the object, and
+  `versionId` was ignored. One allowlist per method and level, `PepperX.Core.S3.S3Operations`, now decides for both
+  the node and Warden, and nothing runs for a refused request. `versionId=null` names the current object; any
+  other version ID is `501`, and a `DeleteObjects` entry with one is an error that deletes nothing.
+- **`S3.AllowAnonymous: false` takes effect.** It had no effect: the node never turned on its S3 library's signature
+  checks, so unsigned requests and wrong secrets still got `200`. With `false`, an unsigned request now gets
+  `403 AccessDenied`, an access key other than `S3.StaticAccessKey` `403 AccessDenied`, and a signature made with
+  another secret `403 SignatureDoesNotMatch`; a node refuses to start with `false` and an empty static key or
+  secret. Signature Version 4 presigned URLs cannot be verified and get `403` with `false`. The default stays
+  `true`, which verifies nothing, as before. See `docs/S3_API.md`, "S3.AllowAnonymous".
 
 #### PepperX.Warden
 
@@ -381,6 +399,13 @@ These changed during development, before any release; they matter to anyone who 
   metric that does not exist; four panels were always empty.
 - **The shared state store pools its connections** (up to 16), so key-authenticated requests no longer queue behind
   one round trip at a time.
+- **S3 requests without a body that sign their `Content-Type` failed through the Docker edge.** The edge runs
+  Switchboard 7.0.0, which forwards a body-less request without the client's content headers (fixed in Switchboard
+  7.2.2), so `CreateMultipartUpload` with a content type (what `aws s3 cp` and boto3 send), an empty `PutObject`, and a
+  `CopyObject` that replaces metadata reached Warden without the `Content-Type` they signed and got `403`. The edge now
+  copies the client's `Content-Type` into `X-Forwarded-Content-Type`, and Warden uses it for the signature check on a
+  body-less request from a trusted proxy that arrived without one. Until the edge runs Switchboard 7.2.2 the node
+  still does not receive that content type (see [S3_API.md](docs/S3_API.md#through-warden)).
 
 #### Dashboards and Docker
 

@@ -220,6 +220,10 @@ namespace PepperX.Warden.Server.DataPlane.S3
             signed.RawQuery = gateway.QueryString;
             signed.Headers = authRequest.Headers;
 
+            // An edge on Switchboard before 7.2.2 drops the Content-Type of a body-less request; it forwards the value in
+            // X-Forwarded-Content-Type so the signature still checks.
+            S3ForwardedContentType.Restore(signed.Headers, gateway.PeerTrusted, gateway.ContentLength);
+
             AuthenticationOutcome authenticated;
             Stopwatch watch = Stopwatch.StartNew();
             using (Activity? span = WardenTelemetry.StartStage(StageSpanEnum.Authenticate))

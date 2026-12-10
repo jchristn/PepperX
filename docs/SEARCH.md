@@ -226,6 +226,7 @@ Query syntax, briefly (the Redis query syntax reference has the full grammar):
 | `%helo%` | Fuzzy match, Levenshtein distance 1 (`%%`, `%%%` for 2 and 3) |
 | `@title:dune` | Field-scoped term |
 | `@city:{London \| Paris}` | Tag match |
+| `@category:{cold\-chain}`, `@city:{New\ York}` | Tag match with punctuation or spaces: escape them with a backslash. Tags are split only on the field's separator, never on punctuation, so the stored tag is `cold-chain`; the backslash only tells the query parser that the hyphen belongs to the tag. Matching ignores case unless the field is `CASESENSITIVE`. `@category:{cold\-*}` and `@category:{*\-chain}` are prefix and suffix tag matches. In dialect 2, `@category:{"cold-chain"}` and `PARAMS` values need no escaping |
 | `@age:[30 40]`, `@age:[(30 +inf]` | Numeric range |
 | `@loc:[-0.12 51.5 10 km]` | Geo radius |
 | `@shape:[WITHIN $poly]` | Geometry relation (dialect 2 and later, with `PARAMS`) |

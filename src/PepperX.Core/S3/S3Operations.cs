@@ -1,0 +1,285 @@
+namespace PepperX.Core.S3
+{
+    using System;
+    using System.Collections.Generic;
+    using PepperX.Core.Enums;
+
+    /// <summary>
+    /// The S3 operations PepperX implements, and the one allowlist of the subresource query parameters that select them,
+    /// per method and level (service, bucket, object). A node's S3 listener and Warden's S3 data plane both decide from
+    /// this list, so a request that selects an operation PepperX does not implement (<c>?cors</c>, <c>?policy</c>,
+    /// <c>?lifecycle</c>, a <c>versionId</c> naming a version) is answered <c>501 NotImplemented</c> by both instead of
+    /// running the plain operation for the method and path. Query parameters that select no operation (<c>prefix</c>,
+    /// <c>max-keys</c>, <c>x-id</c>, <c>response-content-type</c>, presigned <c>X-Amz-*</c>) are ignored here. Thread-safe.
+    /// </summary>
+    public static class S3Operations
+    {
+        #region Public-Members
+
+        /// <summary>
+        /// The <c>versionId</c> value that names the current object of a bucket without versioning, as Amazon S3 accepts
+        /// it there. PepperX keeps no versions, so it is the only version ID a request may name.
+        /// </summary>
+        public const string NullVersionId = "null";
+
+        /// <summary>
+        /// Every query parameter that selects an S3 operation, from the Amazon S3 API reference: the subresources
+        /// (<c>acl</c>, <c>cors</c>, <c>tagging</c>, <c>uploads</c>, and the rest). Matched without regard to case, so
+        /// <c>?CORS</c> cannot slip past as a plain operation; only the exact spelling of a supported one selects it.
+        /// </summary>
+        public static IReadOnlyCollection<string> OperationParameters
+        {
+            get
+            {
+                return _OperationParameters;
+            }
+        }
+
+        #endregion
+
+        #region Private-Members
+
+        private const string ListType = "list-type";
+        private const string VersionId = "versionId";
+        private const string PartNumber = "partNumber";
+
+        private static readonly HashSet<string> _OperationParameters = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
+        {
+            "accelerate", "acl", "analytics", "attributes", "cors", "delete", "encryption", "intelligent-tiering",
+            "inventory", "legal-hold", "lifecycle", "location", "logging", "metadataConfiguration", "metadataInventoryTable",
+            "metadataJournalTable", "metadataTable", "metrics", "notification", "object-lock", "ownershipControls", "policy",
+            "policyStatus", "publicAccessBlock", "renameObject", "replication", "requestPayment", "restore", "retention",
+            "select", "session", "tagging", "torrent", "uploadId", "uploads", "versioning", "versions", "website"
+        };
+
+        #endregion
+
+        #region Public-Methods
+
+        /// <summary>
+        /// Match a request to the S3 operation PepperX implements for it.
+        /// </summary>
+        /// <param name="method">HTTP method.</param>
+        /// <param name="level">What the path addresses.</param>
+        /// <param name="query">Query parameters, names and values decoded.</param>
+        /// <param name="copySource">Whether the request carries <c>x-amz-copy-source</c>.</param>
+        /// <returns>The match. Never null.</returns>
+        /// <exception cref="ArgumentNullException"><paramref name="query"/> is null.</exception>
+        public static S3OperationMatch Match(string method, S3RequestLevelEnum level, IReadOnlyDictionary<string, string> query, bool copySource)
+        {
+            ArgumentNullException.ThrowIfNull(query);
+            S3OperationMatch result = new S3OperationMatch();
+            string verb = (method ?? String.Empty).ToUpperInvariant();
+
+            List<string> selectors = new List<string>();
+            foreach (string name in query.Keys)
+            {
+                if (_OperationParameters.Contains(name)) selectors.Add(name);
+            }
+
+            selectors.Sort(StringComparer.Ordinal);
+
+            if (level == S3RequestLevelEnum.Object)
+            {
+                // PepperX keeps no versions: versionId=null is the current object, as in a bucket that never had
+                // versioning; any other version ID names something PepperX does not have.
+                foreach (KeyValuePair<string, string> pair in query)
+                {
+                    if (!String.Equals(pair.Key, VersionId, StringComparison.OrdinalIgnoreCase)) continue;
+                    if (!String.Equals(pair.Value, NullVersionId, StringComparison.Ordinal)) return Unsupported(result, pair.Key);
+                }
+            }
+
+            string? operation;
+            switch (level)
+            {
+                case S3RequestLevelEnum.Service:
+                    operation = ServiceOperation(verb, selectors);
+                    break;
+                case S3RequestLevelEnum.Bucket:
+                    operation = BucketOperation(verb, selectors, query);
+                    break;
+                default:
+                    operation = ObjectOperation(verb, selectors, query, copySource);
+                    break;
+            }
+
+            if (operation != null)
+            {
+                result.Operation = operation;
+                return result;
+            }
+
+            if (selectors.Count > 0) return Unsupported(result, Offending(verb, level, selectors));
+            if (level == S3RequestLevelEnum.Bucket && verb == "GET" && query.ContainsKey(ListType)) return Unsupported(result, ListType);
+            return result;
+        }
+
+        /// <summary>
+        /// Whether a subresource selects an operation PepperX implements, on its own, for a method and level. The
+        /// allowlist: on a bucket, <c>GET ?location</c>, <c>?tagging</c>, and <c>?uploads</c>, <c>PUT</c> and
+        /// <c>DELETE ?tagging</c>, and <c>POST ?delete</c>; on an object, <c>GET ?tagging</c> and <c>?uploadId</c>,
+        /// <c>PUT ?tagging</c> and <c>?uploadId</c> (with <c>partNumber</c>), <c>POST ?uploads</c> and <c>?uploadId</c>,
+        /// and <c>DELETE ?tagging</c> and <c>?uploadId</c>. Nothing on the service.
+        /// </summary>
+        /// <param name="method">HTTP method.</param>
+        /// <param name="level">What the path addresses.</param>
+        /// <param name="parameter">Subresource name, exactly as sent.</param>
+        /// <returns>True when supported.</returns>
+        public static bool IsSupported(string method, S3RequestLevelEnum level, string parameter)
+        {
+            if (String.IsNullOrEmpty(parameter)) return false;
+            string verb = (method ?? String.Empty).ToUpperInvariant();
+            switch (level)
+            {
+                case S3RequestLevelEnum.Bucket:
+                    switch (verb)
+                    {
+                        case "GET": return parameter == "location" || parameter == "tagging" || parameter == "uploads";
+                        case "PUT": return parameter == "tagging";
+                        case "DELETE": return parameter == "tagging";
+                        case "POST": return parameter == "delete";
+                        default: return false;
+                    }
+                case S3RequestLevelEnum.Object:
+                    switch (verb)
+                    {
+                        case "GET": return parameter == "tagging" || parameter == "uploadId";
+                        case "PUT": return parameter == "tagging" || parameter == "uploadId";
+                        case "POST": return parameter == "uploads" || parameter == "uploadId";
+                        case "DELETE": return parameter == "tagging" || parameter == "uploadId";
+                        default: return false;
+                    }
+                default:
+                    return false;
+            }
+        }
+
+        /// <summary>
+        /// Parse a raw query string into decoded names and values. The first occurrence of a name wins; a name without
+        /// <c>=</c> has the empty value.
+        /// </summary>
+        /// <param name="rawQuery">Query string, with or without the leading <c>?</c>, still encoded. Null is empty.</param>
+        /// <returns>The parameters. Never null.</returns>
+        public static Dictionary<string, string> ParseQuery(string? rawQuery)
+        {
+            Dictionary<string, string> result = new Dictionary<string, string>(StringComparer.Ordinal);
+            if (String.IsNullOrEmpty(rawQuery)) return result;
+            foreach (string part in rawQuery.TrimStart('?').Split('&'))
+            {
+                if (part.Length == 0) continue;
+                int eq = part.IndexOf('=');
+                string name = Decode(eq < 0 ? part : part.Substring(0, eq));
+                if (name.Length == 0 || result.ContainsKey(name)) continue;
+                result[name] = eq < 0 ? String.Empty : Decode(part.Substring(eq + 1));
+            }
+
+            return result;
+        }
+
+        #endregion
+
+        #region Private-Methods
+
+        private static string? ServiceOperation(string verb, List<string> selectors)
+        {
+            if (verb == "GET" && selectors.Count == 0) return "ListBuckets";
+            return null;
+        }
+
+        private static string? BucketOperation(string verb, List<string> selectors, IReadOnlyDictionary<string, string> query)
+        {
+            switch (verb)
+            {
+                case "HEAD":
+                    return selectors.Count == 0 ? "HeadBucket" : null;
+                case "GET":
+                    if (Only(selectors, "location")) return "GetBucketLocation";
+                    if (Only(selectors, "tagging")) return "GetBucketTagging";
+                    if (Only(selectors, "uploads")) return "ListMultipartUploads";
+                    if (selectors.Count > 0) return null;
+                    string? listType;
+                    if (query.TryGetValue(ListType, out listType)) return listType == "2" ? "ListObjectsV2" : null;
+                    return "ListObjects";
+                case "PUT":
+                    if (Only(selectors, "tagging")) return "PutBucketTagging";
+                    return selectors.Count == 0 ? "CreateBucket" : null;
+                case "DELETE":
+                    if (Only(selectors, "tagging")) return "DeleteBucketTagging";
+                    return selectors.Count == 0 ? "DeleteBucket" : null;
+                case "POST":
+                    return Only(selectors, "delete") ? "DeleteObjects" : null;
+                default:
+                    return null;
+            }
+        }
+
+        private static string? ObjectOperation(string verb, List<string> selectors, IReadOnlyDictionary<string, string> query, bool copySource)
+        {
+            switch (verb)
+            {
+                case "HEAD":
+                    return selectors.Count == 0 ? "HeadObject" : null;
+                case "GET":
+                    if (Only(selectors, "tagging")) return "GetObjectTagging";
+                    if (Only(selectors, "uploadId")) return "ListParts";
+                    return selectors.Count == 0 ? "GetObject" : null;
+                case "PUT":
+                    if (Only(selectors, "tagging")) return "PutObjectTagging";
+
+                    // UploadPart needs both: S3's own routing (and the node's) runs PutObject for ?uploadId alone.
+                    if (Only(selectors, "uploadId")) return query.ContainsKey(PartNumber) ? (copySource ? "UploadPartCopy" : "UploadPart") : null;
+                    if (selectors.Count > 0) return null;
+                    return copySource ? "CopyObject" : "PutObject";
+                case "POST":
+                    if (Only(selectors, "uploads")) return "CreateMultipartUpload";
+                    if (Only(selectors, "uploadId")) return "CompleteMultipartUpload";
+                    return null;
+                case "DELETE":
+                    if (Only(selectors, "tagging")) return "DeleteObjectTagging";
+                    if (Only(selectors, "uploadId")) return "AbortMultipartUpload";
+                    return selectors.Count == 0 ? "DeleteObject" : null;
+                default:
+                    return null;
+            }
+        }
+
+        private static bool Only(List<string> selectors, string name)
+        {
+            return selectors.Count == 1 && String.Equals(selectors[0], name, StringComparison.Ordinal);
+        }
+
+        private static string Offending(string verb, S3RequestLevelEnum level, List<string> selectors)
+        {
+            // Name the first subresource that is not supported here; when each is supported on its own, the
+            // combination is what is not (?tagging&uploads), so name the first.
+            foreach (string name in selectors)
+            {
+                if (!IsSupported(verb, level, name)) return name;
+            }
+
+            return selectors[0];
+        }
+
+        private static S3OperationMatch Unsupported(S3OperationMatch result, string parameter)
+        {
+            result.Operation = null;
+            result.UnsupportedParameter = parameter;
+            return result;
+        }
+
+        private static string Decode(string value)
+        {
+            try
+            {
+                return Uri.UnescapeDataString(value);
+            }
+            catch (UriFormatException)
+            {
+                return value;
+            }
+        }
+
+        #endregion
+    }
+}

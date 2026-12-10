@@ -237,6 +237,7 @@ namespace PepperX.Core.DataTypes.Search.Engine
                 SearchDocumentMetadata? md = index.GetDocument(key);
                 return md == null ? 0UL : (ulong)md.DocId;
             };
+            ctx.TagIndexExists = index.HasTagIndex;
             return ctx;
         }
 

@@ -5,7 +5,7 @@ namespace PepperX.Core.DataTypes.Search
 
     /// <summary>
     /// Index state and configuration the query parser consults besides the definition: the synonym map and the
-    /// configured defaults (<c>FT.CONFIG</c>).
+    /// configured defaults (<c>FT.CONFIG</c>), the document ids, and which tag fields are indexed.
     /// </summary>
     public sealed class QueryParseContext
     {
@@ -38,6 +38,14 @@ namespace PepperX.Core.DataTypes.Search
         /// by <c>FT.EXPLAIN</c> to print <c>IDS {...}</c>. Null prints no ids.
         /// </summary>
         public Func<string, ulong>? DocumentIdLookup { get; set; } = null;
+
+        /// <summary>
+        /// Whether the tag field at a schema position has a tag index yet (one is created when the first document with
+        /// a value in that field is indexed, and kept afterwards). Redis unescapes and case-folds a tag query's values
+        /// only when the field's tag index exists, which <c>FT.EXPLAIN</c> shows. Null treats every tag field as
+        /// indexed.
+        /// </summary>
+        public Func<int, bool>? TagIndexExists { get; set; } = null;
 
         #endregion
 

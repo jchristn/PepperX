@@ -97,6 +97,9 @@ namespace PepperX.Core.DataTypes.Search
             ValidateGeo(root, q.Status);
             q.Status.ThrowIfError();
 
+            // Evaluation also unescapes and case-folds the values of tag nodes whose field has a tag index.
+            FoldTags(root, index, context);
+
             QueryPlan plan = new QueryPlan();
             plan.Root = root;
             plan.Query = Encoding.UTF8.GetString(query);
@@ -120,6 +123,42 @@ namespace PepperX.Core.DataTypes.Search
         #endregion
 
         #region Private-Methods
+
+        /// <summary>
+        /// RediSearch's tag evaluation (<c>tag_strtolower</c>, run in place while building the tag iterator, so
+        /// <c>FT.EXPLAIN</c> prints the result): when the field has a tag index, each value under a tag node loses the
+        /// backslashes that escape punctuation or white space and is lower-cased unless the field is
+        /// <c>CASESENSITIVE</c>. Tag values are never tokenized, so <c>@c:{cold\-chain}</c> looks up the tag
+        /// <c>cold-chain</c>. A field without a tag index matches nothing, and its values stay as parsed.
+        /// </summary>
+        private static void FoldTags(QueryNode n, SearchIndexDefinition index, QueryParseContext? context)
+        {
+            if (n.Type == QueryNodeTypeEnum.Tag)
+            {
+                if (n.FieldIndex < 0 || n.FieldIndex >= index.Fields.Count) return;
+                if (context != null && context.TagIndexExists != null && !context.TagIndexExists(n.FieldIndex)) return;
+                bool caseSensitive = index.Fields[n.FieldIndex].CaseSensitive;
+                foreach (QueryNode child in n.Children)
+                {
+                    if (child.Type == QueryNodeTypeEnum.Phrase)
+                    {
+                        foreach (QueryNode word in child.Children) word.Term = FoldTag(word.Term, caseSensitive);
+                    }
+                    else
+                    {
+                        child.Term = FoldTag(child.Term, caseSensitive);
+                    }
+                }
+                return;
+            }
+            foreach (QueryNode child in n.Children) FoldTags(child, index, context);
+        }
+
+        private static string FoldTag(string value, bool caseSensitive)
+        {
+            string unescaped = SearchText.Unescape(value);
+            return caseSensitive ? unescaped : SearchText.ToLower(unescaped);
+        }
 
         private static void EvalParams(QueryNode n, Dictionary<string, byte[]>? parameters, int dialect, QueryStatus status)
         {
