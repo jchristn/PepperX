@@ -333,6 +333,9 @@ function CreateBackupModal({ open, containers, onClose, onCreated }) {
   const [error, setError] = useState(null);
   const [tracking, setTracking] = useState(null);
   const timer = useRef(null);
+  // Warden (PARITY.md): a tenant-scoped client backs up one of the tenant's containers, never the whole node.
+  const nodeBackups = !client?.tenantScoped;
+  const chosen = container || (nodeBackups ? '' : containers[0]?.Name ?? '');
 
   useEffect(() => {
     if (!open) return;
@@ -373,7 +376,7 @@ function CreateBackupModal({ open, containers, onClose, onCreated }) {
     setBusy(true);
     setError(null);
     try {
-      const backup = await client.createBackup({ name: name.trim(), container, retentionDays }, { async: runAsync });
+      const backup = await client.createBackup({ name: name.trim(), container: chosen, retentionDays }, { async: runAsync });
       if (backup.State === 'Creating') {
         follow(backup);
         await onCreated();
@@ -406,7 +409,7 @@ function CreateBackupModal({ open, containers, onClose, onCreated }) {
             <button type="button" className="button-secondary" onClick={onClose} disabled={busy}>
               {t('common.cancel')}
             </button>
-            <button type="button" className="button-primary" onClick={() => void submit()} disabled={busy}>
+            <button type="button" className="button-primary" onClick={() => void submit()} disabled={busy || (!nodeBackups && !chosen)}>
               {busy ? t('backups.creating') : t('backups.create')}
             </button>
           </>
@@ -427,8 +430,8 @@ function CreateBackupModal({ open, containers, onClose, onCreated }) {
             <input id="backup-name" type="text" value={name} onChange={(event) => setName(event.target.value)} />
           </Field>
           <Field id="backup-scope" label={t('backups.scope')}>
-            <select id="backup-scope" value={container} onChange={(event) => setContainer(event.target.value)}>
-              <option value="">{t('backups.scopeNode')}</option>
+            <select id="backup-scope" value={chosen} onChange={(event) => setContainer(event.target.value)}>
+              {nodeBackups ? <option value="">{t('backups.scopeNode')}</option> : null}
               {containers.map((entry) => (
                 <option key={entry.Id} value={entry.Name}>
                   {t('backups.scopeContainer', { container: entry.Name })}

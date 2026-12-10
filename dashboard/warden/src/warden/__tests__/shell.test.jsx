@@ -5,7 +5,7 @@
 
 import React from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import '@testing-library/jest-dom/vitest';
 
@@ -71,6 +71,9 @@ beforeEach(async () => {
 });
 
 afterEach(() => {
+  // Unmount before the real fetch is back: a page still mounted would otherwise send its next poll to whatever
+  // answers on 127.0.0.1:9000 (a local Warden answers 401, which ends the next test's session).
+  cleanup();
   vi.unstubAllGlobals();
   window.localStorage.clear();
 });

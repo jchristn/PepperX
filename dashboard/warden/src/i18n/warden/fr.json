@@ -888,5 +888,31 @@
     "finishTitle": "Fin de la visite",
     "finish": "Vous pouvez la relancer à tout moment depuis l'accueil.",
     "finishSetup": "Vous pouvez la relancer à tout moment depuis l'accueil. Pour provisionner un locataire de bout en bout, ouvrez l'assistant de configuration."
+  },
+  "backups": {
+    "notSupportedTitle": "Ce nœud ne conserve pas de sauvegardes",
+    "notSupportedMessage": "Le nœud a répondu ci-dessus via Warden. Un nœud en mode Memory ne conserve aucun extent : il ne peut ni créer, ni lister, ni restaurer de sauvegardes. Les sauvegardes demandent un nœud en mode Durable."
+  },
+  "analytics": {
+    "tenantNote": "Analyses des seuls conteneurs de ce locataire. Warden demande au nœud les conteneurs dont vous pouvez lire les analyses : aucun trafic d'un autre locataire n'est compté. Le nœud conserve les chiffres par conteneur par protocole, pas par opération ni par statut ; les graphiques qui en ont besoin affichent l'explication du nœud. Les vues de tout le nœud (connexions, téléversements, capacité, inventaire, espace de clés et historique des requêtes du nœud) sont réservées aux administrateurs système.",
+    "systemNote": "Les vues trafic, latence, erreurs et points chauds montrent le locataire choisi dans la barre supérieure, restreint par Warden comme pour ses propres utilisateurs. Connexions, téléversements, capacité, inventaire, espace de clés et historique des requêtes sont les vues du nœud lui-même et couvrent tous les locataires, avec les conteneurs désignés par leur nom de backend."
+  },
+  "nodePages": {
+    "answeredBy": "{{name}} {{version}} en mode {{mode}}, via le plan de données Warden à {{url}}.",
+    "clientsNote": "Les écouteurs ci-dessous sont ceux du nœud lui-même, tels qu'il les déclare. Dans un déploiement Warden, les nœuds ne publient aucun port : les clients se connectent aux ports du plan de données de Warden et s'authentifient avec un identifiant Warden (une clé d'accès et son secret, ou un jeton de session). Les exemples REST utilisent déjà le plan de données de Warden.",
+    "settingsNote": "Voici les paramètres du nœud PepperX, lus et enregistrés via les routes d'administration que Warden transmet aux administrateurs système. Une modification prend effet au redémarrage du nœud. Les paramètres de Warden lui-même sont ailleurs :",
+    "wardenSettingsLink": "Paramètres de Warden"
+  },
+  "capacity": {
+    "nodeNote": "Ces chiffres sont ceux de tout le nœud, tous locataires confondus, et désignent les conteneurs par leur nom de backend (wx-). La vue Locataire montre ce que Warden compte pour le locataire choisi dans la barre supérieure.",
+    "tenantSubtitle": "Ce que Warden peut compter pour {{tenant}} : ses conteneurs et les objets de chacun.",
+    "objectsIncomplete": "Compté seulement jusqu'à {{count}} conteneurs, ou un comptage a échoué",
+    "noTenantBytes": "Non communiqué par locataire",
+    "byContainerHelp": "Les nombres d'objets viennent du plan de données, conteneur par conteneur. Le nœud ne communique les tailles que pour tout le nœud : les tailles affichent -.",
+    "containersLimited": "{{shown}} conteneurs affichés sur {{total}}.",
+    "views": {
+      "node": "Nœud",
+      "tenant": "Locataire"
+    }
   }
 }

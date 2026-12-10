@@ -10,6 +10,7 @@
  * transition, and until it lands React would put the old view back in the select, so native type-ahead
  * ("Lat") fired `change` again on every keystroke and pushed one history entry each. Only a different
  * view navigates.
+ * `views` (Warden, PARITY.md) limits the list to the views the caller may read; groups left empty are dropped.
  */
 
 import React, { useState } from 'react';
@@ -17,7 +18,7 @@ import { useTranslation } from 'react-i18next';
 
 import { ANALYTICS_VIEW_GROUPS } from '@utils/analytics.js';
 
-export default function AnalyticsViewSelect({ value, onChange }) {
+export default function AnalyticsViewSelect({ value, onChange, views = null }) {
   const { t } = useTranslation();
   const [selected, setSelected] = useState(value);
   const [shown, setShown] = useState(value);
@@ -37,7 +38,9 @@ export default function AnalyticsViewSelect({ value, onChange }) {
         {t('analytics.view.label')}
       </span>
       <select id="analytics-view" aria-labelledby="analytics-view-label" value={selected} onChange={(event) => choose(event.target.value)}>
-        {ANALYTICS_VIEW_GROUPS.map((group) => (
+        {ANALYTICS_VIEW_GROUPS.map((group) => ({ ...group, views: views ? group.views.filter((view) => views.includes(view)) : group.views }))
+          .filter((group) => group.views.length > 0)
+          .map((group) => (
           <optgroup key={group.key} label={t(`analytics.view.groups.${group.key}`)}>
             {group.views.map((view) => (
               <option key={view} value={view}>

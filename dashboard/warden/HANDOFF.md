@@ -13,7 +13,7 @@ local PepperX node.
 | W16.3 Auth | Live: email and password (optional tenant) or access key and secret; session restore through `whoami`; refresh before expiry; logout revokes the token; a 401 from either server ends the session. |
 | W16.4 Shell | Live: grouped sidebar filtered by role; topbar with server and health, tenant switcher (system administrators), principal, role badge, language, theme, repository link, sign out. Fits 390 px. |
 | W16.5 Required pages | Live: Home, Request history, API Explorer, Server, Settings. |
-| W16.6 Data pages | Live through the data plane: Containers, Container detail (objects), Objects, Uploads, Search, Query. Later: Backups, Clients, Analytics, Capacity, Node settings (see "Missing backend capabilities"). |
+| W16.6 Data pages | Live through the data plane: Containers, Container detail (objects), Objects, Uploads, Search, Query, Backups, Analytics (tenant views, plus the node-wide ones for system administrators), Capacity (node and tenant views). Node pages for system administrators: Clients, Node settings. |
 | W16.7 Administration pages | Live: Tenants (delete refused explained, nuke), Accounts, Administrators, Users (admin flag rules, nuke), Credentials (one-time secret, rotate), Container registry (adopt, release, RESP index, findings, reconcile), Roles (clone with a name), Permissions, Role permissions, Assignments, Effective permissions, Sessions, Audit (tenant and system scope, delete, prune), Proxy (nodes and replicas, drain and resume with confirmation, drain deadline, in-flight counts for the replica that answered). |
 | W16.8 Table rules | Done in `ResourcePage`: server paging with the pager above, search and per-page filters, sort through `ordering`, column selector (saved per table), row menu (View, Edit, View JSON, Duplicate, Delete, plus page actions), row click opens Edit or View, `+ Add` forms, custom confirm dialogs (no browser dialogs). Gating uses `whoami`; the server still decides. |
 | W16.9 i18n | Done: six locales (1965 keys), missing, orphan, drift, encoding, and hard-coded string checks; pseudo-locales in development. |
@@ -99,12 +99,13 @@ and otherwise renders the PepperX view with that client.
 1. Fixed: answers Warden builds itself on the data plane, and forwarded answers, now carry Warden's CORS headers
    (from `Management.CorsOrigins`), with the node's own `Access-Control-*` headers removed.
 2. Fixed: the management `/openapi.json` carries one `Access-Control-Allow-Origin`.
-3. Fixed on the server: `/v1.0/admin/analytics/*` is mapped (the per-container views need `Analytics:Read`; the
-   node-wide `gauges`, `live`, and `catalog` are for system administrators). The Analytics page is not wired yet
-   and stays "later". `/v1.0/admin/stats`, `/v1.0/admin/settings`, and `/v1.0/backups` are forwarded for a
-   system administrator (stats are denied to tenants, "system administrators only"); Capacity, Backups, Clients,
-   and Node settings were not wired in this pass and stay "later". Backups could not be exercised: the local node
-   runs in Memory mode (409 `NotSupportedInMode`).
+3. Fixed on the server: `/v1.0/admin/analytics/*` is mapped. The per-container views (`series`, `breakdown`,
+   `histogram`, `slow-requests`, `top-keys`) need `Analytics:Read` (TenantAdmin and ContainerAdmin grant it, Viewer
+   does not) and are narrowed to the tenant's containers: Warden always sends the node a `containers` list (P5).
+   The node-wide `gauges`, `live`, and `catalog`, `/v1.0/admin/*`, and the node's request history are for system
+   administrators. `WardenRestEndToEnd` checks the narrowing after a recorder flush, both tenants' rows, the breach
+   cases (another tenant's name or backend name in `container` or `containers`), Viewer and an ungranted principal,
+   and a system administrator with a tenant header. All five pages are wired now (see "Later pages" below).
 4. Fixed: the W14 proxy routes are registered (W14.5).
 5. Fixed: a data plane object write answers Warden's container ID, never the node's `ctr_...`.
 6. Signing in over plain HTTP needs `security.allowSecretsWithoutTls: true` on the server.
@@ -122,10 +123,38 @@ and otherwise renders the PepperX view with that client.
   show `-`. A tenant-scoped usage route on Warden would fill them.
 - The CLAUDE.md rule from Q5 (mirror every `dashboard/` change or log it in `PARITY.md`) needs the owner.
 - Compose wiring (W17.1) for the dashboard image.
-- The topbar at 768 px: the language selector overlaps the server URL and the tenant switcher on every page (seen in
-  the 2026-12-09 Proxy QA screenshots; not changed by that pass).
+- Fixed: the topbar at 768 px drew the language selector over the server URL and the tenant switcher. The context
+  group's children did not shrink; now the server address ellipsizes, the actions keep their size, the role badge
+  goes below 1280 px, and below 960 px the tenant label, the address's copy button, and the language globe go.
+- Open: a tenant's analytics charts that group by operation, status class, status code, client, or error kind (and
+  the TTFB histogram) show the node's `400`, because per-container rollups are kept per protocol only. A tenant
+  catalog of operations would need per-container operation rollups on the node.
+- Open: Clients lists the node's own listeners and builds snippets from the node's RESP port; in a Warden stack the
+  client-facing ports are Warden's. A note says so; Warden does not yet report its own data plane listeners to the
+  dashboard (`GET /v1.0/settings` has them for system administrators).
+- Open: the node view of Capacity names containers by backend name (`wx-...`); mapping them to tenant and name would
+  need the registry's backend index on the page.
 - Fixed: the tenant switcher listed only the first 100 tenants. It now pages through all of them (`listAll` in
   `src/warden/api/enumeration.js`, advancing by the records received, up to 50000).
+
+## Later pages (W16.6, 2026-12-09)
+
+- Backups: the copied `BackupsView` with the tenant's client. Create offers only the tenant's containers (a whole-node
+  backup is for system administrators without a tenant). On a Memory-mode node the page asks `GET /v1.0/backups`
+  first and shows the node's answer: `409 NotSupportedInMode` and its message ("Backups are not available in Memory
+  mode: a Memory-mode node keeps no extent files. Use a Durable-mode node."), with what it means.
+- Analytics: the copied `AnalyticsView` at `/dashboard/analytics/:tab`. A tenant principal gets Protocols, Throughput,
+  Latency, Errors, and Hotspots; its catalog is built by `WardenDataClient.analyticsCatalog` from its own containers
+  (the node's catalog lists every tenant's containers and node-wide operation counts, so Warden keeps it for system
+  administrators). A system administrator gets every view: the per-container ones for the chosen tenant, the
+  node-wide ones (Requests, Connections, Uploads, Capacity, Inventory, Keyspace) for the node. A note on the page says
+  which is which.
+- Capacity: system administrators see the node (`CapacityView`, `/v1.0/admin/stats` and the memory report) and, with a
+  tenant chosen, a Tenant tab; everyone else with `Container:Read` sees the tenant view: containers and objects
+  counted through the data plane, `-` for bytes and free storage.
+- Clients and Node settings: system administrators only, through the forwarded admin routes, each with a note naming
+  the node (`GET /` through Warden: name, version, mode) and the data plane URL. Node settings links to Warden's own
+  Settings and leaves out the copied Appearance card.
 
 ## QA done
 
@@ -160,3 +189,24 @@ Run on 2026-12-09 in `dashboard/warden/`:
   resume through the page, 204 screenshots, no failures, no CORS shim. The review moved Drain and Resume into the
   node cell so they stay visible when the table scrolls on a phone, folded the last check and heartbeat expiry into
   cells, and joined the refresh note to the replica banner.
+
+### Later pages pass (2026-12-09)
+
+- `npm test`: 18 files, 338 tests pass, including Backups (`dataPages.test.jsx`: the node's `NotSupportedInMode`
+  answer, the probe, the tenant-only create options), Analytics (`analyticsPage.test.jsx`: views by role, the
+  filtered view select, the redirect, the notes), Capacity (`capacityPage.test.jsx`: `-` for bytes, the unknown
+  object total, the Node and Tenant tabs, no admin route for a tenant), the node pages (`nodePages.test.jsx`), and
+  the data plane client (node and tenant statistics, the tenant catalog built from its own containers).
+  `shell.test.jsx` now unmounts before restoring `fetch`: a Home page left mounted had polled a live server on
+  127.0.0.1:9000 and ended the next test's session.
+- `npm run lint` clean; `npm run i18n:check` 2017 keys, clean; `npm run build` succeeds.
+- Server: `WardenRestEndToEnd` gained the analytics narrowing and breach checks; `dotnet build PepperX.sln` 0
+  warnings. Every Warden suite (31): 190 pass, 4 skip (shared-state cases that need Redis), 1 fails: WardenAccounting
+  ManagementCapture (PostRouting), "server started", because Docker holds 127.0.0.1 ports 8000 and 9000.
+- Live, no Docker: a PepperX node in Memory mode and a Warden built from this branch (SQLite, free 127.0.0.1 ports,
+  bootstrap administrator), two seeded tenants with containers and objects. `qa/warden-live.mjs` at 1280, 768, and
+  390 px in light and dark: 35 pages (Backups, Clients, six Analytics views, Capacity and its Tenant tab, and Node
+  settings added), the D18 dialogs, the Proxy dialogs, and a tenant administrator pass (`WARDEN_TENANT_EMAIL`,
+  `WARDEN_TENANT_PASSWORD`, `WARDEN_TENANT_ID`: 7 pages, Clients and Node settings absent from the sidebar and
+  refused by URL), 306 screenshots, no failures, reviewed. The review fixed the 768 px topbar overlap and a note icon
+  squeezed to a dot. `WARDEN_QA_PAGES` and `WARDEN_QA_PAGES_ONLY` limit a run to some pages.

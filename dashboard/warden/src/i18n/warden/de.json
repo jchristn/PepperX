@@ -888,5 +888,31 @@
     "finishTitle": "Ende des Rundgangs",
     "finish": "Sie können ihn jederzeit von der Startseite aus wiederholen.",
     "finishSetup": "Sie können ihn jederzeit von der Startseite aus wiederholen. Um einen Mandanten vollständig einzurichten, öffnen Sie den Einrichtungsassistenten."
+  },
+  "backups": {
+    "notSupportedTitle": "Dieser Knoten speichert keine Sicherungen",
+    "notSupportedMessage": "Der Knoten hat oben über Warden geantwortet. Ein Knoten im Memory-Modus hält keine Extents und kann daher keine Sicherungen erstellen, auflisten oder wiederherstellen. Sicherungen brauchen einen Knoten im Durable-Modus."
+  },
+  "analytics": {
+    "tenantNote": "Analysen nur für die Container dieses Mandanten. Warden fragt den Knoten nach den Containern, deren Analysen Sie lesen dürfen, daher wird kein Datenverkehr anderer Mandanten gezählt. Der Knoten führt Werte pro Container nach Protokoll, nicht nach Operation oder Status; Diagramme, die diese brauchen, zeigen die Erklärung des Knotens. Knotenweite Ansichten (Verbindungen, Uploads, Kapazität, Bestand, Schlüsselraum und der Anfrageverlauf des Knotens) sind Systemadministratoren vorbehalten.",
+    "systemNote": "Ansichten zu Datenverkehr, Latenz, Fehlern und Hotspots zeigen den in der oberen Leiste gewählten Mandanten, von Warden wie für dessen eigene Benutzer eingegrenzt. Verbindungen, Uploads, Kapazität, Bestand, Schlüsselraum und Anfrageverlauf sind Ansichten des Knotens selbst und umfassen alle Mandanten, mit Containern unter ihren Backend-Namen."
+  },
+  "nodePages": {
+    "answeredBy": "{{name}} {{version}} im Modus {{mode}}, über die Warden-Datenebene unter {{url}}.",
+    "clientsNote": "Die Listener unten sind die des Knotens selbst, wie er sie meldet. In einer Warden-Installation veröffentlichen Knoten keinen Port: Clients verbinden sich stattdessen mit den Datenebenen-Ports von Warden und melden sich mit Warden-Anmeldedaten an (Zugriffsschlüssel und Geheimnis oder ein Sitzungstoken). Die REST-Beispiele nutzen bereits die Warden-Datenebene.",
+    "settingsNote": "Dies sind die Einstellungen des PepperX-Knotens, gelesen und gespeichert über die Admin-Routen, die Warden an Systemadministratoren weiterleitet. Eine Änderung wirkt nach einem Neustart des Knotens. Die Einstellungen von Warden selbst finden Sie hier:",
+    "wardenSettingsLink": "Warden-Einstellungen"
+  },
+  "capacity": {
+    "nodeNote": "Diese Werte gelten für den ganzen Knoten über alle Mandanten und nennen Container mit ihren Backend-Namen (wx-). Die Ansicht Mandant zeigt, was Warden für den in der oberen Leiste gewählten Mandanten zählt.",
+    "tenantSubtitle": "Was Warden für {{tenant}} zählen kann: seine Container und die Objekte in jedem.",
+    "objectsIncomplete": "Nur bis zu {{count}} Container gezählt, oder eine Zählung ist fehlgeschlagen",
+    "noTenantBytes": "Nicht pro Mandant gemeldet",
+    "byContainerHelp": "Die Objektzahlen kommen aus der Datenebene, ein Container nach dem anderen. Der Knoten meldet Größen nur für den ganzen Knoten, daher zeigen Größen -.",
+    "containersLimited": "{{shown}} von {{total}} Containern werden angezeigt.",
+    "views": {
+      "node": "Knoten",
+      "tenant": "Mandant"
+    }
   }
 }

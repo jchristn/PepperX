@@ -888,5 +888,31 @@
     "finishTitle": "Fin del recorrido",
     "finish": "Puedes repetirlo en cualquier momento desde Inicio.",
     "finishSetup": "Puedes repetirlo en cualquier momento desde Inicio. Para aprovisionar un inquilino de principio a fin, abre el asistente de configuración."
+  },
+  "backups": {
+    "notSupportedTitle": "Este nodo no guarda copias de seguridad",
+    "notSupportedMessage": "El nodo respondió lo anterior a través de Warden. Un nodo en modo Memory no guarda extents, así que no puede crear, listar ni restaurar copias de seguridad. Las copias de seguridad necesitan un nodo en modo Durable."
+  },
+  "analytics": {
+    "tenantNote": "Analíticas solo de los contenedores de este inquilino. Warden pide al nodo los contenedores cuyas analíticas puede leer, así que no se cuenta el tráfico de ningún otro inquilino. El nodo guarda las cifras por contenedor por protocolo, no por operación ni estado, de modo que los gráficos que los necesitan muestran la explicación del nodo. Las vistas de todo el nodo (conexiones, cargas, capacidad, inventario, espacio de claves y el historial de solicitudes del nodo) son para administradores del sistema.",
+    "systemNote": "Las vistas de tráfico, latencia, errores y puntos calientes muestran el inquilino elegido en la barra superior, acotado por Warden igual que para sus propios usuarios. Conexiones, cargas, capacidad, inventario, espacio de claves e historial de solicitudes son vistas del propio nodo y abarcan todos los inquilinos, con los contenedores nombrados por su nombre de backend."
+  },
+  "nodePages": {
+    "answeredBy": "{{name}} {{version}} en modo {{mode}}, a través del plano de datos de Warden en {{url}}.",
+    "clientsNote": "Los listeners de abajo son los del propio nodo, tal como los informa. En un despliegue con Warden los nodos no publican ningún puerto: los clientes se conectan a los puertos del plano de datos de Warden e inician sesión con una credencial de Warden (una clave de acceso y su secreto, o un token de sesión). Los ejemplos REST ya usan el plano de datos de Warden.",
+    "settingsNote": "Estos son los ajustes del nodo PepperX, leídos y guardados a través de las rutas de administración que Warden reenvía a los administradores del sistema. Un cambio surte efecto cuando el nodo se reinicia. Los ajustes del propio Warden están en otro lugar:",
+    "wardenSettingsLink": "Ajustes de Warden"
+  },
+  "capacity": {
+    "nodeNote": "Estas cifras son de todo el nodo, de todos los inquilinos, y nombran los contenedores por su nombre de backend (wx-). La vista Inquilino muestra lo que Warden cuenta para el inquilino elegido en la barra superior.",
+    "tenantSubtitle": "Lo que Warden puede contar para {{tenant}}: sus contenedores y los objetos de cada uno.",
+    "objectsIncomplete": "Contado solo hasta {{count}} contenedores, o falló un recuento",
+    "noTenantBytes": "No se informa por inquilino",
+    "byContainerHelp": "Los recuentos de objetos vienen del plano de datos, contenedor a contenedor. El nodo solo informa tamaños de todo el nodo, así que los tamaños muestran -.",
+    "containersLimited": "Se muestran {{shown}} de {{total}} contenedores.",
+    "views": {
+      "node": "Nodo",
+      "tenant": "Inquilino"
+    }
   }
 }

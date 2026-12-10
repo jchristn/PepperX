@@ -1870,8 +1870,16 @@ tenant does not have is `404`.
 **Lists are filtered.** `GET /v1.0/containers` and `POST /v1.0/containers/enumerate` are answered by Warden from
 its own records, showing only the containers you can read (counts and sizes come from the node). Cross-container
 search (`POST /v1.0/objects/enumerate`) searches only the containers you can read: an empty `Containers` means all
-of them, and naming none you can read is `403`. Analytics views take `container` and `containers` the same way.
-Backup lists show only the backups of containers you can read backups for.
+of them, and naming none you can read is `403`. Analytics views take `container` and `containers` the same way:
+without either, Warden sends the node every container you can read analytics for (`Analytics:Read`, granted by
+`TenantAdmin` and `ContainerAdmin`, not `Viewer`), so another tenant's traffic is never counted or shown; a
+`container` your tenant does not have is `404`, and a `containers` list is narrowed to your own names (none left is
+`403`). Because the node always receives `containers`, the groupings its per-container rollups do not keep
+(`operation`, `statusClass`, `statusCode`, `commandFamily`, `client`, `errorKind`, the `operation` filter, and a
+histogram `measure` other than `total`) answer the node's `400`; see
+[Restricting to a set of containers](ANALYTICS.md#restricting-to-a-set-of-containers). A system administrator who
+sends `x-tenant-guid` sees that tenant's containers on these views, as its principals do; the node-wide views below
+are the whole node. Backup lists show only the backups of containers you can read backups for.
 
 **Routes Warden answers itself.** Container create, delete, list, and `PUT .../resp-index` go through Warden's
 container namespace and never reach a node as-is: a create picks a fresh backend name, and a RESP index changes

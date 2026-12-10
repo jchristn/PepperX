@@ -5,7 +5,8 @@
  *
  * The copied PepperX routes live in `PepperXApp.jsx` and are not mounted here. The data plane pages (W16.6) render
  * the copied PepperX views through Warden's REST data plane (`warden/components/DataPlane.jsx`). Those views link
- * with PepperX's absolute paths (`/containers/x`, `/objects?...`), which redirect to the same page under `/dashboard`.
+ * with PepperX's absolute paths (`/containers/x`, `/objects?...`, `/analytics/latency`), which redirect to the same
+ * page under `/dashboard`.
  */
 
 import React from 'react';
@@ -31,6 +32,11 @@ import RequestHistoryView from './warden/views/RequestHistoryView.jsx';
 import ServerInfoView from './warden/views/ServerInfoView.jsx';
 import SettingsView from './warden/views/SettingsView.jsx';
 import SetupView from './warden/views/SetupView.jsx';
+import AnalyticsPage from './warden/views/dataPlane/AnalyticsPage.jsx';
+import BackupsPage from './warden/views/dataPlane/BackupsPage.jsx';
+import CapacityPage from './warden/views/dataPlane/CapacityPage.jsx';
+import ClientsPage from './warden/views/dataPlane/ClientsPage.jsx';
+import NodeSettingsPage from './warden/views/dataPlane/NodeSettingsPage.jsx';
 import {
   AccountsView,
   AdministratorsView,
@@ -60,6 +66,8 @@ export const PAGES = {
   uploads: dataPlanePage(UploadsView),
   search: dataPlanePage(SearchView),
   query: dataPlanePage(QueryView),
+  backups: BackupsPage,
+  clients: ClientsPage,
   tenants: TenantsView,
   accounts: AccountsView,
   administrators: AdministratorsView,
@@ -74,9 +82,12 @@ export const PAGES = {
   sessions: SessionsView,
   audit: AuditView,
   requests: RequestHistoryView,
+  analytics: AnalyticsPage,
+  capacity: CapacityPage,
   explorer: ApiExplorerView,
   proxy: ProxyView,
   settings: SettingsView,
+  nodeSettings: NodeSettingsPage,
   server: ServerInfoView,
 };
 
@@ -94,7 +105,7 @@ function RedirectKeepingSearch({ to }) {
   return <Navigate to={`${to}${location.search}`} replace />;
 }
 
-/** `/containers/:container` from a copied PepperX view lands on the same container under `/dashboard`. */
+/** A copied PepperX view's absolute path (`/containers/:container`, `/analytics/:tab`) lands on the same page under `/dashboard`. */
 function ContainerRedirect() {
   const location = useLocation();
   return <Navigate to={`${DASHBOARD}${location.pathname}${location.search}`} replace />;
@@ -113,6 +124,7 @@ export default function App() {
               <Route key={item.id} path={item.path} element={<Gate item={item} />} />
             ))}
             <Route path="containers/:container" element={<Gate item={NAV_ITEMS.find((item) => item.id === 'containers')} page={DataObjects} />} />
+            <Route path="analytics/:tab" element={<Gate item={NAV_ITEMS.find((item) => item.id === 'analytics')} />} />
             <Route path="*" element={<Navigate to="home" replace />} />
           </Route>
           <Route path="/requests" element={<RedirectKeepingSearch to={`${DASHBOARD}/requests`} />} />
@@ -120,6 +132,8 @@ export default function App() {
             <Route key={path} path={`/${path}`} element={<RedirectKeepingSearch to={`${DASHBOARD}/${path}`} />} />
           ))}
           <Route path="/containers/:container" element={<ContainerRedirect />} />
+          <Route path="/analytics" element={<ContainerRedirect />} />
+          <Route path="/analytics/:tab" element={<ContainerRedirect />} />
           <Route path="*" element={<Navigate to="/" replace />} />
         </Routes>
         <ToastHost />

@@ -164,3 +164,40 @@ describe('object downloads through the data plane', () => {
     expect(error.message).toBe('Not permitted.');
   });
 });
+
+describe('node pages and the analytics catalog', () => {
+  it("reads the node's own /v1.0/admin/stats on a node page and the tenant figures otherwise", async () => {
+    const fetchMock = vi.fn(async (url) => (url.endsWith('/v1.0/admin/stats') ? reply(200, { Mode: 'Memory', ContainerCount: 9 }) : reply(200, { Objects: [], TotalRecords: 0, EndOfResults: true })));
+    vi.stubGlobal('fetch', fetchMock);
+    const node = new WardenDataClient(DATA, { getToken: () => 'tok', nodeScope: true });
+    expect(node.tenantScoped).toBe(false);
+    expect(await node.statistics()).toEqual({ Mode: 'Memory', ContainerCount: 9 });
+    const tenant = new WardenDataClient(DATA, { getToken: () => 'tok', getTenantId: () => 'ten_acme' });
+    expect(tenant.tenantScoped).toBe(true);
+    const stats = await tenant.statistics();
+    expect(stats.TenantScoped).toBe(true);
+    expect(fetchMock.mock.calls.filter(([url]) => url.endsWith('/v1.0/admin/stats'))).toHaveLength(1);
+  });
+
+  it("builds a tenant's catalog from its own containers and never asks for the node's", async () => {
+    const fetchMock = vi.fn(async (url) => {
+      if (url.includes('/admin/analytics/catalog')) return reply(403, { error: 'AuthorizationDenied', message: 'system administrators only' });
+      return reply(200, { Objects: [{ Id: 'wct_1', Name: 'media' }, { Id: 'wct_2', Name: 'logs' }], TotalRecords: 2, EndOfResults: true });
+    });
+    vi.stubGlobal('fetch', fetchMock);
+    const catalog = await new WardenDataClient(DATA, { getToken: () => 'tok', getTenantId: () => 'ten_acme' }).analyticsCatalog({ range: 'day' });
+    expect(catalog.TenantScoped).toBe(true);
+    expect(catalog.Containers).toEqual([{ Id: 'wct_1', Name: 'media' }, { Id: 'wct_2', Name: 'logs' }]);
+    expect(catalog.Operations).toEqual([]);
+    expect(catalog.Enabled).toBeNull();
+    expect(fetchMock.mock.calls.some(([url]) => url.includes('/catalog'))).toBe(false);
+  });
+
+  it('asks the node for its catalog when the caller is a system administrator', async () => {
+    const fetchMock = vi.fn(async () => reply(200, { Enabled: true, Containers: [{ Id: 'ctr_1', Name: 'wx-abc' }] }));
+    vi.stubGlobal('fetch', fetchMock);
+    const catalog = await new WardenDataClient(DATA, { getToken: () => 'tok', getTenantId: () => 'ten_acme', systemAdmin: true }).analyticsCatalog({});
+    expect(catalog.Enabled).toBe(true);
+    expect(fetchMock.mock.calls[0][0]).toContain('/v1.0/admin/analytics/catalog');
+  });
+});

@@ -64,7 +64,7 @@ Warden is optional. PepperX alone, and PepperX behind a vanilla Switchboard (`do
 | Management API: accounts, administrators, tenants (with delete and nuke), users (with the admin flags and user nuke), credentials, sessions, roles, permissions, assignments, audit, request history, the container registry, settings, and restart (W15) | Built: see [`WARDEN_REST_API.md`](WARDEN_REST_API.md) |
 | Node status and drain through the API (W14.5), `docker/warden/rolling-restart.sh` (W14.6) | Built: see [Proxy](WARDEN_REST_API.md#proxy) |
 | Failover drills under load (W14.7) | Not built yet |
-| Warden dashboard (W16) | Usable under `dashboard/warden`; Backups, Analytics, Capacity, Clients, and node settings are not wired yet |
+| Warden dashboard (W16) | Usable under `dashboard/warden`, every page wired: the data pages (Backups, Analytics, and Capacity included) through the REST data plane, and Clients and node settings for system administrators |
 | `docker/compose.warden.yaml`, images, factory reset, Grafana dashboards (W17) | Built ([`docker/README.md`](../docker/README.md#pepperxwarden)). Seed data (W17.6) and `smoke.py --warden` (W17.8) are not built yet |
 
 The data-plane listeners all open, and each one refuses anything it cannot classify. The REST, S3, WebSocket,

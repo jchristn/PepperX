@@ -41,7 +41,7 @@ function toDraft(settings) {
 
 export default function SettingsView() {
   const { t } = useTranslation();
-  const { client, serverInfo, endpoint, theme, setTheme, locale, locales, setLocale, dismissSetup, notify, mode } = useApp();
+  const { client, serverInfo, endpoint, theme, setTheme, locale, locales, setLocale, dismissSetup, notify, mode, warden } = useApp();
   const formatters = useFormatters();
 
   const [settings, setSettings] = useState(null);
@@ -348,6 +348,8 @@ export default function SettingsView() {
 
       <RestartModal open={restartOpen} onClose={() => setRestartOpen(false)} />
 
+      {/* Warden (PARITY.md): theme and language are in Warden's topbar, and there is no PepperX setup wizard. */}
+      {warden ? null : (
       <Card title={t('settings.appearance')}>
         <div className="form-field">
           <label htmlFor="settings-theme">{t('settings.theme')}</label>
@@ -374,6 +376,7 @@ export default function SettingsView() {
           </button>
         </div>
       </Card>
+      )}
     </div>
   );
 }

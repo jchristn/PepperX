@@ -283,12 +283,55 @@ namespace Test.Shared.Suites.Warden
                 Check.Equal(200, reply.Status, "tenant B claims its own index 3: " + reply);
                 Check.True(reply.Body.Contains("\"RespDatabaseIndex\":3", StringComparison.Ordinal), "answer shows the index: " + reply);
 
-                // Analytics: per-container views narrowed to the tenant; node-wide views are system only.
+                // Analytics: per-container views narrowed to the tenant; node-wide views are system only. Flush the
+                // node's recorder first so the traffic above is in the rollups both tenants read.
+                await h.Node.Server.Analytics!.Flush.FlushNowAsync(ct).ConfigureAwait(false);
                 reply = await SendAsync(http, HttpMethod.Get, rest + "/v1.0/admin/analytics/breakdown?groupBy=container", adminA, null, ct).ConfigureAwait(false);
                 Check.Equal(200, reply.Status, "tenant analytics: " + reply);
                 Check.False(reply.Body.Contains(imagesB.BackendName, StringComparison.Ordinal), "no other tenant's container");
+                List<string> rowsA = AnalyticsContainerIds(reply);
+                Check.True(rowsA.Contains(imagesA.Id), "tenant A sees its own images traffic: " + reply);
+                Check.False(rowsA.Contains(imagesB.Id), "tenant A never sees tenant B's images: " + reply);
+                FrontendContainer sessionsA = (await server.Namespace!.ResolveAsync(a.Id, "sessions", ct).ConfigureAwait(false))!;
+                foreach (string id in rowsA) Check.True(id == imagesA.Id || id == archiveA.Id || id == sessionsA.Id || id == "(other)", "tenant A's rows are its own containers: " + id);
+                reply = await SendAsync(http, HttpMethod.Get, rest + "/v1.0/admin/analytics/breakdown?groupBy=container", adminB, null, ct).ConfigureAwait(false);
+                Check.Equal(200, reply.Status, "tenant B analytics: " + reply);
+                List<string> rowsB = AnalyticsContainerIds(reply);
+                Check.True(rowsB.Contains(imagesB.Id), "tenant B sees its own images traffic: " + reply);
+                foreach (string id in rowsB) Check.True(id == imagesB.Id || id == "(other)", "tenant B's rows are only its images: " + id);
                 reply = await SendAsync(http, HttpMethod.Get, rest + "/v1.0/admin/analytics/series?containers=archive", adminB, null, ct).ConfigureAwait(false);
                 Check.Equal(403, reply.Status, "tenant B cannot name tenant A's archive in analytics: " + reply);
+                reply = await SendAsync(http, HttpMethod.Get, rest + "/v1.0/admin/analytics/series?container=archive", adminB, null, ct).ConfigureAwait(false);
+                Check.Equal(404, reply.Status, "tenant B's single container filter cannot name tenant A's archive: " + reply);
+                reply = await SendAsync(http, HttpMethod.Get, rest + "/v1.0/admin/analytics/series?containers=" + imagesA.BackendName, adminB, null, ct).ConfigureAwait(false);
+                Check.Equal(403, reply.Status, "tenant B cannot name tenant A's backend container: " + reply);
+                reply = await SendAsync(http, HttpMethod.Get, rest + "/v1.0/admin/analytics/series?containers=images,archive", adminB, null, ct).ConfigureAwait(false);
+                Check.Equal(200, reply.Status, "a list with a foreign name is narrowed to the caller's own: " + reply);
+                Check.False(reply.Body.Contains(archiveA.Id, StringComparison.Ordinal), "tenant A's archive is not in tenant B's series: " + reply);
+                reply = await SendAsync(http, HttpMethod.Get, rest + "/v1.0/admin/analytics/top-keys", adminB, null, ct).ConfigureAwait(false);
+                Check.Equal(200, reply.Status, "tenant B top keys: " + reply);
+                Check.False(reply.Body.Contains(imagesA.Id, StringComparison.Ordinal) || reply.Body.Contains(archiveA.Id, StringComparison.Ordinal), "tenant B's top keys show none of tenant A's containers: " + reply);
+                reply = await SendAsync(http, HttpMethod.Get, rest + "/v1.0/admin/analytics/slow-requests", adminB, null, ct).ConfigureAwait(false);
+                Check.Equal(200, reply.Status, "tenant B slow requests: " + reply);
+                Check.False(reply.Body.Contains(imagesA.Id, StringComparison.Ordinal) || reply.Body.Contains(archiveA.Id, StringComparison.Ordinal), "tenant B's slow requests show none of tenant A's containers: " + reply);
+                reply = await SendAsync(http, HttpMethod.Get, rest + "/v1.0/admin/analytics/breakdown?groupBy=container", viewerA, null, ct).ConfigureAwait(false);
+                Check.Equal(403, reply.Status, "Viewer grants no Analytics:Read: " + reply);
+                reply = await SendAsync(http, HttpMethod.Get, rest + "/v1.0/admin/analytics/breakdown?groupBy=container", nobodyA, null, ct).ConfigureAwait(false);
+                Check.Equal(403, reply.Status, "a principal with no grants reads no analytics: " + reply);
+
+                // A system administrator: with a tenant header the per-container views are that tenant's (as for its
+                // own principals); the node-wide views are the whole node.
+                Dictionary<string, string> system = await AdminTokenAsync(http, rest, ct).ConfigureAwait(false);
+                Dictionary<string, string> systemInA = new Dictionary<string, string>(system, StringComparer.OrdinalIgnoreCase);
+                systemInA["x-tenant-guid"] = a.Id;
+                reply = await SendAsync(http, HttpMethod.Get, rest + "/v1.0/admin/analytics/breakdown?groupBy=container", systemInA, null, ct).ConfigureAwait(false);
+                Check.Equal(200, reply.Status, "system administrator in tenant A: " + reply);
+                List<string> rowsSystem = AnalyticsContainerIds(reply);
+                Check.True(rowsSystem.Contains(imagesA.Id), "the system administrator sees tenant A's images: " + reply);
+                Check.False(rowsSystem.Contains(imagesB.Id), "in tenant A, not tenant B's images: " + reply);
+                reply = await SendAsync(http, HttpMethod.Get, rest + "/v1.0/admin/analytics/catalog", system, null, ct, true).ConfigureAwait(false);
+                Check.Equal(200, reply.Status, "node analytics for a system administrator: " + reply);
+                Check.True(reply.Body.Contains(imagesA.BackendName, StringComparison.Ordinal) && reply.Body.Contains(imagesB.BackendName, StringComparison.Ordinal), "the node catalog lists every tenant's backend containers: " + reply);
                 reply = await SendAsync(http, HttpMethod.Get, rest + "/v1.0/admin/analytics/catalog", adminA, null, ct).ConfigureAwait(false);
                 Check.Equal(403, reply.Status, "node analytics are system only: " + reply);
                 reply = await SendAsync(http, HttpMethod.Get, rest + "/v1.0/admin/stats", adminA, null, ct).ConfigureAwait(false);
@@ -501,6 +544,25 @@ namespace Test.Shared.Suites.Warden
 
             names.Sort(StringComparer.Ordinal);
             return String.Join(",", names);
+        }
+
+        private static List<string> AnalyticsContainerIds(WardenRestReply reply)
+        {
+            List<string> ids = new List<string>();
+            if (reply.Status != 200) return ids;
+            using (JsonDocument doc = reply.Json())
+            {
+                JsonElement rows;
+                if (!doc.RootElement.TryGetProperty("Rows", out rows) || rows.ValueKind != JsonValueKind.Array) return ids;
+                foreach (JsonElement row in rows.EnumerateArray())
+                {
+                    JsonElement id;
+                    if (row.TryGetProperty("ContainerId", out id) && id.ValueKind == JsonValueKind.String) ids.Add(id.GetString() ?? String.Empty);
+                    else if (row.TryGetProperty("Value", out id) && id.ValueKind == JsonValueKind.String && id.GetString() == "(other)") ids.Add("(other)");
+                }
+            }
+
+            return ids;
         }
 
         private static async Task<Dictionary<string, string>> CredentialAsync(WardenHarness h, string tenantId, string email, string? role, string? containerId, CancellationToken ct)
