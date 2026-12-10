@@ -156,6 +156,9 @@ export function AnalyticsEmpty({ kind, message = null }) {
   if (kind === 'unavailable') {
     return <EmptyState title={t('analytics.empty.unavailableTitle')} message={t('analytics.empty.unavailable')} />;
   }
+  if (kind === 'refused') {
+    return <EmptyState title={t('analytics.empty.refusedTitle')} message={t('analytics.empty.refused')} />;
+  }
   if (kind === 'notApplicable') {
     return <EmptyState title={t('analytics.empty.notApplicableTitle')} message={message ?? t('analytics.empty.notApplicable')} />;
   }
@@ -201,13 +204,14 @@ export default function ChartFrame({
   let body;
   if (notApplicable) body = <AnalyticsEmpty kind="notApplicable" message={notApplicableMessage} />;
   else if (state.unavailable) body = <AnalyticsEmpty kind="unavailable" />;
+  else if (state.refused) body = <AnalyticsEmpty kind="refused" />;
   else if (state.loading) body = <LoadingState />;
   else if (state.error) body = <ErrorBanner error={state.error} onRetry={state.onRetry} />;
   else if (state.disabled) body = <AnalyticsEmpty kind="disabled" />;
   else if (state.empty) body = <AnalyticsEmpty kind="empty" message={emptyMessage} />;
   else body = children;
 
-  const showData = !notApplicable && !state.unavailable && !state.loading && !state.error && !state.empty && !state.disabled;
+  const showData = !notApplicable && !state.unavailable && !state.refused && !state.loading && !state.error && !state.empty && !state.disabled;
 
   const tableSource = showData ? table ?? findTableSource(children, t) : null;
   const shareItems = useChartExport({

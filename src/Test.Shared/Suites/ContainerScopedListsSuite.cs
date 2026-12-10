@@ -187,6 +187,48 @@ namespace Test.Shared.Suites
                 }
             }));
 
+            cases.Add(Case("T-CSL-03b", "Analytics containers: a filter that matches no container answers empty for every grouping and measure; a dimension grouping is never narrowed silently", durable, async ct =>
+            {
+                await using (RestTestServer server = await AnalyticsTestApi.StartAsync(null, ct))
+                {
+                    ContainerTrio t = await TrafficAsync(server, ct);
+                    const string none = "no-such-container-anywhere";
+                    string[] empty = new string[]
+                    {
+                        "series?range=hour&containers=" + none,
+                        "series?range=hour&containers=" + none + "&groupBy=statusClass",
+                        "series?range=hour&containers=" + none + "&groupBy=operation&operation=GET",
+                        "series?range=hour&containers=" + none + "&excludeStatus=404",
+                        "breakdown?range=hour&containers=" + none,
+                        "breakdown?range=hour&containers=" + none + "&groupBy=operation",
+                        "breakdown?range=hour&containers=" + none + "&groupBy=commandFamily",
+                        "breakdown?range=hour&containers=" + none + "&groupBy=statusCode",
+                        "breakdown?range=hour&containers=" + none + "&groupBy=client",
+                        "breakdown?range=hour&containers=" + none + "&groupBy=errorKind",
+                        "histogram?range=hour&containers=" + none + "&measure=ttfb",
+                        "slow-requests?range=hour&containers=" + none,
+                        "top-keys?range=hour&containers=" + none
+                    };
+                    foreach (string view in empty)
+                    {
+                        JsonElement e = await AnalyticsTestApi.ViewAsync(server, view, ct);
+                        JsonElement value;
+                        if (e.TryGetProperty("Totals", out value)) Check.Equal(0L, value.GetProperty("Count").GetInt64(), view + ": nothing counted");
+                        if (e.TryGetProperty("TotalCount", out value)) Check.Equal(0L, value.GetInt64(), view + ": nothing counted");
+                        if (e.TryGetProperty("Rows", out value)) Check.Equal(0, value.GetArrayLength(), view + ": no rows");
+                        if (e.TryGetProperty("Entries", out value)) Check.Equal(0, value.GetArrayLength(), view + ": no entries");
+                        if (e.TryGetProperty("Keys", out value)) Check.Equal(0, value.GetArrayLength(), view + ": no keys");
+                    }
+
+                    // The single container filter cannot narrow dimension counts either: refused, not answered node-wide.
+                    foreach (string groupBy in new string[] { "statusCode", "client", "errorKind" })
+                    {
+                        JsonElement e = await AnalyticsTestApi.GetJsonAsync(server, AnalyticsTestApi.Prefix + "breakdown?range=hour&container=" + t.A + "&groupBy=" + groupBy, 400, ct);
+                        Check.Equal("BadRequest", e.GetProperty("Error").GetString(), "container with groupBy=" + groupBy);
+                    }
+                }
+            }));
+
             cases.Add(Case("T-CSL-04", "Analytics containers over WebSockets and MCP", durable, async ct =>
             {
                 await using (RestTestServer server = await AnalyticsTestApi.StartAsync(null, ct))

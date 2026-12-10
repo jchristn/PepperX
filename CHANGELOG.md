@@ -301,6 +301,18 @@ All notable changes to PepperX are documented here. The format follows
   those probes went through the data-plane recorder, which had no probe filter; they filled request history and the
   Home activity chart. Both ports now skip `/v1.0/api/health` and `/v1.0/api/ready` (any case, query string, or
   trailing slash) unless the setting is true.
+- **PepperX.Warden analytics for a tenant with no containers.** The per-container analytics views (`series`,
+  `breakdown`, `histogram`, `slow-requests`, `top-keys`, over REST, WebSockets, and MCP) answered `403` "the caller
+  can read analytics for none of the named containers" when the tenant had no containers, although none were named;
+  the dashboard's Analytics page, refreshing every 30 seconds for a system administrator with the empty `default`
+  tenant selected, filled Home's "Recent denials" with them. A caller with tenant-level `Analytics` read now gets the
+  node's empty answer to a container filter that matches nothing (never an unscoped query); `403` is left for a
+  caller without that permission and for naming only containers the caller cannot read.
+- **Analytics container filters.** A `containers` list that matches no existing container answers empty for every
+  grouping, measure, and filter instead of `400`; the single `container` filter with `groupBy` `statusCode`,
+  `client`, or `errorKind` is a `400` instead of an answer counted across the whole node.
+- **Dashboard analytics charts** show "Not available for your role" (an empty state, no retry) when the server
+  answers `403`, instead of the error banner "The request is not permitted." Both dashboards.
 
 ## [0.2.0] - 2026-12-07
 

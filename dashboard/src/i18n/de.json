@@ -1375,6 +1375,8 @@
       "openSettings": "Analytics-Einstellungen öffnen",
       "unavailableTitle": "Auf diesem Knoten nicht verfügbar",
       "unavailable": "Dieser Knoten beantwortet die Analytics-Routen (/v1.0/admin/analytics) nicht. Er läuft mit einem Build ohne Analytics; der Anfrageverlauf funktioniert weiterhin.",
+      "refusedTitle": "Für Ihre Rolle nicht verfügbar",
+      "refused": "Ihre Rolle umfasst hier keinen Lesezugriff auf Analysen. Bitten Sie einen Administrator um Lesezugriff auf Analytics.",
       "notApplicableTitle": "Nicht zutreffend",
       "notApplicable": "Diese Ansicht gilt nicht für den Modus des Knotens.",
       "partial": "Ein Teil dieses Zeitraums liegt vor der gespeicherten Aufbewahrung, oder ein Knoten hat sich in letzter Zeit nicht gemeldet; er ist daher möglicherweise unvollständig.",

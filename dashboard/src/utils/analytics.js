@@ -201,6 +201,11 @@ export function isAnalyticsUnavailable(error) {
   return Boolean(error) && (error.status === 404 || error.status === 405);
 }
 
+/** True when the server refused the caller (403): its role or credentials do not include reading analytics. */
+export function isAnalyticsRefused(error) {
+  return Boolean(error) && error.status === 403;
+}
+
 /**
  * A gauge point's total over its bucket. Counter gauges (opened, closed, hits, misses, ...) are stored
  * as deltas per sample, so the bucket total is the average times the sample count.

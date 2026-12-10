@@ -362,6 +362,11 @@ describe('chart kit', () => {
     view = frame({}, { notApplicable: true });
     expect(view.getByText('Not applicable')).toBeInTheDocument();
     view.unmount();
+    view = frame({ refused: true });
+    expect(view.getByText('Not available for your role')).toBeInTheDocument();
+    expect(view.queryByRole('button', { name: 'Retry' })).not.toBeInTheDocument();
+    expect(view.queryByText('chart body')).not.toBeInTheDocument();
+    view.unmount();
     view = frame({ partial: true });
     expect(view.getByRole('note')).toHaveTextContent('older than the stored retention');
     expect(view.getByText('chart body')).toBeInTheDocument();
@@ -497,6 +502,25 @@ describe('availability', () => {
     renderApp('/analytics/latency', { analytics: () => ({ status: 404, json: { Error: 'NotFound', Message: 'No matching route.' } }) });
     expect((await screen.findAllByText('Not available on this node')).length).toBeGreaterThan(0);
     expect(screen.getByLabelText('View')).toHaveValue('latency');
+  });
+
+  it('shows the role state, not an error, when the server refuses analytics with 403', async () => {
+    renderApp('/analytics/errors', {
+      analytics: (path) => (path.includes('/catalog') ? null : { status: 403, json: { Error: 'AuthorizationDenied', Message: 'The request is not permitted.' } }),
+    });
+    expect((await screen.findAllByText('Not available for your role')).length).toBeGreaterThan(0);
+    expect(screen.queryByText(/The request is not permitted/)).not.toBeInTheDocument();
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+  });
+
+  it('shows the neutral empty state on every chart when every answer is empty (a tenant with no containers)', async () => {
+    for (const tab of ['protocols', 'throughput', 'latency', 'errors', 'hotspots']) {
+      const view = renderApp(`/analytics/${tab}`, { scenario: 'empty' });
+      expect((await screen.findAllByText('Nothing in this window')).length).toBeGreaterThan(0);
+      expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+      expect(screen.queryByText(/not permitted/)).not.toBeInTheDocument();
+      view.unmount();
+    }
   });
 
   it('says analytics is off when the catalog reports Enabled false and nothing is stored', async () => {

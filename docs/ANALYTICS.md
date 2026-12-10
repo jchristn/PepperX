@@ -381,8 +381,11 @@ Per-container rollups keep counts per protocol, not per operation or status code
 `containers` the `operation` filter (except on `slow-requests`), `excludeStatus`, `groupBy` of
 `operation`, `commandFamily`, `statusClass`, `statusCode`, `client`, or `errorKind`, and a histogram
 `measure` other than `total` are refused with `400`. `breakdown` therefore needs `groupBy` of
-`protocol`, `container`, or `node` with `containers`. In Durable mode the filter is applied in the
-SQL that reads the rollups.
+`protocol`, `container`, or `node` with `containers`. A list that matches no existing container is
+the exception: the answer is empty whatever else the query asks, which is what a gateway scoping a
+tenant with no containers yet (Warden) sends. The single `container` filter cannot narrow the status
+code, client, or error kind groupings either, so those combinations are a `400` too rather than a
+node-wide answer. In Durable mode the filter is applied in the SQL that reads the rollups.
 
 ```bash
 curl 'http://127.0.0.1:8000/v1.0/admin/analytics/breakdown?range=day&groupBy=container&containers=orders,users'

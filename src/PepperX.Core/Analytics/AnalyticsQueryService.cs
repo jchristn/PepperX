@@ -154,6 +154,8 @@ namespace PepperX.Core.Analytics
         public async Task<object> QueryAsync(AnalyticsQuery query, CancellationToken token)
         {
             ArgumentNullException.ThrowIfNull(query);
+            string? conflict = query.ContainersConflict();
+            if (conflict != null && !await MatchesNoContainerAsync(query, token).ConfigureAwait(false)) throw new ArgumentException(conflict);
             switch (query.View)
             {
                 case AnalyticsViewEnum.Series: return await SeriesAsync(query, token).ConfigureAwait(false);
@@ -306,7 +308,8 @@ namespace PepperX.Core.Analytics
             DateTime now = DateTime.UtcNow;
             Window w = ResolveWindow(q, now);
             if (q.GroupBy.HasValue && q.GroupBy.Value != AnalyticsGroupByEnum.None) throw new ArgumentException("The 'groupBy' parameter does not apply to the histogram.");
-            if (q.HasContainerFilter && (q.Measure == AnalyticsMeasureEnum.Ttfb || q.Measure == AnalyticsMeasureEnum.RequestBytes || q.Measure == AnalyticsMeasureEnum.ResponseBytes))
+            if (q.HasContainerFilter && (q.Measure == AnalyticsMeasureEnum.Ttfb || q.Measure == AnalyticsMeasureEnum.RequestBytes || q.Measure == AnalyticsMeasureEnum.ResponseBytes)
+                && !await MatchesNoContainerAsync(q, token).ConfigureAwait(false))
             {
                 throw new ArgumentException("With the 'container' filter only measure=total is kept (container rollups hold the total-time histogram only).");
             }
@@ -898,7 +901,24 @@ namespace PepperX.Core.Analytics
                 containerId = await ContainerIdAsync(q.Container, token).ConfigureAwait(false);
                 if (containerId == null) throw new ArgumentException("The container '" + q.Container + "' does not exist.");
             }
-            HashSet<string>? containerIds = dimensionGroup ? null : await ContainerIdsAsync(q, containerId, token).ConfigureAwait(false);
+            HashSet<string>? containerIds = await ContainerIdsAsync(q, containerId, token).ConfigureAwait(false);
+
+            // A container filter naming no existing container matches nothing, whatever the grouping: the answer is
+            // empty, not a refusal (a tenant with no containers yet, behind a gateway that scopes by container).
+            if (containerIds != null && containerIds.Count == 0)
+            {
+                c.TtfbObserved = !containerRows || dimensionGroup;
+                c.CountsOnly = dimensionGroup;
+                return c;
+            }
+
+            // Dimension counts are kept per protocol, not per container: a container filter cannot narrow them, and
+            // answering node-wide counts to a filtered query would show traffic outside the filter.
+            if (dimensionGroup && q.HasContainerFilter)
+            {
+                throw new ArgumentException("Dimension counts are kept per protocol, not per container: groupBy=" + groupBy + " cannot be combined with the 'container' filter.");
+            }
+            if (dimensionGroup) containerIds = null;
             if (containerRows && !dimensionGroup && q.Operations.Count > 0) throw new ArgumentException("The 'container' and 'operation' filters cannot be combined.");
             if (containerRows && !dimensionGroup && (groupBy == AnalyticsGroupByEnum.Operation || groupBy == AnalyticsGroupByEnum.CommandFamily))
             {
@@ -1466,6 +1486,21 @@ namespace PepperX.Core.Analytics
                 if (days >= 0 && days < 36500) p.ProjectedFullUtc = now.AddDays(days);
             }
             return p;
+        }
+
+        private async Task<bool> MatchesNoContainerAsync(AnalyticsQuery q, CancellationToken token)
+        {
+            // True when a container filter names only containers that do not exist (the query's answer is empty). A
+            // single container that does not exist is left to the caller's own "does not exist" refusal.
+            if (!q.HasContainerFilter) return false;
+            string? containerId = null;
+            if (q.Container != null)
+            {
+                containerId = await ContainerIdAsync(q.Container, token).ConfigureAwait(false);
+                if (containerId == null) return false;
+            }
+            HashSet<string>? ids = await ContainerIdsAsync(q, containerId, token).ConfigureAwait(false);
+            return ids != null && ids.Count == 0;
         }
 
         private async Task<HashSet<string>?> ContainerIdsAsync(AnalyticsQuery q, string? singleId, CancellationToken token)
