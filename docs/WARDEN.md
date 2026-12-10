@@ -393,6 +393,23 @@ Each request presents exactly one scheme. Mixing schemes, or sending half of one
 Every failure is the same `401` with the message `Authentication failed.`; the real reason goes to the audit record,
 not to the caller. An unknown access key still runs a decoy secret check.
 
+### Access key cache
+
+Each replica keeps the access keys that authenticated recently: the credential (its secret still encrypted), its
+owner, its tenant, and the tenant's account, so a key on a hot path is not read from the database on every request
+(UT-05). The cache is keyed by access key, never by secret. A request answered from the cache still has its secret
+or signature checked against the credential, the credential's expiry checked, and its authorization decided as
+usual; a signed request still records its nonce.
+
+An entry is dropped as soon as the authorization version of its tenant, or the global one, moves. Every write that
+can stop a key (disabling or deleting the credential, disabling its owner or tenant, disabling the account, rotating
+the secret) moves the tenant's version in the same transaction, and the management API publishes it on the shared
+authorization channel, the same signal that rechecks RESP, WebSocket, and MCP over TCP sessions. So a change takes
+effect on the next request on the replica that made it and, with `sharedState.enabled`, on every other replica as
+soon as the channel delivers it; without shared state, within the 1 second version poll. As a backstop an entry is
+never used for longer than `auth.keyCacheSeconds` (30) after it was loaded. Setting it to 0 turns the cache off.
+Cache events are counted in `warden_cache_events_total{cache="access_key"}`.
+
 ### Session tokens
 
 `POST /v1.0/token` issues a token. With `x-email` and `x-password` and a tenant hint (`x-tenant-guid`, the route, or
@@ -508,9 +525,17 @@ a client has 10 seconds to complete it. Clients connect with `rediss://` (RESP) 
 
 Failed authentication is counted per client address, per email, and per access key. After
 `Auth.LoginRateLimitAttempts` failures (10) in `Auth.LoginRateLimitWindowSeconds` (300), further attempts get a `429`
-with `Retry-After` and an audit record. Only failures count; requests that carry a token are never counted. The
-counters live in the shared state container, so all replicas share one budget; when that container is unreachable,
-each replica counts on its own.
+with `Retry-After` and an audit record, even with the right secret. Only failures count; requests that carry a token
+are never counted. The counters live in the shared state container, so all replicas share one budget; when that
+container is unreachable, each replica counts on its own.
+
+Every failure is written to the shared counter at once. Reading the counters is what a successful request pays for,
+so with the [access key cache](#access-key-cache) on, a replica reuses a key's count for up to one second instead of
+reading it on every request; a failure on that replica drops the reused count, so its next attempt reads the shared
+counter again. On one replica the limit is therefore exact, as before. Across replicas, a limit reached on one
+replica is seen on another within one second: in that second another replica can accept a request from a client
+address or key that has just been limited elsewhere, and it lets through at most one more failed attempt per key
+before it rereads the count. With `auth.keyCacheSeconds` set to 0, the counters are read on every request.
 
 ### By protocol
 
@@ -722,16 +747,21 @@ Against the hypotheses written before the first run:
 
 Where the REST and S3 time goes. Under this load Warden's `authenticate` stage averages 12.6 ms
 (`warden_request_duration_seconds{stage="authenticate"}`); authorization, classification, and rewriting together
-stay under 0.03 ms. Authenticating an access key reads two failed-sign-in counters (the client address and the
+stay under 0.03 ms. Authenticating an access key read two failed-sign-in counters (the client address and the
 key) from the shared state container on a node, then the credential, its owner, and the tenant from Warden's
 database, and every request writes a request history row. The same requests with a bearer token run about 2.4
 times faster. The first round found the shared state store sending every command over one connection behind a
 lock; it now keeps a pool (this table is after that fix: before it, the stack reached 733 REST GETs a second with
-22 ms in `authenticate`). Caching an authenticated key between requests, and checking the failed-sign-in counters
-without a round trip on every success, are the follow-ups that would close the gap; both change when a revoked key
-or a new failure takes effect, so they are design decisions, not done here. RESP pays the authentication once per
-connection, which is why its overhead is small; a client that reconnects for every command pays it every time
-(`resp-connect-auth`).
+22 ms in `authenticate`). RESP pays the authentication once per connection, which is why its overhead is small; a
+client that reconnects for every command pays it every time (`resp-connect-auth`).
+
+The table above was measured before the [access key cache](#access-key-cache) (UT-05), which removes the database
+reads and, on most requests, the counter reads from an access key's requests. Measured in process on an Apple
+silicon Mac (one Warden replica on SQLite with shared state on, one Memory node, REST GET of a 1 KiB object with an
+access key and secret, 16 closed-loop clients, 10 seconds after 3 seconds of warmup, median of three runs), the
+cache took REST GETs from 541 a second with `auth.keyCacheSeconds` at 0 to 15,078 a second, and the p50 from
+29.2 ms to 1.04 ms. The same requests with a bearer token ran at 333 a second in both runs. The Docker stack has not
+been measured again with it.
 
 Caveats. In some runs the `direct` arm drove PostgreSQL past its 100 connections (`53300: sorry, too many clients
 already`, surfacing as 500s from the node) and the connect-heavy arms ran the harness out of ephemeral ports; the
@@ -792,7 +822,8 @@ JSON property names are camelCase. A file generated by this version (keys shorte
   "auth": {
     "tokenEncryptionKey": "1TaeXfbK...", "previousTokenEncryptionKeys": [], "secretEncryptionKey": "DQ8gqowo...",
     "adminApiKeys": [], "accessTokenLifetimeSeconds": 3600, "sessionLifetimeSeconds": 604800,
-    "signedRequestClockSkewSeconds": 300, "loginRateLimitAttempts": 10, "loginRateLimitWindowSeconds": 300
+    "signedRequestClockSkewSeconds": 300, "loginRateLimitAttempts": 10, "loginRateLimitWindowSeconds": 300,
+    "keyCacheSeconds": 30
   },
   "security": { "allowSecretsWithoutTls": false, "requireTenantHeaderForAdmins": true, "allowInsecureDefaultKeys": false },
   "namespace": {
@@ -828,7 +859,7 @@ Fields that default to null (`database.username`, `database.password`, `telemetr
 | `dataPlane` | One listener per surface, on PepperX's own ports so clients only add credentials, each with its own TLS certificate settings ([Listener TLS](#listener-tls)). `acceptProxyProtocol` and `trustedProxies` take the client address from the edge: PROXY v2 on RESP and MCP over TCP, `X-Forwarded-For` on the HTTP surfaces. `hookTimeoutMs` bounds each Switchboard hook call. `hookBufferBudgetBytes` (default 1 GiB, 0 for no limit) bounds the memory every surface holds at once for bodies, replies, events, and WebSocket messages being inspected; when it is spent, a REST or MCP body is `503` with `Retry-After: 1` and a WebSocket closes with `1013`. The inspection limits of `restProtocol`, `mcpProtocol`, and `websocketProtocol` go up to 128 MiB, PepperX's largest message | Changing a listener, `hookTimeoutMs`, or `hookBufferBudgetBytes` needs a restart |
 | `backend` | The PepperX nodes: hostname (resolved to every address it has) or a static list of nodes (`nodes`, see [A static node list](#a-static-node-list)), ports, DNS refresh, health checks (`healthCheckIntervalMs`, default 2000, from 250 to 60000; the embedded Switchboard's probe timeout is capped at the interval), PROXY v2 toward the nodes, per-node concurrency, request timeout, and retries | `PUT /v1.0/settings` saves changes and its answer says which apply live and which need a restart |
 | `database` | Warden's own database: `sqlite`, `mysql`, `postgresql`, or `sqlServer`. Port 0 means the provider's default | Migrations run at start, under a cross-process lock |
-| `auth` | Token and secret keys, previous token keys for rotation, administrator API keys, token and session lifetimes, signed-request clock skew, failed-login limits | Administrator tokens are capped at 900 seconds whatever `accessTokenLifetimeSeconds` says |
+| `auth` | Token and secret keys, previous token keys for rotation, administrator API keys, token and session lifetimes, signed-request clock skew, failed-login limits, and `keyCacheSeconds`, the longest a replica keeps an authenticated access key ([Access key cache](#access-key-cache); default 30, 0 to 300, 0 turns it off) | Administrator tokens are capped at 900 seconds whatever `accessTokenLifetimeSeconds` says. `keyCacheSeconds` needs a restart |
 | `dataPlane.s3Protocol` | S3 data plane: accepted regions and service, clock skew, longest presigned expiry, and buffer limits for list and error bodies Warden rewrites | |
 | `dataPlane.mcpProtocol`, `dataPlane.websocketProtocol` | MCP over HTTP and WebSocket limits and policy: body and reply buffers, session lifetimes, message size, closing after denials, the browser `access_token` parameter, the credential recheck interval | Described in [MCP_API.md](MCP_API.md#through-warden) and [WEBSOCKETS_API.md](WEBSOCKETS_API.md#through-warden) |
 | `dataPlane.restProtocol` | REST data plane limits: `decisionBodyLimitBytes` (bodies Warden inspects: container create, enumerations, commands, transactions, backups; default 1 MiB, at most 128 MiB), `responseBufferLimitBytes` (JSON responses Warden rewrites; default 8 MiB), `errorBufferLimitBytes` (error bodies on streamed routes; default 64 KiB), `maxListResults` (page cap; default 1000) | A command or transaction body over the limit is refused with `413`. Object bodies are not inspected and have no Warden size limit: REST and S3 uploads stream to the node, which enforces `Storage.MaxObjectBytes` |

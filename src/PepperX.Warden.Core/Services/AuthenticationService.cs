@@ -34,6 +34,7 @@ namespace PepperX.Warden.Core.Services
         private readonly IRateLimiter _Limiter;
         private readonly Func<DateTime> _Clock;
         private readonly AuditService? _Audit;
+        private readonly AccessKeyCache? _KeyCache;
         private readonly ConcurrentDictionary<string, CachedTenantHost> _HostTenants = new ConcurrentDictionary<string, CachedTenantHost>(StringComparer.Ordinal);
         private readonly ConcurrentDictionary<string, DateTime> _CredentialUseAudited = new ConcurrentDictionary<string, DateTime>(StringComparer.Ordinal);
         private const int _CredentialUseAuditedMax = 100000;
@@ -50,6 +51,7 @@ namespace PepperX.Warden.Core.Services
         /// <param name="limiter">Rate limiter, or null for an in-memory one from the options.</param>
         /// <param name="clock">Clock, or null for <see cref="DateTime.UtcNow"/> (tests move time).</param>
         /// <param name="audit">Audit service for authentication events (W6.2), or null.</param>
+        /// <param name="keyCache">Cache of authenticated access keys (UT-05), or null to read every key from the database.</param>
         /// <exception cref="ArgumentNullException">A required argument is null.</exception>
         public AuthenticationService(
             DatabaseDriverBase database,
@@ -60,9 +62,11 @@ namespace PepperX.Warden.Core.Services
             AuthenticationOptions options,
             IRateLimiter? limiter = null,
             Func<DateTime>? clock = null,
-            AuditService? audit = null)
+            AuditService? audit = null,
+            AccessKeyCache? keyCache = null)
         {
             _Audit = audit;
+            _KeyCache = keyCache;
             _Database = database ?? throw new ArgumentNullException(nameof(database));
             _Tokens = tokens ?? throw new ArgumentNullException(nameof(tokens));
             _Credentials = credentials ?? throw new ArgumentNullException(nameof(credentials));
@@ -71,6 +75,17 @@ namespace PepperX.Warden.Core.Services
             _Options = options ?? throw new ArgumentNullException(nameof(options));
             _Clock = clock ?? (() => DateTime.UtcNow);
             _Limiter = limiter ?? new InMemoryRateLimiter(options.RateLimitAttempts, TimeSpan.FromSeconds(options.RateLimitWindowSeconds), _Clock);
+        }
+
+        /// <summary>
+        /// The cache of authenticated access keys (UT-05), or null when it is off.
+        /// </summary>
+        public AccessKeyCache? KeyCache
+        {
+            get
+            {
+                return _KeyCache;
+            }
         }
 
         /// <summary>
@@ -327,7 +342,8 @@ namespace PepperX.Warden.Core.Services
 
         private async Task<AuthenticationOutcome> VerifySigV4Async(SigV4Request signed, SigV4Signature sig, AuthenticationContext auth, CancellationToken token)
         {
-            Credential? credential = await _Database.Credentials.ReadByAccessKeyAsync(sig.AccessKey, token).ConfigureAwait(false);
+            CachedAccessKey? cached = _KeyCache?.Get(sig.AccessKey);
+            Credential? credential = cached != null ? cached.Credential : await _Database.Credentials.ReadByAccessKeyAsync(sig.AccessKey, token).ConfigureAwait(false);
             if (credential == null)
             {
                 SigV4.Matches(SigV4.Compute(signed, sig, DecoySecret), sig.Signature);
@@ -345,7 +361,7 @@ namespace PepperX.Warden.Core.Services
             if (secret == null) return S3Fail(auth, 403, AuthenticationResultEnum.Invalid, S3ErrorCodes.AccessDenied, _Unauthorized, "secret does not decrypt");
             if (!SigV4.Matches(SigV4.Compute(signed, sig, secret), sig.Signature)) return S3Fail(auth, 403, AuthenticationResultEnum.Invalid, S3ErrorCodes.AccessDenied, _Unauthorized, "signature mismatch");
 
-            AuthenticationOutcome principal = await CredentialPrincipalAsync(credential, auth, token).ConfigureAwait(false);
+            AuthenticationOutcome principal = await KeyPrincipalAsync(cached, credential, auth, token).ConfigureAwait(false);
             if (!principal.Continue)
             {
                 principal.StatusCode = 403;
@@ -546,7 +562,8 @@ namespace PepperX.Warden.Core.Services
 
         private async Task<AuthenticationOutcome> AccessKeySecretAsync(AuthenticationRequest request, PresentedCredentials presented, AuthenticationContext auth, CancellationToken token)
         {
-            Credential? credential = await _Database.Credentials.ReadByAccessKeyAsync(presented.AccessKey!, token).ConfigureAwait(false);
+            CachedAccessKey? cached = _KeyCache?.Get(presented.AccessKey);
+            Credential? credential = cached != null ? cached.Credential : await _Database.Credentials.ReadByAccessKeyAsync(presented.AccessKey!, token).ConfigureAwait(false);
             if (credential == null)
             {
                 _Credentials.VerifySecret(DecoyCredential, presented.SecretKey);
@@ -560,7 +577,7 @@ namespace PepperX.Warden.Core.Services
                 return Fail(auth, 401, AuthenticationResultEnum.Invalid, _Unauthorized, "credential mode does not allow direct headers");
             }
 
-            return await CredentialPrincipalAsync(credential, auth, token).ConfigureAwait(false);
+            return await KeyPrincipalAsync(cached, credential, auth, token).ConfigureAwait(false);
         }
 
         private async Task<AuthenticationOutcome> SignatureAsync(AuthenticationRequest request, PresentedCredentials presented, AuthenticationContext auth, CancellationToken token)
@@ -584,7 +601,8 @@ namespace PepperX.Warden.Core.Services
                 return Fail(auth, 401, AuthenticationResultEnum.Invalid, _Unauthorized, "body hash mismatch");
             }
 
-            Credential? credential = await _Database.Credentials.ReadByAccessKeyAsync(presented.AccessKey!, token).ConfigureAwait(false);
+            CachedAccessKey? cached = _KeyCache?.Get(presented.AccessKey);
+            Credential? credential = cached != null ? cached.Credential : await _Database.Credentials.ReadByAccessKeyAsync(presented.AccessKey!, token).ConfigureAwait(false);
             if (credential == null) return Fail(auth, 401, AuthenticationResultEnum.NotFound, _Unauthorized, "unknown access key");
             auth.FailedTenantId = credential.TenantId;
             if (credential.AuthMode != AuthModeEnum.SignedRequest && credential.AuthMode != AuthModeEnum.Hybrid) return Fail(auth, 401, AuthenticationResultEnum.Invalid, _Unauthorized, "credential mode does not allow signatures");
@@ -594,7 +612,7 @@ namespace PepperX.Warden.Core.Services
             string canonical = RequestSigner.Canonical(request.Method, request.Path, request.Query, request.Host, date, nonce, tenantId, contentSha);
             if (!RequestSigner.Matches(RequestSigner.Sign(canonical, secret), presented.Signature)) return Fail(auth, 401, AuthenticationResultEnum.Invalid, _Unauthorized, "signature mismatch");
 
-            AuthenticationOutcome principal = await CredentialPrincipalAsync(credential, auth, token).ConfigureAwait(false);
+            AuthenticationOutcome principal = await KeyPrincipalAsync(cached, credential, auth, token).ConfigureAwait(false);
             if (!principal.Continue) return principal;
             DateTime keepUntil = (signedUtc > now ? signedUtc : now).AddSeconds(2 * _Options.SignedRequestClockSkewSeconds);
             if (!await _Database.RequestNonces.TryRecordAsync(credential.TenantId, credential.AccessKey, nonce, keepUntil, token).ConfigureAwait(false))
@@ -670,6 +688,66 @@ namespace PepperX.Warden.Core.Services
             }
 
             return tenant;
+        }
+
+        /// <summary>
+        /// The principal of an access key whose secret or signature has just been verified: from the cache entry when
+        /// there is one (still checking that the credential is active and unexpired), otherwise from the database, and
+        /// then stored in the cache.
+        /// </summary>
+        private async Task<AuthenticationOutcome> KeyPrincipalAsync(CachedAccessKey? cached, Credential credential, AuthenticationContext auth, CancellationToken token)
+        {
+            if (cached == null)
+            {
+                AuthenticationOutcome loaded = await CredentialPrincipalAsync(credential, auth, token).ConfigureAwait(false);
+                if (loaded.Continue && _KeyCache != null) await RememberAsync(credential.AccessKey, credential.TenantId, token).ConfigureAwait(false);
+                return loaded;
+            }
+
+            DateTime now = _Clock();
+            if (!credential.Active) return Fail(auth, 401, AuthenticationResultEnum.Inactive, _Unauthorized, "credential disabled");
+            if (credential.ExpiresUtc != null && credential.ExpiresUtc.Value <= now)
+            {
+                _KeyCache?.Remove(cached.AccessKey);
+                return Fail(auth, 401, AuthenticationResultEnum.Inactive, _Unauthorized, "credential expired");
+            }
+
+            auth.Tenant = cached.Tenant;
+            if (cached.Account != null) auth.Account = cached.Account;
+            auth.Credential = credential;
+            auth.User = cached.Owner;
+            auth.PrincipalType = PrincipalTypeEnum.Credential;
+            auth.PrincipalId = credential.Id;
+            DateTime? lastUsed = credential.LastUsedUtc;
+            if (lastUsed == null || now - lastUsed.Value >= _Options.TouchInterval)
+            {
+                credential.LastUsedUtc = now;
+                await _Database.Credentials.TouchAsync(credential.TenantId, credential.Id, now, token).ConfigureAwait(false);
+            }
+
+            return new AuthenticationOutcome { Result = AuthenticationResultEnum.Success };
+        }
+
+        private Task<CachedAccessKey?> RememberAsync(string accessKey, string tenantId, CancellationToken token)
+        {
+            if (_KeyCache == null) return Task.FromResult<CachedAccessKey?>(null);
+            return _KeyCache.RememberAsync(accessKey, tenantId, async t =>
+            {
+                Credential? credential = await _Database.Credentials.ReadByAccessKeyAsync(accessKey, t).ConfigureAwait(false);
+                if (credential == null || !credential.Active || !String.Equals(credential.TenantId, tenantId, StringComparison.Ordinal)) return null;
+                User? owner = await _Database.Users.ReadAsync(credential.TenantId, credential.UserId, t).ConfigureAwait(false);
+                if (owner == null || !owner.Active) return null;
+                Tenant? tenant = await _Database.Tenants.ReadAsync(credential.TenantId, t).ConfigureAwait(false);
+                if (tenant == null || !tenant.Active) return null;
+                Account? account = null;
+                if (tenant.AccountId != null)
+                {
+                    account = await _Database.Accounts.ReadAsync(tenant.AccountId, t).ConfigureAwait(false);
+                    if (account == null || !account.Active) return null;
+                }
+
+                return new CachedAccessKey(accessKey, credential, owner, tenant, account);
+            }, token);
         }
 
         private async Task<AuthenticationOutcome> TenantAndAccountAsync(string tenantId, AuthenticationContext auth, CancellationToken token)
