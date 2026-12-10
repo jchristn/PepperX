@@ -15,6 +15,7 @@ namespace Test.Shared.Suites.Warden
     using PepperX.Warden.Core.Responses;
     using PepperX.Warden.Core.Security;
     using PepperX.Warden.Core.Services;
+    using PepperX.Warden.Core.Telemetry;
     using Touchstone.Core;
 
     /// <summary>
@@ -55,6 +56,7 @@ namespace Test.Shared.Suites.Warden
                     Case("RoleFallback", p + ": roles resolve by ID, then name, then built-in definition", RoleFallbackAsync),
                     Case("Clone", p + ": built-in roles are cloned into editable tenant roles and cannot be edited", CloneAsync),
                     Case("AdminRoutesNoFallback", p + ": admin-class operations never use the unassigned fallback", AdminRoutesNoFallbackAsync),
+                    Plain("CacheTelemetry", "the permission cache reports hits, misses, evictions, and clears in warden_cache_events_total", CacheTelemetryAsync),
                     Plain("CacheAcrossReplicas", p + ": a grant or revocation on one replica reaches another within 2 seconds", CacheAcrossReplicasAsync)
                 });
         }
@@ -964,6 +966,30 @@ namespace Test.Shared.Suites.Warden
         #endregion
 
         #region Cache
+
+        private static Task CacheTelemetryAsync()
+        {
+            using (WardenMetricCapture capture = new WardenMetricCapture())
+            {
+                AuthorizationCache cache = new AuthorizationCache(1);
+                string key = AuthorizationCache.Key("ten_a", PrincipalTypeEnum.User, "usr_a");
+                EffectivePermissionSet? found;
+                Check.False(cache.TryGet(key, 1, 1, out found), "an empty cache misses");
+                EffectivePermissionSet set = new EffectivePermissionSet("ten_a", PrincipalTypeEnum.User, "usr_a", true, null, false, null, null, null, null, 1, 1);
+                cache.Set(key, set);
+                Check.True(cache.TryGet(key, 1, 1, out found), "a cached set hits");
+                Check.False(cache.TryGet(key, 2, 1, out found), "a newer tenant version misses");
+                cache.Set(AuthorizationCache.Key("ten_a", PrincipalTypeEnum.User, "usr_b"), set);
+                cache.Clear();
+                capture.Observe();
+                Check.Equal(1L, capture.Sum(WardenTelemetry.CacheEventsTotal, "cache=authorization", "event=hit"), "hits");
+                Check.Equal(2L, capture.Sum(WardenTelemetry.CacheEventsTotal, "cache=authorization", "event=miss"), "misses");
+                Check.Equal(1L, capture.Sum(WardenTelemetry.CacheEventsTotal, "cache=authorization", "event=evict"), "evictions at MaxEntries");
+                Check.Equal(1L, capture.Sum(WardenTelemetry.CacheEventsTotal, "cache=authorization", "event=clear"), "clears");
+            }
+
+            return Task.CompletedTask;
+        }
 
         private static async Task CacheAcrossReplicasAsync()
         {

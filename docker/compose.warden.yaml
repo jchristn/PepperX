@@ -109,6 +109,11 @@ services:
   warden:
     image: ${WARDEN_IMAGE:-jchristn77/pepperx-warden}:${WARDEN_VERSION:-v0.2.0}
     restart: unless-stopped
+    # A stopping replica reports not ready for shutdown.readinessGraceMs (5 s), so the edge moves traffic
+    # away, then gives open sessions shutdown.drainTimeoutMs (30 s). Without a grace period of its own the
+    # container is killed first (docker stop's default here killed it after 3 s, while the edge still sent it
+    # requests), so it is set to cover both with room to spare.
+    stop_grace_period: 45s
     deploy:
       replicas: ${WARDEN_REPLICAS:-2}
     depends_on:
@@ -216,6 +221,46 @@ services:
       interval: 5s
       timeout: 5s
       retries: 2
+    networks:
+      - pepperx-warden
+
+  # ---------------------------------------------------------------------------------------------------
+  # Benchmark (the "bench" profile, WARDEN_PLAN.md W19; bench/warden.sh starts and removes these). A
+  # vanilla Switchboard in front of the same nodes, configured as compose.yaml's (warden/bench/sb.json,
+  # its configuration in memory), for the "today's stack" arm, and the harness that runs
+  # Test.Performance --mode warden on the compose network. Neither publishes a port.
+  # ---------------------------------------------------------------------------------------------------
+
+  bench-switchboard:
+    profiles: ["bench"]
+    image: ${SWITCHBOARD_IMAGE:-jchristn77/switchboard}:${SWITCHBOARD_VERSION:-v7.0.0}
+    container_name: ${WARDEN_PROJECT_NAME:-pepperx-warden}-bench-switchboard
+    depends_on:
+      node:
+        condition: service_healthy
+    volumes:
+      - ./warden/bench/sb.json:/app/sb.json:ro
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fsk \"$$(cat /tmp/switchboard-health-url 2>/dev/null || echo http://127.0.0.1:9000/_sb/health)\" || exit 1"]
+      interval: 5s
+      timeout: 5s
+      retries: 2
+    networks:
+      - pepperx-warden
+
+  bench-harness:
+    profiles: ["bench"]
+    image: mcr.microsoft.com/dotnet/sdk:10.0
+    working_dir: /work
+    environment:
+      DOTNET_CLI_TELEMETRY_OPTOUT: "1"
+      DOTNET_NOLOGO: "1"
+    volumes:
+      - ../src:/repo/src:ro
+      - ../bench/results:/results
+      - bench-nuget:/root/.nuget/packages
+      - bench-build:/work
+    entrypoint: ["/bin/bash", "-c"]
     networks:
       - pepperx-warden
 
@@ -346,6 +391,8 @@ volumes:
   tempo-data:
   loki-data:
   grafana-data:
+  bench-nuget:
+  bench-build:
 
 networks:
   pepperx-warden:

@@ -172,6 +172,25 @@ namespace PepperX.Warden.Server.Settings
         }
 
         /// <summary>
+        /// Most connections Warden holds open to one node on each TCP surface (RESP, MCP over TCP). Every client
+        /// connection holds one, so this caps the client connections a replica can serve per node. Default 10000,
+        /// minimum 1, maximum 1000000.
+        /// </summary>
+        /// <exception cref="ArgumentOutOfRangeException">The value is outside 1 to 1000000.</exception>
+        public int MaxTcpConnections
+        {
+            get
+            {
+                return _MaxTcpConnections;
+            }
+            set
+            {
+                if (value < 1 || value > 1000000) throw new ArgumentOutOfRangeException(nameof(MaxTcpConnections), "MaxTcpConnections must be between 1 and 1000000.");
+                _MaxTcpConnections = value;
+            }
+        }
+
+        /// <summary>
         /// Timeout of one proxied HTTP request, in milliseconds. Default 300000 (large object transfers), minimum
         /// 1000, maximum 3600000.
         /// </summary>
@@ -186,6 +205,26 @@ namespace PepperX.Warden.Server.Settings
             {
                 if (value < 1000 || value > 3600000) throw new ArgumentOutOfRangeException(nameof(RequestTimeoutMs), "RequestTimeoutMs must be between 1000 and 3600000.");
                 _RequestTimeoutMs = value;
+            }
+        }
+
+        /// <summary>
+        /// Timeout of one connection attempt to a node, in milliseconds, for HTTP and TCP surfaces. A node that stops
+        /// without closing its connections leaves an address nothing answers on; until the health checks take it out
+        /// of rotation, a request sent there waits this long, then is retried on another node (any method: nothing
+        /// was sent). Default 2000, minimum 100, maximum 60000.
+        /// </summary>
+        /// <exception cref="ArgumentOutOfRangeException">The value is outside 100 to 60000.</exception>
+        public int ConnectTimeoutMs
+        {
+            get
+            {
+                return _ConnectTimeoutMs;
+            }
+            set
+            {
+                if (value < 100 || value > 60000) throw new ArgumentOutOfRangeException(nameof(ConnectTimeoutMs), "ConnectTimeoutMs must be between 100 and 60000.");
+                _ConnectTimeoutMs = value;
             }
         }
 
@@ -218,7 +257,9 @@ namespace PepperX.Warden.Server.Settings
         private int _HealthCheckIntervalMs = 2000;
         private int _HealthCheckTimeoutMs = 1500;
         private int _MaxParallelRequests = 256;
+        private int _MaxTcpConnections = 10000;
         private int _RequestTimeoutMs = 300000;
+        private int _ConnectTimeoutMs = 2000;
         private int _Retries = 1;
         private List<BackendNode> _Nodes = new List<BackendNode>();
 

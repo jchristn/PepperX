@@ -53,6 +53,7 @@ namespace Test.Shared.Suites.Warden
             settings.DataPlane.Resp.AcceptProxyProtocol = true;
             settings.DataPlane.Resp.TrustedProxies = new List<string> { "172.16.0.1" };
             settings.DataPlane.McpTcp.Enabled = false;
+            settings.Backend.ConnectTimeoutMs = 1500;
 
             SwitchboardSettings sb = SwitchboardSettingsBuilder.Settings(settings);
             Check.Equal(4, sb.Listeners.Http.Count, "four HTTP listeners");
@@ -72,6 +73,8 @@ namespace Test.Shared.Suites.Warden
             {
                 Check.Equal("node.internal", origin.Hostname, origin.Identifier + " host");
                 Check.True(origin.Connection.ExpandAddresses, origin.Identifier + " expands addresses");
+                if (origin.Type == OriginTypeEnum.Tcp) Check.Equal(10000, origin.MaxParallelRequests, origin.Identifier + " connection limit per node");
+                else Check.Equal(256, origin.MaxParallelRequests, origin.Identifier + " request limit per node");
                 if (origin.Identifier == DataPlaneIds.RestOrigin) Check.Equal(null, origin.HealthFrom, "REST origin checks itself");
                 else Check.Equal(DataPlaneIds.RestOrigin, origin.HealthFrom, origin.Identifier + " health from REST");
             }
@@ -81,7 +84,13 @@ namespace Test.Shared.Suites.Warden
                 Check.True(endpoint.Hooks.DecisionHandler != null && endpoint.Hooks.DecisionHandler.StartsWith("warden.", StringComparison.Ordinal), endpoint.Identifier + " has a Warden handler");
                 Check.Equal(1, endpoint.Listeners.Count, endpoint.Identifier + " bound to one listener");
                 Check.False(endpoint.Cache.Enabled, endpoint.Identifier + " response cache off");
+                Check.Equal(1500, endpoint.Timeouts.ConnectTimeoutMs, endpoint.Identifier + " connect timeout (a stopped node fails fast and is retried)");
+                bool objects = endpoint.Identifier == DataPlaneIds.RestEndpoint || endpoint.Identifier == DataPlaneIds.S3Endpoint;
+                if (objects) Check.Equal(0L, endpoint.MaxRequestBodySize, endpoint.Identifier + " has no body limit of its own (the node enforces Storage.MaxObjectBytes)");
             }
+
+            Check.Equal(1500, config.TcpEndpoints[0].ConnectTimeoutMs, "TCP connect timeout");
+            Check.Equal(2000, new WardenSettings().Backend.ConnectTimeoutMs, "default connect timeout");
 
             Check.Equal(TcpProxyProtocolEnum.V2, config.TcpEndpoints[0].ProxyProtocol, "outbound PROXY v2 to the node");
             Check.Equal(DataPlaneIds.RespHandler, config.TcpEndpoints[0].Handler, "RESP handler key");

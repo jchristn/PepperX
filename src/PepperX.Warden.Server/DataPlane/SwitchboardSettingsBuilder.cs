@@ -91,13 +91,19 @@ namespace PepperX.Warden.Server.DataPlane
                 ApiEndpoint rest = Http(DataPlaneIds.RestEndpoint, DataPlaneIds.RestListener, OriginIds(DataPlaneIds.RestOrigin, nodes), DataPlaneIds.RestHandler, false, backend);
                 rest.Hooks.DecisionBodyLimitBytes = warden.DataPlane.RestProtocol.DecisionBodyLimitBytes;
                 rest.Hooks.DecisionBodyRoutes = RestBodyRoutes.Build();
+
+                // Object bodies stream to the node, which enforces its own Storage.MaxObjectBytes (5 GiB by default);
+                // Switchboard's default of 512 MiB refused larger objects with 413 before they reached it.
+                rest.MaxRequestBodySize = 0;
                 config.Endpoints.Add(rest);
             }
 
             if (warden.DataPlane.S3.Enabled)
             {
                 config.Origins.AddRange(Origins(DataPlaneIds.S3Origin, OriginTypeEnum.Http, backend.S3Port, n => n.S3Port, true, backend, nodes));
-                config.Endpoints.Add(Http(DataPlaneIds.S3Endpoint, DataPlaneIds.S3Listener, OriginIds(DataPlaneIds.S3Origin, nodes), DataPlaneIds.S3Handler, false, backend));
+                ApiEndpoint s3 = Http(DataPlaneIds.S3Endpoint, DataPlaneIds.S3Listener, OriginIds(DataPlaneIds.S3Origin, nodes), DataPlaneIds.S3Handler, false, backend);
+                s3.MaxRequestBodySize = 0;
+                config.Endpoints.Add(s3);
             }
 
             if (warden.DataPlane.Websockets.Enabled)
@@ -242,7 +248,8 @@ namespace PepperX.Warden.Server.DataPlane
                 origin.HealthCheckRules.TimeoutMs = Math.Min(origin.HealthCheckRules.TimeoutMs, backend.HealthCheckIntervalMs);
             }
 
-            if (type == OriginTypeEnum.Http) origin.MaxParallelRequests = backend.MaxParallelRequests;
+            // For a TCP origin the limit counts open connections (Switchboard's default is 10 per node).
+            origin.MaxParallelRequests = type == OriginTypeEnum.Http ? backend.MaxParallelRequests : backend.MaxTcpConnections;
             return origin;
         }
 
@@ -254,6 +261,7 @@ namespace PepperX.Warden.Server.DataPlane
             endpoint.Listeners = new List<string> { listener };
             endpoint.OriginServers = origins;
             endpoint.TimeoutMs = backend.RequestTimeoutMs;
+            endpoint.Timeouts.ConnectTimeoutMs = backend.ConnectTimeoutMs;
             endpoint.MaxRetries = backend.Retries;
             Dictionary<string, List<string>> routes = new Dictionary<string, List<string>>();
             foreach (string method in _Methods) routes[method] = new List<string> { "/{*path}" };
@@ -271,6 +279,7 @@ namespace PepperX.Warden.Server.DataPlane
             endpoint.Listener = listener;
             endpoint.OriginServers = origins;
             endpoint.Handler = handler;
+            endpoint.ConnectTimeoutMs = backend.ConnectTimeoutMs;
             endpoint.ProxyProtocol = backend.ProxyProtocol ? TcpProxyProtocolEnum.V2 : TcpProxyProtocolEnum.None;
             return endpoint;
         }

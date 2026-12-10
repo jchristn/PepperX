@@ -139,9 +139,13 @@ namespace PepperX.Warden.Core.Services
                 if (!String.IsNullOrEmpty(request.SourceIp)) limitKeys.Add("ip:" + request.SourceIp);
                 if (presented.Email != null) limitKeys.Add("email:" + presented.Email.ToLowerInvariant());
                 if (presented.AccessKey != null) limitKeys.Add("key:" + presented.AccessKey);
-                foreach (string key in limitKeys)
+                // The checks are independent round trips to the shared state store, so they run together.
+                List<Task<TimeSpan?>> checks = new List<Task<TimeSpan?>>();
+                foreach (string key in limitKeys) checks.Add(_Limiter.CheckAsync(key, token));
+                await Task.WhenAll(checks).ConfigureAwait(false);
+                foreach (Task<TimeSpan?> check in checks)
                 {
-                    TimeSpan? retry = await _Limiter.CheckAsync(key, token).ConfigureAwait(false);
+                    TimeSpan? retry = await check.ConfigureAwait(false);
                     if (retry != null)
                     {
                         AuthenticationOutcome limited = Fail(auth, 429, AuthenticationResultEnum.Invalid, "Too many failed attempts; try again later.", "rate limited");

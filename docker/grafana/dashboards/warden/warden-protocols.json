@@ -40,10 +40,10 @@
           "uid": "prometheus"
         },
         "query": {
-          "query": "label_values(target_info{service_name=\"PepperX.Warden\"}, service_instance_id)",
+          "query": "label_values(warden_requests_total{service_name=\"PepperX.Warden\"}, service_instance_id)",
           "refId": "PrometheusVariableQueryEditor-VariableQuery"
         },
-        "definition": "label_values(target_info{service_name=\"PepperX.Warden\"}, service_instance_id)",
+        "definition": "label_values(warden_requests_total{service_name=\"PepperX.Warden\"}, service_instance_id)",
         "includeAll": true,
         "multi": true,
         "allValue": ".*",

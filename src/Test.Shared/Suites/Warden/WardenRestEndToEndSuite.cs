@@ -13,6 +13,7 @@ namespace Test.Shared.Suites.Warden
     using PepperX.Warden.Core.Models;
     using PepperX.Warden.Core.Security;
     using PepperX.Warden.Core.Services;
+    using PepperX.Warden.Core.Telemetry;
     using PepperX.Warden.Server;
     using Touchstone.Core;
 
@@ -127,9 +128,16 @@ namespace Test.Shared.Suites.Warden
                 Check.True(imagesA.BackendName.StartsWith("wx-", StringComparison.Ordinal), "backend name");
                 Check.False(String.Equals(imagesA.BackendName, imagesB.BackendName, StringComparison.Ordinal), "separate backend containers");
 
-                // Container reads and lists.
-                reply = await SendAsync(http, HttpMethod.Get, rest + "/v1.0/containers/images", adminA, null, ct).ConfigureAwait(false);
-                Check.Equal(200, reply.Status, "read container: " + reply);
+                // Container reads and lists. A response from the node records the backend stage.
+                using (WardenMetricCapture metrics = new WardenMetricCapture())
+                {
+                    reply = await SendAsync(http, HttpMethod.Get, rest + "/v1.0/containers/images", adminA, null, ct).ConfigureAwait(false);
+                    Check.Equal(200, reply.Status, "read container: " + reply);
+                    DateTime until = DateTime.UtcNow.AddSeconds(5);
+                    while (metrics.Sum(WardenTelemetry.RequestDurationSeconds, "protocol=rest", "stage=backend") == 0 && DateTime.UtcNow < until) await Task.Delay(20, ct).ConfigureAwait(false);
+                    Check.True(metrics.Sum(WardenTelemetry.RequestDurationSeconds, "protocol=rest", "stage=backend") >= 1, "backend stage recorded for a node's response");
+                }
+
                 Check.True(reply.Body.Contains("\"Name\":\"images\"", StringComparison.Ordinal), "read names the frontend container: " + reply);
                 Check.True(reply.Body.Contains("\"Id\":\"" + imagesA.Id + "\"", StringComparison.Ordinal), "read shows Warden's container ID: " + reply);
                 reply = await SendAsync(http, HttpMethod.Get, rest + "/v1.0/containers?ordering=KeyAscending", adminA, null, ct).ConfigureAwait(false);

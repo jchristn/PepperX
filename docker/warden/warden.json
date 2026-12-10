@@ -95,7 +95,9 @@
     "healthCheckTimeoutMs": 1500,
     "proxyProtocol": true,
     "maxParallelRequests": 256,
+    "maxTcpConnections": 10000,
     "requestTimeoutMs": 300000,
+    "connectTimeoutMs": 2000,
     "retries": 1
   },
   "database": {

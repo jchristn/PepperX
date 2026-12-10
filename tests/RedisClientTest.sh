@@ -208,8 +208,14 @@ cmp -s "$PX_WORK/bin.dat" "$PX_WORK/bin.out"; px_ok "--raw GET returns the exact
 # --- redis-benchmark (short runs, no errors) ---------------------------------
 if px_resolve REDIS_BENCHMARK; then
   BH="$(px_host REDIS_BENCHMARK "$RHOST")"
+  # redis-benchmark does not read REDISCLI_AUTH, so through Warden the password goes on its command line. Warden
+  # answers CONFIG GET for tenants with a short list that leaves out save and appendonly, so redis-benchmark prints
+  # a WARNING line before its CSV; that line is not a result.
+  BAUTH=()
+  [ -n "$RPASS" ] && BAUTH=(-a "$RPASS")
+  [ -n "$RPASS" ] && [ -n "$RUSER" ] && BAUTH+=(--user "$RUSER")
   for P in 1 16; do
-    OUT="$(px_run REDIS_BENCHMARK -h "$BH" -p "$RPORT" --dbnum "$RDB" -t set,get,incr,lpush,hset -n 2000 -P "$P" --csv 2>&1 | tr -d '\r' | grep -v '^"test"' | cut -d, -f1 | tr -d '"' | paste -sd ' ' -)"
+    OUT="$(px_run REDIS_BENCHMARK -h "$BH" -p "$RPORT" ${BAUTH[@]+"${BAUTH[@]}"} --dbnum "$RDB" -t set,get,incr,lpush,hset -n 2000 -P "$P" --csv 2>&1 | tr -d '\r' | grep -v -e '^"test"' -e '^WARNING' | cut -d, -f1 | tr -d '"' | paste -sd ' ' -)"
     px_eq "redis-benchmark -P $P (SET GET INCR LPUSH HSET)" "SET GET INCR LPUSH HSET" "$OUT"
   done
 else

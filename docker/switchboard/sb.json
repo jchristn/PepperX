@@ -190,7 +190,8 @@
       "Connection": {
         "DnsRefreshSeconds": 5,
         "ExpandAddresses": true
-      }
+      },
+      "MaxParallelRequests": 10000
     },
     {
       "Identifier": "pepperx-resp",
@@ -205,7 +206,8 @@
       "Connection": {
         "DnsRefreshSeconds": 5,
         "ExpandAddresses": true
-      }
+      },
+      "MaxParallelRequests": 10000
     },
     {
       "Identifier": "pepperx-dashboard",

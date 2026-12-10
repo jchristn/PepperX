@@ -1,6 +1,7 @@
 namespace PepperX.Warden.Core.SharedState
 {
     using System;
+    using System.Collections.Concurrent;
     using System.Collections.Generic;
     using System.Globalization;
     using System.IO;
@@ -11,11 +12,15 @@ namespace PepperX.Warden.Core.SharedState
     using PepperX.Warden.Core.Backend;
     using PepperX.Warden.Core.Responses;
     using PepperX.Warden.Core.Services;
+    using PepperX.Warden.Core.Telemetry;
 
     /// <summary>
     /// The shared state store on the nodes (D11, W14.4): the reserved container (default <c>wx-system-state</c>),
-    /// reached directly over RESP with <c>PEPPERX.SELECT</c>. One pipelined connection for commands, reopened after a
-    /// failure (DNS may give another node; with a node list, the next node is used); one connection per subscription. Also the <c>sharedstate</c> readiness
+    /// reached directly over RESP with <c>PEPPERX.SELECT</c>. Commands use a pool of up to
+    /// <see cref="MaxConnections"/> connections, so concurrent callers (every request authenticated with a key checks
+    /// its rate limits here) do not queue behind one round trip; a failure closes every idle connection and, unless the
+    /// node answered with an error, moves to the next node (DNS may give another node; with a node list, the next node
+    /// is used). One connection per subscription. Also the <c>sharedstate</c> readiness
     /// check, which stays ready and reports <see cref="ReadinessCheckResult.Degraded"/> while the store is
     /// unreachable, because callers fall back to per-replica state. Thread-safe.
     /// </summary>
@@ -25,6 +30,11 @@ namespace PepperX.Warden.Core.SharedState
         /// Key prefix for everything Warden stores.
         /// </summary>
         public const string KeyPrefix = "wx:";
+
+        /// <summary>
+        /// Most command connections open at once.
+        /// </summary>
+        public const int MaxConnections = 16;
 
         /// <inheritdoc />
         public string Name
@@ -48,10 +58,9 @@ namespace PepperX.Warden.Core.SharedState
         private readonly string _Container;
         private readonly TimeSpan _Timeout;
         private static readonly TimeSpan _ProbeTimeout = TimeSpan.FromMilliseconds(500);
-        private readonly SemaphoreSlim _Lock = new SemaphoreSlim(1, 1);
+        private readonly SemaphoreSlim _Slots = new SemaphoreSlim(MaxConnections, MaxConnections);
+        private readonly ConcurrentBag<RespConnection> _Idle = new ConcurrentBag<RespConnection>();
         private readonly CancellationTokenSource _Stopping = new CancellationTokenSource();
-        private RespConnection? _Connection = null;
-        private NodeEndpoint? _ConnectedTo = null;
         private volatile bool _Available = true;
         private bool _Disposed = false;
 
@@ -213,9 +222,27 @@ namespace PepperX.Warden.Core.SharedState
             if (_Disposed) return;
             _Disposed = true;
             _Stopping.Cancel();
-            _Connection?.Dispose();
-            _Connection = null;
+            CloseIdle();
             _Stopping.Dispose();
+        }
+
+        private static string Operation(List<string[]> commands)
+        {
+            // The last command names the operation: SET NX then INCR or INCRBY is an increment, GET then PTTL a
+            // counter read, a lone SET a write, and DEL a delete.
+            string name = commands.Count > 0 && commands[commands.Count - 1].Length > 0 ? commands[commands.Count - 1][0] : "none";
+            switch (name)
+            {
+                case "INCR": return "incr";
+                case "INCRBY": return "incr";
+                case "PTTL": return "get";
+                case "GET": return "get";
+                case "SET": return "set";
+                case "DEL": return "delete";
+                case "PUBLISH": return "publish";
+                case "PING": return "ping";
+                default: return "other";
+            }
         }
 
         private static string Milliseconds(TimeSpan span)
@@ -236,43 +263,57 @@ namespace PepperX.Warden.Core.SharedState
                 limit.CancelAfter(timeout);
                 bool entered = false;
                 NodeEndpoint node = _Nodes.Current;
+                RespConnection? connection = null;
                 try
                 {
-                    await _Lock.WaitAsync(limit.Token).ConfigureAwait(false);
+                    await _Slots.WaitAsync(limit.Token).ConfigureAwait(false);
                     entered = true;
-                    if (_Connection == null)
+                    if (!_Idle.TryTake(out connection))
                     {
                         node = _Nodes.Current;
-                        _Connection = await RespConnection.ConnectAsync(node.Host, node.Port, _Container, limit.Token).ConfigureAwait(false);
-                        _ConnectedTo = node;
+                        connection = await RespConnection.ConnectAsync(node.Host, node.Port, _Container, limit.Token).ConfigureAwait(false);
                     }
-                    List<CommandReply> replies = await _Connection.SendAsync(commands, limit.Token).ConfigureAwait(false);
+
+                    List<CommandReply> replies = await connection.SendAsync(commands, limit.Token).ConfigureAwait(false);
                     foreach (CommandReply reply in replies)
                     {
                         if (reply.IsError) throw new SharedStoreException("The node answered " + RespConnection.Text(reply));
                     }
 
+                    // Back to the pool only after a complete exchange, so a connection never holds a stray reply.
+                    if (_Disposed) connection.Dispose();
+                    else _Idle.Add(connection);
+                    connection = null;
                     _Available = true;
+                    WardenTelemetry.RecordSharedStateCall(Operation(commands), "success");
                     return replies;
                 }
                 catch (Exception e) when (e is SocketException || e is IOException || e is OperationCanceledException || e is SharedStoreException)
                 {
+                    connection?.Dispose();
+                    connection = null;
                     if (token.IsCancellationRequested) throw;
-                    _Connection?.Dispose();
-                    _Connection = null;
+                    CloseIdle();
                     _Available = false;
+                    WardenTelemetry.RecordSharedStateCall(Operation(commands), "error");
 
                     // A node that answered with an error is reachable; any other failure moves to the next node.
-                    if (!(e is SharedStoreException)) _Nodes.Failed(_ConnectedTo ?? node);
-                    _ConnectedTo = null;
+                    if (!(e is SharedStoreException)) _Nodes.Failed(node);
                     if (e is SharedStoreException) throw;
                     throw new SharedStoreException("The shared state store is unreachable: " + e.Message, e);
                 }
                 finally
                 {
-                    if (entered) _Lock.Release();
+                    connection?.Dispose();
+                    if (entered) _Slots.Release();
                 }
             }
+        }
+
+        private void CloseIdle()
+        {
+            RespConnection? idle;
+            while (_Idle.TryTake(out idle)) idle.Dispose();
         }
     }
 }

@@ -198,7 +198,8 @@
       "Connection": {
         "DnsRefreshSeconds": 5,
         "ExpandAddresses": true
-      }
+      },
+      "MaxParallelRequests": 10000
     },
     {
       "Identifier": "warden-resp",
@@ -213,7 +214,8 @@
       "Connection": {
         "DnsRefreshSeconds": 5,
         "ExpandAddresses": true
-      }
+      },
+      "MaxParallelRequests": 10000
     },
     {
       "Identifier": "warden-management",
@@ -313,11 +315,13 @@
       "OriginServers": [
         "warden-rest"
       ],
+      "PreserveHost": true,
       "LoadBalancing": "RoundRobin",
       "MaxRetries": 1,
       "MaxRequestBodySize": 0,
       "Timeouts": {
-        "IdleTimeoutMs": 60000
+        "IdleTimeoutMs": 60000,
+        "ConnectTimeoutMs": 2000
       }
     },
     {
@@ -351,11 +355,13 @@
       "OriginServers": [
         "warden-s3"
       ],
+      "PreserveHost": true,
       "LoadBalancing": "RoundRobin",
       "MaxRetries": 1,
       "MaxRequestBodySize": 0,
       "Timeouts": {
-        "IdleTimeoutMs": 60000
+        "IdleTimeoutMs": 60000,
+        "ConnectTimeoutMs": 2000
       }
     },
     {
@@ -374,8 +380,12 @@
       "OriginServers": [
         "warden-ws"
       ],
+      "PreserveHost": true,
       "LoadBalancing": "RoundRobin",
-      "MaxRetries": 1
+      "MaxRetries": 1,
+      "Timeouts": {
+        "ConnectTimeoutMs": 2000
+      }
     },
     {
       "Identifier": "warden-mcp",
@@ -402,6 +412,7 @@
       "OriginServers": [
         "warden-mcp"
       ],
+      "PreserveHost": true,
       "LoadBalancing": "RoundRobin",
       "MaxRetries": 1,
       "Affinity": {
@@ -409,6 +420,9 @@
         "KeyName": "MCP-Session-Id",
         "LearnFromResponseHeader": "MCP-Session-Id",
         "LearnedTtlSeconds": 3600
+      },
+      "Timeouts": {
+        "ConnectTimeoutMs": 2000
       }
     },
     {
@@ -445,11 +459,13 @@
       "OriginServers": [
         "warden-management"
       ],
+      "PreserveHost": true,
       "LoadBalancing": "RoundRobin",
       "MaxRetries": 1,
       "MaxRequestBodySize": 0,
       "Timeouts": {
-        "IdleTimeoutMs": 60000
+        "IdleTimeoutMs": 60000,
+        "ConnectTimeoutMs": 2000
       }
     },
     {

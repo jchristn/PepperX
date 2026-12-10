@@ -14,8 +14,8 @@ namespace Test.Performance
         /// <summary>
         /// Mode: <c>memory</c> (an in-process Memory-mode node), <c>durable</c> (an in-process Durable node on the
         /// PostgreSQL named by the <c>PEPPERX_TEST_DB_*</c> variables, or an external node given with
-        /// <c>--resp</c> and <c>--rest</c>), <c>redis</c> (the reference Redis only), or <c>objects</c> (the
-        /// v0.1 REST and S3 object gauntlet). Default <c>memory</c>.
+        /// <c>--resp</c> and <c>--rest</c>), <c>redis</c> (the reference Redis only), <c>objects</c> (the
+        /// v0.1 REST and S3 object gauntlet), or <c>warden</c> (the W19 Warden benchmark over <see cref="Arms"/>). Default <c>memory</c>.
         /// </summary>
         public string Mode { get; set; } = "memory";
 
@@ -125,6 +125,12 @@ namespace Test.Performance
         /// <summary>Optional JSON results path.</summary>
         public string? ResultsPath { get; set; } = null;
 
+        /// <summary>Arms of the Warden benchmark (<c>--mode warden</c>), one <see cref="WardenArm"/> specification each; the first is the baseline.</summary>
+        public List<string> Arms { get; set; } = new List<string>();
+
+        /// <summary>Object size in MiB for the Warden benchmark's <c>s3-large</c> workload; 0 skips it. Default 256.</summary>
+        public int S3LargeMiB { get; set; } = 256;
+
         /// <summary>Maximum tolerated error rate before a non-zero exit. Default 0.01 (one percent).</summary>
         public double MaxErrorRate { get; set; } = 0.01;
 
@@ -230,6 +236,8 @@ namespace Test.Performance
                     case "--object-size": if (next != null && Int32.TryParse(next, NumberStyles.Integer, CultureInfo.InvariantCulture, out int s)) { options.ObjectSize = s; i++; } break;
                     case "--workload": if (next != null) { options.Workloads.AddRange(next.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)); i++; } break;
                     case "--results": if (next != null) { options.ResultsPath = next; i++; } break;
+                    case "--arm": if (next != null) { options.Arms.Add(next); i++; } break;
+                    case "--s3-large-mib": if (next != null && Int32.TryParse(next, NumberStyles.Integer, CultureInfo.InvariantCulture, out int lm)) { options.S3LargeMiB = Math.Clamp(lm, 0, 2048); i++; } break;
                     case "--max-error-rate": if (next != null && Double.TryParse(next, NumberStyles.Float, CultureInfo.InvariantCulture, out double e)) { options.MaxErrorRate = e; i++; } break;
                     case "--soak-minutes": if (next != null && Int32.TryParse(next, NumberStyles.Integer, CultureInfo.InvariantCulture, out int m)) { options.SoakMinutes = m; i++; } break;
                     case "--soak-sample-seconds": if (next != null && Int32.TryParse(next, NumberStyles.Integer, CultureInfo.InvariantCulture, out int ss)) { options.SoakSampleSeconds = Math.Clamp(ss, 1, 3600); i++; } break;

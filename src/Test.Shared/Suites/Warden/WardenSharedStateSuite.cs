@@ -2,6 +2,8 @@ namespace Test.Shared.Suites.Warden
 {
     using System;
     using System.Collections.Generic;
+    using System.Globalization;
+    using System.Linq;
     using System.Net;
     using System.Net.Sockets;
     using System.Threading;
@@ -9,6 +11,7 @@ namespace Test.Shared.Suites.Warden
     using PepperX.Warden.Core.Responses;
     using PepperX.Warden.Core.Security;
     using PepperX.Warden.Core.SharedState;
+    using PepperX.Warden.Core.Telemetry;
     using Touchstone.Core;
 
     /// <summary>
@@ -35,6 +38,7 @@ namespace Test.Shared.Suites.Warden
                     NodeCase("PubSub", "A message published by one replica reaches another replica's subscription", PubSubAsync),
                     NodeCase("AuthzChannel", "An authorization version published by one replica reaches the other's channel", AuthzChannelAsync),
                     NodeCase("SharedLimit", "Failures recorded on one replica limit the same key on another", SharedLimitAsync),
+                    new TestCaseDescriptor(_SuiteId, "Concurrent", "Concurrent callers each get their answer over a pool of connections, not one shared connection", ct => ConcurrentAsync(ct)),
                     new TestCaseDescriptor(_SuiteId, "Fallback", "Without a node, limits fall back to the replica and readiness reports degraded", _ => FallbackAsync()),
                     new TestCaseDescriptor(_SuiteId, "SwitchboardStore", "Switchboard's learned affinity store over the shared store: values with lifetimes, set if absent, delete, counters (W10.5)", ct => SwitchboardStoreAsync(ct)),
                     new TestCaseDescriptor(_SuiteId, "SwitchboardStoreDown", "Without a node, Switchboard's store reports unavailable and fails with SharedStateStoreException, so affinity fails open", _ => SwitchboardStoreDownAsync())
@@ -85,6 +89,37 @@ namespace Test.Shared.Suites.Warden
 
                 ReadinessCheckResult ready = await store.CheckAsync(CancellationToken.None).ConfigureAwait(false);
                 Check.True(ready.Ready && !ready.Degraded, "readiness: reachable");
+            }
+        }
+
+        private static async Task ConcurrentAsync(CancellationToken token)
+        {
+            // A Memory node, so the case runs without PostgreSQL.
+            await using (RestTestServer server = await RestTestServer.StartAsync(TestTargetEnum.Memory, false, true, false, false, null, token).ConfigureAwait(false))
+            using (RespSharedStore store = Store(server.RespPort))
+            {
+                string prefix = "test:" + Guid.NewGuid().ToString("N") + ":";
+                List<Task<long>> increments = new List<Task<long>>();
+                for (int i = 0; i < 64; i++)
+                {
+                    string key = prefix + (i % 8).ToString(CultureInfo.InvariantCulture);
+                    increments.Add(Task.Run(() => store.IncrementAsync(key, TimeSpan.FromSeconds(30), token), token));
+                }
+
+                await Task.WhenAll(increments).ConfigureAwait(false);
+                for (int k = 0; k < 8; k++)
+                {
+                    SharedCounter counter = await store.ReadCounterAsync(prefix + k.ToString(CultureInfo.InvariantCulture), token).ConfigureAwait(false);
+                    Check.Equal(8L, counter.Count, "key " + k + " counted every concurrent increment once");
+                }
+
+                using (RespPushClient raw = await RespPushClient.ConnectAsync(server.RespPort, CancellationToken.None).ConfigureAwait(false))
+                {
+                    string list = await raw.CommandAsync("CLIENT", "LIST").ConfigureAwait(false);
+                    int lines = list.Split('\n').Count(line => line.Contains("id=", StringComparison.Ordinal));
+                    Check.True(lines >= 3, "the store opened more than one connection for concurrent callers (" + (lines - 1) + " besides this client)");
+                    Check.True(lines - 1 <= RespSharedStore.MaxConnections, "no more than MaxConnections (" + (lines - 1) + ")");
+                }
             }
         }
 
@@ -211,6 +246,7 @@ namespace Test.Shared.Suites.Warden
         private static async Task FallbackAsync()
         {
             int closed = ClosedPort();
+            using (WardenMetricCapture metrics = new WardenMetricCapture())
             using (RespSharedStore store = new RespSharedStore("127.0.0.1", closed, "wx-system-state", TimeSpan.FromSeconds(1)))
             {
                 TimeSpan window = TimeSpan.FromSeconds(60);
@@ -236,6 +272,8 @@ namespace Test.Shared.Suites.Warden
                 }
 
                 Check.True(threw, "publish reports the store unreachable");
+                Check.True(metrics.Sum(WardenTelemetry.SharedStateCallsTotal, "outcome=fallback") >= 4, "fallbacks counted");
+                Check.True(metrics.Sum(WardenTelemetry.SharedStateCallsTotal, "operation=publish", "outcome=error") >= 1, "store errors counted by operation");
             }
         }
 
