@@ -266,8 +266,8 @@ is routed to its node is described in [MCP_API.md](MCP_API.md#through-warden).
 
 A node is drained through Warden's management API (`POST /v1.0/proxy/nodes/{nodeId}/drain`, documented in
 [WARDEN_REST_API.md](WARDEN_REST_API.md#proxy)), not through a Switchboard. The drain is written to Warden's database,
-so every replica applies it, and each replica closes its own WebSocket connections to the node at the drain
-deadline. A Warden replica is drained on the edge Switchboard instead. `docker/warden/rolling-restart.sh` does both,
+so every replica applies it with the same deadline (the drain start plus `shutdown.drainTimeoutMs`), at which each
+replica's embedded Switchboard closes its WebSocket and TCP connections to the node and moves its MCP session pins. A Warden replica is drained on the edge Switchboard instead. `docker/warden/rolling-restart.sh` does both,
 one container at a time; [OPERATIONS.md](OPERATIONS.md#the-warden-stack) has the commands.
 
 ### Single points of failure in the Warden stack

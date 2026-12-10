@@ -595,8 +595,10 @@ the request history queue, and exits.
 A system administrator drains a PepperX node with `POST /v1.0/proxy/nodes/{nodeId}/drain`. The drain is a row in the
 Warden database, so every replica applies it: the one that answered at once, the others when the `wx.proxy` message
 arrives or within 10 seconds. New requests and connections go to the other nodes while those in flight finish.
-Switchboard does not close intercepted WebSockets when an origin drains, so each replica closes its own with `1001`
-at the drain deadline (the drain start plus `Shutdown.DrainTimeoutMs`), and the clients reconnect elsewhere. The
+Each replica drains the node in its embedded Switchboard with one deadline, the drain start plus
+`Shutdown.DrainTimeoutMs`: at that moment Switchboard moves MCP session pins, closes TCP sessions, and closes the
+node's WebSockets with `1001`, and the clients reconnect elsewhere. A replica that applies the drain later uses the
+same deadline, and an undrain before it cancels the closes. The
 routes are in [WARDEN_REST_API.md](WARDEN_REST_API.md#proxy), and `docker/warden/rolling-restart.sh` uses them to
 restart a whole stack one container at a time.
 
@@ -702,7 +704,7 @@ Fields that default to null (`database.username`, `database.password`, `telemetr
 | `audit` | Retention in days | |
 | `logging` | Console and file logging, minimum severity, syslog servers as `host:port` | A syslog server that does not resolve at start is skipped with a warning |
 | `telemetry` | OTLP export of metrics and traces | Log export is not wired; `enableLogs` has no effect |
-| `shutdown` | `readinessGraceMs`, the wait for the edge to notice a stopping replica, and `drainTimeoutMs`, how long a drained node keeps its WebSockets and TCP sessions | |
+| `shutdown` | `readinessGraceMs`, the wait for the edge to notice a stopping replica, and `drainTimeoutMs`, the one drain deadline: how long a drained node keeps its WebSockets, TCP sessions, and MCP session pins, and how long a stopping replica waits for work in flight before closing its WebSockets with `1001` | A changed `drainTimeoutMs` applies to the next node drain at once and to shutdown after a restart |
 | `bootstrap` | The [first run](#first-run): whether it runs, the default account and tenant names, the administrator's email, password, and password file | |
 
 The authorization options (the owner ceiling, the unassigned fallback of D17, the permission cache size, and the

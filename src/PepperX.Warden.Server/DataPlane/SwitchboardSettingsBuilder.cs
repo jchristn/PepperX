@@ -52,6 +52,11 @@ namespace PepperX.Warden.Server.DataPlane
             settings.Logging.LogDirectory = "";
             settings.Logging.LogFilename = "";
             settings.Shutdown.ReadinessGraceMs = 0;
+
+            // SB-7: one drain deadline. On shutdown, work in flight gets Shutdown.DrainTimeoutMs, and WebSockets still open
+            // then are closed (intercepted ones with 1001) instead of outliving the stop.
+            settings.Shutdown.DrainTimeoutMs = warden.Shutdown.DrainTimeoutMs;
+            settings.Shutdown.CloseWebSocketsAtDrainTimeout = true;
             settings.HookBuffers.MaxTotalBytes = warden.DataPlane.HookBufferBudgetBytes;
             return settings;
         }
