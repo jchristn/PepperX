@@ -32,7 +32,7 @@ services:
       PEPPERX_TELEMETRY_ENABLED: "false"
       # GC experiments; the defaults are the product's (DATAS on for server GC, LOH from 1 MiB per the csproj).
       DOTNET_GCDynamicAdaptationMode: "${BENCH_PX_DATAS:-1}"
-      DOTNET_GCLOHThreshold: "${BENCH_PX_LOH:-100000}"
+      DOTNET_GCLOHThreshold: "${BENCH_PX_LOH:-110000}"
       PEPPERX_ANALYTICS_ENABLED: "${BENCH_PX_ANALYTICS:-}"
       PEPPERX_DB_HOSTNAME: postgres
       PEPPERX_DB_PORT: "5432"

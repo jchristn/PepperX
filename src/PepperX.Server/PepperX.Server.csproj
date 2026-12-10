@@ -12,11 +12,13 @@
   </PropertyGroup>
 
   <ItemGroup>
-    <!-- Objects from 1 MiB, not 85,000 bytes, go on the large-object heap. Values between the two (a 256 KiB SET)
-         are then gen0 allocations instead of LOH allocations that each trigger gen2 work: value-size-256k went from
-         0.43x to 1.47x of Redis for about 120 MiB more memory (REDIS_PERFORMANCE_COMPARISON.md). Override with
-         DOTNET_GCLOHThreshold (hex). -->
-    <RuntimeHostConfigurationOption Include="System.GC.LOHThreshold" Value="1048576" />
+    <!-- Objects from 1.0625 MiB (1,114,112 bytes), not 85,000 bytes, go on the large-object heap. Values below it,
+         including a 1 MiB SET with its array header, are then gen0 allocations instead of LOH allocations that each
+         trigger gen2 work. At 1 MiB, value-size-256k went from 0.43x to 1.47x of Redis for about 120 MiB more memory;
+         raising it to 1.0625 MiB took value-size-1m from p99 42 ms to 14 ms and from 1.55x to 1.92x of Redis, for about
+         0.8 GB more working set under that load (REDIS_PERFORMANCE_COMPARISON.md). Override with DOTNET_GCLOHThreshold
+         (hex). -->
+    <RuntimeHostConfigurationOption Include="System.GC.LOHThreshold" Value="1114112" />
   </ItemGroup>
 
   <ItemGroup>

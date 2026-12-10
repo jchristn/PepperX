@@ -527,6 +527,31 @@ the engine does not track. A and C also ran `get-set-small`, `set-large`, `value
 (2 to 5 rounds): no change beyond the noise on the first three (ratios 1.23 and 1.15, 1.00 and 1.02, 1.32 and
 1.27), and `value-size-256k` rose from 1.24 to 1.83. Runs: `bench/results/pf3-local-*.json`.
 
+**Docker s1 after the Warden merges and the memory cuts, 2026-12-10** (development machine, Docker Desktop, 4 cores
+for each server, scale 0.1 unless noted; not the reference environment). Runs:
+`bench/results/s1-4c-e121278-all-merged-*.json`, `s1-4c-ed0f1fc-pf-mem-*.json`, `s1-4c-ed0f1fc-pf-mem-full-*.json`,
+and `s1-4c-ed0f1fc-loh110-*.json`.
+
+| Workload | PepperX/s | Redis/s | Ratio | PepperX p50 / p99 / p99.9 ms | Redis p50 / p99 / p99.9 ms | Verdict |
+|---|---|---|---|---|---|---|
+| get-set-small | 284,724 | 229,716 | 1.24 | 0.15 / 0.48 / 6.02 | 0.21 / 0.45 / 1.31 | met |
+| incr-hot-key | 254,660 | 251,422 | 1.01 | 0.74 / 1.68 / 2.18 | 0.77 / 1.52 / 2.91 | met |
+| get-hot-key | 310,014 | 235,052 | 1.32 | 0.14 / 0.47 / 1.27 | 0.20 / 0.41 / 0.74 | recorded |
+| geo-search | 91,379 | 55,468 | 1.65 | 0.51 / 1.42 / 6.20 | 0.84 / 1.65 / 2.46 | met |
+| ft-search-text | 57,459 | 39,364 | 1.46 | 0.76 / 3.73 / 11.3 | 1.09 / 3.55 / 5.34 | met |
+| ft-search-hybrid | 17,521 | 7,518 | 2.33 | 2.53 / 10.7 / 22.2 | 5.90 / 19.9 / 28.1 | met |
+| ft-aggregate | 5,638 | 2,654 | 2.12 | 8.70 / 15.2 / 18.3 | 18.0 / 27.3 / 37.5 | met |
+| value-size-1m (LOH threshold 1.0625 MiB) | 16,509 | 8,620 | 1.92 | 2.12 / 14.2 / 26.8 | 5.61 / 10.0 / 25.0 | met |
+| ft-search-text, scale 1 | 40,933 | 17,721 | 2.31 | 1.08 / 5.13 / 14.6 | 2.03 / 11.8 / 19.9 | met |
+| ft-aggregate, scale 1 | 3,963 | 1,399 | 2.83 | 10.1 / 33.0 / 48.2 | 34.0 / 51.1 / 61.8 | p99 missed (Redis 51.1) |
+
+The first four rows are from the `all-merged` run, before the memory cuts. At scale 1 (1M search documents),
+PepperX ran out of memory under its 6 GiB limit before the memory cuts (compact per-document search entries,
+no empty per-key maps, hash values indexed without copies); it now runs, at about 3.8x Redis's memory in a local
+measurement. With the LOH threshold at 1 MiB, `value-size-1m` was 1.55x with p99 42.3 ms; at 1.0625 MiB a 1 MiB
+value and its array header are gen0 allocations, which removed most gen2 collections in that workload. The
+threshold is now 1.0625 MiB in `PepperX.Server.csproj`.
+
 The fast survey's module workloads (JSON, Bloom, Top-K, TimeSeries, Search) first ran against a Redis without
 its modules, which answered every module command with an error; those rows were discarded and re-run once
 `bench/compose.yaml` started Redis through its entrypoint.
@@ -627,7 +652,7 @@ taken this round:
 
 | Gap | Evidence (R1) | Cause, as far as profiled | Status |
 |---|---|---|---|
-| **G-P1 Very large values** | 1 MiB values 0.56x, p99 38 ms | Each 1 MiB value is a large-object-heap allocation, plus a copy from the receive buffer; gen2 collections. 256 KiB went from 0.42x to 1.41x by moving the LOH threshold to 1 MiB, so the same idea needs pooled or segmented storage above it. Fixed in PF3 (local A/B below): the request reader receives each value straight into its final array, `SET` stores that array, and `GET` replies from it; 2 MB allocated per operation fell to 0.5 MB and gen0 collections from about 360 to 10 per run | Fixed locally (1.91x, p99 19.5 ms); confirm on the reference environment (PF0) |
+| **G-P1 Very large values** | 1 MiB values 0.56x, p99 38 ms | Each 1 MiB value is a large-object-heap allocation, plus a copy from the receive buffer; gen2 collections. 256 KiB went from 0.42x to 1.41x by moving the LOH threshold to 1 MiB, so the same idea needs pooled or segmented storage above it. Fixed in PF3 (local A/B below): the request reader receives each value straight into its final array, `SET` stores that array, and `GET` replies from it; 2 MB allocated per operation fell to 0.5 MB and gen0 collections from about 360 to 10 per run | Fixed: with the LOH threshold at 1.0625 MiB, Docker s1 (2026-12-10) 1.92x, p99 14.2 ms; confirm on the reference environment (PF0) |
 | **G-P2 CPU per operation** | 3x Redis on every workload (A2) | See A2 | Open, largest |
 | **G-P3 Pipelined tail** | `pipeline-16` 0.75x, p99 5.4 ms against 0.6 ms | Not yet profiled. Likely GC pauses under burst and thread-pool scheduling; replies are already flushed once per read | Open |
 | **G-P4 Geo search** | 0.78x, p99 1.6 ms, target met | Fixed this round: 786 to 192 us per query at 100k points. Remaining: every query on one key is serialized by its exclusive stripe lock | Target met |
