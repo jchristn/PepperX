@@ -6,13 +6,17 @@ setlocal enabledelayedexpansion
 ::
 :: Usage:
 ::   AwsCliTest.bat [--endpoint URL] [--access-key KEY] [--secret-key KEY]
-::                  [--region REGION]
+::                  [--region REGION] [--other-access-key KEY --other-secret-key KEY]
 ::
 :: Arguments (all optional):
 ::   --endpoint URL    S3 endpoint.        Default: http://localhost:8001
 ::   --access-key KEY  S3 access key.      Default: %PEPPERX_S3_ACCESS_KEY% or pepperx
 ::   --secret-key KEY  S3 secret key.      Default: %PEPPERX_S3_SECRET_KEY% or pepperx
 ::   --region REGION   S3 region.          Default: us-west-1
+::   --other-access-key, --other-secret-key
+::                     Through PepperX.Warden: another tenant's credential. Adds
+::                     the Warden checks: a wrong secret, the other tenant's
+::                     credential, and an expired presigned URL are refused.
 ::
 :: The AWS CLI comes from PEPPERX_CLIENT_AWS, the PATH, or the amazon/aws-cli
 :: image pinned in tests\clients.env (see clients-lib.bat). Keys travel in
@@ -28,6 +32,8 @@ set "SECRETKEY=pepperx"
 if defined PEPPERX_S3_ACCESS_KEY set "ACCESSKEY=%PEPPERX_S3_ACCESS_KEY%"
 if defined PEPPERX_S3_SECRET_KEY set "SECRETKEY=%PEPPERX_S3_SECRET_KEY%"
 set "REGION=us-west-1"
+set "OTHERKEY="
+set "OTHERSECRET="
 
 :parse
 if "%~1"=="" goto parsed
@@ -35,6 +41,8 @@ if /i "%~1"=="--endpoint"   ( set "ENDPOINT=%~2"  & shift & shift & goto parse )
 if /i "%~1"=="--access-key" ( set "ACCESSKEY=%~2" & shift & shift & goto parse )
 if /i "%~1"=="--secret-key" ( set "SECRETKEY=%~2" & shift & shift & goto parse )
 if /i "%~1"=="--region"     ( set "REGION=%~2"    & shift & shift & goto parse )
+if /i "%~1"=="--other-access-key" ( set "OTHERKEY=%~2"    & shift & shift & goto parse )
+if /i "%~1"=="--other-secret-key" ( set "OTHERSECRET=%~2" & shift & shift & goto parse )
 if /i "%~1"=="--help"       ( goto usage )
 echo Unknown argument: %~1
 goto usage
@@ -125,6 +133,44 @@ set "C=type range.txt"
 call "%PXLIB%" :cap
 set "EXP=hello"
 call "%PXLIB%" :eq "GetObject (Range) body"
+
+:: presign: the URL is signed locally; fetch it with curl, from this host, at the endpoint given.
+!AWST! s3 presign s3://%BUCKET%/hello.txt --expires-in 300 > url.txt 2>nul
+set "URL="
+set /p URL=<url.txt
+set "URL=!URL:%EP%=%ENDPOINT%!"
+curl -s "!URL!" > presigned.txt 2>nul
+set "C=type presigned.txt"
+call "%PXLIB%" :cap
+set "EXP=hello pepperx over s3"
+call "%PXLIB%" :eq "Presigned GET returns the object"
+
+:: --- PepperX.Warden: wrong secret, another tenant, expired presign -----------
+if not defined OTHERKEY goto :nowarden
+set "AWS_SECRET_ACCESS_KEY=%SECRETKEY%x"
+!AWSJ! s3api list-objects-v2 --bucket %BUCKET% >nul 2>&1
+if errorlevel 1 ( call "%PXLIB%" :pass "Wrong secret refused" ) else ( call "%PXLIB%" :fail "Wrong secret refused" "the request succeeded" )
+set "AWS_ACCESS_KEY_ID=%OTHERKEY%"
+set "AWS_SECRET_ACCESS_KEY=%OTHERSECRET%"
+!AWSJ! s3api get-object --bucket %BUCKET% --key hello.txt other.txt >nul 2>&1
+if errorlevel 1 ( call "%PXLIB%" :pass "Another tenant cannot read the bucket" ) else ( call "%PXLIB%" :fail "Another tenant cannot read the bucket" "the read succeeded" )
+!AWST! s3api list-buckets --query "Buckets[].Name" > otherbuckets.txt 2>&1
+set "HAYFILE=otherbuckets.txt"
+set "EXP=%BUCKET%"
+call "%PXLIB%" :hasnt "Another tenant does not list the bucket"
+set "AWS_ACCESS_KEY_ID=%ACCESSKEY%"
+set "AWS_SECRET_ACCESS_KEY=%SECRETKEY%"
+!AWST! s3 presign s3://%BUCKET%/hello.txt --expires-in 1 > url.txt 2>nul
+set "URL="
+set /p URL=<url.txt
+set "URL=!URL:%EP%=%ENDPOINT%!"
+timeout /t 3 /nobreak >nul
+curl -s -o nul -w "%%{http_code}" "!URL!" > status.txt 2>nul
+set "C=type status.txt"
+call "%PXLIB%" :cap
+set "EXP=403"
+call "%PXLIB%" :eq "Expired presigned URL refused"
+:nowarden
 
 set "C=!AWST! s3api list-objects-v2 --bucket %BUCKET% --query "join(' ', Contents[].Key)" 2>&1"
 call "%PXLIB%" :cap

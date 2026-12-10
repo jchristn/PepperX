@@ -4,13 +4,17 @@
 #
 # Usage:
 #   AwsCliTest.sh [--endpoint URL] [--access-key KEY] [--secret-key KEY]
-#                 [--region REGION]
+#                 [--region REGION] [--other-access-key KEY --other-secret-key KEY]
 #
 # Arguments (all optional):
 #   --endpoint URL    S3 endpoint.        Default: http://localhost:8001
 #   --access-key KEY  S3 access key.      Default: $PEPPERX_S3_ACCESS_KEY or pepperx
 #   --secret-key KEY  S3 secret key.      Default: $PEPPERX_S3_SECRET_KEY or pepperx
 #   --region REGION   S3 region.          Default: us-west-1
+#   --other-access-key, --other-secret-key
+#                     Through PepperX.Warden: another tenant's credential. Adds
+#                     the Warden checks: a wrong secret, the other tenant's
+#                     credential, and an expired presigned URL are refused.
 #
 # The AWS CLI comes from PEPPERX_CLIENT_AWS, the PATH, or the amazon/aws-cli
 # image pinned in tests/clients.env (see clients-lib.sh). Keys travel in
@@ -26,13 +30,18 @@ ACCESSKEY="${PEPPERX_S3_ACCESS_KEY:-pepperx}"
 SECRETKEY="${PEPPERX_S3_SECRET_KEY:-pepperx}"
 REGION="us-west-1"
 
-usage() { sed -n '2,21p' "$0" | sed 's/^# \{0,1\}//'; exit 2; }
+OTHERKEY=""
+OTHERSECRET=""
+
+usage() { sed -n '2,25p' "$0" | sed 's/^# \{0,1\}//'; exit 2; }
 while [ $# -gt 0 ]; do
   case "$1" in
     --endpoint)   ENDPOINT="${2%/}"; shift 2 ;;
     --access-key) ACCESSKEY="$2"; shift 2 ;;
     --secret-key) SECRETKEY="$2"; shift 2 ;;
     --region)     REGION="$2"; shift 2 ;;
+    --other-access-key) OTHERKEY="$2"; shift 2 ;;
+    --other-secret-key) OTHERSECRET="$2"; shift 2 ;;
     --help|-h)    usage ;;
     *) echo "Unknown argument: $1" >&2; usage ;;
   esac
@@ -99,6 +108,26 @@ cmp -s "$PX_WORK/payload.txt" "$PX_WORK/download.txt"; px_ok "GetObject byte-ide
 OUT="$(awst s3api get-object --bucket "$BUCKET" --key hello.txt --range bytes=0-4 range.txt --query "join(' ', [ContentRange,to_string(ContentLength)])" 2>&1)"
 px_eq "GetObject (Range) headers" "bytes 0-4/$PAYLOAD_LEN 5" "$OUT"
 px_eq "GetObject (Range) body" "hello" "$(cat "$PX_WORK/range.txt" 2>/dev/null)"
+
+# presign: the URL is signed locally; fetch it with curl, from this host, at the endpoint given.
+presign() { awst s3 presign "s3://$BUCKET/hello.txt" --expires-in "$1" 2>/dev/null | sed "s#^$EP#$ENDPOINT#"; }
+URL="$(presign 300)"
+OUT="$(curl -s "$URL" 2>&1)"
+px_eq "Presigned GET returns the object" "hello pepperx over s3" "$OUT"
+
+# --- PepperX.Warden: wrong secret, another tenant, expired presign -----------
+if [ -n "$OTHERKEY" ]; then
+  AWS_SECRET_ACCESS_KEY="${SECRETKEY}x" aws_ s3api list-objects-v2 --bucket "$BUCKET" >/dev/null 2>&1
+  if [ $? -ne 0 ]; then px_pass "Wrong secret refused"; else px_fail "Wrong secret refused" "the request succeeded"; fi
+  AWS_ACCESS_KEY_ID="$OTHERKEY" AWS_SECRET_ACCESS_KEY="$OTHERSECRET" aws_ s3api get-object --bucket "$BUCKET" --key hello.txt other.txt >/dev/null 2>&1
+  if [ $? -ne 0 ]; then px_pass "Another tenant cannot read the bucket"; else px_fail "Another tenant cannot read the bucket" "the read succeeded"; fi
+  OUT="$(AWS_ACCESS_KEY_ID="$OTHERKEY" AWS_SECRET_ACCESS_KEY="$OTHERSECRET" awst s3api list-buckets --query "Buckets[].Name" 2>&1)"
+  px_hasnt "Another tenant does not list the bucket" "$BUCKET" "$OUT"
+  URL="$(presign 1)"
+  sleep 3
+  OUT="$(curl -s -o /dev/null -w '%{http_code}' "$URL" 2>&1)"
+  px_eq "Expired presigned URL refused" "403" "$OUT"
+fi
 
 OUT="$(awst s3api list-objects-v2 --bucket "$BUCKET" --query "join(' ', Contents[].Key)" 2>&1)"
 px_eq "ListObjectsV2 keys" "copy.txt hello.txt second.txt" "$OUT"
