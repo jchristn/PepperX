@@ -6,6 +6,7 @@ namespace Test.Shared.Suites.Warden
     using System.Text;
     using System.Text.Json;
     using System.Threading.Tasks;
+    using PepperX.Warden.Core.Database;
     using PepperX.Warden.Core.Models;
     using PepperX.Warden.Core.Security;
     using PepperX.Warden.Server.DataPlane;
@@ -39,6 +40,7 @@ namespace Test.Shared.Suites.Warden
                     new TestCaseDescriptor(_SuiteId, "Status", p + ": nodes and instances answer the documented shapes with health, drain state, in-flight requests, TCP sessions, and leases", _ => StatusAsync()),
                     new TestCaseDescriptor(_SuiteId, "DrainRouting", p + ": a drained node gets no new data-plane requests and readiness reports degraded; undrain restores both", _ => DrainRoutingAsync()),
                     new TestCaseDescriptor(_SuiteId, "Replicas", p + ": a second replica lists both, applies a drain made on the first, and leaves the list when it stops", _ => ReplicasAsync()),
+                    new TestCaseDescriptor(_SuiteId, "StaleReplicas", p + ": a replica that stops heartbeating is listed as expired, with its version, until StaleAfter, then its rows are removed", _ => StaleReplicasAsync()),
                     new TestCaseDescriptor(_SuiteId, "Permissions", p + ": only system administrators read proxy status or drain; unknown nodes are 404; without a data plane the list is empty and drain is 503", _ => PermissionsAsync())
                 });
         }
@@ -55,6 +57,11 @@ namespace Test.Shared.Suites.Warden
             Check.True(a.StartsWith(ProxyControl.InstanceLeasePrefix, StringComparison.Ordinal) && a.Length <= 64, "heartbeat lease names fit the lease table");
             Check.Equal(a, ProxyControl.InstanceLeaseName("host-0011aabb"), "stable");
             Check.False(String.Equals(a, ProxyControl.InstanceLeaseName("host-0011aabc"), StringComparison.Ordinal), "distinct per replica");
+            string version = ProxyControl.VersionLeaseName("host-0011aabb", "0.2.0-beta.1+abc");
+            Check.True(version.StartsWith(ProxyControl.VersionLeasePrefix, StringComparison.Ordinal) && version.EndsWith(":0.2.0-beta.1+abc", StringComparison.Ordinal), "the version lease carries the version: " + version);
+            Check.False(version.StartsWith(ProxyControl.InstanceLeasePrefix, StringComparison.Ordinal), "a version row is not a heartbeat row");
+            Check.True(ProxyControl.VersionLeaseName("host-0011aabb", "1.0 (x:y)%_").EndsWith(":1.0xy", StringComparison.Ordinal), "only letters, digits, and .+- are kept");
+            Check.Equal(64, ProxyControl.VersionLeaseName("host-0011aabb", new string('9', 100)).Length, "a long version is cut to fit the lease table");
             return Task.CompletedTask;
         }
 
@@ -175,7 +182,6 @@ namespace Test.Shared.Suites.Warden
                             sawB = true;
                             Check.False(instance.GetProperty("self").GetBoolean(), "the other replica is not self");
                             Check.True(instance.GetProperty("alive").GetBoolean(), "the other replica is alive");
-                            Check.False(instance.TryGetProperty("version", out JsonElement version) && version.ValueKind == JsonValueKind.String, "another replica's version is not known");
                         }
 
                         if (Contains(instance.GetProperty("leases"), "maintenance")) maintenance++;
@@ -184,6 +190,22 @@ namespace Test.Shared.Suites.Warden
                     Check.True(sawB, "the first replica lists the second: " + listed);
                     Check.Equal(1, selfCount, "one self");
                     Check.Equal(1, maintenance, "exactly one replica holds the maintenance lease: " + listed);
+
+                    // Every replica publishes its version with its heartbeat, so each lists the other's version, and
+                    // the two lists differ only in which row is self.
+                    string expectedVersion = PepperX.Warden.Core.Constants.ProductVersion;
+                    Dictionary<string, string?> fromA = await WaitVersionsAsync(a, 2).ConfigureAwait(false);
+                    Dictionary<string, string?> fromB = await WaitVersionsAsync(b, 2).ConfigureAwait(false);
+                    foreach (WardenManagementFixture replica in new WardenManagementFixture[] { a, b })
+                    {
+                        string id = replica.Server.Proxy!.InstanceId;
+                        Check.True(fromA.ContainsKey(id) && fromB.ContainsKey(id), "both replicas list " + id);
+                        Check.Equal(expectedVersion, fromA[id], "the first replica knows the version of " + id);
+                        Check.Equal(expectedVersion, fromB[id], "the second replica knows the version of " + id);
+                    }
+
+                    ManagementAnswer bNodes = await b.ExpectAsync(HttpMethod.Get, "/v1.0/proxy/nodes", b.AdminKeyHeaders, null, 200, "nodes on the second replica").ConfigureAwait(false);
+                    Check.Equal(b.Server.Proxy!.InstanceId, bNodes.Json.GetProperty("objects")[0].GetProperty("reportedBy").GetString(), "a node names the replica that answered, which every replica lists");
 
                     await a.ExpectAsync(HttpMethod.Post, "/v1.0/proxy/nodes/127.0.0.1/drain", a.AdminKeyHeaders, null, 200, "drain on the first replica").ConfigureAwait(false);
                     Check.True(await WaitDrainingAsync(b, true).ConfigureAwait(false), "the second replica applies the drain on its own data plane");
@@ -200,10 +222,54 @@ namespace Test.Shared.Suites.Warden
 
                     Lease? draining = await a.Server.Database!.Leases.ReadAsync(ProxyControl.DrainingLeasePrefix + ProxyControl.InstanceLeaseName(b.Server.Proxy!.InstanceId).Substring(ProxyControl.InstanceLeasePrefix.Length)).ConfigureAwait(false);
                     Check.True(draining != null && draining.Holder == b.Server.Proxy.InstanceId, "the stopping replica recorded its drain");
+                    Check.True(await a.Server.Database.Leases.ReadAsync(ProxyControl.VersionLeaseName(b.Server.Proxy.InstanceId, expectedVersion)).ConfigureAwait(false) == null, "a replica that stops gracefully releases its version row");
                 }
                 finally
                 {
                     if (!bStopped) await b.StopKeepingStateAsync().ConfigureAwait(false);
+                }
+            }
+        }
+
+        private static async Task StaleReplicasAsync()
+        {
+            await using (WardenManagementFixture f = await StartAsync(null).ConfigureAwait(false))
+            {
+                Check.Equal(TimeSpan.FromSeconds(60), ProxyControl.StaleAfter, "expired replicas leave the list a minute after their heartbeat expires");
+                DateTime now = DateTime.UtcNow;
+                string expired = "recreated-host-0000aaaa";
+                string gone = "recreated-host-0000bbbb";
+                DatabaseDriverBase database = f.Server.Database!;
+
+                // A replica killed 40 seconds ago: its 30-second heartbeat expired 10 seconds ago.
+                DateTime expiredBeat = now.AddSeconds(-40);
+                Check.True(await database.Leases.TryAcquireAsync(ProxyControl.InstanceLeaseName(expired), expired, expiredBeat, expiredBeat.AddSeconds(30)).ConfigureAwait(false), "expired heartbeat row");
+                Check.True(await database.Leases.TryAcquireAsync(ProxyControl.VersionLeaseName(expired, "0.1.9"), expired, expiredBeat, expiredBeat.AddSeconds(30)).ConfigureAwait(false), "expired version row");
+
+                // A replica killed two minutes ago: past StaleAfter.
+                DateTime goneBeat = now.AddMinutes(-2);
+                Check.True(await database.Leases.TryAcquireAsync(ProxyControl.InstanceLeaseName(gone), gone, goneBeat, goneBeat.AddSeconds(30)).ConfigureAwait(false), "stale heartbeat row");
+                Check.True(await database.Leases.TryAcquireAsync(ProxyControl.VersionLeaseName(gone, "0.1.9"), gone, goneBeat, goneBeat.AddSeconds(30)).ConfigureAwait(false), "stale version row");
+                Check.True(await database.Leases.TryAcquireAsync(ProxyControl.DrainingLeasePrefix + ProxyControl.InstanceLeaseName(gone).Substring(ProxyControl.InstanceLeasePrefix.Length), gone, goneBeat, goneBeat.AddSeconds(30)).ConfigureAwait(false), "stale shutdown row");
+
+                ManagementAnswer listed = await f.ExpectAsync(HttpMethod.Get, "/v1.0/proxy/instances", f.AdminKeyHeaders, null, 200, "instances").ConfigureAwait(false);
+                bool sawExpired = false;
+                foreach (JsonElement instance in listed.Json.GetProperty("objects").EnumerateArray())
+                {
+                    string? id = instance.GetProperty("id").GetString();
+                    Check.False(id == gone, "a replica expired longer than StaleAfter ago is not listed: " + listed);
+                    if (id != expired) continue;
+                    sawExpired = true;
+                    Check.False(instance.GetProperty("alive").GetBoolean(), "an expired replica is not alive");
+                    Check.False(instance.GetProperty("self").GetBoolean(), "an expired replica is not self");
+                    Check.Equal("0.1.9", instance.GetProperty("version").GetString(), "an expired replica still shows the version it ran");
+                    Check.Equal(0, instance.GetProperty("leases").GetArrayLength(), "the version row is not a singleton lease");
+                }
+
+                Check.True(sawExpired, "a replica expired within StaleAfter is listed: " + listed);
+                foreach (Lease lease in await database.Leases.ListAsync(String.Empty).ConfigureAwait(false))
+                {
+                    Check.False(lease.Holder == gone, "every row of the stale replica is removed: " + lease.Name);
                 }
             }
         }
@@ -317,6 +383,27 @@ namespace Test.Shared.Suites.Warden
                 }
 
                 if ((alive >= count && maintenance == 1) || DateTime.UtcNow > deadline) return answer;
+                await Task.Delay(200).ConfigureAwait(false);
+            }
+        }
+
+        private static async Task<Dictionary<string, string?>> WaitVersionsAsync(WardenManagementFixture f, int count)
+        {
+            DateTime deadline = DateTime.UtcNow.AddSeconds(30);
+            while (true)
+            {
+                ManagementAnswer answer = await f.ExpectAsync(HttpMethod.Get, "/v1.0/proxy/instances", f.AdminKeyHeaders, null, 200, "instances listed").ConfigureAwait(false);
+                Dictionary<string, string?> versions = new Dictionary<string, string?>(StringComparer.Ordinal);
+                int known = 0;
+                foreach (JsonElement instance in answer.Json.GetProperty("objects").EnumerateArray())
+                {
+                    JsonElement version;
+                    string? value = instance.TryGetProperty("version", out version) && version.ValueKind == JsonValueKind.String ? version.GetString() : null;
+                    versions[instance.GetProperty("id").GetString()!] = value;
+                    if (value != null) known++;
+                }
+
+                if (known >= count || DateTime.UtcNow > deadline) return versions;
                 await Task.Delay(200).ConfigureAwait(false);
             }
         }

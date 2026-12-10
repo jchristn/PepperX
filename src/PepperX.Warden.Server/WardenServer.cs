@@ -345,6 +345,7 @@ namespace PepperX.Warden.Server
             Leases = new LeaseKeeper(Database);
             Leases.Track(MaintenanceLease);
             Leases.Track(ProxyControl.InstanceLeaseName(Leases.HolderId));
+            Leases.Track(ProxyControl.VersionLeaseName(Leases.HolderId, PepperX.Warden.Core.Constants.ProductVersion));
             Proxy = new ProxyControl(Database, Leases.HolderId, () => DataPlane, () => _Settings, Readiness, SharedStore, _Logging);
             Readiness.Add(Proxy);
 

@@ -1430,9 +1430,16 @@ Every replica renews a heartbeat lease every 10 seconds, and the list is read fr
 }
 ```
 
-`self` marks the replica that answered, and only that one reports a `version`. `alive` holds until the heartbeat
-expires. `draining` means the replica is shutting down; a drain made on the edge Switchboard is not visible to Warden.
-`leases` lists the singleton jobs the replica holds right now.
+`self` marks the replica that answered this request. Behind a load balancer, the node list and this list can be
+answered by different replicas, so a client that shows both should mark the replica named by a node's `reportedBy`
+rather than trust `self` (the Warden dashboard does). Every replica publishes its `version` with its heartbeat, so the
+list carries every replica's version; it is null only for a replica running a build that does not publish it.
+
+`alive` holds until the heartbeat expires, 30 seconds after the last renewal. A replica that stops without shutting
+down (killed, or its container recreated, which gives it a new ID because the ID is the host name plus a random
+suffix) stays listed with `alive` false for 60 more seconds and is then removed, with its version and shutdown rows;
+one that shuts down gracefully leaves the list at once. `draining` means the replica is shutting down; a drain made on
+the edge Switchboard is not visible to Warden. `leases` lists the singleton jobs the replica holds right now.
 
 ### Drain and undrain
 

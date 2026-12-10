@@ -5,6 +5,11 @@
  *
  * Node health, drain state, and the drain deadline are shared (a drain is recorded in the database and every replica
  * applies it), but the in-flight counts are the answering replica's own, so the page names that replica.
+ *
+ * The node list and the replica list are two requests, and behind the edge each can be answered by a different
+ * replica, so the instances' own `self` flag can name another replica than the one whose counts are shown. The page
+ * therefore takes the answering replica from one response (see `answeredBy`) and uses it for both the banner and the
+ * "This replica" mark.
  */
 
 import React, { useCallback, useEffect, useRef, useState } from 'react';
@@ -41,7 +46,22 @@ export function nodeState(node) {
   return 'inRotation';
 }
 
-const STATE_TONES = { inRotation: 'success', draining: 'warning', drainPending: 'warning', leaving: 'warning', notResolving: 'neutral' };
+/**
+ * The replica the page names, for both the banner and the "This replica" mark: the replica that answered the node
+ * list (its `reportedBy`, since the in-flight counts are its own), or, with no nodes, the replica that answered the
+ * replica list (its `self` row). Never mixes the two responses, so the banner and the mark always agree.
+ *
+ * @param {import('../../api/wardenApi.js').ProxyNode[]} nodes
+ * @param {import('../../api/wardenApi.js').WardenInstance[]} instances
+ * @returns {string|null}
+ */
+export function answeredBy(nodes, instances) {
+  const fromNodes = (nodes || []).find((node) => node.reportedBy)?.reportedBy;
+  if (fromNodes) return fromNodes;
+  return (instances || []).find((instance) => instance.self)?.id || null;
+}
+
+const STATE_TONES ={ inRotation: 'success', draining: 'warning', drainPending: 'warning', leaving: 'warning', notResolving: 'neutral' };
 
 /** The ID the drain routes take: the node's address. */
 const nodeKey = (node) => node?.id || node?.hostname || '';
@@ -174,6 +194,8 @@ export default function ProxyView() {
     { key: 'webSocketConnections', label: t('warden.pages.proxy.columns.webSockets'), align: 'right', render: (node) => <Count value={node.webSocketConnections} /> },
   ];
 
+  const reporter = answeredBy(nodes.items, instances.items);
+
   const instanceColumns = [
     {
       key: 'id',
@@ -181,7 +203,11 @@ export default function ProxyView() {
       render: (instance) => (
         <span className="row warden-nowrap">
           <span className="mono">{instance.id}</span>
-          {instance.self ? <Badge tone="info">{t('warden.pages.proxy.self')}</Badge> : null}
+          {reporter && instance.id === reporter ? (
+            <Badge tone="info" title={t('warden.pages.proxy.selfHelp')}>
+              {t('warden.pages.proxy.self')}
+            </Badge>
+          ) : null}
           <button
             type="button"
             className="button-icon"
@@ -248,7 +274,6 @@ export default function ProxyView() {
     { key: 'tcpConnections', label: t('warden.pages.proxy.columns.tcp'), align: 'right', render: (surface) => <Count value={surface.tcpConnections} /> },
   ];
 
-  const reporter = nodes.items.find((node) => node.reportedBy)?.reportedBy || instances.items.find((instance) => instance.self)?.id || null;
 
   const confirmDrain = async () => {
     const target = drain;

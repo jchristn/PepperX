@@ -53,6 +53,13 @@ namespace PepperX.Warden.Server.DataPlane
         public const string DrainingLeasePrefix = "instance-draining:";
 
         /// <summary>
+        /// Name prefix of the lease that publishes a replica's version, renewed with its heartbeat. The name is the
+        /// prefix, the hash of the holder ID, a colon, and the version (see <see cref="VersionLeaseName"/>), so every
+        /// replica can list every other replica's version from the shared database.
+        /// </summary>
+        public const string VersionLeasePrefix = "instance-version:";
+
+        /// <summary>
         /// The shared store channel that tells replicas to apply drain changes at once.
         /// </summary>
         public const string Channel = "wx.proxy";
@@ -63,9 +70,12 @@ namespace PepperX.Warden.Server.DataPlane
         public const int WebSocketCloseCode = 1001;
 
         /// <summary>
-        /// How long after its heartbeat expires a replica is still listed (as not alive) before its row is removed.
+        /// How long after its heartbeat expires a replica is still listed (as not alive) before its rows are removed.
+        /// A replica renews its heartbeat every 10 seconds for 30 seconds, so one that stops without shutting down
+        /// (killed, or its container recreated under a new host name) is listed as expired 30 seconds after its last
+        /// heartbeat and leaves the list 60 seconds after that. One that shuts down gracefully leaves at once.
         /// </summary>
-        public static readonly TimeSpan StaleAfter = TimeSpan.FromMinutes(10);
+        public static readonly TimeSpan StaleAfter = TimeSpan.FromSeconds(60);
 
         /// <summary>
         /// Whether this replica starts a data plane. While it is expected but not running yet (the management API
@@ -146,6 +156,28 @@ namespace PepperX.Warden.Server.DataPlane
         {
             ArgumentException.ThrowIfNullOrEmpty(holderId);
             return InstanceLeasePrefix + Hash(holderId);
+        }
+
+        /// <summary>
+        /// The lease name that publishes a replica's version: <see cref="VersionLeasePrefix"/>, a short hash of the
+        /// holder ID, a colon, and the version, keeping only letters, digits, and <c>.+-</c> and cut to fit the
+        /// 64-character lease name.
+        /// </summary>
+        /// <param name="holderId">Holder ID.</param>
+        /// <param name="version">Version, such as <c>0.2.0</c>.</param>
+        /// <returns>The lease name.</returns>
+        public static string VersionLeaseName(string holderId, string version)
+        {
+            ArgumentException.ThrowIfNullOrEmpty(holderId);
+            ArgumentException.ThrowIfNullOrEmpty(version);
+            StringBuilder name = new StringBuilder(VersionLeasePrefix + Hash(holderId) + ":");
+            foreach (char c in version)
+            {
+                if (name.Length >= 64) break;
+                if (Char.IsAsciiLetterOrDigit(c) || c == '.' || c == '+' || c == '-') name.Append(c);
+            }
+
+            return name.ToString();
         }
 
         /// <summary>
@@ -304,8 +336,9 @@ namespace PepperX.Warden.Server.DataPlane
         }
 
         /// <summary>
-        /// The Warden replicas: every heartbeat row, alive or expired within <see cref="StaleAfter"/>, with the
-        /// singleton leases each holds. Rows expired longer ago are removed.
+        /// The Warden replicas: every heartbeat row, alive or expired within <see cref="StaleAfter"/>, with the version
+        /// each publishes and the singleton leases each holds. A replica's heartbeat, version, and shutdown rows
+        /// expired longer ago are removed. <see cref="WardenInstance.Self"/> marks the replica that answered.
         /// </summary>
         /// <param name="token">Cancellation token.</param>
         /// <returns>The replicas, ordered by ID. Never null; always includes this replica.</returns>
@@ -316,12 +349,14 @@ namespace PepperX.Warden.Server.DataPlane
             SortedDictionary<string, WardenInstance> instances = new SortedDictionary<string, WardenInstance>(StringComparer.Ordinal);
             foreach (Lease lease in leases)
             {
+                if (!IsReplicaRow(lease.Name) || lease.ExpiresUtc >= now - StaleAfter) continue;
+                await _Database.Leases.ReleaseAsync(lease.Name, lease.Holder, token).ConfigureAwait(false);
+            }
+
+            foreach (Lease lease in leases)
+            {
                 if (!lease.Name.StartsWith(InstanceLeasePrefix, StringComparison.Ordinal)) continue;
-                if (lease.ExpiresUtc < now - StaleAfter)
-                {
-                    await _Database.Leases.ReleaseAsync(lease.Name, lease.Holder, token).ConfigureAwait(false);
-                    continue;
-                }
+                if (lease.ExpiresUtc < now - StaleAfter) continue;
 
                 WardenInstance instance = new WardenInstance();
                 instance.Id = lease.Holder;
@@ -349,10 +384,17 @@ namespace PepperX.Warden.Server.DataPlane
 
             foreach (Lease lease in leases)
             {
-                if (lease.ExpiresUtc <= now) continue;
                 if (lease.Name.StartsWith(InstanceLeasePrefix, StringComparison.Ordinal) || lease.Name.StartsWith(DrainLeasePrefix, StringComparison.Ordinal)) continue;
                 WardenInstance? holder;
                 if (!instances.TryGetValue(lease.Holder, out holder)) continue;
+                if (lease.Name.StartsWith(VersionLeasePrefix, StringComparison.Ordinal))
+                {
+                    // Read even after it expires, so a replica listed as expired still shows the version it ran.
+                    if (holder.Version == null) holder.Version = VersionOf(lease.Name);
+                    continue;
+                }
+
+                if (lease.ExpiresUtc <= now) continue;
                 if (lease.Name.StartsWith(DrainingLeasePrefix, StringComparison.Ordinal)) holder.Draining = true;
                 else holder.Leases.Add(lease.Name);
             }
@@ -605,6 +647,20 @@ namespace PepperX.Warden.Server.DataPlane
                     _Logging.Warn(_Header + "drain sync failed: " + e.Message);
                 }
             }, CancellationToken.None);
+        }
+
+        private static bool IsReplicaRow(string name)
+        {
+            return name.StartsWith(InstanceLeasePrefix, StringComparison.Ordinal)
+                || name.StartsWith(VersionLeasePrefix, StringComparison.Ordinal)
+                || name.StartsWith(DrainingLeasePrefix, StringComparison.Ordinal);
+        }
+
+        private static string? VersionOf(string versionLeaseName)
+        {
+            int colon = versionLeaseName.IndexOf(':', VersionLeasePrefix.Length);
+            if (colon < 0 || colon == versionLeaseName.Length - 1) return null;
+            return versionLeaseName.Substring(colon + 1);
         }
 
         private static string HostOf(string holderId)

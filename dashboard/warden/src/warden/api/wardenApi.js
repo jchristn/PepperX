@@ -417,8 +417,9 @@ import { listAll, toEnumerationQuery, toPage } from './enumeration.js';
  *   lease each renews in the shared database.
  * @property {string} id The lease holder ID (host name plus a random suffix).
  * @property {string} hostname
- * @property {string|null} version Known only for the replica that answered.
- * @property {boolean} self The replica that answered.
+ * @property {string|null} version Published by every replica with its heartbeat; null only for a build that does not.
+ * @property {boolean} self The replica that answered this request, which behind the edge may not be the one that
+ *   answered the node list: the Proxy page marks the node list's `reportedBy` instead.
  * @property {boolean} alive The heartbeat lease has not expired.
  * @property {boolean} draining The replica is shutting down (not ready, finishing its work). Not a node drain.
  * @property {string|null} startedUtc
