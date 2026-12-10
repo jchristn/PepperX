@@ -899,7 +899,9 @@
   },
   "nodePages": {
     "answeredBy": "{{name}} {{version}} in {{mode}} mode, through the Warden data plane at {{url}}.",
-    "clientsNote": "The listeners below are the node's own, as the node reports them. In a Warden deployment nodes publish no port: clients connect to Warden's data plane ports instead and sign in with a Warden credential (an access key and secret, or a session token). The REST examples already use Warden's data plane."
+    "clientsNote": "The listeners below are the node's own, as the node reports them. In a Warden deployment nodes publish no port: clients connect to Warden's data plane ports instead and sign in with a Warden credential (an access key and secret, or a session token). The REST examples already use Warden's data plane.",
+    "settingsNote": "These are the PepperX node's settings, read and saved through the admin routes Warden forwards to system administrators. A change takes effect when the node restarts. Warden's own settings are elsewhere:",
+    "wardenSettingsLink": "Warden settings"
   },
   "capacity": {
     "nodeNote": "These figures are the whole node's, across every tenant, and name containers by their backend (wx-) names. The Tenant view shows what Warden counts for the tenant chosen in the topbar.",

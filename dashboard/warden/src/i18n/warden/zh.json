@@ -899,7 +899,9 @@
   },
   "nodePages": {
     "answeredBy": "{{name}} {{version}}，{{mode}} 模式，经由 {{url}} 上的 Warden 数据平面。",
-    "clientsNote": "下面的监听器是节点自己报告的。在 Warden 部署中节点不公开任何端口：客户端改为连接 Warden 的数据平面端口，并使用 Warden 凭据（访问密钥和密钥，或会话令牌）登录。REST 示例已经使用 Warden 的数据平面。"
+    "clientsNote": "下面的监听器是节点自己报告的。在 Warden 部署中节点不公开任何端口：客户端改为连接 Warden 的数据平面端口，并使用 Warden 凭据（访问密钥和密钥，或会话令牌）登录。REST 示例已经使用 Warden 的数据平面。",
+    "settingsNote": "这些是 PepperX 节点的设置，通过 Warden 转发给系统管理员的管理路由读取和保存。更改在节点重启后生效。Warden 自身的设置在别处：",
+    "wardenSettingsLink": "Warden 设置"
   },
   "capacity": {
     "nodeNote": "这些数据是整个节点、所有租户的数据，容器以后端名称（wx-）显示。“租户”视图显示 Warden 为顶栏中所选租户统计的数据。",

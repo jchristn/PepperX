@@ -102,7 +102,7 @@ export const NAV_GROUPS = [
     items: [
       { id: 'proxy', path: 'proxy', Icon: ProxyIcon, requires: GLOBAL_ADMIN, status: 'built' },
       { id: 'settings', path: 'settings', Icon: SettingsIcon, requires: GLOBAL_ADMIN, status: 'built' },
-      { id: 'nodeSettings', path: 'node-settings', Icon: SettingsIcon, requires: GLOBAL_ADMIN, status: 'later', planItem: 'W16.6' },
+      { id: 'nodeSettings', path: 'node-settings', Icon: SettingsIcon, requires: GLOBAL_ADMIN, status: 'built' },
       { id: 'server', path: 'server', Icon: ServerIcon, requires: 'any', status: 'built' },
     ],
   },

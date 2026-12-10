@@ -36,6 +36,7 @@ import AnalyticsPage from './warden/views/dataPlane/AnalyticsPage.jsx';
 import BackupsPage from './warden/views/dataPlane/BackupsPage.jsx';
 import CapacityPage from './warden/views/dataPlane/CapacityPage.jsx';
 import ClientsPage from './warden/views/dataPlane/ClientsPage.jsx';
+import NodeSettingsPage from './warden/views/dataPlane/NodeSettingsPage.jsx';
 import {
   AccountsView,
   AdministratorsView,
@@ -86,6 +87,7 @@ export const PAGES = {
   explorer: ApiExplorerView,
   proxy: ProxyView,
   settings: SettingsView,
+  nodeSettings: NodeSettingsPage,
   server: ServerInfoView,
 };
 
