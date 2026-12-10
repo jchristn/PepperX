@@ -21,6 +21,8 @@ import {
   seriesTimes,
   timeTable,
   useBreakdown,
+  useContainerScope,
+  useNotPerContainer,
   useProtocolLabel,
   useSelectBucket,
   useSeries,
@@ -32,7 +34,10 @@ export default function ErrorsPanel() {
   const formatters = useFormatters();
   const { catalog, params, setFilter } = useAnalytics();
   const protocolLabel = useProtocolLabel();
-  const [hide404, setHide404] = useState(false);
+  const [hide404Choice, setHide404] = useState(false);
+  // Status codes are not kept per container, so with a container scope the 404 toggle has nothing to act on.
+  const scoped = useContainerScope();
+  const hide404 = hide404Choice && !scoped;
 
   // `excludeStatus=404` is applied by the server before aggregation, so chart, tiles, and table agree.
   const errors = useSeries('errors', hide404 ? { excludeStatus: '404' } : {});
@@ -42,6 +47,9 @@ export default function ErrorsPanel() {
   // Error kinds exist for RESP (error prefixes) and S3 (error codes); the toolbar's filters apply.
   const kindsApply = !params.protocol || params.protocol.split(',').some((protocol) => protocol === 'Resp' || protocol === 'S3');
   const errorKinds = useBreakdown({ groupBy: 'errorKind', limit: 50 });
+  const byApiScope = useNotPerContainer(byApi);
+  const statusCodesScope = useNotPerContainer(statusCodes);
+  const errorKindsScope = useNotPerContainer(errorKinds);
 
   const { times, openIndex } = seriesTimes(errors.data);
   const select = useSelectBucket(times);
@@ -107,10 +115,12 @@ export default function ErrorsPanel() {
         summary={summary}
         state={frameState(errors, catalog, noRequests)}
         actions={
-          <label className="checkbox-inline">
-            <input type="checkbox" checked={hide404} onChange={(event) => setHide404(event.target.checked)} />
-            {t('analytics.filters.hide404')}
-          </label>
+          scoped ? null : (
+            <label className="checkbox-inline">
+              <input type="checkbox" checked={hide404} onChange={(event) => setHide404(event.target.checked)} />
+              {t('analytics.filters.hide404')}
+            </label>
+          )
         }
         table={timeTable(times, [...series, { key: 'rate', label: rateLine.label, values: rateLine.values, format: rateLine.format, unit: 'ratio' }], formatters.number, t, formatters)}
       >
@@ -135,12 +145,12 @@ export default function ErrorsPanel() {
             attached
           />
         </ChartFrame>
-        <ChartFrame title={t('analytics.charts.statusCodes')} state={frameState(statusCodes, catalog, (data) => !data.Rows?.length)}>
+        <ChartFrame title={t('analytics.charts.statusCodes')} state={frameState(statusCodes, catalog, (data) => !data.Rows?.length)} {...statusCodesScope}>
           <DataTable columns={valueColumns(t('analytics.columns.statusCode'), true, codeTotal)} items={codeRows} rowId={(row) => row.Value} attached />
         </ChartFrame>
       </PanelGrid>
 
-      <ChartFrame title={t('analytics.charts.errorsByApi')} help={t('analytics.charts.rowSetsOperation')} state={frameState(byApi, catalog, (data) => !data.Rows?.length)}>
+      <ChartFrame title={t('analytics.charts.errorsByApi')} help={t('analytics.charts.rowSetsOperation')} state={frameState(byApi, catalog, (data) => !data.Rows?.length)} {...byApiScope}>
         <DataTable
           columns={errorColumns({ key: 'Operation', label: t('analytics.columns.api'), render: (row) => <span className="mono">{row.Operation}</span> })}
           items={byApi.data?.Rows ?? []}
@@ -154,8 +164,8 @@ export default function ErrorsPanel() {
         title={t('analytics.charts.respErrorKinds')}
         help={t('analytics.charts.respErrorKindsHelp')}
         state={frameState(errorKinds, catalog, (data) => !data.Rows?.length)}
-        notApplicable={!kindsApply}
-        notApplicableMessage={t('analytics.empty.kindsFiltered')}
+        notApplicable={!kindsApply || errorKindsScope.notApplicable}
+        notApplicableMessage={kindsApply ? errorKindsScope.notApplicableMessage : t('analytics.empty.kindsFiltered')}
       >
         <DataTable columns={valueColumns(t('analytics.columns.errorKind'), false, (errorKinds.data?.Rows ?? []).reduce((total, row) => total + row.Count, 0))} items={errorKinds.data?.Rows ?? []} rowId={(row) => row.Value} attached />
       </ChartFrame>

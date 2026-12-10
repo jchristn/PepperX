@@ -313,6 +313,13 @@ All notable changes to PepperX are documented here. The format follows
   `client`, or `errorKind` is a `400` instead of an answer counted across the whole node.
 - **Dashboard analytics charts** show "Not available for your role" (an empty state, no retry) when the server
   answers `403`, instead of the error banner "The request is not permitted." Both dashboards.
+- **Analytics charts the node cannot narrow to containers** no longer answer `400`. With a tenant selected in the
+  Warden dashboard (Warden sends the node the tenant's containers on every query), or with the container filter in
+  the PepperX dashboard, the RESP command families, the "by API" tables (throughput, latency, errors), the request
+  and response size histograms, a first-byte latency histogram, the status code, error kind, and client tables, and
+  the "hide 404" toggle asked for figures the node keeps for the whole node only, and the node refused them
+  ("Container rollups are kept per protocol..."). Those charts now say "Not kept per container" without asking the
+  node, and every other chart on the tab loads. Both dashboards.
 
 ## [0.2.0] - 2026-12-07
 

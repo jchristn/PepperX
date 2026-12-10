@@ -10,8 +10,9 @@
  * - a system administrator sees every view: the per-container ones for the tenant chosen in the topbar, the
  *   node-wide ones for the whole node.
  *
- * The node keeps per-container rollups per protocol only, so a chart that groups by operation or status answers the
- * node's `400`; the chart shows that message, and the note above the page says why.
+ * The node keeps per-container rollups per protocol only, so a chart that groups by operation, status, client, or error
+ * kind, or needs a size or first-byte histogram, cannot be narrowed to the tenant. The copied panels see the client's
+ * `tenantScoped` and show such a chart as "not kept per container" without asking the node (which would answer 400).
  */
 
 import React, { useMemo } from 'react';

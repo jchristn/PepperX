@@ -7,28 +7,72 @@
 import React from 'react';
 import { useTranslation } from 'react-i18next';
 
+import { useApp } from '@context/AppContext.jsx';
 import useFormatters from '@hooks/useFormatters.js';
 import { Metric } from '@components/PageHeader.jsx';
 import { useAnalytics, useAnalyticsData } from '@components/analytics/AnalyticsContext.jsx';
 import { bucketMinutesOf, gaugeBucketSum, gaugeValue, seriesName, styleForSeries } from '@utils/analytics.js';
 
+/**
+ * Groupings the node keeps for the whole node only: its per-container rollups hold counts, bytes, and
+ * total time per protocol, not per operation, status, client, or error kind (docs/ANALYTICS.md).
+ */
+export const NODE_ONLY_GROUPS = new Set(['operation', 'commandFamily', 'statusClass', 'statusCode', 'client', 'errorKind']);
+
+/**
+ * Whether every analytics query is narrowed to containers: the toolbar's container filter is set, or
+ * the client is scoped to a tenant (Warden sends the node the tenant's containers on every query).
+ */
+export function useContainerScope() {
+  const { params } = useAnalytics();
+  const { client } = useApp();
+  return Boolean(params.container) || Boolean(client?.tenantScoped);
+}
+
+/**
+ * Whether a series, breakdown, or histogram request needs figures the node does not keep per container:
+ * a node-only grouping, `excludeStatus`, a histogram measure other than `total`, or the operation filter.
+ * The node refuses those combinations with a container filter (400).
+ */
+export function needsNodeWide(request) {
+  if (request.groupBy && NODE_ONLY_GROUPS.has(request.groupBy)) return true;
+  if (request.excludeStatus) return true;
+  if (request.measure && request.measure !== 'total') return true;
+  return Boolean(request.operation);
+}
+
+/**
+ * Load a per-container view unless the container scope makes it unanswerable; then nothing is sent and
+ * the result carries `notPerContainer`, which the chart shows as "not applicable" with the reason.
+ */
+function useScopedView(view, request) {
+  const scoped = useContainerScope();
+  const skip = scoped && needsNodeWide(request);
+  const result = useAnalyticsData((client) => (skip ? Promise.resolve(null) : client[view](request)), [view, request, skip]);
+  return { ...result, notPerContainer: skip };
+}
+
 /** `GET /series` for the toolbar's window and filters. */
 export function useSeries(metric, extra = {}) {
   const { query } = useAnalytics();
-  const request = query({ metric, ...extra });
-  return useAnalyticsData((client) => client.analyticsSeries(request), ['series', request]);
+  return useScopedView('analyticsSeries', query({ metric, ...extra }));
 }
 
 export function useBreakdown(extra = {}) {
   const { query } = useAnalytics();
-  const request = query(extra);
-  return useAnalyticsData((client) => client.analyticsBreakdown(request), ['breakdown', request]);
+  return useScopedView('analyticsBreakdown', query(extra));
 }
 
 export function useHistogram(measure, extra = {}) {
   const { query } = useAnalytics();
-  const request = query({ measure, ...extra });
-  return useAnalyticsData((client) => client.analyticsHistogram(request), ['histogram', request]);
+  return useScopedView('analyticsHistogram', query({ measure, ...extra }));
+}
+
+/** ChartFrame props for a chart whose figures are not kept per container (see `useScopedView`). */
+export function useNotPerContainer(...results) {
+  const { t } = useTranslation();
+  const notApplicable = results.some((result) => result?.notPerContainer);
+  return { notApplicable, notApplicableMessage: notApplicable ? t('analytics.empty.notPerContainer') : null };
 }
 
 /** Gauges with a container dimension (M25.5): the only ones the container filter narrows. */

@@ -27,6 +27,7 @@ import {
   useHistogram,
   useProtocolLabel,
   useSelectBucket,
+  useNotPerContainer,
   useSeries,
   useWindowText,
 } from './panelKit.jsx';
@@ -43,6 +44,9 @@ export default function ThroughputPanel() {
   const requestSizes = useHistogram('requestBytes');
   const responseSizes = useHistogram('responseBytes');
   const byApi = useBreakdown({ groupBy: 'operation', orderBy: 'bytes', limit: 25 });
+  const byApiScope = useNotPerContainer(byApi);
+  const requestSizesScope = useNotPerContainer(requestSizes);
+  const responseSizesScope = useNotPerContainer(responseSizes);
 
   const { times, openIndex } = seriesTimes(throughput.data);
   const select = useSelectBucket(times);
@@ -89,8 +93,9 @@ export default function ThroughputPanel() {
     },
   ];
 
-  const histogramFrame = (result, key) => (
+  const histogramFrame = (result, key, scope) => (
     <ChartFrame
+      {...scope}
       title={t(`analytics.charts.${key}`)}
       help={t('analytics.charts.distributionHelp')}
       state={frameState(result, catalog, (data) => !data.Bins?.length)}
@@ -151,11 +156,11 @@ export default function ThroughputPanel() {
       </ChartFrame>
 
       <PanelGrid>
-        {histogramFrame(requestSizes, 'requestSizes')}
-        {histogramFrame(responseSizes, 'responseSizes')}
+        {histogramFrame(requestSizes, 'requestSizes', requestSizesScope)}
+        {histogramFrame(responseSizes, 'responseSizes', responseSizesScope)}
       </PanelGrid>
 
-      <ChartFrame title={t('analytics.charts.payloadsByApi')} help={t('analytics.charts.payloadsByApiHelp')} state={frameState(byApi, catalog, (data) => !data.Rows?.length)}>
+      <ChartFrame title={t('analytics.charts.payloadsByApi')} help={t('analytics.charts.payloadsByApiHelp')} state={frameState(byApi, catalog, (data) => !data.Rows?.length)} {...byApiScope}>
         <DataTable
           columns={sizeColumns}
           items={byApi.data?.Rows ?? []}

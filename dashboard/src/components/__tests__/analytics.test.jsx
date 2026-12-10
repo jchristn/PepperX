@@ -523,6 +523,18 @@ describe('availability', () => {
     }
   });
 
+  it('with the container filter, charts the node keeps for the whole node only say so and send nothing', async () => {
+    const nodeOnly = /groupBy=(operation|commandFamily|statusClass|statusCode|client|errorKind)|excludeStatus=|measure=(ttfb|requestBytes|responseBytes)/;
+    for (const tab of ['protocols', 'throughput', 'latency', 'errors', 'hotspots']) {
+      const view = renderApp(`/analytics/${tab}?container=orders`);
+      expect((await screen.findAllByText(/Not kept per container/)).length).toBeGreaterThan(0);
+      const sent = view.fetchMock.mock.calls.map(([url]) => String(url)).filter((url) => /\/analytics\/(series|breakdown|histogram)/.test(url));
+      expect(sent.length).toBeGreaterThan(0);
+      for (const url of sent) expect(url, `${tab}: ${url}`).not.toMatch(nodeOnly);
+      view.unmount();
+    }
+  });
+
   it('says analytics is off when the catalog reports Enabled false and nothing is stored', async () => {
     renderApp('/analytics/protocols', { scenario: 'disabled' });
     expect(await screen.findByText(/Analytics recording is off/)).toBeInTheDocument();
