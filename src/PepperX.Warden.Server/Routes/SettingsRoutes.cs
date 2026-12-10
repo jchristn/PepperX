@@ -172,20 +172,26 @@ namespace PepperX.Warden.Server.Routes
                 current.Shutdown = next.Shutdown;
 
                 string? path = _Api.SettingsFilePath;
-                if (!String.IsNullOrEmpty(path) && changed.Count > 0)
+                if (!String.IsNullOrEmpty(path))
                 {
+                    // Compared with the file as well as the running settings: undoing a change that waits for a
+                    // restart leaves the running settings as they were, but the file holds the change until it is saved.
                     JsonObject file = File.Exists(path) ? (JsonNode.Parse(File.ReadAllText(path)) as JsonObject ?? Snapshot(next)) : Snapshot(next);
+                    string original = file.ToJsonString();
                     Merge(file, patch);
-                    WardenSettings? saved = TryBuild(file, patch, errors);
-                    if (saved != null)
+                    if (changed.Count > 0 || !String.Equals(original, file.ToJsonString(), StringComparison.Ordinal))
                     {
-                        WardenSettingsManager.Save(saved, path);
-                        result.Persisted = true;
-                    }
-                    else
-                    {
-                        result.Warnings.Add("The settings file could not be updated; the change applies to this process only.");
-                        errors.Clear();
+                        WardenSettings? saved = TryBuild(file, patch, errors);
+                        if (saved != null)
+                        {
+                            WardenSettingsManager.Save(saved, path);
+                            result.Persisted = true;
+                        }
+                        else
+                        {
+                            result.Warnings.Add("The settings file could not be updated; the change applies to this process only.");
+                            errors.Clear();
+                        }
                     }
                 }
 

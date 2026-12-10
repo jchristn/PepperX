@@ -371,6 +371,14 @@ namespace Test.Shared.Suites.Warden
                     Check.True(File.ReadAllText(file).Contains("\"retentionDays\": 100", StringComparison.Ordinal), "the file has the new value");
                     Check.False(File.ReadAllText(file).Contains("[redacted]", StringComparison.Ordinal), "the file never stores the redaction marker");
 
+                    // Undoing a change that waits for a restart: the running value did not change, but the file must.
+                    int runningPort = f.Settings.Management.Port;
+                    ManagementAnswer undo = await f.ExpectAsync(HttpMethod.Put, "/v1.0/settings", f.AdminKeyHeaders, "{\"management\":{\"port\":" + runningPort + "}}", 200, "undo the port change").ConfigureAwait(false);
+                    Check.True(undo.Json.GetProperty("persisted").GetBoolean(), "the undo is saved: " + undo.Text);
+                    Check.True(File.ReadAllText(file).Contains("\"port\": " + runningPort, StringComparison.Ordinal), "the file has the running port again, so a restart keeps it");
+                    ManagementAnswer same = await f.ExpectAsync(HttpMethod.Put, "/v1.0/settings", f.AdminKeyHeaders, "{\"management\":{\"port\":" + runningPort + "}}", 200, "the same value again").ConfigureAwait(false);
+                    Check.False(same.Json.GetProperty("persisted").GetBoolean(), "a value the file already has is not written again");
+
                     ManagementAnswer invalid = await f.ExpectAsync(HttpMethod.Put, "/v1.0/settings", f.AdminKeyHeaders, "{\"audit\":{\"retentionDays\":0}}", 400, "an invalid value is refused").ConfigureAwait(false);
                     Check.Equal("InvalidSettings", invalid.ErrorCode, "error code");
                     Check.True(invalid.Json.GetProperty("details")[0].GetProperty("field").GetString()!.StartsWith("Audit", StringComparison.Ordinal), "the field is named: " + invalid.Text);
