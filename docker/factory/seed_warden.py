@@ -20,16 +20,20 @@ Per tenant:
 Then it sends traffic with each credential (reads, writes, a few deliberate denials and misses), so the
 dashboard's Home view and Request History have something to show.
 
+It ends by printing the dashboard sign-in of the bootstrap system administrator (admin@pepperx.warden, with
+WARDEN_BOOTSTRAP_PASSWORD from the environment or docker/.env), after checking that the password works.
+
 Credentials are printed once and written to docker/warden/seed/credentials.local.json (git-ignored). Running the
 script again is safe: existing records are reused, and a credential whose secret is not in that file is rotated
 so the file always holds working secrets. Users keep their password if they already exist.
 
 Uses only the standard library.
 
-    python3 seed_warden.py [management-url] [rest-url] [--admin-key KEY] [--output FILE] [--no-traffic]
+    python3 seed_warden.py [management-url] [rest-url] [--admin-key KEY] [--dashboard-url URL] [--output FILE]
+                           [--no-traffic]
 
-Defaults: http://127.0.0.1:9000, http://127.0.0.1:8000, the key from WARDEN_ADMIN_API_KEY or docker/.env, and
-docker/warden/seed/credentials.local.json.
+Defaults: http://127.0.0.1:9000, http://127.0.0.1:8000, the key from WARDEN_ADMIN_API_KEY or docker/.env,
+http://127.0.0.1:<WARDEN_DASHBOARD_PORT> (3000), and docker/warden/seed/credentials.local.json.
 
 Every password here is a public development default. Change them before the stack is reachable by anyone else.
 """
@@ -46,6 +50,8 @@ SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
 DOCKER_DIR = os.path.dirname(SCRIPT_DIR)
 DEFAULT_OUTPUT = os.path.join(DOCKER_DIR, "warden", "seed", "credentials.local.json")
 DEFAULT_ADMIN_KEY = "pepperx-warden-dev-admin-key-not-for-production"
+BOOTSTRAP_EMAIL = "admin@pepperx.warden"
+DEFAULT_BOOTSTRAP_PASSWORD = "pepperx-warden-dev-password-not-for-production"
 
 TENANTS = ["acme", "globex"]
 CONTAINERS = ["reports", "builds", "assets"]
@@ -147,6 +153,52 @@ def env_file_value(name):
             if line.startswith(name + "="):
                 value = line[len(name) + 1:]
     return value
+
+
+def setting(name, default):
+    """A setting from the environment, then docker/.env, then the default. An empty value is kept."""
+    value = os.environ.get(name)
+    if value is None:
+        value = env_file_value(name)
+    return default if value is None else value
+
+
+def check_sign_in(management_url, email, password):
+    """Whether the administrator can sign in with this password. The session is revoked at once."""
+    client = Client(management_url)
+    status, payload = client.raw("POST", "/v1.0/token", None, {"x-email": email, "x-password": password})
+    if status != 200:
+        return False
+    try:
+        token = json.loads(payload).get("token")
+    except ValueError:
+        token = None
+    if token:
+        client.raw("DELETE", "/v1.0/token", None, {"Authorization": "Bearer " + token})
+    return True
+
+
+def print_dashboard_sign_in(management_url, dashboard_url):
+    password = setting("WARDEN_BOOTSTRAP_PASSWORD", DEFAULT_BOOTSTRAP_PASSWORD)
+    print()
+    print(f"Dashboard: {dashboard_url}")
+    if not password:
+        print(f"  system administrator  {BOOTSTRAP_EMAIL}: Warden generated the password at first start, in")
+        print("  /app/data/bootstrap-admin.txt of the replica that created it (WARDEN_BOOTSTRAP_PASSWORD is empty)")
+        return
+    try:
+        works = check_sign_in(management_url, BOOTSTRAP_EMAIL, password)
+    except (OSError, http.client.HTTPException):
+        works = None
+    if works is False:
+        print(f"  system administrator  {BOOTSTRAP_EMAIL:<24} refused WARDEN_BOOTSTRAP_PASSWORD")
+        print("  WARDEN_BOOTSTRAP_PASSWORD applies only when Warden first starts on an")
+        print("  empty database, and this one already had an administrator. Use its password, change it with the")
+        print("  administrator API key, or run factory/reset.sh --warden.")
+    else:
+        print(f"  system administrator  {BOOTSTRAP_EMAIL:<24} password {password}")
+    print("  The seeded users above sign in to the same dashboard.")
+    print("  Public development defaults: change every password before the stack is reachable by anyone else.")
 
 
 def load_previous(path):
@@ -430,6 +482,9 @@ def main():
     parser.add_argument("rest_url", nargs="?", default="http://127.0.0.1:8000")
     parser.add_argument("--admin-key", default=None,
                         help="administrator API key (default: WARDEN_ADMIN_API_KEY, then docker/.env)")
+    parser.add_argument("--dashboard-url", default=None,
+                        help="the Warden dashboard, for the sign-in it prints "
+                             "(default: http://127.0.0.1:<WARDEN_DASHBOARD_PORT or 3000>)")
     parser.add_argument("--output", default=DEFAULT_OUTPUT, help="credentials file (default: %(default)s)")
     parser.add_argument("--no-traffic", action="store_true", help="skip the sample traffic")
     args = parser.parse_args()
@@ -479,6 +534,8 @@ def main():
         for credential in tenant["credentials"]:
             print(f"  {tenant_name:<7} credential  {credential['name']:<24} {credential['accessKey']} "
                   f"{credential['secretKey']}  ({credential['grant']})")
+    dashboard_url = args.dashboard_url or f"http://127.0.0.1:{setting('WARDEN_DASHBOARD_PORT', '') or '3000'}"
+    print_dashboard_sign_in(args.management_url, dashboard_url)
     print("Seeded.")
     return 0
 
