@@ -37,6 +37,8 @@ the internet.
 |---|---|
 | `jchristn77/pepperx-server` | Server node (either mode) |
 | `jchristn77/pepperx-dashboard` | React admin dashboard (static, served by nginx) |
+| `jchristn77/pepperx-warden` | PepperX.Warden: authentication, tenants, and access control in front of the nodes ([below](#pepperxwarden)) |
+| `jchristn77/pepperx-warden-dashboard` | The Warden dashboard (static, served by nginx) |
 
 Tags: `v0.2.0` for a pinned version, `latest` for the newest build. Pin the version in anything you
 depend on: this is alpha software, and `latest` will move under you.
@@ -296,7 +298,52 @@ the port, including container deletion, `FLUSHALL`, and restores.
 The S3 static credentials are not a security control: they exist because most S3 clients refuse
 to send an unsigned request. Signatures are accepted, not verified.
 
-Bind these ports to a private network and put your own authenticated service in front.
+Bind these ports to a private network and put an authenticated service in front: your own, or
+[PepperX.Warden](#pepperxwarden).
+
+---
+
+## PepperX.Warden
+
+`jchristn77/pepperx-warden` is the piece the security note above asks for. It takes over every port a PepperX
+deployment exposes (REST, S3, WebSockets, MCP over HTTP and TCP, and RESP), authenticates every request, pins it to
+one tenant, checks it against that tenant's roles, and rewrites container names so tenants never see each other's
+data. The nodes behind it are the ordinary `pepperx-server` image in Durable mode, with no ports published.
+
+> **Not released yet.** Warden has not shipped in a PepperX release. Until its images are published, build them from source (`docker/warden/server/Dockerfile` and
+> `docker/warden/dashboard/Dockerfile`), along with a `pepperx-server` newer than v0.2.0.
+
+Run it with the repository's `docker/compose.warden.yaml`, which wires an edge Switchboard, two Warden replicas,
+two nodes, and PostgreSQL together. The image itself is small to describe:
+
+| | |
+|---|---|
+| Ports | `9000` management API, `8000` REST, `8001` S3, `8002` WebSockets, `8003` MCP over HTTP, `8004` MCP over TCP, `6379` RESP |
+| Settings | `/app/warden.json`; written with defaults and fresh keys on first start when missing |
+| Data and logs | `/app/data` (SQLite, and the bootstrap password file) and `/app/logs` |
+| User | Non-root (`warden`) |
+| Health | `HEALTHCHECK` on `GET /v1.0/api/health` (port 9000); use `GET /v1.0/api/ready` in a load balancer |
+
+The settings that matter most can come from the environment:
+
+| Variable | Setting |
+|---|---|
+| `PEPPERX_WARDEN_AUTH_TOKEN_KEY`, `PEPPERX_WARDEN_AUTH_SECRET_KEY` | Token and credential-secret encryption keys, base64 of 32 bytes. Every replica needs the same two |
+| `PEPPERX_WARDEN_ADMIN_API_KEY` | One administrator API key (`x-api-key`, management port only) |
+| `PEPPERX_WARDEN_DB_TYPE`, `_DB_SERVER`, `_DB_PORT`, `_DB_DATABASE`, `_DB_USERNAME`, `_DB_PASSWORD` | Warden's own database: SQLite, MySQL, PostgreSQL, or SQL Server. Use a server database for more than one replica |
+| `PEPPERX_WARDEN_NODE_HOSTNAME` | The PepperX nodes, by a host name that resolves to every node (`node` by default) |
+| `PEPPERX_WARDEN_OTLP_ENDPOINT` | OTLP collector for metrics and traces |
+| `PEPPERX_WARDEN_BOOTSTRAP_EMAIL`, `PEPPERX_WARDEN_BOOTSTRAP_PASSWORD` | The first administrator, created on first start |
+
+Without a bootstrap password, Warden generates one on first start and writes it to `/app/data/bootstrap-admin.txt`;
+the log says where and never prints it. Passwords and secret keys are refused over plain HTTP unless
+`security.allowSecretsWithoutTls` is set, so put TLS in front or keep the network private.
+
+`jchristn77/pepperx-warden-dashboard` serves the Warden dashboard. It reads `WARDEN_MANAGEMENT_URL` and
+`WARDEN_DATA_URL` at start (the addresses the browser should use for the management API and the REST data port) and
+answers `/health` for probes.
+
+Neither image is published as native AOT; both are multi-architecture like the others.
 
 ---
 
@@ -314,5 +361,7 @@ Bind these ports to a private network and put your own authenticated service in 
   [WebSockets](https://github.com/jchristn/PepperX/blob/main/docs/WEBSOCKETS_API.md) ·
   [MCP](https://github.com/jchristn/PepperX/blob/main/docs/MCP_API.md)
 - [Docker](https://github.com/jchristn/PepperX/blob/main/docker/README.md)
+- [PepperX.Warden](https://github.com/jchristn/PepperX/blob/main/docs/WARDEN.md) ·
+  [Warden management API](https://github.com/jchristn/PepperX/blob/main/docs/WARDEN_REST_API.md)
 - [SDKs](https://github.com/jchristn/PepperX/blob/main/sdk/README.md) for C#, Python, and JavaScript
 - [Changelog](https://github.com/jchristn/PepperX/blob/main/CHANGELOG.md)
