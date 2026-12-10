@@ -25,6 +25,12 @@ from pepperx import (
     PepperXAuth,
     PepperXClient,
     PepperXError,
+    WardenAuthScheme,
+    WardenOperationType,
+    WardenPermissionType,
+    WardenPrincipalType,
+    WardenResourceScope,
+    WardenResourceType,
     canonical_for_url,
     format_signing_date,
     new_nonce,
@@ -79,17 +85,24 @@ class FakeWarden:
             return httpx.Response(200, json={"valid": True})
         if path == "/v1.0/token/details":
             return httpx.Response(
-                200, json={"principalType": "User", "tenantId": "ten_1", "expiresUtc": "2026-12-09T16:00:00.1234567"}
+                200, json={"principalType": "user", "tenantId": "ten_1", "expiresUtc": "2026-12-09T16:00:00.1234567"}
             )
         if path == "/v1.0/whoami":
             return httpx.Response(
                 200,
                 json={
-                    "principalType": "Credential",
+                    "principalType": "credential",
+                    "scheme": "accessKeySecret",
                     "tenantId": "ten_1",
                     "roles": ["reader"],
                     "permissions": [
-                        {"name": "read", "type": "Allow", "resourceTypes": ["Object"], "operationTypes": ["Read"]}
+                        {
+                            "name": "read",
+                            "type": "permit",
+                            "resourceTypes": ["object", "spaceship"],
+                            "operationTypes": ["read"],
+                            "scope": "tenant",
+                        }
                     ],
                 },
             )
@@ -325,6 +338,8 @@ def test_token_helpers() -> None:
     client = sync_client(warden)
     issued = client.issue_token("root@example.com", "pw")
     assert issued.token == "t1"
+    # The mock answers PascalCase "User" here; enum values parse without regard to case.
+    assert issued.principal_type == WardenPrincipalType.USER
     assert issued.expires_utc.tzinfo is not None
     assert "x-tenant-guid" not in warden.last("/v1.0/token").headers
     assert client.issue_credential_token("ak", "sk", "ten_1").tenant_id == "ten_1"
@@ -333,7 +348,7 @@ def test_token_helpers() -> None:
     warden.reject_token = "bad"
     assert not client.validate_token("bad")
     details = client.token_details("t3")
-    assert details.principal_type == "User"
+    assert details.principal_type == WardenPrincipalType.USER and details.principal_type == "user"
     assert details.expires_utc == datetime(2026, 12, 9, 16, 0, 0, 123456, tzinfo=timezone.utc)
     client.revoke_token("t3")
     assert warden.last("/v1.0/token").headers["authorization"] == "Bearer t3"
@@ -344,7 +359,12 @@ def test_token_helpers() -> None:
     me = keyed.who_am_i()
     assert warden.last("/v1.0/whoami").headers["x-access-key"] == "ak"
     assert me.roles == ["reader"]
-    assert me.permissions[0].operation_types == ["Read"]
+    assert me.principal_type == WardenPrincipalType.CREDENTIAL and me.scheme == WardenAuthScheme.ACCESS_KEY_SECRET
+    grant = me.permissions[0]
+    assert grant.type == WardenPermissionType.PERMIT and grant.scope == WardenResourceScope.TENANT
+    assert grant.operation_types == [WardenOperationType.READ]
+    # A value the SDK does not know stays the raw string.
+    assert grant.resource_types == [WardenResourceType.OBJECT, "spaceship"]
 
 
 # ------------------------------------------------------------------------------------- websockets

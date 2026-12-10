@@ -223,6 +223,15 @@ All notable changes to PepperX are documented here. The format follows
 - **PepperX.Warden: every JSON enum is camelCase**, including effective-permission summaries (`whoami`,
   `token/details`, `.../permissions`), `principalType` and `scheme` on token answers, and audit `resourceType`.
   Metric labels are unchanged.
+- **SDKs read Warden's camelCase enums as typed values.** In the C# SDK, `TokenDetails.PrincipalType` and `Scheme`,
+  `TokenResponse.PrincipalType`, `TokenPermission.Type`, `Scope`, `ResourceTypes`, and `OperationTypes`,
+  `WardenEffectivePermissions.PrincipalType`, `WardenPermissionSummary.Type` and `Scope`, and
+  `WardenAuditRecord.ResourceType` are the `PepperX.Sdk.Warden` enums instead of strings, read in any case (an
+  unknown value reads as null). In the Python SDK, `TokenResult`, `TokenDetails`, and `TokenPermission`, and the
+  audit record's and session's `auth_scheme`, `authentication_result`, `authorization_result`, and `resource_type`,
+  parse to the `Warden*` enums in any case (an unknown value stays the raw string); `WardenAuthScheme`,
+  `WardenAuthenticationResult`, and `WardenAuthorizationResult` are new. Compare with the enum members, for example
+  `WardenPrincipalTypeEnum.Administrator` or `WardenPrincipalType.ADMINISTRATOR`, not with `"Administrator"`.
 - **PepperX.Warden: permissions read `resourceType:operationType`** (for example `tenant:admin`) in denial details,
   audit `requiredPermission` (previously the operation alone), RESP `NOPERM` text, and the REST OpenAPI extension.
 - **PepperX.Warden: deactivating a tenant closes its open data-plane sessions** on RESP, MCP over TCP, and
@@ -257,6 +266,12 @@ All notable changes to PepperX are documented here. The format follows
 
 - **PepperX.Warden readiness** reports ready only when the embedded Switchboard sees a healthy node on every
   enabled surface, so the first forwarded requests no longer fail with "no origin servers available".
+- **PepperX.Warden readiness during startup.** The management API starts before the data plane, and
+  `/v1.0/api/ready` used to answer `200` in between (the `proxy` check passed with "data plane not running" and the
+  `dataplane` check was not registered yet), then `503` until Switchboard saw the node. The `proxy` check now fails
+  with "data plane not started yet" while a configured data plane is not running, and the `dataplane` check is
+  registered before Switchboard starts, so readiness goes from `503` to `200` once and stays there. The Python
+  SDK's test harness waits for that answer, with a ready `dataplane` check, instead of a probe that passed early.
 - **PepperX.Warden CORS.** Answers Warden builds on the REST, MCP over HTTP, and S3 ports, and their preflights,
   follow `Management.CorsOrigins`; a node's own `Access-Control-*` headers are replaced on forwarded responses;
   `/openapi.json` carries one `Access-Control-Allow-Origin`.

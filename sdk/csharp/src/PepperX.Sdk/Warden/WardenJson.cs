@@ -31,6 +31,16 @@ namespace PepperX.Sdk.Warden
             return JsonSerializer.Deserialize<T>(text, Options);
         }
 
+        /// <summary>
+        /// A converter factory for every enum in <c>PepperX.Sdk.Warden</c>: reads a value in any case (and leniently),
+        /// writes it camelCase. <see cref="SdkJson"/> uses it too, for the Warden enums on token answers.
+        /// </summary>
+        /// <returns>Converter factory.</returns>
+        internal static JsonConverterFactory CreateEnumConverterFactory()
+        {
+            return new LenientEnumFactory();
+        }
+
         internal static string EnumText<TEnum>(TEnum value) where TEnum : struct, Enum
         {
             return JsonNamingPolicy.CamelCase.ConvertName(value.ToString());

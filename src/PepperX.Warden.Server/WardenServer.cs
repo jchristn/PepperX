@@ -353,8 +353,11 @@ namespace PepperX.Warden.Server
             UseNamespaceResolvers(Authorization);
             BuildContainerServices();
 
+            // Readiness must not answer 200 between the management API starting and the data plane listening.
+            bool dataPlaneEnabled = SwitchboardSettingsBuilder.AnyEnabled(_Settings);
+            Proxy.DataPlaneExpected = dataPlaneEnabled;
             StartManagement();
-            if (SwitchboardSettingsBuilder.AnyEnabled(_Settings))
+            if (dataPlaneEnabled)
             {
                 DataPlaneGate gate = new DataPlaneGate(new TokenApi(Authentication, _Resolver), _HealthRoutes);
                 gate.CorsOrigins = () => _Settings.Management.CorsOrigins;
@@ -425,10 +428,12 @@ namespace PepperX.Warden.Server
                     host.RegisterTcpHandler(DataPlaneIds.RespHandler, RespSessions);
                 }
 
+                // Add the host's check before it starts: it reports "not started" until Switchboard listens, and then
+                // waits for Switchboard's own health checks to see a node for every surface.
+                Readiness.Add(host);
                 await host.StartAsync(token).ConfigureAwait(false);
                 DataPlane = host;
                 if (_Api != null) _Api.DataPlane = host;
-                Readiness.Add(host);
             }
 
             _Maintenance = Task.Run(() => MaintainAsync(token), CancellationToken.None);

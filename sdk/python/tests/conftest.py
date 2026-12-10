@@ -114,29 +114,36 @@ def _stop(processes: list[subprocess.Popen[bytes]]) -> None:
 
 
 def _wait_ready(stack: WardenStack) -> None:
-    """Wait for the management readiness probe, then for the data plane to route to the node.
+    """Wait until Warden's readiness probe says its data plane routes to the node.
 
-    ``/v1.0/api/ready`` can answer 200 before the embedded proxy has marked the node healthy, so the first data-plane
-    request could still fail with 502 or 503; any answer below 500 on the REST port means it routes.
+    ``/v1.0/api/ready`` answers 200 only when every check passes, and its ``dataplane`` check passes only once the
+    embedded Switchboard listens and its own health checks see the node. Requiring that check by name (not only the
+    status) keeps the wait honest: the first data-plane request after it finds a healthy node.
     """
     deadline = time.monotonic() + READY_TIMEOUT
-    probes = [
-        (stack.management_url + "/v1.0/api/ready", lambda s: s == 200),
-        (stack.rest_url + "/v1.0/api/health", lambda s: s < 500),
-    ]
-    for url, ok in probes:
-        while True:
-            if time.monotonic() >= deadline:
-                raise RuntimeError(f"Warden was not ready within {READY_TIMEOUT:.0f} seconds ({url}).")
-            for process, name in zip(stack.processes, ("warden", "node")):
-                if process.poll() is not None:
-                    raise RuntimeError(f"{name} exited with code {process.returncode} during startup.")
-            try:
-                if ok(httpx.get(url, timeout=2.0).status_code):
-                    break
-            except httpx.HTTPError:
-                pass
-            time.sleep(0.25)
+    url = stack.management_url + "/v1.0/api/ready"
+    last = "(no answer)"
+    while True:
+        for process, name in zip(stack.processes, ("warden", "node")):
+            if process.poll() is not None:
+                raise RuntimeError(f"{name} exited with code {process.returncode} during startup.")
+        try:
+            response = httpx.get(url, timeout=2.0)
+            last = f"{response.status_code} {response.text[:500]}"
+            if response.status_code == 200 and _data_plane_ready(response.json()):
+                return
+        except (httpx.HTTPError, ValueError):
+            pass
+        if time.monotonic() >= deadline:
+            raise RuntimeError(f"Warden was not ready within {READY_TIMEOUT:.0f} seconds; last answer: {last}")
+        time.sleep(0.1)
+
+
+def _data_plane_ready(report: Any) -> bool:
+    if not isinstance(report, dict) or report.get("ready") is not True:
+        return False
+    checks = report.get("checks") or []
+    return any(isinstance(c, dict) and c.get("name") == "dataplane" and c.get("ready") is True for c in checks)
 
 
 def _start(root: Path) -> WardenStack:

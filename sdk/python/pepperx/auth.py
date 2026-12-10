@@ -26,6 +26,16 @@ import httpx
 
 from .errors import PepperXError, classify_error, create_error, error_type_for_status
 from .models import ApiError
+from .warden_enums import (
+    WardenAuthScheme,
+    WardenOperationType,
+    WardenPermissionType,
+    WardenPrincipalType,
+    WardenResourceScope,
+    WardenResourceType,
+    _enum_list,
+    _enum_or_raw,
+)
 
 UNSIGNED_PAYLOAD = "UNSIGNED-PAYLOAD"
 """The ``x-content-sha256`` value for a body that is not hashed."""
@@ -233,6 +243,13 @@ def _pick(data: Mapping[str, Any], name: str) -> Any:
     return data.get(name[0].upper() + name[1:])
 
 
+def _optional_enum(cls: Any, value: Any) -> Any:
+    """Parse an enum value in any case; an unknown value stays the raw string and an empty one is None."""
+    if value is None or value == "":
+        return None
+    return _enum_or_raw(cls)(value)
+
+
 @dataclass
 class TokenResult:
     """A session token issued or refreshed by Warden."""
@@ -240,7 +257,7 @@ class TokenResult:
     token: str
     expires_utc: datetime
     session_id: str = ""
-    principal_type: str = ""
+    principal_type: WardenPrincipalType | str = ""
     tenant_id: str | None = None
 
     @staticmethod
@@ -250,7 +267,7 @@ class TokenResult:
             token=_pick(data, "token") or "",
             expires_utc=_utc(_pick(data, "expiresUtc")) or datetime.fromtimestamp(0, timezone.utc),
             session_id=_pick(data, "sessionId") or "",
-            principal_type=_pick(data, "principalType") or "",
+            principal_type=_optional_enum(WardenPrincipalType, _pick(data, "principalType")) or "",
             tenant_id=_pick(data, "tenantId"),
         )
 
@@ -260,10 +277,10 @@ class TokenPermission:
     """One effective grant in a ``whoami`` answer."""
 
     name: str = ""
-    type: str = ""
-    resource_types: list[str] = field(default_factory=list)
-    operation_types: list[str] = field(default_factory=list)
-    scope: str = ""
+    type: WardenPermissionType | str = ""
+    resource_types: list[WardenResourceType | str] = field(default_factory=list)
+    operation_types: list[WardenOperationType | str] = field(default_factory=list)
+    scope: WardenResourceScope | str = ""
     resource_id: str | None = None
     role: str | None = None
 
@@ -272,9 +289,9 @@ class TokenPermission:
 class TokenDetails:
     """The caller as Warden sees it (``GET /v1.0/token/details`` and ``GET /v1.0/whoami``)."""
 
-    principal_type: str | None = None
+    principal_type: WardenPrincipalType | str | None = None
     principal_id: str | None = None
-    scheme: str | None = None
+    scheme: WardenAuthScheme | str | None = None
     session_id: str | None = None
     user_id: str | None = None
     email: str | None = None
@@ -295,19 +312,19 @@ class TokenDetails:
         permissions = [
             TokenPermission(
                 name=_pick(p, "name") or "",
-                type=_pick(p, "type") or "",
-                resource_types=list(_pick(p, "resourceTypes") or []),
-                operation_types=list(_pick(p, "operationTypes") or []),
-                scope=_pick(p, "scope") or "",
+                type=_optional_enum(WardenPermissionType, _pick(p, "type")) or "",
+                resource_types=_enum_list(WardenResourceType)(_pick(p, "resourceTypes")),
+                operation_types=_enum_list(WardenOperationType)(_pick(p, "operationTypes")),
+                scope=_optional_enum(WardenResourceScope, _pick(p, "scope")) or "",
                 resource_id=_pick(p, "resourceId"),
                 role=_pick(p, "role"),
             )
             for p in (_pick(data, "permissions") or [])
         ]
         return TokenDetails(
-            principal_type=_pick(data, "principalType"),
+            principal_type=_optional_enum(WardenPrincipalType, _pick(data, "principalType")),
             principal_id=_pick(data, "principalId"),
-            scheme=_pick(data, "scheme"),
+            scheme=_optional_enum(WardenAuthScheme, _pick(data, "scheme")),
             session_id=_pick(data, "sessionId"),
             user_id=_pick(data, "userId"),
             email=_pick(data, "email"),

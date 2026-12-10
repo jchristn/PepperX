@@ -25,6 +25,7 @@ from pepperx import (
     WardenEnumerationQuery,
     WardenError,
     WardenManagementClient,
+    WardenPrincipalType,
     WardenRequestHistoryQuery,
     WardenResourceType,
     WardenTenantNukeResult,
@@ -291,8 +292,8 @@ def test_ready_returns_the_body_on_503_without_credentials() -> None:
 
 
 def test_api_key_header_and_exclusivity() -> None:
-    client, recorder = sync_client(lambda r: httpx.Response(200, json={"principalType": "Administrator"}), api_key="k")
-    assert client.who_am_i().principal_type == "Administrator"
+    client, recorder = sync_client(lambda r: httpx.Response(200, json={"principalType": "administrator"}), api_key="k")
+    assert client.who_am_i().principal_type == WardenPrincipalType.ADMINISTRATOR
     assert recorder.requests[-1].headers[API_KEY_HEADER] == "k"
     with pytest.raises(ValueError):
         WardenManagementClient("http://127.0.0.1:9000", {"token": "t"}, api_key="k")

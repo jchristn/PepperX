@@ -2,6 +2,7 @@ namespace PepperX.Sdk.Models
 {
     using System;
     using System.Collections.Generic;
+    using PepperX.Sdk.Warden;
 
     /// <summary>
     /// The caller as PepperX.Warden sees it (<c>GET /v1.0/token/details</c> and <c>GET /v1.0/whoami</c>).
@@ -10,14 +11,14 @@ namespace PepperX.Sdk.Models
     {
         #region Public-Members
 
-        /// <summary>Principal type: <c>Administrator</c>, <c>User</c>, or <c>Credential</c>.</summary>
-        public string? PrincipalType { get; set; } = null;
+        /// <summary>Principal type (<c>administrator</c>, <c>user</c>, or <c>credential</c> on the wire, read in any case), or null when absent or unknown.</summary>
+        public WardenPrincipalTypeEnum? PrincipalType { get; set; } = null;
 
         /// <summary>Principal identifier.</summary>
         public string? PrincipalId { get; set; } = null;
 
-        /// <summary>Authentication scheme the request used.</summary>
-        public string? Scheme { get; set; } = null;
+        /// <summary>Authentication scheme the request used (for example <c>adminApiKey</c> on the wire, read in any case), or null when absent or unknown.</summary>
+        public WardenAuthSchemeEnum? Scheme { get; set; } = null;
 
         /// <summary>Session identifier, or null for a scheme without a session.</summary>
         public string? SessionId { get; set; } = null;
