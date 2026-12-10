@@ -85,6 +85,8 @@ namespace Test.Shared.Suites.Warden
                 Check.Equal(1, endpoint.Listeners.Count, endpoint.Identifier + " bound to one listener");
                 Check.False(endpoint.Cache.Enabled, endpoint.Identifier + " response cache off");
                 Check.Equal(1500, endpoint.Timeouts.ConnectTimeoutMs, endpoint.Identifier + " connect timeout (a stopped node fails fast and is retried)");
+                bool objects = endpoint.Identifier == DataPlaneIds.RestEndpoint || endpoint.Identifier == DataPlaneIds.S3Endpoint;
+                if (objects) Check.Equal(0L, endpoint.MaxRequestBodySize, endpoint.Identifier + " has no body limit of its own (the node enforces Storage.MaxObjectBytes)");
             }
 
             Check.Equal(1500, config.TcpEndpoints[0].ConnectTimeoutMs, "TCP connect timeout");

@@ -82,13 +82,19 @@ namespace PepperX.Warden.Server.DataPlane
                 ApiEndpoint rest = Http(DataPlaneIds.RestEndpoint, DataPlaneIds.RestListener, DataPlaneIds.RestOrigin, DataPlaneIds.RestHandler, false, backend);
                 rest.Hooks.DecisionBodyLimitBytes = warden.DataPlane.RestProtocol.DecisionBodyLimitBytes;
                 rest.Hooks.DecisionBodyRoutes = RestBodyRoutes.Build();
+
+                // Object bodies stream to the node, which enforces its own Storage.MaxObjectBytes (5 GiB by default);
+                // Switchboard's default of 512 MiB refused larger objects with 413 before they reached it.
+                rest.MaxRequestBodySize = 0;
                 config.Endpoints.Add(rest);
             }
 
             if (warden.DataPlane.S3.Enabled)
             {
                 config.Origins.Add(Origin(DataPlaneIds.S3Origin, OriginTypeEnum.Http, backend.S3Port, DataPlaneIds.RestOrigin, backend));
-                config.Endpoints.Add(Http(DataPlaneIds.S3Endpoint, DataPlaneIds.S3Listener, DataPlaneIds.S3Origin, DataPlaneIds.S3Handler, false, backend));
+                ApiEndpoint s3 = Http(DataPlaneIds.S3Endpoint, DataPlaneIds.S3Listener, DataPlaneIds.S3Origin, DataPlaneIds.S3Handler, false, backend);
+                s3.MaxRequestBodySize = 0;
+                config.Endpoints.Add(s3);
             }
 
             if (warden.DataPlane.Websockets.Enabled)
