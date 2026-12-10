@@ -40,10 +40,10 @@
           "uid": "prometheus"
         },
         "query": {
-          "query": "label_values(target_info{service_name=\"PepperX.Warden\"}, service_instance_id)",
+          "query": "label_values(warden_requests_total{service_name=\"PepperX.Warden\"}, service_instance_id)",
           "refId": "PrometheusVariableQueryEditor-VariableQuery"
         },
-        "definition": "label_values(target_info{service_name=\"PepperX.Warden\"}, service_instance_id)",
+        "definition": "label_values(warden_requests_total{service_name=\"PepperX.Warden\"}, service_instance_id)",
         "includeAll": true,
         "multi": true,
         "allValue": ".*",
@@ -103,7 +103,7 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "count(target_info{service_name=\"PepperX.Warden\"})",
+          "expr": "count(count by (service_instance_id) (rate(warden_requests_total{service_name=\"PepperX.Warden\"}[$__rate_interval]) > 0))",
           "legendFormat": ""
         }
       ],
@@ -221,7 +221,7 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "count(target_info{service_name=\"PepperX\"})",
+          "expr": "count(count by (service_instance_id) (pepperx_server_mode))",
           "legendFormat": ""
         }
       ],
