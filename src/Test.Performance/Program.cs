@@ -47,6 +47,7 @@ namespace Test.Performance
                 return 3;
             }
             if (options.Mode == "objects") return await ObjectsAsync(options).ConfigureAwait(false);
+            if (options.Mode == "warden") return await WardenBench.RunAsync(options, CancellationToken.None).ConfigureAwait(false);
             if (options.SoakMinutes > 0)
             {
                 if (!args.Contains("--memory-limit-mb", StringComparer.OrdinalIgnoreCase)) options.MemoryLimitBytes = 512L * 1024 * 1024;
@@ -239,7 +240,7 @@ namespace Test.Performance
         {
             Console.WriteLine("Test.Performance: PepperX performance harness (V020_PLAN.md M21)");
             Console.WriteLine();
-            Console.WriteLine("  --mode memory|durable|redis|objects   default memory (in-process node); durable uses PEPPERX_TEST_DB_*");
+            Console.WriteLine("  --mode memory|durable|redis|objects|warden  default memory (in-process node); durable uses PEPPERX_TEST_DB_*");
             Console.WriteLine("  --compare-redis host:port             also run every RESP workload against this Redis and print ratios");
             Console.WriteLine("  --resp host:port [--rest url]         an external PepperX node instead of an in-process one");
             Console.WriteLine("  --workload a,b,c                      workloads to run (default: all that apply to the mode)");
@@ -255,6 +256,9 @@ namespace Test.Performance
             Console.WriteLine("  --cgroup-root dir --container Name=id server CPU and memory from the Docker host's cgroups (bench/ stack)");
             Console.WriteLine("  --redis-profile P                     nopersist|iothreads|aof-everysec|aof-always: refuse to run if Redis differs");
             Console.WriteLine("  --soak-minutes M [--memory-limit-mb N] [--soak-sample-seconds S]   run the M21-05 soak for the mode");
+            Console.WriteLine("  --mode warden --arm spec [--arm spec ...] [--s3-large-mib N]   the W19 Warden benchmark: the same REST, S3, and RESP");
+            Console.WriteLine("                                        workloads on each arm; spec is name=..;rest=url;s3=url;resp=host:port;key=..;secret=..;auth=1;proxy=1");
+            Console.WriteLine("                                        (bench/warden.sh runs it on the Warden stack). Workloads: " + String.Join(", ", WardenBench.Workloads));
             Console.WriteLine();
             Console.WriteLine("Workloads: " + String.Join(", ", WorkloadCatalog.All().Select(w => w.Name)));
         }
