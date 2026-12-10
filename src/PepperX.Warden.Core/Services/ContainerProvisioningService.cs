@@ -104,73 +104,25 @@ namespace PepperX.Warden.Core.Services
             AuthorizationDecision decision = await _Evaluator.AuthorizeAsync(context, scope ?? CreateScope, null, token).ConfigureAwait(false);
             if (!decision.IsPermitted) return Denied(decision, name);
 
-            FrontendContainer? existing = await _Database.Containers.ReadByNameAsync(tenantId, name, token).ConfigureAwait(false);
-            if (existing != null) return Exists(name, decision);
+            return await ProvisionAsync(context, tenantId, name, body, context.Authentication.PrincipalId, decision, token).ConfigureAwait(false);
+        }
 
-            FrontendContainer record = new FrontendContainer();
-            record.TenantId = tenantId;
-            record.Name = name;
-            record.CreatedBy = context.Authentication.PrincipalId;
-            record.State = ContainerStateEnum.Provisioning;
-            FrontendContainer? created = null;
-            for (int i = 0; i < 2 && created == null; i++)
-            {
-                record.BackendName = ContainerNameRules.NewBackendName(Namespace.Options.BackendPrefix);
-                created = await _Database.Containers.CreateAsync(record, token).ConfigureAwait(false);
-                if (created == null && await _Database.Containers.ReadByNameAsync(tenantId, name, token).ConfigureAwait(false) != null) return Exists(name, decision);
-            }
-
-            if (created == null)
-            {
-                return Fail(ContainerOperationResultEnum.Conflict, 409, "ContainerExists", "The container could not be reserved.", name, decision);
-            }
-
-            for (int attempt = 0; ; attempt++)
-            {
-                BackendResult answer = await Backend.CreateAsync(created.BackendName, body, token).ConfigureAwait(false);
-                if (answer.Outcome == BackendOutcomeEnum.Success)
-                {
-                    return await ActivateAsync(context, created, answer, decision, token).ConfigureAwait(false);
-                }
-
-                if (answer.Outcome == BackendOutcomeEnum.Conflict && attempt == 0)
-                {
-                    string fresh = ContainerNameRules.NewBackendName(Namespace.Options.BackendPrefix);
-                    if (await _Database.Containers.ChangeBackendNameAsync(tenantId, created.Id, fresh, token).ConfigureAwait(false))
-                    {
-                        _Logging?.Warn(_Header + "backend name collision for " + created.Id + ", retrying with a new name");
-                        created.BackendName = fresh;
-                        continue;
-                    }
-                }
-
-                if (answer.Outcome == BackendOutcomeEnum.Unavailable)
-                {
-                    BackendResult exists = await Backend.ExistsAsync(created.BackendName, token).ConfigureAwait(false);
-                    if (exists.Outcome == BackendOutcomeEnum.Success) return await ActivateAsync(context, created, answer, decision, token).ConfigureAwait(false);
-                    if (exists.Outcome == BackendOutcomeEnum.Unavailable)
-                    {
-                        await AuditAsync(AuditEventTypeEnum.ContainerProvisionFailed, context, created, 503, "container " + created.Name + " left provisioning for reconciliation: the node did not answer", token).ConfigureAwait(false);
-                        ContainerOperationResult pending = Fail(ContainerOperationResultEnum.BackendUnavailable, 503, "BackendUnavailable", "The node did not answer; the container will be finished or rolled back shortly.", name, decision);
-                        pending.Container = created;
-                        pending.Backend = answer;
-                        return pending;
-                    }
-                }
-
-                await _Database.Containers.DeleteInStateAsync(tenantId, created.Id, ContainerStateEnum.Provisioning, token).ConfigureAwait(false);
-                int status = answer.Outcome == BackendOutcomeEnum.Rejected ? answer.StatusCode : (answer.Outcome == BackendOutcomeEnum.Unavailable ? 503 : 502);
-                await AuditAsync(AuditEventTypeEnum.ContainerProvisionFailed, context, created, status, "container " + created.Name + " not created: the node answered " + answer, token).ConfigureAwait(false);
-                ContainerOperationResult failed = Fail(
-                    answer.Outcome == BackendOutcomeEnum.Unavailable ? ContainerOperationResultEnum.BackendUnavailable : ContainerOperationResultEnum.BackendRejected,
-                    status,
-                    answer.Outcome == BackendOutcomeEnum.Unavailable ? "BackendUnavailable" : "BackendRejected",
-                    "The node did not create the container.",
-                    name,
-                    decision);
-                failed.Backend = answer;
-                return failed;
-            }
+        /// <summary>
+        /// Create a container in a tenant on Warden's own behalf (the first-run example container): the same flow as
+        /// <see cref="CreateAsync"/> without a request, so without an authorization decision. The record has no
+        /// <see cref="FrontendContainer.CreatedBy"/>, and the audit records are system events (no principal).
+        /// </summary>
+        /// <param name="tenantId">Tenant.</param>
+        /// <param name="name">Frontend name.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>The result; on success 201 with the active container. Never null.</returns>
+        /// <exception cref="ArgumentException"><paramref name="tenantId"/> is null or empty.</exception>
+        public async Task<ContainerOperationResult> CreateAsSystemAsync(string tenantId, string name, CancellationToken token = default)
+        {
+            ArgumentException.ThrowIfNullOrEmpty(tenantId);
+            ContainerOperationResult? invalid = CheckName(name, "name");
+            if (invalid != null) return invalid;
+            return await ProvisionAsync(null, tenantId, name, null, null, null, token).ConfigureAwait(false);
         }
 
         /// <summary>
@@ -365,7 +317,78 @@ namespace PepperX.Warden.Core.Services
             return null;
         }
 
-        private async Task<ContainerOperationResult> ActivateAsync(RequestContext context, FrontendContainer created, BackendResult answer, AuthorizationDecision decision, CancellationToken token)
+        private async Task<ContainerOperationResult> ProvisionAsync(RequestContext? context, string tenantId, string name, string? body, string? createdBy, AuthorizationDecision? decision, CancellationToken token)
+        {
+            FrontendContainer? existing = await _Database.Containers.ReadByNameAsync(tenantId, name, token).ConfigureAwait(false);
+            if (existing != null) return Exists(name, decision);
+
+            FrontendContainer record = new FrontendContainer();
+            record.TenantId = tenantId;
+            record.Name = name;
+            record.CreatedBy = createdBy;
+            record.State = ContainerStateEnum.Provisioning;
+            FrontendContainer? created = null;
+            for (int i = 0; i < 2 && created == null; i++)
+            {
+                record.BackendName = ContainerNameRules.NewBackendName(Namespace.Options.BackendPrefix);
+                created = await _Database.Containers.CreateAsync(record, token).ConfigureAwait(false);
+                if (created == null && await _Database.Containers.ReadByNameAsync(tenantId, name, token).ConfigureAwait(false) != null) return Exists(name, decision);
+            }
+
+            if (created == null)
+            {
+                return Fail(ContainerOperationResultEnum.Conflict, 409, "ContainerExists", "The container could not be reserved.", name, decision);
+            }
+
+            for (int attempt = 0; ; attempt++)
+            {
+                BackendResult answer = await Backend.CreateAsync(created.BackendName, body, token).ConfigureAwait(false);
+                if (answer.Outcome == BackendOutcomeEnum.Success)
+                {
+                    return await ActivateAsync(context, created, answer, decision, token).ConfigureAwait(false);
+                }
+
+                if (answer.Outcome == BackendOutcomeEnum.Conflict && attempt == 0)
+                {
+                    string fresh = ContainerNameRules.NewBackendName(Namespace.Options.BackendPrefix);
+                    if (await _Database.Containers.ChangeBackendNameAsync(tenantId, created.Id, fresh, token).ConfigureAwait(false))
+                    {
+                        _Logging?.Warn(_Header + "backend name collision for " + created.Id + ", retrying with a new name");
+                        created.BackendName = fresh;
+                        continue;
+                    }
+                }
+
+                if (answer.Outcome == BackendOutcomeEnum.Unavailable)
+                {
+                    BackendResult exists = await Backend.ExistsAsync(created.BackendName, token).ConfigureAwait(false);
+                    if (exists.Outcome == BackendOutcomeEnum.Success) return await ActivateAsync(context, created, answer, decision, token).ConfigureAwait(false);
+                    if (exists.Outcome == BackendOutcomeEnum.Unavailable)
+                    {
+                        await AuditAsync(AuditEventTypeEnum.ContainerProvisionFailed, context, created, 503, "container " + created.Name + " left provisioning for reconciliation: the node did not answer", token).ConfigureAwait(false);
+                        ContainerOperationResult pending = Fail(ContainerOperationResultEnum.BackendUnavailable, 503, "BackendUnavailable", "The node did not answer; the container will be finished or rolled back shortly.", name, decision);
+                        pending.Container = created;
+                        pending.Backend = answer;
+                        return pending;
+                    }
+                }
+
+                await _Database.Containers.DeleteInStateAsync(tenantId, created.Id, ContainerStateEnum.Provisioning, token).ConfigureAwait(false);
+                int status = answer.Outcome == BackendOutcomeEnum.Rejected ? answer.StatusCode : (answer.Outcome == BackendOutcomeEnum.Unavailable ? 503 : 502);
+                await AuditAsync(AuditEventTypeEnum.ContainerProvisionFailed, context, created, status, "container " + created.Name + " not created: the node answered " + answer, token).ConfigureAwait(false);
+                ContainerOperationResult failed = Fail(
+                    answer.Outcome == BackendOutcomeEnum.Unavailable ? ContainerOperationResultEnum.BackendUnavailable : ContainerOperationResultEnum.BackendRejected,
+                    status,
+                    answer.Outcome == BackendOutcomeEnum.Unavailable ? "BackendUnavailable" : "BackendRejected",
+                    "The node did not create the container.",
+                    name,
+                    decision);
+                failed.Backend = answer;
+                return failed;
+            }
+        }
+
+        private async Task<ContainerOperationResult> ActivateAsync(RequestContext? context, FrontendContainer created, BackendResult answer, AuthorizationDecision? decision, CancellationToken token)
         {
             bool moved = await _Database.Containers.TransitionAsync(created.TenantId, created.Id, ContainerStateEnum.Provisioning, ContainerStateEnum.Active, token).ConfigureAwait(false);
             FrontendContainer? now = await _Database.Containers.ReadAsync(created.TenantId, created.Id, token).ConfigureAwait(false);
@@ -385,10 +408,14 @@ namespace PepperX.Warden.Core.Services
             return ok;
         }
 
-        private async Task AuditAsync(AuditEventTypeEnum eventType, RequestContext context, FrontendContainer container, int statusCode, string description, CancellationToken token)
+        private async Task AuditAsync(AuditEventTypeEnum eventType, RequestContext? context, FrontendContainer container, int statusCode, string description, CancellationToken token)
         {
             if (_Audit == null) return;
-            AuditRecord record = AuditRecordFactory.FromContext(eventType, context);
+
+            // Without a request the event is Warden's own (the first-run example container): a system record.
+            AuditRecord record = context != null
+                ? AuditRecordFactory.FromContext(eventType, context)
+                : AuditRecordFactory.System(eventType, container.TenantId, null);
             record.TenantId = container.TenantId;
             record.ResourceId = container.Id;
             record.ResourceType = EnumText.Of(ResourceTypeEnum.Container);
@@ -417,7 +444,7 @@ namespace PepperX.Warden.Core.Services
             return Fail(ContainerOperationResultEnum.Denied, hidden ? 404 : 403, hidden ? "NotFound" : AuthorizationFailure.DeniedCode, hidden ? "Not found." : "Access denied: " + decision.Reason, name, decision);
         }
 
-        private static ContainerOperationResult Exists(string name, AuthorizationDecision decision)
+        private static ContainerOperationResult Exists(string name, AuthorizationDecision? decision)
         {
             return Fail(ContainerOperationResultEnum.Conflict, 409, "ContainerExists", "The tenant already has a container with that name.", name, decision);
         }

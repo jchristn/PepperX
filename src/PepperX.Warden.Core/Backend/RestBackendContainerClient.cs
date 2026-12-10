@@ -17,7 +17,8 @@ namespace PepperX.Warden.Core.Backend
     /// <summary>
     /// <see cref="IBackendContainerClient"/> over PepperX's REST container API (<c>docs/REST_API.md</c>, Containers):
     /// <c>PUT /v1.0/containers</c>, <c>DELETE /v1.0/containers/{name}</c>, <c>HEAD /v1.0/containers/{name}</c>, and
-    /// <c>POST /v1.0/containers/enumerate</c> with a <c>Prefix</c>. The base URL names the node service (for example
+    /// <c>POST /v1.0/containers/enumerate</c> with a <c>Prefix</c>, and <c>PUT /v1.0/containers/{name}/object?key=</c> for
+    /// the first-run example object. The base URL names the node service (for example
     /// <c>http://node:8000</c>); DNS spreads calls over the replicas. With a list of nodes (<c>Backend.Nodes</c>), calls
     /// go to one node and move to the next when it cannot be connected to (<see cref="NodeEndpointList"/>). Each call is
     /// counted on <c>warden_backend_calls_total</c> (surface <c>container</c>) and traced. Thread-safe.
@@ -193,6 +194,24 @@ namespace PepperX.Warden.Core.Backend
             }
 
             throw new BackendUnavailableException("Container listing did not end after " + _MaxPages + " pages.");
+        }
+
+        /// <inheritdoc />
+        public async Task<BackendResult> PutObjectAsync(string backendName, string key, string contentType, byte[] data, CancellationToken token = default)
+        {
+            ArgumentException.ThrowIfNullOrEmpty(backendName);
+            ArgumentException.ThrowIfNullOrEmpty(key);
+            ArgumentException.ThrowIfNullOrEmpty(contentType);
+            ArgumentNullException.ThrowIfNull(data);
+            string path = "/v1.0/containers/" + Uri.EscapeDataString(backendName) + "/object?key=" + Uri.EscapeDataString(key);
+            return await SendAsync(baseUrl =>
+            {
+                HttpRequestMessage request = new HttpRequestMessage(HttpMethod.Put, baseUrl + path);
+                ByteArrayContent content = new ByteArrayContent(data);
+                content.Headers.ContentType = new System.Net.Http.Headers.MediaTypeHeaderValue(contentType);
+                request.Content = content;
+                return request;
+            }, "put_object", token).ConfigureAwait(false);
         }
 
         /// <summary>

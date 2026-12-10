@@ -21,6 +21,17 @@ namespace Test.Shared.Suites.Warden
         public ConcurrentDictionary<string, DateTime> Containers { get; } = new ConcurrentDictionary<string, DateTime>(StringComparer.Ordinal);
 
         /// <summary>
+        /// Objects written with <see cref="PutObjectAsync"/>, keyed by backend name, a slash, and the key; the value is
+        /// the content type, a newline, and the UTF-8 body.
+        /// </summary>
+        public ConcurrentDictionary<string, string> Objects { get; } = new ConcurrentDictionary<string, string>(StringComparer.Ordinal);
+
+        /// <summary>
+        /// When true, every object write is unanswered and changes nothing (containers still work).
+        /// </summary>
+        public bool ObjectsUnreachable { get; set; } = false;
+
+        /// <summary>
         /// Containers that refuse a delete without force (not empty).
         /// </summary>
         public ConcurrentDictionary<string, bool> NotEmpty { get; } = new ConcurrentDictionary<string, bool>(StringComparer.Ordinal);
@@ -119,6 +130,15 @@ namespace Test.Shared.Suites.Warden
         {
             if (Unreachable) return Task.FromResult(BackendResult.Unreachable("unreachable"));
             return Task.FromResult(Containers.ContainsKey(backendName) ? new BackendResult(BackendOutcomeEnum.Success, 200) : new BackendResult(BackendOutcomeEnum.NotFound, 404));
+        }
+
+        /// <inheritdoc />
+        public Task<BackendResult> PutObjectAsync(string backendName, string key, string contentType, byte[] data, CancellationToken token = default)
+        {
+            if (Unreachable || ObjectsUnreachable) return Task.FromResult(BackendResult.Unreachable("unreachable"));
+            if (!Containers.ContainsKey(backendName)) return Task.FromResult(new BackendResult(BackendOutcomeEnum.NotFound, 404));
+            Objects[backendName + "/" + key] = contentType + "\n" + System.Text.Encoding.UTF8.GetString(data);
+            return Task.FromResult(new BackendResult(BackendOutcomeEnum.Success, 201));
         }
 
         /// <inheritdoc />

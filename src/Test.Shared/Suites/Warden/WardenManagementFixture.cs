@@ -126,6 +126,7 @@ namespace Test.Shared.Suites.Warden
             settings.SharedState.Enabled = false;
             settings.Bootstrap.AdministratorEmail = BootstrapEmail;
             settings.Bootstrap.AdministratorPassword = BootstrapPassword;
+            settings.Bootstrap.ExampleData = false;
             settings.Database = f._Database;
             configure?.Invoke(settings);
             f.Settings = settings;

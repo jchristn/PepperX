@@ -60,6 +60,20 @@ namespace Test.Shared.Suites.Warden
         }
 
         /// <inheritdoc />
+        public async Task<BackendResult> PutObjectAsync(string backendName, string key, string contentType, byte[] data, CancellationToken token = default)
+        {
+            BackendResult? first = null;
+            foreach (RestBackendContainerClient node in _Nodes)
+            {
+                BackendResult result = await node.PutObjectAsync(backendName, key, contentType, data, token).ConfigureAwait(false);
+                if (result.Outcome == BackendOutcomeEnum.Unavailable) continue;
+                if (first == null) first = result;
+            }
+
+            return first ?? BackendResult.Unreachable("no node answered");
+        }
+
+        /// <inheritdoc />
         public async Task<BackendResult> ExistsAsync(string backendName, CancellationToken token = default)
         {
             BackendResult last = BackendResult.Unreachable("no node answered");

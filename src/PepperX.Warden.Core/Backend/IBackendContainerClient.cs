@@ -7,7 +7,7 @@ namespace PepperX.Warden.Core.Backend
 
     /// <summary>
     /// The container calls Warden makes to PepperX nodes itself (W7): create, delete, existence, and listing by backend
-    /// name. The namespace flows (create, delete, adoption, reconciliation) use it; the protocol data planes (W8 to W13)
+    /// name, plus the one object write Warden makes on its own (the first-run example object). The namespace flows (create, delete, adoption, reconciliation) use it; the protocol data planes (W8 to W13)
     /// call those flows instead of forwarding container creation and deletion through Switchboard. Every name here is
     /// a backend name. Implementations are thread-safe and never throw for a node that cannot be reached, except
     /// <see cref="ListAsync"/>.
@@ -53,5 +53,17 @@ namespace PepperX.Warden.Core.Backend
         /// <returns>The containers. Never null.</returns>
         /// <exception cref="BackendUnavailableException">A page could not be read.</exception>
         Task<List<BackendContainer>> ListAsync(string prefix, CancellationToken token = default);
+
+        /// <summary>
+        /// Write one object, replacing any object with the same key. Used by Warden itself (the first-run example
+        /// object); tenants write objects through the data planes.
+        /// </summary>
+        /// <param name="backendName">Backend container name.</param>
+        /// <param name="key">Object key.</param>
+        /// <param name="contentType">Content type, for example <c>text/plain</c>.</param>
+        /// <param name="data">Object bytes.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns><see cref="Enums.BackendOutcomeEnum.Success"/> when written. Never null.</returns>
+        Task<BackendResult> PutObjectAsync(string backendName, string key, string contentType, byte[] data, CancellationToken token = default);
     }
 }

@@ -953,6 +953,7 @@ namespace Test.Shared.Suites.Warden
             settings.Logging.FileLogging = false;
             settings.Logging.ConsoleLogging = false;
             settings.SharedState.Enabled = false;
+            settings.Bootstrap.ExampleData = options.ExampleData;
             settings.Database = WardenTestDatabase.NewSettings();
             return settings;
         }
