@@ -71,6 +71,165 @@ Both modes run the same data types, commands, and protocols with the same replie
 shares nothing with any other node, so two Memory-mode nodes behind a load balancer are two unrelated
 datasets.
 
+<details>
+<summary><b>Screenshots</b></summary>
+
+<br>
+
+The Warden dashboard, the standard PepperX dashboard, and Grafana, all running against the Docker stacks with sample data.
+
+### Warden: sign in
+
+![Warden sign-in page with email, password, and optional tenant](assets/screenshots/warden-login.webp)
+
+Users sign in with an email and password or an access key; leaving the tenant empty signs in a system administrator.
+
+### Warden: home
+
+![Warden home page with health, request totals, a month of request activity, and recent denials](assets/screenshots/warden-home.webp)
+
+Home shows health, request volume and success rate for the selected tenant, a month of activity, and the latest denials.
+
+### Warden: containers
+
+![Containers of the northwind tenant with object counts, sizes, and tags](assets/screenshots/warden-containers.webp)
+
+Each tenant has its own container names, with object counts, sizes, and tags.
+
+### Warden: objects
+
+![Objects in the shipments container filtered by the manifest label](assets/screenshots/warden-objects.webp)
+
+Objects can be filtered by key prefix, value type, labels, and tags, and every container has a command console.
+
+### Warden: bulk selection
+
+![Three keys selected in the fleet-telemetry container with the Delete selected bar](assets/screenshots/warden-bulk-select.webp)
+
+Tables of deletable records support multi-select with a single "Delete selected" action.
+
+### Warden: JSON viewer
+
+![A RedisJSON shipment document shown as a collapsible tree](assets/screenshots/warden-json-viewer.webp)
+
+JSON documents open as a collapsible tree, with an editor, the raw envelope, and a console on the same key.
+
+### Warden: time series viewer
+
+![A truck speed time series with retention, labels, and a chart of samples](assets/screenshots/warden-timeseries-viewer.webp)
+
+Time series show retention, duplicate policy, labels, and a chart, with range and aggregation controls.
+
+### Warden: sorted set viewer (dark theme)
+
+![A driver leaderboard sorted set shown in the dark theme](assets/screenshots/warden-sortedset-viewer-dark.webp)
+
+Every Redis type has its own viewer; sorted sets list members by rank and score, and geo sets decode to coordinates.
+
+### Warden: search
+
+![Objects across every container found by the exception label](assets/screenshots/warden-search.webp)
+
+Search finds objects across every container in the tenant by key prefix, label, and tag.
+
+### Warden: query
+
+![A full-text query with tag and numeric filters over the catalog index](assets/screenshots/warden-query.webp)
+
+The query view runs FT.SEARCH against a search index, with return fields, sorting, and paging.
+
+### Warden: analytics by protocol
+
+![Seven weeks of requests stacked by protocol for the acme tenant](assets/screenshots/warden-analytics-protocols.webp)
+
+Analytics breaks traffic down by protocol over any range up to 90 days, and a bar narrows the window to that bucket.
+
+### Warden: latency percentiles (dark theme)
+
+![Seven weeks of p50, p95, p99, and p99.9 total time in the dark theme](assets/screenshots/warden-analytics-latency-dark.webp)
+
+Latency views chart server-side percentiles from pre-aggregated rollups.
+
+### Warden: users
+
+![Users of the northwind tenant with administration and status columns](assets/screenshots/warden-users.webp)
+
+Access covers users, credentials, roles, permissions, and assignments for the selected tenant.
+
+### Warden: effective permissions
+
+![Effective permissions of a user holding the Viewer role and a custom DispatchOperator role](assets/screenshots/warden-effective-permissions.webp)
+
+Effective permissions show what a user or credential can do once every role and Deny rule is applied.
+
+### Warden: request inspector
+
+![Details of a management API request with headers and a JSON body, the API key redacted](assets/screenshots/warden-request-inspector.webp)
+
+Request history opens each request with its timing, headers, and body; secrets such as API keys are redacted.
+
+### Warden: audit
+
+![Audit records filtered to access denials across REST, RESP, WebSocket, and MCP](assets/screenshots/warden-audit.webp)
+
+The audit trail records every sign-in, change, and denial, with the reason for each decision.
+
+### Warden: node capacity
+
+![Node capacity with stored bytes, free volume, metadata size, and usage by container](assets/screenshots/warden-capacity.webp)
+
+Capacity shows where storage is going on the PepperX nodes behind Warden, and which nodes are alive.
+
+### Warden: proxy
+
+![PepperX nodes behind the proxy and the Warden replicas sharing its database](assets/screenshots/warden-proxy.webp)
+
+System administrators see each PepperX node's health and drain state, and every Warden replica's heartbeat and leases.
+
+### Warden: API Explorer
+
+![The API Explorer after listing a tenant's roles, with the curl command and JSON response](assets/screenshots/warden-api-explorer.webp)
+
+The API Explorer runs any Warden endpoint against the live server and offers the request as a curl command.
+
+### Warden: guided tour
+
+![Step four of the guided tour highlighting the start section of the sidebar](assets/screenshots/warden-tour.webp)
+
+A guided tour walks through each area of the dashboard, and a setup wizard creates a first tenant, user, credential, and container.
+
+### Standard dashboard: home
+
+![Standard PepperX dashboard home for a Memory-mode node with keys by type and memory use](assets/screenshots/standard-home.webp)
+
+Without Warden, the PepperX dashboard connects to one node and shows keys by type, memory, and the last hour of traffic.
+
+### Standard dashboard: containers
+
+![Containers on a standalone PepperX node with object counts, sizes, and tags](assets/screenshots/standard-containers.webp)
+
+Containers on a bare node, with no tenants and no sign-in.
+
+### Standard dashboard: objects
+
+![Objects in the fleet-telemetry container on a standalone node](assets/screenshots/standard-objects.webp)
+
+The same object browser and viewers as Warden, against the node directly.
+
+### Standard dashboard: analytics
+
+![The last hour of requests stacked by protocol on a standalone node](assets/screenshots/standard-analytics.webp)
+
+Analytics on a single node, here an hour of RESP, REST, WebSocket, S3, and MCP traffic.
+
+### Grafana: PepperX.Warden overview
+
+![The PepperX.Warden overview dashboard in Grafana with request, outcome, latency, and denial panels](assets/screenshots/grafana-warden-overview.webp)
+
+The Warden stack ships Grafana dashboards for requests by protocol and outcome, stage latency, and authorization denials.
+
+</details>
+
 ---
 
 ## Two ways to deploy
