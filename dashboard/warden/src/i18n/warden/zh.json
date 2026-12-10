@@ -162,6 +162,13 @@
     "fixErrors_one": "请修正 {{count}} 个字段以继续。",
     "fixErrors_other": "请修正 {{count}} 个字段以继续。"
   },
+  "userPicker": {
+    "search": "按姓名或电子邮件搜索用户，或粘贴用户 ID",
+    "results": "匹配的用户",
+    "noMatches": "没有匹配的用户。您仍可以粘贴用户 ID。",
+    "selected": "已选择：{{name}}",
+    "unavailable": "用户列表不可用。请粘贴用户 ID。"
+  },
   "modal": {
     "view": "查看{{noun}}",
     "create": "添加{{noun}}",
@@ -253,6 +260,7 @@
     "secretKey": "私密密钥",
     "authMode": "认证模式",
     "owner": "所有者（用户 ID）",
+    "ownerUser": "所有者",
     "lastUsed": "上次使用",
     "expires": "过期时间",
     "backendName": "后端名称",

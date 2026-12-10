@@ -162,6 +162,13 @@
     "fixErrors_one": "続行するには {{count}} 個のフィールドを修正してください。",
     "fixErrors_other": "続行するには {{count}} 個のフィールドを修正してください。"
   },
+  "userPicker": {
+    "search": "名前またはメールアドレスでユーザーを検索するか、ユーザー ID を貼り付けます",
+    "results": "一致するユーザー",
+    "noMatches": "一致するユーザーはいません。ユーザー ID を貼り付けることもできます。",
+    "selected": "選択済み: {{name}}",
+    "unavailable": "ユーザー一覧を利用できません。ユーザー ID を貼り付けてください。"
+  },
   "modal": {
     "view": "{{noun}}を表示",
     "create": "{{noun}}を追加",
@@ -253,6 +260,7 @@
     "secretKey": "シークレットキー",
     "authMode": "認証モード",
     "owner": "所有者 (ユーザー ID)",
+    "ownerUser": "所有者",
     "lastUsed": "最終使用日時",
     "expires": "有効期限",
     "backendName": "バックエンド名",

@@ -162,6 +162,13 @@
     "fixErrors_one": "Corrigez {{count}} champ pour continuer.",
     "fixErrors_other": "Corrigez {{count}} champs pour continuer."
   },
+  "userPicker": {
+    "search": "Rechercher un utilisateur par nom ou e-mail, ou coller un ID utilisateur",
+    "results": "Utilisateurs correspondants",
+    "noMatches": "Aucun utilisateur ne correspond. Vous pouvez toujours coller un ID utilisateur.",
+    "selected": "Sélectionné : {{name}}",
+    "unavailable": "La liste des utilisateurs n'est pas disponible. Collez l'ID utilisateur."
+  },
   "modal": {
     "view": "Afficher : {{noun}}",
     "create": "Ajouter : {{noun}}",
@@ -253,6 +260,7 @@
     "secretKey": "Clé secrète",
     "authMode": "Mode d'authentification",
     "owner": "Propriétaire (ID utilisateur)",
+    "ownerUser": "Propriétaire",
     "lastUsed": "Dernière utilisation",
     "expires": "Expiration",
     "backendName": "Nom côté backend",

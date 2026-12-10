@@ -162,6 +162,13 @@
     "fixErrors_one": "Korrigieren Sie {{count}} Feld, um fortzufahren.",
     "fixErrors_other": "Korrigieren Sie {{count}} Felder, um fortzufahren."
   },
+  "userPicker": {
+    "search": "Benutzer nach Name oder E-Mail suchen oder eine Benutzer-ID einfügen",
+    "results": "Passende Benutzer",
+    "noMatches": "Keine passenden Benutzer. Sie können weiterhin eine Benutzer-ID einfügen.",
+    "selected": "Ausgewählt: {{name}}",
+    "unavailable": "Die Benutzerliste ist nicht verfügbar. Fügen Sie die Benutzer-ID ein."
+  },
   "modal": {
     "view": "{{noun}} anzeigen",
     "create": "{{noun}} hinzufügen",
@@ -253,6 +260,7 @@
     "secretKey": "Geheimer Schlüssel",
     "authMode": "Authentifizierungsmodus",
     "owner": "Besitzer (Benutzer-ID)",
+    "ownerUser": "Besitzer",
     "lastUsed": "Zuletzt verwendet",
     "expires": "Läuft ab",
     "backendName": "Backend-Name",
