@@ -30,5 +30,12 @@ namespace PepperX.Warden.Core.Services
         /// hands it to the operator once (the server writes it to a file readable only by its own user) and never logs it.
         /// </summary>
         public string? GeneratedPassword { get; set; } = null;
+
+        /// <summary>
+        /// The administrator was created by this run with the built-in default password
+        /// (<see cref="FirstRunOptions.DefaultAdministratorPassword"/>), which must be changed before the server is
+        /// reachable by others.
+        /// </summary>
+        public bool DefaultPassword { get; set; } = false;
     }
 }

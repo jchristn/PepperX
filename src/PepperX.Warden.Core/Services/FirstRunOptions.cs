@@ -15,7 +15,23 @@ namespace PepperX.Warden.Core.Services
         /// <summary>
         /// ID of the default system tenant. Fixed for the same reason.
         /// </summary>
-        public const string TenantId = "ten_default";
+        public const string TenantId = "default";
+
+        /// <summary>
+        /// ID of the default system tenant in databases created by earlier releases. When a tenant with this ID exists, the
+        /// seeder does not create <see cref="TenantId"/>.
+        /// </summary>
+        public const string LegacyTenantId = "ten_default";
+
+        /// <summary>
+        /// Default email of the bootstrap administrator. A public development default: change it in production.
+        /// </summary>
+        public const string DefaultAdministratorEmail = "admin@pepperx";
+
+        /// <summary>
+        /// Default password of the bootstrap administrator. A public development default: change it in production.
+        /// </summary>
+        public const string DefaultAdministratorPassword = "password";
 
         /// <summary>
         /// ID of the bootstrap administrator. Fixed for the same reason.
@@ -55,7 +71,7 @@ namespace PepperX.Warden.Core.Services
         }
 
         /// <summary>
-        /// The bootstrap administrator's email. Default <c>admin@pepperx.warden</c>.
+        /// The bootstrap administrator's email. Default <c>admin@pepperx</c> (<see cref="DefaultAdministratorEmail"/>).
         /// </summary>
         /// <exception cref="ArgumentException">The value is null or empty.</exception>
         public string AdministratorEmail
@@ -71,10 +87,11 @@ namespace PepperX.Warden.Core.Services
         }
 
         /// <summary>
-        /// The bootstrap administrator's password, or null to generate a random one (returned once in
-        /// <see cref="FirstRunResult.GeneratedPassword"/>). Default null.
+        /// The bootstrap administrator's password. Default <c>password</c> (<see cref="DefaultAdministratorPassword"/>),
+        /// a public development default; the seeder logs a warning when it creates the administrator with it. Null or
+        /// empty generates a random one instead (returned once in <see cref="FirstRunResult.GeneratedPassword"/>).
         /// </summary>
-        public string? AdministratorPassword { get; set; } = null;
+        public string? AdministratorPassword { get; set; } = DefaultAdministratorPassword;
 
         /// <summary>
         /// Whether to create the bootstrap administrator. Default true. The server turns it off when it cannot hand a
@@ -84,7 +101,7 @@ namespace PepperX.Warden.Core.Services
 
         private string _AccountName = "Default";
         private string _TenantName = "default";
-        private string _AdministratorEmail = "admin@pepperx.warden";
+        private string _AdministratorEmail = DefaultAdministratorEmail;
 
         private static string Require(string? value, string name)
         {

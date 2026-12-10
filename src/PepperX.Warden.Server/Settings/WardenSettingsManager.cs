@@ -120,6 +120,13 @@ namespace PepperX.Warden.Server.Settings
             Apply(settings, read, "PEPPERX_WARDEN_OTLP_ENDPOINT", "Telemetry.OtlpEndpoint", v => settings.Telemetry.OtlpEndpoint = v);
             Apply(settings, read, "PEPPERX_WARDEN_BOOTSTRAP_EMAIL", "Bootstrap.AdministratorEmail", v => settings.Bootstrap.AdministratorEmail = v);
             Apply(settings, read, "PEPPERX_WARDEN_BOOTSTRAP_PASSWORD", "Bootstrap.AdministratorPassword", v => settings.Bootstrap.AdministratorPassword = v);
+            string? bootstrapPassword = read("PEPPERX_WARDEN_BOOTSTRAP_PASSWORD");
+            if (bootstrapPassword != null && bootstrapPassword.Length == 0)
+            {
+                // Set but empty: generate a random password instead of using the default.
+                settings.Bootstrap.AdministratorPassword = String.Empty;
+                if (!settings.OverriddenFields.Contains("Bootstrap.AdministratorPassword")) settings.OverriddenFields.Add("Bootstrap.AdministratorPassword");
+            }
         }
 
         /// <summary>

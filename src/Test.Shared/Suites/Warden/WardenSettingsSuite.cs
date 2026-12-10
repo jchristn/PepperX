@@ -202,6 +202,13 @@ namespace Test.Shared.Suites.Warden
                         Check.True(settings.OverriddenFields.Contains("Database.Type"), "type reported");
                         Check.True(settings.OverriddenFields.Contains("Backend.NodeHostname"), "node reported");
                         Check.False(settings.OverriddenFields.Contains("Auth.TokenEncryptionKey"), "unset not reported");
+                        Check.Equal("password", settings.Bootstrap.AdministratorPassword, "the bootstrap password defaults to password");
+                        Check.Equal("admin@pepperx", settings.Bootstrap.AdministratorEmail, "the bootstrap email defaults to admin@pepperx");
+
+                        WardenSettings generate = new WardenSettings();
+                        WardenSettingsManager.ApplyEnvironmentOverrides(generate, name => name == "PEPPERX_WARDEN_BOOTSTRAP_PASSWORD" ? String.Empty : null);
+                        Check.Equal(String.Empty, generate.Bootstrap.AdministratorPassword, "an empty bootstrap password variable asks for a generated password");
+                        Check.True(generate.OverriddenFields.Contains("Bootstrap.AdministratorPassword"), "the empty bootstrap password is reported");
 
                         WardenSettings bad = new WardenSettings();
                         Check.Throws<WardenConfigurationException>(() => WardenSettingsManager.ApplyEnvironmentOverrides(bad, name => name == "PEPPERX_WARDEN_DB_TYPE" ? "oracle" : null), "unknown provider");

@@ -642,7 +642,7 @@ namespace PepperX.Warden.Server
                     }
                     catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException)
                     {
-                        _Logging.Warn(_Header + "the bootstrap administrator was not created: its generated password could not be written to " + target + " (" + ex.Message + "). Set Bootstrap.AdministratorPassword (PEPPERX_WARDEN_BOOTSTRAP_PASSWORD) or fix the path.");
+                        _Logging.Warn(_Header + "the bootstrap administrator was not created: its generated password could not be written to " + target + " (" + ex.Message + "). Set a non-empty Bootstrap.AdministratorPassword (PEPPERX_WARDEN_BOOTSTRAP_PASSWORD) or fix the path.");
                     }
                 }
             }
@@ -665,7 +665,7 @@ namespace PepperX.Warden.Server
             if (result.AdministratorCreated)
             {
                 if (passwordFile != null) _Logging.Info(_Header + "bootstrap administrator " + result.AdministratorEmail + " created; its generated password is in " + passwordFile + " (readable only by this user). Sign in, change it, and delete the file.");
-                else _Logging.Info(_Header + "bootstrap administrator " + result.AdministratorEmail + " created with the configured password");
+                else if (!result.DefaultPassword) _Logging.Info(_Header + "bootstrap administrator " + result.AdministratorEmail + " created with the configured password");
             }
         }
 
