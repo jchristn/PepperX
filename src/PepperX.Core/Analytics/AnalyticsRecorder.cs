@@ -413,7 +413,7 @@ namespace PepperX.Core.Analytics
         {
             if (!_Enabled) return;
             if (cell is null) return;
-            Interlocked.Increment(ref cell.Count);
+            cell.Count.Increment();
         }
 
         /// <summary>
@@ -426,7 +426,7 @@ namespace PepperX.Core.Analytics
         {
             if (!_Enabled) return;
             if (kind == AnalyticsDimensionKindEnum.Client && !_CaptureClients) return;
-            Interlocked.Increment(ref GetDimension(kind, protocol, value).Count);
+            GetDimension(kind, protocol, value).Count.Increment();
         }
 
         /// <summary>
@@ -444,7 +444,7 @@ namespace PepperX.Core.Analytics
             long key = ((long)series.Id << 10) | (uint)statusCode;
             AnalyticsDimensionCell[]? cells;
             if (!_OperationStatusCells.TryGetValue(key, out cells)) cells = RegisterStatusCells(series, statusCode, key);
-            for (int i = 0; i < cells.Length; i++) Interlocked.Increment(ref cells[i].Count);
+            for (int i = 0; i < cells.Length; i++) cells[i].Count.Increment();
         }
 
         /// <summary>
@@ -795,23 +795,30 @@ namespace PepperX.Core.Analytics
             for (int c = 0; c < containerCount; c++)
             {
                 AnalyticsContainerHandle handle = containers[c];
-                long count = Interlocked.Exchange(ref handle.Totals[AnalyticsContainerHandle.CountCell], 0);
-                if (count == 0) continue;
-                AnalyticsContainerRollup row = target.GetOrAddContainer(handle.ContainerId, handle.Protocol);
-                row.RequestCount += count;
-                row.ErrorCount += Interlocked.Exchange(ref handle.Totals[AnalyticsContainerHandle.ErrorCell], 0);
-                row.ServerErrorCount += Interlocked.Exchange(ref handle.Totals[AnalyticsContainerHandle.ServerErrorCell], 0);
-                row.BytesIn += Interlocked.Exchange(ref handle.Totals[AnalyticsContainerHandle.BytesInCell], 0);
-                row.BytesOut += Interlocked.Exchange(ref handle.Totals[AnalyticsContainerHandle.BytesOutCell], 0);
-                int[] buckets = handle.TotalBuckets;
-                for (int b = 0; b < buckets.Length; b++)
+                AnalyticsContainerRollup? row = null;
+                for (int s = 0; s < handle.Stripes.Length; s++)
                 {
-                    if (Volatile.Read(ref buckets[b]) == 0) continue;
-                    row.Total.AddBucket(b, Interlocked.Exchange(ref buckets[b], 0));
+                    AnalyticsContainerStripe? stripe = Volatile.Read(ref handle.Stripes[s]);
+                    if (stripe is null) continue;
+                    long[] totals = stripe.Totals;
+                    long count = Interlocked.Exchange(ref totals[AnalyticsContainerStripe.CountCell], 0);
+                    if (count == 0) continue;
+                    if (row is null) row = target.GetOrAddContainer(handle.ContainerId, handle.Protocol);
+                    row.RequestCount += count;
+                    row.ErrorCount += Interlocked.Exchange(ref totals[AnalyticsContainerStripe.ErrorCell], 0);
+                    row.ServerErrorCount += Interlocked.Exchange(ref totals[AnalyticsContainerStripe.ServerErrorCell], 0);
+                    row.BytesIn += Interlocked.Exchange(ref totals[AnalyticsContainerStripe.BytesInCell], 0);
+                    row.BytesOut += Interlocked.Exchange(ref totals[AnalyticsContainerStripe.BytesOutCell], 0);
+                    int[] buckets = stripe.TotalBuckets;
+                    for (int b = 0; b < buckets.Length; b++)
+                    {
+                        if (Volatile.Read(ref buckets[b]) == 0) continue;
+                        row.Total.AddBucket(b, Interlocked.Exchange(ref buckets[b], 0));
+                    }
+                    row.Total.AddTotals(
+                        Interlocked.Exchange(ref totals[AnalyticsContainerStripe.TotalSumCell], 0),
+                        Interlocked.Exchange(ref totals[AnalyticsContainerStripe.TotalMaxCell], 0));
                 }
-                row.Total.AddTotals(
-                    Interlocked.Exchange(ref handle.Totals[AnalyticsContainerHandle.TotalSumCell], 0),
-                    Interlocked.Exchange(ref handle.Totals[AnalyticsContainerHandle.TotalMaxCell], 0));
             }
 
             int dimensionCount = Volatile.Read(ref _DimensionCellCount);
@@ -819,8 +826,7 @@ namespace PepperX.Core.Analytics
             for (int d = 0; d < dimensionCount; d++)
             {
                 AnalyticsDimensionCell cell = cells[d];
-                if (Volatile.Read(ref cell.Count) == 0) continue;
-                long count = Interlocked.Exchange(ref cell.Count, 0);
+                long count = cell.Count.Drain();
                 if (count == 0) continue;
                 target.GetOrAddDimension(cell.Kind, cell.Protocol, cell.Value).Count += count;
             }
@@ -926,7 +932,7 @@ namespace PepperX.Core.Analytics
 
         private AnalyticsDimensionCell AddDimensionCell(AnalyticsDimensionKindEnum kind, AnalyticsProtocolEnum protocol, string value)
         {
-            AnalyticsDimensionCell cell = new AnalyticsDimensionCell(kind, protocol, value);
+            AnalyticsDimensionCell cell = new AnalyticsDimensionCell(kind, protocol, value, Stripes);
             AnalyticsDimensionCell[] cells = _DimensionCells;
             if (_DimensionCellCount == cells.Length)
             {
@@ -937,7 +943,7 @@ namespace PepperX.Core.Analytics
             }
             cells[_DimensionCellCount] = cell;
             Volatile.Write(ref _DimensionCellCount, _DimensionCellCount + 1);
-            Interlocked.Add(ref _EstimatedBytes, 64 + StringBytes(value));
+            Interlocked.Add(ref _EstimatedBytes, 64 + cell.Count.EstimatedBytes + StringBytes(value));
             return cell;
         }
 
@@ -958,17 +964,32 @@ namespace PepperX.Core.Analytics
 
         private void RecordContainerCore(AnalyticsContainerHandle container, AnalyticsStatusClassEnum statusClass, long startTicks, long endTicks, long bytesIn, long bytesOut)
         {
+            AnalyticsContainerStripe?[] stripes = container.Stripes;
+            int index = Thread.GetCurrentProcessorId() & (stripes.Length - 1);
+            AnalyticsContainerStripe? stripe = Volatile.Read(ref stripes[index]);
+            if (stripe is null) stripe = AllocateContainerStripe(stripes, index);
+
             if (endTicks < startTicks) endTicks = startTicks;
             long totalUs = TicksToMicroseconds(endTicks - startTicks);
-            long[] totals = container.Totals;
-            Interlocked.Increment(ref container.TotalBuckets[AnalyticsHistogram.GetBucketIndex(totalUs)]);
-            if (statusClass != AnalyticsStatusClassEnum.Success) Interlocked.Increment(ref totals[AnalyticsContainerHandle.ErrorCell]);
-            if (statusClass == AnalyticsStatusClassEnum.ServerError) Interlocked.Increment(ref totals[AnalyticsContainerHandle.ServerErrorCell]);
-            if (bytesIn > 0) Interlocked.Add(ref totals[AnalyticsContainerHandle.BytesInCell], bytesIn);
-            if (bytesOut > 0) Interlocked.Add(ref totals[AnalyticsContainerHandle.BytesOutCell], bytesOut);
-            Interlocked.Add(ref totals[AnalyticsContainerHandle.TotalSumCell], totalUs);
-            AnalyticsBucketHistogram.UpdateMax(ref totals[AnalyticsContainerHandle.TotalMaxCell], totalUs);
-            Interlocked.Increment(ref totals[AnalyticsContainerHandle.CountCell]);
+            long[] totals = stripe.Totals;
+            Interlocked.Increment(ref stripe.TotalBuckets[AnalyticsHistogram.GetBucketIndex(totalUs)]);
+            if (statusClass != AnalyticsStatusClassEnum.Success) Interlocked.Increment(ref totals[AnalyticsContainerStripe.ErrorCell]);
+            if (statusClass == AnalyticsStatusClassEnum.ServerError) Interlocked.Increment(ref totals[AnalyticsContainerStripe.ServerErrorCell]);
+            if (bytesIn > 0) Interlocked.Add(ref totals[AnalyticsContainerStripe.BytesInCell], bytesIn);
+            if (bytesOut > 0) Interlocked.Add(ref totals[AnalyticsContainerStripe.BytesOutCell], bytesOut);
+            Interlocked.Add(ref totals[AnalyticsContainerStripe.TotalSumCell], totalUs);
+            AnalyticsBucketHistogram.UpdateMax(ref totals[AnalyticsContainerStripe.TotalMaxCell], totalUs);
+            Interlocked.Increment(ref totals[AnalyticsContainerStripe.CountCell]);
+        }
+
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        private AnalyticsContainerStripe AllocateContainerStripe(AnalyticsContainerStripe?[] stripes, int index)
+        {
+            AnalyticsContainerStripe created = new AnalyticsContainerStripe();
+            AnalyticsContainerStripe? existing = Interlocked.CompareExchange(ref stripes[index], created, null);
+            if (existing is not null) return existing;
+            Interlocked.Add(ref _EstimatedBytes, AnalyticsContainerStripe.EstimatedBytes);
+            return created;
         }
 
         private static void DrainStripe(AnalyticsStripe stripe, AnalyticsSeriesRollup row, long count)
@@ -1079,7 +1100,7 @@ namespace PepperX.Core.Analytics
 
         private AnalyticsContainerHandle AddContainerHandle(AnalyticsProtocolEnum protocol, string containerId, bool isOverflow)
         {
-            AnalyticsContainerHandle handle = new AnalyticsContainerHandle(containerId, protocol, isOverflow);
+            AnalyticsContainerHandle handle = new AnalyticsContainerHandle(containerId, protocol, isOverflow, Stripes);
             AnalyticsContainerHandle[] handles = _ContainerHandles;
             if (_ContainerHandleCount == handles.Length)
             {
@@ -1091,7 +1112,7 @@ namespace PepperX.Core.Analytics
             }
             handles[_ContainerHandleCount] = handle;
             Volatile.Write(ref _ContainerHandleCount, _ContainerHandleCount + 1);
-            Interlocked.Add(ref _EstimatedBytes, AnalyticsContainerHandle.EstimatedBytes + StringBytes(containerId));
+            Interlocked.Add(ref _EstimatedBytes, AnalyticsContainerHandle.BaseBytes(Stripes) + StringBytes(containerId));
             return handle;
         }
 
