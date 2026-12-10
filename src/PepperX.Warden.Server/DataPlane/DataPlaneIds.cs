@@ -1,5 +1,6 @@
 namespace PepperX.Warden.Server.DataPlane
 {
+    using System;
     using PepperX.Warden.Core.Enums;
 
     /// <summary>
@@ -101,6 +102,46 @@ namespace PepperX.Warden.Server.DataPlane
                     return ProtocolEnum.Resp;
                 default:
                     return ProtocolEnum.Rest;
+            }
+        }
+
+        /// <summary>
+        /// The identifier of one listed node's origin for a surface (<c>Backend.Nodes</c>): the surface's origin
+        /// identifier, <c>@</c>, and the node's name, for example <c>node-rest@node-1</c>. The same shape as an
+        /// instance Switchboard expands from DNS (<c>node-rest@10.0.0.7</c>), so the part after <c>@</c> names the
+        /// node either way.
+        /// </summary>
+        /// <param name="surfaceOrigin">The surface's origin identifier, such as <see cref="RestOrigin"/>.</param>
+        /// <param name="nodeName">The node's name.</param>
+        /// <returns>The origin identifier.</returns>
+        public static string NodeOrigin(string surfaceOrigin, string nodeName)
+        {
+            return surfaceOrigin + "@" + nodeName;
+        }
+
+        /// <summary>
+        /// The surface origin a configured origin belongs to: the identifier itself for a surface origin
+        /// (<see cref="RestOrigin"/> and the others), the part before <c>@</c> for a listed node's origin
+        /// (<see cref="NodeOrigin"/>), or null for anything else.
+        /// </summary>
+        /// <param name="identifier">Origin identifier, or null.</param>
+        /// <returns>The surface origin identifier, or null.</returns>
+        public static string? SurfaceOriginOf(string? identifier)
+        {
+            if (String.IsNullOrEmpty(identifier)) return null;
+            int at = identifier.IndexOf('@');
+            string surface = at < 0 ? identifier : identifier.Substring(0, at);
+            switch (surface)
+            {
+                case RestOrigin:
+                case S3Origin:
+                case WebsocketOrigin:
+                case McpHttpOrigin:
+                case McpTcpOrigin:
+                case RespOrigin:
+                    return surface;
+                default:
+                    return null;
             }
         }
     }

@@ -162,7 +162,8 @@ namespace PepperX.Warden.Server
 
         /// <summary>
         /// The container create, delete, adoption, and release flows (W7.2, W7.3, W7.6, W7.7) over PepperX's REST
-        /// container routes on <c>Backend.NodeHostname</c>. Built by <see cref="RunAsync"/>; null before then.
+        /// container routes on <c>Backend.NodeHostname</c> (or the nodes of <c>Backend.Nodes</c>). Built by
+        /// <see cref="RunAsync"/>; null before then.
         /// </summary>
         public ContainerProvisioningService? Provisioning { get; private set; } = null;
 
@@ -204,7 +205,7 @@ namespace PepperX.Warden.Server
         /// <summary>
         /// The PepperX container client for provisioning, the reconciler, and the tenant nuke. Set before
         /// <see cref="RunAsync"/> to replace the default <see cref="RestBackendContainerClient"/> on
-        /// <c>Backend.NodeHostname</c> and <c>Backend.RestPort</c>.
+        /// <c>Backend.NodeHostname</c> and <c>Backend.RestPort</c> (or the nodes of <c>Backend.Nodes</c>).
         /// </summary>
         public IBackendContainerClient? ContainerBackend { get; set; } = null;
 
@@ -280,6 +281,7 @@ namespace PepperX.Warden.Server
         /// <param name="settings">Validated settings.</param>
         /// <param name="logging">Logging module.</param>
         /// <exception cref="ArgumentNullException">An argument is null.</exception>
+        /// <exception cref="WardenConfigurationException"><c>Backend.Nodes</c> is invalid.</exception>
         public WardenServer(WardenSettings settings, LoggingModule logging)
         {
             ArgumentNullException.ThrowIfNull(settings);
@@ -288,7 +290,9 @@ namespace PepperX.Warden.Server
             _Logging = logging;
 
             Readiness.CheckTimeoutMs = Math.Max(100, settings.Backend.HealthCheckTimeoutMs + 500);
-            _NodeCheck = new NodeHealthCheck(settings.Backend.NodeHostname, settings.Backend.RestPort, settings.Backend.HealthCheckTimeoutMs);
+            _NodeCheck = settings.Backend.HasNodeList()
+                ? new NodeHealthCheck(settings.Backend.RestEndpoints(), settings.Backend.HealthCheckTimeoutMs)
+                : new NodeHealthCheck(settings.Backend.NodeHostname, settings.Backend.RestPort, settings.Backend.HealthCheckTimeoutMs);
             Readiness.Add(_NodeCheck);
         }
 
@@ -314,7 +318,7 @@ namespace PepperX.Warden.Server
 
             if (_Settings.SharedState.Enabled)
             {
-                SharedStore = new RespSharedStore(_Settings.Backend.NodeHostname, _Settings.Backend.RespPort, _Settings.SharedState.Container);
+                SharedStore = new RespSharedStore(_Settings.Backend.RespEndpoints(), _Settings.SharedState.Container);
                 Readiness.Add(SharedStore);
             }
 
@@ -357,8 +361,10 @@ namespace PepperX.Warden.Server
                 RestSurface? surface = null;
                 if ((_Settings.DataPlane.Rest.Enabled || _Settings.DataPlane.McpHttp.Enabled || _Settings.DataPlane.Websockets.Enabled || _Settings.DataPlane.McpTcp.Enabled) && Authorization != null && Namespace != null && Provisioning != null && RespIndexes != null)
                 {
-                    string nodeUrl = "http://" + HostForUrl(_Settings.Backend.NodeHostname) + ":" + _Settings.Backend.RestPort;
-                    _RestNode = new RestNodeClient(nodeUrl, TimeSpan.FromMilliseconds(_Settings.Backend.RequestTimeoutMs));
+                    TimeSpan nodeTimeout = TimeSpan.FromMilliseconds(_Settings.Backend.RequestTimeoutMs);
+                    _RestNode = _Settings.Backend.HasNodeList()
+                        ? new RestNodeClient(_Settings.Backend.RestEndpoints(), nodeTimeout)
+                        : new RestNodeClient(_Settings.Backend.RestEndpoints().Current.HttpBaseUrl, nodeTimeout);
                     surface = new RestSurface(Authentication, Authorization, Namespace, Provisioning, RespIndexes, _RestNode, _Settings.DataPlane.RestProtocol, _Settings.Security.RequireTenantHeaderForAdmins, _Logging);
                     surface.CorsOrigins = () => _Settings.Management.CorsOrigins;
                 }
@@ -740,7 +746,6 @@ namespace PepperX.Warden.Server
             NamespaceOptions options = _Settings.Namespace.ToOptions();
             if (SharedStore != null) _ContainerChannel = new SharedStoreContainerChannel(SharedStore, _Settings.SharedState.ContainerChannel);
             Namespace = new ContainerNamespaceService(database, options, _ContainerChannel);
-            string baseUrl = "http://" + HostForUrl(_Settings.Backend.NodeHostname) + ":" + _Settings.Backend.RestPort;
             IBackendContainerClient backend;
             if (ContainerBackend != null)
             {
@@ -748,7 +753,10 @@ namespace PepperX.Warden.Server
             }
             else
             {
-                BackendContainers = new RestBackendContainerClient(baseUrl, TimeSpan.FromMilliseconds(_Settings.Backend.RequestTimeoutMs));
+                TimeSpan timeout = TimeSpan.FromMilliseconds(_Settings.Backend.RequestTimeoutMs);
+                BackendContainers = _Settings.Backend.HasNodeList()
+                    ? new RestBackendContainerClient(_Settings.Backend.RestEndpoints(), timeout)
+                    : new RestBackendContainerClient(_Settings.Backend.RestEndpoints().Current.HttpBaseUrl, timeout);
                 backend = BackendContainers;
             }
 
@@ -784,12 +792,6 @@ namespace PepperX.Warden.Server
             BackendContainers?.Dispose();
             _RestNode?.Dispose();
             _RestNode = null;
-        }
-
-        private static string HostForUrl(string host)
-        {
-            if (host.Contains(':', StringComparison.Ordinal) && !host.StartsWith("[", StringComparison.Ordinal)) return "[" + host + "]";
-            return host;
         }
 
         private AuthenticationService BuildAuthentication(DatabaseDriverBase database)

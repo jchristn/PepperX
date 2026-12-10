@@ -1,12 +1,45 @@
 namespace PepperX.Warden.Server.Settings
 {
     using System;
+    using System.Collections.Generic;
+    using PepperX.Warden.Core.Backend;
 
     /// <summary>
-    /// The PepperX nodes behind Warden. The hostname is resolved to every address it has (one per compose replica).
+    /// The PepperX nodes behind Warden: either one hostname resolved to every address it has (one per compose replica,
+    /// the default), or a static list of nodes (<see cref="Nodes"/>), each with its own host and ports.
     /// </summary>
     public class BackendSettings
     {
+        /// <summary>
+        /// Most nodes in <see cref="Nodes"/>: 64.
+        /// </summary>
+        public const int MaxNodes = 64;
+
+        /// <summary>
+        /// A static list of nodes. Empty (the default) means discovery by <see cref="NodeHostname"/>: one node per address
+        /// it resolves to, refreshed every <see cref="DnsRefreshSeconds"/>, all on the ports below. When the list has
+        /// nodes, it replaces the hostname: each node is one origin per surface (<c>node-rest@{name}</c>, ...), named
+        /// in the proxy API by its <see cref="BackendNode.Name"/>, on its own host and ports (a port left at 0 takes the
+        /// port below). <see cref="NodeHostname"/> and <see cref="DnsRefreshSeconds"/> are then unused. Use it when the
+        /// nodes have no shared DNS name, or when several nodes share one host on different ports. At most
+        /// <see cref="MaxNodes"/> nodes, with unique names. Never null; null is stored as empty.
+        /// </summary>
+        /// <exception cref="ArgumentException">A node is null, has no name or hostname, or repeats a name or an endpoint;
+        /// or the list has more than <see cref="MaxNodes"/> nodes.</exception>
+        public List<BackendNode> Nodes
+        {
+            get
+            {
+                return _Nodes;
+            }
+            set
+            {
+                List<BackendNode> nodes = value ?? new List<BackendNode>();
+                CheckNodes(nodes, null);
+                _Nodes = nodes;
+            }
+        }
+
         /// <summary>
         /// The smallest <see cref="HealthCheckIntervalMs"/>: 250 milliseconds, the embedded Switchboard's own minimum for
         /// an origin's health check interval (<c>OriginServer.MinHealthCheckIntervalMs</c>, 1000 before Switchboard
@@ -15,7 +48,8 @@ namespace PepperX.Warden.Server.Settings
         public const int MinHealthCheckIntervalMs = Switchboard.Core.OriginServer.MinHealthCheckIntervalMs;
 
         /// <summary>
-        /// Node hostname or address. Default <c>node</c> (the compose service). Never null or empty.
+        /// Node hostname or address, resolved to every address it has. Default <c>node</c> (the compose service). Unused
+        /// when <see cref="Nodes"/> has nodes. Never null or empty.
         /// </summary>
         /// <exception cref="ArgumentNullException">The value is null or empty.</exception>
         public string NodeHostname
@@ -186,6 +220,86 @@ namespace PepperX.Warden.Server.Settings
         private int _MaxParallelRequests = 256;
         private int _RequestTimeoutMs = 300000;
         private int _Retries = 1;
+        private List<BackendNode> _Nodes = new List<BackendNode>();
+
+        /// <summary>
+        /// Whether the nodes come from the static list (<see cref="Nodes"/> has nodes) rather than from
+        /// <see cref="NodeHostname"/>.
+        /// </summary>
+        /// <returns>True with a static node list.</returns>
+        public bool HasNodeList()
+        {
+            return _Nodes.Count > 0;
+        }
+
+        /// <summary>
+        /// The static node list with every port filled in (<see cref="BackendNode.Resolve"/>), checked again: unique
+        /// names, and no two nodes on the same REST endpoint.
+        /// </summary>
+        /// <returns>New nodes, in configured order. Empty without a static list.</returns>
+        /// <exception cref="WardenConfigurationException">The list is invalid.</exception>
+        public List<BackendNode> ResolvedNodes()
+        {
+            List<BackendNode> resolved = new List<BackendNode>();
+            try
+            {
+                CheckNodes(_Nodes, null);
+                foreach (BackendNode node in _Nodes) resolved.Add(node.Resolve(this));
+                CheckNodes(resolved, this);
+            }
+            catch (ArgumentException e)
+            {
+                throw new WardenConfigurationException("Backend.Nodes is invalid: " + e.Message);
+            }
+
+            return resolved;
+        }
+
+        /// <summary>
+        /// The REST endpoints Warden calls directly (container provisioning, node reads, the <c>nodes</c> readiness
+        /// check): every listed node's, or <see cref="NodeHostname"/> on <see cref="RestPort"/>.
+        /// </summary>
+        /// <returns>The endpoints. Never null or empty.</returns>
+        /// <exception cref="WardenConfigurationException">The node list is invalid.</exception>
+        public NodeEndpointList RestEndpoints()
+        {
+            if (!HasNodeList()) return NodeEndpointList.Single(NodeHostname, RestPort);
+            List<NodeEndpoint> endpoints = new List<NodeEndpoint>();
+            foreach (BackendNode node in ResolvedNodes()) endpoints.Add(new NodeEndpoint(node.Hostname, node.RestPort));
+            return new NodeEndpointList(endpoints);
+        }
+
+        /// <summary>
+        /// The RESP endpoints Warden calls directly (the shared state store): every listed node's, or
+        /// <see cref="NodeHostname"/> on <see cref="RespPort"/>.
+        /// </summary>
+        /// <returns>The endpoints. Never null or empty.</returns>
+        /// <exception cref="WardenConfigurationException">The node list is invalid.</exception>
+        public NodeEndpointList RespEndpoints()
+        {
+            if (!HasNodeList()) return NodeEndpointList.Single(NodeHostname, RespPort);
+            List<NodeEndpoint> endpoints = new List<NodeEndpoint>();
+            foreach (BackendNode node in ResolvedNodes()) endpoints.Add(new NodeEndpoint(node.Hostname, node.RespPort));
+            return new NodeEndpointList(endpoints);
+        }
+
+        private static void CheckNodes(List<BackendNode> nodes, BackendSettings? resolvedFrom)
+        {
+            if (nodes.Count > MaxNodes) throw new ArgumentException("Nodes may hold at most " + MaxNodes + " nodes.", nameof(Nodes));
+            HashSet<string> names = new HashSet<string>(StringComparer.Ordinal);
+            HashSet<string> endpoints = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            foreach (BackendNode node in nodes)
+            {
+                if (node == null) throw new ArgumentException("Nodes holds a null node.", nameof(Nodes));
+                if (String.IsNullOrEmpty(node.Name)) throw new ArgumentException("Every node in Nodes needs a name.", nameof(Nodes));
+                if (String.IsNullOrEmpty(node.Hostname)) throw new ArgumentException("Node " + node.Name + " needs a hostname.", nameof(Nodes));
+                if (!names.Add(node.Name)) throw new ArgumentException("Node name " + node.Name + " appears more than once in Nodes.", nameof(Nodes));
+
+                // Before ports are resolved, a 0 stands for the default, so two nodes on one host both left at 0 collide.
+                string endpoint = node.Hostname + ":" + (node.RestPort == 0 && resolvedFrom == null ? "default" : node.RestPort.ToString(System.Globalization.CultureInfo.InvariantCulture));
+                if (!endpoints.Add(endpoint)) throw new ArgumentException("Node " + node.Name + " has the same REST endpoint (" + endpoint + ") as another node in Nodes.", nameof(Nodes));
+            }
+        }
 
         private static int CheckPort(int value, string name)
         {

@@ -18,21 +18,30 @@ namespace PepperX.Warden.Core.Backend
     /// <see cref="IBackendContainerClient"/> over PepperX's REST container API (<c>docs/REST_API.md</c>, Containers):
     /// <c>PUT /v1.0/containers</c>, <c>DELETE /v1.0/containers/{name}</c>, <c>HEAD /v1.0/containers/{name}</c>, and
     /// <c>POST /v1.0/containers/enumerate</c> with a <c>Prefix</c>. The base URL names the node service (for example
-    /// <c>http://node:8000</c>); DNS spreads calls over the replicas. Each call is counted on
-    /// <c>warden_backend_calls_total</c> (surface <c>container</c>) and traced. Thread-safe.
+    /// <c>http://node:8000</c>); DNS spreads calls over the replicas. With a list of nodes (<c>Backend.Nodes</c>), calls
+    /// go to one node and move to the next when it cannot be connected to (<see cref="NodeEndpointList"/>). Each call is
+    /// counted on <c>warden_backend_calls_total</c> (surface <c>container</c>) and traced. Thread-safe.
     /// </summary>
     public sealed class RestBackendContainerClient : IBackendContainerClient, IDisposable
     {
         /// <summary>
-        /// Base URL, without a trailing slash.
+        /// Base URL, without a trailing slash: the node calls go to now.
         /// </summary>
-        public string BaseUrl { get; }
+        public string BaseUrl
+        {
+            get
+            {
+                return _Nodes != null ? _Nodes.Current.HttpBaseUrl : _BaseUrl;
+            }
+        }
 
         private const string _Surface = "container";
         private const int _PageSize = 1000;
         private const int _MaxPages = 10000;
         private readonly HttpClient _Http;
         private readonly bool _OwnsClient;
+        private readonly string _BaseUrl = String.Empty;
+        private readonly NodeEndpointList? _Nodes = null;
         private bool _Disposed = false;
 
         /// <summary>
@@ -57,6 +66,21 @@ namespace PepperX.Warden.Core.Backend
         {
         }
 
+        /// <summary>
+        /// Instantiate over a list of nodes: calls go to <see cref="NodeEndpointList.Current"/> and move to the next node
+        /// when one cannot be connected to.
+        /// </summary>
+        /// <param name="nodes">The nodes' REST endpoints.</param>
+        /// <param name="timeout">Per-call timeout, or null for 30 seconds.</param>
+        /// <exception cref="ArgumentNullException"><paramref name="nodes"/> is null.</exception>
+        public RestBackendContainerClient(NodeEndpointList nodes, TimeSpan? timeout = null)
+        {
+            _Nodes = nodes ?? throw new ArgumentNullException(nameof(nodes));
+            _Http = new HttpClient();
+            _Http.Timeout = timeout ?? TimeSpan.FromSeconds(30);
+            _OwnsClient = true;
+        }
+
         private RestBackendContainerClient(string baseUrl, HttpClient http, bool ownsClient)
         {
             ArgumentException.ThrowIfNullOrEmpty(baseUrl);
@@ -67,7 +91,7 @@ namespace PepperX.Warden.Core.Backend
                 throw new ArgumentException("The base URL must be an absolute HTTP or HTTPS URL.", nameof(baseUrl));
             }
 
-            BaseUrl = baseUrl.TrimEnd('/');
+            _BaseUrl = baseUrl.TrimEnd('/');
             _Http = http;
             _OwnsClient = ownsClient;
         }
@@ -77,34 +101,30 @@ namespace PepperX.Warden.Core.Backend
         {
             ArgumentException.ThrowIfNullOrEmpty(backendName);
             string json = BuildCreateBody(backendName, body);
-            using (HttpRequestMessage request = new HttpRequestMessage(HttpMethod.Put, BaseUrl + "/v1.0/containers"))
+            return await SendAsync(baseUrl =>
             {
+                HttpRequestMessage request = new HttpRequestMessage(HttpMethod.Put, baseUrl + "/v1.0/containers");
                 request.Content = new StringContent(json, Encoding.UTF8, "application/json");
-                return await SendAsync(request, "create", token).ConfigureAwait(false);
-            }
+                return request;
+            }, "create", token).ConfigureAwait(false);
         }
 
         /// <inheritdoc />
         public async Task<BackendResult> DeleteAsync(string backendName, bool force, CancellationToken token = default)
         {
             ArgumentException.ThrowIfNullOrEmpty(backendName);
-            string url = BaseUrl + "/v1.0/containers/" + Uri.EscapeDataString(backendName) + (force ? "?force=true" : String.Empty);
-            using (HttpRequestMessage request = new HttpRequestMessage(HttpMethod.Delete, url))
-            {
-                return await SendAsync(request, "delete", token).ConfigureAwait(false);
-            }
+            string path = "/v1.0/containers/" + Uri.EscapeDataString(backendName) + (force ? "?force=true" : String.Empty);
+            return await SendAsync(baseUrl => new HttpRequestMessage(HttpMethod.Delete, baseUrl + path), "delete", token).ConfigureAwait(false);
         }
 
         /// <inheritdoc />
         public async Task<BackendResult> ExistsAsync(string backendName, CancellationToken token = default)
         {
             ArgumentException.ThrowIfNullOrEmpty(backendName);
-            using (HttpRequestMessage request = new HttpRequestMessage(HttpMethod.Head, BaseUrl + "/v1.0/containers/" + Uri.EscapeDataString(backendName)))
-            {
-                BackendResult result = await SendAsync(request, "exists", token).ConfigureAwait(false);
-                if (result.Outcome == BackendOutcomeEnum.Success || result.Outcome == BackendOutcomeEnum.NotFound) return result;
-                return new BackendResult(BackendOutcomeEnum.Unavailable, result.StatusCode, result.Body, result.Message);
-            }
+            string path = "/v1.0/containers/" + Uri.EscapeDataString(backendName);
+            BackendResult result = await SendAsync(baseUrl => new HttpRequestMessage(HttpMethod.Head, baseUrl + path), "exists", token).ConfigureAwait(false);
+            if (result.Outcome == BackendOutcomeEnum.Success || result.Outcome == BackendOutcomeEnum.NotFound) return result;
+            return new BackendResult(BackendOutcomeEnum.Unavailable, result.StatusCode, result.Body, result.Message);
         }
 
         /// <inheritdoc />
@@ -120,12 +140,13 @@ namespace PepperX.Warden.Core.Backend
                 if (!String.IsNullOrEmpty(prefix)) query["Prefix"] = prefix;
                 if (continuation != null) query["ContinuationToken"] = continuation;
 
-                BackendResult result;
-                using (HttpRequestMessage request = new HttpRequestMessage(HttpMethod.Post, BaseUrl + "/v1.0/containers/enumerate"))
+                string queryJson = query.ToJsonString();
+                BackendResult result = await SendAsync(baseUrl =>
                 {
-                    request.Content = new StringContent(query.ToJsonString(), Encoding.UTF8, "application/json");
-                    result = await SendAsync(request, "list", token).ConfigureAwait(false);
-                }
+                    HttpRequestMessage request = new HttpRequestMessage(HttpMethod.Post, baseUrl + "/v1.0/containers/enumerate");
+                    request.Content = new StringContent(queryJson, Encoding.UTF8, "application/json");
+                    return request;
+                }, "list", token).ConfigureAwait(false);
 
                 if (!result.IsSuccess || String.IsNullOrEmpty(result.Body)) throw new BackendUnavailableException("Container listing failed: " + (result.Message ?? result.ToString()));
 
@@ -229,37 +250,57 @@ namespace PepperX.Warden.Core.Backend
             return obj.ToJsonString();
         }
 
-        private async Task<BackendResult> SendAsync(HttpRequestMessage request, string operation, CancellationToken token)
+        private async Task<BackendResult> SendAsync(Func<string, HttpRequestMessage> build, string operation, CancellationToken token)
         {
             ObjectDisposedException.ThrowIf(_Disposed, this);
             using (Activity? activity = WardenTelemetry.StartBackendCall("pepperx", "container." + operation))
             {
-                BackendResult result;
-                try
+                BackendResult result = BackendResult.Unreachable("no node");
+                List<NodeEndpoint>? order = _Nodes?.InOrder();
+                int attempts = order != null ? order.Count : 1;
+                for (int attempt = 0; attempt < attempts; attempt++)
                 {
-                    using (HttpResponseMessage response = await _Http.SendAsync(request, token).ConfigureAwait(false))
+                    NodeEndpoint? node = order != null ? order[attempt] : null;
+                    bool next = false;
+                    using (HttpRequestMessage request = build(node != null ? node.HttpBaseUrl : _BaseUrl))
                     {
-                        string? body = null;
-                        if (request.Method != HttpMethod.Head)
+                        try
                         {
-                            body = await response.Content.ReadAsStringAsync(token).ConfigureAwait(false);
-                            if (body.Length == 0) body = null;
-                        }
+                            using (HttpResponseMessage response = await _Http.SendAsync(request, token).ConfigureAwait(false))
+                            {
+                                string? body = null;
+                                if (request.Method != HttpMethod.Head)
+                                {
+                                    body = await response.Content.ReadAsStringAsync(token).ConfigureAwait(false);
+                                    if (body.Length == 0) body = null;
+                                }
 
-                        result = BackendResult.FromStatus((int)response.StatusCode, body);
+                                result = BackendResult.FromStatus((int)response.StatusCode, body);
+                                if (node != null) _Nodes!.Succeeded(node);
+                            }
+                        }
+                        catch (OperationCanceledException) when (token.IsCancellationRequested)
+                        {
+                            throw;
+                        }
+                        catch (OperationCanceledException)
+                        {
+                            result = BackendResult.Unreachable("timed out");
+                        }
+                        catch (HttpRequestException ex)
+                        {
+                            result = BackendResult.Unreachable(ex.GetType().Name + ": " + ex.Message);
+
+                            // The node never received the request, so another node can take it.
+                            if (node != null && NodeEndpointList.IsConnectFailure(ex))
+                            {
+                                _Nodes!.Failed(node);
+                                next = true;
+                            }
+                        }
                     }
-                }
-                catch (OperationCanceledException) when (token.IsCancellationRequested)
-                {
-                    throw;
-                }
-                catch (OperationCanceledException)
-                {
-                    result = BackendResult.Unreachable("timed out");
-                }
-                catch (HttpRequestException ex)
-                {
-                    result = BackendResult.Unreachable(ex.GetType().Name + ": " + ex.Message);
+
+                    if (!next) break;
                 }
 
                 activity?.SetTag("warden.outcome", result.Outcome.ToString());

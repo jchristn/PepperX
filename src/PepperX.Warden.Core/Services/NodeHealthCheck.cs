@@ -7,12 +7,14 @@ namespace PepperX.Warden.Core.Services
     using System.Net.Sockets;
     using System.Threading;
     using System.Threading.Tasks;
+    using PepperX.Warden.Core.Backend;
     using PepperX.Warden.Core.Responses;
 
     /// <summary>
     /// Readiness check that passes when at least one PepperX node answers its health route. The node hostname is
     /// resolved on every check and every address is probed, so a compose service with several replicas
-    /// (<c>node</c>) counts each replica. This type is thread-safe.
+    /// (<c>node</c>) counts each replica. With a static node list, each listed node is probed. This type is
+    /// thread-safe.
     /// </summary>
     public class NodeHealthCheck : IReadinessCheck, IDisposable
     {
@@ -27,8 +29,9 @@ namespace PepperX.Warden.Core.Services
             }
         }
 
-        private readonly string _Hostname;
-        private readonly int _Port;
+        private readonly string _Hostname = String.Empty;
+        private readonly int _Port = 0;
+        private readonly List<NodeEndpoint>? _Nodes = null;
         private readonly HttpClient _Http;
         private bool _Disposed = false;
 
@@ -53,13 +56,39 @@ namespace PepperX.Warden.Core.Services
         }
 
         /// <summary>
-        /// Probe every address the hostname resolves to.
+        /// Instantiate the check over a static list of nodes (<c>Backend.Nodes</c>): every listed node's REST endpoint is
+        /// probed.
+        /// </summary>
+        /// <param name="nodes">The nodes' REST endpoints.</param>
+        /// <param name="timeoutMs">Per-probe timeout in milliseconds. Minimum 100.</param>
+        /// <exception cref="ArgumentNullException"><paramref name="nodes"/> is null.</exception>
+        /// <exception cref="ArgumentOutOfRangeException"><paramref name="timeoutMs"/> is out of range.</exception>
+        public NodeHealthCheck(NodeEndpointList nodes, int timeoutMs)
+        {
+            ArgumentNullException.ThrowIfNull(nodes);
+            if (timeoutMs < 100) throw new ArgumentOutOfRangeException(nameof(timeoutMs), "timeoutMs must be at least 100.");
+            _Nodes = new List<NodeEndpoint>(nodes.Endpoints);
+            _Http = new HttpClient();
+            _Http.Timeout = TimeSpan.FromMilliseconds(timeoutMs);
+        }
+
+        /// <summary>
+        /// Probe every address the hostname resolves to, or every listed node.
         /// </summary>
         /// <param name="token">Cancellation token.</param>
         /// <returns>Ready when at least one node answers 200. Never null.</returns>
         public async Task<ReadinessCheckResult> CheckAsync(CancellationToken token)
         {
-            List<string> targets = await ResolveAsync(token).ConfigureAwait(false);
+            List<string> targets = new List<string>();
+            if (_Nodes != null)
+            {
+                foreach (NodeEndpoint node in _Nodes) targets.Add(node.HttpBaseUrl);
+            }
+            else
+            {
+                foreach (string host in await ResolveAsync(token).ConfigureAwait(false)) targets.Add("http://" + host + ":" + _Port);
+            }
+
             if (targets.Count == 0)
             {
                 return new ReadinessCheckResult(Name, false, "'" + _Hostname + "' did not resolve to any address");
@@ -128,9 +157,9 @@ namespace PepperX.Warden.Core.Services
             return targets;
         }
 
-        private async Task<bool> ProbeAsync(string host, CancellationToken token)
+        private async Task<bool> ProbeAsync(string baseUrl, CancellationToken token)
         {
-            string url = "http://" + host + ":" + _Port + Constants.NodeHealthPath;
+            string url = baseUrl + Constants.NodeHealthPath;
             try
             {
                 using (HttpResponseMessage response = await _Http.GetAsync(url, token).ConfigureAwait(false))

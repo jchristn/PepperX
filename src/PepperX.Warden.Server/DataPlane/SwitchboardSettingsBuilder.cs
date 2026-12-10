@@ -62,11 +62,15 @@ namespace PepperX.Warden.Server.DataPlane
         }
 
         /// <summary>
-        /// Build the configuration: per enabled surface, a node origin (addresses expanded from DNS, health from the
-        /// REST origin) and an endpoint whose every route goes to Warden's handler for that surface.
+        /// Build the configuration: per enabled surface, the node origins and an endpoint whose every route goes to
+        /// Warden's handler for that surface. With <c>Backend.NodeHostname</c> (the default), a surface has one origin
+        /// whose addresses Switchboard expands from DNS, with health from the REST origin (paired by address). With
+        /// <c>Backend.Nodes</c>, a surface has one origin per node (<c>node-rest@{name}</c>, ...), each on the node's
+        /// own host and port, with health from that node's REST origin.
         /// </summary>
         /// <param name="warden">Warden settings.</param>
         /// <returns>The configuration.</returns>
+        /// <exception cref="WardenConfigurationException"><c>Backend.Nodes</c> is invalid.</exception>
         public static SwitchboardConfiguration Configuration(WardenSettings warden)
         {
             ArgumentNullException.ThrowIfNull(warden);
@@ -75,11 +79,12 @@ namespace PepperX.Warden.Server.DataPlane
             config.Endpoints = new List<ApiEndpoint>();
             config.TcpEndpoints = new List<TcpEndpoint>();
             BackendSettings backend = warden.Backend;
+            List<BackendNode> nodes = backend.ResolvedNodes();
 
-            config.Origins.Add(Origin(DataPlaneIds.RestOrigin, OriginTypeEnum.Http, backend.RestPort, null, backend));
+            config.Origins.AddRange(Origins(DataPlaneIds.RestOrigin, OriginTypeEnum.Http, backend.RestPort, n => n.RestPort, false, backend, nodes));
             if (warden.DataPlane.Rest.Enabled)
             {
-                ApiEndpoint rest = Http(DataPlaneIds.RestEndpoint, DataPlaneIds.RestListener, DataPlaneIds.RestOrigin, DataPlaneIds.RestHandler, false, backend);
+                ApiEndpoint rest = Http(DataPlaneIds.RestEndpoint, DataPlaneIds.RestListener, OriginIds(DataPlaneIds.RestOrigin, nodes), DataPlaneIds.RestHandler, false, backend);
                 rest.Hooks.DecisionBodyLimitBytes = warden.DataPlane.RestProtocol.DecisionBodyLimitBytes;
                 rest.Hooks.DecisionBodyRoutes = RestBodyRoutes.Build();
                 config.Endpoints.Add(rest);
@@ -87,22 +92,22 @@ namespace PepperX.Warden.Server.DataPlane
 
             if (warden.DataPlane.S3.Enabled)
             {
-                config.Origins.Add(Origin(DataPlaneIds.S3Origin, OriginTypeEnum.Http, backend.S3Port, DataPlaneIds.RestOrigin, backend));
-                config.Endpoints.Add(Http(DataPlaneIds.S3Endpoint, DataPlaneIds.S3Listener, DataPlaneIds.S3Origin, DataPlaneIds.S3Handler, false, backend));
+                config.Origins.AddRange(Origins(DataPlaneIds.S3Origin, OriginTypeEnum.Http, backend.S3Port, n => n.S3Port, true, backend, nodes));
+                config.Endpoints.Add(Http(DataPlaneIds.S3Endpoint, DataPlaneIds.S3Listener, OriginIds(DataPlaneIds.S3Origin, nodes), DataPlaneIds.S3Handler, false, backend));
             }
 
             if (warden.DataPlane.Websockets.Enabled)
             {
-                config.Origins.Add(Origin(DataPlaneIds.WebsocketOrigin, OriginTypeEnum.Http, backend.WebsocketsPort, DataPlaneIds.RestOrigin, backend));
-                ApiEndpoint websocket = Http(DataPlaneIds.WebsocketEndpoint, DataPlaneIds.WebsocketListener, DataPlaneIds.WebsocketOrigin, DataPlaneIds.WebsocketHandler, true, backend);
+                config.Origins.AddRange(Origins(DataPlaneIds.WebsocketOrigin, OriginTypeEnum.Http, backend.WebsocketsPort, n => n.WebsocketsPort, true, backend, nodes));
+                ApiEndpoint websocket = Http(DataPlaneIds.WebsocketEndpoint, DataPlaneIds.WebsocketListener, OriginIds(DataPlaneIds.WebsocketOrigin, nodes), DataPlaneIds.WebsocketHandler, true, backend);
                 websocket.Hooks.WebSocketMaxMessageBytes = warden.DataPlane.WebsocketProtocol.MaxMessageBytes;
                 config.Endpoints.Add(websocket);
             }
 
             if (warden.DataPlane.McpHttp.Enabled)
             {
-                config.Origins.Add(Origin(DataPlaneIds.McpHttpOrigin, OriginTypeEnum.Http, backend.McpHttpPort, DataPlaneIds.RestOrigin, backend));
-                ApiEndpoint mcp = Http(DataPlaneIds.McpHttpEndpoint, DataPlaneIds.McpHttpListener, DataPlaneIds.McpHttpOrigin, DataPlaneIds.McpHttpHandler, false, backend);
+                config.Origins.AddRange(Origins(DataPlaneIds.McpHttpOrigin, OriginTypeEnum.Http, backend.McpHttpPort, n => n.McpHttpPort, true, backend, nodes));
+                ApiEndpoint mcp = Http(DataPlaneIds.McpHttpEndpoint, DataPlaneIds.McpHttpListener, OriginIds(DataPlaneIds.McpHttpOrigin, nodes), DataPlaneIds.McpHttpHandler, false, backend);
                 mcp.Hooks.DecisionBodyLimitBytes = warden.DataPlane.McpProtocol.DecisionBodyLimitBytes;
                 mcp.Hooks.DecisionBodyRoutes = McpBodyRoutes.Build();
                 mcp.Affinity.LearnFromResponseHeader = McpBodyRoutes.SessionHeader;
@@ -121,14 +126,14 @@ namespace PepperX.Warden.Server.DataPlane
 
             if (warden.DataPlane.McpTcp.Enabled)
             {
-                config.Origins.Add(Origin(DataPlaneIds.McpTcpOrigin, OriginTypeEnum.Tcp, backend.McpTcpPort, DataPlaneIds.RestOrigin, backend));
-                config.TcpEndpoints.Add(Tcp(DataPlaneIds.McpTcpEndpoint, DataPlaneIds.McpTcpListener, DataPlaneIds.McpTcpOrigin, DataPlaneIds.McpTcpHandler, backend));
+                config.Origins.AddRange(Origins(DataPlaneIds.McpTcpOrigin, OriginTypeEnum.Tcp, backend.McpTcpPort, n => n.McpTcpPort, true, backend, nodes));
+                config.TcpEndpoints.Add(Tcp(DataPlaneIds.McpTcpEndpoint, DataPlaneIds.McpTcpListener, OriginIds(DataPlaneIds.McpTcpOrigin, nodes), DataPlaneIds.McpTcpHandler, backend));
             }
 
             if (warden.DataPlane.Resp.Enabled)
             {
-                config.Origins.Add(Origin(DataPlaneIds.RespOrigin, OriginTypeEnum.Tcp, backend.RespPort, DataPlaneIds.RestOrigin, backend));
-                config.TcpEndpoints.Add(Tcp(DataPlaneIds.RespEndpoint, DataPlaneIds.RespListener, DataPlaneIds.RespOrigin, DataPlaneIds.RespHandler, backend));
+                config.Origins.AddRange(Origins(DataPlaneIds.RespOrigin, OriginTypeEnum.Tcp, backend.RespPort, n => n.RespPort, true, backend, nodes));
+                config.TcpEndpoints.Add(Tcp(DataPlaneIds.RespEndpoint, DataPlaneIds.RespListener, OriginIds(DataPlaneIds.RespOrigin, nodes), DataPlaneIds.RespHandler, backend));
             }
 
             return config;
@@ -179,17 +184,47 @@ namespace PepperX.Warden.Server.DataPlane
             settings.Listeners.Tcp.Add(tcp);
         }
 
-        private static OriginServer Origin(string id, OriginTypeEnum type, int port, string? healthFrom, BackendSettings backend)
+        private static List<OriginServer> Origins(string surface, OriginTypeEnum type, int port, Func<BackendNode, int> nodePort, bool followsRest, BackendSettings backend, List<BackendNode> nodes)
+        {
+            List<OriginServer> origins = new List<OriginServer>();
+            if (nodes.Count == 0)
+            {
+                origins.Add(Origin(surface, type, backend.NodeHostname, port, true, followsRest ? DataPlaneIds.RestOrigin : null, backend));
+                return origins;
+            }
+
+            foreach (BackendNode node in nodes)
+            {
+                string? healthFrom = followsRest ? DataPlaneIds.NodeOrigin(DataPlaneIds.RestOrigin, node.Name) : null;
+                origins.Add(Origin(DataPlaneIds.NodeOrigin(surface, node.Name), type, node.Hostname, nodePort(node), false, healthFrom, backend));
+            }
+
+            return origins;
+        }
+
+        private static List<string> OriginIds(string surface, List<BackendNode> nodes)
+        {
+            List<string> ids = new List<string>();
+            if (nodes.Count == 0) ids.Add(surface);
+            foreach (BackendNode node in nodes) ids.Add(DataPlaneIds.NodeOrigin(surface, node.Name));
+            return ids;
+        }
+
+        private static OriginServer Origin(string id, OriginTypeEnum type, string hostname, int port, bool expand, string? healthFrom, BackendSettings backend)
         {
             OriginServer origin = new OriginServer();
             origin.Identifier = id;
             origin.Name = id;
             origin.Type = type;
-            origin.Hostname = backend.NodeHostname;
+            origin.Hostname = hostname;
             origin.Port = port;
             origin.HealthFrom = healthFrom;
-            origin.Connection.ExpandAddresses = true;
-            origin.Connection.DnsRefreshSeconds = backend.DnsRefreshSeconds;
+            if (expand)
+            {
+                origin.Connection.ExpandAddresses = true;
+                origin.Connection.DnsRefreshSeconds = backend.DnsRefreshSeconds;
+            }
+
             if (healthFrom == null)
             {
                 origin.HealthCheckUrl = PepperX.Warden.Core.Constants.NodeHealthPath;
@@ -204,13 +239,13 @@ namespace PepperX.Warden.Server.DataPlane
             return origin;
         }
 
-        private static ApiEndpoint Http(string id, string listener, string origin, string handler, bool websocket, BackendSettings backend)
+        private static ApiEndpoint Http(string id, string listener, List<string> origins, string handler, bool websocket, BackendSettings backend)
         {
             ApiEndpoint endpoint = new ApiEndpoint();
             endpoint.Identifier = id;
             endpoint.Name = id;
             endpoint.Listeners = new List<string> { listener };
-            endpoint.OriginServers = new List<string> { origin };
+            endpoint.OriginServers = origins;
             endpoint.TimeoutMs = backend.RequestTimeoutMs;
             endpoint.MaxRetries = backend.Retries;
             Dictionary<string, List<string>> routes = new Dictionary<string, List<string>>();
@@ -221,13 +256,13 @@ namespace PepperX.Warden.Server.DataPlane
             return endpoint;
         }
 
-        private static TcpEndpoint Tcp(string id, string listener, string origin, string handler, BackendSettings backend)
+        private static TcpEndpoint Tcp(string id, string listener, List<string> origins, string handler, BackendSettings backend)
         {
             TcpEndpoint endpoint = new TcpEndpoint();
             endpoint.Identifier = id;
             endpoint.Name = id;
             endpoint.Listener = listener;
-            endpoint.OriginServers = new List<string> { origin };
+            endpoint.OriginServers = origins;
             endpoint.Handler = handler;
             endpoint.ProxyProtocol = backend.ProxyProtocol ? TcpProxyProtocolEnum.V2 : TcpProxyProtocolEnum.None;
             return endpoint;
