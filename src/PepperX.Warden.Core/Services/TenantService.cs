@@ -1,6 +1,7 @@
 namespace PepperX.Warden.Core.Services
 {
     using System;
+    using System.Collections.Generic;
     using System.Threading;
     using System.Threading.Tasks;
     using PepperX.Warden.Core.Database;
@@ -10,7 +11,7 @@ namespace PepperX.Warden.Core.Services
     using PepperX.Warden.Core.Responses;
 
     /// <summary>
-    /// Tenants: names required, base domains unique across tenants, protected tenants cannot be deleted or renamed,
+    /// Tenants: names required and unique ignoring case (UT-11), base domains unique across tenants, protected tenants cannot be deleted or renamed,
     /// and disabling a tenant revokes every session in it. Deleting a tenant deletes its identity records; its PepperX
     /// containers are W7's concern. Thread-safe.
     /// </summary>
@@ -34,8 +35,8 @@ namespace PepperX.Warden.Core.Services
         /// <param name="tenant">Tenant.</param>
         /// <param name="token">Cancellation token.</param>
         /// <returns>The tenant.</returns>
-        /// <exception cref="IdentityRuleException">A value is invalid, the account does not exist, or a domain is
-        /// taken.</exception>
+        /// <exception cref="IdentityRuleException">A value is invalid, the account does not exist, or the name (ignoring
+        /// case) or a domain is taken.</exception>
         public async Task<Tenant> CreateAsync(Tenant tenant, CancellationToken token = default)
         {
             ArgumentNullException.ThrowIfNull(tenant);
@@ -44,6 +45,7 @@ namespace PepperX.Warden.Core.Services
             tenant.S3BaseDomain = NormalizeDomain(tenant.S3BaseDomain);
             if (tenant.AccountId != null) IdentityRules.Found(await _Database.Accounts.ReadAsync(tenant.AccountId, token).ConfigureAwait(false), "Account");
             if (tenant.ParentId != null) IdentityRules.Found(await _Database.Tenants.ReadAsync(tenant.ParentId, token).ConfigureAwait(false), "Parent tenant");
+            await RequireNameFreeAsync(tenant.Name, tenant.Id, token).ConfigureAwait(false);
             await RequireDomainsFreeAsync(tenant, token).ConfigureAwait(false);
             return await _Database.Tenants.CreateAsync(tenant, token).ConfigureAwait(false);
         }
@@ -77,14 +79,15 @@ namespace PepperX.Warden.Core.Services
         /// <param name="tenant">Tenant with the new values.</param>
         /// <param name="token">Cancellation token.</param>
         /// <returns>The tenant.</returns>
-        /// <exception cref="IdentityRuleException">It does not exist, a value is invalid, a domain is taken, or a
-        /// protected tenant would be renamed.</exception>
+        /// <exception cref="IdentityRuleException">It does not exist, a value is invalid, the new name (ignoring case)
+        /// or a domain is taken, or a protected tenant would be renamed.</exception>
         public async Task<Tenant> UpdateAsync(Tenant tenant, CancellationToken token = default)
         {
             ArgumentNullException.ThrowIfNull(tenant);
             Tenant existing = await ReadAsync(tenant.Id, token).ConfigureAwait(false);
             string name = IdentityRules.RequireName(tenant.Name, "tenant");
             if (existing.IsProtected && !String.Equals(existing.Name, name, StringComparison.Ordinal)) throw new IdentityRuleException(IdentityRuleEnum.Protected, "A protected tenant cannot be renamed.");
+            if (!String.Equals(existing.Name, name, StringComparison.Ordinal)) await RequireNameFreeAsync(name, existing.Id, token).ConfigureAwait(false);
             bool disabling = existing.Active && !tenant.Active;
             existing.Name = name;
             existing.Region = tenant.Region;
@@ -109,6 +112,31 @@ namespace PepperX.Warden.Core.Services
             Tenant existing = await ReadAsync(id, token).ConfigureAwait(false);
             if (existing.IsProtected) throw new IdentityRuleException(IdentityRuleEnum.Protected, "A protected tenant cannot be deleted.");
             await _Database.Tenants.DeleteAsync(id, token).ConfigureAwait(false);
+        }
+
+        /// <summary>
+        /// Every tenant whose name another tenant also has, ignoring case: duplicates created before names were unique
+        /// (UT-11). They are left as they are; the server reports them at start.
+        /// </summary>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>The tenants, grouped by name. Never null.</returns>
+        public Task<List<Tenant>> DuplicateNamesAsync(CancellationToken token = default)
+        {
+            return _Database.Tenants.ReadDuplicateNamesAsync(token);
+        }
+
+        /// <summary>
+        /// Refuse a name another tenant has, ignoring case (UT-11). A tenant keeps its own name, so renaming it to a
+        /// different case of the same name is allowed.
+        /// </summary>
+        private async Task RequireNameFreeAsync(string name, string? selfId, CancellationToken token)
+        {
+            List<Tenant> others = await _Database.Tenants.ReadByNameAsync(name, token).ConfigureAwait(false);
+            foreach (Tenant other in others)
+            {
+                if (String.Equals(other.Id, selfId, StringComparison.Ordinal)) continue;
+                if (String.Equals(other.Name, name, StringComparison.OrdinalIgnoreCase)) throw new IdentityRuleException(IdentityRuleEnum.Conflict, "A tenant with that name already exists.");
+            }
         }
 
         private async Task RequireDomainsFreeAsync(Tenant tenant, CancellationToken token)

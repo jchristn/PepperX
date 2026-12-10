@@ -8,8 +8,9 @@ namespace PepperX.Warden.Core.S3
     /// <summary>
     /// Classifies a path-style S3 request (W9.5) into an operation from the method, the path, the subresource query
     /// parameters, and <c>x-amz-copy-source</c>, then looks the operation up in
-    /// <see cref="OperationScopeMap.S3Operations"/>. A request with a subresource Warden does not support (ACLs,
-    /// policies, versioning, and the rest) is unmapped and so denied (D6). Thread-safe.
+    /// <see cref="OperationScopeMap.S3Operations"/>, whose operations are exactly the ones PepperX's S3 server wires. A
+    /// request with a subresource PepperX does not implement (ACLs, policies, versioning, and the rest) is unmapped,
+    /// never forwarded (D6), and marked <see cref="S3ClassifiedRequest.Unsupported"/>. Thread-safe.
     /// </summary>
     public static class S3RequestClassifier
     {
@@ -48,6 +49,7 @@ namespace PepperX.Warden.Core.S3
             if (trimmed.Length == 0)
             {
                 if (verb == "GET") Set(result, "ListBuckets");
+                else result.Unsupported = true;
                 return result;
             }
 
@@ -60,7 +62,12 @@ namespace PepperX.Warden.Core.S3
 
             string? other = OtherSubresource(query);
             string? operation = result.HasKey ? ObjectOperation(verb, query, copySource, other) : BucketOperation(verb, query, other);
-            if (operation == null) return result;
+            if (operation == null)
+            {
+                result.Unsupported = true;
+                return result;
+            }
+
             if (operation == "CopyObject" || operation == "UploadPartCopy")
             {
                 result.CopySource = S3CopySource.Parse(copySource);

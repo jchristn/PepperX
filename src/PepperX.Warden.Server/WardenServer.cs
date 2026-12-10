@@ -262,6 +262,8 @@ namespace PepperX.Warden.Server
         private static readonly TimeSpan _PruneInterval = TimeSpan.FromMinutes(5);
         private DateTime _LastPruneUtc = DateTime.MinValue;
         private AuthzVersionMonitor? _AuthzMonitor = null;
+        private AccessKeyCache? _KeyCache = null;
+        private static readonly TimeSpan _RateCheckReuse = TimeSpan.FromSeconds(1);
         private SharedStoreAuthzChannel? _AuthzChannel = null;
         private RestNodeClient? _RestNode = null;
         private SharedStoreContainerChannel? _ContainerChannel = null;
@@ -332,7 +334,6 @@ namespace PepperX.Warden.Server
                 Readiness.Add(SharedStore);
             }
 
-            Authentication = BuildAuthentication(Database);
             Leases = new LeaseKeeper(Database);
             Leases.Track(MaintenanceLease);
             Leases.Track(ProxyControl.InstanceLeaseName(Leases.HolderId));
@@ -344,6 +345,7 @@ namespace PepperX.Warden.Server
             if (SharedStore != null) _AuthzChannel = new SharedStoreAuthzChannel(SharedStore, _Settings.SharedState.AuthzChannel);
             _AuthzMonitor = new AuthzVersionMonitor(Database.AuthzVersions, authorizationOptions.VersionPollIntervalMs, _AuthzChannel, _Logging);
             _AuthzMonitor.Start();
+            Authentication = BuildAuthentication(Database, _AuthzMonitor);
             _Resolver = new EffectivePermissionResolver(Database, authorizationOptions, _AuthzMonitor, new AuthorizationCache(authorizationOptions.CacheMaxEntries));
             Authorization = new AuthorizationEvaluator(_Resolver, Audit != null ? new AuditAuthorizationSink(Audit) : null, _Logging);
             if (_Settings.Bootstrap.Enabled) await SeedFirstRunAsync(Database, token).ConfigureAwait(false);
@@ -460,6 +462,7 @@ namespace PepperX.Warden.Server
             SharedStore?.Dispose();
             StopManagement();
             _NodeCheck.Dispose();
+            _KeyCache?.Dispose();
             _AuthzMonitor?.Dispose();
             _AuthzChannel?.Dispose();
             _Pruner?.Dispose();
@@ -696,6 +699,7 @@ namespace PepperX.Warden.Server
             if (Reconciler != null) await Reconciler.DisposeAsync().ConfigureAwait(false);
             StopNamespace();
             StopManagement();
+            _KeyCache?.Dispose();
             _AuthzMonitor?.Dispose();
             _AuthzChannel?.Dispose();
             if (_Maintenance != null)
@@ -810,7 +814,7 @@ namespace PepperX.Warden.Server
             _RestNode = null;
         }
 
-        private AuthenticationService BuildAuthentication(DatabaseDriverBase database)
+        private AuthenticationService BuildAuthentication(DatabaseDriverBase database, AuthzVersionMonitor versions)
         {
             byte[]? tokenKey;
             byte[]? secretKey;
@@ -835,8 +839,13 @@ namespace PepperX.Warden.Server
             options.AdminApiKeys = new List<string>(_Settings.Auth.AdminApiKeys);
             options.CredentialUsedAuditInterval = TimeSpan.FromSeconds(_Settings.Audit.CredentialUsedIntervalSeconds);
 
+            // UT-05: with the key cache on, a key's failed-sign-in count is read from the shared store at most once a
+            // second per replica (a failure recorded here rereads it at once); with it off, on every request as before.
+            bool keyCache = _Settings.Auth.KeyCacheSeconds > 0;
             IRateLimiter limiter = new InMemoryRateLimiter(options.RateLimitAttempts, TimeSpan.FromSeconds(options.RateLimitWindowSeconds));
-            if (SharedStore != null) limiter = new SharedRateLimiter(SharedStore, options.RateLimitAttempts, TimeSpan.FromSeconds(options.RateLimitWindowSeconds), limiter);
+            if (SharedStore != null) limiter = new SharedRateLimiter(SharedStore, options.RateLimitAttempts, TimeSpan.FromSeconds(options.RateLimitWindowSeconds), limiter, keyCache ? _RateCheckReuse : TimeSpan.Zero);
+            _KeyCache?.Dispose();
+            _KeyCache = keyCache ? new AccessKeyCache(versions, TimeSpan.FromSeconds(_Settings.Auth.KeyCacheSeconds)) : null;
             SecretProtector protector = new SecretProtector(secretKey);
             return new AuthenticationService(
                 database,
@@ -847,7 +856,8 @@ namespace PepperX.Warden.Server
                 options,
                 limiter,
                 null,
-                Audit);
+                Audit,
+                _KeyCache);
         }
 
         private async Task MaintainAsync(CancellationToken token)
@@ -914,12 +924,60 @@ namespace PepperX.Warden.Server
                 if (!warnings.Contains(warning)) warnings.Add(warning);
             }
 
+            foreach (string warning in await DuplicateTenantNameWarningsAsync(token).ConfigureAwait(false))
+            {
+                _Logging.Warn(_Header + warning);
+                warnings.Add(warning);
+            }
+
             AuditService? audit = Audit;
             if (audit == null) return;
             foreach (string warning in warnings)
             {
                 await audit.RecordSystemAsync(AuditEventTypeEnum.ConfigurationWarning, null, warning, token).ConfigureAwait(false);
             }
+        }
+
+        /// <summary>
+        /// One warning per tenant name that more than one tenant has, ignoring case (UT-11). Such tenants were created
+        /// before names were unique; they are left as they are, and an operator renames all but one.
+        /// </summary>
+        private async Task<List<string>> DuplicateTenantNameWarningsAsync(CancellationToken token)
+        {
+            List<string> warnings = new List<string>();
+            if (Database == null) return warnings;
+            try
+            {
+                List<Tenant> duplicates = await new TenantService(Database).DuplicateNamesAsync(token).ConfigureAwait(false);
+                Dictionary<string, List<Tenant>> groups = new Dictionary<string, List<Tenant>>(StringComparer.OrdinalIgnoreCase);
+                List<string> order = new List<string>();
+                foreach (Tenant tenant in duplicates)
+                {
+                    List<Tenant>? group;
+                    if (!groups.TryGetValue(tenant.Name, out group))
+                    {
+                        group = new List<Tenant>();
+                        groups[tenant.Name] = group;
+                        order.Add(tenant.Name);
+                    }
+
+                    group.Add(tenant);
+                }
+
+                foreach (string name in order)
+                {
+                    List<Tenant> group = groups[name];
+                    if (group.Count < 2) continue;
+                    List<string> ids = group.ConvertAll(t => t.Id);
+                    warnings.Add(group.Count + " tenants share the name '" + name + "' (ignoring case): " + String.Join(", ", ids) + ". Tenant names are unique from this version on; rename all but one with PUT /v1.0/tenants/{tenantGuid}.");
+                }
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                _Logging.Warn(_Header + "could not check tenant names for duplicates: " + ex.Message);
+            }
+
+            return warnings;
         }
 
         private void OnDataPlaneWarning(string warning)

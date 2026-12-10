@@ -544,7 +544,8 @@ What Warden refuses on top of the [unsupported list](#what-is-not-implemented):
 | Malformed or too long presigned parameters | `AuthorizationQueryParametersError` | 400 |
 | Signing time more than 15 minutes off | `RequestTimeTooSkewed` | 403 |
 | Expired presigned URL, failed authentication, denied operation | `AccessDenied` | 403 |
-| A subresource Warden does not map (ACLs, policies, versioning, and the rest) | `AccessDenied` | 403 |
+| An operation PepperX does not implement (ACLs, policies, versioning, and the rest of the [unsupported list](#what-is-not-implemented)): answered by Warden as the node would, audited, never forwarded | `NotImplemented` | 501 |
+| A `CopyObject` or `UploadPartCopy` whose `x-amz-copy-source` does not parse, or names an access point | `AccessDenied` | 403 |
 | Virtual-host style request to a tenant's `s3basedomain` | `InvalidRequest` | 400 |
 | `CreateBucket` with a name the tenant already uses | `BucketAlreadyOwnedByYou` | 409 |
 | A key with a `.` or `..` path segment (refused on purpose: a node that resolved such a segment could reach outside the tenant's bucket) | `InvalidArgument` | 400 |

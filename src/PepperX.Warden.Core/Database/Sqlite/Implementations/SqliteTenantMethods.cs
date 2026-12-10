@@ -114,10 +114,31 @@ namespace PepperX.Warden.Core.Database.Sqlite.Implementations
         }
 
         /// <inheritdoc />
+        public async Task<List<Tenant>> ReadByNameAsync(string name, CancellationToken token = default)
+        {
+            ArgumentNullException.ThrowIfNull(name);
+            return await ReadManyAsync(new SqlStatement(SqliteTenantQueries.ReadByName).With("name", name), token).ConfigureAwait(false);
+        }
+
+        /// <inheritdoc />
+        public async Task<List<Tenant>> ReadDuplicateNamesAsync(CancellationToken token = default)
+        {
+            return await ReadManyAsync(new SqlStatement(SqliteTenantQueries.ReadDuplicateNames), token).ConfigureAwait(false);
+        }
+
+        /// <inheritdoc />
         public async Task<EnumerationResult<Tenant>> EnumerateByAccountAsync(string accountId, EnumerationQuery query, CancellationToken token = default)
         {
             EnumerationPlan plan = new EnumerationPlan("tenants", SqliteTenantQueries.Columns, "accountguid = @accountguid", "name", new string[] { "name" }, SqliteTenantQueries.Paging).With("accountguid", accountId);
             return await EnumerateAsync(plan, query, token).ConfigureAwait(false);
+        }
+
+        private async Task<List<Tenant>> ReadManyAsync(SqlStatement statement, CancellationToken token)
+        {
+            DataTable table = await _Database.ExecuteAsync(statement, false, token).ConfigureAwait(false);
+            List<Tenant> list = new List<Tenant>();
+            foreach (DataRow row in table.Rows) list.Add(TenantConverter.FromRow(row));
+            return list;
         }
 
         private async Task<Tenant?> ReadOneAsync(SqlStatement statement, CancellationToken token)

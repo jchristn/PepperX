@@ -71,7 +71,8 @@ namespace PepperX.Warden.Server.Routes
                 CreateAsync,
                 async (c, r, id) => await _Tenants.ReadAsync(id, r.CancellationToken).ConfigureAwait(false),
                 UpdateAsync,
-                DeleteAsync);
+                DeleteAsync,
+                writeNotes: "Tenant names are unique ignoring case: a name another tenant has is 409 Conflict, on create and on rename.");
         }
 
         private async Task<object> CreateAsync(RequestContext context, ApiRequest request)

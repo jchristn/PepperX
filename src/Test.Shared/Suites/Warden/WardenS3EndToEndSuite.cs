@@ -285,10 +285,15 @@ namespace Test.Shared.Suites.Warden
                         Check.True(body.Contains("<Code>AccessDenied</Code>", StringComparison.Ordinal), "anonymous gets S3 XML: " + body);
                     }
 
+                    long failuresBefore = await h.FailuresAsync(null, ct).ConfigureAwait(false);
                     using (HttpResponseMessage acl = await SignedAsync(http, HttpMethod.Get, port, "/images", "acl", adminA, DateTime.UtcNow, ct).ConfigureAwait(false))
                     {
-                        Check.Equal(403, (int)acl.StatusCode, "unsupported subresource denied (fails closed)");
+                        string body = await acl.Content.ReadAsStringAsync(ct).ConfigureAwait(false);
+                        Check.Equal(501, (int)acl.StatusCode, "a subresource PepperX does not implement answers as the node would (UT-13): " + body);
+                        Check.True(body.Contains("<Code>NotImplemented</Code>", StringComparison.Ordinal), "NotImplemented: " + body);
                     }
+
+                    await h.ExpectAuditedAsync(null, failuresBefore, "an S3 operation PepperX does not implement", ct).ConfigureAwait(false);
 
                     using (HttpResponseMessage virtualHost = await SignedAsync(http, HttpMethod.Get, port, "/hello.txt", "", adminA, DateTime.UtcNow, ct, "images.s3.tenant-a.test").ConfigureAwait(false))
                     {

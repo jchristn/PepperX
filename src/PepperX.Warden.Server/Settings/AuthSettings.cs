@@ -137,6 +137,28 @@ namespace PepperX.Warden.Server.Settings
             }
         }
 
+        /// <summary>
+        /// How long, in seconds, a replica keeps an authenticated access key (its credential, owner, tenant, and account)
+        /// before reading it from the database again. An entry is dropped at once when an identity or RBAC write
+        /// changes the tenant's authorization version (on every replica, through the shared authorization channel), so
+        /// this is only the backstop. Every request still checks its secret or signature, the credential's expiry, and
+        /// its authorization. 0 turns the cache off, and every key request then reads the failed-sign-in counters from
+        /// the shared state store, as before. Default 30, minimum 0, maximum 300.
+        /// </summary>
+        /// <exception cref="ArgumentOutOfRangeException">The value is outside 0 to 300.</exception>
+        public int KeyCacheSeconds
+        {
+            get
+            {
+                return _KeyCacheSeconds;
+            }
+            set
+            {
+                if (value < 0 || value > 300) throw new ArgumentOutOfRangeException(nameof(KeyCacheSeconds), "KeyCacheSeconds must be between 0 and 300.");
+                _KeyCacheSeconds = value;
+            }
+        }
+
         private List<string> _PreviousTokenEncryptionKeys = new List<string>();
         private List<string> _AdminApiKeys = new List<string>();
         private int _AccessTokenLifetimeSeconds = 3600;
@@ -144,5 +166,6 @@ namespace PepperX.Warden.Server.Settings
         private int _SignedRequestClockSkewSeconds = 300;
         private int _LoginRateLimitAttempts = 10;
         private int _LoginRateLimitWindowSeconds = 300;
+        private int _KeyCacheSeconds = 30;
     }
 }

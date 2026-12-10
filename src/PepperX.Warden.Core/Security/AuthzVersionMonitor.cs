@@ -113,6 +113,19 @@ namespace PepperX.Warden.Core.Security
         }
 
         /// <summary>
+        /// The value this replica knows for a scope it already tracks, without reading the database.
+        /// </summary>
+        /// <param name="scope">A tenant ID or <see cref="AuthzScopes.Global"/>.</param>
+        /// <param name="version">The value, or 0 when the scope is not tracked.</param>
+        /// <returns>True when the scope is tracked.</returns>
+        public bool TryGetKnown(string scope, out long version)
+        {
+            version = 0;
+            if (String.IsNullOrEmpty(scope)) return false;
+            return _Versions.TryGetValue(scope, out version);
+        }
+
+        /// <summary>
         /// Start tracking a scope that has open data-plane sessions (RESP, MCP over TCP, WebSocket), so a write to it on
         /// any replica (a tenant nuke or deactivation, a user or credential change) raises <see cref="Changed"/> here and
         /// those sessions are rechecked. Without it a scope is tracked only once a permission set was resolved for it.

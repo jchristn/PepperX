@@ -19,7 +19,8 @@ namespace PepperX.Warden.Server.DataPlane.Rest
 
     /// <summary>
     /// The REST surface's decision handler and response transform (W8). For every request: classify it with the
-    /// operation scope map (anything unmapped is refused, D6), authenticate it (W4), resolve the tenant, resolve the
+    /// operation scope map (anything unmapped is never forwarded, D6; a method and path PepperX does not serve answers
+    /// 404 NotFound, UT-13), authenticate it (W4), resolve the tenant, resolve the
     /// containers it names in the tenant's namespace (W7), authorize every operation it carries (W5; payload-dependent
     /// routes are classified from the body), then forward it with backend container names in the path, query, body,
     /// and <c>x-pepperx-copy-source</c>, or answer it here (container create, delete, list, and RESP index; token
@@ -199,6 +200,9 @@ namespace PepperX.Warden.Server.DataPlane.Rest
                 return Surface.Error(state, context, outcome.StatusCode, outcome.ErrorCode ?? (outcome.StatusCode == 401 ? AuthorizationFailure.NotAuthenticatedCode : outcome.StatusCode == 429 ? "TooManyRequests" : "BadRequest"), outcome.Message ?? "Authentication failed.", outcome.RetryAfterSeconds);
             }
 
+            // A method and path PepperX itself does not serve is a 404 for an authenticated caller (UT-13); anonymous
+            // callers are still refused before Warden says anything about its routes.
+            if (route == null && context.IsAuthenticated) return Surface.UnknownRoute(state, context, gateway.Method, gateway.Path);
             if (route == null || !context.IsAuthenticated)
             {
                 AuthorizationDecision refused = await Surface.AuthorizeAsync(context, scope, null, token).ConfigureAwait(false);

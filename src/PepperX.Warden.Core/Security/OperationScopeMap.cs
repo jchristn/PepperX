@@ -46,7 +46,11 @@ namespace PepperX.Warden.Core.Security
 
         /// <summary>
         /// PepperX's REST data routes as Warden serves them on the REST data port, most literal template first. Never
-        /// null.
+        /// null. This is also Warden's copy of PepperX's REST route table: the W21.1 coverage gate
+        /// (<c>WardenCoverageSuite</c>) checks it against a running node's <c>/openapi.json</c> in both directions, so
+        /// every PepperX route has a row and every row except Warden's own token routes names a PepperX route. A method
+        /// and path that matches no row is therefore one PepperX does not serve, and the REST data plane answers it
+        /// <c>404 NotFound</c> (UT-13).
         /// </summary>
         public static IReadOnlyList<RouteTemplate> RestRoutes => _Rest.Value;
 

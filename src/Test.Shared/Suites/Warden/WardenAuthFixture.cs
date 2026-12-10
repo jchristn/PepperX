@@ -81,8 +81,10 @@ namespace Test.Shared.Suites.Warden
         /// <param name="database">Driver.</param>
         /// <param name="previousKeys">Previous token keys, or null.</param>
         /// <param name="currentKey">Current token key, or null for <see cref="TokenKey"/>.</param>
+        /// <param name="keyCache">Access key cache (UT-05), or null for none.</param>
+        /// <param name="limiter">Rate limiter, or null for an in-memory one.</param>
         /// <returns>The service.</returns>
-        public AuthenticationService Build(DatabaseDriverBase database, IEnumerable<byte[]>? previousKeys, byte[]? currentKey = null)
+        public AuthenticationService Build(DatabaseDriverBase database, IEnumerable<byte[]>? previousKeys, byte[]? currentKey = null, AccessKeyCache? keyCache = null, IRateLimiter? limiter = null)
         {
             return new AuthenticationService(
                 database,
@@ -91,8 +93,10 @@ namespace Test.Shared.Suites.Warden
                 new UserService(database, Identity.Options),
                 new AdministratorService(database, Identity.Options),
                 Options,
+                limiter,
+                () => Now,
                 null,
-                () => Now);
+                keyCache);
         }
 
         /// <summary>

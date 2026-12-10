@@ -264,9 +264,9 @@ tracing is on. `details` appears on some errors and is described with them.
 | `NotAuthorized` | 401 | No credentials, or authentication failed, on the management API and every JSON data-plane surface (REST, WebSocket); Warden never answers `AuthenticationFailed` |
 | `AuthorizationDenied` | 403 | The operation scope map or RBAC refused the request; `details` says what was needed |
 | `Forbidden` | 403 | One of the identity rules above refused the change |
-| `NotFound` | 404 | No such record, no such route, or a tenant the caller may not name |
+| `NotFound` | 404 | No such record, no such route, or a tenant the caller may not name. On the REST data port, also a method and path PepperX does not serve (audited, never forwarded); a PepperX route Warden refuses is `AuthorizationDenied` |
 | `BackendContainerNotFound` | 404 | Adoption named a PepperX container that does not exist |
-| `Conflict` | 409 | A duplicate name or email |
+| `Conflict` | 409 | A duplicate name or email (tenant names are compared ignoring case) |
 | `Protected` | 409 | The record is protected (the bootstrap account, tenant, and administrator) |
 | `BuiltIn` | 409 | A built-in role or permission cannot be changed |
 | `TenantHasContainers` | 409 | Tenant delete while the tenant still has containers; `details.containerCount` |
@@ -488,6 +488,13 @@ curl -X PUT http://127.0.0.1:9000/v1.0/admins -H "Authorization: Bearer $TOKEN" 
 `restBaseDomain`, `s3BaseDomain`, and `active`. A host matching `restBaseDomain` or `s3BaseDomain` is a tenant hint
 on the data plane. Only a system administrator may change `active` or `accountId`; a tenant administrator who tries
 gets `403 Forbidden`. A protected tenant (the bootstrap `ten_default`) cannot be disabled, deleted, or nuked.
+
+Tenant names are unique, ignoring case: creating a tenant, or renaming one, to a name another tenant already has
+(`Acme` when `acme` exists) is `409 Conflict`, "A tenant with that name already exists." A tenant may change the case
+of its own name. Names are compared after trimming spaces. Tenants that already shared a name before this rule existed
+are left as they are: at every start Warden logs a warning and writes a `ConfigurationWarning` audit record per
+shared name, listing the tenant IDs, until all but one are renamed. Such a tenant can still be updated as long as it
+keeps its name.
 
 ```bash
 curl -X PUT http://127.0.0.1:9000/v1.0/tenants -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" \
@@ -1020,7 +1027,7 @@ Events written by authentication and at startup, rather than by a management rou
 | `SessionExpired` | A session token is presented after the token or its session expired | Written instead of `AuthFailure`, with `sessionId` and the token's tenant, so tenant administrators see it; `authenticationResult` is `inactive` and `statusCode` 401 |
 | `CredentialUsed` | A credential authenticates (access key and secret, signature, SigV4, or a session token it was exchanged for) | At most one per credential per `audit.credentialUsedIntervalSeconds` (300; 0 turns it off) on each replica, so a busy credential does not write a row per request. Every request is in request history. The credential's `lastUsedUtc` is updated at most once a minute |
 | `AdminApiKeyUsed` | An administrator API key authenticates | Every use |
-| `ConfigurationWarning` | At startup, once per settings warning: insecure keys allowed, `allowSecretsWithoutTls` with listeners that have no TLS, administrator API keys on a management port without TLS, `requireTenantHeaderForAdmins` off, certificate settings on a listener whose `ssl` is false; and each warning the embedded Switchboard returns when configuration is applied | No tenant; `statusDescription` is the warning. Each replica writes its own on every start |
+| `ConfigurationWarning` | At startup, once per settings warning: insecure keys allowed, `allowSecretsWithoutTls` with listeners that have no TLS, administrator API keys on a management port without TLS, `requireTenantHeaderForAdmins` off, certificate settings on a listener whose `ssl` is false; once per tenant name that several tenants share (ignoring case), naming them; and each warning the embedded Switchboard returns when configuration is applied | No tenant; `statusDescription` is the warning. Each replica writes its own on every start |
 
 ```bash
 curl "http://127.0.0.1:9000/v1.0/tenants/ten_mxgodfhy_CXurpQqrgZ9/audit?eventType=UserCreated,TenantUpdated&maxResults=2" \
