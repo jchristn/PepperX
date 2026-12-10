@@ -16,198 +16,27 @@ from enum import Enum
 from typing import Any, Callable, Generic, TypeVar, cast
 
 from .auth import _utc
+from .warden_enums import (
+    WardenAuditEventType,
+    WardenAuthenticationResult,
+    WardenAuthMode,
+    WardenAuthorizationResult,
+    WardenAuthScheme,
+    WardenContainerState,
+    WardenEnumerationOrder,
+    WardenOperationType,
+    WardenPermissionType,
+    WardenPrincipalType,
+    WardenProtocol,
+    WardenReconcileFindingKind,
+    WardenResourceScope,
+    WardenResourceType,
+    _enum_list,
+    _enum_or_raw,
+)
 
 T = TypeVar("T")
-E = TypeVar("E", bound=Enum)
 M = TypeVar("M", bound="_WireRecord")
-
-
-# ------------------------------------------------------------------------------------------- enums
-
-
-class _CaseInsensitiveEnum(str, Enum):
-    """A string enum whose lookup ignores case, as Warden's parser does."""
-
-    @classmethod
-    def _missing_(cls, value: object) -> Any:
-        if isinstance(value, str):
-            lowered = value.lower()
-            for member in cls:
-                if member.value.lower() == lowered:
-                    return member
-        return None
-
-
-class WardenEnumerationOrder(_CaseInsensitiveEnum):
-    """Ordering of an enumeration."""
-
-    CREATED_ASCENDING = "createdAscending"
-    CREATED_DESCENDING = "createdDescending"
-    NAME_ASCENDING = "nameAscending"
-    NAME_DESCENDING = "nameDescending"
-
-
-class WardenAuthMode(_CaseInsensitiveEnum):
-    """How a credential may authenticate."""
-
-    DIRECT_HEADER = "directHeader"
-    SIGNED_REQUEST = "signedRequest"
-    SESSION_EXCHANGE = "sessionExchange"
-    HYBRID = "hybrid"
-
-
-class WardenPermissionType(_CaseInsensitiveEnum):
-    """Whether a permission grants or denies."""
-
-    PERMIT = "permit"
-    DENY = "deny"
-
-
-class WardenResourceScope(_CaseInsensitiveEnum):
-    """Whether an assignment covers the whole tenant or one resource."""
-
-    TENANT = "tenant"
-    RESOURCE = "resource"
-
-
-class WardenResourceType(_CaseInsensitiveEnum):
-    """A resource type a permission or scope covers."""
-
-    ALL = "all"
-    ACCOUNT = "account"
-    TENANT = "tenant"
-    ADMIN = "admin"
-    USER = "user"
-    CREDENTIAL = "credential"
-    SESSION = "session"
-    ROLE = "role"
-    PERMISSION = "permission"
-    ASSIGNMENT = "assignment"
-    AUDIT = "audit"
-    CONTAINER = "container"
-    OBJECT = "object"
-    SEARCH_INDEX = "searchIndex"
-    CHANNEL = "channel"
-    BACKUP = "backup"
-    ANALYTICS = "analytics"
-    REQUEST_HISTORY = "requestHistory"
-    NODE = "node"
-    PROXY = "proxy"
-    SETTINGS = "settings"
-
-
-class WardenOperationType(_CaseInsensitiveEnum):
-    """An operation a permission or scope covers."""
-
-    ALL = "all"
-    CREATE = "create"
-    READ = "read"
-    WRITE = "write"
-    UPDATE = "update"
-    DELETE = "delete"
-    EXECUTE = "execute"
-    ADMIN = "admin"
-
-
-class WardenPrincipalType(_CaseInsensitiveEnum):
-    """Who a session or audit record belongs to."""
-
-    ADMINISTRATOR = "administrator"
-    USER = "user"
-    CREDENTIAL = "credential"
-
-
-class WardenProtocol(_CaseInsensitiveEnum):
-    """The protocol a request arrived on."""
-
-    MANAGEMENT = "management"
-    REST = "rest"
-    S3 = "s3"
-    WEBSOCKET = "webSocket"
-    MCP_HTTP = "mcpHttp"
-    MCP_TCP = "mcpTcp"
-    RESP = "resp"
-
-
-class WardenContainerState(_CaseInsensitiveEnum):
-    """Lifecycle state of a registered container."""
-
-    PROVISIONING = "provisioning"
-    ACTIVE = "active"
-    DELETING = "deleting"
-
-
-class WardenReconcileFindingKind(_CaseInsensitiveEnum):
-    """What the container reconciler found."""
-
-    ORPHANED = "orphaned"
-    MISSING_BACKEND = "missingBackend"
-    PROVISION_COMPLETED = "provisionCompleted"
-    PROVISION_ROLLED_BACK = "provisionRolledBack"
-    DELETE_COMPLETED = "deleteCompleted"
-    DELETE_ROLLED_BACK = "deleteRolledBack"
-
-
-class WardenAuditEventType(_CaseInsensitiveEnum):
-    """The kind of an audit record."""
-
-    AUTH_SUCCESS = "authSuccess"
-    AUTH_FAILURE = "authFailure"
-    ADMIN_API_KEY_USED = "adminApiKeyUsed"
-    RATE_LIMITED = "rateLimited"
-    TENANT_CONFLICT = "tenantConflict"
-    SESSION_ISSUED = "sessionIssued"
-    SESSION_REFRESHED = "sessionRefreshed"
-    SESSION_REVOKED = "sessionRevoked"
-    SESSION_EXPIRED = "sessionExpired"
-    LOGOUT = "logout"
-    CREDENTIAL_CREATED = "credentialCreated"
-    CREDENTIAL_ROTATED = "credentialRotated"
-    CREDENTIAL_DISABLED = "credentialDisabled"
-    CREDENTIAL_ENABLED = "credentialEnabled"
-    CREDENTIAL_DELETED = "credentialDeleted"
-    CREDENTIAL_USED = "credentialUsed"
-    USER_CREATED = "userCreated"
-    USER_UPDATED = "userUpdated"
-    USER_DISABLED = "userDisabled"
-    USER_DELETED = "userDeleted"
-    PASSWORD_CHANGED = "passwordChanged"
-    ADMINISTRATOR_CREATED = "administratorCreated"
-    ADMINISTRATOR_UPDATED = "administratorUpdated"
-    ADMINISTRATOR_DELETED = "administratorDeleted"
-    TENANT_CREATED = "tenantCreated"
-    TENANT_UPDATED = "tenantUpdated"
-    TENANT_DELETED = "tenantDeleted"
-    ROLE_CREATED = "roleCreated"
-    ROLE_UPDATED = "roleUpdated"
-    ROLE_DELETED = "roleDeleted"
-    PERMISSION_CREATED = "permissionCreated"
-    PERMISSION_UPDATED = "permissionUpdated"
-    PERMISSION_DELETED = "permissionDeleted"
-    ROLE_PERMISSION_MAPPED = "rolePermissionMapped"
-    ROLE_PERMISSION_UNMAPPED = "rolePermissionUnmapped"
-    ROLE_ASSIGNED = "roleAssigned"
-    ROLE_UNASSIGNED = "roleUnassigned"
-    CREDENTIAL_SCOPE_GRANTED = "credentialScopeGranted"
-    CREDENTIAL_SCOPE_REVOKED = "credentialScopeRevoked"
-    AUTHORIZATION_DENIED = "authorizationDenied"
-    AUTHORIZATION_BYPASS = "authorizationBypass"
-    SETTINGS_CHANGED = "settingsChanged"
-    CONFIGURATION_WARNING = "configurationWarning"
-    RESTART_REQUESTED = "restartRequested"
-    CONTAINER_PROVISIONED = "containerProvisioned"
-    CONTAINER_PROVISION_FAILED = "containerProvisionFailed"
-    CONTAINER_DELETED = "containerDeleted"
-    CONTAINER_ADOPTED = "containerAdopted"
-    CONTAINER_RELEASED = "containerReleased"
-    RECONCILE_FINDING = "reconcileFinding"
-    AUDIT_PURGED = "auditPurged"
-    ACCOUNT_CREATED = "accountCreated"
-    ACCOUNT_UPDATED = "accountUpdated"
-    ACCOUNT_DELETED = "accountDeleted"
-    TENANT_NUKED = "tenantNuked"
-    TENANT_NUKE_INCOMPLETE = "tenantNukeIncomplete"
-    USER_NUKED = "userNuked"
 
 
 # ------------------------------------------------------------------------------------------- wire helpers
@@ -229,21 +58,6 @@ def format_utc(value: datetime) -> str:
     if value.tzinfo is None:
         value = value.replace(tzinfo=timezone.utc)
     return value.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.%fZ")
-
-
-def _enum_or_raw(cls: type[E]) -> Callable[[Any], E | str]:
-    def convert(value: Any) -> E | str:
-        try:
-            return cls(value)
-        except ValueError:
-            return str(value)
-
-    return convert
-
-
-def _enum_list(cls: type[E]) -> Callable[[Any], list[E | str]]:
-    one = _enum_or_raw(cls)
-    return lambda values: [one(v) for v in (values or [])]
 
 
 def _records(parse: Callable[[Mapping[str, Any]], T]) -> Callable[[Any], list[T]]:
@@ -553,7 +367,9 @@ class WardenAuditRecord(_WireRecord):
     correlation_id: str | None = None
     trace_id: str | None = None
     protocol: WardenProtocol | str | None = field(default=None, metadata=_parse_with(_enum_or_raw(WardenProtocol)))
-    auth_scheme: str | None = None
+    auth_scheme: WardenAuthScheme | str | None = field(
+        default=None, metadata=_parse_with(_enum_or_raw(WardenAuthScheme))
+    )
     principal_type: WardenPrincipalType | str | None = field(
         default=None, metadata=_parse_with(_enum_or_raw(WardenPrincipalType))
     )
@@ -567,12 +383,18 @@ class WardenAuditRecord(_WireRecord):
     http_method: str | None = None
     url_path: str | None = None
     source_ip: str | None = None
-    authentication_result: str | None = None
-    authorization_result: str | None = None
+    authentication_result: WardenAuthenticationResult | str | None = field(
+        default=None, metadata=_parse_with(_enum_or_raw(WardenAuthenticationResult))
+    )
+    authorization_result: WardenAuthorizationResult | str | None = field(
+        default=None, metadata=_parse_with(_enum_or_raw(WardenAuthorizationResult))
+    )
     denial_reason: str | None = None
     bypass_reason: str | None = None
     required_permission: str | None = None
-    resource_type: str | None = None
+    resource_type: WardenResourceType | str | None = field(
+        default=None, metadata=_parse_with(_enum_or_raw(WardenResourceType))
+    )
     status_code: int = 0
     status_description: str | None = None
     active: bool = True
@@ -785,7 +607,9 @@ class WardenSession(_WireRecord):
     principal_type: WardenPrincipalType | str | None = field(
         default=None, metadata=_parse_with(_enum_or_raw(WardenPrincipalType))
     )
-    auth_scheme: str | None = None
+    auth_scheme: WardenAuthScheme | str | None = field(
+        default=None, metadata=_parse_with(_enum_or_raw(WardenAuthScheme))
+    )
     source_ip: str | None = None
     user_agent: str | None = None
     expires_utc: datetime | None = None

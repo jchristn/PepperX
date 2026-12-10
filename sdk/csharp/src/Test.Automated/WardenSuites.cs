@@ -83,7 +83,7 @@ namespace PepperX.Sdk.Test.Automated
             using (WardenManagementClient admin = new WardenManagementClient(h.ManagementUrl, PepperXAuthOptions.FromLogin(WardenHarness.AdminEmail, WardenHarness.AdminPassword)))
             {
                 TokenDetails me = await admin.WhoAmIAsync(ct).ConfigureAwait(false);
-                SdkSuites.AssertEqual("Administrator", me.PrincipalType, "principal type");
+                SdkSuites.AssertEqual(WardenPrincipalTypeEnum.Administrator, me.PrincipalType, "principal type");
                 SdkSuites.Assert(me.IsAdmin, "an administrator is a system administrator");
                 string first = admin.Authenticator!.Token!;
                 SdkSuites.Assert(await admin.ValidateTokenAsync(first, ct).ConfigureAwait(false), "the session token is valid");
@@ -118,7 +118,7 @@ namespace PepperX.Sdk.Test.Automated
             using (WardenManagementClient admin = Admin(h))
             {
                 TokenDetails me = await admin.WhoAmIAsync(ct).ConfigureAwait(false);
-                SdkSuites.AssertEqual("AdminApiKey", me.Scheme, "scheme");
+                SdkSuites.AssertEqual(WardenAuthSchemeEnum.AdminApiKey, me.Scheme, "scheme");
                 SdkSuites.Assert(me.IsAdmin, "the key is a system administrator");
             }
 
@@ -221,7 +221,7 @@ namespace PepperX.Sdk.Test.Automated
                 SdkSuites.AssertEqual(credential.SecretKeyLast4, read!.SecretKeyLast4, "reads show only the last 4 characters");
 
                 TokenResponse exchanged = await admin.IssueCredentialTokenAsync(credential.AccessKey!, secret, t.TenantId, ct).ConfigureAwait(false);
-                SdkSuites.AssertEqual("Credential", exchanged.PrincipalType, "the keys exchange for a credential session");
+                SdkSuites.AssertEqual(WardenPrincipalTypeEnum.Credential, exchanged.PrincipalType, "the keys exchange for a credential session");
 
                 WardenCredentialSecret rotated = await t.Credentials.RotateAsync(credential.Id, ct).ConfigureAwait(false);
                 SdkSuites.Assert(rotated.SecretKey != secret, "a new secret");
@@ -234,7 +234,7 @@ namespace PepperX.Sdk.Test.Automated
                 SdkSuites.AssertEqual(owner.Id, renamed.UserId, "owner kept");
 
                 WardenEffectivePermissions permissions = await t.Credentials.PermissionsAsync(credential.Id, ct).ConfigureAwait(false);
-                SdkSuites.AssertEqual("Credential", permissions.PrincipalType, "credential permissions");
+                SdkSuites.AssertEqual(WardenPrincipalTypeEnum.Credential, permissions.PrincipalType, "credential permissions");
 
                 WardenEnumerationResult<WardenCredential> listed = await t.Credentials.ListAsync(null, ct).ConfigureAwait(false);
                 SdkSuites.AssertEqual(1L, listed.TotalRecords, "listed");

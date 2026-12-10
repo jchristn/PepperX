@@ -15,9 +15,9 @@ namespace PepperX.Sdk.Warden
         public string? Name { get; set; } = null;
 
         /// <summary>
-        /// Permit or Deny.
+        /// Permit or deny (camelCase on the wire, read in any case), or null when absent or unknown.
         /// </summary>
-        public string? Type { get; set; } = null;
+        public WardenPermissionTypeEnum? Type { get; set; } = null;
 
         /// <summary>
         /// Resource types. Never null.
@@ -50,9 +50,9 @@ namespace PepperX.Sdk.Warden
         }
 
         /// <summary>
-        /// Tenant or Resource.
+        /// Tenant or resource scope (camelCase on the wire, read in any case), or null when absent or unknown.
         /// </summary>
-        public string? Scope { get; set; } = null;
+        public WardenResourceScopeEnum? Scope { get; set; } = null;
 
         /// <summary>
         /// Resource ID for a resource-scoped grant.

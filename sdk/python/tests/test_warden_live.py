@@ -138,7 +138,7 @@ def test_health_ready_openapi(s: Session) -> None:
 def test_admin_session_refresh_whoami_logout(s: Session) -> None:
     admin = s.admin_login()
     me = admin.who_am_i()
-    assert me.principal_type == "Administrator" and me.is_admin and me.email == s.stack.admin_email
+    assert me.principal_type == WardenPrincipalType.ADMINISTRATOR and me.is_admin and me.email == s.stack.admin_email
     assert admin.auth is not None
     first = admin.auth.token
     assert first and admin.validate_token(first)
@@ -154,7 +154,7 @@ def test_admin_session_refresh_whoami_logout(s: Session) -> None:
     assert explicit.token != issued.token and admin.validate_token(explicit.token)
     assert not admin.validate_token(issued.token)
     details = admin.token_details(explicit.token)
-    assert details.principal_type == "Administrator" and details.tenant_id is None
+    assert details.principal_type == WardenPrincipalType.ADMINISTRATOR and details.tenant_id is None
     admin.revoke_token(explicit.token)
     assert not admin.validate_token(explicit.token)
 

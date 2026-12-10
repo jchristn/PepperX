@@ -125,9 +125,9 @@ namespace PepperX.Sdk.Warden
         public string? RequiredPermission { get; set; } = null;
 
         /// <summary>
-        /// Resource type.
+        /// Resource type (camelCase on the wire, read in any case), or null when absent or unknown.
         /// </summary>
-        public string? ResourceType { get; set; } = null;
+        public WardenResourceTypeEnum? ResourceType { get; set; } = null;
 
         /// <summary>
         /// HTTP status code.

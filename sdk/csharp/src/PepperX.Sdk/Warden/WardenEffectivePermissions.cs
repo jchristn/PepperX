@@ -15,9 +15,9 @@ namespace PepperX.Sdk.Warden
         public string? TenantId { get; set; } = null;
 
         /// <summary>
-        /// Principal type.
+        /// Principal type (<c>user</c> or <c>credential</c> on the wire, read in any case), or null when absent or unknown.
         /// </summary>
-        public string? PrincipalType { get; set; } = null;
+        public WardenPrincipalTypeEnum? PrincipalType { get; set; } = null;
 
         /// <summary>
         /// Principal ID.

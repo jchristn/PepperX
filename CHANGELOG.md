@@ -223,6 +223,15 @@ All notable changes to PepperX are documented here. The format follows
 - **PepperX.Warden: every JSON enum is camelCase**, including effective-permission summaries (`whoami`,
   `token/details`, `.../permissions`), `principalType` and `scheme` on token answers, and audit `resourceType`.
   Metric labels are unchanged.
+- **SDKs read Warden's camelCase enums as typed values.** In the C# SDK, `TokenDetails.PrincipalType` and `Scheme`,
+  `TokenResponse.PrincipalType`, `TokenPermission.Type`, `Scope`, `ResourceTypes`, and `OperationTypes`,
+  `WardenEffectivePermissions.PrincipalType`, `WardenPermissionSummary.Type` and `Scope`, and
+  `WardenAuditRecord.ResourceType` are the `PepperX.Sdk.Warden` enums instead of strings, read in any case (an
+  unknown value reads as null). In the Python SDK, `TokenResult`, `TokenDetails`, and `TokenPermission`, and the
+  audit record's and session's `auth_scheme`, `authentication_result`, `authorization_result`, and `resource_type`,
+  parse to the `Warden*` enums in any case (an unknown value stays the raw string); `WardenAuthScheme`,
+  `WardenAuthenticationResult`, and `WardenAuthorizationResult` are new. Compare with the enum members, for example
+  `WardenPrincipalTypeEnum.Administrator` or `WardenPrincipalType.ADMINISTRATOR`, not with `"Administrator"`.
 - **PepperX.Warden: permissions read `resourceType:operationType`** (for example `tenant:admin`) in denial details,
   audit `requiredPermission` (previously the operation alone), RESP `NOPERM` text, and the REST OpenAPI extension.
 - **PepperX.Warden: deactivating a tenant closes its open data-plane sessions** on RESP, MCP over TCP, and

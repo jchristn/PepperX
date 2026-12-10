@@ -4,6 +4,7 @@ namespace PepperX.Sdk
     using System.Text.Json;
     using System.Text.Json.Serialization;
     using PepperX.Sdk.Models;
+    using PepperX.Sdk.Warden;
 
     /// <summary>
     /// Shared JSON settings for both clients. Enum values the server adds in a later version map to a fallback
@@ -31,6 +32,7 @@ namespace PepperX.Sdk
             };
             options.Converters.Add(new LenientEnumConverter<ApiErrorEnum>(ApiErrorEnum.InternalError));
             options.Converters.Add(new LenientEnumConverter<ObjectEventTypeEnum>(ObjectEventTypeEnum.Unknown));
+            options.Converters.Add(WardenJson.CreateEnumConverterFactory());
             options.Converters.Add(new JsonStringEnumConverter());
             return options;
         }

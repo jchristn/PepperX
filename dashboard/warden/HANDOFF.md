@@ -68,7 +68,8 @@ Every path lives in `WARDEN_ROUTES` in `src/warden/api/wardenApi.js`: 118 routes
   `PUT /v1.0/tenants/{t}/containers/{c}/resp-index` (`{ index }`), and the system audit routes `GET` and `DELETE
   /v1.0/audit/{id}`, `POST /v1.0/audit/delete`, `POST /v1.0/audit/prune`.
 - Shapes fixed: enums are camelCase on records (`hybrid`, `permit`, `tenant`, `active`) and accepted in either case
-  in requests; `principalType` on token answers and the permission summary's `type` and `scope` are PascalCase.
+  in requests; `principalType` and `scheme` on token answers and the permission summary's `type` and `scope` are
+  camelCase too (they were PascalCase before the server's enum casing was unified).
   Registry rows are `ContainerRegistryEntry` (container plus `respIndex`); states are `provisioning`, `active`,
   `deleting` (no `orphaned`). Findings are `{ kind, backendName, tenantId, containerId, name, detectedUtc }` with
   kinds `orphaned`, `missingBackend`, `provisionCompleted`, `provisionRolledBack`, `deleteCompleted`,

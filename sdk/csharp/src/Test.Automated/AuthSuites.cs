@@ -14,6 +14,7 @@ namespace PepperX.Sdk.Test.Automated
     using System.Threading.Tasks;
     using PepperX.Sdk;
     using PepperX.Sdk.Models;
+    using PepperX.Sdk.Warden;
     using Touchstone.Core;
 
     /// <summary>
@@ -268,6 +269,7 @@ namespace PepperX.Sdk.Test.Automated
                     {
                         TokenResponse issued = await client.IssueTokenAsync("root@example.com", "pw");
                         SdkSuites.AssertEqual("t1", issued.Token, "issued");
+                        SdkSuites.AssertEqual(WardenPrincipalTypeEnum.User, issued.PrincipalType, "a PascalCase principal type reads too");
                         SdkSuites.AssertEqual(DateTimeKind.Utc, issued.ExpiresUtc.Kind, "expiry is UTC");
                         SdkSuites.Assert(!handler.First("/v1.0/token").Headers.ContainsKey("x-tenant-guid"), "administrator sign-in has no tenant");
                         TokenResponse exchanged = await client.IssueCredentialTokenAsync("ak", "sk", "ten_1");
@@ -278,7 +280,7 @@ namespace PepperX.Sdk.Test.Automated
                         handler.RejectToken = "bad";
                         SdkSuites.Assert(!await client.ValidateTokenAsync("bad"), "invalid");
                         TokenDetails details = await client.TokenDetailsAsync("t3");
-                        SdkSuites.AssertEqual("User", details.PrincipalType, "details principal");
+                        SdkSuites.AssertEqual(WardenPrincipalTypeEnum.User, details.PrincipalType, "details principal");
                         SdkSuites.AssertEqual(DateTimeKind.Utc, details.ExpiresUtc!.Value.Kind, "details expiry is UTC");
                         await client.RevokeTokenAsync("t3");
                         SdkSuites.AssertEqual("Bearer t3", handler.LastCaptured("/v1.0/token").Headers["Authorization"], "revoke presents the token");
@@ -292,7 +294,12 @@ namespace PepperX.Sdk.Test.Automated
                         SdkSuites.AssertEqual("ak", handler.LastCaptured("/v1.0/whoami").Headers["x-access-key"], "whoami authenticates");
                         SdkSuites.AssertEqual("ten_1", me.TenantId, "whoami tenant");
                         SdkSuites.AssertEqual(1, me.Permissions.Count, "permissions");
-                        SdkSuites.AssertEqual("Read", me.Permissions[0].OperationTypes[0], "operation types");
+                        SdkSuites.AssertEqual(WardenPrincipalTypeEnum.Credential, me.PrincipalType, "whoami principal");
+                        SdkSuites.AssertEqual(WardenAuthSchemeEnum.AccessKeySecret, me.Scheme, "whoami scheme");
+                        SdkSuites.AssertEqual(WardenPermissionTypeEnum.Permit, me.Permissions[0].Type, "permission type");
+                        SdkSuites.AssertEqual(WardenResourceScopeEnum.Tenant, me.Permissions[0].Scope, "permission scope");
+                        SdkSuites.AssertEqual(WardenResourceTypeEnum.Object, me.Permissions[0].ResourceTypes[0], "resource types");
+                        SdkSuites.AssertEqual(WardenOperationTypeEnum.Read, me.Permissions[0].OperationTypes[0], "operation types");
                         SdkSuites.AssertEqual("reader", me.Roles[0], "roles");
                     }
                 }),
@@ -510,10 +517,10 @@ namespace PepperX.Sdk.Test.Automated
                 if (path == "/v1.0/token/refresh") return IssueResponse(null, CapRefresh ? _LastExpiry : null);
                 if (path == "/v1.0/token" && request.Method == HttpMethod.Delete) return new HttpResponseMessage(HttpStatusCode.NoContent);
                 if (path == "/v1.0/token") return Json(HttpStatusCode.OK, "{\"valid\":true}");
-                if (path == "/v1.0/token/details") return Json(HttpStatusCode.OK, "{\"principalType\":\"User\",\"principalId\":\"usr_1\",\"tenantId\":\"ten_1\",\"expiresUtc\":\"2026-12-09T16:00:00\",\"isAdmin\":false}");
+                if (path == "/v1.0/token/details") return Json(HttpStatusCode.OK, "{\"principalType\":\"user\",\"principalId\":\"usr_1\",\"tenantId\":\"ten_1\",\"expiresUtc\":\"2026-12-09T16:00:00\",\"isAdmin\":false}");
                 if (path == "/v1.0/whoami")
                 {
-                    return Json(HttpStatusCode.OK, "{\"principalType\":\"Credential\",\"tenantId\":\"ten_1\",\"roles\":[\"reader\"],\"permissions\":[{\"name\":\"read\",\"type\":\"Allow\",\"resourceTypes\":[\"Object\"],\"operationTypes\":[\"Read\"],\"scope\":\"Tenant\",\"role\":\"reader\"}]}");
+                    return Json(HttpStatusCode.OK, "{\"principalType\":\"credential\",\"scheme\":\"accessKeySecret\",\"tenantId\":\"ten_1\",\"roles\":[\"reader\"],\"permissions\":[{\"name\":\"read\",\"type\":\"permit\",\"resourceTypes\":[\"object\"],\"operationTypes\":[\"read\"],\"scope\":\"tenant\",\"role\":\"reader\"}]}");
                 }
 
                 if (path == "/v1.0/containers/enumerate") return Json(HttpStatusCode.OK, "{\"Objects\":[],\"TotalRecords\":0}");
