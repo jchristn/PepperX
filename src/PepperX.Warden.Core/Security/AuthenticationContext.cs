@@ -66,9 +66,17 @@ namespace PepperX.Warden.Core.Security
 
         /// <summary>
         /// On a failure, the tenant named by verified material (the authenticated, decrypted payload of an expired
-        /// token), so the audit record lands in that tenant; never taken from a hint the client chose. Null otherwise.
+        /// token, or the stored credential an access key names), so the audit record lands in that tenant; never taken
+        /// from a hint the client chose. Null otherwise.
         /// </summary>
         public string? FailedTenantId { get; set; } = null;
+
+        /// <summary>
+        /// What the request tried to authenticate as, for the audit record of a failure: <c>access key AKIA...</c> or
+        /// <c>email ana@example.com</c>. Never a password, secret key, signature, token, or API key. Null when the scheme
+        /// names no identity (a token, an administrator API key) or nothing was presented.
+        /// </summary>
+        public string? AttemptedIdentity { get; set; } = null;
 
         /// <summary>
         /// Whether the failure was an expired session token (the token's or its session's expiry passed); audited as

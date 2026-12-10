@@ -1014,8 +1014,8 @@ Events written by authentication and at startup, rather than by a management rou
 
 | Event | Written when | Notes |
 |---|---|---|
-| `AuthFailure` | Authentication fails for any reason not listed below | `denialReason` says why (never which part of a secret was wrong) |
-| `RateLimited` | A request is refused with `429` (or S3 `SlowDown`) after too many failures | |
+| `AuthFailure` | Authentication fails for any reason not listed below | `denialReason` says why (never which part of a secret was wrong). `statusDescription` names the target: `user password; attempted email ana@acme.example` or `secret mismatch; attempted access key access_...`, cut to 128 characters with control characters replaced. The password, secret key, signature, token, or API key is never recorded. A failure on an access key that exists is recorded in its credential's tenant, so that tenant's administrators see attempts on their keys; other failures have no tenant |
+| `RateLimited` | A request is refused with `429` (or S3 `SlowDown`) after too many failures | Names the attempted access key or email like `AuthFailure` |
 | `TenantConflict` | The request names a tenant other than the caller's | |
 | `SessionExpired` | A session token is presented after the token or its session expired | Written instead of `AuthFailure`, with `sessionId` and the token's tenant, so tenant administrators see it; `authenticationResult` is `inactive` and `statusCode` 401 |
 | `CredentialUsed` | A credential authenticates (access key and secret, signature, SigV4, or a session token it was exchanged for) | At most one per credential per `audit.credentialUsedIntervalSeconds` (300; 0 turns it off) on each replica, so a busy credential does not write a row per request. Every request is in request history. The credential's `lastUsedUtc` is updated at most once a minute |

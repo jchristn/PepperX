@@ -495,8 +495,10 @@ logs, so a dropped log line cannot hide a denial. This version writes them for a
 tenant conflicts, every use of an administrator API key, administrator sign-ins, session issue, refresh, and logout,
 authorization denials and bypasses, every identity and RBAC change made through the management API, credential
 creation and rotation, settings changes, restarts, audit purges, container provisioning, deletion, adoption, and
-release, reconciliation findings, and tenant and user nukes. An expired session token writes `SessionExpired` (in place
-of `AuthFailure`). A credential that authenticates writes `CredentialUsed`, at most once per credential every
+release, reconciliation findings, and tenant and user nukes. A failed sign-in's record names its target, the access key
+or email that was tried, in `statusDescription`, and never the password, secret, token, or API key; a failure on an
+existing access key lands in that credential's tenant. Email addresses are personal data, so audit retention and
+purges apply to them. An expired session token writes `SessionExpired` (in place of `AuthFailure`). A credential that authenticates writes `CredentialUsed`, at most once per credential every
 `Audit.CredentialUsedIntervalSeconds` (300) on each replica, so a credential on a hot path does not write a row per
 request. Each settings warning at startup (and each warning the embedded Switchboard returns) writes
 `ConfigurationWarning`. Writes happen in the background, and a

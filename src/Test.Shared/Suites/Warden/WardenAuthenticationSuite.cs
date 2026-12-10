@@ -48,6 +48,7 @@ namespace Test.Shared.Suites.Warden
                     Case("Audit", p + ": failures, API key use, sign-in, and logout are audited", AuditAsync),
                     Case("SessionExpiredAudit", p + ": an expired token or session writes SessionExpired in its tenant, not AuthFailure", SessionExpiredAuditAsync),
                     Case("CredentialUsedAudit", p + ": a credential's successful authentication writes CredentialUsed at most once per interval and touches last-used", CredentialUsedAuditAsync),
+                    Case("FailedSignInTarget", p + ": a failed sign-in's audit record names the attempted email or access key, never the password, secret, token, or API key", FailedSignInTargetAsync),
                     Case("AdminApiKeys", p + ": administrator API keys work on the management port only", AdminApiKeysAsync)
                 });
         }
@@ -620,6 +621,65 @@ namespace Test.Shared.Suites.Warden
             await auth.AuthenticateAsync(WardenAuthFixture.Request(ProtocolEnum.Management, "x-api-key", "admin-api-key-for-tests"), new RequestContext()).ConfigureAwait(false);
             await Task.Delay(300).ConfigureAwait(false);
             Check.Equal(2, (await AuditedAsync(audit, AuditEventTypeEnum.CredentialUsed, 3, 500).ConfigureAwait(false)).Count, "other principals write no CredentialUsed");
+        }
+
+        private static async Task FailedSignInTargetAsync(WardenAuthFixture f)
+        {
+            AuditService audit = new AuditService(f.Identity.Database);
+            AuthenticationService auth = AuditedService(f, audit);
+            await f.AdministratorAsync("target@example.com").ConfigureAwait(false);
+            Tenant tenant = await f.Identity.TenantAsync("target").ConfigureAwait(false);
+            User owner = await f.Identity.UserAsync(tenant.Id, "owner@example.com").ConfigureAwait(false);
+            CredentialSecret credential = await f.CredentialAsync(tenant.Id, owner.Id, AuthModeEnum.Hybrid).ConfigureAwait(false);
+
+            const string wrongPassword = "Wrong-Password-Do-Not-Store";
+            const string wrongSecret = "secret_wrong_do_not_store_0000000000";
+            await auth.IssueTokenAsync(PasswordRequest("target@example.com", wrongPassword, null, "10.0.0.9"), new RequestContext()).ConfigureAwait(false);
+            await auth.IssueTokenAsync(PasswordRequest("owner@example.com", wrongPassword, tenant.Id, "10.0.0.9"), new RequestContext()).ConfigureAwait(false);
+            await auth.AuthenticateAsync(WardenAuthFixture.Request(ProtocolEnum.Rest, "x-access-key", credential.Credential.AccessKey, "x-secret-key", wrongSecret), new RequestContext()).ConfigureAwait(false);
+            await auth.AuthenticateAsync(WardenAuthFixture.Request(ProtocolEnum.Rest, "x-access-key", "access_unknown0000000000000000000000", "x-secret-key", wrongSecret), new RequestContext()).ConfigureAwait(false);
+            await auth.IssueTokenAsync(PasswordRequest("forged@example.com\r\n[AuditService] injected", wrongPassword, null, "10.0.0.9"), new RequestContext()).ConfigureAwait(false);
+            await auth.AuthenticateAsync(WardenAuthFixture.Request(ProtocolEnum.Rest, "x-token", "not-a-token"), new RequestContext()).ConfigureAwait(false);
+            await auth.AuthenticateAsync(WardenAuthFixture.Request(ProtocolEnum.Management, "x-api-key", "wrong-api-key-do-not-store"), new RequestContext()).ConfigureAwait(false);
+
+            List<AuditRecord> records = await AuditedAsync(audit, AuditEventTypeEnum.AuthFailure, 7).ConfigureAwait(false);
+            Check.Equal(7, records.Count, "seven failures audited");
+            string json = System.Text.Json.JsonSerializer.Serialize(records);
+            Check.False(json.Contains(wrongPassword, StringComparison.Ordinal), "no password in any record");
+            Check.False(json.Contains(wrongSecret, StringComparison.Ordinal), "no secret key in any record");
+            Check.False(json.Contains("not-a-token", StringComparison.Ordinal), "no token in any record");
+            Check.False(json.Contains("wrong-api-key-do-not-store", StringComparison.Ordinal), "no API key in any record");
+
+            AuditRecord admin = Single(records, r => r.DenialReason == "administrator password" && r.StatusDescription != null && !r.StatusDescription.Contains("forged", StringComparison.Ordinal), "administrator password failure");
+            Check.True(admin.StatusDescription!.Contains("attempted email target@example.com", StringComparison.Ordinal), "names the administrator's email: " + admin.StatusDescription);
+            Check.True(admin.TenantId == null, "an administrator failure has no tenant");
+
+            AuditRecord user = Single(records, r => r.DenialReason == "user password", "user password failure");
+            Check.True(user.StatusDescription!.Contains("attempted email owner@example.com", StringComparison.Ordinal), "names the user's email: " + user.StatusDescription);
+
+            AuditRecord secret = Single(records, r => r.DenialReason == "secret mismatch", "wrong secret failure");
+            Check.True(secret.StatusDescription!.Contains("attempted access key " + credential.Credential.AccessKey, StringComparison.Ordinal), "names the access key: " + secret.StatusDescription);
+            Check.Equal(tenant.Id, secret.TenantId, "a known access key puts the failure in its credential's tenant");
+            Check.Equal(1L, (await audit.EnumerateAsync(tenant.Id, new AuditFilter { EventTypes = new List<AuditEventTypeEnum> { AuditEventTypeEnum.AuthFailure } }, null).ConfigureAwait(false)).TotalRecords, "the tenant sees the attempt on its credential, not the hinted user's");
+
+            AuditRecord unknown = Single(records, r => r.DenialReason == "unknown access key", "unknown key failure");
+            Check.True(unknown.StatusDescription!.Contains("attempted access key access_unknown0000000000000000000000", StringComparison.Ordinal), "names the unknown access key: " + unknown.StatusDescription);
+            Check.True(unknown.TenantId == null, "an unknown key has no tenant");
+
+            AuditRecord forged = Single(records, r => r.StatusDescription != null && r.StatusDescription.Contains("forged@example.com", StringComparison.Ordinal), "control characters failure");
+            Check.False(forged.StatusDescription!.Contains('\n') || forged.StatusDescription.Contains('\r'), "control characters are replaced: " + forged.StatusDescription);
+
+            AuditRecord token = Single(records, r => r.DenialReason == "token does not decrypt", "bad token failure");
+            Check.False(token.StatusDescription!.Contains("attempted", StringComparison.Ordinal), "a token names no identity: " + token.StatusDescription);
+            AuditRecord apiKey = Single(records, r => r.DenialReason == "administrator API key", "bad API key failure");
+            Check.False(apiKey.StatusDescription!.Contains("attempted", StringComparison.Ordinal), "an API key names no identity: " + apiKey.StatusDescription);
+        }
+
+        private static AuditRecord Single(List<AuditRecord> records, Predicate<AuditRecord> match, string what)
+        {
+            List<AuditRecord> found = records.FindAll(match);
+            if (found.Count != 1) throw new Exception("Assertion failed: expected one record for " + what + ", found " + found.Count);
+            return found[0];
         }
 
         private static void Bad(AuthenticationRequest request, string message)
