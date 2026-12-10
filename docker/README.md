@@ -344,8 +344,8 @@ has no authentication: `compose.yaml` and `compose.memory.yaml` keep working exa
 ships as container images and compose files only; there are no native installers.
 
 > **Not released yet.** All six data planes and the management API work, and the stack starts and
-> reports ready. The **Warden dashboard** (W16) works but is still being finished, and the failover
-> drills (W14.7, `smoke.py load --warden --failover`) have not been run yet. See `WARDEN_PLAN.md`.
+> reports ready, with the Warden dashboard on 3000. The failover drills (W14.7,
+> `smoke.py load --warden --failover`) have not been run yet. See `WARDEN_PLAN.md`.
 
 ```bash
 cd docker
@@ -359,14 +359,15 @@ variables are `WARDEN_PROJECT_NAME` and the `WARDEN_*_PORT` variables below).
 
 ### Images
 
-Neither `jchristn77/pepperx-warden` nor a PepperX server with the changes Warden needs (newer than
-v0.2.0) is published yet, so build both from this repository and point the stack at them:
+Neither the Warden images nor a PepperX server with the changes Warden needs (newer than v0.2.0) are
+published yet, so build them from this repository and point the stack at them:
 
 ```bash
 docker build -f docker/warden/server/Dockerfile -t pepperx-warden:local .   # from the repository root
+docker build -f docker/warden/dashboard/Dockerfile -t pepperx-warden-dashboard:local .
 docker build -f docker/server/Dockerfile -t pepperx-server:local .
 cd docker
-WARDEN_IMAGE=pepperx-warden WARDEN_VERSION=local \
+WARDEN_IMAGE=pepperx-warden WARDEN_DASHBOARD_IMAGE=pepperx-warden-dashboard WARDEN_VERSION=local \
   WARDEN_NODE_IMAGE=pepperx-server WARDEN_NODE_VERSION=local \
   docker compose -f compose.warden.yaml up -d
 ```
@@ -422,7 +423,7 @@ Host ports are the defaults in `.env`.
 | `pepperx-warden-warden-<n>` | `jchristn77/pepperx-warden:v0.2.0` | `8000` REST, `8001` S3, `8002` WebSockets, `8003` MCP over HTTP, `8004` MCP over TCP, `6379` RESP, `9000` management API | `warden:8000`-`8004`, `warden:6379`, `warden:9000` | Warden replicas (`WARDEN_REPLICAS`) |
 | `pepperx-warden-node-<n>` | `jchristn77/pepperx-server` (`WARDEN_NODE_VERSION`) | none | `node:8000`-`8004`, `node:6379` | PepperX nodes (`WARDEN_NODES`) |
 | `pepperx-warden-edge` | | `9001` edge management API | `edge:9001` | Switchboard's management API (`/_sb/v1.0/`) |
-| `pepperx-warden-dashboard` | `jchristn77/pepperx-warden-dashboard:v0.2.0` | `3000` | `warden-dashboard:80` | Warden dashboard (`dashboard` profile; without it, 3000 answers 502) |
+| `pepperx-warden-dashboard` | `jchristn77/pepperx-warden-dashboard:v0.2.0` | `3000` | `warden-dashboard:80` | Warden dashboard |
 | `pepperx-warden-grafana` | `grafana/grafana:11.4.0` | `3001` | `grafana:3000` | Grafana (`telemetry` profile) |
 | `pepperx-warden-edge-ui` | `jchristn77/switchboard-ui:v7.0.0` | `3002` | `edge-ui:80` | The edge's dashboard |
 | `pepperx-warden-postgres` | `postgres:17` | none | `postgres:5432` | Databases `pepperx`, `warden`, and `edge` |
