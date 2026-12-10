@@ -503,7 +503,7 @@ describe.skipIf(wardenSkipReason !== null)('Warden management (live, self-starte
     await expectWardenError(admin.tenants.nuke(target.id, ''), 400, 'ConfirmationRequired');
     await expectWardenError(admin.tenants.nuke(target.id, other.id), 400, 'ConfirmationRequired');
     expect(await admin.tenants.read(target.id)).not.toBeNull();
-    await expectWardenError(admin.tenants.nuke('ten_default', 'ten_default'), 409, 'Protected');
+    await expectWardenError(admin.tenants.nuke('default', 'default'), 409, 'Protected');
     await expectWardenError(admin.tenants.delete(target.id), 409, 'TenantHasContainers');
 
     const result = await admin.tenants.nuke(target.id, target.id);
@@ -619,7 +619,7 @@ describe.skipIf(wardenSkipReason !== null)('Warden management (live, self-starte
     expect(notFound.errorType).toBe('NotFound');
     expect(notFound.requestId).toBeTruthy();
 
-    const conflict = await expectWardenError(admin.tenants.delete('ten_default'), 409);
+    const conflict = await expectWardenError(admin.tenants.delete('default'), 409);
     expect(conflict.errorType).toBe('Conflict');
     expect(conflict.requestId).toBeTruthy();
 

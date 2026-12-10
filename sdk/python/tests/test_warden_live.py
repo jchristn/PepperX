@@ -189,7 +189,7 @@ def test_admin_api_key(s: Session) -> None:
     admin = s.admin_key()
     me = admin.who_am_i()
     assert me.is_admin and me.full_access
-    assert any(t.id == "ten_default" for t in admin.tenants.all())
+    assert any(t.id == "default" for t in admin.tenants.all())
     with pytest.raises(ValueError):
         WardenManagementClient(s.stack.management_url, {"token": "x"}, api_key=s.stack.api_key)
     with s.client(api_key="not-the-key") as wrong:
@@ -588,7 +588,7 @@ def test_tenant_nuke_rules(s: Session) -> None:
         admin.tenants.nuke(target, "")
     wrong = expect_error(400, admin.tenants.nuke, target, outsider_tenant)
     assert wrong.error_type == ApiError.BAD_REQUEST
-    protected = expect_error(409, admin.tenants.nuke, "ten_default", "ten_default")
+    protected = expect_error(409, admin.tenants.nuke, "default", "default")
     assert protected.code == "Protected" and protected.error_type == ApiError.CONFLICT
     assert admin.tenants.read(target) is not None
 
@@ -697,7 +697,7 @@ def test_error_mapping(s: Session) -> None:
     missing = expect_error(404, admin.tenant(tenant_id).users.update, "usr_missing", WardenUserRequest(first_name="x"))
     assert missing.error_type == ApiError.NOT_FOUND and missing.code == "NotFound" and missing.request_id
 
-    conflict = expect_error(409, admin.tenants.delete, "ten_default")
+    conflict = expect_error(409, admin.tenants.delete, "default")
     assert conflict.error_type == ApiError.CONFLICT and conflict.code in ("Protected", "Conflict")
 
     duplicate = expect_error(
@@ -734,7 +734,7 @@ async def test_async_client(warden_stack: WardenStack) -> None:
         secret = await scope.credentials.create(WardenCredentialRequest(user_id=next(iter(ids)), name="ci"))
         assert secret.secret_key and secret.credential.secret_key_last4 == secret.secret_key[-4:]
         with pytest.raises(WardenError) as caught:
-            await admin.tenants.nuke(tenant.id, "ten_default")
+            await admin.tenants.nuke(tenant.id, "default")
         assert caught.value.status_code == 400
         result = await admin.tenants.nuke(tenant.id, tenant.id)
         assert result.completed and result.users_deleted == 3

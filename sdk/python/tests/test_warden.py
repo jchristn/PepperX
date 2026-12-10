@@ -366,6 +366,6 @@ async def test_async_client_pages_and_errors() -> None:
     assert page.total_records == 5
     recorder.handler = lambda r: httpx.Response(409, json={"error": "Protected", "message": "No."})
     with pytest.raises(WardenError) as caught:
-        await client.tenants.delete("ten_default")
+        await client.tenants.delete("default")
     assert caught.value.error_type == ApiError.CONFLICT and caught.value.code == "Protected"
     await client.close()

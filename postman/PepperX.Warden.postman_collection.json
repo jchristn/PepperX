@@ -1752,14 +1752,14 @@
             "method": "GET",
             "header": [],
             "url": {
-              "raw": "{{baseUrl}}/v1.0/tenants/ten_default/users",
+              "raw": "{{baseUrl}}/v1.0/tenants/default/users",
               "host": [
                 "{{baseUrl}}"
               ],
               "path": [
                 "v1.0",
                 "tenants",
-                "ten_default",
+                "default",
                 "users"
               ]
             },
@@ -5245,7 +5245,7 @@
             "method": "GET",
             "header": [],
             "url": {
-              "raw": "{{baseUrl}}/v1.0/api/request-history?tenantId=ten_default",
+              "raw": "{{baseUrl}}/v1.0/api/request-history?tenantId=default",
               "host": [
                 "{{baseUrl}}"
               ],
@@ -5257,7 +5257,7 @@
               "query": [
                 {
                   "key": "tenantId",
-                  "value": "ten_default"
+                  "value": "default"
                 }
               ]
             },
@@ -6234,20 +6234,20 @@
             "method": "DELETE",
             "header": [],
             "url": {
-              "raw": "{{baseUrl}}/v1.0/tenants/ten_default/nuke?confirm=ten_default",
+              "raw": "{{baseUrl}}/v1.0/tenants/default/nuke?confirm=default",
               "host": [
                 "{{baseUrl}}"
               ],
               "path": [
                 "v1.0",
                 "tenants",
-                "ten_default",
+                "default",
                 "nuke"
               ],
               "query": [
                 {
                   "key": "confirm",
-                  "value": "ten_default"
+                  "value": "default"
                 }
               ]
             },
