@@ -75,4 +75,4 @@ Add a row for every commit that touches `dashboard/` (outside `dashboard/warden/
 
 | PepperX commit | Date | Change | Warden status |
 |---|---|---|---|
-| (none yet) | | | |
+| `b0fb487` | 2026-12-09 | `TableFrame.jsx` wraps the pagination strip, bulk bar, and table in a `.table-frame` box (`styles/components.css`), so `.page`'s gap no longer opens between the strip and the rows; a `components.test.jsx` case checks it | Applied here in the same change (`src/components/TableFrame.jsx`, `src/styles/components.css`, `src/components/__tests__/components.test.jsx`) |

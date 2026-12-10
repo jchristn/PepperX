@@ -664,3 +664,27 @@ describe('ObjectExpiryEditor', () => {
     window.localStorage.removeItem('pepperx.endpoint');
   });
 });
+
+describe('TableFrame', () => {
+  it('keeps the pagination strip joined to the table rows beneath it', async () => {
+    const { default: TableFrame } = await import('../TableFrame.jsx');
+    const { container } = render(
+      <div className="page">
+        <TableFrame
+          columns={[{ key: 'name', label: 'Name', render: (item) => item.name }]}
+          items={[{ id: 1, name: 'first' }]}
+          totalRecords={1}
+          pageNumber={1}
+          pageSize={25}
+          autoRefresh={false}
+        />
+      </div>,
+    );
+    // `.page` spaces its children apart, so the strip and the table share one box that does not.
+    const frame = container.querySelector('.page > .table-frame');
+    expect(frame).not.toBeNull();
+    expect(frame.querySelector(':scope > .table-pagination')).not.toBeNull();
+    expect(frame.querySelector(':scope > .table-wrapper.is-attached')).not.toBeNull();
+    expect(container.querySelector('.page').children).toHaveLength(1);
+  });
+});

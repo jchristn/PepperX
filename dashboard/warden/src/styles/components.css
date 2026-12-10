@@ -482,6 +482,14 @@
   color: var(--color-accent);
 }
 
+/* TableFrame's box: pagination strip, bulk bar, and table with no space between them. */
+.table-frame {
+  display: flex;
+  flex-direction: column;
+  gap: 0;
+  min-width: 0;
+}
+
 .table-pagination {
   display: flex;
   align-items: center;
