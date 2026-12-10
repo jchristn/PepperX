@@ -158,6 +158,10 @@ class Results:
         self.errors = {}
         self.origins = {}
         self.events = []
+        # When each failure happened (epoch seconds, capped per surface) and when each drill started, so the
+        # load summary can say how many failures each drill caused and how long the surface took to recover.
+        self.fail_times = {}
+        self.drills = []
 
     def record(self, surface, success, detail=None, origin=None):
         with self.lock:
@@ -165,6 +169,9 @@ class Results:
                 self.ok[surface] = self.ok.get(surface, 0) + 1
             else:
                 self.fail[surface] = self.fail.get(surface, 0) + 1
+                times = self.fail_times.setdefault(surface, [])
+                if len(times) < 5000:
+                    times.append(round(time.time(), 2))
                 self.errors.setdefault(surface, [])
                 if len(self.errors[surface]) < 20:
                     self.errors[surface].append(f"{time.strftime('%H:%M:%S')} {detail}")
@@ -177,12 +184,35 @@ class Results:
             self.events.append(f"{time.strftime('%H:%M:%S')} {text}")
         print(f"  [{time.strftime('%H:%M:%S')}] {text}", flush=True)
 
+    def drill_started(self, title):
+        with self.lock:
+            self.drills.append({"drill": title, "start": time.time()})
+
+    def drill_windows(self, end):
+        """Per drill: failures per surface from its start to the next drill's start, and the last failure's
+        offset from the drill's start (how long until the surface stopped failing)."""
+        out = []
+        for i, d in enumerate(self.drills):
+            stop = self.drills[i + 1]["start"] if i + 1 < len(self.drills) else end
+            window = {"drill": d["drill"], "seconds": round(stop - d["start"], 1), "surfaces": {}}
+            for surface, times in self.fail_times.items():
+                hits = [t for t in times if d["start"] <= t < stop]
+                if hits:
+                    window["surfaces"][surface] = {"fail": len(hits),
+                                                   "firstAfterS": round(hits[0] - d["start"], 1),
+                                                   "lastAfterS": round(hits[-1] - d["start"], 1)}
+            out.append(window)
+        return out
+
     def summary(self):
         surfaces = sorted(set(self.ok) | set(self.fail))
         out = {"surfaces": {}, "origins": self.origins, "events": self.events}
         for s in surfaces:
             out["surfaces"][s] = {"ok": self.ok.get(s, 0), "fail": self.fail.get(s, 0),
                                   "errors": self.errors.get(s, [])}
+        if self.drills:
+            out["drills"] = self.drill_windows(time.time())
+        out["failTimes"] = self.fail_times
         return out
 
 
@@ -948,6 +978,7 @@ def run_drills(a, res, stop):
         if stop.is_set():
             return
         res.event(f"drill: {title} ({name})")
+        res.drill_started(f"{title} ({name})")
         if action == "stop":
             rc, out = docker("stop", name)
             if rc != 0:
