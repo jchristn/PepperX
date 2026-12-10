@@ -55,6 +55,26 @@
   flex-shrink: 0;
 }
 
+/* The context group never pushes into the actions: the server address is the part that gives way (it ellipsizes),
+   and the actions keep their size. Without this the language selector was drawn over the server URL and the tenant
+   switcher at 768 px. */
+.warden-topbar .topbar-actions {
+  flex-shrink: 0;
+}
+
+.warden-topbar-context > .topbar-endpoint {
+  flex-shrink: 1;
+  min-width: 0;
+}
+
+
+/* Below 1280 px the role badge goes too (it is on Home and Server), so the server address keeps its room. */
+@media (max-width: 1279px) {
+  .warden-topbar-context .badge {
+    display: none;
+  }
+}
+
 .warden-principal .warden-chip-value {
   max-width: 200px;
 }
@@ -266,6 +286,30 @@
 @media (max-width: 960px) {
   .explorer-layout {
     grid-template-columns: 1fr;
+  }
+
+  /* Tablets: the tenant switcher and the language selector narrow, and the tenant label goes (the select's title
+     still says what it is). */
+  .warden-topbar [data-tour='tenant'] .warden-chip-label {
+    display: none;
+  }
+
+  .warden-topbar [data-tour='tenant'] select,
+  .warden-topbar [data-tour='tenant'] input {
+    width: 130px;
+    min-width: 0;
+  }
+
+  .warden-topbar .topbar-locale select {
+    width: 104px;
+    min-width: 0;
+  }
+
+  /* The address keeps the room the copy button and the globe took; the Server page copies it. */
+  .warden-topbar .topbar-endpoint .copy-button,
+  .warden-topbar .topbar-endpoint button,
+  .warden-topbar .topbar-locale svg {
+    display: none;
   }
 
   .warden-topbar-context .warden-principal,
@@ -483,4 +527,9 @@ a.button-primary:hover {
 .warden-node-answer-hint {
   display: block;
   margin-top: var(--spacing-sm);
+}
+
+/* The note icon keeps its size beside a long note (flex would squeeze it to a dot). */
+.warden-node-note > svg {
+  flex-shrink: 0;
 }
