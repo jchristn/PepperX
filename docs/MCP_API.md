@@ -10,15 +10,15 @@ Two transports, both serving the same 29 tools:
 
 | Transport | Default | Endpoint |
 |---|---|---|
-| Streamable HTTP | port **8003** | `http://localhost:8003/mcp` (a session per `initialize`; also served at `/rpc`, events at `/events`) |
-| TCP JSON-RPC | port **8004** | JSON-RPC framed with a `Content-Length: N\r\n\r\n` header, as in LSP |
+| Streamable HTTP | port **8003** (`Mcp.HttpPort`) | `http://127.0.0.1:8003/mcp` (a session per `initialize`; also served at `/rpc`, events at `/events`) |
+| TCP JSON-RPC | port **8004** (`Mcp.TcpPort`) | JSON-RPC framed with a `Content-Length: N\r\n\r\n` header, as in LSP, or newline-delimited JSON; see [Over TCP](#over-tcp) |
 
 ---
 
 ## Contents
 
 - [Binding](#binding)
-- [Connecting](#connecting) ([keepalive pings](#keepalive-pings))
+- [Connecting](#connecting) ([over TCP](#over-tcp), [keepalive pings](#keepalive-pings))
 - [Tools](#tools)
 - [Structured values](#structured-values)
 - [Commands and transactions](#commands-and-transactions)
@@ -49,7 +49,10 @@ The shipped Docker configuration already does this. On Windows, binding all inte
 
 The HTTP listener is built on `HttpListener`, which matches a request's `Host` header against the
 bound name. With `*` any `Host` is accepted; with a specific hostname the `Host` header must name it
-(another name gets `404`), as for the WebSocket listener. The TCP transport has no `Host` header.
+(another name gets `404`), as for the WebSocket listener. With the default, a request must therefore address
+the node as `localhost`; the examples in this file use `http://127.0.0.1:8003`, which works with `*` (the
+Docker setting) or with `Hostname` set to `127.0.0.1`. The TCP transport has no `Host` header; it binds every
+interface with `*` and loopback otherwise.
 
 ### Behind a TCP load balancer (PROXY protocol v2)
 
@@ -66,6 +69,24 @@ only from an address in `TrustedProxies`; a trusted address may connect without 
 header closes the connection. See the RESP API's
 [Behind a TCP load balancer](RESP_API.md#behind-a-tcp-load-balancer-proxy-protocol-v2) for the full rules.
 
+### Behind an HTTP reverse proxy
+
+Behind an HTTP reverse proxy or load balancer, every MCP over HTTP request comes from the proxy's address.
+`Mcp.HttpTrustedProxies` lists the proxies (addresses or CIDR ranges); a request from one of them may name the
+client in `X-Forwarded-For`, and that address is the client analytics records and the one the per-client
+rate limits and session caps count. The header is
+ignored from any other peer. It is empty by default, and `PEPPERX_MCP_HTTP_TRUSTED_PROXIES` sets it as a
+comma-separated list:
+
+```json
+"Mcp": { "HttpTrustedProxies": [ "172.16.0.0/12" ] }
+```
+
+The setting is `HttpTrustedProxies` rather than `TrustedProxies` because `Mcp.ProxyProtocol.TrustedProxies`
+already covers the TCP transport. See
+[Forwarded client addresses on HTTP](HIGH_AVAILABILITY.md#forwarded-client-addresses-on-http) for how the address
+is picked.
+
 ---
 
 ## Connecting
@@ -73,7 +94,7 @@ header closes the connection. See the RESP API's
 ### Claude Code / Claude Desktop
 
 ```bash
-claude mcp add --transport http pepperx http://localhost:8003/mcp
+claude mcp add --transport http pepperx http://127.0.0.1:8003/mcp
 ```
 
 Or in an MCP client configuration file:
@@ -83,7 +104,7 @@ Or in an MCP client configuration file:
   "mcpServers": {
     "pepperx": {
       "type": "http",
-      "url": "http://localhost:8003/mcp"
+      "url": "http://127.0.0.1:8003/mcp"
     }
   }
 }
@@ -95,7 +116,7 @@ MCP is JSON-RPC 2.0. Initialize first: the reply carries an `MCP-Session-Id` hea
 request must send it back (a request without it gets `400` "Missing MCP-Session-Id header").
 
 ```bash
-curl -s -D headers.txt http://localhost:8003/mcp \
+curl -s -D headers.txt http://127.0.0.1:8003/mcp \
   -H 'Content-Type: application/json' \
   -H 'Accept: application/json, text/event-stream' \
   -d '{
@@ -109,19 +130,21 @@ curl -s -D headers.txt http://localhost:8003/mcp \
 ```
 
 The `Accept` header must include both `application/json` and `text/event-stream`; Streamable HTTP may
-answer either way and a request that accepts only one is rejected.
+answer either way and a request that accepts only one is rejected with `406`. An `MCP-Session-Id` the node
+does not know gets `404`, so the client starts a new session. Any path other than `/mcp`, `/rpc`, and
+`/events` is `404`.
 
 List and call, with the session id from the `initialize` reply:
 
 ```bash
 SESSION=$(grep -i '^mcp-session-id:' headers.txt | cut -d' ' -f2 | tr -d '\r')
 
-curl -s http://localhost:8003/mcp \
+curl -s http://127.0.0.1:8003/mcp \
   -H 'Content-Type: application/json' -H 'Accept: application/json, text/event-stream' \
   -H "MCP-Session-Id: $SESSION" \
   -d '{"jsonrpc":"2.0","id":2,"method":"tools/list"}'
 
-curl -s http://localhost:8003/mcp \
+curl -s http://127.0.0.1:8003/mcp \
   -H 'Content-Type: application/json' -H 'Accept: application/json, text/event-stream' \
   -H "MCP-Session-Id: $SESSION" \
   -d '{
@@ -159,6 +182,22 @@ with error `-32020`. An unknown revision returns `-32022` with the list of suppo
 are all PepperX serves. The `prompts/*`, `resources/*`, `completion/complete`, and `logging/setLevel`
 methods answer `-32601` (method not found), as any method outside the declared capabilities does.
 
+### Over TCP
+
+The TCP transport takes two framings, and answers each message in the framing it arrived in:
+
+- A `Content-Length: N\r\n\r\n` header before each message, as in LSP. Replies carry `Content-Length` and
+  `Content-Type: application/json; charset=utf-8`.
+- Newline-delimited JSON: one message per line.
+
+```text
+Content-Length: 152\r\n\r\n{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"probe","version":"1.0"}}}
+```
+
+The connection is the session: there is no `MCP-Session-Id`. Send `initialize`, wait for its reply, then send
+`notifications/initialized` and the rest. A request other than `ping` that arrives before `initialize` has
+completed is answered `-32600` ("send initialize first"). Requests on one connection run concurrently, so
+replies may arrive out of order; match them by `id`.
 
 ### Keepalive pings
 
@@ -169,6 +208,7 @@ even while it is waiting for the reply to one of its own requests: the ping can 
 request and the reply. MCP SDKs do this for you. A hand-written client that reads only the reply it is
 waiting for, and drops everything else, is closed about 40 seconds after `initialize`, however busy it is.
 The smoke test in [`docker/smoke/smoke.py`](../docker/smoke/smoke.py) shows the loop.
+
 ---
 
 ## Tools
@@ -177,31 +217,33 @@ The smoke test in [`docker/smoke/smoke.py`](../docker/smoke/smoke.py) shows the 
 
 | Tool | Required | Notes |
 |---|---|---|
-| `pepperx_container_create` | `name` | Optional `tags`, `defaultTtlSeconds` |
-| `pepperx_container_read` | `container` | |
-| `pepperx_container_list` | | Optional `prefix` (container name), `names` (up to 1000 exact container names; only the existing ones come back, and more than 1000 is an error), `maxResults`, `continuationToken` |
+| `pepperx_container_create` | `name` | Optional `tags`, `defaultTtlSeconds`. Returns the container |
+| `pepperx_container_read` | `container` | Returns the container; a missing one is a tool error (`Container not found.`) |
+| `pepperx_container_list` | | Optional `prefix` (container name), `names` (up to 1000 exact container names; only the existing ones come back, and more than 1000 is a tool error), `maxResults` (default 100), `continuationToken`. Returns one page of containers |
 | `pepperx_container_enumerate` | | Same as list. Filters containers by name only; label and tag filters are refused |
 | `pepperx_container_update_tags` | `container`, `tags` | Replaces the whole tag map |
 | `pepperx_container_set_default_ttl` | `container` | `defaultTtlSeconds`; omit or `null` to clear. Applies to later writes that give no expiry, structured values included |
-| `pepperx_container_delete` | `container` | `force: true` deletes its objects too |
+| `pepperx_container_delete` | `container` | `force: true` deletes its objects too; without it a container that holds objects fails with `NotEmpty`. Returns `{ "Deleted": true }` |
 
 ### Objects
 
 | Tool | Required | Notes |
 |---|---|---|
-| `pepperx_object_write` | `container`, `key` | A string from `dataBase64` and `contentType`, or a structured value from `value` (with optional `valueType`); plus `labels`, `tags`, `object`, `noOverwrite`, and at most one of `ttlSeconds`, `expiresUtc`, `noExpiry` |
-| `pepperx_object_read` | `container`, `key` | A string returns its bytes as `DataBase64`; a structured value returns its envelope in `Value`. `offset` and `count` page a structured value |
-| `pepperx_object_read_metadata` | `container`, `key` | Metadata only, no payload. Includes `ValueType` and `Version` |
-| `pepperx_object_update_metadata` | `container`, `key` | `labels`, `tags`, `object` |
-| `pepperx_object_exists` | `container`, `key` | |
-| `pepperx_object_delete` | `container`, `key` | |
-| `pepperx_object_set_expiry` | `container`, `key` | `ttlSeconds` or `expiresUtc` to set (zero, negative, or past expires now), neither to clear; `condition`: `Always`, `IfNoExpiry`, `IfHasExpiry`, `IfGreater`, `IfLess` |
-| `pepperx_object_enumerate` | `container` | `prefix`, `labelsFilter`, `tagsFilter`, `maxResults`, `continuationToken` |
+| `pepperx_object_write` | `container`; `key` or `keyBase64` | A string from `dataBase64` and `contentType`, or a structured value from `value` (with optional `valueType`); plus `labels`, `tags`, `object`, `noOverwrite`, and at most one of `ttlSeconds`, `expiresUtc`, `noExpiry` |
+| `pepperx_object_read` | `container`; `key` or `keyBase64` | A string returns its bytes as `DataBase64`; a structured value returns its envelope in `Value`. `offset` and `count` page a structured value |
+| `pepperx_object_read_metadata` | `container`; `key` or `keyBase64` | Metadata only, no payload. Includes `ValueType` and `Version` |
+| `pepperx_object_update_metadata` | `container`; `key` or `keyBase64` | `labels`, `tags`, `object` |
+| `pepperx_object_exists` | `container`; `key` or `keyBase64` | Returns `{ "Exists": true }` or `false` |
+| `pepperx_object_delete` | `container`; `key` or `keyBase64` | Returns `{ "Deleted": true }`; a missing object is a tool error |
+| `pepperx_object_set_expiry` | `container`; `key` or `keyBase64` | `ttlSeconds` or `expiresUtc` to set (zero, negative, or past expires now), neither to clear; `condition`: `Always`, `IfNoExpiry`, `IfHasExpiry`, `IfGreater`, `IfLess` |
+| `pepperx_object_enumerate` | `container` | `prefix`, `labelsFilter`, `tagsFilter`, `maxResults`, `continuationToken`. One page of object metadata |
 
-Every object tool that takes `key` also takes `keyBase64`, the key bytes in standard base64, for a key
-that is not valid UTF-8; with both, they must name the same bytes. `key` is optional and may be `null`
-in every schema. The object tools cannot address the empty key `""` and refuse it with a tool error
-pointing to `pepperx_command`; see
+Every object tool that takes `key` also takes `keyBase64`, the key bytes in base64 (standard or URL-safe
+alphabet), for a key that is not valid UTF-8; with both, they must name the same bytes. The schemas
+require only `container` and declare `key` and `keyBase64` as string or `null`; a call with neither is a
+tool error (`key or keyBase64 is required.`). The object tools cannot address the empty key `""` and refuse
+it with a tool error (`The empty key is reachable only over RESP and the command interface.`); use
+`pepperx_command` for it, as the `key` description says. See
 [binary keys and the empty key](#binary-keys-and-the-empty-key).
 
 ### Data types
@@ -224,7 +266,7 @@ pointing to `pepperx_command`; see
 | Tool | Required | Notes |
 |---|---|---|
 | `pepperx_backup_create` | | `name`, `container` (omit for the whole node), `retentionDays`. Waits for the backup to complete |
-| `pepperx_backup_list` | | `container`, `containers` (an array of at most 1000 names: only backups of those containers), `maxResults` (1 to 1000, default 100), `continuationToken`. Newest first |
+| `pepperx_backup_list` | | `container`, `containers` (an array of at most 1000 names: only backups of those containers; more is a tool error), `maxResults` (1 to 1000, default 100), `continuationToken`. Newest first |
 | `pepperx_backup_read` | `backupId` | State and progress |
 | `pepperx_backup_delete` | `backupId` | Extents only this backup kept are reclaimed |
 | `pepperx_backup_restore` | `backupId` | `targetContainer`, `sourceContainer`, `clearTarget` |
@@ -435,11 +477,12 @@ On a Durable node the two reports return `Applicable: false` and `pepperx_memory
 | `bucketMinutes` | windowed views | 1, 15, 60, or 360 |
 | `protocol` | windowed views | `Rest`, `S3`, `Resp`, `Websocket`, `McpHttp`, `McpTcp`, comma-separated |
 | `operation`, `container`, `node`, `statusClass` | windowed views | Filters |
-| `containers` | every view | Only these containers: an array of at most 1000 names. `live` narrows its upload list and `catalog` its container list. See [`ANALYTICS.md`](ANALYTICS.md#restricting-to-a-set-of-containers) |
-| `groupBy`, `top` | `series`, `breakdown`, `gauges` | Groups past `top` (default 8) merge into `(other)` |
+| `excludeStatus` | windowed views | Status codes to leave out, comma-separated (`404`) |
+| `containers` | every view | Only these containers: an array of at most 1000 names (more is a `BadRequest` tool error); names that match no container are skipped, so a list of unknown names answers empty. `live` narrows its upload list and `catalog` its container list. Some groupings and filters cannot be combined with it; see [`ANALYTICS.md`](ANALYTICS.md#restricting-to-a-set-of-containers) |
+| `groupBy`, `top` | `series`, `breakdown`, `gauges` | `groupBy`: `none`, `protocol`, `operation`, `container`, `node`, `statusClass`, `commandFamily`, `statusCode`, `client`, `errorKind`, or (gauges) `valueType`. Groups past `top` (1 to 50, default 8) merge into `(other)` |
 | `latency`, `excludeBlocking` | `series`, `breakdown` | `ttfb` or `total` (default); blocking RESP commands are left out of latency by default |
 | `metric` | `series`, `gauges` | `requests`, `errors`, `latency`, `throughput`; or gauge names for `gauges` |
-| `orderBy`, `limit` | `breakdown`, `slowRequests`, `topKeys` | `count`, `errors`, `errorRate`, `p99`, `bytes` |
+| `orderBy`, `limit` | `breakdown`, `slowRequests`, `topKeys` | `orderBy` (breakdown): `count`, `errors`, `errorRate`, `p99`, `bytes`. `limit`: 1 to 1000 rows |
 | `measure` | `histogram` | `ttfb`, `total`, `requestBytes`, `responseBytes` |
 | `maxUploads` | `live` | 1 to 100, default 20 |
 
@@ -488,19 +531,22 @@ filter (REST and WebSockets do).
 Tool results carry the same JSON shapes the REST API returns, with PascalCase property names and
 enums as their names (`"ValueType": "Hash"`), so [`REST_API.md`](REST_API.md) documents the fields.
 `pepperx_object_read` additionally returns `DataBase64` for a string, or `Value` for a structured
-value.
+value. The result is a text content block holding the JSON; sessions on `2025-06-18` or later also get it
+as `structuredContent`.
 
 ---
 
 ## Limits
 
-`Mcp.MaxInlineBytes` (8 MiB by default) caps what `pepperx_object_read` will return, for a string
-payload and for a structured value's envelope. A larger string returns an error directing you to the
-REST API; a larger envelope returns an error asking you to page it with `offset` and `count`. Base64
-or JSON of tens of megabytes would fill an agent's context window long before it strained the server.
+`Mcp.MaxInlineBytes` (8 MiB by default, 1 KiB to 64 MiB) caps what `pepperx_object_read` will return,
+for a string payload and for a structured value's envelope. A larger string returns a tool error
+(`Object exceeds the MCP inline limit; read it via the REST API.`); a larger envelope returns a tool error
+giving its size and member count and asking you to page it with `offset` and `count`. Base64 or JSON of
+tens of megabytes would fill an agent's context window long before it strained the server.
 
-Writes are bounded by the same limit, since the payload arrives in the request. A structured write is
-also capped by `Storage.MaxStructuredWriteBytes`.
+`Mcp.MaxInlineBytes` does not apply to writes: `pepperx_object_write` accepts a payload larger than it
+(and the object then cannot be read back over MCP). A string write is capped by `Storage.MaxObjectBytes`,
+and a structured write by `Storage.MaxStructuredWriteBytes`.
 
 ---
 
@@ -521,12 +567,14 @@ not as JSON-RPC protocol errors:
 ```
 
 An agent should see a failed tool call as something it can react to and retry differently, not as a
-transport fault. Genuine protocol problems (an unknown method or tool, or a malformed request such as
-`tools/call` without a `name`) do return JSON-RPC errors. Arguments that violate a tool's schema are
-tool errors, as described under [Argument names are camelCase](#argument-names-are-camelcase).
+transport fault. Genuine protocol problems do return JSON-RPC errors: an unknown method (a tool name sent
+as the method included) is `-32601`, an unknown tool or `tools/call` without a `name` is `-32602`, and a
+request before `initialize` on a handshake-era session is `-32600`. Arguments that violate a tool's schema
+are tool errors, as described under [Argument names are camelCase](#argument-names-are-camelcase).
 
-When the failure carries a PepperX error code, the text starts with it, as `<Error>: <message>`. The
-codes added in 0.2.0:
+When the failure carries a PepperX error code, the text starts with it, as `<Error>: <message>`
+(`NotFound: Container 'zzz' was not found.`); some failures carry only the message (`Object not found.`,
+`Container not found.`). The codes added in 0.2.0:
 
 | Code | When |
 |---|---|
@@ -537,7 +585,8 @@ codes added in 0.2.0:
 | `NotSupportedInMode` | A backup tool on a Memory-mode node, or `pepperx_memory_update` on a Durable node |
 
 An envelope larger than `Storage.MaxStructuredWriteBytes` fails with `TooLarge`. The empty key on an
-object tool, `key` and `keyBase64` naming different keys, and invalid `keyBase64` fail with `BadRequest`.
+object tool, `key` and `keyBase64` naming different keys, and invalid `keyBase64` are tool errors with the
+message only (no code prefix).
 
 ---
 
@@ -553,7 +602,8 @@ below. What changes:
 `POST /v1.0/token` on Warden's REST port), or a credential's `x-access-key` with `x-secret-key` (TLS only unless
 `security.allowSecretsWithoutTls` is set), on every request, including `initialize` and the event stream. A request
 without them is `401` with `WWW-Authenticate: Bearer` and JSON-RPC error `-32040`. Credential headers are removed
-before the request reaches a node. A system administrator calling tenant tools sends `x-tenant-guid`.
+before the request reaches a node. A system administrator calling tenant tools sends `x-tenant-guid` (for
+example `default`, the tenant Warden creates on first run, whose `example` container holds `hello.txt`).
 
 ```json
 {
@@ -587,7 +637,8 @@ command by command, with PepperX's command catalog (`GET` needs `Object:Read`, `
 needs `Object:Delete`); a command Warden does not know is refused. A command write to a container that does not
 exist creates it, as on PepperX. A denial is JSON-RPC error `-32041` whose `data` is Warden's authorization failure
 body (the operation, the resource, and the reason), with an audit record. A container your tenant does not have is a
-tool error (`NotFound: The container does not exist.`).
+tool error (`NotFound: The container does not exist.`). Warden needs `tools/call` to carry both `name` and an
+`arguments` object (`{}` when the tool takes none); without either it is `-32602`.
 
 **`tools/list` shows only what you could call.** Tools no grant of yours could ever permit are removed, and the
 system administrator tools (`pepperx_stats`, `pepperx_nodes`, `pepperx_memory_*`) appear only for system
@@ -597,15 +648,21 @@ administrators. A principal with no role sees an empty list.
 Warden from its own records (counts and sizes come from the node) and show only containers you can read; they take
 `prefix`, `names`, `maxResults`, and `continuationToken`. `pepperx_container_create` and `pepperx_container_delete`
 go through Warden's container namespace. `pepperx_search` searches only the containers you can read: no
-`containers` means all of them, and naming none you can read is `-32041`. `pepperx_analytics` takes `container` and
-`containers` the same way; the node-wide views (`gauges`, `live`, `catalog`) are for system administrators.
-`pepperx_backup_list` shows only backups of containers you can read backups for, and the backup tools by ID check
-the backup's container.
+`containers` means all of them, and a search that selects none (none named are readable, or you can read none) is
+`-32041`. `pepperx_analytics` takes `container` and `containers` the same way, with one difference: when you name
+none and can read none (a tenant with no containers yet), a caller with the tenant's `Analytics:Read` gets the
+node's empty answer rather than `-32041`. Naming only containers you cannot read is still `-32041`, and an unknown
+`view` is `-32041`. Because Warden always sends the node a container filter, the per-container limits of
+[`containers`](ANALYTICS.md#restricting-to-a-set-of-containers) apply: `breakdown` needs `groupBy` of `protocol`,
+`container`, or `node` (its default, `operation`, is a `BadRequest` tool error). The node-wide views (`gauges`,
+`live`, `catalog`) are for system administrators. `pepperx_backup_list` takes `container` and `containers` and shows
+only backups of containers you can read backups for, and the backup tools by ID check the backup's container.
 
 **Unknown methods and tools are refused.** Warden forwards `initialize`, `ping`, `server/discover`, `tools/list`,
 `tools/call` for PepperX's tools, and the `notifications/initialized` and `notifications/cancelled` notifications.
-Any other method is `-32601`, an unknown tool is `-32602`, a malformed message is `-32600`, and a body that is not
-JSON is `400` with `-32700`; each refusal is audited. On the stateless revision, `Mcp-Method` and `Mcp-Name` must
+Any other method (`prompts/list`, `warden/authenticate` on HTTP) is `-32601`, an unknown tool is `-32602`, a
+malformed message is `-32600`, and a body that is not JSON is `400` with `-32700`; each refusal is audited. A path
+other than the five above is `403` with `-32041`. On the stateless revision, `Mcp-Method` and `Mcp-Name` must
 match the body (`-32600` otherwise).
 
 **Batches** (revisions before `2025-06-18`) are checked message by message: the messages Warden allows go to the

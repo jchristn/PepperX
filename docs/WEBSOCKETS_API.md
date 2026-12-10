@@ -7,17 +7,24 @@ interface, backups, the Memory-mode report, and pushed change notifications.
 
 This document describes PepperX 0.2.0, which is alpha software.
 
-Default port: **8002**. Endpoint: `ws://localhost:8002/`.
+Default port: **8002** (`Websocket.Port`). Endpoint: `ws://127.0.0.1:8002/`.
 
 **Host header.** With `Websocket.Hostname` set to `*` (the shipped setting) the listener binds every
 interface and accepts a handshake whatever its `Host` header names. With a specific hostname it binds
 that address only, and the handshake's `Host` must name it. The listener is built on `HttpListener`
 (through WatsonWebsocket), which matches the `Host` header against its bound names and answers `404`
 otherwise. Neither offers a way to bind one address while accepting any `Host`, so with `127.0.0.1`
-a handshake sent to `localhost` is refused. REST and S3 accept any `Host` in both cases. A client
+a handshake that names the node by any other name is refused. REST and S3 accept any `Host` in both cases. A client
 that must connect through another name (a container reaching the host as `host.docker.internal`,
 say) either uses a node with `Hostname` `*` or sends the bound name in its handshake (websocat's
 `--ws-c-uri`).
+
+**Behind an HTTP reverse proxy.** `Websocket.TrustedProxies` lists the proxies or load balancers in front of
+the listener (addresses or CIDR ranges; `PEPPERX_WS_TRUSTED_PROXIES` as a comma-separated list). An upgrade
+from one of them may name the client in `X-Forwarded-For`, and that address is kept for the connection's
+lifetime and recorded as the client in analytics. The header is ignored from any other peer, and the
+list is empty by default. See
+[Forwarded client addresses on HTTP](HIGH_AVAILABILITY.md#forwarded-client-addresses-on-http).
 
 ---
 
@@ -102,9 +109,7 @@ Keys are byte strings, as in Redis. The rules are the REST ones
   "Type": "Response",
   "Success": true,
   "StatusCode": 201,
-  "Error": null,
-  "Result": { "ExtentId": "ext_...", "Key": "metrics/cpu.json", "SizeBytes": 12, "ValueType": "String", "Version": 1 },
-  "DataBase64": null
+  "Result": { "ExtentId": "ext_...", "Key": "metrics/cpu.json", "SizeBytes": 12, "ValueType": "String", "Version": 1 }
 }
 ```
 
@@ -115,8 +120,11 @@ Keys are byte strings, as in Redis. The rules are the REST ones
 | `Success` | bool | Whether the operation succeeded |
 | `StatusCode` | int | The HTTP status the equivalent REST call would return |
 | `Result` | object | Operation-specific result, absent on failure |
-| `Error` | object | `{ Error, Message, StatusCode }` on failure, `null` otherwise |
-| `DataBase64` | string | String payload for `ObjectRead`, `null` otherwise |
+| `Error` | object | `{ Error, Message, StatusCode }` on failure, absent otherwise |
+| `DataBase64` | string | String payload for `ObjectRead`, absent otherwise |
+
+A PepperX node leaves out fields that are null; a client should treat an absent field and `null` alike
+(Warden, for one, may send them as `null`).
 
 The status code is carried explicitly so a client can reuse the REST error handling it already has
 instead of learning a second error vocabulary.
@@ -142,16 +150,16 @@ this with a pending-request map keyed by `RequestId`, which is the pattern to co
 | Operation | Container | Key | Body | Equivalent REST |
 |---|:---:|:---:|---|---|
 | `Health` | | | | `GET /` (the result is `{ Name, Version, Mode }`) |
-| `ContainerCreate` | | | `{ Name, Tags }` | `PUT /v1.0/containers` |
+| `ContainerCreate` | | | `{ Name, Tags, DefaultTtlSeconds, ... }`, the REST create body | `PUT /v1.0/containers` |
 | `ContainerRead` | yes | | | `GET /v1.0/containers/{c}` |
-| `ContainerExists` | yes | | | `HEAD /v1.0/containers/{c}` |
-| `ContainerList` | | | enumeration query | `GET /v1.0/containers` |
-| `ContainerEnumerate` | | | enumeration query; `Names` (up to 1000 exact container names) returns only those containers | `POST /v1.0/containers/enumerate` |
+| `ContainerExists` | yes | | | `HEAD /v1.0/containers/{c}` (the result is `{ Exists }`) |
+| `ContainerList` | | | enumeration query; `Names` as for `ContainerEnumerate` | `GET /v1.0/containers` |
+| `ContainerEnumerate` | | | enumeration query; `Names` (up to 1000 exact container names; names that match no container are ignored, more than 1000 is a `400`) returns only those containers | `POST /v1.0/containers/enumerate` |
 | `ContainerUpdateTags` | yes | | tag map | `PUT /v1.0/containers/{c}/tags` |
 | `ContainerDelete` | yes | | | `DELETE /v1.0/containers/{c}` |
 | `ObjectWrite` | yes | yes | write body (below) | `POST /v1.0/containers/{c}/object` |
 | `ObjectRead` | yes | yes | `{ Offset, Count }` for structured values | `GET .../object` |
-| `ObjectExists` | yes | yes | | `HEAD .../object` |
+| `ObjectExists` | yes | yes | | `HEAD .../object` (the result is `{ Exists }`) |
 | `ObjectReadMetadata` | yes | yes | | `GET .../object/metadata` |
 | `ObjectUpdateMetadata` | yes | yes | `{ Labels, Tags, Object, ClearObject }` | `PUT .../object/metadata` |
 | `ObjectDelete` | yes | yes | | `DELETE .../object` |
@@ -162,7 +170,7 @@ this with a pending-request map keyed by `RequestId`, which is the pattern to co
 | `Command` | yes | optional | `{ Key, Command, Arguments, ArgumentEncoding }` | `POST /v1.0/containers/{c}/command` |
 | `Transaction` | yes | | `{ Watch, Commands }` | `POST /v1.0/containers/{c}/transaction` |
 | `BackupCreate` | optional | | `{ Name, Container, RetentionDays }` | `POST /v1.0/backups` |
-| `BackupList` | optional | | `{ MaxResults, ContinuationToken, Container, Containers }` | `POST /v1.0/backups/enumerate` |
+| `BackupList` | optional | | `{ MaxResults, ContinuationToken, Container, Containers }`; the envelope's `Container` stands in for `Body.Container` | `POST /v1.0/backups/enumerate` |
 | `BackupRead` | | backup id | | `GET /v1.0/backups/{id}` |
 | `BackupDelete` | | backup id | | `DELETE /v1.0/backups/{id}` |
 | `BackupRestore` | | backup id | `{ TargetContainer, SourceContainer, ClearTarget }` | `POST /v1.0/backups/{id}/restore` |
@@ -179,8 +187,8 @@ The enumeration query body is the same as on REST; see
 [search and enumeration](REST_API.md#search-and-enumeration). Its `ValueTypes` filter limits results
 to keys of the listed data types, and every result carries `ValueType`.
 
-`ContainerDelete` deletes only an empty container; a container that still holds objects fails with
-`409 NotEmpty`. There is no `force` over WebSockets; use REST or MCP to delete a container with its
+`ContainerDelete` deletes only an empty container (`{ "Deleted": true }`, `StatusCode` `204`); a container
+that still holds objects fails with `409 NotEmpty`. There is no `force` over WebSockets; use REST or MCP to delete a container with its
 contents.
 
 ### `ObjectWrite` body
@@ -412,8 +420,10 @@ route returns. What the data means is in [`ANALYTICS.md`](ANALYTICS.md).
 
 The common fields are `Range`, `FromUtc`, `ToUtc`, `BucketMinutes`, `Protocol`, `Operation`,
 `Container`, `Containers`, `Node`, `StatusClass`, `ExcludeStatus`, `GroupBy`, `Top`, `Latency`, and
-`ExcludeBlocking`. `Containers` (up to 1000 names) restricts the view to those containers, as
-described in [`ANALYTICS.md`](ANALYTICS.md#restricting-to-a-set-of-containers).
+`ExcludeBlocking`. `Containers` (up to 1000 names; more is a `400`) restricts the view to those
+containers; names that match no container are skipped, so a list of unknown names answers an empty view.
+Some groupings and filters cannot be combined with it, as described in
+[`ANALYTICS.md`](ANALYTICS.md#restricting-to-a-set-of-containers).
 
 ```json
 { "RequestId": "a1", "Operation": "Analytics",
@@ -424,7 +434,8 @@ Field names match case-insensitively. Values are read as the query string reads 
 boolean may be sent as JSON or as a string, and a multi-valued filter (`Protocol`, `Operation`,
 `Container`, `Containers`, `Node`, `StatusClass`, `ExcludeStatus`) as a comma-joined string or an array. Fields the
 view does not use are ignored. Invalid parameters fail as on REST, with `400 BadRequest` naming the
-field. Clearing analytics (`DELETE /v1.0/admin/analytics?confirm=true`) is REST only.
+field (an unknown `View` names the eight views). Clearing analytics (`DELETE /v1.0/admin/analytics?confirm=true`)
+is REST only. `Analytics` requests are not themselves recorded in analytics.
 
 ---
 
@@ -567,7 +578,7 @@ are too large for one message can be read a page at a time with `Offset` and `Co
 ### Browser / Node
 
 ```javascript
-const socket = new WebSocket('ws://localhost:8002/');
+const socket = new WebSocket('ws://127.0.0.1:8002/');
 const pending = new Map();
 let nextId = 0;
 
@@ -617,7 +628,7 @@ import asyncio
 from pepperx import AsyncPepperXWebsocketClient
 
 async def main():
-    async with AsyncPepperXWebsocketClient("ws://localhost:8002/") as client:
+    async with AsyncPepperXWebsocketClient("ws://127.0.0.1:8002/") as client:
         await client.create_container("telemetry")
         await client.write_object("telemetry", "metrics/cpu.json", b'{"cpu":0.42}',
                                   labels=["metric", "cpu"])
@@ -645,8 +656,6 @@ A failed operation returns a response envelope, not a closed connection:
     "Message": "Object not found.",
     "StatusCode": 404
   },
-  "Result": null,
-  "DataBase64": null
 }
 ```
 
@@ -684,7 +693,9 @@ changes:
 (`x-signature`, `x-date`, `x-nonce`, `x-content-sha256`; the C# SDK signs it for you). Browsers, which cannot set
 headers on a WebSocket, send the session token as `?access_token=...`; Warden removes it before the node and
 records it as `access_token=REDACTED` in audit and history. Sending `access_token` and credential headers together
-is `400`. A system administrator sends `x-tenant-guid` too (or gets `400 TenantRequired`). An upgrade that fails is
+is `400`. A system administrator sends `x-tenant-guid` too (or gets `400 TenantRequired` while
+`security.requireTenantHeaderForAdmins` is on, the default), for example `default`, the tenant Warden creates on
+first run with an `example` container holding `hello.txt`; `x-tenant-guid` may accompany `access_token`. An upgrade that fails is
 refused with the HTTP status of the failure (`401`, `400`, `429`) and never reaches a node; a plain HTTP request on
 the port is `426`. `dataPlane.websocketProtocol.allowQueryToken: false` turns `access_token` off.
 
@@ -703,31 +714,41 @@ with your `RequestId` and `StatusCode` `403`, and an audit record; the connectio
 tenant does not have is `404`.
 
 **Lists and searches are filtered.** `ContainerList` and `ContainerEnumerate` are answered by Warden from its own
-records and show only the containers you can read. `ObjectEnumerate` cannot widen itself with `Containers` or
+records and show only the containers you can read; `Names` narrows them further, and a name you cannot read or that
+does not exist is left out. `ObjectEnumerate` cannot widen itself with `Containers` or
 `Names` in its body. `SearchEnumerate` searches only the containers you can read. `ContainerCreate` and
 `ContainerDelete` go through Warden's container namespace. A `Command` or `Transaction` that writes to a container
 that does not exist creates it, as on PepperX; `ObjectWrite` to a container that does not exist is `404`.
 
 **Subscriptions are confined to what you can read.** `Subscribe` needs `Channel:Read` on the tenant. Containers you
 name must exist (`404`) and be readable (`403`). With no `Containers`, the subscription covers the containers you
-can read **when you subscribe**: a snapshot, so a container created later is not included; subscribe again to pick
+can read **when you subscribe** (`403` when you can read none): a snapshot, so a container created later is not included; subscribe again to pick
 it up. Events for any other container are dropped, and when your permissions change Warden narrows every open
 subscription to the containers you can still read. `Overflow` messages pass through for your own subscriptions.
 
 **System administrators only.** `AdminStats`, `AdminNodes`, `Memory`, `MemoryTopKeys`, `MemoryUpdate`, and the
 node-wide analytics views (`gauges`, `live`, `catalog`) are for Warden's system administrators; their results are
-node-wide and show backend names. The per-container analytics views are open to tenants with `Analytics:Read`.
-Backups follow REST's rules.
+node-wide and show backend names. The per-container analytics views (`Series`, `Breakdown`, `Histogram`,
+`SlowRequests`, `TopKeys`) are open to tenants with `Analytics:Read`, and `Container` and `Containers` are narrowed
+to the containers you may read analytics for: naming only containers you cannot read is `403`, and with none named
+and none readable (a tenant with no containers yet) a caller with the tenant's `Analytics:Read` gets the node's
+empty answer, not `403`. Because Warden always sends the node a container filter, the per-container limits of
+[`Containers`](ANALYTICS.md#restricting-to-a-set-of-containers) apply: `Breakdown` needs `GroupBy` of `protocol`,
+`container`, or `node` (its default, `operation`, is a `400`). An unknown `View` is `403` here, not `400`.
+`BackupList` takes `Container` and `Containers` and shows only backups of containers you can read backups for;
+the other backup operations follow REST's rules.
 
 **Long-lived connections are rechecked.** When an authorization version moves (a session revoked, a credential,
 user, role, or tenant changed) and every `dataPlane.websocketProtocol.recheckIntervalSeconds` (30 by default),
 Warden checks each connection's credentials again. A connection whose session expired or was revoked, or whose
 credential, user, or tenant was deactivated, is closed with **4401**. With
 `dataPlane.websocketProtocol.closeAfterDenials` set above zero, the connection is closed with **4403** at that many
-denials. A connection Warden cannot attach its authentication to is closed with **1008**.
+denials. A connection Warden cannot attach its authentication to is closed with **1008**. When a node is drained,
+or a Warden replica stops, the WebSockets still open at the drain deadline (`shutdown.drainTimeoutMs`) are closed
+with **1001** (going away); reconnect, and Warden sends the new connection to another node.
 
 **Limits.** A message is at most `dataPlane.websocketProtocol.maxMessageBytes` (128 MiB by default and at most,
-matching PepperX's own `Websockets.MaxMessageBytes`; larger frames close the connection with `1009`). A message
+matching PepperX's own `Websocket.MaxMessageBytes`; larger frames close the connection with `1009`). A message
 Warden is reassembling counts against `dataPlane.hookBufferBudgetBytes` (1 GiB); when that budget is spent the
 connection closes with `1013` (try again later). At most `dataPlane.websocketProtocol.maxPendingRequests` requests
 (10000) may be in flight on one connection; more are answered `429`. An envelope that repeats a field in two

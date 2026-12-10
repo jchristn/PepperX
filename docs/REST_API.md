@@ -6,8 +6,8 @@ conventions.
 
 A running node serves interactive documentation generated from the same route definitions:
 
-- Swagger UI: `http://localhost:8000/swagger`
-- OpenAPI document: `http://localhost:8000/openapi.json`
+- Swagger UI: `http://127.0.0.1:8000/swagger`
+- OpenAPI document: `http://127.0.0.1:8000/openapi.json`
 
 If this file and `/openapi.json` ever disagree, the OpenAPI document is authoritative: it is produced
 by the server itself. Routes that deal with Redis data types carry the `Data Types` tag there.
@@ -122,7 +122,8 @@ modes, as Redis and PostgreSQL `bytea` do: uppercase sorts before lowercase, and
 ### JSON casing
 
 Request and response bodies use `PascalCase` property names, matching the .NET types they serialize
-from. Query parameters are `camelCase`.
+from. Query parameters are `camelCase`. Many responses leave out a property whose value is null (a
+container with no `RespDatabaseIndex`, for example), so treat a missing property and `null` alike.
 
 ### Timestamps
 
@@ -173,6 +174,12 @@ This is the endpoint the Docker healthcheck uses. It reports process liveness. I
 database or storage, so a Durable node can report healthy while PostgreSQL is down. Use
 `GET /v1.0/admin/stats` if you need to know whether the node's dependencies are reachable.
 
+A node records its health checks like any other request: they appear in
+[request history](#request-history) and in [analytics](#analytics) (as the operation
+`GET /v1.0/api/health`). A load balancer probing every few seconds adds a steady stream of them; leave
+them out of analytics with `Analytics.ExcludePaths`. (Warden's own request history skips health and
+readiness probes; see [Through Warden](#through-warden).)
+
 ---
 
 ## Containers
@@ -187,7 +194,7 @@ created over REST is addressable over S3.
 Create a container.
 
 ```bash
-curl -X PUT http://localhost:8000/v1.0/containers \
+curl -X PUT http://127.0.0.1:8000/v1.0/containers \
   -H 'Content-Type: application/json' \
   -d '{"Name":"telemetry","Tags":{"team":"platform","env":"prod"}}'
 ```
@@ -201,7 +208,8 @@ curl -X PUT http://localhost:8000/v1.0/containers \
 | `MultipartUploadExpiryDays` | int | no | Per-container [multipart-upload expiry](#put-v10containerscontainermultipart-expiry) in days, `1` to `365`. When omitted or `null`, the container inherits the system-wide `S3.MultipartUploadExpiryDays` default |
 | `DefaultTtlSeconds` | long | no | [Default object time-to-live](#put-v10containerscontainerdefault-ttl) in seconds for writes that give no expiry of their own. Omitted or `null`: objects never expire unless a write says so |
 
-`201` with the container on success. `409 Conflict` if the name is taken.
+`201` with the container on success. `400 BadRequest` if the name breaks the naming rules, `409 Conflict`
+if the name is taken.
 
 ```json
 {
@@ -212,26 +220,33 @@ curl -X PUT http://localhost:8000/v1.0/containers \
   "TotalBytes": 0,
   "CreatedUtc": "2026-12-06T09:07:00.682678Z",
   "LastUpdateUtc": "2026-12-06T09:07:00.682678Z",
-  "RespDatabaseIndex": null,
-  "MultipartUploadExpiryDays": null,
-  "DefaultTtlSeconds": null,
   "Cache": {
     "Enabled": true,
     "Policy": "LRU",
     "MaxObjects": 1000,
     "MaxMemoryBytes": 268435456,
     "EvictCount": 10,
-    "MaxCacheableObjectBytes": 1048576
+    "MaxCacheableObjectBytes": 1048576,
+    "MaxObjectsCeiling": 10000000
   }
 }
 ```
+
+`RespDatabaseIndex`, `MultipartUploadExpiryDays`, and `DefaultTtlSeconds` appear once they are set.
+`MaxObjectsCeiling` is the upper bound `MaxObjects` is clamped to.
 
 The [command interface](#command-interface) creates a container on its first write, as RESP does. The
 object routes below do not: writing an object to a missing container is a `404`.
 
 ### `GET /v1.0/containers`
 
-List containers. Accepts the [enumeration query parameters](#via-query-string).
+List containers. Accepts the [enumeration query parameters](#via-query-string), including
+`names=users,orders` (up to 1000 exact names; more is a `400`). `200` with an
+[enumeration response](#response) whose `Objects` are containers.
+
+```bash
+curl 'http://127.0.0.1:8000/v1.0/containers?names=users,orders&ordering=KeyAscending'
+```
 
 ### `POST /v1.0/containers/enumerate`
 
@@ -251,7 +266,8 @@ curl -X POST 'http://127.0.0.1:8000/v1.0/containers/enumerate' \
 
 ### `GET /v1.0/containers/{container}`
 
-Read one container by name, including its live object count and byte total.
+Read one container by name, including its live object count and byte total. `404` if it does not
+exist.
 
 ### `HEAD /v1.0/containers/{container}`
 
@@ -260,10 +276,10 @@ Read one container by name, including its live object count and byte total.
 ### `PUT /v1.0/containers/{container}/tags`
 
 Replace a container's tags. The body is the complete tag map. This is a replace, not a merge, so
-sending `{}` clears them.
+sending `{}` clears them. `200` with the updated container; `404` if it does not exist.
 
 ```bash
-curl -X PUT http://localhost:8000/v1.0/containers/telemetry/tags \
+curl -X PUT http://127.0.0.1:8000/v1.0/containers/telemetry/tags \
   -H 'Content-Type: application/json' \
   -d '{"team":"platform","env":"staging"}'
 ```
@@ -297,14 +313,14 @@ rest reflect only the node that answered the request.
 `Applicable` says whether the cache does anything on this node. In Durable mode it is `true`, and the
 cache holds strings only: structured values bypass it, because their reads are member queries rather
 than extent reads. In Memory mode it is `false`: no cache is built, and cache settings are accepted,
-stored, and ignored. See [`CACHING.md`](../archive/CACHING_PLAN.md).
+stored, and ignored. See [`CACHING.md`](CACHING.md).
 
 ### `PUT /v1.0/containers/{container}/cache`
 
 Replace a container's cache settings and apply them to the live cache immediately.
 
 ```bash
-curl -X PUT http://localhost:8000/v1.0/containers/telemetry/cache \
+curl -X PUT http://127.0.0.1:8000/v1.0/containers/telemetry/cache \
   -H 'Content-Type: application/json' \
   -d '{"Enabled":true,"Policy":"LRU","MaxObjects":1000,"MaxMemoryBytes":268435456,"EvictCount":10,"MaxCacheableObjectBytes":1048576}'
 ```
@@ -313,7 +329,7 @@ curl -X PUT http://localhost:8000/v1.0/containers/telemetry/cache \
 |---|---|---|---|
 | `Enabled` | bool | `false` | Whether to cache this container's objects. New containers default to `true` |
 | `Policy` | string | `LRU` | `FIFO` or `LRU`; an unrecognized value falls back to `LRU` |
-| `MaxObjects` | int | `1000` | Maximum resident objects; clamped to at least 1 |
+| `MaxObjects` | int | `1000` | Maximum resident objects; clamped to 1 to 10,000,000 |
 | `MaxMemoryBytes` | long | `0` | Memory cap in bytes; `0` means no cap |
 | `EvictCount` | int | `10` | Objects evicted on contention; clamped to at most `MaxObjects` |
 | `MaxCacheableObjectBytes` | long | `1048576` | Per-object admission ceiling; objects larger than this are never cached. `0` means no ceiling |
@@ -344,11 +360,11 @@ a numeric Redis `SELECT` can reach an arbitrarily named container.
 
 ```bash
 # Claim index 5 for this container
-curl -X PUT http://localhost:8000/v1.0/containers/foo/resp-index \
+curl -X PUT http://127.0.0.1:8000/v1.0/containers/foo/resp-index \
   -H 'Content-Type: application/json' -d '{"Index":5}'
 
 # Clear the mapping
-curl -X PUT http://localhost:8000/v1.0/containers/foo/resp-index \
+curl -X PUT http://127.0.0.1:8000/v1.0/containers/foo/resp-index \
   -H 'Content-Type: application/json' -d '{"Index":null}'
 ```
 
@@ -372,11 +388,11 @@ upload's expiry using the container's value when set, otherwise the system-wide
 
 ```bash
 # Expire this container's abandoned uploads after 3 days
-curl -X PUT http://localhost:8000/v1.0/containers/foo/multipart-expiry \
+curl -X PUT http://127.0.0.1:8000/v1.0/containers/foo/multipart-expiry \
   -H 'Content-Type: application/json' -d '{"Days":3}'
 
 # Clear the override (inherit the system default)
-curl -X PUT http://localhost:8000/v1.0/containers/foo/multipart-expiry \
+curl -X PUT http://127.0.0.1:8000/v1.0/containers/foo/multipart-expiry \
   -H 'Content-Type: application/json' -d '{"Days":null}'
 ```
 
@@ -397,11 +413,11 @@ so on), expires this many seconds after the write. See [Expiry](#expiry).
 
 ```bash
 # Objects written to "sessions" expire after one hour unless the write says otherwise
-curl -X PUT http://localhost:8000/v1.0/containers/sessions/default-ttl \
+curl -X PUT http://127.0.0.1:8000/v1.0/containers/sessions/default-ttl \
   -H 'Content-Type: application/json' -d '{"Seconds":3600}'
 
 # Clear it: writes without an expiry never expire
-curl -X PUT http://localhost:8000/v1.0/containers/sessions/default-ttl \
+curl -X PUT http://127.0.0.1:8000/v1.0/containers/sessions/default-ttl \
   -H 'Content-Type: application/json' -d '{"Seconds":null}'
 ```
 
@@ -443,7 +459,7 @@ The completed object's expiry may be supplied with the same headers as a single 
 completion, not from initiate. Without them the container's default TTL applies at completion.
 
 ```bash
-curl -X POST 'http://localhost:8000/v1.0/containers/telemetry/multipart-uploads?key=big/object.bin&contentType=application/octet-stream'
+curl -X POST 'http://127.0.0.1:8000/v1.0/containers/telemetry/multipart-uploads?key=big/object.bin&contentType=application/octet-stream'
 ```
 ```json
 { "UploadId": "mpu_...", "Key": "big/object.bin" }
@@ -457,7 +473,7 @@ it for the complete call.
 
 ```bash
 curl -X PUT --data-binary @part1.bin \
-  'http://localhost:8000/v1.0/containers/telemetry/multipart-uploads/mpu_.../parts/1'
+  'http://127.0.0.1:8000/v1.0/containers/telemetry/multipart-uploads/mpu_.../parts/1'
 ```
 ```json
 { "PartNumber": 1, "ETag": "9e107d9d...", "SizeBytes": 5242880 }
@@ -468,7 +484,7 @@ To copy a part from an existing object instead of sending a body, omit the body 
 
 ```bash
 curl -X PUT -H 'x-pepperx-copy-source: telemetry/source.bin' \
-  'http://localhost:8000/v1.0/containers/telemetry/multipart-uploads/mpu_.../parts/2'
+  'http://127.0.0.1:8000/v1.0/containers/telemetry/multipart-uploads/mpu_.../parts/2'
 ```
 `200` on success; `404 NoSuchUpload` if the upload does not exist; `404 NoSuchKey` if a copy source is
 missing.
@@ -481,7 +497,7 @@ staged part, and every part except the last must meet the minimum part size.
 ```bash
 curl -X POST -H 'Content-Type: application/json' \
   --data '{"Parts":[{"PartNumber":1,"ETag":"9e107d9d..."},{"PartNumber":2,"ETag":"a1b2c3..."}]}' \
-  'http://localhost:8000/v1.0/containers/telemetry/multipart-uploads/mpu_.../complete'
+  'http://127.0.0.1:8000/v1.0/containers/telemetry/multipart-uploads/mpu_.../complete'
 ```
 ```json
 { "ContainerName": "telemetry", "Key": "big/object.bin", "ETag": "e3b0c44...-2", "ExtentId": "ext_...", "SizeBytes": 5242886 }
@@ -565,14 +581,14 @@ Delete a container. Refuses with `409 NotEmpty` if it still holds objects.
 
 ```bash
 # Delete the container and everything in it. Not recoverable.
-curl -X DELETE 'http://localhost:8000/v1.0/containers/telemetry?force=true'
+curl -X DELETE 'http://127.0.0.1:8000/v1.0/containers/telemetry?force=true'
 ```
 
 | Parameter | Type | Default | Notes |
 |---|---|---|---|
 | `force` | bool | `false` | Delete the container's objects along with it |
 
-`204` on success. In Durable mode, an extent that a [backup](BACKUPS.md) still references is kept
+`204` on success; `404` if the container does not exist. In Durable mode, an extent that a [backup](BACKUPS.md) still references is kept
 (state `Retained`) after its container is deleted, so the backup can still be restored.
 
 ---
@@ -598,7 +614,7 @@ Write an object with the payload as the raw request body. This is the form to us
 a string payload streams rather than being buffered into a JSON request.
 
 ```bash
-curl -X PUT 'http://localhost:8000/v1.0/containers/telemetry/object?key=metrics/cpu.json' \
+curl -X PUT 'http://127.0.0.1:8000/v1.0/containers/telemetry/object?key=metrics/cpu.json' \
   -H 'Content-Type: application/json' \
   -H 'x-pepperx-labels: metric,cpu' \
   -H 'x-pepperx-tags: resolution=1m&host=web-01' \
@@ -706,7 +722,7 @@ document.
 Writing a hash with only its inner value:
 
 ```bash
-curl -X POST 'http://localhost:8000/v1.0/containers/users/object?key=user:42' \
+curl -X POST 'http://127.0.0.1:8000/v1.0/containers/users/object?key=user:42' \
   -H 'Content-Type: application/json' \
   -d '{"ValueType":"Hash","Value":{"name":"Ada","visits":"42"},"Labels":["user"]}'
 ```
@@ -720,7 +736,7 @@ Read an object. A string returns its bytes, with its metadata in headers. A stru
 its JSON envelope (see [below](#structured-values-on-the-object-routes)).
 
 ```bash
-curl -O -J 'http://localhost:8000/v1.0/containers/telemetry/object?key=metrics/cpu.json'
+curl -O -J 'http://127.0.0.1:8000/v1.0/containers/telemetry/object?key=metrics/cpu.json'
 ```
 
 | Parameter | Type | Notes |
@@ -750,7 +766,7 @@ Supports `Range` for partial reads, answering `206 Partial Content`:
 
 ```bash
 curl -H 'Range: bytes=0-1023' \
-  'http://localhost:8000/v1.0/containers/telemetry/object?key=large.bin'
+  'http://127.0.0.1:8000/v1.0/containers/telemetry/object?key=large.bin'
 ```
 
 In Durable mode a string read takes a lease for its duration. A concurrent delete waits for in-flight
@@ -802,7 +818,7 @@ The object routes above read and write every type. For a structured value:
 A hash, read:
 
 ```bash
-curl -i 'http://localhost:8000/v1.0/containers/users/object?key=user:42'
+curl -i 'http://127.0.0.1:8000/v1.0/containers/users/object?key=user:42'
 ```
 ```
 HTTP/1.1 200 OK
@@ -818,7 +834,7 @@ ETag: "5d41402abc4b2a76b9719d911017c592"
 The second page of a long list:
 
 ```bash
-curl 'http://localhost:8000/v1.0/containers/jobs/object?key=queue&offset=100&count=100'
+curl 'http://127.0.0.1:8000/v1.0/containers/jobs/object?key=queue&offset=100&count=100'
 ```
 
 The envelope for every type, the encoding rules (`Utf8` or `Base64`), ordering, and what a write may and
@@ -941,15 +957,15 @@ extent ID does not change.
 
 ```bash
 # Expire in ten minutes
-curl -X PUT 'http://localhost:8000/v1.0/containers/sessions/object/expiry?key=user-42' \
+curl -X PUT 'http://127.0.0.1:8000/v1.0/containers/sessions/object/expiry?key=user-42' \
   -H 'Content-Type: application/json' -d '{"TtlSeconds":600}'
 
 # Extend only (Redis EXPIRE ... GT)
-curl -X PUT 'http://localhost:8000/v1.0/containers/sessions/object/expiry?key=user-42' \
+curl -X PUT 'http://127.0.0.1:8000/v1.0/containers/sessions/object/expiry?key=user-42' \
   -H 'Content-Type: application/json' -d '{"ExpiresUtc":"2026-12-31T00:00:00Z","Condition":"IfGreater"}'
 
 # Never expire (Redis PERSIST)
-curl -X PUT 'http://localhost:8000/v1.0/containers/sessions/object/expiry?key=user-42' \
+curl -X PUT 'http://127.0.0.1:8000/v1.0/containers/sessions/object/expiry?key=user-42' \
   -H 'Content-Type: application/json' -d '{}'
 ```
 
@@ -979,12 +995,15 @@ or has already expired: an expired object cannot be revived by clearing its expi
 
 ## Search and enumeration
 
-Three endpoints share one query shape:
+Five endpoints share one query shape, three with it in a JSON body and two with a subset of it in the
+query string:
 
 | Endpoint | Scope |
 |---|---|
 | `POST /v1.0/containers/enumerate` | Containers |
-| `POST /v1.0/containers/{container}/objects/enumerate` | Objects in one container |
+| `GET /v1.0/containers` | Containers, [query string form](#via-query-string) |
+| `POST /v1.0/containers/{container}/objects/enumerate` | Objects in one container. `404` if the container does not exist |
+| `GET /v1.0/containers/{container}/objects` | Objects in one container, [query string form](#via-query-string). `404` if the container does not exist |
 | `POST /v1.0/objects/enumerate` | Objects across every container |
 
 These search PepperX object metadata (keys, labels, tags, value types). Full-text, numeric, tag,
@@ -1014,8 +1033,8 @@ geo, and vector search over the contents of hashes and JSON documents is the Que
 
 | Field | Type | Default | Notes |
 |---|---|---|---|
-| `MaxResults` | int | 100 | Clamped to a sane maximum |
-| `Skip` | int | 0 | Offset paging; prefer `ContinuationToken` for deep pages |
+| `MaxResults` | int | 100 | Clamped to 1 to 1000 |
+| `Skip` | int | 0 | Offset paging; prefer `ContinuationToken` for deep pages. Not with `ContinuationToken` (`400`) |
 | `Ordering` | enum | `CreatedDescending` | `CreatedAscending`, `CreatedDescending`, `KeyAscending`, `KeyDescending` |
 | `Prefix` / `Suffix` | string | null | Match on the key, as text against the key's UTF-8 bytes |
 | `Labels` | array | null | **All** listed labels must be present |
@@ -1023,9 +1042,9 @@ geo, and vector search over the contents of hashes and JSON documents is the Que
 | `ValueTypes` | array | null | Keep only values of these types (`String`, `Hash`, `List`, `Set`, `SortedSet`, `Stream`, `Json`, `BloomFilter`, `CuckooFilter`, `CountMinSketch`, `TopK`, `TDigest`, `TimeSeries`, `VectorSet`). Any listed type matches |
 | `Containers` | array | null | Cross-container search only; omit for all |
 | `Names` | array | null | Container enumeration only: exact container names, at most 1000 (more is a `400`). Names that match no container are skipped. Omit, or pass an empty array, for every container |
-| `CreatedAfterUtc` / `CreatedBeforeUtc` | timestamp | null | Half-open range |
+| `CreatedAfterUtc` / `CreatedBeforeUtc` | timestamp | null | Half-open range; `CreatedAfterUtc` must be before `CreatedBeforeUtc` (`400` otherwise) |
 | `CaseInsensitive` | bool | false | Applies to prefix, suffix, labels, and tags |
-| `ContinuationToken` | string | null | From a previous response |
+| `ContinuationToken` | string | null | From a previous response. Only with `CreatedAscending` or `CreatedDescending` ordering (`400` otherwise) |
 
 Labels and tags are conjunctive: `["metric","cpu"]` finds objects carrying both, not either. There is
 no disjunction; run separate queries and union the results if you need one.
@@ -1055,11 +1074,18 @@ plus `KeyBase64` for a key that is not valid UTF-8 ([binary keys](#binary-keys-a
 
 ### Via query string
 
-`GET /v1.0/containers` and `GET /v1.0/containers/{container}/objects` accept the simple subset as
-query parameters: `maxResults`, `skip`, `ordering`, `prefix`, `suffix`, `caseInsensitive`, for
-containers `names` (a comma-separated list such as `names=users,orders`, at most 1000), and, for
-objects, `valueType` (a comma-separated list such as `valueType=Hash,List`). Label and tag filters
-need the POST form.
+`GET /v1.0/containers` and `GET /v1.0/containers/{container}/objects` accept the query as
+parameters: `maxResults`, `skip`, `ordering`, `continuationToken`, `prefix`, `suffix`,
+`createdAfterUtc`, `createdBeforeUtc`, and `caseInsensitive`; for containers, `names` (a
+comma-separated list such as `names=users,orders`, at most 1000); and, for objects, `valueType` (a
+comma-separated list such as `valueType=Hash,List`), `labels` (comma-separated, `labels=metric,cpu`),
+and `tags` (comma-separated `key=value` pairs, `tags=resolution=1m,host=web-01`). A label or tag that
+contains a comma needs the POST form. An invalid value (a non-numeric `maxResults`, an unknown
+`ordering` or value type) is a `400`.
+
+```bash
+curl 'http://127.0.0.1:8000/v1.0/containers/telemetry/objects?prefix=metrics/&labels=cpu&valueType=String&maxResults=50'
+```
 
 ---
 
@@ -1077,7 +1103,7 @@ on a node without a data-type engine.
 Run one command against one key.
 
 ```bash
-curl -X POST 'http://localhost:8000/v1.0/containers/users/command?key=user:42' \
+curl -X POST 'http://127.0.0.1:8000/v1.0/containers/users/command?key=user:42' \
   -H 'Content-Type: application/json' \
   -d '{"Command":"HINCRBY","Arguments":["visits",1]}'
 ```
@@ -1109,11 +1135,11 @@ command interface accepts, unlike the object routes. An empty `?key=` means no k
 the empty key:
 
 ```bash
-curl -X POST 'http://localhost:8000/v1.0/containers/users/command' \
+curl -X POST 'http://127.0.0.1:8000/v1.0/containers/users/command' \
   -H 'Content-Type: application/json' \
   -d '{"KeyBase64":"dXNlcjr/AA==","Command":"SET","Arguments":["v"]}'
 
-curl -X POST 'http://localhost:8000/v1.0/containers/users/command' \
+curl -X POST 'http://127.0.0.1:8000/v1.0/containers/users/command' \
   -H 'Content-Type: application/json' \
   -d '{"Key":"","Command":"GET"}'
 ```
@@ -1133,7 +1159,7 @@ WebSocket and MCP equivalents): the object routes refuse `key=` with an empty va
 listings show it as `"Key": ""`.
 
 ```bash
-curl -X POST 'http://localhost:8000/v1.0/containers/users/command' \
+curl -X POST 'http://127.0.0.1:8000/v1.0/containers/users/command' \
   -H 'Content-Type: application/json' \
   -d '{"Command":"FT.SEARCH","Arguments":["idx:users","@name:ada"]}'
 ```
@@ -1182,7 +1208,7 @@ Run several commands atomically and isolated, the equivalent of `MULTI`/`EXEC`, 
 watched key versions (`WATCH`).
 
 ```bash
-curl -X POST 'http://localhost:8000/v1.0/containers/shop/transaction' \
+curl -X POST 'http://127.0.0.1:8000/v1.0/containers/shop/transaction' \
   -H 'Content-Type: application/json' \
   -d '{
     "Watch": [ { "Key": "stock:42", "Version": 17 } ],
@@ -1283,13 +1309,13 @@ backup has neither. `container` and `containers` match on the name, and when bot
 apply. A name with no backups matches nothing. More than 1000 names is a `400`.
 
 ```bash
-curl -X POST 'http://localhost:8000/v1.0/backups' \
+curl -X POST 'http://127.0.0.1:8000/v1.0/backups' \
   -H 'Content-Type: application/json' -d '{"Name":"before-migration","Container":"users"}'
 
 curl -X POST 'http://127.0.0.1:8000/v1.0/backups/enumerate' \
   -H 'Content-Type: application/json' -d '{"Containers":["users","orders"],"MaxResults":100}'
 
-curl -X POST 'http://localhost:8000/v1.0/backups/bkp_mxb0f1x2_Q8sLr2PzV1a/restore' \
+curl -X POST 'http://127.0.0.1:8000/v1.0/backups/bkp_mxb0f1x2_Q8sLr2PzV1a/restore' \
   -H 'Content-Type: application/json' -d '{"TargetContainer":"users-restored"}'
 ```
 
@@ -1434,7 +1460,7 @@ Apply a partial settings update and save it to the node's settings file. Every f
 only the ones supplied change.
 
 ```bash
-curl -X PUT http://localhost:8000/v1.0/admin/settings \
+curl -X PUT http://127.0.0.1:8000/v1.0/admin/settings \
   -H 'Content-Type: application/json' \
   -d '{"MemoryEvictionPolicy":"allkeys-lru","RespNotifyKeyspaceEvents":"KEA","RequestHistoryRetentionDays":14}'
 ```
@@ -1517,10 +1543,10 @@ up on the current settings file. Returns `202` with `{ "Restarting": true }`; th
 the node exits.
 
 ```bash
-curl -X POST http://localhost:8000/v1.0/admin/restart
+curl -X POST http://127.0.0.1:8000/v1.0/admin/restart
 
 # Memory mode: a restart discards every key, so it must be confirmed
-curl -X POST 'http://localhost:8000/v1.0/admin/restart?confirmDataLoss=true'
+curl -X POST 'http://127.0.0.1:8000/v1.0/admin/restart?confirmDataLoss=true'
 ```
 
 | Parameter | Type | Notes |
@@ -1536,7 +1562,7 @@ restart.
 Durable mode. Reconcile the metadata database against raw extent storage, or restore a backup.
 
 ```bash
-curl -X POST http://localhost:8000/v1.0/admin/rehydrate \
+curl -X POST http://127.0.0.1:8000/v1.0/admin/rehydrate \
   -H 'Content-Type: application/json' -d '{"Mode":"Verify"}'
 ```
 
@@ -1633,7 +1659,7 @@ Change the memory limit, eviction policy, sampling, or active expiry at once, as
 save the change to the settings file. Every field is optional.
 
 ```bash
-curl -X PUT http://localhost:8000/v1.0/admin/memory \
+curl -X PUT http://127.0.0.1:8000/v1.0/admin/memory \
   -H 'Content-Type: application/json' \
   -d '{"MaxMemoryBytes":8589934592,"EvictionPolicy":"allkeys-lfu"}'
 ```
@@ -1696,6 +1722,28 @@ would be unusable.
 | `fromUtc` / `toUtc` | timestamp | Half-open range |
 | `pageNumber` | int | 1-based |
 | `pageSize` | int | Default 25 |
+
+```json
+{
+  "PageNumber": 1,
+  "PageSize": 25,
+  "TotalCount": 1942,
+  "Entries": [
+    { "Id": "req_mxhv4tk7_orMf45xlHb8", "Method": "GET", "Path": "/v1.0/containers/users",
+      "Url": "/v1.0/containers/users", "StatusCode": 200, "Success": true, "DurationMs": 0.73,
+      "SourceIp": "203.0.113.7", "RequestBodyBytes": 0, "ResponseBodyBytes": 352,
+      "CreatedUtc": "2026-12-10T18:00:45.223082Z", "CompletedUtc": "2026-12-10T18:00:45.223812Z" }
+  ]
+}
+```
+
+`SourceIp` is the request's peer address. Behind a reverse proxy or load balancer that is the proxy's
+address unless the proxy is listed in `Rest.TrustedProxies` (environment `PEPPERX_REST_TRUSTED_PROXIES`,
+a comma-separated list of addresses or CIDR ranges; empty by default). From a listed peer, the node
+takes the client address from `X-Forwarded-For` instead, reading it right to left and skipping entries
+that are themselves trusted proxies; from any other peer the header is ignored, so a client cannot claim
+another address. The same address is the `Client` of an analytics slow request (the analytics `client`
+grouping is by user agent, not address). See [`HIGH_AVAILABILITY.md`](HIGH_AVAILABILITY.md#forwarded-client-addresses-on-http).
 
 ### `GET /v1.0/api/request-history/{id}`
 
@@ -1776,13 +1824,30 @@ comma-separated: only those containers), `node`, `statusClass`,
 as `(other)`), `latency` (`ttfb` or `total`), and `excludeBlocking` (default `true`). A window that
 would return more than 1,000 points is refused with `400`. The gauges route takes only the `container`,
 `containers`, and `node` filters; `live` takes only `maxUploads` (1 to 100, default 20) and
-`containers` (which narrows the upload list); `catalog` takes `containers` to list only those
-containers. More than 1000 `containers` is a `400`; what each view does with the list, and which
-filters cannot be combined with it, is in
-[`ANALYTICS.md`](ANALYTICS.md#restricting-to-a-set-of-containers).
+`containers` (which narrows the upload list); `catalog` takes `range`, `node`, and `containers` (to
+list only those containers).
+
+Container filters, in short (the full rules, and what each view does with the list, are in
+[`ANALYTICS.md`](ANALYTICS.md#restricting-to-a-set-of-containers)):
+
+- More than 1000 `containers` is a `400`. A name that matches no container is skipped.
+- A `containers` list that matches no existing container answers `200` with an empty view, whatever
+  the grouping, measure, or other filters. This is what a gateway scoping a tenant with no containers
+  sends.
+- Otherwise the per-container rollups keep counts per protocol only, so `containers` with the
+  `operation` filter (except on `slow-requests`), `excludeStatus`, a `groupBy` of `operation`,
+  `commandFamily`, `statusClass`, `statusCode`, `client`, or `errorKind`, or a histogram `measure`
+  other than `total` is a `400`. `breakdown` with `containers` therefore needs `groupBy` of
+  `protocol`, `container`, or `node`.
+- The single `container` filter refuses the same `operation` filter, groupings, and histogram measures
+  with a `400`; `groupBy` of `statusCode`, `client`, or `errorKind` with it is a `400` rather than an
+  answer counted across the whole node. A `container` that does not exist is a `400` ("The container
+  'name' does not exist.").
+- Status codes, error kinds, clients, RESP command families, and request and response sizes are
+  therefore node-wide only: ask for them without a container filter.
 
 ```bash
-curl 'http://localhost:8000/v1.0/admin/analytics/series?metric=latency&range=day&latency=ttfb&groupBy=protocol'
+curl 'http://127.0.0.1:8000/v1.0/admin/analytics/series?metric=latency&range=day&latency=ttfb&groupBy=protocol'
 ```
 
 Each windowed response carries `Mode`, `FromUtc`, `ToUtc`, `BucketSeconds` (and the same width as
@@ -1827,7 +1892,7 @@ Failures return a typed JSON body:
 | `InvalidValueEnvelope` | 400 | A structured-value envelope is malformed: bad JSON, an unknown `Type`, duplicate hash fields or set members, decreasing stream ids, bad base64, a non-numeric score. The message names the problem and the JSON path |
 | `CommandError` | 400 | A command on the command interface returned a Redis error; the message is the Redis text verbatim (`WRONGTYPE ...`, `ERR syntax error`, `EXECABORT ...`) |
 | `CommandNotAllowed` | 400 | The command does not run on the command interface (blocking, pub/sub, connection, server, scripting, or transaction control) |
-| `NotFound` | 404 | No such container, object, index, backup, or record |
+| `NotFound` | 404 | No such container, object, index, backup, or record, or no such route |
 | `Conflict` | 409 | Already exists, or a concurrent modification conflict |
 | `NotEmpty` | 409 | Container still holds objects and `force` was not set |
 | `NotSupportedInMode` | 409 | Not available in this server mode: rehydrate and backups in Memory mode, `PUT /v1.0/admin/memory` in Durable mode |
@@ -1837,6 +1902,11 @@ Failures return a typed JSON body:
 | `InternalError` | 500 | Unexpected server-side failure |
 | `NotImplemented` | 501 | Not available on this protocol surface, or the node has no data-type engine |
 | `InsufficientStorage` | 507 | Memory mode: the write needs more memory than `Storage.Memory.MaxMemoryBytes` allows and nothing can be evicted (always the case under `noeviction`) |
+
+A method and path the node does not serve (an unknown route, or a known path with a method it does not
+take, such as `POST /v1.0/containers`) is `404` with
+`{"Error":"NotFound","Message":"No matching route.","StatusCode":404}`. A request cancelled by the
+client while it is being handled is recorded with status `499`.
 
 Clients should branch on `Error` rather than the status code where the two are not one-to-one.
 `Conflict`, `NotEmpty`, `NotSupportedInMode`, and `DataLossConfirmationRequired` all return 409 but
@@ -1852,8 +1922,26 @@ for many tenants at once. The routes, bodies, and responses are the ones in this
 **Every request is authenticated.** Send a session token (`Authorization: Bearer ...` or `x-token`, from
 `POST /v1.0/token` on the same port), or a credential's `x-access-key` with `x-secret-key` (TLS only unless
 `security.allowSecretsWithoutTls` is set) or a signed request (`x-signature`, `x-date`, `x-nonce`,
-`x-content-sha256`). Only `GET /`, `HEAD /`, `GET /v1.0/api/health`, `/openapi.json`, `/swagger`, and the token
-routes are anonymous. Credential headers are removed before the request reaches a node.
+`x-content-sha256`). Only `GET /`, `HEAD /`, `GET /v1.0/api/health`, `GET /v1.0/api/ready`, `/openapi.json`,
+`/swagger`, and `POST /v1.0/token` are anonymous; the other token routes and `GET /v1.0/whoami` take the session
+token. Credential headers are removed before the request reaches a node. A request without credentials to any
+other path, known or not, is `401` with `error` `NotAuthorized`.
+
+On a first run Warden creates the administrator `admin@pepperx` with the password `password` (public development
+defaults: change the password before anyone else can reach the server), the tenant `default`, and in it a container
+`example` holding `hello.txt`. A system administrator names the tenant with `x-tenant-guid`:
+
+```bash
+TOKEN=$(curl -s -X POST http://127.0.0.1:8000/v1.0/token -H "x-email: admin@pepperx" -H "x-password: password" | jq -r .token)
+curl -H "Authorization: Bearer $TOKEN" -H "x-tenant-guid: default" http://127.0.0.1:8000/v1.0/containers
+curl -H "Authorization: Bearer $TOKEN" -H "x-tenant-guid: default" "http://127.0.0.1:8000/v1.0/containers/example/object?key=hello.txt"
+```
+
+See [First run](WARDEN.md#first-run).
+
+`GET /v1.0/api/health` and `GET /v1.0/api/ready` on the data port are Warden's own (camelCase bodies, `"product":
+"PepperX.Warden"`), not the node's, and Warden's request history skips them unless
+`requestHistory.captureHealthChecks` is true. `GET /` and `HEAD /` are forwarded to a node.
 
 **Container names are your tenant's own.** Tenant A's `images` and tenant B's `images` are different containers;
 neither tenant can name, list, search, copy from, back up, or see analytics for the other's. Names are rewritten in
@@ -1862,26 +1950,33 @@ messages. Container `Id` values, and the `ContainerId` of object records (an obj
 Warden's (`wct_...`), never the node's `ctr_...`, and `RespDatabaseIndex` is your tenant's own index.
 
 **Every operation is authorized.** Each route needs a permission on the container it names (the OpenAPI document
-lists it as `x-warden-permission`). `/command` and `/transaction` are classified from the body, command by command,
-with PepperX's command catalog: `GET` needs `Object:Read`, `SET` needs `Object:Update`, `DEL` needs
-`Object:Delete`. A command Warden does not know is refused. A denial is `403` with an audit record; a container your
-tenant does not have is `404`. A method and path PepperX does not serve (for example `PUT /v1.0/containers/{name}`)
-is `404 NotFound` for an authenticated caller, audited and never forwarded; a route PepperX has that Warden refuses
-stays `403`.
+lists it as `x-warden-permission`, for example `object:read`). `/command` and `/transaction` are classified from the
+body, command by command, with PepperX's command catalog: `GET` needs `object:read`, `SET` needs `object:update`,
+`DEL` needs `object:delete`. A command Warden does not know is refused. A denial is `403` with an audit record; a
+container your tenant does not have is `404` (audited too). A method and path PepperX does not serve (an unknown
+route, or for example `PUT /v1.0/containers/{name}`) is `404 NotFound` ("No route matches PUT ...") for an
+authenticated caller, audited and never forwarded. Every route PepperX serves is mapped, so a `403` always means the
+caller lacks the permission, never that Warden does not know the route.
 
 **Lists are filtered.** `GET /v1.0/containers` and `POST /v1.0/containers/enumerate` are answered by Warden from
-its own records, showing only the containers you can read (counts and sizes come from the node). Cross-container
-search (`POST /v1.0/objects/enumerate`) searches only the containers you can read: an empty `Containers` means all
-of them, and naming none you can read is `403`. Analytics views take `container` and `containers` the same way:
-without either, Warden sends the node every container you can read analytics for (`Analytics:Read`, granted by
+its own records, showing only the containers you can read (counts and sizes come from the node); `names=` and
+`Names` select among them by your own names, up to 1000 (more is `400`). Cross-container search
+(`POST /v1.0/objects/enumerate`) searches only the containers you can read: an empty `Containers` means all of
+them, and naming none you can read is `403`. Analytics views take `container` and `containers` the same way:
+without either, Warden sends the node every container you can read analytics for (`analytics:read`, granted by
 `TenantAdmin` and `ContainerAdmin`, not `Viewer`), so another tenant's traffic is never counted or shown; a
 `container` your tenant does not have is `404`, and a `containers` list is narrowed to your own names (none left is
-`403`). Because the node always receives `containers`, the groupings its per-container rollups do not keep
-(`operation`, `statusClass`, `statusCode`, `commandFamily`, `client`, `errorKind`, the `operation` filter, and a
-histogram `measure` other than `total`) answer the node's `400`; see
-[Restricting to a set of containers](ANALYTICS.md#restricting-to-a-set-of-containers). A system administrator who
-sends `x-tenant-guid` sees that tenant's containers on these views, as its principals do; the node-wide views below
-are the whole node. Backup lists show only the backups of containers you can read backups for.
+`403`). A tenant with no containers yet gets the node's empty answer (`200`) on every view and grouping, never
+`403`, as long as the caller may read the tenant's analytics; Warden still sends the node a container filter (one
+that matches nothing), so the node never answers unscoped. Because the node always receives `containers`, a tenant
+that has containers gets the node's `400` for what its per-container rollups do not keep (`groupBy` of `operation`,
+`statusClass`, `statusCode`, `commandFamily`, `client`, or `errorKind`, the `operation` filter, `excludeStatus`, and
+a histogram `measure` other than `total`); see [Analytics](#analytics) and
+[Restricting to a set of containers](ANALYTICS.md#restricting-to-a-set-of-containers). Those figures are node-wide
+only. A system administrator who sends `x-tenant-guid` sees that tenant's containers on these views, as its
+principals do; the node-wide views below are the whole node. Backup lists (`GET /v1.0/backups`, including
+`container` and `containers=`, and `POST /v1.0/backups/enumerate`) show only the backups of containers you can read
+backups for.
 
 **Routes Warden answers itself.** Container create, delete, list, and `PUT .../resp-index` go through Warden's
 container namespace and never reach a node as-is: a create picks a fresh backend name, and a RESP index changes
@@ -1904,8 +1999,12 @@ route sends `x-tenant-guid` (or gets `400 TenantRequired`).
 `Content-Length` (`411` otherwise). Object uploads and downloads stream through without a limit. A list page is at
 most `maxListResults` (1000) rows.
 
-**Errors** that Warden raises itself use Warden's error body (`error`, `message`, `requestId`) rather than
-PepperX's; errors from a node keep PepperX's shape with names rewritten.
+**Errors** that Warden raises itself use Warden's error body (`error`, `message`, `requestId`, `traceId`, and on a
+denial `details`) rather than PepperX's; errors from a node keep PepperX's shape with names rewritten.
+
+```json
+{ "error": "NotFound", "message": "No route matches GET /v1.0/nope.", "requestId": "f3c596f3-...", "traceId": "4c2fc9ff..." }
+```
 
 ---
 
