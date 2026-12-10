@@ -73,6 +73,8 @@ namespace Test.Shared.Suites.Warden
             {
                 Check.Equal("node.internal", origin.Hostname, origin.Identifier + " host");
                 Check.True(origin.Connection.ExpandAddresses, origin.Identifier + " expands addresses");
+                if (origin.Type == OriginTypeEnum.Tcp) Check.Equal(10000, origin.MaxParallelRequests, origin.Identifier + " connection limit per node");
+                else Check.Equal(256, origin.MaxParallelRequests, origin.Identifier + " request limit per node");
                 if (origin.Identifier == DataPlaneIds.RestOrigin) Check.Equal(null, origin.HealthFrom, "REST origin checks itself");
                 else Check.Equal(DataPlaneIds.RestOrigin, origin.HealthFrom, origin.Identifier + " health from REST");
             }

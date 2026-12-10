@@ -136,6 +136,25 @@ namespace PepperX.Warden.Server.Settings
         }
 
         /// <summary>
+        /// Most connections Warden holds open to one node on each TCP surface (RESP, MCP over TCP). Every client
+        /// connection holds one, so this caps the client connections a replica can serve per node. Default 10000,
+        /// minimum 1, maximum 1000000.
+        /// </summary>
+        /// <exception cref="ArgumentOutOfRangeException">The value is outside 1 to 1000000.</exception>
+        public int MaxTcpConnections
+        {
+            get
+            {
+                return _MaxTcpConnections;
+            }
+            set
+            {
+                if (value < 1 || value > 1000000) throw new ArgumentOutOfRangeException(nameof(MaxTcpConnections), "MaxTcpConnections must be between 1 and 1000000.");
+                _MaxTcpConnections = value;
+            }
+        }
+
+        /// <summary>
         /// Timeout of one proxied HTTP request, in milliseconds. Default 300000 (large object transfers), minimum
         /// 1000, maximum 3600000.
         /// </summary>
@@ -202,6 +221,7 @@ namespace PepperX.Warden.Server.Settings
         private int _HealthCheckIntervalMs = 2000;
         private int _HealthCheckTimeoutMs = 1500;
         private int _MaxParallelRequests = 256;
+        private int _MaxTcpConnections = 10000;
         private int _RequestTimeoutMs = 300000;
         private int _ConnectTimeoutMs = 2000;
         private int _Retries = 1;

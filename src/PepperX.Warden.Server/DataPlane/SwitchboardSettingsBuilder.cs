@@ -169,7 +169,8 @@ namespace PepperX.Warden.Server.DataPlane
                 origin.HealthCheckIntervalMs = backend.HealthCheckIntervalMs;
             }
 
-            if (type == OriginTypeEnum.Http) origin.MaxParallelRequests = backend.MaxParallelRequests;
+            // For a TCP origin the limit counts open connections (Switchboard's default is 10 per node).
+            origin.MaxParallelRequests = type == OriginTypeEnum.Http ? backend.MaxParallelRequests : backend.MaxTcpConnections;
             return origin;
         }
 

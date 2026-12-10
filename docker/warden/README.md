@@ -78,6 +78,8 @@ Built from `switchboard/sb.json` with these differences:
   it every signed request through the edge fails with a signature mismatch.
 - The same endpoints set `Timeouts.ConnectTimeoutMs` to 2000: a replica that dies without closing its
   connections costs a request 2 seconds and a retry on another replica, not a hang until the client gives up.
+- The RESP and MCP over TCP origins set `MaxParallelRequests` to 10000. For a TCP origin it caps open
+  connections per replica, and Switchboard's default of 10 refused the 21st RESP client of a two-replica stack.
 - A `warden-management` listener on 9000 passes Warden's management API through; the edge's own management API
   moves to 9001.
 - The RESP and MCP over TCP endpoints send PROXY v2 (`"ProxyProtocol": "V2"`), so Warden sees each client's own

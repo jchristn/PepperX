@@ -2,6 +2,7 @@ namespace Test.Shared.Suites.Warden
 {
     using System;
     using System.Collections.Generic;
+    using System.Globalization;
     using System.Net.Http;
     using System.Net.Sockets;
     using System.Text;
@@ -44,6 +45,7 @@ namespace Test.Shared.Suites.Warden
                     new TestCaseDescriptor("WardenResp", "PubSub", "Channels are tenant-prefixed both ways; tenants cannot see each other", _ => PubSubAsync()),
                     new TestCaseDescriptor("WardenResp", "Transactions", "MULTI/EXEC relays; a denied queued command aborts EXEC", _ => TransactionsAsync()),
                     new TestCaseDescriptor("WardenResp", "Blocking", "BLPOP waits on the node and returns in order", _ => BlockingAsync()),
+                    new TestCaseDescriptor("WardenResp", "ManyConnections", "Forty connections open at once each reach a node (no per-node cap of ten)", _ => ManyConnectionsAsync()),
                     new TestCaseDescriptor("WardenResp", "Revocation", "A deleted principal's open connection is closed with an error", _ => RevocationAsync()),
                     new TestCaseDescriptor("WardenResp", "TenantNukeAndDeactivate", "Nuking or deactivating a tenant through the management API closes its open connections; other tenants stay open", _ => TenantNukeAndDeactivateAsync()),
                     new TestCaseDescriptor("WardenResp", "StackExchangeRedis", "StackExchange.Redis works through Warden", _ => StackExchangeAsync()),
@@ -335,6 +337,36 @@ namespace Test.Shared.Suites.Warden
                     Check.Equal(":1\r\n", await pusher.CommandAsync("RPUSH", "q", "job").ConfigureAwait(false), "RPUSH");
                     Check.Equal("*2\r\n$1\r\nq\r\n$3\r\njob\r\n", await waiter.ReadAsync().ConfigureAwait(false), "BLPOP returns");
                     Check.Equal("+PONG\r\n", await waiter.ReadAsync().ConfigureAwait(false), "the pipelined PING follows in order");
+                }
+            }
+        }
+
+        private static async Task ManyConnectionsAsync()
+        {
+            await using (WardenRespFixture f = await WardenRespFixture.StartAsync().ConfigureAwait(false))
+            {
+                Tenant tenant = await f.TenantAsync("Many").ConfigureAwait(false);
+                User user = await f.UserAsync(tenant.Id, "many@example.com", BuiltInRoles.Editor).ConfigureAwait(false);
+                string token = await f.TokenAsync(tenant.Id, user.Email).ConfigureAwait(false);
+                List<RespPushClient> clients = new List<RespPushClient>();
+                try
+                {
+                    for (int i = 0; i < 40; i++) clients.Add(await f.AuthenticatedAsync(token).ConfigureAwait(false));
+                    for (int i = 0; i < clients.Count; i++)
+                    {
+                        string value = "v" + i.ToString(CultureInfo.InvariantCulture);
+                        Check.Equal("+OK\r\n", await clients[i].CommandAsync("SET", "many:" + i.ToString(CultureInfo.InvariantCulture), value).ConfigureAwait(false), "SET on connection " + i);
+                    }
+
+                    for (int i = 0; i < clients.Count; i++)
+                    {
+                        string value = "v" + i.ToString(CultureInfo.InvariantCulture);
+                        Check.Equal("$" + value.Length.ToString(CultureInfo.InvariantCulture) + "\r\n" + value + "\r\n", await clients[i].CommandAsync("GET", "many:" + i.ToString(CultureInfo.InvariantCulture)).ConfigureAwait(false), "GET on connection " + i);
+                    }
+                }
+                finally
+                {
+                    foreach (RespPushClient c in clients) c.Dispose();
                 }
             }
         }

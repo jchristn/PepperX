@@ -198,7 +198,8 @@
       "Connection": {
         "DnsRefreshSeconds": 5,
         "ExpandAddresses": true
-      }
+      },
+      "MaxParallelRequests": 10000
     },
     {
       "Identifier": "warden-resp",
@@ -213,7 +214,8 @@
       "Connection": {
         "DnsRefreshSeconds": 5,
         "ExpandAddresses": true
-      }
+      },
+      "MaxParallelRequests": 10000
     },
     {
       "Identifier": "warden-management",
