@@ -11,6 +11,7 @@ namespace PepperX.Warden.Server.DataPlane
     using Switchboard.Core;
     using Switchboard.Core.Models;
     using Switchboard.Core.Settings;
+    using Switchboard.Core.SharedState;
     using Switchboard.Core.Tcp;
     using SyslogLogging;
 
@@ -62,6 +63,14 @@ namespace PepperX.Warden.Server.DataPlane
         /// Called with each TCP completion summary (W6.4), or null.
         /// </summary>
         public Action<TcpSessionSummary>? TcpSessionCompleted { get; set; } = null;
+
+        /// <summary>
+        /// The store the embedded Switchboard keeps learned session affinity in (W10.5): Warden's shared store when
+        /// <c>SharedState.Enabled</c>, so every replica routes an <c>MCP-Session-Id</c> to the node that issued it; null
+        /// (the default) keeps learned affinity in this replica's memory. Read at <see cref="StartAsync"/>; never disposed
+        /// here.
+        /// </summary>
+        public ISharedStateStore? AffinityStore { get; set; } = null;
 
         private const string _Header = "[SwitchboardHost] ";
         private WardenSettings _Settings;
@@ -130,6 +139,7 @@ namespace PepperX.Warden.Server.DataPlane
             options.SeedDefaultAdmin = false;
             options.PersistGeneratedSecrets = false;
             options.SettingsFilePath = null;
+            options.LearnedAffinityStore = AffinityStore;
             SwitchboardDaemon daemon = new SwitchboardDaemon(SwitchboardSettingsBuilder.Settings(_Settings), options);
             try
             {

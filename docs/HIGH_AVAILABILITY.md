@@ -227,7 +227,7 @@ Warden needs to remember is in two places.
 | State | Where | If it is lost |
 |---|---|---|
 | Identity, sessions, signed-request nonces, roles and grants, audit, request history, MCP session bindings, the container registry, leases, node drains | Warden's database (`warden` on the stack's PostgreSQL) | Warden cannot authenticate anyone. Readiness fails and the edge stops sending traffic |
-| Failed-login counters, the authorization change channel, and the drain and container-name channels | `wx-system-state`, a reserved container on the PepperX nodes, reached over RESP | Warden keeps serving. Rate limits fall back to per-replica counters, and replicas pick up changes by polling the database (about every second for authorization, every 10 seconds for drains) |
+| Failed-login counters, learned MCP session routes, the authorization change channel, and the drain and container-name channels | `wx-system-state`, a reserved container on the PepperX nodes, reached over RESP | Warden keeps serving. Rate limits fall back to per-replica counters, each replica routes the MCP sessions it served itself from memory, and replicas pick up changes by polling the database (about every second for authorization, every 10 seconds for drains) |
 
 Every replica must also carry the same `Auth.TokenEncryptionKey` and `Auth.SecretEncryptionKey`. With different
 keys, a token issued by one replica is refused by the other, and the failure looks random because the edge picks

@@ -6,6 +6,7 @@ namespace PepperX.Warden.Server.DataPlane
     using PepperX.Warden.Server.DataPlane.Rest;
     using PepperX.Warden.Server.Settings;
     using Switchboard.Core;
+    using Switchboard.Core.Policies;
     using Switchboard.Core.Settings;
 
     /// <summary>
@@ -100,6 +101,15 @@ namespace PepperX.Warden.Server.DataPlane
                 mcp.Hooks.DecisionBodyRoutes = McpBodyRoutes.Build();
                 mcp.Affinity.LearnFromResponseHeader = McpBodyRoutes.SessionHeader;
                 mcp.Affinity.LearnedTtlSeconds = warden.DataPlane.McpProtocol.AffinityTtlSeconds;
+
+                // W10.5: the route lives in the shared store (SwitchboardHost.AffinityStore). Affinity is routing, not
+                // access control (bindings are checked by McpSessionBinder), so a store outage fails open: a replica
+                // keeps routing the sessions it served itself and balances the rest. A replica that briefly sees the
+                // node unhealthy balances the request but keeps the route for the others. The route's lifetime is
+                // restarted at most every quarter of it, not on every request.
+                mcp.Affinity.LearnedOnStoreFailure = LearnedStoreFailureEnum.LocalFallback;
+                mcp.Affinity.LearnedOnOriginUnavailable = LearnedUnavailableEnum.Keep;
+                mcp.Affinity.LearnedRefreshIntervalSeconds = AffinityRefreshIntervalSeconds(warden.DataPlane.McpProtocol.AffinityTtlSeconds);
                 config.Endpoints.Add(mcp);
             }
 
@@ -116,6 +126,17 @@ namespace PepperX.Warden.Server.DataPlane
             }
 
             return config;
+        }
+
+        /// <summary>
+        /// How often a replica restarts a learned route's lifetime in the shared store: a quarter of the lifetime, so
+        /// Switchboard's rule (under half of it) holds, or 0 (every request) for lifetimes under 4 seconds.
+        /// </summary>
+        /// <param name="ttlSeconds">The learned route's lifetime.</param>
+        /// <returns>Seconds.</returns>
+        public static int AffinityRefreshIntervalSeconds(int ttlSeconds)
+        {
+            return ttlSeconds < 4 ? 0 : ttlSeconds / 4;
         }
 
         /// <summary>

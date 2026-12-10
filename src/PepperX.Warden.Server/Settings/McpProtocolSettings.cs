@@ -72,8 +72,9 @@ namespace PepperX.Warden.Server.Settings
 
         /// <summary>
         /// How long, in seconds, the embedded Switchboard keeps a learned session affinity (<c>MCP-Session-Id</c> to the
-        /// node that issued it) after its last use. Default 300, matching PepperX's MCP session idle timeout; minimum 1,
-        /// maximum 604800.
+        /// node that issued it) after its last use. With <c>SharedState.Enabled</c> the route is kept in the shared store,
+        /// so every replica routes the session to the same node (W10.5), and each replica restarts its lifetime at most
+        /// once every quarter of it. Default 300, matching PepperX's MCP session idle timeout; minimum 1, maximum 604800.
         /// </summary>
         /// <exception cref="ArgumentOutOfRangeException">The value is outside 1 to 604800.</exception>
         public int AffinityTtlSeconds

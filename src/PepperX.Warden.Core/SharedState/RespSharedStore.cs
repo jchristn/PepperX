@@ -75,13 +75,71 @@ namespace PepperX.Warden.Core.SharedState
         public async Task<long> IncrementAsync(string key, TimeSpan window, CancellationToken token = default)
         {
             ArgumentException.ThrowIfNullOrEmpty(key);
-            string ms = Math.Max(1, (long)window.TotalMilliseconds).ToString(CultureInfo.InvariantCulture);
             List<CommandReply> replies = await RunAsync(new List<string[]>
             {
-                new string[] { "SET", KeyPrefix + key, "0", "PX", ms, "NX" },
+                new string[] { "SET", KeyPrefix + key, "0", "PX", Milliseconds(window), "NX" },
                 new string[] { "INCR", KeyPrefix + key }
             }, token).ConfigureAwait(false);
             return replies[1].Integer;
+        }
+
+        /// <inheritdoc />
+        public async Task<long> IncrementAsync(string key, long amount, TimeSpan window, CancellationToken token = default)
+        {
+            ArgumentException.ThrowIfNullOrEmpty(key);
+            List<CommandReply> replies = await RunAsync(new List<string[]>
+            {
+                new string[] { "SET", KeyPrefix + key, "0", "PX", Milliseconds(window), "NX" },
+                new string[] { "INCRBY", KeyPrefix + key, amount.ToString(CultureInfo.InvariantCulture) }
+            }, token).ConfigureAwait(false);
+            return replies[1].Integer;
+        }
+
+        /// <inheritdoc />
+        public async Task<string?> GetAsync(string key, CancellationToken token = default)
+        {
+            ArgumentException.ThrowIfNullOrEmpty(key);
+            List<CommandReply> replies = await RunAsync(new List<string[]> { new string[] { "GET", KeyPrefix + key } }, token).ConfigureAwait(false);
+            return RespConnection.Text(replies[0]);
+        }
+
+        /// <inheritdoc />
+        public async Task SetAsync(string key, string value, TimeSpan timeToLive, CancellationToken token = default)
+        {
+            ArgumentException.ThrowIfNullOrEmpty(key);
+            ArgumentNullException.ThrowIfNull(value);
+            await RunAsync(new List<string[]> { new string[] { "SET", KeyPrefix + key, value, "PX", Milliseconds(timeToLive) } }, token).ConfigureAwait(false);
+        }
+
+        /// <inheritdoc />
+        public async Task<bool> SetIfAbsentAsync(string key, string value, TimeSpan timeToLive, CancellationToken token = default)
+        {
+            ArgumentException.ThrowIfNullOrEmpty(key);
+            ArgumentNullException.ThrowIfNull(value);
+            List<CommandReply> replies = await RunAsync(new List<string[]> { new string[] { "SET", KeyPrefix + key, value, "PX", Milliseconds(timeToLive), "NX" } }, token).ConfigureAwait(false);
+            return !replies[0].IsNull;
+        }
+
+        /// <inheritdoc />
+        public async Task<bool> DeleteAsync(string key, CancellationToken token = default)
+        {
+            ArgumentException.ThrowIfNullOrEmpty(key);
+            List<CommandReply> replies = await RunAsync(new List<string[]> { new string[] { "DEL", KeyPrefix + key } }, token).ConfigureAwait(false);
+            return replies[0].Integer > 0;
+        }
+
+        /// <inheritdoc />
+        public async Task<bool> PingAsync(CancellationToken token = default)
+        {
+            try
+            {
+                await RunAsync(new List<string[]> { new string[] { "PING" } }, token, _ProbeTimeout).ConfigureAwait(false);
+                return true;
+            }
+            catch (SharedStoreException)
+            {
+                return false;
+            }
         }
 
         /// <inheritdoc />
@@ -144,6 +202,11 @@ namespace PepperX.Warden.Core.SharedState
             _Connection?.Dispose();
             _Connection = null;
             _Stopping.Dispose();
+        }
+
+        private static string Milliseconds(TimeSpan span)
+        {
+            return Math.Max(1, (long)span.TotalMilliseconds).ToString(CultureInfo.InvariantCulture);
         }
 
         private Task<List<CommandReply>> RunAsync(List<string[]> commands, CancellationToken token)

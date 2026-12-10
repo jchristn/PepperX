@@ -621,11 +621,15 @@ held to rewrite it up to `dataPlane.mcpProtocol.responseBufferLimitBytes` (32 Mi
 streams as server-sent events, is `502` rather than relayed unrewritten. Keep PepperX's `Mcp.MaxInlineBytes` under a
 third of that limit, since an object read carries the payload twice.
 
-**Affinity.** Each Warden replica learns which node issued a session from the `MCP-Session-Id` response header and
-sends the session's requests there for `dataPlane.mcpProtocol.affinityTtlSeconds` (300) after its last use. The
-learned route is kept by each replica, not shared: a session that moves to another replica keeps working (its
-binding is shared) when that replica routes it to the same node, which a single node or a session-aware edge
-ensures.
+**Affinity.** Warden learns which node issued a session from the `MCP-Session-Id` response header and sends the
+session's requests there for `dataPlane.mcpProtocol.affinityTtlSeconds` (300) after its last use. With
+`sharedState.enabled` (the default), the learned route is kept in the `wx-system-state` container, so every replica
+routes the session to the same node and a session can move between replicas freely; its binding is in the shared
+database. Each replica restarts the route's lifetime at most once every quarter of it. Without shared state, each
+replica learns on its own. Affinity is routing, not access control (bindings decide who may use a session), so it
+fails open: while the store is unreachable, a replica keeps routing the sessions it served itself from memory and
+balances the rest, and a session sent to a node that does not hold it answers `404` (`-32001`) so the client starts
+a new one. A replica that briefly sees the session's node as unhealthy balances that request but keeps the route.
 
 **CORS.** Warden answers `OPTIONS` preflights itself and applies its management port's CORS policy
 (`management.corsOrigins`, read live) to the preflight, to every answer it builds itself, and to every reply it

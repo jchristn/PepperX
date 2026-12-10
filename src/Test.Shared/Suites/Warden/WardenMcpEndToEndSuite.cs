@@ -37,7 +37,8 @@ namespace Test.Shared.Suites.Warden
                 displayName: "Warden MCP over HTTP data plane end to end",
                 cases: new List<TestCaseDescriptor>
                 {
-                    new TestCaseDescriptor(_SuiteId, "McpHttp", "MCP through Warden to PepperX: sessions, tenants, roles, batches, rewrites, replicas", ct => McpAsync(ct))
+                    new TestCaseDescriptor(_SuiteId, "McpHttp", "MCP through Warden to PepperX: sessions, tenants, roles, batches, rewrites, replicas", ct => McpAsync(ct)),
+                    new TestCaseDescriptor(_SuiteId, "SharedAffinity", "Two replicas sharing the store: a session initialized on one routes and works through the other (W10.5)", ct => SharedAffinityAsync(ct))
                 });
         }
 
@@ -305,6 +306,7 @@ namespace Test.Shared.Suites.Warden
                 // A second Warden replica on the same database honors the bindings.
                 WardenSettings second = await h.StartReplicaAsync(ct).ConfigureAwait(false);
                 string mcp2 = "http://127.0.0.1:" + second.DataPlane.McpHttp.Port + "/mcp";
+                Check.True(await LearnedAsync(h.Servers[h.Servers.Count - 1], sessionA, false, ct).ConfigureAwait(false) == null, "without the shared store, the other replica does not know the session's route");
                 reply = await CallAsync(http, mcp2, adminA, sessionA, 70, "pepperx_object_read", "{\"container\":\"images\",\"key\":\"k1\"}", ct).ConfigureAwait(false);
                 Check.True(reply.Body.Contains(Base64("hello from tenant a"), StringComparison.Ordinal) || reply.Body.Contains("hello from tenant a", StringComparison.Ordinal), "the session works on the other replica: " + reply);
                 reply = await PostAsync(http, mcp2, With(adminB, sessionA), Request(71, "ping", null), ct).ConfigureAwait(false);
@@ -337,6 +339,58 @@ namespace Test.Shared.Suites.Warden
                 Check.Equal(404, reply.Status, "an ended session: " + reply);
 
                 Check.True(server.Authorization!.Denials > 0, "denials counted");
+            }
+        }
+
+        private static async Task SharedAffinityAsync(CancellationToken ct)
+        {
+            WardenHarnessOptions options = new WardenHarnessOptions();
+            options.NodeCount = 1;
+            options.S3 = false;
+            options.Websockets = false;
+            options.McpTcp = false;
+            options.Resp = false;
+            options.Configure = s => s.SharedState.Enabled = true;
+            await using (WardenHarness h = await WardenHarness.StartAsync(options, ct).ConfigureAwait(false))
+            {
+                HttpClient http = h.Http;
+                Check.NotNull(h.Server.SharedStore, "the shared store is on");
+                Check.NotNull(h.Server.DataPlane!.AffinityStore, "and backs learned affinity");
+                Tenant a = await h.TenantAsync("tenant-a", ct).ConfigureAwait(false);
+                Dictionary<string, string> adminA = await CredentialAsync(h, a.Id, "admin@a.example", BuiltInRoles.TenantAdmin, ct).ConfigureAwait(false);
+
+                // The second replica starts before the session exists, so it can only know the route from the store.
+                WardenSettings second = await h.StartReplicaAsync(ct).ConfigureAwait(false);
+                WardenServer replica = h.Servers[h.Servers.Count - 1];
+                string mcp1 = h.McpUrl;
+                string mcp2 = "http://127.0.0.1:" + second.DataPlane.McpHttp.Port + "/mcp";
+
+                string session = await InitializeAsync(http, mcp1, adminA, ct).ConfigureAwait(false);
+                string? learned = await LearnedAsync(replica, session, true, ct).ConfigureAwait(false);
+                Check.True(learned != null && learned.StartsWith(PepperX.Warden.Server.DataPlane.DataPlaneIds.McpHttpOrigin, StringComparison.Ordinal), "replica 2 sees the route replica 1 learned: " + learned);
+                Check.Equal(learned, await LearnedAsync(h.Server, session, true, ct).ConfigureAwait(false), "both replicas name the same node");
+
+                WardenRestReply reply = await PostAsync(http, mcp2, With(adminA, session), Request(2, "ping", null), ct).ConfigureAwait(false);
+                Check.Equal(200, reply.Status, "the session works through replica 2: " + reply);
+                reply = await PostAsync(http, mcp2, With(adminA, session), Notification("notifications/initialized"), ct).ConfigureAwait(false);
+                Check.Equal(202, reply.Status, "replica 2 forwards the session's notification: " + reply);
+                reply = await CallAsync(http, mcp2, adminA, session, 3, "pepperx_container_create", "{\"name\":\"images\"}", ct).ConfigureAwait(false);
+                Check.False(IsToolError(reply), "a tool call through replica 2: " + reply);
+                reply = await CallAsync(http, mcp1, adminA, session, 4, "pepperx_container_read", "{\"container\":\"images\"}", ct).ConfigureAwait(false);
+                Check.Equal("images", Structured(reply).GetProperty("Name").GetString(), "and back through replica 1: " + reply);
+            }
+        }
+
+        private static async Task<string?> LearnedAsync(WardenServer server, string session, bool expectRoute, CancellationToken ct)
+        {
+            Switchboard.Core.SwitchboardLearnedAffinity affinity = server.DataPlane!.Daemon!.LearnedAffinity;
+            DateTime deadline = DateTime.UtcNow.AddSeconds(5);
+            string? origin = null;
+            while (true)
+            {
+                origin = await affinity.LookupAsync(PepperX.Warden.Server.DataPlane.DataPlaneIds.McpHttpEndpoint, session, ct).ConfigureAwait(false);
+                if ((origin != null) == expectRoute || DateTime.UtcNow > deadline) return origin;
+                await Task.Delay(100, ct).ConfigureAwait(false);
             }
         }
 

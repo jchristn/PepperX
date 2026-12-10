@@ -343,6 +343,7 @@ namespace PepperX.Warden.Server
                 DataPlaneGate gate = new DataPlaneGate(new TokenApi(Authentication, _Resolver), _HealthRoutes);
                 gate.CorsOrigins = () => _Settings.Management.CorsOrigins;
                 SwitchboardHost host = new SwitchboardHost(_Settings, _Logging, gate);
+                if (SharedStore != null) host.AffinityStore = new SwitchboardStateStore(SharedStore);
                 host.RequestCompleted = summary => RequestHistory?.RecordRequestCompleted(summary, DataPlaneIds.ProtocolOf(summary.ListenerId));
                 host.TcpSessionCompleted = summary => RequestHistory?.RecordTcpSessionCompleted(summary, DataPlaneIds.ProtocolOf(summary.ListenerId));
                 if (S3Containers != null && Authorization != null && _Settings.DataPlane.S3.Enabled)
