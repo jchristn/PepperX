@@ -139,7 +139,7 @@
     "enabled": true,
     "captureDataPlaneBodies": false,
     "maxBodyBytes": 65536,
-    "retentionDays": 30,
+    "retentionDays": 60,
     "dataPlaneSampleRate": 1,
     "queueCapacity": 10000,
     "pruneIntervalMinutes": 60,
