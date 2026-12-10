@@ -313,6 +313,7 @@
       "OriginServers": [
         "warden-rest"
       ],
+      "PreserveHost": true,
       "LoadBalancing": "RoundRobin",
       "MaxRetries": 1,
       "MaxRequestBodySize": 0,
@@ -351,6 +352,7 @@
       "OriginServers": [
         "warden-s3"
       ],
+      "PreserveHost": true,
       "LoadBalancing": "RoundRobin",
       "MaxRetries": 1,
       "MaxRequestBodySize": 0,
@@ -374,6 +376,7 @@
       "OriginServers": [
         "warden-ws"
       ],
+      "PreserveHost": true,
       "LoadBalancing": "RoundRobin",
       "MaxRetries": 1
     },
@@ -402,6 +405,7 @@
       "OriginServers": [
         "warden-mcp"
       ],
+      "PreserveHost": true,
       "LoadBalancing": "RoundRobin",
       "MaxRetries": 1,
       "Affinity": {
@@ -445,6 +449,7 @@
       "OriginServers": [
         "warden-management"
       ],
+      "PreserveHost": true,
       "LoadBalancing": "RoundRobin",
       "MaxRetries": 1,
       "MaxRequestBodySize": 0,

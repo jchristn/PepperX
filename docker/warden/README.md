@@ -73,6 +73,9 @@ Built from `switchboard/sb.json` with these differences:
 - Origins point at the `warden` service (`ExpandAddresses`, one instance per replica). `warden-rest` checks
   `/v1.0/api/ready` every 2 seconds; every other Warden origin follows it (`HealthFrom`), so a replica that is
   not ready, or is draining, gets no traffic on any surface.
+- The endpoints in front of Warden (REST, S3, WebSockets, MCP over HTTP, and management) set
+  `PreserveHost`, so Warden sees the `Host` the client sent. S3 and REST signatures sign `Host`; without
+  it every signed request through the edge fails with a signature mismatch.
 - A `warden-management` listener on 9000 passes Warden's management API through; the edge's own management API
   moves to 9001.
 - The RESP and MCP over TCP endpoints send PROXY v2 (`"ProxyProtocol": "V2"`), so Warden sees each client's own
