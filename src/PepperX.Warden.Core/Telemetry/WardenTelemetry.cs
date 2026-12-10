@@ -124,7 +124,18 @@ namespace PepperX.Warden.Core.Telemetry
         private static readonly Counter<long> _AuthzRequests = Meter.CreateCounter<long>(AuthzRequestsTotal, null, "Authorization outcomes.");
         private static readonly Counter<long> _AuthzDenials = Meter.CreateCounter<long>(AuthzDenialsTotal, null, "Authorization denials.");
         private static readonly Counter<long> _Requests = Meter.CreateCounter<long>(RequestsTotal, null, "Requests by protocol and outcome.");
-        private static readonly Histogram<double> _StageDuration = Meter.CreateHistogram<double>(RequestDurationSeconds, "s", "Per-stage request duration.");
+        // Bucket boundaries in seconds, as PepperX's own duration histograms use. Without them the SDK's default boundaries
+        // (meant for milliseconds) put every stage in the 0 to 5 bucket, so every p95 read about 4.75 s. Inline, because
+        // static fields initialize in declaration order.
+        private static readonly Histogram<double> _StageDuration = Meter.CreateHistogram<double>(
+            RequestDurationSeconds,
+            "s",
+            "Per-stage request duration.",
+            tags: null,
+            advice: new InstrumentAdvice<double>
+            {
+                HistogramBucketBoundaries = new double[] { 0.0001, 0.00025, 0.0005, 0.001, 0.0025, 0.005, 0.01, 0.025, 0.05, 0.075, 0.1, 0.25, 0.5, 0.75, 1, 2.5, 5, 7.5, 10, 30, 60, 300 }
+            });
         private static readonly Counter<long> _RewriteErrors = Meter.CreateCounter<long>(RewriteErrorsTotal, null, "Name rewrite failures.");
         private static readonly Counter<long> _ReconcileFindings = Meter.CreateCounter<long>(ReconcileFindingsTotal, null, "Reconciler findings.");
         private static readonly Counter<long> _CacheEvents = Meter.CreateCounter<long>(CacheEventsTotal, null, "Cache hits, misses, and invalidations.");

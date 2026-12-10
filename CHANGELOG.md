@@ -325,6 +325,9 @@ These changed during development, before any release; they matter to anyone who 
 
 #### PepperX server
 
+- **Warden metrics.** `warden_request_duration_seconds` used the SDK's default bucket boundaries, which are meant for
+  milliseconds, so every stage landed in the 0 to 5 bucket and Grafana's stage latency p95 always read about 4.75 s. It
+  now advises second-scale buckets from 0.1 ms to 300 s.
 - **Analytics container filters.** A `containers` list that matches no existing container answered `400`; it now
   answers empty. The single `container` filter grouped by status code, client, or error kind answered counts from
   the whole node; it is now a `400`.

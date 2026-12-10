@@ -50,6 +50,7 @@ namespace Test.Shared.Suites.Warden
                     new TestCaseDescriptor("WardenAccounting", "QueueDrops", "A full queue drops and counts entries without blocking; started, it writes the rest", _ => QueueDropsAsync()),
                     new TestCaseDescriptor("WardenAccounting", "BodyPolicy", "Data-plane bodies are dropped by default, kept and truncated when enabled; sampling applies to the data plane only", _ => BodyPolicyAsync()),
                     new TestCaseDescriptor("WardenAccounting", "Telemetry", "Every W6.6 instrument exists under its exact name with snake_case labels; stage spans are named stage:X", _ => TelemetryAsync()),
+                    new TestCaseDescriptor("WardenAccounting", "StageBuckets", "warden_request_duration_seconds advises second-scale buckets, not the SDK's millisecond defaults", _ => StageBucketsAsync()),
                     new TestCaseDescriptor("WardenAccounting", "OtlpLogs", "EnableLogs wires a logger provider into the OTLP pipeline and forwards log lines at or above the minimum severity", _ => OtlpLogsAsync()),
                     new TestCaseDescriptor("WardenAccounting", "Routes", p + ": request history routes scope by tenant, page, summarize, and delete", _ => RoutesAsync()),
                     new TestCaseDescriptor("WardenAccounting", "RoutesDisabled", p + ": with recording off the routes answer empty pages and zero-filled summaries", _ => RoutesDisabledAsync()),
@@ -57,6 +58,28 @@ namespace Test.Shared.Suites.Warden
                     new TestCaseDescriptor("WardenAccounting", "DataPlaneProbes", "REST data-plane probes are not recorded unless CaptureHealthChecks is set; the same path on another port is", _ => DataPlaneProbesAsync()),
                     new TestCaseDescriptor("WardenAccounting", "ManagementCapture", p + ": the management server records its requests through PostRouting, redacted, without health probes on either port", _ => ManagementCaptureAsync())
                 });
+        }
+
+        private static Task StageBucketsAsync()
+        {
+            System.Diagnostics.Metrics.Histogram<double>? found = null;
+            using (System.Diagnostics.Metrics.MeterListener listener = new System.Diagnostics.Metrics.MeterListener())
+            {
+                listener.InstrumentPublished = (instrument, l) =>
+                {
+                    if (instrument.Name == WardenTelemetry.RequestDurationSeconds) found = instrument as System.Diagnostics.Metrics.Histogram<double>;
+                };
+                WardenTelemetry.RecordStage(ProtocolEnum.Rest, RequestStageEnum.Authenticate, 0.001);
+                listener.Start();
+            }
+
+            Check.True(found != null, "the stage histogram is published as a double histogram");
+            Check.Equal("s", found!.Unit, "unit");
+            IReadOnlyList<double>? bounds = found.Advice?.HistogramBucketBoundaries;
+            Check.True(bounds != null && bounds.Count > 0, "bucket advice");
+            Check.True(bounds![0] <= 0.001, "resolves a millisecond (first bound " + bounds[0] + ")");
+            Check.True(System.Linq.Enumerable.Contains(bounds, 1.0) && System.Linq.Enumerable.Contains(bounds, 10.0), "1 s and 10 s bounds");
+            return Task.CompletedTask;
         }
 
         private static Task RedactionAsync()
