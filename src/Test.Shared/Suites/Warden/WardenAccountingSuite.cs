@@ -404,8 +404,9 @@ namespace Test.Shared.Suites.Warden
             {
                 WardenSettings settings = new WardenSettings();
                 settings.Management.Port = WardenTestPorts.Free();
+                WardenTestPorts.UseFreeDataPlanePorts(settings);
                 settings.Backend.NodeHostname = "127.0.0.1";
-                settings.Backend.RestPort = node.Port;
+                WardenTestPorts.UseNodeForEveryBackend(settings, node.Port);
                 settings.Backend.HealthCheckTimeoutMs = 500;
                 settings.Shutdown.ReadinessGraceMs = 0;
                 settings.Auth.TokenEncryptionKey = KeyMaterial.Generate();
