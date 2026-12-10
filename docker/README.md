@@ -492,7 +492,9 @@ docker compose -f compose.warden.yaml up -d --scale warden=3 --scale node=3
   stop signal, so the edge moves traffic away before the replica stops. Compose's healthcheck uses the
   same URL. Losing the shared state container only marks the check `degraded`; the replica stays ready.
 - **Restarting a replica** (`docker restart pepperx-warden-warden-1`) drops only what it was serving at
-  that moment; the edge already sends new requests to the other replica. `warden/rolling-restart.sh`
+  that moment; the edge already sends new requests to the other replica. The service's `stop_grace_period` (45 s)
+  covers the readiness grace and the session drain, so `docker stop` does not kill a replica the edge
+  still routes to. `warden/rolling-restart.sh`
   restarts every node (drained through Warden's `/v1.0/proxy/nodes/{address}/drain`) and then every
   replica (drained on the edge), one at a time; `--dry-run` shows the steps first
   ([warden/README.md](warden/README.md#rolling-restartsh)).

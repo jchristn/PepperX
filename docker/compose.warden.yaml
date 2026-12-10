@@ -109,6 +109,11 @@ services:
   warden:
     image: ${WARDEN_IMAGE:-jchristn77/pepperx-warden}:${WARDEN_VERSION:-v0.2.0}
     restart: unless-stopped
+    # A stopping replica reports not ready for shutdown.readinessGraceMs (5 s), so the edge moves traffic
+    # away, then gives open sessions shutdown.drainTimeoutMs (30 s). Without a grace period of its own the
+    # container is killed first (docker stop's default here killed it after 3 s, while the edge still sent it
+    # requests), so it is set to cover both with room to spare.
+    stop_grace_period: 45s
     deploy:
       replicas: ${WARDEN_REPLICAS:-2}
     depends_on:
