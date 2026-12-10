@@ -85,12 +85,10 @@ if [ "$WARDEN" -eq 1 ]; then
   fi
 
   if [ "$SEED" -eq 1 ]; then
-    # TODO(W17.6): seed through Warden's management API once it exists (W15):
-    #   python3 "${SCRIPT_DIR}/seed_warden.py" "http://127.0.0.1:${MANAGEMENT}" "http://127.0.0.1:${REST}"
-    # with tenants acme and globex, their users and credentials, and sample traffic, writing the
-    # credentials to docker/warden/seed/credentials.local.json. Until then the stack is left empty.
-    echo "==> Seeding skipped: seeding the Warden stack needs Warden's management API (WARDEN_PLAN.md W15, W17.6)."
-    echo "    The stack is empty. Pass --empty to skip this notice."
+    # Tenants acme and globex, their users, credentials, and containers, and sample traffic, through
+    # Warden's management API and REST data port. Credentials go to docker/warden/seed/credentials.local.json.
+    echo "==> Seeding through Warden"
+    python3 "${SCRIPT_DIR}/seed_warden.py" "http://127.0.0.1:${MANAGEMENT}" "http://127.0.0.1:${REST}"
   fi
 
   echo

@@ -324,9 +324,8 @@ has no authentication: `compose.yaml` and `compose.memory.yaml` keep working exa
 ships as container images and compose files only; there are no native installers.
 
 > **Not released yet.** All six data planes and the management API work, and the stack starts and
-> reports ready. The **Warden dashboard** (W16) works but is still being finished, and **seeding**
-> (W17.6), `smoke.py --warden` (W17.8), and the failover drills (W14.7) are not built yet. See
-> `WARDEN_PLAN.md`.
+> reports ready. The **Warden dashboard** (W16) works but is still being finished, and
+> `smoke.py --warden` (W17.8) and the failover drills (W14.7) are not built yet. See `WARDEN_PLAN.md`.
 
 ```bash
 cd docker
@@ -420,7 +419,8 @@ else.
 | Warden administrator API key | `x-api-key: <key>` on the management API (`http://127.0.0.1:9000`); acts as a system administrator | `pepperx-warden-dev-admin-key-not-for-production` | `WARDEN_ADMIN_API_KEY` in `.env` (empty for none) |
 | Warden token key | Encrypts and signs every bearer token; shared by every replica | base64 of `dev-token-key-not-for-production` | `WARDEN_TOKEN_KEY` (`openssl rand -base64 32`). Changing it signs everyone out |
 | Warden secret key | Encrypts stored credential secrets | base64 of `dev-secretkey-not-for-production` | `WARDEN_SECRET_KEY`. Stored secrets need the old key: rotate, do not just replace |
-| Tenants, users, and credentials | Sign-in and data-plane requests | none: seeding (W17.6) is not built yet | Through the management API or the Warden dashboard |
+| Seeded users (`factory/reset.sh --warden`) | Sign-in: `admin@`, `editor@`, `viewer@acme.example` and `@globex.example` | `acme-password-not-for-production`, `globex-password-not-for-production` | Through the management API or the Warden dashboard, or `--empty` to seed nothing |
+| Seeded credentials | `x-access-key` and `x-secret-key`, S3, RESP `AUTH` | generated at seeding, in `warden/seed/credentials.local.json` (git-ignored) | Rotate through the management API; re-running `factory/seed_warden.py` keeps working secrets in the file |
 | PostgreSQL, Warden database | `docker exec -it pepperx-warden-postgres psql -U warden -d warden` | `warden` / `warden` | `warden/postgres-init/10-warden.sql` and `warden/warden.json` (`database`) |
 | PostgreSQL, PepperX database | `docker exec -it pepperx-warden-postgres psql -U pepperx` | `pepperx` / `pepperx` | `compose.warden.yaml` (`POSTGRES_*`) and `warden/node.json` (`Database`) |
 | PostgreSQL, edge database | `docker exec -it pepperx-warden-postgres psql -U edge -d edge` | `edge` / `edge` | `warden/postgres-init/10-warden.sql` and `warden/edge/sb.json` (`Database`) |
@@ -472,8 +472,12 @@ docker compose -f compose.warden.yaml up -d --scale warden=3 --scale node=3
   replica (drained on the edge), one at a time; `--dry-run` shows the steps first
   ([warden/README.md](warden/README.md#rolling-restartsh)).
 - **Factory reset.** `factory/reset.sh --warden` (or `reset.bat --warden`) removes every volume, starts
-  the stack, and waits for readiness through the edge. Seeding tenants, users, and credentials (W17.6)
-  is not built yet, so for now the stack is left empty; pass `--empty` to skip the notice.
+  the stack, waits for readiness through the edge, and seeds it with `factory/seed_warden.py`: tenants
+  `acme` and `globex`, each with a tenant administrator, an editor, and a viewer, a seeding credential, a
+  CI credential (`Editor` on the `builds` container), a monitoring credential (`Viewer`), a custom role,
+  the containers `reports`, `builds`, and `assets` with different data in each tenant, and some traffic.
+  The credentials are printed once and written to `warden/seed/credentials.local.json`. The seed is safe
+  to run again on its own (`python3 factory/seed_warden.py`); `--empty` skips it.
 - **Observability.** With the `telemetry` profile, Grafana (http://127.0.0.1:3001) has a
   `PepperX.Warden` folder (Overview, Authentication, Authorization, Protocols, Backend, High
   availability), the `PepperX` folder for the nodes, and the `Switchboard` folders for the edge.
