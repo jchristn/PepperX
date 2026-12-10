@@ -1,11 +1,12 @@
 /**
  * Warden dashboard visual QA against a live Warden (W16.11): signs in through the login page, visits every page at
  * 1280, 768, and 390 px in the light and dark themes, and opens the D18 dialogs (tenant delete refused, tenant nuke,
- * user form and nuke). It fails on a console error, an uncaught page error, a raw i18n key on screen, or a page wider
+ * user form and nuke) and the Proxy page's node details and drain confirmation. It fails on a console error, an uncaught page error, a raw i18n key on screen, or a page wider
  * than the viewport, and writes one screenshot per page, width, and theme.
  *
  * Nothing is mocked except `config.json`, which points the app at the servers below. Destructive dialogs are opened
- * and cancelled, never confirmed.
+ * and cancelled, never confirmed, except the node drain when `WARDEN_QA_DRAIN=1`: then the first node is drained
+ * through the page, the draining state is captured, and the node is resumed through the page.
  *
  *   npm install --no-save playwright
  *   npx vite --host 127.0.0.1 --port 3010 --strictPort &
@@ -20,6 +21,7 @@
  * | `WARDEN_TENANT` | the first non-protected tenant | Tenant to switch into for tenant pages |
  * | `WARDEN_QA_OUT` | `qa-output-live` | Screenshot directory |
  * | `WARDEN_QA_WIDTHS`, `WARDEN_QA_THEMES` | `1280,768,390`, `light,dark` | A subset, for a quick pass |
+ * | `WARDEN_QA_DRAIN` | off | `1` drains the first node through the Proxy page and resumes it (use a node nobody else needs) |
  * | `WARDEN_QA_CORS_SHIM` | off | `1` papers over two server CORS defects (see HANDOFF.md) so the pages behind them can be checked: adds `Access-Control-Allow-Origin` to data plane answers Warden builds itself, and collapses the doubled header on the management `/openapi.json`. Off, the run reports them |
  */
 
@@ -42,8 +44,7 @@ const PAGES = [
   'explorer', 'proxy', 'settings', 'server',
 ];
 
-/** Routes the server does not register yet (W14); their 404s are expected. */
-const EXPECTED_MISSING = /\/v1\.0\/proxy\//;
+const DRAIN = process.env.WARDEN_QA_DRAIN === '1';
 
 async function firstTenant() {
   if (process.env.WARDEN_TENANT) return { id: process.env.WARDEN_TENANT };
@@ -129,6 +130,55 @@ async function dialogs(page, prefix, tenant, failures) {
   }
 }
 
+/**
+ * The Proxy page (W14.5): the first node's details and its drain confirmation, cancelled; with `WARDEN_QA_DRAIN=1`,
+ * the drain confirmed, the draining state captured, and the node resumed. Returns the number of screenshots.
+ */
+async function proxy(page, prefix, failures) {
+  await page.goto(`${APP}/dashboard/proxy`);
+  await settle(page);
+  const details = page.getByRole('button', { name: /^Details for / }).first();
+  if (!(await details.count())) {
+    failures.push(`${prefix}: the Proxy page lists no nodes`);
+    return 0;
+  }
+  if (!(await page.getByText(/are for the replica that answered/).count())) failures.push(`${prefix}: the Proxy page does not name the replica that answered`);
+  await details.scrollIntoViewIfNeeded();
+  await details.click();
+  await page.getByRole('dialog').waitFor();
+  await check(page, `${prefix}/proxy-details`, failures);
+  await shot(page, `${prefix}-dialog-proxy-details`);
+  await page.keyboard.press('Escape');
+
+  const drain = page.getByRole('button', { name: /^Drain / }).first();
+  if (!(await drain.count())) {
+    failures.push(`${prefix}: no node offers Drain (is one already draining?)`);
+    return 1;
+  }
+  await drain.scrollIntoViewIfNeeded();
+  await drain.click();
+  await page.getByRole('dialog').getByText('Drain node?').waitFor();
+  await check(page, `${prefix}/proxy-drain`, failures);
+  await shot(page, `${prefix}-dialog-proxy-drain`);
+  if (!DRAIN) {
+    await page.getByRole('dialog').getByRole('button', { name: 'Cancel' }).click();
+    return 2;
+  }
+  await page.getByRole('dialog').getByRole('button', { name: 'Drain' }).click();
+  await page.getByText(/ is draining\.$/).waitFor({ timeout: 5000 }).catch(() => failures.push(`${prefix}: no drain toast`));
+  const resume = page.getByRole('button', { name: /^Resume / }).first();
+  await resume.waitFor({ timeout: 5000 }).catch(() => failures.push(`${prefix}: the drained node offers no Resume`));
+  await page.waitForTimeout(300);
+  await check(page, `${prefix}/proxy-draining`, failures);
+  await shot(page, `${prefix}-proxy-draining`);
+  await resume.scrollIntoViewIfNeeded();
+  await resume.click();
+  await page.getByRole('dialog').getByRole('button', { name: 'Resume' }).click();
+  await page.getByText(/ is back in rotation\.$/).waitFor({ timeout: 5000 }).catch(() => failures.push(`${prefix}: no resume toast`));
+  await page.getByRole('button', { name: /^Drain / }).first().waitFor({ timeout: 5000 }).catch(() => failures.push(`${prefix}: the node did not return to rotation`));
+  return 3;
+}
+
 /** The tour (W16.10): started from Home, its card and highlighted target checked on the first two steps. */
 async function tour(page, prefix, failures) {
   await page.goto(`${APP}/dashboard/home`);
@@ -206,8 +256,9 @@ async function run() {
       screenshots += 4;
       await tour(page, prefix, failures);
       screenshots += 2;
+      screenshots += await proxy(page, prefix, failures);
 
-      const unexpected = problems.filter((problem) => !(/404 \(Not Found\)|Failed to load resource/.test(problem) || EXPECTED_MISSING.test(problem)));
+      const unexpected = problems.filter((problem) => !/404 \(Not Found\)|Failed to load resource/.test(problem));
       failures.push(...unexpected.map((problem) => `${prefix}: ${problem}`));
       await context.close();
     }
@@ -218,7 +269,7 @@ async function run() {
     console.error(`Live QA failed (${failures.length}):\n${failures.map((line) => `  ${line}`).join('\n')}`);
     process.exit(1);
   }
-  console.log(`Live QA passed: ${PAGES.length} pages and the D18 dialogs at ${WIDTHS.join(', ')} px in ${THEMES.join(' and ')}; ${screenshots} screenshots in ${OUT}.`);
+  console.log(`Live QA passed: ${PAGES.length} pages, the D18 dialogs, and the Proxy dialogs${DRAIN ? ' (with a drain and resume)' : ''} at ${WIDTHS.join(', ')} px in ${THEMES.join(' and ')}; ${screenshots} screenshots in ${OUT}.`);
 }
 
 run().catch((error) => {

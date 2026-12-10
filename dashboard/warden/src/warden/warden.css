@@ -446,3 +446,25 @@ a.button-primary:hover {
     bottom: var(--spacing-md);
   }
 }
+
+/* Proxy page: a date over its relative form in one cell, and row actions that stay on one line. */
+.warden-stack-cell {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  white-space: nowrap;
+}
+
+.warden-nowrap {
+  flex-wrap: nowrap;
+  white-space: nowrap;
+}
+
+.warden-small {
+  font-size: var(--font-size-xs);
+}
+
+.warden-node-cell {
+  gap: var(--spacing-xs);
+  align-items: flex-start;
+}

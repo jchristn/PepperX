@@ -14,7 +14,7 @@ local PepperX node.
 | W16.4 Shell | Live: grouped sidebar filtered by role; topbar with server and health, tenant switcher (system administrators), principal, role badge, language, theme, repository link, sign out. Fits 390 px. |
 | W16.5 Required pages | Live: Home, Request history, API Explorer, Server, Settings. |
 | W16.6 Data pages | Live through the data plane: Containers, Container detail (objects), Objects, Uploads, Search, Query. Later: Backups, Clients, Analytics, Capacity, Node settings (see "Missing backend capabilities"). |
-| W16.7 Administration pages | Live: Tenants (delete refused explained, nuke), Accounts, Administrators, Users (admin flag rules, nuke), Credentials (one-time secret, rotate), Container registry (adopt, release, RESP index, findings, reconcile), Roles (clone with a name), Permissions, Role permissions, Assignments, Effective permissions, Sessions, Audit (tenant and system scope, delete, prune). Skeleton: Proxy (W14 routes are not registered; the page says so). |
+| W16.7 Administration pages | Live: Tenants (delete refused explained, nuke), Accounts, Administrators, Users (admin flag rules, nuke), Credentials (one-time secret, rotate), Container registry (adopt, release, RESP index, findings, reconcile), Roles (clone with a name), Permissions, Role permissions, Assignments, Effective permissions, Sessions, Audit (tenant and system scope, delete, prune), Proxy (nodes and replicas, drain and resume with confirmation, drain deadline, in-flight counts for the replica that answered). |
 | W16.8 Table rules | Done in `ResourcePage`: server paging with the pager above, search and per-page filters, sort through `ordering`, column selector (saved per table), row menu (View, Edit, View JSON, Duplicate, Delete, plus page actions), row click opens Edit or View, `+ Add` forms, custom confirm dialogs (no browser dialogs). Gating uses `whoami`; the server still decides. |
 | W16.9 i18n | Done: six locales (1965 keys), missing, orphan, drift, encoding, and hard-coded string checks; pseudo-locales in development. |
 | W16.10 Setup wizard and tour | Live: `/dashboard/setup` (tenant, first user, credential with one-time secret, first container through the data plane; skip, back, run again) and a tour started from Home or the setup page. |
@@ -37,11 +37,30 @@ older smoke script `qa/warden-smoke.mjs`.
 
 ## Reconciled management contract
 
-Every path lives in `WARDEN_ROUTES` in `src/warden/api/wardenApi.js`: 118 routes. 114 are confirmed against the
-server's `/openapi.json` (115 operations; only `GET /swagger` is unused). The four W14 proxy routes stay
-`assumed: true` (`ASSUMED_ROUTE_IDS`) and answer 404 "No route matches" today, which the Proxy page shows as "not
-available on this server". `src/warden/__tests__/fixtures/management-routes.json` is the server's route list; a test
-fails if a confirmed route is missing from it or an assumed one appears in it.
+Every path lives in `WARDEN_ROUTES` in `src/warden/api/wardenApi.js`: 118 routes, all confirmed against the server's
+`/openapi.json` (119 operations; only `GET /swagger` is unused). No route is `assumed: true` any more
+(`ASSUMED_ROUTE_IDS` is empty): the four W14.5 proxy routes were confirmed on 2026-12-09.
+`src/warden/__tests__/fixtures/management-routes.json` is the server's route list, regenerated from that live
+`/openapi.json`; a test fails if a confirmed route is missing from it or an assumed one appears in it.
+
+### Proxy (W14.5)
+
+- `GET /v1.0/proxy/nodes` and `GET /v1.0/proxy/instances` answer the standard paged `EnumerationResult`
+  (`objects`, `totalRecords`, ...). `WardenApi.proxyNodes()` and `proxyInstances()` read every page (`listAll`).
+- `ProxyNode`: `id` (the address; the drain routes take it or an instance name such as `node-rest@10.0.0.7`),
+  `hostname`, `port`, `present`, `healthy`, `draining`, `drainRequested`, `drainStartedUtc`, `drainDeadlineUtc`,
+  `lastCheckUtc`, `lastError`, `inFlightRequests`, `tcpConnections`, `webSocketConnections`, `idle`, `surfaces`,
+  `reportedBy`. Null fields are left out of the JSON. Health and drain state are shared through the database; the
+  counts are the answering replica's own, so the page names that replica in a banner.
+- `WardenInstance`: `id`, `hostname`, `self`, `alive`, `draining` (the replica is shutting down, not a node drain),
+  `startedUtc`, `lastHeartbeatUtc`, `expiresUtc`, `leases`, and `version` only for the replica that answered.
+- Only system administrators: a tenant administrator gets 403 `AuthorizationDenied` ("system administrators only"),
+  checked live. The sidebar hides the page from everyone else; the page shows the 403 as "not allowed".
+- Drain of an unknown address answers 404 `NotFound` ("No node x is known to this replica."); without a running
+  data plane, drain and undrain answer 503 `DataPlaneUnavailable`. The page shows the server's message in a toast.
+- `docs/WARDEN_REST_API.md` on this branch still lists the proxy routes under "Not in this version"; the dashboard
+  follows `ProxyRoutes.cs`, `ProxyControl.cs`, the response models, and the live server. The doc needs its proxy
+  section.
 
 ### What changed in the reconciliation
 
@@ -103,6 +122,8 @@ and otherwise renders the PepperX view with that client.
   show `-`. A tenant-scoped usage route on Warden would fill them.
 - The CLAUDE.md rule from Q5 (mirror every `dashboard/` change or log it in `PARITY.md`) needs the owner.
 - Compose wiring (W17.1) for the dashboard image.
+- The topbar at 768 px: the language selector overlaps the server URL and the tenant switcher on every page (seen in
+  the 2026-12-09 Proxy QA screenshots; not changed by that pass).
 - Fixed: the tenant switcher listed only the first 100 tenants. It now pages through all of them (`listAll` in
   `src/warden/api/enumeration.js`, advancing by the records received, up to 50000).
 
@@ -113,7 +134,7 @@ Run on 2026-12-09 in `dashboard/warden/`:
 - `npm test`: 12 files, 294 tests pass, including the route table against the server's route list, the D18 dialogs
   and admin flag rules (`admin.test.jsx`), the data plane client (`dataPlane.test.js`), and the setup wizard and
   tour (`setup.test.jsx`).
-- `npm run lint`: clean. `npm run i18n:check`: 1965 keys, nothing missing, orphaned, drifted, or badly encoded.
+- `npm run lint`: clean. `npm run i18n:check`: 1965 keys (2001 after the Proxy pass), nothing missing, orphaned, drifted, or badly encoded.
 - `npm run build`: succeeds (Vite warns that the locales chunk is over 500 kB, as in the PepperX dashboard).
 - Live: a Warden built from this branch (management and REST data plane on local ports) in front of a PepperX node in
   Memory mode, no Docker. `qa/warden-live.mjs` signed in as a system administrator and visited 25 pages, the D18
@@ -124,3 +145,18 @@ Run on 2026-12-09 in `dashboard/warden/`:
   fit a phone, and nuke confirmations that showed the value to type uppercased.
 - The setup wizard was run end to end against the live servers: new tenant, user, credential (secret shown once),
   and a container created through the data plane, then opened.
+
+### Proxy pass (2026-12-09)
+
+- `npm test`: 14 files, 318 tests pass, including `proxy.test.jsx` (node state, the replica banner, deadline, drain
+  and resume behind a confirmation, cancel without a call, a vanished node, 403, tenant administrators kept out) and
+  the proxy client tests in `api.test.js` (every page read, node IDs encoded, `node-rest@...` accepted).
+- `npm run lint` clean; `npm run i18n:check` 2001 keys, clean; `npm run build` succeeds.
+- Live, no Docker: a PepperX node in Memory mode and a Warden built from this branch (`PepperX.Warden.dll`, SQLite,
+  management, data plane, and node on free 127.0.0.1 ports, bootstrap administrator from `data/bootstrap-admin.txt`).
+  Checked with curl first: both lists paged, drain by `node-rest@127.0.0.1` and undrain by address, 404 for an
+  unknown node, 403 for a tenant administrator. Then `WARDEN_QA_DRAIN=1 node qa/warden-live.mjs` at 1280, 768, and
+  390 px in light and dark: 25 pages, the D18 dialogs, the node details and drain dialogs, and a real drain and
+  resume through the page, 204 screenshots, no failures, no CORS shim. The review moved Drain and Resume into the
+  node cell so they stay visible when the table scrolls on a phone, folded the last check and heartbeat expiry into
+  cells, and joined the refresh note to the replica banner.

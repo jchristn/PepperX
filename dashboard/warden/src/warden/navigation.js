@@ -1,7 +1,7 @@
 /**
  * The Warden navigation, one table for the sidebar, the router, and page titles (ROUTES.md).
  *
- * `requires` gates visibility (see `auth/access.js`). `status` is `built`, `skeleton` (the backing routes are assumed: the W14 proxy routes), or
+ * `requires` gates visibility (see `auth/access.js`). `status` is `built`, `skeleton` (the backing routes are assumed; none now), or
  * `later` (the item in `planItem` delivers it; the route opens a page that says so).
  */
 
@@ -100,7 +100,7 @@ export const NAV_GROUPS = [
   {
     id: 'system',
     items: [
-      { id: 'proxy', path: 'proxy', Icon: ProxyIcon, requires: GLOBAL_ADMIN, status: 'skeleton', planItem: 'W14' },
+      { id: 'proxy', path: 'proxy', Icon: ProxyIcon, requires: GLOBAL_ADMIN, status: 'built' },
       { id: 'settings', path: 'settings', Icon: SettingsIcon, requires: GLOBAL_ADMIN, status: 'built' },
       { id: 'nodeSettings', path: 'node-settings', Icon: SettingsIcon, requires: GLOBAL_ADMIN, status: 'later', planItem: 'W16.6' },
       { id: 'server', path: 'server', Icon: ServerIcon, requires: 'any', status: 'built' },
