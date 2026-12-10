@@ -2,8 +2,10 @@ namespace PepperX.Warden.Server.DataPlane
 {
     using System;
     using System.Collections.Generic;
+    using System.Security.Cryptography.X509Certificates;
     using PepperX.Warden.Server.DataPlane.Mcp;
     using PepperX.Warden.Server.DataPlane.Rest;
+    using PepperX.Warden.Server.Security;
     using PepperX.Warden.Server.Settings;
     using Switchboard.Core;
     using Switchboard.Core.Policies;
@@ -23,8 +25,10 @@ namespace PepperX.Warden.Server.DataPlane
         /// (management API, request and TCP history, management history, analytics).
         /// </summary>
         /// <param name="warden">Warden settings.</param>
+        /// <param name="certificates">Listener certificates; an HTTP listener with <c>Ssl</c> serves its certificate from
+        /// here. Null leaves the certificates unset (settings inspection in tests).</param>
         /// <returns>Switchboard settings.</returns>
-        public static SwitchboardSettings Settings(WardenSettings warden)
+        public static SwitchboardSettings Settings(WardenSettings warden, ListenerCertificates? certificates = null)
         {
             ArgumentNullException.ThrowIfNull(warden);
             SwitchboardSettings settings = new SwitchboardSettings();
@@ -33,10 +37,10 @@ namespace PepperX.Warden.Server.DataPlane
             settings.TcpEndpoints = new List<TcpEndpoint>();
 
             List<string> trusted = new List<string>();
-            AddHttp(settings, trusted, DataPlaneIds.RestListener, warden.DataPlane.Rest);
-            AddHttp(settings, trusted, DataPlaneIds.S3Listener, warden.DataPlane.S3);
-            AddHttp(settings, trusted, DataPlaneIds.WebsocketListener, warden.DataPlane.Websockets);
-            AddHttp(settings, trusted, DataPlaneIds.McpHttpListener, warden.DataPlane.McpHttp);
+            AddHttp(settings, trusted, DataPlaneIds.RestListener, warden.DataPlane.Rest, certificates);
+            AddHttp(settings, trusted, DataPlaneIds.S3Listener, warden.DataPlane.S3, certificates);
+            AddHttp(settings, trusted, DataPlaneIds.WebsocketListener, warden.DataPlane.Websockets, certificates);
+            AddHttp(settings, trusted, DataPlaneIds.McpHttpListener, warden.DataPlane.McpHttp, certificates);
             AddTcp(settings, DataPlaneIds.McpTcpListener, warden.DataPlane.McpTcp);
             AddTcp(settings, DataPlaneIds.RespListener, warden.DataPlane.Resp);
             settings.Forwarding.TrustedProxies = trusted;
@@ -157,10 +161,13 @@ namespace PepperX.Warden.Server.DataPlane
             return d.Rest.Enabled || d.S3.Enabled || d.Websockets.Enabled || d.McpHttp.Enabled || d.McpTcp.Enabled || d.Resp.Enabled;
         }
 
-        private static void AddHttp(SwitchboardSettings settings, List<string> trusted, string id, ListenerSettings listener)
+        private static void AddHttp(SwitchboardSettings settings, List<string> trusted, string id, ListenerSettings listener, ListenerCertificates? certificates)
         {
             if (!listener.Enabled) return;
-            settings.Listeners.Http.Add(new HttpListenerSettings(id, listener.Hostname, listener.Port, listener.Ssl));
+            HttpListenerSettings http = new HttpListenerSettings(id, listener.Hostname, listener.Port, listener.Ssl);
+            X509Certificate2? certificate = certificates?.Listener(id);
+            if (listener.Ssl && certificate != null) http.Ssl.SslCertificate = certificate;
+            settings.Listeners.Http.Add(http);
             foreach (string proxy in listener.TrustedProxies)
             {
                 if (!trusted.Contains(proxy)) trusted.Add(proxy);

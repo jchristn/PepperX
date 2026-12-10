@@ -5,6 +5,8 @@ namespace PepperX.Warden.Server.DataPlane.McpTcp
     using System.Diagnostics;
     using System.Globalization;
     using System.IO;
+    using System.Net.Security;
+    using System.Security.Cryptography.X509Certificates;
     using System.Text.Encodings.Web;
     using System.Text.Json;
     using System.Text.Json.Nodes;
@@ -64,6 +66,8 @@ namespace PepperX.Warden.Server.DataPlane.McpTcp
 
         private readonly McpTcpSessionHandlerFactory _Owner;
         private readonly TcpSessionContext _Session;
+        private Stream _Client;
+        private SslStream? _Tls = null;
         private readonly string _ConnectionTag;
         private readonly object _Lock = new object();
         private readonly Dictionary<string, McpRequestState> _Pending = new Dictionary<string, McpRequestState>(StringComparer.Ordinal);
@@ -90,6 +94,9 @@ namespace PepperX.Warden.Server.DataPlane.McpTcp
             _Owner = owner;
             _Session = session;
             _ConnectionTag = "mcp-tcp-" + session.ConnectionId.ToString("N");
+
+            // With TLS, nothing reaches the client until the handshake is done.
+            _Client = owner.Options.Certificate != null ? Stream.Null : session.ClientStream;
         }
 
         /// <inheritdoc />
@@ -111,6 +118,13 @@ namespace PepperX.Warden.Server.DataPlane.McpTcp
 
             try
             {
+                X509Certificate2? certificate = _Owner.Options.Certificate;
+                if (certificate != null)
+                {
+                    _Tls = await TcpTls.AuthenticateAsync(_Session.ClientStream, certificate, _Owner.Options.TlsHandshakeTimeoutMs, closing.Token).ConfigureAwait(false);
+                    _Client = _Tls;
+                }
+
                 await ClientLoopAsync(closing.Token).ConfigureAwait(false);
             }
             catch (OperationCanceledException)
@@ -136,6 +150,17 @@ namespace PepperX.Warden.Server.DataPlane.McpTcp
                 await DetachNodeAsync().ConfigureAwait(false);
                 WardenTelemetry.ConnectionClosed(ProtocolEnum.McpTcp);
                 closing.Dispose();
+                SslStream? tls = _Tls;
+                if (tls != null)
+                {
+                    try
+                    {
+                        await tls.DisposeAsync().ConfigureAwait(false);
+                    }
+                    catch (Exception)
+                    {
+                    }
+                }
             }
         }
 
@@ -160,7 +185,7 @@ namespace PepperX.Warden.Server.DataPlane.McpTcp
 
         private async Task ClientLoopAsync(CancellationToken token)
         {
-            McpTcpFrameReader reader = new McpTcpFrameReader(_Session.ClientStream, McpTcpFramingEnum.Unknown, _Owner.Options.MaxMessageBytes);
+            McpTcpFrameReader reader = new McpTcpFrameReader(_Client, McpTcpFramingEnum.Unknown, _Owner.Options.MaxMessageBytes);
             while (true)
             {
                 byte[]? body;
@@ -723,8 +748,8 @@ namespace PepperX.Warden.Server.DataPlane.McpTcp
             await _ClientWriteGate.WaitAsync(token).ConfigureAwait(false);
             try
             {
-                await _Session.ClientStream.WriteAsync(frame, token).ConfigureAwait(false);
-                await _Session.ClientStream.FlushAsync(token).ConfigureAwait(false);
+                await _Client.WriteAsync(frame, token).ConfigureAwait(false);
+                await _Client.FlushAsync(token).ConfigureAwait(false);
             }
             finally
             {

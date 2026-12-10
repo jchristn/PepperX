@@ -7,6 +7,7 @@ namespace PepperX.Warden.Server.DataPlane
     using System.Threading.Tasks;
     using PepperX.Warden.Core.Responses;
     using PepperX.Warden.Core.Services;
+    using PepperX.Warden.Server.Security;
     using PepperX.Warden.Server.Settings;
     using Switchboard.Core;
     using Switchboard.Core.Models;
@@ -71,6 +72,12 @@ namespace PepperX.Warden.Server.DataPlane
         /// here.
         /// </summary>
         public ISharedStateStore? AffinityStore { get; set; } = null;
+
+        /// <summary>
+        /// The listener certificates (HTTP listeners with <c>Ssl</c> serve theirs), or null when no listener uses TLS.
+        /// Read at <see cref="StartAsync"/>; owned and disposed by the caller.
+        /// </summary>
+        public ListenerCertificates? Certificates { get; set; } = null;
 
         private const string _Header = "[SwitchboardHost] ";
         private WardenSettings _Settings;
@@ -140,7 +147,7 @@ namespace PepperX.Warden.Server.DataPlane
             options.PersistGeneratedSecrets = false;
             options.SettingsFilePath = null;
             options.LearnedAffinityStore = AffinityStore;
-            SwitchboardDaemon daemon = new SwitchboardDaemon(SwitchboardSettingsBuilder.Settings(_Settings), options);
+            SwitchboardDaemon daemon = new SwitchboardDaemon(SwitchboardSettingsBuilder.Settings(_Settings, Certificates), options);
             try
             {
                 daemon.Callbacks = BuildCallbacks();
@@ -314,6 +321,10 @@ namespace PepperX.Warden.Server.DataPlane
             if (!String.Equals(a.Hostname, b.Hostname, StringComparison.OrdinalIgnoreCase)) changes.Add(prefix + ".Hostname");
             if (a.Port != b.Port) changes.Add(prefix + ".Port");
             if (a.Ssl != b.Ssl) changes.Add(prefix + ".Ssl");
+            if (!String.Equals(a.PfxCertificateFile, b.PfxCertificateFile, StringComparison.Ordinal)) changes.Add(prefix + ".PfxCertificateFile");
+            if (!String.Equals(a.PfxCertificatePassword, b.PfxCertificatePassword, StringComparison.Ordinal)) changes.Add(prefix + ".PfxCertificatePassword");
+            if (!String.Equals(a.PemCertificateFile, b.PemCertificateFile, StringComparison.Ordinal)) changes.Add(prefix + ".PemCertificateFile");
+            if (!String.Equals(a.PemPrivateKeyFile, b.PemPrivateKeyFile, StringComparison.Ordinal)) changes.Add(prefix + ".PemPrivateKeyFile");
             if (a.AcceptProxyProtocol != b.AcceptProxyProtocol) changes.Add(prefix + ".AcceptProxyProtocol");
             if (!SameList(a.TrustedProxies, b.TrustedProxies)) changes.Add(prefix + ".TrustedProxies");
         }

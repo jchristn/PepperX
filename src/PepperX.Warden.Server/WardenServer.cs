@@ -262,6 +262,7 @@ namespace PepperX.Warden.Server
         private ManagementRequestCapture? _Capture = null;
         private AccountingPruner? _Pruner = null;
         private WardenTelemetryExporter? _Telemetry = null;
+        private ListenerCertificates? _Certificates = null;
         private ManagementApi? _Api = null;
         private CancellationTokenSource? _Run = null;
         private volatile bool _RestartRequested = false;
@@ -304,6 +305,7 @@ namespace PepperX.Warden.Server
             _Run = CancellationTokenSource.CreateLinkedTokenSource(token);
             token = _Run.Token;
 
+            _Certificates = ListenerCertificates.Load(_Settings);
             _Telemetry = WardenTelemetryExporter.Start(_Settings.Telemetry, Environment.MachineName, _Logging);
             Database = await DatabaseDriverFactory.CreateAndInitializeAsync(_Settings.Database, _Logging, token).ConfigureAwait(false);
             _Logging.Info(_Header + "database " + Database.DatabaseType + " at schema version " + Database.SchemaVersion);
@@ -344,6 +346,7 @@ namespace PepperX.Warden.Server
                 gate.CorsOrigins = () => _Settings.Management.CorsOrigins;
                 SwitchboardHost host = new SwitchboardHost(_Settings, _Logging, gate);
                 if (SharedStore != null) host.AffinityStore = new SwitchboardStateStore(SharedStore);
+                host.Certificates = _Certificates;
                 host.RequestCompleted = summary => RequestHistory?.RecordRequestCompleted(summary, DataPlaneIds.ProtocolOf(summary.ListenerId));
                 host.TcpSessionCompleted = summary => RequestHistory?.RecordTcpSessionCompleted(summary, DataPlaneIds.ProtocolOf(summary.ListenerId));
                 if (S3Containers != null && Authorization != null && _Settings.DataPlane.S3.Enabled)
@@ -387,6 +390,7 @@ namespace PepperX.Warden.Server
                 {
                     McpTcpSessionOptions mcpTcpOptions = new McpTcpSessionOptions();
                     mcpTcpOptions.IsTls = _Settings.DataPlane.McpTcp.Ssl;
+                    mcpTcpOptions.Certificate = _Certificates.Listener(DataPlaneIds.McpTcpListener);
                     mcpTcpOptions.MaxMessageBytes = _Settings.DataPlane.McpProtocol.DecisionBodyLimitBytes;
                     mcpTcpOptions.MaxReplyBytes = _Settings.DataPlane.McpProtocol.ResponseBufferLimitBytes;
                     McpTcpSessions = new McpTcpSessionHandlerFactory(surface, mcpTcpOptions, _AuthzMonitor, _Logging);
@@ -398,6 +402,7 @@ namespace PepperX.Warden.Server
                     RespSessionOptions respOptions = new RespSessionOptions();
                     respOptions.DatabasesPerTenant = _Settings.Namespace.RespDatabasesPerTenant;
                     respOptions.IsTls = _Settings.DataPlane.Resp.Ssl;
+                    respOptions.Certificate = _Certificates.Listener(DataPlaneIds.RespListener);
                     respOptions.ListenerPort = _Settings.DataPlane.Resp.Port;
                     RespSessions = new RespSessionHandlerFactory(Authentication, Authorization!, RespContainerResolver, respOptions, Audit, _AuthzMonitor, _Logging);
                     host.RegisterTcpHandler(DataPlaneIds.RespHandler, RespSessions);
@@ -445,6 +450,7 @@ namespace PepperX.Warden.Server
             _Pruner?.Dispose();
             RequestHistory?.Dispose();
             Interlocked.Exchange(ref _Telemetry, null)?.Dispose();
+            Interlocked.Exchange(ref _Certificates, null)?.Dispose();
             Database?.Dispose();
             _Run?.Dispose();
         }
@@ -453,6 +459,7 @@ namespace PepperX.Warden.Server
         {
             WebserverSettings webserverSettings = new WebserverSettings(_Settings.Management.Hostname, _Settings.Management.Port, _Settings.Management.Ssl);
             webserverSettings.IO.EnableKeepAlive = true;
+            if (_Settings.Management.Ssl && _Certificates?.Management != null) webserverSettings.Ssl.SslCertificate = _Certificates.Management;
             webserverSettings.Headers.DefaultHeaders.Clear();
 
             _Management = new Webserver(webserverSettings, DefaultRouteAsync);

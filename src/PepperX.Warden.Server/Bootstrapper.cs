@@ -9,6 +9,7 @@ namespace PepperX.Warden.Server
     using System.Threading.Tasks;
     using PepperX.Warden.Core;
     using PepperX.Warden.Server.Routes;
+    using PepperX.Warden.Server.Security;
     using PepperX.Warden.Server.Settings;
     using SyslogLogging;
 
@@ -30,6 +31,7 @@ namespace PepperX.Warden.Server
             {
                 settings = WardenSettingsManager.Load();
                 keyWarnings = WardenSettingsManager.ValidateKeys(settings);
+                ListenerCertificates.Validate(settings);
             }
             catch (WardenConfigurationException ex)
             {
