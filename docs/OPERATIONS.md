@@ -146,7 +146,8 @@ requests sent to it while it stops are retried on another node. To remove one wi
 at all, [drain it](#draining-one-node) first.
 
 Each node is a separate PostgreSQL client. Check `Database.MaxPoolSize` against `max_connections`
-before adding many.
+before adding many. The bundled PostgreSQL in `docker/compose.yaml` allows 600 connections, enough for
+four nodes at the default pool size plus Switchboard; the comment there shows the sizing.
 
 ---
 

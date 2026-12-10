@@ -48,7 +48,11 @@ Defaults are documented in `src/PepperX.Warden.Server/Settings/`. What this file
 - Every listener binds `0.0.0.0` (the default is `127.0.0.1`, which a container cannot be reached on).
 - The HTTP data-plane listeners trust `X-Forwarded-For` from the compose network (the edge). The RESP and MCP
   over TCP listeners require a PROXY v2 header from the compose network; the edge sends one.
-- `database` is the stack's PostgreSQL, database `warden`, role `warden` / `warden`.
+- `database` is the stack's PostgreSQL, database `warden`, role `warden` / `warden`. `maxPoolSize` is 50 (the
+  default is 100), so each replica opens at most 50 connections. The nodes (`node.json`, `Database.MaxPoolSize`
+  100 each), the replicas, and the edge share one PostgreSQL, whose `max_connections` is raised to 600 in
+  `compose.warden.yaml`; the comment there shows the sizing. Raise it when scaling past three nodes and three
+  replicas.
 - `security.allowSecretsWithoutTls` is `true`: passwords and credential secrets cross the edge and the compose
   network without TLS. Put TLS on the edge before the stack is reachable by anyone else.
 - `logging.fileLogging` is `false`: logs go to the console, so `docker logs` shows them.

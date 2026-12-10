@@ -47,6 +47,14 @@ services:
     image: postgres:17
     container_name: ${PEPPERX_PROJECT_NAME:-pepperx}-postgres
     restart: unless-stopped
+    # Every node and Switchboard pool connections to this one server, and PostgreSQL's default limit of 100 is
+    # below what they may open ("53300: sorry, too many clients already"). Sizing, at most:
+    #   nodes        PEPPERX_NODES (2) x Database.MaxPoolSize 100 (config/node.json)  200
+    #   Switchboard  its pool, the provider default of 100                           100
+    #                                                                     total     300
+    # 600 leaves room for two more nodes (200) and for psql, LISTEN connections, and the superuser reserve.
+    # Scaling further, raise it by 100 for each added node.
+    command: ["postgres", "-c", "max_connections=600"]
     environment:
       POSTGRES_USER: pepperx
       POSTGRES_PASSWORD: pepperx

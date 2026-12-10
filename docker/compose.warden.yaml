@@ -52,6 +52,15 @@ services:
     image: postgres:17
     container_name: ${WARDEN_PROJECT_NAME:-pepperx-warden}-postgres
     restart: unless-stopped
+    # Every process in the stack pools connections to this one server, and PostgreSQL's default limit of 100 ran
+    # out under load ("53300: sorry, too many clients already", the node answering 500). Sizing, at most:
+    #   nodes    WARDEN_NODES (2) x Database.MaxPoolSize 100 (warden/node.json)      200
+    #   Warden   WARDEN_REPLICAS (2) x database.maxPoolSize 50 (warden/warden.json)  100
+    #   edge     Switchboard's pool, the provider default of 100                    100
+    #                                                                       total   400
+    # 600 leaves room for a third node and a third replica (150) and for psql, LISTEN connections, and the
+    # superuser reserve. Scaling further, raise it by each added process's pool size.
+    command: ["postgres", "-c", "max_connections=600"]
     environment:
       POSTGRES_USER: pepperx
       POSTGRES_PASSWORD: pepperx
