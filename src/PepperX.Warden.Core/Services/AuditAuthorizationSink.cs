@@ -37,7 +37,7 @@ namespace PepperX.Warden.Core.Services
         }
 
         /// <inheritdoc />
-        public void NotFound(RequestContext context, OperationScope? scope, string reason)
+        public void NotFound(RequestContext context, OperationScope? scope, string reason, int statusCode = 404)
         {
             ArgumentNullException.ThrowIfNull(context);
             if (!context.IsAuthenticated) return;
@@ -49,7 +49,7 @@ namespace PepperX.Warden.Core.Services
             }
 
             context.Authorization.Result = AuthorizationResultEnum.NotFound;
-            _ = Task.Run(() => _Audit.RecordDenialAsync(context, reason, 404));
+            _ = Task.Run(() => _Audit.RecordDenialAsync(context, reason, statusCode));
         }
     }
 }

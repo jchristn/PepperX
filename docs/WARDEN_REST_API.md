@@ -264,7 +264,7 @@ tracing is on. `details` appears on some errors and is described with them.
 | `NotAuthorized` | 401 | No credentials, or authentication failed, on the management API and every JSON data-plane surface (REST, WebSocket); Warden never answers `AuthenticationFailed` |
 | `AuthorizationDenied` | 403 | The operation scope map or RBAC refused the request; `details` says what was needed |
 | `Forbidden` | 403 | One of the identity rules above refused the change |
-| `NotFound` | 404 | No such record, no such route, or a tenant the caller may not name |
+| `NotFound` | 404 | No such record, no such route, or a tenant the caller may not name. On the REST data port, also a method and path PepperX does not serve (audited, never forwarded); a PepperX route Warden refuses is `AuthorizationDenied` |
 | `BackendContainerNotFound` | 404 | Adoption named a PepperX container that does not exist |
 | `Conflict` | 409 | A duplicate name or email (tenant names are compared ignoring case) |
 | `Protected` | 409 | The record is protected (the bootstrap account, tenant, and administrator) |

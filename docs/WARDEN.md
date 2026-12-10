@@ -71,7 +71,9 @@ Warden is optional. PepperX alone, and PepperX behind a vanilla Switchboard (`do
 The data-plane listeners all open, and each one refuses anything it cannot classify. The REST, S3, WebSocket,
 MCP over HTTP, RESP, and MCP over TCP ports forward PepperX's APIs for authenticated, authorized callers. That is
 the fail-closed rule (decision D6): a request, message, command, or tool Warden has no row for is refused, never
-forwarded, and on the REST port such a route gets `403`.
+forwarded, and audited. On the REST port, a method and path that PepperX itself does not serve gets `404 NotFound`;
+a route PepperX has but Warden refuses (a system-only route for a tenant caller, a command Warden has not mapped)
+gets `403`. On the S3 port, an operation PepperX does not implement gets PepperX's own `501 NotImplemented`.
 
 ---
 
@@ -190,7 +192,11 @@ needs `Read`, a write needs `Update`, `DEL` and `UNLINK` need `Delete` on object
 `FLUSHDB` need `Delete` on the container. Anything the map has never heard of, or a payload that does not parse, is
 classified as a `Write` and denied. A coverage suite (`WardenCoverage`) fails the test run when PepperX adds a route,
 WebSocket operation, MCP tool, or command that Warden has not mapped, so a new PepperX feature cannot slip through
-Warden unchecked.
+Warden unchecked. The same suite fails when a REST row names no route in PepperX's `/openapi.json`, so the REST rows
+are an exact copy of PepperX's route table. That is what lets the REST port answer a method and path with no row
+`404 NotFound` (PepperX does not serve it) rather than `403`. The answer comes only after authentication: an
+anonymous caller is refused as before, and the attempt is audited as `AuthorizationDenied` with the `NotFound`
+result and request type `Unmapped`.
 
 ---
 
@@ -345,7 +351,8 @@ that user needs pub/sub.
 The order is fixed:
 
 1. **The gate.** Every mapped operation names one of four gates. `Anonymous` operations (health, readiness,
-   OpenAPI, token issue) pass. Unauthenticated callers and unmapped operations are denied.
+   OpenAPI, token issue) pass. Unauthenticated callers and unmapped operations are denied (on the REST data
+   port, a method and path PepperX does not serve is answered `404 NotFound` instead; see the classifier above).
 2. **Bypasses.** An administrator (or an administrator API key) passes. A user with `IsAdmin` passes. A user with
    `IsTenantAdmin` passes inside their own tenant only. A credential never inherits its owner's bypass.
 3. **The tenant check.** The principal's tenant must be the request's tenant.

@@ -39,6 +39,9 @@ namespace PepperX.Warden.Core.S3
         /// <summary>403: the signing time is too far from Warden's clock.</summary>
         public const string RequestTimeTooSkewed = "RequestTimeTooSkewed";
 
+        /// <summary>501: an operation PepperX does not implement.</summary>
+        public const string NotImplemented = "NotImplemented";
+
         /// <summary>503: too many failed attempts; retry later.</summary>
         public const string SlowDown = "SlowDown";
 

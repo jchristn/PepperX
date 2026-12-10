@@ -10,7 +10,10 @@ namespace Test.Shared.Suites.Warden
     using System.Text.Json;
     using System.Threading;
     using System.Threading.Tasks;
+    using PepperX.Warden.Core.Enums;
     using PepperX.Warden.Core.Models;
+    using PepperX.Warden.Core.Requests;
+    using PepperX.Warden.Core.Responses;
     using PepperX.Warden.Core.Security;
     using PepperX.Warden.Core.Services;
     using PepperX.Warden.Core.Telemetry;
@@ -39,8 +42,91 @@ namespace Test.Shared.Suites.Warden
                 cases: new List<TestCaseDescriptor>
                 {
                     new TestCaseDescriptor(_SuiteId, "Rest", "REST through Warden to PepperX: tenants, roles, rewrites, limits, streaming", ct => RestAsync(ct)),
+                    new TestCaseDescriptor(_SuiteId, "UnknownRoute", "A method and path PepperX does not serve answers 404 NotFound, audited and never forwarded; a PepperX route Warden refuses stays 403 (UT-13)", ct => UnknownRouteAsync(ct)),
                     new TestCaseDescriptor(_SuiteId, "RateLimited", "Failed sign-ins past the limit answer 429 TooManyRequests with Retry-After, even with the right secret", ct => RateLimitedAsync(ct))
                 });
+        }
+
+        private static async Task UnknownRouteAsync(CancellationToken ct)
+        {
+            WardenHarnessOptions options = new WardenHarnessOptions();
+            options.NodeCount = 1;
+            options.S3 = false;
+            options.Websockets = false;
+            options.McpHttp = false;
+            options.McpTcp = false;
+            options.Resp = false;
+            await using (WardenHarness h = await WardenHarness.StartAsync(options, ct).ConfigureAwait(false))
+            {
+                HttpClient http = h.Http;
+                string rest = h.RestUrl;
+                Tenant a = await h.TenantAsync("tenant-a", ct).ConfigureAwait(false);
+                Dictionary<string, string> adminA = await CredentialAsync(h, a.Id, "admin@a.example", BuiltInRoles.TenantAdmin, null, ct).ConfigureAwait(false);
+                WardenRestReply reply = await SendAsync(http, HttpMethod.Put, rest + "/v1.0/containers", adminA, Json("{\"Name\":\"images\"}"), ct).ConfigureAwait(false);
+                Check.Equal(201, reply.Status, "create images: " + reply);
+                FrontendContainer images = (await h.Server.Namespace!.ResolveAsync(a.Id, "images", ct).ConfigureAwait(false))!;
+
+                // Routes PepperX does not serve: the method and path match no row of PepperX's route table.
+                reply = await SendAsync(http, HttpMethod.Put, rest + "/v1.0/containers/images", adminA, Json("{}"), ct).ConfigureAwait(false);
+                ExpectNotFound(reply, "PUT on a container (the UT-13 report)");
+                reply = await SendAsync(http, HttpMethod.Get, rest + "/v1.0/not-a-route", adminA, null, ct).ConfigureAwait(false);
+                ExpectNotFound(reply, "an unknown path");
+                reply = await SendAsync(http, new HttpMethod("PATCH"), rest + "/v1.0/containers/images/object?key=a", adminA, Json("{}"), ct).ConfigureAwait(false);
+                ExpectNotFound(reply, "a known path with a method PepperX does not serve on it");
+
+                // Anonymous callers learn nothing about routes; they are refused as before.
+                reply = await SendAsync(http, HttpMethod.Put, rest + "/v1.0/containers/images", new Dictionary<string, string>(), Json("{}"), ct).ConfigureAwait(false);
+                Check.Equal(401, reply.Status, "anonymous on an unknown route is still refused: " + reply);
+
+                // Routes PepperX has that Warden deliberately refuses keep 403.
+                reply = await SendAsync(http, HttpMethod.Get, rest + "/v1.0/admin/settings", adminA, null, ct).ConfigureAwait(false);
+                Check.Equal(403, reply.Status, "a system-only PepperX route for a tenant administrator: " + reply);
+                Check.True(reply.Body.Contains("\"error\":\"" + AuthorizationFailure.DeniedCode + "\"", StringComparison.Ordinal), "AuthorizationDenied: " + reply.Body);
+                reply = await SendAsync(http, HttpMethod.Post, rest + "/v1.0/containers/images/command", adminA, Json("{\"Command\":\"FROBNICATE\"}"), ct).ConfigureAwait(false);
+                Check.Equal(403, reply.Status, "a PepperX route carrying a command Warden has not mapped: " + reply);
+
+                // Audited: an AuthorizationDenied record with the NotFound result, the Unmapped request type, and 404.
+                AuditFilter filter = new AuditFilter();
+                filter.EventTypes = new List<AuditEventTypeEnum> { AuditEventTypeEnum.AuthorizationDenied };
+                filter.AuthorizationResult = AuthorizationResultEnum.NotFound;
+                AuditRecord? found = null;
+                DateTime deadline = DateTime.UtcNow.AddSeconds(10);
+                while (found == null && DateTime.UtcNow < deadline)
+                {
+                    EnumerationQuery query = new EnumerationQuery();
+                    query.MaxResults = 100;
+                    EnumerationResult<AuditRecord> page = await h.Server.Audit!.EnumerateSystemAsync(filter, query, ct).ConfigureAwait(false);
+                    foreach (AuditRecord record in page.Objects)
+                    {
+                        if (record.DenialReason != null && record.DenialReason.Contains("PepperX has no route PUT /v1.0/containers/images", StringComparison.Ordinal)) found = record;
+                    }
+
+                    if (found == null) await Task.Delay(50, ct).ConfigureAwait(false);
+                }
+
+                Check.NotNull(found, "the unknown route is audited");
+                Check.Equal(404, found!.StatusCode, "audited with the status the caller got");
+                Check.Equal("Unmapped", found.RequestType, "audited as an unmapped request");
+                Check.Equal(a.Id, found.TenantId, "in the caller's tenant");
+
+                // Never forwarded: a forwarded read of the same container reaches the node; the PUT never did.
+                reply = await SendAsync(http, HttpMethod.Get, rest + "/v1.0/containers/images", adminA, null, ct).ConfigureAwait(false);
+                Check.Equal(200, reply.Status, "read images: " + reply);
+                DateTime until = DateTime.UtcNow.AddSeconds(10);
+                while (await h.NodeRequestsAsync(0, "GET", images.BackendName, ct).ConfigureAwait(false) == 0 && DateTime.UtcNow < until) await Task.Delay(50, ct).ConfigureAwait(false);
+                Check.True(await h.NodeRequestsAsync(0, "GET", images.BackendName, ct).ConfigureAwait(false) >= 1, "the forwarded read reached the node");
+                Check.Equal(0L, await h.NodeRequestsAsync(0, "PUT", images.BackendName, ct).ConfigureAwait(false), "the unknown PUT never reached the node");
+                Check.Equal(0L, await h.NodeRequestsAsync(0, null, "not-a-route", ct).ConfigureAwait(false), "the unknown path never reached the node");
+            }
+        }
+
+        private static void ExpectNotFound(WardenRestReply reply, string what)
+        {
+            Check.Equal(404, reply.Status, what + ": " + reply);
+            using (JsonDocument doc = reply.Json())
+            {
+                Check.Equal("NotFound", doc.RootElement.GetProperty("error").GetString(), what + ": error code");
+            }
         }
 
         private static async Task RateLimitedAsync(CancellationToken ct)
@@ -435,7 +521,7 @@ namespace Test.Shared.Suites.Warden
                     Check.Equal(401, reply.Status, "anonymous refused: " + reply);
                     Check.True(reply.Body.Contains("\"error\":\"NotAuthorized\"", StringComparison.Ordinal), "anonymous gets the documented authentication code: " + reply.Body);
                 reply = await SendAsync(http, HttpMethod.Get, rest + "/v1.0/not-a-route", adminA, null, ct).ConfigureAwait(false);
-                Check.Equal(403, reply.Status, "an unmapped route is refused: " + reply);
+                Check.Equal(404, reply.Status, "a route PepperX does not serve is not found (UT-13): " + reply);
                 Dictionary<string, string> wrong = new Dictionary<string, string>(adminA);
                 wrong["x-secret-key"] = wrong["x-secret-key"] + "x";
                 reply = await SendAsync(http, HttpMethod.Get, rest + "/v1.0/containers", wrong, null, ct).ConfigureAwait(false);

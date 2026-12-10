@@ -283,6 +283,16 @@ namespace Test.Shared.Suites.Warden
             Op("PUT", "/photos/a/b.txt", "retention", null, null);
             Op("PATCH", "/photos/a", "", null, null);
 
+            // UT-13: an operation PepperX does not implement is marked unsupported (501 NotImplemented through Warden);
+            // a CopyObject whose source does not parse is an operation PepperX has, refused by Warden (403).
+            Check.True(S3RequestClassifier.Classify("GET", "/photos", SigV4.QueryValues("acl"), null).Unsupported, "bucket acl is unsupported");
+            Check.True(S3RequestClassifier.Classify("PUT", "/photos", SigV4.QueryValues("versioning"), null).Unsupported, "versioning is unsupported");
+            Check.True(S3RequestClassifier.Classify("PUT", "/photos/a/b.txt", SigV4.QueryValues("retention"), null).Unsupported, "object retention is unsupported");
+            Check.True(S3RequestClassifier.Classify("PATCH", "/photos/a", SigV4.QueryValues(""), null).Unsupported, "an unknown method is unsupported");
+            Check.True(S3RequestClassifier.Classify("PUT", "/", SigV4.QueryValues(""), null).Unsupported, "PUT on the service is unsupported");
+            Check.False(S3RequestClassifier.Classify("PUT", "/photos/a/b.txt", SigV4.QueryValues(""), "nokey").Unsupported, "a copy with a malformed source is refused, not unsupported");
+            Check.False(S3RequestClassifier.Classify("PUT", "/photos/a/b.txt", SigV4.QueryValues(""), "arn:aws:s3:us-west-1:1:accesspoint/x/object/y").Unsupported, "an access point copy source is refused, not unsupported");
+
             S3ClassifiedRequest copy = S3RequestClassifier.Classify("PUT", "/dest/k%20ey", SigV4.QueryValues(""), "/src%2Dbucket/some%20key?versionId=null");
             Check.Equal("dest", copy.Bucket, "bucket decoded");
             Check.Equal("/k%20ey", copy.RawRemainder, "remainder kept as sent");
@@ -310,6 +320,7 @@ namespace Test.Shared.Suites.Warden
             string label = method + " " + path + (query.Length > 0 ? "?" + query : "") + (copySource != null ? " copy " + copySource : "");
             Check.Equal(expected, result.Operation, label);
             Check.Equal(expected != null, result.Scope.IsMapped, label + " mapped");
+            if (expected != null) Check.False(result.Unsupported, label + " is not marked unsupported");
         }
 
         private static Task RewriteAsync()

@@ -31,7 +31,7 @@ namespace Test.Shared.Suites.Warden
         }
 
         /// <inheritdoc />
-        public void NotFound(RequestContext context, OperationScope? scope, string reason)
+        public void NotFound(RequestContext context, OperationScope? scope, string reason, int statusCode = 404)
         {
             Denials.Enqueue((scope?.RequestType ?? "Unknown") + ":NotFound");
         }

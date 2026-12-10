@@ -245,6 +245,14 @@ namespace PepperX.Warden.Server.DataPlane.S3
                 return Error(400, S3ErrorCodes.InvalidRequest, "Virtual-host style requests are not supported; use path-style addressing.", resource, context, state, head, null);
             }
 
+            if (classified.Operation == null && classified.Unsupported)
+            {
+                // An operation PepperX's S3 server does not implement: the same 501 the node would give (UT-13), audited,
+                // never forwarded.
+                _Authorization.AuditSink?.NotFound(context, classified.Scope, "PepperX does not implement the S3 operation " + gateway.Method.ToUpperInvariant() + " " + Shown(resource), 501);
+                return Error(501, S3ErrorCodes.NotImplemented, "PepperX does not implement this S3 operation.", resource, context, state, head, null);
+            }
+
             if (classified.Operation == null)
             {
                 await _Authorization.AuthorizeAsync(context, classified.Scope, null, token).ConfigureAwait(false);
@@ -495,6 +503,12 @@ namespace PepperX.Warden.Server.DataPlane.S3
         private static GatewayDecision Denied(string resource, RequestContext context, S3RequestState state, bool head)
         {
             return Error(403, S3ErrorCodes.AccessDenied, "Access Denied", resource, context, state, head, null);
+        }
+
+        private static string Shown(string path)
+        {
+            // The query is left out: a presigned URL carries the access key and signature there.
+            return path.Length > 256 ? path.Substring(0, 256) + "..." : path;
         }
 
         private static GatewayDecision Error(int status, string code, string message, string? resource, RequestContext context, S3RequestState state, bool head, int? retryAfterSeconds)

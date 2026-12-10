@@ -44,5 +44,14 @@ namespace PepperX.Warden.Core.S3
         /// Whether the response carries bucket names in a body that must be rewritten: lists, multipart results.
         /// </summary>
         public bool RewritesBody { get; set; } = false;
+
+        /// <summary>
+        /// Whether the request is an S3 operation PepperX itself does not implement (a subresource such as <c>acl</c>,
+        /// <c>versioning</c>, or <c>lifecycle</c>, or a method no operation uses). PepperX answers those
+        /// <c>501 NotImplemented</c>, so Warden does too, without forwarding (UT-13). False for an operation PepperX has
+        /// that Warden refuses, such as a copy whose <c>x-amz-copy-source</c> does not parse; those stay
+        /// <c>403 AccessDenied</c>.
+        /// </summary>
+        public bool Unsupported { get; set; } = false;
     }
 }

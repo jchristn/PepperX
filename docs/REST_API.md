@@ -1865,7 +1865,9 @@ Warden's (`wct_...`), never the node's `ctr_...`, and `RespDatabaseIndex` is you
 lists it as `x-warden-permission`). `/command` and `/transaction` are classified from the body, command by command,
 with PepperX's command catalog: `GET` needs `Object:Read`, `SET` needs `Object:Update`, `DEL` needs
 `Object:Delete`. A command Warden does not know is refused. A denial is `403` with an audit record; a container your
-tenant does not have is `404`.
+tenant does not have is `404`. A method and path PepperX does not serve (for example `PUT /v1.0/containers/{name}`)
+is `404 NotFound` for an authenticated caller, audited and never forwarded; a route PepperX has that Warden refuses
+stays `403`.
 
 **Lists are filtered.** `GET /v1.0/containers` and `POST /v1.0/containers/enumerate` are answered by Warden from
 its own records, showing only the containers you can read (counts and sizes come from the node). Cross-container

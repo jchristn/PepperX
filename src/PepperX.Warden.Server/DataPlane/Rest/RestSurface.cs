@@ -281,6 +281,31 @@ namespace PepperX.Warden.Server.DataPlane.Rest
         }
 
         /// <summary>
+        /// Answer an authenticated request whose method and path PepperX does not serve (no row of
+        /// <see cref="OperationScopeMap.RestRoutes"/>, Warden's verified copy of PepperX's route table) with
+        /// <c>404 NotFound</c> (UT-13). Nothing is forwarded, and the attempt is audited as an <c>AuthorizationDenied</c>
+        /// record with the <c>NotFound</c> result and request type <c>Unmapped</c>, as every refusal is.
+        /// </summary>
+        /// <param name="state">Request state.</param>
+        /// <param name="context">Request.</param>
+        /// <param name="method">HTTP method as received.</param>
+        /// <param name="path">Path as received.</param>
+        /// <returns>The decision. Never null.</returns>
+        /// <exception cref="ArgumentNullException">An argument is null.</exception>
+        public GatewayDecision UnknownRoute(RestRequestState state, RequestContext context, string method, string path)
+        {
+            ArgumentNullException.ThrowIfNull(state);
+            ArgumentNullException.ThrowIfNull(context);
+            ArgumentNullException.ThrowIfNull(method);
+            ArgumentNullException.ThrowIfNull(path);
+            string shown = path.Length > 256 ? path.Substring(0, 256) + "..." : path;
+            AuditNotFound(context, OperationScopeMap.Unmapped, "PepperX has no route " + method.ToUpperInvariant() + " " + shown);
+            ErrorResponse error = new ErrorResponse("NotFound", "No route matches " + method + " " + shown + ".", context.RequestId);
+            error.TraceId = context.TraceId;
+            return Answer(state, context, 404, _Serializer.SerializeJson(error), null);
+        }
+
+        /// <summary>
         /// Answer an authorization failure (<c>AUTHENTICATION.md</c> Authorization Failure Response).
         /// </summary>
         /// <param name="state">Request state.</param>
