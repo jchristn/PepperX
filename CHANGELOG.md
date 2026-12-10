@@ -339,6 +339,12 @@ These changed during development, before any release; they matter to anyone who 
   `versionId` was ignored. One allowlist per method and level, `PepperX.Core.S3.S3Operations`, now decides for both
   the node and Warden, and nothing runs for a refused request. `versionId=null` names the current object; any
   other version ID is `501`, and a `DeleteObjects` entry with one is an error that deletes nothing.
+- **`S3.AllowAnonymous: false` takes effect.** It had no effect: the node never turned on its S3 library's signature
+  checks, so unsigned requests and wrong secrets still got `200`. With `false`, an unsigned request now gets
+  `403 AccessDenied`, an access key other than `S3.StaticAccessKey` `403 AccessDenied`, and a signature made with
+  another secret `403 SignatureDoesNotMatch`; a node refuses to start with `false` and an empty static key or
+  secret. Signature Version 4 presigned URLs cannot be verified and get `403` with `false`. The default stays
+  `true`, which verifies nothing, as before. See `docs/S3_API.md`, "S3.AllowAnonymous".
 
 #### PepperX.Warden
 

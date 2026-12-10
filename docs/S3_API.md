@@ -75,19 +75,48 @@ of the uploaded bytes and reject the response otherwise. Treat `ETag` as an S3 p
 
 ## Authentication
 
-A node's S3 surface does not authenticate, consistent with PepperX being unauthenticated
+By default a node's S3 surface does not authenticate, consistent with PepperX being unauthenticated
 infrastructure. It accepts unsigned requests and requests signed with any access key and any secret,
 Signature Version 4 or 2, and it does not verify signatures.
 
-Static credentials exist (`S3.StaticAccessKey` / `S3.StaticSecretKey`, both `pepperx` by default) only
-because most S3 clients refuse to send an unsigned request; the AWS SDKs in particular will not
-construct one. Configure any client with them (or with any other pair). They are a
-client-compatibility affordance, not a security control.
+Static credentials exist (`S3.StaticAccessKey` / `S3.StaticSecretKey`, both `pepperx` by default) because
+most S3 clients refuse to send an unsigned request; the AWS SDKs in particular will not construct one. With the
+default settings, configure any client with them (or with any other pair). They are a client-compatibility
+affordance there, not a security control.
 
-`S3.AllowAnonymous` (default `true`) does not change this in PepperX 0.2.0: with it set to `false`, a
-node still answers unsigned requests and requests with a wrong secret. Do not treat any of these
-settings as access control. For authenticated, per-tenant S3, put [Warden](#through-warden) in front
-of the node.
+### `S3.AllowAnonymous`
+
+`S3.AllowAnonymous` (default `true`) decides whether the node checks requests at all:
+
+| `AllowAnonymous` | Unsigned request | Signed with `StaticAccessKey` and `StaticSecretKey` | Signed with another secret | Signed with another access key |
+|---|---|---|---|---|
+| `true` (default) | Accepted | Accepted | Accepted | Accepted |
+| `false` | `403 AccessDenied` | Accepted | `403 SignatureDoesNotMatch` | `403 AccessDenied` |
+
+With `false`, the node verifies each request's signature against its one static credential pair, so the pair is
+then a shared secret: change `StaticSecretKey` from the default, and give it only to the clients that may use the
+node. A node refuses to start with `false` and an empty `StaticAccessKey` or `StaticSecretKey`. A refused request
+runs nothing, and authentication comes first: an unsigned request for an
+[unsupported subresource](#how-a-node-answers-them) gets `403`, not `501`.
+
+What `false` does not do:
+
+- **It is one credential, not users or permissions.** Every client holding the pair can do everything the S3
+  surface allows, in every bucket. For per-tenant, per-role S3 access, put [Warden](#through-warden) in front of
+  the node.
+- **It applies to S3 only.** REST, RESP, WebSockets, and MCP stay unauthenticated, so the same data is reachable
+  there unless the network keeps clients away from those ports.
+- **Presigned URLs are refused.** The node verifies signatures carried in the `Authorization` header (Signature
+  Version 4, including the streaming upload form the SDKs use, and Version 2). It cannot verify a Signature
+  Version 4 presigned URL (`X-Amz-Signature` in the query string, what `aws s3 presign` makes), so it answers one
+  `403 AccessDenied` rather than accept it unverified. Through Warden, presigned URLs work.
+- **Leave it `true` on a node behind Warden.** Warden checks its clients' signatures with their own credentials
+  and forwards the request unchanged, so the node would see signatures made with secrets it does not have.
+
+A Signature Version 4 request whose payload is signed (rather than streamed or `UNSIGNED-PAYLOAD`) is read into
+memory whole before the node checks its signature, so a very large single `PutObject` signed that way needs that
+much memory. The SDKs send large uploads in the streaming form (`STREAMING-AWS4-HMAC-SHA256-PAYLOAD`), which is
+not held in memory: its seed signature in the `Authorization` header is checked, its per-chunk signatures are not.
 
 ---
 
@@ -101,7 +130,8 @@ The `S3` section of the node's settings file:
 | `Hostname`, `Port` | `*`, `8001` | Bind address and port (`PEPPERX_S3_PORT` overrides the port) |
 | `Ssl` | `false` | Leave `false`. The node has no setting for a certificate, so with `true` it fails to start (`SSL is enabled but no certificate is configured`). Terminate TLS in front of the node, at a load balancer or at Warden ([`WARDEN.md`](WARDEN.md#listener-tls)) |
 | `Region` | `us-west-1` | The region `GetBucketLocation` reports |
-| `AllowAnonymous`, `StaticAccessKey`, `StaticSecretKey` | `true`, `pepperx`, `pepperx` | See [Authentication](#authentication) |
+| `AllowAnonymous` | `true` | With `false`, every request must be signed with the static credentials; see [`S3.AllowAnonymous`](#s3allowanonymous) |
+| `StaticAccessKey`, `StaticSecretKey` | `pepperx`, `pepperx` | The credential pair; see [Authentication](#authentication) |
 | `MultipartEnabled` | `true` | With `false`, the multipart operations answer `501 NotImplemented` |
 | `MultipartUploadExpiryDays` | `7` | 1 to 365; see [Multipart upload](#multipart-upload) |
 | `MultipartMinPartBytes` | `5242880` (5 MiB) | Minimum size of every part but the last; `0` turns the check off |

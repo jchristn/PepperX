@@ -125,10 +125,18 @@ namespace PepperX.Server.Api.S3
 
             settings.AuthenticatedRequestHandler = AuthenticatedRequestAsync;
 
+            // S3.AllowAnonymous false: S3Server verifies every request. Unsigned ones get 403 AccessDenied, a signature
+            // made with another secret 403 SignatureDoesNotMatch, and an access key other than S3.StaticAccessKey 403
+            // AccessDenied. With true (the default, D14) nothing is verified, as before: S3Server only checks
+            // signatures when EnableSignatures is set, which it is not by default.
+            bool verify = !_Settings.AllowAnonymous;
+            settings.EnableSignatures = verify;
+            settings.EnableSignatureV2 = verify;
+
             _Server = new S3Server(settings);
 
             _Server.Service.IsAnonymousRequestAllowed = _ => Task.FromResult(_Settings.AllowAnonymous);
-            _Server.Service.GetSecretKey = _ => _Settings.StaticSecretKey;
+            _Server.Service.GetSecretKey = SecretKeyFor;
             _Server.Service.ListBuckets = InstrumentResult("ListBuckets", ListBucketsAsync);
 
             _Server.Bucket.Exists = InstrumentResult("BucketExists", BucketExistsAsync);
@@ -178,6 +186,48 @@ namespace PepperX.Server.Api.S3
         #endregion
 
         #region Private-Methods-Telemetry
+
+        private string? SecretKeyFor(S3Context ctx)
+        {
+            // Only the configured access key has a secret; any other is unknown (S3Server then answers AccessDenied).
+            string? accessKey = ctx?.Request?.AccessKey;
+            if (String.IsNullOrEmpty(_Settings.StaticSecretKey)) return null;
+            if (!String.Equals(accessKey, _Settings.StaticAccessKey, StringComparison.Ordinal)) return null;
+            return _Settings.StaticSecretKey;
+        }
+
+        /// <summary>
+        /// The body of a PutObject or UploadPart, with AWS chunked framing removed. When S3Server verified a
+        /// Signature Version 4 request whose payload is signed (no <c>x-amz-content-sha256</c>, or a hash), it read the
+        /// whole body to hash it and left the request stream at its end, so the bytes it kept are used instead.
+        /// </summary>
+        private Stream RequestPayload(S3Context ctx)
+        {
+            string? contentSha = ctx.Http.Request.Headers["x-amz-content-sha256"];
+            bool hashedByS3Server = !_Settings.AllowAnonymous
+                && ctx.Request.SignatureVersion == S3SignatureVersion.Version4
+                && !String.Equals(contentSha, "STREAMING-AWS4-HMAC-SHA256-PAYLOAD", StringComparison.Ordinal)
+                && !String.Equals(contentSha, "STREAMING-AWS4-HMAC-SHA256-PAYLOAD-TRAILER", StringComparison.Ordinal)
+                && !String.Equals(contentSha, "UNSIGNED-PAYLOAD", StringComparison.Ordinal);
+
+            Stream payload;
+            if (hashedByS3Server)
+            {
+                byte[]? bytes = ctx.Http.Request.DataAsBytes;
+                payload = bytes != null ? new MemoryStream(bytes, false) : Stream.Null;
+            }
+            else
+            {
+                payload = ctx.Request.Data ?? Stream.Null;
+            }
+
+            if (!String.IsNullOrEmpty(contentSha) && contentSha.StartsWith("STREAMING", StringComparison.OrdinalIgnoreCase))
+            {
+                payload = new AwsChunkedStream(payload);
+            }
+
+            return payload;
+        }
 
         private Task PostRequestAsync(S3Context ctx)
         {
@@ -674,14 +724,7 @@ namespace PepperX.Server.Api.S3
             {
                 S3KeyRules.RequireWritable(ctx.Request.Key);
                 Dictionary<string, string>? tags = ParseAmzTagging(ctx);
-                Stream payload = ctx.Request.Data ?? Stream.Null;
-
-                string? contentSha = ctx.Http.Request.Headers["x-amz-content-sha256"];
-                if (!String.IsNullOrEmpty(contentSha) && contentSha.StartsWith("STREAMING", StringComparison.OrdinalIgnoreCase))
-                {
-                    payload = new AwsChunkedStream(payload);
-                }
-
+                Stream payload = RequestPayload(ctx);
                 PepperX.Core.Models.ObjectExpiry expiry = ParseExpiry(ctx);
                 if (_DataTypes != null && DataTypeService.IsEnvelopeContentType(ctx.Request.ContentType))
                 {
@@ -1118,13 +1161,7 @@ namespace PepperX.Server.Api.S3
         {
             try
             {
-                Stream payload = ctx.Request.Data ?? Stream.Null;
-                string? contentSha = ctx.Http.Request.Headers["x-amz-content-sha256"];
-                if (!String.IsNullOrEmpty(contentSha) && contentSha.StartsWith("STREAMING", StringComparison.OrdinalIgnoreCase))
-                {
-                    payload = new AwsChunkedStream(payload);
-                }
-
+                Stream payload = RequestPayload(ctx);
                 PepperX.Core.Models.MultipartPart part = await _Multipart.UploadPartAsync(ctx.Request.Bucket, ctx.Request.UploadId, ctx.Request.PartNumber, payload, ctx.Http.Token).ConfigureAwait(false);
                 ctx.Response.Headers.Add("ETag", "\"" + part.Md5 + "\"");
             }

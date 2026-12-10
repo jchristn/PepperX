@@ -68,7 +68,12 @@ namespace PepperX.Core.Settings
         }
 
         /// <summary>
-        /// Whether to allow unsigned anonymous requests. Default true.
+        /// Whether the S3 listener accepts requests without verifying them. Default true: unsigned requests and requests
+        /// signed with any access key and secret are accepted, and no signature is checked (D14, unauthenticated
+        /// deployment). With false, every request must be signed (Signature Version 4, or 2) with
+        /// <see cref="StaticAccessKey"/> and <see cref="StaticSecretKey"/>: an unsigned request gets 403
+        /// <c>AccessDenied</c>, another access key 403 <c>AccessDenied</c>, and a signature made with another secret 403
+        /// <c>SignatureDoesNotMatch</c>. Leave it true on a node behind Warden, which forwards its clients' signatures.
         /// </summary>
         public bool AllowAnonymous { get; set; } = true;
 
@@ -207,12 +212,20 @@ namespace PepperX.Core.Settings
         #region Public-Methods
 
         /// <summary>
-        /// Report invalid values, naming the field: a <c>S3.TrustedProxies</c> entry that is not an IP address or CIDR range.
+        /// Report invalid values, naming the field: a <c>S3.TrustedProxies</c> entry that is not an IP address or CIDR range,
+        /// or <c>S3.AllowAnonymous</c> false with an empty <c>S3.StaticAccessKey</c> or <c>S3.StaticSecretKey</c>, which
+        /// no request could be signed with.
         /// </summary>
         /// <param name="error">Reason when the result is false.</param>
         /// <returns>True when valid.</returns>
         public bool Validate(out string? error)
         {
+            if (!AllowAnonymous && (String.IsNullOrEmpty(_StaticAccessKey) || String.IsNullOrEmpty(_StaticSecretKey)))
+            {
+                error = "S3.AllowAnonymous is false, so S3.StaticAccessKey and S3.StaticSecretKey must both be set: every S3 request must be signed with them.";
+                return false;
+            }
+
             return TrustedProxyEntries.Validate("S3.TrustedProxies", _TrustedProxies, out error);
         }
 
