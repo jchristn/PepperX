@@ -481,47 +481,58 @@ that PepperX does not, rather than a list of things PepperX cannot do.
 
 ### How a node answers them
 
-A node answers the requests its S3 library recognizes but PepperX does not implement with
-`501 Not Implemented` and this body (the `RequestId` and `HostId` vary):
+A node and Warden decide from the same allowlist of the subresources PepperX implements, per method and level
+(`PepperX.Core.S3.S3Operations`). Any other subresource, that is any query parameter that selects an S3 operation
+(`?cors`, `?policy`, `?lifecycle`, `?acl`, and the rest of the table below), gets `501 Not Implemented` with this
+body, and nothing runs: the request never falls back to the plain operation for its method and path. The
+`RequestId` and `HostId` vary:
 
 ```xml
-<?xml version="1.0" encoding="utf-8"?><Error><Code>NotImplemented</Code><Message>A header you provided implies functionality that is not implemented.</Message><RequestId>req_...</RequestId><HostId>trace_...</HostId></Error>
+<?xml version="1.0" encoding="utf-8"?><Error><Code>NotImplemented</Code><Message>PepperX does not implement the S3 operation selected by 'cors'.</Message><RequestId>req_...</RequestId><HostId>trace_...</HostId></Error>
 ```
 
-These are:
+The allowlist:
+
+| Level | Method | Subresources that select an operation |
+|---|---|---|
+| Service (`/`) | `GET` | None (`ListBuckets`) |
+| Bucket | `GET` | `?location`, `?tagging`, `?uploads`; none for `ListObjects`, and `list-type=2` for `ListObjectsV2` |
+| Bucket | `PUT`, `DELETE` | `?tagging`; none for `CreateBucket` and `DeleteBucket` |
+| Bucket | `POST` | `?delete` (`DeleteObjects`) |
+| Bucket | `HEAD` | None (`HeadBucket`) |
+| Object | `GET` | `?tagging`, `?uploadId` (`ListParts`); none for `GetObject` |
+| Object | `PUT` | `?tagging`, `?uploadId` with `partNumber` (`UploadPart`, `UploadPartCopy`); none for `PutObject` and `CopyObject` |
+| Object | `POST` | `?uploads` (`CreateMultipartUpload`), `?uploadId` (`CompleteMultipartUpload`) |
+| Object | `DELETE` | `?tagging`, `?uploadId` (`AbortMultipartUpload`); none for `DeleteObject` |
+| Object | `HEAD` | None (`HeadObject`) |
+
+Everything else is refused, for example:
 
 | Subresource | Requests |
 |---|---|
 | `?acl` | Bucket and object ACLs (`GetBucketAcl`, `PutObjectAcl`, and the rest) |
+| `?cors`, `?policy`, `?lifecycle`, `?encryption`, `?replication`, `?object-lock` | Their `Get`, `Put`, and `Delete` operations: `DELETE /{bucket}?cors` does not delete an empty bucket, and `PUT /{bucket}?cors` does not create one |
 | `?versioning`, `?versions` | `GetBucketVersioning`, `PutBucketVersioning`, `ListObjectVersions` |
-| `?website` | `GetBucketWebsite`, `PutBucketWebsite`, `DeleteBucketWebsite` |
-| `?logging` | `GetBucketLogging`, `PutBucketLogging` |
+| `?website`, `?logging`, `?notification`, `?requestPayment`, `?publicAccessBlock`, `?ownershipControls`, `?accelerate`, `?analytics`, `?inventory`, `?metrics`, `?intelligent-tiering` | The bucket configuration operations |
 | `?retention`, `?legal-hold` | `GetObjectRetention`, `PutObjectRetention`, `GetObjectLegalHold`, `PutObjectLegalHold` |
-| `?select` | `SelectObjectContent` (S3 Select) |
-| `?restore` | `RestoreObject` |
+| `?select`, `?restore`, `?torrent`, `?attributes` | `SelectObjectContent`, `RestoreObject`, `GetObjectTorrent`, `GetObjectAttributes` |
 
-The multipart operations answer the same way when `S3.MultipartEnabled` is `false`.
+Two subresources together are refused, and so is a subresource the method does not use (`GET /{bucket}?delete`,
+`PUT /{bucket}/{key}?uploadId` without `partNumber`). Subresource names are matched without regard to case for
+refusal (`?CORS` is refused), while only the exact spelling selects a supported one. Query parameters that select
+no operation (`prefix`, `max-keys`, `x-id`, `response-content-type`, the presigned `X-Amz-*` parameters) are not
+affected.
 
-**Other subresources are not refused by a node.** The node's S3 library does not recognize the
-remaining S3 subresources (`?lifecycle`, `?policy`, `?cors`, `?encryption`, `?notification`,
-`?object-lock`, `?replication`, `?requestPayment`, `?publicAccessBlock`, `?torrent`, `?attributes`,
-and the like), so it ignores the query parameter and runs the plain operation for the method and path:
+**`versionId`.** PepperX keeps no versions. On an object request, `versionId=null` names the current object, as it
+does in an Amazon S3 bucket that never had versioning: `GetObject`, `HeadObject`, and `DeleteObject` with it act on
+the current object. Any other `versionId` (an empty one included) names a version PepperX does not have and gets
+`501 NotImplemented`, so a `DeleteObject` of a specific version never deletes the current object. In a
+`DeleteObjects` body, an entry with a `VersionId` other than `null` is reported in the result's errors with the code
+`NotImplemented` and deletes nothing; the other entries are deleted as usual. The copy source of `CopyObject` and
+`UploadPartCopy` accepts only `versionId=null` too (`400 InvalidArgument` otherwise).
 
-- `GET /{bucket}?policy` (and the other bucket `GET`s) is `ListObjects`, so `aws s3api
-  get-bucket-policy` prints a `ListBucketResult` as the policy.
-- `PUT /{bucket}?cors` is `CreateBucket`: it creates the bucket, or fails with `409 BucketAlreadyExists`.
-- **`DELETE /{bucket}?lifecycle` is `DeleteBucket`**: on an empty bucket it deletes the bucket
-  (`204`), and on a bucket with keys it fails with `409 BucketNotEmpty`. `aws s3api
-  delete-bucket-lifecycle`, `delete-bucket-policy`, `delete-bucket-cors`, and their like therefore
-  delete an empty bucket. The same holds for a bucket `DELETE` with `?versioning` or `?logging`.
-- On an object, `PUT /{bucket}/{key}?torrent` is `PutObject`, `GET` is `GetObject`, and a `DELETE`
-  with a subresource other than `?tagging`, `?uploadId`, or `?acl` (for example `?retention`) is
-  `DeleteObject`.
-
-Do not point tools that manage these configurations at a node. A `versionId` query parameter is
-ignored too: `GetObject` returns, and `DeleteObject` deletes, the current object whatever the
-`versionId`. Through Warden, every subresource PepperX does not implement gets `501 NotImplemented`
-and is never forwarded ([Through Warden](#through-warden)).
+The multipart operations also answer `501` when `S3.MultipartEnabled` is `false`. Through Warden the same requests
+get the same `501`, after authentication, and are never forwarded ([Through Warden](#through-warden)).
 
 A request whose method and path match no S3 operation at all (`PUT /`, `POST /{bucket}/{key}`
 without `?uploads` or `?uploadId`, `PATCH`) gets `400 InvalidRequest`.
@@ -558,7 +569,7 @@ Errors are returned as S3 XML with the conventional codes, so S3 clients handle 
 | `ListObjectsV2` with a malformed `continuation-token` | `InvalidArgument` | 400 |
 | `CopyObject` source `versionId` other than `null` | `InvalidArgument` | 400 |
 | `CopyObject` of a type RESP `COPY` refuses, or new tags for a structured copy | `NotImplemented` | 501 |
-| A subresource the node recognizes but PepperX does not implement ([list](#how-a-node-answers-them)) | `NotImplemented` | 501 |
+| A subresource PepperX does not implement, or a `versionId` other than `null` ([list](#how-a-node-answers-them)) | `NotImplemented` | 501 |
 | A method and path that match no S3 operation | `InvalidRequest` | 400 |
 
 `SlowDown` is what S3 clients already treat as retryable back-pressure: the AWS SDKs retry it with
@@ -617,10 +628,9 @@ configuration: Warden answers a preflight (`OPTIONS` with `Origin` and `Access-C
 applies the policy to every answer it builds, and replaces the node's own CORS headers on forwarded responses, so
 a browser sees one set. `ETag`, `x-amz-request-id`, and `x-amz-version-id` are exposed to scripts.
 
-What Warden refuses on top of the [unsupported list](#what-is-not-implemented). Unlike a node, Warden refuses
-every S3 subresource PepperX does not implement, including the ones a node
-[does not recognize](#how-a-node-answers-them) (`?lifecycle`, `?policy`, `?cors`, and the rest), so through
-Warden a `DELETE /{bucket}?lifecycle` cannot delete the bucket:
+What Warden refuses on top of the [unsupported list](#what-is-not-implemented). Warden refuses every S3
+subresource PepperX does not implement from the [allowlist a node uses](#how-a-node-answers-them), so the two
+answer the same requests with `501 NotImplemented`:
 
 | Request | Code | HTTP |
 |---|---|---|
@@ -632,7 +642,7 @@ Warden a `DELETE /{bucket}?lifecycle` cannot delete the bucket:
 | Malformed or too long presigned parameters | `AuthorizationQueryParametersError` | 400 |
 | Signing time more than 15 minutes off | `RequestTimeTooSkewed` | 403 |
 | Expired presigned URL, an unsigned `x-amz-*` header, failed authentication, denied operation | `AccessDenied` | 403 |
-| An operation PepperX does not implement (a subresource such as `?acl`, `?versioning`, `?policy`, `?lifecycle`, or `?cors`; `ListObjects` with a `list-type` other than `2`; a method with no S3 operation): answered by Warden after authentication, audited, never forwarded | `NotImplemented` | 501 |
+| An operation PepperX does not implement (a subresource such as `?acl`, `?versioning`, `?policy`, `?lifecycle`, or `?cors`; a `versionId` other than `null`; `ListObjects` with a `list-type` other than `2`; a method with no S3 operation): answered by Warden after authentication, audited, never forwarded | `NotImplemented` | 501 |
 | A `CopyObject` or `UploadPartCopy` whose `x-amz-copy-source` does not parse, or names an access point | `AccessDenied` | 403 |
 | Virtual-host style request to a tenant's `s3basedomain` | `InvalidRequest` | 400 |
 | `CreateBucket` with a name that breaks the bucket naming rules | `InvalidBucketName` | 400 |

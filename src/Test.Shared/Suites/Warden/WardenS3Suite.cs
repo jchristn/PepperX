@@ -283,6 +283,26 @@ namespace Test.Shared.Suites.Warden
             Op("PUT", "/photos/a/b.txt", "retention", null, null);
             Op("PATCH", "/photos/a", "", null, null);
 
+            // The allowlist a node uses too (PepperX.Core.S3.S3Operations): a subresource PepperX does not implement never
+            // falls back to the plain operation, and a versionId other than null names a version PepperX does not keep.
+            Op("DELETE", "/photos", "cors", null, null);
+            Op("PUT", "/photos", "cors", null, null);
+            Op("DELETE", "/photos", "lifecycle", null, null);
+            Op("GET", "/photos", "encryption", null, null);
+            Op("PUT", "/photos", "object-lock", null, null);
+            Op("GET", "/photos", "replication", null, null);
+            Op("DELETE", "/photos", "CORS", null, null);
+            Op("HEAD", "/photos", "acl", null, null);
+            Op("DELETE", "/photos/a/b.txt", "retention", null, null);
+            Op("GET", "/photos/a/b.txt", "versionId=3HL4kqtJlcpXroDTDmJ", null, null);
+            Op("HEAD", "/photos/a/b.txt", "versionId=3HL4kqtJlcpXroDTDmJ", null, null);
+            Op("DELETE", "/photos/a/b.txt", "versionId=3HL4kqtJlcpXroDTDmJ", null, null);
+            Op("GET", "/photos/a/b.txt", "versionId=null", null, "GetObject");
+            Op("DELETE", "/photos/a/b.txt", "versionId=null", null, "DeleteObject");
+            Op("PUT", "/photos/a/b.txt", "uploadId=u", null, null);
+            Check.True(S3RequestClassifier.Classify("DELETE", "/photos", SigV4.QueryValues("cors"), null).Unsupported, "bucket cors delete is unsupported");
+            Check.True(S3RequestClassifier.Classify("GET", "/photos/a/b.txt", SigV4.QueryValues("versionId=v2"), null).Unsupported, "a version ID is unsupported");
+
             // UT-13: an operation PepperX does not implement is marked unsupported (501 NotImplemented through Warden);
             // a CopyObject whose source does not parse is an operation PepperX has, refused by Warden (403).
             Check.True(S3RequestClassifier.Classify("GET", "/photos", SigV4.QueryValues("acl"), null).Unsupported, "bucket acl is unsupported");

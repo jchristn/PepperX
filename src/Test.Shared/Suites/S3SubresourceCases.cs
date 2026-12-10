@@ -1,0 +1,303 @@
+namespace Test.Shared.Suites
+{
+    using System;
+    using System.Collections.Generic;
+    using System.Linq;
+    using System.Net.Http;
+    using System.Text;
+    using System.Threading;
+    using System.Threading.Tasks;
+    using Amazon.S3;
+    using Amazon.S3.Model;
+    using PepperX.Core.Enums;
+    using PepperX.Core.S3;
+    using Touchstone.Core;
+
+    /// <summary>
+    /// A node answers every S3 subresource PepperX does not implement with <c>501 NotImplemented</c> and changes
+    /// nothing, on every method and level, from the allowlist Warden shares (<see cref="S3Operations"/>); and a
+    /// <c>versionId</c> other than <c>null</c> on an object is refused the same way.
+    /// </summary>
+    internal static class S3SubresourceCases
+    {
+        #region Private-Members
+
+        private static readonly string[] _Methods = new string[] { "GET", "HEAD", "PUT", "POST", "DELETE" };
+
+        private const string Body = "keep-this-body";
+
+        #endregion
+
+        #region Internal-Methods
+
+        /// <summary>
+        /// Build the cases.
+        /// </summary>
+        /// <returns>Cases.</returns>
+        internal static List<TestCaseDescriptor> Build()
+        {
+            List<TestCaseDescriptor> cases = new List<TestCaseDescriptor>();
+
+            cases.Add(new TestCaseDescriptor("S3Protocol", "SubresourceAllowlist", "The shared allowlist: supported subresources select their operation, every other one is unsupported", _ =>
+            {
+                Check.Equal("DeleteBucket", Match("DELETE", S3RequestLevelEnum.Bucket, "").Operation, "plain bucket delete");
+                Check.Equal("DeleteBucketTagging", Match("DELETE", S3RequestLevelEnum.Bucket, "tagging").Operation, "bucket tagging delete");
+                Check.Equal("ListObjectsV2", Match("GET", S3RequestLevelEnum.Bucket, "list-type=2&prefix=a&x-id=ListObjectsV2").Operation, "ordinary parameters select nothing");
+                Check.Equal("UploadPart", Match("PUT", S3RequestLevelEnum.Object, "partNumber=1&uploadId=u").Operation, "upload part");
+                Check.Equal("GetObject", Match("GET", S3RequestLevelEnum.Object, "versionId=null").Operation, "versionId=null is the current object");
+                Check.Equal("DeleteObject", Match("DELETE", S3RequestLevelEnum.Object, "versionId=null").Operation, "versionId=null delete");
+                Check.Equal("versionId", Match("GET", S3RequestLevelEnum.Object, "versionId=3HL4kqtJlcpXroDTDmJ").UnsupportedParameter, "a version ID is unsupported");
+                Check.Equal("versionId", Match("HEAD", S3RequestLevelEnum.Object, "versionId=").UnsupportedParameter, "an empty version ID is unsupported");
+                Check.Equal("cors", Match("DELETE", S3RequestLevelEnum.Bucket, "cors").UnsupportedParameter, "bucket cors delete");
+                Check.Equal("cors", Match("PUT", S3RequestLevelEnum.Bucket, "cors").UnsupportedParameter, "bucket cors put");
+                Check.Equal("retention", Match("DELETE", S3RequestLevelEnum.Object, "retention").UnsupportedParameter, "object retention delete");
+                Check.Equal("CORS", Match("DELETE", S3RequestLevelEnum.Bucket, "CORS").UnsupportedParameter, "subresources match regardless of case");
+                Check.Equal("Tagging", Match("PUT", S3RequestLevelEnum.Object, "Tagging").UnsupportedParameter, "only the exact spelling selects a supported one");
+                Check.Equal("uploads", Match("PUT", S3RequestLevelEnum.Object, "tagging&uploads").UnsupportedParameter, "the subresource unsupported on the method is named");
+                Check.Equal("tagging", Match("GET", S3RequestLevelEnum.Object, "uploadId=u&tagging").UnsupportedParameter, "two supported subresources together are unsupported");
+                Check.Equal("uploadId", Match("PUT", S3RequestLevelEnum.Object, "uploadId=u").UnsupportedParameter, "UploadPart without partNumber");
+                Check.Equal("list-type", Match("GET", S3RequestLevelEnum.Bucket, "list-type=3").UnsupportedParameter, "list-type other than 2");
+                Check.Equal("cors", Match("GET", S3RequestLevelEnum.Service, "cors").UnsupportedParameter, "service subresource");
+                S3OperationMatch none = Match("PATCH", S3RequestLevelEnum.Object, "");
+                Check.True(none.Operation == null && !none.IsUnsupportedSubresource, "a method with no operation is not a subresource refusal");
+
+                foreach (string name in new string[] { "cors", "policy", "lifecycle", "encryption", "object-lock", "replication", "acl", "versioning", "versions", "website", "logging", "retention", "legal-hold", "select", "restore" })
+                {
+                    Check.True(S3Operations.OperationParameters.Contains(name), name + " is an operation parameter");
+                }
+
+                foreach (S3RequestLevelEnum level in new S3RequestLevelEnum[] { S3RequestLevelEnum.Service, S3RequestLevelEnum.Bucket, S3RequestLevelEnum.Object })
+                {
+                    foreach (string method in _Methods)
+                    {
+                        foreach (string name in S3Operations.OperationParameters)
+                        {
+                            S3OperationMatch match = Match(method, level, name);
+                            if (S3Operations.IsSupported(method, level, name)) continue;
+                            Check.True(match.IsUnsupportedSubresource, method + " " + level + " ?" + name + " is unsupported");
+                            Check.Equal(name, match.UnsupportedParameter, method + " " + level + " ?" + name + " names the parameter");
+                        }
+                    }
+                }
+
+                return Task.CompletedTask;
+            }));
+
+            cases.Add(new TestCaseDescriptor("S3Protocol", "SubresourceBucketNotImplemented", "Every unsupported bucket subresource on every method answers 501 NotImplemented and changes nothing", async ct =>
+            {
+                RestTestServer server = await SharedServer.GetAsync(ct);
+                string empty = await DataTypeApi.NewContainerAsync(ct);
+                try
+                {
+                    using (HttpClient http = new HttpClient())
+                    {
+                        // The service.
+                        foreach (string name in S3Operations.OperationParameters)
+                        {
+                            await ExpectNotImplementedAsync(http, "GET", server.S3ServiceUrl + "/?" + name, null, "GET /?" + name, ct);
+                        }
+
+                        foreach (string method in _Methods)
+                        {
+                            foreach (string name in S3Operations.OperationParameters)
+                            {
+                                if (S3Operations.IsSupported(method, S3RequestLevelEnum.Bucket, name)) continue;
+                                string label = method + " /{bucket}?" + name;
+
+                                if (method == "PUT")
+                                {
+                                    // CreateBucket must not run: the bucket stays absent.
+                                    string absent = DbTest.NewContainerName();
+                                    await ExpectNotImplementedAsync(http, method, server.S3ServiceUrl + "/" + absent + "?" + name, "<x/>", label, ct);
+                                    Check.Equal(404, await StatusAsync(http, "HEAD", server.S3ServiceUrl + "/" + absent, ct), label + ": no bucket created");
+                                    continue;
+                                }
+
+                                await ExpectNotImplementedAsync(http, method, server.S3ServiceUrl + "/" + empty + "?" + name, method == "POST" ? "<x/>" : null, label, ct);
+
+                                // DeleteBucket must not run on the empty bucket.
+                                Check.Equal(200, await StatusAsync(http, "HEAD", server.S3ServiceUrl + "/" + empty, ct), label + ": the bucket still exists");
+                            }
+                        }
+
+                        await ExpectNotImplementedAsync(http, "GET", server.S3ServiceUrl + "/" + empty + "?list-type=3", null, "list-type=3", ct);
+                        await ExpectNotImplementedAsync(http, "DELETE", server.S3ServiceUrl + "/" + empty + "?CORS", null, "DELETE ?CORS", ct);
+                        Check.Equal(200, await StatusAsync(http, "HEAD", server.S3ServiceUrl + "/" + empty, ct), "the bucket survives ?CORS");
+                    }
+                }
+                finally
+                {
+                    await DataTypeApi.DeleteContainerAsync(empty, CancellationToken.None);
+                }
+            }));
+
+            cases.Add(new TestCaseDescriptor("S3Protocol", "SubresourceObjectNotImplemented", "Every unsupported object subresource on every method, and a versionId naming a version, answers 501 and changes nothing", async ct =>
+            {
+                RestTestServer server = await SharedServer.GetAsync(ct);
+                string bucket = await DataTypeApi.NewContainerAsync(ct);
+                try
+                {
+                    using (HttpClient http = new HttpClient())
+                    {
+                        string url = server.S3ServiceUrl + "/" + bucket + "/k";
+                        Check.Equal(200, await SendAsync(http, "PUT", url, Body, ct), "object written");
+
+                        foreach (string method in _Methods)
+                        {
+                            foreach (string name in S3Operations.OperationParameters)
+                            {
+                                if (S3Operations.IsSupported(method, S3RequestLevelEnum.Object, name)) continue;
+                                string label = method + " /{bucket}/{key}?" + name;
+                                await ExpectNotImplementedAsync(http, method, url + "?" + name, method == "PUT" || method == "POST" ? "changed" : null, label, ct);
+                                await ExpectUnchangedAsync(http, url, label, ct);
+                            }
+
+                            string versioned = method + " ?versionId=v1";
+                            await ExpectNotImplementedAsync(http, method, url + "?versionId=3HL4kqtJlcpXroDTDmJ", method == "PUT" || method == "POST" ? "changed" : null, versioned, ct);
+                            await ExpectUnchangedAsync(http, url, versioned, ct);
+                        }
+
+                        await ExpectNotImplementedAsync(http, "PUT", url + "?uploadId=u", "changed", "UploadPart without partNumber", ct);
+                        await ExpectUnchangedAsync(http, url, "UploadPart without partNumber", ct);
+                        await ExpectNotImplementedAsync(http, "DELETE", url + "?Retention", null, "DELETE ?Retention", ct);
+                        await ExpectUnchangedAsync(http, url, "DELETE ?Retention", ct);
+
+                        // versionId=null names the current object, as in an Amazon S3 bucket that never had versioning.
+                        using (HttpResponseMessage get = await http.GetAsync(url + "?versionId=null", ct))
+                        {
+                            Check.Equal(200, (int)get.StatusCode, "GET versionId=null");
+                            Check.Equal(Body, await get.Content.ReadAsStringAsync(ct), "GET versionId=null body");
+                        }
+                        Check.Equal(200, await StatusAsync(http, "HEAD", url + "?versionId=null", ct), "HEAD versionId=null");
+                        Check.Equal(204, await StatusAsync(http, "DELETE", url + "?versionId=null", ct), "DELETE versionId=null");
+                        Check.Equal(404, await StatusAsync(http, "HEAD", url, ct), "deleted by versionId=null");
+                    }
+                }
+                finally
+                {
+                    await DataTypeApi.DeleteContainerAsync(bucket, CancellationToken.None);
+                }
+            }));
+
+            cases.Add(new TestCaseDescriptor("S3Protocol", "SubresourceSdkRequests", "The AWS SDK's bucket CORS, policy, and lifecycle deletes and object retention get NotImplemented; DeleteObjects with a version ID keeps the object", async ct =>
+            {
+                string bucket = await DataTypeApi.NewContainerAsync(ct);
+                try
+                {
+                    using (AmazonS3Client s3 = await S3ProtocolSuite.NewClientAsync(ct))
+                    {
+                        await ExpectSdkNotImplementedAsync(() => s3.DeleteCORSConfigurationAsync(new DeleteCORSConfigurationRequest { BucketName = bucket }, ct), "DeleteBucketCors");
+                        await ExpectSdkNotImplementedAsync(() => s3.DeleteBucketPolicyAsync(new DeleteBucketPolicyRequest { BucketName = bucket }, ct), "DeleteBucketPolicy");
+                        await ExpectSdkNotImplementedAsync(() => s3.DeleteLifecycleConfigurationAsync(new DeleteLifecycleConfigurationRequest { BucketName = bucket }, ct), "DeleteBucketLifecycle");
+                        await ExpectSdkNotImplementedAsync(() => s3.GetBucketPolicyAsync(new GetBucketPolicyRequest { BucketName = bucket }, ct), "GetBucketPolicy");
+                        await ExpectSdkNotImplementedAsync(() => s3.GetBucketEncryptionAsync(new GetBucketEncryptionRequest { BucketName = bucket }, ct), "GetBucketEncryption");
+                        await ExpectSdkNotImplementedAsync(() => s3.GetObjectLockConfigurationAsync(new GetObjectLockConfigurationRequest { BucketName = bucket }, ct), "GetObjectLockConfiguration");
+                        await ExpectSdkNotImplementedAsync(() => s3.GetBucketReplicationAsync(new GetBucketReplicationRequest { BucketName = bucket }, ct), "GetBucketReplication");
+                        Check.True((await s3.ListBucketsAsync(ct)).Buckets.Exists(b => b.BucketName == bucket), "the empty bucket survives");
+
+                        await s3.PutObjectAsync(new PutObjectRequest { BucketName = bucket, Key = "k", ContentBody = Body }, ct);
+                        await ExpectSdkNotImplementedAsync(() => s3.GetObjectAsync(new GetObjectRequest { BucketName = bucket, Key = "k", VersionId = "3HL4kqtJlcpXroDTDmJ" }, ct), "GetObject with a version");
+                        await ExpectSdkNotImplementedAsync(() => s3.DeleteObjectAsync(new DeleteObjectRequest { BucketName = bucket, Key = "k", VersionId = "3HL4kqtJlcpXroDTDmJ" }, ct), "DeleteObject with a version");
+
+                        DeleteObjectsRequest batch = new DeleteObjectsRequest { BucketName = bucket };
+                        batch.AddKey("k", "3HL4kqtJlcpXroDTDmJ");
+                        try
+                        {
+                            await s3.DeleteObjectsAsync(batch, ct);
+                            throw new InvalidOperationException("DeleteObjects with a version ID reported no error");
+                        }
+                        catch (DeleteObjectsException ex)
+                        {
+                            Check.Equal(1, ex.Response.DeleteErrors.Count, "one error");
+                            Check.Equal("NotImplemented", ex.Response.DeleteErrors[0].Code, "DeleteObjects version error code");
+                        }
+
+                        using (GetObjectResponse get = await s3.GetObjectAsync(bucket, "k", ct))
+                        using (System.IO.StreamReader reader = new System.IO.StreamReader(get.ResponseStream))
+                        {
+                            Check.Equal(Body, await reader.ReadToEndAsync(ct), "the object survives");
+                        }
+                    }
+                }
+                finally
+                {
+                    await DataTypeApi.DeleteContainerAsync(bucket, CancellationToken.None);
+                }
+            }));
+
+            return cases;
+        }
+
+        #endregion
+
+        #region Private-Methods
+
+        private static S3OperationMatch Match(string method, S3RequestLevelEnum level, string query)
+        {
+            return S3Operations.Match(method, level, S3Operations.ParseQuery(query), false);
+        }
+
+        private static async Task ExpectNotImplementedAsync(HttpClient http, string method, string url, string? body, string label, CancellationToken ct)
+        {
+            using (HttpRequestMessage request = new HttpRequestMessage(new HttpMethod(method), url))
+            {
+                if (body != null) request.Content = new StringContent(body, Encoding.UTF8, "application/xml");
+                using (HttpResponseMessage response = await http.SendAsync(request, ct))
+                {
+                    Check.Equal(501, (int)response.StatusCode, label + ": status");
+                    if (method == "HEAD") return;
+                    string text = await response.Content.ReadAsStringAsync(ct);
+                    Check.True(text.Contains("<Code>NotImplemented</Code>", StringComparison.Ordinal), label + ": S3 XML NotImplemented body, got " + text);
+                }
+            }
+        }
+
+        private static async Task ExpectUnchangedAsync(HttpClient http, string url, string label, CancellationToken ct)
+        {
+            using (HttpResponseMessage get = await http.GetAsync(url, ct))
+            {
+                Check.Equal(200, (int)get.StatusCode, label + ": the object still exists");
+                Check.Equal(Body, await get.Content.ReadAsStringAsync(ct), label + ": the object is unchanged");
+            }
+        }
+
+        private static async Task<int> StatusAsync(HttpClient http, string method, string url, CancellationToken ct)
+        {
+            using (HttpRequestMessage request = new HttpRequestMessage(new HttpMethod(method), url))
+            using (HttpResponseMessage response = await http.SendAsync(request, ct))
+            {
+                return (int)response.StatusCode;
+            }
+        }
+
+        private static async Task<int> SendAsync(HttpClient http, string method, string url, string body, CancellationToken ct)
+        {
+            using (HttpRequestMessage request = new HttpRequestMessage(new HttpMethod(method), url))
+            {
+                request.Content = new StringContent(body, Encoding.UTF8, "text/plain");
+                using (HttpResponseMessage response = await http.SendAsync(request, ct))
+                {
+                    return (int)response.StatusCode;
+                }
+            }
+        }
+
+        private static async Task ExpectSdkNotImplementedAsync(Func<Task> call, string label)
+        {
+            try
+            {
+                await call().ConfigureAwait(false);
+            }
+            catch (AmazonS3Exception ex)
+            {
+                Check.Equal(501, (int)ex.StatusCode, label + ": status");
+                Check.Equal("NotImplemented", ex.ErrorCode, label + ": error code");
+                return;
+            }
+
+            throw new InvalidOperationException(label + ": expected NotImplemented but the request succeeded");
+        }
+
+        #endregion
+    }
+}

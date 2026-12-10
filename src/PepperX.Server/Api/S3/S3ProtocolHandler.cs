@@ -18,6 +18,7 @@ namespace PepperX.Server.Api.S3
     using PepperX.Core.Models;
     using PepperX.Core.Requests;
     using PepperX.Core.Responses;
+    using PepperX.Core.S3;
     using PepperX.Core.Services;
     using PepperX.Core.Settings;
     using PepperX.Core.Telemetry;
@@ -564,12 +565,17 @@ namespace PepperX.Server.Api.S3
         }
 
         /// <summary>
-        /// Answers GetBucketTagging on a bucket without tags with Amazon S3's 404 <c>NoSuchTagSet</c>. S3Server
-        /// 8.1.2 only offers the code as <c>NoSuchTagSetError</c>, which SDKs do not recognize, so the reply is
-        /// written here; every other request continues to its callback.
+        /// Runs after authentication, before S3Server routes the request. A request whose query selects an S3 operation
+        /// PepperX does not implement (<c>?cors</c>, <c>?policy</c>, <c>?lifecycle</c>, a <c>versionId</c> naming a
+        /// version) gets <c>501 NotImplemented</c> from the allowlist Warden uses too (<see cref="S3Operations"/>):
+        /// S3Server knows only some subresources and runs the plain operation for the rest, so without this a
+        /// <c>DELETE /bucket?cors</c> deletes an empty bucket. Then GetBucketTagging on a bucket without tags is
+        /// answered with Amazon S3's 404 <c>NoSuchTagSet</c>: S3Server 8.1.2 only offers the code as
+        /// <c>NoSuchTagSetError</c>, which SDKs do not recognize. Every other request continues to its callback.
         /// </summary>
         private async Task<bool> AuthenticatedRequestAsync(S3Context ctx)
         {
+            RefuseUnsupported(ctx);
             if (ctx.Request.RequestType != S3RequestType.BucketReadTags) return false;
 
             ContainerResponse? container;
@@ -593,6 +599,25 @@ namespace PepperX.Server.Api.S3
             ctx.Response.ContentType = "application/xml";
             await ctx.Response.Send(xml).ConfigureAwait(false);
             return true;
+        }
+
+        private static void RefuseUnsupported(S3Context ctx)
+        {
+            string? raw = ctx.Http.Request.Url?.RawWithQuery;
+            int q = String.IsNullOrEmpty(raw) ? -1 : raw.IndexOf('?');
+            if (raw == null || q < 0) return;
+
+            S3RequestLevelEnum level = String.IsNullOrEmpty(ctx.Request.Bucket)
+                ? S3RequestLevelEnum.Service
+                : (String.IsNullOrEmpty(ctx.Request.Key) ? S3RequestLevelEnum.Bucket : S3RequestLevelEnum.Object);
+            Dictionary<string, string> query = S3Operations.ParseQuery(raw.Substring(q + 1));
+            bool copySource = !String.IsNullOrWhiteSpace(ctx.Request.RetrieveHeaderValue("x-amz-copy-source"));
+            S3OperationMatch match = S3Operations.Match(ctx.Http.Request.Method.ToString(), level, query, copySource);
+            if (!match.IsUnsupportedSubresource) return;
+
+            Error error = new Error(ErrorCode.NotImplemented);
+            error.Message = "PepperX does not implement the S3 operation selected by '" + match.UnsupportedParameter + "'.";
+            throw new S3Exception(error);
         }
 
         private async Task<Tagging> BucketReadTaggingAsync(S3Context ctx)
@@ -827,6 +852,14 @@ namespace PepperX.Server.Api.S3
                 {
                     // The empty key is reachable only over RESP and the command interface (D40).
                     result.Errors.Add(new Error(ErrorCode.InvalidArgument, obj.Key ?? String.Empty));
+                    continue;
+                }
+                if (!String.IsNullOrEmpty(obj.VersionId) && !String.Equals(obj.VersionId, S3Operations.NullVersionId, StringComparison.Ordinal))
+                {
+                    // PepperX keeps no versions: deleting a named version must not delete the current object.
+                    Error versionError = new Error(ErrorCode.NotImplemented, obj.Key);
+                    versionError.VersionId = obj.VersionId;
+                    result.Errors.Add(versionError);
                     continue;
                 }
                 try

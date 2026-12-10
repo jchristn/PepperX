@@ -333,6 +333,12 @@ These changed during development, before any release; they matter to anyone who 
   the whole node; it is now a `400`.
 - **The server image installs `krb5-libs`**, so a Durable node no longer logs "Cannot load library
   libgssapi_krb5.so.2" at its first PostgreSQL connection.
+- **S3 subresources PepperX does not implement answer `501 NotImplemented` on a node.** The node ran the plain
+  operation for the subresources its S3 library does not know: `DELETE /{bucket}?cors` (or `?lifecycle`, `?policy`)
+  deleted an empty bucket, `PUT /{bucket}?cors` created one, an object `DELETE ?retention` deleted the object, and
+  `versionId` was ignored. One allowlist per method and level, `PepperX.Core.S3.S3Operations`, now decides for both
+  the node and Warden, and nothing runs for a refused request. `versionId=null` names the current object; any
+  other version ID is `501`, and a `DeleteObjects` entry with one is an error that deletes nothing.
 
 #### PepperX.Warden
 
