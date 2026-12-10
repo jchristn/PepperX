@@ -36,6 +36,16 @@ namespace PepperX.Warden.Core.Database.Postgresql.Queries
         public const string ReadByDomain = "SELECT guid, accountguid, parentguid, name, region, s3basedomain, restbasedomain, isprotected, active, createdutc, lastupdateutc FROM tenants WHERE (restbasedomain = @host OR s3basedomain = @host)";
 
         /// <summary>
+        /// Every tenant whose name equals <c>@name</c> ignoring case (UT-11).
+        /// </summary>
+        public const string ReadByName = "SELECT guid, accountguid, parentguid, name, region, s3basedomain, restbasedomain, isprotected, active, createdutc, lastupdateutc FROM tenants WHERE LOWER(name) = LOWER(@name) ORDER BY createdutc, id";
+
+        /// <summary>
+        /// Every tenant whose name, ignoring case, is shared with another tenant (UT-11), in name order.
+        /// </summary>
+        public const string ReadDuplicateNames = "SELECT guid, accountguid, parentguid, name, region, s3basedomain, restbasedomain, isprotected, active, createdutc, lastupdateutc FROM tenants WHERE LOWER(name) IN (SELECT LOWER(name) FROM tenants GROUP BY LOWER(name) HAVING COUNT(*) > 1) ORDER BY LOWER(name), createdutc, id";
+
+        /// <summary>
         /// Cascade step 0 of a delete (children before parents).
         /// </summary>
         public const string Cascade0 = "DELETE FROM credentialscopeoperations WHERE tenantguid = @guid";

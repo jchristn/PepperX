@@ -924,12 +924,60 @@ namespace PepperX.Warden.Server
                 if (!warnings.Contains(warning)) warnings.Add(warning);
             }
 
+            foreach (string warning in await DuplicateTenantNameWarningsAsync(token).ConfigureAwait(false))
+            {
+                _Logging.Warn(_Header + warning);
+                warnings.Add(warning);
+            }
+
             AuditService? audit = Audit;
             if (audit == null) return;
             foreach (string warning in warnings)
             {
                 await audit.RecordSystemAsync(AuditEventTypeEnum.ConfigurationWarning, null, warning, token).ConfigureAwait(false);
             }
+        }
+
+        /// <summary>
+        /// One warning per tenant name that more than one tenant has, ignoring case (UT-11). Such tenants were created
+        /// before names were unique; they are left as they are, and an operator renames all but one.
+        /// </summary>
+        private async Task<List<string>> DuplicateTenantNameWarningsAsync(CancellationToken token)
+        {
+            List<string> warnings = new List<string>();
+            if (Database == null) return warnings;
+            try
+            {
+                List<Tenant> duplicates = await new TenantService(Database).DuplicateNamesAsync(token).ConfigureAwait(false);
+                Dictionary<string, List<Tenant>> groups = new Dictionary<string, List<Tenant>>(StringComparer.OrdinalIgnoreCase);
+                List<string> order = new List<string>();
+                foreach (Tenant tenant in duplicates)
+                {
+                    List<Tenant>? group;
+                    if (!groups.TryGetValue(tenant.Name, out group))
+                    {
+                        group = new List<Tenant>();
+                        groups[tenant.Name] = group;
+                        order.Add(tenant.Name);
+                    }
+
+                    group.Add(tenant);
+                }
+
+                foreach (string name in order)
+                {
+                    List<Tenant> group = groups[name];
+                    if (group.Count < 2) continue;
+                    List<string> ids = group.ConvertAll(t => t.Id);
+                    warnings.Add(group.Count + " tenants share the name '" + name + "' (ignoring case): " + String.Join(", ", ids) + ". Tenant names are unique from this version on; rename all but one with PUT /v1.0/tenants/{tenantGuid}.");
+                }
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                _Logging.Warn(_Header + "could not check tenant names for duplicates: " + ex.Message);
+            }
+
+            return warnings;
         }
 
         private void OnDataPlaneWarning(string warning)

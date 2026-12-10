@@ -234,6 +234,8 @@ namespace PepperX.Warden.Server.Routes
         /// <param name="createResponseSchema">Response schema of the create route when it differs from
         /// <paramref name="schema"/>, or null.</param>
         /// <param name="listFilters">Extra query parameters the list routes accept (name to description), or null.</param>
+        /// <param name="writeNotes">A sentence added to the create and update descriptions (such as a uniqueness rule), or
+        /// null.</param>
         public void Collection(
             Webserver server,
             string basePath,
@@ -247,8 +249,10 @@ namespace PepperX.Warden.Server.Routes
             Func<RequestContext, ApiRequest, string, Task<object>>? update,
             Func<RequestContext, ApiRequest, string, Task<object>>? delete,
             string? createResponseSchema = null,
-            IReadOnlyDictionary<string, string>? listFilters = null)
+            IReadOnlyDictionary<string, string>? listFilters = null,
+            string? writeNotes = null)
         {
+            string notes = String.IsNullOrEmpty(writeNotes) ? String.Empty : " " + writeNotes;
             string item = basePath + "/{" + idParameter + "}";
             string article = ManagementOpenApi.Article(schema);
             if (enumerate != null)
@@ -259,7 +263,7 @@ namespace PepperX.Warden.Server.Routes
 
             if (create != null)
             {
-                Put(server, basePath, r => HandleAsync(r, c => create(c, r)), o => ManagementOpenApi.Write(o, tag, "Create " + article + " " + schema + ".", requestSchema, createResponseSchema ?? schema, 201));
+                Put(server, basePath, r => HandleAsync(r, c => create(c, r)), o => ManagementOpenApi.Write(o, tag, "Create " + article + " " + schema + "." + notes, requestSchema, createResponseSchema ?? schema, 201));
             }
 
             if (read != null)
@@ -269,7 +273,7 @@ namespace PepperX.Warden.Server.Routes
 
             if (update != null)
             {
-                Put(server, item, r => HandleAsync(r, c => update(c, r, Parameter(r, idParameter))), o => ManagementOpenApi.Write(ManagementOpenApi.Path(o, idParameter), tag, "Update " + article + " " + schema + "; fields left out keep their values.", requestSchema, schema, 200));
+                Put(server, item, r => HandleAsync(r, c => update(c, r, Parameter(r, idParameter))), o => ManagementOpenApi.Write(ManagementOpenApi.Path(o, idParameter), tag, "Update " + article + " " + schema + "; fields left out keep their values." + notes, requestSchema, schema, 200));
             }
 
             if (delete != null)

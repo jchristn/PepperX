@@ -37,6 +37,7 @@ namespace Test.Shared.Suites.Warden
                     Case("SecretShownOnce", p + ": a credential secret is returned once, stored encrypted, and verifiable", SecretOnceAsync),
                     Case("Passwords", p + ": passwords are PBKDF2-SHA256, verified in constant time, never serialized", PasswordsAsync),
                     Case("Emails", p + ": emails are lowercase and unique per tenant, not across tenants", EmailsAsync),
+                    Case("TenantNames", p + ": tenant names are unique ignoring case on create and rename; older duplicates are listed, not changed (UT-11)", TenantNamesAsync),
                     Case("Cascades", p + ": deleting a parent deletes everything beneath it in one transaction", CascadesAsync),
                     Case("Enumeration", p + ": paging by token and offset, ordering, search, and scoped tokens", EnumerationAsync),
                     Case("BuiltIns", p + ": built-in records are separate from tenant records and refuse tenant changes", BuiltInsAsync),
@@ -70,6 +71,37 @@ namespace Test.Shared.Suites.Warden
             }
 
             throw new Exception("Assertion failed: " + message + " (expected " + rule + ", nothing thrown)");
+        }
+
+        private static async Task TenantNamesAsync(WardenIdentityFixture f)
+        {
+            Tenant acme = await f.Tenants.CreateAsync(new Tenant { Name = "Acme" }).ConfigureAwait(false);
+            Tenant globex = await f.Tenants.CreateAsync(new Tenant { Name = "globex" }).ConfigureAwait(false);
+            await ExpectRuleAsync(IdentityRuleEnum.Conflict, () => f.Tenants.CreateAsync(new Tenant { Name = "Acme" }), "the same name is refused").ConfigureAwait(false);
+            await ExpectRuleAsync(IdentityRuleEnum.Conflict, () => f.Tenants.CreateAsync(new Tenant { Name = "aCME" }), "a different case of the name is refused").ConfigureAwait(false);
+            await ExpectRuleAsync(IdentityRuleEnum.Conflict, () => f.Tenants.CreateAsync(new Tenant { Name = "  acme " }), "surrounding spaces are trimmed before the check").ConfigureAwait(false);
+            await ExpectRuleAsync(IdentityRuleEnum.Conflict, () => f.Tenants.UpdateAsync(new Tenant { Id = globex.Id, Name = "ACME", Active = true }), "a rename to another tenant's name is refused").ConfigureAwait(false);
+            Check.Equal("globex", (await f.Tenants.ReadAsync(globex.Id).ConfigureAwait(false)).Name, "the refused rename changed nothing");
+
+            Tenant renamed = await f.Tenants.UpdateAsync(new Tenant { Id = acme.Id, Name = "ACME", Active = true }).ConfigureAwait(false);
+            Check.Equal("ACME", renamed.Name, "a tenant may change the case of its own name");
+            Tenant same = await f.Tenants.UpdateAsync(new Tenant { Id = acme.Id, Name = "ACME", Region = "eu", Active = true }).ConfigureAwait(false);
+            Check.Equal("eu", same.Region, "an update that keeps the name succeeds");
+            Tenant initech = await f.Tenants.CreateAsync(new Tenant { Name = "Initech" }).ConfigureAwait(false);
+            Check.Equal("Initech", initech.Name, "an unused name is accepted");
+            Check.Equal(0, (await f.Tenants.DuplicateNamesAsync().ConfigureAwait(false)).Count, "no duplicates yet");
+
+            // Duplicates written before names were unique, straight through the data layer.
+            Tenant oldA = await f.Database.Tenants.CreateAsync(new Tenant { Name = "legacy" }).ConfigureAwait(false);
+            Tenant oldB = await f.Database.Tenants.CreateAsync(new Tenant { Name = "LEGACY" }).ConfigureAwait(false);
+            List<Tenant> duplicates = await f.Tenants.DuplicateNamesAsync().ConfigureAwait(false);
+            Check.Equal(2, duplicates.Count, "both older duplicates are listed");
+            Check.True(duplicates.Exists(t => t.Id == oldA.Id) && duplicates.Exists(t => t.Id == oldB.Id), "by ID");
+            Tenant kept = await f.Tenants.UpdateAsync(new Tenant { Id = oldB.Id, Name = "LEGACY", Region = "us", Active = true }).ConfigureAwait(false);
+            Check.Equal("us", kept.Region, "an older duplicate can still be updated while it keeps its name");
+            await ExpectRuleAsync(IdentityRuleEnum.Conflict, () => f.Tenants.CreateAsync(new Tenant { Name = "Legacy" }), "a third is refused").ConfigureAwait(false);
+            await f.Tenants.UpdateAsync(new Tenant { Id = oldB.Id, Name = "legacy-2", Active = true }).ConfigureAwait(false);
+            Check.Equal(0, (await f.Tenants.DuplicateNamesAsync().ConfigureAwait(false)).Count, "renaming one clears the duplicate");
         }
 
         private static async Task TenantIsolationAsync(WardenIdentityFixture f)

@@ -257,6 +257,9 @@ A few more rules shape what the management API allows:
   stored encrypted with AES-256-GCM under `Auth.SecretEncryptionKey`, not hashed, because signed requests and S3
   SigV4 need the raw secret on the server (decision D10). The secret is returned once at creation; after that only
   its last four characters are shown.
+- **Tenant names** are unique, ignoring case: a create or rename to a name another tenant has is `409 Conflict`.
+  Tenants that already shared a name are left alone; each start logs a warning and writes a `ConfigurationWarning`
+  audit record per shared name until all but one are renamed.
 - **Protected** records cannot be deleted or renamed, and built-in roles cannot be edited by tenants (they can be
   cloned into a tenant role instead).
 - **Disabling** a tenant, administrator, user, or credential, changing a password, or rotating a secret revokes the
@@ -566,7 +569,7 @@ or email that was tried, in `statusDescription`, and never the password, secret,
 existing access key lands in that credential's tenant. Email addresses are personal data, so audit retention and
 purges apply to them. An expired session token writes `SessionExpired` (in place of `AuthFailure`). A credential that authenticates writes `CredentialUsed`, at most once per credential every
 `Audit.CredentialUsedIntervalSeconds` (300) on each replica, so a credential on a hot path does not write a row per
-request. Each settings warning at startup (and each warning the embedded Switchboard returns) writes
+request. Each settings warning at startup (and each tenant name several tenants share, and each warning the embedded Switchboard returns) writes
 `ConfigurationWarning`. Writes happen in the background, and a
 failed write is logged and counted (`warden_audit_write_errors_total`), never thrown back at the caller. Records are
 kept `Audit.RetentionDays` (365). They are read and deleted through `/v1.0/tenants/{tenantGuid}/audit` and, for

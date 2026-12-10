@@ -43,6 +43,7 @@ namespace Test.Shared.Suites.Warden
                     new TestCaseDescriptor(_SuiteId, "Secrets", p + ": password hashes, encrypted secrets, token IDs, and keys never leave the server; a credential secret is shown once", _ => SecretsAsync()),
                     new TestCaseDescriptor(_SuiteId, "Settings", p + ": settings read redacted, update partially with per-field errors, apply live or report restart, persist, and drive CORS", _ => SettingsAsync()),
                     new TestCaseDescriptor(_SuiteId, "TenantDelete", p + ": deleting a tenant with containers is refused with 409; without containers it succeeds", _ => TenantDeleteAsync()),
+                    new TestCaseDescriptor(_SuiteId, "TenantNames", p + ": a tenant name another tenant has, ignoring case, is 409 Conflict on create and rename; older duplicates are warned about and audited at start (UT-11)", _ => TenantNamesAsync()),
                     new TestCaseDescriptor(_SuiteId, "TenantNuke", p + ": the tenant nuke is system-administrator only, needs confirmation, removes everything including backend containers, spares other tenants, and leaves a surviving audit record", _ => TenantNukeAsync()),
                     new TestCaseDescriptor(_SuiteId, "TenantNukeResume", p + ": a nuke that cannot delete a backend container keeps the tenant disabled, reports what remains, and completes when run again", _ => TenantNukeResumeAsync()),
                     new TestCaseDescriptor(_SuiteId, "UserNuke", p + ": the user nuke removes a user and what it owns; tenant administrators only in their tenant; protected users, the caller itself, and system administrators are refused", _ => UserNukeAsync()),
@@ -480,6 +481,66 @@ namespace Test.Shared.Suites.Warden
                 Check.True(await f.Server.Database.Tenants.ReadAsync(a).ConfigureAwait(false) == null, "gone");
                 Check.Equal(0L, (await f.Server.Database.Users.EnumerateAsync(a, new EnumerationQuery()).ConfigureAwait(false)).TotalRecords, "its users went with it");
                 await f.Backend.Inner.DeleteAsync(c.BackendName, true).ConfigureAwait(false);
+            }
+        }
+
+        private static async Task TenantNamesAsync()
+        {
+            WardenManagementFixture f = await WardenManagementFixture.StartAsync().ConfigureAwait(false);
+            bool stopped = false;
+            try
+            {
+                string a = await f.CreateTenantAsync("Names-A").ConfigureAwait(false);
+                string b = await f.CreateTenantAsync("names-b").ConfigureAwait(false);
+                ManagementAnswer same = await f.ExpectAsync(HttpMethod.Put, "/v1.0/tenants", f.AdminKeyHeaders, "{\"name\":\"Names-A\"}", 409, "a duplicate name is refused").ConfigureAwait(false);
+                Check.Equal("Conflict", same.ErrorCode, "error code: " + same.Text);
+                ManagementAnswer cased = await f.ExpectAsync(HttpMethod.Put, "/v1.0/tenants", f.AdminKeyHeaders, "{\"name\":\"NAMES-a\"}", 409, "a different case is refused").ConfigureAwait(false);
+                Check.Equal("Conflict", cased.ErrorCode, "error code: " + cased.Text);
+                ManagementAnswer rename = await f.ExpectAsync(HttpMethod.Put, "/v1.0/tenants/" + b, f.AdminKeyHeaders, "{\"name\":\"names-a\"}", 409, "a rename to another tenant's name is refused").ConfigureAwait(false);
+                Check.Equal("Conflict", rename.ErrorCode, "error code: " + rename.Text);
+                ManagementAnswer own = await f.ExpectAsync(HttpMethod.Put, "/v1.0/tenants/" + a, f.AdminKeyHeaders, "{\"name\":\"NAMES-A\"}", 200, "a tenant may change the case of its own name").ConfigureAwait(false);
+                Check.Equal("NAMES-A", own.Get("name"), "renamed");
+                await f.ExpectAsync(HttpMethod.Put, "/v1.0/tenants", f.AdminKeyHeaders, "{\"name\":\"names-c\"}", 201, "an unused name is accepted").ConfigureAwait(false);
+                ManagementAnswer doc = await f.ExpectAsync(HttpMethod.Get, "/openapi.json", null, null, 200, "OpenAPI document").ConfigureAwait(false);
+                Check.True(doc.Text.Contains("Tenant names are unique ignoring case", StringComparison.Ordinal), "the OpenAPI document states the rule");
+
+                // Duplicates from before names were unique: written through the data layer, then a restart.
+                DatabaseDriverBase db = f.Server.Database!;
+                Tenant oldA = await db.Tenants.CreateAsync(new Tenant { Name = "Legacy" }).ConfigureAwait(false);
+                Tenant oldB = await db.Tenants.CreateAsync(new Tenant { Name = "legacy" }).ConfigureAwait(false);
+                await f.StopKeepingStateAsync().ConfigureAwait(false);
+                stopped = true;
+                WardenManagementFixture again = await WardenManagementFixture.StartAsync(null, f.DatabaseSettings, f.Node).ConfigureAwait(false);
+                try
+                {
+                    AuditFilter filter = new AuditFilter();
+                    filter.EventTypes = new List<AuditEventTypeEnum> { AuditEventTypeEnum.ConfigurationWarning };
+                    EnumerationResult<AuditRecord> page = await again.Server.Audit!.EnumerateSystemAsync(filter, null).ConfigureAwait(false);
+                    List<string> descriptions = page.Objects.ConvertAll(r => r.StatusDescription ?? String.Empty);
+                    string all = String.Join(" | ", descriptions);
+                    List<string> named = descriptions.FindAll(d => d.Contains("share the name", StringComparison.Ordinal));
+                    Check.Equal(1, named.Count, "one ConfigurationWarning for the duplicated name: " + all);
+                    Check.True(named[0].Contains(oldA.Id, StringComparison.Ordinal) && named[0].Contains(oldB.Id, StringComparison.Ordinal), "it names both tenants: " + named[0]);
+                    Check.NotNull(await again.Server.Database!.Tenants.ReadAsync(oldA.Id).ConfigureAwait(false), "the duplicates are left as they are");
+                    Check.NotNull(await again.Server.Database.Tenants.ReadAsync(oldB.Id).ConfigureAwait(false), "both of them");
+                    await again.ExpectAsync(HttpMethod.Put, "/v1.0/tenants", again.AdminKeyHeaders, "{\"name\":\"LEGACY\"}", 409, "a third copy is refused").ConfigureAwait(false);
+                }
+                finally
+                {
+                    await again.StopKeepingStateAsync().ConfigureAwait(false);
+                }
+            }
+            finally
+            {
+                if (!stopped)
+                {
+                    await f.DisposeAsync().ConfigureAwait(false);
+                }
+                else
+                {
+                    await WardenTestDatabase.DropAsync(f.DatabaseSettings).ConfigureAwait(false);
+                    await f.Node.DisposeAsync().ConfigureAwait(false);
+                }
             }
         }
 

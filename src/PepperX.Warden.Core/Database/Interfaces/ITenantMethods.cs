@@ -1,6 +1,7 @@
 namespace PepperX.Warden.Core.Database.Interfaces
 {
     using System;
+    using System.Collections.Generic;
     using System.Threading;
     using System.Threading.Tasks;
     using PepperX.Warden.Core.Models;
@@ -60,6 +61,22 @@ namespace PepperX.Warden.Core.Database.Interfaces
         /// <param name="token">Cancellation token.</param>
         /// <returns>The record, or null.</returns>
         Task<Tenant?> ReadByDomainAsync(string host, CancellationToken token = default);
+
+        /// <summary>
+        /// Every tenant whose name equals <paramref name="name"/> ignoring case (UT-11), oldest first. A system method.
+        /// </summary>
+        /// <param name="name">Name.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>The records. Never null.</returns>
+        Task<List<Tenant>> ReadByNameAsync(string name, CancellationToken token = default);
+
+        /// <summary>
+        /// Every tenant whose name, ignoring case, another tenant also has (UT-11): duplicates created before names
+        /// were unique. A system method.
+        /// </summary>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>The records, grouped by name. Never null.</returns>
+        Task<List<Tenant>> ReadDuplicateNamesAsync(CancellationToken token = default);
 
         /// <summary>
         /// Enumerate the tenants of one account.
