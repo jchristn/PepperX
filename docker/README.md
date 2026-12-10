@@ -52,7 +52,7 @@ rolling restarts, upgrades, backups, and troubleshooting.
 | `server/Dockerfile`, `dashboard/Dockerfile` | The PepperX images |
 | `otel-collector/`, `prometheus/`, `tempo/`, `loki/`, `grafana/` | The observability stack. Grafana has a `PepperX` folder and four `Switchboard` folders, plus a `PepperX.Warden` folder in the Warden stack |
 | `factory/` | Reset-and-seed scripts |
-| `update.sh`, `update.bat` | Pull the latest images and restart, keeping data |
+| `update.sh`, `update.bat` | Pull the latest registry images and restart, keeping data (not for local builds) |
 
 ---
 
@@ -260,6 +260,11 @@ PEPPERX_SERVER_IMAGE=pepperx-server PEPPERX_DASHBOARD_IMAGE=pepperx-dashboard \
 `build-all.sh` and `build-all.bat` (and `build-server.*` and `build-dashboard.*`) in the repository
 root build multi-architecture images (`linux/amd64`, `linux/arm64/v8`) on Docker Build Cloud and push
 them.
+
+To update a local build, run the same `docker build` commands again, then the same `docker compose up -d`:
+compose recreates the containers whose image changed and keeps the volumes. `update.sh` and `update.bat` are
+for registry images: a local tag has nothing to pull, so their pull fails ("pull access denied"), and they
+name the local images and stop. They stop the stack before pulling, so start it again with `docker compose up -d`.
 
 ---
 
@@ -496,7 +501,7 @@ curl http://127.0.0.1:8000/v1.0/api/ready                                 # read
 curl http://127.0.0.1:9000/v1.0/api/health                                # liveness of a replica
 docker compose -f compose.warden.yaml logs -f warden                      # every replica's log
 docker compose -f compose.warden.yaml up -d --scale warden=3 --scale node=3
-./update.sh --warden                                                      # pull, restart, keep data
+./update.sh --warden                                                      # pull registry images, restart, keep data
 ./warden/rolling-restart.sh                                               # restart nodes, then replicas, with drains
 ./factory/reset.sh --warden --empty                                       # delete everything and restart
 ```
@@ -512,6 +517,13 @@ docker compose -f compose.warden.yaml up -d --scale warden=3 --scale node=3
   restarts every node (drained through Warden's `/v1.0/proxy/nodes/{address}/drain`) and then every
   replica (drained on the edge), one at a time; `--dry-run` shows the steps first
   ([warden/README.md](warden/README.md#rolling-restartsh)).
+- **Updating.** `update.sh --warden` (or `update.bat --warden`) is for registry images: it pulls, then
+  runs `down` and `up -d`, and volumes survive. A local build ([Images](#images-1), `WARDEN_VERSION=local`)
+  has nothing to pull, so the pull fails with "pull access denied" and the script stops before touching the
+  stack, saying which images are local. Update a local build by running the `docker build` commands in
+  [Images](#images-1) again (the `build-*.sh` scripts build and push the published images instead), then
+  `docker compose -f compose.warden.yaml up -d` with the same `WARDEN_*_IMAGE` and `_VERSION` variables:
+  compose recreates the containers whose image changed and keeps the volumes.
 - **Factory reset.** `factory/reset.sh --warden` (or `reset.bat --warden`) removes every volume, starts
   the stack, waits for readiness through the edge, and seeds it with `factory/seed_warden.py`: tenants
   `acme` and `globex`, each with a tenant administrator, an editor, a viewer, and a report publisher, a

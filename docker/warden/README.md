@@ -18,6 +18,15 @@ described in [docker/README.md](../README.md#pepperxwarden).
 the seeded users' passwords and every seeded credential's access and secret key. It is git-ignored and readable
 only by its owner.
 
+## Updating
+
+`docker/update.sh --warden` (`update.bat --warden` on Windows) is for registry images: it pulls them, then runs
+`down` and `up -d`, keeping the volumes. A locally built stack (`WARDEN_VERSION=local`, see
+[Images](../README.md#images-1)) has nothing to pull: the pull fails with "pull access denied", and the script
+stops before touching the stack and prints which images are local. Update a local build with the `docker build`
+commands in [Images](../README.md#images-1), then `docker compose -f compose.warden.yaml up -d` with the same image
+variables.
+
 ## rolling-restart.sh
 
 Restarts the stack's containers one at a time without failing requests that are not in flight:
