@@ -13,9 +13,9 @@ namespace PepperX.Warden.Server.Settings
         /// Largest request body, in bytes, buffered for the decision hook on the routes whose body Warden must read
         /// (<c>/command</c>, <c>/transaction</c>, the enumerate routes, container create, backups). A larger body on one
         /// of those routes is refused with 413. Object uploads are never buffered. Default 1 MiB, minimum 1 KiB,
-        /// maximum 16 MiB.
+        /// maximum 128 MiB (PepperX's largest message; Switchboard 7.2 inspects up to 256 MiB).
         /// </summary>
-        /// <exception cref="ArgumentOutOfRangeException">The value is outside 1 KiB to 16 MiB.</exception>
+        /// <exception cref="ArgumentOutOfRangeException">The value is outside 1 KiB to 128 MiB.</exception>
         public long DecisionBodyLimitBytes
         {
             get
@@ -24,7 +24,7 @@ namespace PepperX.Warden.Server.Settings
             }
             set
             {
-                if (value < 1024 || value > 16L * 1024 * 1024) throw new ArgumentOutOfRangeException(nameof(DecisionBodyLimitBytes), "DecisionBodyLimitBytes must be between 1 KiB and 16 MiB.");
+                if (value < 1024 || value > DataPlaneSettings.MaxInspectedBytes) throw new ArgumentOutOfRangeException(nameof(DecisionBodyLimitBytes), "DecisionBodyLimitBytes must be between 1 KiB and 128 MiB.");
                 _DecisionBodyLimitBytes = value;
             }
         }
@@ -32,9 +32,9 @@ namespace PepperX.Warden.Server.Settings
         /// <summary>
         /// Largest response body, in bytes, held in memory to rewrite backend container names on list, search,
         /// analytics, backup, and container routes. A larger list response is answered with 502 rather than relayed
-        /// unrewritten. Default 8 MiB, minimum 64 KiB, maximum 64 MiB.
+        /// unrewritten. Default 8 MiB, minimum 64 KiB, maximum 128 MiB.
         /// </summary>
-        /// <exception cref="ArgumentOutOfRangeException">The value is outside 64 KiB to 64 MiB.</exception>
+        /// <exception cref="ArgumentOutOfRangeException">The value is outside 64 KiB to 128 MiB.</exception>
         public long ResponseBufferLimitBytes
         {
             get
@@ -43,7 +43,7 @@ namespace PepperX.Warden.Server.Settings
             }
             set
             {
-                if (value < 64 * 1024 || value > 64L * 1024 * 1024) throw new ArgumentOutOfRangeException(nameof(ResponseBufferLimitBytes), "ResponseBufferLimitBytes must be between 64 KiB and 64 MiB.");
+                if (value < 64 * 1024 || value > DataPlaneSettings.MaxInspectedBytes) throw new ArgumentOutOfRangeException(nameof(ResponseBufferLimitBytes), "ResponseBufferLimitBytes must be between 64 KiB and 128 MiB.");
                 _ResponseBufferLimitBytes = value;
             }
         }

@@ -52,6 +52,7 @@ namespace PepperX.Warden.Server.DataPlane
             settings.Logging.LogDirectory = "";
             settings.Logging.LogFilename = "";
             settings.Shutdown.ReadinessGraceMs = 0;
+            settings.HookBuffers.MaxTotalBytes = warden.DataPlane.HookBufferBudgetBytes;
             return settings;
         }
 

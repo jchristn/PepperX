@@ -726,8 +726,10 @@ credential, user, or tenant was deactivated, is closed with **4401**. With
 `dataPlane.websocketProtocol.closeAfterDenials` set above zero, the connection is closed with **4403** at that many
 denials. A connection Warden cannot attach its authentication to is closed with **1008**.
 
-**Limits.** A message is at most `dataPlane.websocketProtocol.maxMessageBytes` (64 MiB by default and at most;
-larger frames close the connection with `1009`). At most `dataPlane.websocketProtocol.maxPendingRequests` requests
+**Limits.** A message is at most `dataPlane.websocketProtocol.maxMessageBytes` (128 MiB by default and at most,
+matching PepperX's own `Websockets.MaxMessageBytes`; larger frames close the connection with `1009`). A message
+Warden is reassembling counts against `dataPlane.hookBufferBudgetBytes` (1 GiB); when that budget is spent the
+connection closes with `1013` (try again later). At most `dataPlane.websocketProtocol.maxPendingRequests` requests
 (10000) may be in flight on one connection; more are answered `429`. An envelope that repeats a field in two
 spellings (`Container` and `container`) is `400`, as is a message that is not one JSON object; a message whose
 `RequestId` cannot be read is answered with `RequestId` `null`.

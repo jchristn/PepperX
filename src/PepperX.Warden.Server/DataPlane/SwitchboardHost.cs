@@ -232,6 +232,7 @@ namespace PepperX.Warden.Server.DataPlane
             Compare(changes, "DataPlane.McpTcp", current.DataPlane.McpTcp, next.DataPlane.McpTcp);
             Compare(changes, "DataPlane.Resp", current.DataPlane.Resp, next.DataPlane.Resp);
             if (current.DataPlane.HookTimeoutMs != next.DataPlane.HookTimeoutMs) changes.Add("DataPlane.HookTimeoutMs");
+            if (current.DataPlane.HookBufferBudgetBytes != next.DataPlane.HookBufferBudgetBytes) changes.Add("DataPlane.HookBufferBudgetBytes");
             return changes;
         }
 

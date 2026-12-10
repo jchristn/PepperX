@@ -614,10 +614,13 @@ node together, and the reply array holds the node's replies and Warden's refusal
 **Event streams.** `GET /mcp` (and `GET /events`) open only with your own session. Each server-sent event is
 rewritten like a result, and an event that names a container you cannot read is dropped.
 
-**Limits.** A JSON-RPC body is at most `dataPlane.mcpProtocol.decisionBodyLimitBytes` (16 MiB, the most Switchboard
-inspects; over it is `413` with `-32043`) and must carry a `Content-Length` (`411` otherwise). Because
-`pepperx_object_write` sends the payload in base64, that bounds MCP writes through Warden at about 12 MiB. A reply is
-held to rewrite it up to `dataPlane.mcpProtocol.responseBufferLimitBytes` (32 MiB); a larger one is `502` rather than
+**Limits.** A JSON-RPC body is at most `dataPlane.mcpProtocol.decisionBodyLimitBytes` (16 MiB by default, up to
+128 MiB; over it is `413` with `-32043`) and must carry a `Content-Length` (`411` otherwise). Because
+`pepperx_object_write` sends the payload in base64, that bounds MCP writes through Warden at about three quarters of
+the limit (12 MiB by default). Bodies being inspected count against `dataPlane.hookBufferBudgetBytes` (1 GiB); a body
+that does not fit while it is spent is `503` with `Retry-After: 1`. A reply is
+held to rewrite it up to `dataPlane.mcpProtocol.responseBufferLimitBytes` (32 MiB by default, up to 128 MiB); a larger
+one is `502` rather than
 relayed unrewritten. A reply the node sends as a server-sent event stream (a tool call that outlasts the node's
 keep-alive interval, or one that reports progress) is relayed as a stream: each reply event is rewritten like a JSON
 reply, keep-alive comments and progress notifications pass, and Warden's own replies to the rest of a batch arrive
@@ -690,7 +693,7 @@ cannot read is dropped.
 is disabled, Warden writes `{"jsonrpc":"2.0","id":null,"error":{"code":-32040,"message":"Warden closed the
 connection: its session or credential is no longer valid."}}` and closes the connection.
 
-**Limits.** A message is at most `dataPlane.mcpProtocol.decisionBodyLimitBytes` (16 MiB; over it is `-32043` with a
+**Limits.** A message is at most `dataPlane.mcpProtocol.decisionBodyLimitBytes` (16 MiB by default; over it is `-32043` with a
 `null` ID and the connection closes), and a node message at most `dataPlane.mcpProtocol.responseBufferLimitBytes`
 (32 MiB; over it is `-32603` and the connection closes). Each connection is one request history entry, with its
 message and denial counts.

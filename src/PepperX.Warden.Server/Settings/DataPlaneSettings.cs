@@ -104,6 +104,33 @@ namespace PepperX.Warden.Server.Settings
         }
 
         /// <summary>
+        /// Largest body, reply, or message any data plane inspects: 128 MiB, PepperX's largest message. Switchboard 7.2
+        /// itself allows 256 MiB.
+        /// </summary>
+        public const int MaxInspectedBytes = 128 * 1024 * 1024;
+
+        /// <summary>
+        /// Most bytes the embedded Switchboard holds at once, across every surface, for bodies, replies, single events,
+        /// and WebSocket messages being inspected (Switchboard's <c>HookBuffers.MaxTotalBytes</c>). Space is reserved
+        /// before reading; when it is spent an MCP or REST body is refused with 503 and <c>Retry-After</c>, a reply that
+        /// would be buffered is 502, and a WebSocket closes with 1013. 0 means no limit. Default 1 GiB, minimum 0,
+        /// maximum 64 GiB. Read at start: a change needs a restart.
+        /// </summary>
+        /// <exception cref="ArgumentOutOfRangeException">The value is outside 0 to 64 GiB.</exception>
+        public long HookBufferBudgetBytes
+        {
+            get
+            {
+                return _HookBufferBudgetBytes;
+            }
+            set
+            {
+                if (value < 0 || value > 64L * 1024 * 1024 * 1024) throw new ArgumentOutOfRangeException(nameof(HookBufferBudgetBytes), "HookBufferBudgetBytes must be between 0 and 64 GiB.");
+                _HookBufferBudgetBytes = value;
+            }
+        }
+
+        /// <summary>
         /// Time allowed for each Switchboard hook call (decision, transform, interceptor message), in milliseconds.
         /// Default 5000, minimum 100, maximum 60000.
         /// </summary>
@@ -128,6 +155,7 @@ namespace PepperX.Warden.Server.Settings
         private ListenerSettings _McpTcp = new ListenerSettings(8004);
         private ListenerSettings _Resp = new ListenerSettings(6379);
         private int _HookTimeoutMs = 5000;
+        private long _HookBufferBudgetBytes = 1024L * 1024 * 1024;
         private S3Options _S3Protocol = new S3Options();
         private RestProtocolSettings _RestProtocol = new RestProtocolSettings();
         private McpProtocolSettings _McpProtocol = new McpProtocolSettings();

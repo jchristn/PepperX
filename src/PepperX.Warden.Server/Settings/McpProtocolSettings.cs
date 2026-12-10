@@ -12,10 +12,12 @@ namespace PepperX.Warden.Server.Settings
         /// <summary>
         /// Largest JSON-RPC request body, in bytes, buffered for the decision hook on <c>POST /mcp</c> and
         /// <c>POST /rpc</c>. Every MCP message is inspected, so a larger body is refused with 413 and a JSON-RPC error.
-        /// PepperX's <c>pepperx_object_write</c> carries the payload as base64, so this bounds MCP writes through Warden.
-        /// Default 16 MiB, minimum 1 KiB, maximum 16 MiB (Switchboard's largest decision body).
+        /// PepperX's <c>pepperx_object_write</c> carries the payload as base64, so this bounds MCP writes through Warden
+        /// at about three quarters of it. Default 16 MiB, minimum 1 KiB, maximum 128 MiB (PepperX's largest message;
+        /// Switchboard 7.2 inspects up to 256 MiB). Each body is held in memory while it is inspected, within
+        /// <c>DataPlane.HookBufferBudgetBytes</c>.
         /// </summary>
-        /// <exception cref="ArgumentOutOfRangeException">The value is outside 1 KiB to 16 MiB.</exception>
+        /// <exception cref="ArgumentOutOfRangeException">The value is outside 1 KiB to 128 MiB.</exception>
         public long DecisionBodyLimitBytes
         {
             get
@@ -24,7 +26,7 @@ namespace PepperX.Warden.Server.Settings
             }
             set
             {
-                if (value < 1024 || value > 16L * 1024 * 1024) throw new ArgumentOutOfRangeException(nameof(DecisionBodyLimitBytes), "DecisionBodyLimitBytes must be between 1 KiB and 16 MiB.");
+                if (value < 1024 || value > DataPlaneSettings.MaxInspectedBytes) throw new ArgumentOutOfRangeException(nameof(DecisionBodyLimitBytes), "DecisionBodyLimitBytes must be between 1 KiB and 128 MiB.");
                 _DecisionBodyLimitBytes = value;
             }
         }
@@ -36,9 +38,9 @@ namespace PepperX.Warden.Server.Settings
         /// one that sends progress) is rewritten event by event, each event within this limit. A
         /// <c>pepperx_object_read</c> result carries the payload twice (text and structured content), so
         /// this should be at least three times PepperX's <c>Mcp.MaxInlineBytes</c>. Default 32 MiB, minimum 64 KiB,
-        /// maximum 64 MiB.
+        /// maximum 128 MiB.
         /// </summary>
-        /// <exception cref="ArgumentOutOfRangeException">The value is outside 64 KiB to 64 MiB.</exception>
+        /// <exception cref="ArgumentOutOfRangeException">The value is outside 64 KiB to 128 MiB.</exception>
         public long ResponseBufferLimitBytes
         {
             get
@@ -47,7 +49,7 @@ namespace PepperX.Warden.Server.Settings
             }
             set
             {
-                if (value < 64 * 1024 || value > 64L * 1024 * 1024) throw new ArgumentOutOfRangeException(nameof(ResponseBufferLimitBytes), "ResponseBufferLimitBytes must be between 64 KiB and 64 MiB.");
+                if (value < 64 * 1024 || value > DataPlaneSettings.MaxInspectedBytes) throw new ArgumentOutOfRangeException(nameof(ResponseBufferLimitBytes), "ResponseBufferLimitBytes must be between 64 KiB and 128 MiB.");
                 _ResponseBufferLimitBytes = value;
             }
         }

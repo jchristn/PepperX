@@ -285,6 +285,10 @@ namespace PepperX.Warden.Server.DataPlane.Mcp
             {
                 case GatewayBodyStateEnum.TooLarge:
                     return Reply(state, context, 413, McpJsonRpc.Error(null, McpErrorCodes.BodyRejected, "The body is larger than DataPlane.McpProtocol.DecisionBodyLimitBytes (" + _Options.DecisionBodyLimitBytes.ToString(CultureInfo.InvariantCulture) + " bytes)."), null);
+                case GatewayBodyStateEnum.OverBudget:
+                    NameValueCollection busy = new NameValueCollection();
+                    busy.Add("Retry-After", "1");
+                    return Reply(state, context, 503, McpJsonRpc.Error(null, McpErrorCodes.BodyRejected, "Warden is inspecting too many large bodies at once (DataPlane.HookBufferBudgetBytes); retry shortly."), busy);
                 case GatewayBodyStateEnum.Streamed:
                     return Reply(state, context, 411, McpJsonRpc.Error(null, McpErrorCodes.BodyRejected, "Send the body with Content-Length so Warden can inspect it."), null);
             }

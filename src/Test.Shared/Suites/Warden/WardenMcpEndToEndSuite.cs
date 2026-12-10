@@ -39,6 +39,7 @@ namespace Test.Shared.Suites.Warden
                 {
                     new TestCaseDescriptor(_SuiteId, "McpHttp", "MCP through Warden to PepperX: sessions, tenants, roles, batches, rewrites, replicas", ct => McpAsync(ct)),
                     new TestCaseDescriptor(_SuiteId, "StreamedReply", "A POST the node answers as a server-sent event stream is rewritten event by event, with Warden's own batch replies at the end, not 502 (SB-2)", ct => StreamedReplyAsync(ct)),
+                    new TestCaseDescriptor(_SuiteId, "BufferBudget", "A body the buffer budget cannot hold is refused with 503 and Retry-After, not parsed (SB-5)", ct => BufferBudgetAsync(ct)),
                     new TestCaseDescriptor(_SuiteId, "SharedAffinity", "Two replicas sharing the store: a session initialized on one routes and works through the other (W10.5); ending a binding forgets the route (SB-3)", ct => SharedAffinityAsync(ct))
                 });
         }
@@ -447,6 +448,29 @@ namespace Test.Shared.Suites.Warden
                     Check.True(reply.Body.Contains("\"id\":13", StringComparison.Ordinal), "Warden's refusal is sent: " + reply.Body);
                     Check.False(reply.Body.Contains("warden-", StringComparison.Ordinal), "the synthetic ping's reply is removed: " + reply.Body);
                 }
+            }
+        }
+
+        private static async Task BufferBudgetAsync(CancellationToken ct)
+        {
+            WardenHarnessOptions options = new WardenHarnessOptions();
+            options.NodeCount = 1;
+            options.S3 = false;
+            options.Websockets = false;
+            options.McpTcp = false;
+            options.Resp = false;
+            options.Configure = s => s.DataPlane.HookBufferBudgetBytes = 16 * 1024;
+            await using (WardenHarness h = await WardenHarness.StartAsync(options, ct).ConfigureAwait(false))
+            {
+                Tenant a = await h.TenantAsync("tenant-a", ct).ConfigureAwait(false);
+                Dictionary<string, string> adminA = await CredentialAsync(h, a.Id, "admin@a.example", BuiltInRoles.TenantAdmin, ct).ConfigureAwait(false);
+                string session = await InitializeAsync(h.Http, h.McpUrl, adminA, ct).ConfigureAwait(false);
+                string padded = Request(2, "ping", "{\"padding\":\"" + new string('p', 32 * 1024) + "\"}");
+                WardenRestReply reply = await PostAsync(h.Http, h.McpUrl, With(adminA, session), padded, ct).ConfigureAwait(false);
+                Check.Equal(503, reply.Status, "a body over the budget: " + reply.Status);
+                Check.True(HeaderOf(reply, "Retry-After") == "1", "with Retry-After: " + reply.Headers);
+                reply = await PostAsync(h.Http, h.McpUrl, With(adminA, session), Request(3, "ping", null), ct).ConfigureAwait(false);
+                Check.Equal(200, reply.Status, "a small body still fits: " + reply);
             }
         }
 
