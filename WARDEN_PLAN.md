@@ -1881,3 +1881,6 @@ Record each departure here with the item ID, the date, and the reason.
 - Error codes, 2026-12-09: every 401 now carries `NotAuthorized`, replacing the data plane's `AuthorizationDenied` for
   missing credentials and the undocumented `AuthenticationFailed`. All JSON enums are camelCase and permissions read
   `resourceType:operationType`.
+- Switchboard 7.2, 2026-12-10: the published SwitchboardApplicationProxy 7.2.0 package carries the 7.1.0 DLL (same
+  SHA-1, none of the SB-1 to SB-8 APIs), so Warden waits for 7.2.1. The partial adoption (SB-8, most of SB-1) is
+  uncommitted in the worktree `agent-a4e88eb02ed8d1f88`; W10.5 and the streamed MCP reply stay open until then.
