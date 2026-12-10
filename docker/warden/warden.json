@@ -108,6 +108,7 @@
     "username": "warden",
     "password": "warden",
     "commandTimeoutSeconds": 30,
+    "maxPoolSize": 50,
     "requireTls": false
   },
   "auth": {

@@ -1,7 +1,8 @@
 /**
  * Home (W16.5): what Warden is doing now and where to go next. KPI cards, health, the request activity chart,
  * recent failed requests, quick actions the caller is allowed to take, and the external services card. Each panel
- * loads on its own, so one failing source leaves the rest of the page intact.
+ * loads on its own, so one failing source leaves the rest of the page intact. When the server refuses request history
+ * (403, a role without it), its KPIs are hidden and its panels say so, rather than reading as a quiet system.
  */
 
 import React, { useCallback, useEffect, useState } from 'react';
@@ -23,6 +24,9 @@ import { RequestInspector } from './RequestHistoryView.jsx';
 
 const RECENT_SCAN = 50;
 const RECENT_SHOWN = 6;
+
+/** Whether a failed load was refused for the caller's role (403), as opposed to missing or broken. */
+const isRefused = (error) => error?.status === 403;
 
 /** Count a collection through one row of its first page; null when the route is missing or refused. */
 async function countOf(collection) {
@@ -78,6 +82,7 @@ export default function HomeView() {
   const [summary, setSummary] = useState(null);
   const [summaryError, setSummaryError] = useState(null);
   const [recent, setRecent] = useState(null);
+  const [recentError, setRecentError] = useState(null);
   const [counts, setCounts] = useState({});
   const [detail, setDetail] = useState(null);
   const [loadedAt, setLoadedAt] = useState(null);
@@ -96,6 +101,7 @@ export default function HomeView() {
     setSummary(summaryResult.status === 'fulfilled' ? summaryResult.value : null);
     setSummaryError(summaryResult.status === 'rejected' ? summaryResult.reason : null);
     setRecent(recentResult.status === 'fulfilled' ? recentResult.value.items.filter((item) => item.statusCode === 401 || item.statusCode === 403).slice(0, RECENT_SHOWN) : null);
+    setRecentError(recentResult.status === 'rejected' ? recentResult.reason : null);
 
     const next = {};
     if (allows('globalAdmin')) next.tenants = await countOf(api.collection('tenants'));
@@ -112,6 +118,8 @@ export default function HomeView() {
     void load();
   }, [load]);
 
+  const summaryRefused = isRefused(summaryError);
+  const recentRefused = isRefused(recentError);
   const total = summary?.totalCount ?? 0;
   const successRate = total > 0 ? (summary.totalSuccess ?? 0) / total : null;
   const countValue = (entry) => (entry && entry.value !== null ? formatters.number(entry.value) : t('warden.common.none'));
@@ -122,9 +130,9 @@ export default function HomeView() {
     { key: 'setup', to: `${DASHBOARD}/setup`, requires: 'tenantAdmin' },
     { key: 'addUser', to: `${DASHBOARD}/users`, requires: 'tenantAdmin' },
     { key: 'addCredential', to: `${DASHBOARD}/credentials`, requires: 'tenantAdmin' },
-    { key: 'inspectFailures', to: `${DASHBOARD}/requests?statusCode=403`, requires: 'any' },
+    { key: 'inspectFailures', to: `${DASHBOARD}/requests?statusCode=403`, requires: 'any', hidden: recentRefused },
     { key: 'openExplorer', to: `${DASHBOARD}/explorer`, requires: 'any' },
-  ].filter((action) => allows(action.requires));
+  ].filter((action) => !action.hidden && allows(action.requires));
 
   const recentColumns = [
     { key: 'when', label: t('warden.fields.when'), render: (item) => <span title={formatters.dateTime(item.createdUtc)}>{formatters.relative(item.createdUtc)}</span> },
@@ -154,20 +162,26 @@ export default function HomeView() {
           value={<Badge tone={health.state === 'healthy' ? 'success' : health.state === 'checking' ? 'neutral' : 'danger'}>{t(`warden.health.${health.state}`)}</Badge>}
           note={health.report ? t('warden.home.uptime', { uptime: formatters.duration(health.report.uptimeMs) }) : null}
         />
-        <Metric label={t('warden.home.kpiRequests')} value={summary ? formatters.number(total) : t('warden.common.none')} note={t(`warden.home.range.${rangeId}`)} />
-        <Metric
-          label={t('warden.home.kpiSuccessRate')}
-          value={successRate === null ? t('warden.common.none') : formatters.percent(successRate)}
-          tone={successRate !== null && successRate < 0.95 ? 'warning' : null}
-        />
-        <Metric label={t('warden.home.kpiLatency')} value={summary ? formatters.latency(summary.averageDurationMs) : t('warden.common.none')} />
+        {summaryRefused ? null : (
+          <>
+            <Metric label={t('warden.home.kpiRequests')} value={summary ? formatters.number(total) : t('warden.common.none')} note={t(`warden.home.range.${rangeId}`)} />
+            <Metric
+              label={t('warden.home.kpiSuccessRate')}
+              value={successRate === null ? t('warden.common.none') : formatters.percent(successRate)}
+              tone={successRate !== null && successRate < 0.95 ? 'warning' : null}
+            />
+            <Metric label={t('warden.home.kpiLatency')} value={summary ? formatters.latency(summary.averageDurationMs) : t('warden.common.none')} />
+          </>
+        )}
         {counts.tenants ? <Metric label={t('warden.nav.tenants')} value={countValue(counts.tenants)} note={countNote(counts.tenants)} /> : null}
         {counts.users ? <Metric label={t('warden.nav.users')} value={countValue(counts.users)} note={countNote(counts.users)} /> : null}
         {counts.credentials ? <Metric label={t('warden.nav.credentials')} value={countValue(counts.credentials)} note={countNote(counts.credentials)} /> : null}
       </div>
 
-      <Card>
-        {summaryError?.isMissingRoute ? (
+      <Card title={summaryRefused ? t('warden.home.activity') : undefined}>
+        {summaryRefused ? (
+          <p className="muted">{t('warden.home.notForRole')}</p>
+        ) : summaryError?.isMissingRoute ? (
           <p className="muted">{t('warden.home.historyUnavailable')}</p>
         ) : (
           <ActivityChart
@@ -183,8 +197,14 @@ export default function HomeView() {
       </Card>
 
       <div className="split-grid">
-        <Card title={t('warden.home.recentFailures')} help={t('warden.home.recentFailuresHelp', { count: RECENT_SCAN })} actions={<Link to={`${DASHBOARD}/requests`}>{t('warden.home.viewAll')}</Link>}>
-          {recent === null ? (
+        <Card
+          title={t('warden.home.recentFailures')}
+          help={t('warden.home.recentFailuresHelp', { count: RECENT_SCAN })}
+          actions={recentRefused ? null : <Link to={`${DASHBOARD}/requests`}>{t('warden.home.viewAll')}</Link>}
+        >
+          {recentRefused ? (
+            <p className="muted">{t('warden.home.notForRole')}</p>
+          ) : recent === null ? (
             <p className="muted">{t('warden.home.historyUnavailable')}</p>
           ) : (
             <DataTable columns={recentColumns} items={recent} emptyMessage={t('warden.home.noFailures')} onRowClick={async (item) => setDetail(await api.requestHistoryEntry(item.id).catch(() => item))} />

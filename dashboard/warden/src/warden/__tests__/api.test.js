@@ -253,6 +253,35 @@ describe('access', () => {
     expect(roleBadge(viewer)).toBe('viewer');
   });
 
+  it('badges the users docker/factory/seed_warden.py creates (whoami as Warden returns it)', () => {
+    const viewRead = { name: 'View container contents', type: 'permit', resourceTypes: ['container', 'object', 'searchIndex', 'channel'], operationTypes: ['read'], scope: 'tenant', role: 'Viewer' };
+    const seededViewer = { isAdmin: false, isTenantAdmin: false, fullAccess: false, roles: ['Viewer'], permissions: [viewRead] };
+    const seededPublisher = {
+      isAdmin: false,
+      isTenantAdmin: false,
+      fullAccess: false,
+      roles: ['ReportPublisher', 'Viewer'],
+      permissions: [
+        { name: 'report-publisher-objects', type: 'permit', resourceTypes: ['container', 'object'], operationTypes: ['read', 'create', 'update'], scope: 'resource', resourceId: 'wct_reports', role: 'ReportPublisher' },
+        viewRead,
+      ],
+    };
+    const seededEditor = {
+      isAdmin: false,
+      isTenantAdmin: false,
+      fullAccess: false,
+      roles: ['Editor'],
+      permissions: [
+        { type: 'permit', resourceTypes: ['container'], operationTypes: ['read'], scope: 'tenant', role: 'Editor' },
+        { type: 'permit', resourceTypes: ['object', 'searchIndex', 'channel'], operationTypes: ['read', 'write', 'delete'], scope: 'tenant', role: 'Editor' },
+      ],
+    };
+    expect(roleBadge({ isAdmin: false, isTenantAdmin: true, fullAccess: true, roles: ['TenantAdmin'] })).toBe('tenantAdmin');
+    expect(roleBadge(seededEditor)).toBe('operator');
+    expect(roleBadge(seededViewer)).toBe('viewer');
+    expect(roleBadge(seededPublisher)).toBe('operator');
+  });
+
   it('lets Write cover Create, Update, and Delete, and a tenant Deny win', () => {
     expect(can(operator, 'Container', 'Delete')).toBe(true);
     expect(can(operator, 'Container', 'Read')).toBe(false);

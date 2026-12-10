@@ -1,7 +1,8 @@
 /**
  * The administration pages against a mocked W15 management API (W16.7, D18): the tenant delete refused while
  * containers exist, the tenant nuke with typed confirmation, its incomplete result and retry, the user nuke, and the
- * `IsAdmin` / `IsTenantAdmin` toggles shown only to callers who may set them.
+ * `IsAdmin` / `IsTenantAdmin` toggles shown only to callers who may set them, and the credential form's user picker
+ * (UT-10).
  */
 
 import React from 'react';
@@ -56,7 +57,21 @@ function mockServer({ whoami = ADMIN, nukeAnswers = [] } = {}) {
       return reply(409, { error: 'TenantHasContainers', message: 'The tenant still has 2 container(s).', details: { containerCount: 2 } });
     }
     if (pathname === '/v1.0/tenants/ten_acme/nuke') return nukes.shift() ?? reply(500, { error: 'Unexpected', message: 'no more answers' });
-    if (pathname === '/v1.0/tenants/ten_acme/users' && method === 'GET') return reply(200, { objects: USERS, totalRecords: USERS.length });
+    if (pathname === '/v1.0/tenants/ten_acme/users' && method === 'GET') {
+      const search = (new URL(url).searchParams.get('search') || '').toLowerCase();
+      const found = USERS.filter((user) => !search || `${user.firstName} ${user.email}`.toLowerCase().includes(search));
+      return reply(200, { objects: found, totalRecords: found.length });
+    }
+    const userRead = pathname.match(/^\/v1\.0\/tenants\/ten_acme\/users\/(usr_[a-z]+)$/);
+    if (userRead && method === 'GET') {
+      const user = USERS.find((entry) => entry.id === userRead[1]);
+      return user ? reply(200, user) : reply(404, { error: 'NotFound', message: 'The user does not exist.' });
+    }
+    if (pathname === '/v1.0/tenants/ten_acme/credentials' && method === 'GET') return reply(200, { objects: [], totalRecords: 0 });
+    if (pathname === '/v1.0/tenants/ten_acme/credentials' && method === 'PUT') {
+      const body = JSON.parse(init.body);
+      return reply(201, { credential: { id: 'cred_1', tenantId: 'ten_acme', accessKey: 'access_1', authMode: 'hybrid', active: true, ...body }, secretKey: 'secret_1' });
+    }
     if (pathname === '/v1.0/tenants/ten_acme/users/usr_ed/nuke') return reply(200, { tenantId: 'ten_acme', userId: 'usr_ed', credentialsDeleted: 2, sessionsDeleted: 1 });
     return reply(404, { error: 'NotFound', message: `No route matches ${method} ${pathname}` });
   });
@@ -159,6 +174,43 @@ describe('users (D18 flags and nuke)', () => {
     fireEvent.click(screen.getAllByRole('button', { name: 'Nuke user' }).at(-1));
     await waitFor(() => expect(fetchMock.mock.calls.some(([url, init]) => url === `${BASE}/v1.0/tenants/ten_acme/users/usr_ed/nuke` && init.method === 'DELETE')).toBe(true));
     expect(await screen.findByText(/Done\./)).toBeInTheDocument();
+  });
+});
+
+describe('credentials (UT-10 user picker)', () => {
+  it('finds the owner by name and sends the user ID', async () => {
+    const fetchMock = mockServer({ whoami: TENANT_ADMIN });
+    vi.stubGlobal('fetch', fetchMock);
+    renderAt('/dashboard/credentials', TENANT_ADMIN);
+    fireEvent.click(await screen.findByRole('button', { name: /Add/ }));
+
+    const owner = await screen.findByRole('combobox', { name: /Owner/ });
+    fireEvent.change(within(owner.closest('form')).getByLabelText(/^Name/), { target: { value: 'ci' } });
+    fireEvent.focus(owner);
+    fireEvent.change(owner, { target: { value: 'ed' } });
+    const option = await screen.findByRole('option', { name: /Ed <ed@acme\.test>/ });
+    expect(screen.queryByRole('option', { name: /Root/ })).not.toBeInTheDocument();
+    fireEvent.mouseDown(option);
+
+    expect(owner).toHaveValue('usr_ed');
+    expect(screen.getByText('Selected: Ed <ed@acme.test>')).toBeInTheDocument();
+    // jsdom does not submit a form from a button outside it (the modal footer's form="..."), so submit the form.
+    fireEvent.submit(owner.closest('form'));
+    await waitFor(() => {
+      const create = fetchMock.mock.calls.find(([url, init]) => url.endsWith('/v1.0/tenants/ten_acme/credentials') && init.method === 'PUT');
+      expect(JSON.parse(create[1].body)).toMatchObject({ name: 'ci', userId: 'usr_ed' });
+    });
+  });
+
+  it('still takes a pasted user ID and says whose it is', async () => {
+    vi.stubGlobal('fetch', mockServer({ whoami: TENANT_ADMIN }));
+    renderAt('/dashboard/credentials', TENANT_ADMIN);
+    fireEvent.click(await screen.findByRole('button', { name: /Add/ }));
+
+    const owner = await screen.findByRole('combobox', { name: /Owner/ });
+    fireEvent.change(owner, { target: { value: 'usr_root' } });
+    expect(await screen.findByText('Selected: Root <root@acme.test>')).toBeInTheDocument();
+    expect(owner).toHaveValue('usr_root');
   });
 });
 

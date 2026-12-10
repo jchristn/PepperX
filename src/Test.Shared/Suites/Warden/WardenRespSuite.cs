@@ -591,13 +591,18 @@ namespace Test.Shared.Suites.Warden
         {
             // W12.8: the hot path (parse, classify, the cached authorization check, relay) allocates nothing per command
             // beyond the parser's argument list. Measured as the process-wide bytes allocated per command through Warden
-            // minus the same commands sent straight to the node, both in this process, pipelined so that the per-read
-            // cost of the sockets is shared. The parser's share is about 150 bytes for GET and 210 for SET. The rest is
-            // Switchboard's socket stream, which allocates on every read that has to wait (TcpSocketStream.ReadAsync and
-            // WriteAsync are not pooled); how many reads wait depends on timing, and has measured up to about 700 bytes
-            // per SET on an idle development machine. The budget covers that plus background work (health checks), so
-            // it catches growth in Warden's own hot path rather than the socket layer's.
+            // minus the same commands sent straight to the node, both in this process. The parser's share is about 150
+            // bytes for GET and 210 for SET. Measured in Release on Switchboard 7.2.2: about 200 bytes per SET pipelined,
+            // and about 180 one command per round trip (on 7.2.1, whose socket stream allocated on every read that
+            // waited, about 470). A Debug build compiles every async method as a class, so each await allocates and the
+            // same SET measures about 690 bytes; the Debug budget only catches gross growth.
+#if DEBUG
             const int budget = 1024;
+            const int pipeline = 100;
+#else
+            const int budget = 320;
+            const int pipeline = 1;
+#endif
             await using (WardenRespFixture f = await WardenRespFixture.StartAsync().ConfigureAwait(false))
             {
                 Tenant tenant = await f.TenantAsync("Alloc").ConfigureAwait(false);
@@ -618,10 +623,10 @@ namespace Test.Shared.Suites.Warden
                     double addedGet = Double.MaxValue;
                     for (int round = 0; round < 5; round++)
                     {
-                        double directSet = await AllocatedPerCommandAsync(node, set, setReply).ConfigureAwait(false);
-                        double wardenSet = await AllocatedPerCommandAsync(warden, set, setReply).ConfigureAwait(false);
-                        double directGet = await AllocatedPerCommandAsync(node, get, getReply).ConfigureAwait(false);
-                        double wardenGet = await AllocatedPerCommandAsync(warden, get, getReply).ConfigureAwait(false);
+                        double directSet = await AllocatedPerCommandAsync(node, set, setReply, pipeline).ConfigureAwait(false);
+                        double wardenSet = await AllocatedPerCommandAsync(warden, set, setReply, pipeline).ConfigureAwait(false);
+                        double directGet = await AllocatedPerCommandAsync(node, get, getReply, pipeline).ConfigureAwait(false);
+                        double wardenGet = await AllocatedPerCommandAsync(warden, get, getReply, pipeline).ConfigureAwait(false);
                         addedSet = Math.Min(addedSet, wardenSet - directSet);
                         addedGet = Math.Min(addedGet, wardenGet - directGet);
                         if (addedSet < budget && addedGet < budget) break;
@@ -662,10 +667,9 @@ namespace Test.Shared.Suites.Warden
             return socket;
         }
 
-        private static async Task<double> AllocatedPerCommandAsync(Socket socket, byte[] command, int replyBytes)
+        private static async Task<double> AllocatedPerCommandAsync(Socket socket, byte[] command, int replyBytes, int pipeline)
         {
-            const int pipeline = 100;
-            const int commands = 20000;
+            int commands = pipeline == 1 ? 4000 : 20000;
             byte[] batch = new byte[command.Length * pipeline];
             for (int i = 0; i < pipeline; i++) Buffer.BlockCopy(command, 0, batch, i * command.Length, command.Length);
             byte[] replies = new byte[replyBytes * pipeline * 2];

@@ -162,6 +162,13 @@
     "fixErrors_one": "Fix {{count}} field to continue.",
     "fixErrors_other": "Fix {{count}} fields to continue."
   },
+  "userPicker": {
+    "search": "Search users by name or email, or paste a user ID",
+    "results": "Matching users",
+    "noMatches": "No users match. You can still paste a user ID.",
+    "selected": "Selected: {{name}}",
+    "unavailable": "The user list is not available. Paste the user ID."
+  },
   "modal": {
     "view": "View {{noun}}",
     "create": "Add {{noun}}",
@@ -253,6 +260,7 @@
     "secretKey": "Secret key",
     "authMode": "Authentication mode",
     "owner": "Owner (user ID)",
+    "ownerUser": "Owner",
     "lastUsed": "Last used",
     "expires": "Expires",
     "backendName": "Backend name",
@@ -687,6 +695,7 @@
     },
     "activity": "Request activity",
     "historyUnavailable": "Request history is not available.",
+    "notForRole": "Not available for your role.",
     "recentFailures": "Recent denials",
     "recentFailuresHelp": "Requests refused with 401 or 403 among the latest {{count}}.",
     "viewAll": "View all",

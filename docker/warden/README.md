@@ -18,6 +18,15 @@ described in [docker/README.md](../README.md#pepperxwarden).
 the seeded users' passwords and every seeded credential's access and secret key. It is git-ignored and readable
 only by its owner.
 
+## Updating
+
+`docker/update.sh --warden` (`update.bat --warden` on Windows) is for registry images: it pulls them, then runs
+`down` and `up -d`, keeping the volumes. A locally built stack (`WARDEN_VERSION=local`, see
+[Images](../README.md#images-1)) has nothing to pull: the pull fails with "pull access denied", and the script
+stops before touching the stack and prints which images are local. Update a local build with the `docker build`
+commands in [Images](../README.md#images-1), then `docker compose -f compose.warden.yaml up -d` with the same image
+variables.
+
 ## rolling-restart.sh
 
 Restarts the stack's containers one at a time without failing requests that are not in flight:
@@ -48,7 +57,11 @@ Defaults are documented in `src/PepperX.Warden.Server/Settings/`. What this file
 - Every listener binds `0.0.0.0` (the default is `127.0.0.1`, which a container cannot be reached on).
 - The HTTP data-plane listeners trust `X-Forwarded-For` from the compose network (the edge). The RESP and MCP
   over TCP listeners require a PROXY v2 header from the compose network; the edge sends one.
-- `database` is the stack's PostgreSQL, database `warden`, role `warden` / `warden`.
+- `database` is the stack's PostgreSQL, database `warden`, role `warden` / `warden`. `maxPoolSize` is 50 (the
+  default is 100), so each replica opens at most 50 connections. The nodes (`node.json`, `Database.MaxPoolSize`
+  100 each), the replicas, and the edge share one PostgreSQL, whose `max_connections` is raised to 600 in
+  `compose.warden.yaml`; the comment there shows the sizing. Raise it when scaling past three nodes and three
+  replicas.
 - `security.allowSecretsWithoutTls` is `true`: passwords and credential secrets cross the edge and the compose
   network without TLS. Put TLS on the edge before the stack is reachable by anyone else.
 - `logging.fileLogging` is `false`: logs go to the console, so `docker logs` shows them.
@@ -61,7 +74,26 @@ The keys are not in the file. Compose sets them from `docker/.env` through Warde
 | `WARDEN_TOKEN_KEY` | `PEPPERX_WARDEN_AUTH_TOKEN_KEY` | `Auth.TokenEncryptionKey` |
 | `WARDEN_SECRET_KEY` | `PEPPERX_WARDEN_AUTH_SECRET_KEY` | `Auth.SecretEncryptionKey` |
 | `WARDEN_ADMIN_API_KEY` | `PEPPERX_WARDEN_ADMIN_API_KEY` | `Auth.AdminApiKeys` (one key) |
+| `WARDEN_BOOTSTRAP_PASSWORD` | `PEPPERX_WARDEN_BOOTSTRAP_PASSWORD` | `Bootstrap.AdministratorPassword` |
 | `WARDEN_OTLP_ENDPOINT` | `PEPPERX_WARDEN_OTLP_ENDPOINT` | `Telemetry.OtlpEndpoint` |
+
+### Signing in
+
+The dashboard (http://127.0.0.1:3000) has no API-key sign-in. Sign in with an email and password:
+
+| Who | Email | Password | How to change it |
+|---|---|---|---|
+| System administrator | `admin@pepperx.warden` | `pepperx-warden-dev-password-not-for-production` | `WARDEN_BOOTSTRAP_PASSWORD` in `.env`, before the first start on an empty database; afterwards, in the dashboard or the management API |
+| Seeded users (`factory/reset.sh --warden`) | See [docker/README.md](../README.md#services-ports-and-credentials-1) | | |
+
+**These are public development defaults. Change them in production**, before the stack is reachable by anyone
+else.
+
+Every replica gets the same `PEPPERX_WARDEN_BOOTSTRAP_PASSWORD`. The administrator is created once, in the shared
+`warden` database, by whichever replica starts first, so the sign-in works whichever replica answers and after a
+replica is recreated. The password applies only while the database has no administrator; once it exists, changing
+the variable changes nothing. Left empty, Warden generates a password into `/app/data/bootstrap-admin.txt` inside
+the replica that created the administrator, and it is lost when that container is recreated.
 
 Other overrides Warden reads: `PEPPERX_WARDEN_DB_TYPE`, `_DB_SERVER`, `_DB_PORT`, `_DB_DATABASE`, `_DB_USERNAME`,
 `_DB_PASSWORD`, `PEPPERX_WARDEN_NODE_HOSTNAME`, and `PEPPERX_WARDEN_SETTINGS_FILE`.

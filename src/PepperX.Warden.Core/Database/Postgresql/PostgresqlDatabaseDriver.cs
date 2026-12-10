@@ -158,7 +158,7 @@ namespace PepperX.Warden.Core.Database.Postgresql
             base.Dispose(disposing);
         }
 
-        private static NpgsqlConnectionStringBuilder Build(DatabaseSettings settings, string database)
+        internal static NpgsqlConnectionStringBuilder Build(DatabaseSettings settings, string database)
         {
             NpgsqlConnectionStringBuilder builder = new NpgsqlConnectionStringBuilder();
             builder.Host = settings.Hostname;
@@ -167,6 +167,7 @@ namespace PepperX.Warden.Core.Database.Postgresql
             builder.Username = settings.Username;
             builder.Password = settings.Password;
             builder.CommandTimeout = settings.CommandTimeoutSeconds;
+            builder.MaxPoolSize = settings.MaxPoolSize;
             builder.SslMode = settings.RequireTls ? SslMode.Require : SslMode.Prefer;
             return builder;
         }

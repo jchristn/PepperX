@@ -9,16 +9,20 @@ Per tenant:
 
   users        <tenant>-admin   tenant administrator (isTenantAdmin, TenantAdmin at tenant scope)
                <tenant>-editor  Editor at tenant scope
-               <tenant>-viewer  Viewer at tenant scope
+               <tenant>-viewer  Viewer at tenant scope, and nothing else
+               <tenant>-publisher  Viewer at tenant scope, plus ReportPublisher on the "reports" container
   credentials  <tenant>-seed        owned by the administrator, TenantAdmin at tenant scope (used to seed data)
                <tenant>-ci          owned by the editor, Editor on the "builds" container only
                <tenant>-monitoring  owned by the viewer, Viewer at tenant scope
-  role         ReportPublisher  a custom role (read containers, read and write objects), given to the viewer
+  role         ReportPublisher  a custom role (read containers, read and write objects), given to the publisher
                                 on the "reports" container
   containers   reports, builds, assets, with objects whose contents name the tenant
 
 Then it sends traffic with each credential (reads, writes, a few deliberate denials and misses), so the
 dashboard's Home view and Request History have something to show.
+
+It ends by printing the dashboard sign-in of the bootstrap system administrator (admin@pepperx.warden, with
+WARDEN_BOOTSTRAP_PASSWORD from the environment or docker/.env), after checking that the password works.
 
 Credentials are printed once and written to docker/warden/seed/credentials.local.json (git-ignored). Running the
 script again is safe: existing records are reused, and a credential whose secret is not in that file is rotated
@@ -26,10 +30,11 @@ so the file always holds working secrets. Users keep their password if they alre
 
 Uses only the standard library.
 
-    python3 seed_warden.py [management-url] [rest-url] [--admin-key KEY] [--output FILE] [--no-traffic]
+    python3 seed_warden.py [management-url] [rest-url] [--admin-key KEY] [--dashboard-url URL] [--output FILE]
+                           [--no-traffic]
 
-Defaults: http://127.0.0.1:9000, http://127.0.0.1:8000, the key from WARDEN_ADMIN_API_KEY or docker/.env, and
-docker/warden/seed/credentials.local.json.
+Defaults: http://127.0.0.1:9000, http://127.0.0.1:8000, the key from WARDEN_ADMIN_API_KEY or docker/.env,
+http://127.0.0.1:<WARDEN_DASHBOARD_PORT> (3000), and docker/warden/seed/credentials.local.json.
 
 Every password here is a public development default. Change them before the stack is reachable by anyone else.
 """
@@ -46,6 +51,8 @@ SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
 DOCKER_DIR = os.path.dirname(SCRIPT_DIR)
 DEFAULT_OUTPUT = os.path.join(DOCKER_DIR, "warden", "seed", "credentials.local.json")
 DEFAULT_ADMIN_KEY = "pepperx-warden-dev-admin-key-not-for-production"
+BOOTSTRAP_EMAIL = "admin@pepperx.warden"
+DEFAULT_BOOTSTRAP_PASSWORD = "pepperx-warden-dev-password-not-for-production"
 
 TENANTS = ["acme", "globex"]
 CONTAINERS = ["reports", "builds", "assets"]
@@ -147,6 +154,52 @@ def env_file_value(name):
             if line.startswith(name + "="):
                 value = line[len(name) + 1:]
     return value
+
+
+def setting(name, default):
+    """A setting from the environment, then docker/.env, then the default. An empty value is kept."""
+    value = os.environ.get(name)
+    if value is None:
+        value = env_file_value(name)
+    return default if value is None else value
+
+
+def check_sign_in(management_url, email, password):
+    """Whether the administrator can sign in with this password. The session is revoked at once."""
+    client = Client(management_url)
+    status, payload = client.raw("POST", "/v1.0/token", None, {"x-email": email, "x-password": password})
+    if status != 200:
+        return False
+    try:
+        token = json.loads(payload).get("token")
+    except ValueError:
+        token = None
+    if token:
+        client.raw("DELETE", "/v1.0/token", None, {"Authorization": "Bearer " + token})
+    return True
+
+
+def print_dashboard_sign_in(management_url, dashboard_url):
+    password = setting("WARDEN_BOOTSTRAP_PASSWORD", DEFAULT_BOOTSTRAP_PASSWORD)
+    print()
+    print(f"Dashboard: {dashboard_url}")
+    if not password:
+        print(f"  system administrator  {BOOTSTRAP_EMAIL}: Warden generated the password at first start, in")
+        print("  /app/data/bootstrap-admin.txt of the replica that created it (WARDEN_BOOTSTRAP_PASSWORD is empty)")
+        return
+    try:
+        works = check_sign_in(management_url, BOOTSTRAP_EMAIL, password)
+    except (OSError, http.client.HTTPException):
+        works = None
+    if works is False:
+        print(f"  system administrator  {BOOTSTRAP_EMAIL:<25} refused WARDEN_BOOTSTRAP_PASSWORD")
+        print("  WARDEN_BOOTSTRAP_PASSWORD applies only when Warden first starts on an")
+        print("  empty database, and this one already had an administrator. Use its password, change it with the")
+        print("  administrator API key, or run factory/reset.sh --warden.")
+    else:
+        print(f"  system administrator  {BOOTSTRAP_EMAIL:<25} password {password}")
+    print("  The seeded users above sign in to the same dashboard.")
+    print("  Public development defaults: change every password before the stack is reachable by anyone else.")
 
 
 def load_previous(path):
@@ -341,7 +394,8 @@ def seed_tenant(admin, rest_url, tenant_name, previous):
     for role, first, is_admin, role_name in (
             ("admin", "Ada", True, "TenantAdmin"),
             ("editor", "Ed", False, "Editor"),
-            ("viewer", "Vi", False, "Viewer")):
+            ("viewer", "Vi", False, "Viewer"),
+            ("publisher", "Pat", False, "Viewer")):
         email = f"{role}@{domain}"
         user, made = ensure_user(admin, tenant_id, email, first, tenant_name.capitalize(), password, is_admin)
         ensure_user_assignment(admin, tenant_id, user["id"], role_name=role_name)
@@ -369,9 +423,16 @@ def seed_tenant(admin, rest_url, tenant_name, previous):
             raise SeedError(f"container {name} is not in tenant {tenant_name}'s registry")
 
     role = ensure_custom_role(admin, tenant_id)
-    ensure_user_assignment(admin, tenant_id, users["viewer"]["id"], role_id=role["id"], scope="Resource",
+    # The custom role goes to its own user, so viewer@ stays a plain viewer (the dashboard badges a user who may
+    # write objects anywhere as an operator).
+    ensure_user_assignment(admin, tenant_id, users["publisher"]["id"], role_id=role["id"], scope="Resource",
                            resource_id=ids[CUSTOM_ROLE_CONTAINER])
-    print(f"    role {CUSTOM_ROLE} ({role['id']}), given to viewer@{domain} on {CUSTOM_ROLE_CONTAINER}")
+    # Earlier versions of this seed gave the custom role to the viewer; take it back on a re-run.
+    for stale in admin.list_all(f"/v1.0/tenants/{tenant_id}/userroleassignments", {"userId": users["viewer"]["id"]}):
+        if stale.get("roleId") == role["id"]:
+            admin.call("DELETE", f"/v1.0/tenants/{tenant_id}/userroleassignments/{stale['id']}")
+            print(f"    role {CUSTOM_ROLE} taken back from viewer@{domain}")
+    print(f"    role {CUSTOM_ROLE} ({role['id']}), given to publisher@{domain} on {CUSTOM_ROLE_CONTAINER}")
 
     ci_name = f"{tenant_name}-ci"
     ci, ci_secret, how = ensure_credential(admin, tenant_id, users["editor"]["id"], ci_name,
@@ -430,6 +491,9 @@ def main():
     parser.add_argument("rest_url", nargs="?", default="http://127.0.0.1:8000")
     parser.add_argument("--admin-key", default=None,
                         help="administrator API key (default: WARDEN_ADMIN_API_KEY, then docker/.env)")
+    parser.add_argument("--dashboard-url", default=None,
+                        help="the Warden dashboard, for the sign-in it prints "
+                             "(default: http://127.0.0.1:<WARDEN_DASHBOARD_PORT or 3000>)")
     parser.add_argument("--output", default=DEFAULT_OUTPUT, help="credentials file (default: %(default)s)")
     parser.add_argument("--no-traffic", action="store_true", help="skip the sample traffic")
     args = parser.parse_args()
@@ -475,10 +539,12 @@ def main():
     print("Credentials (also in " + os.path.abspath(args.output) + "):")
     for tenant_name, tenant in document["tenants"].items():
         for user in tenant["users"]:
-            print(f"  {tenant_name:<7} user        {user['email']:<24} password {user['password']}")
+            print(f"  {tenant_name:<7} user        {user['email']:<25} password {user['password']}")
         for credential in tenant["credentials"]:
-            print(f"  {tenant_name:<7} credential  {credential['name']:<24} {credential['accessKey']} "
+            print(f"  {tenant_name:<7} credential  {credential['name']:<25} {credential['accessKey']} "
                   f"{credential['secretKey']}  ({credential['grant']})")
+    dashboard_url = args.dashboard_url or f"http://127.0.0.1:{setting('WARDEN_DASHBOARD_PORT', '') or '3000'}"
+    print_dashboard_sign_in(args.management_url, dashboard_url)
     print("Seeded.")
     return 0
 

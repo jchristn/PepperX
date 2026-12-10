@@ -141,7 +141,7 @@ namespace PepperX.Warden.Core.Database.SqlServer
             if (value is DateTime) parameter.DbType = System.Data.DbType.DateTime2;
         }
 
-        private static SqlConnectionStringBuilder Build(DatabaseSettings settings, string database)
+        internal static SqlConnectionStringBuilder Build(DatabaseSettings settings, string database)
         {
             SqlConnectionStringBuilder builder = new SqlConnectionStringBuilder();
             builder.DataSource = settings.Hostname + "," + (settings.Port > 0 ? settings.Port : 1433);
@@ -149,6 +149,7 @@ namespace PepperX.Warden.Core.Database.SqlServer
             builder.UserID = settings.Username ?? "";
             builder.Password = settings.Password ?? "";
             builder.CommandTimeout = settings.CommandTimeoutSeconds;
+            builder.MaxPoolSize = settings.MaxPoolSize;
             builder.Encrypt = settings.RequireTls ? SqlConnectionEncryptOption.Mandatory : SqlConnectionEncryptOption.Optional;
             builder.TrustServerCertificate = !settings.RequireTls;
             return builder;

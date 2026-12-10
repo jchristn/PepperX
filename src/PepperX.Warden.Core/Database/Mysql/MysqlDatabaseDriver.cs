@@ -133,7 +133,7 @@ namespace PepperX.Warden.Core.Database.Mysql
             }
         }
 
-        private static MySqlConnectionStringBuilder Build(DatabaseSettings settings, string? database)
+        internal static MySqlConnectionStringBuilder Build(DatabaseSettings settings, string? database)
         {
             MySqlConnectionStringBuilder builder = new MySqlConnectionStringBuilder();
             builder.Server = settings.Hostname;
@@ -142,6 +142,7 @@ namespace PepperX.Warden.Core.Database.Mysql
             builder.UserID = settings.Username;
             builder.Password = settings.Password;
             builder.DefaultCommandTimeout = (uint)settings.CommandTimeoutSeconds;
+            builder.MaximumPoolSize = (uint)settings.MaxPoolSize;
             builder.SslMode = settings.RequireTls ? MySqlSslMode.Required : MySqlSslMode.Preferred;
             builder.AllowPublicKeyRetrieval = !settings.RequireTls;
             builder.DateTimeKind = MySqlDateTimeKind.Utc;

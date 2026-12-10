@@ -52,6 +52,15 @@ services:
     image: postgres:17
     container_name: ${WARDEN_PROJECT_NAME:-pepperx-warden}-postgres
     restart: unless-stopped
+    # Every process in the stack pools connections to this one server, and PostgreSQL's default limit of 100 ran
+    # out under load ("53300: sorry, too many clients already", the node answering 500). Sizing, at most:
+    #   nodes    WARDEN_NODES (2) x Database.MaxPoolSize 100 (warden/node.json)      200
+    #   Warden   WARDEN_REPLICAS (2) x database.maxPoolSize 50 (warden/warden.json)  100
+    #   edge     Switchboard's pool, the provider default of 100                    100
+    #                                                                       total   400
+    # 600 leaves room for a third node and a third replica (150) and for psql, LISTEN connections, and the
+    # superuser reserve. Scaling further, raise it by each added process's pool size.
+    command: ["postgres", "-c", "max_connections=600"]
     environment:
       POSTGRES_USER: pepperx
       POSTGRES_PASSWORD: pepperx
@@ -130,6 +139,10 @@ services:
       PEPPERX_WARDEN_AUTH_SECRET_KEY: "${WARDEN_SECRET_KEY:-ZGV2LXNlY3JldGtleS1ub3QtZm9yLXByb2R1Y3Rpb24=}"
       # Bootstrap administrator API key (AUTHENTICATION.md); empty for none.
       PEPPERX_WARDEN_ADMIN_API_KEY: "${WARDEN_ADMIN_API_KEY:-pepperx-warden-dev-admin-key-not-for-production}"
+      # The bootstrap system administrator's password (admin@pepperx.warden), from .env. Every replica gets the
+      # same one: the administrator is created once in the shared database, so the sign-in works whichever
+      # replica answers and after a replica is recreated. It applies only while no administrator exists.
+      PEPPERX_WARDEN_BOOTSTRAP_PASSWORD: "${WARDEN_BOOTSTRAP_PASSWORD-pepperx-warden-dev-password-not-for-production}"
       # Where Warden sends OTLP metrics and traces. Empty turns export off.
       PEPPERX_WARDEN_OTLP_ENDPOINT: "${WARDEN_OTLP_ENDPOINT-http://otel-collector:4317}"
     volumes:
