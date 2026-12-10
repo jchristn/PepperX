@@ -13,7 +13,7 @@ import '@testing-library/jest-dom/vitest';
 import i18n from '../../i18n/index.js';
 import App from '../../App.jsx';
 import { SESSION_KEY } from '../auth/AuthContext.jsx';
-import { nodeState } from '../views/admin/ProxyView.jsx';
+import { answeredBy, nodeState } from '../views/admin/ProxyView.jsx';
 
 const BASE = 'http://127.0.0.1:9000';
 const ADMIN = { principalType: 'Administrator', principalId: 'adm1', email: 'admin@example.com', isAdmin: true, fullAccess: true, roles: [], permissions: [], expiresUtc: '2030-01-01T00:00:00Z' };
@@ -81,7 +81,7 @@ function reply(status, json) {
 
 const page = (objects) => ({ success: true, maxResults: 1000, skip: 0, endOfResults: true, totalRecords: objects.length, recordsRemaining: 0, objects });
 
-function mockServer({ whoami = ADMIN, nodes = [IN_ROTATION, DRAINING], deny = false } = {}) {
+function mockServer({ whoami = ADMIN, nodes = [IN_ROTATION, DRAINING], instances = INSTANCES, deny = false } = {}) {
   const state = { nodes: nodes.map((node) => ({ ...node })) };
   return vi.fn(async (url, init = {}) => {
     const { pathname } = new URL(url);
@@ -94,7 +94,7 @@ function mockServer({ whoami = ADMIN, nodes = [IN_ROTATION, DRAINING], deny = fa
       return reply(403, { error: 'AuthorizationDenied', message: 'The request is not permitted.', details: { reason: 'system administrators only' } });
     }
     if (pathname === '/v1.0/proxy/nodes') return reply(200, page(state.nodes));
-    if (pathname === '/v1.0/proxy/instances') return reply(200, page(INSTANCES));
+    if (pathname === '/v1.0/proxy/instances') return reply(200, page(instances));
     const action = pathname.match(/^\/v1\.0\/proxy\/nodes\/([^/]+)\/(drain|undrain)$/);
     if (action && method === 'POST') {
       const address = decodeURIComponent(action[1]).split('@').pop();
@@ -144,6 +144,24 @@ describe('nodeState', () => {
   });
 });
 
+describe('answeredBy', () => {
+  const nodesFromA = [{ id: '10.0.0.5', reportedBy: 'warden-a-1f2e' }];
+  const instancesFromB = [
+    { id: 'warden-a-1f2e', self: false },
+    { id: 'warden-b-9c8d', self: true },
+  ];
+
+  it('takes the replica from the node list, whichever replica answered the replica list', () => {
+    expect(answeredBy(nodesFromA, instancesFromB)).toBe('warden-a-1f2e');
+  });
+
+  it('falls back to the replica list when there are no nodes, and to null with neither', () => {
+    expect(answeredBy([], instancesFromB)).toBe('warden-b-9c8d');
+    expect(answeredBy([], [])).toBeNull();
+    expect(answeredBy(undefined, undefined)).toBeNull();
+  });
+});
+
 describe('proxy page', () => {
   it('lists nodes with their state, deadline, and counts, names the replica that answered, and lists the replicas', async () => {
     vi.stubGlobal('fetch', mockServer());
@@ -169,6 +187,31 @@ describe('proxy page', () => {
     expect(self.getByText('0.2.0')).toBeInTheDocument();
     expect(within(rowOf('warden-b-9c8d')).getByText('Shutting down')).toBeInTheDocument();
     expect(within(rowOf('warden-b-9c8d')).getByText('Unknown')).toBeInTheDocument();
+    expect(within(rowOf('warden-b-9c8d')).queryByText('This replica')).toBeNull();
+  });
+
+  it('marks the replica the banner names when the edge sends the two lists to different replicas', async () => {
+    // The node list comes from warden-a, the replica list from warden-b (its self flag is on warden-b's row).
+    const fromB = INSTANCES.map((instance) => ({ ...instance, version: '0.2.0', self: instance.id === 'warden-b-9c8d' }));
+    vi.stubGlobal('fetch', mockServer({ instances: fromB }));
+    renderAt('/dashboard/proxy');
+
+    expect(await screen.findByText(/are for the replica that answered, warden-a-1f2e/)).toBeInTheDocument();
+    await waitFor(() => expect(within(rowOf('warden-a-1f2e')).getByText('This replica')).toBeInTheDocument());
+    expect(within(rowOf('warden-b-9c8d')).queryByText('This replica')).toBeNull();
+    expect(screen.getAllByText('This replica')).toHaveLength(1);
+    expect(screen.queryByText('Unknown')).toBeNull();
+    expect(within(rowOf('warden-b-9c8d')).getByText('0.2.0')).toBeInTheDocument();
+  });
+
+  it('names and marks the replica that answered the replica list when there are no nodes', async () => {
+    const fromB = INSTANCES.map((instance) => ({ ...instance, self: instance.id === 'warden-b-9c8d' }));
+    vi.stubGlobal('fetch', mockServer({ nodes: [], instances: fromB }));
+    renderAt('/dashboard/proxy');
+
+    expect(await screen.findByText(/are for the replica that answered, warden-b-9c8d/)).toBeInTheDocument();
+    await waitFor(() => expect(within(rowOf('warden-b-9c8d')).getByText('This replica')).toBeInTheDocument());
+    expect(screen.getAllByText('This replica')).toHaveLength(1);
   });
 
   it('drains a node after confirmation and shows the deadline', async () => {

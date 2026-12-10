@@ -38,11 +38,14 @@ Warden) owns containers, objects, search, and the rest of what the PepperX dashb
 "Backend resources" column names the server. Every management path lives in one module, `src/warden/api/wardenApi.js`,
 reconciled with the server's `/openapi.json` (W15 and the W14.5 proxy routes); none is assumed now.
 
-Roles use the plan's four badges. **Global admin** is a Warden administrator or a user with `IsAdmin`. **Tenant
-admin** is a user with `IsTenantAdmin`, confined to their tenant. **Operator** is anyone whose effective permissions
-include a write on a PepperX resource type (built-in `Editor`, `ContainerAdmin`, `SecurityAdmin`, and custom roles that
-grant writes). **Viewer** is everything else that can sign in. The UI hides what a role cannot use; the server still
-decides.
+The topbar badge names the broadest authority the principal holds, in this precedence (`ROLE_BADGES` in
+`src/warden/auth/access.js`): **System administrator** (a Warden administrator or a user with `IsAdmin`), **Tenant
+administrator** (`IsTenantAdmin`, the built-in `TenantAdmin` role, or full access), **Security administrator**
+(`SecurityAdmin`, or grants that change identity resources), **Container administrator** (`ContainerAdmin`, or every
+operation on containers), **Operator** (`Editor`, or grants that write data), **Auditor** (`Auditor`, or grants that read
+identity, audit, or request history), **Viewer** (`Viewer`, or grants that read data), and **Member** (`TenantMember`,
+or nothing above). Built-in roles are recognised by name; custom roles are classified by their grants. The UI hides what
+a role cannot use; the server still decides.
 
 ## Status key
 

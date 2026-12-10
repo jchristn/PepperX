@@ -20,12 +20,15 @@ namespace PepperX.Warden.Core.Responses
         public string Hostname { get; set; } = String.Empty;
 
         /// <summary>
-        /// The replica's version. Known only for the replica that answered; null for the others.
+        /// The replica's version, which every replica publishes with its heartbeat. Null only for a replica running a
+        /// build that does not publish it.
         /// </summary>
         public string? Version { get; set; } = null;
 
         /// <summary>
-        /// True for the replica that answered.
+        /// True for the replica that answered this request. Behind a load balancer, two requests can be answered by
+        /// different replicas, so a client that also lists nodes should mark the replica named by
+        /// <c>ProxyNode.ReportedBy</c> instead.
         /// </summary>
         public bool Self { get; set; } = false;
 

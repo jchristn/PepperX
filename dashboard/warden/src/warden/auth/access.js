@@ -5,8 +5,50 @@
  * so a viewer is not offered a Delete button that would answer 403.
  */
 
-/** The four role badges the topbar shows (W16.4). */
-export const ROLE_BADGES = ['globalAdmin', 'tenantAdmin', 'operator', 'viewer'];
+/**
+ * The role badges the topbar shows (W16.4), highest precedence first. A principal holding several roles gets the
+ * first badge in this list that any of its flags, roles, or grants earns, so the badge always names the broadest
+ * authority the principal holds:
+ *
+ * 1. `globalAdmin`: a system administrator (`IsAdmin`, the administrator principal, or the administrator API key).
+ * 2. `tenantAdmin`: `IsTenantAdmin`, the built-in `TenantAdmin` role, or a grant of every operation on every
+ *    resource type at tenant scope (`fullAccess`).
+ * 3. `securityAdmin`: the built-in `SecurityAdmin` role, or a grant that changes identity resources (users,
+ *    credentials, sessions, roles, permissions, assignments). Ranked above the data roles because it can grant
+ *    itself any of them.
+ * 4. `containerAdmin`: the built-in `ContainerAdmin` role, or a grant of every operation (`All` or `Admin`) on
+ *    containers.
+ * 5. `operator`: the built-in `Editor` role, or a grant that writes data (containers, objects, search indexes,
+ *    channels, backups).
+ * 6. `auditor`: the built-in `Auditor` role, or a grant that reads identity, audit, or request history.
+ * 7. `viewer`: the built-in `Viewer` role, or a grant that reads data.
+ * 8. `member`: the built-in `TenantMember` role, or nothing above (for example a custom role that only reads tenant
+ *    metadata, or no role at all).
+ *
+ * Built-in roles are recognised by name (from `roles`, or each grant's `role`); custom roles are classified by their
+ * grants on the same ladder, so a custom role is badged by what it can actually do. Deny grants never raise a badge.
+ */
+export const ROLE_BADGES = ['globalAdmin', 'tenantAdmin', 'securityAdmin', 'containerAdmin', 'operator', 'auditor', 'viewer', 'member'];
+
+/** Built-in role names (`BuiltInRoles` on the server, lower-cased) and the badge each earns. `Custom` has no grants. */
+const BUILT_IN_BADGES = {
+  tenantadmin: 'tenantAdmin',
+  securityadmin: 'securityAdmin',
+  containeradmin: 'containerAdmin',
+  editor: 'operator',
+  auditor: 'auditor',
+  viewer: 'viewer',
+  tenantmember: 'member',
+};
+
+/** Identity resource types whose changes make a principal a security administrator. */
+const IDENTITY_RESOURCES = ['User', 'Credential', 'Session', 'Role', 'Permission', 'Assignment'];
+
+/** Resource types whose reads make a principal an auditor. */
+const AUDIT_RESOURCES = [...IDENTITY_RESOURCES, 'Audit', 'RequestHistory'];
+
+/** Operation names that change a resource. */
+const CHANGE_OPERATIONS = ['All', 'Admin', 'Write', 'Create', 'Update', 'Delete'];
 
 /** `OperationTypeEnum` names that a `Write` grant covers. */
 const WRITE_COVERS = new Set(['Create', 'Update', 'Delete']);
@@ -54,18 +96,43 @@ export function can(whoami, resourceType, operation) {
   return grants.some((grant) => !same(grant.type, 'Deny') && matches(grant));
 }
 
-/** The topbar badge for a caller. */
+function anyOf(list, names) {
+  return (list || []).some((entry) => names.some((name) => same(entry, name)));
+}
+
+/** The badge one permit grant earns on its own, from its resource types, operations, and scope (see `ROLE_BADGES`). */
+function grantBadge(grant) {
+  const resources = grant.resourceTypes || [];
+  const operations = grant.operationTypes || [];
+  const allResources = anyOf(resources, ['All']);
+  const changes = anyOf(operations, CHANGE_OPERATIONS);
+  if (allResources && anyOf(operations, ['All']) && same(grant.scope, 'Tenant')) return 'tenantAdmin';
+  if (changes && (allResources || anyOf(resources, IDENTITY_RESOURCES))) return 'securityAdmin';
+  if (anyOf(operations, ['All', 'Admin']) && anyOf(resources, ['Container'])) return 'containerAdmin';
+  if (changes && anyOf(resources, [...DATA_RESOURCES])) return 'operator';
+  if (allResources || anyOf(resources, AUDIT_RESOURCES)) return 'auditor';
+  if (anyOf(resources, [...DATA_RESOURCES])) return 'viewer';
+  return 'member';
+}
+
+/**
+ * The topbar badge for a caller: the highest-precedence badge in `ROLE_BADGES` that its flags, built-in role names,
+ * or permit grants earn.
+ */
 export function roleBadge(whoami) {
   if (isGlobalAdmin(whoami)) return 'globalAdmin';
-  if (isTenantAdmin(whoami)) return 'tenantAdmin';
-  if (whoami?.fullAccess) return 'operator';
-  const writes = (whoami?.permissions || []).some(
-    (grant) =>
-      !same(grant.type, 'Deny') &&
-      (grant.resourceTypes || []).some((type) => same(type, 'All') || [...DATA_RESOURCES].some((data) => same(type, data))) &&
-      (grant.operationTypes || []).some((op) => ['All', 'Write', 'Create', 'Update', 'Delete', 'Admin'].some((w) => same(op, w))),
-  );
-  return writes ? 'operator' : 'viewer';
+  if (whoami?.isTenantAdmin || whoami?.fullAccess) return 'tenantAdmin';
+  let best = 'member';
+  const consider = (badge) => {
+    if (badge && ROLE_BADGES.indexOf(badge) < ROLE_BADGES.indexOf(best)) best = badge;
+  };
+  for (const name of whoami?.roles || []) consider(BUILT_IN_BADGES[String(name || '').toLowerCase()]);
+  for (const grant of whoami?.permissions || []) {
+    if (same(grant.type, 'Deny')) continue;
+    const builtIn = grant.role ? BUILT_IN_BADGES[String(grant.role).toLowerCase()] : undefined;
+    consider(builtIn || grantBadge(grant));
+  }
+  return best;
 }
 
 /**

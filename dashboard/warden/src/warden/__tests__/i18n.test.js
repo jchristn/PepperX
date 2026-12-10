@@ -8,7 +8,13 @@ import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 
 import { runChecks } from '../../../scripts/i18nScan.mjs';
+import de from '../../i18n/warden/de.json';
 import en from '../../i18n/warden/en.json';
+import es from '../../i18n/warden/es.json';
+import fr from '../../i18n/warden/fr.json';
+import ja from '../../i18n/warden/ja.json';
+import zh from '../../i18n/warden/zh.json';
+import { ROLE_BADGES } from '../auth/access.js';
 import { NAV_GROUPS, NAV_ITEMS } from '../navigation.js';
 import { AUTH_MODES, OPERATION_TYPES, RESOURCE_TYPES } from '../views/admin/resources.jsx';
 import { PROTOCOLS } from '../views/RequestHistoryView.jsx';
@@ -16,6 +22,7 @@ import { enumKey } from '../format.js';
 import { expand, pseudoCatalog } from '../../i18n/pseudo.js';
 
 const SRC = path.resolve(__dirname, '../..');
+const LOCALES = { en, de, es, fr, ja, zh };
 
 describe('catalog checks', () => {
   const result = runChecks(SRC);
@@ -37,6 +44,15 @@ describe('dynamic keys', () => {
     for (const value of OPERATION_TYPES) expect(en.enum.operationType[enumKey(value)], value).toBeTruthy();
     for (const value of AUTH_MODES) expect(en.enum.authMode[enumKey(value)], value).toBeTruthy();
     for (const value of PROTOCOLS) expect(en.enum.protocol[enumKey(value)], value).toBeTruthy();
+  });
+
+  it('labels and explains every role badge in every locale', () => {
+    for (const [locale, catalog] of Object.entries(LOCALES)) {
+      for (const badge of ROLE_BADGES) {
+        expect(catalog.roles[badge], `${locale}: ${badge}`).toBeTruthy();
+        expect(catalog.roles[`${badge}Help`], `${locale}: ${badge}Help`).toBeTruthy();
+      }
+    }
   });
 
   it('gives every record page a title, summary, noun, and empty message', () => {

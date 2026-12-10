@@ -350,6 +350,11 @@ These changed during development, before any release; they matter to anyone who 
   the new `totalConnections` and `buckets[].connectionCount` count the connection entries, which still count toward
   `totalCount` and keep their durations; the C#, JavaScript, and Python SDKs carry both. The Warden dashboard labels the figures "Average latency" ("Requests only,
   not open connections"), and the request inspector and list show a connection's duration as "Connection open".
+- **Replica list.** `GET /v1.0/proxy/instances` reported a `version` only for the replica that answered, so behind
+  the edge every other replica showed "Unknown"; every replica now publishes its version with its heartbeat (an
+  `instance-version:` lease row), and an expired replica keeps showing the version it ran. A replica that stops
+  without shutting down (killed, or its container recreated under a new ID) is listed as expired 30 seconds after its
+  last heartbeat and removed 60 seconds after that, with its version and shutdown rows, instead of 10 minutes.
 - **Uploads over 512 MiB** through the REST and S3 data planes answered `413` (and `502` at the edge); they now go up
   to the node's `Storage.MaxObjectBytes`.
 - **More than ten TCP clients per node.** RESP and MCP over TCP connections were capped at ten per node per replica
@@ -382,6 +387,15 @@ These changed during development, before any release; they matter to anyone who 
 - **Warden dashboard.** The tenant switcher lists every tenant; the summary cards count only the active tenant's
   data; object downloads send the session token; a remembered tenant that no longer exists is forgotten; the topbar
   no longer overlaps at 768 px; there is no gap between a table's pagination strip and its rows (both dashboards).
+- **Warden dashboard Proxy page.** The banner named the replica that answered the node list while "This replica" in
+  the replica table came from the replica list, two requests the edge can send to different replicas, so they named
+  different replicas. Both now come from the node list's `reportedBy` (or, with no nodes, from the replica list), so
+  they always agree. The replica table's help says when a stopped replica expires and leaves the list.
+- **Warden dashboard role badge.** A user with the built-in `SecurityAdmin` role was badged "Viewer" (and `Auditor`
+  and `TenantMember` likewise), because the badge only looked for writes on data resource types. The badge now
+  recognises every built-in role by name, classifies custom roles by their grants, and adds Security administrator,
+  Container administrator, Auditor, and Member. A user holding several roles gets the broadest: system administrator,
+  tenant administrator, security administrator, container administrator, operator, auditor, viewer, member.
 - **Warden stack.** Every SigV4 request through the edge failed with a signature mismatch until the edge preserved
   `Host`; `docker stop` killed a replica after 3 seconds while the edge still routed to it; the edge capped TCP
   connections per replica at ten; `.env` set a dashboard URL variable nothing read.
