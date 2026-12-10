@@ -139,10 +139,6 @@ services:
       PEPPERX_WARDEN_AUTH_SECRET_KEY: "${WARDEN_SECRET_KEY:-ZGV2LXNlY3JldGtleS1ub3QtZm9yLXByb2R1Y3Rpb24=}"
       # Bootstrap administrator API key (AUTHENTICATION.md); empty for none.
       PEPPERX_WARDEN_ADMIN_API_KEY: "${WARDEN_ADMIN_API_KEY:-pepperx-warden-dev-admin-key-not-for-production}"
-      # The bootstrap system administrator's password (admin@pepperx.warden), from .env. Every replica gets the
-      # same one: the administrator is created once in the shared database, so the sign-in works whichever
-      # replica answers and after a replica is recreated. It applies only while no administrator exists.
-      PEPPERX_WARDEN_BOOTSTRAP_PASSWORD: "${WARDEN_BOOTSTRAP_PASSWORD-pepperx-warden-dev-password-not-for-production}"
       # Where Warden sends OTLP metrics and traces. Empty turns export off.
       PEPPERX_WARDEN_OTLP_ENDPOINT: "${WARDEN_OTLP_ENDPOINT-http://otel-collector:4317}"
     volumes:

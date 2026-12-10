@@ -21,8 +21,8 @@ Per tenant:
 Then it sends traffic with each credential (reads, writes, a few deliberate denials and misses), so the
 dashboard's Home view and Request History have something to show.
 
-It ends by printing the dashboard sign-in of the bootstrap system administrator (admin@pepperx.warden, with
-WARDEN_BOOTSTRAP_PASSWORD from the environment or docker/.env), after checking that the password works.
+It ends by printing the dashboard sign-in of the bootstrap system administrator (Warden's built-in default,
+admin@pepperx with password "password"), after checking that the password works.
 
 Credentials are printed once and written to docker/warden/seed/credentials.local.json (git-ignored). Running the
 script again is safe: existing records are reused, and a credential whose secret is not in that file is rotated
@@ -51,8 +51,8 @@ SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
 DOCKER_DIR = os.path.dirname(SCRIPT_DIR)
 DEFAULT_OUTPUT = os.path.join(DOCKER_DIR, "warden", "seed", "credentials.local.json")
 DEFAULT_ADMIN_KEY = "pepperx-warden-dev-admin-key-not-for-production"
-BOOTSTRAP_EMAIL = "admin@pepperx.warden"
-DEFAULT_BOOTSTRAP_PASSWORD = "pepperx-warden-dev-password-not-for-production"
+BOOTSTRAP_EMAIL = "admin@pepperx"
+BOOTSTRAP_PASSWORD = "password"
 
 TENANTS = ["acme", "globex"]
 CONTAINERS = ["reports", "builds", "assets"]
@@ -180,21 +180,17 @@ def check_sign_in(management_url, email, password):
 
 
 def print_dashboard_sign_in(management_url, dashboard_url):
-    password = setting("WARDEN_BOOTSTRAP_PASSWORD", DEFAULT_BOOTSTRAP_PASSWORD)
+    password = BOOTSTRAP_PASSWORD
     print()
     print(f"Dashboard: {dashboard_url}")
-    if not password:
-        print(f"  system administrator  {BOOTSTRAP_EMAIL}: Warden generated the password at first start, in")
-        print("  /app/data/bootstrap-admin.txt of the replica that created it (WARDEN_BOOTSTRAP_PASSWORD is empty)")
-        return
     try:
         works = check_sign_in(management_url, BOOTSTRAP_EMAIL, password)
     except (OSError, http.client.HTTPException):
         works = None
     if works is False:
-        print(f"  system administrator  {BOOTSTRAP_EMAIL:<25} refused WARDEN_BOOTSTRAP_PASSWORD")
-        print("  WARDEN_BOOTSTRAP_PASSWORD applies only when Warden first starts on an")
-        print("  empty database, and this one already had an administrator. Use its password, change it with the")
+        print(f"  system administrator  {BOOTSTRAP_EMAIL:<25} refused the default password")
+        print("  The default administrator is created only when Warden first starts on an empty database, and this")
+        print("  one already had an administrator, or its password was changed. Use its password, change it with the")
         print("  administrator API key, or run factory/reset.sh --warden.")
     else:
         print(f"  system administrator  {BOOTSTRAP_EMAIL:<25} password {password}")
