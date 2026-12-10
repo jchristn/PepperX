@@ -9,11 +9,12 @@ Per tenant:
 
   users        <tenant>-admin   tenant administrator (isTenantAdmin, TenantAdmin at tenant scope)
                <tenant>-editor  Editor at tenant scope
-               <tenant>-viewer  Viewer at tenant scope
+               <tenant>-viewer  Viewer at tenant scope, and nothing else
+               <tenant>-publisher  Viewer at tenant scope, plus ReportPublisher on the "reports" container
   credentials  <tenant>-seed        owned by the administrator, TenantAdmin at tenant scope (used to seed data)
                <tenant>-ci          owned by the editor, Editor on the "builds" container only
                <tenant>-monitoring  owned by the viewer, Viewer at tenant scope
-  role         ReportPublisher  a custom role (read containers, read and write objects), given to the viewer
+  role         ReportPublisher  a custom role (read containers, read and write objects), given to the publisher
                                 on the "reports" container
   containers   reports, builds, assets, with objects whose contents name the tenant
 
@@ -191,12 +192,12 @@ def print_dashboard_sign_in(management_url, dashboard_url):
     except (OSError, http.client.HTTPException):
         works = None
     if works is False:
-        print(f"  system administrator  {BOOTSTRAP_EMAIL:<24} refused WARDEN_BOOTSTRAP_PASSWORD")
+        print(f"  system administrator  {BOOTSTRAP_EMAIL:<25} refused WARDEN_BOOTSTRAP_PASSWORD")
         print("  WARDEN_BOOTSTRAP_PASSWORD applies only when Warden first starts on an")
         print("  empty database, and this one already had an administrator. Use its password, change it with the")
         print("  administrator API key, or run factory/reset.sh --warden.")
     else:
-        print(f"  system administrator  {BOOTSTRAP_EMAIL:<24} password {password}")
+        print(f"  system administrator  {BOOTSTRAP_EMAIL:<25} password {password}")
     print("  The seeded users above sign in to the same dashboard.")
     print("  Public development defaults: change every password before the stack is reachable by anyone else.")
 
@@ -393,7 +394,8 @@ def seed_tenant(admin, rest_url, tenant_name, previous):
     for role, first, is_admin, role_name in (
             ("admin", "Ada", True, "TenantAdmin"),
             ("editor", "Ed", False, "Editor"),
-            ("viewer", "Vi", False, "Viewer")):
+            ("viewer", "Vi", False, "Viewer"),
+            ("publisher", "Pat", False, "Viewer")):
         email = f"{role}@{domain}"
         user, made = ensure_user(admin, tenant_id, email, first, tenant_name.capitalize(), password, is_admin)
         ensure_user_assignment(admin, tenant_id, user["id"], role_name=role_name)
@@ -421,9 +423,16 @@ def seed_tenant(admin, rest_url, tenant_name, previous):
             raise SeedError(f"container {name} is not in tenant {tenant_name}'s registry")
 
     role = ensure_custom_role(admin, tenant_id)
-    ensure_user_assignment(admin, tenant_id, users["viewer"]["id"], role_id=role["id"], scope="Resource",
+    # The custom role goes to its own user, so viewer@ stays a plain viewer (the dashboard badges a user who may
+    # write objects anywhere as an operator).
+    ensure_user_assignment(admin, tenant_id, users["publisher"]["id"], role_id=role["id"], scope="Resource",
                            resource_id=ids[CUSTOM_ROLE_CONTAINER])
-    print(f"    role {CUSTOM_ROLE} ({role['id']}), given to viewer@{domain} on {CUSTOM_ROLE_CONTAINER}")
+    # Earlier versions of this seed gave the custom role to the viewer; take it back on a re-run.
+    for stale in admin.list_all(f"/v1.0/tenants/{tenant_id}/userroleassignments", {"userId": users["viewer"]["id"]}):
+        if stale.get("roleId") == role["id"]:
+            admin.call("DELETE", f"/v1.0/tenants/{tenant_id}/userroleassignments/{stale['id']}")
+            print(f"    role {CUSTOM_ROLE} taken back from viewer@{domain}")
+    print(f"    role {CUSTOM_ROLE} ({role['id']}), given to publisher@{domain} on {CUSTOM_ROLE_CONTAINER}")
 
     ci_name = f"{tenant_name}-ci"
     ci, ci_secret, how = ensure_credential(admin, tenant_id, users["editor"]["id"], ci_name,
@@ -530,9 +539,9 @@ def main():
     print("Credentials (also in " + os.path.abspath(args.output) + "):")
     for tenant_name, tenant in document["tenants"].items():
         for user in tenant["users"]:
-            print(f"  {tenant_name:<7} user        {user['email']:<24} password {user['password']}")
+            print(f"  {tenant_name:<7} user        {user['email']:<25} password {user['password']}")
         for credential in tenant["credentials"]:
-            print(f"  {tenant_name:<7} credential  {credential['name']:<24} {credential['accessKey']} "
+            print(f"  {tenant_name:<7} credential  {credential['name']:<25} {credential['accessKey']} "
                   f"{credential['secretKey']}  ({credential['grant']})")
     dashboard_url = args.dashboard_url or f"http://127.0.0.1:{setting('WARDEN_DASHBOARD_PORT', '') or '3000'}"
     print_dashboard_sign_in(args.management_url, dashboard_url)

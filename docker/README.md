@@ -447,7 +447,7 @@ else.
 | Warden administrator API key | `x-api-key: <key>` on the management API (`http://127.0.0.1:9000`); acts as a system administrator | `pepperx-warden-dev-admin-key-not-for-production` | `WARDEN_ADMIN_API_KEY` in `.env` (empty for none) |
 | Warden token key | Encrypts and signs every bearer token; shared by every replica | base64 of `dev-token-key-not-for-production` | `WARDEN_TOKEN_KEY` (`openssl rand -base64 32`). Changing it signs everyone out |
 | Warden secret key | Encrypts stored credential secrets | base64 of `dev-secretkey-not-for-production` | `WARDEN_SECRET_KEY`. Stored secrets need the old key: rotate, do not just replace |
-| Seeded users (`factory/reset.sh --warden`) | Sign-in: `admin@`, `editor@`, `viewer@acme.example` and `@globex.example` | `acme-password-not-for-production`, `globex-password-not-for-production` | Through the management API or the Warden dashboard, or `--empty` to seed nothing |
+| Seeded users (`factory/reset.sh --warden`) | Dashboard sign-in, in tenant `acme` or `globex`: `admin@` (tenant administrator, badged Tenant admin), `editor@` (`Editor`, badged Operator), `viewer@` (`Viewer` only, badged Viewer), and `publisher@` (`Viewer`, plus the custom `ReportPublisher` role on `reports`, badged Operator because it may write objects), each `@acme.example` and `@globex.example` | `acme-password-not-for-production`, `globex-password-not-for-production` | Through the management API or the Warden dashboard, or `--empty` to seed nothing |
 | Seeded credentials | `x-access-key` and `x-secret-key`, S3, RESP `AUTH` | generated at seeding, in `warden/seed/credentials.local.json` (git-ignored) | Rotate through the management API; re-running `factory/seed_warden.py` keeps working secrets in the file |
 | PostgreSQL, Warden database | `docker exec -it pepperx-warden-postgres psql -U warden -d warden` | `warden` / `warden` | `warden/postgres-init/10-warden.sql` and `warden/warden.json` (`database`) |
 | PostgreSQL, PepperX database | `docker exec -it pepperx-warden-postgres psql -U pepperx` | `pepperx` / `pepperx` | `compose.warden.yaml` (`POSTGRES_*`) and `warden/node.json` (`Database`) |
@@ -514,11 +514,11 @@ docker compose -f compose.warden.yaml up -d --scale warden=3 --scale node=3
   ([warden/README.md](warden/README.md#rolling-restartsh)).
 - **Factory reset.** `factory/reset.sh --warden` (or `reset.bat --warden`) removes every volume, starts
   the stack, waits for readiness through the edge, and seeds it with `factory/seed_warden.py`: tenants
-  `acme` and `globex`, each with a tenant administrator, an editor, and a viewer, a seeding credential, a
-  CI credential (`Editor` on the `builds` container), a monitoring credential (`Viewer`), a custom role,
-  the containers `reports`, `builds`, and `assets` with different data in each tenant, and some traffic.
-  The credentials are printed once and written to `warden/seed/credentials.local.json`. The seed is safe
-  to run again on its own (`python3 factory/seed_warden.py`); `--empty` skips it.
+  `acme` and `globex`, each with a tenant administrator, an editor, a viewer, and a report publisher, a
+  seeding credential, a CI credential (`Editor` on the `builds` container), a monitoring credential
+  (`Viewer`), a custom role (`ReportPublisher`, given to the publisher on `reports`), the containers
+  `reports`, `builds`, and `assets` with different data in each tenant, and some traffic. The credentials
+  are printed once and written to `warden/seed/credentials.local.json`. The seed is safe to run again on its own (`python3 factory/seed_warden.py`); `--empty` skips it.
 - **Observability.** With the `telemetry` profile, Grafana (http://127.0.0.1:3001) has a
   `PepperX.Warden` folder (Overview, Authentication, Authorization, Protocols, Backend, High
   availability), the `PepperX` folder for the nodes, and the `Switchboard` folders for the edge.
