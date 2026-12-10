@@ -173,7 +173,11 @@ The stack pulls published images, so this directory works from a bare checkout o
 
 ### PROXY protocol
 
-RESP and MCP over TCP are proxied at the TCP level. Without help, a node would see Switchboard's address
+RESP and MCP over TCP are proxied at the TCP level. Their origins in `switchboard/sb.json` set
+`MaxParallelRequests` to 10000: for a TCP origin it caps the open connections per node, and Switchboard's
+default of 10 refused the 21st RESP client of a two-node stack.
+
+Without help, a node would see Switchboard's address
 as every client's address. Switchboard can send a PROXY protocol v2 header with the client's real
 address, and PepperX can accept it. The nodes are already configured to accept it from the compose
 network (`PEPPERX_PROXY_PROTOCOL`, `PEPPERX_TRUSTED_PROXIES`).
