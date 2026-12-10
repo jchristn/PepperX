@@ -196,7 +196,7 @@ namespace PepperX.Warden.Server.DataPlane.Rest
             WardenTelemetry.RecordStage(ProtocolEnum.Rest, RequestStageEnum.Authenticate, authWatch.Elapsed.TotalSeconds);
             if (!outcome.Continue)
             {
-                return Surface.Error(state, context, outcome.StatusCode, outcome.ErrorCode ?? (outcome.StatusCode == 401 ? AuthorizationFailure.NotAuthenticatedCode : "BadRequest"), outcome.Message ?? "Authentication failed.", outcome.RetryAfterSeconds);
+                return Surface.Error(state, context, outcome.StatusCode, outcome.ErrorCode ?? (outcome.StatusCode == 401 ? AuthorizationFailure.NotAuthenticatedCode : outcome.StatusCode == 429 ? "TooManyRequests" : "BadRequest"), outcome.Message ?? "Authentication failed.", outcome.RetryAfterSeconds);
             }
 
             if (route == null || !context.IsAuthenticated)

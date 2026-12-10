@@ -37,8 +37,43 @@ namespace Test.Shared.Suites.Warden
                 displayName: "Warden REST data plane end to end",
                 cases: new List<TestCaseDescriptor>
                 {
-                    new TestCaseDescriptor(_SuiteId, "Rest", "REST through Warden to PepperX: tenants, roles, rewrites, limits, streaming", ct => RestAsync(ct))
+                    new TestCaseDescriptor(_SuiteId, "Rest", "REST through Warden to PepperX: tenants, roles, rewrites, limits, streaming", ct => RestAsync(ct)),
+                    new TestCaseDescriptor(_SuiteId, "RateLimited", "Failed sign-ins past the limit answer 429 TooManyRequests with Retry-After, even with the right secret", ct => RateLimitedAsync(ct))
                 });
+        }
+
+        private static async Task RateLimitedAsync(CancellationToken ct)
+        {
+            WardenHarnessOptions options = new WardenHarnessOptions();
+            options.NodeCount = 1;
+            options.S3 = false;
+            options.Websockets = false;
+            options.McpHttp = false;
+            options.McpTcp = false;
+            options.Resp = false;
+            options.Configure = s => s.Auth.LoginRateLimitAttempts = 2;
+            await using (WardenHarness h = await WardenHarness.StartAsync(options, ct).ConfigureAwait(false))
+            {
+                Tenant tenant = await h.TenantAsync("limited", ct).ConfigureAwait(false);
+                Dictionary<string, string> good = await CredentialAsync(h, tenant.Id, "limited@example.com", BuiltInRoles.TenantAdmin, null, ct).ConfigureAwait(false);
+                Dictionary<string, string> wrong = new Dictionary<string, string>(good, StringComparer.OrdinalIgnoreCase);
+                wrong["x-secret-key"] = "secret_wrong";
+                string url = h.RestUrl + "/v1.0/containers";
+                for (int i = 0; i < 2; i++)
+                {
+                    WardenRestReply failed = await SendAsync(h.Http, HttpMethod.Get, url, wrong, null, ct).ConfigureAwait(false);
+                    Check.Equal(401, failed.Status, "wrong secret " + (i + 1) + ": " + failed);
+                }
+
+                WardenRestReply limited = await SendAsync(h.Http, HttpMethod.Get, url, good, null, ct).ConfigureAwait(false);
+                Check.Equal(429, limited.Status, "limited after two failures, even with the right secret: " + limited);
+                using (JsonDocument doc = limited.Json())
+                {
+                    Check.Equal("TooManyRequests", doc.RootElement.GetProperty("error").GetString(), "error code");
+                }
+
+                Check.True(limited.Headers.Contains("Retry-After", StringComparison.OrdinalIgnoreCase), "Retry-After header: " + limited.Headers);
+            }
         }
 
         private static async Task RestAsync(CancellationToken ct)
