@@ -2,7 +2,7 @@
 # the Switchboard dashboard, and an observability stack.
 #
 #   cd docker && docker compose up -d
-#   open http://localhost:3000  and connect to  http://localhost:8000
+#   open http://127.0.0.1:3000  and connect to  http://127.0.0.1:8000
 #
 # Only Switchboard publishes ports. Every client-facing surface, both dashboards, Grafana, and the
 # Switchboard management API go through it; PostgreSQL, the nodes, and the telemetry containers are
@@ -149,7 +149,7 @@ services:
       - pepperx
 
   # Switchboard's dashboard, served through Switchboard on 3002. Sign in with the management URL
-  # (http://localhost:9000) and the admin token.
+  # (http://127.0.0.1:9000) and the admin token.
   switchboard-ui:
     image: ${SWITCHBOARD_UI_IMAGE:-jchristn77/switchboard-ui}:${SWITCHBOARD_VERSION:-v7.0.0}
     container_name: ${PEPPERX_PROJECT_NAME:-pepperx}-switchboard-ui
@@ -242,6 +242,12 @@ services:
       GF_SECURITY_ADMIN_PASSWORD: admin
       GF_USERS_DEFAULT_THEME: dark
       GF_INSTALL_PLUGINS: ""
+      # Grafana is reached through Switchboard, which forwards to grafana:3000 and sends the browser's
+      # address in X-Forwarded-Host. Grafana refuses a signed-in POST (every panel query) whose Origin does
+      # not match the Host it sees, so it compares Origin with X-Forwarded-Host as well; ROOT_URL is the
+      # address its links use.
+      GF_SERVER_ROOT_URL: "http://127.0.0.1:${PEPPERX_GRAFANA_PORT:-3001}/"
+      GF_SECURITY_CSRF_ADDITIONAL_HEADERS: "X-Forwarded-Host"
     volumes:
       - ./grafana/provisioning:/etc/grafana/provisioning:ro
       - ./grafana/dashboards:/var/lib/grafana/dashboards:ro

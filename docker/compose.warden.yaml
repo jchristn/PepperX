@@ -377,6 +377,12 @@ services:
       GF_SECURITY_ADMIN_PASSWORD: admin
       GF_USERS_DEFAULT_THEME: dark
       GF_INSTALL_PLUGINS: ""
+      # Grafana is reached through the edge, which forwards to grafana:3000 and sends the browser's address
+      # in X-Forwarded-Host. Grafana refuses a signed-in POST (every panel query) whose Origin does not match
+      # the Host it sees, so it compares Origin with X-Forwarded-Host as well; ROOT_URL is the address its
+      # links use.
+      GF_SERVER_ROOT_URL: "http://127.0.0.1:${WARDEN_GRAFANA_PORT:-3001}/"
+      GF_SECURITY_CSRF_ADDITIONAL_HEADERS: "X-Forwarded-Host"
     volumes:
       # The shared datasources, and this stack's own dashboard providers: the PepperX.Warden folder plus
       # the PepperX and Switchboard folders compose.yaml provisions.

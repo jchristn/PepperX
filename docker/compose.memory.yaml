@@ -2,7 +2,7 @@
 # optional observability stack. No PostgreSQL and no extent volume.
 #
 #   cd docker && docker compose -f compose.memory.yaml up -d
-#   open http://localhost:3010  and connect to  http://localhost:8100
+#   open http://127.0.0.1:3010  and connect to  http://127.0.0.1:8100
 #   redis-cli -p 6381 PING
 #
 # A Memory-mode node does not persist anything. Stopping, restarting, or recreating the node container

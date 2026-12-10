@@ -382,6 +382,11 @@ These changed during development, before any release; they matter to anyone who 
 - **Warden stack.** Every SigV4 request through the edge failed with a signature mismatch until the edge preserved
   `Host`; `docker stop` killed a replica after 3 seconds while the edge still routed to it; the edge capped TCP
   connections per replica at ten; `.env` set a dashboard URL variable nothing read.
+- **Grafana through the edge or Switchboard** (both stacks, http://127.0.0.1:3001) signed in, but every panel query
+  failed with `403` "origin not allowed": the proxy forwards to `grafana:3000`, and Grafana refuses a signed-in
+  `POST` whose `Origin` does not match the `Host` it sees. Grafana now also accepts the browser's address from
+  `X-Forwarded-Host` (`GF_SECURITY_CSRF_ADDITIONAL_HEADERS`), and `GF_SERVER_ROOT_URL` is the published address, so
+  the links Grafana builds point at it. Another origin is still refused.
 
 ### Removed
 

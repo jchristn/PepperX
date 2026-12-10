@@ -515,7 +515,7 @@
   "Telemetry": {
     "Enable": true,
     "ServiceName": "switchboard",
-    "GrafanaUrl": "http://localhost:3001",
+    "GrafanaUrl": "http://127.0.0.1:3001",
     "Metrics": {
       "Enable": true,
       "ExportIntervalMs": 15000
