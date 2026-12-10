@@ -406,6 +406,12 @@ These changed during development, before any release; they matter to anyone who 
   copies the client's `Content-Type` into `X-Forwarded-Content-Type`, and Warden uses it for the signature check on a
   body-less request from a trusted proxy that arrived without one (see [S3_API.md](docs/S3_API.md#through-warden)).
   The edge and its dashboard now run Switchboard 7.2.2, so the node also receives that content type and stores it.
+- **`aws s3 cp` downloads failed through the Docker edge with `403 Authentication failed`.** The AWS CLI's CRT
+  transfer client sends `Content-Length: 0` on its ranged `GetObject` and signs it; the edge (Switchboard) forwards a
+  body-less request without a `Content-Length`, so Warden's canonical request had `content-length:` where the client
+  signed `content-length:0`. Every such download (and the failures it counted toward the authentication rate limit,
+  which then answered `SlowDown` to the next requests) failed. Warden now checks the signature of a body-less request
+  that arrived without `Content-Length` or `Transfer-Encoding` as if it carried `Content-Length: 0`.
 
 #### Dashboards and Docker
 

@@ -640,6 +640,11 @@ listeners can also terminate TLS ([`WARDEN.md`](WARDEN.md#listener-tls)), which 
   your own that drops content headers can do the same, but the node still receives no `Content-Type` on such a
   request, so `CreateMultipartUpload`, an empty `PutObject`, and a `CopyObject` with
   `x-amz-metadata-directive: REPLACE` through it store `application/octet-stream` instead of the type the client sent.
+- **A `Content-Length: 0` a proxy dropped.** The AWS Common Runtime (the transfer client `aws s3 cp` uses) signs
+  `Content-Length: 0` on a ranged `GetObject`. Switchboard does not forward a `Content-Length` for a request without
+  a body, so Warden checks the signature of a body-less request that arrived with neither `Content-Length` nor
+  `Transfer-Encoding` as if it carried `Content-Length: 0`. The value is what the request carries, so no trusted
+  proxy is needed.
 - **Failures do not say why.** A wrong secret, an unknown access key, and a disabled credential, owner, or
   tenant all get `403 AccessDenied` with the message "Authentication failed." Repeated failures from one
   address or access key get `503 SlowDown` with `Retry-After`.

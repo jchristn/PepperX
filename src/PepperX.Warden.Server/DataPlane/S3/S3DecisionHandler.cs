@@ -224,6 +224,10 @@ namespace PepperX.Warden.Server.DataPlane.S3
             // X-Forwarded-Content-Type so the signature still checks.
             S3ForwardedContentType.Restore(signed.Headers, gateway.PeerTrusted, gateway.ContentLength);
 
+            // The AWS Common Runtime signs Content-Length: 0 on a body-less GET; Switchboard (the edge) does not forward a
+            // Content-Length for a request without a body, so the signed value is put back.
+            S3BodylessContentLength.Restore(signed.Headers, gateway.BodyState == GatewayBodyStateEnum.None && gateway.ContentLength <= 0);
+
             AuthenticationOutcome authenticated;
             Stopwatch watch = Stopwatch.StartNew();
             using (Activity? span = WardenTelemetry.StartStage(StageSpanEnum.Authenticate))

@@ -44,7 +44,8 @@ namespace Test.Shared.Suites.Warden
                 {
                     new TestCaseDescriptor("WardenS3EndToEnd", "AwsSdk", "AWS SDK through Warden to PepperX: tenants, RBAC, rewrites, presigned URLs", ct => AwsSdkAsync(false, ct)),
                     new TestCaseDescriptor("WardenS3EndToEnd", "AwsSdkNamespace", "The same through Warden's own container namespace (W7): buckets are frontend containers", ct => AwsSdkAsync(true, ct)),
-                    new TestCaseDescriptor("WardenS3EndToEnd", "ForwardedContentType", "A body-less request whose signed Content-Type an edge dropped authenticates from X-Forwarded-Content-Type, only from a trusted proxy", ct => ForwardedContentTypeAsync(ct))
+                    new TestCaseDescriptor("WardenS3EndToEnd", "ForwardedContentType", "A body-less request whose signed Content-Type an edge dropped authenticates from X-Forwarded-Content-Type, only from a trusted proxy", ct => ForwardedContentTypeAsync(ct)),
+                    new TestCaseDescriptor("WardenS3EndToEnd", "BodylessContentLength", "A body-less ranged GET signed with content-length:0 (the AWS CRT client) authenticates when the edge forwarded no Content-Length", ct => BodylessContentLengthAsync(ct))
                 });
         }
 
@@ -99,6 +100,82 @@ namespace Test.Shared.Suites.Warden
                 {
                     Check.Equal(403, (int)wrong.StatusCode, "a forwarded value other than the signed one does not check");
                 }
+            }
+        }
+
+        private static async Task BodylessContentLengthAsync(CancellationToken ct)
+        {
+            // The rule itself.
+            Dictionary<string, string> missing = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+            Check.True(S3BodylessContentLength.Restore(missing, true), "restored on a body-less request");
+            Check.Equal("0", missing["Content-Length"], "restored value");
+            Dictionary<string, string> withBody = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+            Check.False(S3BodylessContentLength.Restore(withBody, false), "never on a request with a body");
+            Check.False(withBody.ContainsKey("Content-Length"), "with a body: no Content-Length added");
+            Dictionary<string, string> present = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase) { { "Content-Length", "7" } };
+            Check.False(S3BodylessContentLength.Restore(present, true), "never replaces a Content-Length that arrived");
+            Check.Equal("7", present["Content-Length"], "the Content-Length that arrived is kept");
+            Dictionary<string, string> chunked = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase) { { "Transfer-Encoding", "chunked" } };
+            Check.False(S3BodylessContentLength.Restore(chunked, true), "never on a chunked request");
+
+            // Through Warden: the client signs content-length:0 on a ranged GET, as the AWS CRT client does for aws s3 cp, and
+            // the request arrives without a Content-Length, as Switchboard forwards a body-less request.
+            WardenHarnessOptions options = new WardenHarnessOptions();
+            options.NodeCount = 1;
+            options.Websockets = false;
+            options.McpHttp = false;
+            options.McpTcp = false;
+            options.Resp = false;
+            await using (WardenHarness h = await WardenHarness.StartAsync(options, ct).ConfigureAwait(false))
+            {
+                int port = h.Settings.DataPlane.S3.Port;
+                Tenant tenant = await h.Tenants.CreateAsync(new Tenant { Name = "tenant-cl" }, ct).ConfigureAwait(false);
+                CredentialSecret admin = await CredentialAsync(h, tenant.Id, "admin@cl.example", BuiltInRoles.TenantAdmin, ct).ConfigureAwait(false);
+                using (AmazonS3Client s3 = h.S3Client(admin))
+                {
+                    await s3.PutBucketAsync("ranged", ct).ConfigureAwait(false);
+                    PutObjectRequest put = new PutObjectRequest();
+                    put.BucketName = "ranged";
+                    put.Key = "user:1";
+                    put.ContentBody = "hello pepperx";
+                    await s3.PutObjectAsync(put, ct).ConfigureAwait(false);
+                }
+
+                using (HttpResponseMessage ranged = await BodylessSignedLengthAsync(h.Http, port, admin, "0", ct).ConfigureAwait(false))
+                {
+                    string body = await ranged.Content.ReadAsStringAsync(ct).ConfigureAwait(false);
+                    Check.Equal(206, (int)ranged.StatusCode, "a ranged GET signed with content-length:0 and sent without it authenticates: " + body);
+                    Check.Equal("hello", body, "the range is returned");
+                }
+
+                using (HttpResponseMessage wrong = await BodylessSignedLengthAsync(h.Http, port, admin, "5", ct).ConfigureAwait(false))
+                {
+                    Check.Equal(403, (int)wrong.StatusCode, "a signed length the request does not have does not check");
+                }
+            }
+        }
+
+        private static async Task<HttpResponseMessage> BodylessSignedLengthAsync(HttpClient http, int port, CredentialSecret credential, string signedLength, CancellationToken ct)
+        {
+            SigV4Request request = new SigV4Request();
+            request.Method = "GET";
+            request.RawPath = "/ranged/user%3A1";
+            Dictionary<string, string> headers = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+            headers["Host"] = "127.0.0.1:" + port;
+            headers["Content-Length"] = signedLength;
+            headers["Range"] = "bytes=0-4";
+            request.Headers = headers;
+            WardenS3Suite.SignHeader(request, credential.Credential.AccessKey, credential.SecretKey, DateTime.UtcNow);
+            using (HttpRequestMessage message = new HttpRequestMessage(HttpMethod.Get, "http://127.0.0.1:" + port + "/ranged/user%3A1"))
+            {
+                foreach (KeyValuePair<string, string> header in request.Headers)
+                {
+                    if (String.Equals(header.Key, "Host", StringComparison.OrdinalIgnoreCase)) message.Headers.Host = header.Value;
+                    else if (String.Equals(header.Key, "Content-Length", StringComparison.OrdinalIgnoreCase)) continue;
+                    else message.Headers.TryAddWithoutValidation(header.Key, header.Value);
+                }
+
+                return await http.SendAsync(message, ct).ConfigureAwait(false);
             }
         }
 
