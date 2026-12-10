@@ -1,6 +1,7 @@
 namespace Test.Shared.Suites.Search
 {
     using System.Collections.Generic;
+    using System.Text;
 
     /// <summary>
     /// T-FTS parity scripts (run by <see cref="FtsParity"/> against Redis 8.12.1 and PepperX in database 0). Each
@@ -300,8 +301,57 @@ namespace Test.Shared.Suites.Search
                 "DEL {p}k:01\n" +
                 "FT.SEARCH {p}k alpha NOCONTENT LIMIT 0 6\n" +
                 "FT.SEARCH {p}k alpha NOCONTENT LIMIT 6 6\n" +
-                "FT.SEARCH {p}k alpha LIMIT 0 0\n" }
+                "FT.SEARCH {p}k alpha LIMIT 0 0\n" },
+            new string[] { "T-FTS-P32", "tags with punctuation: escaped hyphens, spaces, other punctuation, CASESENSITIVE, affixes, PARAMS", TagPunctuation() }
         };
+
+        #endregion
+
+        #region Private-Methods
+
+        private static string TagPunctuation()
+        {
+            // Tag values are split only on the separator, so "cold-chain" is one tag; the query escapes the hyphen
+            // only so the parser reads it as part of the tag. Index i lower-cases, index j is CASESENSITIVE.
+            StringBuilder sb = new StringBuilder();
+            sb.Append("FT.CREATE {p}i PREFIX 1 {p}i: SCHEMA c TAG\n");
+            sb.Append("FT.CREATE {p}j PREFIX 1 {p}j: SCHEMA c TAG CASESENSITIVE\n");
+
+            // Before the first document the field has no tag index, and Redis prints the values as parsed.
+            sb.Append("FT.EXPLAIN {p}i '@c:{Cold\\-Chain | Dry\\ Goods | Co\\-ld*}'\n");
+            sb.Append("FT.EXPLAIN {p}i '@c:{$v}' PARAMS 2 v Pa\\-x DIALECT 2\n");
+            foreach (string p in new string[] { "i", "j" })
+            {
+                sb.Append("HSET {p}" + p + ":1 c \"cold-chain,Dry Goods\"\n");
+                sb.Append("HSET {p}" + p + ":2 c \"a.b@c:d,x/y+z\"\n");
+                sb.Append("HSET {p}" + p + ":3 c \"Cold-Chain\"\n");
+                sb.Append("HSET {p}" + p + ":4 c cold\n");
+            }
+            string[] queries = new string[]
+            {
+                "@c:{cold\\-chain}", "@c:{Cold\\-Chain}", "@c:{dry\\ goods}", "@c:{Dry\\ Goods}", "@c:{a\\.b\\@c\\:d}",
+                "@c:{x\\/y\\+z}", "@c:{cold\\-*}", "@c:{*\\-chain}", "@c:{*old\\-ch*}", "@c:{cold\\-chain | cold}",
+                "-@c:{cold\\-chain}", "@c:{cold-chain}"
+            };
+            foreach (string index in new string[] { "i", "j" })
+            {
+                foreach (string q in queries)
+                {
+                    sb.Append("FT.SEARCH {p}" + index + " '" + q + "' NOCONTENT\n");
+                    sb.Append("FT.SEARCH {p}" + index + " '" + q + "' NOCONTENT DIALECT 2\n");
+                }
+                sb.Append("FT.SEARCH {p}" + index + " '@c:{\"cold-chain\"}' NOCONTENT DIALECT 2\n");
+                sb.Append("FT.SEARCH {p}" + index + " '@c:{$v}' NOCONTENT PARAMS 2 v cold-chain DIALECT 2\n");
+                sb.Append("FT.EXPLAIN {p}" + index + " '@c:{Cold\\-Chain | Dry\\ Goods | Co\\-ld* | a\\\\b}'\n");
+                sb.Append("FT.EXPLAIN {p}" + index + " '@c:{$v}' PARAMS 2 v Pa\\-x DIALECT 2\n");
+            }
+
+            // The tag index outlives the documents that created it.
+            sb.Append("DEL {p}i:1 {p}i:2 {p}i:3 {p}i:4\n");
+            sb.Append("FT.EXPLAIN {p}i '@c:{Cold\\-Chain}'\n");
+            sb.Append("FT.SEARCH {p}i '@c:{cold\\-chain}' NOCONTENT\n");
+            return sb.ToString();
+        }
 
         #endregion
     }

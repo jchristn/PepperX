@@ -150,6 +150,36 @@ namespace Test.Shared.Suites
                 Check.Equal(5, lines.Count, "line count");
                 Check.Equal("", lines[4], "last line");
             }));
+
+            cases.Add(Fixed("T-FTS-Q06", "Tag values are unescaped and case-folded once the field has a tag index, as Redis prints them", () =>
+            {
+                // Tags are not tokenized on punctuation: the backslash only tells the query parser that the hyphen,
+                // space, or other punctuation belongs to the tag, so the tag looked up is the text without it.
+                SearchIndexDefinition ix = SmallIndex();
+                SearchFieldDefinition cs = Field("cs", SearchFieldTypeEnum.Tag, -1);
+                cs.CaseSensitive = true;
+                ix.Fields.Add(cs);
+                QueryParseContext indexed = new QueryParseContext();
+                indexed.TagIndexExists = _ => true;
+                QueryParseContext empty = new QueryParseContext();
+                empty.TagIndexExists = _ => false;
+                foreach (int dialect in new int[] { 1, 2 })
+                {
+                    string d = " (dialect " + dialect + ")";
+                    Check.Equal("TAG:@g {\n  cold-chain\n}\n", ExplainWith(ix, "@g:{cold\\-chain}", dialect, indexed), "escaped hyphen" + d);
+                    Check.Equal("TAG:@g {\n  cold-chain\n}\n", ExplainWith(ix, "@g:{Cold\\-Chain}", dialect, indexed), "case folded" + d);
+                    Check.Equal("TAG:@cs {\n  Cold-Chain\n}\n", ExplainWith(ix, "@cs:{Cold\\-Chain}", dialect, indexed), "CASESENSITIVE keeps case" + d);
+                    Check.Equal("TAG:@g {\n  dry goods\n}\n", ExplainWith(ix, "@g:{Dry\\ Goods}", dialect, indexed), "escaped space" + d);
+                    Check.Equal("TAG:@g {\n  dry goods\n}\n", ExplainWith(ix, "@g:{Dry Goods}", dialect, indexed), "unescaped space" + d);
+                    Check.Equal("TAG:@g {\n  a.b@c:d\n  x/y+z\n}\n", ExplainWith(ix, "@g:{a\\.b\\@c\\:d | x\\/y\\+z}", dialect, indexed), "other punctuation" + d);
+                    Check.Equal("TAG:@g {\n  a\\b\n}\n", ExplainWith(ix, "@g:{a\\\\b}", dialect, indexed), "escaped backslash" + d);
+                    Check.Equal("TAG:@g {\n  PREFIX{cold-ch*}\n}\n", ExplainWith(ix, "@g:{Cold\\-Ch*}", dialect, indexed), "prefix" + d);
+                    Check.Equal("TAG:@g {\n  SUFFIX{*-chain}\n}\n", ExplainWith(ix, "@g:{*\\-Chain}", dialect, indexed), "suffix" + d);
+                    Check.Equal("TAG:@g {\n  Cold\\-Chain\n}\n", ExplainWith(ix, "@g:{Cold\\-Chain}", dialect, empty), "no tag index yet: as parsed" + d);
+                    Check.Equal("TAG:@g {\n  PREFIX{Cold-Ch*}\n}\n", ExplainWith(ix, "@g:{Cold\\-Ch*}", dialect, empty), "no tag index yet: prefix as parsed" + d);
+                }
+                Check.Equal("TAG:@g {\n  pa-x\n}\n", ExplainWith(ix, "@g:{$p}", 2, indexed, o => o.Parameters["p"] = Encoding.UTF8.GetBytes("Pa\\-x")), "parameter value");
+            }));
         }
 
         #endregion
@@ -186,6 +216,10 @@ namespace Test.Shared.Suites
             SearchIndexDefinition ix = QueryIndex();
             QueryParseContext ctx = new QueryParseContext();
             ctx.Synonyms = term => term == "fast" || term == "quick" ? new List<string> { "~grp1" } : null;
+
+            // The vectors were captured from an index without documents, so no tag field has a tag index and Redis
+            // printed tag values as parsed, escapes and case included.
+            ctx.TagIndexExists = _ => false;
             List<string> failures = new List<string>();
             foreach (ExplainVector v in list)
             {
@@ -291,6 +325,14 @@ namespace Test.Shared.Suites
             SearchQueryOptions o = Options(dialect);
             configure?.Invoke(o);
             QueryPlan plan = QueryParser.Parse(query, ix, o);
+            return QueryExplainer.Explain(plan, ix);
+        }
+
+        private static string ExplainWith(SearchIndexDefinition ix, string query, int dialect, QueryParseContext context, Action<SearchQueryOptions>? configure = null)
+        {
+            SearchQueryOptions o = Options(dialect);
+            configure?.Invoke(o);
+            QueryPlan plan = QueryParser.Parse(query, ix, o, context);
             return QueryExplainer.Explain(plan, ix);
         }
 

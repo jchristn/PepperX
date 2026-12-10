@@ -331,6 +331,12 @@ These changed during development, before any release; they matter to anyone who 
 - **Analytics container filters.** A `containers` list that matches no existing container answered `400`; it now
   answers empty. The single `container` filter grouped by status code, client, or error kind answered counts from
   the whole node; it is now a `400`.
+- **Tag queries with escaped punctuation.** `FT.SEARCH idx "@category:{cold\-chain}"` found nothing, because the
+  tag looked up kept the backslash (`cold\-chain`): PepperX only lower-cased a tag query's values, where Redis also
+  removes the escapes. Tag values are now unescaped and case-folded (unless `CASESENSITIVE`) as Redis does, so
+  escaped hyphens, spaces, and other punctuation match in every dialect, in exact, prefix, suffix, and wildcard
+  tag matches and in `PARAMS` values, and `FT.EXPLAIN` prints them as Redis does. Indexing was already right: tags
+  are split only on the separator.
 - **The server image installs `krb5-libs`**, so a Durable node no longer logs "Cannot load library
   libgssapi_krb5.so.2" at its first PostgreSQL connection.
 - **S3 subresources PepperX does not implement answer `501 NotImplemented` on a node.** The node ran the plain
