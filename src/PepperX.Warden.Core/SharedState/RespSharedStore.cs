@@ -10,6 +10,7 @@ namespace PepperX.Warden.Core.SharedState
     using PepperX.Core.DataTypes;
     using PepperX.Warden.Core.Responses;
     using PepperX.Warden.Core.Services;
+    using PepperX.Warden.Core.Telemetry;
 
     /// <summary>
     /// The shared state store on the nodes (D11, W14.4): the reserved container (default <c>wx-system-state</c>),
@@ -146,6 +147,20 @@ namespace PepperX.Warden.Core.SharedState
             _Stopping.Dispose();
         }
 
+        private static string Operation(List<string[]> commands)
+        {
+            // The last command names the operation: SET NX then INCR is an increment, GET then PTTL a counter read.
+            string name = commands.Count > 0 && commands[commands.Count - 1].Length > 0 ? commands[commands.Count - 1][0] : "none";
+            switch (name)
+            {
+                case "INCR": return "incr";
+                case "PTTL": return "get";
+                case "PUBLISH": return "publish";
+                case "PING": return "ping";
+                default: return "other";
+            }
+        }
+
         private Task<List<CommandReply>> RunAsync(List<string[]> commands, CancellationToken token)
         {
             return RunAsync(commands, token, _Timeout);
@@ -170,6 +185,7 @@ namespace PepperX.Warden.Core.SharedState
                     }
 
                     _Available = true;
+                    WardenTelemetry.RecordSharedStateCall(Operation(commands), "success");
                     return replies;
                 }
                 catch (Exception e) when (e is SocketException || e is IOException || e is OperationCanceledException || e is SharedStoreException)
@@ -178,6 +194,7 @@ namespace PepperX.Warden.Core.SharedState
                     _Connection?.Dispose();
                     _Connection = null;
                     _Available = false;
+                    WardenTelemetry.RecordSharedStateCall(Operation(commands), "error");
                     if (e is SharedStoreException) throw;
                     throw new SharedStoreException("The shared state store is unreachable: " + e.Message, e);
                 }

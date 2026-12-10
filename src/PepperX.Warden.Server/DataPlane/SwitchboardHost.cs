@@ -5,11 +5,14 @@ namespace PepperX.Warden.Server.DataPlane
     using System.Collections.Generic;
     using System.Threading;
     using System.Threading.Tasks;
+    using PepperX.Warden.Core.Enums;
     using PepperX.Warden.Core.Responses;
     using PepperX.Warden.Core.Services;
+    using PepperX.Warden.Core.Telemetry;
     using PepperX.Warden.Server.Settings;
     using Switchboard.Core;
     using Switchboard.Core.Models;
+    using Switchboard.Core.Models.Analytics;
     using Switchboard.Core.Settings;
     using Switchboard.Core.Tcp;
     using SyslogLogging;
@@ -344,6 +347,13 @@ namespace PepperX.Warden.Server.DataPlane
 
         private void OnRequestCompleted(GatewayRequestSummary summary)
         {
+            // The backend stage: time to the origin's first byte, for responses a node produced. It includes the
+            // policy stages that ran before the request was forwarded; those are recorded on their own.
+            if (summary.ResponseSource == ResponseSourceEnum.Origin && summary.TimeToFirstByteMs > 0)
+            {
+                WardenTelemetry.RecordStage(DataPlaneIds.ProtocolOf(summary.ListenerId), RequestStageEnum.Backend, summary.TimeToFirstByteMs / 1000.0);
+            }
+
             RequestCompleted?.Invoke(summary);
         }
 

@@ -9,6 +9,7 @@ namespace Test.Shared.Suites.Warden
     using PepperX.Warden.Core.Responses;
     using PepperX.Warden.Core.Security;
     using PepperX.Warden.Core.SharedState;
+    using PepperX.Warden.Core.Telemetry;
     using Touchstone.Core;
 
     /// <summary>
@@ -157,6 +158,7 @@ namespace Test.Shared.Suites.Warden
         private static async Task FallbackAsync()
         {
             int closed = ClosedPort();
+            using (WardenMetricCapture metrics = new WardenMetricCapture())
             using (RespSharedStore store = new RespSharedStore("127.0.0.1", closed, "wx-system-state", TimeSpan.FromSeconds(1)))
             {
                 TimeSpan window = TimeSpan.FromSeconds(60);
@@ -182,6 +184,8 @@ namespace Test.Shared.Suites.Warden
                 }
 
                 Check.True(threw, "publish reports the store unreachable");
+                Check.True(metrics.Sum(WardenTelemetry.SharedStateCallsTotal, "outcome=fallback") >= 4, "fallbacks counted");
+                Check.True(metrics.Sum(WardenTelemetry.SharedStateCallsTotal, "operation=publish", "outcome=error") >= 1, "store errors counted by operation");
             }
         }
 

@@ -4,6 +4,7 @@ namespace PepperX.Warden.Core.Security
     using System.Threading;
     using System.Threading.Tasks;
     using PepperX.Warden.Core.SharedState;
+    using PepperX.Warden.Core.Telemetry;
 
     /// <summary>
     /// Failure counts in the shared state store (W4.10, D11), so a limit holds across replicas: a fixed window that
@@ -46,6 +47,7 @@ namespace PepperX.Warden.Core.Security
             }
             catch (SharedStoreException)
             {
+                WardenTelemetry.RecordSharedStateCall("ratelimit_check", "fallback");
                 return await _Fallback.CheckAsync(key, token).ConfigureAwait(false);
             }
         }
@@ -59,6 +61,7 @@ namespace PepperX.Warden.Core.Security
             }
             catch (SharedStoreException)
             {
+                WardenTelemetry.RecordSharedStateCall("ratelimit_record", "fallback");
                 await _Fallback.RecordFailureAsync(key, token).ConfigureAwait(false);
             }
         }
