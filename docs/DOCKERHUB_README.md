@@ -334,6 +334,7 @@ The settings that matter most can come from the environment:
 | `PEPPERX_WARDEN_NODE_HOSTNAME` | The PepperX nodes, by a host name that resolves to every node (`node` by default) |
 | `PEPPERX_WARDEN_OTLP_ENDPOINT` | OTLP collector for metrics and traces |
 | `PEPPERX_WARDEN_BOOTSTRAP_EMAIL`, `PEPPERX_WARDEN_BOOTSTRAP_PASSWORD` | The first administrator, created on first start (default `admin@pepperx` / `password`) |
+| `PEPPERX_WARDEN_BOOTSTRAP_EXAMPLE_DATA` | `false` to skip the example container (`example`, holding `hello.txt`) that the first start puts in the default tenant (default `true`) |
 
 The default administrator is `admin@pepperx` with password `password`, public development defaults that must be
 changed in production; Warden logs a warning when it creates the administrator with them. With

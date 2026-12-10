@@ -228,6 +228,14 @@ namespace PepperX.Warden.Server
         public FirstRunResult? FirstRun { get; private set; } = null;
 
         /// <summary>
+        /// The first-run example data (an <c>example</c> container with <c>hello.txt</c> in the default tenant), seeded
+        /// in the background once the data plane is ready and a node is healthy. Started by <see cref="RunAsync"/> when
+        /// <c>Bootstrap.Enabled</c> and <c>Bootstrap.ExampleData</c> are true; null otherwise. Never faults: it ends
+        /// with an outcome, or is cancelled when the server stops.
+        /// </summary>
+        public Task<ExampleDataOutcomeEnum>? ExampleDataSeeding { get; private set; } = null;
+
+        /// <summary>
         /// The management routes' shared services (W15), built by <see cref="RunAsync"/>. Null before then.
         /// </summary>
         public ManagementApi? ManagementRoutes
@@ -437,6 +445,7 @@ namespace PepperX.Warden.Server
             }
 
             _Maintenance = Task.Run(() => MaintainAsync(token), CancellationToken.None);
+            if (_Settings.Bootstrap.Enabled && _Settings.Bootstrap.ExampleData) StartExampleData(token);
             _Logging.Info(_Header + "management API listening on " + Scheme(_Settings.Management.Ssl) + _Settings.Management.Hostname + ":" + _Settings.Management.Port);
             Started?.Invoke(this, EventArgs.Empty);
 
@@ -671,6 +680,39 @@ namespace PepperX.Warden.Server
             {
                 if (passwordFile != null) _Logging.Info(_Header + "bootstrap administrator " + result.AdministratorEmail + " created; its generated password is in " + passwordFile + " (readable only by this user). Sign in, change it, and delete the file.");
                 else if (!result.DefaultPassword) _Logging.Info(_Header + "bootstrap administrator " + result.AdministratorEmail + " created with the configured password");
+            }
+        }
+
+        /// <summary>
+        /// Seed the example container in the background (<see cref="ExampleDataSeeder"/>): it waits for readiness (the
+        /// data plane listening and at least one node healthy), retries with backoff, and never blocks or fails startup.
+        /// </summary>
+        private void StartExampleData(CancellationToken token)
+        {
+            if (Database == null || Provisioning == null || Leases == null) return;
+            ExampleDataOptions options = new ExampleDataOptions();
+            options.AdministratorEmail = _Settings.Bootstrap.AdministratorEmail;
+            options.RestPort = _Settings.DataPlane.Rest.Port;
+            options.S3Port = _Settings.DataPlane.S3.Port;
+            if (_Settings.DataPlane.S3Protocol.Regions.Count > 0) options.S3Region = _Settings.DataPlane.S3Protocol.Regions[0];
+            ExampleDataSeeder seeder = new ExampleDataSeeder(Database, Provisioning, Leases.HolderId, options, _Logging);
+            ExampleDataSeeding = Task.Run(() => SeedExampleDataAsync(seeder, token), CancellationToken.None);
+        }
+
+        private async Task<ExampleDataOutcomeEnum> SeedExampleDataAsync(ExampleDataSeeder seeder, CancellationToken token)
+        {
+            try
+            {
+                return await seeder.SeedAsync(async t => (await Readiness.CheckAsync(t).ConfigureAwait(false)).Ready, token).ConfigureAwait(false);
+            }
+            catch (OperationCanceledException)
+            {
+                return ExampleDataOutcomeEnum.GaveUp;
+            }
+            catch (Exception ex)
+            {
+                _Logging.Warn(_Header + "the example container was not seeded: " + ex.GetType().Name + ": " + ex.Message);
+                return ExampleDataOutcomeEnum.GaveUp;
             }
         }
 

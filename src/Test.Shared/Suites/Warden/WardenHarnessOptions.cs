@@ -109,6 +109,12 @@ namespace Test.Shared.Suites.Warden
         /// </summary>
         public bool CreateAdministrator { get; set; } = true;
 
+        /// <summary>
+        /// Seed the first-run example container (<c>Bootstrap.ExampleData</c>). Default false, so suites start with an
+        /// empty default tenant; the example data suite turns it on.
+        /// </summary>
+        public bool ExampleData { get; set; } = false;
+
         private int _NodeCount = 2;
         private int _ActiveNode = 0;
     }

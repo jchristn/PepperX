@@ -94,6 +94,17 @@ database, by whichever replica starts first, so the sign-in works whichever repl
 recreated. Once it exists, only the dashboard or the management API changes its password. The system tenant's ID
 is `default`.
 
+On the first start the default tenant also gets an example container, `example`, holding `hello.txt`, which says
+how to fetch it. One replica seeds it, once the nodes are healthy, and it is never created again once deleted. To
+start without it, set `"exampleData": false` in the `bootstrap` section of `warden.json`, or
+`PEPPERX_WARDEN_BOOTSTRAP_EXAMPLE_DATA=false` in the Warden service's environment, before the first start. See
+[Example data](../../docs/WARDEN.md#example-data).
+
+```bash
+TOKEN=$(curl -s -X POST http://127.0.0.1:8000/v1.0/token -H "x-email: admin@pepperx" -H "x-password: password" | jq -r .token)
+curl -H "Authorization: Bearer $TOKEN" -H "x-tenant-guid: default" "http://127.0.0.1:8000/v1.0/containers/example/object?key=hello.txt"
+```
+
 Other overrides Warden reads: `PEPPERX_WARDEN_DB_TYPE`, `_DB_SERVER`, `_DB_PORT`, `_DB_DATABASE`, `_DB_USERNAME`,
 `_DB_PASSWORD`, `PEPPERX_WARDEN_NODE_HOSTNAME`, and `PEPPERX_WARDEN_SETTINGS_FILE`.
 

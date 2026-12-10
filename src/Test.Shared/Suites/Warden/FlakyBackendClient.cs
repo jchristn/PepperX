@@ -58,6 +58,12 @@ namespace Test.Shared.Suites.Warden
             return Inner.ListAsync(prefix, token);
         }
 
+        /// <inheritdoc/>
+        public Task<BackendResult> PutObjectAsync(string backendName, string key, string contentType, byte[] data, CancellationToken token = default)
+        {
+            return Inner.PutObjectAsync(backendName, key, contentType, data, token);
+        }
+
         /// <summary>
         /// Dispose the real client.
         /// </summary>

@@ -120,6 +120,7 @@ namespace PepperX.Warden.Server.Settings
             Apply(settings, read, "PEPPERX_WARDEN_OTLP_ENDPOINT", "Telemetry.OtlpEndpoint", v => settings.Telemetry.OtlpEndpoint = v);
             Apply(settings, read, "PEPPERX_WARDEN_BOOTSTRAP_EMAIL", "Bootstrap.AdministratorEmail", v => settings.Bootstrap.AdministratorEmail = v);
             Apply(settings, read, "PEPPERX_WARDEN_BOOTSTRAP_PASSWORD", "Bootstrap.AdministratorPassword", v => settings.Bootstrap.AdministratorPassword = v);
+            Apply(settings, read, "PEPPERX_WARDEN_BOOTSTRAP_EXAMPLE_DATA", "Bootstrap.ExampleData", v => settings.Bootstrap.ExampleData = ParseBool(v));
             string? bootstrapPassword = read("PEPPERX_WARDEN_BOOTSTRAP_PASSWORD");
             if (bootstrapPassword != null && bootstrapPassword.Length == 0)
             {
@@ -288,6 +289,14 @@ namespace PepperX.Warden.Server.Settings
             int parsed;
             if (!Int32.TryParse(value, NumberStyles.Integer, CultureInfo.InvariantCulture, out parsed)) throw new ArgumentException("must be a whole number");
             return parsed;
+        }
+
+        private static bool ParseBool(string value)
+        {
+            string trimmed = value.Trim();
+            if (String.Equals(trimmed, "true", StringComparison.OrdinalIgnoreCase) || trimmed == "1") return true;
+            if (String.Equals(trimmed, "false", StringComparison.OrdinalIgnoreCase) || trimmed == "0") return false;
+            throw new ArgumentException("must be true or false");
         }
 
         private static string? KeyProblem(string? value)

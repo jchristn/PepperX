@@ -210,6 +210,12 @@ All notable changes to PepperX are documented here. The format follows
   stops at `month`), in both dashboards. The Warden dashboard's Home and Request history offer "Last 60 days" in
   6-hour buckets, matching the Docker stack's 60-day request history. The PepperX dashboard's Home and request
   history keep the four presets: a node keeps 30 days of request history by default.
+- **Warden first-run example data.** On the first start Warden puts an example container, `example`, in the default
+  tenant, holding `hello.txt` (`text/plain`), which explains what it is and how to fetch it over REST and S3. It is
+  seeded once, by one replica, after the data plane is ready and a node is healthy (retrying with backoff, never
+  blocking startup), audited as a system `ContainerProvisioned` event, and never created again once deleted. An
+  upgraded database gets it only if its default tenant has no containers. Turn it off with `bootstrap.exampleData`
+  (`PEPPERX_WARDEN_BOOTSTRAP_EXAMPLE_DATA=false`).
 
 ### Changed
 

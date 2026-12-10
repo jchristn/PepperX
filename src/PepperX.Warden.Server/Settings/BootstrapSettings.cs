@@ -19,6 +19,15 @@ namespace PepperX.Warden.Server.Settings
         public bool Enabled { get; set; } = true;
 
         /// <summary>
+        /// Put an example container, <c>example</c>, holding one object, <c>hello.txt</c>, in the default tenant
+        /// (environment <c>PEPPERX_WARDEN_BOOTSTRAP_EXAMPLE_DATA</c>). Default true. Seeded once per database, after
+        /// the data plane is ready and a node is healthy, and only while the default tenant has no containers; once
+        /// seeded (or skipped because the tenant had containers) it is never created again, even after it is deleted.
+        /// Needs <see cref="Enabled"/>.
+        /// </summary>
+        public bool ExampleData { get; set; } = true;
+
+        /// <summary>
         /// Default account name. Default <c>Default</c>.
         /// </summary>
         /// <exception cref="ArgumentNullException">The value is null or empty.</exception>
