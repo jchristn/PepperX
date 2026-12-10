@@ -6,6 +6,8 @@
  */
 
 :root {
+  /* Native controls (checkboxes, scrollbars, date pickers) follow the theme. */
+  color-scheme: light;
   /* Neutral surfaces */
   --color-background: #f6f7f9;
   --color-surface: #ffffff;
@@ -84,6 +86,7 @@
 }
 
 [data-theme='dark'] {
+  color-scheme: dark;
   --color-background: #0f141a;
   --color-surface: #161d26;
   --color-surface-alt: #1c242f;
