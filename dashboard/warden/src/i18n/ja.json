@@ -101,7 +101,18 @@
     "selected": "{{count}} 件選択中",
     "clearSelection": "選択を解除",
     "sortAscending": "昇順で並べ替え",
-    "sortDescending": "降順で並べ替え"
+    "sortDescending": "降順で並べ替え",
+    "selectPage": "このページのすべての行を選択",
+    "selectRow": "{{name}} を選択",
+    "selectRowDisabled": "{{name}} は選択できません: {{reason}}",
+    "bulkActions": "選択した行の操作",
+    "deleteSelected": "選択項目を削除",
+    "bulkConfirm": "選択した {{count}} 件のレコードを削除しますか？元に戻せません。",
+    "bulkTypeCount": "確認のため {{count}} と入力してください",
+    "bulkProgress": "{{total}} 件中 {{done}} 件を削除中…",
+    "bulkDeleted": "{{count}} 件のレコードを削除しました。",
+    "bulkPartial": "{{total}} 件中 {{deleted}} 件を削除しました。{{failed}} 件は失敗し、選択されたままです:",
+    "bulkUnknownError": "サーバーは理由を返しませんでした。"
   },
   "home": {
     "title": "ホーム",
@@ -177,7 +188,8 @@
     "deleteTypeName": "確認のためコンテナー名を入力してください",
     "empty": "コンテナーがまだありません。",
     "browse": "オブジェクトを表示",
-    "browseUploads": "アップロードを表示"
+    "browseUploads": "アップロードを表示",
+    "bulkNotEmpty": "選択したコンテナのうち {{count}} 個にオブジェクトがあります。オブジェクトも一緒に削除されます。"
   },
   "cache": {
     "section": "キャッシュ",
@@ -263,7 +275,11 @@
     "deletePart": "パートを削除",
     "deletePartTitle": "パートを削除",
     "deletePartConfirm": "パート {{partNumber}} を削除しますか？データは破棄され、再アップロードするまでアップロードを完了できません。",
-    "partDeleted": "パートを削除しました。"
+    "partDeleted": "パートを削除しました。",
+    "abortSelected": "選択項目を中止",
+    "bulkAbortConfirm": "選択した {{count}} 件のアップロードを中止しますか？アップロード済みのパートは破棄されます。",
+    "bulkAborted": "{{count}} 件のアップロードを中止しました。",
+    "bulkPartsConfirm": "選択した {{count}} 個のパートを削除しますか？再アップロードするまでアップロードを完了できません。"
   },
   "objects": {
     "title": "{{container}} のオブジェクト",
@@ -1023,7 +1039,8 @@
     "deleteDetail": "このバックアップだけが参照しているエクステントは削除されます。この操作は元に戻せません。",
     "deleted": "バックアップ {{name}} を削除しました。",
     "restored": "復元したオブジェクト: {{count}}",
-    "total": "バックアップ: {{count}}"
+    "total": "バックアップ: {{count}}",
+    "bulkCreating": "作成中です"
   },
   "clients": {
     "title": "接続",

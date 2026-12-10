@@ -101,7 +101,18 @@
     "selected": "{{count}} ausgewählt",
     "clearSelection": "Auswahl aufheben",
     "sortAscending": "Aufsteigend sortiert",
-    "sortDescending": "Absteigend sortiert"
+    "sortDescending": "Absteigend sortiert",
+    "selectPage": "Alle Zeilen auf dieser Seite auswählen",
+    "selectRow": "{{name}} auswählen",
+    "selectRowDisabled": "{{name}} kann nicht ausgewählt werden: {{reason}}",
+    "bulkActions": "Aktionen für die ausgewählten Zeilen",
+    "deleteSelected": "Auswahl löschen",
+    "bulkConfirm": "{{count}} ausgewählte Einträge löschen? Das lässt sich nicht rückgängig machen.",
+    "bulkTypeCount": "Zur Bestätigung {{count}} eingeben",
+    "bulkProgress": "Lösche {{done}} von {{total}}…",
+    "bulkDeleted": "{{count}} Einträge gelöscht.",
+    "bulkPartial": "{{deleted}} von {{total}} gelöscht. {{failed}} fehlgeschlagen und weiter ausgewählt:",
+    "bulkUnknownError": "Der Server nannte keinen Grund."
   },
   "home": {
     "title": "Start",
@@ -177,7 +188,8 @@
     "deleteTypeName": "Zur Bestätigung den Containernamen eingeben",
     "empty": "Noch keine Container.",
     "browse": "Objekte durchsuchen",
-    "browseUploads": "Uploads durchsuchen"
+    "browseUploads": "Uploads durchsuchen",
+    "bulkNotEmpty": "{{count}} der ausgewählten Container enthalten Objekte. Diese werden mitgelöscht."
   },
   "cache": {
     "section": "Zwischenspeicherung",
@@ -263,7 +275,11 @@
     "deletePart": "Teil löschen",
     "deletePartTitle": "Teil löschen",
     "deletePartConfirm": "Teil {{partNumber}} löschen? Seine Daten werden verworfen und der Upload kann erst abgeschlossen werden, wenn der Teil erneut hochgeladen wurde.",
-    "partDeleted": "Teil gelöscht."
+    "partDeleted": "Teil gelöscht.",
+    "abortSelected": "Auswahl abbrechen",
+    "bulkAbortConfirm": "{{count}} ausgewählte Uploads abbrechen? Bereits hochgeladene Teile werden verworfen.",
+    "bulkAborted": "{{count}} Uploads abgebrochen.",
+    "bulkPartsConfirm": "{{count}} ausgewählte Teile löschen? Der Upload lässt sich erst abschließen, wenn sie erneut hochgeladen sind."
   },
   "objects": {
     "title": "Objekte in {{container}}",
@@ -1023,7 +1039,8 @@
     "deleteDetail": "Extents, die nur dieses Backup referenziert, werden entfernt. Dies kann nicht rückgängig gemacht werden.",
     "deleted": "Backup {{name}} gelöscht.",
     "restored": "Wiederhergestellte Objekte: {{count}}.",
-    "total": "Backups: {{count}}"
+    "total": "Backups: {{count}}",
+    "bulkCreating": "Wird noch erstellt"
   },
   "clients": {
     "title": "Verbinden",

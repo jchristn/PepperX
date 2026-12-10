@@ -108,7 +108,18 @@
     "selected": "{{count}} selected",
     "clearSelection": "Clear selection",
     "sortAscending": "Sorted ascending",
-    "sortDescending": "Sorted descending"
+    "sortDescending": "Sorted descending",
+    "selectPage": "Select every row on this page",
+    "selectRow": "Select {{name}}",
+    "selectRowDisabled": "{{name}} cannot be selected: {{reason}}",
+    "bulkActions": "Actions on the selected rows",
+    "deleteSelected": "Delete selected",
+    "bulkConfirm": "Delete {{count}} selected records? This cannot be undone.",
+    "bulkTypeCount": "Type {{count}} to confirm",
+    "bulkProgress": "Deleting {{done}} of {{total}}…",
+    "bulkDeleted": "Deleted {{count}} records.",
+    "bulkPartial": "{{deleted}} of {{total}} deleted. {{failed}} failed and stay selected:",
+    "bulkUnknownError": "The server gave no reason."
   },
   "home": {
     "title": "Home",
@@ -191,7 +202,8 @@
     "empty": "No containers yet.",
     "emptyHint": "Create one to start storing objects.",
     "browse": "Browse objects",
-    "browseUploads": "Browse uploads"
+    "browseUploads": "Browse uploads",
+    "bulkNotEmpty": "{{count}} of the selected containers hold objects. Their objects are deleted with them."
   },
   "cache": {
     "section": "Caching",
@@ -279,7 +291,11 @@
     "deletePart": "Delete part",
     "deletePartTitle": "Delete part",
     "deletePartConfirm": "Delete part {{partNumber}}? Its data is discarded and completing the upload will fail until it is re-uploaded.",
-    "partDeleted": "Part deleted."
+    "partDeleted": "Part deleted.",
+    "abortSelected": "Abort selected",
+    "bulkAbortConfirm": "Abort {{count}} selected uploads? Any parts already uploaded are discarded.",
+    "bulkAborted": "Aborted {{count}} uploads.",
+    "bulkPartsConfirm": "Delete {{count}} selected parts? Completing the upload will fail until they are re-uploaded."
   },
   "objects": {
     "title": "Objects in {{container}}",
@@ -1068,7 +1084,8 @@
     "deleteDetail": "Extents only this backup references are removed. This cannot be undone.",
     "deleted": "Backup {{name}} deleted.",
     "restored": "Objects restored: {{count}}.",
-    "total": "Backups: {{count}}"
+    "total": "Backups: {{count}}",
+    "bulkCreating": "Still being taken"
   },
   "clients": {
     "title": "Connect",

@@ -101,7 +101,18 @@
     "selected": "{{count}} sélectionné(s)",
     "clearSelection": "Effacer la sélection",
     "sortAscending": "Tri croissant",
-    "sortDescending": "Tri décroissant"
+    "sortDescending": "Tri décroissant",
+    "selectPage": "Sélectionner toutes les lignes de cette page",
+    "selectRow": "Sélectionner {{name}}",
+    "selectRowDisabled": "{{name}} ne peut pas être sélectionné : {{reason}}",
+    "bulkActions": "Actions sur les lignes sélectionnées",
+    "deleteSelected": "Supprimer la sélection",
+    "bulkConfirm": "Supprimer {{count}} enregistrements sélectionnés ? Cette action est irréversible.",
+    "bulkTypeCount": "Saisissez {{count}} pour confirmer",
+    "bulkProgress": "Suppression {{done}} sur {{total}}…",
+    "bulkDeleted": "{{count}} enregistrements supprimés.",
+    "bulkPartial": "{{deleted}} sur {{total}} supprimés. {{failed}} en échec, toujours sélectionnés :",
+    "bulkUnknownError": "Le serveur n'a donné aucune raison."
   },
   "home": {
     "title": "Accueil",
@@ -177,7 +188,8 @@
     "deleteTypeName": "Saisissez le nom du conteneur pour confirmer",
     "empty": "Aucun conteneur pour l'instant.",
     "browse": "Parcourir les objets",
-    "browseUploads": "Parcourir les téléversements"
+    "browseUploads": "Parcourir les téléversements",
+    "bulkNotEmpty": "{{count}} des conteneurs sélectionnés contiennent des objets. Ils sont supprimés avec eux."
   },
   "cache": {
     "section": "Mise en cache",
@@ -263,7 +275,11 @@
     "deletePart": "Supprimer la partie",
     "deletePartTitle": "Supprimer la partie",
     "deletePartConfirm": "Supprimer la partie {{partNumber}} ? Ses données sont supprimées et le téléversement ne pourra pas être finalisé tant qu'elle n'aura pas été à nouveau téléversée.",
-    "partDeleted": "Partie supprimée."
+    "partDeleted": "Partie supprimée.",
+    "abortSelected": "Abandonner la sélection",
+    "bulkAbortConfirm": "Abandonner {{count}} téléversements sélectionnés ? Les parties déjà envoyées sont supprimées.",
+    "bulkAborted": "{{count}} téléversements abandonnés.",
+    "bulkPartsConfirm": "Supprimer {{count}} parties sélectionnées ? Le téléversement ne pourra être terminé qu'après les avoir renvoyées."
   },
   "objects": {
     "title": "Objets dans {{container}}",
@@ -1023,7 +1039,8 @@
     "deleteDetail": "Les extents référencés uniquement par cette sauvegarde sont supprimés. Cette action est irréversible.",
     "deleted": "Sauvegarde {{name}} supprimée.",
     "restored": "Objets restaurés : {{count}}.",
-    "total": "Sauvegardes : {{count}}"
+    "total": "Sauvegardes : {{count}}",
+    "bulkCreating": "Encore en cours de création"
   },
   "clients": {
     "title": "Connexion",
