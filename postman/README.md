@@ -158,7 +158,7 @@ run creates, and the tenant administrator's and user's tokens.
 The folders run in this order: Health and OpenAPI, Tokens, Accounts, Administrators, Tenants, Users,
 Credentials, Sessions, Roles, Permissions, Role permission maps, User role assignments, User role
 maps, Credential scope assignments, Effective permissions, Containers, Audit, Request history,
-Settings, and Nuke and cleanup. A run creates an account, an administrator, and a tenant with two
+Settings, Proxy, and Nuke and cleanup. A run creates an account, an administrator, and a tenant with two
 users, a credential, roles, permissions, grants, and one container, then deletes them; the tenant
 nuke at the end deletes the container's data on the nodes. Settings changes are put back.
 

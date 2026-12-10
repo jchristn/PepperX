@@ -58,9 +58,8 @@ Every path lives in `WARDEN_ROUTES` in `src/warden/api/wardenApi.js`: 118 routes
   checked live. The sidebar hides the page from everyone else; the page shows the 403 as "not allowed".
 - Drain of an unknown address answers 404 `NotFound` ("No node x is known to this replica."); without a running
   data plane, drain and undrain answer 503 `DataPlaneUnavailable`. The page shows the server's message in a toast.
-- `docs/WARDEN_REST_API.md` on this branch still lists the proxy routes under "Not in this version"; the dashboard
-  follows `ProxyRoutes.cs`, `ProxyControl.cs`, the response models, and the live server. The doc needs its proxy
-  section.
+- The routes are documented in `docs/WARDEN_REST_API.md` ([Proxy](../../docs/WARDEN_REST_API.md#proxy)); the
+  dashboard follows `ProxyRoutes.cs`, `ProxyControl.cs`, the response models, and the live server.
 
 ### What changed in the reconciliation
 
