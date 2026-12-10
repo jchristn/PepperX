@@ -216,8 +216,9 @@ namespace PepperX.Server.Services
 
             // The protocol libraries carry their own BCL instrumentation (S3Server 8.1, Voltaic 2.2), a no-op
             // until subscribed. Their spans nest under PepperX's request spans, so a trace shows time spent in
-            // signature validation or MCP validation and execution. The RESP listener is PepperX's own
-            // (RespConnectionListener) and reports on the PepperX meter and activity source.
+            // signature validation or MCP validation and execution. The RESP listener is RedisRespServer's; its
+            // meter and per-message span are not subscribed, as PepperX's command layer reports every RESP command
+            // on the PepperX meter and activity source.
             radiant.Sources.AddMeter(S3ServerTelemetryNames.DefaultSourceName);
             radiant.Sources.AddActivitySource(S3ServerTelemetryNames.DefaultSourceName);
             radiant.Sources.AddMeter(VoltaicTelemetryNames.MeterName);
