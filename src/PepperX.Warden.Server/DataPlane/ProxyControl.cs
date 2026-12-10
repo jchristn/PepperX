@@ -18,15 +18,17 @@ namespace PepperX.Warden.Server.DataPlane
     using SyslogLogging;
 
     /// <summary>
-    /// Proxy status and node drain (W14.5). A node is one address of <c>Backend.NodeHostname</c>; draining it drains
-    /// its instance of the REST origin, and every other surface's instance at that address follows (they take their
-    /// health from REST, paired by address). A drain is recorded in Warden's database as a <c>node-drain:</c> lease row
+    /// Proxy status and node drain (W14.5). A node is one address of <c>Backend.NodeHostname</c>, or, with a static list
+    /// (<c>Backend.Nodes</c>), one listed node named by its <c>Name</c>. Draining it drains its instance of the REST
+    /// origin (with a list, its own REST origin, <c>node-rest@{name}</c>), and every other surface's instance of that
+    /// node follows (they take their health from REST, paired by address or by name). A drain is recorded in Warden's database as a <c>node-drain:</c> lease row
     /// so every replica applies it: at once on this replica, on the others when the shared store's <c>wx.proxy</c>
     /// channel tells them or on their next maintenance tick (10 seconds). Each replica drains its instance with one
     /// deadline (Switchboard 7.2 <c>OriginDrainOptions</c>, SB-7): the drain start plus <c>Shutdown.DrainTimeoutMs</c>,
     /// at which Switchboard moves learned pins, closes TCP sessions, and closes WebSockets on the node (intercepted ones
     /// with 1001), so clients reconnect to another node. Replicas are listed from the heartbeat lease each one renews
-    /// (<c>instance:</c> rows). Also a readiness check that reports degraded while no node is in rotation. Thread-safe.
+    /// (<c>instance:</c> rows). Also a readiness check that reports degraded while a node that is not drained is
+    /// unhealthy, or while no node is in rotation. Thread-safe.
     /// </summary>
     public sealed class ProxyControl : IReadinessCheck, IDisposable
     {
@@ -81,10 +83,6 @@ namespace PepperX.Warden.Server.DataPlane
 
         private const string _Header = "[ProxyControl] ";
         private static readonly DateTime _DrainExpiry = new DateTime(2100, 1, 1, 0, 0, 0, DateTimeKind.Utc);
-        private static readonly string[] _NodeOrigins = new string[]
-        {
-            DataPlaneIds.RestOrigin, DataPlaneIds.S3Origin, DataPlaneIds.WebsocketOrigin, DataPlaneIds.McpHttpOrigin, DataPlaneIds.McpTcpOrigin, DataPlaneIds.RespOrigin
-        };
 
         private readonly DatabaseDriverBase _Database;
         private readonly Func<SwitchboardHost?> _Host;
@@ -149,6 +147,24 @@ namespace PepperX.Warden.Server.DataPlane
         }
 
         /// <summary>
+        /// The node a node ID names under the running settings. With <c>Backend.NodeHostname</c>, its address (see
+        /// <see cref="NodeAddress"/>). With <c>Backend.Nodes</c>, a node name, or an origin identifier such as
+        /// <c>node-rest@node-1</c>: the name after <c>@</c>, which need not be in the list any more (a drained node
+        /// removed from the list is still listed, so its drain can be ended).
+        /// </summary>
+        /// <param name="nodeId">Node ID.</param>
+        /// <returns>The node's key (an address or a name), or null when the ID names no node.</returns>
+        public string? NodeKey(string? nodeId)
+        {
+            if (!_Settings().Backend.HasNodeList()) return NodeAddress(nodeId);
+            if (String.IsNullOrWhiteSpace(nodeId)) return null;
+            string value = nodeId.Trim();
+            int at = value.LastIndexOf('@');
+            if (at >= 0) value = value.Substring(at + 1);
+            return BackendNode.IsValidName(value) ? value : null;
+        }
+
+        /// <summary>
         /// The nodes this replica sees, with the drains recorded in the database (including drained nodes that no
         /// longer resolve), ordered by address.
         /// </summary>
@@ -168,11 +184,11 @@ namespace PepperX.Warden.Server.DataPlane
         /// <returns>The node, or null when no such node is seen or recorded.</returns>
         public async Task<ProxyNode?> ReadNodeAsync(string nodeId, CancellationToken token = default)
         {
-            string? address = NodeAddress(nodeId);
-            if (address == null) return null;
+            string? key = NodeKey(nodeId);
+            if (key == null) return null;
             foreach (ProxyNode node in await ListNodesAsync(token).ConfigureAwait(false))
             {
-                if (String.Equals(node.Id, address, StringComparison.Ordinal)) return node;
+                if (String.Equals(node.Id, key, StringComparison.Ordinal)) return node;
             }
 
             return null;
@@ -244,13 +260,13 @@ namespace PepperX.Warden.Server.DataPlane
 
                 foreach (OriginStatus status in daemon.Origins.List())
                 {
-                    if (!String.Equals(status.Identifier, DataPlaneIds.RestOrigin, StringComparison.Ordinal) || status.Drain.Instances == null) continue;
-                    foreach (OriginDrainStatus instance in status.Drain.Instances)
+                    if (!String.Equals(DataPlaneIds.SurfaceOriginOf(status.Identifier), DataPlaneIds.RestOrigin, StringComparison.Ordinal)) continue;
+                    foreach (OriginDrainStatus instance in DrainInstances(status))
                     {
-                        string? address = instance.Address != null ? NodeAddress(instance.Address) : NodeAddress(instance.Identifier);
-                        if (address == null) continue;
+                        string? key = instance.Address != null ? NodeAddress(instance.Address) : NodeKey(instance.Identifier);
+                        if (key == null) continue;
                         Lease? drain;
-                        bool wanted = drains.TryGetValue(address, out drain);
+                        bool wanted = drains.TryGetValue(key, out drain);
                         try
                         {
                             if (wanted && !instance.DrainedDirectly) await daemon.Origins.DrainAsync(instance.Identifier, DrainOptions(drain!.CreatedUtc), token).ConfigureAwait(false);
@@ -353,13 +369,20 @@ namespace PepperX.Warden.Server.DataPlane
             if (daemon == null) return Task.FromResult(new ReadinessCheckResult(Name, true, "data plane not running"));
             List<ProxyNode> nodes = BuildNodes(daemon, null);
             int inRotation = 0;
+            List<string> down = new List<string>();
             foreach (ProxyNode node in nodes)
             {
-                if (node.Present && node.Healthy && !node.Draining) inRotation++;
+                if (!node.Present || node.Draining) continue;
+                if (node.Healthy) inRotation++;
+                else down.Add(node.Id);
             }
 
-            ReadinessCheckResult result = new ReadinessCheckResult(Name, true, inRotation + " of " + nodes.Count + " node(s) in rotation");
-            result.Degraded = inRotation == 0;
+            // A drained node is out of rotation on purpose; a node that fails its health check is lost capacity, so the
+            // replica stays ready (another node serves) but reports degraded.
+            string detail = inRotation + " of " + nodes.Count + " node(s) in rotation";
+            if (down.Count > 0) detail += "; unhealthy: " + String.Join(", ", down);
+            ReadinessCheckResult result = new ReadinessCheckResult(Name, true, detail);
+            result.Degraded = inRotation == 0 || down.Count > 0;
             return Task.FromResult(result);
         }
 
@@ -375,8 +398,8 @@ namespace PepperX.Warden.Server.DataPlane
             Dictionary<string, Lease> drains = new Dictionary<string, Lease>(StringComparer.Ordinal);
             foreach (Lease lease in await _Database.Leases.ListAsync(DrainLeasePrefix, token).ConfigureAwait(false))
             {
-                string? address = NodeAddress(lease.Name.Substring(DrainLeasePrefix.Length));
-                if (address != null) drains[address] = lease;
+                string? key = NodeKey(lease.Name.Substring(DrainLeasePrefix.Length));
+                if (key != null) drains[key] = lease;
             }
 
             return drains;
@@ -390,26 +413,31 @@ namespace PepperX.Warden.Server.DataPlane
             foreach (IWebSocketConnectionHandle handle in daemon.GetWebSocketConnections(null!))
             {
                 if (!handle.IsOpen) continue;
-                string? address = NodeAddress(handle.OriginId);
+                string? address = NodeKey(handle.OriginId);
                 if (address == null) continue;
                 long count;
                 webSockets.TryGetValue(address, out count);
                 webSockets[address] = count + 1;
             }
 
+            Dictionary<string, string> hosts = new Dictionary<string, string>(StringComparer.Ordinal);
+            foreach (BackendNode listed in _Settings().Backend.Nodes) hosts[listed.Name] = listed.Hostname;
             foreach (OriginStatus status in daemon.Origins.List())
             {
-                if (Array.IndexOf(_NodeOrigins, status.Identifier) < 0 || status.Health.Instances == null) continue;
-                bool isRest = String.Equals(status.Identifier, DataPlaneIds.RestOrigin, StringComparison.Ordinal);
-                foreach (OriginServerHealthStatus health in status.Health.Instances)
+                string? surfaceOrigin = DataPlaneIds.SurfaceOriginOf(status.Identifier);
+                if (surfaceOrigin == null) continue;
+                bool isRest = String.Equals(surfaceOrigin, DataPlaneIds.RestOrigin, StringComparison.Ordinal);
+                foreach (OriginServerHealthStatus health in HealthInstances(status))
                 {
-                    string? address = health.Address != null ? NodeAddress(health.Address) : NodeAddress(health.Identifier);
-                    if (address == null) continue;
-                    ProxyNode node = NodeFor(nodes, address);
+                    string? key = health.Address != null ? NodeAddress(health.Address) : NodeKey(health.Identifier);
+                    if (key == null) continue;
+                    ProxyNode node = NodeFor(nodes, key);
                     node.Present = true;
+                    string? host;
+                    if (hosts.TryGetValue(key, out host)) node.Hostname = host;
                     OriginDrainStatus? drain = FindDrain(status.Drain, health.Identifier);
                     ProxyNodeSurface surface = new ProxyNodeSurface();
-                    surface.Origin = status.Identifier;
+                    surface.Origin = surfaceOrigin;
                     surface.Instance = health.Identifier;
                     surface.Port = health.Port;
                     surface.Healthy = health.IsHealthy;
@@ -468,8 +496,26 @@ namespace PepperX.Warden.Server.DataPlane
             return node;
         }
 
+        private static List<OriginServerHealthStatus> HealthInstances(OriginStatus status)
+        {
+            // An origin expanded from DNS lists its instances; a listed node's origin (node-rest@name) is one instance.
+            if (status.Health.Instances != null) return status.Health.Instances;
+            List<OriginServerHealthStatus> single = new List<OriginServerHealthStatus>();
+            if (status.Identifier.IndexOf('@') > 0) single.Add(status.Health);
+            return single;
+        }
+
+        private static List<OriginDrainStatus> DrainInstances(OriginStatus status)
+        {
+            if (status.Drain.Instances != null) return status.Drain.Instances;
+            List<OriginDrainStatus> single = new List<OriginDrainStatus>();
+            if (status.Identifier.IndexOf('@') > 0) single.Add(status.Drain);
+            return single;
+        }
+
         private static OriginDrainStatus? FindDrain(OriginDrainStatus drain, string instanceId)
         {
+            if (String.Equals(drain.Identifier, instanceId, StringComparison.Ordinal)) return drain;
             if (drain.Instances == null) return null;
             foreach (OriginDrainStatus instance in drain.Instances)
             {

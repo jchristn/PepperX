@@ -48,6 +48,7 @@ namespace Test.Shared.Suites.Warden
                     WardenMcpTcpSuite.Build(),
                     WardenMcpTcpEndToEndSuite.Build(),
                     WardenHarnessSuite.Build(),
+                    WardenBalanceSuite.Build(),
                     WardenBreachSuite.Build()
                 };
             }

@@ -8,13 +8,14 @@ namespace PepperX.Warden.Core.SharedState
     using System.Threading;
     using System.Threading.Tasks;
     using PepperX.Core.DataTypes;
+    using PepperX.Warden.Core.Backend;
     using PepperX.Warden.Core.Responses;
     using PepperX.Warden.Core.Services;
 
     /// <summary>
     /// The shared state store on the nodes (D11, W14.4): the reserved container (default <c>wx-system-state</c>),
     /// reached directly over RESP with <c>PEPPERX.SELECT</c>. One pipelined connection for commands, reopened after a
-    /// failure (DNS may give another node); one connection per subscription. Also the <c>sharedstate</c> readiness
+    /// failure (DNS may give another node; with a node list, the next node is used); one connection per subscription. Also the <c>sharedstate</c> readiness
     /// check, which stays ready and reports <see cref="ReadinessCheckResult.Degraded"/> while the store is
     /// unreachable, because callers fall back to per-replica state. Thread-safe.
     /// </summary>
@@ -43,14 +44,14 @@ namespace PepperX.Warden.Core.SharedState
             }
         }
 
-        private readonly string _Host;
-        private readonly int _Port;
+        private readonly NodeEndpointList _Nodes;
         private readonly string _Container;
         private readonly TimeSpan _Timeout;
         private static readonly TimeSpan _ProbeTimeout = TimeSpan.FromMilliseconds(500);
         private readonly SemaphoreSlim _Lock = new SemaphoreSlim(1, 1);
         private readonly CancellationTokenSource _Stopping = new CancellationTokenSource();
         private RespConnection? _Connection = null;
+        private NodeEndpoint? _ConnectedTo = null;
         private volatile bool _Available = true;
         private bool _Disposed = false;
 
@@ -62,11 +63,24 @@ namespace PepperX.Warden.Core.SharedState
         /// <param name="container">Reserved container.</param>
         /// <param name="timeout">Per-operation timeout, or null for 2 s.</param>
         public RespSharedStore(string host, int port, string container, TimeSpan? timeout = null)
+            : this(NodeEndpointList.Single(host, port), container, timeout)
         {
-            ArgumentException.ThrowIfNullOrEmpty(host);
+        }
+
+        /// <summary>
+        /// Instantiate over a list of nodes (<c>Backend.Nodes</c>). Connects lazily to
+        /// <see cref="NodeEndpointList.Current"/>; a connection that fails moves the store, and every subscription, to
+        /// the next node.
+        /// </summary>
+        /// <param name="nodes">The nodes' RESP endpoints.</param>
+        /// <param name="container">Reserved container.</param>
+        /// <param name="timeout">Per-operation timeout, or null for 2 s.</param>
+        /// <exception cref="ArgumentNullException"><paramref name="nodes"/> is null.</exception>
+        public RespSharedStore(NodeEndpointList nodes, string container, TimeSpan? timeout = null)
+        {
+            ArgumentNullException.ThrowIfNull(nodes);
             ArgumentException.ThrowIfNullOrEmpty(container);
-            _Host = host;
-            _Port = port;
+            _Nodes = nodes;
             _Container = container;
             _Timeout = timeout ?? TimeSpan.FromSeconds(2);
         }
@@ -172,7 +186,7 @@ namespace PepperX.Warden.Core.SharedState
         {
             ArgumentException.ThrowIfNullOrEmpty(channel);
             ArgumentNullException.ThrowIfNull(onMessage);
-            RespSubscription subscription = new RespSubscription(_Host, _Port, channel, onMessage, onReconnect, _Stopping.Token);
+            RespSubscription subscription = new RespSubscription(_Nodes, channel, onMessage, onReconnect, _Stopping.Token);
             subscription.Start();
             return subscription;
         }
@@ -221,11 +235,17 @@ namespace PepperX.Warden.Core.SharedState
             {
                 limit.CancelAfter(timeout);
                 bool entered = false;
+                NodeEndpoint node = _Nodes.Current;
                 try
                 {
                     await _Lock.WaitAsync(limit.Token).ConfigureAwait(false);
                     entered = true;
-                    if (_Connection == null) _Connection = await RespConnection.ConnectAsync(_Host, _Port, _Container, limit.Token).ConfigureAwait(false);
+                    if (_Connection == null)
+                    {
+                        node = _Nodes.Current;
+                        _Connection = await RespConnection.ConnectAsync(node.Host, node.Port, _Container, limit.Token).ConfigureAwait(false);
+                        _ConnectedTo = node;
+                    }
                     List<CommandReply> replies = await _Connection.SendAsync(commands, limit.Token).ConfigureAwait(false);
                     foreach (CommandReply reply in replies)
                     {
@@ -241,6 +261,10 @@ namespace PepperX.Warden.Core.SharedState
                     _Connection?.Dispose();
                     _Connection = null;
                     _Available = false;
+
+                    // A node that answered with an error is reachable; any other failure moves to the next node.
+                    if (!(e is SharedStoreException)) _Nodes.Failed(_ConnectedTo ?? node);
+                    _ConnectedTo = null;
                     if (e is SharedStoreException) throw;
                     throw new SharedStoreException("The shared state store is unreachable: " + e.Message, e);
                 }

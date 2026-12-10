@@ -1316,9 +1316,11 @@ with `docker exec`.
 
 ### Nodes
 
-A node is one address that `backend.nodeHostname` resolves to. Each node has an instance of every data-plane origin
-(`node-rest`, `node-s3`, `node-ws`, `node-mcp-http`, `node-mcp-tcp`, `node-resp`), and every surface takes its
-health from REST, so a node is healthy or not as a whole:
+A node is one address that `backend.nodeHostname` resolves to, or, with a static list (`backend.nodes`,
+[WARDEN.md](WARDEN.md#a-static-node-list)), one listed node, whose `id` is its `name` and whose `hostname` is its
+configured host. Each node has an instance of every data-plane origin (`node-rest`, `node-s3`, `node-ws`,
+`node-mcp-http`, `node-mcp-tcp`, `node-resp`; a listed node's instances are `node-rest@{name}` and so on), and every
+surface takes its health from REST, so a node is healthy or not as a whole:
 
 ```bash
 curl http://127.0.0.1:9000/v1.0/proxy/nodes -H "x-api-key: $ADMIN_API_KEY"
@@ -1363,7 +1365,7 @@ curl http://127.0.0.1:9000/v1.0/proxy/nodes -H "x-api-key: $ADMIN_API_KEY"
 ```
 
 That capture is from a replica whose node was stopped, which is why `healthy` is false and `lastError` is set.
-`port` is the node's REST port. `present` is false for a node that is drained in the database but no longer resolves
+`port` is the node's REST port. `present` is false for a node that is drained in the database but no longer resolves (or, with `backend.nodes`, is no longer listed)
 (its address changed after a restart, say); undrain it to remove the record. `draining` says the node takes no new
 work on this replica, whether drained through Warden or leaving the DNS answer; `drainRequested` says a drain is
 recorded in the database. `idle` is true when nothing is in flight to the node on this replica. `drainStartedUtc` and
@@ -1394,7 +1396,8 @@ expires. `draining` means the replica is shutting down; a drain made on the edge
 
 ### Drain and undrain
 
-`{nodeId}` is the node's address (`10.0.0.7`) or any of its instance names (`node-rest@10.0.0.7`). Draining a node
+`{nodeId}` is the node's address (`10.0.0.7`) or any of its instance names (`node-rest@10.0.0.7`); with
+`backend.nodes`, the node's name (`node-1`) or any of its instance names (`node-rest@node-1`). Draining a node
 stops new requests and connections to it on every surface; requests in flight finish. The drain is stored in Warden's
 database, so every replica applies it: the one that answered at once, the others at once when the shared state
 container is reachable (they hear it on the `wx.proxy` channel), and otherwise on their next maintenance tick, within

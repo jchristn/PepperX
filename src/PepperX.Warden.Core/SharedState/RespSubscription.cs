@@ -5,6 +5,7 @@ namespace PepperX.Warden.Core.SharedState
     using System.Threading;
     using System.Threading.Tasks;
     using PepperX.Core.DataTypes;
+    using PepperX.Warden.Core.Backend;
 
     /// <summary>
     /// One channel subscription on its own connection, reconnecting with backoff (1 s doubling to 10 s). Messages sent
@@ -12,8 +13,7 @@ namespace PepperX.Warden.Core.SharedState
     /// </summary>
     public sealed class RespSubscription : IDisposable
     {
-        private readonly string _Host;
-        private readonly int _Port;
+        private readonly NodeEndpointList _Nodes;
         private readonly string _Channel;
         private readonly Action<string> _OnMessage;
         private readonly Action? _OnReconnect;
@@ -30,9 +30,23 @@ namespace PepperX.Warden.Core.SharedState
         /// <param name="onReconnect">Reconnect callback, or null.</param>
         /// <param name="stopping">Cancelled when the store stops.</param>
         public RespSubscription(string host, int port, string channel, Action<string> onMessage, Action? onReconnect, CancellationToken stopping)
+            : this(NodeEndpointList.Single(host, port), channel, onMessage, onReconnect, stopping)
         {
-            _Host = host;
-            _Port = port;
+        }
+
+        /// <summary>
+        /// Instantiate over a list of nodes; call <see cref="Start"/>. Each connection goes to
+        /// <see cref="NodeEndpointList.Current"/>, and a connection that fails moves the list to the next node.
+        /// </summary>
+        /// <param name="nodes">The nodes' RESP endpoints.</param>
+        /// <param name="channel">Channel.</param>
+        /// <param name="onMessage">Message callback.</param>
+        /// <param name="onReconnect">Reconnect callback, or null.</param>
+        /// <param name="stopping">Cancelled when the store stops.</param>
+        /// <exception cref="ArgumentNullException"><paramref name="nodes"/> is null.</exception>
+        public RespSubscription(NodeEndpointList nodes, string channel, Action<string> onMessage, Action? onReconnect, CancellationToken stopping)
+        {
+            _Nodes = nodes ?? throw new ArgumentNullException(nameof(nodes));
             _Channel = channel;
             _OnMessage = onMessage;
             _OnReconnect = onReconnect;
@@ -66,9 +80,10 @@ namespace PepperX.Warden.Core.SharedState
             while (!token.IsCancellationRequested)
             {
                 RespConnection? connection = null;
+                NodeEndpoint node = _Nodes.Current;
                 try
                 {
-                    connection = await RespConnection.ConnectAsync(_Host, _Port, null, token).ConfigureAwait(false);
+                    connection = await RespConnection.ConnectAsync(node.Host, node.Port, null, token).ConfigureAwait(false);
                     using (token.Register(() => connection.Dispose()))
                     {
                         await connection.WriteAsync(new List<string[]> { new string[] { "SUBSCRIBE", _Channel } }, token).ConfigureAwait(false);
@@ -100,6 +115,7 @@ namespace PepperX.Warden.Core.SharedState
                 }
                 catch (Exception) when (!token.IsCancellationRequested)
                 {
+                    _Nodes.Failed(node);
                 }
                 catch (Exception)
                 {

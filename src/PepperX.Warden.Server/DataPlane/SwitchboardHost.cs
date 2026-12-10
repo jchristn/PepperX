@@ -279,33 +279,41 @@ namespace PepperX.Warden.Server.DataPlane
             // forwarded request to that surface would fail with "no origin servers available", even when Warden's own
             // node probe (and the REST origin) already succeed. The other origins take their health from the REST
             // origin, so they follow it a moment later.
+            // With Backend.Nodes a surface has one origin per node (node-rest@name), so health is gathered per surface.
             int healthy = 0;
             int total = 0;
-            List<string> waiting = new List<string>();
+            List<string> surfaces = new List<string>();
+            HashSet<string> healthySurfaces = new HashSet<string>(StringComparer.Ordinal);
             foreach (OriginStatus status in daemon.Origins.List())
             {
-                bool anyHealthy = false;
+                string surface = DataPlaneIds.SurfaceOriginOf(status.Identifier) ?? status.Identifier;
+                bool isRest = String.Equals(surface, DataPlaneIds.RestOrigin, StringComparison.Ordinal);
+                if (!surfaces.Contains(surface)) surfaces.Add(surface);
                 if (status.Health.Instances != null && status.Health.Instances.Count > 0)
                 {
                     foreach (OriginServerHealthStatus instance in status.Health.Instances)
                     {
-                        if (instance.IsHealthy) anyHealthy = true;
-                        if (!String.Equals(status.Identifier, DataPlaneIds.RestOrigin, StringComparison.Ordinal)) continue;
+                        if (instance.IsHealthy) healthySurfaces.Add(surface);
+                        if (!isRest) continue;
                         total++;
                         if (instance.IsHealthy) healthy++;
                     }
                 }
                 else
                 {
-                    anyHealthy = status.Health.IsHealthy;
-                    if (String.Equals(status.Identifier, DataPlaneIds.RestOrigin, StringComparison.Ordinal))
+                    if (status.Health.IsHealthy) healthySurfaces.Add(surface);
+                    if (isRest)
                     {
                         total++;
-                        if (anyHealthy) healthy++;
+                        if (status.Health.IsHealthy) healthy++;
                     }
                 }
+            }
 
-                if (!anyHealthy) waiting.Add(status.Identifier);
+            List<string> waiting = new List<string>();
+            foreach (string surface in surfaces)
+            {
+                if (!healthySurfaces.Contains(surface)) waiting.Add(surface);
             }
 
             bool ready = healthy > 0 && waiting.Count == 0;
