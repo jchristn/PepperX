@@ -1141,7 +1141,7 @@ Status: Not started · Depends on: W4, W5, W7, SB-E3, SB-E5
 - [x] W9.5 Anonymous requests refused. S3 operations mapped in the scope map (`GetObject` is `Object:Read`,
       `PutObject` and multipart are `Object:Update`, `DeleteObject` and `DeleteObjects` are `Object:Delete`, bucket
       tagging is `Container:Update`).
-- [ ] W9.6 Tests with AWSSDK.S3 and the AWS CLI (`tests/AwsCliTest`): CRUD, multipart, copy, presigned URLs, wrong
+- [x] W9.6 Tests with AWSSDK.S3 and the AWS CLI (`tests/AwsCliTest`): CRUD, multipart, copy, presigned URLs, wrong
       tenant, wrong secret, expired presign, replayed request outside skew.
 
 Acceptance criteria: the existing S3 client tests pass through Warden with a tenant credential, and every request
@@ -1223,7 +1223,7 @@ Status: Not started · Depends on: W4, W5, W7, P1, P3, P4, SB-E6, SB-E8, SB-E9
       Redis does with `EXECABORT`. `WATCH` is allowed on readable keys.
 - [x] W12.7 Blocking commands and subscribers survive for hours; idle and lifetime limits are those of the TCP endpoint.
       Revocation (W5.8) closes the connection with an error reply first.
-- [ ] W12.8 Performance budget: no per-command allocation for the common commands beyond the parser's; the
+- [x] W12.8 Performance budget: no per-command allocation for the common commands beyond the parser's; the
       authorization check hits the cache; W19 measures the cost.
 - [ ] W12.9 Tests with StackExchange.Redis, `redis-cli`, `tests/RedisClientTest`, `tests/ioredis`, and `tests/redis-py`:
       auth forms, every denial class, pipelines of 1,000 commands with interleaved denials, transactions, pub/sub
@@ -1425,7 +1425,7 @@ Log:
 
 Status: Not started · Depends on: W14, W15, W16
 
-- [ ] W17.1 `docker/compose.warden.yaml`, project `pepperx-warden`, network `pepperx-warden`:
+- [x] W17.1 `docker/compose.warden.yaml`, project `pepperx-warden`, network `pepperx-warden`:
   - `edge`: `jchristn77/switchboard` (version from `.env`), the only service publishing ports (Q3): 8000 to 8004,
     6379, 9000 (Warden management, HTTP pass-through), 9001 (edge management), 3000 (Warden dashboard), 3001
     (Grafana), 3002 (edge UI); config `docker/warden/edge/sb.json`;
@@ -1436,30 +1436,30 @@ Status: Not started · Depends on: W14, W15, W16
   - `warden-dashboard`, `edge-ui`;
   - the `telemetry` profile: otel-collector, Prometheus, Tempo, Loki, Grafana, pinned to the versions
     `compose.yaml` uses.
-- [ ] W17.2 Healthchecks on every HTTP service (`curl -f http://127.0.0.1:<port>/<path>`, `interval: 5s`,
+- [x] W17.2 Healthchecks on every HTTP service (`curl -f http://127.0.0.1:<port>/<path>`, `interval: 5s`,
       `retries: 2`, `timeout` no greater than 5 s); `depends_on` with `service_healthy`: postgres before nodes and
       Warden, nodes before Warden, Warden before edge, collector before everything that exports.
-- [ ] W17.3 `.env` additions: `WARDEN_PROJECT_NAME`, `WARDEN_REPLICAS`, `WARDEN_VERSION`, image repositories, every
+- [x] W17.3 `.env` additions: `WARDEN_PROJECT_NAME`, `WARDEN_REPLICAS`, `WARDEN_VERSION`, image repositories, every
       published port, and the development keys (obviously fake, for example
       `pepperx-warden-dev-token-key-not-for-production`).
-- [ ] W17.4 `docker/warden/`: `warden.json`, `node.json`, `edge/sb.json`, `postgres-init/`, `seed/`, `server/Dockerfile`
+- [x] W17.4 `docker/warden/`: `warden.json`, `node.json`, `edge/sb.json`, `postgres-init/`, `seed/`, `server/Dockerfile`
       (alpine runtime, `curl`, non-root user), `dashboard/Dockerfile`, `rolling-restart.sh`, `README.md`.
 - [ ] W17.5 `docker/factory/reset.sh` and `reset.bat` gain `--warden` (with `--empty`): `down -v` the Warden stack, `up`,
       wait for readiness through the edge, seed through Warden.
-- [ ] W17.6 Seed (`docker/factory/seed_warden.py`, standard library only): two tenants (`acme`, `globex`), a tenant
+- [x] W17.6 Seed (`docker/factory/seed_warden.py`, standard library only): two tenants (`acme`, `globex`), a tenant
       admin, an editor, and a viewer per tenant, a CI credential (resource-scoped `Editor` on one container) and a
       monitoring credential (`Viewer`, tenant-wide), the same container names in both tenants with different data,
       a custom role, then traffic so Home and Request History have content. Credentials are printed once and written
       to `docker/warden/seed/credentials.local.json` (git-ignored).
-- [ ] W17.7 `docker/update.sh` and `update.bat` gain `--warden` (pull, down, up detached, `docker ps -a`).
+- [x] W17.7 `docker/update.sh` and `update.bat` gain `--warden` (pull, down, up detached, `docker ps -a`).
 - [ ] W17.8 `docker/smoke/smoke.py --warden`: the existing smoke and load modes with credentials, plus breach checks
       per protocol and the W14.7 failover drills (`--failover`).
-- [ ] W17.9 Observability: Prometheus scrapes the collector; Grafana folder `PepperX.Warden` with dashboards Overview,
+- [x] W17.9 Observability: Prometheus scrapes the collector; Grafana folder `PepperX.Warden` with dashboards Overview,
       Authentication, Authorization, Protocols, Backend, and HA; the existing PepperX and Switchboard folders are
       provisioned too. Dashboard JSON in `docker/grafana/dashboards/warden/`.
-- [ ] W17.10 `docker/README.md`: a Warden section with the services, ports, and credentials table (every credential a
+- [x] W17.10 `docker/README.md`: a Warden section with the services, ports, and credentials table (every credential a
       public default, how to change each), the topology, and the operations commands.
-- [ ] W17.11 Build scripts: `build-warden.sh` and `.bat`, `build-warden-dashboard.sh` and `.bat`, and `build-all.*`
+- [x] W17.11 Build scripts: `build-warden.sh` and `.bat`, `build-warden-dashboard.sh` and `.bat`, and `build-all.*`
       building them; images `jchristn77/pepperx-warden` and `jchristn77/pepperx-warden-dashboard`.
 
 Acceptance criteria: on a clean machine, `docker compose -f compose.warden.yaml up -d` then `factory/reset.sh --warden`
@@ -1884,3 +1884,10 @@ Record each departure here with the item ID, the date, and the reason.
 - Switchboard 7.2, 2026-12-10: the published SwitchboardApplicationProxy 7.2.0 package carries the 7.1.0 DLL (same
   SHA-1, none of the SB-1 to SB-8 APIs), so Warden waits for 7.2.1. The partial adoption (SB-8, most of SB-1) is
   uncommitted in the worktree `agent-a4e88eb02ed8d1f88`; W10.5 and the streamed MCP reply stay open until then.
+- W9.6, W12.8, W12.9, W17, 2026-12-10: the AWS CLI passes 43 of 44 through Warden; CopyObject with
+  `--metadata-directive REPLACE` loses the new Content-Type because Switchboard drops Content-Type on a request with no
+  body (`GatewayService.cs`, upstream). Warden's RESP hot path adds nothing beyond the parser's argument list; the
+  rest of the per-command allocation is Switchboard's `TcpSocketStream`, which allocates on every read that waits
+  (upstream). redis-py and ioredis pass through Warden; `redis-cli` and failover to a surviving node wait for Docker.
+  W17.5 and W17.8 are written and checked locally but not yet run against the compose stack. A rate-limited
+  sign-in now answers `TooManyRequests`, not `BadRequest`.
