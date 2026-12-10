@@ -687,6 +687,7 @@
     },
     "activity": "リクエストのアクティビティ",
     "historyUnavailable": "リクエスト履歴を利用できません。",
+    "notForRole": "あなたのロールでは利用できません。",
     "recentFailures": "最近の拒否",
     "recentFailuresHelp": "直近 {{count}} 件のうち 401 または 403 で拒否されたリクエスト。",
     "viewAll": "すべて表示",

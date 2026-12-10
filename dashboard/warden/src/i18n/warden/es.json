@@ -687,6 +687,7 @@
     },
     "activity": "Actividad de solicitudes",
     "historyUnavailable": "El historial de solicitudes no está disponible.",
+    "notForRole": "No disponible para su rol.",
     "recentFailures": "Denegaciones recientes",
     "recentFailuresHelp": "Solicitudes rechazadas con 401 o 403 entre las últimas {{count}}.",
     "viewAll": "Ver todo",

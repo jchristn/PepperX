@@ -687,6 +687,7 @@
     },
     "activity": "Anfrageaktivität",
     "historyUnavailable": "Der Anfrageverlauf ist nicht verfügbar.",
+    "notForRole": "Für Ihre Rolle nicht verfügbar.",
     "recentFailures": "Letzte Ablehnungen",
     "recentFailuresHelp": "Mit 401 oder 403 abgelehnte Anfragen unter den letzten {{count}}.",
     "viewAll": "Alle anzeigen",

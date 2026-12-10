@@ -687,6 +687,7 @@
     },
     "activity": "Request activity",
     "historyUnavailable": "Request history is not available.",
+    "notForRole": "Not available for your role.",
     "recentFailures": "Recent denials",
     "recentFailuresHelp": "Requests refused with 401 or 403 among the latest {{count}}.",
     "viewAll": "View all",

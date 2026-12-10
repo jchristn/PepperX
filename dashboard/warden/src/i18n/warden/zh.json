@@ -687,6 +687,7 @@
     },
     "activity": "请求活动",
     "historyUnavailable": "请求历史不可用。",
+    "notForRole": "您的角色无法使用此功能。",
     "recentFailures": "最近的拒绝",
     "recentFailuresHelp": "最近 {{count}} 个请求中以 401 或 403 被拒绝的请求。",
     "viewAll": "查看全部",
