@@ -693,7 +693,6 @@
     "kpiRequests": "Solicitudes",
     "kpiSuccessRate": "Tasa de éxito",
     "kpiLatency": "Latencia media",
-    "needsW15": "Requiere la API de administración (W15)",
     "range": {
       "hour": "Última hora",
       "day": "Últimas 24 horas",
@@ -715,6 +714,14 @@
       "inspectFailures": "Inspeccionar accesos denegados",
       "openExplorer": "Abrir el Explorador de API",
       "setup": "Ejecutar el asistente de configuración"
+    },
+    "actionsHelp": {
+      "addTenant": "Da a un equipo sus propios contenedores, usuarios y claves aislados.",
+      "setup": "Crea un contenedor, un usuario y una clave en unos pocos pasos guiados.",
+      "addUser": "Invita a alguien y elige qué puede hacer.",
+      "addCredential": "Emite una clave de acceso para una aplicación o un script.",
+      "inspectFailures": "Consulta qué solicitudes se rechazaron y por qué.",
+      "openExplorer": "Prueba cualquier llamada a la API desde el navegador."
     },
     "externalTitle": "Servicios externos",
     "externalHelp": "Herramientas que se ejecutan junto a Warden.",

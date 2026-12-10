@@ -28,28 +28,6 @@ const RECENT_SHOWN = 6;
 /** Whether a failed load was refused for the caller's role (403), as opposed to missing or broken. */
 const isRefused = (error) => error?.status === 403;
 
-/**
- * Columns for a row of `count` KPI cards, wide and narrow (up to 1100 px), chosen so every row is full: four or fewer
- * share one row, six make two rows of three, and so on. Below 720 px the cards stack one per row.
- */
-export function kpiColumns(count) {
-  const n = Math.max(1, count);
-  let wide = n;
-  if (n > 4) wide = n % 4 === 0 ? 4 : n % 3 === 0 ? 3 : n;
-  const narrow = n % 2 === 0 ? 2 : n === 3 ? 3 : 1;
-  return { wide, narrow };
-}
-
-/** Count a collection through one row of its first page; null when the route is missing or refused. */
-async function countOf(collection) {
-  try {
-    const page = await collection.list({ page: 1, pageSize: 1 });
-    return { value: page.totalRecords, missing: false };
-  } catch (error) {
-    return { value: null, missing: Boolean(error?.isMissingRoute) };
-  }
-}
-
 function ExternalServices() {
   const { t } = useTranslation();
   const { externalServices } = wardenConfig();
@@ -89,13 +67,12 @@ export default function HomeView() {
   const navigate = useNavigate();
   const formatters = useFormatters();
   const tour = useTour();
-  const { api, health, allows, tenantId, whoami } = useAuth();
+  const { api, health, allows, whoami } = useAuth();
   const [rangeId, setRangeId] = useState('day');
   const [summary, setSummary] = useState(null);
   const [summaryError, setSummaryError] = useState(null);
   const [recent, setRecent] = useState(null);
   const [recentError, setRecentError] = useState(null);
-  const [counts, setCounts] = useState({});
   const [detail, setDetail] = useState(null);
   const [loadedAt, setLoadedAt] = useState(null);
   const [loading, setLoading] = useState(true);
@@ -115,15 +92,9 @@ export default function HomeView() {
     setRecent(recentResult.status === 'fulfilled' ? recentResult.value.items.filter((item) => item.statusCode === 401 || item.statusCode === 403).slice(0, RECENT_SHOWN) : null);
     setRecentError(recentResult.status === 'rejected' ? recentResult.reason : null);
 
-    const next = {};
-    if (tenantId && allows('tenantAdmin')) {
-      next.users = await countOf(api.collection('users', tenantId));
-      next.credentials = await countOf(api.collection('credentials', tenantId));
-    }
-    setCounts(next);
     setLoadedAt(new Date());
     setLoading(false);
-  }, [api, rangeId, allows, tenantId]);
+  }, [api, rangeId]);
 
   useEffect(() => {
     void load();
@@ -133,10 +104,6 @@ export default function HomeView() {
   const recentRefused = isRefused(recentError);
   const total = summary?.totalCount ?? 0;
   const successRate = total > 0 ? (summary.totalSuccess ?? 0) / total : null;
-  const countValue = (entry) => (entry && entry.value !== null ? formatters.number(entry.value) : t('warden.common.none'));
-  const countNote = (entry) => (entry?.missing ? t('warden.home.needsW15') : null);
-  // Health, the three request KPIs when request history answers, and the tenant's user and credential counts.
-  const columns = kpiColumns(1 + (summaryRefused ? 0 : 3) + (counts.users ? 1 : 0) + (counts.credentials ? 1 : 0));
 
   const quickActions = [
     { key: 'addTenant', to: pathFor('tenants'), requires: 'globalAdmin' },
@@ -169,7 +136,7 @@ export default function HomeView() {
         }
       />
 
-      <div className="metric-grid warden-home-kpis" style={{ '--kpi-columns': columns.wide, '--kpi-columns-narrow': columns.narrow }}>
+      <div className="metric-grid warden-home-kpis">
         <Metric
           label={t('warden.home.kpiHealth')}
           value={<Badge tone={health.state === 'healthy' ? 'success' : health.state === 'checking' ? 'neutral' : 'danger'}>{t(`warden.health.${health.state}`)}</Badge>}
@@ -186,8 +153,6 @@ export default function HomeView() {
             <Metric label={t('warden.home.kpiLatency')} value={summary ? formatters.latency(summary.averageDurationMs) : t('warden.common.none')} />
           </>
         )}
-        {counts.users ? <Metric label={t('warden.nav.users')} value={countValue(counts.users)} note={countNote(counts.users)} /> : null}
-        {counts.credentials ? <Metric label={t('warden.nav.credentials')} value={countValue(counts.credentials)} note={countNote(counts.credentials)} /> : null}
       </div>
 
       <Card title={summaryRefused ? t('warden.home.activity') : undefined}>
@@ -208,31 +173,31 @@ export default function HomeView() {
         )}
       </Card>
 
-      <div className="split-grid">
-        <Card
-          title={t('warden.home.recentFailures')}
-          help={t('warden.home.recentFailuresHelp', { count: RECENT_SCAN })}
-          actions={recentRefused ? null : <Link to={pathFor('requests')}>{t('warden.home.viewAll')}</Link>}
-        >
-          {recentRefused ? (
-            <p className="muted">{t('warden.home.notForRole')}</p>
-          ) : recent === null ? (
-            <p className="muted">{t('warden.home.historyUnavailable')}</p>
-          ) : (
-            <DataTable columns={recentColumns} items={recent} emptyMessage={t('warden.home.noFailures')} onRowClick={async (item) => setDetail(await api.requestHistoryEntry(item.id).catch(() => item))} />
-          )}
-        </Card>
+      <Card
+        title={t('warden.home.recentFailures')}
+        help={t('warden.home.recentFailuresHelp', { count: RECENT_SCAN })}
+        actions={recentRefused ? null : <Link to={pathFor('requests')}>{t('warden.home.viewAll')}</Link>}
+      >
+        {recentRefused ? (
+          <p className="muted">{t('warden.home.notForRole')}</p>
+        ) : recent === null ? (
+          <p className="muted">{t('warden.home.historyUnavailable')}</p>
+        ) : (
+          <DataTable columns={recentColumns} items={recent} emptyMessage={t('warden.home.noFailures')} onRowClick={async (item) => setDetail(await api.requestHistoryEntry(item.id).catch(() => item))} />
+        )}
+      </Card>
 
-        <Card title={t('warden.home.quickActions')}>
-          <div className="quick-actions">
-            {quickActions.map((action) => (
-              <Link key={action.key} className="button-secondary" to={action.to}>
-                {t(`warden.home.actions.${action.key}`)}
-              </Link>
-            ))}
-          </div>
-        </Card>
-      </div>
+      {quickActions.length > 0 ? (
+        <nav className="home-cta-row" aria-label={t('warden.home.quickActions')}>
+          {quickActions.map((action) => (
+            <Link key={action.key} className="home-cta" to={action.to}>
+              <span className="home-cta-title">{t(`warden.home.actions.${action.key}`)}</span>
+              <span className="home-cta-help">{t(`warden.home.actionsHelp.${action.key}`)}</span>
+              <span className="home-cta-go" aria-hidden="true">&rarr;</span>
+            </Link>
+          ))}
+        </nav>
+      ) : null}
 
       <ExternalServices />
 

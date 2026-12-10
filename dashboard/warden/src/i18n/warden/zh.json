@@ -693,7 +693,6 @@
     "kpiRequests": "请求",
     "kpiSuccessRate": "成功率",
     "kpiLatency": "平均延迟",
-    "needsW15": "需要管理 API (W15)",
     "range": {
       "hour": "过去 1 小时",
       "day": "过去 24 小时",
@@ -715,6 +714,14 @@
       "inspectFailures": "检查访问拒绝",
       "openExplorer": "打开 API 浏览器",
       "setup": "运行设置向导"
+    },
+    "actionsHelp": {
+      "addTenant": "为团队提供独立隔离的容器、用户和密钥。",
+      "setup": "按引导步骤创建容器、用户和密钥。",
+      "addUser": "邀请成员并选择其权限。",
+      "addCredential": "为应用程序或脚本签发访问密钥。",
+      "inspectFailures": "查看哪些请求被拒绝以及原因。",
+      "openExplorer": "在浏览器中试用任意 API 调用。"
     },
     "externalTitle": "外部服务",
     "externalHelp": "与 Warden 一同运行的工具。",

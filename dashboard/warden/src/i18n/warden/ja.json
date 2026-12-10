@@ -693,7 +693,6 @@
     "kpiRequests": "リクエスト",
     "kpiSuccessRate": "成功率",
     "kpiLatency": "平均レイテンシ",
-    "needsW15": "管理 API (W15) が必要です",
     "range": {
       "hour": "過去 1 時間",
       "day": "過去 24 時間",
@@ -715,6 +714,14 @@
       "inspectFailures": "アクセス拒否を調べる",
       "openExplorer": "API エクスプローラーを開く",
       "setup": "セットアップウィザードを実行"
+    },
+    "actionsHelp": {
+      "addTenant": "チームに分離されたコンテナー、ユーザー、キーを用意します。",
+      "setup": "ガイドに沿って、コンテナー、ユーザー、キーを作成します。",
+      "addUser": "ユーザーを招待し、できることを選びます。",
+      "addCredential": "アプリケーションやスクリプト用のアクセスキーを発行します。",
+      "inspectFailures": "拒否されたリクエストとその理由を確認します。",
+      "openExplorer": "ブラウザーから任意の API 呼び出しを試します。"
     },
     "externalTitle": "外部サービス",
     "externalHelp": "Warden と並行して実行されるツールです。",

@@ -693,7 +693,6 @@
     "kpiRequests": "Anfragen",
     "kpiSuccessRate": "Erfolgsquote",
     "kpiLatency": "Durchschnittliche Latenz",
-    "needsW15": "Benötigt die Verwaltungs-API (W15)",
     "range": {
       "hour": "Letzte Stunde",
       "day": "Letzte 24 Stunden",
@@ -715,6 +714,14 @@
       "inspectFailures": "Zugriffsverweigerungen untersuchen",
       "openExplorer": "API-Explorer öffnen",
       "setup": "Einrichtungsassistent starten"
+    },
+    "actionsHelp": {
+      "addTenant": "Einem Team eigene, isolierte Container, Benutzer und Schlüssel geben.",
+      "setup": "In wenigen geführten Schritten einen Container, einen Benutzer und einen Schlüssel anlegen.",
+      "addUser": "Jemanden einladen und festlegen, was er tun darf.",
+      "addCredential": "Einen Zugriffsschlüssel für eine Anwendung oder ein Skript ausstellen.",
+      "inspectFailures": "Sehen, welche Anfragen abgelehnt wurden und warum.",
+      "openExplorer": "Jeden API-Aufruf im Browser ausprobieren."
     },
     "externalTitle": "Externe Dienste",
     "externalHelp": "Tools, die neben Warden laufen.",

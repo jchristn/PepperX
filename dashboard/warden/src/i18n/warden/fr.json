@@ -693,7 +693,6 @@
     "kpiRequests": "Requêtes",
     "kpiSuccessRate": "Taux de réussite",
     "kpiLatency": "Latence moyenne",
-    "needsW15": "Nécessite l'API de gestion (W15)",
     "range": {
       "hour": "Dernière heure",
       "day": "Dernières 24 heures",
@@ -715,6 +714,14 @@
       "inspectFailures": "Inspecter les refus d'accès",
       "openExplorer": "Ouvrir l'Explorateur d'API",
       "setup": "Lancer l'assistant de configuration"
+    },
+    "actionsHelp": {
+      "addTenant": "Donnez à une équipe ses propres conteneurs, utilisateurs et clés, isolés.",
+      "setup": "Créez un conteneur, un utilisateur et une clé en quelques étapes guidées.",
+      "addUser": "Invitez une personne et choisissez ce qu'elle peut faire.",
+      "addCredential": "Émettez une clé d'accès pour une application ou un script.",
+      "inspectFailures": "Voyez quelles requêtes ont été refusées, et pourquoi.",
+      "openExplorer": "Essayez n'importe quel appel d'API depuis le navigateur."
     },
     "externalTitle": "Services externes",
     "externalHelp": "Outils qui fonctionnent aux côtés de Warden.",

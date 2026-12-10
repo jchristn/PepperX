@@ -693,7 +693,6 @@
     "kpiRequests": "Requests",
     "kpiSuccessRate": "Success rate",
     "kpiLatency": "Average latency",
-    "needsW15": "Needs the management API (W15)",
     "range": {
       "hour": "Last hour",
       "day": "Last 24 hours",
@@ -715,6 +714,14 @@
       "inspectFailures": "Inspect access denials",
       "openExplorer": "Open the API Explorer",
       "setup": "Run the setup wizard"
+    },
+    "actionsHelp": {
+      "addTenant": "Give a team its own isolated containers, users and keys.",
+      "setup": "Create a container, a user and a key in a few guided steps.",
+      "addUser": "Invite someone and choose what they may do.",
+      "addCredential": "Issue an access key for an application or script.",
+      "inspectFailures": "See which requests were refused, and why.",
+      "openExplorer": "Try any API call from the browser."
     },
     "externalTitle": "External services",
     "externalHelp": "Tools that run alongside Warden.",
