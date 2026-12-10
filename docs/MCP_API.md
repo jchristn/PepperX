@@ -661,7 +661,7 @@ password are not accepted, and any other parameter is refused (`-32602`).
 {"jsonrpc":"2.0","id":1,"method":"warden/authenticate","params":{"accessKey":"<access key>","secretKey":"<secret key>"}}
 ```
 
-The reply is `{"authenticated":true,"tenantGuid":"...","principalType":"Credential","isAdmin":false}`. A failure is
+The reply is `{"authenticated":true,"tenantGuid":"...","principalType":"credential","isAdmin":false}`. A failure is
 `-32040` with `data.status` (`401`, `400`, or `429` with `data.retryAfterSeconds`) and is audited; the connection stays
 open for another attempt. Before authenticating, every other request is `-32040` and notifications are dropped;
 nothing reaches a node. `warden/authenticate` cannot be batched, and once a connection has authenticated it cannot

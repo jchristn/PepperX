@@ -1,9 +1,9 @@
 # PepperX.Warden management API
 
 Warden's control plane: tenants, accounts, administrators, users, credentials, sessions, roles and permissions,
-audit, request history, the container registry, and settings. It listens on its own port (9000 by default,
-`management.port` in `warden.json`), apart from the data-plane ports that carry PepperX's own APIs (decision D7 in
-[`WARDEN_PLAN.md`](../WARDEN_PLAN.md)). What Warden is and how a request flows through it is in
+audit, request history, the container registry, node status and drain, and settings. It listens on its own port
+(9000 by default, `management.port` in `warden.json`), apart from the data-plane ports that carry PepperX's own APIs
+(decision D7 in [`WARDEN_PLAN.md`](../WARDEN_PLAN.md)). What Warden is and how a request flows through it is in
 [`WARDEN.md`](WARDEN.md). How PepperX's REST API behaves through Warden's data port is in
 [REST_API.md, Through Warden](REST_API.md#through-warden).
 
@@ -43,7 +43,7 @@ PepperX node; IDs and timestamps are from that run, and tokens and secrets are s
 - [Request history](#request-history)
 - [Containers](#containers)
 - [Settings and restart](#settings-and-restart)
-- [Not in this version](#not-in-this-version)
+- [Proxy](#proxy)
 - [See also](#see-also)
 
 ---
@@ -119,7 +119,8 @@ cannot be registered: Warden refuses to start. There are five kinds of row.
 **Any authenticated caller.** The caller's own token routes and `GET /v1.0/whoami`.
 
 **System administrators only.** Accounts, administrators, the tenant list, tenant create, delete, and nuke, the
-system audit routes (`/v1.0/audit...`), container adoption, release, and findings, settings, and restart. Tenant
+system audit routes (`/v1.0/audit...`), container adoption, release, and findings, the proxy routes, settings,
+and restart. Tenant
 RBAC can never grant these, whatever a role says.
 
 **Admin-class tenant routes.** Users, credentials, sessions, roles, permissions, the maps and assignments, tenant
@@ -1144,7 +1145,7 @@ Every bucket in the range is returned, empty ones as zeros. The example shows th
 
 The registry of the tenant's frontend containers and their backend names. Creating and deleting containers happens
 on the data plane (`PUT` and `DELETE /v1.0/containers/...` on the REST port, S3 `CreateBucket` and `DeleteBucket`,
-or a first write after RESP `SELECT`); these routes read the registry and do what only an operator should.
+or a RESP `SELECT` of an index or name the tenant has not used); these routes read the registry and do what only an operator should.
 
 | Route | Needs | Answers |
 |---|---|---|
@@ -1282,12 +1283,130 @@ by hand, it simply stops.
 
 ---
 
-## Not in this version
+## Proxy
 
-The operation scope map already has rows for the node status and drain routes planned in W14.5
-(`GET /v1.0/proxy/nodes`, `GET /v1.0/proxy/instances`, `POST /v1.0/proxy/nodes/{nodeId}/drain`, and `.../undrain`),
-but no handler is registered. A system administrator calling them gets
-`404 {"error":"NotFound","message":"No route matches GET /v1.0/proxy/nodes."}`.
+The PepperX nodes behind Warden, as the embedded Switchboard sees them, and the Warden replicas that share the
+database. System administrators only: a tenant administrator gets `403` with `"reason": "system administrators only"`,
+like every other system route.
+
+| Route | Answers |
+|---|---|
+| `GET /v1.0/proxy/nodes` | `EnumerationResult<ProxyNode>` |
+| `GET /v1.0/proxy/instances` | `EnumerationResult<WardenInstance>` |
+| `POST /v1.0/proxy/nodes/{nodeId}/drain` | ProxyNode, after the drain is recorded |
+| `POST /v1.0/proxy/nodes/{nodeId}/undrain` | ProxyNode, after the drain is removed |
+
+Both lists come back in the standard paged result and take `maxResults` and `skip`. The counts in them (requests in
+flight, TCP sessions, WebSocket connections) belong to the replica that answered, which names itself in
+`reportedBy`. Behind the edge, two calls in a row can land on two replicas and show two different sets of numbers.
+To see every replica's view, ask each one on its own management port; `docker/warden/rolling-restart.sh` does that
+with `docker exec`.
+
+### Nodes
+
+A node is one address that `backend.nodeHostname` resolves to. Each node has an instance of every data-plane origin
+(`node-rest`, `node-s3`, `node-ws`, `node-mcp-http`, `node-mcp-tcp`, `node-resp`), and every surface takes its
+health from REST, so a node is healthy or not as a whole:
+
+```bash
+curl http://127.0.0.1:9000/v1.0/proxy/nodes -H "x-api-key: $ADMIN_API_KEY"
+```
+
+```json
+{
+  "success": true,
+  "maxResults": 100,
+  "skip": 0,
+  "endOfResults": true,
+  "totalRecords": 1,
+  "recordsRemaining": 0,
+  "totalMs": 0,
+  "objects": [
+    {
+      "id": "127.0.0.1",
+      "hostname": "127.0.0.1",
+      "port": 18000,
+      "present": true,
+      "healthy": false,
+      "draining": false,
+      "drainRequested": false,
+      "lastCheckUtc": "2026-12-10T01:38:24.566401Z",
+      "lastError": "Connection refused (127.0.0.1:18000)",
+      "inFlightRequests": 0,
+      "tcpConnections": 0,
+      "webSocketConnections": 0,
+      "idle": true,
+      "surfaces": [
+        { "origin": "node-rest", "instance": "node-rest@127.0.0.1", "port": 18000, "healthy": false, "draining": false, "inFlightRequests": 0, "tcpConnections": 0 },
+        { "origin": "node-s3", "instance": "node-s3@127.0.0.1", "port": 18001, "healthy": false, "draining": false, "inFlightRequests": 0, "tcpConnections": 0 },
+        { "origin": "node-ws", "instance": "node-ws@127.0.0.1", "port": 18002, "healthy": false, "draining": false, "inFlightRequests": 0, "tcpConnections": 0 },
+        { "origin": "node-mcp-http", "instance": "node-mcp-http@127.0.0.1", "port": 18003, "healthy": false, "draining": false, "inFlightRequests": 0, "tcpConnections": 0 },
+        { "origin": "node-mcp-tcp", "instance": "node-mcp-tcp@127.0.0.1", "port": 18004, "healthy": false, "draining": false, "inFlightRequests": 0, "tcpConnections": 0 },
+        { "origin": "node-resp", "instance": "node-resp@127.0.0.1", "port": 16379, "healthy": false, "draining": false, "inFlightRequests": 0, "tcpConnections": 0 }
+      ],
+      "reportedBy": "joels-mbp-dbad413f"
+    }
+  ]
+}
+```
+
+That capture is from a replica whose node was stopped, which is why `healthy` is false and `lastError` is set.
+`port` is the node's REST port. `present` is false for a node that is drained in the database but no longer resolves
+(its address changed after a restart, say); undrain it to remove the record. `draining` says the node takes no new
+work on this replica, whether drained through Warden or leaving the DNS answer; `drainRequested` says a drain is
+recorded in the database. `idle` is true when nothing is in flight to the node on this replica. `drainStartedUtc` and
+`drainDeadlineUtc` appear while a drain is recorded. Without a running data plane the list is empty.
+
+### Instances
+
+Every replica renews a heartbeat lease every 10 seconds, and the list is read from those rows:
+
+```json
+{
+  "id": "joels-mbp-dbad413f",
+  "hostname": "joels-mbp",
+  "version": "0.2.0",
+  "self": true,
+  "alive": true,
+  "draining": false,
+  "startedUtc": "2026-12-10T01:38:20.570203Z",
+  "lastHeartbeatUtc": "2026-12-10T01:38:20.570203Z",
+  "expiresUtc": "2026-12-10T01:38:50.570203Z",
+  "leases": [ "maintenance", "reconciler" ]
+}
+```
+
+`self` marks the replica that answered, and only that one reports a `version`. `alive` holds until the heartbeat
+expires. `draining` means the replica is shutting down; a drain made on the edge Switchboard is not visible to Warden.
+`leases` lists the singleton jobs the replica holds right now.
+
+### Drain and undrain
+
+`{nodeId}` is the node's address (`10.0.0.7`) or any of its instance names (`node-rest@10.0.0.7`). Draining a node
+stops new requests and connections to it on every surface; requests in flight finish. The drain is stored in Warden's
+database, so every replica applies it: the one that answered at once, the others at once when the shared state
+container is reachable (they hear it on the `wx.proxy` channel), and otherwise on their next maintenance tick, within
+10 seconds.
+
+```bash
+curl -X POST http://127.0.0.1:9000/v1.0/proxy/nodes/127.0.0.1/drain -H "x-api-key: $ADMIN_API_KEY"
+```
+
+The answer is the node, now with `"draining": true`, `"drainRequested": true`, `drainStartedUtc`, and
+`drainDeadlineUtc`, and every surface reporting `"draining": true`. The deadline is the drain start plus
+`shutdown.drainTimeoutMs` (30 seconds by default). Switchboard does not close intercepted WebSocket connections when an
+origin drains, so at the deadline each replica closes its own WebSockets to the node with code `1001` and the clients
+reconnect to another node. TCP sessions (RESP, MCP over TCP) are closed after the same time.
+
+Before stopping the node, poll `GET /v1.0/proxy/nodes` on every replica until the node shows `"idle": true`.
+Undrain when it is back; the node rejoins rotation once its health check passes. Both routes are audited
+(`nodeDrained`, `nodeUndrained`).
+
+| Refusal | Answer |
+|---|---|
+| A node this replica does not know | `404 NotFound`, `"No node 10.9.9.9 is known to this replica."` |
+| No data plane running on this replica | `503 DataPlaneUnavailable` |
+| A caller that is not a system administrator | `403 AuthorizationDenied` |
 
 ---
 

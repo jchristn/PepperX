@@ -218,6 +218,7 @@ Every published port, image version, the node count, and the OTLP endpoint come 
 | **Highly available** (default) | `docker compose up -d`: `PEPPERX_NODES` nodes (2) behind Switchboard |
 | **Single Durable node** | `PEPPERX_NODES=1` |
 | **Memory** | `docker compose -f compose.memory.yaml up -d` |
+| **Behind PepperX.Warden** | `docker compose -f compose.warden.yaml up -d`: authentication and tenants in front of the nodes ([PepperX.Warden](#pepperxwarden)) |
 | **No bundled telemetry** | `COMPOSE_PROFILES=` and `PEPPERX_OTLP_ENDPOINT` pointing at your collector |
 
 **A single Durable node is a supported production configuration.** Everything works the same: every
@@ -309,8 +310,9 @@ On macOS or Linux, use `./build-all.sh v0.2.0` (and `build-server.sh` / `build-d
 
 This produces multi-architecture images (`linux/amd64` and `linux/arm64/v8`) for
 `jchristn77/pepperx-server` and `jchristn77/pepperx-dashboard`, tagged with the version and `latest`.
-`build-server.bat` and `build-dashboard.bat` do one each. See [`docker/`](docker/) for building a
-single-architecture image locally.
+`build-server.bat` and `build-dashboard.bat` do one each. `build-warden.*` and `build-warden-dashboard.*` build
+`jchristn77/pepperx-warden` and `jchristn77/pepperx-warden-dashboard` the same way. See [`docker/`](docker/) for
+building a single-architecture image locally.
 
 ---
 
@@ -341,6 +343,52 @@ explains both modes; you can relaunch it from Settings.
 
 ---
 
+## PepperX.Warden
+
+PepperX trusts whoever can reach its ports. That is fine on a private network with one application in front of it,
+and wrong the moment two teams, two customers, or a browser need to share a cluster. PepperX.Warden is the answer
+that lives in this repository: a separate server that takes over every port PepperX exposes and puts
+authentication, tenants, role-based access control, and an audit trail in front of the nodes. The nodes themselves
+do not change.
+
+Clients keep their protocols, their ports, and their tools. What they add is a credential: a bearer token or an
+access key on REST, WebSockets, and MCP, AWS Signature Version 4 on S3, `AUTH` on RESP, and a
+`warden/authenticate` request on MCP over TCP. Each tenant gets its own container namespace, so two tenants can both
+own a container called `images`, and neither can see, list, search, subscribe to, or back up the other's. Warden
+rewrites names in both directions on every protocol, and anything it cannot classify is refused rather than passed
+through.
+
+```bash
+cd docker
+docker compose -f compose.warden.yaml up -d
+curl http://127.0.0.1:8000/v1.0/api/ready
+curl -H "x-api-key: pepperx-warden-dev-admin-key-not-for-production" http://127.0.0.1:9000/v1.0/whoami
+```
+
+That stack is an edge Switchboard in front of two Warden replicas in front of two PepperX nodes, with PostgreSQL
+holding PepperX's database and Warden's. Tenants, users, credentials, roles, and grants are managed through Warden's
+management API on port 9000; the admin API key above is a public development value, so change it in `docker/.env`
+before the stack is reachable by anyone else.
+
+| What | State |
+|---|---|
+| All six data planes (REST, S3, WebSockets, MCP over HTTP, MCP over TCP, RESP), authentication, RBAC, audit, request history | Built; the suites run with Warden's database on SQLite, PostgreSQL, MySQL, and SQL Server |
+| Management API, OpenAPI, node status and drain, rolling restarts | Built |
+| Warden dashboard (`dashboard/warden`) | Usable, still being finished |
+| Seed data for the Warden stack, `smoke.py --warden`, the failover drills | Not built yet |
+| MCP over HTTP sessions that move between replicas, and long streamed MCP replies | Depend on a Switchboard change; see [MCP_API.md](docs/MCP_API.md#through-warden) |
+
+Warden has not shipped in a release; [`WARDEN_PLAN.md`](WARDEN_PLAN.md) tracks what is left. Start with
+[WARDEN.md](docs/WARDEN.md) for the design and [WARDEN_REST_API.md](docs/WARDEN_REST_API.md) for the management API.
+
+### AOT support
+
+**Not supported.** Neither PepperX nor PepperX.Warden is published as a native AOT binary. Warden embeds Switchboard
+and serializes its JSON through reflection, and native AOT cannot carry either. Both ship as container images built from
+the ordinary .NET runtime.
+
+---
+
 ## Security
 
 **There is no authentication anywhere in PepperX.** This is a design decision: it is meant to run
@@ -351,8 +399,8 @@ inside a trusted network behind a service that performs its own access control.
 - The S3 static credentials are not a security control. They exist because most S3 clients refuse
   to send an unsigned request; signatures are accepted, not verified.
 - RESP `AUTH` is not supported; a Redis client configured with a password gets an error.
-- **Do not publish these ports to the internet.** Bind them to a private network and put your own
-  authenticated service in front.
+- **Do not publish these ports to the internet.** Bind them to a private network and put an
+  authenticated service in front: your own, or [PepperX.Warden](#pepperxwarden).
 
 The one thing PepperX does protect is credentials in its own configuration:
 `GET /v1.0/admin/settings` omits the database password and S3 keys.
@@ -374,10 +422,11 @@ The one thing PepperX does protect is credentials in its own configuration:
 | [Caching](docs/CACHING.md) | The per-container object cache: settings, coherence across nodes, tuning |
 | [High availability](docs/HIGH_AVAILABILITY.md) | Running nodes behind Switchboard: balancing, failover, PROXY protocol, single points of failure |
 | [Operations](docs/OPERATIONS.md) | Configuration, scaling, rolling restarts, upgrades, backups, monitoring, troubleshooting |
+| [Warden](docs/WARDEN.md) · [Warden management API](docs/WARDEN_REST_API.md) | Authentication, tenants, and access control in front of PepperX |
 | [`sdk/`](sdk/) | C#, Python, and JavaScript clients |
 | [`docker/`](docker/) | The highly available and Memory compose stacks, smoke tests, images |
 | [`dashboard/`](dashboard/) | Console architecture and conventions |
-| [`postman/`](postman/) | Postman collection and environment |
+| [`postman/`](postman/) | Postman collections and environments for PepperX and Warden |
 | [CHANGELOG](CHANGELOG.md) | Release history |
 | [`docs/`](docs/) | Every document above, indexed |
 | [`archive/`](archive/) | Completed design plans (caching, multipart, HA, 0.2.0) |

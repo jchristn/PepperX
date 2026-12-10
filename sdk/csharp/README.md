@@ -594,8 +594,8 @@ ServerSettings updated = await client.UpdateSettingsAsync(new SettingsUpdateRequ
 
 ## Authenticating through Warden
 
-PepperX.Warden adds authentication, roles, and tenants in front of PepperX. Authentication is off by
-default; pass `PepperXAuthOptions` to turn it on:
+PepperX.Warden adds authentication, roles, and tenants in front of PepperX. A client sends no
+credentials unless you ask it to; pass `PepperXAuthOptions` to turn it on:
 
 ```csharp
 // A user session: signs in with POST /v1.0/token and refreshes before the token expires.
@@ -627,7 +627,7 @@ accepted on the management port only). Session tokens are issued against the man
 ```csharp
 using PepperX.Sdk.Warden;
 
-using (WardenManagementClient warden = new WardenManagementClient("http://127.0.0.1:9000", PepperXAuthOptions.FromLogin("admin@example.com", password)))
+using (WardenManagementClient warden = new WardenManagementClient("http://127.0.0.1:9000", PepperXAuthOptions.FromLogin("admin@pepperx.warden", password)))
 {
     WardenHealth health = await warden.HealthAsync();      // no credentials needed; ReadyAsync returns its body on 503 too
     TokenDetails me = await warden.WhoAmIAsync();          // PrincipalType, IsAdmin, IsTenantAdmin, roles, permissions
@@ -655,7 +655,8 @@ The tenant scope has `Users` (with `NukeAsync`, `RevokeSessionsAsync`, and `Perm
 `BuiltInAsync` and `CloneAsync`), `Permissions`, `RolePermissionMaps`, `UserRoleAssignments`,
 `UserRoleMaps`, `CredentialScopeAssignments`, `Audit`, and `Containers` (with `AdoptAsync`, `ReleaseAsync`,
 and `SetRespIndexAsync`). The client also has `ListContainerFindingsAsync`, `GetSettingsAsync`,
-`UpdateSettingsAsync`, `RestartAsync`, and the token helpers listed above.
+`UpdateSettingsAsync`, `RestartAsync`, and the token helpers listed above. Node status and drain
+(`/v1.0/proxy/...`) are not wrapped yet; call them over HTTP as `docs/WARDEN_REST_API.md` shows.
 
 ### Paging
 

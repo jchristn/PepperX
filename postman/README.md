@@ -137,11 +137,12 @@ from the same route definitions it serves.
 
 `PepperX.Warden.postman_collection.json` and `PepperX.Warden.postman_environment.json` cover the
 Warden management API ([docs/WARDEN_REST_API.md](../docs/WARDEN_REST_API.md)), the token routes on
-both ports, and one container create through Warden's REST data port. Unlike the node, Warden
-authenticates everything, so the collection uses a bearer token at the collection level. Its
-pre-request script signs in as `adminEmail` and `adminPassword` when `token` is empty and refreshes
-the token when under a minute is left (administrator tokens live 15 minutes). Requests that show
-what another caller may do (a tenant administrator, a credential, the API key) set their own auth.
+both ports, node status and drain refusals, and one container create through Warden's REST data
+port. Unlike the node, Warden authenticates everything, so the collection uses a bearer token at the
+collection level. Its pre-request script signs in as `adminEmail` and `adminPassword` when `token`
+is empty and refreshes the token when under a minute is left (administrator tokens live 15 minutes).
+Requests that show what another caller may do (a tenant administrator, a credential, the API key)
+set their own auth.
 
 | Variable | Default | Notes |
 |---|---|---|
@@ -158,7 +159,7 @@ run creates, and the tenant administrator's and user's tokens.
 The folders run in this order: Health and OpenAPI, Tokens, Accounts, Administrators, Tenants, Users,
 Credentials, Sessions, Roles, Permissions, Role permission maps, User role assignments, User role
 maps, Credential scope assignments, Effective permissions, Containers, Audit, Request history,
-Settings, and Nuke and cleanup. A run creates an account, an administrator, and a tenant with two
+Settings, Proxy, and Nuke and cleanup. A run creates an account, an administrator, and a tenant with two
 users, a credential, roles, permissions, grants, and one container, then deletes them; the tenant
 nuke at the end deletes the container's data on the nodes. Settings changes are put back.
 

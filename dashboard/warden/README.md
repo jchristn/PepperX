@@ -36,8 +36,8 @@ writes at start (`docker/warden/dashboard/`); `public/config.json` serves the de
 
 ## Conventions
 
-- Routes that are not on the server yet (W15) show "Not available on this server yet" with the route and plan item,
-  detected from Warden's 404 "No route matches" answer, rather than an error.
+- A route the server does not answer (an older Warden, say) shows "Not available on this server yet" with the
+  route and plan item, detected from Warden's 404 "No route matches" answer, rather than an error.
 - Pages a role cannot open are hidden from the sidebar and show "Not allowed" if typed in.
 - Every visible string goes through i18next; `npm run lint` fails on JSX text that does not.
 - Styles use only the design tokens in `src/index.css`; Warden's own classes are in `src/warden/warden.css`.

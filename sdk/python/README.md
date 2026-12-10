@@ -551,8 +551,8 @@ print(updated.applied_live)          # ['Analytics.CaptureKeys']
 
 ## Authenticating through Warden
 
-PepperX.Warden adds authentication, roles, and tenants in front of PepperX. Authentication is off by
-default; pass `auth` (a `PepperXAuth`, or the keyword arguments to build one) to turn it on:
+PepperX.Warden adds authentication, roles, and tenants in front of PepperX. A client sends no
+credentials unless you ask it to; pass `auth` (a `PepperXAuth`, or the keyword arguments to build one) to turn it on:
 
 ```python
 from pepperx import AsyncPepperXWebsocketClient, PepperXClient
@@ -587,7 +587,7 @@ its token routes on the management port, or an admin API key (`x-api-key`, manag
 from pepperx import WardenManagementClient
 
 # The bootstrap administrator signs in without a tenant.
-warden = WardenManagementClient("http://127.0.0.1:9000", auth={"email": "admin@example.com", "password": password})
+warden = WardenManagementClient("http://127.0.0.1:9000", auth={"email": "admin@pepperx.warden", "password": password})
 
 # Or an admin API key from Warden's settings (not together with auth).
 warden = WardenManagementClient("http://127.0.0.1:9000", api_key=admin_key)
@@ -686,7 +686,8 @@ except WardenError as exc:
 The client also covers `audit` (`delete_matching`, `prune`), `request_history` (`summary`,
 `delete_matching`), `container_findings`, `get_settings`, `update_settings`, `restart`, and the
 token helpers (`issue_token`, `refresh_token`, `validate_token`, `token_details`, `logout`, and the
-rest).
+rest). Node status and drain (`/v1.0/proxy/...`) are not wrapped yet; call them over HTTP as
+`docs/WARDEN_REST_API.md` shows.
 
 ## Other protocols
 

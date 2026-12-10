@@ -546,8 +546,8 @@ console.log(updated.appliedLive); // ['Analytics.CaptureKeys']
 
 ## Authenticating through Warden
 
-PepperX.Warden adds authentication, roles, and tenants in front of PepperX. Authentication is off by
-default; pass `auth` to turn it on:
+PepperX.Warden adds authentication, roles, and tenants in front of PepperX. A client sends no
+credentials unless you ask it to; pass `auth` to turn it on:
 
 ```ts
 // A user session: signs in with POST /v1.0/token and refreshes before the token expires.
@@ -583,7 +583,7 @@ import { WardenManagementClient } from '@joelchristner/pepperx-sdk';
 
 // The bootstrap administrator: no tenantId. Token routes go to the management URL.
 const warden = new WardenManagementClient('http://127.0.0.1:9000', {
-  auth: { email: 'admin@example.com', password },
+  auth: { email: 'admin@pepperx.warden', password },
 });
 // Or: new WardenManagementClient('http://127.0.0.1:9000', { apiKey: process.env.WARDEN_ADMIN_KEY });
 
@@ -608,7 +608,8 @@ The tenant scope has `users`, `credentials`, `sessions`, `roles` (with `builtIn(
 `permissions`, `rolePermissionMaps`, `userRoleAssignments`, `userRoleMaps`,
 `credentialScopeAssignments`, `audit`, and `containers` (with `adopt`, `release`, and
 `setRespIndex`). The client also has `containerFindings()`, `getSettings()`, `updateSettings()`, and
-`restart()`.
+`restart()`. Node status and drain (`/v1.0/proxy/...`) are not wrapped yet; call them over HTTP as
+`docs/WARDEN_REST_API.md` shows.
 
 ### Paging
 

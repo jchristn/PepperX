@@ -13,6 +13,10 @@ upgrades) see [OPERATIONS.md](OPERATIONS.md).
 Memory mode is not covered here: a Memory-mode node shares nothing and must run alone
 ([MEMORY_MODE.md](MEMORY_MODE.md)).
 
+The same cluster can sit behind PepperX.Warden, which adds authentication, tenants, and access control. Warden
+puts a tier of its own between Switchboard and the nodes, and that tier has its own failure rules: see
+[Behind Warden](#behind-warden).
+
 ## Topology
 
 ```
@@ -193,6 +197,91 @@ Losing the database is recoverable: the extent files are self-describing, and a 
 metadata from them. Losing the extent store loses the data. Protect it first ([BACKUPS.md](BACKUPS.md),
 [OPERATIONS.md](OPERATIONS.md#backups)).
 
+## Behind Warden
+
+[`docker/compose.warden.yaml`](../docker/compose.warden.yaml) runs the same nodes behind
+[PepperX.Warden](WARDEN.md). The shape is three tiers instead of two: a vanilla Switchboard at the edge, two or more
+Warden replicas behind it, and the PepperX nodes behind those. The nodes publish no port at all, so nothing reaches
+them without passing Warden.
+
+```
+             clients, browsers, operators
+                           │
+   8000 to 8004 and 6379 (data plane)   9000 Warden management   9001 edge management
+                           │
+                  ┌────────┴────────┐
+                  │ edge Switchboard│        L7 pass-through for HTTP; L4 with PROXY v2 for RESP and MCP/TCP
+                  └────────┬────────┘
+             ┌─────────────┴─────────────┐
+         warden-1                     warden-2      authenticate, authorize, rewrite; each embeds Switchboard
+             └─────────────┬─────────────┘
+             ┌─────────────┴─────────────┐
+          node-1                       node-2       PepperX, Durable mode, no published ports
+             └─────────────┬─────────────┘
+   PostgreSQL (databases pepperx, warden, edge)      extent store
+```
+
+Warden replicas are interchangeable, for the same reason the nodes are: they keep nothing a peer cannot read. What
+Warden needs to remember is in two places.
+
+| State | Where | If it is lost |
+|---|---|---|
+| Identity, sessions, signed-request nonces, roles and grants, audit, request history, MCP session bindings, the container registry, leases, node drains | Warden's database (`warden` on the stack's PostgreSQL) | Warden cannot authenticate anyone. Readiness fails and the edge stops sending traffic |
+| Failed-login counters, the authorization change channel, and the drain and container-name channels | `wx-system-state`, a reserved container on the PepperX nodes, reached over RESP | Warden keeps serving. Rate limits fall back to per-replica counters, and replicas pick up changes by polling the database (about every second for authorization, every 10 seconds for drains) |
+
+Every replica must also carry the same `Auth.TokenEncryptionKey` and `Auth.SecretEncryptionKey`. With different
+keys, a token issued by one replica is refused by the other, and the failure looks random because the edge picks
+the replica.
+
+### Health checks at two levels
+
+The edge checks each Warden replica's `GET /v1.0/api/ready` every 2 seconds, and the replica's other five origins
+follow that check (`HealthFrom`), as the nodes' do in the plain stack. Readiness is stricter than liveness on
+purpose. A replica reports ready only when its database answers, at least one node is healthy, its embedded
+Switchboard is listening with a healthy node for every enabled surface, and it is not shutting down. A replica that
+cannot reach any node therefore leaves the edge's rotation rather than answering `502` to everyone.
+
+Each replica runs its own embedded Switchboard, which checks the nodes' `GET /v1.0/api/health` every
+`Backend.HealthCheckIntervalMs` (2000 ms) and fails over between them exactly as the plain stack's Switchboard does.
+Two replicas can briefly disagree about a node that is flapping; each one acts on what it sees.
+
+### When something stops
+
+| What stops | What happens |
+|---|---|
+| A PepperX node | Each Warden replica fails over to the other node, as in [Health checks and failover](#health-checks-and-failover). RESP, MCP over TCP, and WebSocket connections through that node close and the clients reconnect |
+| A Warden replica | The edge sends new requests and connections to the other replica. Tokens, sessions, and grants keep working there, because they live in the database. Connections held by the stopped replica close, and clients reconnect |
+| A Warden replica, shut down cleanly | It reports not ready, waits `Shutdown.ReadinessGraceMs` (5 s) for the edge to notice, then stops its listeners and hands its leases to a peer. Requests in flight finish |
+| PostgreSQL | Every tier stops: the nodes lose their metadata and Warden loses its identity store. Readiness fails on every replica |
+| The node serving `wx-system-state` | Warden reconnects to another node (any node serves the container, since PepperX keeps data and pub/sub cluster-wide). Until then the `sharedstate` readiness check is degraded but ready |
+
+Singleton jobs (pruning, the container reconciler) run on one replica at a time under a lease that is renewed every
+10 seconds and taken over after 30. A replica that stalls stops acting before anyone else can take over, so two
+replicas never run the reconciler at once.
+
+MCP over HTTP sessions are bound to their principal in the database, so any replica can check them; how a session
+is routed to its node is described in [MCP_API.md](MCP_API.md#through-warden).
+
+### Draining and rolling restarts
+
+A node is drained through Warden's management API (`POST /v1.0/proxy/nodes/{nodeId}/drain`, documented in
+[WARDEN_REST_API.md](WARDEN_REST_API.md#proxy)), not through a Switchboard. The drain is written to Warden's database,
+so every replica applies it, and each replica closes its own WebSocket connections to the node at the drain
+deadline. A Warden replica is drained on the edge Switchboard instead. `docker/warden/rolling-restart.sh` does both,
+one container at a time; [OPERATIONS.md](OPERATIONS.md#the-warden-stack) has the commands.
+
+### Single points of failure in the Warden stack
+
+Everything in [Single points of failure](#single-points-of-failure) still applies, with two changes. The edge is one
+container, exactly like Switchboard in the plain stack, and the same remedy works: several edge instances on one
+`edge` database behind a virtual IP or a cloud load balancer. PostgreSQL now carries three databases (`pepperx`,
+`warden`, and `edge`), so its failover covers Warden too. Point `database.hostname` in `docker/warden/warden.json`
+at the same writer endpoint as the nodes.
+
+The failover drills planned for this stack (a node, a Warden replica, the shared state node, and PostgreSQL, each
+stopped under load) have not been run yet; they are WARDEN_PLAN.md item W14.7. Until they are, the table above
+describes how the code is built to behave, not a measured result.
+
 ## Switchboard configuration
 
 [`docker/switchboard/sb.json`](../docker/switchboard/sb.json) is the complete configuration. The choices
@@ -230,6 +319,7 @@ custom ports (18000-18004, 16379, 19000, 13000-13002) under its own project name
 ## See also
 
 - [OPERATIONS.md](OPERATIONS.md): scaling, rolling restarts, upgrades, backups, monitoring
+- [WARDEN.md](WARDEN.md): PepperX.Warden, the authenticating tier in front of the nodes
 - [`docker/README.md`](../docker/README.md): the stack, its variables, and the smoke tests
 - [CACHING.md](CACHING.md): the per-node object cache and its coherence
 - [`archive/HA_PLAN.md`](../archive/HA_PLAN.md): the evaluation and plan this deployment came from

@@ -5579,6 +5579,194 @@
       ]
     },
     {
+      "id": "0bba87cd-50e0-5491-bea3-2479d0287ee1",
+      "name": "Proxy",
+      "description": "System administrators only. The PepperX nodes as the answering replica's embedded Switchboard sees them, and the Warden replicas sharing the database. Counts are for the replica that answered. The folder does not drain a real node, since that would take it out of rotation for the rest of the run; `docker/warden/rolling-restart.sh` does a full drain and undrain.",
+      "item": [
+        {
+          "id": "beae8da2-ad1f-5414-bb38-3f0f4a834118",
+          "name": "List nodes",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/v1.0/proxy/nodes",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "v1.0",
+                "proxy",
+                "nodes"
+              ]
+            },
+            "description": "Every address `backend.nodeHostname` resolves to, with health, drain state, work in flight on this replica, and each surface's instance."
+          },
+          "response": [],
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status is 200\", function () { pm.expect(pm.response.code).to.eql(200); });",
+                  "const b = pm.response.json();",
+                  "pm.test(\"Paged result\", function () { pm.expect(b.objects).to.be.an(\"array\"); pm.expect(b.totalRecords).to.be.a(\"number\"); });",
+                  "pm.test(\"At least one node, six surfaces\", function () { pm.expect(b.objects.length).to.be.above(0); pm.expect(b.objects[0].surfaces.length).to.eql(6); });"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "id": "bdfd2ebd-dedd-59bc-9754-e234c46e83c8",
+          "name": "List Warden replicas",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/v1.0/proxy/instances",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "v1.0",
+                "proxy",
+                "instances"
+              ]
+            },
+            "description": "Read from the heartbeat lease each replica renews every 10 seconds."
+          },
+          "response": [],
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status is 200\", function () { pm.expect(pm.response.code).to.eql(200); });",
+                  "const b = pm.response.json();",
+                  "pm.test(\"The answering replica is listed once\", function () { pm.expect(b.objects.filter(function (i) { return i.self; }).length).to.eql(1); });"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "id": "2402f95e-f7d7-50ef-8aee-eee0be72e240",
+          "name": "Tenant administrator is refused",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/v1.0/proxy/nodes",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "v1.0",
+                "proxy",
+                "nodes"
+              ]
+            },
+            "description": "The proxy routes are system routes: no tenant role and no tenant administrator bypass reaches them.",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{tenantAdminToken}}",
+                  "type": "string"
+                }
+              ]
+            }
+          },
+          "response": [],
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status is 403\", function () { pm.expect(pm.response.code).to.eql(403); });",
+                  "pm.test(\"AuthorizationDenied\", function () { pm.expect(pm.response.json().error).to.eql(\"AuthorizationDenied\"); });"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "id": "96329e8c-ba01-5eb5-8ad0-d462cf1e93ec",
+          "name": "Drain an unknown node",
+          "request": {
+            "method": "POST",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/v1.0/proxy/nodes/10.255.255.254/drain",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "v1.0",
+                "proxy",
+                "nodes",
+                "10.255.255.254",
+                "drain"
+              ]
+            },
+            "description": "A node this replica does not know is `404`. The ID is an address or an instance name such as `node-rest@10.0.0.7`."
+          },
+          "response": [],
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status is 404\", function () { pm.expect(pm.response.code).to.eql(404); });",
+                  "pm.test(\"NotFound\", function () { pm.expect(pm.response.json().error).to.eql(\"NotFound\"); });"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "id": "710affbc-6fdc-5e78-bca7-b3bde32ec5cf",
+          "name": "Undrain an unknown node",
+          "request": {
+            "method": "POST",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/v1.0/proxy/nodes/node-rest@10.255.255.254/undrain",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "v1.0",
+                "proxy",
+                "nodes",
+                "node-rest@10.255.255.254",
+                "undrain"
+              ]
+            },
+            "description": "An instance name works wherever an address does."
+          },
+          "response": [],
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status is 404\", function () { pm.expect(pm.response.code).to.eql(404); });"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
       "id": "c04e1b4b-c8ae-5cf4-8419-5b869ccd2d40",
       "name": "Nuke and cleanup",
       "description": "Deletes everything the run created. The tenant nuke deletes the tenant's containers and their data, so it needs the tenant ID as confirmation.",

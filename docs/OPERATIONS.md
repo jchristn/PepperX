@@ -2,7 +2,8 @@
 
 How to run PepperX day to day: deploying it, configuring it, scaling, restarting and upgrading nodes
 without downtime, backing up, monitoring, and troubleshooting. The commands use the Docker stack in
-[`docker/`](../docker/), but every procedure also applies to nodes you run another way.
+[`docker/`](../docker/), but every procedure also applies to nodes you run another way. When the nodes sit
+behind PepperX.Warden, most of this still holds; [The Warden stack](#the-warden-stack) covers what changes.
 
 For the cluster design and its failure behavior, see [HIGH_AVAILABILITY.md](HIGH_AVAILABILITY.md).
 
@@ -13,6 +14,7 @@ For the cluster design and its failure behavior, see [HIGH_AVAILABILITY.md](HIGH
 - [Health and cluster membership](#health-and-cluster-membership)
 - [Scaling](#scaling)
 - [Rolling restarts and draining](#rolling-restarts-and-draining)
+- [The Warden stack](#the-warden-stack)
 - [Upgrading](#upgrading)
 - [Backups](#backups)
 - [Persistence and recovery](#persistence-and-recovery)
@@ -31,6 +33,7 @@ For the cluster design and its failure behavior, see [HIGH_AVAILABILITY.md](HIGH
 |---|---|---|
 | **Highly available, Durable** | `docker/compose.yaml`: Switchboard in front of `PEPPERX_NODES` nodes (2 by default), PostgreSQL, and the shared extent volume | The default. Anything you want to keep running |
 | **Single Durable node** | `PEPPERX_NODES=1` in `docker/.env` (Switchboard stays in front), or one node of your own against PostgreSQL | Small installations. No failover, and no rolling restarts |
+| **Behind Warden** | `docker/compose.warden.yaml`: an edge Switchboard, `WARDEN_REPLICAS` Warden replicas (2), and `WARDEN_NODES` nodes (2) with no published ports | Several tenants, or anyone who needs authentication and access control ([WARDEN.md](WARDEN.md)) |
 | **Memory** | `docker/compose.memory.yaml`: one node, nothing persisted | Caches, tests, and data you can lose ([MEMORY_MODE.md](MEMORY_MODE.md)) |
 | **From source** | `dotnet run --project src/PepperX.Server` | Development |
 
@@ -181,6 +184,70 @@ curl -s -X POST -H 'Authorization: Bearer sbadmin' "http://localhost:9000/_sb/v1
 
 Draining the node's REST instance drains its other surfaces with it. A drain is held by the Switchboard
 instance that received it, so with several Switchboard instances, drain on each.
+
+---
+
+## The Warden stack
+
+[PepperX.Warden](WARDEN.md) adds a tier between Switchboard and the nodes. The nodes are the same nodes, so their
+settings, backups, persistence, and upgrades work as described in the rest of this file. Three things change
+day to day: the nodes publish no ports, every request needs credentials, and draining goes through Warden instead of
+Switchboard.
+
+```bash
+cd docker
+docker compose -f compose.warden.yaml up -d
+docker compose -f compose.warden.yaml ps                         # health of every container
+curl -s http://127.0.0.1:8000/v1.0/api/ready                     # readiness, through the edge
+curl -s -H "x-api-key: $WARDEN_ADMIN_API_KEY" http://127.0.0.1:9000/v1.0/proxy/nodes
+docker compose -f compose.warden.yaml up -d --scale warden=3 --scale node=3
+```
+
+Because the nodes publish nothing, the node checks earlier in this file (`/v1.0/admin/nodes`, `CLIENT LIST`,
+`redis-cli -p 6379`) have to go through Warden with a system administrator's credentials, or be run inside the
+compose network with `docker exec`. Warden's own management API is on 9000 and the edge's on 9001.
+
+**Health.** `GET /v1.0/api/ready` on a replica answers `503` while it has no database, no healthy node, or is
+shutting down, and the edge uses it to choose replicas. Losing `wx-system-state`, the reserved container Warden keeps
+its rate-limit counters in, marks the `sharedstate` check degraded but leaves the replica ready. `GET
+/v1.0/proxy/nodes` shows each node as the answering replica sees it, with requests, TCP sessions, and WebSockets in
+flight on that replica only.
+
+**Draining and rolling restarts.** Drain a node with `POST /v1.0/proxy/nodes/{nodeId}/drain` on the management API
+(system administrators only; [WARDEN_REST_API.md](WARDEN_REST_API.md#proxy)). Every replica applies the drain
+within about 10 seconds, and WebSockets to the node are closed at the drain deadline so clients move. Undrain with
+`.../undrain`. Warden replicas are drained on the edge (`/_sb/v1.0/origins/warden-rest@<address>/drain` on 9001).
+`docker/warden/rolling-restart.sh` does both, nodes first and then replicas, one at a time:
+
+```bash
+cd docker
+./warden/rolling-restart.sh --dry-run     # print the drains, restarts, and undrains
+./warden/rolling-restart.sh               # every node, then every Warden replica
+```
+
+It needs `docker`, `curl`, and `jq`, and reads `WARDEN_ADMIN_API_KEY` and the ports from `docker/.env`. It refuses to
+drain the last node or replica in rotation unless given `--force`. On Windows, run it from Git Bash or WSL.
+
+**Upgrading.** `./update.sh --warden` pulls the images and restarts the stack, keeping its volumes. Upgrade the nodes
+first, as in [Upgrading](#upgrading), then Warden. Warden migrates its own database at start under a cross-process
+lock, so replicas starting together are safe.
+
+**Factory reset.** `./factory/reset.sh --warden` (or `reset.bat --warden`) deletes the stack's volumes, starts it,
+and waits for readiness through the edge. Seeding tenants and users is not built yet, so the stack comes back with
+only the admin API key and the bootstrap administrator, whose generated password is in `data/bootstrap-admin.txt`
+inside the replica that created it. `--empty` skips the notice that says so.
+
+**Monitoring.** With the `telemetry` profile, Grafana at http://127.0.0.1:3001 has a `PepperX.Warden` folder
+(Overview, Authentication, Authorization, Protocols, Backend, High availability) next to the `PepperX` and
+`Switchboard` folders. Warden's audit records and request history are on its management API and in the Warden
+dashboard. Worth alerting on, besides the node alerts in [Monitoring](#monitoring): a replica out of the edge's
+rotation, a rise in authentication failures or `429`s, `warden_audit_write_errors_total`, and
+`warden_history_dropped_total`.
+
+**Keys.** Every replica needs the same `Auth.TokenEncryptionKey` and `Auth.SecretEncryptionKey`
+(`WARDEN_TOKEN_KEY` and `WARDEN_SECRET_KEY` in `docker/.env`). Changing the token key signs everyone out unless the
+old key is kept in `auth.previousTokenEncryptionKeys`; changing the secret key makes stored credential secrets
+unreadable. The committed values are development keys.
 
 ---
 
@@ -381,6 +448,9 @@ stopped and started, while the stack scales from 2 to 3 nodes, and during `rolli
 | An MCP over HTTP client gets "session not found" | Its session's node was restarted | The client runs `initialize` again; MCP SDKs do this |
 | S3 upload refused with `EntityTooLarge` | The object is larger than `Storage.MaxObjectBytes` (or 128 MiB on PepperX v0.2.0) | Use a multipart upload, or raise the limit |
 | The dashboard's connect screen cannot reach the server | `PEPPERX_DASHBOARD_SERVER_URL` is not reachable from the browser | Use the REST address the browser can reach (`http://127.0.0.1:8000`) |
+| Warden answers `401` to a valid token on some requests, or to every token after a restart | The replicas have different `Auth.TokenEncryptionKey` values, or the key changed | Give every replica the same key; keep the old one in `auth.previousTokenEncryptionKeys` while rotating |
+| Warden readiness reports `0 of N nodes healthy` | The replica cannot reach the nodes at `backend.nodeHostname` | `docker compose -f compose.warden.yaml logs node`, then check the host name and ports in `warden/warden.json` |
+| Every Warden password sign-in answers `400` | `x-password` and `x-secret-key` are refused without TLS | Put TLS on the edge and set `security.allowSecretsWithoutTls` (the stack sets it), or sign in with a token or a signed request |
 | PostgreSQL `too many clients` | Nodes × `Database.MaxPoolSize` exceeds `max_connections` | Lower the pool size or raise `max_connections` |
 
 ---
@@ -388,7 +458,9 @@ stopped and started, while the stack scales from 2 to 3 nodes, and during `rolli
 ## Security
 
 PepperX has no authentication of its own: it is backend infrastructure meant to sit behind a service
-that does its own access control. In the Docker stack:
+that does its own access control. [PepperX.Warden](WARDEN.md) is that service when you want one from this
+repository: `docker/compose.warden.yaml` authenticates and authorizes every request on every protocol, and its nodes
+publish no port. In the plain Docker stack:
 
 - Only Switchboard publishes ports. Put authentication there (API keys or JWT validation on the
   endpoints) before exposing the data plane, or keep it on a private network.

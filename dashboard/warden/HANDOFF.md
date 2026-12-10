@@ -58,9 +58,8 @@ Every path lives in `WARDEN_ROUTES` in `src/warden/api/wardenApi.js`: 118 routes
   checked live. The sidebar hides the page from everyone else; the page shows the 403 as "not allowed".
 - Drain of an unknown address answers 404 `NotFound` ("No node x is known to this replica."); without a running
   data plane, drain and undrain answer 503 `DataPlaneUnavailable`. The page shows the server's message in a toast.
-- `docs/WARDEN_REST_API.md` on this branch still lists the proxy routes under "Not in this version"; the dashboard
-  follows `ProxyRoutes.cs`, `ProxyControl.cs`, the response models, and the live server. The doc needs its proxy
-  section.
+- The routes are documented in `docs/WARDEN_REST_API.md` ([Proxy](../../docs/WARDEN_REST_API.md#proxy)); the
+  dashboard follows `ProxyRoutes.cs`, `ProxyControl.cs`, the response models, and the live server.
 
 ### What changed in the reconciliation
 
@@ -100,8 +99,9 @@ and otherwise renders the PepperX view with that client.
 1. Fixed: answers Warden builds itself on the data plane, and forwarded answers, now carry Warden's CORS headers
    (from `Management.CorsOrigins`), with the node's own `Access-Control-*` headers removed.
 2. Fixed: the management `/openapi.json` carries one `Access-Control-Allow-Origin`.
-3. `/v1.0/admin/analytics/*` is not mapped by Warden's data plane (denied, "the operation is not mapped"), so
-   Analytics stays "later". `/v1.0/admin/stats`, `/v1.0/admin/settings`, and `/v1.0/backups` are forwarded for a
+3. Fixed on the server: `/v1.0/admin/analytics/*` is mapped (the per-container views need `Analytics:Read`; the
+   node-wide `gauges`, `live`, and `catalog` are for system administrators). The Analytics page is not wired yet
+   and stays "later". `/v1.0/admin/stats`, `/v1.0/admin/settings`, and `/v1.0/backups` are forwarded for a
    system administrator (stats are denied to tenants, "system administrators only"); Capacity, Backups, Clients,
    and Node settings were not wired in this pass and stay "later". Backups could not be exercised: the local node
    runs in Memory mode (409 `NotSupportedInMode`).

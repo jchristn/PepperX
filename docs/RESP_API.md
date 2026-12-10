@@ -262,8 +262,8 @@ The environment variables `PEPPERX_RESP_PROXY_PROTOCOL` (`true` or `false`) and
 
 ## Through Warden
 
-PepperX.Warden is a multi-tenant proxy in front of PepperX nodes. Its RESP listener speaks the same protocol as
-a node, so the clients and examples above work unchanged; Warden authenticates each connection, authorizes each
+PepperX.Warden ([`WARDEN.md`](WARDEN.md)) is a multi-tenant proxy in front of PepperX nodes. Its RESP listener
+(6379 by default) speaks the same protocol as a node, so the clients and examples above work unchanged; Warden authenticates each connection, authorizes each
 command, and maps the tenant's view onto the node. This section lists what differs.
 
 ### Authentication
@@ -278,7 +278,7 @@ Before `AUTH`, Warden answers only `AUTH`, `HELLO`, `PING`, `QUIT`, and `RESET`.
 | `AUTH <access key> <secret key>` | A credential whose mode allows direct authentication (`DirectHeader` or `Hybrid`). |
 | `HELLO 3 AUTH <user> <password>` | Any of the forms above, with the protocol switch. |
 
-E-mail and password are not accepted over RESP; get a token from the management API first. A failure answers
+Email and password are not accepted over RESP; get a token from the management API first. A failure answers
 `-WRONGPASS ...` (also after too many failures from one address). Warden connects to a node only after a
 successful `AUTH`. `AUTH` again on an open connection may refresh the token but cannot change the tenant.
 `RESET` closes the node connection and returns the connection to the unauthenticated state.
@@ -301,11 +301,17 @@ one of the tenant's containers by name. Tenants never see each other's keys, and
 the tenant's count. `SELECT` outside the range answers `-ERR DB index is out of range`. `COPY ... DB n` is not
 available through Warden.
 
+Selecting an index or a name the tenant has no container for creates one at once, when the principal holds
+`Container:Create`, the way a node creates `resp<n>` on first use. A principal without it gets `-NOPERM` at
+`SELECT` instead (`this principal cannot use database <n>`, or `this principal cannot use that container` for
+`PEPPERX.SELECT`). The name always resolves inside the caller's tenant: naming another tenant's container gives you
+a new, empty container of your own, never theirs.
+
 ### Permissions
 
 Every command needs a permission on the selected container (or on the tenant's channels for pub/sub), granted by
 the principal's roles. A command the principal may not run answers `-NOPERM ...` naming the command and the
-permission it needs; the denial is audited and the connection stays open. Commands Warden does not recognise
+permission it needs; the denial is audited and the connection stays open. Commands Warden does not recognize
 are refused (`-NOPERM '<command>' is not available through Warden`). Node-wide commands (`FLUSHALL`,
 `CONFIG SET`, `CLIENT KILL`, `DEBUG`, and similar) are reserved to system administrators.
 
