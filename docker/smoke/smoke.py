@@ -771,7 +771,9 @@ def run_breach(a, res=None):
                 if m and m.get("type") == "message":
                     got = m["data"]
                     break
-            ok = receivers == 0 and leaked is None and own == 1 and got == b"from tenant A"
+            # PUBLISH counts only the subscribers on the node that answers (RESP_API.md), and with two nodes A's
+            # subscriber and publisher may sit on different nodes, so A's own count can be 0. Delivery decides.
+            ok = receivers == 0 and leaked is None and got == b"from tenant A"
             return ok, f"B's publish reached {receivers}, leaked {leaked!r}; A's own publish {own}, got {got!r}"
         finally:
             sub.close()
