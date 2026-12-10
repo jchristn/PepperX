@@ -156,7 +156,9 @@
     "hour": "過去 1 時間",
     "day": "過去 1 日",
     "week": "過去 1 週間",
-    "month": "過去 1 か月"
+    "month": "過去 1 か月",
+    "sixtyDays": "過去 60 日間",
+    "ninetyDays": "過去 90 日間"
   },
   "chart": {
     "success": "成功",

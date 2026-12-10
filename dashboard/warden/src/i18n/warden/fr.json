@@ -697,7 +697,8 @@
       "hour": "Dernière heure",
       "day": "Dernières 24 heures",
       "week": "7 derniers jours",
-      "month": "30 derniers jours"
+      "month": "30 derniers jours",
+      "sixtyDays": "60 derniers jours"
     },
     "activity": "Activité des requêtes",
     "historyUnavailable": "L'historique des requêtes n'est pas disponible.",

@@ -156,7 +156,9 @@
     "hour": "最近一小时",
     "day": "最近一天",
     "week": "最近一周",
-    "month": "最近一个月"
+    "month": "最近一个月",
+    "sixtyDays": "最近 60 天",
+    "ninetyDays": "最近 90 天"
   },
   "chart": {
     "success": "成功",

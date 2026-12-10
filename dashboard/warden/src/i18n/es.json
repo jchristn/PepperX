@@ -156,7 +156,9 @@
     "hour": "Última hora",
     "day": "Último día",
     "week": "Última semana",
-    "month": "Último mes"
+    "month": "Último mes",
+    "sixtyDays": "Últimos 60 días",
+    "ninetyDays": "Últimos 90 días"
   },
   "chart": {
     "success": "Correctas",

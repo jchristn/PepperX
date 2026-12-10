@@ -697,7 +697,8 @@
       "hour": "Last hour",
       "day": "Last 24 hours",
       "week": "Last 7 days",
-      "month": "Last 30 days"
+      "month": "Last 30 days",
+      "sixtyDays": "Last 60 days"
     },
     "activity": "Request activity",
     "historyUnavailable": "Request history is not available.",

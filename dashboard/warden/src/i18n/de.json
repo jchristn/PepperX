@@ -156,7 +156,9 @@
     "hour": "Letzte Stunde",
     "day": "Letzter Tag",
     "week": "Letzte Woche",
-    "month": "Letzter Monat"
+    "month": "Letzter Monat",
+    "sixtyDays": "Letzte 60 Tage",
+    "ninetyDays": "Letzte 90 Tage"
   },
   "chart": {
     "success": "Erfolgreich",

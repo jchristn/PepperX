@@ -166,7 +166,9 @@
     "hour": "Last hour",
     "day": "Last day",
     "week": "Last week",
-    "month": "Last month"
+    "month": "Last month",
+    "sixtyDays": "Last 60 days",
+    "ninetyDays": "Last 90 days"
   },
   "chart": {
     "success": "Success",

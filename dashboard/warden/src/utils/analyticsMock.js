@@ -12,8 +12,8 @@
 
 import { BUCKET_MINUTES, PROTOCOLS, OTHER_GROUP, bucketForWindow, resolutionFor } from './analytics.js';
 
-const RANGE_BUCKET = { hour: 1, day: 15, week: 60, month: 360 };
-const RANGE_HOURS = { hour: 1, day: 24, week: 168, month: 720 };
+const RANGE_BUCKET = { hour: 1, day: 15, week: 60, month: 360, ninetyDays: 360 };
+const RANGE_HOURS = { hour: 1, day: 24, week: 168, month: 720, ninetyDays: 2160 };
 
 /** Requests per minute per protocol at the daily mean. */
 const BASE_RATE = { Rest: 42, S3: 16, Resp: 480, Websocket: 12, McpHttp: 3, McpTcp: 1.2 };

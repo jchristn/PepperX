@@ -90,6 +90,7 @@ export default function ActivityChart({
   title = null,
   showStats = true,
   showRangeControl = true,
+  ranges = undefined,
   window: customWindow = null,
   height = DEFAULT_HEIGHT,
 }) {
@@ -173,7 +174,7 @@ export default function ActivityChart({
         {title ? <h2 className="card-title">{title}</h2> : <span />}
         <div className="row">
           {showRangeControl ? (
-            <TimeRangeControl value={rangeId} onChange={onRangeChange} label={t('home.activity')} />
+            <TimeRangeControl value={rangeId} onChange={onRangeChange} label={t('home.activity')} ranges={ranges} />
           ) : null}
           {onRefresh ? (
             <AutoRefresh onRefresh={onRefresh} storageKey={autoRefreshKey} disabled={loading} />

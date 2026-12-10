@@ -205,6 +205,11 @@ All notable changes to PepperX are documented here. The format follows
   the count, and a list of the rows that could not be deleted and why (they stay selected). Protected rows (the system
   tenant, protected administrators, built-in roles, the caller itself, the caller's own session) cannot be selected,
   and a caller who may not delete gets no checkboxes.
+- **Dashboard time ranges past a month.** The Analytics range picker offers "Last 90 days" (the node keeps 6-hour
+  buckets for 90 days; the window is sent as `fromUtc`, `toUtc`, and `bucketMinutes=360`, since the node's `range`
+  stops at `month`), in both dashboards. The Warden dashboard's Home and Request history offer "Last 60 days" in
+  6-hour buckets, matching the Docker stack's 60-day request history. The PepperX dashboard's Home and request
+  history keep the four presets: a node keeps 30 days of request history by default.
 
 ### Changed
 

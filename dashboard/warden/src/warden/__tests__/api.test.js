@@ -349,6 +349,9 @@ describe('session and pages', () => {
     const now = Date.parse('2026-12-09T12:00:00Z');
     const custom = requestWindow('day', new URLSearchParams('fromUtc=2026-12-09T10:00:00Z&toUtc=2026-12-09T10:15:00Z'), now);
     expect(custom).toMatchObject({ custom: true, fromUtc: '2026-12-09T10:00:00.000Z' });
+    const sixty = requestWindow('sixtyDays', new URLSearchParams(''), now);
+    expect(sixty.bucketMinutes).toBe(360);
+    expect((Date.parse(sixty.toUtc) - Date.parse(sixty.fromUtc)) / 86_400_000).toBe(60);
     const ranged = requestWindow('hour', new URLSearchParams(''), now);
     expect(ranged).toMatchObject({ custom: false, fromUtc: '2026-12-09T11:00:00.000Z', bucketMinutes: 1 });
   });

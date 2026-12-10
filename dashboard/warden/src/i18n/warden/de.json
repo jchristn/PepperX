@@ -697,7 +697,8 @@
       "hour": "Letzte Stunde",
       "day": "Letzte 24 Stunden",
       "week": "Letzte 7 Tage",
-      "month": "Letzte 30 Tage"
+      "month": "Letzte 30 Tage",
+      "sixtyDays": "Letzte 60 Tage"
     },
     "activity": "Anfrageaktivität",
     "historyUnavailable": "Der Anfrageverlauf ist nicht verfügbar.",

@@ -254,6 +254,33 @@ describe('the shared range control', () => {
     expect(screen.getByRole('button', { name: 'Last week' })).toHaveAttribute('aria-pressed', 'true');
   });
 
+  it('offers the last 90 days, which the 6-hour tier keeps, and asks for it as a window of 360 six-hour buckets', async () => {
+    const { fetchMock } = renderApp('/analytics/protocols?range=day');
+    await screen.findByText('Requests by protocol', { selector: 'h3' });
+    expect(screen.queryByRole('button', { name: 'Last 60 days' })).toBeNull();
+    fetchMock.mockClear();
+    fireEvent.click(screen.getByRole('button', { name: 'Last 90 days' }));
+    await waitFor(() => expect(location()).toBe('/analytics/protocols?range=ninetyDays'));
+    await waitFor(() => expect(analyticsCalls(fetchMock, 'series').length).toBeGreaterThan(0));
+    for (const path of analyticsCalls(fetchMock, 'series')) {
+      const query = new URLSearchParams(path.split('?')[1]);
+      expect(query.get('range')).toBeNull();
+      expect(query.get('bucketMinutes')).toBe('360');
+      expect((Date.parse(query.get('toUtc')) - Date.parse(query.get('fromUtc'))) / 3_600_000).toBe(2160);
+    }
+    expect(screen.getByRole('button', { name: 'Last 90 days' })).toHaveAttribute('aria-pressed', 'true');
+  });
+
+  it('builds the 90-day window from aligned six-hour buckets that stay put until the next bucket opens', () => {
+    const now = Date.parse('2026-12-10T08:20:00Z');
+    const query = analyticsQuery(parseAnalyticsParams('range=ninetyDays'), {}, now);
+    expect(query).toEqual({ fromUtc: '2026-09-11T12:00:00.000Z', toUtc: '2026-12-10T12:00:00.000Z', bucketMinutes: 360 });
+    expect(analyticsQuery(parseAnalyticsParams('range=ninetyDays'), {}, now + 3 * 3_600_000)).toEqual(query);
+    expect(analyticsQuery(parseAnalyticsParams('range=month'), {}, now)).toEqual({ range: 'month' });
+    // Sixty days is a request-history range, not an analytics one.
+    expect(parseAnalyticsParams('range=sixtyDays').range).toBe('day');
+  });
+
   it('navigates once per view change, though type-ahead fires a change per keystroke', () => {
     const onChange = vi.fn();
     render(<AnalyticsViewSelect value="latency" onChange={onChange} />);

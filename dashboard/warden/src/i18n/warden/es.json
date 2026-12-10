@@ -697,7 +697,8 @@
       "hour": "Última hora",
       "day": "Últimas 24 horas",
       "week": "Últimos 7 días",
-      "month": "Últimos 30 días"
+      "month": "Últimos 30 días",
+      "sixtyDays": "Últimos 60 días"
     },
     "activity": "Actividad de solicitudes",
     "historyUnavailable": "El historial de solicitudes no está disponible.",

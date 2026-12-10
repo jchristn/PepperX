@@ -697,7 +697,8 @@
       "hour": "过去 1 小时",
       "day": "过去 24 小时",
       "week": "过去 7 天",
-      "month": "过去 30 天"
+      "month": "过去 30 天",
+      "sixtyDays": "过去 60 天"
     },
     "activity": "请求活动",
     "historyUnavailable": "请求历史不可用。",
