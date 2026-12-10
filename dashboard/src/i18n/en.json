@@ -114,11 +114,11 @@
     "selectRowDisabled": "{{name}} cannot be selected: {{reason}}",
     "bulkActions": "Actions on the selected rows",
     "deleteSelected": "Delete selected",
-    "bulkConfirm": "Delete {{count}} selected records? This cannot be undone.",
+    "bulkConfirm": "Delete the selected records ({{count}})? This cannot be undone.",
     "bulkTypeCount": "Type {{count}} to confirm",
     "bulkProgress": "Deleting {{done}} of {{total}}…",
-    "bulkDeleted": "Deleted {{count}} records.",
-    "bulkPartial": "{{deleted}} of {{total}} deleted. {{failed}} failed and stay selected:",
+    "bulkDeleted": "Records deleted: {{count}}.",
+    "bulkPartial": "Deleted {{deleted}} of {{total}}. These could not be deleted and stay selected:",
     "bulkUnknownError": "The server gave no reason."
   },
   "home": {
@@ -203,7 +203,7 @@
     "emptyHint": "Create one to start storing objects.",
     "browse": "Browse objects",
     "browseUploads": "Browse uploads",
-    "bulkNotEmpty": "{{count}} of the selected containers hold objects. Their objects are deleted with them."
+    "bulkNotEmpty": "Selected containers that hold objects: {{count}}. Their objects are deleted with them."
   },
   "cache": {
     "section": "Caching",
@@ -293,9 +293,9 @@
     "deletePartConfirm": "Delete part {{partNumber}}? Its data is discarded and completing the upload will fail until it is re-uploaded.",
     "partDeleted": "Part deleted.",
     "abortSelected": "Abort selected",
-    "bulkAbortConfirm": "Abort {{count}} selected uploads? Any parts already uploaded are discarded.",
-    "bulkAborted": "Aborted {{count}} uploads.",
-    "bulkPartsConfirm": "Delete {{count}} selected parts? Completing the upload will fail until they are re-uploaded."
+    "bulkAbortConfirm": "Abort the selected uploads ({{count}})? Any parts already uploaded are discarded.",
+    "bulkAborted": "Uploads aborted: {{count}}.",
+    "bulkPartsConfirm": "Delete the selected parts ({{count}})? Completing the upload will fail until they are re-uploaded."
   },
   "objects": {
     "title": "Objects in {{container}}",

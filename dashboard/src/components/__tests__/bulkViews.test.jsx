@@ -53,8 +53,8 @@ describe('Containers multi-delete', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Delete selected' }));
 
     const dialog = screen.getByRole('dialog');
-    expect(within(dialog).getByText('Delete 3 selected records? This cannot be undone.')).toBeInTheDocument();
-    expect(within(dialog).getByText('1 of the selected containers hold objects. Their objects are deleted with them.')).toBeInTheDocument();
+    expect(within(dialog).getByText('Delete the selected records (3)? This cannot be undone.')).toBeInTheDocument();
+    expect(within(dialog).getByText('Selected containers that hold objects: 1. Their objects are deleted with them.')).toBeInTheDocument();
     const confirm = within(dialog).getByRole('button', { name: 'Delete selected' });
     expect(confirm).toBeDisabled();
     fireEvent.change(within(dialog).getByLabelText('Type 3 to confirm'), { target: { value: '3' } });
@@ -67,7 +67,7 @@ describe('Containers multi-delete', () => {
     expect(client.deleteContainer).toHaveBeenCalledWith('beta', true);
     await waitFor(() => expect(screen.queryByText('alpha')).not.toBeInTheDocument());
     expect(screen.getByRole('checkbox', { name: 'Select locked' })).toBeChecked();
-    expect(notify).toHaveBeenCalledWith('Deleted 2 records.', 'warning');
+    expect(notify).toHaveBeenCalledWith('Records deleted: 2.', 'warning');
   });
 
   it('draws no checkboxes when the data plane says the caller may not delete containers', async () => {

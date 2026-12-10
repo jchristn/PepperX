@@ -114,11 +114,11 @@
     "selectRowDisabled": "无法选择 {{name}}：{{reason}}",
     "bulkActions": "所选行的操作",
     "deleteSelected": "删除所选",
-    "bulkConfirm": "删除所选的 {{count}} 条记录？此操作无法撤销。",
+    "bulkConfirm": "删除所选记录（{{count}} 条）？此操作无法撤销。",
     "bulkTypeCount": "输入 {{count}} 以确认",
     "bulkProgress": "正在删除 {{done}}/{{total}}…",
-    "bulkDeleted": "已删除 {{count}} 条记录。",
-    "bulkPartial": "已删除 {{deleted}}/{{total}}。{{failed}} 条失败，仍保持选中：",
+    "bulkDeleted": "已删除记录：{{count}} 条。",
+    "bulkPartial": "已删除 {{deleted}}/{{total}}。以下项目无法删除，仍保持选中：",
     "bulkUnknownError": "服务器未说明原因。"
   },
   "home": {
@@ -203,7 +203,7 @@
     "emptyHint": "创建一个以开始存储对象。",
     "browse": "浏览对象",
     "browseUploads": "浏览上传",
-    "bulkNotEmpty": "所选容器中有 {{count}} 个包含对象，这些对象将一并删除。"
+    "bulkNotEmpty": "所选容器中包含对象的：{{count}} 个。这些对象将一并删除。"
   },
   "cache": {
     "section": "缓存",
@@ -293,9 +293,9 @@
     "deletePartConfirm": "要删除分段 {{partNumber}} 吗？其数据将被丢弃，在重新上传之前将无法完成上传。",
     "partDeleted": "分段已删除。",
     "abortSelected": "中止所选",
-    "bulkAbortConfirm": "中止所选的 {{count}} 个上传？已上传的分段将被丢弃。",
-    "bulkAborted": "已中止 {{count}} 个上传。",
-    "bulkPartsConfirm": "删除所选的 {{count}} 个分段？在重新上传之前无法完成上传。"
+    "bulkAbortConfirm": "中止所选上传（{{count}} 个）？已上传的分段将被丢弃。",
+    "bulkAborted": "已中止上传：{{count}} 个。",
+    "bulkPartsConfirm": "删除所选分段（{{count}} 个）？在重新上传之前无法完成上传。"
   },
   "objects": {
     "title": "{{container}} 中的对象",
