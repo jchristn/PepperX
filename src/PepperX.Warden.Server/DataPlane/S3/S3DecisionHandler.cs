@@ -255,6 +255,12 @@ namespace PepperX.Warden.Server.DataPlane.S3
             if (classified.Operation == "ListBuckets") return await ListBucketsAsync(context, classified, state, token).ConfigureAwait(false);
             if (classified.Operation == "CreateBucket") return await CreateBucketAsync(context, classified, state, head, resource, token).ConfigureAwait(false);
 
+            // SB-6: Switchboard 7.2 can forward dot segments literally (ApiEndpoint.PreservePathDotSegments), but Warden keeps
+            // refusing them. Tenant isolation rests on the first path segment being the tenant's backend bucket, and
+            // whether "/wx-a/x/../../wx-b/k" stays inside wx-a then depends on the node's HTTP and S3 parsers never
+            // resolving dot segments, which Warden cannot enforce or observe. The S3 endpoint does not set the flag, so
+            // Switchboard still resolves dot segments outbound; refusing them here keeps the key the caller signed and
+            // the key the node sees the same.
             if (HasDotSegment(classified.RawRemainder))
             {
                 return Error(400, S3ErrorCodes.InvalidArgument, "Keys with '.' or '..' path segments cannot be addressed through Warden.", resource, context, state, head, null);

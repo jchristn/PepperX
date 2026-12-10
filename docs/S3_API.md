@@ -547,7 +547,7 @@ What Warden refuses on top of the [unsupported list](#what-is-not-implemented):
 | A subresource Warden does not map (ACLs, policies, versioning, and the rest) | `AccessDenied` | 403 |
 | Virtual-host style request to a tenant's `s3basedomain` | `InvalidRequest` | 400 |
 | `CreateBucket` with a name the tenant already uses | `BucketAlreadyOwnedByYou` | 409 |
-| A key with a `.` or `..` path segment | `InvalidArgument` | 400 |
+| A key with a `.` or `..` path segment (refused on purpose: a node that resolved such a segment could reach outside the tenant's bucket) | `InvalidArgument` | 400 |
 | Too many failed attempts | `SlowDown` | 503 |
 
 Path-style addressing is still required. Point a client at Warden's S3 port with the tenant credential:

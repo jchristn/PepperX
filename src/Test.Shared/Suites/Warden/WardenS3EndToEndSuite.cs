@@ -290,6 +290,15 @@ namespace Test.Shared.Suites.Warden
                         Check.True(body.Contains("InvalidRequest", StringComparison.Ordinal), "InvalidRequest");
                     }
 
+                    // SB-6: a dot segment is refused, never forwarded (it could leave the tenant's bucket at a node that
+                    // resolved it), even though Switchboard 7.2 could now forward it literally.
+                    using (HttpResponseMessage dots = await SignedAsync(http, HttpMethod.Get, port, "/images/x/%2E%2E/hello.txt", "", adminA, DateTime.UtcNow, ct).ConfigureAwait(false))
+                    {
+                        string body = await dots.Content.ReadAsStringAsync(ct).ConfigureAwait(false);
+                        Check.Equal(400, (int)dots.StatusCode, "a key with a dot segment is refused: " + body);
+                        Check.True(body.Contains("InvalidArgument", StringComparison.Ordinal), "InvalidArgument: " + body);
+                    }
+
                     // DeleteBucket: refused while not empty (the mapping stays), then deleted.
                     await ExpectErrorAsync(() => s3a.DeleteBucketAsync("archive", ct), 409, "BucketNotEmpty", "delete a non-empty bucket").ConfigureAwait(false);
                     Check.Equal("Active", await StateOfAsync(server, containers, useNamespace, a.Id, "archive", ct).ConfigureAwait(false), "the failed delete restored the mapping");
@@ -353,7 +362,9 @@ namespace Test.Shared.Suites.Warden
             headers["Host"] = host ?? "127.0.0.1:" + port;
             request.Headers = headers;
             WardenS3Suite.SignHeader(request, credential.Credential.AccessKey, credential.SecretKey, when);
-            using (HttpRequestMessage message = new HttpRequestMessage(method, "http://127.0.0.1:" + port + path + (query.Length > 0 ? "?" + query : "")))
+            // The path is sent exactly as signed: without this, .NET would resolve a dot segment before sending.
+            Uri uri = new Uri("http://127.0.0.1:" + port + path + (query.Length > 0 ? "?" + query : ""), new UriCreationOptions { DangerousDisablePathAndQueryCanonicalization = true });
+            using (HttpRequestMessage message = new HttpRequestMessage(method, uri))
             {
                 foreach (KeyValuePair<string, string> header in request.Headers)
                 {
