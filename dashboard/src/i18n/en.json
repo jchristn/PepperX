@@ -35,7 +35,10 @@
     "expand": "Expand sidebar",
     "query": "Query engine",
     "clients": "Connect",
-    "backups": "Backups"
+    "backups": "Backups",
+    "data": "Data",
+    "node": "Node",
+    "sectionTabs": "{{section}} pages"
   },
   "topbar": {
     "endpoint": "Endpoint",

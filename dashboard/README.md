@@ -35,6 +35,7 @@ src/
     api.js            ApiClient, the single point of backend access.
     analytics.js      Analytics tab keys, protocol colors, URL parsing, window arithmetic.
     analyticsMock.js  Dev-only mock of /v1.0/admin/analytics, also used by the tests.
+    navigation.js     Sections (Data, Node), their tabs, and the old URLs that redirect to them.
     valueTypes.js     Value types, envelopes, notification flags, geohashes, command replies.
     search.js         FT.SEARCH and FT.AGGREGATE builders.
     snippets.js       Client snippets for the Connect page.
@@ -72,6 +73,14 @@ binds the active locale so components do not have to thread it through.
 
 **Tables use `TableFrame`.** It composes the pagination strip, optional bulk-action bar, and table so
 paging behaves identically everywhere. `DataTable` alone is for inline card tables with no paging.
+
+**Related pages are tabs, not sidebar entries.** The sidebar has five entries: Home, Data, Analytics,
+API Explorer, and Node. Data (`/data/<tab>`) holds Containers, Objects, Uploads, Search, Query, and
+Backups; Node (`/node/<tab>`) holds Capacity, Connect, and Settings. Each tab is a link with its own
+URL (`SectionTabs.jsx`), so back, forward, and bookmarks land on it; `/data` and `/node` open the
+first tab. The old top-level URLs (`/containers`, `/containers/:container`, `/capacity`,
+`/settings#analytics-settings`, ...) redirect to their tabs and keep the query string and hash. A new
+page joins a section in `utils/navigation.js` rather than adding a sidebar entry.
 
 **Row menus are portaled.** `ActionMenu` renders into `document.body` with fixed positioning to
 escape the table's `overflow: auto` wrapper. The same applies to `Modal` and the toast host.
@@ -242,7 +251,7 @@ npm run build     # -> dist/
 ```
 
 Serve `dist/` from any static host. It must fall back to `index.html` for unknown paths, or reloading
-a route like `/containers` returns a 404. See [`../docker/dashboard/nginx.conf`](../docker/dashboard/nginx.conf)
+a route like `/data/containers` returns a 404. See [`../docker/dashboard/nginx.conf`](../docker/dashboard/nginx.conf)
 for a working configuration.
 
 ---
@@ -285,16 +294,16 @@ empty state. All strings live under the `multipart.*` translation keys.
 
 ## Objects and Uploads pages
 
-Two separate Store-group pages sit alongside the container drill-down.
+Two tabs of the Data section sit alongside the container drill-down.
 
-**Objects** (`/objects`) is the same object manager as the `containers/:container` drill-down;
-`ObjectsView` serves both. Mounted on the route param it behaves exactly as before; mounted at
-`/objects` it shows a container `<select>` at the top and mirrors the choice in `?container=`, so a
+**Objects** (`/data/objects`) is the same object manager as the `/data/containers/:container`
+drill-down; `ObjectsView` serves both. Mounted on the route param it behaves exactly as before; mounted at
+`/data/objects` it shows a container `<select>` at the top and mirrors the choice in `?container=`, so a
 refresh or a shared link reopens the same container. Selecting one reveals the identical
 list/filter/upload/download/view/edit/delete UI (`ObjectModals`, `TableFrame`); with none selected it
 shows an `EmptyState` prompting a choice. The drill-down path is unchanged.
 
-**Uploads** (`/uploads`, `UploadsView`) is a separate page over the same in-progress multipart-upload
+**Uploads** (`/data/uploads`, `UploadsView`) is a separate page over the same in-progress multipart-upload
 list the container detail modal shows. A container `<select>` (reflected in `?container=`) drives a
 `DataTable` with the object key, upload ID, and initiated/expires times; each row has an **Abort**
 action behind a `ConfirmModal` that calls `ApiClient.abortMultipartUpload(name, uploadId)`, refreshes,
@@ -336,9 +345,9 @@ an envelope. **New value** and **Edit value** open `EnvelopeEditor`, which valid
 client-side and lists each problem by JSON path, as the server does. The **Console** runs commands
 through `POST /containers/{c}/command`, bound to the open key or free-standing, with history.
 
-**Query** (`/query`) lists a container's search indexes, shows `FT.INFO`, and runs `FT.SEARCH` and
+**Query** (`/data/query`) lists a container's search indexes, shows `FT.INFO`, and runs `FT.SEARCH` and
 `FT.AGGREGATE` built from forms (`utils/search.js`). On a node without the Query Engine it explains
-that search is unavailable instead of showing raw errors. **Connect** (`/clients`) explains the
+that search is unavailable instead of showing raw errors. **Connect** (`/node/clients`) explains the
 mode and shows client snippets for redis-cli, Python, Node.js, C#, and curl (`utils/snippets.js`).
 
 **Settings** has a Storage section (`StorageSettings`, `utils/storageSettings.js`): the mode, the

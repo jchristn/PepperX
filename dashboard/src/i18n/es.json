@@ -35,7 +35,10 @@
     "expand": "Expandir barra lateral",
     "query": "Motor de consultas",
     "clients": "Conectar",
-    "backups": "Copias de seguridad"
+    "backups": "Copias de seguridad",
+    "data": "Datos",
+    "node": "Nodo",
+    "sectionTabs": "Páginas de {{section}}"
   },
   "topbar": {
     "endpoint": "Extremo",

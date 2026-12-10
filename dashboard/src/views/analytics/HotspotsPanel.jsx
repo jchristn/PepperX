@@ -85,7 +85,7 @@ export default function HotspotsPanel() {
             <EmptyState
               title={t('analytics.empty.keysOffTitle')}
               message={t('analytics.empty.keysOff')}
-              action={<Link className="link-text" to="/settings#analytics-settings">{t('analytics.empty.openSettings')}</Link>}
+              action={<Link className="link-text" to="/node/settings#analytics-settings">{t('analytics.empty.openSettings')}</Link>}
             />
           ) : (
             <DataTable

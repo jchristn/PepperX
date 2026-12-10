@@ -73,7 +73,7 @@ export default function SetupWizard() {
             onClick={() => {
               dismissSetup(true);
               setOpen(false);
-              navigate('/containers');
+              navigate('/data/containers');
             }}
           >
             {t('setup.start')}

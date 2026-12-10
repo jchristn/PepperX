@@ -60,7 +60,7 @@ export default function SearchView() {
   };
 
   const openConsole = (item) =>
-    navigate(`/objects?container=${encodeURIComponent(item.ContainerName)}&${keyQuery(objectKeyOf(item))}`);
+    navigate(`/data/objects?container=${encodeURIComponent(item.ContainerName)}&${keyQuery(objectKeyOf(item))}`);
 
   const openJson = async (item) => {
     try {
@@ -171,7 +171,7 @@ export default function SearchView() {
             {
               key: 'open',
               label: t('search.openInContainer'),
-              onClick: () => navigate(`/containers/${encodeURIComponent(item.ContainerName)}`),
+              onClick: () => navigate(`/data/containers/${encodeURIComponent(item.ContainerName)}`),
             },
           ]}
         />

@@ -85,7 +85,7 @@ export function TypeCountGrid({ keysByType, container = null }) {
         return (
           <li key={type} className={count > 0 ? '' : 'is-empty'}>
             {container && count > 0 ? (
-              <Link to={`/objects?container=${encodeURIComponent(container)}&valueType=${encodeURIComponent(type)}`}>{body}</Link>
+              <Link to={`/data/objects?container=${encodeURIComponent(container)}&valueType=${encodeURIComponent(type)}`}>{body}</Link>
             ) : (
               body
             )}
@@ -144,7 +144,7 @@ export function TopKeysTable({ keys, loading = false }) {
           render: (item) => (
             <Link
               className="mono link-text"
-              to={`/objects?container=${encodeURIComponent(item.Container)}&${keyQuery(objectKeyOf(item))}`}
+              to={`/data/objects?container=${encodeURIComponent(item.Container)}&${keyQuery(objectKeyOf(item))}`}
             >
               <KeyLabel item={item} className="mono link-text" />
             </Link>

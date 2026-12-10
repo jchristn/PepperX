@@ -56,6 +56,15 @@ export const CapacityIcon = (props) => (
   </Icon>
 );
 
+/** A node: two stacked server units. */
+export const NodeIcon = (props) => (
+  <Icon {...props}>
+    <rect x="3" y="4" width="18" height="7" rx="1.5" />
+    <rect x="3" y="13" width="18" height="7" rx="1.5" />
+    <path d="M7 7.5h.01M7 16.5h.01" />
+  </Icon>
+);
+
 export const HistoryIcon = (props) => (
   <Icon {...props}>
     <path d="M3 12a9 9 0 1 0 3-6.7L3 8" />
