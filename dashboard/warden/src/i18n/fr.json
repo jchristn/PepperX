@@ -107,11 +107,11 @@
     "selectRowDisabled": "{{name}} ne peut pas être sélectionné : {{reason}}",
     "bulkActions": "Actions sur les lignes sélectionnées",
     "deleteSelected": "Supprimer la sélection",
-    "bulkConfirm": "Supprimer {{count}} enregistrements sélectionnés ? Cette action est irréversible.",
+    "bulkConfirm": "Supprimer les enregistrements sélectionnés ({{count}}) ? Cette action est irréversible.",
     "bulkTypeCount": "Saisissez {{count}} pour confirmer",
     "bulkProgress": "Suppression {{done}} sur {{total}}…",
-    "bulkDeleted": "{{count}} enregistrements supprimés.",
-    "bulkPartial": "{{deleted}} sur {{total}} supprimés. {{failed}} en échec, toujours sélectionnés :",
+    "bulkDeleted": "Enregistrements supprimés : {{count}}.",
+    "bulkPartial": "{{deleted}} sur {{total}} supprimés. Ceux-ci n'ont pas pu être supprimés et restent sélectionnés :",
     "bulkUnknownError": "Le serveur n'a donné aucune raison."
   },
   "home": {
@@ -189,7 +189,7 @@
     "empty": "Aucun conteneur pour l'instant.",
     "browse": "Parcourir les objets",
     "browseUploads": "Parcourir les téléversements",
-    "bulkNotEmpty": "{{count}} des conteneurs sélectionnés contiennent des objets. Ils sont supprimés avec eux."
+    "bulkNotEmpty": "Conteneurs sélectionnés contenant des objets : {{count}}. Leurs objets sont supprimés avec eux."
   },
   "cache": {
     "section": "Mise en cache",
@@ -277,9 +277,9 @@
     "deletePartConfirm": "Supprimer la partie {{partNumber}} ? Ses données sont supprimées et le téléversement ne pourra pas être finalisé tant qu'elle n'aura pas été à nouveau téléversée.",
     "partDeleted": "Partie supprimée.",
     "abortSelected": "Abandonner la sélection",
-    "bulkAbortConfirm": "Abandonner {{count}} téléversements sélectionnés ? Les parties déjà envoyées sont supprimées.",
-    "bulkAborted": "{{count}} téléversements abandonnés.",
-    "bulkPartsConfirm": "Supprimer {{count}} parties sélectionnées ? Le téléversement ne pourra être terminé qu'après les avoir renvoyées."
+    "bulkAbortConfirm": "Abandonner les téléversements sélectionnés ({{count}}) ? Les parties déjà envoyées sont supprimées.",
+    "bulkAborted": "Téléversements abandonnés : {{count}}.",
+    "bulkPartsConfirm": "Supprimer les parties sélectionnées ({{count}}) ? Le téléversement ne pourra être terminé qu'après les avoir renvoyées."
   },
   "objects": {
     "title": "Objets dans {{container}}",

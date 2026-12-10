@@ -937,5 +937,18 @@
       "node": "Node",
       "tenant": "Tenant"
     }
+  },
+  "bulk": {
+    "protected": "Protected records cannot be deleted",
+    "systemTenant": "The system tenant cannot be deleted",
+    "self": "You cannot delete yourself",
+    "adminOnly": "Only a system administrator can delete a system administrator",
+    "builtIn": "Built-in roles cannot be deleted",
+    "revoked": "Already revoked",
+    "ownSession": "This is your current session; sign out instead",
+    "notDeletable": "This record cannot be deleted",
+    "revokeSelected": "Revoke selected",
+    "revokeConfirm": "Revoke the selected sessions ({{count}})? Their tokens stop working at once.",
+    "revokedCount": "Sessions revoked: {{count}}."
   }
 }

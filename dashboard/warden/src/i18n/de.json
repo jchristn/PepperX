@@ -107,11 +107,11 @@
     "selectRowDisabled": "{{name}} kann nicht ausgewählt werden: {{reason}}",
     "bulkActions": "Aktionen für die ausgewählten Zeilen",
     "deleteSelected": "Auswahl löschen",
-    "bulkConfirm": "{{count}} ausgewählte Einträge löschen? Das lässt sich nicht rückgängig machen.",
+    "bulkConfirm": "Die ausgewählten Einträge ({{count}}) löschen? Das lässt sich nicht rückgängig machen.",
     "bulkTypeCount": "Zur Bestätigung {{count}} eingeben",
     "bulkProgress": "Lösche {{done}} von {{total}}…",
-    "bulkDeleted": "{{count}} Einträge gelöscht.",
-    "bulkPartial": "{{deleted}} von {{total}} gelöscht. {{failed}} fehlgeschlagen und weiter ausgewählt:",
+    "bulkDeleted": "Gelöschte Einträge: {{count}}.",
+    "bulkPartial": "{{deleted}} von {{total}} gelöscht. Diese konnten nicht gelöscht werden und bleiben ausgewählt:",
     "bulkUnknownError": "Der Server nannte keinen Grund."
   },
   "home": {
@@ -189,7 +189,7 @@
     "empty": "Noch keine Container.",
     "browse": "Objekte durchsuchen",
     "browseUploads": "Uploads durchsuchen",
-    "bulkNotEmpty": "{{count}} der ausgewählten Container enthalten Objekte. Diese werden mitgelöscht."
+    "bulkNotEmpty": "Ausgewählte Container mit Objekten: {{count}}. Ihre Objekte werden mitgelöscht."
   },
   "cache": {
     "section": "Zwischenspeicherung",
@@ -277,9 +277,9 @@
     "deletePartConfirm": "Teil {{partNumber}} löschen? Seine Daten werden verworfen und der Upload kann erst abgeschlossen werden, wenn der Teil erneut hochgeladen wurde.",
     "partDeleted": "Teil gelöscht.",
     "abortSelected": "Auswahl abbrechen",
-    "bulkAbortConfirm": "{{count}} ausgewählte Uploads abbrechen? Bereits hochgeladene Teile werden verworfen.",
-    "bulkAborted": "{{count}} Uploads abgebrochen.",
-    "bulkPartsConfirm": "{{count}} ausgewählte Teile löschen? Der Upload lässt sich erst abschließen, wenn sie erneut hochgeladen sind."
+    "bulkAbortConfirm": "Die ausgewählten Uploads ({{count}}) abbrechen? Bereits hochgeladene Teile werden verworfen.",
+    "bulkAborted": "Abgebrochene Uploads: {{count}}.",
+    "bulkPartsConfirm": "Die ausgewählten Teile ({{count}}) löschen? Der Upload lässt sich erst abschließen, wenn sie erneut hochgeladen sind."
   },
   "objects": {
     "title": "Objekte in {{container}}",

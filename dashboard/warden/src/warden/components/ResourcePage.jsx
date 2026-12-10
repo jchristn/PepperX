@@ -11,6 +11,12 @@
  * what the caller may set); `editable(item, ctx)` and `deletable(item, ctx)` gate the row; `filterFields` adds
  * server-side filters to the toolbar (sent as query parameters); `onDeleteError(error, item, ctx)` returns true when it
  * has explained a refused delete itself (for example in a dialog).
+ *
+ * Multi-delete: a caller who may delete gets the shared table checkboxes (`DataTable` `bulkDelete`). Rows go through
+ * the item `DELETE` route four at a time (the management API has no delete-by-ID-list route). `deleteBlocked(item, ctx)`
+ * answers why a row cannot be deleted (protected, built-in, the caller itself), which disables its checkbox and hides
+ * its Delete action; without it, `deletable` or `isProtected` decide. `bulkLabelKey`, `bulkConfirmKey`, and
+ * `bulkDoneKey` rename the action (Sessions revoke); `typedConfirm` makes the bulk confirmation ask for the count.
  */
 
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
@@ -142,7 +148,13 @@ export default function ResourcePage({ config, embedded = false }) {
   // ------------------------------------------------------------------ actions
 
   const canEdit = (item) => mayUpdate && (config.editable ? config.editable(item, ctx) : !item.isProtected);
-  const canDelete = (item) => mayDelete && (config.deletable ? config.deletable(item, ctx) : !item.isProtected);
+  /** Why a row cannot be deleted by anyone who may delete on this page, or null. */
+  const deleteBlocked = (item) => {
+    if (config.deleteBlocked) return config.deleteBlocked(item, ctx);
+    if (config.deletable) return config.deletable(item, ctx) ? null : t('warden.bulk.notDeletable');
+    return item.isProtected ? t('warden.bulk.protected') : null;
+  };
+  const canDelete = (item) => mayDelete && !deleteBlocked(item);
 
   function rowActions(item) {
     return [
@@ -266,6 +278,19 @@ export default function ResourcePage({ config, embedded = false }) {
             loading={loading}
             storageKey={`wardenTable.${config.id}`}
             rowId={config.rowId}
+            selectionKey={`${tenantId || ''}|${ordering}|${search}|${JSON.stringify(filters)}`}
+            bulkDelete={{
+              enabled: Boolean(mayDelete),
+              deleteOne: (item) => collection.remove(item.id),
+              rowLabel: (item) => String(config.titleOf?.(item) || item.id),
+              disabledReason: deleteBlocked,
+              actionLabel: config.bulkLabelKey ? t(config.bulkLabelKey) : undefined,
+              confirmMessage: config.bulkConfirmKey ? (count) => t(config.bulkConfirmKey, { count }) : undefined,
+              successMessage: config.bulkDoneKey ? (count) => t(config.bulkDoneKey, { count }) : undefined,
+              confirmDetail: config.deleteDetailKey ? () => t(config.deleteDetailKey) : undefined,
+              requireCount: config.typedConfirm ? () => true : undefined,
+              onDone: () => load(),
+            }}
             emptyMessage={search ? t('warden.table.noMatches') : t(`warden.pages.${config.id}.empty`)}
             onRowClick={(item) => setModal({ mode: canEdit(item) ? 'edit' : 'view', record: item })}
             leftSlot={

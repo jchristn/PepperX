@@ -11,7 +11,8 @@
  * Node pages (`nodePage`: Capacity for system administrators, Clients, Node settings) call the node-wide admin routes
  * Warden forwards to system administrators unchanged, so they need no tenant; the client reads the node's own
  * statistics there. The context also carries `warden: true`, which the copied views read to leave out what the
- * Warden shell already has (PARITY.md).
+ * Warden shell already has (PARITY.md). `mayDelete(resourceType)` tells the copied views' multi-delete whether the
+ * caller's effective permissions allow `Delete` on that resource type, so a viewer gets no checkboxes.
  */
 
 import React, { useEffect, useMemo, useState } from 'react';
@@ -21,7 +22,7 @@ import EmptyState, { LoadingState } from '@components/EmptyState.jsx';
 import { AlertIcon } from '@components/Icons.jsx';
 import AppContext, { useApp } from '@context/AppContext.jsx';
 import { nodeMode } from '@utils/valueTypes.js';
-import { isGlobalAdmin } from '../auth/access.js';
+import { can, isGlobalAdmin } from '../auth/access.js';
 import { useAuth } from '../auth/AuthContext.jsx';
 import WardenDataClient from '../api/dataPlaneClient.js';
 import { ChooseTenantState } from './UnavailableState.jsx';
@@ -58,8 +59,9 @@ export function DataPlaneProvider({ children, nodeScope = false, extra = null })
       mode: nodeMode(state.serverInfo),
       health: state.status === 'ready' ? 'healthy' : 'checking',
       warden: true,
+      mayDelete: (resourceType) => can(whoami, resourceType, 'Delete'),
     }),
-    [app, extra, client, dataUrl, state.serverInfo, state.status],
+    [app, extra, client, dataUrl, state.serverInfo, state.status, whoami],
   );
 
   if (state.status === 'checking') return <LoadingState />;

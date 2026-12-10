@@ -141,6 +141,8 @@ export const tenantsConfig = {
   titleOf: (item) => item?.name,
   typedConfirm: (item) => item?.name,
   deleteDetailKey: 'warden.pages.tenants.deleteDetail',
+  // The bootstrap system tenant is the protected one.
+  deleteBlocked: (item, ctx) => (item.isProtected ? ctx.t('warden.bulk.systemTenant') : null),
   defaultOrdering: 'NameAscending',
   uniqueFields: ['name'],
   columns: (ctx) => [
@@ -218,6 +220,13 @@ export const administratorsConfig = {
   routeLabel: '/v1.0/admins',
   permissions: { create: 'globalAdmin', update: 'globalAdmin', remove: 'globalAdmin' },
   titleOf: (item) => personName(item),
+  // An administrator cannot delete itself (403), and a protected one cannot be deleted (409).
+  deleteBlocked: (item, ctx) => {
+    if (item.isProtected) return ctx.t('warden.bulk.protected');
+    const whoami = ctx.auth.whoami;
+    if (whoami?.principalId === item.id && String(whoami?.principalType || '').toLowerCase() === 'administrator') return ctx.t('warden.bulk.self');
+    return null;
+  },
   uniqueFields: ['email'],
   columns: (ctx) => [
     { key: 'name', label: ctx.t('warden.fields.name'), pinned: true, render: (item) => <strong>{personName(item)}</strong> },
@@ -274,7 +283,12 @@ export const usersConfig = {
     activeField,
   ],
   editable: (item, ctx) => mayEditUser(ctx.auth.whoami, item),
-  deletable: (item, ctx) => mayEditUser(ctx.auth.whoami, item) && item.id !== ctx.auth.whoami?.userId,
+  deleteBlocked: (item, ctx) => {
+    if (item.isProtected) return ctx.t('warden.bulk.protected');
+    if (item.id === ctx.auth.whoami?.userId) return ctx.t('warden.bulk.self');
+    if (!mayEditUser(ctx.auth.whoami, item)) return ctx.t('warden.bulk.adminOnly');
+    return null;
+  },
   rowActions: (item, ctx) => [
     effectiveAction(ctx, 'User', item),
     {
@@ -498,7 +512,7 @@ export const rolesConfig = {
   titleOf: (item) => item?.name,
   defaultOrdering: 'NameAscending',
   editable: (item) => !item.isBuiltIn && !item.isProtected,
-  deletable: (item) => !item.isBuiltIn && !item.isProtected,
+  deleteBlocked: (item, ctx) => (item.isBuiltIn ? ctx.t('warden.bulk.builtIn') : item.isProtected ? ctx.t('warden.bulk.protected') : null),
   uniqueFields: ['name'],
   columns: (ctx) => [
     {
@@ -661,8 +675,15 @@ export const sessionsConfig = {
   titleOf: (item) => item?.id,
   editable: () => false,
   duplicable: false,
-  deletable: (item) => !item.revokedUtc,
+  deleteBlocked: (item, ctx) => {
+    if (item.revokedUtc) return ctx.t('warden.bulk.revoked');
+    const own = ctx.auth.whoami?.sessionId || ctx.auth.session?.sessionId;
+    return own && item.id === own ? ctx.t('warden.bulk.ownSession') : null;
+  },
   deleteLabelKey: 'warden.actions.revoke',
+  bulkLabelKey: 'warden.bulk.revokeSelected',
+  bulkConfirmKey: 'warden.bulk.revokeConfirm',
+  bulkDoneKey: 'warden.bulk.revokedCount',
   columns: (ctx) => [
     { key: 'principal', label: ctx.t('warden.fields.principal'), pinned: true, render: (item) => <span className="mono">{item.userId || item.credentialId || item.administratorId}</span> },
     { key: 'principalType', label: ctx.t('warden.fields.principalType'), render: (item) => enumLabel(ctx.t, 'principalType', item.principalType) },

@@ -107,11 +107,11 @@
     "selectRowDisabled": "{{name}} は選択できません: {{reason}}",
     "bulkActions": "選択した行の操作",
     "deleteSelected": "選択項目を削除",
-    "bulkConfirm": "選択した {{count}} 件のレコードを削除しますか？元に戻せません。",
+    "bulkConfirm": "選択したレコード（{{count}} 件）を削除しますか？元に戻せません。",
     "bulkTypeCount": "確認のため {{count}} と入力してください",
     "bulkProgress": "{{total}} 件中 {{done}} 件を削除中…",
-    "bulkDeleted": "{{count}} 件のレコードを削除しました。",
-    "bulkPartial": "{{total}} 件中 {{deleted}} 件を削除しました。{{failed}} 件は失敗し、選択されたままです:",
+    "bulkDeleted": "削除したレコード: {{count}} 件。",
+    "bulkPartial": "{{total}} 件中 {{deleted}} 件を削除しました。次の項目は削除できず、選択されたままです:",
     "bulkUnknownError": "サーバーは理由を返しませんでした。"
   },
   "home": {
@@ -189,7 +189,7 @@
     "empty": "コンテナーがまだありません。",
     "browse": "オブジェクトを表示",
     "browseUploads": "アップロードを表示",
-    "bulkNotEmpty": "選択したコンテナのうち {{count}} 個にオブジェクトがあります。オブジェクトも一緒に削除されます。"
+    "bulkNotEmpty": "オブジェクトを含む選択済みコンテナ: {{count}} 個。オブジェクトも一緒に削除されます。"
   },
   "cache": {
     "section": "キャッシュ",
@@ -277,9 +277,9 @@
     "deletePartConfirm": "パート {{partNumber}} を削除しますか？データは破棄され、再アップロードするまでアップロードを完了できません。",
     "partDeleted": "パートを削除しました。",
     "abortSelected": "選択項目を中止",
-    "bulkAbortConfirm": "選択した {{count}} 件のアップロードを中止しますか？アップロード済みのパートは破棄されます。",
-    "bulkAborted": "{{count}} 件のアップロードを中止しました。",
-    "bulkPartsConfirm": "選択した {{count}} 個のパートを削除しますか？再アップロードするまでアップロードを完了できません。"
+    "bulkAbortConfirm": "選択したアップロード（{{count}} 件）を中止しますか？アップロード済みのパートは破棄されます。",
+    "bulkAborted": "中止したアップロード: {{count}} 件。",
+    "bulkPartsConfirm": "選択したパート（{{count}} 個）を削除しますか？再アップロードするまでアップロードを完了できません。"
   },
   "objects": {
     "title": "{{container}} のオブジェクト",

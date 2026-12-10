@@ -29,7 +29,7 @@ export default function UploadsView() {
   const [searchParams, setSearchParams] = useSearchParams();
   const container = searchParams.get('container') || '';
 
-  const { client, notify } = useApp();
+  const { client, notify, mayDelete } = useApp();
   const formatters = useFormatters();
 
   // The container list feeds the dropdown; statistics drive the KPI cards. Both are supplementary:
@@ -219,6 +219,16 @@ export default function UploadsView() {
             rowId={(item) => item.UploadId}
             emptyMessage={t('multipart.empty')}
             onRowClick={(item) => setPartsTarget(item)}
+            selectionKey={container}
+            bulkDelete={{
+              enabled: mayDelete ? mayDelete('Object') : true,
+              deleteOne: (item) => client.abortMultipartUpload(container, item.UploadId),
+              rowLabel: (item) => item.Key,
+              actionLabel: t('multipart.abortSelected'),
+              confirmMessage: (count) => t('multipart.bulkAbortConfirm', { count }),
+              successMessage: (count) => t('multipart.bulkAborted', { count }),
+              onDone: () => load(),
+            }}
           />
         </Card>
       )}
@@ -249,7 +259,7 @@ export default function UploadsView() {
  */
 function MultipartPartsModal({ upload, container, onClose }) {
   const { t } = useTranslation();
-  const { client, notify } = useApp();
+  const { client, notify, mayDelete } = useApp();
   const formatters = useFormatters();
 
   const [parts, setParts] = useState([]);
@@ -384,6 +394,14 @@ function MultipartPartsModal({ upload, container, onClose }) {
               loading={loading}
               rowId={(item) => item.PartNumber}
               emptyMessage={t('multipart.partsEmpty')}
+              selectionKey={uploadId}
+              bulkDelete={{
+                enabled: mayDelete ? mayDelete('Object') : true,
+                deleteOne: (item) => client.deleteMultipartUploadPart(container, uploadId, item.PartNumber),
+                rowLabel: (item) => `${t('multipart.partNumber')} ${item.PartNumber}`,
+                confirmMessage: (count) => t('multipart.bulkPartsConfirm', { count }),
+                onDone: () => load(),
+              }}
             />
           </>
         ) : null}

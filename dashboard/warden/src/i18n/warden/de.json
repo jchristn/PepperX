@@ -937,5 +937,18 @@
       "node": "Knoten",
       "tenant": "Mandant"
     }
+  },
+  "bulk": {
+    "protected": "Geschützte Einträge können nicht gelöscht werden",
+    "systemTenant": "Der Systemmandant kann nicht gelöscht werden",
+    "self": "Sie können sich nicht selbst löschen",
+    "adminOnly": "Nur ein Systemadministrator kann einen Systemadministrator löschen",
+    "builtIn": "Integrierte Rollen können nicht gelöscht werden",
+    "revoked": "Bereits widerrufen",
+    "ownSession": "Dies ist Ihre aktuelle Sitzung; melden Sie sich stattdessen ab",
+    "notDeletable": "Dieser Eintrag kann nicht gelöscht werden",
+    "revokeSelected": "Auswahl widerrufen",
+    "revokeConfirm": "Die ausgewählten Sitzungen ({{count}}) widerrufen? Ihre Token funktionieren sofort nicht mehr.",
+    "revokedCount": "Widerrufene Sitzungen: {{count}}."
   }
 }

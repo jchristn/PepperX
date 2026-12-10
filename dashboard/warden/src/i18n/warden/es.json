@@ -937,5 +937,18 @@
       "node": "Nodo",
       "tenant": "Inquilino"
     }
+  },
+  "bulk": {
+    "protected": "Los registros protegidos no se pueden eliminar",
+    "systemTenant": "El inquilino del sistema no se puede eliminar",
+    "self": "No puede eliminarse a sí mismo",
+    "adminOnly": "Solo un administrador del sistema puede eliminar a un administrador del sistema",
+    "builtIn": "Los roles integrados no se pueden eliminar",
+    "revoked": "Ya revocada",
+    "ownSession": "Es su sesión actual; cierre la sesión en su lugar",
+    "notDeletable": "Este registro no se puede eliminar",
+    "revokeSelected": "Revocar selección",
+    "revokeConfirm": "¿Revocar las sesiones seleccionadas ({{count}})? Sus tokens dejan de funcionar de inmediato.",
+    "revokedCount": "Sesiones revocadas: {{count}}."
   }
 }

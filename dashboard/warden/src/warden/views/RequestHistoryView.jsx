@@ -365,6 +365,14 @@ export default function RequestHistoryView() {
             storageKey="warden.requests"
             emptyMessage={filtersActive ? t('warden.requests.noMatches') : t('warden.requests.empty')}
             onRowClick={(item) => void openDetail(item)}
+            selectionKey={`${rangeId}|${JSON.stringify(filters)}`}
+            bulkDelete={{
+              // The same gate as the row's Delete; the bulk route deletes by filter, not by ID, so rows go one by one.
+              enabled: isAdmin,
+              deleteOne: (item) => api.deleteRequestHistoryEntry(item.id),
+              rowLabel: (item) => `${item.method} ${item.path}`,
+              onDone: () => load(),
+            }}
           />
         </>
       )}

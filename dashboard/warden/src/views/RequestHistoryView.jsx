@@ -364,6 +364,12 @@ export default function RequestHistoryPanel() {
         emptyMessage={totalCount === 0 && !filters.method && !filters.statusCode && !filters.outcome && !filters.pathContains ? t('requests.empty') : t('requests.noMatches')}
         rowId={(item) => item.Id}
         onRowClick={(item) => void openDetail(item)}
+        selectionKey={JSON.stringify(filters)}
+        bulkDelete={{
+          deleteOne: (item) => client.deleteRequestHistoryEntry(item.Id),
+          rowLabel: (item) => `${item.Method} ${item.Path}`,
+          onDone: () => load(),
+        }}
       />
 
       <RequestDetailModal detail={detail} onClose={() => setDetail(null)} />

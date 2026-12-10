@@ -83,7 +83,7 @@ describe('DataTable multi-delete', () => {
     fireEvent.click(screen.getByRole('checkbox', { name: 'Select every row on this page' }));
     fireEvent.click(screen.getByRole('button', { name: 'Delete selected' }));
     const dialog = screen.getByRole('dialog');
-    expect(within(dialog).getByText('Delete 2 selected records? This cannot be undone.')).toBeInTheDocument();
+    expect(within(dialog).getByText('Delete the selected records (2)? This cannot be undone.')).toBeInTheDocument();
     fireEvent.click(within(dialog).getByRole('button', { name: 'Delete selected' }));
 
     await waitFor(() => expect(bulk.onDone).toHaveBeenCalled());
@@ -106,7 +106,7 @@ describe('DataTable multi-delete', () => {
     fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Delete selected' }));
 
     const alert = await screen.findByRole('alert');
-    expect(within(alert).getByText('1 of 2 deleted. 1 failed and stay selected:')).toBeInTheDocument();
+    expect(within(alert).getByText('Deleted 1 of 2. These could not be deleted and stay selected:')).toBeInTheDocument();
     expect(within(alert).getByText('beta')).toBeInTheDocument();
     expect(within(alert).getByText('Conflict: still in use')).toBeInTheDocument();
     await waitFor(() => expect(screen.queryByRole('checkbox', { name: 'Select alpha' })).not.toBeInTheDocument());

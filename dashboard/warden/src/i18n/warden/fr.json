@@ -937,5 +937,18 @@
       "node": "Nœud",
       "tenant": "Locataire"
     }
+  },
+  "bulk": {
+    "protected": "Les enregistrements protégés ne peuvent pas être supprimés",
+    "systemTenant": "Le locataire système ne peut pas être supprimé",
+    "self": "Vous ne pouvez pas vous supprimer vous-même",
+    "adminOnly": "Seul un administrateur système peut supprimer un administrateur système",
+    "builtIn": "Les rôles intégrés ne peuvent pas être supprimés",
+    "revoked": "Déjà révoquée",
+    "ownSession": "C'est votre session actuelle ; déconnectez-vous plutôt",
+    "notDeletable": "Cet enregistrement ne peut pas être supprimé",
+    "revokeSelected": "Révoquer la sélection",
+    "revokeConfirm": "Révoquer les sessions sélectionnées ({{count}}) ? Leurs jetons cessent aussitôt de fonctionner.",
+    "revokedCount": "Sessions révoquées : {{count}}."
   }
 }

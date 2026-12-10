@@ -7,7 +7,8 @@
  *
  * Nothing is mocked except `config.json`, which points the app at the servers below. Destructive dialogs are opened
  * and cancelled, never confirmed, except the node drain when `WARDEN_QA_DRAIN=1`: then the first node is drained
- * through the page, the draining state is captured, and the node is resumed through the page.
+ * through the page, the draining state is captured, and the node is resumed through the page, and the multi-delete
+ * step, which deletes only the two `qa-bulk-` tenants it creates.
  *
  *   npm install --no-save playwright
  *   npx vite --host 127.0.0.1 --port 3010 --strictPort &
@@ -24,7 +25,8 @@
  * | `WARDEN_QA_WIDTHS`, `WARDEN_QA_THEMES` | `1280,768,390`, `light,dark` | A subset, for a quick pass |
  * | `WARDEN_QA_DRAIN` | off | `1` drains the first node through the Proxy page and resumes it (use a node nobody else needs) |
  * | `WARDEN_QA_PAGES` | every page | A comma-separated subset of pages (paths under `/dashboard/`), for a quick pass |
- * | `WARDEN_QA_PAGES_ONLY` | off | `1` skips the dialogs, the tour, and the Proxy dialogs |
+ * | `WARDEN_QA_PAGES_ONLY` | off | `1` skips the dialogs, the tour, the multi-delete step, and the Proxy dialogs |
+ * | `WARDEN_QA_BULK` | off | `1` runs the multi-delete step even with `WARDEN_QA_PAGES_ONLY=1` (it creates two `qa-bulk-` tenants, deletes them from the Tenants page, and nukes the one refused) |
  * | `WARDEN_TENANT_EMAIL`, `WARDEN_TENANT_PASSWORD`, `WARDEN_TENANT_ID` | none | A tenant administrator: when set, a second pass signs in as them and visits the tenant pages (Backups, Users, Analytics, Capacity), and checks that the node pages (Clients, Node settings) and Tenants are neither listed nor open |
  * | `WARDEN_QA_CORS_SHIM` | off | `1` papers over two server CORS defects (see HANDOFF.md) so the pages behind them can be checked: adds `Access-Control-Allow-Origin` to data plane answers Warden builds itself, and collapses the doubled header on the management `/openapi.json`. Off, the run reports them |
  */
@@ -69,6 +71,7 @@ const TENANT_PAGES = ['home', 'data/backups', 'access/users', 'analytics/protoco
 const NODE_ONLY_PAGES = ['node/clients', 'node/settings', 'tenancy/tenants'];
 
 const DRAIN = process.env.WARDEN_QA_DRAIN === '1';
+const BULK = process.env.WARDEN_QA_BULK === '1';
 
 async function firstTenant() {
   if (process.env.WARDEN_TENANT) return { id: process.env.WARDEN_TENANT };
@@ -283,6 +286,74 @@ async function navigation(page, prefix, failures) {
   await page.waitForURL('**/dashboard/access/users', { timeout: 5000 }).catch(() => failures.push(`${prefix}: Back did not return to the Users tab`));
 }
 
+/** A management call with a system administrator's token, for the setup and cleanup around a page step. */
+async function management(method, route, body) {
+  const { token } = await (await fetch(`${MANAGEMENT}/v1.0/token`, { method: 'POST', headers: { 'x-email': EMAIL, 'x-password': PASSWORD } })).json();
+  const response = await fetch(`${MANAGEMENT}${route}`, {
+    method,
+    headers: { Authorization: `Bearer ${token}`, ...(body ? { 'Content-Type': 'application/json' } : {}) },
+    body: body ? JSON.stringify(body) : undefined,
+  });
+  const text = await response.text();
+  return { status: response.status, json: text ? JSON.parse(text) : null, token };
+}
+
+/**
+ * Multi-delete (the shared table checkboxes): two throwaway tenants are created through the API, one of them with a
+ * container, and both are deleted from the Tenants page. The empty one goes; the other is refused
+ * (`TenantHasContainers`), named in the failure list, and stays selected. Checks the system tenant's disabled
+ * checkbox and its reason, the bar, and the typed-count confirmation, then nukes the leftover tenant through the API.
+ * Returns the number of screenshots.
+ */
+async function multiDelete(page, prefix, failures) {
+  const stamp = `qa-bulk-${prefix}-${Date.now().toString(36)}`;
+  const empty = (await management('PUT', '/v1.0/tenants', { name: `${stamp}-empty` })).json;
+  const full = await management('PUT', '/v1.0/tenants', { name: `${stamp}-full` });
+  await fetch(`${DATA}/v1.0/containers`, {
+    method: 'PUT',
+    headers: { Authorization: `Bearer ${full.token}`, 'x-tenant-guid': full.json.id, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ Name: 'keep' }),
+  });
+
+  await page.goto(`${APP}/dashboard/tenancy/tenants`);
+  await settle(page);
+  const system = page.getByRole('checkbox', { name: /cannot be selected: The system tenant cannot be deleted$/ });
+  if (!(await system.count())) failures.push(`${prefix}: the system tenant's checkbox is not disabled with its reason`);
+  else if ((await system.first().getAttribute('title')) !== 'The system tenant cannot be deleted') failures.push(`${prefix}: the system tenant's checkbox has no tooltip`);
+  await check(page, `${prefix}/bulk-tenants`, failures);
+  await shot(page, `${prefix}-bulk-tenants`);
+
+  await page.getByLabel('Search', { exact: true }).fill(stamp);
+  await page.getByRole('button', { name: 'Apply' }).click();
+  await settle(page);
+  await page.getByRole('checkbox', { name: 'Select every row on this page' }).check();
+  await page.getByText('2 selected').waitFor({ timeout: 5000 }).catch(() => failures.push(`${prefix}: selecting the page did not select both throwaway tenants`));
+  await check(page, `${prefix}/bulk-selected`, failures);
+  await shot(page, `${prefix}-bulk-selected`);
+
+  await page.getByRole('button', { name: 'Delete selected' }).click();
+  const dialog = page.getByRole('dialog');
+  await dialog.getByText('Delete the selected records (2)? This cannot be undone.').waitFor({ timeout: 5000 }).catch(() => failures.push(`${prefix}: the confirmation does not name the count`));
+  await dialog.getByLabel('Type 2 to confirm').fill('2');
+  await check(page, `${prefix}/bulk-confirm`, failures);
+  await shot(page, `${prefix}-bulk-confirm`);
+  await dialog.getByRole('button', { name: 'Delete selected' }).click();
+
+  const alert = page.getByRole('alert').filter({ hasText: 'could not be deleted and stay selected' });
+  await alert.waitFor({ timeout: 10000 }).catch(() => failures.push(`${prefix}: no partial-failure report`));
+  if (!(await alert.getByText(`${stamp}-full`).count())) failures.push(`${prefix}: the failure list does not name ${stamp}-full`);
+  await page.getByText('1 selected').waitFor({ timeout: 5000 }).catch(() => failures.push(`${prefix}: the refused tenant is not still selected`));
+  if (await page.locator('.data-table').getByText(`${stamp}-empty`, { exact: true }).count()) failures.push(`${prefix}: the deleted tenant is still listed`);
+  await page.waitForTimeout(300);
+  await check(page, `${prefix}/bulk-partial`, failures);
+  await shot(page, `${prefix}-bulk-partial`);
+  await page.getByRole('button', { name: 'Clear selection' }).click();
+
+  if ((await management('GET', `/v1.0/tenants/${empty.id}`)).status !== 404) failures.push(`${prefix}: ${stamp}-empty was not deleted`);
+  await management('DELETE', `/v1.0/tenants/${full.json.id}/nuke?confirm=${full.json.id}`);
+  return 4;
+}
+
 /** See `WARDEN_QA_CORS_SHIM`. Only answers that lack a usable `Access-Control-Allow-Origin` are touched. */
 async function corsShim(context) {
   const fix = async (route) => {
@@ -340,6 +411,7 @@ async function run() {
         await shot(page, `${prefix}-${name}`);
         screenshots += 1;
       }
+      if (!PAGES_ONLY || BULK) screenshots += await multiDelete(page, prefix, failures);
       if (!PAGES_ONLY) {
         await capacityTenant(page, prefix, failures);
         screenshots += 1;

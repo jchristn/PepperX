@@ -107,11 +107,11 @@
     "selectRowDisabled": "{{name}} no se puede seleccionar: {{reason}}",
     "bulkActions": "Acciones sobre las filas seleccionadas",
     "deleteSelected": "Eliminar selección",
-    "bulkConfirm": "¿Eliminar {{count}} registros seleccionados? No se puede deshacer.",
+    "bulkConfirm": "¿Eliminar los registros seleccionados ({{count}})? No se puede deshacer.",
     "bulkTypeCount": "Escriba {{count}} para confirmar",
     "bulkProgress": "Eliminando {{done}} de {{total}}…",
-    "bulkDeleted": "Se eliminaron {{count}} registros.",
-    "bulkPartial": "{{deleted}} de {{total}} eliminados. {{failed}} fallaron y siguen seleccionados:",
+    "bulkDeleted": "Registros eliminados: {{count}}.",
+    "bulkPartial": "Eliminados {{deleted}} de {{total}}. Estos no se pudieron eliminar y siguen seleccionados:",
     "bulkUnknownError": "El servidor no indicó el motivo."
   },
   "home": {
@@ -189,7 +189,7 @@
     "empty": "Aún no hay contenedores.",
     "browse": "Explorar objetos",
     "browseUploads": "Explorar cargas",
-    "bulkNotEmpty": "{{count}} de los contenedores seleccionados tienen objetos. Se eliminan junto con ellos."
+    "bulkNotEmpty": "Contenedores seleccionados con objetos: {{count}}. Sus objetos se eliminan con ellos."
   },
   "cache": {
     "section": "Almacenamiento en caché",
@@ -277,9 +277,9 @@
     "deletePartConfirm": "¿Eliminar la parte {{partNumber}}? Sus datos se descartan y no se podrá completar la carga hasta que se vuelva a cargar.",
     "partDeleted": "Parte eliminada.",
     "abortSelected": "Cancelar selección",
-    "bulkAbortConfirm": "¿Cancelar {{count}} cargas seleccionadas? Se descartan las partes ya subidas.",
-    "bulkAborted": "Se cancelaron {{count}} cargas.",
-    "bulkPartsConfirm": "¿Eliminar {{count}} partes seleccionadas? La carga no podrá completarse hasta volver a subirlas."
+    "bulkAbortConfirm": "¿Cancelar las cargas seleccionadas ({{count}})? Se descartan las partes ya subidas.",
+    "bulkAborted": "Cargas canceladas: {{count}}.",
+    "bulkPartsConfirm": "¿Eliminar las partes seleccionadas ({{count}})? La carga no podrá completarse hasta volver a subirlas."
   },
   "objects": {
     "title": "Objetos en {{container}}",
