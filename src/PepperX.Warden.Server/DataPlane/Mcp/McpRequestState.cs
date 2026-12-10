@@ -36,6 +36,13 @@ namespace PepperX.Warden.Server.DataPlane.Mcp
         public string? SyntheticIdKey { get; set; } = null;
 
         /// <summary>
+        /// Whether this is a JSON-RPC <c>POST</c> whose reply may come back as a server-sent event stream (SB-2): each
+        /// event is then a reply rewritten by its request's plan, and Warden's own <see cref="Replies"/> are sent as
+        /// events at the end of the stream.
+        /// </summary>
+        public bool IsPost { get; set; } = false;
+
+        /// <summary>
         /// Whether replies pass unrewritten: a system administrator without a tenant, who sees backend names.
         /// </summary>
         public bool Raw { get; set; } = false;

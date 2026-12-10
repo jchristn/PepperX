@@ -130,6 +130,67 @@ namespace PepperX.Warden.Server.DataPlane.Mcp
         }
 
         /// <summary>
+        /// Rewrite the data of one server-sent event of a <c>POST</c> reply stream (SB-2): a JSON-RPC reply, or an array
+        /// of them, is rewritten by its request's plan exactly as a buffered reply is, and the reply to Warden's own
+        /// synthetic <c>ping</c> is removed. Anything else (a progress or log notification) is handled as an event of a
+        /// session stream (<see cref="RewriteEvent"/>).
+        /// </summary>
+        /// <param name="data">The event's data.</param>
+        /// <param name="state">Request state.</param>
+        /// <returns>The data to send (the same instance when unchanged), or null to drop the event.</returns>
+        /// <exception cref="ArgumentNullException"><paramref name="state"/> is null.</exception>
+        public string? RewriteReplyEvent(string data, McpRequestState state)
+        {
+            ArgumentNullException.ThrowIfNull(state);
+            if (String.IsNullOrEmpty(data)) return data;
+            JsonNode? node;
+            try
+            {
+                node = JsonNode.Parse(data);
+            }
+            catch (JsonException)
+            {
+                return RewriteEvent(data, state);
+            }
+
+            JsonArray? batch = node as JsonArray;
+            if (batch != null)
+            {
+                bool replies = false;
+                for (int i = batch.Count - 1; i >= 0; i--)
+                {
+                    JsonObject? reply = batch[i] as JsonObject;
+                    if (reply == null || !IsReply(reply)) continue;
+                    replies = true;
+                    if (IsSynthetic(reply, state)) batch.RemoveAt(i);
+                    else Apply(reply, state);
+                }
+
+                if (!replies) return RewriteEvent(data, state);
+                return batch.Count == 0 ? null : Serialize(batch);
+            }
+
+            JsonObject? single = node as JsonObject;
+            if (single == null || !IsReply(single)) return RewriteEvent(data, state);
+            if (IsSynthetic(single, state)) return null;
+            Apply(single, state);
+            string rewritten = Serialize(single);
+            return String.Equals(rewritten, data, StringComparison.Ordinal) ? data : rewritten;
+        }
+
+        /// <summary>
+        /// Serialize one of Warden's own replies for a server-sent event.
+        /// </summary>
+        /// <param name="reply">Reply.</param>
+        /// <returns>JSON text.</returns>
+        /// <exception cref="ArgumentNullException"><paramref name="reply"/> is null.</exception>
+        public static string EventData(JsonObject reply)
+        {
+            ArgumentNullException.ThrowIfNull(reply);
+            return Serialize(reply);
+        }
+
+        /// <summary>
         /// Rewrite one reply by its request's plan. A reply to a request Warden did not forward (an unknown ID) is
         /// rewritten with the strictest rules.
         /// </summary>
@@ -210,6 +271,16 @@ namespace PepperX.Warden.Server.DataPlane.Mcp
             if (value == null) return;
             JsonNode? rewritten = _Rewriter.RewriteNode(value, state.Containers, drop);
             if (!ReferenceEquals(rewritten, value)) parent[key] = rewritten;
+        }
+
+        private static bool IsReply(JsonObject message)
+        {
+            return message.ContainsKey("id") && (message.ContainsKey("result") || message.ContainsKey("error"));
+        }
+
+        private static bool IsSynthetic(JsonObject reply, McpRequestState state)
+        {
+            return state.SyntheticIdKey != null && String.Equals(McpMessage.KeyOf(reply["id"]), state.SyntheticIdKey, StringComparison.Ordinal);
         }
 
         private static JsonArray Array(List<JsonObject> replies)

@@ -7,8 +7,10 @@ namespace Test.Shared.Suites.Warden
     using System.Threading;
     using System.Threading.Tasks;
     using PepperX.Warden.Core.Security;
+    using PepperX.Warden.Server.DataPlane;
     using PepperX.Warden.Server.DataPlane.Websockets;
     using PepperX.Warden.Server.Settings;
+    using Switchboard.Core;
     using Touchstone.Core;
 
     /// <summary>
@@ -121,10 +123,18 @@ namespace Test.Shared.Suites.Warden
         private static void Settings()
         {
             WebsocketProtocolSettings settings = new WebsocketProtocolSettings();
-            Check.Equal(64 * 1024 * 1024, settings.MaxMessageBytes, "default message limit");
+            Check.Equal(128 * 1024 * 1024, settings.MaxMessageBytes, "default message limit: PepperX's 128 MiB (SB-5)");
             Check.Equal(0, settings.CloseAfterDenials, "denials never close by default");
             Check.Throws<ArgumentOutOfRangeException>(() => settings.MaxMessageBytes = 512, "below 1 KiB");
-            Check.Throws<ArgumentOutOfRangeException>(() => settings.MaxMessageBytes = 65 * 1024 * 1024, "above Switchboard's ceiling");
+            Check.Throws<ArgumentOutOfRangeException>(() => settings.MaxMessageBytes = 128 * 1024 * 1024 + 1, "above PepperX's largest message");
+            WardenSettings warden = new WardenSettings();
+            ApiEndpoint? endpoint = null;
+            foreach (ApiEndpoint candidate in SwitchboardSettingsBuilder.Configuration(warden).Endpoints)
+            {
+                if (candidate.Identifier == DataPlaneIds.WebsocketEndpoint) endpoint = candidate;
+            }
+
+            Check.Equal(128 * 1024 * 1024, endpoint!.Hooks.WebSocketMaxMessageBytes, "Switchboard keeps 128 MiB rather than clamping to its old 64 MiB");
             Check.Throws<ArgumentOutOfRangeException>(() => settings.RecheckIntervalSeconds = 1, "rechecks too often");
             Check.Throws<ArgumentOutOfRangeException>(() => settings.CloseAfterDenials = -1, "negative denials");
         }

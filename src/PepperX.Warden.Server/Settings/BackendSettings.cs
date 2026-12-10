@@ -8,10 +8,11 @@ namespace PepperX.Warden.Server.Settings
     public class BackendSettings
     {
         /// <summary>
-        /// The smallest <see cref="HealthCheckIntervalMs"/>: the embedded Switchboard refuses an origin health check
-        /// interval below 1000 milliseconds.
+        /// The smallest <see cref="HealthCheckIntervalMs"/>: 250 milliseconds, the embedded Switchboard's own minimum for
+        /// an origin's health check interval (<c>OriginServer.MinHealthCheckIntervalMs</c>, 1000 before Switchboard
+        /// 7.2.0).
         /// </summary>
-        public const int MinHealthCheckIntervalMs = 1000;
+        public const int MinHealthCheckIntervalMs = Switchboard.Core.OriginServer.MinHealthCheckIntervalMs;
 
         /// <summary>
         /// Node hostname or address. Default <c>node</c> (the compose service). Never null or empty.
@@ -78,10 +79,11 @@ namespace PepperX.Warden.Server.Settings
         }
 
         /// <summary>
-        /// Interval between node health checks, in milliseconds. Default 2000, minimum 1000 (the embedded Switchboard's
-        /// own minimum for an origin's health check interval), maximum 60000.
+        /// Interval between node health checks, in milliseconds. Default 2000, minimum 250
+        /// (<see cref="MinHealthCheckIntervalMs"/>, the embedded Switchboard's own minimum), maximum 60000. The
+        /// embedded Switchboard's probe timeout is capped at this interval, so checks of one node never overlap.
         /// </summary>
-        /// <exception cref="ArgumentOutOfRangeException">The value is outside 1000 to 60000.</exception>
+        /// <exception cref="ArgumentOutOfRangeException">The value is outside 250 to 60000.</exception>
         public int HealthCheckIntervalMs
         {
             get

@@ -254,13 +254,21 @@ namespace Test.Shared.Suites.Warden
             Check.Equal(32L * 1024 * 1024, options.ResponseBufferLimitBytes, "response buffer default");
             Check.Equal(3600, options.SessionTtlSeconds, "session default");
             Check.Equal(300, options.AffinityTtlSeconds, "affinity default");
-            Check.Throws<ArgumentOutOfRangeException>(() => options.DecisionBodyLimitBytes = 16L * 1024 * 1024 + 1, "decision body above 16 MiB");
+            Check.Throws<ArgumentOutOfRangeException>(() => options.DecisionBodyLimitBytes = 128L * 1024 * 1024 + 1, "decision body above 128 MiB");
+            options.DecisionBodyLimitBytes = 128L * 1024 * 1024;
+            Check.Equal(128L * 1024 * 1024, options.DecisionBodyLimitBytes, "128 MiB bodies, which Switchboard 7.2 inspects (SB-5)");
+            options.ResponseBufferLimitBytes = 128L * 1024 * 1024;
+            Check.Throws<ArgumentOutOfRangeException>(() => options.ResponseBufferLimitBytes = 128L * 1024 * 1024 + 1, "response buffer above 128 MiB");
             Check.Throws<ArgumentOutOfRangeException>(() => options.ResponseBufferLimitBytes = 1024, "response buffer below 64 KiB");
             Check.Throws<ArgumentOutOfRangeException>(() => options.SessionTtlSeconds = 59, "session below a minute");
             Check.Throws<ArgumentOutOfRangeException>(() => options.AffinityTtlSeconds = 0, "affinity zero");
 
             WardenSettings warden = new WardenSettings();
             warden.DataPlane.McpProtocol.DecisionBodyLimitBytes = 4096;
+            Check.Equal(1024L * 1024 * 1024, warden.DataPlane.HookBufferBudgetBytes, "buffer budget default");
+            Check.Throws<ArgumentOutOfRangeException>(() => warden.DataPlane.HookBufferBudgetBytes = -1, "negative budget");
+            warden.DataPlane.HookBufferBudgetBytes = 3L * 1024 * 1024 * 1024;
+            Check.Equal(3L * 1024 * 1024 * 1024, SwitchboardSettingsBuilder.Settings(warden).HookBuffers.MaxTotalBytes, "the budget reaches Switchboard");
             warden.DataPlane.McpProtocol.AffinityTtlSeconds = 77;
             SwitchboardConfiguration config = SwitchboardSettingsBuilder.Configuration(warden);
             ApiEndpoint? endpoint = null;

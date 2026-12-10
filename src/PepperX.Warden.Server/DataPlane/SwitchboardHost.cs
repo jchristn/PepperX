@@ -14,6 +14,7 @@ namespace PepperX.Warden.Server.DataPlane
     using Switchboard.Core.Models;
     using Switchboard.Core.Models.Analytics;
     using Switchboard.Core.Settings;
+    using Switchboard.Core.SharedState;
     using Switchboard.Core.Tcp;
     using SyslogLogging;
 
@@ -65,6 +66,14 @@ namespace PepperX.Warden.Server.DataPlane
         /// Called with each TCP completion summary (W6.4), or null.
         /// </summary>
         public Action<TcpSessionSummary>? TcpSessionCompleted { get; set; } = null;
+
+        /// <summary>
+        /// The store the embedded Switchboard keeps learned session affinity in (W10.5): Warden's shared store when
+        /// <c>SharedState.Enabled</c>, so every replica routes an <c>MCP-Session-Id</c> to the node that issued it; null
+        /// (the default) keeps learned affinity in this replica's memory. Read at <see cref="StartAsync"/>; never disposed
+        /// here.
+        /// </summary>
+        public ISharedStateStore? AffinityStore { get; set; } = null;
 
         private const string _Header = "[SwitchboardHost] ";
         private WardenSettings _Settings;
@@ -133,6 +142,7 @@ namespace PepperX.Warden.Server.DataPlane
             options.SeedDefaultAdmin = false;
             options.PersistGeneratedSecrets = false;
             options.SettingsFilePath = null;
+            options.LearnedAffinityStore = AffinityStore;
             SwitchboardDaemon daemon = new SwitchboardDaemon(SwitchboardSettingsBuilder.Settings(_Settings), options);
             try
             {
@@ -225,6 +235,7 @@ namespace PepperX.Warden.Server.DataPlane
             Compare(changes, "DataPlane.McpTcp", current.DataPlane.McpTcp, next.DataPlane.McpTcp);
             Compare(changes, "DataPlane.Resp", current.DataPlane.Resp, next.DataPlane.Resp);
             if (current.DataPlane.HookTimeoutMs != next.DataPlane.HookTimeoutMs) changes.Add("DataPlane.HookTimeoutMs");
+            if (current.DataPlane.HookBufferBudgetBytes != next.DataPlane.HookBufferBudgetBytes) changes.Add("DataPlane.HookBufferBudgetBytes");
             return changes;
         }
 
@@ -336,8 +347,7 @@ namespace PepperX.Warden.Server.DataPlane
             SwitchboardCallbacks callbacks = new SwitchboardCallbacks();
             callbacks.HookTimeoutMs = _Settings.DataPlane.HookTimeoutMs;
             callbacks.DecideRequest = Gate.DecideAsync;
-            callbacks.TransformResponse = Gate.TransformAsync;
-            callbacks.TransformEvent = Gate.TransformEventAsync;
+            Gate.Attach(callbacks);
             foreach (KeyValuePair<string, IWebSocketInterceptorFactory> kv in _Interceptors) callbacks.WebSocketInterceptors[kv.Key] = kv.Value;
             foreach (KeyValuePair<string, ITcpSessionHandlerFactory> kv in _TcpHandlers) callbacks.TcpSessionHandlers[kv.Key] = kv.Value;
             callbacks.RequestCompleted = OnRequestCompleted;

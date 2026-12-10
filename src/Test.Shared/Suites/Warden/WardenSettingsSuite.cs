@@ -53,8 +53,12 @@ namespace Test.Shared.Suites.Warden
                         Check.Throws<ArgumentOutOfRangeException>(() => settings.Management.Port = 0, "port 0");
                         Check.Throws<ArgumentOutOfRangeException>(() => settings.DataPlane.Resp.Port = 70000, "port 70000");
                         Check.Throws<ArgumentOutOfRangeException>(() => settings.Namespace.RespDatabasesPerTenant = 257, "databases 257");
-                        Check.Throws<ArgumentOutOfRangeException>(() => settings.Backend.HealthCheckIntervalMs = 999, "health check interval below Switchboard's minimum");
-                        settings.Backend.HealthCheckIntervalMs = 1000;
+                        Check.Equal(250, BackendSettings.MinHealthCheckIntervalMs, "Switchboard 7.2.0's minimum");
+                        Check.Throws<ArgumentOutOfRangeException>(() => settings.Backend.HealthCheckIntervalMs = 249, "health check interval below Switchboard's minimum");
+                        settings.Backend.HealthCheckIntervalMs = 250;
+                        Switchboard.Core.SwitchboardConfiguration fast = PepperX.Warden.Server.DataPlane.SwitchboardSettingsBuilder.Configuration(settings);
+                        Check.Equal(250, fast.Origins[0].HealthCheckIntervalMs, "a 250 ms interval reaches the origin");
+                        Check.True(fast.Origins[0].HealthCheckRules.TimeoutMs <= 250, "and the probe timeout is capped at the interval");
                         Switchboard.Core.OriginServer origin = new Switchboard.Core.OriginServer();
                         origin.HealthCheckIntervalMs = BackendSettings.MinHealthCheckIntervalMs;
                         Check.Equal(BackendSettings.MinHealthCheckIntervalMs, origin.HealthCheckIntervalMs, "Switchboard accepts Warden's minimum");

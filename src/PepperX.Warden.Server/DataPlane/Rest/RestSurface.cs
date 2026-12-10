@@ -378,6 +378,8 @@ namespace PepperX.Warden.Server.DataPlane.Rest
                     return null;
                 case GatewayBodyStateEnum.TooLarge:
                     return Error(state, context, 413, "PayloadTooLarge", "The body is larger than DataPlane.RestProtocol.DecisionBodyLimitBytes (" + Options.DecisionBodyLimitBytes.ToString(CultureInfo.InvariantCulture) + " bytes).");
+                case GatewayBodyStateEnum.OverBudget:
+                    return Error(state, context, 503, "Unavailable", "Warden is inspecting too many large bodies at once (DataPlane.HookBufferBudgetBytes); retry shortly.", 1);
                 case GatewayBodyStateEnum.Buffered:
                     body = RestPayload.ParseObject(gateway.Body);
                     if (body == null) return Error(state, context, 400, "BadRequest", "The body must be a JSON object.");

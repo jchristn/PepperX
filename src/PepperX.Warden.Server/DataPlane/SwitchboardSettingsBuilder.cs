@@ -6,6 +6,7 @@ namespace PepperX.Warden.Server.DataPlane
     using PepperX.Warden.Server.DataPlane.Rest;
     using PepperX.Warden.Server.Settings;
     using Switchboard.Core;
+    using Switchboard.Core.Policies;
     using Switchboard.Core.Settings;
 
     /// <summary>
@@ -51,6 +52,12 @@ namespace PepperX.Warden.Server.DataPlane
             settings.Logging.LogDirectory = "";
             settings.Logging.LogFilename = "";
             settings.Shutdown.ReadinessGraceMs = 0;
+
+            // SB-7: one drain deadline. On shutdown, work in flight gets Shutdown.DrainTimeoutMs, and WebSockets still open
+            // then are closed (intercepted ones with 1001) instead of outliving the stop.
+            settings.Shutdown.DrainTimeoutMs = warden.Shutdown.DrainTimeoutMs;
+            settings.Shutdown.CloseWebSocketsAtDrainTimeout = true;
+            settings.HookBuffers.MaxTotalBytes = warden.DataPlane.HookBufferBudgetBytes;
             return settings;
         }
 
@@ -100,6 +107,15 @@ namespace PepperX.Warden.Server.DataPlane
                 mcp.Hooks.DecisionBodyRoutes = McpBodyRoutes.Build();
                 mcp.Affinity.LearnFromResponseHeader = McpBodyRoutes.SessionHeader;
                 mcp.Affinity.LearnedTtlSeconds = warden.DataPlane.McpProtocol.AffinityTtlSeconds;
+
+                // W10.5: the route lives in the shared store (SwitchboardHost.AffinityStore). Affinity is routing, not
+                // access control (bindings are checked by McpSessionBinder), so a store outage fails open: a replica
+                // keeps routing the sessions it served itself and balances the rest. A replica that briefly sees the
+                // node unhealthy balances the request but keeps the route for the others. The route's lifetime is
+                // restarted at most every quarter of it, not on every request.
+                mcp.Affinity.LearnedOnStoreFailure = LearnedStoreFailureEnum.LocalFallback;
+                mcp.Affinity.LearnedOnOriginUnavailable = LearnedUnavailableEnum.Keep;
+                mcp.Affinity.LearnedRefreshIntervalSeconds = AffinityRefreshIntervalSeconds(warden.DataPlane.McpProtocol.AffinityTtlSeconds);
                 config.Endpoints.Add(mcp);
             }
 
@@ -116,6 +132,17 @@ namespace PepperX.Warden.Server.DataPlane
             }
 
             return config;
+        }
+
+        /// <summary>
+        /// How often a replica restarts a learned route's lifetime in the shared store: a quarter of the lifetime, so
+        /// Switchboard's rule (under half of it) holds, or 0 (every request) for lifetimes under 4 seconds.
+        /// </summary>
+        /// <param name="ttlSeconds">The learned route's lifetime.</param>
+        /// <returns>Seconds.</returns>
+        public static int AffinityRefreshIntervalSeconds(int ttlSeconds)
+        {
+            return ttlSeconds < 4 ? 0 : ttlSeconds / 4;
         }
 
         /// <summary>
@@ -167,6 +194,10 @@ namespace PepperX.Warden.Server.DataPlane
             {
                 origin.HealthCheckUrl = PepperX.Warden.Core.Constants.NodeHealthPath;
                 origin.HealthCheckIntervalMs = backend.HealthCheckIntervalMs;
+
+                // A probe timeout longer than the interval draws Switchboard's HealthCheckTimeoutExceedsInterval
+                // warning (checks of one target never overlap, so a slow probe would only delay the next one).
+                origin.HealthCheckRules.TimeoutMs = Math.Min(origin.HealthCheckRules.TimeoutMs, backend.HealthCheckIntervalMs);
             }
 
             // For a TCP origin the limit counts open connections (Switchboard's default is 10 per node).

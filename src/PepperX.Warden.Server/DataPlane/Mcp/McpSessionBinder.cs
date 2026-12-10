@@ -12,8 +12,9 @@ namespace PepperX.Warden.Server.DataPlane.Mcp
     /// <summary>
     /// Binds MCP over HTTP sessions to the principal that opened them (W10.1), in the shared <c>mcpsessions</c> table, so
     /// every Warden replica refuses a session ID presented by anyone else. A binding is made when a node answers
-    /// <c>initialize</c> with a session ID, extended while the session is used, and removed when the session ends.
-    /// Thread-safe.
+    /// <c>initialize</c> with a session ID, extended while the session is used, and removed when the session ends. When a
+    /// binding ends, lapses, or cannot be made, the embedded Switchboard's learned route for the session is forgotten
+    /// too (<see cref="ForgetRoute"/>, Switchboard 7.2 SB-3), on every replica that shares the store. Thread-safe.
     /// </summary>
     public sealed class McpSessionBinder
     {
@@ -31,6 +32,13 @@ namespace PepperX.Warden.Server.DataPlane.Mcp
         /// Lifetime of a binding without use.
         /// </summary>
         public TimeSpan Ttl { get; }
+
+        /// <summary>
+        /// Forgets the learned route (session ID to node) of a session whose binding ended, or null. Set by the server to
+        /// the embedded Switchboard's <c>LearnedAffinity.ForgetAsync</c> for the MCP endpoint. Failures are logged and
+        /// never fail the caller: an unforgotten route only expires on its own.
+        /// </summary>
+        public Func<string, CancellationToken, Task>? ForgetRoute { get; set; } = null;
 
         private const string _Header = "[McpSessionBinder] ";
         private readonly DatabaseDriverBase _Database;
@@ -102,6 +110,7 @@ namespace PepperX.Warden.Server.DataPlane.Mcp
             if (session.ExpiresUtc <= now)
             {
                 await _Database.McpSessions.DeleteAsync(mcpSessionId, token).ConfigureAwait(false);
+                await ForgetAsync(mcpSessionId, token).ConfigureAwait(false);
                 return McpSessionCheckEnum.Expired;
             }
 
@@ -130,6 +139,7 @@ namespace PepperX.Warden.Server.DataPlane.Mcp
             if (mcpSessionId.Length > MaxSessionIdLength)
             {
                 _Logging?.Warn(_Header + "the node issued a session ID longer than " + MaxSessionIdLength + " characters; it cannot be bound and will be refused");
+                await ForgetAsync(mcpSessionId, token).ConfigureAwait(false);
                 return false;
             }
 
@@ -143,7 +153,14 @@ namespace PepperX.Warden.Server.DataPlane.Mcp
             McpSession stored = await _Database.McpSessions.CreateAsync(session, token).ConfigureAwait(false);
             bool mine = String.Equals(stored.Id, session.Id, StringComparison.Ordinal)
                 || (String.Equals(stored.PrincipalId, principalId, StringComparison.Ordinal) && stored.PrincipalType == principalType && String.Equals(stored.TenantId, session.TenantId, StringComparison.Ordinal));
-            if (!mine) _Logging?.Warn(_Header + "a session ID the node issued is already bound to another principal; the binding is kept");
+            if (!mine)
+            {
+                // The session is withheld from this caller, so the route Switchboard learned from this answer must not
+                // point the other principal's session elsewhere: forget it (the owner's next request learns it again).
+                _Logging?.Warn(_Header + "a session ID the node issued is already bound to another principal; the binding is kept");
+                await ForgetAsync(mcpSessionId, token).ConfigureAwait(false);
+            }
+
             return mine;
         }
 
@@ -157,6 +174,25 @@ namespace PepperX.Warden.Server.DataPlane.Mcp
         {
             if (String.IsNullOrEmpty(mcpSessionId) || mcpSessionId.Length > MaxSessionIdLength) return;
             await _Database.McpSessions.DeleteAsync(mcpSessionId, token).ConfigureAwait(false);
+            await ForgetAsync(mcpSessionId, token).ConfigureAwait(false);
+        }
+
+        private async Task ForgetAsync(string mcpSessionId, CancellationToken token)
+        {
+            Func<string, CancellationToken, Task>? forget = ForgetRoute;
+            if (forget == null) return;
+            try
+            {
+                await forget(mcpSessionId, token).ConfigureAwait(false);
+            }
+            catch (OperationCanceledException) when (token.IsCancellationRequested)
+            {
+                throw;
+            }
+            catch (Exception e)
+            {
+                _Logging?.Debug(_Header + "the learned route of an ended session was not forgotten (it expires on its own): " + e.GetType().Name);
+            }
         }
 
         /// <summary>

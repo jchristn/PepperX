@@ -11,10 +11,12 @@ namespace PepperX.Warden.Server.Settings
     {
         /// <summary>
         /// Largest WebSocket message, in bytes, in either direction (Switchboard's <c>Hooks.WebSocketMaxMessageBytes</c>).
-        /// A larger message closes the connection with 1009. Default and maximum 64 MiB (Switchboard's ceiling; PepperX
-        /// itself accepts up to 128 MiB), minimum 1 KiB.
+        /// A larger message closes the connection with 1009. Default and maximum 128 MiB (PepperX's own
+        /// <c>Websockets.MaxMessageBytes</c>; Switchboard 7.2 inspects up to 256 MiB), minimum 1 KiB. A message being
+        /// reassembled is held in memory within <c>DataPlane.HookBufferBudgetBytes</c>; when the budget is spent the
+        /// connection closes with 1013 (try again later).
         /// </summary>
-        /// <exception cref="ArgumentOutOfRangeException">The value is outside 1 KiB to 64 MiB.</exception>
+        /// <exception cref="ArgumentOutOfRangeException">The value is outside 1 KiB to 128 MiB.</exception>
         public int MaxMessageBytes
         {
             get
@@ -23,7 +25,7 @@ namespace PepperX.Warden.Server.Settings
             }
             set
             {
-                if (value < 1024 || value > 64 * 1024 * 1024) throw new ArgumentOutOfRangeException(nameof(MaxMessageBytes), "MaxMessageBytes must be between 1 KiB and 64 MiB.");
+                if (value < 1024 || value > DataPlaneSettings.MaxInspectedBytes) throw new ArgumentOutOfRangeException(nameof(MaxMessageBytes), "MaxMessageBytes must be between 1 KiB and 128 MiB.");
                 _MaxMessageBytes = value;
             }
         }
@@ -89,7 +91,7 @@ namespace PepperX.Warden.Server.Settings
             }
         }
 
-        private int _MaxMessageBytes = 64 * 1024 * 1024;
+        private int _MaxMessageBytes = DataPlaneSettings.MaxInspectedBytes;
         private int _CloseAfterDenials = 0;
         private int _RecheckIntervalSeconds = 30;
         private int _MaxPendingRequests = 10000;

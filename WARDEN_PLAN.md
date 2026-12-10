@@ -67,7 +67,7 @@ Version numbers are not changed as part of any item ([W23](#w23-release)).
 | W7 | Container namespace: frontend and backend containers | W5, P2, SB-E3 | Done |
 | W8 | REST data plane | W4, W5, W7, P3, P5, SB-E3, SB-E4, SB-E5 | Done |
 | W9 | S3 data plane | W4, W5, W7, SB-E3, SB-E5 | In progress |
-| W10 | MCP over HTTP data plane | W8, SB-E4, SB-E5 | In progress |
+| W10 | MCP over HTTP data plane | W8, SB-E4, SB-E5 | Done |
 | W11 | WebSocket data plane | W8, SB-E7 | Done |
 | W12 | RESP data plane | W4, W5, W7, P1, P3, P4, SB-E6, SB-E8, SB-E9 | In progress |
 | W13 | MCP over TCP data plane | W10, SB-E8, SB-E9 | Done |
@@ -1163,7 +1163,7 @@ Status: Not started · Depends on: W8, SB-E4, SB-E5
 - [x] W10.3 Rewrite tool results (buffered) and `/events` server-sent events (SB-E5 `EventStream`), dropping events for
       containers the principal cannot read.
 - [x] W10.4 `tools/list` returns only the tools the principal could ever call.
-- [ ] W10.5 Learned affinity on `MCP-Session-Id` uses the shared state store so either replica routes a session to its
+- [x] W10.5 Learned affinity on `MCP-Session-Id` uses the shared state store so either replica routes a session to its
       node.
 - [x] W10.6 Tests with the MCP client in `tests/McpClientTest` and a session that moves between replicas.
 
@@ -1891,3 +1891,10 @@ Record each departure here with the item ID, the date, and the reason.
   (upstream). redis-py and ioredis pass through Warden; `redis-cli` and failover to a surviving node wait for Docker.
   W17.5 and W17.8 are written and checked locally but not yet run against the compose stack. A rate-limited
   sign-in now answers `TooManyRequests`, not `BadRequest`.
+- Switchboard 7.2.1, 2026-12-10: Warden references SwitchboardApplicationProxy 7.2.1 (the 7.2.0 package carried the
+  7.1.0 DLL). MCP session affinity is shared across replicas through Warden's shared store when shared state is on,
+  failing open to each replica's memory (W10.5). Streamed MCP replies are rewritten per event instead of 502.
+  Inspection limits reach 128 MiB, with a process-wide `DataPlane.HookBufferBudgetBytes` (default 1 GiB). Drains use
+  one deadline, drain start plus `Shutdown.DrainTimeoutMs`. SB-6 is deliberately not adopted: S3 keys with `.` or `..`
+  segments are still refused, because tenant isolation depends on the bucket segment and Warden cannot see whether
+  the node resolves dot segments.
