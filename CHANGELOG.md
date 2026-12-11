@@ -237,6 +237,14 @@ released yet; `WARDEN_PLAN.md` tracks what is left.
 
 #### PepperX server
 
+- **The RESP listener is RedisRespServer 0.4.0 again.** PepperX's own connection listener, connection type and request
+  reader (about 660 lines) are gone; the RESP port uses the package's listener, its batch-end event for one flush per
+  pipelined batch, and its request view. Commands, replies and PROXY protocol v2 are unchanged. The port now frames
+  input as Redis does in a few edge cases: a bulk or array length line may be up to 64 KiB (was 64 bytes), lengths
+  with leading zeros are refused, and a connection that sends `POST` or `Host:` is closed without a reply after
+  earlier pipelined replies go out. Measured A/B on the S1 benchmark (4 cores, Docker): faster on most point and
+  pipelined workloads (+8% to +36%, lower p99), within noise on the rest, about 4% to 12% lower on `topk-add`;
+  allocation per command unchanged. Warden's RESP proxy keeps PepperX.Core's own parser.
 - **The RESP request parser and reply reader live in PepperX.Core** (`PepperX.Core.Resp`: `RespRequestParser`,
   `RespParseStatusEnum`, `RespReplyReader`), so a library such as Warden can parse pipelined client commands and
   RESP2 and RESP3 replies without PepperX.Server. The reply reader gained `TryMeasure` and `TryRead` (incremental),
