@@ -1157,9 +1157,7 @@ namespace PepperX.Server.Api.Resp
             List<byte[]> args = new List<byte[]>(count);
             for (int i = 0; i < count; i++)
             {
-                byte[]? owned;
-                if (!request.TryTakeOwned(i, out owned) || owned == null) owned = request.ToArray(i);
-                args.Add(owned);
+                args.Add(request.TakeArgument(i));
             }
             Enqueue(e.ClientGUID, args, request.Size);
         }
