@@ -168,10 +168,7 @@ export default function ValueViewer({ container, objectKey, valueType = null, on
           <span>{t('viewer.base64')}</span>
         </label>
         {copyText ? (
-          <span className="viewer-copy">
-            <span className="muted">{t('viewer.copyEnvelope')}</span>
-            <CopyButton value={copyText} title={t('viewer.copyEnvelope')} />
-          </span>
+          <CopyButton value={copyText} title={t('viewer.copyEnvelope')} />
         ) : null}
         <button type="button" className="button-secondary" onClick={() => void load()} disabled={loading} title={t('common.refresh')}>
           <RefreshIcon size={14} />

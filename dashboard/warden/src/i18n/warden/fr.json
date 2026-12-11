@@ -13,6 +13,7 @@
     "noTenant": "Tous les locataires",
     "server": "Serveur",
     "copyServer": "Copier l'URL du serveur",
+    "copyPrincipalId": "Copier l'ID du principal",
     "theme": "Basculer entre le thème clair et le thème sombre",
     "repository": "Dépôt du code source",
     "logout": "Se déconnecter",
@@ -157,7 +158,6 @@
     "forbiddenTitle": "Non autorisé",
     "forbidden": "Votre rôle ne permet pas cette action.",
     "failed": "La requête a échoué.",
-    "requestId": "ID de requête {{id}}",
     "chooseTenantTitle": "Choisissez un locataire",
     "chooseTenantMessage": "Cette page affiche les enregistrements d'un locataire. Choisissez un locataire dans la barre supérieure ou sur la page Locataires.",
     "protected": "Cet enregistrement est protégé et ne peut pas être modifié."

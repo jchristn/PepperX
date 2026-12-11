@@ -84,9 +84,15 @@ export default function ServerInfoView() {
             <dt>{t('warden.fields.principalType')}</dt>
             <dd>{enumLabel(t, 'principalType', whoami?.principalType)}</dd>
             <dt>{t('warden.fields.principal')}</dt>
-            <dd>{whoami?.email || <CopyableId value={whoami?.principalId} />}</dd>
+            <dd>
+              {whoami?.email ? <span>{whoami.email} </span> : null}
+              {whoami?.principalId ? <CopyableId value={whoami.principalId} /> : whoami?.email ? null : none}
+            </dd>
             <dt>{t('warden.fields.tenant')}</dt>
-            <dd>{whoami?.tenantName || whoami?.tenantId || none}</dd>
+            <dd>
+              {whoami?.tenantName ? <span>{whoami.tenantName} </span> : null}
+              {whoami?.tenantId ? <CopyableId value={whoami.tenantId} /> : whoami?.tenantName ? null : none}
+            </dd>
             <dt>{t('warden.fields.scheme')}</dt>
             <dd>{enumLabel(t, 'authScheme', whoami?.scheme)}</dd>
             <dt>{t('warden.server.sessionId')}</dt>

@@ -52,7 +52,8 @@ export default function WardenTopbar() {
 
         <span className="warden-chip warden-principal" title={whoami?.principalId || ''}>
           <span className="warden-chip-label">{t(`warden.enum.principalType.${(whoami?.principalType || 'user').replace(/^./, (c) => c.toLowerCase())}`)}</span>
-          <span className="warden-chip-value">{principal}</span>
+          <span className={`warden-chip-value${whoami?.email ? '' : ' mono'}`}>{principal}</span>
+          {whoami?.principalId ? <CopyButton value={whoami.principalId} title={t('warden.shell.copyPrincipalId')} size={12} /> : null}
         </span>
 
         <RoleBadge badge={badge} />

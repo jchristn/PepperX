@@ -9,6 +9,7 @@ import React from 'react';
 import { Link } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 
+import { CopyableId } from '@components/CopyButton.jsx';
 import EmptyState from '@components/EmptyState.jsx';
 import { AlertIcon, InfoIcon } from '@components/Icons.jsx';
 import { pathFor } from '../navigation.js';
@@ -43,7 +44,12 @@ export function FailureState({ error, onRetry = null }) {
       <AlertIcon size={16} />
       <span>
         {message}
-        {error?.requestId ? <span className="muted"> {t('warden.states.requestId', { id: error.requestId })}</span> : null}
+        {error?.requestId ? (
+          <span className="muted">
+            {' '}
+            {t('warden.fields.requestId')} <CopyableId value={error.requestId} />
+          </span>
+        ) : null}
       </span>
       {onRetry ? (
         <button type="button" className="button-secondary button-small" onClick={onRetry}>

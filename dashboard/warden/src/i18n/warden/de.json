@@ -13,6 +13,7 @@
     "noTenant": "Alle Mandanten",
     "server": "Server",
     "copyServer": "Server-URL kopieren",
+    "copyPrincipalId": "Prinzipal-ID kopieren",
     "theme": "Zwischen hellem und dunklem Design wechseln",
     "repository": "Quellcode-Repository",
     "logout": "Abmelden",
@@ -157,7 +158,6 @@
     "forbiddenTitle": "Nicht erlaubt",
     "forbidden": "Ihre Rolle erlaubt dies nicht.",
     "failed": "Die Anfrage ist fehlgeschlagen.",
-    "requestId": "Anfrage-ID {{id}}",
     "chooseTenantTitle": "Mandant auswählen",
     "chooseTenantMessage": "Diese Seite zeigt die Datensätze eines Mandanten. Wählen Sie einen Mandanten in der oberen Leiste oder auf der Seite Mandanten.",
     "protected": "Dieser Datensatz ist geschützt und kann nicht geändert werden."

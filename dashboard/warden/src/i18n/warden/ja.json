@@ -13,6 +13,7 @@
     "noTenant": "すべてのテナント",
     "server": "サーバー",
     "copyServer": "サーバー URL をコピー",
+    "copyPrincipalId": "プリンシパル ID をコピー",
     "theme": "ライトテーマとダークテーマを切り替える",
     "repository": "ソースコードリポジトリ",
     "logout": "サインアウト",
@@ -157,7 +158,6 @@
     "forbiddenTitle": "許可されていません",
     "forbidden": "お使いのロールではこの操作は許可されていません。",
     "failed": "リクエストが失敗しました。",
-    "requestId": "リクエスト ID {{id}}",
     "chooseTenantTitle": "テナントを選択してください",
     "chooseTenantMessage": "このページには 1 つのテナントのレコードが表示されます。上部のバー、または「テナント」ページでテナントを選択してください。",
     "protected": "このレコードは保護されているため、変更できません。"

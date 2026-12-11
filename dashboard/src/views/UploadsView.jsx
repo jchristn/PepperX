@@ -107,11 +107,7 @@ export default function UploadsView() {
     {
       key: 'uploadId',
       label: t('multipart.uploadId'),
-      render: (item) => (
-        <span className="mono" title={item.UploadId}>
-          {item.UploadId}
-        </span>
-      ),
+      render: (item) => <CopyableId value={item.UploadId} />,
     },
     {
       key: 'initiatedUtc',

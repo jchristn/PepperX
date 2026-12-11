@@ -174,8 +174,14 @@ function FieldControl({ field, value, onChange, error, disabled }) {
 }
 
 /** A record's value as display text, for the view mode. */
+/** Fields holding an identifier (`tenantId`, `userId`, `accessKey`, ...): shown with the copy control. */
+function isIdField(field) {
+  return field.type !== 'password' && field.type !== 'select' && !field.enumFamily && (/(^id|Id|Guid)$/.test(field.name) || field.name === 'accessKey');
+}
+
 function displayValue(t, formatters, field, value) {
   if (value === null || value === undefined || value === '') return t('warden.common.none');
+  if (isIdField(field) && (typeof value === 'string' || typeof value === 'number')) return <CopyableId value={value} />;
   if (field.type === 'checkbox' || typeof value === 'boolean') return value ? t('warden.common.yes') : t('warden.common.no');
   if (field.type === 'multiselect' || Array.isArray(value)) {
     const list = (value || []).map((entry) => (field.enumFamily ? enumLabel(t, field.enumFamily, entry) : String(entry)));
@@ -257,7 +263,7 @@ export default function RecordModal({ open, mode, record, fields, title, onClose
             {shown.map((field) => (
               <React.Fragment key={field.name}>
                 <dt>{t(field.labelKey)}</dt>
-                <dd className={field.mono ? 'mono break-all' : undefined}>{displayValue(t, formatters, field, record?.[field.name])}</dd>
+                <dd className={field.mono && !isIdField(field) ? 'mono break-all' : undefined}>{displayValue(t, formatters, field, record?.[field.name])}</dd>
               </React.Fragment>
             ))}
             <dt>{t('warden.fields.created')}</dt>

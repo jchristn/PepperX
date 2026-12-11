@@ -12,6 +12,7 @@ import { useTranslation } from 'react-i18next';
 import { useApp } from '@context/AppContext.jsx';
 import useFormatters from '@hooks/useFormatters.js';
 import { decodeGeohashScore, isHyperLogLog, looksLikeGeo } from '@utils/valueTypes.js';
+import CopyButton, { CopyableId } from '../CopyButton.jsx';
 import DataTable from '../DataTable.jsx';
 import { ExpiryValue } from '../ObjectModals.jsx';
 import { MISSING_VALUE } from '../../i18n/formatters.js';
@@ -156,7 +157,7 @@ export function StreamViewer({ envelope, show }) {
     <>
       {envelope.LastId ? (
         <p className="field-hint">
-          {t('viewer.lastId')}: <code>{envelope.LastId}</code>
+          {t('viewer.lastId')}: <CopyableId value={envelope.LastId} />
         </p>
       ) : null}
       <DataTable
@@ -167,9 +168,10 @@ export function StreamViewer({ envelope, show }) {
             render: (item) => {
               const formatted = formatters.streamId(item.Id);
               return (
-                <span>
+                <span className="copyable-id">
                   <code>{formatted.id}</code>
                   {formatted.time ? <span className="muted stream-time"> {formatted.time}</span> : null}
+                  <CopyButton value={item.Id} />
                 </span>
               );
             },
@@ -204,7 +206,7 @@ export function StreamViewer({ envelope, show }) {
       <DataTable
         columns={[
           { key: 'Name', label: t('common.name'), render: (item) => <strong>{item.Name}</strong> },
-          { key: 'LastDeliveredId', label: t('viewer.lastDelivered'), render: (item) => <code>{item.LastDeliveredId}</code> },
+          { key: 'LastDeliveredId', label: t('viewer.lastDelivered'), render: (item) => <CopyableId value={item.LastDeliveredId} /> },
           { key: 'EntriesRead', label: t('viewer.entriesRead'), align: 'right', render: (item) => formatters.number(item.EntriesRead) },
           { key: 'Pending', label: t('viewer.pending'), align: 'right', render: (item) => formatters.number(item.Pending) },
           {

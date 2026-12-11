@@ -13,6 +13,7 @@
     "noTenant": "所有租户",
     "server": "服务器",
     "copyServer": "复制服务器 URL",
+    "copyPrincipalId": "复制主体 ID",
     "theme": "在浅色和深色主题之间切换",
     "repository": "源代码仓库",
     "logout": "退出登录",
@@ -157,7 +158,6 @@
     "forbiddenTitle": "不允许",
     "forbidden": "你的角色不允许执行此操作。",
     "failed": "请求失败。",
-    "requestId": "请求 ID {{id}}",
     "chooseTenantTitle": "选择租户",
     "chooseTenantMessage": "此页面显示单个租户的记录。请在顶部栏或租户页面中选择一个租户。",
     "protected": "此记录受保护，无法更改。"

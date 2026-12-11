@@ -8,6 +8,7 @@
 import React, { useState } from 'react';
 import { useTranslation } from 'react-i18next';
 
+import { CopyableId } from '@components/CopyButton.jsx';
 import DataTable from '@components/DataTable.jsx';
 import Modal from '@components/Modal.jsx';
 import useFormatters from '@hooks/useFormatters.js';
@@ -60,7 +61,9 @@ function Counts({ result, fields }) {
       {result?.auditRecordId ? (
         <>
           <dt>{t('warden.nuke.auditRecord')}</dt>
-          <dd className="mono break-all">{result.auditRecordId}</dd>
+          <dd>
+            <CopyableId value={result.auditRecordId} />
+          </dd>
         </>
       ) : null}
     </dl>

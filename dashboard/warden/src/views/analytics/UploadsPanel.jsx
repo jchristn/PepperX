@@ -8,6 +8,7 @@ import { Link } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 
 import useFormatters from '@hooks/useFormatters.js';
+import { CopyableId } from '@components/CopyButton.jsx';
 import DataTable from '@components/DataTable.jsx';
 import ChartFrame from '@components/analytics/ChartFrame.jsx';
 import MultiLineChart from '@components/analytics/MultiLineChart.jsx';
@@ -125,7 +126,7 @@ export default function UploadsPanel() {
               ),
             },
             { key: 'Key', label: t('analytics.columns.key'), render: (row) => <KeyLabel value={row.Key} base64={row.KeyBase64} /> },
-            { key: 'UploadId', label: t('analytics.columns.uploadId'), render: (row) => <span className="mono">{row.UploadId}</span> },
+            { key: 'UploadId', label: t('analytics.columns.uploadId'), render: (row) => <CopyableId value={row.UploadId} /> },
             { key: 'InitiatedUtc', label: t('analytics.columns.initiated'), render: (row) => formatters.relative(row.InitiatedUtc) },
             { key: 'ExpiresUtc', label: t('analytics.columns.expires'), render: (row) => formatters.dateTimeShort(row.ExpiresUtc) },
             { key: 'PartCount', label: t('analytics.columns.parts'), align: 'right', render: (row) => formatters.number(row.PartCount) },

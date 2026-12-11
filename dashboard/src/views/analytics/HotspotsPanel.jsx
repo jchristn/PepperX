@@ -9,6 +9,7 @@ import { Link } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 
 import useFormatters from '@hooks/useFormatters.js';
+import { CopyableId } from '@components/CopyButton.jsx';
 import DataTable from '@components/DataTable.jsx';
 import EmptyState from '@components/EmptyState.jsx';
 import { Badge, StatusBadge } from '@components/Badges.jsx';
@@ -139,7 +140,7 @@ export default function HotspotsPanel() {
             { key: 'TotalMs', label: t('analytics.metrics.totalShort'), unit: 'ms', align: 'right', render: (row) => formatters.latency(row.TotalMs) },
             { key: 'BytesIn', label: t('analytics.metrics.bytesIn'), unit: 'bytes', align: 'right', render: (row) => formatters.bytes(row.BytesIn) },
             { key: 'BytesOut', label: t('analytics.metrics.bytesOut'), unit: 'bytes', align: 'right', render: (row) => formatters.bytes(row.BytesOut) },
-            ...(mode === 'Durable' ? [{ key: 'NodeId', label: t('analytics.columns.node'), render: (row) => <span className="mono">{row.NodeId}</span> }] : []),
+            ...(mode === 'Durable' ? [{ key: 'NodeId', label: t('analytics.columns.node'), render: (row) => <CopyableId value={row.NodeId} /> }] : []),
             { key: 'Client', label: t('analytics.columns.client'), render: (row) => row.Client ?? '\u2014' },
           ]}
           items={slow.data?.Entries ?? []}

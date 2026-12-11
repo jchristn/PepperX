@@ -9,6 +9,7 @@ import { useSearchParams } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 
 import { Badge } from '@components/Badges.jsx';
+import { CopyableId } from '@components/CopyButton.jsx';
 import DataTable from '@components/DataTable.jsx';
 import EmptyState, { LoadingState } from '@components/EmptyState.jsx';
 import Modal from '@components/Modal.jsx';
@@ -182,7 +183,18 @@ function GrantTable({ permissions }) {
     },
     { key: 'resourceTypes', label: t('warden.fields.resourceTypes'), render: (item) => enumList(t, formatters, 'resourceType', item.resourceTypes) },
     { key: 'operationTypes', label: t('warden.fields.operationTypes'), render: (item) => enumList(t, formatters, 'operationType', item.operationTypes) },
-    { key: 'scope', label: t('warden.fields.scope'), render: (item) => (item.resourceId ? `${enumLabel(t, 'scope', item.scope)}: ${item.resourceId}` : enumLabel(t, 'scope', item.scope)) },
+    {
+      key: 'scope',
+      label: t('warden.fields.scope'),
+      render: (item) =>
+        item.resourceId ? (
+          <span>
+            {enumLabel(t, 'scope', item.scope)}: <CopyableId value={item.resourceId} />
+          </span>
+        ) : (
+          enumLabel(t, 'scope', item.scope)
+        ),
+    },
     { key: 'role', label: t('warden.fields.role'), render: (item) => item.role || t('warden.pages.effectivePermissions.direct') },
   ];
   return <DataTable columns={columns} items={permissions || []} rowId={(item) => `${item.name}-${item.role}-${item.resourceId}`} emptyMessage={t('warden.pages.effectivePermissions.none')} />;

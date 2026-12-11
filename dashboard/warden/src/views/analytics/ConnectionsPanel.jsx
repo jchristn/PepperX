@@ -8,6 +8,7 @@ import React from 'react';
 import { useTranslation } from 'react-i18next';
 
 import useFormatters from '@hooks/useFormatters.js';
+import { CopyableId } from '@components/CopyButton.jsx';
 import DataTable from '@components/DataTable.jsx';
 import ChartFrame from '@components/analytics/ChartFrame.jsx';
 import MultiLineChart from '@components/analytics/MultiLineChart.jsx';
@@ -124,7 +125,7 @@ export default function ConnectionsPanel() {
           <DataTable
             columns={[
               { key: 'Protocol', label: t('analytics.columns.protocol'), render: (row) => protocolLabel(row.Protocol) },
-              ...(mode === 'Durable' ? [{ key: 'NodeId', label: t('analytics.columns.node'), render: (row) => <span className="mono">{row.NodeId}</span> }] : []),
+              ...(mode === 'Durable' ? [{ key: 'NodeId', label: t('analytics.columns.node'), render: (row) => <CopyableId value={row.NodeId} /> }] : []),
               { key: 'Current', label: t('analytics.columns.current'), align: 'right', render: (row) => formatters.number(row.Current) },
               { key: 'PeakLastHour', label: t('analytics.columns.peakLastHour'), align: 'right', render: (row) => formatters.number(row.PeakLastHour) },
             ]}

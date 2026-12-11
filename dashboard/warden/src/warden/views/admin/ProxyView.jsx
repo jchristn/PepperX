@@ -17,6 +17,7 @@ import { useTranslation } from 'react-i18next';
 
 import { Badge } from '@components/Badges.jsx';
 import ConfirmModal from '@components/ConfirmModal.jsx';
+import { CopyableId } from '@components/CopyButton.jsx';
 import DataTable from '@components/DataTable.jsx';
 import { LoadingState } from '@components/EmptyState.jsx';
 import { InfoIcon, RefreshIcon } from '@components/Icons.jsx';
@@ -134,7 +135,7 @@ export default function ProxyView() {
       label: t('warden.fields.node'),
       render: (node) => (
         <span className="warden-stack-cell warden-node-cell">
-          <span className="mono">{`${nodeKey(node)}${node.port ? `:${node.port}` : ''}`}</span>
+          <CopyableId value={`${nodeKey(node)}${node.port ? `:${node.port}` : ''}`} />
           <span className="row warden-nowrap">
             <button
               type="button"
@@ -202,7 +203,7 @@ export default function ProxyView() {
       label: t('warden.fields.instance'),
       render: (instance) => (
         <span className="row warden-nowrap">
-          <span className="mono">{instance.id}</span>
+          <CopyableId value={instance.id} />
           {reporter && instance.id === reporter ? (
             <Badge tone="info" title={t('warden.pages.proxy.selfHelp')}>
               {t('warden.pages.proxy.self')}
@@ -257,12 +258,21 @@ export default function ProxyView() {
     {
       key: 'leases',
       label: t('warden.pages.proxy.columns.leases'),
-      render: (instance) => (instance.leases?.length ? <span className="mono">{formatters.list(instance.leases, 'unit')}</span> : <span className="muted">{t('warden.common.none')}</span>),
+      render: (instance) =>
+        instance.leases?.length ? (
+          <span className="chip-list">
+            {instance.leases.map((lease) => (
+              <CopyableId key={lease} value={lease} />
+            ))}
+          </span>
+        ) : (
+          <span className="muted">{t('warden.common.none')}</span>
+        ),
     },
   ];
 
   const surfaceColumns = [
-    { key: 'instance', label: t('warden.fields.instance'), cellClass: 'mono', render: (surface) => surface.instance },
+    { key: 'instance', label: t('warden.fields.instance'), cellClass: 'mono', render: (surface) => <CopyableId value={surface.instance} /> },
     { key: 'port', label: t('warden.pages.proxy.columns.port'), cellClass: 'mono', render: (surface) => surface.port },
     {
       key: 'healthy',

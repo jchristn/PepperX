@@ -71,6 +71,14 @@ const active = (ctx) => ({
   render: (item) => (item.active === false ? <Badge tone="neutral">{ctx.t('warden.common.inactive')}</Badge> : <Badge tone="success">{ctx.t('warden.common.active')}</Badge>),
 });
 const mono = (ctx, key, labelKey, extra = {}) => ({ key, label: ctx.t(labelKey), cellClass: 'mono', render: (item) => item[key] || ctx.t('warden.common.none'), ...extra });
+/** An identifier column: monospaced, with the copy control. */
+const idColumn = (ctx, key, labelKey, extra = {}) => ({
+  key,
+  label: ctx.t(labelKey),
+  cellClass: 'mono',
+  render: (item) => (item[key] ? <CopyableId value={item[key]} /> : ctx.t('warden.common.none')),
+  ...extra,
+});
 const activeField = { name: 'active', labelKey: 'warden.fields.active', type: 'checkbox', defaultValue: true };
 
 /** Open the page that answers "what can this principal do?" for one record. */
@@ -340,7 +348,7 @@ export const credentialsConfig = {
     { key: 'name', label: ctx.t('warden.fields.name'), pinned: true, render: (item) => <strong>{item.name}</strong> },
     { key: 'accessKey', label: ctx.t('warden.fields.accessKey'), cellClass: 'mono', render: (item) => <CopyableId value={item.accessKey} /> },
     { key: 'authMode', label: ctx.t('warden.fields.authMode'), render: (item) => enumLabel(ctx.t, 'authMode', item.authMode) },
-    mono(ctx, 'userId', 'warden.fields.owner'),
+    idColumn(ctx, 'userId', 'warden.fields.owner'),
     {
       key: 'lastUsedUtc',
       label: ctx.t('warden.fields.lastUsed'),
@@ -468,8 +476,8 @@ export const findingsConfig = {
     },
     { key: 'name', label: ctx.t('warden.fields.name'), render: (item) => item.name || ctx.t('warden.common.none') },
     mono(ctx, 'backendName', 'warden.fields.backendName'),
-    mono(ctx, 'tenantId', 'warden.fields.tenant'),
-    mono(ctx, 'containerId', 'warden.fields.container', { defaultHidden: true }),
+    idColumn(ctx, 'tenantId', 'warden.fields.tenant'),
+    idColumn(ctx, 'containerId', 'warden.fields.container', { defaultHidden: true }),
     {
       key: 'detectedUtc',
       label: ctx.t('warden.fields.detected'),
@@ -600,8 +608,8 @@ export const rolePermissionsConfig = {
   editable: () => false,
   duplicable: false,
   columns: (ctx) => [
-    mono(ctx, 'roleId', 'warden.fields.role', { pinned: true }),
-    mono(ctx, 'permissionId', 'warden.fields.permission'),
+    idColumn(ctx, 'roleId', 'warden.fields.role', { pinned: true }),
+    idColumn(ctx, 'permissionId', 'warden.fields.permission'),
     id(ctx),
     created(ctx),
   ],
@@ -613,13 +621,13 @@ export const rolePermissionsConfig = {
 
 const scopeColumns = (ctx) => [
   { key: 'resourceScope', label: ctx.t('warden.fields.scope'), render: (item) => enumLabel(ctx.t, 'scope', item.resourceScope) },
-  mono(ctx, 'resourceId', 'warden.fields.resource'),
+  idColumn(ctx, 'resourceId', 'warden.fields.resource'),
 ];
 const scopeFields = [
   { name: 'resourceScope', labelKey: 'warden.fields.scope', type: 'select', required: true, enumFamily: 'scope', options: options(SCOPES) },
   { name: 'resourceId', labelKey: 'warden.fields.resource', type: 'text', mono: true, helpKey: 'warden.help.resourceId' },
 ];
-const roleColumn = (ctx) => ({ key: 'role', label: ctx.t('warden.fields.role'), render: (item) => item.roleName || <span className="mono">{item.roleId}</span> });
+const roleColumn = (ctx) => ({ key: 'role', label: ctx.t('warden.fields.role'), render: (item) => item.roleName || <CopyableId value={item.roleId} /> });
 const roleFields = [
   { name: 'roleId', labelKey: 'warden.fields.role', type: 'text', mono: true, helpKey: 'warden.help.roleIdOrName' },
   { name: 'roleName', labelKey: 'warden.fields.roleName', type: 'text' },
@@ -632,7 +640,7 @@ export const userRoleAssignmentsConfig = {
   routeLabel: '/v1.0/tenants/{tenantGuid}/userroleassignments',
   titleOf: (item) => item?.id,
   defaults: { resourceScope: 'Tenant', inheritsToChildren: true },
-  columns: (ctx) => [mono(ctx, 'userId', 'warden.fields.user', { pinned: true }), roleColumn(ctx), ...scopeColumns(ctx), id(ctx), created(ctx)],
+  columns: (ctx) => [idColumn(ctx, 'userId', 'warden.fields.user', { pinned: true }), roleColumn(ctx), ...scopeColumns(ctx), id(ctx), created(ctx)],
   fields: [
     { name: 'userId', labelKey: 'warden.fields.user', type: 'text', required: true, mono: true },
     ...roleFields,
@@ -649,7 +657,7 @@ export const userRoleMapsConfig = {
   titleOf: (item) => item?.id,
   editable: () => false,
   duplicable: false,
-  columns: (ctx) => [mono(ctx, 'userId', 'warden.fields.user', { pinned: true }), mono(ctx, 'roleId', 'warden.fields.role'), id(ctx), created(ctx)],
+  columns: (ctx) => [idColumn(ctx, 'userId', 'warden.fields.user', { pinned: true }), idColumn(ctx, 'roleId', 'warden.fields.role'), id(ctx), created(ctx)],
   fields: [
     { name: 'userId', labelKey: 'warden.fields.user', type: 'text', required: true, mono: true },
     { name: 'roleId', labelKey: 'warden.fields.role', type: 'text', required: true, mono: true },
@@ -663,7 +671,7 @@ export const credentialScopeAssignmentsConfig = {
   routeLabel: '/v1.0/tenants/{tenantGuid}/credentialscopeassignments',
   titleOf: (item) => item?.id,
   defaults: { resourceScope: 'Tenant' },
-  columns: (ctx) => [mono(ctx, 'credentialId', 'warden.fields.credential', { pinned: true }), roleColumn(ctx), ...scopeColumns(ctx), id(ctx), created(ctx)],
+  columns: (ctx) => [idColumn(ctx, 'credentialId', 'warden.fields.credential', { pinned: true }), roleColumn(ctx), ...scopeColumns(ctx), id(ctx), created(ctx)],
   fields: [{ name: 'credentialId', labelKey: 'warden.fields.credential', type: 'text', required: true, mono: true }, ...roleFields, ...scopeFields],
 };
 
@@ -685,7 +693,7 @@ export const sessionsConfig = {
   bulkConfirmKey: 'warden.bulk.revokeConfirm',
   bulkDoneKey: 'warden.bulk.revokedCount',
   columns: (ctx) => [
-    { key: 'principal', label: ctx.t('warden.fields.principal'), pinned: true, render: (item) => <span className="mono">{item.userId || item.credentialId || item.administratorId}</span> },
+    { key: 'principal', label: ctx.t('warden.fields.principal'), pinned: true, render: (item) => <CopyableId value={item.userId || item.credentialId || item.administratorId} /> },
     { key: 'principalType', label: ctx.t('warden.fields.principalType'), render: (item) => enumLabel(ctx.t, 'principalType', item.principalType) },
     { key: 'authScheme', label: ctx.t('warden.fields.scheme'), render: (item) => enumLabel(ctx.t, 'authScheme', item.authScheme) },
     mono(ctx, 'sourceIp', 'warden.fields.sourceIp'),
@@ -734,7 +742,7 @@ export function auditConfig(allTenants) {
         render: (item) => <span title={ctx.formatters.dateTime(item.createdUtc)}>{ctx.formatters.relative(item.createdUtc)}</span>,
       },
       { key: 'eventType', label: ctx.t('warden.fields.event'), render: (item) => enumLabel(ctx.t, 'auditEvent', item.eventType) },
-      { key: 'principalId', label: ctx.t('warden.fields.principal'), cellClass: 'mono', render: (item) => item.principalId || ctx.t('warden.common.none') },
+      idColumn(ctx, 'principalId', 'warden.fields.principal'),
       {
         key: 'outcome',
         label: ctx.t('warden.fields.outcome'),
@@ -742,7 +750,7 @@ export function auditConfig(allTenants) {
           item.authorizationResult ? enumLabel(ctx.t, 'authorizationResult', item.authorizationResult) : item.authenticationResult ? enumLabel(ctx.t, 'authenticationResult', item.authenticationResult) : ctx.t('warden.common.none'),
       },
       { key: 'urlPath', label: ctx.t('warden.fields.path'), cellClass: 'mono', render: (item) => (item.httpMethod ? `${item.httpMethod} ${item.urlPath || ''}` : item.urlPath || ctx.t('warden.common.none')) },
-      mono(ctx, 'tenantId', 'warden.fields.tenant', { defaultHidden: !allTenants }),
+      idColumn(ctx, 'tenantId', 'warden.fields.tenant', { defaultHidden: !allTenants }),
       mono(ctx, 'sourceIp', 'warden.fields.sourceIp', { defaultHidden: true }),
       { key: 'denialReason', label: ctx.t('warden.fields.reason'), defaultHidden: true, render: (item) => item.denialReason || item.bypassReason || ctx.t('warden.common.none') },
     ],

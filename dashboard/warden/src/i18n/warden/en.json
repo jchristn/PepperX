@@ -13,6 +13,7 @@
     "noTenant": "All tenants",
     "server": "Server",
     "copyServer": "Copy server URL",
+    "copyPrincipalId": "Copy principal ID",
     "theme": "Switch between light and dark theme",
     "repository": "Source code repository",
     "logout": "Sign out",
@@ -157,7 +158,6 @@
     "forbiddenTitle": "Not allowed",
     "forbidden": "Your role does not allow this.",
     "failed": "The request failed.",
-    "requestId": "Request ID {{id}}",
     "chooseTenantTitle": "Choose a tenant",
     "chooseTenantMessage": "This page shows one tenant's records. Pick a tenant in the top bar, or from the Tenants page.",
     "protected": "This record is protected and cannot be changed."

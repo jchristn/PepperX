@@ -13,6 +13,7 @@
     "noTenant": "Todos los inquilinos",
     "server": "Servidor",
     "copyServer": "Copiar URL del servidor",
+    "copyPrincipalId": "Copiar ID de la entidad",
     "theme": "Cambiar entre tema claro y oscuro",
     "repository": "Repositorio de código fuente",
     "logout": "Cerrar sesión",
@@ -157,7 +158,6 @@
     "forbiddenTitle": "No permitido",
     "forbidden": "Tu rol no permite esta acción.",
     "failed": "La solicitud falló.",
-    "requestId": "ID de solicitud {{id}}",
     "chooseTenantTitle": "Elige un inquilino",
     "chooseTenantMessage": "Esta página muestra los registros de un inquilino. Elige un inquilino en la barra superior o en la página Inquilinos.",
     "protected": "Este registro está protegido y no se puede modificar."

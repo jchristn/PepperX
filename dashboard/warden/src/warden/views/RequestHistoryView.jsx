@@ -89,9 +89,12 @@ export function RequestInspector({ entry, onClose }) {
             </>
           )}
           <dt>{t('warden.fields.principal')}</dt>
-          <dd>{entry.principalName || entry.userId || t('warden.common.none')}</dd>
+          <dd>
+            {entry.principalName ? <span>{entry.principalName} </span> : null}
+            {entry.userId ? <CopyableId value={entry.userId} /> : entry.principalName ? null : t('warden.common.none')}
+          </dd>
           <dt>{t('warden.fields.tenant')}</dt>
-          <dd className="mono">{entry.tenantId || t('warden.common.none')}</dd>
+          <dd>{entry.tenantId ? <CopyableId value={entry.tenantId} /> : t('warden.common.none')}</dd>
           <dt>{t('warden.fields.sourceIp')}</dt>
           <dd className="mono">{entry.sourceIp || t('warden.common.none')}</dd>
           <dt>{t('warden.fields.created')}</dt>
@@ -227,7 +230,7 @@ export default function RequestHistoryView() {
     { key: 'statusCode', label: t('warden.fields.status'), render: (item) => <StatusBadge status={item.statusCode} /> },
     { key: 'durationMs', label: t('warden.fields.duration'), align: 'right', render: (item) => (isConnectionEntry(item) ? formatters.duration(item.durationMs) : formatters.latency(item.durationMs)) },
     { key: 'protocol', label: t('warden.fields.protocol'), render: (item) => enumLabel(t, 'protocol', item.protocol) },
-    { key: 'principal', label: t('warden.fields.principal'), render: (item) => item.principalName || item.userId || t('warden.common.none') },
+    { key: 'principal', label: t('warden.fields.principal'), render: (item) => item.principalName || (item.userId ? <CopyableId value={item.userId} /> : t('warden.common.none')) },
     {
       key: '__actions',
       label: <span className="visually-hidden">{t('warden.table.actions')}</span>,
