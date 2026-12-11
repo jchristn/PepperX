@@ -908,7 +908,9 @@
 
 /* Copy ------------------------------------------------------------------- */
 
+/* Icon only. After a copy it shows a check in the success color (both themes define --color-success). */
 .copy-button {
+  flex: 0 0 auto;
   min-height: 22px;
   min-width: 22px;
   padding: 0;
@@ -919,7 +921,9 @@
   color: var(--color-text);
 }
 
-.copy-button.is-copied {
+.copy-button.is-copied,
+.copy-button.is-copied:hover,
+.copy-button.is-copied:focus-visible {
   color: var(--color-success);
 }
 
@@ -927,6 +931,22 @@
   display: inline-flex;
   align-items: center;
   gap: var(--spacing-xs);
+  max-width: 100%;
+  vertical-align: middle;
+}
+
+/* A block of text (headers, a curl command) with the copy button in its top corner. */
+.copy-block {
+  position: relative;
+}
+
+.copy-block > .copy-button {
+  position: absolute;
+  top: var(--spacing-xs);
+  inset-inline-end: var(--spacing-xs);
+  background-color: var(--color-surface);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-sm);
 }
 
 /*
