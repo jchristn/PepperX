@@ -14,7 +14,8 @@ import useFormatters from '@hooks/useFormatters.js';
 import ConfirmModal from '@components/ConfirmModal.jsx';
 import PageHeader, { Card } from '@components/PageHeader.jsx';
 import CopyButton from '@components/CopyButton.jsx';
-import BodyViewer, { formatBody } from '@components/BodyViewer.jsx';
+import { formatBody } from '@components/BodyViewer.jsx';
+import ResponseTabs from '@components/ResponseTabs.jsx';
 import { LoadingState } from '@components/EmptyState.jsx';
 import { Field } from '@components/FilterBar.jsx';
 import { MethodBadge, StatusBadge } from '@components/Badges.jsx';
@@ -92,7 +93,6 @@ export default function ApiExplorerView() {
   const [result, setResult] = useState(null);
   const [running, setRunning] = useState(false);
   const [confirmOpen, setConfirmOpen] = useState(false);
-  const [responseTab, setResponseTab] = useState('body');
 
   const [auth, setAuth] = useState(() => loadAuth());
   const [containers, setContainers] = useState([]);
@@ -145,7 +145,6 @@ export default function ApiExplorerView() {
     setQueryValues({});
     setBodyText(exampleBody(operation));
     setResult(null);
-    setResponseTab('body');
     // Refreshed on every selection, so a container created a moment ago is in the dropdown.
     if (operation?.path.includes('{container}')) loadContainers();
   }, [loadContainers]);
@@ -183,17 +182,17 @@ export default function ApiExplorerView() {
 
       const text = await response.text();
       setResult({
+        id: performance.now(),
         status: response.status,
         durationMs: performance.now() - started,
         headers: Object.fromEntries(response.headers.entries()),
         body: text,
       });
     } catch (caught) {
-      setResult({ status: 0, durationMs: performance.now() - started, headers: {}, body: caught.message });
+      setResult({ id: performance.now(), status: 0, durationMs: performance.now() - started, headers: {}, body: caught.message });
     } finally {
+      // Each response gets a new `id`, so the response tabs open on Body again.
       setRunning(false);
-      // Land on the Body tab for each new response; it is what a caller looks at first.
-      setResponseTab('body');
     }
   };
 
@@ -237,90 +236,6 @@ export default function ApiExplorerView() {
             ))}
           </select>
         </div>
-      </Card>
-
-      <Card
-        title={t('explorer.auth.title')}
-        help={t('explorer.auth.help')}
-        actions={isAuthActive(auth) ? <span className="badge badge-success">{t('explorer.auth.active')}</span> : null}
-      >
-        <div className="explorer-auth">
-          <Field id="explorer-auth-type" label={t('explorer.auth.type')}>
-            <select id="explorer-auth-type" value={auth.type} onChange={(event) => updateAuth({ type: event.target.value })}>
-              <option value="none">{t('explorer.auth.none')}</option>
-              <option value="bearer">{t('explorer.auth.bearer')}</option>
-              <option value="basic">{t('explorer.auth.basic')}</option>
-              <option value="apiKeyHeader">{t('explorer.auth.apiKeyHeader')}</option>
-              <option value="apiKeyQuery">{t('explorer.auth.apiKeyQuery')}</option>
-            </select>
-          </Field>
-
-          {auth.type === 'bearer' ? (
-            <Field id="explorer-auth-token" label={t('explorer.auth.token')}>
-              <input
-                id="explorer-auth-token"
-                type="password"
-                autoComplete="off"
-                spellCheck={false}
-                value={auth.token}
-                onChange={(event) => updateAuth({ token: event.target.value })}
-              />
-            </Field>
-          ) : null}
-
-          {auth.type === 'basic' ? (
-            <>
-              <Field id="explorer-auth-username" label={t('explorer.auth.username')}>
-                <input
-                  id="explorer-auth-username"
-                  type="text"
-                  autoComplete="off"
-                  spellCheck={false}
-                  value={auth.username}
-                  onChange={(event) => updateAuth({ username: event.target.value })}
-                />
-              </Field>
-              <Field id="explorer-auth-password" label={t('explorer.auth.password')}>
-                <input
-                  id="explorer-auth-password"
-                  type="password"
-                  autoComplete="off"
-                  value={auth.password}
-                  onChange={(event) => updateAuth({ password: event.target.value })}
-                />
-              </Field>
-            </>
-          ) : null}
-
-          {auth.type === 'apiKeyHeader' || auth.type === 'apiKeyQuery' ? (
-            <>
-              <Field
-                id="explorer-auth-key-name"
-                label={auth.type === 'apiKeyHeader' ? t('explorer.auth.headerName') : t('explorer.auth.queryName')}
-              >
-                <input
-                  id="explorer-auth-key-name"
-                  type="text"
-                  autoComplete="off"
-                  spellCheck={false}
-                  value={auth.keyName}
-                  onChange={(event) => updateAuth({ keyName: event.target.value })}
-                />
-              </Field>
-              <Field id="explorer-auth-key-value" label={t('explorer.auth.keyValue')}>
-                <input
-                  id="explorer-auth-key-value"
-                  type="password"
-                  autoComplete="off"
-                  spellCheck={false}
-                  value={auth.keyValue}
-                  onChange={(event) => updateAuth({ keyValue: event.target.value })}
-                />
-              </Field>
-            </>
-          ) : null}
-        </div>
-        {auth.type !== 'none' ? <p className="field-hint explorer-auth-note">{t('explorer.auth.stored')}</p> : null}
       </Card>
 
       {!selected ? null : (
@@ -418,6 +333,89 @@ export default function ApiExplorerView() {
               </>
             ) : null}
 
+            <div className="explorer-section-heading">
+              <h3 className="detail-heading">{t('explorer.auth.title')}</h3>
+              {isAuthActive(auth) ? <span className="badge badge-success">{t('explorer.auth.active')}</span> : null}
+            </div>
+            <p className="field-hint explorer-auth-help">{t('explorer.auth.help')}</p>
+            <div className="explorer-auth">
+              <Field id="explorer-auth-type" label={t('explorer.auth.type')}>
+                <select id="explorer-auth-type" value={auth.type} onChange={(event) => updateAuth({ type: event.target.value })}>
+                  <option value="none">{t('explorer.auth.none')}</option>
+                  <option value="bearer">{t('explorer.auth.bearer')}</option>
+                  <option value="basic">{t('explorer.auth.basic')}</option>
+                  <option value="apiKeyHeader">{t('explorer.auth.apiKeyHeader')}</option>
+                  <option value="apiKeyQuery">{t('explorer.auth.apiKeyQuery')}</option>
+                </select>
+              </Field>
+
+              {auth.type === 'bearer' ? (
+                <Field id="explorer-auth-token" label={t('explorer.auth.token')}>
+                  <input
+                    id="explorer-auth-token"
+                    type="password"
+                    autoComplete="off"
+                    spellCheck={false}
+                    value={auth.token}
+                    onChange={(event) => updateAuth({ token: event.target.value })}
+                  />
+                </Field>
+              ) : null}
+
+              {auth.type === 'basic' ? (
+                <>
+                  <Field id="explorer-auth-username" label={t('explorer.auth.username')}>
+                    <input
+                      id="explorer-auth-username"
+                      type="text"
+                      autoComplete="off"
+                      spellCheck={false}
+                      value={auth.username}
+                      onChange={(event) => updateAuth({ username: event.target.value })}
+                    />
+                  </Field>
+                  <Field id="explorer-auth-password" label={t('explorer.auth.password')}>
+                    <input
+                      id="explorer-auth-password"
+                      type="password"
+                      autoComplete="off"
+                      value={auth.password}
+                      onChange={(event) => updateAuth({ password: event.target.value })}
+                    />
+                  </Field>
+                </>
+              ) : null}
+
+              {auth.type === 'apiKeyHeader' || auth.type === 'apiKeyQuery' ? (
+                <>
+                  <Field
+                    id="explorer-auth-key-name"
+                    label={auth.type === 'apiKeyHeader' ? t('explorer.auth.headerName') : t('explorer.auth.queryName')}
+                  >
+                    <input
+                      id="explorer-auth-key-name"
+                      type="text"
+                      autoComplete="off"
+                      spellCheck={false}
+                      value={auth.keyName}
+                      onChange={(event) => updateAuth({ keyName: event.target.value })}
+                    />
+                  </Field>
+                  <Field id="explorer-auth-key-value" label={t('explorer.auth.keyValue')}>
+                    <input
+                      id="explorer-auth-key-value"
+                      type="password"
+                      autoComplete="off"
+                      spellCheck={false}
+                      value={auth.keyValue}
+                      onChange={(event) => updateAuth({ keyValue: event.target.value })}
+                    />
+                  </Field>
+                </>
+              ) : null}
+            </div>
+            {auth.type !== 'none' ? <p className="field-hint explorer-auth-note">{t('explorer.auth.stored')}</p> : null}
+
             <Field id="explorer-headers" label={t('explorer.headers')} hint="Name: value, one per line">
               <textarea
                 id="explorer-headers"
@@ -464,72 +462,18 @@ export default function ApiExplorerView() {
                 <span className="row">
                   <StatusBadge status={result.status || '-'} />
                   <span className="muted">{formatters.duration(result.durationMs)}</span>
+                  <span className="muted">{formatters.bytes(new Blob([result.body ?? '']).size)}</span>
                 </span>
               }
             >
-              <div className="tabs" role="tablist">
-                {[
-                  ['body', t('explorer.responseBody')],
-                  ['headers', t('explorer.responseHeaders')],
-                  ['metadata', t('explorer.responseMetadata')],
-                ].map(([id, label]) => (
-                  <button
-                    key={id}
-                    type="button"
-                    role="tab"
-                    aria-selected={responseTab === id}
-                    className={`tab${responseTab === id ? ' is-active' : ''}`}
-                    onClick={() => setResponseTab(id)}
-                  >
-                    {label}
-                  </button>
-                ))}
-              </div>
-
-              <div className="tab-panel">
-                {responseTab === 'body' ? (
-                  result.body ? (
-                    <BodyViewer
-                      body={result.body}
-                      contentType={result.headers['content-type'] || ''}
-                      maxHeight="460px"
-                      emptyMessage={t('requests.noBody')}
-                    />
-                  ) : (
-                    <p className="muted">{t('requests.noBody')}</p>
-                  )
-                ) : null}
-
-                {responseTab === 'headers' ? (
-                  Object.keys(result.headers).length ? (
-                    <dl className="detail-grid is-compact">
-                      {Object.entries(result.headers).map(([key, value]) => (
-                        <React.Fragment key={key}>
-                          <dt>{key}</dt>
-                          <dd className="mono">{value}</dd>
-                        </React.Fragment>
-                      ))}
-                    </dl>
-                  ) : (
-                    <p className="muted">{t('common.none')}</p>
-                  )
-                ) : null}
-
-                {responseTab === 'metadata' ? (
-                  <dl className="detail-grid">
-                    <dt>{t('requests.status')}</dt>
-                    <dd>
-                      <StatusBadge status={result.status || '-'} />
-                    </dd>
-                    <dt>{t('explorer.responseTime')}</dt>
-                    <dd>{formatters.duration(result.durationMs)}</dd>
-                    <dt>{t('objects.contentType')}</dt>
-                    <dd className="mono">{result.headers['content-type'] || '-'}</dd>
-                    <dt>{t('objects.size')}</dt>
-                    <dd>{formatters.bytes(new Blob([result.body ?? '']).size)}</dd>
-                  </dl>
-                ) : null}
-              </div>
+              <ResponseTabs
+                key={result.id}
+                headers={result.headers}
+                body={result.body}
+                contentType={result.headers['content-type'] || ''}
+                emptyBody={t('requests.noBody')}
+                idPrefix="explorer-response"
+              />
             </Card>
           ) : null}
         </>

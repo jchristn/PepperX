@@ -319,39 +319,14 @@
 
 /* ------------------------------------------------------------------ API explorer */
 
-.explorer-layout {
-  display: grid;
-  grid-template-columns: minmax(280px, 360px) minmax(0, 1fr);
-  gap: var(--spacing-lg);
-  align-items: start;
-}
-
-.explorer-list {
-  max-height: 70vh;
-  margin: var(--spacing-sm) 0 0;
+/* The card margins above already inset the response tabs. */
+.app-content .card > .response-tabs {
   padding: 0;
-  overflow: auto;
-  list-style: none;
 }
 
-.explorer-operation {
-  display: flex;
-  align-items: center;
-  gap: var(--spacing-sm);
-  width: 100%;
-  padding: var(--spacing-xs) var(--spacing-sm);
-  border: 0;
-  border-radius: var(--radius-sm);
-  background: none;
-  color: var(--color-text);
-  font-size: var(--font-size-sm);
-  justify-content: flex-start;
-  text-align: start;
-}
-
-.explorer-operation:hover,
-.explorer-operation.is-active {
-  background-color: var(--color-surface-hover);
+/* Room on the right for the copy button in the corner. */
+.copy-block > .code-block {
+  padding-inline-end: calc(var(--spacing-xl) + var(--spacing-sm));
 }
 
 .code-block {
@@ -364,10 +339,6 @@
 }
 
 @media (max-width: 960px) {
-  .explorer-layout {
-    grid-template-columns: 1fr;
-  }
-
   /* Tablets: the tenant switcher and the language selector narrow, and the tenant label goes (the select's title
      still says what it is). */
   .warden-topbar [data-tour='tenant'] .warden-chip-label {

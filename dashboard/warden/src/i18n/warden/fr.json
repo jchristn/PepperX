@@ -783,8 +783,8 @@
   },
   "explorer": {
     "operations": "Opérations ({{count}})",
-    "filter": "Filtrer les opérations",
-    "pick": "Choisissez une opération à gauche.",
+    "operation": "Opération",
+    "pick": "Choisissez une opération.",
     "pathParameter": "obligatoire",
     "body": "Corps de la requête (JSON)",
     "execute": "Envoyer la requête",

@@ -783,8 +783,8 @@
   },
   "explorer": {
     "operations": "操作（{{count}}）",
-    "filter": "筛选操作",
-    "pick": "请在左侧选择一个操作。",
+    "operation": "操作",
+    "pick": "请选择一个操作。",
     "pathParameter": "必填",
     "body": "请求体（JSON）",
     "execute": "发送请求",

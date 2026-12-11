@@ -1,18 +1,19 @@
 /**
- * API Explorer (W16.5): every operation in Warden's own OpenAPI document (`/openapi.json` on the management port,
- * exists), with path and query fields, a JSON body, an execute button that carries the session token, the
- * response, and a copyable curl command. Methods that change state ask first.
+ * API Explorer (W16.5): every operation in Warden's own OpenAPI document (`/openapi.json` on the management port),
+ * in a full-width dropdown at the top; beneath it the request (path and query fields, a JSON body, an execute button
+ * that carries the session token, and a copyable curl command); beneath that the response, in Headers and Body tabs.
+ * Methods that change state ask first.
  */
 
 import React, { useEffect, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 
 import { MethodBadge, StatusBadge } from '@components/Badges.jsx';
-import BodyViewer from '@components/BodyViewer.jsx';
 import ConfirmModal from '@components/ConfirmModal.jsx';
 import CopyButton from '@components/CopyButton.jsx';
 import { LoadingState } from '@components/EmptyState.jsx';
 import PageHeader, { Card } from '@components/PageHeader.jsx';
+import ResponseTabs from '@components/ResponseTabs.jsx';
 import { toOperations } from '@views/ApiExplorerView.jsx';
 import useFormatters from '@hooks/useFormatters.js';
 import { useAuth } from '../auth/AuthContext.jsx';
@@ -43,7 +44,6 @@ export default function ApiExplorerView() {
   const { api, managementUrl } = useAuth();
   const [spec, setSpec] = useState(null);
   const [specError, setSpecError] = useState(null);
-  const [filter, setFilter] = useState('');
   const [selectedId, setSelectedId] = useState(null);
   const [pathValues, setPathValues] = useState({});
   const [queryValues, setQueryValues] = useState({});
@@ -64,7 +64,15 @@ export default function ApiExplorerView() {
   }, [api]);
 
   const operations = useMemo(() => toOperations(spec), [spec]);
-  const visible = operations.filter((operation) => !filter || `${operation.method} ${operation.path} ${operation.summary}`.toLowerCase().includes(filter.toLowerCase()));
+  // Grouped by tag for the dropdown's optgroups; `operations` is already sorted by tag, then path.
+  const groups = useMemo(() => {
+    const byTag = new Map();
+    for (const operation of operations) {
+      if (!byTag.has(operation.tag)) byTag.set(operation.tag, []);
+      byTag.get(operation.tag).push(operation);
+    }
+    return Array.from(byTag, ([tag, ops]) => ({ tag, ops }));
+  }, [operations]);
   const selected = operations.find((operation) => operation.id === selectedId) ?? null;
   const pathNames = selected ? [...selected.path.matchAll(/\{([^}]+)\}/g)].map((match) => match[1]) : [];
   const queryNames = selected ? selected.parameters.filter((parameter) => parameter.in === 'query').map((parameter) => parameter.name) : [];
@@ -72,6 +80,11 @@ export default function ApiExplorerView() {
   const missingPath = pathNames.some((name) => !String(pathValues[name] ?? '').trim());
 
   const choose = (operation) => {
+    if (!operation) {
+      setSelectedId(null);
+      setResult(null);
+      return;
+    }
     setSelectedId(operation.id);
     setPathValues({});
     setQueryValues({});
@@ -91,9 +104,9 @@ export default function ApiExplorerView() {
       response.headers.forEach((value, name) => {
         headers[name] = value;
       });
-      setResult({ status: response.status, headers, body: text, contentType: response.headers.get('content-type') || '', ms: performance.now() - started });
+      setResult({ id: performance.now(), status: response.status, headers, body: text, contentType: response.headers.get('content-type') || '', ms: performance.now() - started });
     } catch (error) {
-      setResult({ error });
+      setResult({ id: performance.now(), error });
     } finally {
       setRunning(false);
     }
@@ -107,108 +120,105 @@ export default function ApiExplorerView() {
       {specError ? <FailureState error={specError} /> : null}
       {!spec && !specError ? <LoadingState /> : null}
       {spec ? (
-        <div className="explorer-layout">
+        <>
           <Card title={t('warden.explorer.operations', { count: operations.length })}>
-            <label className="visually-hidden" htmlFor="explorer-filter">
-              {t('warden.explorer.filter')}
-            </label>
-            <input id="explorer-filter" type="search" value={filter} placeholder={t('warden.explorer.filter')} onChange={(event) => setFilter(event.target.value)} />
-            <ul className="explorer-list">
-              {visible.map((operation) => (
-                <li key={operation.id}>
-                  <button type="button" className={`explorer-operation${operation.id === selectedId ? ' is-active' : ''}`} onClick={() => choose(operation)}>
-                    <MethodBadge method={operation.method} />
-                    <span className="mono">{operation.path}</span>
-                  </button>
-                </li>
+            <select
+              id="explorer-operation"
+              className="explorer-operation-select"
+              value={selectedId ?? ''}
+              aria-label={t('warden.explorer.operation')}
+              onChange={(event) => choose(operations.find((operation) => operation.id === event.target.value))}
+            >
+              <option value="">{t('warden.explorer.pick')}</option>
+              {groups.map((group) => (
+                <optgroup key={group.tag} label={group.tag}>
+                  {group.ops.map((operation) => (
+                    <option key={operation.id} value={operation.id}>
+                      {operation.method} {operation.path}
+                    </option>
+                  ))}
+                </optgroup>
               ))}
-            </ul>
+            </select>
           </Card>
 
-          <div className="stack">
-            {!selected ? (
-              <Card>
-                <p className="muted">{t('warden.explorer.pick')}</p>
-              </Card>
-            ) : (
-              <Card
-                title={
-                  <span className="row">
-                    <MethodBadge method={selected.method} />
-                    <span className="mono">{selected.path}</span>
-                  </span>
-                }
-                help={selected.summary || null}
-              >
-                <div className="stack">
-                  {pathNames.map((name) => (
-                    <div className="form-field" key={`path-${name}`}>
-                      <label htmlFor={`path-${name}`}>
-                        {name} <span className="warden-required">{t('warden.explorer.pathParameter')}</span>
-                      </label>
-                      <input id={`path-${name}`} className="mono" value={pathValues[name] ?? ''} onChange={(event) => setPathValues({ ...pathValues, [name]: event.target.value })} />
-                    </div>
-                  ))}
-                  {queryNames.map((name) => (
-                    <div className="form-field" key={`query-${name}`}>
-                      <label htmlFor={`query-${name}`}>{name}</label>
-                      <input id={`query-${name}`} className="mono" value={queryValues[name] ?? ''} onChange={(event) => setQueryValues({ ...queryValues, [name]: event.target.value })} />
-                    </div>
-                  ))}
-                  {selected.hasBody ? (
-                    <div className="form-field">
-                      <label htmlFor="explorer-body">{t('warden.explorer.body')}</label>
-                      <textarea id="explorer-body" className="mono" rows={8} value={body} onChange={(event) => setBody(event.target.value)} />
-                    </div>
-                  ) : null}
-                  <div className="row">
-                    <button
-                      type="button"
-                      className="button-primary"
-                      disabled={running || missingPath}
-                      onClick={() => (CHANGES_STATE.has(selected.method) ? setConfirming(true) : void execute())}
-                    >
-                      {running ? t('warden.explorer.running') : t('warden.explorer.execute')}
-                    </button>
-                    <CopyButton value={curl} title={t('warden.explorer.copyCurl')} />
-                    <span className="muted text-sm">{t('warden.explorer.copyCurl')}</span>
+          {selected ? (
+            <Card
+              title={
+                <span className="row">
+                  <MethodBadge method={selected.method} />
+                  <span className="mono">{selected.path}</span>
+                </span>
+              }
+              help={selected.summary || null}
+            >
+              <div className="stack">
+                {pathNames.map((name) => (
+                  <div className="form-field" key={`path-${name}`}>
+                    <label htmlFor={`path-${name}`}>
+                      {name} <span className="warden-required">{t('warden.explorer.pathParameter')}</span>
+                    </label>
+                    <input id={`path-${name}`} className="mono" value={pathValues[name] ?? ''} onChange={(event) => setPathValues({ ...pathValues, [name]: event.target.value })} />
                   </div>
-                  <pre className="code-block mono break-all">{curl}</pre>
+                ))}
+                {queryNames.map((name) => (
+                  <div className="form-field" key={`query-${name}`}>
+                    <label htmlFor={`query-${name}`}>{name}</label>
+                    <input id={`query-${name}`} className="mono" value={queryValues[name] ?? ''} onChange={(event) => setQueryValues({ ...queryValues, [name]: event.target.value })} />
+                  </div>
+                ))}
+                {selected.hasBody ? (
+                  <div className="form-field">
+                    <label htmlFor="explorer-body">{t('warden.explorer.body')}</label>
+                    <textarea id="explorer-body" className="mono" rows={8} value={body} onChange={(event) => setBody(event.target.value)} />
+                  </div>
+                ) : null}
+                <div className="row">
+                  <button
+                    type="button"
+                    className="button-primary"
+                    disabled={running || missingPath}
+                    onClick={() => (CHANGES_STATE.has(selected.method) ? setConfirming(true) : void execute())}
+                  >
+                    {running ? t('warden.explorer.running') : t('warden.explorer.execute')}
+                  </button>
                 </div>
-              </Card>
-            )}
+                <div className="copy-block">
+                  <CopyButton value={curl} title={t('warden.explorer.copyCurl')} />
+                  <pre className="code-block mono break-all explorer-curl">{curl}</pre>
+                </div>
+              </div>
+            </Card>
+          ) : null}
 
-            {result ? (
-              <Card
-                title={t('warden.explorer.response')}
-                actions={
-                  result.status !== undefined ? (
-                    <span className="row">
-                      <StatusBadge status={result.status} />
-                      <span className="muted text-sm">{formatters.latency(result.ms)}</span>
-                    </span>
-                  ) : null
-                }
-              >
-                {result.error ? (
-                  <FailureState error={result.error} />
-                ) : (
-                  <div className="stack">
-                    <BodyViewer body={result.body} contentType={result.contentType} emptyMessage={t('warden.requests.noBody')} maxHeight={420} />
-                    <dl className="detail-grid is-compact">
-                      {Object.entries(result.headers).map(([name, value]) => (
-                        <React.Fragment key={name}>
-                          <dt className="mono">{name}</dt>
-                          <dd className="mono break-all">{value}</dd>
-                        </React.Fragment>
-                      ))}
-                    </dl>
-                  </div>
-                )}
-              </Card>
-            ) : null}
-          </div>
-        </div>
+          {result ? (
+            <Card
+              title={t('warden.explorer.response')}
+              actions={
+                result.status !== undefined ? (
+                  <span className="row">
+                    <StatusBadge status={result.status} />
+                    <span className="muted text-sm">{formatters.latency(result.ms)}</span>
+                  </span>
+                ) : null
+              }
+            >
+              {result.error ? (
+                <FailureState error={result.error} />
+              ) : (
+                <ResponseTabs
+                  key={result.id}
+                  headers={result.headers}
+                  body={result.body}
+                  contentType={result.contentType}
+                  emptyBody={t('warden.requests.noBody')}
+                  maxHeight={420}
+                  idPrefix="explorer-response"
+                />
+              )}
+            </Card>
+          ) : null}
+        </>
       ) : null}
 
       <ConfirmModal

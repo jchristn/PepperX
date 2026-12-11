@@ -783,8 +783,8 @@
   },
   "explorer": {
     "operations": "操作 ({{count}})",
-    "filter": "操作を絞り込む",
-    "pick": "左側から操作を選択してください。",
+    "operation": "操作",
+    "pick": "操作を選択してください。",
     "pathParameter": "必須",
     "body": "リクエストボディ (JSON)",
     "execute": "リクエストを送信",
