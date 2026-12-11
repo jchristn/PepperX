@@ -37,6 +37,9 @@
      width of any monitor rather than being capped and centered. */
   padding: var(--spacing-lg) 2.5%;
   overflow-y: auto;
+  /* The containing block for absolutely positioned content (the visually hidden labels of table checkboxes among
+     them), so it scrolls with the workspace instead of stretching the page and adding a second scrollbar. */
+  position: relative;
 }
 
 .page {

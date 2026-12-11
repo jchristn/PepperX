@@ -437,6 +437,9 @@ These changed during development, before any release; they matter to anyone who 
 
 #### Dashboards and Docker
 
+- **Two scrollbars on some pages** (Request history among them): the visually hidden labels of table selection
+  checkboxes were positioned against the page, not the workspace, so the page grew past the window and scrolled as
+  a whole beside the workspace's own scrollbar. The workspace now contains them (both dashboards).
 - **The Warden API Explorer's operation dropdown ran past the right edge of its card** (the card's inset plus a full
   width). It now fits the card, and any form control placed straight in a Warden card keeps inside its inset.
 - **Copying on plain http** (both dashboards). Over http to a host other than 127.0.0.1 the browser offers no
