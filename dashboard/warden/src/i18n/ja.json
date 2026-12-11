@@ -44,6 +44,7 @@
     "checking": "確認しています…",
     "theme": "テーマを切り替える",
     "language": "言語を変更する",
+    "repository": "リポジトリを開く",
     "discord": "Discord に参加する",
     "disconnect": "切断",
     "runSetup": "セットアップを実行"

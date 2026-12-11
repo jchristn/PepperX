@@ -11,6 +11,7 @@ const DEFAULTS = Object.freeze({
   managementUrl: 'http://127.0.0.1:9000',
   dataUrl: 'http://127.0.0.1:8000',
   repositoryUrl: 'https://github.com/jchristn/PepperX',
+  discordUrl: 'https://discord.gg/tRAN8HgvK5',
   // Seeded development sign-ins (W17.6) offered on the login page. Empty in production images.
   developmentCredentials: [],
   // Browser-reachable URLs of the bundled tools, for the Home page's external services card.
@@ -29,6 +30,7 @@ export function wardenConfig() {
     managementUrl: loaded.managementUrl || DEFAULTS.managementUrl,
     dataUrl: loaded.dataUrl || loaded.defaultServerUrl || DEFAULTS.dataUrl,
     repositoryUrl: loaded.repositoryUrl || DEFAULTS.repositoryUrl,
+    discordUrl: loaded.discordUrl || DEFAULTS.discordUrl,
     developmentCredentials: Array.isArray(loaded.developmentCredentials) ? loaded.developmentCredentials : DEFAULTS.developmentCredentials,
     externalServices: { ...DEFAULTS.externalServices, ...(loaded.externalServices || {}) },
   };

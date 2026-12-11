@@ -309,6 +309,8 @@ These changed during development, before any release; they matter to anyone who 
 
 #### Dashboards and SDKs
 
+- **A Discord link (icon only) in the top bar** of both dashboards, to the right of the GitHub link; the standard
+  dashboard gets the GitHub link too. Warden reads the address from `discordUrl` in its runtime config.
 - **Analytics charts the node cannot narrow to containers** (RESP command families, the "by API" tables, the size
   histograms, the status code, error kind, and client tables, and the "hide 404" toggle) say "Not kept per
   container" without asking the node when a container filter or a Warden tenant is in effect, and every other chart

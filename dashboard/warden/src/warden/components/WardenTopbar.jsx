@@ -11,7 +11,7 @@ import { useNavigate } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 
 import CopyButton from '@components/CopyButton.jsx';
-import { MoonIcon, PowerIcon, SunIcon } from '@components/Icons.jsx';
+import { DiscordIcon, MoonIcon, PowerIcon, SunIcon } from '@components/Icons.jsx';
 import { useApp } from '@context/AppContext.jsx';
 import { useAuth } from '../auth/AuthContext.jsx';
 import { wardenConfig } from '../config.js';
@@ -25,7 +25,7 @@ export default function WardenTopbar() {
   const navigate = useNavigate();
   const { theme, toggleTheme } = useApp();
   const { managementUrl, whoami, badge, health, logout } = useAuth();
-  const { repositoryUrl } = wardenConfig();
+  const { repositoryUrl, discordUrl } = wardenConfig();
 
   const healthLabel = t(`warden.health.${health.state}`);
   const principal = whoami?.email || whoami?.principalId || t('warden.common.unknown');
@@ -68,6 +68,10 @@ export default function WardenTopbar() {
 
         <a className="button-icon" href={repositoryUrl} target="_blank" rel="noopener noreferrer" title={t('warden.shell.repository')} aria-label={t('warden.shell.repository')}>
           <GitHubIcon size={16} />
+        </a>
+
+        <a className="button-icon" href={discordUrl} target="_blank" rel="noopener noreferrer" title={t('topbar.discord')} aria-label={t('topbar.discord')}>
+          <DiscordIcon size={16} />
         </a>
 
         <button type="button" className="button-icon" onClick={() => void signOut()} title={t('warden.shell.logout')} aria-label={t('warden.shell.logout')}>

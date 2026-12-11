@@ -44,6 +44,7 @@
     "checking": "Checking…",
     "theme": "Toggle theme",
     "language": "Change language",
+    "repository": "Open repository",
     "discord": "Join us on Discord",
     "disconnect": "Disconnect",
     "runSetup": "Run setup"
