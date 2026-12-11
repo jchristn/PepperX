@@ -437,6 +437,8 @@ These changed during development, before any release; they matter to anyone who 
 
 #### Dashboards and Docker
 
+- **The Warden API Explorer's operation dropdown ran past the right edge of its card** (the card's inset plus a full
+  width). It now fits the card, and any form control placed straight in a Warden card keeps inside its inset.
 - **Copying on plain http** (both dashboards). Over http to a host other than 127.0.0.1 the browser offers no
   async clipboard, so copies take the hidden textarea fallback. Inside a dialog that fallback copied nothing, because
   the textarea was added outside the dialog and the focus trap pulled focus back off it; on iOS it selected nothing;

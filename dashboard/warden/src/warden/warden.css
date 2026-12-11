@@ -317,7 +317,29 @@
   margin: var(--spacing-md) var(--spacing-lg);
 }
 
+/* A full-width control placed straight in a card keeps inside the card's inset. */
+.app-content .card > select,
+.app-content .card > input,
+.app-content .card > textarea {
+  width: calc(100% - 2 * var(--spacing-lg));
+  max-width: calc(100% - 2 * var(--spacing-lg));
+}
+
 /* ------------------------------------------------------------------ API explorer */
+
+/* The card margin insets the picker; the select fills it and never grows with its longest option. */
+.app-content .card > .explorer-operation-picker {
+  padding: 0;
+  min-width: 0;
+}
+
+.explorer-operation-picker .explorer-operation-select {
+  display: block;
+  width: 100%;
+  max-width: 100%;
+  min-width: 0;
+  box-sizing: border-box;
+}
 
 /* The card margins above already inset the response tabs. */
 .app-content .card > .response-tabs {

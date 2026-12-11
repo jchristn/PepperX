@@ -122,24 +122,26 @@ export default function ApiExplorerView() {
       {spec ? (
         <>
           <Card title={t('warden.explorer.operations', { count: operations.length })}>
-            <select
-              id="explorer-operation"
-              className="explorer-operation-select"
-              value={selectedId ?? ''}
-              aria-label={t('warden.explorer.operation')}
-              onChange={(event) => choose(operations.find((operation) => operation.id === event.target.value))}
-            >
-              <option value="">{t('warden.explorer.pick')}</option>
-              {groups.map((group) => (
-                <optgroup key={group.tag} label={group.tag}>
-                  {group.ops.map((operation) => (
-                    <option key={operation.id} value={operation.id}>
-                      {operation.method} {operation.path}
-                    </option>
-                  ))}
-                </optgroup>
-              ))}
-            </select>
+            <div className="explorer-operation-picker">
+              <select
+                id="explorer-operation"
+                className="explorer-operation-select"
+                value={selectedId ?? ''}
+                aria-label={t('warden.explorer.operation')}
+                onChange={(event) => choose(operations.find((operation) => operation.id === event.target.value))}
+              >
+                <option value="">{t('warden.explorer.pick')}</option>
+                {groups.map((group) => (
+                  <optgroup key={group.tag} label={group.tag}>
+                    {group.ops.map((operation) => (
+                      <option key={operation.id} value={operation.id}>
+                        {operation.method} {operation.path}
+                      </option>
+                    ))}
+                  </optgroup>
+                ))}
+              </select>
+            </div>
           </Card>
 
           {selected ? (
