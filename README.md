@@ -29,12 +29,10 @@ not shipped in a release yet ([CHANGELOG](CHANGELOG.md#unreleased)).
 
 ## What it is
 
-PepperX is a key-value store. A value is either arbitrary bytes (a string) or one of the Redis data
-types: hash, list, set, sorted set, stream, JSON document, Bloom filter, Cuckoo filter, Count-min
-sketch, Top-K, t-digest, time series, or vector set. Every key, whatever its type, carries metadata
-you can search on and extend, in three forms: a flat list of labels, key/value tags, and a
-freeform JSON object. Labels and tags give you fine-grained filtering; the JSON object holds whatever
-else your application needs, without a schema change.
+PepperX is an enterprise-grade multiprotocol key-value store exposing object containers through S3, REST,
+WebSockets, and Redis RESP. Every key carries metadata you can search on and extend, in three forms: a flat list of
+labels, key/value tags, and a freeform JSON object. Labels and tags give you fine-grained filtering; the JSON object
+holds whatever else your application needs, without a schema change.
 
 | Form | Example | Searchable |
 |---|---|:---:|
