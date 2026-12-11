@@ -15,8 +15,10 @@ namespace Test.Shared.Suites
     using Touchstone.Core;
 
     /// <summary>
-    /// The RESP listener and request parser (REDIS_PERFORMANCE_COMPARISON.md P1): multibulk and inline parsing,
-    /// partial and split frames, protocol errors, deep pipelines, and large values arriving over many reads.
+    /// The RESP request parsers and listener: PepperX's stateless parser (shared with Warden's RESP proxy),
+    /// RedisRespServer's incremental reader with the framing PepperX configures its listener with, and the listener
+    /// itself over the wire (REDIS_PERFORMANCE_COMPARISON.md P1, PF17.3): multibulk and inline parsing, partial and
+    /// split frames, protocol errors, deep pipelines, and large values arriving over many reads.
     /// </summary>
     public static class RespWireSuite
     {
@@ -194,7 +196,7 @@ namespace Test.Shared.Suites
                         return Task.CompletedTask;
                     }),
 
-                    new TestCaseDescriptor(Suite, "ReaderMalformed", "Malformed lengths and terminators are protocol errors from the reader too, whole or split", ct =>
+                    new TestCaseDescriptor(Suite, "ReaderMalformed", "Malformed lengths and terminators are protocol errors from the reader too, whole or split, with PepperX's framing", ct =>
                     {
                         ReaderError("*x\r\n", "Protocol error: invalid multibulk length");
                         ReaderError("*2000000\r\n", "Protocol error: invalid multibulk length");
@@ -209,8 +211,13 @@ namespace Test.Shared.Suites
                         ReaderError("*1\r\n$4\r\nPINGxx", "Protocol error: invalid bulk length");
                         ReaderError("*1\r\n$4\r\nPING\rx", "Protocol error: invalid bulk length");
                         ReaderError("*2\r\n$4\r\nECHO\r\n$1\r\nab\r\n", "Protocol error: invalid bulk length");
-                        ReaderError("*1\r\n$" + new string('1', 70), "Protocol error: too big bulk count string");
                         ReaderError("*1\n", "Protocol error: invalid multibulk length");
+
+                        // Redis's line limit: a length line is an error only once 64 KiB of it is buffered without its end.
+                        ReaderError("*1\r\n$" + new string('1', 65536), "Protocol error: too big bulk count string");
+                        ReaderError("*" + new string('1', 65537), "Protocol error: too big mbulk count string");
+                        List<List<byte[]>> waiting = ReadAll(Encoding.ASCII.GetBytes("*1\r\n$" + new string('1', 70)), 16384, true, out long _, out string? longLine);
+                        Check.True(waiting.Count == 0 && longLine == null, "a 70-byte length line without its end waits for more");
 
                         // A bad terminator after a large payload received straight into its argument.
                         byte[] good = Frame(Encoding.ASCII.GetBytes("SET"), Encoding.ASCII.GetBytes("k"), Pattern(1048576, 9));
@@ -223,9 +230,9 @@ namespace Test.Shared.Suites
                         }
 
                         // Incomplete is not an error: a 1 MiB length with no payload yet keeps the reader waiting.
-                        RespRequestReader reader = new RespRequestReader();
+                        RedisResp.RespRequestReader reader = NewReader();
                         byte[] head = Encoding.ASCII.GetBytes("*3\r\n$3\r\nSET\r\n$1\r\nk\r\n$1048576\r\n");
-                        Check.Equal(RespParseStatusEnum.Incomplete, reader.TryRead(head, out List<byte[]>? none, out int used, out string? _), "length line only");
+                        Check.Equal(RedisResp.RespParseStatusEnum.Incomplete, reader.TryRead(head, out List<byte[]> none, out int used, out RedisResp.RespProtocolErrorEnum _), "length line only");
                         Check.True(none == null, "no arguments yet");
                         Check.Equal(head.Length, used, "the length lines are consumed");
                         Check.True(reader.HasPendingBulk && reader.PendingBulk.Length == 1048576, "the whole payload is pending");
@@ -345,6 +352,24 @@ namespace Test.Shared.Suites
                         }
                         using RawResp client = await MemoryRespServer.ConnectAsync(server, ct);
                         Check.Equal("+PONG\r\n", await client.CommandAsync("PING"), "server still serves");
+                    }),
+
+                    new TestCaseDescriptor(Suite, "CrossProtocolCloses", "POST and Host: lines close the connection with no reply, as Redis does, after the earlier replies", async ct =>
+                    {
+                        await using RestTestServer server = await MemoryRespServer.StartAsync(64L * 1024 * 1024, "noeviction", ct);
+                        foreach (string attack in new string[] { "POST / HTTP/1.1\r\n", "Host: 127.0.0.1\r\n" })
+                        {
+                            using (TcpClient tcp = new TcpClient())
+                            {
+                                await tcp.ConnectAsync(IPAddress.Loopback, server.RespPort, ct);
+                                NetworkStream stream = tcp.GetStream();
+                                await stream.WriteAsync(Encoding.ASCII.GetBytes("*1\r\n$4\r\nPING\r\n" + attack + "*1\r\n$4\r\nPING\r\n"), ct);
+                                string replies = await ReadToEndAsync(stream, ct);
+                                Check.Equal("+PONG\r\n", replies, attack.Trim() + ": the earlier reply, then a close with nothing more");
+                            }
+                        }
+                        using RawResp client = await MemoryRespServer.ConnectAsync(server, ct);
+                        Check.Equal("+PONG\r\n", await client.CommandAsync("PING"), "server still serves");
                     })
                 });
         }
@@ -378,14 +403,30 @@ namespace Test.Shared.Suites
         }
 
         /// <summary>
-        /// Feed a wire to a <see cref="RespRequestReader"/> as the listener does: in reads of at most
-        /// <paramref name="chunk"/> bytes, each read going straight into a pending bulk string when
+        /// A RedisRespServer request reader with the framing PepperX's listener uses: CRLF checked after every bulk
+        /// string and at most 1,048,576 arguments (Redis skips the two bytes and allows up to INT_MAX).
+        /// </summary>
+        private static RedisResp.RespRequestReader NewReader()
+        {
+            RedisResp.RespListenerSettings settings = new RedisResp.RespListenerSettings
+            {
+                Framing = RedisResp.RespFramingEnum.Redis,
+                ValidateBulkTerminator = true,
+                MaxMultibulkLength = RespRequestParser.MaxArguments,
+                MaxBulkLength = RespRequestParser.MaxBulkBytes
+            };
+            return new RedisResp.RespRequestReader(settings);
+        }
+
+        /// <summary>
+        /// Feed a wire to RedisRespServer's <see cref="RedisResp.RespRequestReader"/> as a listener does: in reads of
+        /// at most <paramref name="chunk"/> bytes, each read going straight into a pending bulk string when
         /// <paramref name="direct"/> is set and nothing is buffered, otherwise through a buffer.
         /// </summary>
         private static List<List<byte[]>> ReadAll(byte[] wire, int chunk, bool direct, out long total, out string? error)
         {
             List<List<byte[]>> requests = new List<List<byte[]>>();
-            RespRequestReader reader = new RespRequestReader();
+            RedisResp.RespRequestReader reader = NewReader();
             byte[] buffer = new byte[wire.Length + 1];
             int start = 0;
             int end = 0;
@@ -396,10 +437,14 @@ namespace Test.Shared.Suites
             {
                 while (start < end)
                 {
-                    RespParseStatusEnum status = reader.TryRead(new ReadOnlySpan<byte>(buffer, start, end - start), out List<byte[]>? args, out int consumed, out error);
-                    if (status == RespParseStatusEnum.Error) return requests;
+                    RedisResp.RespParseStatusEnum status = reader.TryRead(new ReadOnlySpan<byte>(buffer, start, end - start), out List<byte[]> args, out int consumed, out RedisResp.RespProtocolErrorEnum _);
+                    if (status == RedisResp.RespParseStatusEnum.Error)
+                    {
+                        error = reader.ErrorMessage;
+                        return requests;
+                    }
                     start += consumed;
-                    if (status == RespParseStatusEnum.Incomplete) break;
+                    if (status == RedisResp.RespParseStatusEnum.Incomplete) break;
                     total += reader.RequestBytes;
                     if (args!.Count > 0) requests.Add(args);
                 }

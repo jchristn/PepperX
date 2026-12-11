@@ -7,8 +7,8 @@ namespace PepperX.Core.Resp
     /// Parses client requests straight from the receive buffer: a RESP array of bulk strings (what every client
     /// library sends) or an inline command (a plain-text line, as <c>telnet</c> and <c>redis-benchmark</c>'s
     /// <c>PING_INLINE</c> send). Each argument is copied once, into its own array allocated uninitialized; nothing
-    /// else is allocated. A connection's read loop uses <see cref="RespRequestReader"/>, which keeps a partly
-    /// received request instead of parsing it again on every read.
+    /// else is allocated. Warden's RESP proxy frames requests with it and forwards each request's wire bytes. PepperX's
+    /// own RESP listener is RedisRespServer's, which parses incrementally.
     /// </summary>
     public static class RespRequestParser
     {
