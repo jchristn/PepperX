@@ -320,6 +320,18 @@ These changed during development, before any release; they matter to anyone who 
   table (`AuthorizationDenied` and `AuthorizationFailed` are `NotAuthorized` at 401 and `Forbidden` otherwise), and
   fall back to the HTTP status for a missing or unknown code, where a Warden refusal used to read as
   `InternalError`.
+- **API Explorer layout** (both dashboards): the operation dropdown spans the page at the top, the request card is
+  beneath it, and the response card beneath that. The response has two tabs, Headers and Body, each with the copy
+  control. In the PepperX explorer the credential moved into the request card and the Metadata tab went (status,
+  time, and size are in the response card's header); Warden's explorer replaced its side list of operations with the
+  same dropdown, grouped by tag.
+- **One copy control for every ID** (both dashboards): an icon-only button that turns into a green check after a
+  copy, beside IDs in tables, detail panels, drawers, headers, and dialogs, with the ID in a monospaced font. New on
+  the PepperX pages: multipart upload IDs, node IDs in Analytics, and stream entry IDs. New on the Warden pages:
+  every ID column (credential owner, tenant, container, role, permission, resource, user, credential, principal),
+  ID fields in the record viewer, the request inspector's user and tenant, Proxy node, replica, and lease IDs, the
+  Server page's principal and tenant, a failure's request ID, and the topbar principal. Copy buttons with a text
+  label beside them lost the label.
 
 #### Docker
 
@@ -425,6 +437,12 @@ These changed during development, before any release; they matter to anyone who 
 
 #### Dashboards and Docker
 
+- **Copying on plain http** (both dashboards). Over http to a host other than 127.0.0.1 the browser offers no
+  async clipboard, so copies take the hidden textarea fallback. Inside a dialog that fallback copied nothing, because
+  the textarea was added outside the dialog and the focus trap pulled focus back off it; on iOS it selected nothing;
+  and it left focus on the page body. The textarea now goes inside the open dialog, the text is selected with
+  `setSelectionRange` too, and focus and any text selection are given back. The fallback runs inside the click, before
+  any `await`, whenever the async clipboard is missing or the page is not a secure context.
 - **Warden dashboard.** The tenant switcher lists every tenant; the summary cards count only the active tenant's
   data; object downloads send the session token; a remembered tenant that no longer exists is forgotten; the topbar
   no longer overlaps at 768 px; there is no gap between a table's pagination strip and its rows (both dashboards).
