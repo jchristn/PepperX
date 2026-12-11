@@ -8,7 +8,7 @@
  * resize observer.
  */
 
-import React, { useMemo, useState } from 'react';
+import React, { useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 
 import useFormatters from '@hooks/useFormatters.js';
@@ -19,14 +19,15 @@ import { RefreshIcon } from './Icons.jsx';
 // The range list and helpers moved to TimeRangeControl (M25.10); re-exported so existing imports work.
 export { TIME_RANGES, getTimeRange, rangeWindow };
 
-const WIDTH = 1000;
+// Width before the chart has measured itself; after that the drawing is in pixels, so `height` is the height on
+// screen at any window width, as for the Analytics charts.
+const BASE_WIDTH = 1000;
 // Default viewBox height; the Analytics request-history tab passes a taller one.
 const DEFAULT_HEIGHT = 220;
 const PAD_TOP = 14;
 const PAD_BOTTOM = 26;
 const PAD_LEFT = 44;
 const PAD_RIGHT = 14;
-const PLOT_WIDTH = WIDTH - PAD_LEFT - PAD_RIGHT;
 
 function floorToStep(milliseconds, stepMs) {
   return Math.floor(milliseconds / stepMs) * stepMs;
@@ -98,6 +99,22 @@ export default function ActivityChart({
 }) {
   const HEIGHT = height;
   const PLOT_HEIGHT = HEIGHT - PAD_TOP - PAD_BOTTOM;
+  const svgRef = useRef(null);
+  const [measured, setMeasured] = useState(null);
+  useLayoutEffect(() => {
+    const element = svgRef.current;
+    if (!element || typeof ResizeObserver === 'undefined') return undefined;
+    const update = () => {
+      const width = Math.round(element.getBoundingClientRect().width);
+      if (width > 0) setMeasured((previous) => (previous === width ? previous : width));
+    };
+    update();
+    const observer = new ResizeObserver(update);
+    observer.observe(element);
+    return () => observer.disconnect();
+  }, []);
+  const WIDTH = measured ? Math.max(240, measured) : BASE_WIDTH;
+  const PLOT_WIDTH = WIDTH - PAD_LEFT - PAD_RIGHT;
   const { t } = useTranslation();
   const formatters = useFormatters();
   const [hovered, setHovered] = useState(null);
@@ -226,6 +243,7 @@ export default function ActivityChart({
 
       <div className="activity-chart-canvas">
         <svg
+          ref={svgRef}
           width="100%"
           viewBox={`0 0 ${WIDTH} ${HEIGHT}`}
           preserveAspectRatio="xMidYMid meet"

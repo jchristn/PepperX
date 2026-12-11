@@ -261,7 +261,7 @@ export default function RequestHistoryPanel() {
           onBucketClick={applyBucket}
           loading={loading}
           showStats={false}
-          height={440}
+          height={400}
         />
         </div>
       </Card>

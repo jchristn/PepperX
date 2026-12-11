@@ -276,6 +276,7 @@ export default function RequestHistoryView() {
 
           <Card>
             <ActivityChart
+              height={400}
               summary={summary}
               rangeId={rangeId}
               ranges={LONG_HISTORY_RANGES}

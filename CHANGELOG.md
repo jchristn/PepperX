@@ -309,6 +309,9 @@ These changed during development, before any release; they matter to anyone who 
 
 #### Dashboards and SDKs
 
+- **The Request activity chart is as tall as the Analytics charts** (400 px) on Warden's Activity > Request history
+  page and the Analytics request history tab, at any window width; it used to scale with the width (about 240 px on a
+  1440 px window). Home's activity chart is a steady 220 px.
 - **A Discord link (icon only) in the top bar** of both dashboards, to the right of the GitHub link; the standard
   dashboard gets the GitHub link too. Warden reads the address from `discordUrl` in its runtime config.
 - **Analytics charts the node cannot narrow to containers** (RESP command families, the "by API" tables, the size
