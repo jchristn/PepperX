@@ -698,25 +698,50 @@ the ordinary .NET runtime.
 
 ## Security
 
-**There is no authentication anywhere in PepperX itself.** This is a design decision: a node is meant to run inside
-a trusted network behind a service that performs its own access control.
+PepperX comes in two security postures, and which one you run decides what protects your data.
 
-- Every endpoint of a node is reachable by anyone who can reach the port, including container deletion,
-  `FLUSHALL`, backups, restores, and rehydration.
-- The S3 static credentials are not a security control. They exist because most S3 clients refuse
-  to send an unsigned request; signatures are accepted, not verified.
-- RESP `AUTH` is not supported on a node; a Redis client configured with a password gets an error.
+### A node on its own (deployment B)
+
+**A PepperX node does not authenticate or authorize anything except, optionally, S3.** It is built to run on a
+private network behind a service that does its own access control.
+
+- **Every REST, WebSocket, MCP, and RESP endpoint answers anyone who can reach the port.** That includes deleting
+  containers, `FLUSHALL`, backups, restores and rehydration. It also includes reading and replacing the node's
+  settings: `GET /v1.0/admin/settings` hides the database password and the S3 keys, but `GET
+  /v1.0/admin/settings/raw` returns the whole settings file, credentials included, and `PUT` on either route changes
+  them.
+- **S3 is open by default.** With `S3.AllowAnonymous` true (the default), unsigned requests and requests signed with
+  any key are accepted and no signature is checked; the static keys exist only because most S3 clients refuse to send
+  an unsigned request. Set `S3.AllowAnonymous` to false to require Signature Version 4 (or 2) with the node's one
+  static access key and secret: anything else gets `403`. Presigned URLs are refused in that mode.
+- **RESP has no password.** It behaves like Redis's `default` user with `nopass`: `AUTH default <anything>` succeeds,
+  `AUTH <password>` alone gets Redis's "no password configured" error, and any other user gets `WRONGPASS`.
+- **TLS** is available on the REST and S3 listeners (`Ssl`); the WebSocket, MCP and RESP listeners are plain text.
 - **Do not publish a node's ports to the internet** or to any network you do not trust. Bind them to a private
-  network and put an authenticated service in front: your own application (deployment B), or
-  [PepperX.Warden](#pepperxwarden) (deployment A).
+  network and put your own authenticated application in front of the node.
 
-The one thing PepperX does protect is credentials in its own configuration:
-`GET /v1.0/admin/settings` omits the database password and S3 keys.
+### Behind PepperX.Warden (deployment A)
 
-With Warden, the nodes must still be unreachable except from Warden (the Warden stack publishes no node port).
-Warden's own defaults are public development values; change the administrator password, the administrator API key,
-and the token and secret keys, and terminate TLS at the edge or on Warden's listeners before real use. See
-[WARDEN.md](docs/WARDEN.md) and [Operations: Security](docs/OPERATIONS.md#security).
+[PepperX.Warden](#pepperxwarden) authenticates and authorizes every request on every protocol before it reaches a
+node: session tokens, access keys and secrets, signed requests, AWS Signature Version 4 on S3, `AUTH` on RESP, and
+the administrator API key on the management port. Passwords are stored as PBKDF2 hashes. Each request is checked
+against role-based permissions within its tenant. Denials and control-plane changes are written to an audit log and
+HTTP requests to request history, and failed sign-ins are rate limited (10 in 5 minutes per address, email and access
+key). Every listener can terminate TLS.
+
+The nodes behind Warden are still deployment-B nodes, so they must be reachable only from Warden. The Docker stack
+(`docker/compose.warden.yaml`) publishes no node port; only the edge, plus Prometheus and Tempo on `127.0.0.1`.
+
+The stack's defaults are public development values. Before real use:
+
+- Change the administrator sign-in (`admin@pepperx` / `password`), the administrator API key, the token and secret
+  encryption keys (`WARDEN_ADMIN_API_KEY`, `WARDEN_TOKEN_KEY`, `WARDEN_SECRET_KEY`), and the PostgreSQL and Grafana
+  passwords.
+- Terminate TLS at the edge or on Warden's listeners, then set `Security.AllowSecretsWithoutTls` to false. The
+  stack sets it to true so passwords and secret keys work over plain HTTP behind the edge.
+- The edge publishes its ports on every interface; bind them to the addresses you mean to serve.
+
+See [WARDEN.md](docs/WARDEN.md#authentication) and [Operations: Security](docs/OPERATIONS.md#security).
 
 ---
 
