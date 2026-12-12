@@ -103,7 +103,7 @@ it. An item that does not touch a surface says so in its Log ("Dashboard: no cha
 | S12 | Conditional reads | S01 | Not started |
 | S13 | Conditional writes | S12 | Not started |
 | S14 | Part-aware reads (`partNumber`) | S06 | Not started |
-| S15 | Header policy: refuse what PepperX cannot honor | S01 | Not started |
+| S15 | Header policy: refuse what PepperX cannot honor | S01 | Done |
 | S16 | Compatibility answers: ACLs, ownership, versioning | S01 | Not started |
 | S17 | Virtual-hosted-style addressing | S00 | Not started |
 | S18 | Presigned URLs on a node | S00 | Not started |
@@ -857,7 +857,7 @@ Log:
 
 ### S15. Header policy: refuse what PepperX cannot honor
 
-Status: Not started · Depends on: S01 · Decision: D3 · Pending Q3
+Status: Done · Depends on: S01 · Decision: D3 · Q3 resolved
 
 | Header | Answer |
 |---|---|
@@ -871,17 +871,98 @@ Status: Not started · Depends on: S01 · Decision: D3 · Pending Q3
 | `x-amz-expected-bucket-owner`, `x-amz-source-expected-bucket-owner` | Compared with the owner ID (Q6); a mismatch is `403 AccessDenied` |
 | `x-amz-request-payer`, `x-amz-sdk-*`, `x-amz-user-agent`, `x-amz-security-token` on a node | Ignored |
 
-- [ ] S15.1 Implement the table in one place, checked before any work, on every operation that accepts the header in
+- [x] S15.1 Implement the table in one place, checked before any work, on every operation that accepts the header in
       Amazon S3 (`PutObject`, `CopyObject`, `CreateMultipartUpload`, `UploadPart` for SSE-C, `GetObject` and
-      `HeadObject` for SSE-C, `CreateBucket`).
-- [ ] S15.2 Warden: the same refusals before forwarding (shared code, D4), audited.
-- [ ] S15.3 Tests for every row, through the AWS CLI flags (`--sse`, `--sse-c`, `--storage-class`) and the SDKs.
-- [ ] S15.4 Docs: a "Headers PepperX refuses" table in `docs/S3_API.md`; CHANGELOG `Changed` (requests that used to
-      succeed now fail, on purpose).
+      `HeadObject` for SSE-C, `CreateBucket`). (Claude, 2026-12-12)
+- [x] S15.2 Warden: the same refusals before forwarding (shared code, D4), audited. (Claude, 2026-12-12)
+- [x] S15.3 Tests for every row, through the AWS CLI flags (`--sse`, `--sse-c`, `--storage-class`) and the SDKs.
+      (Claude, 2026-12-12)
+- [x] S15.4 Docs: a "Headers PepperX refuses" table in `docs/S3_API.md`; CHANGELOG `Changed` (requests that used to
+      succeed now fail, on purpose). (Claude, 2026-12-12)
 
 Acceptance criteria: no request that asks for encryption, locking, or a storage tier PepperX does not provide succeeds.
 
 Log:
+
+- 2026-12-12: Done on `feature/s3` (worktree branch). Shared types, in `PepperX.Core.S3`:
+  - `S3HeaderPolicy.Evaluate(operation, header lookup, acceptAes256, ownerId)` returns an `S3HeaderRefusal` (header,
+    status, S3 code, message naming the header) or null. `ReportsEncryption(operation)` names the responses that carry
+    `x-amz-server-side-encryption` in Amazon S3. Constants for the header names. `S3ErrorCodes.InvalidStorageClass`
+    is new.
+  - Rows beyond the table, decided while implementing: `x-amz-server-side-encryption` with a value that is not a
+    method is `400 InvalidArgument` (Amazon S3's answer); `x-amz-server-side-encryption-context` and
+    `-bucket-key-enabled: true` are KMS options, so `501`; `x-amz-copy-source-server-side-encryption-customer-*` on
+    `CopyObject` and `UploadPartCopy`, and SSE-C on `UploadPartCopy` and `CompleteMultipartUpload` too (Amazon S3
+    takes it there); `x-amz-storage-class` is compared case-sensitively (`standard` is refused, as in Amazon S3);
+    `x-amz-bucket-object-lock-enabled: false` is accepted. A header on an operation that does not take it in Amazon S3
+    is ignored there (SSE-C on `DeleteObject`, a storage class on `GetObject`). The expected bucket owner applies to
+    every operation but `ListBuckets` and `CreateBucket` (which take none in Amazon S3); the source owner to the two
+    copies.
+  - Deviation from Amazon S3 (written into `docs/S3_API.md`): Amazon S3 answers SSE-C over HTTP and object lock on a
+    bucket without it with `400 InvalidRequest`; PepperX answers `501 NotImplemented` as the table says.
+- S15.1, node: `S3HeaderCheck.Enforce` (new, `src/PepperX.Server/Api/S3/`), one call in
+  `S3ProtocolHandler.AuthenticatedRequestAsync` right after `RefuseUnsupported` and before the `Content-MD5` check,
+  so a refused request reads no body and nothing runs. It resolves the operation of a request without a query string
+  itself (as `S3ContentMd5` does; left duplicated to keep shared-file edits to one line). The node's owner ID is
+  `_Owner.ID` (`pepperx`).
+- Q3: `S3.AttestEncryptionAtRest` (default `false`, `PEPPERX_S3_ATTEST_ENCRYPTION_AT_REST`, a bool, so nothing to
+  validate) in `S3Settings`, `SettingsManager`, `docker/config/node.json`, `docker/config/memory.json`,
+  `docker/warden/node.json`, `docs/OPERATIONS.md`, and `docs/S3_API.md`. "Echo it back" is implemented as Amazon S3
+  does for default encryption: with the setting on, every `PutObject`, `CopyObject`, `CreateMultipartUpload`,
+  `UploadPart`, `UploadPartCopy`, `CompleteMultipartUpload`, `GetObject`, and `HeadObject` response carries
+  `x-amz-server-side-encryption: AES256`, whether or not the request asked (every object is on the attested volume),
+  so nothing per object is stored. With it off, no response carries the header. The header is set from the
+  authenticated request handler; S3Server keeps it on the response.
+- S15.2, Warden: `S3DecisionHandler.RefuseHeaders` runs after authentication and classification, before
+  `ListBuckets`, `CreateBucket`, and bucket resolution, with `acceptAes256` true (the node decides `AES256`: only it
+  knows whether its volume is encrypted) and the tenant GUID as the owner ID (Q6). A refusal is an S3 XML error and is
+  audited through `IAuthorizationAuditSink.NotFound` with the refusal's status, the same path as an unsupported
+  operation's `501` (an `AuthorizationDenied` record whose reason names the header); its doc comment now lists the
+  header statuses. After the check, `x-amz-expected-bucket-owner` and `x-amz-source-expected-bucket-owner` are removed
+  from the forwarded request (`GatewayDecision.RemoveHeader`, only when present), because the node would compare them
+  with `pepperx`; the node behind Warden runs with `S3.AllowAnonymous` true and does not verify the forwarded
+  signature, so removing a signed header is safe. The owner rewriting in responses (Q6's other half) is S16.7.
+  Warden's CORS preflight allowed headers are unchanged: the refused headers need not be allowed, and the response
+  header `x-amz-server-side-encryption` is not added to the exposed list (no browser case needs it yet).
+- Boundary with S16 (in parallel): S15 does not look at `x-amz-acl` or `x-amz-grant-*` on any operation, including
+  `CreateBucket` (`public-read-write` there is S16.2), nor at `x-amz-object-ownership` on `CreateBucket` (S16.3).
+  `HeaderPolicyCore` asserts that `x-amz-acl` and `x-amz-grant-read` are not decided here, and
+  `BaselineS16AclAndOwnership` is untouched and still passes.
+- S01's `BaselineS15IgnoredHeaders` is rewritten as `BaselineS15RefusedHeaders` (Durable and Memory): every row
+  refused with its code and nothing stored, STANDARD and `x-amz-expected-bucket-owner: pepperx` accepted, SSE-C on
+  `GetObject`, SSE on `CopyObject`, `DEEP_ARCHIVE` on `CreateMultipartUpload`, and the object-lock `CreateBucket`
+  refused with no bucket created.
+- Tests (S15.3): `S3Protocol` and `S3ProtocolMemory` gain `HeaderPolicyCore` (every row on every operation, the
+  operations that ignore a header, harmless headers, no owner ID), `HeaderPolicyRequests` (raw HTTP on all nine
+  operations: status, code, and nothing stored, staged, completed, or created; a refused overwrite leaves the object;
+  the right owner passes), `HeaderPolicyAttest` (default, environment override, an attesting node reporting `AES256`
+  on all eight operations and not on `ListObjects`, KMS and SSE-C still refused, AWSSDK.S3 sees
+  `ServerSideEncryptionMethod.AES256`), and `HeaderPolicySdk` (AWSSDK.S3 4.1.4 properties, anonymous and with
+  `S3.AllowAnonymous` false). `WardenS3EndToEnd.HeaderPolicy` (new class `WardenS3HeaderPolicyCases`): the tenant GUID
+  passes and `pepperx` is `403` (so the header is checked by Warden and not forwarded), each refusal is audited
+  (`FailuresAsync` grows), `AES256` reaches an attesting node and comes back reported, nothing refused is stored or
+  created. `ExternalClient` and `ExternalClientMemory` gain `T-EXT-75` (the AWS CLI: `--server-side-encryption`,
+  `--sse-customer-*`, `--storage-class`, `--object-lock-legal-hold-status`, `--website-redirect-location`,
+  `--expected-bucket-owner`, `s3 cp --sse`, `--sse-c`, `--storage-class`, `create-bucket
+  --object-lock-enabled-for-bucket`); numbered 75 rather than 69 to stay clear of the items running in parallel,
+  renumber freely at merge. `T-EXT-63`'s S15 lines and the S15 checks of `tests/boto3/s3_conformance.py` and
+  `tests/aws-sdk-js/s3_conformance.mjs` flip from GAP to PASS checks of the refusals. `tests/AwsCliTest.sh` and
+  `.bat` gain a "headers PepperX refuses" section (wrong owner only, so it holds through Warden too).
+- Surfaces: REST, WebSockets, MCP, storage: no change (headers only). Node and Warden dashboards: no change
+  (`S3.AttestEncryptionAtRest` is a file and environment setting, not in the dashboard's curated settings). SDKs: no
+  change (none sends these headers). Analytics: a node refusal happens in the authenticated request handler, before
+  the callback, so it is recorded like an unsupported subresource (by request type, no series); no Grafana change
+  (S25). Postman: no change here, as for S09 (S29 adds a request per row). README and Docker Hub pages: no change
+  (S28). CHANGELOG: one `Changed` entry.
+- Results (private PostgreSQL on 5496): `S3Core`, `S3Protocol`, `S3ProtocolMemory`, `S3Multipart`,
+  `S3MultipartMemory`, `S3Versioning`, `S3VersioningMemory`, `VersionId`, `WardenS3`, `WardenS3EndToEnd`,
+  `WardenSigningVectors`, `WardenVersioning` on SQLite: 199 passed, 2 skipped (S01's 2 GiB case), 0 failed;
+  `WardenS3`, `WardenS3EndToEnd`, `WardenVersioning` with `--provider postgresql`: 17 of 17. `T-EXT-63`, `64`, `65`,
+  `75` in `ExternalClient` and `ExternalClientMemory`: 8 of 8. Against a Memory node built from this branch
+  (127.0.0.1:18151): `tests/AwsCliTest.sh` 80 of 80, `S3cmdClientTest.sh` 20 of 20, `RcloneClientTest.sh` 18 of 18.
+  The `.bat` section follows the `.sh` step for step but was not run (no Windows host). The local Docker Warden stack
+  runs the published image, so the through-Warden check is the harness case (`WardenS3EndToEnd.HeaderPolicy`), not
+  the stack. The solution builds with 0 warnings apart from NU1903.
 
 ### S16. Compatibility answers: ACLs, ownership, versioning
 

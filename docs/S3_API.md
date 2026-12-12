@@ -25,6 +25,7 @@ Default port: **8001**. The S3 surface works the same in Durable and Memory mode
 - [Object expiry](#object-expiry)
 - [Versioning](#versioning)
 - [What is not implemented](#what-is-not-implemented)
+- [Headers PepperX refuses](#headers-pepperx-refuses)
 - [Errors](#errors)
 - [Through Warden](#through-warden)
 
@@ -133,6 +134,7 @@ The `S3` section of the node's settings file:
 | `Region` | `us-west-1` | The region `GetBucketLocation` reports |
 | `AllowAnonymous` | `true` | With `false`, every request must be signed with the static credentials; see [`S3.AllowAnonymous`](#s3allowanonymous) |
 | `StaticAccessKey`, `StaticSecretKey` | `pepperx`, `pepperx` | The credential pair; see [Authentication](#authentication) |
+| `AttestEncryptionAtRest` | `false` | Set it to `true` only when the volume under the node is encrypted. Then `x-amz-server-side-encryption: AES256` is accepted and every object write and read reports `AES256`, as Amazon S3 does for its default encryption; with `false` the header is refused. `PEPPERX_S3_ATTEST_ENCRYPTION_AT_REST` sets it. See [Headers PepperX refuses](#headers-pepperx-refuses) |
 | `MultipartEnabled` | `true` | With `false`, the multipart operations answer `501 NotImplemented` |
 | `MultipartUploadExpiryDays` | `7` | 1 to 365; see [Multipart upload](#multipart-upload) |
 | `MultipartMinPartBytes` | `5242880` (5 MiB) | Minimum size of every part but the last; `0` turns the check off |
@@ -638,7 +640,9 @@ PepperX does not model:
   feature; see [`BACKUPS.md`](BACKUPS.md).)
 - **Lifecycle rules beyond the [retention subset](#lifecycle-configuration), replication, inventory, analytics**
   (per-object expiry is available through [user metadata](#object-expiry) instead)
-- **Server-side encryption.** Encrypt the volume underneath.
+- **Server-side encryption.** Encrypt the volume underneath, then set `S3.AttestEncryptionAtRest` so that
+  `AES256` requests are accepted ([Headers PepperX refuses](#headers-pepperx-refuses)). KMS keys and
+  customer-provided keys (SSE-C) are always refused.
 - **Website hosting, CORS configuration, request payment, logging, notifications**
 - **S3 Select**
 - **Data-type commands.** S3 reads and writes whole values only. To change one member of a hash or
@@ -704,6 +708,56 @@ without `?uploads` or `?uploadId`, `PATCH`) gets `400 InvalidRequest`.
 
 ---
 
+## Headers PepperX refuses
+
+A request header that asks for a guarantee PepperX does not give is refused, never ignored: a silent ignore of
+SSE-C or object lock would tell the client its data is protected when it is not. The check runs before anything
+else in the request (no body is read, nothing is stored, staged, or created) on every operation that takes the
+header in Amazon S3. A node and Warden decide from the same table (`PepperX.Core.S3.S3HeaderPolicy`).
+
+| Header | Operations | Answer |
+|---|---|---|
+| `x-amz-server-side-encryption: aws:kms` or `aws:kms:dsse`; `x-amz-server-side-encryption-aws-kms-key-id`; `x-amz-server-side-encryption-context`; `x-amz-server-side-encryption-bucket-key-enabled: true` | `PutObject`, `CopyObject`, `CreateMultipartUpload` | `501 NotImplemented` |
+| `x-amz-server-side-encryption: AES256` | The same | `501 NotImplemented`, unless `S3.AttestEncryptionAtRest` is `true` ([Listener settings](#listener-settings)): then accepted |
+| `x-amz-server-side-encryption` with any other value | The same | `400 InvalidArgument` |
+| `x-amz-server-side-encryption-customer-algorithm`, `-customer-key`, `-customer-key-MD5` (SSE-C) | `PutObject`, `CopyObject`, `CreateMultipartUpload`, `UploadPart`, `UploadPartCopy`, `CompleteMultipartUpload`, `GetObject`, `HeadObject` | `501 NotImplemented` |
+| `x-amz-copy-source-server-side-encryption-customer-*` | `CopyObject`, `UploadPartCopy` | `501 NotImplemented` |
+| `x-amz-storage-class` | `PutObject`, `CopyObject`, `CreateMultipartUpload` | `STANDARD` is accepted (and every object is listed and reported as `STANDARD`); any other value, in any case, is `400 InvalidStorageClass` |
+| `x-amz-object-lock-mode`, `x-amz-object-lock-retain-until-date`, `x-amz-object-lock-legal-hold` | `PutObject`, `CopyObject`, `CreateMultipartUpload` | `501 NotImplemented` |
+| `x-amz-website-redirect-location` | `PutObject`, `CopyObject`, `CreateMultipartUpload` | `501 NotImplemented` |
+| `x-amz-bucket-object-lock-enabled: true` | `CreateBucket` | `501 NotImplemented` (`false` is accepted) |
+| `x-amz-expected-bucket-owner` | Every bucket and object operation (not `ListBuckets` or `CreateBucket`) | Compared with the owner ID: `pepperx` on a node, the tenant GUID through Warden. A different value is `403 AccessDenied` |
+| `x-amz-source-expected-bucket-owner` | `CopyObject`, `UploadPartCopy` | The same, for the source bucket |
+| `x-amz-acl`, `x-amz-grant-*` | | Not decided here: see ACLs (S16 in `S3_IMPROVEMENTS_PLAN.md`) |
+| `x-amz-request-payer`, `x-amz-sdk-*`, `x-amz-user-agent`, `x-amz-security-token` on a node | Any | Ignored: they ask for nothing PepperX would have to honor |
+
+A header on an operation that does not take it in Amazon S3 is ignored there, as Amazon S3 ignores it (a storage
+class on `GetObject`, SSE-C on `DeleteObject`).
+
+With `S3.AttestEncryptionAtRest` set, the responses to `PutObject`, `CopyObject`, `CreateMultipartUpload`,
+`UploadPart`, `UploadPartCopy`, `CompleteMultipartUpload`, `GetObject`, and `HeadObject` carry
+`x-amz-server-side-encryption: AES256`, whether or not the request asked for it, because every object on the node
+is on the encrypted volume. That is what Amazon S3 reports for its default encryption. The node does not encrypt
+anything itself: the setting is the operator's statement about the volume, so leave it `false` unless it is true.
+
+The error body names the header, for example:
+
+```xml
+<?xml version="1.0" encoding="utf-8"?><Error><Code>NotImplemented</Code><Message>PepperX does not implement server-side encryption with AWS KMS keys. Header: x-amz-server-side-encryption.</Message><RequestId>req_...</RequestId><HostId>trace_...</HostId></Error>
+```
+
+Differences from Amazon S3: it answers SSE-C over plain HTTP with `400 InvalidRequest` and object lock headers on a
+bucket without object lock with `400 InvalidRequest`; PepperX answers `501 NotImplemented`, the code for "a header
+you provided implies functionality that is not implemented", because the feature does not exist at all. An
+`x-amz-expected-bucket-owner` that is not a 12-digit account ID is compared like any other value.
+
+Through Warden, the same table is applied before the request is forwarded, and each refusal is audited (an
+`AuthorizationDenied` record naming the header). Warden leaves `AES256` to the node, which knows whether its volume
+is encrypted. Warden compares the expected bucket owner headers with the tenant GUID, the owner ID it reports, and
+then does not forward them, so the node's own owner ID (`pepperx`) never decides a request through Warden.
+
+---
+
 ## Errors
 
 Errors are returned as S3 XML with the conventional codes, so S3 clients handle them normally:
@@ -748,6 +802,10 @@ Errors are returned as S3 XML with the conventional codes, so S3 clients handle 
 | A versioning or lifecycle configuration that does not parse | `MalformedXML` | 400 |
 | `CopyObject` of a type RESP `COPY` refuses, or new tags for a structured copy | `NotImplemented` | 501 |
 | A subresource PepperX does not implement, or a `versionId` on an operation that takes none ([list](#how-a-node-answers-them)) | `NotImplemented` | 501 |
+| A header asking for encryption (KMS, SSE-C, or `AES256` without `S3.AttestEncryptionAtRest`), object lock, or a website redirect ([list](#headers-pepperx-refuses)) | `NotImplemented` | 501 |
+| `x-amz-server-side-encryption` with a value that is not an encryption method | `InvalidArgument` | 400 |
+| `x-amz-storage-class` other than `STANDARD` | `InvalidStorageClass` | 400 |
+| `x-amz-expected-bucket-owner` or `x-amz-source-expected-bucket-owner` that is not the owner ID | `AccessDenied` | 403 |
 | A method and path that match no S3 operation | `InvalidRequest` | 400 |
 
 `SlowDown` is what S3 clients already treat as retryable back-pressure: the AWS SDKs retry it with
@@ -836,6 +894,8 @@ answer the same requests with `501 NotImplemented`:
 | Signing time more than 15 minutes off | `RequestTimeTooSkewed` | 403 |
 | Expired presigned URL, an unsigned `x-amz-*` header, failed authentication, denied operation | `AccessDenied` | 403 |
 | An operation PepperX does not implement (a subresource such as `?acl`, `?policy`, or `?cors`; a `versionId` on an operation that takes none; `ListObjects` with a `list-type` other than `2`; a method with no S3 operation): answered by Warden after authentication, audited, never forwarded | `NotImplemented` | 501 |
+| A [header PepperX refuses](#headers-pepperx-refuses) (except `AES256`, which the node decides): answered by Warden after authentication, audited, never forwarded | `NotImplemented`, `InvalidStorageClass`, `InvalidArgument` | 501, 400 |
+| `x-amz-expected-bucket-owner` or `x-amz-source-expected-bucket-owner` other than the tenant GUID | `AccessDenied` | 403 |
 | A `CopyObject` or `UploadPartCopy` whose `x-amz-copy-source` does not parse, or names an access point | `AccessDenied` | 403 |
 | Virtual-host style request to a tenant's `s3basedomain` | `InvalidRequest` | 400 |
 | `CreateBucket` with a name that breaks the bucket naming rules | `InvalidBucketName` | 400 |

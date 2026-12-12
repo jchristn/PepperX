@@ -23,6 +23,19 @@ All notable changes to PepperX are documented here. The format follows
   changed. Uploads are hashed as they stream, so a large `PutObject` is checked without buffering. The header stays
   optional. See `docs/S3_API.md`.
 
+### Changed
+
+- S3: request headers that ask for something PepperX does not provide are now refused instead of ignored, so a
+  client is never told its data is encrypted, locked, or tiered when it is not. Requests that used to succeed now
+  fail, on purpose: KMS and customer-provided-key (SSE-C) encryption, object lock and legal hold, a website redirect,
+  and `CreateBucket` with object lock enabled get `501 NotImplemented`; a storage class other than `STANDARD` gets
+  `400 InvalidStorageClass`; and an `x-amz-expected-bucket-owner` (or `x-amz-source-expected-bucket-owner`) other than
+  the owner ID gets `403 AccessDenied`. The owner ID is `pepperx` on a node and the tenant GUID through Warden, which
+  applies the same refusals before forwarding and audits them. `x-amz-server-side-encryption: AES256` is refused
+  unless the new `S3.AttestEncryptionAtRest` setting (default `false`, `PEPPERX_S3_ATTEST_ENCRYPTION_AT_REST`) says
+  the volume is encrypted; then it is accepted and object writes and reads report `AES256`. See "Headers PepperX
+  refuses" in `docs/S3_API.md`.
+
 ### Upgrade notes
 
 - **Schema migration 9 ("Object attributes") runs at startup** on the first node to start. It only adds columns and
