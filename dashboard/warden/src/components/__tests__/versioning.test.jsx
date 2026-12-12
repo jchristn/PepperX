@@ -363,6 +363,42 @@ describe('objects page versions', () => {
     expect(within(menu).queryByRole('menuitem', { name: 'Restore as current' })).not.toBeInTheDocument();
   });
 
+  it("views and downloads a structured version's envelope", async () => {
+    const client = objectsClient();
+    const envelope = { Type: 'Hash', Encoding: 'Utf8', Count: 1, Value: { name: 'Ada' } };
+    client.listVersions = vi.fn(async () => ({
+      items: [
+        { Key: 'user:42', VersionId: 'h2', IsLatest: true, IsDeleteMarker: false, ValueType: 'Hash', SizeBytes: 60, CreatedUtc: '2026-12-10T00:00:00Z' },
+        { Key: 'user:42', VersionId: 'h1', IsLatest: false, IsDeleteMarker: false, ValueType: 'Hash', SizeBytes: 50, CreatedUtc: '2026-12-09T00:00:00Z' },
+      ],
+      commonPrefixes: [],
+      isTruncated: false,
+      nextKeyMarker: null,
+      nextVersionIdMarker: null,
+    }));
+    client.readObject = vi.fn(async () => ({
+      headers: new Headers({ 'Content-Type': 'application/vnd.pepperx.value+json' }),
+      text: async () => JSON.stringify(envelope),
+    }));
+    const open = vi.fn();
+    vi.stubGlobal('open', open);
+    renderObjects(client);
+    fireEvent.click(await screen.findByLabelText('Show versions'));
+
+    let menu = openMenu((await screen.findByText('h1')).closest('tr'));
+    expect(within(menu).queryByRole('menuitem', { name: 'Download payload' })).not.toBeInTheDocument();
+    fireEvent.click(within(menu).getByRole('menuitem', { name: 'View' }));
+    await waitFor(() => expect(client.readObject).toHaveBeenCalledWith('logs', 'user:42', { versionId: 'h1' }));
+    const dialog = await screen.findByRole('dialog');
+    expect(within(dialog).getByText('Version h1')).toBeInTheDocument();
+    expect(await within(dialog).findByTestId('version-envelope')).toHaveTextContent('"name": "Ada"');
+    fireEvent.click(within(dialog).getAllByRole('button', { name: 'Close' }).pop());
+
+    menu = openMenu(screen.getByText('h1').closest('tr'));
+    fireEvent.click(within(menu).getByRole('menuitem', { name: 'Download envelope' }));
+    expect(client.objectUrl).toHaveBeenCalledWith('logs', 'user:42', 'h1');
+  });
+
   it('offers no versions to a caller without Object:Read', async () => {
     const client = objectsClient();
     renderObjects(client, { mayDo: () => false });
