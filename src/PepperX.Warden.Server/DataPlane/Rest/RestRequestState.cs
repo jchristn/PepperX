@@ -3,6 +3,7 @@ namespace PepperX.Warden.Server.DataPlane.Rest
     using System;
     using System.Collections.Generic;
     using PepperX.Warden.Core.Models;
+    using PepperX.Warden.Core.Security;
     using PepperX.Warden.Core.Services;
 
     /// <summary>
@@ -33,6 +34,13 @@ namespace PepperX.Warden.Server.DataPlane.Rest
         /// What the transform does with the response.
         /// </summary>
         public RestRewriteModeEnum Mode { get; set; } = RestRewriteModeEnum.None;
+
+        /// <summary>
+        /// The context of a permitted permanent version delete (<c>ObjectVersion:Delete</c>), audited as
+        /// <c>ObjectVersionDeleted</c> when the node accepts it (<see cref="RestSurface.AuditVersionDelete"/>); null for
+        /// every other request.
+        /// </summary>
+        public RequestContext? VersionDeleteContext { get; set; } = null;
 
         /// <summary>
         /// Whether list rows naming a backend container outside <see cref="Containers"/> are dropped.

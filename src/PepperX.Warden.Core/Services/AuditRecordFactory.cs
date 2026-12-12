@@ -16,7 +16,8 @@ namespace PepperX.Warden.Core.Services
     public static class AuditRecordFactory
     {
         /// <summary>
-        /// Build a record of a request event.
+        /// Build a record of a request event. The status description names the version IDs of a permanent version
+        /// delete (<see cref="RequestContext.VersionIds"/>), and is null otherwise.
         /// </summary>
         /// <param name="eventType">Event type.</param>
         /// <param name="context">Request context.</param>
@@ -55,6 +56,7 @@ namespace PepperX.Warden.Core.Services
                 ? EnumText.Permission(authz.ResourceType.Value, authz.OperationType.Value)
                 : EnumText.OfNullable(authz.OperationType);
             record.ResourceType = EnumText.OfNullable(authz.ResourceType);
+            record.StatusDescription = VersionDeleteAudit.Describe(context.VersionIds);
             record.CreatedUtc = DateTime.UtcNow;
             record.LastUpdateUtc = record.CreatedUtc;
             return record;

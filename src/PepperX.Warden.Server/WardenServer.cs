@@ -393,6 +393,7 @@ namespace PepperX.Warden.Server
                         : new RestNodeClient(_Settings.Backend.RestEndpoints().Current.HttpBaseUrl, nodeTimeout);
                     surface = new RestSurface(Authentication, Authorization, Namespace, Provisioning, RespIndexes, _RestNode, _Settings.DataPlane.RestProtocol, _Settings.Security.RequireTenantHeaderForAdmins, _Logging);
                     surface.CorsOrigins = () => _Settings.Management.CorsOrigins;
+                    surface.Audit = Audit;
                 }
 
                 if (_Settings.DataPlane.Rest.Enabled && surface != null)

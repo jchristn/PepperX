@@ -5,6 +5,7 @@ namespace PepperX.Warden.Server.DataPlane
     using System.Security.Cryptography.X509Certificates;
     using PepperX.Warden.Server.DataPlane.Mcp;
     using PepperX.Warden.Server.DataPlane.Rest;
+    using PepperX.Warden.Server.DataPlane.S3;
     using PepperX.Warden.Server.Security;
     using PepperX.Warden.Server.Settings;
     using Switchboard.Core;
@@ -103,6 +104,12 @@ namespace PepperX.Warden.Server.DataPlane
                 config.Origins.AddRange(Origins(DataPlaneIds.S3Origin, OriginTypeEnum.Http, backend.S3Port, n => n.S3Port, true, backend, nodes));
                 ApiEndpoint s3 = Http(DataPlaneIds.S3Endpoint, DataPlaneIds.S3Listener, OriginIds(DataPlaneIds.S3Origin, nodes), DataPlaneIds.S3Handler, false, backend);
                 s3.MaxRequestBodySize = 0;
+
+                // DeleteObjects bodies are read before deciding, to see whether an entry names a version ID (V13.2); a
+                // chunked one too, since SDKs may send it without a Content-Length.
+                s3.Hooks.DecisionBodyLimitBytes = warden.DataPlane.S3Protocol.DeleteObjectsBodyLimitBytes;
+                s3.Hooks.DecisionBodyBufferUnknownLength = true;
+                s3.Hooks.DecisionBodyRoutes = S3BodyRoutes.Build();
                 config.Endpoints.Add(s3);
             }
 

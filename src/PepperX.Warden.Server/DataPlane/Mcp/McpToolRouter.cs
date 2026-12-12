@@ -403,6 +403,12 @@ namespace PepperX.Warden.Server.DataPlane.Mcp
             string? name = RestPayload.GetString(args, "container");
             if (String.IsNullOrEmpty(name)) return ToolError(message, "BadRequest", Missing(message, "container"));
             string tenantId = context.TenantId!;
+            if (scope.ResourceType == ResourceTypeEnum.ObjectVersion)
+            {
+                JsonNode? versionId = RestPayload.Get(args, "versionId");
+                VersionDeleteAudit.Add(context, versionId == null ? null : (RestPayload.GetString(args, "versionId") ?? versionId.ToJsonString()));
+            }
+
             List<OperationScope> scopes = new List<OperationScope>();
             if (scope.IsPayloadDependent)
             {
@@ -449,6 +455,14 @@ namespace PepperX.Warden.Server.DataPlane.Mcp
                 if (!checkedScopes.Add(s.ResourceType + ":" + s.OperationType)) continue;
                 AuthorizationDecision decision = await AuthorizeAsync(context, s, container.Id, token).ConfigureAwait(false);
                 if (!decision.IsPermitted) return Denied(message, context, s, decision);
+            }
+
+            if (scope.ResourceType == ResourceTypeEnum.ObjectVersion)
+            {
+                // The tool's answer may arrive in a batch or an event stream; the permanent delete is audited when it is
+                // forwarded, without the node's status.
+                state.VersionDeleteContext = context;
+                _Surface.AuditVersionDelete(state, null);
             }
 
             RestPayload.Set(args, "container", container.BackendName);

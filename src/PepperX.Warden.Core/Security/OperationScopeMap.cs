@@ -34,6 +34,7 @@ namespace PepperX.Warden.Core.Security
         {
             ResourceTypeEnum.Container,
             ResourceTypeEnum.Object,
+            ResourceTypeEnum.ObjectVersion,
             ResourceTypeEnum.SearchIndex,
             ResourceTypeEnum.Backup,
             ResourceTypeEnum.Analytics
@@ -79,6 +80,18 @@ namespace PepperX.Warden.Core.Security
         /// <c>parent|subcommand</c>. Never null.
         /// </summary>
         public static IReadOnlyDictionary<string, OperationScope> RespServerCommands => _RespServer.Value;
+
+        /// <summary>
+        /// The scope an S3 <c>DeleteObjects</c> request needs in addition to its own (<c>Object:Delete</c>) when its body
+        /// names a version ID in any entry, or cannot be inspected: <c>ObjectVersion:Delete</c> on the bucket, request type
+        /// <c>ObjectVersionDelete</c>. Never null.
+        /// </summary>
+        public static OperationScope S3VersionDelete { get; } = Authorized(VersionDeleteRequestType, ResourceTypeEnum.ObjectVersion, OperationTypeEnum.Delete, "bucket");
+
+        /// <summary>
+        /// The request type of a permanent version delete on every surface: <c>ObjectVersionDelete</c>.
+        /// </summary>
+        public const string VersionDeleteRequestType = "ObjectVersionDelete";
 
         #endregion
 
@@ -234,6 +247,26 @@ namespace PepperX.Warden.Core.Security
             if (scopes.Count == 0) return new List<OperationScope> { Unmapped };
             scopes.Add(_TransactionBaseline);
             return scopes;
+        }
+
+        /// <summary>
+        /// The scope of a request that names a version ID (D3 in <c>S3_VERSIONING_PLAN.md</c>). An object delete with a
+        /// version ID (REST <c>DELETE .../object?versionId=</c>, S3 <c>DeleteObject?versionId=</c>, WebSocket
+        /// <c>ObjectDelete</c> with <c>VersionId</c>, MCP <c>pepperx_object_delete</c> with <c>versionId</c>) permanently
+        /// removes that version or delete marker, so it needs <c>ObjectVersion:Delete</c> instead of
+        /// <c>Object:Delete</c>; its request type is <c>ObjectVersionDelete</c> and it keeps the original's gate and
+        /// resource parameter. Every other scope is returned unchanged: reads with a version ID stay <c>Object:Read</c>.
+        /// </summary>
+        /// <param name="scope">The scope classified without regard to a version ID.</param>
+        /// <param name="hasVersionId">Whether the request names a version ID (any value, even empty).</param>
+        /// <returns>The scope to authorize. Never null.</returns>
+        /// <exception cref="ArgumentNullException"><paramref name="scope"/> is null.</exception>
+        public static OperationScope WithVersionId(OperationScope scope, bool hasVersionId)
+        {
+            ArgumentNullException.ThrowIfNull(scope);
+            if (!hasVersionId || !scope.IsMapped) return scope;
+            if (!String.Equals(scope.RequestType, "ObjectDelete", StringComparison.Ordinal)) return scope;
+            return new OperationScope(VersionDeleteRequestType, ResourceTypeEnum.ObjectVersion, OperationTypeEnum.Delete, scope.Gate, scope.IsAdminClass, scope.AllowSelf, scope.ResourceParameter, true);
         }
 
         #endregion
@@ -472,6 +505,12 @@ namespace PepperX.Warden.Core.Security
             r.Add(new RouteTemplate("PUT", c + "/multipart-expiry", Authorized("ContainerUpdateMultipartExpiry", ResourceTypeEnum.Container, OperationTypeEnum.Update, "container")));
             r.Add(new RouteTemplate("PUT", c + "/default-ttl", Authorized("ContainerUpdateDefaultTtl", ResourceTypeEnum.Container, OperationTypeEnum.Update, "container")));
 
+            // Versioning and retention (S3_VERSIONING_PLAN.md V9, D3): configuration is the container's.
+            r.Add(new RouteTemplate("GET", c + "/versioning", Authorized("ContainerVersioningRead", ResourceTypeEnum.Container, OperationTypeEnum.Read, "container")));
+            r.Add(new RouteTemplate("PUT", c + "/versioning", Authorized("ContainerVersioningUpdate", ResourceTypeEnum.Container, OperationTypeEnum.Update, "container")));
+            r.Add(new RouteTemplate("GET", c + "/retention", Authorized("ContainerRetentionRead", ResourceTypeEnum.Container, OperationTypeEnum.Read, "container")));
+            r.Add(new RouteTemplate("PUT", c + "/retention", Authorized("ContainerRetentionUpdate", ResourceTypeEnum.Container, OperationTypeEnum.Update, "container")));
+
             // Multipart uploads write objects.
             r.Add(new RouteTemplate("GET", c + "/multipart-uploads", Authorized("MultipartList", ResourceTypeEnum.Object, OperationTypeEnum.Read, "container")));
             r.Add(new RouteTemplate("POST", c + "/multipart-uploads", Authorized("MultipartInitiate", ResourceTypeEnum.Object, OperationTypeEnum.Update, "container")));
@@ -494,6 +533,12 @@ namespace PepperX.Warden.Core.Security
             r.Add(new RouteTemplate("GET", c + "/objects", Authorized("ObjectList", ResourceTypeEnum.Object, OperationTypeEnum.Read, "container")));
             r.Add(new RouteTemplate("POST", c + "/objects/enumerate", Authorized("ObjectEnumerate", ResourceTypeEnum.Object, OperationTypeEnum.Read, "container")));
             r.Add(new RouteTemplate("POST", "/v1.0/objects/enumerate", Listing("SearchEnumerate", ResourceTypeEnum.Object)));
+
+            // Object versions: listing and restoring read and write objects; DELETE .../object with a versionId is
+            // ObjectVersion:Delete through WithVersionId.
+            r.Add(new RouteTemplate("GET", c + "/versions", Authorized("ObjectVersionList", ResourceTypeEnum.Object, OperationTypeEnum.Read, "container")));
+            r.Add(new RouteTemplate("POST", c + "/versions/enumerate", Authorized("ObjectVersionEnumerate", ResourceTypeEnum.Object, OperationTypeEnum.Read, "container")));
+            r.Add(new RouteTemplate("POST", c + "/object/restore", Authorized("ObjectVersionRestore", ResourceTypeEnum.Object, OperationTypeEnum.Update, "container")));
 
             // Payload-classified commands and transactions.
             r.Add(new RouteTemplate("POST", c + "/command", Payload("Command", "container")));
@@ -575,6 +620,19 @@ namespace PepperX.Warden.Core.Security
             d["AbortMultipartUpload"] = Authorized("MultipartAbort", ResourceTypeEnum.Object, OperationTypeEnum.Update, "bucket");
             d["ListParts"] = Authorized("MultipartListParts", ResourceTypeEnum.Object, OperationTypeEnum.Read, "bucket");
             d["ListMultipartUploads"] = Authorized("MultipartList", ResourceTypeEnum.Object, OperationTypeEnum.Read, "bucket");
+
+            // Versioning (S3_VERSIONING_PLAN.md V6 to V8, D3). DeleteObject with a versionId is ObjectVersion:Delete
+            // through WithVersionId; DeleteObjects adds S3VersionDelete when its body names a version.
+            d["GetBucketVersioning"] = Authorized("ContainerVersioningRead", ResourceTypeEnum.Container, OperationTypeEnum.Read, "bucket");
+            d["PutBucketVersioning"] = Authorized("ContainerVersioningUpdate", ResourceTypeEnum.Container, OperationTypeEnum.Update, "bucket");
+            d["ListObjectVersions"] = Authorized("ObjectVersionList", ResourceTypeEnum.Object, OperationTypeEnum.Read, "bucket");
+            d["GetBucketLifecycleConfiguration"] = Authorized("ContainerRetentionRead", ResourceTypeEnum.Container, OperationTypeEnum.Read, "bucket");
+            d["PutBucketLifecycleConfiguration"] = Authorized("ContainerRetentionUpdate", ResourceTypeEnum.Container, OperationTypeEnum.Update, "bucket");
+            d["DeleteBucketLifecycle"] = Authorized("ContainerRetentionUpdate", ResourceTypeEnum.Container, OperationTypeEnum.Update, "bucket");
+
+            // The short names of the same lifecycle operations (V12's analytics names), should S3Operations use them.
+            d["GetBucketLifecycle"] = d["GetBucketLifecycleConfiguration"];
+            d["PutBucketLifecycle"] = d["PutBucketLifecycleConfiguration"];
             return d;
         }
 
@@ -601,6 +659,12 @@ namespace PepperX.Warden.Core.Security
             d["AdminStats"] = SystemOnly("NodeRead", ResourceTypeEnum.Node, OperationTypeEnum.Read);
             d["AdminNodes"] = SystemOnly("NodeRead", ResourceTypeEnum.Node, OperationTypeEnum.Read);
             d["ObjectUpdateExpiry"] = Authorized("ObjectUpdateExpiry", ResourceTypeEnum.Object, OperationTypeEnum.Update, "container");
+            d["ContainerVersioningRead"] = Authorized("ContainerVersioningRead", ResourceTypeEnum.Container, OperationTypeEnum.Read, "container");
+            d["ContainerVersioningUpdate"] = Authorized("ContainerVersioningUpdate", ResourceTypeEnum.Container, OperationTypeEnum.Update, "container");
+            d["ContainerRetentionRead"] = Authorized("ContainerRetentionRead", ResourceTypeEnum.Container, OperationTypeEnum.Read, "container");
+            d["ContainerRetentionUpdate"] = Authorized("ContainerRetentionUpdate", ResourceTypeEnum.Container, OperationTypeEnum.Update, "container");
+            d["ObjectVersionList"] = Authorized("ObjectVersionList", ResourceTypeEnum.Object, OperationTypeEnum.Read, "container");
+            d["ObjectVersionRestore"] = Authorized("ObjectVersionRestore", ResourceTypeEnum.Object, OperationTypeEnum.Update, "container");
             d["Subscribe"] = Authorized("ChannelSubscribe", ResourceTypeEnum.Channel, OperationTypeEnum.Read);
             d["Unsubscribe"] = AuthenticatedOnly("ChannelUnsubscribe");
             d["Command"] = Payload("Command", "container");
@@ -646,6 +710,8 @@ namespace PepperX.Warden.Core.Security
             d["pepperx_container_enumerate"] = Listing("ContainerEnumerate", ResourceTypeEnum.Container);
             d["pepperx_container_list"] = Listing("ContainerList", ResourceTypeEnum.Container);
             d["pepperx_container_read"] = Authorized("ContainerRead", ResourceTypeEnum.Container, OperationTypeEnum.Read, "container");
+            d["pepperx_container_set_retention"] = Authorized("ContainerRetentionUpdate", ResourceTypeEnum.Container, OperationTypeEnum.Update, "container");
+            d["pepperx_container_set_versioning"] = Authorized("ContainerVersioningUpdate", ResourceTypeEnum.Container, OperationTypeEnum.Update, "container");
             d["pepperx_container_set_default_ttl"] = Authorized("ContainerUpdateDefaultTtl", ResourceTypeEnum.Container, OperationTypeEnum.Update, "container");
             d["pepperx_container_update_tags"] = Authorized("ContainerUpdateTags", ResourceTypeEnum.Container, OperationTypeEnum.Update, "container");
             d["pepperx_memory_stats"] = SystemOnly("NodeRead", ResourceTypeEnum.Node, OperationTypeEnum.Read);
@@ -658,7 +724,9 @@ namespace PepperX.Warden.Core.Security
             d["pepperx_object_exists"] = Authorized("ObjectExists", ResourceTypeEnum.Object, OperationTypeEnum.Read, "container");
             d["pepperx_object_read_metadata"] = Authorized("ObjectReadMetadata", ResourceTypeEnum.Object, OperationTypeEnum.Read, "container");
             d["pepperx_object_read"] = Authorized("ObjectRead", ResourceTypeEnum.Object, OperationTypeEnum.Read, "container");
+            d["pepperx_object_restore_version"] = Authorized("ObjectVersionRestore", ResourceTypeEnum.Object, OperationTypeEnum.Update, "container");
             d["pepperx_object_set_expiry"] = Authorized("ObjectUpdateExpiry", ResourceTypeEnum.Object, OperationTypeEnum.Update, "container");
+            d["pepperx_object_versions"] = Authorized("ObjectVersionList", ResourceTypeEnum.Object, OperationTypeEnum.Read, "container");
             d["pepperx_object_update_metadata"] = Authorized("ObjectUpdateMetadata", ResourceTypeEnum.Object, OperationTypeEnum.Update, "container");
             d["pepperx_object_write"] = Authorized("ObjectWrite", ResourceTypeEnum.Object, OperationTypeEnum.Update, "container");
             d["pepperx_search"] = Listing("SearchEnumerate", ResourceTypeEnum.Object);

@@ -89,6 +89,12 @@ namespace PepperX.Warden.Server.DataPlane.Rest
         public LoggingModule? Logging { get; }
 
         /// <summary>
+        /// Audit service for the <c>ObjectVersionDeleted</c> records of permanent version deletes on the REST, WebSocket,
+        /// and MCP surfaces, or null for none.
+        /// </summary>
+        public AuditService? Audit { get; set; } = null;
+
+        /// <summary>
         /// The allowed CORS origins (the management port's <c>Management.CorsOrigins</c>), read on every answer Warden
         /// builds itself and on every preflight. Defaults to any origin (<c>*</c>). Never null.
         /// </summary>
@@ -339,6 +345,27 @@ namespace PepperX.Warden.Server.DataPlane.Rest
             GatewayDecision decision = GatewayDecision.Respond(status, PepperX.Warden.Core.Constants.JsonContentType, body, headers);
             decision.State = state;
             return decision;
+        }
+
+        /// <summary>
+        /// Audit a permanent version delete the node answered (V13.4): an <c>ObjectVersionDeleted</c> record naming the
+        /// version IDs, stored in the background, when the request was one
+        /// (<see cref="RestRequestState.VersionDeleteContext"/>) and the status is 2xx (or null, for a surface that does
+        /// not see the outcome). Never throws.
+        /// </summary>
+        /// <param name="state">Request state.</param>
+        /// <param name="statusCode">The node's status code, or null when not observed.</param>
+        /// <exception cref="ArgumentNullException"><paramref name="state"/> is null.</exception>
+        public void AuditVersionDelete(RestRequestState state, int? statusCode)
+        {
+            ArgumentNullException.ThrowIfNull(state);
+            RequestContext? context = state.VersionDeleteContext;
+            AuditService? audit = Audit;
+            if (context == null || audit == null) return;
+            if (statusCode != null && (statusCode.Value < 200 || statusCode.Value >= 300)) return;
+            state.VersionDeleteContext = null;
+            AuditRecord record = VersionDeleteAudit.Record(context, context.TenantId, state.Target?.Id, statusCode);
+            _ = Task.Run(() => audit.RecordAsync(record));
         }
 
         /// <summary>

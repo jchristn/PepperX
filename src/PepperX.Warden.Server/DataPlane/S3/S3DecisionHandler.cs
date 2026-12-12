@@ -169,6 +169,8 @@ namespace PepperX.Warden.Server.DataPlane.S3
                 await AuditBucketAsync(state, state.Bucket, response.OriginStatusCode, succeeded, token).ConfigureAwait(false);
             }
 
+            if (state.VersionDelete && succeeded && state.Bucket != null) await AuditVersionDeleteAsync(state, state.Bucket, response.OriginStatusCode, token).ConfigureAwait(false);
+
             if (state.Names.Count == 0) return;
             Stopwatch watch = Stopwatch.StartNew();
             using (Activity? span = WardenTelemetry.StartStage(StageSpanEnum.RewriteOut))
@@ -212,6 +214,10 @@ namespace PepperX.Warden.Server.DataPlane.S3
 
             state.Operation = classified.Operation;
             state.RewritesBody = classified.RewritesBody;
+            if (classified.VersionId != null && String.Equals(classified.Scope.RequestType, OperationScopeMap.VersionDeleteRequestType, StringComparison.Ordinal))
+            {
+                VersionDeleteAudit.Add(context, classified.VersionId);
+            }
 
             AuthenticationRequest authRequest = GatewayRequestBuilder.Authentication(gateway, ProtocolEnum.S3);
             SigV4Request signed = new SigV4Request();
@@ -300,6 +306,13 @@ namespace PepperX.Warden.Server.DataPlane.S3
 
             AuthorizationDecision decision = await AuthorizeAsync(context, classified.Scope, bucket.ContainerId, token).ConfigureAwait(false);
             if (!decision.IsPermitted) return Denied(resource, context, state, head);
+            state.VersionDelete = classified.Scope.ResourceType == ResourceTypeEnum.ObjectVersion;
+
+            if (classified.Operation == "DeleteObjects")
+            {
+                GatewayDecision? refusal = await AuthorizeDeleteObjectsAsync(gateway, context, state, bucket, resource, token).ConfigureAwait(false);
+                if (refusal != null) return refusal;
+            }
 
             if (classified.Operation == "DeleteBucket")
             {
@@ -312,6 +325,51 @@ namespace PepperX.Warden.Server.DataPlane.S3
             }
 
             return Forward(context, classified, bucket, source, state);
+        }
+
+        private async Task<GatewayDecision?> AuthorizeDeleteObjectsAsync(GatewayDecisionContext gateway, RequestContext context, S3RequestState state, S3BucketMapping bucket, string resource, CancellationToken token)
+        {
+            // An entry with a VersionId is a permanent delete (D3): ObjectVersion:Delete in addition to Object:Delete. A
+            // body Warden cannot see (larger than DataPlane.S3Protocol.DeleteObjectsBodyLimitBytes, or not buffered) is
+            // treated as naming one.
+            bool versioned;
+            List<string> versionIds = new List<string>();
+            switch (gateway.BodyState)
+            {
+                case GatewayBodyStateEnum.None:
+                    versioned = false;
+                    break;
+                case GatewayBodyStateEnum.Buffered:
+                    bool chunked = S3DeleteObjectsBody.IsAwsChunked(gateway.Headers.Get("Content-Encoding"), gateway.Headers.Get("x-amz-content-sha256"));
+                    versioned = S3DeleteObjectsBody.NamesVersion(gateway.Body, chunked, versionIds, VersionDeleteAudit.MaxVersionIds);
+                    break;
+                case GatewayBodyStateEnum.OverBudget:
+                    return Error(503, S3ErrorCodes.SlowDown, "Please reduce your request rate.", resource, context, state, false, 1);
+                default:
+                    versioned = true;
+                    break;
+            }
+
+            if (!versioned) return null;
+            foreach (string id in versionIds) VersionDeleteAudit.Add(context, id);
+            AuthorizationDecision permanent = await AuthorizeAsync(context, OperationScopeMap.S3VersionDelete, bucket.ContainerId, token).ConfigureAwait(false);
+            if (!permanent.IsPermitted) return Denied(resource, context, state, false);
+            state.VersionDelete = true;
+            return null;
+        }
+
+        private async Task AuditVersionDeleteAsync(S3RequestState state, S3BucketMapping bucket, int status, CancellationToken token)
+        {
+            AuditService? audit = Audit;
+            if (audit == null || state.Context == null) return;
+            try
+            {
+                await audit.RecordAsync(VersionDeleteAudit.Record(state.Context, bucket.TenantId, bucket.ContainerId, status), token).ConfigureAwait(false);
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                _Logging?.Warn(_Header + "auditing " + state.Operation + " failed: " + ex.Message);
+            }
         }
 
         private async Task AuditBucketAsync(S3RequestState state, S3BucketMapping bucket, int status, bool succeeded, CancellationToken token)

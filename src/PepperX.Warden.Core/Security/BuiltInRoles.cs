@@ -12,7 +12,7 @@ namespace PepperX.Warden.Core.Security
     public static class BuiltInRoles
     {
         /// <summary>
-        /// <c>TenantAdmin</c>: everything in the tenant.
+        /// <c>TenantAdmin</c>: everything in the tenant (<c>All:All</c>, which covers <c>ObjectVersion:Delete</c>).
         /// </summary>
         public const string TenantAdmin = "TenantAdmin";
 
@@ -27,7 +27,8 @@ namespace PepperX.Warden.Core.Security
         public const string Auditor = "Auditor";
 
         /// <summary>
-        /// <c>ContainerAdmin</c>: the resource admin template, everything on one container.
+        /// <c>ContainerAdmin</c>: the resource admin template, everything on one container, including
+        /// <c>ObjectVersion</c> (permanent deletion of object versions).
         /// </summary>
         public const string ContainerAdmin = "ContainerAdmin";
 
@@ -111,8 +112,8 @@ namespace PepperX.Warden.Core.Security
             ResourceTypeEnum[] contents = new ResourceTypeEnum[] { ResourceTypeEnum.Object, ResourceTypeEnum.SearchIndex, ResourceTypeEnum.Channel };
             ResourceTypeEnum[] containerTree = new ResourceTypeEnum[]
             {
-                ResourceTypeEnum.Container, ResourceTypeEnum.Object, ResourceTypeEnum.SearchIndex, ResourceTypeEnum.Backup,
-                ResourceTypeEnum.Analytics
+                ResourceTypeEnum.Container, ResourceTypeEnum.Object, ResourceTypeEnum.ObjectVersion, ResourceTypeEnum.SearchIndex,
+                ResourceTypeEnum.Backup, ResourceTypeEnum.Analytics
             };
             OperationTypeEnum[] read = new OperationTypeEnum[] { OperationTypeEnum.Read };
 
@@ -131,7 +132,7 @@ namespace PepperX.Warden.Core.Security
                 {
                     Permit("Audit: read identity, audit, and request history", identityAndHistory, read)
                 }),
-                new BuiltInRoleDefinition(ContainerAdmin, "Every operation on the assigned container and its contents, backups, and analytics.", ResourceScopeEnum.Resource, new List<BuiltInPermissionDefinition>
+                new BuiltInRoleDefinition(ContainerAdmin, "Every operation on the assigned container and its contents (including permanently deleting object versions), backups, and analytics.", ResourceScopeEnum.Resource, new List<BuiltInPermissionDefinition>
                 {
                     Permit("Container administration", containerTree, new OperationTypeEnum[] { OperationTypeEnum.All })
                 }),

@@ -859,7 +859,7 @@ curl -X POST http://127.0.0.1:9000/v1.0/tenants/ten_mxgodfhy_CXurpQqrgZ9/roles/r
 |---|---|
 | `name` | Free text |
 | `permissionType` | `Permit` or `Deny`. A matching deny wins over any permit. |
-| `resourceTypes` | Any of `All`, `Account`, `Tenant`, `Admin`, `User`, `Credential`, `Session`, `Role`, `Permission`, `Assignment`, `Audit`, `Container`, `Object`, `SearchIndex`, `Channel`, `Backup`, `Analytics`, `RequestHistory`, `Node`, `Proxy`, `Settings` |
+| `resourceTypes` | Any of `All`, `Account`, `Tenant`, `Admin`, `User`, `Credential`, `Session`, `Role`, `Permission`, `Assignment`, `Audit`, `Container`, `Object`, `SearchIndex`, `Channel`, `Backup`, `Analytics`, `RequestHistory`, `Node`, `Proxy`, `Settings`, `ObjectVersion` (`Delete` permits permanently deleting an object version; held by `TenantAdmin` and `ContainerAdmin` only; see "Object versions" in `WARDEN.md` for the operations that need it) |
 | `operationTypes` | Any of `All`, `Create`, `Read`, `Write` (Create, Update, and Delete), `Update`, `Delete`, `Execute`, `Admin` |
 | `active` | `true` or `false` |
 
@@ -1022,7 +1022,7 @@ Event types: `AuthSuccess`, `AuthFailure`, `AdminApiKeyUsed`, `RateLimited`, `Te
 `AuthorizationDenied`, `AuthorizationBypass`, `SettingsChanged`, `ConfigurationWarning`, `RestartRequested`,
 `ContainerProvisioned`, `ContainerProvisionFailed`, `ContainerDeleted`, `ContainerAdopted`, `ContainerReleased`,
 `ReconcileFinding`, `AuditPurged`, `AccountCreated`, `AccountUpdated`, `AccountDeleted`, `TenantNuked`,
-`TenantNukeIncomplete`, `UserNuked`, `NodeDrained`, `NodeUndrained`. In a body, an unknown event type is a `400`; records return them in camelCase.
+`TenantNukeIncomplete`, `UserNuked`, `NodeDrained`, `NodeUndrained`, `ObjectVersionDeleted`. In a body, an unknown event type is a `400`; records return them in camelCase.
 
 Events written by authentication and at startup, rather than by a management route:
 

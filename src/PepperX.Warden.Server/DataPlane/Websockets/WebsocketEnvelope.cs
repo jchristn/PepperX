@@ -144,7 +144,13 @@ namespace PepperX.Warden.Server.DataPlane.Websockets
 
             request.Key = Take(obj, "Key");
             request.KeyBase64 = Take(obj, "KeyBase64");
+            request.VersionId = Take(obj, "VersionId");
             request.Body = Take(obj, "Body");
+
+            // A delete naming a version (in the envelope or its body, whatever the spelling) removes it for good (D3).
+            JsonObject? body = request.Body as JsonObject;
+            bool versioned = request.VersionId != null || (body != null && RestPayload.Get(body, "VersionId") != null);
+            request.Scope = OperationScopeMap.WithVersionId(request.Scope, versioned);
             return request;
         }
 
@@ -163,6 +169,7 @@ namespace PepperX.Warden.Server.DataPlane.Websockets
             if (container != null) envelope["Container"] = container;
             if (request.Key != null) envelope["Key"] = Detach(request.Key);
             if (request.KeyBase64 != null) envelope["KeyBase64"] = Detach(request.KeyBase64);
+            if (request.VersionId != null) envelope["VersionId"] = Detach(request.VersionId);
             if (request.Body != null) envelope["Body"] = Detach(request.Body);
             return envelope;
         }

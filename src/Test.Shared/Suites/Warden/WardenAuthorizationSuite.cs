@@ -217,7 +217,8 @@ namespace Test.Shared.Suites.Warden
 
             Check.False(OperationScopeMap.ClassifyWebSocket("Nope").IsMapped, "unknown WebSocket operation");
 
-            // Every MCP tool PepperX lists (docs/MCP_API.md: exactly 29).
+            // Every MCP tool PepperX lists (docs/MCP_API.md: exactly 29), plus the four versioning tools mapped ahead of
+            // the node (S3_VERSIONING_PLAN.md V10).
             string[] tools = new string[]
             {
                 "pepperx_analytics", "pepperx_backup_create", "pepperx_backup_delete", "pepperx_backup_list", "pepperx_backup_read",
@@ -226,10 +227,12 @@ namespace Test.Shared.Suites.Warden
                 "pepperx_container_update_tags", "pepperx_memory_stats", "pepperx_memory_top_keys", "pepperx_memory_update",
                 "pepperx_nodes", "pepperx_object_delete", "pepperx_object_enumerate", "pepperx_object_exists",
                 "pepperx_object_read_metadata", "pepperx_object_read", "pepperx_object_set_expiry", "pepperx_object_update_metadata",
-                "pepperx_object_write", "pepperx_search", "pepperx_stats", "pepperx_transaction"
+                "pepperx_object_write", "pepperx_search", "pepperx_stats", "pepperx_transaction",
+                "pepperx_container_set_versioning", "pepperx_container_set_retention", "pepperx_object_versions",
+                "pepperx_object_restore_version"
             };
-            Check.Equal(29, tools.Length, "tool count");
-            Check.Equal(29, OperationScopeMap.McpTools.Count, "the map has exactly the 29 tools");
+            Check.Equal(33, tools.Length, "tool count");
+            Check.Equal(33, OperationScopeMap.McpTools.Count, "the map has exactly the 33 tools");
             foreach (string tool in tools) Check.True(OperationScopeMap.ClassifyMcp("tools/call", tool).IsMapped, "MCP tool " + tool);
             Check.False(OperationScopeMap.ClassifyMcp("tools/call", "pepperx_nope").IsMapped, "unknown tool");
             Check.True(OperationScopeMap.ClassifyMcp("initialize", null).IsMapped, "initialize");

@@ -66,7 +66,7 @@ namespace PepperX.Warden.Core.Services
         /// </summary>
         /// <param name="eventType">Event type.</param>
         /// <param name="context">Request context.</param>
-        /// <param name="description">Short description, or null.</param>
+        /// <param name="description">Short description, or null to keep the one built from the context (the version IDs of a permanent version delete, or none).</param>
         /// <param name="statusCode">Response status code, or null.</param>
         /// <param name="token">Cancellation token.</param>
         /// <returns>True when stored.</returns>
@@ -74,7 +74,7 @@ namespace PepperX.Warden.Core.Services
         public Task<bool> RecordAsync(AuditEventTypeEnum eventType, RequestContext context, string? description = null, int? statusCode = null, CancellationToken token = default)
         {
             AuditRecord record = AuditRecordFactory.FromContext(eventType, context);
-            record.StatusDescription = description;
+            if (description != null) record.StatusDescription = description;
             record.StatusCode = statusCode;
             return RecordAsync(record, token);
         }

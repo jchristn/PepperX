@@ -385,6 +385,7 @@
       "audit": "Audit",
       "container": "Container",
       "object": "Object",
+      "objectVersion": "Object version",
       "searchIndex": "Search index",
       "channel": "Channel",
       "backup": "Backup",
@@ -499,7 +500,8 @@
       "accountDeleted": "Account deleted",
       "tenantNuked": "Tenant nuked",
       "tenantNukeIncomplete": "Tenant nuke incomplete",
-      "userNuked": "User nuked"
+      "userNuked": "User nuked",
+      "objectVersionDeleted": "Object version permanently deleted"
     }
   },
   "pages": {

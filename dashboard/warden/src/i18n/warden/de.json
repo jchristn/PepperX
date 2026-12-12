@@ -385,6 +385,7 @@
       "audit": "Audit",
       "container": "Container",
       "object": "Objekt",
+      "objectVersion": "Objektversion",
       "searchIndex": "Suchindex",
       "channel": "Kanal",
       "backup": "Backup",
@@ -499,7 +500,8 @@
       "accountDeleted": "Konto gelöscht",
       "tenantNuked": "Mandant vollständig gelöscht",
       "tenantNukeIncomplete": "Vollständiges Löschen des Mandanten unvollständig",
-      "userNuked": "Benutzer vollständig gelöscht"
+      "userNuked": "Benutzer vollständig gelöscht",
+      "objectVersionDeleted": "Objektversion endgültig gelöscht"
     }
   },
   "pages": {
