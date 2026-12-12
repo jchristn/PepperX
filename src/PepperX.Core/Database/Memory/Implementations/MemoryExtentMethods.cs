@@ -451,9 +451,17 @@ namespace PepperX.Core.Database.Memory.Implementations
                 ExtentReplaceResult result = new ExtentReplaceResult();
                 MemoryEntry? old = _Store.GetEntryIncludingExpired(container, newExtent.Key);
                 result.Replaced = old != null;
-                if (!container.IsVersioned())
+
+                // A new extent marked RewritesCurrentVersion with the current version's ID rewrites that version in place (a metadata update
+                // keeps the version ID): the old entry is replaced outright, nothing becomes noncurrent.
+                bool sameVersion = container.IsVersioned()
+                    && old != null
+                    && !old.IsExpiredAt(_Store.Clock.UtcNow)
+                    && newExtent.RewritesCurrentVersion
+                    && String.Equals(old.Metadata.VersionId, newExtent.VersionId, StringComparison.Ordinal);
+                if (!container.IsVersioned() || sameVersion)
                 {
-                    MemoryEntry entry = Insert(container, newExtent, old);
+                    MemoryEntry entry = Insert(container, newExtent, old, sameVersion);
                     CopyBack(entry, newExtent);
                     if (old != null) result.ReclaimedIds.Add(old.ExtentId);
                     return result;
@@ -817,6 +825,38 @@ namespace PepperX.Core.Database.Memory.Implementations
         }
 
         /// <inheritdoc />
+        public async Task<Extent?> UpdateNoncurrentLabelsAndTagsAsync(string containerId, string key, string versionId, List<string>? labels, Dictionary<string, string>? tags, CancellationToken token = default)
+        {
+            if (String.IsNullOrEmpty(containerId)) throw new ArgumentNullException(nameof(containerId));
+            if (key == null) throw new ArgumentNullException(nameof(key));
+            if (versionId == null) throw new ArgumentNullException(nameof(versionId));
+            MemoryContainer? container = _Store.GetContainer(containerId);
+            if (container == null) return null;
+
+            int stripe = _Store.Locks.GetStripe(containerId, key);
+            await _Store.Locks.WaitAsync(stripe, token).ConfigureAwait(false);
+            try
+            {
+                foreach (MemoryVersion version in container.SnapshotVersions(key))
+                {
+                    if (version.Entry == null || version.Dropped) continue;
+                    if (!String.Equals(version.Metadata.VersionId, versionId, StringComparison.Ordinal)) continue;
+                    // A noncurrent entry is in no label or tag index, so its metadata changes in place.
+                    if (labels != null) version.Metadata.Labels = new List<string>(labels);
+                    if (tags != null) version.Metadata.Tags = new Dictionary<string, string>(tags);
+                    version.Metadata.LastUpdateUtc = _Store.Clock.UtcNow;
+                    return VersionExtent(version);
+                }
+
+                return null;
+            }
+            finally
+            {
+                _Store.Locks.Release(stripe);
+            }
+        }
+
+        /// <inheritdoc />
         public async Task<IReadOnlyList<Extent>> ClaimOrphanDeleteMarkersAsync(string containerId, int limit, CancellationToken token = default)
         {
             if (String.IsNullOrEmpty(containerId)) throw new ArgumentNullException(nameof(containerId));
@@ -951,7 +991,7 @@ namespace PepperX.Core.Database.Memory.Implementations
             return container;
         }
 
-        private MemoryEntry Insert(MemoryContainer container, Extent extent, MemoryEntry? replacing)
+        private MemoryEntry Insert(MemoryContainer container, Extent extent, MemoryEntry? replacing, bool keepVersionId = false)
         {
             MemoryEntry entry = Prepare(extent);
             if (replacing != null)
@@ -960,7 +1000,7 @@ namespace PepperX.Core.Database.Memory.Implementations
                 _Store.TombstoneEntry(container, replacing, reason);
             }
 
-            _Store.CommitEntry(container, entry);
+            _Store.CommitEntry(container, entry, keepVersionId);
             return entry;
         }
 

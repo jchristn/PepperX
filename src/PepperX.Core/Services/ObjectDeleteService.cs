@@ -367,6 +367,12 @@ namespace PepperX.Core.Services
         private async Task<ExtentCurrentDeleteResult> DeleteCurrentCoreAsync(string containerId, string? containerName, string key, bool liveOnly, bool alwaysMarker, CancellationToken token)
         {
             ExtentCurrentDeleteResult result = await DeleteTombstoneAsync(containerId, key, liveOnly, alwaysMarker, token).ConfigureAwait(false);
+            if (result.Marker != null || result.Noncurrent != null)
+            {
+                ContainerVersioningStateEnum state = (await _Db.Containers.ReadByIdAsync(containerId, token).ConfigureAwait(false))?.VersioningState ?? ContainerVersioningStateEnum.Enabled;
+                if (result.Marker != null) PepperXTelemetry.RecordVersioning(VersioningTelemetryKindEnum.DeleteMarkerCreated, 1, state);
+                if (result.Noncurrent != null) PepperXTelemetry.RecordVersioning(VersioningTelemetryKindEnum.VersionCreated, 1, state);
+            }
             if ((result.Found || result.Marker != null) && _Events != null && _Events.Active)
             {
                 string name = containerName ?? (await _Db.Containers.ReadByIdAsync(containerId, token).ConfigureAwait(false))?.Name ?? String.Empty;
@@ -421,6 +427,7 @@ namespace PepperX.Core.Services
 
             Extent row = removed.Removed;
             result.Deleted = true;
+            PepperXTelemetry.RecordVersioning(VersioningTelemetryKindEnum.VersionDeletedPermanently, 1, container.VersioningState);
             result.VersionId = row.VersionId;
             result.IsDeleteMarker = row.IsDeleteMarker;
             result.PromotedVersionId = removed.Promoted?.VersionId;

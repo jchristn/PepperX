@@ -179,6 +179,8 @@ namespace PepperX.Core.Services
                     {
                         replaceResult = await ReplaceWithRetryAsync(extent, token).ConfigureAwait(false);
                         replaced = replaceResult.Replaced;
+                        if (replaceResult.Noncurrent != null)
+                            PepperXTelemetry.RecordVersioning(VersioningTelemetryKindEnum.VersionCreated, 1, container.VersioningState);
                     }
                     committed = true;
                     extent.State = ExtentStateEnum.Active;
@@ -340,6 +342,41 @@ namespace PepperX.Core.Services
         }
 
         /// <summary>
+        /// Update the metadata of one version of an object (S3 <c>PutObjectTagging</c> / <c>DeleteObjectTagging</c> with a
+        /// version ID). With no version ID, or the current version's ID, this is
+        /// <see cref="UpdateMetadataAsync(string, string, UpdateMetadataRequest, CancellationToken)"/> (the version keeps
+        /// its ID). For a noncurrent version only labels and tags can change, in place; the version keeps its ID and
+        /// payload.
+        /// </summary>
+        /// <param name="containerName">Container name.</param>
+        /// <param name="key">Object key.</param>
+        /// <param name="request">Metadata update request.</param>
+        /// <param name="versionId">Version ID, or null for the current version.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>The write result (the version's ID in <see cref="ObjectWriteResponse.VersionId"/>).</returns>
+        /// <exception cref="ContainerNotFoundException">The container does not exist.</exception>
+        /// <exception cref="ObjectNotFoundException">The key has no object version with that ID (a delete marker has no metadata).</exception>
+        /// <exception cref="ArgumentException">The request changes the metadata object of a noncurrent version.</exception>
+        public async Task<ObjectWriteResponse> UpdateMetadataAsync(string containerName, string key, UpdateMetadataRequest request, string? versionId, CancellationToken token = default)
+        {
+            if (request == null) throw new ArgumentNullException(nameof(request));
+            if (String.IsNullOrEmpty(versionId)) return await UpdateMetadataAsync(containerName, key, request, token).ConfigureAwait(false);
+
+            Container container = await RequireContainerAsync(containerName, token).ConfigureAwait(false);
+            Extent? current = await _Db.Extents.ReadActiveAsync(container.Id, key, token).ConfigureAwait(false);
+            if (current != null && String.Equals(current.VersionId, versionId, StringComparison.Ordinal))
+                return await UpdateMetadataAsync(containerName, key, request, token).ConfigureAwait(false);
+            if (!container.IsVersioned) throw new ObjectNotFoundException(containerName, key);
+            if (request.Object != null || request.ClearObject) throw new ArgumentException("Only the labels and tags of a noncurrent version can change.", nameof(request));
+
+            List<string>? labels = request.Labels != null ? NormalizeLabels(request.Labels) : null;
+            ValidateMetadata(labels ?? new List<string>(), request.Tags ?? new Dictionary<string, string>(), null);
+            Extent? updated = await _Db.Extents.UpdateNoncurrentLabelsAndTagsAsync(container.Id, key, versionId, labels, request.Tags, token).ConfigureAwait(false);
+            if (updated == null) throw new ObjectNotFoundException(containerName, key);
+            return BuildResponse(updated, false);
+        }
+
+        /// <summary>
         /// Update an object's metadata by rewriting the extent with the existing payload and new metadata.
         /// </summary>
         /// <param name="containerName">Container name.</param>
@@ -397,6 +434,10 @@ namespace PepperX.Core.Services
                         newExtent = BuildExtent(container, key, existing.ContentType, result, metadataObject != null, labels, tags, header);
                         newExtent.Etag = existing.Etag;
                         newExtent.ExpiresUtc = existing.ExpiresUtc;
+                        // A metadata update rewrites the current version in place: it keeps its version ID and creates
+                        // no new version (S3 tagging and metadata semantics).
+                        newExtent.VersionId = existing.VersionId;
+                        newExtent.RewritesCurrentVersion = true;
                         if (intentLocation != null) newExtent.State = ExtentStateEnum.Pending;
 
                         await handle.DisposeAsync().ConfigureAwait(false);

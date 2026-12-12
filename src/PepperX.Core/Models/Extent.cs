@@ -329,6 +329,13 @@ namespace PepperX.Core.Models
         public bool IsLatest { get; set; } = false;
 
         /// <summary>
+        /// Write only: true when a replace rewrites the current version in place (a metadata update), so the new row
+        /// keeps <see cref="VersionId"/> and the replaced row does not become a noncurrent version. Honored only when
+        /// the current version still has that version ID. Not persisted. Default false.
+        /// </summary>
+        public bool RewritesCurrentVersion { get; set; } = false;
+
+        /// <summary>
         /// Total order of the versions of a key: a cluster-wide increasing sequence assigned when the row is committed
         /// (Durable mode: <c>extents.version_seq</c>). Newer versions have larger values. Zero before the row is
         /// committed. Zero or greater.

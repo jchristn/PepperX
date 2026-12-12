@@ -241,7 +241,13 @@ namespace PepperX.Core.Database.Postgresql.Implementations
 
                     ExtentReplaceResult result = new ExtentReplaceResult();
                     ContainerVersioningStateEnum versioning = await PostgresqlVersioning.ReadStateAsync(connection, tx, newExtent.ContainerId, token).ConfigureAwait(false);
-                    if (PostgresqlVersioning.IsVersioned(versioning))
+
+                    // A new row marked RewritesCurrentVersion with the current version's ID rewrites that version in place (a metadata update
+                    // keeps the version ID): the old row is replaced outright, nothing becomes noncurrent.
+                    bool sameVersion = PostgresqlVersioning.IsVersioned(versioning)
+                        && newExtent.RewritesCurrentVersion
+                        && await IsCurrentVersionAsync(connection, tx, newExtent.ContainerId, newExtent.Key, newExtent.VersionId, token).ConfigureAwait(false);
+                    if (PostgresqlVersioning.IsVersioned(versioning) && !sameVersion)
                     {
                         // Versioned (V1): the prior current string becomes noncurrent in this transaction; the new row
                         // is the next version (a generated ID when enabled, the null version when suspended).
@@ -257,7 +263,7 @@ namespace PepperX.Core.Database.Postgresql.Implementations
                         return result;
                     }
 
-                    newExtent.VersionId = Constants.NullVersionId;
+                    if (!sameVersion) newExtent.VersionId = Constants.NullVersionId;
                     string? oldId = null;
                     long oldSize = 0;
                     long oldVersion = -1;
@@ -1113,6 +1119,91 @@ namespace PepperX.Core.Database.Postgresql.Implementations
                 {
                     // A concurrent writer won the key; a later pass picks it up if it is still expired.
                 }
+            }
+        }
+
+        /// <inheritdoc />
+        public async Task<Extent?> UpdateNoncurrentLabelsAndTagsAsync(string containerId, string key, string versionId, List<string>? labels, Dictionary<string, string>? tags, CancellationToken token = default)
+        {
+            if (String.IsNullOrEmpty(containerId)) throw new ArgumentNullException(nameof(containerId));
+            if (key == null) throw new ArgumentNullException(nameof(key));
+            if (versionId == null) throw new ArgumentNullException(nameof(versionId));
+            string? id = null;
+            await using (NpgsqlConnection connection = await _DataSource.OpenConnectionAsync(token).ConfigureAwait(false))
+            await using (NpgsqlTransaction tx = await connection.BeginTransactionAsync(token).ConfigureAwait(false))
+            {
+                await using (NpgsqlCommand find = new NpgsqlCommand(
+                    "UPDATE extents SET last_update_utc = now() WHERE id = (SELECT id FROM extents WHERE container_id = @cid AND object_key = @key AND version_id = @vid AND state = 'Noncurrent' LIMIT 1 FOR UPDATE) RETURNING id;",
+                    connection, tx))
+                {
+                    find.Parameters.AddWithValue("cid", containerId);
+                    find.Parameters.Add(PostgresqlKeys.Param("key", key));
+                    find.Parameters.AddWithValue("vid", versionId);
+                    object? found = await find.ExecuteScalarAsync(token).ConfigureAwait(false);
+                    if (found == null || found is DBNull)
+                    {
+                        await tx.RollbackAsync(token).ConfigureAwait(false);
+                        return null;
+                    }
+                    id = (string)found;
+                }
+
+                if (labels != null)
+                {
+                    await using (NpgsqlCommand clear = new NpgsqlCommand("DELETE FROM extent_labels WHERE extent_id = @eid;", connection, tx))
+                    {
+                        clear.Parameters.AddWithValue("eid", id);
+                        await clear.ExecuteNonQueryAsync(token).ConfigureAwait(false);
+                    }
+                    foreach (string label in labels)
+                    {
+                        await using (NpgsqlCommand cmd = new NpgsqlCommand("INSERT INTO extent_labels (extent_id, container_id, label) VALUES (@eid, @cid, @label);", connection, tx))
+                        {
+                            cmd.Parameters.AddWithValue("eid", id);
+                            cmd.Parameters.AddWithValue("cid", containerId);
+                            cmd.Parameters.AddWithValue("label", label);
+                            await cmd.ExecuteNonQueryAsync(token).ConfigureAwait(false);
+                        }
+                    }
+                }
+
+                if (tags != null)
+                {
+                    await using (NpgsqlCommand clear = new NpgsqlCommand("DELETE FROM extent_tags WHERE extent_id = @eid;", connection, tx))
+                    {
+                        clear.Parameters.AddWithValue("eid", id);
+                        await clear.ExecuteNonQueryAsync(token).ConfigureAwait(false);
+                    }
+                    foreach (KeyValuePair<string, string> tag in tags)
+                    {
+                        await using (NpgsqlCommand cmd = new NpgsqlCommand("INSERT INTO extent_tags (extent_id, container_id, tag_key, tag_value) VALUES (@eid, @cid, @k, @v);", connection, tx))
+                        {
+                            cmd.Parameters.AddWithValue("eid", id);
+                            cmd.Parameters.AddWithValue("cid", containerId);
+                            cmd.Parameters.AddWithValue("k", tag.Key);
+                            cmd.Parameters.AddWithValue("v", tag.Value);
+                            await cmd.ExecuteNonQueryAsync(token).ConfigureAwait(false);
+                        }
+                    }
+                }
+
+                await tx.CommitAsync(token).ConfigureAwait(false);
+            }
+
+            return await ReadByIdAsync(id, token).ConfigureAwait(false);
+        }
+
+        private static async Task<bool> IsCurrentVersionAsync(NpgsqlConnection connection, NpgsqlTransaction tx, string containerId, string key, string versionId, CancellationToken token)
+        {
+            await using (NpgsqlCommand cmd = new NpgsqlCommand(
+                "SELECT 1 FROM extents WHERE container_id = @cid AND object_key = @key AND state = 'Active' AND version_id = @vid AND (expires_utc IS NULL OR expires_utc > now()) LIMIT 1;",
+                connection, tx))
+            {
+                cmd.Parameters.AddWithValue("cid", containerId);
+                cmd.Parameters.Add(PostgresqlKeys.Param("key", key));
+                cmd.Parameters.AddWithValue("vid", versionId);
+                object? found = await cmd.ExecuteScalarAsync(token).ConfigureAwait(false);
+                return found != null && !(found is DBNull);
             }
         }
 

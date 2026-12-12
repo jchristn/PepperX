@@ -676,7 +676,7 @@ namespace PepperX.Core.Memory
         }
 
         /// <summary>
-        /// Insert a new entry: <see cref="PrepareEntry"/> then <see cref="CommitEntry"/>. Caller holds the key's
+        /// Insert a new entry: <see cref="PrepareEntry"/> then <see cref="CommitEntry(MemoryContainer, MemoryEntry)"/>. Caller holds the key's
         /// stripe and has made sure the key is absent (see <see cref="GetEntryForWrite"/>).
         /// </summary>
         /// <param name="container">Container.</param>
@@ -697,7 +697,7 @@ namespace PepperX.Core.Memory
         /// <summary>
         /// Build an entry and admit its bytes against the limit, without inserting it. A string value that owns a
         /// payload record moves the record's bytes from staged to entry bytes instead of charging them again.
-        /// Follow with <see cref="CommitEntry"/> or <see cref="AbandonEntry"/>. Used to admit a replacement before
+        /// Follow with <see cref="CommitEntry(MemoryContainer, MemoryEntry)"/> or <see cref="AbandonEntry"/>. Used to admit a replacement before
         /// the entry it replaces is removed, so a refused write changes nothing.
         /// </summary>
         /// <param name="metadata">Extent metadata (owned by the entry afterwards).</param>
@@ -759,12 +759,28 @@ namespace PepperX.Core.Memory
         /// <exception cref="InvalidOperationException">The key exists or the container was deleted.</exception>
         public void CommitEntry(MemoryContainer container, MemoryEntry entry)
         {
+            CommitEntry(container, entry, false);
+        }
+
+        /// <summary>
+        /// Commit a prepared entry as the key's current version, optionally keeping the version ID already on its
+        /// metadata (an in-place rewrite of the current version, such as a metadata update).
+        /// </summary>
+        /// <param name="container">Container.</param>
+        /// <param name="entry">Prepared entry.</param>
+        /// <param name="keepVersionId">Keep the metadata's version ID.</param>
+        public void CommitEntry(MemoryContainer container, MemoryEntry entry, bool keepVersionId)
+        {
             if (container == null) throw new ArgumentNullException(nameof(container));
             if (entry == null) throw new ArgumentNullException(nameof(entry));
 
             // Object versioning (V2): every committed entry is the key's newest version.
             ContainerVersioningStateEnum versioning = container.GetVersioningState();
-            if (versioning == ContainerVersioningStateEnum.Enabled)
+            if (keepVersionId && !String.IsNullOrEmpty(entry.Metadata.VersionId))
+            {
+                // The caller rewrites the current version in place.
+            }
+            else if (versioning == ContainerVersioningStateEnum.Enabled)
             {
                 if (!Helpers.VersionIdGenerator.IsValid(entry.Metadata.VersionId)) entry.Metadata.VersionId = Helpers.VersionIdGenerator.Generate();
             }
@@ -798,7 +814,7 @@ namespace PepperX.Core.Memory
             _Keys.Add(entry);
             _ExpiryIndex.TrackKey(entry);
             _ExpiryIndex.TrackFields(entry);
-            if (versioning == ContainerVersioningStateEnum.Suspended) DropNullVersions(container, entry.Key);
+            if (versioning == ContainerVersioningStateEnum.Suspended && !keepVersionId) DropNullVersions(container, entry.Key);
             MemoryTimeSeriesValue? series = entry.Value as MemoryTimeSeriesValue;
             if (series != null && series.Meta != null) container.TimeSeriesIndex.Set(entry.Key, series.Meta.Labels);
             if (container.HasSearchIndexes) SearchIndexer?.Invoke(container, entry, false);

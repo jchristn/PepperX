@@ -482,5 +482,22 @@ namespace PepperX.Core.Database.Interfaces
             IReadOnlyList<Extent> none = Array.Empty<Extent>();
             return Task.FromResult(none);
         }
+
+        /// <summary>
+        /// Replace the labels and/or tags of one noncurrent object version in place (S3 <c>PutObjectTagging</c> with a
+        /// version ID). The version keeps its ID, payload, and metadata object; delete markers have no tags. The default
+        /// implementation finds nothing, which is correct for a driver without versioning.
+        /// </summary>
+        /// <param name="containerId">Container identifier.</param>
+        /// <param name="key">Object key.</param>
+        /// <param name="versionId">Version ID of a noncurrent version.</param>
+        /// <param name="labels">New labels, or null to keep them.</param>
+        /// <param name="tags">New tags, or null to keep them.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>The updated version, or null when the key has no noncurrent version with that ID.</returns>
+        Task<Extent?> UpdateNoncurrentLabelsAndTagsAsync(string containerId, string key, string versionId, List<string>? labels, Dictionary<string, string>? tags, CancellationToken token = default)
+        {
+            return Task.FromResult<Extent?>(null);
+        }
     }
 }

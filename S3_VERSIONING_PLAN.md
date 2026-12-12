@@ -42,7 +42,7 @@ analytics, tests, docs, the CHANGELOG, and Postman, or the item's Log says why a
 | V0 | Contracts: models, enums, interfaces, settings | | Done |
 | V1 | Durable engine (PostgreSQL) | V0 | Done |
 | V2 | Memory engine | V0 | Done |
-| V3 | Delete paths: markers everywhere | V1, V2 | Not started |
+| V3 | Delete paths: markers everywhere | V1, V2 | Done |
 | V4 | Retention: noncurrent expiry and marker cleanup | V1, V2 | Not started |
 | V5 | Backups, restore, rehydrate | V1 | Not started |
 | V6 | S3: versioning configuration and version-aware object operations | V0 | Done (engine cases wait on V1 to V5, see Log) |
@@ -309,21 +309,30 @@ Log:
 
 ### V3. Delete paths: markers everywhere
 
-Status: Not started · Depends on: V1, V2 · Decision: D2
+Status: Done · Depends on: V1, V2 · Decision: D2
 
-- [ ] V3.1 `ObjectDeleteService` creates markers per the model, returns `ObjectDeleteResult`.
-- [ ] V3.2 `ExpirySweeperService` and lazy expiry on read: in a versioned container, expiry is a delete without a version
+- [x] V3.1 `ObjectDeleteService` creates markers per the model, returns `ObjectDeleteResult`.
+- [x] V3.2 `ExpirySweeperService` and lazy expiry on read: in a versioned container, expiry is a delete without a version
       ID (noncurrent plus marker); keyspace notification `expired` as today.
-- [ ] V3.3 Key engine (`IKeyEngine`, Durable and Memory): `DEL`, `UNLINK`, `GETDEL`, `RENAME`/`RENAMENX` source,
+- [x] V3.3 Key engine (`IKeyEngine`, Durable and Memory): `DEL`, `UNLINK`, `GETDEL`, `RENAME`/`RENAMENX` source,
       `MOVE` source, `FLUSHDB`, `FLUSHALL` leave markers in versioned containers; `FLUSHDB` on a large versioned
       container runs in batches without holding one transaction.
-- [ ] V3.4 Keyspace notifications: `del` when a marker is created; a permanent version delete of a noncurrent version
+- [x] V3.4 Keyspace notifications: `del` when a marker is created; a permanent version delete of a noncurrent version
       fires nothing; promotion fires `set` for the key.
-- [ ] V3.5 Tests per path in both modes.
+- [x] V3.5 Tests per path in both modes.
 
 Acceptance criteria: no delete path in a versioned container loses a string version.
 
 Log:
+
+- Done. Every D2 path leaves a delete marker in Enabled and Suspended containers, on both engines:
+  - Service deletes without a version ID: ObjectDeleteService.DeleteAsync (marker only when something was deleted) and DeleteWithResultAsync (always a marker, S3 semantics); both go through IExtentMethods.DeleteCurrentAsync.
+  - RESP DEL, UNLINK, GETDEL; RENAME/RENAMENX and MOVE sources; emptied collections; structured values (D1: removed, then a marker).
+  - TTL expiry: the sweeper (ClaimExpiredAsync retires the string and adds a marker; structured values are removed and marked) and lazy expiry (a write or delete over an expired key in an Enabled container adds the marker before the new version).
+  - FLUSHDB and FLUSHALL. Deviation from the plan text: on Durable, a versioned FLUSHDB walks the keys in batches of 500 inside the command's single transaction (atomic, like Redis), instead of one transaction per batch. Memory flushes key by key under each key's stripe.
+- Keyspace notifications: a marker publishes del; a permanent delete that promotes an older version publishes set; a permanent delete of the current version with nothing to promote publishes del; a permanent delete of a noncurrent version or of a marker that was not latest publishes nothing (VersioningSuite Notifications case).
+- Metadata updates (ObjectWriteService.UpdateMetadataAsync) rewrite the current version in place and keep its version ID (Extent.RewritesCurrentVersion); no noncurrent version is created. New overload UpdateMetadataAsync(container, key, request, versionId) updates the labels and tags of a noncurrent version in place (IExtentMethods.UpdateNoncurrentLabelsAndTagsAsync), for S3 PutObjectTagging?versionId. The metadata object of a noncurrent version cannot change (ArgumentException); a marker has no tags (ObjectNotFoundException).
+- Telemetry: PepperXTelemetry.RecordVersioning is called for VersionCreated (a write or a delete that keeps the prior current version as noncurrent), DeleteMarkerCreated, and VersionDeletedPermanently.
 
 ### V4. Retention: noncurrent expiry and marker cleanup
 

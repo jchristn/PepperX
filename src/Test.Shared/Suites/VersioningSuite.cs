@@ -11,6 +11,8 @@ namespace Test.Shared.Suites
     using PepperX.Core.DataTypes;
     using PepperX.Core.DataTypes.Engine;
     using PepperX.Core.Enums;
+    using PepperX.Core.Events;
+    using PepperX.Core.Exceptions;
     using PepperX.Core.Helpers;
     using PepperX.Core.Memory;
     using PepperX.Core.Models;
@@ -445,6 +447,63 @@ namespace Test.Shared.Suites
                         Check.Equal(1L, row.ObjectCount, "one current");
                         Check.Equal(79L, row.NoncurrentVersionCount, "79 noncurrent");
                     }),
+                    DbTest.StackCase("Versioning", "MetadataKeepsVersion", "Metadata updates keep the version ID; a noncurrent version's tags change in place", async (stack, ct) =>
+                    {
+                        string container = await NewContainerAsync(stack, ContainerVersioningStateEnum.Enabled, ct);
+                        ObjectWriteResponse v1 = await WriteAsync(stack, container, "k", "one", ct);
+                        ObjectWriteResponse v2 = await WriteAsync(stack, container, "k", "two", ct);
+                        ObjectWriteResponse updated = await stack.Writes.UpdateMetadataAsync(container, "k", new UpdateMetadataRequest { Tags = new Dictionary<string, string> { { "t", "current" } } }, ct);
+                        Check.Equal(v2.VersionId, updated.VersionId, "the current version keeps its ID");
+                        Container row = await RowAsync(stack, container, ct);
+                        Check.Equal(1L, row.NoncurrentVersionCount, "no new version");
+                        Check.Equal(1L, row.ObjectCount, "one current");
+                        Check.Equal("two", await ReadCurrentAsync(stack, container, "k", ct), "payload kept");
+                        ObjectMetadata? current = await stack.Reads.ReadVersionMetadataAsync(container, "k", v2.VersionId, ct);
+                        Check.Equal("current", current!.Tags["t"], "current tags updated");
+
+                        ObjectWriteResponse old = await stack.Writes.UpdateMetadataAsync(container, "k", new UpdateMetadataRequest { Tags = new Dictionary<string, string> { { "t", "old" } } }, v1.VersionId, ct);
+                        Check.Equal(v1.VersionId, old.VersionId, "the noncurrent version keeps its ID");
+                        ObjectMetadata? m1 = await stack.Reads.ReadVersionMetadataAsync(container, "k", v1.VersionId, ct);
+                        Check.Equal("old", m1!.Tags["t"], "noncurrent tags updated");
+                        Check.False(m1.IsLatest, "still noncurrent");
+                        Check.Equal("one", await ReadVersionAsync(stack, container, "k", v1.VersionId, ct), "noncurrent payload kept");
+                        Check.Equal(1L, (await RowAsync(stack, container, ct)).NoncurrentVersionCount, "still one noncurrent version");
+
+                        ObjectDeleteResult marker = await stack.Deletes.DeleteWithResultAsync(container, "k", ct);
+                        await Check.ThrowsAsync<ObjectNotFoundException>(() => stack.Writes.UpdateMetadataAsync(container, "k", new UpdateMetadataRequest { Tags = new Dictionary<string, string>() }, marker.DeleteMarkerVersionId, ct), "a delete marker has no tags");
+                    }),
+                    DbTest.StackCase("Versioning", "Notifications", "Keyspace events: del for a marker, set on promotion, nothing for a noncurrent delete", async (stack, ct) =>
+                    {
+                        string container = await NewContainerAsync(stack, ContainerVersioningStateEnum.Enabled, ct);
+                        ObjectWriteResponse v1 = await WriteAsync(stack, container, "k", "one", ct);
+                        ObjectWriteResponse v2 = await WriteAsync(stack, container, "k", "two", ct);
+                        ObjectWriteResponse v3 = await WriteAsync(stack, container, "k", "three", ct);
+                        using (ObjectEventSubscription sub = stack.Events.Subscribe(new ObjectEventFilter()))
+                        {
+                            ObjectDeleteResult marker = await stack.Deletes.DeleteWithResultAsync(container, "k", ct);
+                            List<ObjectEvent> afterMarker = Drain(sub);
+                            Check.Equal(1, afterMarker.Count, "one event for the marker");
+                            Check.True(afterMarker[0].EventType == ObjectEventTypeEnum.Deleted, "del for the marker");
+
+                            await stack.Deletes.DeleteVersionAsync(container, "k", v1.VersionId, ct);
+                            Check.Equal(0, Drain(sub).Count, "no event for a noncurrent delete");
+
+                            await stack.Deletes.DeleteVersionAsync(container, "k", marker.DeleteMarkerVersionId!, ct);
+                            List<ObjectEvent> promoted = Drain(sub);
+                            Check.Equal(1, promoted.Count, "one event on promotion");
+                            Check.True(promoted[0].EventType == ObjectEventTypeEnum.Written && promoted[0].Command == "set", "set on promotion");
+
+                            await stack.Deletes.DeleteVersionAsync(container, "k", v3.VersionId, ct);
+                            List<ObjectEvent> promotedAgain = Drain(sub);
+                            Check.Equal(1, promotedAgain.Count, "one event when the current version is removed and v2 promoted");
+                            Check.True(promotedAgain[0].EventType == ObjectEventTypeEnum.Written, "set again");
+
+                            await stack.Deletes.DeleteVersionAsync(container, "k", v2.VersionId, ct);
+                            List<ObjectEvent> gone = Drain(sub);
+                            Check.Equal(1, gone.Count, "one event when the last version goes");
+                            Check.True(gone[0].EventType == ObjectEventTypeEnum.Deleted, "del when nothing is left");
+                        }
+                    }),
                     MemoryOnly(target, "EvictionOrder", "Memory: noncurrent versions are evicted oldest first, before current keys", async (stack, ct) =>
                     {
                         MemoryStore store = stack.MemoryStore!;
@@ -489,6 +548,14 @@ namespace Test.Shared.Suites
                         }
                     })
                 });
+        }
+
+        private static List<ObjectEvent> Drain(ObjectEventSubscription sub)
+        {
+            List<ObjectEvent> events = new List<ObjectEvent>();
+            ObjectEvent? e;
+            while (sub.Reader.TryRead(out e)) events.Add(e);
+            return events;
         }
 
         private const long _BigBytes = 4L * 1024 * 1024;
