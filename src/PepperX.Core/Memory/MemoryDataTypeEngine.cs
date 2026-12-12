@@ -1121,6 +1121,20 @@ namespace PepperX.Core.Memory
         }
 
         /// <inheritdoc />
+        public Task<ValueReadResult> ValueReadVersionAsync(DataTypeContext context, ValueVersionReadRequest request, CancellationToken token = default)
+        {
+            if (Isolates(context)) return IsolatedAsync(context, request, token, static (e, c, r, t) => e._Values.ValueReadVersionAsync(c, r, t));
+            return _Values.ValueReadVersionAsync(Checked(context), request ?? throw new ArgumentNullException(nameof(request)), token);
+        }
+
+        /// <inheritdoc />
+        public Task<ValueRestoreVersionResult> ValueRestoreVersionAsync(DataTypeContext context, ValueRestoreVersionRequest request, CancellationToken token = default)
+        {
+            if (Isolates(context)) return IsolatedAsync(context, request, token, static (e, c, r, t) => e._Values.ValueRestoreVersionAsync(c, r, t));
+            return _Values.ValueRestoreVersionAsync(Checked(context), request ?? throw new ArgumentNullException(nameof(request)), token);
+        }
+
+        /// <inheritdoc />
         public Task<ValueReplaceResult> ValueReplaceAsync(DataTypeContext context, ValueReplaceRequest request, CancellationToken token = default)
         {
             if (Isolates(context)) return IsolatedAsync(context, request, token, static (e, c, r, t) => e._Values.ValueReplaceAsync(c, r, t));

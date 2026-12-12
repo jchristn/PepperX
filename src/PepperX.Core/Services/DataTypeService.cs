@@ -268,7 +268,70 @@ namespace PepperX.Core.Services
             };
             ValueReadResult result = await _Engine.ValueReadAsync(context, request, token).ConfigureAwait(false);
             if (!result.Exists) return null;
+            return Render(result);
+        }
 
+        /// <summary>
+        /// Read one version of a value by version ID through the engine (S3_VERSIONING_PLAN.md D10, V25): a structured
+        /// version's paged JSON envelope, exactly as <see cref="ReadValueAsync"/> renders the current value (same body,
+        /// MD5 ETag, member count, and truncation), or, for a string version, only its type and version (the protocols
+        /// stream strings themselves). The container must exist.
+        /// </summary>
+        /// <param name="containerName">Container name.</param>
+        /// <param name="key">Key.</param>
+        /// <param name="versionId">Version ID (a generated ID, or <c>null</c> for the null version).</param>
+        /// <param name="offset">Members to skip (zero or greater).</param>
+        /// <param name="count">Members to return, or null for as many as <c>Storage.MaxRenderMembers</c> allows.</param>
+        /// <param name="source">Calling protocol.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>The read, or null when the key has no object version with that ID (a delete marker included).</returns>
+        /// <exception cref="ContainerNotFoundException">The container does not exist.</exception>
+        /// <exception cref="ArgumentException">A negative offset or count, or no version ID.</exception>
+        public async Task<StructuredValueRead?> ReadValueVersionAsync(string containerName, string key, string versionId, long offset, long? count, CommandSourceEnum source, CancellationToken token = default)
+        {
+            if (key == null) throw new ArgumentNullException(nameof(key));
+            if (String.IsNullOrEmpty(versionId)) throw new ArgumentException("A version ID is required.", nameof(versionId));
+            if (offset < 0) throw new ArgumentException("offset must be zero or greater.");
+            if (count.HasValue && count.Value < 0) throw new ArgumentException("count must be zero or greater.");
+
+            DataTypeContext context = await ContextAsync(containerName, false, source, token).ConfigureAwait(false);
+            context.NoTouch = true;
+            ValueVersionReadRequest request = new ValueVersionReadRequest
+            {
+                Key = key,
+                VersionId = versionId,
+                Offset = offset,
+                Count = count,
+                MaxRenderMembers = _Settings.Storage.MaxRenderMembers
+            };
+            ValueReadResult result = await _Engine.ValueReadVersionAsync(context, request, token).ConfigureAwait(false);
+            if (!result.Exists) return null;
+            return Render(result);
+        }
+
+        /// <summary>
+        /// Restore one version of a structured value through the engine (S3_VERSIONING_PLAN.md D10, V25): a copy of the
+        /// version, with its labels and tags and no expiry, becomes the key's new current version. See
+        /// <see cref="ObjectWriteService.RestoreVersionAsync"/>, which restores any version and calls this for
+        /// structured ones.
+        /// </summary>
+        /// <param name="containerName">Container name.</param>
+        /// <param name="key">Key.</param>
+        /// <param name="versionId">Version ID.</param>
+        /// <param name="source">Calling protocol.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>The engine's result.</returns>
+        /// <exception cref="ContainerNotFoundException">The container does not exist.</exception>
+        public async Task<ValueRestoreVersionResult> RestoreValueVersionAsync(string containerName, string key, string versionId, CommandSourceEnum source, CancellationToken token = default)
+        {
+            if (key == null) throw new ArgumentNullException(nameof(key));
+            if (String.IsNullOrEmpty(versionId)) throw new ArgumentException("A version ID is required.", nameof(versionId));
+            DataTypeContext context = await ContextAsync(containerName, false, source, token).ConfigureAwait(false);
+            return await _Engine.ValueRestoreVersionAsync(context, new ValueRestoreVersionRequest { Key = key, VersionId = versionId }, token).ConfigureAwait(false);
+        }
+
+        private static StructuredValueRead Render(ValueReadResult result)
+        {
             StructuredValueRead read = new StructuredValueRead
             {
                 Exists = true,
@@ -276,7 +339,8 @@ namespace PepperX.Core.Services
                 Version = result.Version,
                 ExtentId = result.ExtentId,
                 ExpiresUtc = result.ExpiresUtc,
-                EncodingHint = result.EncodingHint
+                EncodingHint = result.EncodingHint,
+                VersionId = result.VersionId
             };
             if (result.ValueType == ValueTypeEnum.String) return read;
             if (result.Envelope == null)

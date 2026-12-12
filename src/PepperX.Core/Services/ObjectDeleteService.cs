@@ -449,6 +449,8 @@ namespace PepperX.Core.Services
                         Key = key,
                         ExtentId = removed.Promoted.Id,
                         SizeBytes = removed.Promoted.SizeBytes,
+                        // The promoted version's type, so a structured value wakes blocked readers (BLPOP, XREAD).
+                        ValueType = removed.Promoted.ValueType,
                         ExpiresUtc = removed.Promoted.ExpiresUtc,
                         Version = removed.Promoted.Version,
                         Command = "set",
