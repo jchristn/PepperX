@@ -1,0 +1,990 @@
+# PepperX S3 Improvements Plan
+
+Status: **Draft for maintainer review** (drafted 2026-12-11). No item has started.
+
+PepperX's S3 surface (`docs/S3_API.md`) covers the core of S3 well: buckets, objects, server-side copy, the full
+multipart lifecycle, tagging, listing with delimiters and paging, SigV4, and a clear `501 NotImplemented` for every
+subresource it does not implement. The gaps that hurt S3 consumers most are not the big optional features (versioning,
+lifecycle, policies). They are places where an operation PepperX *does* implement behaves differently from Amazon S3 in
+a way that every S3 client, SDK, sync tool, and backup tool depends on:
+
+- `GetObject` buffers the whole object in memory, so an object over about 2 GiB cannot be read in one request.
+- Conditional headers (`If-Match`, `If-None-Match`, `If-Modified-Since`, `If-Unmodified-Since`) are ignored on
+  `GetObject`, `HeadObject`, and `PutObject`: no `304`, and conditional writes silently overwrite.
+- `DeleteObject` of a missing key returns `404 NoSuchKey` instead of `204`.
+- `x-amz-meta-*` user metadata and the standard object headers (`Content-Disposition`, `Content-Encoding`,
+  `Cache-Control`, `Content-Language`, `Expires`) are dropped; `response-*` overrides are ignored.
+- `Content-MD5` and the flexible checksums (`x-amz-checksum-*`) the current AWS SDKs send by default are never verified,
+  stored, or returned.
+- `ListBuckets` stops at 1000 buckets with no paging; `GetObject?partNumber=N` is not honored.
+- Encryption, ACL, storage-class, and object-lock headers are accepted and ignored, so a client can believe its data is
+  encrypted or locked when it is not.
+- Tools that probe ACLs or versioning (`GetBucketAcl`, `GetBucketVersioning`, `ListObjectVersions`) fail on `501`.
+- Only path-style addressing works, a node cannot verify presigned URLs, chunk signatures are not verified, and browser
+  form uploads (presigned POST) are not supported.
+
+This plan fixes those, across every surface the product has: the node, Warden, the S3Server library, both dashboards,
+the three SDKs, analytics and Grafana, the client test matrix, benchmarks, documentation, the README, the Docker Hub
+pages, the CHANGELOG, and both Postman collections.
+
+**What this plan is not.** It does not add versioning, lifecycle rules, bucket policies, real ACLs, replication,
+encryption at rest, object lock, S3 Select, or website hosting. Those are listed under [Deferred](#deferred-and-out-of-scope)
+with the reason for each. The principle from `docs/S3_API.md` stands: a feature PepperX cannot honor is refused, never
+faked. Where this plan answers an S3 "configuration probe" (ACLs, versioning), it answers with the true state of a
+PepperX bucket, expressed the way Amazon S3 expresses that same state (D1).
+
+Governing documents:
+
+- this plan;
+- `WARDEN_PLAN.md`, whose [Conventions for every item](WARDEN_PLAN.md#conventions-for-every-item) apply here unchanged;
+- `docs/S3_API.md`, which every item updates;
+- the Amazon S3 API Reference, which is the behavioral specification for every item. Where the reference is ambiguous,
+  the item records the behavior observed against real Amazon S3 (task `S01.4`).
+
+## How to use this plan
+
+Work happens on the branch named in [Q1](#open-questions), one local commit per finished item (no push unless the
+maintainer asks). Independent items may run in parallel in separate worktrees and are merged back. Each item has an ID
+(`S00` to `S30` for PepperX and Warden work, `L1` to `L4` for changes to the S3Server library in `~/Code/S3Server`), a
+status, its dependencies, a task list, and acceptance criteria. To record progress:
+
+1. Change the item's status in the [status board](#status-board) and in the item's heading line.
+2. Tick tasks as they land: `- [x] S12.3 ... (initials, 2027-01-12)`.
+3. Add notes under the item's **Log** line: decisions made during the work, deviations, follow-ups. Strike out
+   (`~~text~~`) planned text that turned out wrong and say why; do not delete it.
+4. An item is **Done** only when every task is ticked, every acceptance criterion holds, and its tests, documentation,
+   Postman requests, and CHANGELOG entry are merged.
+5. Tasks marked **[HUMAN]** need a maintainer decision. Do not proceed past them on a guess.
+
+Status values: `Not started`, `In progress`, `Blocked (reason)`, `Done`, `Deferred`, `Dropped (reason)`.
+
+Version numbers are not changed as part of any item ([S30](#s30-release-and-upgrade-notes)).
+
+### The product checklist
+
+Every item that changes behavior a consumer can see works through this checklist, and its acceptance criteria include
+it. An item that does not touch a surface says so in its Log ("Dashboard: no change").
+
+| Surface | What to update |
+|---|---|
+| Node | `src/PepperX.Server/Api/S3/`, shared code in `src/PepperX.Core/S3/`, settings in `S3Settings.cs` with validation and environment overrides |
+| Warden | `src/PepperX.Warden.Core/S3/`, `src/PepperX.Warden.Server/DataPlane/S3/`: classification, scope map, signed-header rules, rewriting, CORS, audit, settings |
+| REST, WebSockets, MCP | Any new per-object field is readable and writable there too (one namespace, D5), with OpenAPI updated |
+| Storage | Postgres migration, Memory driver, `ExtentHeader`, backups, rehydrate, copy paths |
+| Node dashboard | `dashboard/src`: Objects, Uploads, Settings, Connect, analytics filters, i18n in all six languages |
+| Warden dashboard | `dashboard/warden/src`: settings, tenant S3 base domain, Connect snippets, audit filters, i18n |
+| SDKs | `sdk/csharp`, `sdk/js`, `sdk/python`: models, options, errors, fixtures, examples, READMEs, tests |
+| Analytics and telemetry | Operation names, status handling, counters, `docker/grafana/dashboards/pepperx/pepperx-s3.json` |
+| Tests | `src/Test.Shared/Suites/S3*.cs`, `ExternalClientSuite.S3.cs`, `Warden/WardenS3*.cs`, `tests/*ClientTest.*` (both `.sh` and `.bat`) |
+| Docs | `docs/S3_API.md` and every other document the item touches, `README.md`, both `DOCKERHUB_README.md` files, `sdk/README.md` |
+| CHANGELOG | One entry under `## [Unreleased]`, in `Added`, `Changed`, or `Fixed` as appropriate |
+| Postman | `postman/PepperX.postman_collection.json` S3 folder, and the Warden collection's S3 folder (S29), with test scripts |
+
+## Status board
+
+| ID | Item | Depends on | Status |
+|---|---|---|---|
+| L1 | S3Server: release `GetObject` response streams after sending | | Not started |
+| L2 | S3Server: `ListBuckets` paging and prefix | | Not started |
+| L3 | S3Server: browser-based POST uploads | | Not started |
+| L4 | S3Server: verification sweep for callbacks this plan uses | | Not started |
+| S00 | Shared S3 core in PepperX.Core | | Not started |
+| S01 | Conformance baseline and client matrix | | Not started |
+| S02 | Streaming `GetObject` | L1 | Not started |
+| S03 | Idempotent `DeleteObject` | S01 | Not started |
+| S04 | `ListBuckets` paging and prefix | L2 | Not started |
+| S05 | Current SDK upload modes (trailers, unsigned streaming) | S00 | Not started |
+| S06 | Per-object storage model: user metadata, content headers, checksums, part layout | | Not started |
+| S07 | The new fields over REST, WebSockets, and MCP | S06 | Not started |
+| S08 | S3 user metadata, content headers, and `response-*` overrides | S06 | Not started |
+| S09 | `Content-MD5` verification | S00 | Not started |
+| S10 | Flexible checksums on single-request uploads | S00, S05, S06 | Not started |
+| S11 | Multipart checksums | S10, S14 | Not started |
+| S12 | Conditional reads | S01 | Not started |
+| S13 | Conditional writes | S12 | Not started |
+| S14 | Part-aware reads (`partNumber`) | S06 | Not started |
+| S15 | Header policy: refuse what PepperX cannot honor | S01 | Not started |
+| S16 | Compatibility answers: ACLs, ownership, versioning | S01 | Not started |
+| S17 | Virtual-hosted-style addressing | S00 | Not started |
+| S18 | Presigned URLs on a node | S00 | Not started |
+| S19 | Chunk and trailer signature verification | S00, S05 | Not started |
+| S20 | Browser-based POST uploads (presigned POST) | L3, S08, S18 | Not started |
+| S21 | Warden data plane parity | each S item it covers | Not started |
+| S22 | Warden dashboard and management API | S21 | Not started |
+| S23 | Node dashboard | S07, S08, S10, S14, S17 | Not started |
+| S24 | SDKs | S07, S13, S22 | Not started |
+| S25 | Analytics, telemetry, and Grafana | S12, S13, S10, S16 | Not started |
+| S26 | Client conformance suite and CI | S01, all behavior items | Not started |
+| S27 | Benchmarks | S02, S10, S13 | Not started |
+| S28 | Documentation, README, and Docker Hub pages | all behavior items | Not started |
+| S29 | Postman | all behavior items | Not started |
+| S30 | Release and upgrade notes | all | Not started |
+
+## Gap traceability
+
+Every gap from the 2026-12-11 evaluation maps to an item, or to [Deferred](#deferred-and-out-of-scope).
+
+| Gap | Item |
+|---|---|
+| `GetObject` buffers the whole object; objects over about 2 GiB fail without `Range` | S02 (L1) |
+| No conditional reads (`304`, `412`) | S12 |
+| No conditional writes (`If-None-Match: *`, `If-Match`) | S13 |
+| `DeleteObject` of a missing key is `404` | S03 |
+| `x-amz-meta-*` user metadata dropped | S06, S08, S07 |
+| Standard object headers dropped; `response-*` overrides ignored | S06, S08 |
+| `Content-MD5` not verified | S09 |
+| Flexible checksums not verified, stored, or returned | S10, S11 |
+| `STREAMING-UNSIGNED-PAYLOAD-TRAILER` may be misread with `AllowAnonymous=false` | S05 |
+| `ListBuckets` capped at 1000, no paging | S04 (L2) |
+| `GetObject?partNumber` not honored, no `x-amz-mp-parts-count` | S14 |
+| SSE, SSE-C, ACL, storage class, object lock headers silently ignored | S15, S16 |
+| `GetBucketAcl`, `GetObjectAcl`, `GetBucketVersioning`, `ListObjectVersions` fail on `501` | S16 |
+| Path-style only | S17 |
+| Presigned URLs refused on a node with `AllowAnonymous=false` | S18 |
+| Chunk signatures not verified (node and Warden) | S19 |
+| No browser form uploads (presigned POST) | S20 (L3) |
+| SigV2 accepted by a node, refused by Warden | S18 (documented, not changed; D7) |
+| `x-amz-expected-bucket-owner` ignored | S15 |
+| Postman S3 folder says signatures are "accepted rather than verified", which is false with `AllowAnonymous=false` | S29 |
+| Versioning, lifecycle, policies, real ACLs, replication, SSE, object lock, Select, website, per-bucket CORS, SigV4a, native TLS | [Deferred](#deferred-and-out-of-scope) |
+
+## Decisions
+
+Proposed by this plan. Each needs the maintainer's confirmation before the items that rely on it start; record the
+confirmation in this table's last column.
+
+| ID | Decision | Why | Confirmed |
+|---|---|---|---|
+| D1 | A PepperX bucket presents itself as an Amazon S3 bucket that has **never had versioning** and uses **Object Ownership `BucketOwnerEnforced`** (ACLs disabled). Probes get the answers such a bucket gets: `GetBucketVersioning` returns an empty configuration, `ListObjectVersions` lists each current object as version `null`, ACL reads return the owner with `FULL_CONTROL`, and ACL writes other than the defaults fail with `400 AccessControlListNotSupported`. | These are true statements about PepperX, in a form every S3 tool already understands. Amazon S3 itself answers this way for new buckets since 2023, so tools handle it. It is not faking a feature (`docs/S3_API.md`: "an ACL that cannot be enforced is worse than an absent one"); it is reporting that the feature is off. | |
+| D2 | New per-object fields (user metadata, content headers, checksum, part layout) are **dedicated fields** in the model, the database, the extent header, and backups, not entries in the freeform metadata object. | The metadata object belongs to the user over REST; S3 user metadata has its own rules (2 KB limit, lowercase keys, `x-amz-meta-` names). Mixing them would make one silently overwrite the other. | |
+| D3 | **Refuse, never ignore**, a request header that asks for a guarantee PepperX does not give (encryption, object lock, a non-default ACL, a non-standard storage class, website redirect). Harmless headers (`x-amz-request-payer`, `x-amz-sdk-*`, `x-amz-user-agent`) stay ignored. | A silent ignore of SSE-C or object lock tells the client its data is protected when it is not. | |
+| D4 | SigV4 verification (header, presigned, chunk, trailer), the chunk decoder, checksum algorithms, and `S3Operations` live in **`PepperX.Core.S3`**, shared by the node and Warden. | The node and Warden must agree byte for byte; `S3Operations` already set the precedent. `src/PepperX.Warden.Core/S3/SigV4*.cs` moves, with no behavior change (S00). | |
+| D5 | **One namespace.** Every per-object field S3 gains is readable and writable over REST, WebSockets, and MCP too (S07), and conditional writes work over REST too (S13). | An object written over S3 is the same object over REST. A field only S3 can see would break that. | |
+| D6 | When an S3 upload carries no checksum, the node computes and stores **CRC64NVME**, as Amazon S3 has done since December 2024. `S3.DefaultChecksumAlgorithm` (`Crc64Nvme` or `None`) turns it off. | Current SDKs validate a returned checksum when present. A default full-object checksum also gives REST and backups a cheap integrity value for every S3 object. Cost is measured in S27. | |
+| D7 | SigV2 keeps its current split (a node accepts it, Warden refuses it). This plan documents it and does not change it. | Removing SigV2 from the node would break old clients for no consumer benefit on an unauthenticated node. | |
+| D8 | S3Server library changes (L1 to L4) are made, tested, and released from `~/Code/S3Server` first, then the PepperX package reference is bumped, the same gate pattern as Switchboard in `WARDEN_PLAN.md` W0. | PepperX does not patch around the library. | |
+| D9 | Structured values (hash, list, and the other non-string types) do **not** take S3 user metadata, content headers, or checksums; a structured `PutObject` that carries them fails with `400 InvalidArgument` naming the header. Pending Q2. | Their bytes over S3 are a rendered envelope, not stored bytes, so a stored checksum or `Content-Encoding` would describe something that does not exist. | |
+
+## Open questions
+
+- **Q1 [HUMAN]. Branch.** Recommended: `feature/s3` branched from `feature/warden`, because S21 and S22 change Warden,
+  which is not on `main` yet. Alternative: wait for Warden to merge and branch from `main`.
+- **Q2 [HUMAN]. Structured values and the new fields.** D9 refuses them. The alternative is to store user metadata and
+  content headers on structured values too (they would apply to the envelope) and skip only checksums.
+- **Q3 [HUMAN]. `x-amz-server-side-encryption: AES256`.** Recommended: refused by default with `501 NotImplemented`;
+  a setting `S3.AttestEncryptionAtRest` (default `false`) lets an operator who encrypts the volume accept `AES256` and
+  echo it back. SSE-C and `aws:kms` are always refused. Alternative: always refuse.
+- **Q4 [HUMAN]. Presigned POST in this plan.** S20 is the largest item and the only one that needs a new request type in
+  S3Server (L3) and a trusted-header contract between Warden and the node. Recommended: keep it in, last.
+- **Q5 [HUMAN]. Chunk-signature verification in Warden.** Verifying while forwarding needs a request-body pass-through
+  hook in Switchboard; `~/Code/Switchboard/docs/EMBEDDING.md` must be checked for one. If there is none, either add a
+  Switchboard item or verify only at the node behind Warden (which then needs the credential secret, which it does not
+  have). Recommended: a Switchboard item.
+- **Q6 [HUMAN]. Bucket owner identity under Warden.** A node reports owner `pepperx`. Recommended: Warden rewrites
+  `Owner/ID` to the tenant GUID and `DisplayName` to the tenant name in every response that carries an owner, and
+  checks `x-amz-expected-bucket-owner` against the tenant GUID.
+- **Q7 [HUMAN]. CRC32C and CRC64NVME implementation.** `System.IO.Hashing` has CRC32 (IEEE) but not CRC32C or
+  CRC64NVME. Recommended: implement both in `PepperX.Core.S3` with the AWS SDK test vectors, rather than add a
+  dependency.
+
+## Conventions for every item
+
+`WARDEN_PLAN.md` [Conventions for every item](WARDEN_PLAN.md#conventions-for-every-item) apply in full (code style,
+persistence, telemetry, tests, documentation, no em-dashes, `127.0.0.1`, 0 warnings). In addition:
+
+- **Amazon S3 is the specification.** Every status code, error code, header, and XML element matches the Amazon S3 API
+  Reference. When the item cannot match it, the difference is written into `docs/S3_API.md` in the same commit.
+- **One allowlist.** Any operation added or changed goes through `PepperX.Core.S3.S3Operations`, so the node and
+  Warden decide from the same table, and its `IsSupported` documentation and the allowlist table in `docs/S3_API.md`
+  are updated together.
+- **Three SDKs, one CLI.** Each behavior item adds a case to `src/Test.Shared/Suites/ExternalClientSuite.S3.cs`
+  (AWSSDK.S3) and to `tests/AwsCliTest.sh` and `.bat`; S26 adds boto3, the AWS SDK for JavaScript v3, rclone, and
+  s3cmd. A case that passes with our own signer but fails with a real SDK is a failure.
+- **Through Warden too.** Each behavior item adds a case to `src/Test.Shared/Suites/Warden/WardenS3EndToEndSuite.cs`
+  unless its Log explains why the behavior cannot differ through Warden.
+- **Both modes.** Each behavior item runs in Durable and Memory mode (`docs/MEMORY_MODE.md`).
+- **Nothing committed on failure.** Any refusal (checksum, digest, condition, signature, metadata size) happens before
+  the object is committed: no partial extent, no changed metadata, no keyspace notification.
+
+## Phase 0: Dependencies and groundwork
+
+### L1. S3Server: release `GetObject` response streams after sending
+
+Status: Not started · Depends on: none · Repository: `~/Code/S3Server`
+
+Today `ObjectRead` and `ObjectReadRange` send `S3Object.Data` and never dispose it, which is why PepperX copies the
+object into a `MemoryStream` inside the callback (the read handle must be disposed before the callback returns).
+
+- [ ] L1.1 After `Response.Send(size, data)` for `ObjectRead` and `ObjectReadRange`, dispose `S3Object.Data` (and an
+      `IAsyncDisposable` data stream asynchronously), on success, on a client disconnect, and on an exception.
+- [ ] L1.2 Document the ownership rule on `S3Object.Data`: the server owns the stream once the callback returns.
+- [ ] L1.3 Tests: a stream that records disposal is disposed in all three cases; a 3 GiB synthetic stream is sent with
+      bounded memory.
+- [ ] L1.4 CHANGELOG, README, version bump, NuGet release.
+
+Acceptance criteria: a callback can return a stream that wraps an open resource and rely on its disposal.
+
+Log:
+
+### L2. S3Server: `ListBuckets` paging and prefix
+
+Status: Not started · Depends on: none · Repository: `~/Code/S3Server`
+
+- [ ] L2.1 Parse `max-buckets` (1 to 10,000), `continuation-token`, `prefix`, and `bucket-region` on `ListBuckets` into
+      `S3Request`, with `InvalidArgument` for an out-of-range `max-buckets`.
+- [ ] L2.2 `ListAllMyBucketsResult` gains `ContinuationToken` and `Prefix`, and `Bucket` gains `BucketRegion`, each
+      omitted from the XML when null, in Amazon S3's element order.
+- [ ] L2.3 Tests, CHANGELOG, release.
+
+Acceptance criteria: AWSSDK.S3 `ListBuckets` with `MaxBuckets` pages through 2,500 buckets.
+
+Log:
+
+### L3. S3Server: browser-based POST uploads
+
+Status: Not started · Depends on: none · Repository: `~/Code/S3Server` · Pending Q4
+
+- [ ] L3.1 Route `POST /{bucket}` with `Content-Type: multipart/form-data` (and no `?delete`) to a new
+      `S3RequestType.ObjectPost` and an `Object.Post` callback.
+- [ ] L3.2 Parse the form: every field before `file` into an ordered, case-insensitive collection (`key`, `policy`,
+      `x-amz-algorithm`, `x-amz-credential`, `x-amz-date`, `x-amz-signature`, `success_action_status`,
+      `success_action_redirect`, `Content-Type`, `x-amz-meta-*`, `tagging`, checksum fields), and the `file` part as a
+      stream that is not buffered; fields after `file` are ignored, as Amazon S3 does.
+- [ ] L3.3 Response handling for `success_action_status` (200, 201 with `PostResponse` XML, 204) and
+      `success_action_redirect` (303 with `bucket`, `key`, `etag` query parameters).
+- [ ] L3.4 Tests with a browser-shaped form and with boto3 `generate_presigned_post`, CHANGELOG, release.
+
+Acceptance criteria: a form built by `generate_presigned_post` reaches the callback with every field and a streaming file.
+
+Log:
+
+### L4. S3Server: verification sweep for callbacks this plan uses
+
+Status: Not started · Depends on: none · Repository: `~/Code/S3Server`
+
+- [ ] L4.1 Confirm, and add where missing: `Bucket.ReadAcl`, `Bucket.WriteAcl`, `Object.ReadAcl`, `Object.WriteAcl`,
+      `Bucket.ReadVersioning`, `Bucket.ReadVersions` (ListObjectVersions with `prefix`, `delimiter`, `key-marker`,
+      `version-id-marker`, `max-keys`, `encoding-type`), and `Bucket.ReadOwnershipControls`.
+- [ ] L4.2 Confirm that headers a callback adds to `ctx.Response.Headers` before throwing `NotModified` reach the `304`
+      response (`ETag`, `Last-Modified` are required there), and that `PreconditionFailed` sends `412` with the XML body.
+- [ ] L4.3 Confirm that an absent `partNumber` on `GetObject` and `HeadObject` is distinguishable from `partNumber=1`
+      (`S3Request.PartNumber` defaults to 1); add a nullable accessor if not.
+- [ ] L4.4 Confirm that `FindMatchingBaseDomain` supports more than one base domain and that bucket and key are parsed
+      correctly from a virtual-hosted request, including keys with `/` and percent-encoding.
+- [ ] L4.5 Fix what the sweep finds, tests, CHANGELOG, release. The Log lists what was already present.
+
+Acceptance criteria: every callback and behavior S12, S14, S16, and S17 rely on exists in a released S3Server.
+
+Log:
+
+### S00. Shared S3 core in PepperX.Core
+
+Status: Not started · Depends on: none · Decision: D4
+
+- [ ] S00.1 Move `SigV4`, `SigV4Request`, `SigV4Signature`, `SigV4ParseResult` from `src/PepperX.Warden.Core/S3/` to
+      `src/PepperX.Core/S3/`; Warden references them from there. No behavior change; the Warden signing-vector tests
+      (`WardenS3Suite.cs`, `sdk/fixtures/auth/signing-vectors.json`) pass unchanged.
+- [ ] S00.2 Move `AwsChunkedStream` from `src/PepperX.Server/Api/S3/` to `PepperX.Core.S3`, and make it reject a
+      truncated body (missing terminal chunk) with a specific exception rather than treating it as end of payload.
+- [ ] S00.3 Add `S3ChecksumAlgorithm` (CRC32, CRC32C, CRC64NVME, SHA1, SHA256) with incremental hashers, base64
+      rendering, and the AWS SDK test vectors (Q7).
+- [ ] S00.4 Tests for each moved type in its new home, and the truncation case.
+
+Acceptance criteria: the solution builds with 0 warnings, all existing S3 and Warden suites pass, and nothing in Warden
+duplicates S3 parsing that now lives in Core.
+
+Log:
+
+### S01. Conformance baseline and client matrix
+
+Status: Not started · Depends on: none
+
+- [ ] S01.1 Add one failing (skipped with a reason) Touchstone case per gap in [Gap traceability](#gap-traceability) to
+      `S3ProtocolSuite.cs` and `ExternalClientSuite.S3.cs`, each named for the item that will turn it on.
+- [ ] S01.2 Pin and add rclone and s3cmd images to `tests/clients.env`, with `tests/RcloneClientTest.sh`/`.bat` and
+      `tests/S3cmdClientTest.sh`/`.bat` following the `AwsCliTest` conventions (keys in the environment, exit codes 0,
+      1, 2, 3, the `--other-access-key` Warden mode). They start with today's passing subset.
+- [ ] S01.3 Add boto3 and `@aws-sdk/client-s3` scripts at their current releases with default settings (which send
+      CRC checksums and trailers), so S05 and S10 are tested against what consumers actually run.
+- [ ] S01.4 [HUMAN] Agree how ambiguous Amazon S3 behavior is confirmed (a maintainer-owned AWS test bucket, or the
+      published reference only). Record observed responses in `tests/s3-reference/` as the expected outputs.
+
+Acceptance criteria: the baseline runs in CI, every gap has a named skipped case, and the new client scripts pass on the
+current build for what PepperX already supports.
+
+Log:
+
+## Phase 1: Correct behavior for the operations PepperX already has
+
+### S02. Streaming `GetObject`
+
+Status: Not started · Depends on: L1
+
+- [ ] S02.1 Bump the S3Server package to the L1 release.
+- [ ] S02.2 `ObjectReadAsync` and `ObjectReadRangeAsync` return an `S3Object` whose `Data` is a stream that owns the
+      `ObjectReadHandle` and disposes it when the stream is disposed. No `MemoryStream` for strings.
+- [ ] S02.3 Compute the ETag from the stored ETag or MD5 only; an object with neither (pre-MD5 legacy) gets its MD5
+      computed and recorded once, in the background, not on the response path.
+- [ ] S02.4 Read leases, cache behavior, and analytics byte counts are unchanged; verify a client disconnect mid-body
+      releases the lease (`IReadLeaseMethods`).
+- [ ] S02.5 Structured values keep returning their rendered envelope (already bounded by `Storage.MaxRenderMembers`).
+- [ ] S02.6 Tests: a 3 GiB object read whole with peak working set under 256 MiB above baseline; a 6 GiB object with
+      `Storage.MaxObjectBytes` raised; ranged reads; disconnect at 50 percent.
+- [ ] S02.7 Warden: confirm Switchboard streams the response through (a test with the same 3 GiB object).
+- [ ] S02.8 Docs: remove the large-object caveat this exposes; `docs/S3_API.md` "Downloading large objects". CHANGELOG
+      `Fixed`.
+
+Acceptance criteria: any object up to `Storage.MaxObjectBytes` is readable with one `GetObject`, directly and through
+Warden, with memory independent of object size.
+
+Log:
+
+### S03. Idempotent `DeleteObject`
+
+Status: Not started · Depends on: S01
+
+- [ ] S03.1 `ObjectDeleteAsync` returns normally (S3Server sends `204`) when the key does not exist or has expired.
+      A missing bucket stays `404 NoSuchBucket`.
+- [ ] S03.2 Keyspace notifications and analytics: no `del` event for a key that did not exist; the request is recorded
+      as a success.
+- [ ] S03.3 Warden: the audit record says the delete succeeded; nothing else changes.
+- [ ] S03.4 Tests: AWSSDK.S3, `aws s3 rm`, `aws s3api delete-object`, rclone `deletefile`, twice in a row.
+- [ ] S03.5 Docs: errors table; CHANGELOG `Changed` (a client that relied on `404` sees `204`).
+
+Acceptance criteria: deleting a missing key returns `204` on a node and through Warden.
+
+Log:
+
+### S04. `ListBuckets` paging and prefix
+
+Status: Not started · Depends on: L2
+
+- [ ] S04.1 Node: page with the container enumeration (`EnumerationQuery` with a continuation token and a name prefix),
+      honoring `max-buckets`, `continuation-token`, `prefix`; a request without `max-buckets` keeps today's
+      unpaginated shape but returns every bucket, not the first 1000.
+- [ ] S04.2 Warden: Warden answers `ListBuckets` itself from its `containers` table; implement the same parameters
+      there, filtered to the buckets the caller may read, with tokens opaque and bound to the tenant.
+- [ ] S04.3 `BucketRegion` is `S3.Region` (node) or the first `DataPlane.S3Protocol.Regions` entry (Warden).
+- [ ] S04.4 Tests: 2,500 buckets, pages of 1,000 and of 7, a prefix, a forged token from another tenant (Warden).
+- [ ] S04.5 Docs, Postman (S29), CHANGELOG `Fixed`.
+
+Acceptance criteria: every bucket is reachable through `ListBuckets` on both surfaces.
+
+Log:
+
+### S05. Current SDK upload modes
+
+Status: Not started · Depends on: S00
+
+Current AWS SDKs (boto3 1.36 and later, the JavaScript v3 SDK since early 2025, AWSSDK.S3 v4) send CRC checksums by
+default, as trailers over `aws-chunked` bodies.
+
+- [ ] S05.1 `RequestPayload` treats every `STREAMING-*` value of `x-amz-content-sha256`
+      (`STREAMING-AWS4-HMAC-SHA256-PAYLOAD`, `-PAYLOAD-TRAILER`, `STREAMING-UNSIGNED-PAYLOAD-TRAILER`,
+      `STREAMING-AWS4-ECDSA-P256-SHA256-PAYLOAD*` refused as SigV4a) as streamed, never as a body S3Server hashed;
+      write the table of modes into the code and docs.
+- [ ] S05.2 Check `x-amz-decoded-content-length` against the decoded byte count (`400 IncompleteBody` on mismatch).
+- [ ] S05.3 Strip `aws-chunked` from the stored `Content-Encoding` (S06, S08), as Amazon S3 does.
+- [ ] S05.4 Tests with each mode, with `AllowAnonymous` `true` and `false`, over HTTP and through Warden over TLS, with
+      boto3, JS v3, and AWSSDK.S3 at their defaults (S01.3).
+
+Acceptance criteria: uploads from the three current SDKs with default settings store byte-identical objects in every
+mode and every authentication setting.
+
+Log:
+
+## Phase 2: Object metadata
+
+### S06. Per-object storage model
+
+Status: Not started · Depends on: none · Decisions: D2, D9
+
+New fields on an object (strings only, D9):
+
+| Field | Type | Source |
+|---|---|---|
+| `UserMetadata` | dictionary, keys lowercase | `x-amz-meta-*` (other than the reserved `pepperx-*` keys) |
+| `ContentDisposition`, `ContentEncoding`, `ContentLanguage`, `CacheControl`, `ExpiresHeader` | string | the request headers of the same name (`Expires` stored verbatim) |
+| `ChecksumAlgorithm`, `ChecksumValue`, `ChecksumType` | enum, string, enum (`FullObject`, `Composite`) | S10, S11 |
+| `PartSizes`, `PartChecksums` | lists | a completed multipart upload (S11, S14) |
+
+- [ ] S06.1 `ObjectMetadata`, `ExtentHeader` (optional JSON properties; confirm an older node reading a newer header
+      ignores them and record it in the Log), `BackupObjectRecord`, and the multipart upload model gain the fields.
+- [ ] S06.2 Postgres migration 8 in `PostgresqlMigrations.cs`: columns on `extents` for the scalar fields, a child table
+      `extent_user_metadata (extent_id, container_id, meta_key, meta_value)` like `extent_tags`, a child table
+      `extent_parts (extent_id, part_number, size_bytes, checksum)`, and the matching columns on the multipart tables.
+- [ ] S06.3 Memory driver: the same fields, counted in `Storage.Memory.MaxMemoryBytes`.
+- [ ] S06.4 Write paths keep the fields: `ObjectWriteService` (including metadata-only updates and tag updates), copy
+      (S3 `CopyObject`, RESP `COPY`, REST copy), multipart completion, rename (`RENAME`, which must carry them), backups
+      and restore, `rehydrate` from extent headers, cache entries.
+- [ ] S06.5 Limits: user metadata is at most 2 KB (sum of UTF-8 key and value bytes, as Amazon S3 counts it), exposed as
+      `Storage.MaxUserMetadataBytes` (default 2048, maximum 8192).
+- [ ] S06.6 Tests: round trip through every path in S06.4 in both modes; rehydrate rebuilds the fields; restore of a
+      backup taken before migration 8 gives empty fields.
+
+Acceptance criteria: the fields survive write, copy, rename, backup and restore, rehydrate, and node restart, in both
+modes, and an object written before the migration reads with empty fields.
+
+Log:
+
+### S07. The new fields over REST, WebSockets, and MCP
+
+Status: Not started · Depends on: S06 · Decision: D5
+
+- [ ] S07.1 REST raw `PUT`: read `Content-Disposition`, `Content-Encoding`, `Content-Language`, `Cache-Control`,
+      `Expires`, and user metadata from `x-pepperx-user-<name>` headers. [HUMAN] confirm the prefix (alternative:
+      accept `x-amz-meta-*` on REST too).
+- [ ] S07.2 REST JSON `PUT`: `UserMetadata`, `ContentDisposition`, `ContentEncoding`, `ContentLanguage`, `CacheControl`,
+      `Expires`.
+- [ ] S07.3 REST `GET` and `HEAD` return the content headers and `x-pepperx-user-*`; the object metadata route returns
+      every new field, including `Checksum` and `PartCount`.
+- [ ] S07.4 WebSockets and MCP: the object metadata responses and the write operations and tools gain the same fields.
+- [ ] S07.5 OpenAPI (`ObjectRoutes.cs` descriptions and parameters), the dashboard API Explorer picks them up.
+- [ ] S07.6 Tests: written over S3, read over REST, WebSockets, MCP, and the reverse.
+
+Acceptance criteria: every field S3 can set can be set and read on the other HTTP surfaces.
+
+Log:
+
+### S08. S3 user metadata, content headers, and `response-*` overrides
+
+Status: Not started · Depends on: S06
+
+- [ ] S08.1 `PutObject` and `CreateMultipartUpload` store `x-amz-meta-*` and the content headers. The reserved keys
+      (`pepperx-ttl-seconds`, `pepperx-expires-utc`, `pepperx-no-expiry`) keep their expiry meaning and are not stored;
+      `pepperx-value-type` and `pepperx-expires-utc` stay output-only.
+- [ ] S08.2 `GetObject` and `HeadObject` return them, user metadata as lowercase `x-amz-meta-*`. A value that is not
+      US-ASCII is returned as the client sent it (SDKs encode with RFC 2047); document it.
+- [ ] S08.3 `CopyObject`: `COPY` keeps the source's user metadata and content headers; `REPLACE` takes them from the
+      request (completing the existing directive handling).
+- [ ] S08.4 `response-content-type`, `-content-language`, `-expires`, `-cache-control`, `-content-disposition`,
+      `-content-encoding` override the response headers on `GetObject`. Amazon S3 allows them only on signed requests:
+      on a node with `AllowAnonymous=true` they are honored unsigned (the node does not distinguish); through Warden
+      every request is signed.
+- [ ] S08.5 Over 2 KB: `400 MetadataTooLarge`. A structured-value write with any of these: `400 InvalidArgument` (D9).
+- [ ] S08.6 Warden: forward the headers; `x-amz-meta-*` must be signed like every `x-amz-*` header (existing rule).
+- [ ] S08.7 Tests: rclone `--metadata` mtime round trip, s3cmd `--preserve`, a presigned download with
+      `ResponseContentDisposition`, `aws s3 cp --content-encoding gzip --cache-control`.
+
+Acceptance criteria: rclone and s3cmd preserve mtime and attributes across a round trip, and a presigned link downloads
+with the requested file name.
+
+Log:
+
+## Phase 3: Integrity
+
+### S09. `Content-MD5` verification
+
+Status: Not started · Depends on: S00
+
+- [ ] S09.1 On `PutObject`, `UploadPart`, `DeleteObjects`, `PutObjectTagging`, and `PutBucketTagging`: a malformed
+      `Content-MD5` is `400 InvalidDigest`; a mismatch is `400 BadDigest`, detected as the body streams and checked
+      before commit.
+- [ ] S09.2 `ObjectWriteService` and `MultipartUploadService` gain an expected-digest check at the commit point, so a
+      mismatch leaves no extent and no staged part.
+- [ ] S09.3 Warden: `Content-MD5` added to the CORS allowed headers list it already carries; forward unchanged.
+- [ ] S09.4 Tests: correct, wrong, malformed, on a 100 MiB streamed upload, in both modes.
+
+Acceptance criteria: a corrupted upload with `Content-MD5` is refused and leaves nothing behind.
+
+Log:
+
+### S10. Flexible checksums on single-request uploads
+
+Status: Not started · Depends on: S00, S05, S06 · Decision: D6
+
+- [ ] S10.1 Read the checksum from `x-amz-checksum-<algorithm>` or from the trailer named by `x-amz-trailer`
+      (decoded by the chunk decoder), and the algorithm from `x-amz-sdk-checksum-algorithm`. Compute it while
+      streaming; a mismatch is `400 BadDigest` with Amazon S3's message ("The CRC32 you specified did not match the
+      calculated checksum."), before commit.
+- [ ] S10.2 With no checksum sent, compute CRC64NVME (D6, `S3.DefaultChecksumAlgorithm`).
+- [ ] S10.3 Store the algorithm, value, and `FULL_OBJECT` type (S06). `PutObject` returns `x-amz-checksum-<algorithm>`
+      and `x-amz-checksum-type`.
+- [ ] S10.4 `GetObject` and `HeadObject` with `x-amz-checksum-mode: ENABLED` return the stored checksum for a whole-object
+      read; a ranged read returns none, as Amazon S3 does.
+- [ ] S10.5 `CopyObject` with `x-amz-checksum-algorithm` computes a new checksum of that algorithm; without it, copies the
+      source's checksum.
+- [ ] S10.6 REST (S07): the checksum appears in object metadata; a REST write computes CRC64NVME too, so every object has
+      one regardless of protocol. [HUMAN] confirm the REST default.
+- [ ] S10.7 Warden: trailers are not covered by the seed signature but by the trailer signature (S19); confirm the
+      `x-amz-trailer` header is signed.
+- [ ] S10.8 Tests: each of the five algorithms in header and trailer form, wrong values, the three SDKs' defaults with
+      response validation on.
+
+Acceptance criteria: the three SDKs at default settings upload and download with checksum validation enabled, and a
+wrong checksum is refused with nothing committed.
+
+Log:
+
+### S11. Multipart checksums
+
+Status: Not started · Depends on: S10, S14
+
+- [ ] S11.1 `CreateMultipartUpload` records `x-amz-checksum-algorithm` and `x-amz-checksum-type` (`COMPOSITE` or
+      `FULL_OBJECT`; `FULL_OBJECT` only for the CRC algorithms, as Amazon S3 allows) and returns them.
+- [ ] S11.2 `UploadPart` and `UploadPartCopy` verify and store each part's checksum and return it; `ListParts` returns it.
+- [ ] S11.3 `CompleteMultipartUpload` checks each `<ChecksumXXX>` in the body against the stored part checksum
+      (`400 InvalidPart` on mismatch) and computes the object checksum: composite as the checksum of the concatenated
+      binary part checksums plus `-N`, full-object by CRC combination.
+- [ ] S11.4 `GetObject` and `HeadObject` with `partNumber` and checksum mode return the part's checksum (S14).
+- [ ] S11.5 Tests with AWSSDK.S3 `TransferUtility`, boto3 `upload_file`, the JS v3 `Upload` helper, and `aws s3 cp` of
+      a 200 MiB file, each at default checksum settings and with SHA256 forced.
+
+Acceptance criteria: the four multipart uploaders above complete and validate checksums on download.
+
+Log:
+
+## Phase 4: Conditional requests
+
+### S12. Conditional reads
+
+Status: Not started · Depends on: S01, L4
+
+- [ ] S12.1 `GetObject` (whole and ranged) and `HeadObject` evaluate `If-Match`, `If-Unmodified-Since`,
+      `If-None-Match`, and `If-Modified-Since` in RFC 9110 order with Amazon S3's precedence (a true `If-Match`
+      overrides a false `If-Unmodified-Since`; a false `If-None-Match` with a true `If-Modified-Since` is `304`).
+      Reuse the logic `UploadPartCopy` already has for copy-source conditions; one implementation for both.
+- [ ] S12.2 `304 Not Modified` carries `ETag` and `Last-Modified` and no body; `412 PreconditionFailed` carries the XML
+      error. `HEAD` gets `412` without a body.
+- [ ] S12.3 `Last-Modified` is the time of the last write of the current object, at second precision for comparison;
+      confirm `CreatedUtc` is that time after an overwrite and after a metadata-only update (which must not change it,
+      as tag changes do not change `Last-Modified` in Amazon S3).
+- [ ] S12.4 Structured values: the ETag compared is the rendered envelope's (what `HeadObject` reports).
+- [ ] S12.5 REST parity (D5): REST `GET` and `HEAD` honor the same headers. [HUMAN] confirm.
+- [ ] S12.6 Analytics: `304` is a success, `412` is a client error with its own error kind (S25).
+- [ ] S12.7 Warden: forward the headers; `If-*` are not `x-amz-*`, so no signing rule changes; add them to CORS (S21).
+- [ ] S12.8 Tests: every header alone and in the precedence pairs, with SDK `IfNoneMatch` and `aws s3 sync` (second
+      run transfers nothing), rclone `--checksum`.
+
+Acceptance criteria: a cache revalidation returns `304`, and the precedence table in `docs/S3_API.md` is covered by
+tests.
+
+Log:
+
+### S13. Conditional writes
+
+Status: Not started · Depends on: S12
+
+- [ ] S13.1 Engine: a compare-and-write primitive in `ObjectWriteService` under the key lock (inside the commit
+      transaction in Durable mode, under the lock in Memory mode): write only if the key is absent (`NoOverwrite`, which
+      exists), or only if the current ETag equals a given ETag.
+- [ ] S13.2 `PutObject` and `CompleteMultipartUpload`: `If-None-Match: *` fails with `412 PreconditionFailed` when the key
+      exists; `If-Match: "<etag>"` fails with `412` on a mismatch and `404 NoSuchKey` when the key does not exist; a
+      write that loses a race fails with `409 ConditionalRequestConflict`. For a multipart upload the condition is
+      evaluated at completion.
+- [ ] S13.3 `CopyObject` destination and `DeleteObject`: implement `If-Match` / `If-None-Match` where Amazon S3 supports
+      them on general purpose buckets as of the work date (confirm in the reference, S01.4); otherwise record why not.
+- [ ] S13.4 REST parity (D5): REST `PUT` accepts `If-Match` and `If-None-Match` with the same results; the JSON body's
+      `NoOverwrite` stays.
+- [ ] S13.5 Tests: 32 concurrent `If-None-Match: *` writers to one key in a 3-node Durable cluster, exactly one wins;
+      the same in Memory mode; `If-Match` compare-and-swap loop with AWSSDK.S3 and boto3.
+
+Acceptance criteria: S3 can be used as a lock and a compare-and-swap store, across nodes, with exactly-one-winner
+semantics.
+
+Log:
+
+### S14. Part-aware reads (`partNumber`)
+
+Status: Not started · Depends on: S06, L4
+
+- [ ] S14.1 `CompleteMultipartUpload` records the part sizes (S06). Objects completed before migration 8 have no layout
+      and behave as single-part objects; document it.
+- [ ] S14.2 `GetObject?partNumber=N` returns that part's bytes with `206 Partial Content`, `Content-Range`, and
+      `x-amz-mp-parts-count`; `HeadObject?partNumber=N` returns the part's length and the same headers.
+- [ ] S14.3 A single-part object: `partNumber=1` returns the whole object; any other number is `416 InvalidPartNumber`.
+      `partNumber` with `Range` is `400 InvalidRequest`.
+- [ ] S14.4 `S3Operations` allows `partNumber` on object `GET` and `HEAD` without `uploadId`; Warden scope map unchanged
+      (`Object:Read`).
+- [ ] S14.5 `CopyObject` of a multipart object produces a single-part object, as Amazon S3 does.
+- [ ] S14.6 Tests: the AWS SDK for Java v2 transfer manager (part-based download), AWSSDK.S3, a 3-part object read part
+      by part and compared byte for byte.
+
+Acceptance criteria: part-based downloaders reassemble multipart objects byte for byte.
+
+Log:
+
+## Phase 5: Honest answers
+
+### S15. Header policy: refuse what PepperX cannot honor
+
+Status: Not started · Depends on: S01 · Decision: D3 · Pending Q3
+
+| Header | Answer |
+|---|---|
+| `x-amz-server-side-encryption: aws:kms` or `aws:kms:dsse`, `x-amz-server-side-encryption-aws-kms-key-id` | `501 NotImplemented` |
+| `x-amz-server-side-encryption-customer-*` (SSE-C) | `501 NotImplemented`, on writes and on reads |
+| `x-amz-server-side-encryption: AES256` | Q3: `501` by default, or accepted and echoed with `S3.AttestEncryptionAtRest` |
+| `x-amz-storage-class` | `STANDARD` accepted and reported; any other value `400 InvalidStorageClass` |
+| `x-amz-object-lock-mode`, `-retain-until-date`, `-legal-hold`; `x-amz-bucket-object-lock-enabled: true` | `501 NotImplemented` |
+| `x-amz-website-redirect-location` | `501 NotImplemented` |
+| `x-amz-acl`, `x-amz-grant-*` | S16 |
+| `x-amz-expected-bucket-owner`, `x-amz-source-expected-bucket-owner` | Compared with the owner ID (Q6); a mismatch is `403 AccessDenied` |
+| `x-amz-request-payer`, `x-amz-sdk-*`, `x-amz-user-agent`, `x-amz-security-token` on a node | Ignored |
+
+- [ ] S15.1 Implement the table in one place, checked before any work, on every operation that accepts the header in
+      Amazon S3 (`PutObject`, `CopyObject`, `CreateMultipartUpload`, `UploadPart` for SSE-C, `GetObject` and
+      `HeadObject` for SSE-C, `CreateBucket`).
+- [ ] S15.2 Warden: the same refusals before forwarding (shared code, D4), audited.
+- [ ] S15.3 Tests for every row, through the AWS CLI flags (`--sse`, `--sse-c`, `--storage-class`) and the SDKs.
+- [ ] S15.4 Docs: a "Headers PepperX refuses" table in `docs/S3_API.md`; CHANGELOG `Changed` (requests that used to
+      succeed now fail, on purpose).
+
+Acceptance criteria: no request that asks for encryption, locking, or a storage tier PepperX does not provide succeeds.
+
+Log:
+
+### S16. Compatibility answers: ACLs, ownership, versioning
+
+Status: Not started · Depends on: S01, L4 · Decision: D1
+
+- [ ] S16.1 `GetBucketAcl` and `GetObjectAcl` return an `AccessControlPolicy` with the owner and one `FULL_CONTROL`
+      grant to the owner.
+- [ ] S16.2 `PutBucketAcl`, `PutObjectAcl`, and `x-amz-acl` / `x-amz-grant-*` on `PutObject`, `CopyObject`,
+      `CreateMultipartUpload`, `CreateBucket`: `private` and `bucket-owner-full-control` (and an ACL body equal to the
+      owner-only policy) succeed with no effect; anything else is `400 AccessControlListNotSupported`.
+- [ ] S16.3 `GetBucketOwnershipControls` returns `BucketOwnerEnforced`; `PutBucketOwnershipControls` with
+      `BucketOwnerEnforced` succeeds, anything else `400 InvalidRequest`.
+- [ ] S16.4 `GetBucketVersioning` returns an empty `VersioningConfiguration`; `PutBucketVersioning` with `Enabled` or
+      `Suspended` stays `501 NotImplemented`.
+- [ ] S16.5 `ListObjectVersions` lists current objects as `Version` entries with `VersionId` `null` and `IsLatest`
+      `true`, with `prefix`, `delimiter` and `CommonPrefixes`, `key-marker`, `max-keys`, `encoding-type`, built on the
+      existing listing code so ordering and the keys-S3-cannot-carry rule match `ListObjects`.
+- [ ] S16.6 `S3Operations`: allow `?acl` (`GET`, `PUT` on bucket and object), `?ownershipControls` (`GET`, `PUT`),
+      `?versioning` (`GET` only), `?versions` (`GET`); update `IsSupported` and its documentation.
+- [ ] S16.7 Warden: scope map (`GetBucketAcl`, `GetBucketOwnershipControls`, `GetBucketVersioning`: `Container:Read`;
+      `PutBucketAcl`, `PutBucketOwnershipControls`: `Container:Update`; `GetObjectAcl`, `ListObjectVersions`:
+      `Object:Read`; `PutObjectAcl`: `Object:Update`), bucket-name rewriting in `ListVersionsResult`, owner rewriting
+      (Q6).
+- [ ] S16.8 Tests: s3cmd `info`, rclone with versions listing, Cyberduck-equivalent probes via the SDK, Terraform's
+      read of `aws_s3_bucket` versioning and ACL (if S01.4 allows a Terraform job; otherwise SDK calls in the same
+      order).
+
+Acceptance criteria: tools that probe ACLs, ownership, or versioning before working proceed, and every answer is true.
+
+Log:
+
+## Phase 6: Addressing and authentication
+
+### S17. Virtual-hosted-style addressing
+
+Status: Not started · Depends on: S00, L4
+
+- [ ] S17.1 Node: `S3.BaseDomains` (list, default empty; `PEPPERX_S3_BASE_DOMAINS` comma-separated). A request whose
+      `Host` is `<bucket>.<base domain>` addresses that bucket; path-style keeps working on every host.
+- [ ] S17.2 Warden: virtual-hosted requests to a tenant's S3 base domain (today refused with `400 InvalidRequest`) are
+      verified against the original `Host`, resolved to the tenant's bucket, and forwarded to the node path-style with
+      the backend name. Also a global `DataPlane.S3Protocol.BaseDomains` for base domains shared by all tenants, where
+      the tenant comes from the credential.
+- [ ] S17.3 `Location` headers and error bodies use the addressing style of the request.
+- [ ] S17.4 Docker: document the DNS (`*.s3.example.com`) and TLS (wildcard certificate) requirements; the compose
+      stacks stay path-style by default.
+- [ ] S17.5 Tests: AWSSDK.S3, boto3, JS v3 with path-style off, against a node and Warden, using a test resolver.
+- [ ] S17.6 Dashboards' Connect views show the virtual-hosted configuration when base domains are set (S22, S23).
+
+Acceptance criteria: the three SDKs work at their default (virtual-hosted) addressing when a base domain is configured.
+
+Log:
+
+### S18. Presigned URLs on a node
+
+Status: Not started · Depends on: S00
+
+- [ ] S18.1 With `AllowAnonymous=false`, verify SigV4 presigned URLs (`X-Amz-Signature` in the query) against the static
+      credential with the shared verifier, the same rules Warden applies (skew 15 minutes, expiry at most 7 days,
+      `403 AccessDenied` "Request has expired").
+- [ ] S18.2 Also verify SigV2 query presigning (`AWSAccessKeyId`, `Expires`, `Signature`), since the node accepts SigV2
+      in headers (D7).
+- [ ] S18.3 Tests: `aws s3 presign`, boto3 `generate_presigned_url` for `GET` and `PUT`, expired and tampered URLs.
+- [ ] S18.4 Docs: remove "Presigned URLs are refused" from `docs/S3_API.md` Authentication; CHANGELOG `Added`.
+
+Acceptance criteria: presigned URLs work on a node with authentication on, and a tampered or expired one is refused.
+
+Log:
+
+### S19. Chunk and trailer signature verification
+
+Status: Not started · Depends on: S00, S05 · Pending Q5
+
+- [ ] S19.1 Shared validating decoder: verify each chunk's signature in the chain from the seed signature, and the
+      trailer signature (`x-amz-trailer-signature`) for `STREAMING-AWS4-HMAC-SHA256-PAYLOAD-TRAILER`; a failure is
+      `403 SignatureDoesNotMatch` and nothing is committed.
+- [ ] S19.2 Node: on when `AllowAnonymous=false` (`S3.VerifyChunkSignatures`, default `true`).
+- [ ] S19.3 Warden: verify while forwarding (Q5). On a failure, abort the upstream request so the node sees a truncated
+      body and commits nothing (S00.2), and answer the client `403`. `DataPlane.S3Protocol.VerifyChunkSignatures`,
+      default `true`.
+- [ ] S19.4 Tests: a tampered middle chunk, a tampered trailer, a truncated body, each leaves no object.
+- [ ] S19.5 Docs: remove the "per-chunk signatures are not verified" caveats from `docs/S3_API.md` and `docs/WARDEN.md`;
+      CHANGELOG `Added`. Benchmark the cost (S27).
+
+Acceptance criteria: a modified chunk anywhere in a streamed upload is refused on a node with authentication and
+through Warden.
+
+Log:
+
+### S20. Browser-based POST uploads (presigned POST)
+
+Status: Not started · Depends on: L3, S08, S18 · Pending Q4
+
+- [ ] S20.1 Node: `Object.Post` callback. Evaluate the policy (expiration; `eq`, `starts-with`, `content-length-range`
+      conditions on `bucket`, `key`, `Content-Type`, `x-amz-meta-*`, `success_action_*`, and the rest); substitute
+      `${filename}` in `key`; store with content headers, user metadata, tags (`tagging` XML), checksum (S10); answer per
+      `success_action_status` / `success_action_redirect`.
+- [ ] S20.2 Node signature: verified when `AllowAnonymous=false`, skipped otherwise; policy conditions are always
+      enforced.
+- [ ] S20.3 Node CORS: a browser posting directly to a node needs CORS on the S3 listener. [HUMAN] decide whether the
+      node gains an `S3.CorsOrigins` setting or POST uploads are supported only through Warden.
+- [ ] S20.4 Warden: verify the policy signature with the credential named in `x-amz-credential`, authorize
+      `Object:Update` on the bucket, evaluate the full policy against the frontend bucket name, then forward with a
+      header (`x-pepperx-post-policy-verified`) the node honors only from `S3.TrustedProxies`, telling it to skip policy
+      evaluation (it would compare against the backend bucket name). Audit as `PostObject`.
+- [ ] S20.5 `S3Operations` and the scope map gain `PostObject`.
+- [ ] S20.6 Tests: boto3 `generate_presigned_post` with a size range and a key prefix, a browser-shaped form from a
+      page served on another origin through Warden, a policy violation for each condition type, an expired policy.
+
+Acceptance criteria: a web page can upload directly to PepperX with a server-issued policy, and every policy condition
+is enforced.
+
+Log:
+
+## Phase 7: Warden
+
+### S21. Warden data plane parity
+
+Status: Not started · Depends on: each S item it covers
+
+Each behavior item carries its own Warden task. This item holds what cuts across them.
+
+- [ ] S21.1 CORS preflight: replace the fixed `_PreflightHeaders` list in `S3DecisionHandler.cs` with an echo of
+      `Access-Control-Request-Headers`, validated as header tokens, so `If-Match`, `If-None-Match`, `Content-MD5`,
+      `Content-Disposition`, `Cache-Control`, `x-amz-meta-*`, `x-amz-checksum-*`, `x-amz-sdk-checksum-algorithm`,
+      `x-amz-trailer`, and `x-amz-decoded-content-length` are allowed.
+- [ ] S21.2 CORS exposed headers: add `x-amz-checksum-crc32`, `-crc32c`, `-crc64nvme`, `-sha1`, `-sha256`,
+      `x-amz-checksum-type`, `x-amz-mp-parts-count`, `Content-Disposition`, `Content-Encoding`, `Content-Language`,
+      `Cache-Control`, `Expires`, `Last-Modified`, and on each forwarded response the response's own `x-amz-meta-*`
+      names.
+- [ ] S21.3 Scope map, response rewriting, and audit operation names for every operation added in S14, S16, S20.
+- [ ] S21.4 Settings: `DataPlane.S3Protocol.BaseDomains`, `VerifyChunkSignatures`, `PostObjectEnabled`, with validation,
+      environment overrides, and the management API settings routes (S22).
+- [ ] S21.5 The tenant breach suite (`WARDEN_PLAN.md` W21.3) gains rows for virtual-hosted requests naming another
+      tenant's bucket, `ListBuckets` tokens from another tenant, a POST policy for another tenant's bucket, and
+      `ListObjectVersions` across tenants.
+- [ ] S21.6 Through-Warden versions of every S01 case pass.
+
+Acceptance criteria: every S3 behavior added by this plan works through Warden with tenant isolation intact, and the
+breach suite stays green.
+
+Log:
+
+### S22. Warden dashboard and management API
+
+Status: Not started · Depends on: S21
+
+- [ ] S22.1 Management API: the new data-plane settings readable and writable through the existing settings routes,
+      documented in `docs/WARDEN_REST_API.md` and the OpenAPI document.
+- [ ] S22.2 Warden dashboard (`dashboard/warden/src`) Settings: an S3 section for base domains, chunk-signature
+      verification, and POST uploads, with help text linking to `docs/S3_API.md`.
+- [ ] S22.3 Tenant pages: the tenant's S3 base domain shown with the resulting virtual-hosted endpoint.
+- [ ] S22.4 Connect view and credential detail: copy-paste snippets for the AWS CLI, boto3, JS v3, and AWSSDK.S3 in
+      path-style and virtual-hosted form, presigned URL and presigned POST examples.
+- [ ] S22.5 Audit and request-history filters list the new S3 operation names and error codes.
+- [ ] S22.6 i18n: every new string in all six languages (`en`, `de`, `es`, `fr`, `ja`, `zh`); `dashboard/warden/PARITY.md`
+      and `ROUTES.md` updated; dashboard tests and QA scripts.
+
+Acceptance criteria: an administrator can configure and find everything this plan adds to Warden without editing
+`warden.json`.
+
+Log:
+
+## Phase 8: Product surfaces
+
+### S23. Node dashboard
+
+Status: Not started · Depends on: S07, S08, S10, S14, S17
+
+- [ ] S23.1 Objects view detail: user metadata, content headers, checksum (algorithm, value, type), part count, with
+      `x-amz-meta-` names shown as S3 clients see them.
+- [ ] S23.2 Upload dialog: optional `Content-Disposition`, `Cache-Control`, `Content-Encoding`, user metadata rows,
+      sent through the REST fields from S07.
+- [ ] S23.3 Uploads view (in-progress multipart): checksum algorithm and type per upload, per-part checksums in the
+      part list.
+- [ ] S23.4 Settings view: the new `S3` and `Storage` settings (`BaseDomains`, `DefaultChecksumAlgorithm`,
+      `VerifyChunkSignatures`, `AttestEncryptionAtRest` if Q3 keeps it, `MaxUserMetadataBytes`) with validation
+      matching the server.
+- [ ] S23.5 Connect view: S3 snippets updated (virtual-hosted when configured, checksum defaults, presign).
+- [ ] S23.6 Analytics: new operation names in filters and in the Errors panel (`PreconditionFailed`, `BadDigest`,
+      `InvalidDigest`, `MetadataTooLarge`, `AccessControlListNotSupported`, `InvalidStorageClass`,
+      `ConditionalRequestConflict`, `SignatureDoesNotMatch`); `304` shown as a success.
+- [ ] S23.7 Mock data (`dashboard/src/utils/analyticsMock.js`), tests, i18n in six languages, `dashboard/qa`.
+
+Acceptance criteria: everything an S3 client can now set on an object is visible in the dashboard, and settable from
+the upload dialog.
+
+Log:
+
+### S24. SDKs
+
+Status: Not started · Depends on: S07, S13, S22
+
+The PepperX SDKs do not wrap S3; consumers use the AWS SDKs (`sdk/README.md`, "S3, Redis, and MCP"). They change where
+the shared object model and REST change, and their documentation carries the S3 guidance.
+
+- [ ] S24.1 C#, JS, Python object models: `UserMetadata`, content headers, `Checksum`, `PartCount`.
+- [ ] S24.2 Write options: user metadata, content headers, `IfMatch`, `IfNoneMatch`; read options: `IfNoneMatch`,
+      `IfModifiedSince` with a typed "not modified" result; typed errors for `412` and `409`.
+- [ ] S24.3 WebSocket and MCP clients: the same fields.
+- [ ] S24.4 Warden management clients: the new data-plane settings and tenant base domain fields.
+- [ ] S24.5 `sdk/fixtures` updated (analytics catalog with the new operation names, models).
+- [ ] S24.6 `sdk/README.md` and each SDK README: an "Using S3" section with tested configurations for AWSSDK.S3, boto3,
+      and `@aws-sdk/client-s3` against a node and through Warden (path-style or virtual-hosted, region, checksum
+      defaults, presigned URLs, conditional writes as a lock).
+- [ ] S24.7 `examples/` in each SDK: one S3 example using the AWS SDK of that language, run by the SDK's test harness.
+- [ ] S24.8 Each SDK's tests cover the new fields and conditional writes against a live server.
+
+Acceptance criteria: each SDK round-trips the new fields over REST, and each SDK's S3 example runs green in its harness.
+
+Log:
+
+### S25. Analytics, telemetry, and Grafana
+
+Status: Not started · Depends on: S10, S12, S13, S16
+
+- [ ] S25.1 Analytics operation catalog: `GetBucketAcl`, `PutBucketAcl`, `GetObjectAcl`, `PutObjectAcl`,
+      `GetBucketOwnershipControls`, `PutBucketOwnershipControls`, `GetBucketVersioning`, `ListObjectVersions`,
+      `PostObject`, and `GetObject`/`HeadObject` by part, instrumented like the existing callbacks.
+- [ ] S25.2 `304` counted as a success with its own status class; `412` and `409` as client errors.
+- [ ] S25.3 Counters (bounded labels: operation, algorithm, outcome): checksum verifications and mismatches by algorithm,
+      conditional request outcomes, chunk-signature failures, refused headers by header family.
+- [ ] S25.4 Warden: the same counters under `warden_s3_*`.
+- [ ] S25.5 Grafana `pepperx-s3.json`: panels for conditional outcomes, checksum algorithms in use, integrity failures,
+      bytes streamed by `GetObject`, refused headers; the Warden S3 dashboard gains the Warden counters.
+- [ ] S25.6 `docs/ANALYTICS.md` and `docs/TELEMETRY.md` list the new operations and metrics.
+
+Acceptance criteria: an operator can see from Grafana whether clients are hitting conditional failures, integrity
+failures, or refused headers.
+
+Log:
+
+### S26. Client conformance suite and CI
+
+Status: Not started · Depends on: S01 and every behavior item
+
+- [ ] S26.1 Every skipped S01 case is enabled by its item; none remain skipped at the end of the plan.
+- [ ] S26.2 `tests/AwsCliTest`, `MinioClientTest`, `RcloneClientTest`, `S3cmdClientTest`, the boto3 and JS v3 scripts:
+      each covers metadata round trip, conditional `GET`, conditional `PUT`, checksum upload and validated download,
+      idempotent delete, `ListBuckets` paging, and a 3 GiB download; each in node mode and Warden mode.
+- [ ] S26.3 `.github/workflows/tests.yaml`: run the client matrix against the Durable stack, the Memory stack, and the
+      Warden stack.
+- [ ] S26.4 Coverage: the new code in `PepperX.Core.S3` and `Api/S3` meets the repository's coverage gate.
+
+Acceptance criteria: CI is green with no skipped S3 conformance case, on all three stacks.
+
+Log:
+
+### S27. Benchmarks
+
+Status: Not started · Depends on: S02, S10, S13
+
+- [ ] S27.1 Hypotheses in `bench/README.md` before measuring: `GetObject` of 1 GiB peak memory drops by at least
+      1 GiB and throughput does not fall; CRC64NVME by default costs under 5 percent of 1 GiB `PutObject` throughput;
+      SHA256 checksums under 15 percent; chunk-signature verification under 10 percent; a conditional `PutObject`
+      adds under 1 ms p50 on small objects.
+- [ ] S27.2 Arms: direct to a node and through Warden, before and after.
+- [ ] S27.3 Results with provenance under `bench/results/`, summarized in `docs/S3_API.md` and, for Warden, in
+      `docs/WARDEN.md` Performance.
+- [ ] S27.4 Any missed hypothesis gets a follow-up item in this plan.
+
+Acceptance criteria: results recorded for both arms, and the defaults (D6, S19) are kept or changed on the evidence.
+
+Log:
+
+### S28. Documentation, README, and Docker Hub pages
+
+Status: Not started · Depends on: every behavior item
+
+Each item updates its documents as it lands; this item is the final consistency pass and the parts no single item owns.
+
+- [ ] S28.1 `docs/S3_API.md` restructured: Supported operations (with the new ones), Object metadata and headers,
+      Integrity (Content-MD5, checksums, multipart checksums), Conditional requests (with the precedence table), Parts,
+      Addressing, Presigned URLs and POST uploads, Compatibility answers (D1), Headers PepperX refuses, What is not
+      implemented (rewritten against [Deferred](#deferred-and-out-of-scope)), Errors (every new code), Through Warden.
+- [ ] S28.2 `docs/REST_API.md`, `docs/WEBSOCKETS_API.md`, `docs/MCP_API.md`: the new fields and conditional headers.
+- [ ] S28.3 `docs/DATA_TYPES.md` (D9), `docs/BACKUPS.md` (the fields in backups, older backups), `docs/MEMORY_MODE.md`
+      (memory accounting), `docs/HIGH_AVAILABILITY.md` (virtual-hosted behind a load balancer, the trusted POST header),
+      `docs/OPERATIONS.md` (every new setting and environment variable), `docs/WARDEN.md` (S3 settings, chunk
+      verification, virtual-hosted tenants), `docs/WARDEN_REST_API.md`, `docs/ANALYTICS.md`, `docs/TELEMETRY.md`,
+      `docs/README.md` index.
+- [ ] S28.4 `README.md`: rewrite the "Not a full S3" limitation bullet, the S3 row of the protocol table, the
+      capabilities table (integrity, conditional writes, metadata), and the quick-start S3 lines (they say signatures are
+      accepted, not verified; correct where authentication is on).
+- [ ] S28.5 `DOCKERHUB_README.md` and `docs/DOCKERHUB_README.md`: the S3 capability lines and new environment variables.
+- [ ] S28.6 `CHANGELOG.md`: confirm one entry per item under `## [Unreleased]`, grouped under the existing
+      "PepperX server" and "PepperX.Warden" headings, with behavior changes (S03, S15, D6) under `Changed` and called out
+      in the section's lead paragraph.
+- [ ] S28.7 Human-voice review of all new prose (`WRITING_DOCUMENTS.md`); every documented command run as written.
+
+Acceptance criteria: every example in the S3 documentation runs as written against a fresh stack, and no document still
+describes a gap this plan closed.
+
+Log:
+
+### S29. Postman
+
+Status: Not started · Depends on: every behavior item
+
+- [ ] S29.1 `postman/PepperX.postman_collection.json` S3 folder: correct the folder description (signatures are
+      verified when `S3.AllowAnonymous` is `false`; list what is and is not implemented after this plan).
+- [ ] S29.2 New requests with test scripts: user metadata and content headers round trip; `response-content-disposition`;
+      conditional `GET` (`304`, `412`); conditional `PUT` (`If-None-Match: *` twice, `If-Match` stale); `Content-MD5`
+      wrong (`BadDigest`); `PutObject` with `x-amz-checksum-sha256` and `HeadObject` with checksum mode; `GetObject`
+      with `partNumber` after the multipart sequence; `ListBuckets` with `max-buckets`; ACL, ownership, and versioning
+      probes; `ListObjectVersions`; idempotent `DeleteObject`; refused headers (SSE-C, `GLACIER`); a POST upload on an
+      anonymous node (form-data).
+- [ ] S29.3 Variables for every new value (`s3BaseDomain`, checksum values, ETags captured from responses) in the
+      collection and `PepperX.postman_environment.json`.
+- [ ] S29.4 `postman/PepperX.Warden.postman_collection.json`: the new settings requests in Settings, and a new
+      "S3 through Warden" folder signed with a tenant credential (`awsv4` auth from environment variables) covering
+      the same flows, plus a cross-tenant refusal.
+- [ ] S29.5 `tests/newman.sh` and `.bat` run both collections green against fresh stacks.
+
+Acceptance criteria: every Postman request runs green with Newman against a fresh node stack and a fresh Warden stack.
+
+Log:
+
+### S30. Release and upgrade notes
+
+Status: Not started · Depends on: all
+
+- [ ] S30.1 Upgrade notes in `CHANGELOG.md` and `docs/OPERATIONS.md`: migration 8 runs on start; during a rolling
+      upgrade an older node that updates an object's tags or metadata would drop the new fields, so upgrade every node
+      before clients rely on them; Memory mode needs no migration.
+- [ ] S30.2 Behavior changes listed for client owners: `DeleteObject` `204` (S03), refused headers (S15), default
+      CRC64NVME (D6), `AccessControlListNotSupported` (S16).
+- [ ] S30.3 [HUMAN] Version numbers and release timing (not changed by any item).
+- [ ] S30.4 Simulated user test (`user-testing/`): an S3 user migrating an rclone backup job and a web app's presigned
+      upload flow onto PepperX, start to finish, from the documentation alone; findings filed as follow-ups.
+
+Acceptance criteria: the release notes let an operator upgrade a cluster and let a client owner know what changed.
+
+Log:
+
+## Deferred and out of scope
+
+Not in this plan, with the reason. Each still answers `501 NotImplemented` (or, for configuration probes, the D1
+answer).
+
+| Feature | Why not now |
+|---|---|
+| Versioning (real versions, `PutBucketVersioning` `Enabled`) | PepperX keeps one addressable extent per key; versions would change the storage model, the janitor, backups, and every protocol. A product decision of its own. |
+| Lifecycle rules | Per-object expiry and per-container default TTL cover the common case (`docs/S3_API.md` Object expiry). Transition rules have nothing to transition to. |
+| Bucket policies, real ACLs, Public Access Block | Authorization belongs to Warden's RBAC. A node has no principals to grant to. |
+| Encryption at rest (SSE-S3, SSE-KMS, SSE-C) | Encrypt the volume. S15 refuses the headers rather than pretend (Q3 covers an operator attestation for `AES256`). |
+| Object lock, retention, legal hold | No compliance mode; S15 refuses the headers. |
+| Replication, inventory, analytics, metrics configurations, intelligent tiering | PepperX has its own HA and analytics; these configurations have no meaning on it. |
+| Per-bucket CORS configuration | Warden applies one CORS policy (`management.corsOrigins`); S20.3 decides the node's case. |
+| Website hosting, event notifications, request payment, logging, accelerate | Not storage behavior; keyspace notifications already cover change events on other protocols. |
+| `GetObjectAttributes` | Useful but rarely required by tools; a candidate follow-up once S10, S11, S14 store everything it returns. |
+| `SelectObjectContent`, `RestoreObject`, torrents | No consumer need identified. |
+| SigV4a, STS session credentials | Multi-region signing does not apply; Warden credentials cover temporary access through sessions. |
+| Native TLS on a node's S3 listener | A node-wide decision covering every HTTP listener, not an S3 item. Warden and load balancers terminate TLS today. |
+| Directory buckets, `RenameObject`, S3 Express | Amazon-specific bucket class. |
