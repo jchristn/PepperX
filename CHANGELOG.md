@@ -21,7 +21,8 @@ The release is alpha.
 
 - **Schema migration 8 ("Object versioning") runs at startup**, in one transaction, on the first 0.3.0 node to
   start; the others find it applied. It adds the versioning state, retention settings, and version counters to
-  `containers`, and `version_id`, `version_seq`, `is_delete_marker`, and `noncurrent_since_utc` to `extents`. Every
+  `containers`, `version_id`, `version_seq`, `is_delete_marker`, and `noncurrent_since_utc` to `extents`, and
+  `include_versions` to `backups`. Every
   existing container is unversioned and every existing object is version `null`. Adding `version_seq` fills it for
   every existing row, so the first start on a large database takes longer.
 - **Upgrade all Durable nodes together.** Stop every node, then start every node on 0.3.0. Do not run 0.2.0 and
@@ -63,18 +64,23 @@ The release is alpha.
   and `POST .../versions/enumerate` (one page of versions and delete markers), and
   `POST .../object/restore?key=&versionId=` (`{ Key, SourceVersionId, VersionId }`). `versionId` on object `GET`,
   `HEAD`, `DELETE`, and the metadata routes (`null` names the null version); an unknown version is
-  `404 NoSuchVersion` and a delete marker read `405 MethodNotAllowed` with `x-pepperx-delete-marker: true`. Writes and
-  reads answer `x-pepperx-version-id`, and container records carry the versioning state and counters. WebSockets:
+  `404 NoSuchVersion` and a delete marker read `405 MethodNotAllowed` with `x-pepperx-delete-marker: true`. A metadata
+  update with `versionId` changes that version; a noncurrent version takes labels and tags only. Writes and reads
+  answer `x-pepperx-version-id`, which CORS exposes to browsers with `x-pepperx-delete-marker`, and container records
+  carry the versioning state and counters. WebSockets:
   `ContainerVersioningRead`, `ContainerVersioningUpdate`, `ContainerRetentionRead`, `ContainerRetentionUpdate`,
-  `ObjectVersionList`, `ObjectVersionRestore`, and an envelope `VersionId` on `ObjectRead`, `ObjectReadMetadata`, and `ObjectDelete`
+  `ObjectVersionList`, `ObjectVersionRestore`, and an envelope `VersionId` on `ObjectRead`, `ObjectReadMetadata`,
+  `ObjectUpdateMetadata`, and `ObjectDelete`
   (whose result is now the delete result). MCP: `pepperx_container_set_versioning`,
   `pepperx_container_set_retention`, `pepperx_object_versions`, `pepperx_object_restore_version` (33 tools), and
-  `versionId` on `pepperx_object_read`, `pepperx_object_read_metadata`, and `pepperx_object_delete`. An unversioned
+  `versionId` on `pepperx_object_read`, `pepperx_object_read_metadata`, `pepperx_object_update_metadata`, and
+  `pepperx_object_delete`. An unversioned
   container behaves as before; every object is version `null`. See the "Versioning" sections of
   `docs/REST_API.md`, `docs/WEBSOCKETS_API.md`, and `docs/MCP_API.md`.
 - **S3 object versioning and the lifecycle subset.** `GetBucketVersioning` and `PutBucketVersioning` (`Enabled` and
   `Suspended`; a return to unversioned is `IllegalVersioningConfigurationException`, `MfaDelete` is `501`).
-  `GetObject`, `HeadObject`, `DeleteObject`, and object tagging take `versionId`, and `CopyObject` and
+  `GetObject`, `HeadObject`, `DeleteObject`, and object tagging take `versionId` (a noncurrent version's tags change
+  in place), and `CopyObject` and
   `UploadPartCopy` copy from a source version; `PutObject`, `CopyObject`, `CompleteMultipartUpload`, `GetObject`,
   `HeadObject`, and `DeleteObject` reply with `x-amz-version-id`. Deletes in a versioned bucket leave delete markers
   (`404` or `405` with `x-amz-delete-marker`), `DeleteObjects` reports `VersionId`, `DeleteMarker`, and
