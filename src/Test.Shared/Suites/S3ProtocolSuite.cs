@@ -89,6 +89,7 @@ namespace Test.Shared.Suites
             cases.AddRange(S3ListingCases.Build());
             cases.AddRange(S3SubresourceCases.Build());
             cases.AddRange(S3AuthenticationCases.Build());
+            cases.AddRange(S3ChunkedBodyCases.Build());
 
             return new TestSuiteDescriptor(suiteId: "S3Protocol", displayName: "S3 protocol", cases: cases);
         }

@@ -4,6 +4,7 @@ namespace Test.Shared.Suites.Warden
     using System.Collections.Generic;
     using System.Globalization;
     using System.Threading.Tasks;
+    using PepperX.Core.S3;
     using PepperX.Warden.Core.Enums;
     using PepperX.Warden.Core.Models;
     using PepperX.Warden.Core.S3;

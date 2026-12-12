@@ -88,7 +88,7 @@ it. An item that does not touch a surface says so in its Log ("Dashboard: no cha
 | L2 | S3Server: `ListBuckets` paging and prefix | | Not started |
 | L3 | S3Server: browser-based POST uploads | | Not started |
 | L4 | S3Server: verification sweep for callbacks this plan uses | | Not started |
-| S00 | Shared S3 core in PepperX.Core | | Not started |
+| S00 | Shared S3 core in PepperX.Core | | Done |
 | S01 | Conformance baseline and client matrix | | Not started |
 | S02 | Streaming `GetObject` | L1 | Not started |
 | S03 | Idempotent `DeleteObject` | S01 | Not started |
@@ -286,21 +286,62 @@ Log:
 
 ### S00. Shared S3 core in PepperX.Core
 
-Status: Not started · Depends on: none · Decision: D4
+Status: Done · Depends on: none · Decision: D4
 
-- [ ] S00.1 Move `SigV4`, `SigV4Request`, `SigV4Signature`, `SigV4ParseResult` from `src/PepperX.Warden.Core/S3/` to
+- [x] S00.1 Move `SigV4`, `SigV4Request`, `SigV4Signature`, `SigV4ParseResult` from `src/PepperX.Warden.Core/S3/` to
       `src/PepperX.Core/S3/`; Warden references them from there. No behavior change; the Warden signing-vector tests
-      (`WardenS3Suite.cs`, `sdk/fixtures/auth/signing-vectors.json`) pass unchanged.
-- [ ] S00.2 Move `AwsChunkedStream` from `src/PepperX.Server/Api/S3/` to `PepperX.Core.S3`, and make it reject a
+      (`WardenS3Suite.cs`, `sdk/fixtures/auth/signing-vectors.json`) pass unchanged. (Claude, 2026-12-12)
+- [x] S00.2 Move `AwsChunkedStream` from `src/PepperX.Server/Api/S3/` to `PepperX.Core.S3`, and make it reject a
       truncated body (missing terminal chunk) with a specific exception rather than treating it as end of payload.
-- [ ] S00.3 Add `S3ChecksumAlgorithm` (CRC32, CRC32C, CRC64NVME, SHA1, SHA256) with incremental hashers, base64
-      rendering, and the AWS SDK test vectors (Q7).
-- [ ] S00.4 Tests for each moved type in its new home, and the truncation case.
+      (Claude, 2026-12-12)
+- [x] S00.3 Add `S3ChecksumAlgorithm` (CRC32, CRC32C, CRC64NVME, SHA1, SHA256) with incremental hashers, base64
+      rendering, and the AWS SDK test vectors (Q7). (Claude, 2026-12-12)
+- [x] S00.4 Tests for each moved type in its new home, and the truncation case. (Claude, 2026-12-12)
 
 Acceptance criteria: the solution builds with 0 warnings, all existing S3 and Warden suites pass, and nothing in Warden
 duplicates S3 parsing that now lives in Core.
 
 Log:
+
+- 2026-12-12: Done on `feature/s3` (worktree branch). What other items use, all in namespace `PepperX.Core.S3`
+  (`src/PepperX.Core/S3/`):
+  - `SigV4`, `SigV4Request`, `SigV4Signature`, `SigV4ParseResult`: moved unchanged from `PepperX.Warden.Core.S3`
+    (only the namespace and the class summaries changed). `S3ErrorCodes` moved with them, because `SigV4` returns its
+    codes; it is the list of S3 error code strings PepperX produces itself and the place new codes go.
+  - `AwsChunkedStream`: moved from `PepperX.Server.Api.S3`. New: `AwsChunkedStream.IsAwsChunked(contentEncoding,
+    contentSha256)` (moved from Warden's `S3DeleteObjectsBody`, which now delegates), `MaxChunkHeaderLength` (4096).
+    It throws `PepperX.Core.Exceptions.AwsChunkedTruncatedException` when the body ends before the terminal chunk and
+    `AwsChunkedFormatException` (its base, a `PepperXException`, 400) for broken framing: a size that is not 1 to 16
+    hex digits or is negative, a header line not ended by CRLF or over 4096 bytes, a chunk not followed by CRLF. The
+    trailer after the terminal chunk is still left unread and chunk signatures are still not verified (S05, S19).
+  - `S3ChecksumAlgorithmEnum` (`None`, `Crc32`, `Crc32c`, `Crc64Nvme`, `Sha1`, `Sha256`), `S3ChecksumAlgorithm`
+    (`All`, `Name`, `HeaderName`, `HeaderPrefix`, `DigestLength`, `TryParse`, `TryParseHeaderName`, `CreateHasher`,
+    `ComputeBase64`, `IsWellFormed`), `S3ChecksumHasher` (incremental `Append`, `GetDigestAndReset`,
+    `GetBase64AndReset`; CRCs big-endian as S3 renders them; `IDisposable`), and the in-house `Crc32c` (hardware
+    CRC32C through `BitOperations.Crc32C`) and `Crc64Nvme` (slicing by 8), both `NonCryptographicHashAlgorithm`.
+    CRC32 is `System.IO.Hashing.Crc32`. Nothing calls them yet (S10, S11).
+- Deviation (behavior, intended by S00.2): the node used to treat a truncated `aws-chunked` body as the end of the
+  payload and store the prefix; it now answers `400 IncompleteBody` (mapped in `S3ErrorMapper`) and stores nothing.
+  Broken framing is `400 InvalidArgument` instead of `500 InternalError` or a silently corrupted object; the decoder
+  also now requires CRLF line endings, where it used to skip any CR. Real SDKs send well-formed CRLF framing, and
+  `ExternalClient` (AWSSDK.S3) passes. `docs/S3_API.md` Errors lists both rows.
+- "Nothing in Warden duplicates S3 parsing that now lives in Core": Warden's `S3DeleteObjectsBody` had its own
+  `aws-chunked` decoder; it now decodes with `AwsChunkedStream` and treats `AwsChunkedFormatException` as unreadable
+  (asks for more permission), as before.
+- The node's `RequestPayload` still decides by `x-amz-content-sha256` starting with `STREAMING` rather than
+  `IsAwsChunked`, to keep S00 a move. Found while reading it: with authentication on, a SigV4
+  `STREAMING-UNSIGNED-PAYLOAD-TRAILER` upload is not in the list of payload hashes S3Server does not hash, so it takes
+  the buffered path. Left for S05, which owns that mode.
+- Tests: new `S3Core` suite (9 cases, no server: SigV4 vectors and parse errors from Core, the decoder whole and
+  trickled, truncated at every offset, malformed framing, `IsAwsChunked`, checksum vectors from the AWS SDK
+  ("Hello world" and empty), the CRC catalog and RFC 3720, incremental at any split, names). `S3Protocol` gains
+  `AwsChunkedTruncated` (Durable and Memory, raw HTTP). Passing: `S3Core`, `S3Protocol`, `S3ProtocolMemory`,
+  `S3Multipart`, `S3MultipartMemory`, `S3Versioning`, `S3VersioningMemory`, `VersionId` (114); every Warden suite on
+  PostgreSQL (`--provider postgresql`, 248 of 248); and `ExternalClient`, `ExternalClientMemory`, `WardenS3`,
+  `WardenS3EndToEnd`, `WardenSigningVectors`, `WardenVersioning`, `S3Core` on SQLite (147 of 147). The solution
+  builds with 0 warnings apart from the existing NU1903 advisories.
+- Surfaces: Warden behavior unchanged; REST, WebSockets, MCP, storage, dashboards, SDKs, analytics, Postman: no
+  change. CHANGELOG: none (S00 does not call for one; the truncation fix is recorded here and in `docs/S3_API.md`).
 
 ### S01. Conformance baseline and client matrix
 

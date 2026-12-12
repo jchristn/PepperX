@@ -2,6 +2,7 @@ namespace PepperX.Warden.Core.S3
 {
     using System;
     using System.Text;
+    using PepperX.Core.S3;
 
     /// <summary>
     /// A parsed <c>x-amz-copy-source</c> header (<c>CopyObject</c>, <c>UploadPartCopy</c>): the source bucket, decoded,

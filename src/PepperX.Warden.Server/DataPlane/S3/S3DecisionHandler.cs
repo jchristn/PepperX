@@ -8,6 +8,7 @@ namespace PepperX.Warden.Server.DataPlane.S3
     using System.Text;
     using System.Threading;
     using System.Threading.Tasks;
+    using PepperX.Core.S3;
     using PepperX.Warden.Core.Enums;
     using PepperX.Warden.Core.Helpers;
     using PepperX.Warden.Core.Models;

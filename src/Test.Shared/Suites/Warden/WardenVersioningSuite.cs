@@ -8,6 +8,7 @@ namespace Test.Shared.Suites.Warden
     using System.Threading.Tasks;
     using Amazon.S3;
     using Amazon.S3.Model;
+    using PepperX.Core.S3;
     using PepperX.Warden.Core.Database;
     using PepperX.Warden.Core.Enums;
     using PepperX.Warden.Core.Models;
