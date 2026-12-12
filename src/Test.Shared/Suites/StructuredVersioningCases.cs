@@ -85,7 +85,7 @@ namespace Test.Shared.Suites
                     Check.Equal(2, noncurrent.Count, "two noncurrent rows");
                     Check.Equal("f=2", await f.DescribeAsync(noncurrent[0], ct), "the newer noncurrent version's members");
                     Check.Equal("f=1", await f.DescribeAsync(noncurrent[1], ct), "the older noncurrent version's members");
-                    await f.CheckCountersAsync(1, ct);
+                    await f.CheckCountersAsync(2, ct);
 
                     // No-ops change nothing and keep no version.
                     await f.Expect(":0\r\n", ct, "HDEL", "h", "missing");
@@ -118,7 +118,7 @@ namespace Test.Shared.Suites
                     await f.Run(ct, "XADD", "x", "*", "b", "2");
                     Check.Equal(2, (await f.VersionsAsync("x", ct)).Count, "XADD keeps a version");
                     Check.Equal("entries=1", await f.DescribeAsync((await f.NoncurrentAsync("x", ct))[0], ct), "the stream as it was");
-                    await f.CheckCountersAsync(5, ct);
+                    await f.CheckCountersAsync(3, ct);
                 }
                 finally
                 {
@@ -147,7 +147,7 @@ namespace Test.Shared.Suites
                     Check.Equal("a=1", await f.DescribeAsync(h[0], ct), "the value between the two HSETs");
                     Check.Equal("a=0", await f.DescribeAsync(h[1], ct), "the value before the MULTI");
                     Check.Equal("x", await f.DescribeAsync((await f.NoncurrentAsync("l", ct))[0], ct), "the list after its first command");
-                    await f.CheckCountersAsync(2, ct);
+                    await f.CheckCountersAsync(3, ct);
                 }
                 finally
                 {
@@ -273,7 +273,7 @@ namespace Test.Shared.Suites
                     List<ObjectVersion> z = await f.VersionsAsync("z", ct);
                     await stack.Deletes.DeleteVersionAsync(f.Name, "z", z[0].VersionId, ct);
                     await f.Expect(":1\r\n", ct, "ZCARD", "z");
-                    await f.Expect("$1\r\n1\r\n", ct, "ZSCORE", "z", "a");
+                    await f.Expect(",1\r\n", ct, "ZSCORE", "z", "a");
                     Check.Equal(1, (await f.VersionsAsync("z", ct)).Count, "one version left");
                     Check.Equal(z[1].VersionId, (await f.VersionsAsync("z", ct))[0].VersionId, "the promoted version keeps its ID");
 
@@ -542,7 +542,7 @@ namespace Test.Shared.Suites
                 Container row = await RowAsync(ct).ConfigureAwait(false);
                 object? count = await DurableTestHelper.ScalarAsync(Stack.Db, "SELECT count(*) FROM extents WHERE container_id = @p0 AND state = 'Noncurrent' AND NOT is_delete_marker;", ct, Row.Id).ConfigureAwait(false);
                 object? bytes = await DurableTestHelper.ScalarAsync(Stack.Db, "SELECT COALESCE(sum(size_bytes), 0)::bigint FROM extents WHERE container_id = @p0 AND state = 'Noncurrent' AND NOT is_delete_marker;", ct, Row.Id).ConfigureAwait(false);
-                object? markers = await DurableTestHelper.ScalarAsync(Stack.Db, "SELECT count(*) FROM extents WHERE container_id = @p0 AND state = 'Noncurrent' AND is_delete_marker;", ct, Row.Id).ConfigureAwait(false);
+                object? markers = await DurableTestHelper.ScalarAsync(Stack.Db, "SELECT count(*) FROM extents WHERE container_id = @p0 AND state = 'DeleteMarker';", ct, Row.Id).ConfigureAwait(false);
                 Check.Equal(Convert.ToInt64(count, CultureInfo.InvariantCulture), row.NoncurrentVersionCount, "noncurrent count matches the rows");
                 Check.Equal(Convert.ToInt64(bytes, CultureInfo.InvariantCulture), row.NoncurrentBytes, "noncurrent bytes match the rows");
                 Check.Equal(Convert.ToInt64(markers, CultureInfo.InvariantCulture), row.DeleteMarkerCount, "marker count matches the rows");

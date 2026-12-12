@@ -14,6 +14,7 @@ namespace Test.Shared.Suites.EngineContract
     using PepperX.Core.DataTypes.Strings;
     using PepperX.Core.Enums;
     using PepperX.Core.Exceptions;
+    using PepperX.Core.Helpers;
     using Touchstone.Core;
 
     /// <summary>
@@ -39,6 +40,14 @@ namespace Test.Shared.Suites.EngineContract
             EngineCase read = new EngineCase("T-ENG-136", "ValueReadAsync", "envelopes are ordered and paged with the total count, strings and missing keys have none, expiries are reported, and a read envelope is the caller's own copy for every type, as are the byte arrays of typed calls by a caller that does not share buffers", Reason);
             read.TypedBody = ReadAsync;
             cases.Add(read);
+
+            EngineCase readVersion = new EngineCase("T-ENG-136a", "ValueReadVersionAsync", "reads a version by its version ID (null when unversioned) as its envelope, and nothing for an unknown version ID or a missing key", Reason);
+            readVersion.TypedBody = ReadVersionAsync;
+            cases.Add(readVersion);
+
+            EngineCase restoreVersion = new EngineCase("T-ENG-136b", "ValueRestoreVersionAsync", "finds a structured version by its version ID and restores it when it still exists, and finds nothing for an unknown version ID", Reason);
+            restoreVersion.TypedBody = RestoreVersionAsync;
+            cases.Add(restoreVersion);
 
             EngineCase replace = new EngineCase("T-ENG-137", "ValueReplaceAsync", "replaces a value of any type with an envelope's value and expiry, honours NoOverwrite, deletes for an empty envelope, and keeps nothing the caller passed in", Reason);
             replace.TypedBody = ReplaceAsync;
@@ -226,6 +235,50 @@ namespace Test.Shared.Suites.EngineContract
 
             // Every enveloped type: the engine keeps nothing the caller passed in.
             await ValueIsolationChecks.ReplaceAsync(e, c, p + "iso:", t).ConfigureAwait(false);
+        }
+
+        private static async Task ReadVersionAsync(IDataTypeEngine e, DataTypeContext c, CancellationToken t)
+        {
+            string h = "teng:136a:h";
+            ValueReplaceResult written = await e.ValueReplaceAsync(c, new ValueReplaceRequest { Key = h, Envelope = TwoFields() }, t).ConfigureAwait(false);
+            Check.True(!String.IsNullOrEmpty(written.VersionId), "the write names its version ID (null when unversioned)");
+
+            ValueReadResult byId = await e.ValueReadVersionAsync(c, new ValueVersionReadRequest { Key = h, VersionId = written.VersionId! }, t).ConfigureAwait(false);
+            Check.True(byId.Exists, "the version is found");
+            Check.Equal(ValueTypeEnum.Hash, byId.ValueType, "hash");
+            Check.Equal(2L, byId.Envelope?.PresentCount() ?? -1, "both fields");
+
+            ValueReadResult unknown = await e.ValueReadVersionAsync(c, new ValueVersionReadRequest { Key = h, VersionId = VersionIdGenerator.Generate() }, t).ConfigureAwait(false);
+            Check.False(unknown.Exists, "an unknown version ID is not found");
+            Check.False(unknown.IsDeleteMarker, "and is not a marker");
+            ValueReadResult missing = await e.ValueReadVersionAsync(c, new ValueVersionReadRequest { Key = "teng:136a:missing", VersionId = written.VersionId! }, t).ConfigureAwait(false);
+            Check.False(missing.Exists, "a missing key has no versions");
+        }
+
+        private static async Task RestoreVersionAsync(IDataTypeEngine e, DataTypeContext c, CancellationToken t)
+        {
+            string h = "teng:136b:h";
+            ValueReplaceResult written = await e.ValueReplaceAsync(c, new ValueReplaceRequest { Key = h, Envelope = TwoFields() }, t).ConfigureAwait(false);
+            await EngineScript.ExpectAsync(e, c, ":1\r\n", t, "HDEL", h, "a").ConfigureAwait(false);
+
+            ValueRestoreVersionResult restored = await e.ValueRestoreVersionAsync(c, new ValueRestoreVersionRequest { Key = h, VersionId = written.VersionId! }, t).ConfigureAwait(false);
+            Check.True(restored.Found, "the version is found");
+            Check.Equal(ValueTypeEnum.Hash, restored.ValueType, "hash");
+            Check.True(restored.Restored, "and restored");
+            // Versioned, the ID names the value before HDEL; unversioned, the null version is the current value.
+            string expected = VersionIdGenerator.IsNullVersion(written.VersionId) ? "_\r\n" : "$1\r\n1\r\n";
+            await EngineScript.ExpectAsync(e, c, expected, t, "HGET", h, "a").ConfigureAwait(false);
+
+            ValueRestoreVersionResult unknown = await e.ValueRestoreVersionAsync(c, new ValueRestoreVersionRequest { Key = h, VersionId = VersionIdGenerator.Generate() }, t).ConfigureAwait(false);
+            Check.False(unknown.Found, "an unknown version ID is not found");
+        }
+
+        private static HashEnvelope TwoFields()
+        {
+            HashEnvelope envelope = new HashEnvelope();
+            envelope.Fields.Add(new HashFieldEntry(Encoding.UTF8.GetBytes("a"), Encoding.UTF8.GetBytes("1")));
+            envelope.Fields.Add(new HashFieldEntry(Encoding.UTF8.GetBytes("b"), Encoding.UTF8.GetBytes("2")));
+            return envelope;
         }
 
         private static async Task VersionAsync(IDataTypeEngine e, DataTypeContext c, CancellationToken t)
