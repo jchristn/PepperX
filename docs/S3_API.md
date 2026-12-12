@@ -137,16 +137,17 @@ default) a presigned URL is accepted like any other request, without being check
   at most 604800 (7 days). The credential scope must end in `s3/aws4_request` on the signing date; its region is
   not restricted (it is covered by the signature), as for a signed header.
 - **Signature Version 2** query signing (`AWSAccessKeyId`, `Expires`, `Signature`; what boto3's
-  `generate_presigned_url` makes by default for a custom endpoint) is verified too, since a node
+  `generate_presigned_url` makes by default for a custom endpoint) is verified too, by S3Server, since a node
   accepts Signature Version 2 in the `Authorization` header (Warden refuses both forms). `Expires` is a Unix time;
-  a URL past it gets `403 AccessDenied`, with no clock skew allowed. The sub-resources and
+  a URL past it gets `403 AccessDenied` (with S3Server's generic message, not `Request has expired.`), with no
+  clock skew allowed. The sub-resources and
   [`response-*` overrides](#response--overrides) in the query are signed with their decoded values, as Amazon S3
   signs them, so a boto3 link that downloads under a chosen file name works.
 - The payload of a presigned `PUT` is not signed (`UNSIGNED-PAYLOAD`), as with Amazon S3.
 
 | Presigned URL | Code | HTTP |
 |---|---|---|
-| Expired (`Request has expired.`), or signed more than 15 minutes in the future (`Request is not valid yet.`) | `AccessDenied` | 403 |
+| Expired (`Request has expired.` for Signature Version 4), or signed more than 15 minutes in the future (`Request is not valid yet.`) | `AccessDenied` | 403 |
 | An access key other than `S3.StaticAccessKey` | `AccessDenied` | 403 |
 | Signed with another secret, or changed after signing (another method, key, signature, or an added query parameter) | `SignatureDoesNotMatch` | 403 |
 | Malformed presign parameters, an algorithm other than `AWS4-HMAC-SHA256`, another service, a scope date that is not the signing date, or `X-Amz-Expires` over 604800 | `AuthorizationQueryParametersError` | 400 |
@@ -420,8 +421,8 @@ yet ([Through Warden](#through-warden)).
 A body may also be sent with HTTP `Transfer-Encoding: chunked` and no `Content-Length`, in any of these modes: the
 AWS SDK for JavaScript v3 sends a stream `Body` as `aws-chunked` with a CRC32 trailer inside HTTP chunking. The node
 removes the HTTP chunking first, then decodes the `aws-chunked` body, and stores only the payload. An HTTP chunked
-body that ends before its zero-length chunk is `400 IncompleteBody`. (S3Server 8.1.5 closes the connection of a
-chunked request before it sends an error; the S3 listener works around it, so such a request gets its error.)
+body that ends before its zero-length chunk is `400 IncompleteBody`. (S3Server removes the HTTP chunking since
+8.2.0; Amazon S3 refuses a plain chunked body without `aws-chunked` with `501 NotImplemented`, which the node accepts.)
 
 `PutObject` replies with an `ETag` header: the quoted MD5 hex of the stored bytes, the same value
 `HeadObject`, `GetObject`, and `ListObjects` report afterwards, so SDKs that check the ETag against
@@ -1183,6 +1184,14 @@ Two subresources together are refused, and so is a subresource the method does n
 refusal (`?CORS` is refused), while only the exact spelling selects a supported one. Query parameters that select
 no operation (`prefix`, `max-keys`, `x-id`, `response-content-type`, the presigned `X-Amz-*` parameters) are not
 affected.
+
+A bucket subresource named on an object URL is the bucket request, as on Amazon S3: `GET /{bucket}/{key}?versioning`
+is `GetBucketVersioning`, `DELETE /{bucket}/{key}?lifecycle` is `DeleteBucketLifecycle`, and the key is ignored (an
+unsupported one, such as `DELETE /{bucket}/{key}?cors`, is still `501` and changes nothing). The object subresources
+(`acl`, `attributes`, `legal-hold`, `renameObject`, `restore`, `retention`, `select`, `tagging`, `torrent`,
+`uploads`, and `uploadId`) stay object requests. A `POST /{bucket}` without a subresource is a browser form upload,
+which a node does not implement yet: a `multipart/form-data` body gets `501 NotImplemented`, any other body Amazon
+S3's `412 PreconditionFailed`.
 
 **`versionId`.** `GetObject`, `HeadObject`, `DeleteObject`, the object tagging operations, `GetObjectAcl`, and
 `PutObjectAcl` take `versionId`, and

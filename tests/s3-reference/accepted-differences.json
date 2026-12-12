@@ -4,7 +4,7 @@
     "CHK-4": {
       "item": "S10 (L4)",
       "fields": ["code", "Message"],
-      "reason": "a named trailer the body lacks is 400 InvalidRequest, Amazon S3 says 400 MalformedTrailerError; S3Server 8.1.5 has no such ErrorCode and the error is raised inside the write callback"
+      "reason": "a named trailer the body lacks is 400 InvalidRequest, Amazon S3 says 400 MalformedTrailerError; S3Server (through 8.2.0) has no such ErrorCode and the error is raised inside the write callback"
     },
     "CHK-5": {
       "item": "S11",

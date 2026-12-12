@@ -59,7 +59,6 @@ namespace PepperX.Server.Api.S3
         private S3Server? _Server;
         private AnalyticsHost? _Analytics = null;
         private readonly S3VersioningHandler _Versioning;
-        private readonly S3UnsignedTrailerAuthenticator _UnsignedTrailer;
         private S3PresignedUrlGate? _Presigned;
         private readonly S3AccessControlHandler _AccessControl;
         private readonly Dictionary<string, Func<S3Context, Task<bool>>> _AccessControlOperations = new Dictionary<string, Func<S3Context, Task<bool>>>(StringComparer.Ordinal);
@@ -108,7 +107,6 @@ namespace PepperX.Server.Api.S3
             _Forwarded = new ForwardedClientResolver(_Settings.TrustedProxies);
             _Logging = logging;
             _Versioning = new S3VersioningHandler(_Containers, _Reads, _Settings, _Owner, _Logging, RequestPayload);
-            _UnsignedTrailer = new S3UnsignedTrailerAuthenticator(_Settings);
             _AccessControl = new S3AccessControlHandler(_Containers, _Reads, _Versioning, RequestPayload);
         }
 
@@ -157,37 +155,26 @@ namespace PepperX.Server.Api.S3
             settings.EnableSignatures = verify;
             settings.EnableSignatureV2 = verify;
 
-            // S05: S3Server 8.1.5 cannot check a STREAMING-UNSIGNED-PAYLOAD-TRAILER signature, so it is checked first,
-            // here, and a request that passes continues as anonymous (S3UnsignedTrailerAuthenticator). The handler also
-            // keeps a Transfer-Encoding: chunked request's connection open for its error response (ConnectionBodyStream).
-            // Signature Version 4 presigned URLs (S18): S3Server cannot verify them either, so the gate does, before
-            // S3Server's own check, and lets an accepted one through as an allowed anonymous request. SigV2 query
-            // signing (AWSAccessKeyId, Expires, Signature) is verified by S3Server itself.
+            // Signature Version 4 presigned URLs (S18): S3Server cannot verify them, so the gate does, before S3Server's
+            // own check, and lets an accepted one through as an allowed anonymous request. Header signatures (including
+            // STREAMING-UNSIGNED-PAYLOAD-TRAILER uploads, S05) and SigV2 query signing (AWSAccessKeyId, Expires,
+            // Signature) are verified by S3Server itself.
             _Presigned = verify ? new S3PresignedUrlGate(SecretForAccessKey) : null;
             settings.PreRequestHandler = PreRequestAsync;
 
             _Server = new S3Server(settings);
 
-            _Server.Service.IsAnonymousRequestAllowed = ctx => Task.FromResult(_Settings.AllowAnonymous || _UnsignedTrailer.IsVerified(ctx) || (_Presigned != null && _Presigned.IsVerified(ctx)));
+            _Server.Service.IsAnonymousRequestAllowed = ctx => Task.FromResult(_Settings.AllowAnonymous || (_Presigned != null && _Presigned.IsVerified(ctx)));
             _Server.Service.GetSecretKey = SecretKeyFor;
 
-            // S17: virtual-hosted-style addressing for S3.BaseDomains. S3Server 8.1.2 treats a Host equal to a base domain
-            // as virtual-hosted with an empty bucket, which breaks path-style there (S3Server PX-5), so the callback
-            // matches only {bucket}.{base domain}: for the base domain itself it returns null and the request stays
-            // path-style. Once PX-5 ships the callback may return the base domain for it too.
+            // S17: virtual-hosted-style addressing for S3.BaseDomains. S3Server takes the host from the Host header and
+            // treats the bare base domain as path-style, so the callback only names the base domain a {bucket}.{base
+            // domain} host is under (the shared rule Warden uses); any other host, the base domain itself included, is
+            // path-style either way.
             List<string> baseDomains = S3VirtualHost.NormalizeAll(_Settings.BaseDomains);
             if (baseDomains.Count > 0)
             {
                 _Server.Service.FindMatchingBaseDomain = host => S3VirtualHost.MatchBaseDomain(host, baseDomains)!;
-
-                // S3Server reads the host from Watson's Url.Full, which Watson builds from the listener's bind host, not
-                // the request's Host header: only a listener bound to "*" sees the Host. A virtual-hosted request's URL is
-                // rebuilt from its Host header first, so the bucket is found whatever S3.Hostname is.
-                _Server.Webserver.Routes.PreRouting = ctx =>
-                {
-                    UseHostHeader(ctx, baseDomains);
-                    return Task.CompletedTask;
-                };
             }
             _Server.Service.ListBuckets = InstrumentResult("ListBuckets", ListBucketsAsync);
 
@@ -216,7 +203,6 @@ namespace PepperX.Server.Api.S3
 
             WireVersioning(_Server);
             WireAccessControl();
-            WirePartReads();
 
             if (_Settings.MultipartEnabled)
             {
@@ -252,7 +238,7 @@ namespace PepperX.Server.Api.S3
             server.Bucket.ReadVersioning = InstrumentResult("GetBucketVersioning", _Versioning.GetBucketVersioningAsync);
             server.Bucket.ReadVersions = InstrumentResult("ListObjectVersions", _Versioning.ListObjectVersionsAsync);
 
-            // S3Server 8.1.5 has no lifecycle callbacks, and it answers a PutBucketVersioning body it cannot parse (a
+            // S3Server (through 8.2.0) has no lifecycle callbacks, and it answers a PutBucketVersioning body it cannot parse (a
             // Status other than Enabled or Suspended) with MalformedXML before any callback runs. These are answered
             // from the authenticated request handler instead, instrumented like every callback.
             _PutVersioning = InstrumentResult("PutBucketVersioning", _Versioning.PutBucketVersioningAsync);
@@ -263,15 +249,15 @@ namespace PepperX.Server.Api.S3
 
         private void WireAccessControl()
         {
-            // S16: S3Server 8.1.5 has ACL callbacks but no ownership controls callback and no AccessControlListNotSupported
-            // code, so all six operations are answered from the authenticated request handler, instrumented like every
-            // callback.
+            // S16: GetBucketOwnershipControls is an S3Server callback. The ACL operations and PutBucketOwnershipControls
+            // are answered from the authenticated request handler, instrumented like every callback: S3Server (through
+            // 8.2.0) has no AccessControlListNotSupported code and parses their bodies itself (S3AccessControlHandler).
+            if (_Server != null) _Server.Bucket.ReadOwnershipControls = InstrumentResult("GetBucketOwnershipControls", _AccessControl.GetBucketOwnershipControlsAsync);
             _AccessControlOperations.Clear();
             _AccessControlOperations["GetBucketAcl"] = InstrumentResult("GetBucketAcl", _AccessControl.GetBucketAclAsync);
             _AccessControlOperations["PutBucketAcl"] = InstrumentResult("PutBucketAcl", _AccessControl.PutBucketAclAsync);
             _AccessControlOperations["GetObjectAcl"] = InstrumentResult("GetObjectAcl", _AccessControl.GetObjectAclAsync);
             _AccessControlOperations["PutObjectAcl"] = InstrumentResult("PutObjectAcl", _AccessControl.PutObjectAclAsync);
-            _AccessControlOperations["GetBucketOwnershipControls"] = InstrumentResult("GetBucketOwnershipControls", _AccessControl.GetBucketOwnershipControlsAsync);
             _AccessControlOperations["PutBucketOwnershipControls"] = InstrumentResult("PutBucketOwnershipControls", _AccessControl.PutBucketOwnershipControlsAsync);
         }
 
@@ -375,39 +361,12 @@ namespace PepperX.Server.Api.S3
         #region Private-Methods-Telemetry
 
         /// <summary>
-        /// Runs before S3Server's signature check when authentication is on: verifies a
-        /// <c>STREAMING-UNSIGNED-PAYLOAD-TRAILER</c> upload's signature (<see cref="S3UnsignedTrailerAuthenticator"/>).
-        /// Before that, a Signature Version 4 presigned URL is verified (<see cref="S3PresignedUrlGate"/>, S18), which
-        /// answers a refused one itself.
+        /// Runs before S3Server's signature check when authentication is on: a Signature Version 4 presigned URL is
+        /// verified (<see cref="S3PresignedUrlGate"/>, S18), which answers a refused one itself.
         /// </summary>
         private async Task<bool> PreRequestAsync(S3Context ctx)
         {
-            // S3Server disposes Request.Data with the S3Context, before it sends a failed callback's error; for a chunked
-            // request that is the connection stream, so the client got no answer. Keep the connection out of reach.
-            if (HttpChunkedRequestStream.Applies(ctx.Http.Request) && ctx.Http.Request.Data != null && ctx.Http.Request.Data is not ConnectionBodyStream)
-            {
-                ctx.Http.Request.Data = new ConnectionBodyStream(ctx.Http.Request.Data);
-            }
-
-            if (_Presigned != null && await _Presigned.PreRequestAsync(ctx).ConfigureAwait(false)) return true;
-            if (_UnsignedTrailer.Applies(ctx)) _UnsignedTrailer.Verify(ctx);
-            return false;
-        }
-
-        /// <summary>
-        /// S17: when the request's <c>Host</c> header names a bucket under a base domain, rebuild Watson's
-        /// <c>Url.Full</c> from it (scheme, the <c>Host</c> header, path and query), so S3Server parses the request as
-        /// virtual-hosted. Any other request is left alone.
-        /// </summary>
-        private static void UseHostHeader(HttpContextBase ctx, List<string> baseDomains)
-        {
-            string? host = ctx.Request.Headers?.Get("Host");
-            if (S3VirtualHost.MatchBaseDomain(host, baseDomains) == null) return;
-            string raw = ctx.Request.Url?.RawWithQuery ?? "/";
-            if (!raw.StartsWith("/", StringComparison.Ordinal)) raw = "/" + raw;
-            string scheme = ctx.Request.Url?.Scheme ?? "http";
-            if (String.IsNullOrEmpty(scheme)) scheme = "http";
-            ctx.Request.Url!.Full = scheme + "://" + host!.Trim() + raw;
+            return _Presigned != null && await _Presigned.PreRequestAsync(ctx).ConfigureAwait(false);
         }
 
         private string? SecretKeyFor(S3Context ctx)
@@ -434,8 +393,8 @@ namespace PepperX.Server.Api.S3
         /// verified as the body streams (<see cref="ChunkVerifierFor"/>, S19; <c>403 SignatureDoesNotMatch</c>).</item>
         /// <item>Signature Version 4A streaming is refused with <c>501 NotImplemented</c>, any other <c>STREAMING-</c>
         /// value with <c>400 InvalidArgument</c>.</item>
-        /// <item>A body sent with HTTP <c>Transfer-Encoding: chunked</c> has that framing removed first
-        /// (<see cref="HttpChunkedRequestStream"/>), whatever its mode.</item>
+        /// <item>A body sent with HTTP <c>Transfer-Encoding: chunked</c> arrives with that framing already removed by
+        /// S3Server, whatever its mode.</item>
         /// <item>A plain body is read from the request stream, except when S3Server verified a Signature Version 4
         /// request whose payload hash is in the signature (no <c>x-amz-content-sha256</c>, or a hex digest): it read the
         /// whole body to hash it and left the stream at its end, so the bytes it kept are used instead.</item>
@@ -476,14 +435,11 @@ namespace PepperX.Server.Api.S3
                 byte[]? bytes = ctx.Http.Request.DataAsBytes;
                 payload = bytes != null ? new MemoryStream(bytes, false) : Stream.Null;
             }
-            else if (HttpChunkedRequestStream.Applies(ctx.Http.Request))
-            {
-                // Transfer-Encoding: chunked (the AWS SDK for JavaScript v3 with a stream Body): Watson hands over the raw
-                // connection stream, so the HTTP chunk framing is removed here, before any aws-chunked decoding.
-                payload = new HttpChunkedRequestStream(ctx.Http.Request);
-            }
             else
             {
+                // S3Server (8.2.0) hands over the entity body: a Transfer-Encoding: chunked body (the AWS SDK for JavaScript
+                // v3 with a stream Body) arrives with its HTTP chunk framing removed, and one that ends early throws an
+                // IOException, which S3Server answers with 400 IncompleteBody.
                 payload = ctx.Request.Data ?? Stream.Null;
             }
 
@@ -517,7 +473,7 @@ namespace PepperX.Server.Api.S3
             if (_Settings.AllowAnonymous || !_Settings.VerifyChunkSignatures) return null;
             if (mode != S3PayloadModeEnum.StreamingSigned && mode != S3PayloadModeEnum.StreamingSignedTrailer) return null;
 
-            SigV4ParseResult parsed = SigV4.Parse(S3UnsignedTrailerAuthenticator.Build(ctx));
+            SigV4ParseResult parsed = SigV4.Parse(SigV4RequestOf(ctx));
             SigV4ChunkVerifier? verifier = null;
             if (parsed.IsValid && parsed.Signature != null && !String.IsNullOrEmpty(_Settings.StaticSecretKey))
             {
@@ -532,6 +488,28 @@ namespace PepperX.Server.Api.S3
             }
 
             return verifier;
+        }
+
+        /// <summary>
+        /// The request as the shared Signature Version 4 code sees it: method, raw path and query, and headers.
+        /// </summary>
+        private static SigV4Request SigV4RequestOf(S3Context ctx)
+        {
+            SigV4Request request = new SigV4Request();
+            request.Method = ctx.Http.Request.Method.ToString().ToUpperInvariant();
+            request.RawPath = ctx.Http.Request.Url?.RawWithoutQuery ?? "/";
+            request.RawQuery = ctx.Http.Request.Query?.Querystring ?? String.Empty;
+            Dictionary<string, string> headers = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+            System.Collections.Specialized.NameValueCollection source = ctx.Http.Request.Headers;
+            foreach (string? name in source.AllKeys)
+            {
+                if (String.IsNullOrEmpty(name)) continue;
+                string? value = source[name];
+                if (value != null) headers[name] = value;
+            }
+
+            request.Headers = headers;
+            return request;
         }
 
         private Task PostRequestAsync(S3Context ctx)
@@ -927,11 +905,12 @@ namespace PepperX.Server.Api.S3
         /// <c>DELETE /bucket?cors</c> deletes an empty bucket. Request headers PepperX cannot honor (encryption, object
         /// lock, storage classes, an expected bucket owner; <see cref="S3HeaderCheck"/>, S15) and ACL headers a write
         /// cannot honor (S16) are refused first, then <c>Content-MD5</c> is checked (S09), and the ACL and ownership
-        /// controls operations are answered here. <c>PutBucketVersioning</c> and the lifecycle operations,
-        /// which S3Server 8.1.5 cannot route to a callback, are answered here. Then GetBucketTagging on a bucket without tags is
-        /// answered with Amazon S3's 404 <c>NoSuchTagSet</c>: S3Server 8.1.5 only offers the code as
-        /// <c>NoSuchTagSetError</c>, which SDKs do not recognize. A read by part number (S14) and a conditional write or
-        /// delete (S13) are answered here too. Every other request continues to its callback.
+        /// controls operations other than <c>GetBucketOwnershipControls</c> are answered here (S3AccessControlHandler says
+        /// why). <c>PutBucketVersioning</c> and the lifecycle operations, which S3Server (through 8.2.0) cannot route to a
+        /// callback, are answered here. Then GetBucketTagging on a bucket without tags is answered with Amazon S3's 404
+        /// <c>NoSuchTagSet</c>: S3Server (through 8.2.0) only offers the code as <c>NoSuchTagSetError</c>, which SDKs do
+        /// not recognize. A conditional write or delete (S13) is answered here too. Every other request continues to its
+        /// callback.
         /// </summary>
         private async Task<bool> AuthenticatedRequestAsync(S3Context ctx)
         {
@@ -942,7 +921,6 @@ namespace PepperX.Server.Api.S3
                 S3AccessControlHandler.CheckWriteHeaders(ctx, operation);
                 await VerifyContentMd5Async(ctx, operation).ConfigureAwait(false);
                 if (await HandleBucketConfigurationAsync(ctx, operation).ConfigureAwait(false)) return true;
-                if (await HandlePartReadAsync(ctx, operation).ConfigureAwait(false)) return true;
                 if (await HandleConditionalWriteAsync(ctx).ConfigureAwait(false)) return true;
             }
             catch (S3CodedException coded)
@@ -1156,6 +1134,9 @@ namespace PepperX.Server.Api.S3
 
         private async Task<S3Object> ObjectReadAsync(S3Context ctx)
         {
+            // S14: a read by part number.
+            if (ctx.Request.RequestedPartNumber is int partNumber) return await PartObjectAsync(ctx, partNumber, false).ConfigureAwait(false);
+
             try
             {
                 string? versionId = S3VersioningHandler.RequestedVersionId(ctx);
@@ -1342,6 +1323,9 @@ namespace PepperX.Server.Api.S3
 
         private async Task<S3ServerLibrary.S3Objects.ObjectMetadata> ObjectExistsAsync(S3Context ctx)
         {
+            // S14: a HEAD by part number.
+            if (ctx.Request.RequestedPartNumber is int partNumber) return await PartMetadataAsync(ctx, partNumber).ConfigureAwait(false);
+
             try
             {
                 string? versionId = S3VersioningHandler.RequestedVersionId(ctx);

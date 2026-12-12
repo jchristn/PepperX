@@ -678,7 +678,7 @@ namespace Test.Shared.Suites
                 }, ct);
             }));
 
-            cases.Add(new TestCaseDescriptor(Suite, "BaselineS20PostUpload", "S01 baseline, S20 flips: a browser form upload (POST multipart/form-data to the bucket) is 400 InvalidRequest and stores nothing", async ct =>
+            cases.Add(new TestCaseDescriptor(Suite, "BaselineS20PostUpload", "S01 baseline, S20 flips: a browser form upload (POST multipart/form-data to the bucket) is 501 NotImplemented and stores nothing; any other POST body is Amazon S3's 412 PreconditionFailed", async ct =>
             {
                 await WithBucketAsync(async (url, bucket) =>
                 {
@@ -687,10 +687,19 @@ namespace Test.Shared.Suites
                     {
                         form.Add(new StringContent("form.txt"), "key");
                         form.Add(new ByteArrayContent(Encoding.UTF8.GetBytes("form body")), "file", "form.txt");
+                        // S3Server 8.2.0 routes the form to Object.Post, which the node does not register until S20.
                         using (HttpResponseMessage post = await http.PostAsync(url + "/" + bucket, form, ct))
                         {
-                            Check.Equal(400, (int)post.StatusCode, "POST form upload status");
-                            Check.True((await post.Content.ReadAsStringAsync(ct)).Contains("<Code>InvalidRequest</Code>", StringComparison.Ordinal), "InvalidRequest");
+                            Check.Equal(501, (int)post.StatusCode, "POST form upload status");
+                            Check.True((await post.Content.ReadAsStringAsync(ct)).Contains("<Code>NotImplemented</Code>", StringComparison.Ordinal), "NotImplemented");
+                        }
+
+                        // A POST to the bucket that is not a form is Amazon S3's 412 (recorded by S3Server 8.2.0).
+                        using (StringContent text = new StringContent("not a form", Encoding.UTF8, "text/plain"))
+                        using (HttpResponseMessage post = await http.PostAsync(url + "/" + bucket, text, ct))
+                        {
+                            Check.Equal(412, (int)post.StatusCode, "POST text body status");
+                            Check.True((await post.Content.ReadAsStringAsync(ct)).Contains("<Code>PreconditionFailed</Code>", StringComparison.Ordinal), "PreconditionFailed");
                         }
                         using (HttpResponseMessage head = await SendAsync(http, HttpMethod.Head, url + "/" + bucket + "/form.txt", null, null, ct))
                         {

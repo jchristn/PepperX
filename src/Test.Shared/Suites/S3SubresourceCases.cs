@@ -26,6 +26,16 @@ namespace Test.Shared.Suites
 
         private const string Body = "keep-this-body";
 
+        // The bucket subresources Amazon S3 defines (as S3Server 8.2.0 lists them); a POST to the bucket naming none of
+        // them is a browser form upload.
+        private static readonly HashSet<string> _AmazonBucketSubresources = new HashSet<string>(StringComparer.Ordinal)
+        {
+            "accelerate", "acl", "analytics", "cors", "delete", "encryption", "intelligent-tiering", "inventory", "lifecycle",
+            "location", "logging", "metadataConfiguration", "metadataTable", "metrics", "notification", "object-lock",
+            "ownershipControls", "policy", "policyStatus", "publicAccessBlock", "replication", "requestPayment", "session",
+            "tagging", "torrent", "uploads", "versioning", "versions", "website"
+        };
+
         // A well-formed PepperX version ID no object has (S01.4: a malformed one is 400 InvalidArgument).
         private const string UnknownVersion = "0000000000zzzzzzzzzzzzzzzzzzzzzz";
 
@@ -133,7 +143,16 @@ namespace Test.Shared.Suites
                                     continue;
                                 }
 
-                                await ExpectNotImplementedAsync(http, method, server.S3ServiceUrl + "/" + empty + "?" + name, method == "POST" ? "<x/>" : null, label, ct);
+                                if (method == "POST" && !_AmazonBucketSubresources.Contains(name))
+                                {
+                                    // Not a bucket subresource, so (as on Amazon S3, and in S3Server since 8.2.0) a browser form
+                                    // upload, and a body that is not a form is 412 PreconditionFailed before anything runs.
+                                    Check.Equal(412, await SendAsync(http, method, server.S3ServiceUrl + "/" + empty + "?" + name, "<x/>", ct), label + ": 412");
+                                }
+                                else
+                                {
+                                    await ExpectNotImplementedAsync(http, method, server.S3ServiceUrl + "/" + empty + "?" + name, method == "POST" ? "<x/>" : null, label, ct);
+                                }
 
                                 // DeleteBucket must not run on the empty bucket.
                                 Check.Equal(200, await StatusAsync(http, "HEAD", server.S3ServiceUrl + "/" + empty, ct), label + ": the bucket still exists");
@@ -189,6 +208,19 @@ namespace Test.Shared.Suites
                             }
                             await ExpectUnchangedAsync(http, url, versioned, ct);
                         }
+
+                        // A bucket subresource on an object URL is the bucket request, as on Amazon S3 (S3Server 8.2.0 routes
+                        // it with a null key): GET /{bucket}/{key}?versioning is GetBucketVersioning, and the object stays.
+                        using (HttpResponseMessage versioning = await http.GetAsync(url + "?versioning", ct))
+                        {
+                            Check.Equal(200, (int)versioning.StatusCode, "GET /{bucket}/{key}?versioning");
+                            Check.True((await versioning.Content.ReadAsStringAsync(ct)).Contains("VersioningConfiguration", StringComparison.Ordinal), "GET /{bucket}/{key}?versioning is GetBucketVersioning");
+                        }
+                        Check.Equal(200, await StatusAsync(http, "GET", url + "?location", ct), "GET /{bucket}/{key}?location is GetBucketLocation");
+                        Check.Equal(204, await StatusAsync(http, "DELETE", url + "?lifecycle", ct), "DELETE /{bucket}/{key}?lifecycle is DeleteBucketLifecycle");
+                        await ExpectUnchangedAsync(http, url, "bucket subresources on the object URL", ct);
+                        Check.Equal("GetBucketVersioning", Match("GET", S3RequestLevelEnum.Object, "versioning").Operation, "the allowlist matches a bucket subresource on an object as the bucket request");
+                        Check.Equal("cors", Match("DELETE", S3RequestLevelEnum.Object, "cors").UnsupportedParameter, "an unsupported bucket subresource on an object is still refused");
 
                         await ExpectNotImplementedAsync(http, "PUT", url + "?uploadId=u", "changed", "UploadPart without partNumber", ct);
                         await ExpectUnchangedAsync(http, url, "UploadPart without partNumber", ct);

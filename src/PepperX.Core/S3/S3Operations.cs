@@ -53,12 +53,24 @@ namespace PepperX.Core.S3
             "select", "session", "tagging", "torrent", "uploadId", "uploads", "versioning", "versions", "website"
         };
 
+        // The subresources Amazon S3 defines on an object (and PepperX's uploadId). A request to an object that names
+        // none of them but names another subresource is a bucket request: Amazon S3 applies a bucket subresource named on
+        // an object URL to the bucket and ignores the key (GET /bucket/key?versioning is GetBucketVersioning), and so does
+        // S3Server since 8.2.0 (it routes such a request with a null key).
+        private static readonly HashSet<string> _ObjectSubresources = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
+        {
+            "acl", "attributes", "legal-hold", "renameObject", "restore", "retention", "select", "tagging", "torrent",
+            "uploadId", "uploads"
+        };
+
         #endregion
 
         #region Public-Methods
 
         /// <summary>
-        /// Match a request to the S3 operation PepperX implements for it.
+        /// Match a request to the S3 operation PepperX implements for it. A request to an object that names only bucket
+        /// subresources is matched as the bucket request, as Amazon S3 routes it (<c>GET /bucket/key?versioning</c> is
+        /// <c>GetBucketVersioning</c>, <c>DELETE /bucket/key?cors</c> is <c>DeleteBucketCors</c>).
         /// </summary>
         /// <param name="method">HTTP method.</param>
         /// <param name="level">What the path addresses.</param>
@@ -79,6 +91,7 @@ namespace PepperX.Core.S3
             }
 
             selectors.Sort(StringComparer.Ordinal);
+            if (level == S3RequestLevelEnum.Object && IsBucketSubresourceOnObject(selectors)) level = S3RequestLevelEnum.Bucket;
 
             string? operation;
             switch (level)
@@ -127,7 +140,8 @@ namespace PepperX.Core.S3
         /// <c>?ownershipControls</c> (PutBucketOwnershipControls); <c>DELETE ?tagging</c> and <c>?lifecycle</c>
         /// (DeleteBucketLifecycle); and <c>POST ?delete</c>. On an object, <c>GET ?tagging</c>, <c>?uploadId</c>, and
         /// <c>?acl</c> (GetObjectAcl), <c>PUT ?tagging</c>, <c>?uploadId</c> (with <c>partNumber</c>), and <c>?acl</c>
-        /// (PutObjectAcl), <c>POST ?uploads</c> and <c>?uploadId</c>, and <c>DELETE ?tagging</c> and <c>?uploadId</c>.
+        /// (PutObjectAcl), <c>POST ?uploads</c> and <c>?uploadId</c>, and <c>DELETE ?tagging</c> and <c>?uploadId</c>; and
+        /// on an object, any bucket subresource supported on the bucket (it is the bucket request, <see cref="Match"/>).
         /// Nothing on the service. The ACL and ownership operations answer for a bucket whose ACLs are disabled
         /// (<see cref="S3AccessControl"/>); <c>DeleteBucketOwnershipControls</c> is not supported. A <c>versionId</c> is not a
         /// subresource: it is accepted, with any value, on the operations <see cref="TakesVersionId"/> names, and in the
@@ -153,6 +167,8 @@ namespace PepperX.Core.S3
                         default: return false;
                     }
                 case S3RequestLevelEnum.Object:
+                    // A bucket subresource on an object URL is the bucket request (Match).
+                    if (!_ObjectSubresources.Contains(parameter)) return IsSupported(verb, S3RequestLevelEnum.Bucket, parameter);
                     switch (verb)
                     {
                         case "GET": return parameter == "tagging" || parameter == "uploadId" || parameter == "acl";
@@ -290,6 +306,17 @@ namespace PepperX.Core.S3
                 default:
                     return null;
             }
+        }
+
+        private static bool IsBucketSubresourceOnObject(List<string> selectors)
+        {
+            if (selectors.Count == 0) return false;
+            foreach (string name in selectors)
+            {
+                if (_ObjectSubresources.Contains(name)) return false;
+            }
+
+            return true;
         }
 
         private static bool Only(List<string> selectors, string name)

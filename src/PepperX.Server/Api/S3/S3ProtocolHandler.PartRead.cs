@@ -1,8 +1,6 @@
 namespace PepperX.Server.Api.S3
 {
     using System;
-    using System.Collections.Generic;
-    using System.Globalization;
     using System.IO;
     using System.Threading.Tasks;
     using PepperX.Core.DataTypes.Engine;
@@ -12,77 +10,38 @@ namespace PepperX.Server.Api.S3
     using PepperX.Core.Services;
     using S3ServerLibrary;
     using S3ServerLibrary.S3Objects;
-    using WatsonWebserver.Core;
 
     /// <summary>
-    /// Part-aware reads (S14): <c>GetObject?partNumber=N</c> and <c>HeadObject?partNumber=N</c>.
+    /// Part-aware reads (S14): <c>GetObject?partNumber=N</c> and <c>HeadObject?partNumber=N</c>, a branch of the
+    /// <c>Object.Read</c> and <c>Object.Exists</c> callbacks taken when S3Server reports
+    /// <see cref="S3Request.RequestedPartNumber"/>. The callback names the part's offset
+    /// (<see cref="S3Object.ContentRangeStart"/>), the object's size (<see cref="S3Object.TotalSize"/>), and for a multipart
+    /// object its part count (<see cref="S3Object.PartsCount"/>), and S3Server answers <c>206</c> with
+    /// <c>Content-Range</c> and <c>x-amz-mp-parts-count</c> (<c>200</c> for an empty part, which no range can describe).
+    /// S3Server has already refused a <c>partNumber</c> that is not a number from 1 to 10,000 (<c>400 InvalidArgument</c>)
+    /// and one sent with a <c>Range</c> header (<c>400 InvalidRequest</c>); a part past the last is
+    /// <c>416 InvalidPartNumber</c> from here.
     /// </summary>
-    /// <remarks>
-    /// S3Server 8.1.5 cannot express Amazon S3's part response: <c>S3Request.PartNumber</c> defaults to 1, so an absent
-    /// <c>partNumber</c> and <c>partNumber=1</c> look the same to a callback; <c>Object.Read</c> always answers
-    /// <c>200</c> and <c>Object.Exists</c> answers <c>206</c> only for a <c>Range</c> header; there is no
-    /// <c>InvalidPartNumber</c>; and <c>partNumber</c> with <c>Range</c> is routed to <c>Object.ReadRange</c>. So these
-    /// requests are answered here, from the authenticated request handler (after S3Server has checked the signature and
-    /// that the value is a number from 1 to 10,000), and instrumented under the same operation names as the
-    /// callbacks (<c>ObjectRead</c>, <c>ObjectExists</c>). Once S3Server PX-3 ships (<c>RequestedPartNumber</c>,
-    /// <c>ContentRangeStart</c>, <c>TotalSize</c>, <c>PartsCount</c>, <c>ErrorCode.InvalidPartNumber</c>, and the
-    /// <c>Range</c> refusal), this becomes a branch of the <c>Object.Read</c> and <c>Object.Exists</c> callbacks.
-    /// </remarks>
     public sealed partial class S3ProtocolHandler
     {
         #region Private-Members
 
-        private const string PartsCountHeader = "x-amz-mp-parts-count";
         private const int PartReadAttempts = 3;
-
-        private Func<S3Context, Task<bool>>? _GetObjectPart;
-        private Func<S3Context, Task<bool>>? _HeadObjectPart;
 
         #endregion
 
         #region Private-Methods-Part-Reads
 
-        private void WirePartReads()
-        {
-            _GetObjectPart = InstrumentResult("ObjectRead", PartReadAsync);
-            _HeadObjectPart = InstrumentResult("ObjectExists", PartReadAsync);
-        }
-
         /// <summary>
-        /// Answer a <c>GetObject</c> or <c>HeadObject</c> that carries <c>partNumber</c>. Returns false for any other
-        /// request.
+        /// The part a <c>GetObject</c> (or, with <paramref name="head"/>, a <c>HeadObject</c>) with <c>partNumber</c> asks
+        /// for. For a HEAD, or an empty part, the result has no data stream. Exceptions are mapped to S3 errors.
         /// </summary>
-        private async Task<bool> HandlePartReadAsync(S3Context ctx, string? operation)
-        {
-            if (operation != "GetObject" && operation != "HeadObject") return false;
-            string? raw = ctx.Http.Request.Url?.RawWithQuery;
-            int q = String.IsNullOrEmpty(raw) ? -1 : raw.IndexOf('?');
-            if (raw == null || q < 0) return false;
-            if (!S3PartNumber.TryGetRequested(S3Operations.ParseQuery(raw.Substring(q + 1)), out _)) return false;
-
-            Func<S3Context, Task<bool>>? handler = operation == "GetObject" ? _GetObjectPart : _HeadObjectPart;
-            if (handler == null) return false;
-            return await handler(ctx).ConfigureAwait(false);
-        }
-
-        private async Task<bool> PartReadAsync(S3Context ctx)
+        private async Task<S3Object> PartObjectAsync(S3Context ctx, int partNumber, bool head)
         {
             string bucket = ctx.Request.Bucket;
             string key = ctx.Request.Key;
-            bool head = ctx.Http.Request.Method == HttpMethod.HEAD;
             try
             {
-                int partNumber = RequestedPart(ctx);
-
-                // Amazon S3 refuses partNumber with a Range header before it looks at the object.
-                if (!String.IsNullOrEmpty(ctx.Http.Request.Headers?.Get("Range")))
-                {
-                    Error conflict = new Error(ErrorCode.InvalidRequest, S3KeyRules.XmlSafe(key));
-                    conflict.Message = S3PartNumber.RangeConflictMessage;
-                    throw new S3Exception(conflict);
-                }
-
-                S3ResponseOverrides overrides = S3ResponseOverrides.Parse(ctx.Http.Request.Url?.RawWithQuery, key);
                 string? versionId = S3VersioningHandler.RequestedVersionId(ctx);
 
                 for (int attempt = 1; ; attempt++)
@@ -112,24 +71,22 @@ namespace PepperX.Server.Api.S3
                             : await ReadStructuredAsync(ctx).ConfigureAwait(false);
                         S3ConditionalRead.Require(ctx, conditions, value.Md5 ?? String.Empty, meta.CreatedUtc);
                         byte[] body = value.Body!;
-                        S3PartRange envelopePart = S3PartNumber.Resolve(null, body.LongLength, partNumber) ?? throw InvalidPartNumber(partNumber, 1);
+                        S3PartRange envelopePart = S3PartNumber.Resolve(null, body.LongLength, partNumber) ?? throw InvalidPartNumber(1);
                         AddExpiryHeader(ctx, value.ExpiresUtc);
                         AddValueTypeHeader(ctx, value.ValueType);
-                        await SendPartAsync(ctx, envelopePart, value.Md5 ?? String.Empty, meta.CreatedUtc, PepperX.Core.Constants.ValueEnvelopeContentType, overrides, head, head ? null : new MemoryStream(body, false)).ConfigureAwait(false);
-                        return true;
+                        return PartObject(key, envelopePart, value.Md5 ?? String.Empty, meta.CreatedUtc, PepperX.Core.Constants.ValueEnvelopeContentType, head ? null : new MemoryStream(body, false));
                     }
 
                     string etag = ResolveEtag(meta.Etag, meta.Md5, meta.Sha256);
                     S3ConditionalRead.Require(ctx, conditions, etag, meta.CreatedUtc);
                     S3PartRange part = S3PartNumber.Resolve(meta.Attributes?.PartSizes, meta.SizeBytes, partNumber)
-                        ?? throw InvalidPartNumber(partNumber, Math.Max(1, S3PartNumber.PartsCount(meta.Attributes?.PartSizes, meta.SizeBytes)));
+                        ?? throw InvalidPartNumber(Math.Max(1, S3PartNumber.PartsCount(meta.Attributes?.PartSizes, meta.SizeBytes)));
                     string contentType = meta.ContentType ?? "application/octet-stream";
 
                     if (head || part.Length == 0)
                     {
                         AddPartObjectHeaders(ctx, meta.ExpiresUtc, meta.Attributes, part);
-                        await SendPartAsync(ctx, part, etag, meta.CreatedUtc, contentType, overrides, head, null).ConfigureAwait(false);
-                        return true;
+                        return PartObject(key, part, etag, meta.CreatedUtc, contentType, null);
                     }
 
                     // The part's bytes come from the version the metadata named. A current read checks that the extent it
@@ -154,13 +111,8 @@ namespace PepperX.Server.Api.S3
                     AddValueTypeHeader(ctx, ValueTypeEnum.String);
                     S3Object streamed = StreamedObject(ctx, handle, key, part.TotalSize, reportChecksum: false);
                     AddPartChecksum(ctx, handle.Extent.Attributes, part);
-                    await SendPartAsync(ctx, part, etag, meta.CreatedUtc, contentType, overrides, false, streamed.Data).ConfigureAwait(false);
-                    return true;
+                    return PartObject(key, part, etag, meta.CreatedUtc, contentType, streamed.Data);
                 }
-            }
-            catch (S3CodedException)
-            {
-                throw;
             }
             catch (Exception ex)
             {
@@ -169,29 +121,40 @@ namespace PepperX.Server.Api.S3
         }
 
         /// <summary>
-        /// The requested part number. S3Server has already refused a value that is not a number from 1 to 10,000 with
-        /// <c>400 InvalidArgument</c>; this checks again so nothing here depends on that.
+        /// <see cref="PartObjectAsync"/> for a <c>HeadObject</c>.
         /// </summary>
-        private static int RequestedPart(S3Context ctx)
+        private async Task<S3ServerLibrary.S3Objects.ObjectMetadata> PartMetadataAsync(S3Context ctx, int partNumber)
         {
-            string? query = ctx.Http.Request.Url?.RawWithQuery;
-            int q = String.IsNullOrEmpty(query) ? -1 : query.IndexOf('?');
-            string? raw = null;
-            if (query != null && q >= 0) S3PartNumber.TryGetRequested(S3Operations.ParseQuery(query.Substring(q + 1)), out raw);
-            if (S3PartNumber.TryParse(raw, out int partNumber)) return partNumber;
-            Error error = new Error(ErrorCode.InvalidArgument);
-            error.Message = "Part number must be an integer between 1 and 10000, inclusive";
-            error.ArgumentName = S3PartNumber.QueryParameter;
-            error.ArgumentValue = raw;
-            throw new S3Exception(error);
+            S3Object part = await PartObjectAsync(ctx, partNumber, true).ConfigureAwait(false);
+            S3ServerLibrary.S3Objects.ObjectMetadata head = new S3ServerLibrary.S3Objects.ObjectMetadata(part.Key, part.LastModified, part.ETag, part.Size, _Owner);
+            head.ContentType = part.ContentType;
+            head.ContentRangeStart = part.ContentRangeStart;
+            head.TotalSize = part.TotalSize;
+            head.PartsCount = part.PartsCount;
+            return head;
         }
 
-        private static S3CodedException InvalidPartNumber(int requested, int actualCount)
+        private static S3Object PartObject(string key, S3PartRange part, string etag, DateTime lastModifiedUtc, string contentType, Stream? data)
         {
-            S3CodedException error = new S3CodedException(416, S3PartNumber.InvalidPartNumberCode, S3PartNumber.InvalidPartNumberMessage);
-            error.Elements.Add(new KeyValuePair<string, string>("PartNumberRequested", requested.ToString(CultureInfo.InvariantCulture)));
-            error.Elements.Add(new KeyValuePair<string, string>("ActualPartCount", actualCount.ToString(CultureInfo.InvariantCulture)));
-            return error;
+            S3Object result = new S3Object();
+            result.Key = key;
+            result.ETag = "\"" + etag + "\"";
+            result.LastModified = DateTime.SpecifyKind(lastModifiedUtc, DateTimeKind.Utc);
+            result.ContentType = contentType;
+            result.Size = part.Length;
+            result.ContentRangeStart = part.Start;
+            result.TotalSize = part.TotalSize;
+            result.PartsCount = part.PartsCount > 0 ? part.PartsCount : null;
+            result.Data = data ?? Stream.Null;
+            return result;
+        }
+
+        private static S3Exception InvalidPartNumber(int actualCount)
+        {
+            // S3Server fills PartNumberRequested from the request.
+            Error error = new Error(ErrorCode.InvalidPartNumber);
+            error.ActualPartCount = actualCount;
+            return new S3Exception(error);
         }
 
         private static void AddPartObjectHeaders(S3Context ctx, DateTime? expiresUtc, ObjectAttributes? attributes, S3PartRange part)
@@ -210,55 +173,6 @@ namespace PepperX.Server.Api.S3
         private static void AddPartChecksum(S3Context ctx, ObjectAttributes? attributes, S3PartRange part)
         {
             if (part.PartsCount == 0) S3FlexibleChecksum.AddIfRequested(ctx, attributes);
-        }
-
-        /// <summary>
-        /// Send a part: <c>206 Partial Content</c> with <c>Content-Range</c> (<c>200</c> for an empty part, which no
-        /// range can describe), the whole object's <c>ETag</c>, and <c>x-amz-mp-parts-count</c> for a multipart object.
-        /// The body stream, when given, is disposed however the send ends.
-        /// </summary>
-        private static async Task SendPartAsync(S3Context ctx, S3PartRange part, string etag, DateTime lastModifiedUtc, string contentType, S3ResponseOverrides overrides, bool head, Stream? body)
-        {
-            try
-            {
-                SetResponseHeader(ctx, "ETag", "\"" + etag + "\"");
-                SetResponseHeader(ctx, "Last-Modified", DateTime.SpecifyKind(lastModifiedUtc, DateTimeKind.Utc).ToString("r", CultureInfo.InvariantCulture));
-                SetResponseHeader(ctx, "x-amz-storage-class", "STANDARD");
-                SetResponseHeader(ctx, "Accept-Ranges", "bytes");
-                if (part.PartsCount > 0) SetResponseHeader(ctx, PartsCountHeader, part.PartsCount.ToString(CultureInfo.InvariantCulture));
-
-                string? contentRange = part.ContentRange;
-                if (contentRange != null) SetResponseHeader(ctx, "Content-Range", contentRange);
-                ctx.Response.StatusCode = contentRange != null ? 206 : 200;
-
-                if (!overrides.IsEmpty)
-                {
-                    overrides.Apply(ctx.Response.Headers);
-                    if (overrides.ContentType != null) contentType = overrides.ContentType;
-                }
-                ctx.Response.ContentType = contentType;
-            }
-            catch (Exception)
-            {
-                body?.Dispose();
-                throw;
-            }
-
-            if (head || body == null)
-            {
-                body?.Dispose();
-                ctx.Response.ContentLength = part.Length;
-                await ctx.Response.Send().ConfigureAwait(false);
-                return;
-            }
-
-            await ctx.Response.Send(part.Length, body).ConfigureAwait(false);
-        }
-
-        private static void SetResponseHeader(S3Context ctx, string name, string value)
-        {
-            if (ctx.Response.Headers.Get(name) != null) ctx.Response.Headers.Remove(name);
-            ctx.Response.Headers.Add(name, value);
         }
 
         #endregion

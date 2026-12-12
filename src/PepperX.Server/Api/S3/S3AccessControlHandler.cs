@@ -15,9 +15,15 @@ namespace PepperX.Server.Api.S3
     /// ACLs and Object Ownership on a node (S3_IMPROVEMENTS_PLAN.md S16, D1): <c>GetBucketAcl</c>, <c>PutBucketAcl</c>,
     /// <c>GetObjectAcl</c>, <c>PutObjectAcl</c>, <c>GetBucketOwnershipControls</c>, <c>PutBucketOwnershipControls</c>,
     /// and the ACL headers of the writes that take them. Every bucket answers as an Amazon S3 bucket with Object
-    /// Ownership <c>BucketOwnerEnforced</c>; <see cref="S3AccessControl"/> decides. S3Server 8.1.5 has no ownership
-    /// controls callback, so <see cref="S3ProtocolHandler"/> answers all six operations before S3Server routes the
-    /// request, as it does the lifecycle operations.
+    /// Ownership <c>BucketOwnerEnforced</c>; <see cref="S3AccessControl"/> decides. <c>GetBucketOwnershipControls</c> is
+    /// S3Server's <c>Bucket.ReadOwnershipControls</c> callback. The other five are answered by
+    /// <see cref="S3ProtocolHandler"/> before S3Server routes the request, as the lifecycle operations are, because
+    /// S3Server (through 8.2.0) cannot express what they answer: its <c>ErrorCode</c> has no
+    /// <c>AccessControlListNotSupported</c> (the answer to an ACL that grants more than the owner's full control); it
+    /// parses the <c>PutBucketAcl</c>, <c>PutObjectAcl</c>, and <c>PutBucketOwnershipControls</c> bodies itself, before the
+    /// callback, from the raw body (an <c>aws-chunked</c> body is not decoded), refusing an empty body or an unknown
+    /// <c>ObjectOwnership</c> with <c>MalformedXML</c> where Amazon S3 answers <c>MissingRequestBodyError</c> or
+    /// <c>InvalidArgument</c>.
     /// </summary>
     internal sealed class S3AccessControlHandler
     {
@@ -159,13 +165,15 @@ namespace PepperX.Server.Api.S3
             }
         }
 
-        internal async Task<bool> GetBucketOwnershipControlsAsync(S3Context ctx)
+        /// <summary>
+        /// <c>Bucket.ReadOwnershipControls</c>: every bucket has Object Ownership <c>BucketOwnerEnforced</c>.
+        /// </summary>
+        internal async Task<OwnershipControls> GetBucketOwnershipControlsAsync(S3Context ctx)
         {
             try
             {
                 await RequireBucketAsync(ctx).ConfigureAwait(false);
-                await SendXmlAsync(ctx, S3AccessControl.OwnershipControlsXml()).ConfigureAwait(false);
-                return true;
+                return new OwnershipControls(ObjectOwnershipEnum.BucketOwnerEnforced);
             }
             catch (Exception ex)
             {

@@ -237,18 +237,6 @@ namespace PepperX.Core.S3
             return sb.ToString();
         }
 
-        /// <summary>
-        /// Build the <c>OwnershipControls</c> of <c>GetBucketOwnershipControls</c>: one rule, <c>BucketOwnerEnforced</c>.
-        /// </summary>
-        /// <returns>The XML document.</returns>
-        public static string OwnershipControlsXml()
-        {
-            return "<?xml version=\"1.0\" encoding=\"UTF-8\"?>"
-                + "<OwnershipControls xmlns=\"http://s3.amazonaws.com/doc/2006-03-01/\"><Rule><ObjectOwnership>"
-                + BucketOwnerEnforced
-                + "</ObjectOwnership></Rule></OwnershipControls>";
-        }
-
         #endregion
 
         #region Private-Methods

@@ -96,7 +96,6 @@ namespace Test.Shared.Suites
             Check.Equal(S3AclVerdictEnum.Malformed, S3AccessControl.CheckOwnershipControls(Bytes("<OwnershipControls " + Ns + "></OwnershipControls>")), "no rule");
             Check.Equal(S3AclVerdictEnum.Malformed, S3AccessControl.CheckOwnershipControls(Bytes("<OwnershipControls " + Ns + "><Rule><ObjectOwnership>BucketOwnerEnforced</ObjectOwnership></Rule><Rule><ObjectOwnership>BucketOwnerEnforced</ObjectOwnership></Rule></OwnershipControls>")), "two rules");
             Check.Equal(S3AclVerdictEnum.Accepted, S3AccessControl.CheckObjectOwnership(null), "no ownership header");
-            Check.True(S3AccessControl.OwnershipControlsXml().Contains("<ObjectOwnership>BucketOwnerEnforced</ObjectOwnership>", StringComparison.Ordinal), "OwnershipControlsXml");
             Check.True(S3AccessControl.PolicyXml("a&b", "<n>").Contains("<ID>a&amp;b</ID><DisplayName>&lt;n&gt;</DisplayName>", StringComparison.Ordinal), "PolicyXml escapes");
 
             Check.Equal("GetBucketAcl", Match("GET", S3RequestLevelEnum.Bucket, "acl").Operation, "GetBucketAcl");
@@ -112,7 +111,8 @@ namespace Test.Shared.Suites
             Check.Equal("acl", Match("HEAD", S3RequestLevelEnum.Object, "acl").UnsupportedParameter, "HEAD ?acl is unsupported");
             Check.Equal("ACL", Match("GET", S3RequestLevelEnum.Bucket, "ACL").UnsupportedParameter, "only the exact spelling selects GetBucketAcl");
             Check.Equal("acl", Match("GET", S3RequestLevelEnum.Service, "acl").UnsupportedParameter, "no ACL on the service");
-            Check.Equal("ownershipControls", Match("GET", S3RequestLevelEnum.Object, "ownershipControls").UnsupportedParameter, "no ownership controls on an object");
+            Check.Equal("GetBucketOwnershipControls", Match("GET", S3RequestLevelEnum.Object, "ownershipControls").Operation, "ownership controls on an object URL are the bucket's, as on Amazon S3");
+            Check.Equal("ownershipControls", Match("DELETE", S3RequestLevelEnum.Object, "ownershipControls").UnsupportedParameter, "DeleteBucketOwnershipControls on an object URL is unsupported too");
             Check.True(S3Operations.TakesVersionId("GetObjectAcl") && S3Operations.TakesVersionId("PutObjectAcl"), "TakesVersionId");
             return Task.CompletedTask;
         }
