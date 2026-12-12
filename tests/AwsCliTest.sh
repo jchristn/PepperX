@@ -413,6 +413,38 @@ px_eq "A second s3 sync down transfers nothing" "" "$OUT"
 aws_ s3 rm "s3://$BUCKET/sync/" --recursive >/dev/null 2>&1
 px_ok "s3 rm the synced objects" $?
 
+# --- conditional writes (S13) ---------------------------------------------------
+printf 'first\n' > "$PX_WORK/cw1.txt"
+printf 'second\n' > "$PX_WORK/cw2.txt"
+CW1="$(awst s3api put-object --bucket "$BUCKET" --key cw.txt --body cw1.txt --if-none-match '*' --query ETag 2>&1)"
+px_has "PutObject --if-none-match * on a missing key" '"' "$CW1"
+OUT="$(aws_ s3api put-object --bucket "$BUCKET" --key cw.txt --body cw2.txt --if-none-match '*' 2>&1)"
+px_has "PutObject --if-none-match * on an existing key is PreconditionFailed" "PreconditionFailed" "$OUT"
+OUT="$(aws_ s3api put-object --bucket "$BUCKET" --key cw.txt --body cw2.txt --if-match "$STALE" 2>&1)"
+px_has "PutObject with a stale --if-match is PreconditionFailed" "PreconditionFailed" "$OUT"
+OUT="$(aws_ s3api put-object --bucket "$BUCKET" --key cw-missing.txt --body cw2.txt --if-match "$CW1" 2>&1)"
+px_has "PutObject --if-match on a missing key is NoSuchKey" "NoSuchKey" "$OUT"
+CW2="$(awst s3api put-object --bucket "$BUCKET" --key cw.txt --body cw2.txt --if-match "$CW1" --query ETag 2>&1)"
+px_has "PutObject with a matching --if-match" '"' "$CW2"
+OUT="$(aws_ s3api copy-object --bucket "$BUCKET" --key cw.txt --copy-source "$BUCKET/cw.txt" --metadata-directive REPLACE --if-none-match '*' 2>&1)"
+px_has "CopyObject --if-none-match * onto an existing key is PreconditionFailed" "PreconditionFailed" "$OUT"
+aws_ s3api copy-object --bucket "$BUCKET" --key cw-copy.txt --copy-source "$BUCKET/cw.txt" --if-none-match '*' >/dev/null 2>&1
+px_ok "CopyObject --if-none-match * onto a missing key" $?
+CWUP="$(awst s3api create-multipart-upload --bucket "$BUCKET" --key cw.txt --query UploadId 2>&1)"
+CWPART="$(awst s3api upload-part --bucket "$BUCKET" --key cw.txt --upload-id "$CWUP" --part-number 1 --body cw1.txt --query ETag 2>&1)"
+CWPARTS="{\"Parts\":[{\"PartNumber\":1,\"ETag\":$(printf '%s' "$CWPART" | sed 's/"/\\"/g; s/^/"/; s/$/"/')}]}"
+OUT="$(aws_ s3api complete-multipart-upload --bucket "$BUCKET" --key cw.txt --upload-id "$CWUP" --multipart-upload "$CWPARTS" --if-none-match '*' 2>&1)"
+px_has "CompleteMultipartUpload --if-none-match * onto an existing key is PreconditionFailed" "PreconditionFailed" "$OUT"
+aws_ s3api complete-multipart-upload --bucket "$BUCKET" --key cw.txt --upload-id "$CWUP" --multipart-upload "$CWPARTS" --if-match "$CW2" >/dev/null 2>&1
+px_ok "CompleteMultipartUpload with a matching --if-match, after the 412" $?
+OUT="$(aws_ s3api delete-object --bucket "$BUCKET" --key cw.txt --if-match "$CW2" 2>&1)"
+px_has "DeleteObject with a stale --if-match is PreconditionFailed" "PreconditionFailed" "$OUT"
+CW3="$(awst s3api head-object --bucket "$BUCKET" --key cw.txt --query ETag 2>&1)"
+aws_ s3api delete-object --bucket "$BUCKET" --key cw.txt --if-match "$CW3" >/dev/null 2>&1
+px_ok "DeleteObject with a matching --if-match" $?
+aws_ s3api delete-object --bucket "$BUCKET" --key cw-copy.txt >/dev/null 2>&1
+px_ok "DeleteObject the copy" $?
+
 # --- deletes ------------------------------------------------------------------
 aws_ s3api delete-object --bucket "$BUCKET" --key hello.txt >/dev/null 2>&1
 px_ok "DeleteObject" $?

@@ -65,6 +65,13 @@ namespace PepperX.Server.Api.S3
         private Func<S3Context, Task<bool>>? _PutLifecycle;
         private Func<S3Context, Task<bool>>? _DeleteLifecycle;
 
+        // S13: the instrumented callbacks a conditional write or delete is answered with from the authenticated request
+        // handler (S3ConditionalWrite).
+        private Func<S3Context, Task>? _ObjectWrite;
+        private Func<S3Context, Task<CopyObjectResult>>? _ObjectCopy;
+        private Func<S3Context, Task>? _ObjectDelete;
+        private Func<S3Context, CompleteMultipartUpload, Task<CompleteMultipartUploadResult>>? _CompleteMultipartUpload;
+
         #endregion
 
         #region Constructors-and-Factories
@@ -189,16 +196,19 @@ namespace PepperX.Server.Api.S3
             _Server.Bucket.DeleteTagging = InstrumentVoid("BucketDeleteTagging", BucketDeleteTaggingAsync);
             _Server.Bucket.ReadLocation = InstrumentResult("BucketReadLocation", BucketReadLocationAsync);
 
-            _Server.Object.Write = InstrumentVoid("ObjectWrite", ObjectWriteAsync);
+            _ObjectWrite = InstrumentVoid("ObjectWrite", ObjectWriteAsync);
+            _Server.Object.Write = _ObjectWrite;
             _Server.Object.Read = InstrumentResult("ObjectRead", ObjectReadWithOverridesAsync);
             _Server.Object.ReadRange = InstrumentResult("ObjectReadRange", ObjectReadRangeWithOverridesAsync);
             _Server.Object.Exists = InstrumentResult("ObjectExists", ObjectExistsWithOverridesAsync);
-            _Server.Object.Delete = InstrumentVoid("ObjectDelete", ObjectDeleteAsync);
+            _ObjectDelete = InstrumentVoid("ObjectDelete", ObjectDeleteAsync);
+            _Server.Object.Delete = _ObjectDelete;
             _Server.Object.DeleteMultiple = InstrumentResult<DeleteMultiple, DeleteResult>("ObjectDeleteMultiple", ObjectDeleteMultipleAsync);
             _Server.Object.ReadTagging = InstrumentResult("ObjectReadTagging", ObjectReadTaggingAsync);
             _Server.Object.WriteTagging = InstrumentVoid<Tagging>("ObjectWriteTagging", ObjectWriteTaggingAsync);
             _Server.Object.DeleteTagging = InstrumentVoid("ObjectDeleteTagging", ObjectDeleteTaggingAsync);
-            _Server.Object.Copy = InstrumentResult("ObjectCopy", ObjectCopyAsync);
+            _ObjectCopy = InstrumentResult("ObjectCopy", ObjectCopyAsync);
+            _Server.Object.Copy = _ObjectCopy;
 
             WireVersioning(_Server);
             WireAccessControl();
@@ -208,7 +218,8 @@ namespace PepperX.Server.Api.S3
                 _Server.Object.CreateMultipartUpload = InstrumentResult("CreateMultipartUpload", CreateMultipartUploadAsync);
                 _Server.Object.UploadPart = InstrumentVoid("UploadPart", UploadPartAsync);
                 _Server.Object.UploadPartCopy = InstrumentResult("UploadPartCopy", UploadPartCopyAsync);
-                _Server.Object.CompleteMultipartUpload = InstrumentResult<CompleteMultipartUpload, CompleteMultipartUploadResult>("CompleteMultipartUpload", CompleteMultipartUploadAsync);
+                _CompleteMultipartUpload = InstrumentResult<CompleteMultipartUpload, CompleteMultipartUploadResult>("CompleteMultipartUpload", CompleteMultipartUploadAsync);
+                _Server.Object.CompleteMultipartUpload = _CompleteMultipartUpload;
                 _Server.Object.AbortMultipartUpload = InstrumentVoid("AbortMultipartUpload", AbortMultipartUploadAsync);
                 _Server.Object.ReadParts = InstrumentResult("ReadParts", ReadPartsAsync);
                 _Server.Bucket.ReadMultipartUploads = InstrumentResult("ReadMultipartUploads", ReadMultipartUploadsAsync);
@@ -276,6 +287,82 @@ namespace PepperX.Server.Api.S3
             if (handler == null && operation != null) _AccessControlOperations.TryGetValue(operation, out handler);
             if (handler == null) return false;
             return await handler(ctx).ConfigureAwait(false);
+        }
+
+        /// <summary>
+        /// S13: answer a conditional write or delete (<see cref="S3ConditionalWrite.Applies"/>) here rather than in its
+        /// S3Server callback, sending the response S3Server would, so a lost race can be answered with
+        /// <c>409 ConditionalRequestConflict</c> (an <see cref="S3CodedException"/> the caller writes). Returns true when the
+        /// request was answered.
+        /// </summary>
+        private async Task<bool> HandleConditionalWriteAsync(S3Context ctx)
+        {
+            if (!S3ConditionalWrite.Applies(ctx)) return false;
+            switch (ctx.Request.RequestType)
+            {
+                case S3RequestType.ObjectWrite:
+                    if (_ObjectWrite == null) return false;
+                    long declared = ctx.Request.ContentLength;
+                    string? decoded = ctx.Request.RetrieveHeaderValue(S3PayloadMode.DecodedContentLengthHeader);
+                    if (!String.IsNullOrEmpty(decoded) && Int64.TryParse(decoded, out long decodedLength)) declared = decodedLength;
+                    if (_Server != null && declared > _Server.Settings.OperationLimits.MaxPutObjectSize) throw new S3Exception(new Error(ErrorCode.EntityTooLarge));
+                    await _ObjectWrite(ctx).ConfigureAwait(false);
+                    ctx.Response.StatusCode = 200;
+                    ctx.Response.ContentType = "text/plain";
+                    await ctx.Response.Send().ConfigureAwait(false);
+                    return true;
+
+                case S3RequestType.ObjectCopy:
+                    if (_ObjectCopy == null) return false;
+                    CopyObjectResult copied = await _ObjectCopy(ctx).ConfigureAwait(false) ?? new CopyObjectResult();
+                    ctx.Response.StatusCode = 200;
+                    ctx.Response.ContentType = "application/xml";
+                    await ctx.Response.Send(SerializationHelper.SerializeXml(copied)).ConfigureAwait(false);
+                    return true;
+
+                case S3RequestType.ObjectCompleteMultipartUpload:
+                    if (_CompleteMultipartUpload == null) return false;
+                    CompleteMultipartUpload upload;
+                    try
+                    {
+                        upload = SerializationHelper.DeserializeXml<CompleteMultipartUpload>(ctx.Request.DataAsString);
+                    }
+                    catch (InvalidOperationException)
+                    {
+                        throw new S3Exception(new Error(ErrorCode.MalformedXML));
+                    }
+                    CompleteMultipartUploadResult completed = await _CompleteMultipartUpload(ctx, upload).ConfigureAwait(false);
+                    ctx.Response.StatusCode = 200;
+                    ctx.Response.ContentType = "application/xml";
+                    await ctx.Response.Send(SerializationHelper.SerializeXml(completed)).ConfigureAwait(false);
+                    return true;
+
+                case S3RequestType.ObjectDelete:
+                    if (_ObjectDelete == null) return false;
+                    await _ObjectDelete(ctx).ConfigureAwait(false);
+                    ctx.Response.StatusCode = 204;
+                    ctx.Response.ContentType = "text/plain";
+                    await ctx.Response.Send().ConfigureAwait(false);
+                    return true;
+
+                default:
+                    return false;
+            }
+        }
+
+        /// <summary>
+        /// S13: the compare-and-write condition of a conditional write or delete of a key, from its <c>If-Match</c> and
+        /// <c>If-None-Match</c>, or null when it has neither.
+        /// </summary>
+        private Task<ObjectWriteCondition?> ResolveWriteConditionAsync(S3Context ctx, string bucket, string key)
+        {
+            S3Preconditions conditions = S3ConditionalRead.FromRequest(ctx);
+            if (!conditions.NeedsEtag) return Task.FromResult<ObjectWriteCondition?>(null);
+            DataTypeService? dataTypes = _DataTypes;
+            Func<CancellationToken, Task<StructuredValueRead?>>? readStructured = dataTypes == null
+                ? null
+                : ct => dataTypes.ReadValueAsync(bucket, key, 0, null, CommandSourceEnum.S3, ct);
+            return _Writes.ResolveConditionAsync(bucket, key, conditions, readStructured, ctx.Http.Token);
         }
 
         #endregion
@@ -814,6 +901,7 @@ namespace PepperX.Server.Api.S3
                 S3AccessControlHandler.CheckWriteHeaders(ctx, operation);
                 await VerifyContentMd5Async(ctx, operation).ConfigureAwait(false);
                 if (await HandleBucketConfigurationAsync(ctx, operation).ConfigureAwait(false)) return true;
+                if (await HandleConditionalWriteAsync(ctx).ConfigureAwait(false)) return true;
             }
             catch (S3CodedException coded)
             {
@@ -967,6 +1055,9 @@ namespace PepperX.Server.Api.S3
                 if (structuredWrite) RefuseStructuredAttributes(ctx);
                 PepperX.Core.Models.ObjectAttributes? attributes = structuredWrite ? null : RequestAttributes(ctx);
                 byte[]? expectedMd5 = S3ContentMd5.Expected(ctx);
+
+                // S13: If-None-Match: * and If-Match are evaluated before the body is read and held to the commit.
+                ObjectWriteCondition? condition = await ResolveWriteConditionAsync(ctx, ctx.Request.Bucket, ctx.Request.Key).ConfigureAwait(false);
                 Stream payload = RequestPayload(ctx);
 
                 // S10: the flexible checksum the upload carries (header or trailer), or the node's default (D6), checked
@@ -986,7 +1077,7 @@ namespace PepperX.Server.Api.S3
                     using (MD5 md5 = MD5.Create())
                     using (CryptoStream hashing = new CryptoStream(payload, md5, CryptoStreamMode.Read, true))
                     {
-                        structured = await _DataTypes.WriteValueAsync(ctx.Request.Bucket, ctx.Request.Key, hashing, null, tags, null, false, expiry, CommandSourceEnum.S3, ctx.Http.Token).ConfigureAwait(false);
+                        structured = await _DataTypes.WriteValueAsync(ctx.Request.Bucket, ctx.Request.Key, hashing, null, tags, null, false, expiry, CommandSourceEnum.S3, ctx.Http.Token, condition).ConfigureAwait(false);
                         if (hashing.HasFlushedFinalBlock && md5.Hash != null) AddEtagHeader(ctx, Convert.ToHexString(md5.Hash).ToLowerInvariant());
                     }
 
@@ -994,7 +1085,7 @@ namespace PepperX.Server.Api.S3
                     if (!structured.Deleted) S3VersioningHandler.AddVersionHeader(ctx, structured.VersionId, false);
                     return;
                 }
-                ObjectWriteResponse written = await _Writes.WriteAsync(ctx.Request.Bucket, ctx.Request.Key, payload, ctx.Request.ContentType, null, tags, null, false, ctx.Http.Token, null, expiry, attributes, expectedMd5, checksum).ConfigureAwait(false);
+                ObjectWriteResponse written = await _Writes.WriteAsync(ctx.Request.Bucket, ctx.Request.Key, payload, ctx.Request.ContentType, null, tags, null, false, ctx.Http.Token, null, expiry, attributes, expectedMd5, checksum, condition).ConfigureAwait(false);
                 AddEtagHeader(ctx, ResolveEtag(null, written.Md5, written.Sha256));
                 S3VersioningHandler.AddVersionHeader(ctx, written.VersionId, false);
                 if (checksum != null && checksum.Value != null)
@@ -1005,7 +1096,7 @@ namespace PepperX.Server.Api.S3
             }
             catch (Exception ex)
             {
-                throw S3ErrorMapper.Map(ex, ctx.Request.Key);
+                throw S3ConditionalWrite.Map(ex, ctx.Request.Key);
             }
         }
 
@@ -1250,6 +1341,7 @@ namespace PepperX.Server.Api.S3
             try
             {
                 string? versionId = S3VersioningHandler.RequestedVersionId(ctx);
+                S3ConditionalWrite.RefuseUnsupportedDeleteConditions(ctx, versionId);
                 if (versionId != null)
                 {
                     // A delete with a version ID removes that version or delete marker permanently.
@@ -1263,12 +1355,17 @@ namespace PepperX.Server.Api.S3
                 // Without one: unversioned, the object goes; versioned, a delete marker becomes its latest version.
                 // A key that does not exist or has expired is not an error (S03): Amazon S3 answers 204 either way,
                 // so a retried or repeated delete succeeds. A missing bucket still throws NoSuchBucket.
-                ObjectDeleteResult result = await _Deletes.DeleteWithResultAsync(ctx.Request.Bucket, ctx.Request.Key, ctx.Http.Token).ConfigureAwait(false);
+                // S13.3: with If-Match the key must have a current object whose ETag matches (404 NoSuchKey without one,
+                // 412 on a mismatch), and the delete commits only if it is still that object.
+                ObjectWriteCondition? condition = await ResolveWriteConditionAsync(ctx, ctx.Request.Bucket, ctx.Request.Key).ConfigureAwait(false);
+                ObjectDeleteResult result = condition == null
+                    ? await _Deletes.DeleteWithResultAsync(ctx.Request.Bucket, ctx.Request.Key, ctx.Http.Token).ConfigureAwait(false)
+                    : await _Deletes.DeleteWithResultAsync(ctx.Request.Bucket, ctx.Request.Key, condition, ctx.Http.Token).ConfigureAwait(false);
                 S3VersioningHandler.AddDeleteHeaders(ctx, result, false);
             }
             catch (Exception ex)
             {
-                throw S3ErrorMapper.Map(ex, ctx.Request.Key);
+                throw S3ConditionalWrite.Map(ex, ctx.Request.Key);
             }
         }
 
@@ -1417,6 +1514,15 @@ namespace PepperX.Server.Api.S3
                 if (source == null) throw new S3Exception(new Error(ErrorCode.NoSuchKey, sourceKey));
                 S3VersioningHandler.AddCopySourceVersionHeader(ctx, source.VersionId, versionId != null);
 
+                // S13.3: the destination's If-Match and If-None-Match, evaluated before anything is copied and held to the
+                // commit. A structured value is copied by the engine, which cannot hold them, so they are refused there.
+                if (source.ValueType != ValueTypeEnum.String && S3ConditionalRead.FromRequest(ctx).NeedsEtag)
+                {
+                    Error structuredCondition = new Error(ErrorCode.NotImplemented, S3KeyRules.XmlSafe(key));
+                    structuredCondition.Message = "CopyObject of a structured value does not support If-Match or If-None-Match.";
+                    throw new S3Exception(structuredCondition);
+                }
+
                 // A structured source: the current value is copied by the engine; a named version (D10, V25) is restored
                 // onto its own key or copied through its envelope.
                 if (source.ValueType != ValueTypeEnum.String)
@@ -1430,6 +1536,7 @@ namespace PepperX.Server.Api.S3
 
                 if (!CopySourceConditionsPass(ctx, ResolveEtag(source.Etag, source.Md5, source.Sha256), source.CreatedUtc))
                     throw new S3Exception(new Error(ErrorCode.PreconditionFailed, sourceKey));
+                ObjectWriteCondition? destinationCondition = await ResolveWriteConditionAsync(ctx, bucket, key).ConfigureAwait(false);
 
                 ObjectReadHandle? opened = versionId != null
                     ? await _Reads.ReadVersionAsync(sourceBucket, sourceKey, versionId, null, null, ctx.Http.Token).ConfigureAwait(false)
@@ -1463,7 +1570,7 @@ namespace PepperX.Server.Api.S3
                     // default (D6).
                     S3PayloadChecksum? checksum = CopyChecksum(copyAlgorithm, from.Attributes, attributes);
 
-                    ObjectWriteResponse written = await _Writes.WriteAsync(bucket, key, handle.Payload, contentType, new List<string>(from.Labels), tags, metadataObject, false, ctx.Http.Token, null, expiry, attributes, null, checksum).ConfigureAwait(false);
+                    ObjectWriteResponse written = await _Writes.WriteAsync(bucket, key, handle.Payload, contentType, new List<string>(from.Labels), tags, metadataObject, false, ctx.Http.Token, null, expiry, attributes, null, checksum, destinationCondition).ConfigureAwait(false);
                     S3VersioningHandler.AddVersionHeader(ctx, written.VersionId, false);
                     CopyObjectResult copied = await CopyResultAsync(ctx, ResolveEtag(null, written.Md5, written.Sha256)).ConfigureAwait(false);
                     PepperX.Core.Models.ObjectAttributes? stored = attributes;
@@ -1481,7 +1588,7 @@ namespace PepperX.Server.Api.S3
                 if (ex is PepperX.Core.Exceptions.ObjectNotFoundException) throw new S3Exception(new Error(ErrorCode.NoSuchKey, sourceKey));
                 if (ex is CommandException && String.Equals(ex.Message, RedisErrors.ModuleCopyNotSupported, StringComparison.Ordinal))
                     throw new S3Exception(new Error(ErrorCode.NotImplemented, sourceKey));
-                throw S3ErrorMapper.Map(ex, key);
+                throw S3ConditionalWrite.Map(ex, key);
             }
         }
 
@@ -1810,7 +1917,10 @@ namespace PepperX.Server.Api.S3
                     foreach (Part part in upload.Parts) request.Parts.Add(new CompletedPart(part.PartNumber, part.ETag ?? String.Empty));
                 }
 
-                CompleteMultipartUploadResponse result = await _Multipart.CompleteAsync(ctx.Request.Bucket, ctx.Request.UploadId, request, ctx.Http.Token).ConfigureAwait(false);
+                // S13.2: the conditions are evaluated at completion, before the upload is claimed (so a failed one leaves
+                // the upload open), and held to the commit of the assembled object.
+                ObjectWriteCondition? condition = await ResolveWriteConditionAsync(ctx, ctx.Request.Bucket, ctx.Request.Key).ConfigureAwait(false);
+                CompleteMultipartUploadResponse result = await _Multipart.CompleteAsync(ctx.Request.Bucket, ctx.Request.UploadId, request, ctx.Http.Token, condition).ConfigureAwait(false);
                 await AddCompletedVersionHeaderAsync(ctx, result).ConfigureAwait(false);
 
                 return new CompleteMultipartUploadResult
@@ -1823,7 +1933,7 @@ namespace PepperX.Server.Api.S3
             }
             catch (Exception ex)
             {
-                throw S3ErrorMapper.Map(ex, ctx.Request.Key);
+                throw S3ConditionalWrite.Map(ex, ctx.Request.Key);
             }
         }
 

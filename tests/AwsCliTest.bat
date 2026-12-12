@@ -582,6 +582,34 @@ call "%PXLIB%" :eq "A second s3 sync down transfers nothing"
 !AWSJ! s3 rm s3://%BUCKET%/sync/ --recursive >nul 2>&1
 call "%PXLIB%" :ok "s3 rm the synced objects" !errorlevel!
 
+:: --- conditional writes (S13) -------------------------------------------------
+:: ETags are passed unquoted, as above. The multipart and CopyObject cases are in AwsCliTest.sh and T-EXT-92.
+> cw1.txt echo first
+> cw2.txt echo second
+set "C=!AWST! s3api put-object --bucket %BUCKET% --key cw.txt --body cw1.txt --if-none-match * --query ETag 2>&1"
+call "%PXLIB%" :cap
+set "CW1=!OUT:"=!"
+!AWSJ! s3api head-object --bucket %BUCKET% --key cw.txt >nul 2>&1
+call "%PXLIB%" :ok "PutObject --if-none-match * on a missing key" !errorlevel!
+!AWSJ! s3api put-object --bucket %BUCKET% --key cw.txt --body cw2.txt --if-none-match * > cwout.txt 2>&1
+set "HAYFILE=cwout.txt"
+set "EXP=PreconditionFailed"
+call "%PXLIB%" :has "PutObject --if-none-match * on an existing key is PreconditionFailed"
+!AWSJ! s3api put-object --bucket %BUCKET% --key cw.txt --body cw2.txt --if-match 0123456789abcdef0123456789abcdef > cwout.txt 2>&1
+call "%PXLIB%" :has "PutObject with a stale --if-match is PreconditionFailed"
+!AWSJ! s3api delete-object --bucket %BUCKET% --key cw.txt --if-match 0123456789abcdef0123456789abcdef > cwout.txt 2>&1
+call "%PXLIB%" :has "DeleteObject with a stale --if-match is PreconditionFailed"
+!AWSJ! s3api put-object --bucket %BUCKET% --key cw-missing.txt --body cw2.txt --if-match !CW1! > cwout.txt 2>&1
+set "EXP=NoSuchKey"
+call "%PXLIB%" :has "PutObject --if-match on a missing key is NoSuchKey"
+!AWSJ! s3api put-object --bucket %BUCKET% --key cw.txt --body cw2.txt --if-match !CW1! >nul 2>&1
+call "%PXLIB%" :ok "PutObject with a matching --if-match" !errorlevel!
+set "C=!AWST! s3api head-object --bucket %BUCKET% --key cw.txt --query ETag 2>&1"
+call "%PXLIB%" :cap
+set "CW2=!OUT:"=!"
+!AWSJ! s3api delete-object --bucket %BUCKET% --key cw.txt --if-match !CW2! >nul 2>&1
+call "%PXLIB%" :ok "DeleteObject with a matching --if-match" !errorlevel!
+
 :: --- deletes ----------------------------------------------------------------
 !AWSJ! s3api delete-object --bucket %BUCKET% --key hello.txt >nul 2>&1
 call "%PXLIB%" :ok "DeleteObject" !errorlevel!

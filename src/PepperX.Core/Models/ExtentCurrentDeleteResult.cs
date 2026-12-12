@@ -4,7 +4,7 @@ namespace PepperX.Core.Models
     using System.Collections.Generic;
 
     /// <summary>
-    /// What a delete without a version ID (<see cref="Database.Interfaces.IExtentMethods.DeleteCurrentAsync"/>) did to a
+    /// What a delete without a version ID (<see cref="Database.Interfaces.IExtentMethods.DeleteCurrentAsync(string, string, bool, bool, System.Threading.CancellationToken)"/>) did to a
     /// key. In an unversioned container the current row is tombstoned (<c>Deleting</c>, listed in
     /// <see cref="Reclaimed"/>). In a versioned container (D2) a current string becomes <c>Noncurrent</c>
     /// (<see cref="Noncurrent"/>), a current structured value and any replaced <c>null</c> version are tombstoned, and a

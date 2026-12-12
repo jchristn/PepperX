@@ -440,7 +440,13 @@ namespace PepperX.Core.Database.Memory.Implementations
         }
 
         /// <inheritdoc />
-        public async Task<ExtentReplaceResult> ReplaceWithResultAsync(Extent newExtent, CancellationToken token = default)
+        public Task<ExtentReplaceResult> ReplaceWithResultAsync(Extent newExtent, CancellationToken token = default)
+        {
+            return ReplaceWithResultAsync(newExtent, null, token);
+        }
+
+        /// <inheritdoc />
+        public async Task<ExtentReplaceResult> ReplaceWithResultAsync(Extent newExtent, ObjectWriteCondition? condition, CancellationToken token)
         {
             if (newExtent == null) throw new ArgumentNullException(nameof(newExtent));
             MemoryContainer container = RequireContainer(newExtent.ContainerId);
@@ -450,6 +456,10 @@ namespace PepperX.Core.Database.Memory.Implementations
             {
                 ExtentReplaceResult result = new ExtentReplaceResult();
                 MemoryEntry? old = _Store.GetEntryIncludingExpired(container, newExtent.Key);
+
+                // S13.1: a conditional write commits only if the key's live current entry is still the one its condition
+                // was evaluated against (or there still is none), checked under the key's stripe lock.
+                RequireCondition(old, newExtent.Key, condition);
                 result.Replaced = old != null;
 
                 // A new extent marked RewritesCurrentVersion with the current version's ID rewrites that version in place (a metadata update
@@ -487,13 +497,46 @@ namespace PepperX.Core.Database.Memory.Implementations
         }
 
         /// <inheritdoc />
-        public async Task<ExtentCurrentDeleteResult> DeleteCurrentAsync(string containerId, string key, bool liveOnly, bool alwaysMarker, CancellationToken token = default)
+        public Task<ExtentCurrentDeleteResult> DeleteCurrentAsync(string containerId, string key, bool liveOnly, bool alwaysMarker, CancellationToken token = default)
+        {
+            return DeleteCurrentAsync(containerId, key, liveOnly, alwaysMarker, null, token);
+        }
+
+        /// <inheritdoc />
+        public async Task<ExtentCurrentDeleteResult> DeleteCurrentAsync(string containerId, string key, bool liveOnly, bool alwaysMarker, ObjectWriteCondition? condition, CancellationToken token)
         {
             if (String.IsNullOrEmpty(containerId)) throw new ArgumentNullException(nameof(containerId));
             if (key == null) throw new ArgumentNullException(nameof(key));
             ExtentCurrentDeleteResult result = new ExtentCurrentDeleteResult();
             MemoryContainer? container = _Store.GetContainer(containerId);
-            if (container == null) return result;
+            if (container == null)
+            {
+                if (condition != null && !condition.IsSatisfiedBy(null, 0)) throw new ConditionalWriteConflictException(key);
+                return result;
+            }
+
+            if (!container.IsVersioned() && condition != null)
+            {
+                int unversionedStripe = _Store.Locks.GetStripe(containerId, key);
+                await _Store.Locks.WaitAsync(unversionedStripe, token).ConfigureAwait(false);
+                try
+                {
+                    MemoryEntry? entry = _Store.GetEntryIncludingExpired(container, key);
+                    RequireCondition(entry, key, condition);
+                    if (entry == null) return result;
+                    if (liveOnly && _Store.ExpireIfDue(container, entry)) return result;
+                    Extent? tomb = _Store.TombstoneEntry(container, entry);
+                    if (tomb == null) return result;
+                    result.Found = true;
+                    result.Reclaimed.Add(tomb);
+                    return result;
+                }
+                finally
+                {
+                    _Store.Locks.Release(unversionedStripe);
+                }
+            }
+
             if (!container.IsVersioned())
             {
                 Extent? tomb = await MarkDeletingAsync(containerId, key, liveOnly, token).ConfigureAwait(false);
@@ -508,6 +551,7 @@ namespace PepperX.Core.Database.Memory.Implementations
             try
             {
                 MemoryEntry? entry = _Store.GetEntryIncludingExpired(container, key);
+                RequireCondition(entry, key, condition);
                 bool markerAdded = false;
                 if (entry != null && liveOnly && _Store.ExpireIfDue(container, entry))
                 {
@@ -899,6 +943,17 @@ namespace PepperX.Core.Database.Memory.Implementations
         #endregion
 
         #region Private-Methods
+
+        /// <summary>
+        /// S13.1: throw <see cref="ConditionalWriteConflictException"/> unless the key's live current entry (an expired one
+        /// counts as none) satisfies the condition. The caller holds the key's stripe lock.
+        /// </summary>
+        private void RequireCondition(MemoryEntry? entry, string key, ObjectWriteCondition? condition)
+        {
+            if (condition == null) return;
+            bool live = entry != null && !entry.Removed && !entry.IsExpiredAt(_Store.Clock.UtcNow);
+            if (!condition.IsSatisfiedBy(live ? entry!.ExtentId : null, live ? entry!.Version : 0)) throw new ConditionalWriteConflictException(key);
+        }
 
         private MemoryEntry Prepare(Extent extent)
         {

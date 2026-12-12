@@ -152,6 +152,48 @@ namespace PepperX.Core.S3
         }
 
         /// <summary>
+        /// The entity-tag conditions of an HTTP request from its raw <c>If-Match</c> and <c>If-None-Match</c> values (for
+        /// protocols other than S3, whose server parses them; REST conditional writes, S13.4). Each value is a
+        /// comma-separated list of entity tags or <c>*</c>; an absent or blank value is no condition.
+        /// </summary>
+        /// <param name="ifMatch">Raw <c>If-Match</c>, or null.</param>
+        /// <param name="ifNoneMatch">Raw <c>If-None-Match</c>, or null.</param>
+        /// <returns>Conditions; empty when neither header carries a tag.</returns>
+        public static S3Preconditions FromEntityTagHeaders(string? ifMatch, string? ifNoneMatch)
+        {
+            return new S3Preconditions(ParseEntityTags(ifMatch), ParseEntityTags(ifNoneMatch), null, null);
+        }
+
+        /// <summary>
+        /// Split a raw entity-tag list header (<c>"a", W/"b"</c> or <c>*</c>) into its tags, or null when it has none.
+        /// Commas inside a quoted tag are kept.
+        /// </summary>
+        /// <param name="header">Raw header value, or null.</param>
+        /// <returns>Tags as sent (quotes kept), or null.</returns>
+        public static IReadOnlyList<string>? ParseEntityTags(string? header)
+        {
+            if (String.IsNullOrWhiteSpace(header)) return null;
+            List<string> tags = new List<string>();
+            int start = 0;
+            bool quoted = false;
+            for (int i = 0; i <= header.Length; i++)
+            {
+                if (i < header.Length)
+                {
+                    char c = header[i];
+                    if (c == '"') quoted = !quoted;
+                    if (c != ',' || quoted) continue;
+                }
+
+                string tag = header.Substring(start, i - start).Trim();
+                if (tag.Length > 0) tags.Add(tag);
+                start = i + 1;
+            }
+
+            return tags.Count > 0 ? tags : null;
+        }
+
+        /// <summary>
         /// Whether an entity tag list matches an ETag: <c>*</c> matches any existing object; otherwise each tag is
         /// compared with its quotes and any <c>W/</c> prefix removed, ignoring case (PepperX ETags are lowercase hex).
         /// </summary>

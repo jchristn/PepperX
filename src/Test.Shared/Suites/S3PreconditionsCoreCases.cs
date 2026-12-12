@@ -33,7 +33,8 @@ namespace Test.Shared.Suites
             {
                 new TestCaseDescriptor(SuiteId, "PreconditionsEachHeader", "S12: S3Preconditions with each header alone, holding and failing, and with none", _ => EachHeaderAsync()),
                 new TestCaseDescriptor(SuiteId, "PreconditionsPrecedence", "S12: the precedence table of docs/S3_API.md (RFC 9110 order with Amazon S3's pairs)", _ => PrecedenceAsync()),
-                new TestCaseDescriptor(SuiteId, "PreconditionsMatching", "S12: entity tags match quoted or not, weak or strong, in a list, or as *, ignoring case; times compare at whole seconds; an absent key fails If-Match only", _ => MatchingAsync())
+                new TestCaseDescriptor(SuiteId, "PreconditionsMatching", "S12: entity tags match quoted or not, weak or strong, in a list, or as *, ignoring case; times compare at whole seconds; an absent key fails If-Match only", _ => MatchingAsync()),
+                new TestCaseDescriptor(SuiteId, "ConditionalWriteCore", "S13: raw If-Match and If-None-Match headers parse into entity tag lists (commas inside quotes kept), and ObjectWriteCondition holds only for an absent key (Absent) or the same extent and change counter (Current)", _ => ConditionalWriteCoreAsync())
             };
         }
 
@@ -109,6 +110,29 @@ namespace Test.Shared.Suites
             Check.Equal(S3PreconditionOutcomeEnum.PreconditionFailed, Tags(match: "*").EvaluateAbsent().Outcome, "absent: If-Match: *");
             Check.Equal(S3PreconditionOutcomeEnum.Pass, Tags(noneMatch: "*").EvaluateAbsent().Outcome, "absent: If-None-Match: *");
             Check.Equal(S3PreconditionOutcomeEnum.Pass, new S3Preconditions(null, null, header, header).EvaluateAbsent().Outcome, "absent: dates");
+            return Task.CompletedTask;
+        }
+
+        private static Task ConditionalWriteCoreAsync()
+        {
+            Check.True(S3Preconditions.ParseEntityTags(null) == null, "a null header has no tags");
+            Check.True(S3Preconditions.ParseEntityTags("  ") == null, "a blank header has no tags");
+            Check.Equal("*", String.Join("|", S3Preconditions.ParseEntityTags("*")!), "*");
+            Check.Equal("\"a\"|W/\"b\"|c", String.Join("|", S3Preconditions.ParseEntityTags("\"a\", W/\"b\" ,c")!), "a list");
+            Check.Equal("\"a,b\"|\"c\"", String.Join("|", S3Preconditions.ParseEntityTags("\"a,b\", \"c\"")!), "a comma inside a quoted tag");
+            S3Preconditions parsed = S3Preconditions.FromEntityTagHeaders(Quote(Etag), "*");
+            Check.True(parsed.NeedsEtag, "both headers");
+            Check.Equal(S3PreconditionOutcomeEnum.NotModified, parsed.Evaluate(Etag, DateTime.UtcNow).Outcome, "If-Match holds, If-None-Match: * matches an object");
+            Check.True(!S3Preconditions.FromEntityTagHeaders(null, "").NeedsEtag, "no headers");
+
+            PepperX.Core.Models.ObjectWriteCondition absent = PepperX.Core.Models.ObjectWriteCondition.Absent();
+            Check.True(absent.IsSatisfiedBy(null, 0), "Absent: no current object");
+            Check.True(!absent.IsSatisfiedBy("e1", 1), "Absent: a current object");
+            PepperX.Core.Models.ObjectWriteCondition current = PepperX.Core.Models.ObjectWriteCondition.Current("e1", 4);
+            Check.True(current.IsSatisfiedBy("e1", 4), "Current: the same extent and counter");
+            Check.True(!current.IsSatisfiedBy("e1", 5), "Current: the counter moved (a member or tag change)");
+            Check.True(!current.IsSatisfiedBy("e2", 4), "Current: another extent (an overwrite)");
+            Check.True(!current.IsSatisfiedBy(null, 0), "Current: deleted");
             return Task.CompletedTask;
         }
 

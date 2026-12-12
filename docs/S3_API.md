@@ -330,11 +330,11 @@ systems, so `S3.BaseDomains: [ "s3.localhost" ]` and `http://s3.localhost:8001` 
 
 | Operation | Notes |
 |---|---|
-| `PutObject` | Streams the body; supports AWS chunked/streaming signatures; replies with the `ETag`. With the envelope content type, writes a [structured value](#structured-values) |
+| `PutObject` | Streams the body; supports AWS chunked/streaming signatures; replies with the `ETag`. With the envelope content type, writes a [structured value](#structured-values). Supports `If-None-Match: *` and `If-Match` ([Conditional writes](#conditional-writes)) |
 | `CopyObject` | Server-side copy within or across buckets; see [CopyObject](#copyobject) |
 | `GetObject` | Supports `Range`, `versionId`, the [conditional headers](#conditional-reads), and the [`response-*` overrides](#response--overrides); returns the [user metadata and content headers](#user-metadata-and-content-headers) and `Last-Modified`. A structured value returns its JSON envelope |
 | `HeadObject` | Metadata without the payload (length, `ETag`, `Last-Modified`, `Content-Type`, the [user metadata and content headers](#user-metadata-and-content-headers), expiry); supports `versionId`, the [conditional headers](#conditional-reads), and the [`response-*` overrides](#response--overrides) |
-| `DeleteObject` | Any type. `204` whether or not the key exists, as in Amazon S3 (see below). In a versioned bucket, adds a delete marker, or with `versionId` removes that version |
+| `DeleteObject` | Any type. `204` whether or not the key exists, as in Amazon S3 (see below). In a versioned bucket, adds a delete marker, or with `versionId` removes that version. Supports `If-Match` ([Conditional writes](#conditional-writes)) |
 | `DeleteObjects` | Batch delete, with or without a `VersionId` per entry |
 | `GetObjectTagging` / `PutObjectTagging` / `DeleteObjectTagging` | Object tags; support `versionId` |
 | `GetObjectAcl` / `PutObjectAcl` | As for buckets; support `versionId`. See [ACLs and Object Ownership](#acls-and-object-ownership) |
@@ -560,8 +560,59 @@ aws --endpoint-url http://127.0.0.1:8001 s3api get-object --bucket my-bucket --k
   --if-none-match '"5d41402abc4b2a76b9719d911017c592"' report.pdf
 ```
 
-Conditional writes (`If-None-Match: *` and `If-Match` on `PutObject`) are not implemented yet: the headers are
-ignored on writes and the write always happens.
+### Conditional writes
+
+`PutObject`, `CompleteMultipartUpload`, and `CopyObject` (for the destination key) take `If-None-Match: *` and
+`If-Match`, and `DeleteObject` takes `If-Match`, as Amazon S3 does. The condition is checked against the key's
+current object, and checked again when the write commits, so it holds atomically against every other writer of
+the key, on one node or across a cluster:
+
+| Header | Writes when | Otherwise |
+|---|---|---|
+| `If-None-Match: *` | the key has no current object (none, deleted, expired, or a delete marker as the latest version) | `412 PreconditionFailed` |
+| `If-Match: <etag>` | the current object's ETag is one of those listed (`*` matches any object) | `412 PreconditionFailed`, or `404 NoSuchKey` when the key has no current object |
+
+- **`412 PreconditionFailed`** carries a `Condition` element naming the header (`If-None-Match` or `If-Match`). Nothing
+  is written; the body of a `PutObject` is not stored.
+- **`409 ConditionalRequestConflict`** answers a write whose condition held when it was checked but not when it
+  committed, because another write or delete of the same key committed in between. Retry the request (read the
+  object again first for `If-Match`). Of concurrent `If-None-Match: *` writers exactly one succeeds; each other one
+  gets `412` or `409`.
+- **ETags** compare as for [conditional reads](#conditional-reads): quoted or not, `W/` ignored, a list matches when
+  any entry does. A structured value compares the ETag of its JSON envelope, the one `HeadObject` reports, and any
+  change to the value (a member, its tags, or its expiry) makes that ETag stale for the write.
+- **`CompleteMultipartUpload`** checks the condition at completion, not at `CreateMultipartUpload`. A `412` leaves
+  the upload open, so it can be completed again with a condition that holds (or aborted); a `409` consumes the
+  upload and its parts, as Amazon S3 requires the upload to be started again.
+- **`CopyObject`**: `If-None-Match` and `If-Match` are the destination's conditions; the source's are the
+  `x-amz-copy-source-if-*` headers ([CopyObject](#copyobject)). A structured-value source with a destination
+  condition is `501 NotImplemented`.
+- **`DeleteObject`** with `If-Match` deletes (or, in a versioned bucket, adds a delete marker) only when the current
+  object matches; a key with no current object is `404 NoSuchKey`, where an unconditional delete is `204`.
+  `If-Match` together with `versionId`, and `If-None-Match` on a delete, are `501 NotImplemented`.
+  `DeleteObjects` does not take per-object ETag conditions.
+- **Not write conditions.** `If-None-Match` with an ETag rather than `*` is `501 NotImplemented`, as in Amazon S3.
+  `If-Modified-Since` and `If-Unmodified-Since` are not conditions on a write and are ignored.
+- **REST** `PUT` and `POST` on `/v1.0/containers/{container}/object` take the same headers with the same results
+  ([REST conditional writes](REST_API.md#conditional-writes)).
+
+```bash
+# Create a key only if it does not exist (a lock, a one-time initialisation).
+aws --endpoint-url http://127.0.0.1:8001 s3api put-object --bucket my-bucket --key lock \
+  --body lock.json --if-none-match '*'
+
+# Compare and swap: write only if nobody changed the object since it was read.
+aws --endpoint-url http://127.0.0.1:8001 s3api put-object --bucket my-bucket --key counter \
+  --body next.txt --if-match '"5d41402abc4b2a76b9719d911017c592"'
+```
+
+```python
+try:
+    s3.put_object(Bucket="my-bucket", Key="counter", Body=b"6", IfMatch=etag)
+except s3.exceptions.ClientError as e:
+    if e.response["Error"]["Code"] in ("PreconditionFailed", "ConditionalRequestConflict"):
+        pass  # somebody else wrote first: read again and retry
+```
 
 ### Content-MD5
 
@@ -1158,6 +1209,10 @@ Errors are returned as S3 XML with the conventional codes, so S3 clients handle 
 | `UploadPartCopy` from a structured-value source | `InvalidArgument` | 400 |
 | `CopyObject` source missing | `NoSuchKey` | 404 |
 | `CopyObject` copy-source condition failed | `PreconditionFailed` | 412 |
+| `PutObject`, `CompleteMultipartUpload`, `CopyObject`, or `DeleteObject`: `If-None-Match: *` or `If-Match` failed (see [Conditional writes](#conditional-writes)) | `PreconditionFailed` | 412 |
+| The same with `If-Match` on a key with no current object | `NoSuchKey` | 404 |
+| A conditional write or delete whose key changed between the check and the commit; retry it | `ConditionalRequestConflict` | 409 |
+| `If-None-Match` with an ETag on a write, `If-None-Match` on `DeleteObject`, `If-Match` with a `versionId` on `DeleteObject`, or a destination condition on `CopyObject` of a structured value | `NotImplemented` | 501 |
 | `CopyObject` onto itself without `x-amz-metadata-directive: REPLACE` | `InvalidRequest` | 400 |
 | `GetBucketTagging` on a bucket without tags | `NoSuchTagSet` | 404 |
 | `ListObjectsV2` with a malformed `continuation-token` | `InvalidArgument` | 400 |
@@ -1271,7 +1326,7 @@ that names no headers allows the content headers along with the signing headers.
 and Warden forwards it unchanged, so the node [checks it](#content-md5) through Warden as it does directly. It also
 allows `If-Match`, `If-None-Match`, `If-Modified-Since`, and `If-Unmodified-Since`, which Warden forwards unchanged
 (they are not `x-amz-*` headers, so they need not be signed), so [conditional reads](#conditional-reads) answer `304`
-and `412` through Warden as they do on a node; `Last-Modified` is readable by scripts as a CORS-safelisted header. The
+and `412`, and [conditional writes](#conditional-writes) `412`, `404`, and `409`, through Warden as they do on a node; `Last-Modified` is readable by scripts as a CORS-safelisted header. The
 same holds for the [flexible checksums](#flexible-checksums): a preflight that names no headers also allows the
 `x-amz-checksum-*` headers, `x-amz-sdk-checksum-algorithm`, `x-amz-checksum-algorithm`, `x-amz-checksum-mode`,
 `x-amz-trailer`, and `x-amz-decoded-content-length`. Those headers, like every `x-amz-*` header, must be signed

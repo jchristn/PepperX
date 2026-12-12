@@ -113,19 +113,18 @@ namespace Test.Shared.Suites
                 }, ct);
             }));
 
-            cases.Add(new TestCaseDescriptor(Suite, "BaselineS13ConditionalWrites", "S01 baseline, S13 flips: If-None-Match: * and If-Match are ignored on PutObject, so the write always happens (Amazon S3: 412, or 404 for If-Match on a missing key)", async ct =>
+            cases.Add(new TestCaseDescriptor(Suite, "BaselineS13ConditionalWrites", "S13 (was the S01 baseline): If-None-Match: * on an existing key and a stale If-Match are 412 PreconditionFailed and write nothing; If-Match on a missing key is 404 NoSuchKey", async ct =>
             {
                 await WithBucketAsync(async (url, bucket) =>
                 {
                     using (HttpClient http = new HttpClient())
                     {
                         string first = await PutAsync(http, url + "/" + bucket + "/k", "first", null, ct);
-                        await PutAsync(http, url + "/" + bucket + "/k", "second", Headers("If-None-Match", "*"), ct);
-                        Check.Equal("second", await GetTextAsync(http, url + "/" + bucket + "/k", ct), "If-None-Match: * overwrote an existing key");
-                        await PutAsync(http, url + "/" + bucket + "/k", "third", Headers("If-Match", first), ct);
-                        Check.Equal("third", await GetTextAsync(http, url + "/" + bucket + "/k", ct), "a stale If-Match overwrote the key");
-                        await PutAsync(http, url + "/" + bucket + "/absent", "created", Headers("If-Match", first), ct);
-                        Check.Equal("created", await GetTextAsync(http, url + "/" + bucket + "/absent", ct), "If-Match on a missing key created it");
+                        await ExpectErrorAsync(http, HttpMethod.Put, url + "/" + bucket + "/k", Headers("If-None-Match", "*"), Encoding.UTF8.GetBytes("second"), 412, "PreconditionFailed", "If-None-Match: * on an existing key", ct);
+                        string second = await PutAsync(http, url + "/" + bucket + "/k", "second", Headers("If-Match", first), ct);
+                        await ExpectErrorAsync(http, HttpMethod.Put, url + "/" + bucket + "/k", Headers("If-Match", first), Encoding.UTF8.GetBytes("third"), 412, "PreconditionFailed", "a stale If-Match", ct);
+                        Check.Equal("second", await GetTextAsync(http, url + "/" + bucket + "/k", ct), "only the matching If-Match wrote");
+                        await ExpectErrorAsync(http, HttpMethod.Put, url + "/" + bucket + "/absent", Headers("If-Match", second), Encoding.UTF8.GetBytes("created"), 404, "NoSuchKey", "If-Match on a missing key", ct);
                     }
                 }, ct);
             }));

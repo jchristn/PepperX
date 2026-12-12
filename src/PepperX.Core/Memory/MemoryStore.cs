@@ -626,21 +626,22 @@ namespace PepperX.Core.Memory
         {
             if (container == null) throw new ArgumentNullException(nameof(container));
             MemoryEntry entry;
-            if (!container.TryGetEntry(key, out entry)) return null;
-            if (!entry.IsExpiredAt(_Clock.UtcNow)) return entry;
+            if (container.TryGetEntry(key, out entry) && !entry.IsExpiredAt(_Clock.UtcNow)) return entry;
 
+            // A miss, or an expired entry, is settled under the key's stripe. A replace removes the old entry and
+            // commits the new one under the stripe, so a lock-free miss can fall between the two; looking again
+            // under the stripe sees the committed entry, and a key overwritten concurrently never reads as absent
+            // (S13: an If-Match write racing a compare-and-swap must not see the key missing).
             int stripe = _Locks.GetStripe(container.Id, key);
             await _Locks.WaitAsync(stripe, token).ConfigureAwait(false);
             try
             {
-                GetEntryForWrite(container, key);
+                return GetEntryForWrite(container, key);
             }
             finally
             {
                 _Locks.Release(stripe);
             }
-
-            return null;
         }
 
         /// <summary>

@@ -150,6 +150,8 @@ namespace PepperX.Core.Database.Postgresql
             {
                 Extent? existing = await s.GetAsync(context.Container, request.Key, token).ConfigureAwait(false);
                 if (existing != null && request.NoOverwrite) throw new ObjectAlreadyExistsException(context.Container.Name, request.Key);
+                if (request.Condition != null && !request.Condition.IsSatisfiedBy(existing?.Id, existing?.Version ?? 0))
+                    throw new ConditionalWriteConflictException(request.Key);
 
                 ValueReplaceResult result = new ValueReplaceResult();
                 // An envelope with no members deletes the key, as Redis deletes an emptied collection; a stream is

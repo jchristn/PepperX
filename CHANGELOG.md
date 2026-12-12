@@ -88,6 +88,16 @@ All notable changes to PepperX are documented here. The format follows
   and the boto3 and JavaScript scripts `--addressing virtual`. See "Virtual-hosted-style addressing" in
   `docs/S3_API.md`.
 
+- S3: conditional writes. `PutObject`, `CompleteMultipartUpload`, and `CopyObject` (destination) take
+  `If-None-Match: *` and `If-Match`, and `DeleteObject` takes `If-Match`, as Amazon S3 does: a condition that does
+  not hold is `412 PreconditionFailed` (with `<Condition>`), `If-Match` on a key with no current object is
+  `404 NoSuchKey`, and a write whose key changed between the check and the commit is `409 ConditionalRequestConflict`.
+  The condition is checked again under the key lock as the write commits, in Durable mode across every node of a
+  cluster and in Memory mode, so of concurrent `If-None-Match: *` writers exactly one wins and an `If-Match` loop is a
+  compare-and-swap. A multipart upload is checked at completion (a `412` leaves it open). REST `PUT` and `POST` on
+  `/object` take the same headers with the same results (`412 PreconditionFailed`, a new REST error, `409 Conflict`,
+  `404`). Previously the headers were ignored and the write always happened. See `docs/S3_API.md`, Conditional writes.
+
 ### Changed
 
 - S3: a `PutObject` whose `x-amz-checksum-*` header or trailer does not match its body, which used to be stored, is
@@ -126,6 +136,11 @@ All notable changes to PepperX are documented here. The format follows
   backup record properties.
 
 ### Fixed
+
+- Memory mode: an S3 or REST read (`GetObject`, `HeadObject`, `GET /object`) of a key being overwritten at the same
+  moment could answer `404`, because a replace removes the old value before adding the new one and the read looked
+  without the key's lock. A read that finds no value now looks again under the key's lock, so an overwritten key
+  never reads as missing. This also kept an `If-Match` compare-and-swap from seeing the key as missing.
 
 - REST and S3: a structured-value write (a raw envelope `PUT`, an S3 `PutObject` with the envelope content type, or
   an S3 `CopyObject` `REPLACE` of a structured value) no longer fails with `400` when the request carries

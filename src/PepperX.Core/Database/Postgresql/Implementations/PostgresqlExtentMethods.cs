@@ -225,7 +225,13 @@ namespace PepperX.Core.Database.Postgresql.Implementations
         }
 
         /// <inheritdoc />
-        public async Task<ExtentReplaceResult> ReplaceWithResultAsync(Extent newExtent, CancellationToken token = default)
+        public Task<ExtentReplaceResult> ReplaceWithResultAsync(Extent newExtent, CancellationToken token = default)
+        {
+            return ReplaceWithResultAsync(newExtent, null, token);
+        }
+
+        /// <inheritdoc />
+        public async Task<ExtentReplaceResult> ReplaceWithResultAsync(Extent newExtent, ObjectWriteCondition? condition, CancellationToken token)
         {
             if (newExtent == null) throw new ArgumentNullException(nameof(newExtent));
 
@@ -238,6 +244,10 @@ namespace PepperX.Core.Database.Postgresql.Implementations
                     // writers collide on the partial unique index and an unconditional overwrite could fail
                     // even though last-writer-wins is the expected semantic for PUT and SET.
                     await LockKeyAsync(connection, tx, newExtent.ContainerId, newExtent.Key, token).ConfigureAwait(false);
+
+                    // S13.1: a conditional write commits only if the key's live current object is still the one its
+                    // condition was evaluated against (or there still is none), checked under the key lock.
+                    if (condition != null) await RequireConditionAsync(connection, tx, newExtent.ContainerId, newExtent.Key, condition, token).ConfigureAwait(false);
 
                     ExtentReplaceResult result = new ExtentReplaceResult();
                     ContainerVersioningStateEnum versioning = await PostgresqlVersioning.ReadStateAsync(connection, tx, newExtent.ContainerId, token).ConfigureAwait(false);
@@ -310,13 +320,28 @@ namespace PepperX.Core.Database.Postgresql.Implementations
         }
 
         /// <inheritdoc />
-        public async Task<ExtentCurrentDeleteResult> DeleteCurrentAsync(string containerId, string key, bool liveOnly, bool alwaysMarker, CancellationToken token = default)
+        public Task<ExtentCurrentDeleteResult> DeleteCurrentAsync(string containerId, string key, bool liveOnly, bool alwaysMarker, CancellationToken token = default)
+        {
+            return DeleteCurrentAsync(containerId, key, liveOnly, alwaysMarker, null, token);
+        }
+
+        /// <inheritdoc />
+        public async Task<ExtentCurrentDeleteResult> DeleteCurrentAsync(string containerId, string key, bool liveOnly, bool alwaysMarker, ObjectWriteCondition? condition, CancellationToken token)
         {
             if (String.IsNullOrEmpty(containerId)) throw new ArgumentNullException(nameof(containerId));
             if (key == null) throw new ArgumentNullException(nameof(key));
 
             ExtentCurrentDeleteResult result = new ExtentCurrentDeleteResult();
             ContainerVersioningStateEnum versioning = await PostgresqlVersioning.ReadStateAsync(_DataSource, containerId, token).ConfigureAwait(false);
+            if (!PostgresqlVersioning.IsVersioned(versioning) && condition != null)
+            {
+                Extent? removed = await MarkDeletingConditionalAsync(containerId, key, liveOnly, condition, token).ConfigureAwait(false);
+                if (removed == null) return result;
+                result.Found = true;
+                result.Reclaimed.Add(removed);
+                return result;
+            }
+
             if (!PostgresqlVersioning.IsVersioned(versioning))
             {
                 Extent? tomb = await MarkDeletingAsync(containerId, key, liveOnly, token).ConfigureAwait(false);
@@ -332,6 +357,7 @@ namespace PepperX.Core.Database.Postgresql.Implementations
                 try
                 {
                     await LockKeyAsync(connection, tx, containerId, key, token).ConfigureAwait(false);
+                    if (condition != null) await RequireConditionAsync(connection, tx, containerId, key, condition, token).ConfigureAwait(false);
                     VersionRetireOutcome outcome = await PostgresqlVersioning.RetireAsync(
                         connection, tx, containerId, key, versioning, liveOnly ? RetireScopeEnum.LiveOnly : RetireScopeEnum.All, false, alwaysMarker, true, token).ConfigureAwait(false);
                     if (outcome.ActiveCount > 0)
@@ -1270,6 +1296,72 @@ namespace PepperX.Core.Database.Postgresql.Implementations
                 cmd.Parameters.AddWithValue("vid", versionId);
                 object? found = await cmd.ExecuteScalarAsync(token).ConfigureAwait(false);
                 return found != null && !(found is DBNull);
+            }
+        }
+
+        /// <summary>
+        /// S13.1: throw <see cref="ConditionalWriteConflictException"/> unless the key's live current row satisfies the
+        /// condition. Runs under the key's advisory lock; the row is read <c>FOR UPDATE</c> so a concurrent change made
+        /// without that lock (a data-type command bumping the row's change counter) is waited for and seen.
+        /// </summary>
+        private static async Task RequireConditionAsync(NpgsqlConnection connection, NpgsqlTransaction tx, string containerId, string key, ObjectWriteCondition condition, CancellationToken token)
+        {
+            string? currentId = null;
+            long currentVersion = 0;
+            await using (NpgsqlCommand cmd = new NpgsqlCommand(
+                "SELECT id, version FROM extents WHERE container_id = @cid AND object_key = @key AND state = 'Active' AND " + _Live + " LIMIT 1 FOR UPDATE;",
+                connection, tx))
+            {
+                cmd.Parameters.AddWithValue("cid", containerId);
+                cmd.Parameters.Add(PostgresqlKeys.Param("key", key));
+                await using (NpgsqlDataReader reader = await cmd.ExecuteReaderAsync(token).ConfigureAwait(false))
+                {
+                    if (await reader.ReadAsync(token).ConfigureAwait(false))
+                    {
+                        currentId = reader.GetString(0);
+                        currentVersion = reader.GetInt64(1);
+                    }
+                }
+            }
+
+            if (!condition.IsSatisfiedBy(currentId, currentVersion)) throw new ConditionalWriteConflictException(key);
+        }
+
+        /// <summary>
+        /// S13.3: tombstone a key's live current row in an unversioned container only when it satisfies the condition,
+        /// under the key lock, and release its counters, in one transaction.
+        /// </summary>
+        private async Task<Extent?> MarkDeletingConditionalAsync(string containerId, string key, bool liveOnly, ObjectWriteCondition condition, CancellationToken token)
+        {
+            await using (NpgsqlConnection connection = await _DataSource.OpenConnectionAsync(token).ConfigureAwait(false))
+            await using (NpgsqlTransaction tx = await connection.BeginTransactionAsync(token).ConfigureAwait(false))
+            {
+                await LockKeyAsync(connection, tx, containerId, key, token).ConfigureAwait(false);
+                await RequireConditionAsync(connection, tx, containerId, key, condition, token).ConfigureAwait(false);
+
+                Extent? extent = null;
+                await using (NpgsqlCommand cmd = new NpgsqlCommand(
+                    "UPDATE extents SET state = 'Deleting', version = version + 1, last_update_utc = now() WHERE container_id = @cid AND object_key = @key AND state = 'Active'" +
+                    (liveOnly ? " AND " + _Live : "") + " RETURNING " + Columns + ";",
+                    connection, tx))
+                {
+                    cmd.Parameters.AddWithValue("cid", containerId);
+                    cmd.Parameters.Add(PostgresqlKeys.Param("key", key));
+                    await using (NpgsqlDataReader reader = await cmd.ExecuteReaderAsync(token).ConfigureAwait(false))
+                    {
+                        if (await reader.ReadAsync(token).ConfigureAwait(false)) extent = Converters.ReadExtent(reader);
+                    }
+                }
+
+                if (extent == null)
+                {
+                    await tx.RollbackAsync(token).ConfigureAwait(false);
+                    return null;
+                }
+
+                await AdjustCountersAsync(connection, tx, containerId, -1, -extent.SizeBytes, token).ConfigureAwait(false);
+                await tx.CommitAsync(token).ConfigureAwait(false);
+                return extent;
             }
         }
 
