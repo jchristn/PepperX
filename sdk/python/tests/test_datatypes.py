@@ -1,25 +1,23 @@
 """Live tests for data types, the command interface, transactions, backups, and server mode.
 
 These exercise a live node in either mode. Point them at one with ``PEPPERX_URL`` and
-``PEPPERX_WS_URL``; when no node is reachable the tests skip rather than fail. Run the suite once per
-mode (Durable and Memory).
+``PEPPERX_WS_URL``; when no node is reachable, or it requires authentication that is not configured (see
+``live.py``), the tests skip rather than fail. Run the suite once per mode (Durable and Memory).
 """
 
 from __future__ import annotations
 
 import asyncio
 import math
-import os
 import time
 import uuid
 from collections.abc import Iterator
 
 import pytest
+from live import REST_URL, async_live_client, live_client, live_skip_reason, live_ws
 
 from pepperx import (
     ApiError,
-    AsyncPepperXClient,
-    AsyncPepperXWebsocketClient,
     BackupCreateRequest,
     BackupRestoreRequest,
     BackupState,
@@ -56,21 +54,22 @@ from pepperx import (
     VectorSetValue,
 )
 
-REST_URL = os.environ.get("PEPPERX_URL", "http://127.0.0.1:8000")
-WS_URL = os.environ.get("PEPPERX_WS_URL", "ws://127.0.0.1:8002/")
+SKIP_REASON = live_skip_reason()
 
 
 def _node_mode() -> object:
-    """Return the node's mode, or None when no node answers."""
+    """Return the node's mode, or None when the live tests cannot run."""
+    if SKIP_REASON is not None:
+        return None
     try:
-        with PepperXClient(REST_URL, timeout=3.0) as client:
+        with live_client(timeout=3.0) as client:
             return client.health_info().mode
     except Exception:
         return None
 
 
 MODE = _node_mode()
-requires_node = pytest.mark.skipif(MODE is None, reason=f"No PepperX node at {REST_URL}")
+requires_node = pytest.mark.skipif(MODE is None, reason=SKIP_REASON or f"No PepperX node at {REST_URL}")
 
 
 def _name() -> str:
@@ -79,7 +78,7 @@ def _name() -> str:
 
 @pytest.fixture
 def client() -> Iterator[PepperXClient]:
-    with PepperXClient(REST_URL) as instance:
+    with live_client() as instance:
         yield instance
 
 
@@ -479,7 +478,7 @@ def test_search_wrappers(client: PepperXClient, container: str) -> None:
 @requires_node
 async def test_async_rest_client() -> None:
     """The async REST client shares the wrappers and value methods."""
-    async with AsyncPepperXClient(REST_URL) as client:
+    async with async_live_client() as client:
         name = _name()
         await client.create_container(name)
         try:
@@ -499,7 +498,7 @@ async def test_websocket_values_commands_and_events() -> None:
     """WebSocket read and write of values, commands, transactions, backups, and Modified events."""
     name = _name()
     received: list = []
-    async with AsyncPepperXWebsocketClient(WS_URL) as ws:
+    async with live_ws() as ws:
         await ws.create_container(name)
         try:
             ws.on_notification(lambda n: received.append(n))
@@ -538,14 +537,14 @@ async def test_websocket_values_commands_and_events() -> None:
                 assert await ws.delete_backup(backup.id)
         finally:
             await ws.unsubscribe()
-            with PepperXClient(REST_URL) as rest:
+            with live_client() as rest:
                 rest.delete_container(name, force=True)
 
 
 @requires_node
 async def test_websocket_memory_operation() -> None:
     """The WebSocket Memory operation in Memory mode; applicable False in Durable mode."""
-    async with AsyncPepperXWebsocketClient(WS_URL, timeout=3.0) as ws:
+    async with live_ws(timeout=3.0) as ws:
         stats = await ws.memory_statistics()
         if MODE == ServerMode.DURABLE:
             assert not stats.applicable
@@ -557,7 +556,7 @@ async def test_websocket_memory_operation() -> None:
 async def test_websocket_memory_top_keys_and_update() -> None:
     """MemoryTopKeys and MemoryUpdate over WebSockets in both modes."""
     name = _name()
-    async with AsyncPepperXWebsocketClient(WS_URL) as ws:
+    async with live_ws() as ws:
         await ws.create_container(name)
         try:
             await ws.hash_set(name, "big", {"a": "x" * 2048})
@@ -576,5 +575,5 @@ async def test_websocket_memory_top_keys_and_update() -> None:
             finally:
                 await ws.update_memory(MemoryUpdateRequest(active_expiry_sample_size=before.active_expiry_sample_size))
         finally:
-            with PepperXClient(REST_URL) as rest:
+            with live_client() as rest:
                 rest.delete_container(name, force=True)

@@ -868,7 +868,7 @@ namespace PepperX.Sdk.Test.Automated
 
                 SdkSuites.Case(S, "MemoryOperation", "The Memory operation in Memory mode; Applicable false in Durable mode", async ct =>
                 {
-                    await using (PepperXWebsocketClient ws = new PepperXWebsocketClient(SdkSuites.WebsocketUrl))
+                    await using (PepperXWebsocketClient ws = SdkSuites.Websocket())
                     {
                         await ws.ConnectAsync(ct);
                         MemoryStatistics memory = await ws.MemoryStatisticsAsync(ct);
@@ -1029,7 +1029,7 @@ namespace PepperX.Sdk.Test.Automated
 
         private static PepperXRestClient Rest()
         {
-            return new PepperXRestClient(SdkSuites.RestUrl, TimeSpan.FromSeconds(60));
+            return SdkSuites.Rest(TimeSpan.FromSeconds(60));
         }
 
         private static async Task WithContainerAsync(Func<PepperXRestClient, string, Task> body, CancellationToken ct)
@@ -1057,7 +1057,7 @@ namespace PepperX.Sdk.Test.Automated
                 await rest.CreateContainerAsync(container, null, ct);
                 try
                 {
-                    await using (PepperXWebsocketClient ws = new PepperXWebsocketClient(SdkSuites.WebsocketUrl))
+                    await using (PepperXWebsocketClient ws = SdkSuites.Websocket())
                     {
                         await ws.ConnectAsync(ct);
                         await body(ws, container);

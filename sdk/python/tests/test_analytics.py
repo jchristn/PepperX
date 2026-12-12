@@ -10,7 +10,6 @@ a Memory node.
 from __future__ import annotations
 
 import json
-import os
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
@@ -18,6 +17,7 @@ from typing import Any
 import httpx
 import pytest
 import websockets
+from live import REST_URL, live_client, live_skip_reason, live_ws
 
 from pepperx import (
     AnalyticsGauge,
@@ -54,8 +54,6 @@ from pepperx.analytics import (
 )
 
 FIXTURES = Path(__file__).resolve().parents[2] / "fixtures" / "analytics"
-REST_URL = os.environ.get("PEPPERX_URL", "http://127.0.0.1:8000")
-WS_URL = os.environ.get("PEPPERX_WS_URL", "ws://127.0.0.1:8002/")
 
 ROUTE_FIXTURES = {
     "/v1.0/admin/analytics/series": "series-requests.json",
@@ -434,10 +432,10 @@ async def test_websocket_analytics_operation() -> None:
 
 def _analytics_supported() -> ServerMode | None:
     """The node's mode when it serves the analytics routes, else None."""
+    if live_skip_reason() is not None:
+        return None
     try:
-        with PepperXClient(REST_URL, timeout=3.0) as client:
-            if not client.health():
-                return None
+        with live_client(timeout=3.0) as client:
             client.analytics_catalog()
             return client.server_mode()
     except Exception:
@@ -446,13 +444,13 @@ def _analytics_supported() -> ServerMode | None:
 
 MODE = _analytics_supported()
 requires_analytics = pytest.mark.skipif(
-    MODE is None, reason=f"No node at {REST_URL} serving /v1.0/admin/analytics yet (M25)"
+    MODE is None, reason=live_skip_reason() or f"No node at {REST_URL} serving /v1.0/admin/analytics yet (M25)"
 )
 
 
 @pytest.fixture()
 def client() -> Any:
-    with PepperXClient(REST_URL, timeout=60.0) as c:
+    with live_client(timeout=60.0) as c:
         yield c
 
 
@@ -545,7 +543,7 @@ def test_live_catalog(client: PepperXClient) -> None:
 @requires_analytics
 async def test_live_websocket() -> None:
     """The WebSocket Analytics operation answers with the REST body."""
-    async with AsyncPepperXWebsocketClient(WS_URL) as ws:
+    async with live_ws() as ws:
         assert (await ws.analytics_series("requests", AnalyticsQuery(range="hour"))).bucket_minutes == 1
         assert len((await ws.analytics_catalog()).tiers) == 4
 

@@ -1,8 +1,9 @@
 """Tests for object versioning in the Python SDK.
 
 The unit tests need no node: REST responses come from an ``httpx.MockTransport`` and WebSocket responses from an
-in-process server. The live tests run against ``PEPPERX_URL`` and ``PEPPERX_WS_URL`` and skip when no node answers; the
-versioned-container ones also need ``PEPPERX_VERSIONING=1`` (a node with the versioning engine).
+in-process server. The live tests run against ``PEPPERX_URL`` and ``PEPPERX_WS_URL`` and skip when no node answers or it
+requires authentication that is not configured (see ``live.py``); the versioned-container ones also need
+``PEPPERX_VERSIONING=1`` (a node with the versioning engine).
 """
 
 from __future__ import annotations
@@ -17,6 +18,8 @@ from urllib.parse import parse_qs, urlsplit
 import httpx
 import pytest
 import websockets
+from live import live_client as new_live_client
+from live import live_skip_reason, live_ws
 
 from pepperx import (
     NULL_VERSION_ID,
@@ -592,20 +595,8 @@ async def test_websocket_versioning_operations() -> None:
 
 # ------------------------------------------------------------------------------------------- live
 
-REST_URL = os.environ.get("PEPPERX_URL", "http://127.0.0.1:8000")
-WS_URL = os.environ.get("PEPPERX_WS_URL", "ws://127.0.0.1:8002/")
-
-
-def _node_available() -> bool:
-    """Return True when a PepperX node answers a health check."""
-    try:
-        with PepperXClient(REST_URL, timeout=3.0) as client:
-            return client.health()
-    except Exception:
-        return False
-
-
-requires_node = pytest.mark.skipif(not _node_available(), reason=f"No PepperX node at {REST_URL}")
+SKIP_REASON = live_skip_reason()
+requires_node = pytest.mark.skipif(SKIP_REASON is not None, reason=SKIP_REASON or "")
 requires_engine = pytest.mark.skipif(
     os.environ.get("PEPPERX_VERSIONING") != "1",
     reason="Set PEPPERX_VERSIONING=1 to run against a node with the versioning engine (S3_VERSIONING_PLAN.md V1 to V3)",
@@ -615,7 +606,7 @@ requires_engine = pytest.mark.skipif(
 @pytest.fixture
 def live_client() -> Iterator[PepperXClient]:
     """A synchronous client bound to the node under test."""
-    with PepperXClient(REST_URL) as instance:
+    with new_live_client() as instance:
         yield instance
 
 
@@ -724,7 +715,7 @@ def test_live_structured_version_reads_envelope(live_client: PepperXClient, live
 @requires_node
 async def test_live_websocket_versioning(live_client: PepperXClient, live_container: str) -> None:
     """The WebSocket client enables versioning, lists a key's history, and restores a version."""
-    async with AsyncPepperXWebsocketClient(WS_URL) as ws:
+    async with live_ws() as ws:
         assert await ws.set_container_versioning(live_container, VersioningState.ENABLED) == VersioningState.ENABLED
         first = await ws.write_object(live_container, "w.txt", b"one")
         await ws.write_object(live_container, "w.txt", b"two")

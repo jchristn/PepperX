@@ -834,7 +834,25 @@ needs no node; `SdkVersioningLive` runs only when `PEPPERX_VERSIONING=1` is set,
 the versioning engine. Run the live suites once
 against a Durable node and once against a Memory node.
 
-The test suites skip rather than fail when no node is reachable.
+The test suites skip rather than fail when no node is reachable. The live suites run only when the
+node answers and serves data-plane requests: before running them the runner lists containers with the
+configured credentials (none by default). When the server answers 401 or 403, as PepperX.Warden does
+without credentials, the live suites skip with that reason (printed at the top of the run, for example
+"the server at http://127.0.0.1:8000 requires authentication") instead of failing. Point `PEPPERX_URL` and
+`PEPPERX_WS_URL` at a bare node, or set credentials to run them through Warden:
+
+| Variable | Effect |
+|---|---|
+| `PEPPERX_URL`, `PEPPERX_WS_URL` | The node under test. Default `http://127.0.0.1:8000` and `ws://127.0.0.1:8002/`. |
+| `PEPPERX_TOKEN` | Send this bearer token (a Warden session token) on every live request. |
+| `PEPPERX_EMAIL`, `PEPPERX_PASSWORD` | Sign in for a Warden session, refreshed as needed. Used when `PEPPERX_TOKEN` is unset. |
+| `PEPPERX_ACCESS_KEY`, `PEPPERX_SECRET_KEY` | Send a Warden credential's keys directly. Used when neither of the above is set. |
+| `PEPPERX_TENANT` | Tenant GUID sent with the credentials above (`x-tenant-guid`), for example `default`. |
+
+Through Warden, use a tenant administrator (or a user with equivalent roles) in the tenant named by
+`PEPPERX_TENANT`. Node administration calls (statistics, nodes, memory, settings) and the node's own
+health fields are not served to tenant users on Warden's data plane, so the live tests that check them
+fail there; run those against a bare node.
 
 The `SdkWarden` suite needs no running node: it starts its own Memory-mode PepperX node and Warden on
 free ports on 127.0.0.1 (SQLite, temporary directories) and stops them afterwards. It builds

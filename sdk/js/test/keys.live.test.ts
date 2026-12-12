@@ -10,13 +10,12 @@ import WebSocket from 'ws';
 
 import { EMPTY_KEY_MESSAGE, PepperXClient, PepperXError, PepperXWebsocketClient, keyOf } from '../src/index.js';
 import type { ObjectNotification, WebSocketLike } from '../src/index.js';
+import { liveClient, liveWs, probeLive } from './live.js';
 
-const REST_URL = process.env.PEPPERX_URL ?? 'http://127.0.0.1:8000';
-const WS_URL = process.env.PEPPERX_WS_URL ?? 'ws://127.0.0.1:8002/';
 const WS_IMPL = WebSocket as unknown as new (url: string) => WebSocketLike;
 const ENABLED = process.env.PEPPERX_M24 === '1';
 
-const client = new PepperXClient(REST_URL, { timeoutMs: 30000 });
+const client = liveClient({ timeoutMs: 30000 });
 const encoder = new TextEncoder();
 const containers: string[] = [];
 let available = false;
@@ -53,7 +52,7 @@ function hex(bytes: Uint8Array | null): string {
 
 beforeAll(async () => {
   if (!ENABLED) return;
-  available = await client.health();
+  available = (await probeLive(client, 'keys.live.test.ts')) === null;
 });
 
 afterAll(async () => {
@@ -137,7 +136,7 @@ describe.skipIf(!ENABLED)('binary keys and the empty key (live, PEPPERX_M24=1)',
     expect(rest.message).toBe(EMPTY_KEY_MESSAGE);
     await expect(client.writeObject(name, new Uint8Array(), 'x')).rejects.toBeInstanceOf(PepperXError);
 
-    const ws = new PepperXWebsocketClient(WS_URL, { WebSocketImpl: WS_IMPL, timeoutMs: 30000 });
+    const ws = liveWs({ WebSocketImpl: WS_IMPL, timeoutMs: 30000 });
     await ws.connect();
     try {
       await expect(ws.writeObject(name, '', encoder.encode('x'))).rejects.toBeInstanceOf(PepperXError);
@@ -152,7 +151,7 @@ describe.skipIf(!ENABLED)('binary keys and the empty key (live, PEPPERX_M24=1)',
     need(ctx);
     const name = await newContainer();
     const key = new Uint8Array([0x6b, 0xff, 0x00]);
-    const ws = new PepperXWebsocketClient(WS_URL, { WebSocketImpl: WS_IMPL, timeoutMs: 30000 });
+    const ws = liveWs({ WebSocketImpl: WS_IMPL, timeoutMs: 30000 });
     await ws.connect();
     try {
       const events: ObjectNotification[] = [];

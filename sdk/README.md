@@ -108,6 +108,26 @@ clients can list the versions of one key. Behind PepperX.Warden a permanent dele
 `dotnet run --project csharp/src/Sdk.ConsoleApp -- versioning`, `python python/examples/versioning.py`, and
 `node js/examples/versioning.mjs`.
 
+## Running the SDK tests
+
+Each SDK has unit tests that need no server, live tests against a running node, and Warden tests that
+start their own node and Warden. The live tests use the same environment variables in all three SDKs:
+
+| Variable | Effect |
+|---|---|
+| `PEPPERX_URL`, `PEPPERX_WS_URL` | The node under test. Default `http://127.0.0.1:8000` and `ws://127.0.0.1:8002/`. |
+| `PEPPERX_TOKEN` | Send this bearer token (a Warden session token) on every live request. |
+| `PEPPERX_EMAIL`, `PEPPERX_PASSWORD` | Sign in for a Warden session, refreshed as needed. Used when `PEPPERX_TOKEN` is unset. |
+| `PEPPERX_ACCESS_KEY`, `PEPPERX_SECRET_KEY` | Send a Warden credential's keys directly. Used when neither of the above is set. |
+| `PEPPERX_TENANT` | Tenant GUID sent with the credentials above (`x-tenant-guid`), for example `default`. |
+
+Without credentials the live tests expect a bare, unauthenticated node; they first list containers and
+skip, with the reason, when the server answers 401 or 403 (PepperX.Warden, or any authenticated
+deployment), so a Warden stack on the default ports no longer makes them fail. With credentials every
+live client in the suite applies them. Through Warden, node administration calls (statistics, nodes,
+memory, settings) are not served to tenant users, so the tests that check those fail there; run them
+against a bare node. See the testing section of each SDK's README.
+
 ## Which client to use
 
 Use the REST client by default. Use the WebSocket client when you are issuing many operations and
