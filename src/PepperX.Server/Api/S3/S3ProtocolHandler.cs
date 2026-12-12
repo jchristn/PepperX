@@ -1171,7 +1171,8 @@ namespace PepperX.Server.Api.S3
 
                 AddExpiryHeader(ctx, extent.ExpiresUtc);
                 S3ObjectHeaders.AddToResponse(ctx.Response.Headers, extent.Attributes);
-                S3FlexibleChecksum.AddIfRequested(ctx, extent.Attributes);
+                // S10.4: a stored checksum covers the whole object, so a range (total set) never carries it.
+                if (total == null) S3FlexibleChecksum.AddIfRequested(ctx, extent.Attributes);
 
                 return new S3Object
                 {
