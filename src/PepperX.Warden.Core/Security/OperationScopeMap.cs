@@ -630,6 +630,15 @@ namespace PepperX.Warden.Core.Security
             d["PutBucketLifecycleConfiguration"] = Authorized("ContainerRetentionUpdate", ResourceTypeEnum.Container, OperationTypeEnum.Update, "bucket");
             d["DeleteBucketLifecycle"] = Authorized("ContainerRetentionUpdate", ResourceTypeEnum.Container, OperationTypeEnum.Update, "bucket");
 
+            // ACLs and Object Ownership (S3_IMPROVEMENTS_PLAN.md S16): every bucket answers as BucketOwnerEnforced, so
+            // a write succeeds only when it changes nothing, but it is still authorized as the write it is.
+            d["GetBucketAcl"] = Authorized("ContainerAclRead", ResourceTypeEnum.Container, OperationTypeEnum.Read, "bucket");
+            d["PutBucketAcl"] = Authorized("ContainerAclUpdate", ResourceTypeEnum.Container, OperationTypeEnum.Update, "bucket");
+            d["GetBucketOwnershipControls"] = Authorized("ContainerOwnershipRead", ResourceTypeEnum.Container, OperationTypeEnum.Read, "bucket");
+            d["PutBucketOwnershipControls"] = Authorized("ContainerOwnershipUpdate", ResourceTypeEnum.Container, OperationTypeEnum.Update, "bucket");
+            d["GetObjectAcl"] = Authorized("ObjectAclRead", ResourceTypeEnum.Object, OperationTypeEnum.Read, "bucket");
+            d["PutObjectAcl"] = Authorized("ObjectAclUpdate", ResourceTypeEnum.Object, OperationTypeEnum.Update, "bucket");
+
             // The short names of the same lifecycle operations (V12's analytics names), should S3Operations use them.
             d["GetBucketLifecycle"] = d["GetBucketLifecycleConfiguration"];
             d["PutBucketLifecycle"] = d["PutBucketLifecycleConfiguration"];

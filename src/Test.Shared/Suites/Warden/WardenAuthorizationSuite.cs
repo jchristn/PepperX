@@ -302,12 +302,18 @@ namespace Test.Shared.Suites.Warden
             }
 
             // S3 (docs/S3_API.md).
-            foreach (string op in new string[] { "ListBuckets", "CreateBucket", "HeadBucket", "ListObjects", "ListObjectsV2", "GetBucketLocation", "DeleteBucket", "GetBucketTagging", "PutBucketTagging", "DeleteBucketTagging", "PutObject", "CopyObject", "GetObject", "HeadObject", "DeleteObject", "DeleteObjects", "GetObjectTagging", "PutObjectTagging", "DeleteObjectTagging", "CreateMultipartUpload", "UploadPart", "UploadPartCopy", "CompleteMultipartUpload", "AbortMultipartUpload", "ListParts", "ListMultipartUploads" })
+            foreach (string op in new string[] { "ListBuckets", "CreateBucket", "HeadBucket", "ListObjects", "ListObjectsV2", "GetBucketLocation", "DeleteBucket", "GetBucketTagging", "PutBucketTagging", "DeleteBucketTagging", "PutObject", "CopyObject", "GetObject", "HeadObject", "DeleteObject", "DeleteObjects", "GetObjectTagging", "PutObjectTagging", "DeleteObjectTagging", "CreateMultipartUpload", "UploadPart", "UploadPartCopy", "CompleteMultipartUpload", "AbortMultipartUpload", "ListParts", "ListMultipartUploads", "GetBucketAcl", "PutBucketAcl", "GetObjectAcl", "PutObjectAcl", "GetBucketOwnershipControls", "PutBucketOwnershipControls" })
             {
                 Check.True(OperationScopeMap.ClassifyS3(op).IsMapped, "S3 " + op);
             }
 
             Check.False(OperationScopeMap.ClassifyS3("PutBucketPolicy").IsMapped, "unsupported S3 operation");
+            Expect(OperationScopeMap.ClassifyS3("GetBucketAcl"), ResourceTypeEnum.Container, OperationTypeEnum.Read, "GetBucketAcl");
+            Expect(OperationScopeMap.ClassifyS3("GetBucketOwnershipControls"), ResourceTypeEnum.Container, OperationTypeEnum.Read, "GetBucketOwnershipControls");
+            Expect(OperationScopeMap.ClassifyS3("PutBucketAcl"), ResourceTypeEnum.Container, OperationTypeEnum.Update, "PutBucketAcl");
+            Expect(OperationScopeMap.ClassifyS3("PutBucketOwnershipControls"), ResourceTypeEnum.Container, OperationTypeEnum.Update, "PutBucketOwnershipControls");
+            Expect(OperationScopeMap.ClassifyS3("GetObjectAcl"), ResourceTypeEnum.Object, OperationTypeEnum.Read, "GetObjectAcl");
+            Expect(OperationScopeMap.ClassifyS3("PutObjectAcl"), ResourceTypeEnum.Object, OperationTypeEnum.Update, "PutObjectAcl");
             return Task.CompletedTask;
         }
 

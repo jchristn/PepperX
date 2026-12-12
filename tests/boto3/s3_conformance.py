@@ -279,8 +279,16 @@ class Run:
             eq("status", self.unsigned_status(url), 403 if self.authenticated else 200)
         self.gap("S18", "a SigV4 presigned GET is %s" % ("refused with 403 on an authenticated node" if self.authenticated else "served (nothing is verified on an anonymous node)"), presign_v4)
 
-        self.gap("S16", "GetBucketAcl is 501 NotImplemented",
-                 lambda: eq("error", error_of(lambda: s3.get_bucket_acl(Bucket=bucket)), (501, "NotImplemented")))
+        def acl():
+            # S16: a bucket with ACLs disabled (Object Ownership BucketOwnerEnforced), as Amazon S3 answers for one.
+            got = s3.get_bucket_acl(Bucket=bucket)
+            eq("one grant", len(got["Grants"]), 1)
+            eq("FULL_CONTROL to the owner", (got["Grants"][0]["Permission"], got["Grants"][0]["Grantee"].get("ID")), ("FULL_CONTROL", got["Owner"]["ID"]))
+            eq("ownership", s3.get_bucket_ownership_controls(Bucket=bucket)["OwnershipControls"]["Rules"][0]["ObjectOwnership"], "BucketOwnerEnforced")
+            s3.put_object(Bucket=bucket, Key="private.txt", Body=b"x", ACL="bucket-owner-full-control")
+            s3.put_bucket_acl(Bucket=bucket, ACL="private")
+            eq("public-read", error_of(lambda: s3.put_object(Bucket=bucket, Key="public.txt", Body=b"x", ACL="public-read")), (400, "AccessControlListNotSupported"))
+        self.check("GetBucketAcl is the owner with FULL_CONTROL, ownership BucketOwnerEnforced, and a public-read PutObject is AccessControlListNotSupported (S16)", acl)
 
         def list_buckets_paging():
             self.bucket()

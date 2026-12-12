@@ -259,7 +259,12 @@ namespace Test.Shared.Suites.Warden
             Op("DELETE", "/photos", "tagging", null, "DeleteBucketTagging");
             Op("GET", "/photos", "uploads", null, "ListMultipartUploads");
             Op("POST", "/photos", "delete", null, "DeleteObjects");
-            Op("GET", "/photos", "acl", null, null);
+            Op("GET", "/photos", "acl", null, "GetBucketAcl");
+            Op("PUT", "/photos", "acl", null, "PutBucketAcl");
+            Op("GET", "/photos", "ownershipControls", null, "GetBucketOwnershipControls");
+            Op("PUT", "/photos", "ownershipControls", null, "PutBucketOwnershipControls");
+            Op("DELETE", "/photos", "ownershipControls", null, null);
+            Op("GET", "/photos", "policy", null, null);
             Op("PUT", "/photos", "versioning", null, "PutBucketVersioning");
             Op("GET", "/photos", "versioning", null, "GetBucketVersioning");
             Op("GET", "/photos", "versions", null, "ListObjectVersions");
@@ -283,7 +288,10 @@ namespace Test.Shared.Suites.Warden
             Op("POST", "/photos/a/b.txt", "uploadId=u", null, "CompleteMultipartUpload");
             Op("DELETE", "/photos/a/b.txt", "uploadId=u", null, "AbortMultipartUpload");
             Op("GET", "/photos/a/b.txt", "uploadId=u", null, "ListParts");
-            Op("GET", "/photos/a/b.txt", "acl", null, null);
+            Op("GET", "/photos/a/b.txt", "acl", null, "GetObjectAcl");
+            Op("PUT", "/photos/a/b.txt", "acl", null, "PutObjectAcl");
+            Op("GET", "/photos/a/b.txt", "acl&versionId=3HL4kqtJlcpXroDTDmJ", null, "GetObjectAcl");
+            Op("DELETE", "/photos/a/b.txt", "acl", null, null);
             Op("POST", "/photos/a/b.txt", "restore", null, null);
             Op("PUT", "/photos/a/b.txt", "retention", null, null);
             Op("PATCH", "/photos/a", "", null, null);
@@ -315,7 +323,9 @@ namespace Test.Shared.Suites.Warden
 
             // UT-13: an operation PepperX does not implement is marked unsupported (501 NotImplemented through Warden);
             // a CopyObject whose source does not parse is an operation PepperX has, refused by Warden (403).
-            Check.True(S3RequestClassifier.Classify("GET", "/photos", SigV4.QueryValues("acl"), null).Unsupported, "bucket acl is unsupported");
+            Check.True(S3RequestClassifier.Classify("GET", "/photos", SigV4.QueryValues("policy"), null).Unsupported, "bucket policy is unsupported");
+            Check.False(S3RequestClassifier.Classify("GET", "/photos", SigV4.QueryValues("acl"), null).Unsupported, "bucket acl is supported (S16)");
+            Check.True(S3RequestClassifier.Classify("GET", "/photos", SigV4.QueryValues("acl"), null).RewritesBody, "an ACL body is rewritten (the owner, Q6)");
             Check.False(S3RequestClassifier.Classify("PUT", "/photos", SigV4.QueryValues("versioning"), null).Unsupported, "versioning is supported");
             Check.True(S3RequestClassifier.Classify("PUT", "/photos/a/b.txt", SigV4.QueryValues("retention"), null).Unsupported, "object retention is unsupported");
             Check.True(S3RequestClassifier.Classify("PATCH", "/photos/a", SigV4.QueryValues(""), null).Unsupported, "an unknown method is unsupported");
@@ -376,6 +386,18 @@ namespace Test.Shared.Suites.Warden
             Check.Equal("/adopted?x=1", S3ResponseRewriter.RewritePath("/legacy?x=1", names), "segment before a query");
             string unchanged = "<Other>wx-backend00000000000001</Other>";
             Check.True(ReferenceEquals(unchanged, S3ResponseRewriter.RewriteXml(unchanged, names)) || S3ResponseRewriter.RewriteXml(unchanged, names) == unchanged, "other elements untouched");
+
+            // Q6, S16: the node's owner becomes the tenant inside Owner, Initiator, and Grantee only.
+            string acl = S3AccessControl.PolicyXml("pepperx", "pepperx");
+            string tenantAcl = S3OwnerRewriter.Rewrite(acl, "ten_1", "Acme & Co");
+            Check.Equal(S3AccessControl.PolicyXml("ten_1", "Acme & Co"), tenantAcl, "ACL owner and grantee rewritten, the name escaped");
+            string parts = "<ListPartsResult><Bucket>b</Bucket><Key>pepperx</Key><Initiator><ID>pepperx</ID><DisplayName>pepperx</DisplayName></Initiator><Owner><ID>pepperx</ID><DisplayName>pepperx</DisplayName></Owner></ListPartsResult>";
+            Check.Equal("<ListPartsResult><Bucket>b</Bucket><Key>pepperx</Key><Initiator><ID>ten_1</ID><DisplayName>Acme</DisplayName></Initiator><Owner><ID>ten_1</ID><DisplayName>Acme</DisplayName></Owner></ListPartsResult>", S3OwnerRewriter.Rewrite(parts, "ten_1", "Acme"), "initiator and owner rewritten, a key named pepperx kept");
+            string lifecycle = "<LifecycleConfiguration><Rule><ID>pepperx</ID></Rule></LifecycleConfiguration>";
+            Check.Equal(lifecycle, S3OwnerRewriter.Rewrite(lifecycle, "ten_1", "Acme"), "an ID outside an owner is kept");
+            string other = "<Owner><ID>someone</ID><DisplayName>x</DisplayName></Owner>";
+            Check.Equal(other, S3OwnerRewriter.Rewrite(other, "ten_1", "Acme"), "an owner other than the node's is kept");
+            Check.Equal(String.Empty, S3OwnerRewriter.Rewrite(null, "ten_1", "Acme"), "null is empty");
             return Task.CompletedTask;
         }
 

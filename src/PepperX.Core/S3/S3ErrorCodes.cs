@@ -5,6 +5,10 @@ namespace PepperX.Core.S3
     /// </summary>
     public static class S3ErrorCodes
     {
+        /// <summary>400: the request sets an ACL other than the owner's full control on a bucket whose ACLs are disabled
+        /// (Object Ownership <c>BucketOwnerEnforced</c>, which every PepperX bucket has).</summary>
+        public const string AccessControlListNotSupported = "AccessControlListNotSupported";
+
         /// <summary>403: authentication failed, the operation is denied, or a presigned URL expired.</summary>
         public const string AccessDenied = "AccessDenied";
 
@@ -32,6 +36,9 @@ namespace PepperX.Core.S3
 
         /// <summary>400: <c>x-amz-storage-class</c> names a class other than <c>STANDARD</c> (S15).</summary>
         public const string InvalidStorageClass = "InvalidStorageClass";
+
+        /// <summary>400: an <c>AccessControlPolicy</c> body does not parse or does not follow the schema.</summary>
+        public const string MalformedACLError = "MalformedACLError";
 
         /// <summary>404: the bucket does not exist in the caller's tenant.</summary>
         public const string NoSuchBucket = "NoSuchBucket";

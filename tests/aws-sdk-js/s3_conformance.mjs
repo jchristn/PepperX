@@ -41,6 +41,7 @@ const {
   GetObjectCommand, HeadObjectCommand, CopyObjectCommand, ListObjectsV2Command, DeleteObjectCommand,
   DeleteObjectsCommand, PutObjectTaggingCommand, GetObjectTaggingCommand, GetBucketVersioningCommand,
   ListObjectVersionsCommand, ListMultipartUploadsCommand, AbortMultipartUploadCommand, GetBucketAclCommand,
+  GetBucketOwnershipControlsCommand, PutBucketAclCommand,
 } = sdk;
 
 function usage(code) {
@@ -279,8 +280,16 @@ async function run() {
     eq("status", await unsignedStatus(url), authenticated ? 403 : 200);
   });
 
-  await gap("S16", "GetBucketAcl is 501 NotImplemented", async () => {
-    eq("error", await errorOf(() => s3.send(new GetBucketAclCommand({ Bucket: bucket }))), [501, "NotImplemented"]);
+  await check("GetBucketAcl is the owner with FULL_CONTROL, ownership BucketOwnerEnforced, and a public-read PutObject is AccessControlListNotSupported (S16)", async () => {
+    // S16: a bucket with ACLs disabled (Object Ownership BucketOwnerEnforced), as Amazon S3 answers for one.
+    const acl = await s3.send(new GetBucketAclCommand({ Bucket: bucket }));
+    eq("one grant", acl.Grants.length, 1);
+    eq("FULL_CONTROL to the owner", [acl.Grants[0].Permission, acl.Grants[0].Grantee.ID], ["FULL_CONTROL", acl.Owner.ID]);
+    const ownership = await s3.send(new GetBucketOwnershipControlsCommand({ Bucket: bucket }));
+    eq("ownership", ownership.OwnershipControls.Rules[0].ObjectOwnership, "BucketOwnerEnforced");
+    await s3.send(new PutObjectCommand({ Bucket: bucket, Key: "private.txt", Body: "x", ACL: "bucket-owner-full-control" }));
+    await s3.send(new PutBucketAclCommand({ Bucket: bucket, ACL: "private" }));
+    eq("public-read", await errorOf(() => s3.send(new PutObjectCommand({ Bucket: bucket, Key: "public.txt", Body: "x", ACL: "public-read" }))), [400, "AccessControlListNotSupported"]);
   });
 
   await gap("S04", "ListBuckets ignores MaxBuckets", async () => {

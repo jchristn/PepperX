@@ -48,7 +48,7 @@ namespace PepperX.Server.Api.S3
         private readonly ForwardedClientResolver _Forwarded;
         private readonly LoggingModule? _Logging;
         private readonly DataTypeService? _DataTypes;
-        private readonly Owner _Owner = new Owner("pepperx", "pepperx");
+        private readonly Owner _Owner = new Owner(S3AccessControl.NodeOwnerId, S3AccessControl.NodeOwnerId);
 
         private const string SelfCopyMessage = "This copy request is illegal because it is trying to copy an object to itself without changing the object's metadata, storage class, website redirect location or encryption attributes.";
 
@@ -56,6 +56,8 @@ namespace PepperX.Server.Api.S3
         private AnalyticsHost? _Analytics = null;
         private readonly S3VersioningHandler _Versioning;
         private readonly S3UnsignedTrailerAuthenticator _UnsignedTrailer;
+        private readonly S3AccessControlHandler _AccessControl;
+        private readonly Dictionary<string, Func<S3Context, Task<bool>>> _AccessControlOperations = new Dictionary<string, Func<S3Context, Task<bool>>>(StringComparer.Ordinal);
 
         private Func<S3Context, Task<bool>>? _PutVersioning;
         private Func<S3Context, Task<bool>>? _GetLifecycle;
@@ -95,6 +97,7 @@ namespace PepperX.Server.Api.S3
             _Logging = logging;
             _Versioning = new S3VersioningHandler(_Containers, _Reads, _Settings, _Owner, _Logging, RequestPayload);
             _UnsignedTrailer = new S3UnsignedTrailerAuthenticator(_Settings);
+            _AccessControl = new S3AccessControlHandler(_Containers, _Reads, _Versioning, RequestPayload);
         }
 
         #endregion
@@ -174,6 +177,7 @@ namespace PepperX.Server.Api.S3
             _Server.Object.Copy = InstrumentResult("ObjectCopy", ObjectCopyAsync);
 
             WireVersioning(_Server);
+            WireAccessControl();
 
             if (_Settings.MultipartEnabled)
             {
@@ -217,6 +221,20 @@ namespace PepperX.Server.Api.S3
             _DeleteLifecycle = InstrumentResult("DeleteBucketLifecycle", _Versioning.DeleteBucketLifecycleAsync);
         }
 
+        private void WireAccessControl()
+        {
+            // S16: S3Server 8.1.2 has ACL callbacks but no ownership controls callback and no AccessControlListNotSupported
+            // code, so all six operations are answered from the authenticated request handler, instrumented like every
+            // callback.
+            _AccessControlOperations.Clear();
+            _AccessControlOperations["GetBucketAcl"] = InstrumentResult("GetBucketAcl", _AccessControl.GetBucketAclAsync);
+            _AccessControlOperations["PutBucketAcl"] = InstrumentResult("PutBucketAcl", _AccessControl.PutBucketAclAsync);
+            _AccessControlOperations["GetObjectAcl"] = InstrumentResult("GetObjectAcl", _AccessControl.GetObjectAclAsync);
+            _AccessControlOperations["PutObjectAcl"] = InstrumentResult("PutObjectAcl", _AccessControl.PutObjectAclAsync);
+            _AccessControlOperations["GetBucketOwnershipControls"] = InstrumentResult("GetBucketOwnershipControls", _AccessControl.GetBucketOwnershipControlsAsync);
+            _AccessControlOperations["PutBucketOwnershipControls"] = InstrumentResult("PutBucketOwnershipControls", _AccessControl.PutBucketOwnershipControlsAsync);
+        }
+
         /// <summary>
         /// Answer the bucket configuration operations S3Server does not route itself. Returns true when the request
         /// was answered.
@@ -231,6 +249,7 @@ namespace PepperX.Server.Api.S3
                 "DeleteBucketLifecycle" => _DeleteLifecycle,
                 _ => null
             };
+            if (handler == null && operation != null) _AccessControlOperations.TryGetValue(operation, out handler);
             if (handler == null) return false;
             return await handler(ctx).ConfigureAwait(false);
         }
@@ -376,7 +395,7 @@ namespace PepperX.Server.Api.S3
                 {
                     ok = false;
                     PepperXTelemetry.RecordException(activity, ex);
-                    if (series != null) ctx.Metadata = new S3AnalyticsMark(series, ex is S3Exception s3e && s3e.Error != null ? s3e.Error.Code.ToString() : null);
+                    if (series != null) ctx.Metadata = new S3AnalyticsMark(series, ErrorCodeOf(ex));
                     throw;
                 }
                 finally
@@ -406,7 +425,7 @@ namespace PepperX.Server.Api.S3
                 {
                     ok = false;
                     PepperXTelemetry.RecordException(activity, ex);
-                    if (series != null) ctx.Metadata = new S3AnalyticsMark(series, ex is S3Exception s3e && s3e.Error != null ? s3e.Error.Code.ToString() : null);
+                    if (series != null) ctx.Metadata = new S3AnalyticsMark(series, ErrorCodeOf(ex));
                     throw;
                 }
                 finally
@@ -436,7 +455,7 @@ namespace PepperX.Server.Api.S3
                 {
                     ok = false;
                     PepperXTelemetry.RecordException(activity, ex);
-                    if (series != null) ctx.Metadata = new S3AnalyticsMark(series, ex is S3Exception s3e && s3e.Error != null ? s3e.Error.Code.ToString() : null);
+                    if (series != null) ctx.Metadata = new S3AnalyticsMark(series, ErrorCodeOf(ex));
                     throw;
                 }
                 finally
@@ -466,7 +485,7 @@ namespace PepperX.Server.Api.S3
                 {
                     ok = false;
                     PepperXTelemetry.RecordException(activity, ex);
-                    if (series != null) ctx.Metadata = new S3AnalyticsMark(series, ex is S3Exception s3e && s3e.Error != null ? s3e.Error.Code.ToString() : null);
+                    if (series != null) ctx.Metadata = new S3AnalyticsMark(series, ErrorCodeOf(ex));
                     throw;
                 }
                 finally
@@ -728,22 +747,33 @@ namespace PepperX.Server.Api.S3
 
         /// <summary>
         /// Runs after authentication, before S3Server routes the request. A request whose query selects an S3 operation
-        /// PepperX does not implement (<c>?cors</c>, <c>?policy</c>, <c>?acl</c>, a <c>versionId</c> on an operation that
+        /// PepperX does not implement (<c>?cors</c>, <c>?policy</c>, <c>?website</c>, a <c>versionId</c> on an operation that
         /// takes none) gets <c>501 NotImplemented</c> from the allowlist Warden uses too (<see cref="S3Operations"/>):
         /// S3Server knows only some subresources and runs the plain operation for the rest, so without this a
-        /// <c>DELETE /bucket?cors</c> deletes an empty bucket. <c>PutBucketVersioning</c> and the lifecycle operations,
-        /// which S3Server 8.1.2 cannot route to a callback, are answered here. Request headers PepperX cannot honor
-        /// (encryption, object lock, storage classes, an expected bucket owner) are refused before that
-        /// (<see cref="S3HeaderCheck"/>). Then GetBucketTagging on a bucket without tags is
+        /// <c>DELETE /bucket?cors</c> deletes an empty bucket. Request headers PepperX cannot honor (encryption, object
+        /// lock, storage classes, an expected bucket owner; <see cref="S3HeaderCheck"/>, S15) and ACL headers a write
+        /// cannot honor (S16) are refused first, then <c>Content-MD5</c> is checked (S09), and the ACL and ownership
+        /// controls operations are answered here. <c>PutBucketVersioning</c> and the lifecycle operations,
+        /// which S3Server 8.1.2 cannot route to a callback, are answered here. Then GetBucketTagging on a bucket without tags is
         /// answered with Amazon S3's 404 <c>NoSuchTagSet</c>: S3Server 8.1.2 only offers the code as
         /// <c>NoSuchTagSetError</c>, which SDKs do not recognize. Every other request continues to its callback.
         /// </summary>
         private async Task<bool> AuthenticatedRequestAsync(S3Context ctx)
         {
             string? operation = RefuseUnsupported(ctx);
-            S3HeaderCheck.Enforce(ctx, operation, _Settings, _Owner.ID);
-            await VerifyContentMd5Async(ctx, operation).ConfigureAwait(false);
-            if (await HandleBucketConfigurationAsync(ctx, operation).ConfigureAwait(false)) return true;
+            try
+            {
+                S3HeaderCheck.Enforce(ctx, operation, _Settings, _Owner.ID);
+                S3AccessControlHandler.CheckWriteHeaders(ctx, operation);
+                await VerifyContentMd5Async(ctx, operation).ConfigureAwait(false);
+                if (await HandleBucketConfigurationAsync(ctx, operation).ConfigureAwait(false)) return true;
+            }
+            catch (S3CodedException coded)
+            {
+                await SendCodedErrorAsync(ctx, coded).ConfigureAwait(false);
+                return true;
+            }
+
             if (ctx.Request.RequestType != S3RequestType.BucketReadTags) return false;
 
             ContainerResponse? container;
@@ -767,6 +797,27 @@ namespace PepperX.Server.Api.S3
             ctx.Response.ContentType = "application/xml";
             await ctx.Response.Send(xml).ConfigureAwait(false);
             return true;
+        }
+
+        private static async Task SendCodedErrorAsync(S3Context ctx, S3CodedException coded)
+        {
+            string raw = ctx.Http.Request.Url?.RawWithQuery ?? String.Empty;
+            int q = raw.IndexOf('?');
+            string resource = System.Security.SecurityElement.Escape(q < 0 ? raw : raw.Substring(0, q)) ?? String.Empty;
+            string requestId = System.Security.SecurityElement.Escape(ctx.Request.RequestId ?? String.Empty) ?? String.Empty;
+            string xml = "<?xml version=\"1.0\" encoding=\"UTF-8\"?>"
+                + "<Error><Code>" + coded.Code + "</Code><Message>" + (System.Security.SecurityElement.Escape(coded.Message) ?? String.Empty) + "</Message>"
+                + "<Resource>" + resource + "</Resource><RequestId>" + requestId + "</RequestId></Error>";
+            ctx.Response.StatusCode = coded.StatusCode;
+            ctx.Response.ContentType = "application/xml";
+            await ctx.Response.Send(xml).ConfigureAwait(false);
+        }
+
+        private static string? ErrorCodeOf(Exception ex)
+        {
+            if (ex is S3Exception s3e && s3e.Error != null) return s3e.Error.Code.ToString();
+            if (ex is S3CodedException coded) return coded.Code;
+            return null;
         }
 
         private static async Task VerifyContentMd5Async(S3Context ctx, string? operation)

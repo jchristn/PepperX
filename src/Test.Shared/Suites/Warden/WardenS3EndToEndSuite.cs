@@ -53,7 +53,8 @@ namespace Test.Shared.Suites.Warden
                     new TestCaseDescriptor("WardenS3EndToEnd", "UploadModes", "S05: over TLS, AWSSDK.S3 at its defaults and with payload signing off, and each STREAMING mode signed by hand, store byte-identical objects; a wrong decoded length is 400 IncompleteBody and SigV4a is refused", ct => UploadModesAsync(ct)),
                     new TestCaseDescriptor("WardenS3EndToEnd", "UploadModesSdks", "S05: over TLS, boto3 (tests/boto3/s3_trailers.py) and the AWS SDK for JavaScript v3 (tests/aws-sdk-js/s3_trailers.mjs) at their defaults send trailers and store byte-identical objects, single-part and multipart", ct => UploadModesSdksAsync(ct), skipReason: ExternalToolResolver.SkipReason(ExternalToolEnum.Python, ExternalToolEnum.Node, ExternalToolEnum.Npm)),
                     new TestCaseDescriptor("WardenS3EndToEnd", "ObjectHeaders", "S08: user metadata and content headers through Warden, response-* overrides on a presigned URL, an unsigned x-amz-meta-* header refused, and the headers exposed to a browser", ct => ObjectHeadersAsync(ct)),
-                    new TestCaseDescriptor("WardenS3EndToEnd", "HeaderPolicy", "Warden refuses the headers PepperX cannot honor before forwarding and audits it, checks the expected bucket owner against the tenant GUID and does not forward it, and leaves AES256 to the node (S15)", ct => WardenS3HeaderPolicyCases.RunAsync(ct))
+                    new TestCaseDescriptor("WardenS3EndToEnd", "HeaderPolicy", "Warden refuses the headers PepperX cannot honor before forwarding and audits it, checks the expected bucket owner against the tenant GUID and does not forward it, and leaves AES256 to the node (S15)", ct => WardenS3HeaderPolicyCases.RunAsync(ct)),
+                    new TestCaseDescriptor("WardenS3EndToEnd", "AccessControl", "ACLs and Object Ownership through Warden (S16): reads need Container:Read or Object:Read and writes Container:Update or Object:Update; every owner in ACLs and listings is the tenant GUID and name (Q6); an owner-only policy read through Warden writes back; non-default ACLs are refused as on the node", ct => WardenS3AccessControlCases.RunAsync(ct))
                 });
         }
 
@@ -733,7 +734,7 @@ namespace Test.Shared.Suites.Warden
                     }
 
                     long failuresBefore = await h.FailuresAsync(null, ct).ConfigureAwait(false);
-                    using (HttpResponseMessage acl = await SignedAsync(http, HttpMethod.Get, port, "/images", "acl", adminA, DateTime.UtcNow, ct).ConfigureAwait(false))
+                    using (HttpResponseMessage acl = await SignedAsync(http, HttpMethod.Get, port, "/images", "policy", adminA, DateTime.UtcNow, ct).ConfigureAwait(false))
                     {
                         string body = await acl.Content.ReadAsStringAsync(ct).ConfigureAwait(false);
                         Check.Equal(501, (int)acl.StatusCode, "a subresource PepperX does not implement answers as the node would (UT-13): " + body);

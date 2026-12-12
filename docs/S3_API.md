@@ -25,6 +25,7 @@ Default port: **8001**. The S3 surface works the same in Durable and Memory mode
 - [User metadata and content headers](#user-metadata-and-content-headers)
 - [Object expiry](#object-expiry)
 - [Versioning](#versioning)
+- [ACLs and Object Ownership](#acls-and-object-ownership)
 - [What is not implemented](#what-is-not-implemented)
 - [Headers PepperX refuses](#headers-pepperx-refuses)
 - [Errors](#errors)
@@ -236,6 +237,8 @@ await client.PutBucketAsync("telemetry");
 | `GetBucketVersioning` / `PutBucketVersioning` | `Enabled` and `Suspended`; see [Versioning](#versioning) |
 | `ListObjectVersions` | Every version and delete marker; see [Listing versions](#listing-versions) |
 | `GetBucketLifecycleConfiguration` / `PutBucketLifecycleConfiguration` / `DeleteBucketLifecycle` | The version retention and multipart expiry subset; see [Lifecycle configuration](#lifecycle-configuration) |
+| `GetBucketAcl` / `PutBucketAcl` | The owner with `FULL_CONTROL`; only an ACL that says the same is accepted. See [ACLs and Object Ownership](#acls-and-object-ownership) |
+| `GetBucketOwnershipControls` / `PutBucketOwnershipControls` | Always `BucketOwnerEnforced` (ACLs disabled); see [ACLs and Object Ownership](#acls-and-object-ownership) |
 
 ### Objects
 
@@ -248,6 +251,7 @@ await client.PutBucketAsync("telemetry");
 | `DeleteObject` | Any type. In a versioned bucket, adds a delete marker, or with `versionId` removes that version |
 | `DeleteObjects` | Batch delete, with or without a `VersionId` per entry |
 | `GetObjectTagging` / `PutObjectTagging` / `DeleteObjectTagging` | Object tags; support `versionId` |
+| `GetObjectAcl` / `PutObjectAcl` | As for buckets; support `versionId`. See [ACLs and Object Ownership](#acls-and-object-ownership) |
 
 `PutObject` and `UploadPart` accept every upload mode current SDKs use at their defaults (see
 [Upload modes](#upload-modes)). The chunk framing is decoded before the payload is stored, so an object uploaded
@@ -736,6 +740,54 @@ aws --endpoint-url http://127.0.0.1:8001 s3api put-bucket-lifecycle-configuratio
     "Expiration":{"ExpiredObjectDeleteMarker":true}}]}'
 ```
 
+## ACLs and Object Ownership
+
+A PepperX bucket presents itself as an Amazon S3 bucket with Object Ownership `BucketOwnerEnforced`, which is to say
+with ACLs disabled. That is the true state of a PepperX bucket: whoever may use it (anyone with the node's key, or
+through Warden whoever the tenant's roles allow) may use all of it, and no ACL changes that. Amazon S3 has created new
+buckets this way since 2023, so tools that probe ACLs before working (Terraform, s3cmd, Cyberduck, backup tools)
+already know the answers:
+
+- **Reads.** `GetBucketAcl` and `GetObjectAcl` return an `AccessControlPolicy` naming the owner, with one grant:
+  `FULL_CONTROL` to the owner, a `CanonicalUser`. A node's owner is `pepperx` (ID and display name), the same owner
+  `ListObjects`, `ListObjectVersions`, and the multipart listings report. `GetBucketOwnershipControls` returns one rule,
+  `BucketOwnerEnforced`.
+- **Writes that change nothing succeed.** `PutBucketAcl` and `PutObjectAcl` accept the canned ACLs `private` and
+  `bucket-owner-full-control` (`x-amz-acl`), or an `AccessControlPolicy` body whose grants are all `FULL_CONTROL` to
+  the `CanonicalUser` its `Owner/ID` names (the policy a read returns, written back). `PutBucketOwnershipControls`
+  accepts `BucketOwnerEnforced`. None of them changes anything.
+- **Other writes are refused.** Any other canned ACL, any `x-amz-grant-*` header, or a policy that grants anything
+  else (a group such as `AllUsers`, another account, an email address, a lesser permission, or nothing) is
+  `400 AccessControlListNotSupported`, as Amazon S3 answers on a bucket with ACLs disabled. `ObjectWriter` and
+  `BucketOwnerPreferred` ownership are `400 InvalidRequest`.
+- **ACL headers on writes.** `PutObject`, `CopyObject`, `CreateMultipartUpload`, and `CreateBucket` take
+  `x-amz-acl` and `x-amz-grant-*` under the same rule, and `CreateBucket` takes `x-amz-object-ownership` (only
+  `BucketOwnerEnforced`). The check runs before the operation, so a refused write stores nothing, starts no upload,
+  and creates no bucket. A canned ACL Amazon S3 does not define (`x-amz-acl: everyone`), or an ownership value it does
+  not define, is `400 InvalidArgument`. `UploadPart` takes no ACL in Amazon S3, and a node ignores one there as Amazon
+  S3 does.
+- **Malformed requests.** A policy body that does not parse, or has no `Owner/ID` or `AccessControlList`, is
+  `400 MalformedACLError`; an ownership body that does not parse, has no single rule, or names an undefined value is
+  `400 MalformedXML`. `PutBucketAcl` or `PutObjectAcl` with both an ACL header and a body is `400 UnexpectedContent`,
+  and with neither `400 MissingRequestBodyError`. `Content-MD5` is not required; when sent, it is
+  [checked](#content-md5).
+- **Missing things.** A missing bucket is `404 NoSuchBucket` and a missing key `404 NoSuchKey`, for reads and writes
+  alike. `GetObjectAcl` and `PutObjectAcl` take `versionId`: an unknown version is `404 NoSuchVersion`, a delete marker
+  `405 MethodNotAllowed`.
+- `DeleteBucketOwnershipControls` is not supported (`501 NotImplemented`): a PepperX bucket cannot be without it.
+
+Where this differs from Amazon S3: the owner ID in a policy body is not compared with the node's own, because through
+Warden the owner is the tenant ([Through Warden](#through-warden)), which a node does not know. The policy must still
+grant `FULL_CONTROL` to the owner it names and to nobody else.
+
+```bash
+aws --endpoint-url http://127.0.0.1:8001 s3api get-bucket-acl --bucket docs
+# { "Owner": { "DisplayName": "pepperx", "ID": "pepperx" },
+#   "Grants": [ { "Grantee": { "DisplayName": "pepperx", "ID": "pepperx", "Type": "CanonicalUser" }, "Permission": "FULL_CONTROL" } ] }
+aws --endpoint-url http://127.0.0.1:8001 s3api put-object --bucket docs --key a.txt --body a.txt --acl public-read
+# An error occurred (AccessControlListNotSupported) when calling the PutObject operation: The bucket does not allow ACLs ...
+```
+
 ---
 
 ## What is not implemented
@@ -743,8 +795,9 @@ aws --endpoint-url http://127.0.0.1:8001 s3api put-bucket-lifecycle-configuratio
 PepperX does not model:
 
 - **MFA delete.** Versioning is supported ([Versioning](#versioning)), but `MfaDelete` is not.
-- **ACLs and bucket policies.** There is no authentication to attach permissions to. An ACL that
-  cannot be enforced is worse than an absent one.
+- **ACLs and bucket policies.** An ACL that cannot be enforced is worse than an absent one, so a bucket reports
+  that its ACLs are disabled and refuses any ACL other than the owner's full control
+  ([ACLs and Object Ownership](#acls-and-object-ownership)). Bucket policies are not implemented.
 - **Object lock, retention, and legal hold.** No compliance mode. (PepperX backups are a REST
   feature; see [`BACKUPS.md`](BACKUPS.md).)
 - **Lifecycle rules beyond the [retention subset](#lifecycle-configuration), replication, inventory, analytics**
@@ -764,7 +817,7 @@ that PepperX does not, rather than a list of things PepperX cannot do.
 
 A node and Warden decide from the same allowlist of the subresources PepperX implements, per method and level
 (`PepperX.Core.S3.S3Operations`). Any other subresource, that is any query parameter that selects an S3 operation
-(`?cors`, `?policy`, `?acl`, and the rest of the table below), gets `501 Not Implemented` with this
+(`?cors`, `?policy`, `?website`, and the rest of the table below), gets `501 Not Implemented` with this
 body, and nothing runs: the request never falls back to the plain operation for its method and path. The
 `RequestId` and `HostId` vary:
 
@@ -777,13 +830,13 @@ The allowlist:
 | Level | Method | Subresources that select an operation |
 |---|---|---|
 | Service (`/`) | `GET` | None (`ListBuckets`) |
-| Bucket | `GET` | `?location`, `?tagging`, `?uploads`, `?versioning`, `?versions`, `?lifecycle`; none for `ListObjects`, and `list-type=2` for `ListObjectsV2` |
-| Bucket | `PUT` | `?tagging`, `?versioning`, `?lifecycle`; none for `CreateBucket` |
+| Bucket | `GET` | `?location`, `?tagging`, `?uploads`, `?versioning`, `?versions`, `?lifecycle`, `?acl`, `?ownershipControls`; none for `ListObjects`, and `list-type=2` for `ListObjectsV2` |
+| Bucket | `PUT` | `?tagging`, `?versioning`, `?lifecycle`, `?acl`, `?ownershipControls`; none for `CreateBucket` |
 | Bucket | `DELETE` | `?tagging`, `?lifecycle`; none for `DeleteBucket` |
 | Bucket | `POST` | `?delete` (`DeleteObjects`) |
 | Bucket | `HEAD` | None (`HeadBucket`) |
-| Object | `GET` | `?tagging`, `?uploadId` (`ListParts`); none for `GetObject` |
-| Object | `PUT` | `?tagging`, `?uploadId` with `partNumber` (`UploadPart`, `UploadPartCopy`); none for `PutObject` and `CopyObject` |
+| Object | `GET` | `?tagging`, `?uploadId` (`ListParts`), `?acl`; none for `GetObject` |
+| Object | `PUT` | `?tagging`, `?uploadId` with `partNumber` (`UploadPart`, `UploadPartCopy`), `?acl`; none for `PutObject` and `CopyObject` |
 | Object | `POST` | `?uploads` (`CreateMultipartUpload`), `?uploadId` (`CompleteMultipartUpload`) |
 | Object | `DELETE` | `?tagging`, `?uploadId` (`AbortMultipartUpload`); none for `DeleteObject` |
 | Object | `HEAD` | None (`HeadObject`) |
@@ -792,9 +845,10 @@ Everything else is refused, for example:
 
 | Subresource | Requests |
 |---|---|
-| `?acl` | Bucket and object ACLs (`GetBucketAcl`, `PutObjectAcl`, and the rest) |
+| `?acl` on `DELETE` or `HEAD` | No ACL operation uses them |
 | `?cors`, `?policy`, `?encryption`, `?replication`, `?object-lock` | Their `Get`, `Put`, and `Delete` operations: `DELETE /{bucket}?cors` does not delete an empty bucket, and `PUT /{bucket}?cors` does not create one |
-| `?website`, `?logging`, `?notification`, `?requestPayment`, `?publicAccessBlock`, `?ownershipControls`, `?accelerate`, `?analytics`, `?inventory`, `?metrics`, `?intelligent-tiering` | The bucket configuration operations |
+| `?website`, `?logging`, `?notification`, `?requestPayment`, `?publicAccessBlock`, `?accelerate`, `?analytics`, `?inventory`, `?metrics`, `?intelligent-tiering` | The bucket configuration operations |
+| `DELETE ?ownershipControls` | `DeleteBucketOwnershipControls` |
 | `?retention`, `?legal-hold` | `GetObjectRetention`, `PutObjectRetention`, `GetObjectLegalHold`, `PutObjectLegalHold` |
 | `?select`, `?restore`, `?torrent`, `?attributes` | `SelectObjectContent`, `RestoreObject`, `GetObjectTorrent`, `GetObjectAttributes` |
 
@@ -804,7 +858,8 @@ refusal (`?CORS` is refused), while only the exact spelling selects a supported 
 no operation (`prefix`, `max-keys`, `x-id`, `response-content-type`, the presigned `X-Amz-*` parameters) are not
 affected.
 
-**`versionId`.** `GetObject`, `HeadObject`, `DeleteObject`, and the object tagging operations take `versionId`, and
+**`versionId`.** `GetObject`, `HeadObject`, `DeleteObject`, the object tagging operations, `GetObjectAcl`, and
+`PutObjectAcl` take `versionId`, and
 `CopyObject` and `UploadPartCopy` take it in `x-amz-copy-source` ([Versioning](#versioning)). On any other object
 request (`PutObject`, the multipart operations) a `versionId` is refused with `501 NotImplemented`, so it is never
 ignored.
@@ -908,7 +963,7 @@ Errors are returned as S3 XML with the conventional codes, so S3 clients handle 
 | `ListObjectsV2` with a malformed `continuation-token` | `InvalidArgument` | 400 |
 | A `versionId` (on an object or in a copy source) that names no version | `NoSuchVersion` | 404 |
 | An empty `versionId` | `InvalidArgument` | 400 |
-| `GetObject`, `HeadObject`, or object tagging with a delete marker's version ID | `MethodNotAllowed` | 405 |
+| `GetObject`, `HeadObject`, object tagging, or an object ACL with a delete marker's version ID | `MethodNotAllowed` | 405 |
 | `CopyObject` or `UploadPartCopy` from a delete marker's version ID | `InvalidRequest` | 400 |
 | `PutBucketVersioning` back to unversioned, or without `Enabled` or `Suspended` | `IllegalVersioningConfigurationException` | 400 |
 | `PutBucketVersioning` with `MfaDelete` `Enabled` or `x-amz-mfa` | `NotImplemented` | 501 |
@@ -917,6 +972,13 @@ Errors are returned as S3 XML with the conventional codes, so S3 clients handle 
 | A lifecycle rule outside the [subset](#lifecycle-configuration) (filter, transition, `Expiration` by days or date, `Disabled`) | `NotImplemented` | 501 |
 | A versioning or lifecycle configuration that does not parse | `MalformedXML` | 400 |
 | `CopyObject` of a type RESP `COPY` refuses, or new tags for a structured copy | `NotImplemented` | 501 |
+| An ACL other than the owner's full control: a canned ACL other than `private` or `bucket-owner-full-control`, any `x-amz-grant-*`, or a policy granting anything else ([ACLs and Object Ownership](#acls-and-object-ownership)) | `AccessControlListNotSupported` | 400 |
+| A canned ACL, or an `x-amz-object-ownership`, that Amazon S3 does not define | `InvalidArgument` | 400 |
+| Object Ownership other than `BucketOwnerEnforced` (`PutBucketOwnershipControls`, `x-amz-object-ownership` on `CreateBucket`) | `InvalidRequest` | 400 |
+| An ACL policy body that does not parse, or lacks `Owner/ID` or `AccessControlList` | `MalformedACLError` | 400 |
+| An ownership controls body that does not parse, has no single rule, or names an undefined value | `MalformedXML` | 400 |
+| `PutBucketAcl` or `PutObjectAcl` with both an ACL header and a body | `UnexpectedContent` | 400 |
+| `PutBucketAcl`, `PutObjectAcl`, or `PutBucketOwnershipControls` with nothing to set | `MissingRequestBodyError` | 400 |
 | A subresource PepperX does not implement, or a `versionId` on an operation that takes none ([list](#how-a-node-answers-them)) | `NotImplemented` | 501 |
 | A header asking for encryption (KMS, SSE-C, or `AES256` without `S3.AttestEncryptionAtRest`), object lock, or a website redirect ([list](#headers-pepperx-refuses)) | `NotImplemented` | 501 |
 | `x-amz-server-side-encryption` with a value that is not an encryption method | `InvalidArgument` | 400 |
@@ -978,15 +1040,22 @@ Buckets are per tenant. Tenants A and B can each own a bucket named `images`; Wa
 own backend container and rewrites the name in the path, in `x-amz-copy-source`, and in responses
 (`ListObjects`, multipart results, error bodies, and `Location`), so a client never sees the backend name.
 `ListBuckets` is answered by Warden and lists only the tenant's buckets that the caller may read.
+
+The owner is the tenant. Every response that carries an owner (`ListBuckets`, the ACLs, `ListObjects`,
+`ListObjectVersions`, `ListParts`, and `ListMultipartUploads`, in `Owner`, `Initiator`, and `Grantee`) names the
+tenant GUID as the `ID` and the tenant name as the `DisplayName`, never the node's `pepperx`. A policy read through
+Warden can therefore be written back with `PutBucketAcl` or `PutObjectAcl`; the node accepts it because it grants
+`FULL_CONTROL` to the owner it names and nobody else ([ACLs and Object Ownership](#acls-and-object-ownership)).
 `CreateBucket` and `DeleteBucket` also update Warden's record of the tenant's buckets.
 
 Each operation is authorized against the caller's roles: object reads (`GetObject`, `HeadObject`,
 `ListObjects`, `ListObjectsV2`, `GetObjectTagging`, `ListParts`, `ListMultipartUploads`) need `Object:Read` on
 the bucket; object writes (`PutObject`, `CopyObject`, `PutObjectTagging`, `DeleteObjectTagging`, and the
 multipart writes) need `Object:Update`; `DeleteObject` and `DeleteObjects` need `Object:Delete`; `HeadBucket`,
-`GetBucketLocation`, and `GetBucketTagging` need `Container:Read`; `PutBucketTagging` and
-`DeleteBucketTagging` need `Container:Update`; and `CreateBucket` and `DeleteBucket` need `Container:Create`
-and `Container:Delete`. `CopyObject` and `UploadPartCopy` also need `Object:Read` on the source bucket. A
+`GetBucketLocation`, `GetBucketTagging`, `GetBucketAcl`, and `GetBucketOwnershipControls` need `Container:Read`;
+`PutBucketTagging`, `DeleteBucketTagging`, `PutBucketAcl`, and `PutBucketOwnershipControls` need
+`Container:Update`; `GetObjectAcl` needs `Object:Read` and `PutObjectAcl` `Object:Update`; and `CreateBucket` and
+`DeleteBucket` need `Container:Create` and `Container:Delete`. `CopyObject` and `UploadPartCopy` also need `Object:Read` on the source bucket. A
 denied request gets `403 AccessDenied` and an audit record. A bucket the tenant does not have gets
 `404 NoSuchBucket`, whether or not another tenant uses the name (a caller whose roles do not allow the
 operation at all gets `403 AccessDenied` first).
@@ -1018,7 +1087,7 @@ answer the same requests with `501 NotImplemented`:
 | Malformed or too long presigned parameters | `AuthorizationQueryParametersError` | 400 |
 | Signing time more than 15 minutes off | `RequestTimeTooSkewed` | 403 |
 | Expired presigned URL, an unsigned `x-amz-*` header, failed authentication, denied operation | `AccessDenied` | 403 |
-| An operation PepperX does not implement (a subresource such as `?acl`, `?policy`, or `?cors`; a `versionId` on an operation that takes none; `ListObjects` with a `list-type` other than `2`; a method with no S3 operation): answered by Warden after authentication, audited, never forwarded | `NotImplemented` | 501 |
+| An operation PepperX does not implement (a subresource such as `?policy`, `?cors`, or `?website`; a `versionId` on an operation that takes none; `ListObjects` with a `list-type` other than `2`; a method with no S3 operation): answered by Warden after authentication, audited, never forwarded | `NotImplemented` | 501 |
 | A [header PepperX refuses](#headers-pepperx-refuses) (except `AES256`, which the node decides): answered by Warden after authentication, audited, never forwarded | `NotImplemented`, `InvalidStorageClass`, `InvalidArgument` | 501, 400 |
 | `x-amz-expected-bucket-owner` or `x-amz-source-expected-bucket-owner` other than the tenant GUID | `AccessDenied` | 403 |
 | A `CopyObject` or `UploadPartCopy` whose `x-amz-copy-source` does not parse, or names an access point | `AccessDenied` | 403 |
