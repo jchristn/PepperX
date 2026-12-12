@@ -280,6 +280,12 @@ Warden. A streaming body:
 
 Nothing refused is stored. The signatures on individual chunks and on the trailer are not verified (S19).
 
+A body may also be sent with HTTP `Transfer-Encoding: chunked` and no `Content-Length`, in any of these modes: the
+AWS SDK for JavaScript v3 sends a stream `Body` as `aws-chunked` with a CRC32 trailer inside HTTP chunking. The node
+removes the HTTP chunking first, then decodes the `aws-chunked` body, and stores only the payload. An HTTP chunked
+body that ends before its zero-length chunk is `400 IncompleteBody`. (S3Server 8.1.2 closes the connection of a
+chunked request before it sends an error; the S3 listener works around it, so such a request gets its error.)
+
 `PutObject` replies with an `ETag` header: the quoted MD5 hex of the stored bytes, the same value
 `HeadObject`, `GetObject`, and `ListObjects` report afterwards, so SDKs that check the ETag against
 their own MD5 of the upload (and tools such as `rclone` and `s3cmd`) accept it. A `PutObject` with the
@@ -727,6 +733,7 @@ Errors are returned as S3 XML with the conventional codes, so S3 clients handle 
 | An `aws-chunked` body that ends before its terminal zero-length chunk (nothing is stored) | `IncompleteBody` | 400 |
 | An `aws-chunked` body with broken framing: a chunk size that is not hexadecimal, or a chunk not followed by CRLF (nothing is stored) | `InvalidArgument` | 400 |
 | An `aws-chunked` body that decodes to a length other than `x-amz-decoded-content-length` (nothing is stored) | `IncompleteBody` | 400 |
+| A body sent with `Transfer-Encoding: chunked` that ends before its zero-length chunk (nothing is stored) | `IncompleteBody` | 400 |
 | `x-amz-decoded-content-length` that is not a non-negative integer, a trailer line that is not a `name:value` field, a repeated trailer field, or more than 16 trailer fields | `InvalidArgument` | 400 |
 | `x-amz-content-sha256` names a `STREAMING-` mode Amazon S3 does not define | `InvalidArgument` | 400 |
 | Signature Version 4A streaming (`STREAMING-AWS4-ECDSA-P256-SHA256-PAYLOAD`, `-TRAILER`) | `NotImplemented` | 501 |

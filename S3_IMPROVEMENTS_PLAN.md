@@ -93,7 +93,7 @@ it. An item that does not touch a surface says so in its Log ("Dashboard: no cha
 | S02 | Streaming `GetObject` | L1 | Not started |
 | S03 | Idempotent `DeleteObject` | S01 | Not started |
 | S04 | `ListBuckets` paging and prefix | L2 | Not started |
-| S05 | Current SDK upload modes (trailers, unsigned streaming) | S00 | In progress (boto3 and JS v3 runs wait for S01.3 or S26) |
+| S05 | Current SDK upload modes (trailers, unsigned streaming) | S00 | Done |
 | S06 | Per-object storage model: user metadata, content headers, checksums, part layout | | Done |
 | S07 | The new fields over REST, WebSockets, and MCP | S06 | Not started |
 | S08 | S3 user metadata, content headers, and `response-*` overrides | S06 | Not started |
@@ -507,7 +507,7 @@ Log:
 
 ### S05. Current SDK upload modes
 
-Status: In progress (boto3 and JS v3 runs wait for S01.3 or S26) · Depends on: S00
+Status: Done · Depends on: S00
 
 Current AWS SDKs (boto3 1.36 and later, the JavaScript v3 SDK since early 2025, AWSSDK.S3 v4) send CRC checksums by
 default, as trailers over `aws-chunked` bodies.
@@ -520,9 +520,10 @@ default, as trailers over `aws-chunked` bodies.
       (Claude, 2026-12-12)
 - [x] S05.3 Strip `aws-chunked` from the stored `Content-Encoding` (S06, S08), as Amazon S3 does. (Claude, 2026-12-12;
       nothing stores `Content-Encoding` yet, so this is the shared rule S08 applies, see the Log)
-- [ ] S05.4 Tests with each mode, with `AllowAnonymous` `true` and `false`, over HTTP and through Warden over TLS, with
-      boto3, JS v3, and AWSSDK.S3 at their defaults (S01.3). AWSSDK.S3 and the AWS CLI done (Claude, 2026-12-12);
-      boto3 and JS v3 wait for the S01.3 or S26 harness.
+- [x] S05.4 Tests with each mode, with `AllowAnonymous` `true` and `false`, over HTTP and through Warden over TLS, with
+      boto3, JS v3, and AWSSDK.S3 at their defaults (S01.3). (Claude, 2026-12-12)
+- [x] S05.5 (added from S01's baseline finding 2) Decode a body sent with HTTP `Transfer-Encoding: chunked` (the JS v3
+      SDK's stream `Body`), plain or with `aws-chunked` inside, and answer errors on such requests. (Claude, 2026-12-12)
 
 Acceptance criteria: uploads from the three current SDKs with default settings store byte-identical objects in every
 mode and every authentication setting.
@@ -600,9 +601,50 @@ Log:
 - Results: `S3Core`, `S3Protocol`, `S3ProtocolMemory`, `S3Multipart`, `S3MultipartMemory`, `S3Versioning`,
   `S3VersioningMemory`, `VersionId` (132 of 132); `WardenS3`, `WardenS3EndToEnd`, `WardenSigningVectors`,
   `WardenVersioning` on SQLite (17 of 17) and on PostgreSQL (17 of 17); `ExternalClient` and `ExternalClientMemory`
-  (RESULT_EXT). The solution builds with 0 warnings apart from the existing NU1903 advisories.
+  were rerun after the S01 merge (next entry). The solution builds with 0 warnings apart from the existing NU1903 advisories.
 - Surfaces: REST, WebSockets, MCP, storage, dashboards, SDKs, analytics, Postman: no change (no new field or
   operation; the S3 folder's requests do not use streaming bodies). CHANGELOG: one `Fixed` entry.
+- 2026-12-12 (after merging S01): S01's baseline findings in S05's scope.
+  - **Finding 1, HTTP `Transfer-Encoding: chunked` bodies (now S05.5).** Two causes, both handled in PepperX; no
+    S3Server change needed, two L-items proposed. (a) Watson 8 (PepperX pins 8.0.0; S3Server 8.1.2 itself wants
+    7.2.2) hands a chunked request's `Request.Data` over as the raw connection stream, framing included and with no
+    end, and decodes only through `Request.ReadChunk`/`DataAsBytes`. `RequestPayload` read `Data`, so it stored the
+    framing and never saw the end of the body (the client timed out). Fix: `HttpChunkedRequestStream`
+    (`src/PepperX.Server/Api/S3/`) reads through `ReadChunk` and ends at the zero-length chunk; `RequestPayload` uses
+    it whenever `Transfer-Encoding` says `chunked` (S3Server also sets `Request.ChunkedTransfer` for any `STREAMING-`
+    `x-amz-content-sha256`, so the header is what is checked), then applies `AwsChunkedStream` on top for a
+    streaming mode. A chunked body that ends early is `RequestBodyTruncatedException`, `400 IncompleteBody`.
+    (b) Any error on a chunked request got no response at all: S3Server 8.1.2's `RequestHandler` disposes the
+    `S3Context` (which disposes `Request.Data`, here the connection stream) before its `catch` sends a callback's
+    error. Fix: `PreRequestAsync`, now installed whatever `AllowAnonymous` is, puts a `ConnectionBodyStream` (reads
+    pass through, disposal ignored) in front of a chunked request's `Data`. Proposed L-items: S3Server should send
+    the error before disposing the context (or not dispose `Request.Data`, which the webserver owns), and could
+    expose the de-chunked body as a stream; with both, `ConnectionBodyStream` and `HttpChunkedRequestStream` can go.
+    `S3Protocol.BaselineS05ChunkedTransferEncoding` (Durable and Memory) is flipped to assert: plain chunked and
+    `aws-chunked` inside chunked store exactly the payload with the MD5 ETag, an `aws-chunked` body cut short inside
+    complete HTTP chunking is `400 IncompleteBody`, a chunked PutObject to a missing bucket gets `404 NoSuchBucket`,
+    and a signed chunked `STREAMING-UNSIGNED-PAYLOAD-TRAILER` upload works on an authenticated node.
+    `tests/aws-sdk-js/s3_conformance.mjs`'s S05 GAP check is flipped to a PASS check (a stream `Body` of 100003
+    bytes stores exactly those bytes).
+  - **Finding 2** (`STREAMING-UNSIGNED-PAYLOAD-TRAILER` is `403` with authentication on) is what
+    `S3UnsignedTrailerAuthenticator` above fixes; `S3Protocol.BaselineS05UnsignedPayloadTrailer` is flipped to
+    assert it is stored on an authenticated node too.
+  - **Finding 3** (boto3 and the JS SDK send header checksums over plain HTTP; boto3 needs a seekable body there, so
+    no setting forces a trailer). New `tests/boto3/s3_trailers.py` and `tests/aws-sdk-js/s3_trailers.mjs` upload
+    single-part and multipart, read back byte for byte, and with `--expect-trailer` require a trailer mode. New
+    `WardenS3EndToEnd.UploadModesSdks` runs both over Warden's TLS listener (CA via `AWS_CA_BUNDLE` and
+    `NODE_EXTRA_CA_CERTS`): both send `STREAMING-UNSIGNED-PAYLOAD-TRAILER` there, to an authenticated tenant. The JS
+    SDK's stream `Body` sends a trailer over plain HTTP too. `InteropPackages.AwsSdkJsAsync` now copies every
+    `.mjs` script.
+  - Also run by hand against a local node with `AllowAnonymous` false: `s3_conformance.mjs` (22 of 22) and
+    `s3_conformance.py` (25 of 25); `T-EXT-64` and `T-EXT-65` run them against the anonymous ExternalClient node.
+  - Results after the merge, on a private PostgreSQL 17 (the shared one on 5433 was out of connections):
+    `S3Core`, `S3Protocol`, `S3ProtocolMemory`, `S3Multipart`, `S3MultipartMemory`, `S3Versioning`,
+    `S3VersioningMemory`, `VersionId`, `WardenS3`, `WardenS3EndToEnd`, `WardenSigningVectors`, `WardenVersioning`
+    (188 passed, 2 skipped, 0 failed); the four Warden suites on PostgreSQL (18 of 18); `ExternalClient` and
+    `ExternalClientMemory` 136 of 138: every S3 case passes (T-EXT-64 to T-EXT-69 included); T-EXT-28 and T-EXT-32
+    (`redis-cli --pipe` and `redis-benchmark` in Docker against the RESP listener, which S05 does not touch) time out,
+    and still did when rerun alone, on a host shared with several other test runs. 0 build warnings apart from NU1903.
 
 ## Phase 2: Object metadata
 

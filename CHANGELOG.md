@@ -33,6 +33,12 @@ All notable changes to PepperX are documented here. The format follows
   `400 IncompleteBody` and nothing is stored; the trailer after the last chunk is read and checked for form; Signature
   Version 4A streaming is refused with `501 NotImplemented` and an unknown `STREAMING-` mode with
   `400 InvalidArgument`.
+- S3: a body sent with HTTP `Transfer-Encoding: chunked` and no `Content-Length` (how the AWS SDK for JavaScript v3
+  sends a stream `Body`, as `aws-chunked` with a CRC32 trailer inside) was not decoded: the node never answered, and
+  the object was stored with the chunk framing as its bytes. The HTTP chunking is now removed before any `aws-chunked`
+  decoding, so exactly the payload is stored, and an HTTP chunked body that ends before its last chunk is
+  `400 IncompleteBody`. An error on such a request (for example `404 NoSuchBucket`) now reaches the client; the
+  connection used to close without a response.
 - Durable mode: a noncurrent structured version promoted to current (by deleting the current version) now releases
   the snapshot file it shared with the version it was copied from as soon as its own snapshot is written. The shared
   file was kept until the promoted version was itself removed; it is now reclaimed at once when nothing else (another
