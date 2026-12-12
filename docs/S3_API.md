@@ -116,8 +116,11 @@ What `false` does not do:
 
 A Signature Version 4 request whose payload is signed (rather than streamed or `UNSIGNED-PAYLOAD`) is read into
 memory whole before the node checks its signature, so a very large single `PutObject` signed that way needs that
-much memory. The SDKs send large uploads in the streaming form (`STREAMING-AWS4-HMAC-SHA256-PAYLOAD`), which is
-not held in memory: its seed signature in the `Authorization` header is checked, its per-chunk signatures are not.
+much memory. The SDKs send uploads in one of the [streaming forms](#upload-modes) (`STREAMING-...`), which are
+not held in memory: the seed signature in the `Authorization` header is checked; per-chunk and trailer signatures
+are not. That includes `STREAMING-UNSIGNED-PAYLOAD-TRAILER`, what `aws s3 cp` sends at its defaults even over HTTP:
+S3Server cannot check that mode's signature itself, so the node checks it, with the same Signature Version 4 code
+Warden uses, before S3Server sees the request.
 
 ---
 
@@ -242,9 +245,46 @@ await client.PutBucketAsync("telemetry");
 | `DeleteObjects` | Batch delete, with or without a `VersionId` per entry |
 | `GetObjectTagging` / `PutObjectTagging` / `DeleteObjectTagging` | Object tags; support `versionId` |
 
-`PutObject` accepts the AWS streaming-signature body format (`STREAMING-AWS4-HMAC-SHA256-PAYLOAD`),
-which the SDKs use by default for uploads. The chunk framing is decoded before the payload is stored,
-so an object uploaded by an SDK is byte-identical to the same object uploaded by `curl` over REST.
+`PutObject` and `UploadPart` accept every upload mode current SDKs use at their defaults (see
+[Upload modes](#upload-modes)). The chunk framing is decoded before the payload is stored, so an object uploaded
+by an SDK is byte-identical to the same object uploaded by `curl` over REST.
+
+### Upload modes
+
+A client says how it sends a body with `x-amz-content-sha256`. Current SDKs (AWSSDK.S3 v4, boto3 1.36 and later,
+the AWS SDK for JavaScript v3, the AWS CLI v2) add a CRC checksum to every upload by default: in an
+`x-amz-checksum-*` header for a body sent whole, or in a trailer after an `aws-chunked` body.
+
+| `x-amz-content-sha256` | Body | Sent by (defaults) | What the node does |
+|---|---|---|---|
+| absent, or a SHA-256 hex digest | As is; its hash is in the signature | `aws s3api put-object` | Stores it. With `S3.AllowAnonymous` false, S3Server reads it whole to check the hash |
+| `UNSIGNED-PAYLOAD` | As is, not signed | Presigned URLs | Streams and stores it |
+| `STREAMING-AWS4-HMAC-SHA256-PAYLOAD` | `aws-chunked`, signed chunks | AWSSDK.S3 with checksums off | Decodes while streaming |
+| `STREAMING-AWS4-HMAC-SHA256-PAYLOAD-TRAILER` | `aws-chunked`, signed chunks, signed trailer | AWSSDK.S3 v4 (HTTP and HTTPS) | Decodes while streaming; reads the trailer |
+| `STREAMING-UNSIGNED-PAYLOAD-TRAILER` | `aws-chunked`, unsigned chunks, trailer | `aws s3 cp` (HTTP and HTTPS), boto3 and the JavaScript SDK over HTTPS, AWSSDK.S3 with `DisablePayloadSigning` | Decodes while streaming; reads the trailer |
+| `STREAMING-AWS4-ECDSA-P256-SHA256-PAYLOAD`, `-TRAILER` | Signature Version 4A | Multi-Region Access Point clients | Refused: `501 NotImplemented` |
+| Any other `STREAMING-` value | | | Refused: `400 InvalidArgument` |
+
+Every streaming mode works with `S3.AllowAnonymous` true and false, on `PutObject` and `UploadPart`, and through
+Warden. A streaming body:
+
+- must decode to the length in `x-amz-decoded-content-length` when that header is sent (every SDK sends it);
+  a body that decodes to more or fewer bytes is refused with `400 IncompleteBody`, and a value that is not a
+  non-negative integer with `400 InvalidArgument`;
+- may end with a trailer (`name:value` lines after the zero-length chunk, named by `x-amz-trailer`). PepperX reads it
+  and does not yet verify the checksum it carries (S10 in `S3_IMPROVEMENTS_PLAN.md`); a trailer line that is not a
+  `name:value` field, a repeated field, or more than 16 fields is `400 InvalidArgument`;
+- is stored decoded: `aws-chunked` is a transfer framing, not a property of the object, and Amazon S3 removes it from
+  the stored `Content-Encoding`. PepperX stores no `Content-Encoding` today (S08 adds content headers, with
+  `aws-chunked` removed).
+
+Nothing refused is stored. The signatures on individual chunks and on the trailer are not verified (S19).
+
+A body may also be sent with HTTP `Transfer-Encoding: chunked` and no `Content-Length`, in any of these modes: the
+AWS SDK for JavaScript v3 sends a stream `Body` as `aws-chunked` with a CRC32 trailer inside HTTP chunking. The node
+removes the HTTP chunking first, then decodes the `aws-chunked` body, and stores only the payload. An HTTP chunked
+body that ends before its zero-length chunk is `400 IncompleteBody`. (S3Server 8.1.2 closes the connection of a
+chunked request before it sends an error; the S3 listener works around it, so such a request gets its error.)
 
 `PutObject` replies with an `ETag` header: the quoted MD5 hex of the stored bytes, the same value
 `HeadObject`, `GetObject`, and `ListObjects` report afterwards, so SDKs that check the ETag against
@@ -721,6 +761,11 @@ Errors are returned as S3 XML with the conventional codes, so S3 clients handle 
 | An `aws-chunked` body with broken framing: a chunk size that is not hexadecimal, or a chunk not followed by CRLF (nothing is stored) | `InvalidArgument` | 400 |
 | A `Content-MD5` that is not the base64 encoding of 16 bytes (nothing is read or changed) | `InvalidDigest` | 400 |
 | A `Content-MD5` that does not match the body (nothing is stored or changed; see [Content-MD5](#content-md5)) | `BadDigest` | 400 |
+| An `aws-chunked` body that decodes to a length other than `x-amz-decoded-content-length` (nothing is stored) | `IncompleteBody` | 400 |
+| A body sent with `Transfer-Encoding: chunked` that ends before its zero-length chunk (nothing is stored) | `IncompleteBody` | 400 |
+| `x-amz-decoded-content-length` that is not a non-negative integer, a trailer line that is not a `name:value` field, a repeated trailer field, or more than 16 trailer fields | `InvalidArgument` | 400 |
+| `x-amz-content-sha256` names a `STREAMING-` mode Amazon S3 does not define | `InvalidArgument` | 400 |
+| Signature Version 4A streaming (`STREAMING-AWS4-ECDSA-P256-SHA256-PAYLOAD`, `-TRAILER`) | `NotImplemented` | 501 |
 | Memory mode: the write needs more memory than `Storage.Memory.MaxMemoryBytes` allows and nothing can be evicted | `SlowDown` | 503 |
 | Range outside the object or envelope | `InvalidRange` | 416 |
 | Unknown/expired multipart upload | `NoSuchUpload` | 404 |
@@ -776,8 +821,11 @@ listeners can also terminate TLS ([`WARDEN.md`](WARDEN.md#listener-tls)), which 
   `403 RequestTimeTooSkewed`. Presigned URLs are valid from their `X-Amz-Date` (less the same skew) until
   `X-Amz-Expires` seconds later, at most 7 days; after that they get `403 AccessDenied` ("Request has
   expired").
-- **Streaming uploads** (`STREAMING-AWS4-HMAC-SHA256-PAYLOAD`, what the SDKs send by default) are checked by
-  their seed signature. The per-chunk signatures are not verified. Every `x-amz-*` header must be
+- **Streaming uploads** (the three `STREAMING-` [upload modes](#upload-modes), what the SDKs send by default)
+  are checked by their seed signature and forwarded unchanged; the node decodes them. The per-chunk and trailer
+  signatures are not verified. Warden refuses a Signature Version 4A payload hash
+  (`STREAMING-AWS4-ECDSA-P256-SHA256-PAYLOAD`) or any other unknown value at authentication with
+  `400 InvalidArgument`, where a node without Warden answers `501 NotImplemented`. Every `x-amz-*` header must be
   signed (`403 AccessDenied` otherwise), and `x-amz-content-sha256` is required on a header-signed request
   (`400 InvalidRequest` when missing, `400 XAmzContentSHA256Mismatch` when it does not match the body).
 - **A `Content-Type` a proxy dropped.** Switchboard before 7.2.2 forwards a request without a body without the

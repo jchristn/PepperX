@@ -1,8 +1,10 @@
 namespace PepperX.Core.S3
 {
     using System;
+    using System.Collections.Generic;
     using System.Globalization;
     using System.IO;
+    using System.Runtime.ExceptionServices;
     using System.Text;
     using System.Threading;
     using System.Threading.Tasks;
@@ -12,20 +14,39 @@ namespace PepperX.Core.S3
     /// Decodes an AWS streaming-signature body (<c>Content-Encoding: aws-chunked</c>,
     /// <c>x-amz-content-sha256: STREAMING-...</c>) into the underlying object payload, for the node and Warden alike.
     /// Each chunk is framed as <c>hexSize[;chunk-signature=...]CRLF &lt;data&gt; CRLF</c>, terminated by a
-    /// zero-length chunk and an optional trailer. This stream yields only the <c>&lt;data&gt;</c> bytes; the trailer is
-    /// left unread. Chunk signatures are not verified. A body that ends before the terminal chunk throws
-    /// <see cref="AwsChunkedTruncatedException"/>, and broken framing throws <see cref="AwsChunkedFormatException"/>, so
-    /// a truncated upload is never mistaken for a complete one. Does not dispose the source. Forward-only and not
-    /// thread-safe.
+    /// zero-length chunk and an optional trailer (<c>name:value CRLF</c> lines, then an empty line), as sent with
+    /// <c>STREAMING-AWS4-HMAC-SHA256-PAYLOAD-TRAILER</c> and <c>STREAMING-UNSIGNED-PAYLOAD-TRAILER</c>
+    /// (<see cref="S3PayloadMode"/>). This stream yields only the <c>&lt;data&gt;</c> bytes. Before the read that returns
+    /// 0 it has read the trailer into <see cref="Trailers"/> and <see cref="TrailerSignature"/>, checked the decoded
+    /// length against <c>x-amz-decoded-content-length</c> when one was given, and run <see cref="Completing"/>; any of
+    /// them failing throws from that read, so the upload is refused before it is committed. Chunk and trailer signatures
+    /// are not verified (S19). A body that ends before the terminal chunk throws
+    /// <see cref="AwsChunkedTruncatedException"/>, a decoded length other than the declared one throws
+    /// <see cref="AwsChunkedLengthMismatchException"/>, and broken framing throws
+    /// <see cref="AwsChunkedFormatException"/>, so a truncated upload is never mistaken for a complete one. A body that
+    /// ends right after the terminal chunk, or after its last trailer field, without the final empty line, is accepted.
+    /// Does not dispose the source. Forward-only and not thread-safe.
     /// </summary>
     public sealed class AwsChunkedStream : Stream
     {
         #region Public-Members
 
         /// <summary>
-        /// Longest chunk header line accepted, in bytes, excluding the CRLF. A signed chunk header is under 100 bytes.
+        /// Longest chunk header or trailer line accepted, in bytes, excluding the CRLF. A signed chunk header is under
+        /// 100 bytes.
         /// </summary>
         public const int MaxChunkHeaderLength = 4096;
+
+        /// <summary>
+        /// Most trailer fields accepted after the terminal chunk. SDKs send one checksum and, when signed, its signature.
+        /// </summary>
+        public const int MaxTrailerFields = 16;
+
+        /// <summary>
+        /// The trailer field that carries the trailer's signature (signed trailer mode); kept out of
+        /// <see cref="Trailers"/> and exposed as <see cref="TrailerSignature"/>.
+        /// </summary>
+        public const string TrailerSignatureName = "x-amz-trailer-signature";
 
         /// <summary>Always true.</summary>
         public override bool CanRead => true;
@@ -46,6 +67,41 @@ namespace PepperX.Core.S3
             set { throw new NotSupportedException(); }
         }
 
+        /// <summary>
+        /// The decoded length the body must have (<c>x-amz-decoded-content-length</c>), or null to accept any.
+        /// </summary>
+        public long? ExpectedDecodedLength { get; }
+
+        /// <summary>
+        /// Payload bytes yielded so far.
+        /// </summary>
+        public long DecodedLength { get; private set; } = 0;
+
+        /// <summary>
+        /// True once the terminal chunk and the trailer were read and every check passed.
+        /// </summary>
+        public bool IsComplete { get; private set; } = false;
+
+        /// <summary>
+        /// The trailer fields after the terminal chunk, by lowercase name (for example <c>x-amz-checksum-crc32</c>),
+        /// without <see cref="TrailerSignatureName"/>. Empty until the end of the payload is read, and when the body
+        /// has no trailer.
+        /// </summary>
+        public IReadOnlyDictionary<string, string> Trailers => _Trailers;
+
+        /// <summary>
+        /// The trailer's signature (<c>x-amz-trailer-signature</c>), or null when the trailer is unsigned or absent. Not
+        /// verified here (S19).
+        /// </summary>
+        public string? TrailerSignature { get; private set; } = null;
+
+        /// <summary>
+        /// Called once, after the trailer is read and the decoded length checked, before the read that returns 0. An
+        /// exception it throws is thrown from that read (and every later one), so a check of the trailer (a checksum,
+        /// S10) refuses the upload before it is committed. Null for none.
+        /// </summary>
+        public Func<AwsChunkedStream, CancellationToken, Task>? Completing { get; set; } = null;
+
         #endregion
 
         #region Private-Members
@@ -54,8 +110,10 @@ namespace PepperX.Core.S3
 
         private readonly Stream _Source;
         private readonly byte[] _One = new byte[1];
+        private readonly Dictionary<string, string> _Trailers = new Dictionary<string, string>(StringComparer.Ordinal);
         private long _ChunkRemaining;
         private bool _Finished;
+        private ExceptionDispatchInfo? _Fault;
 
         #endregion
 
@@ -67,8 +125,23 @@ namespace PepperX.Core.S3
         /// <param name="source">The framed request body stream. Not disposed by this stream.</param>
         /// <exception cref="ArgumentNullException"><paramref name="source"/> is null.</exception>
         public AwsChunkedStream(Stream source)
+            : this(source, null)
+        {
+        }
+
+        /// <summary>
+        /// Instantiate the decoder over a framed source stream, checking the decoded length.
+        /// </summary>
+        /// <param name="source">The framed request body stream. Not disposed by this stream.</param>
+        /// <param name="expectedDecodedLength">The decoded length the body must have
+        /// (<c>x-amz-decoded-content-length</c>), or null to accept any.</param>
+        /// <exception cref="ArgumentNullException"><paramref name="source"/> is null.</exception>
+        /// <exception cref="ArgumentOutOfRangeException"><paramref name="expectedDecodedLength"/> is negative.</exception>
+        public AwsChunkedStream(Stream source, long? expectedDecodedLength)
         {
             _Source = source ?? throw new ArgumentNullException(nameof(source));
+            if (expectedDecodedLength != null && expectedDecodedLength.Value < 0) throw new ArgumentOutOfRangeException(nameof(expectedDecodedLength));
+            ExpectedDecodedLength = expectedDecodedLength;
         }
 
         #endregion
@@ -96,15 +169,37 @@ namespace PepperX.Core.S3
         }
 
         /// <summary>
+        /// A <c>Content-Encoding</c> without <c>aws-chunked</c>, as Amazon S3 stores it: the framing is removed before
+        /// the object is stored, so the coding must not be stored or returned with it. <c>aws-chunked, gzip</c> becomes
+        /// <c>gzip</c>.
+        /// </summary>
+        /// <param name="contentEncoding">The request's <c>Content-Encoding</c>, or null.</param>
+        /// <returns>The remaining codings, comma-separated, or null when none remain.</returns>
+        public static string? WithoutAwsChunked(string? contentEncoding)
+        {
+            if (String.IsNullOrEmpty(contentEncoding)) return null;
+            List<string> kept = new List<string>();
+            foreach (string part in contentEncoding.Split(','))
+            {
+                string coding = part.Trim();
+                if (coding.Length == 0 || String.Equals(coding, "aws-chunked", StringComparison.OrdinalIgnoreCase)) continue;
+                kept.Add(coding);
+            }
+
+            return kept.Count == 0 ? null : String.Join(",", kept);
+        }
+
+        /// <summary>
         /// Read decoded payload bytes.
         /// </summary>
         /// <param name="buffer">Destination buffer.</param>
         /// <param name="offset">Offset into the buffer.</param>
         /// <param name="count">Maximum bytes to read.</param>
-        /// <returns>Bytes read, or zero after the terminal chunk.</returns>
+        /// <returns>Bytes read, or zero after the terminal chunk and the trailer.</returns>
         /// <exception cref="ArgumentNullException"><paramref name="buffer"/> is null.</exception>
         /// <exception cref="AwsChunkedTruncatedException">The body ended before the terminal chunk.</exception>
-        /// <exception cref="AwsChunkedFormatException">The framing is broken.</exception>
+        /// <exception cref="AwsChunkedLengthMismatchException">The decoded length is not the declared one.</exception>
+        /// <exception cref="AwsChunkedFormatException">The framing or the trailer is broken.</exception>
         public override int Read(byte[] buffer, int offset, int count)
         {
             ArgumentNullException.ThrowIfNull(buffer);
@@ -116,32 +211,48 @@ namespace PepperX.Core.S3
         /// </summary>
         /// <param name="buffer">Destination memory.</param>
         /// <param name="cancellationToken">Cancellation token.</param>
-        /// <returns>Bytes read, or zero after the terminal chunk.</returns>
+        /// <returns>Bytes read, or zero after the terminal chunk and the trailer.</returns>
         /// <exception cref="AwsChunkedTruncatedException">The body ended before the terminal chunk.</exception>
-        /// <exception cref="AwsChunkedFormatException">The framing is broken.</exception>
+        /// <exception cref="AwsChunkedLengthMismatchException">The decoded length is not the declared one.</exception>
+        /// <exception cref="AwsChunkedFormatException">The framing or the trailer is broken.</exception>
         public override async ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken cancellationToken = default)
         {
+            _Fault?.Throw();
             if (_Finished || buffer.Length == 0) return 0;
 
-            if (_ChunkRemaining == 0)
+            try
             {
-                long size = await ReadChunkSizeAsync(cancellationToken).ConfigureAwait(false);
-                if (size == 0)
+                if (_ChunkRemaining == 0)
                 {
-                    _Finished = true;
-                    return 0;
+                    long size = await ReadChunkSizeAsync(cancellationToken).ConfigureAwait(false);
+                    if (size == 0)
+                    {
+                        await CompleteAsync(cancellationToken).ConfigureAwait(false);
+                        return 0;
+                    }
+
+                    _ChunkRemaining = size;
                 }
 
-                _ChunkRemaining = size;
+                int toRead = (int)Math.Min(buffer.Length, _ChunkRemaining);
+                int read = await _Source.ReadAsync(buffer.Slice(0, toRead), cancellationToken).ConfigureAwait(false);
+                if (read == 0) throw new AwsChunkedTruncatedException("The aws-chunked body ended inside a chunk, " + _ChunkRemaining + " bytes short.");
+
+                _ChunkRemaining -= read;
+                DecodedLength += read;
+                if (ExpectedDecodedLength != null && DecodedLength > ExpectedDecodedLength.Value)
+                {
+                    throw new AwsChunkedLengthMismatchException("The aws-chunked body decodes to more than the " + ExpectedDecodedLength.Value + " bytes x-amz-decoded-content-length declares.");
+                }
+
+                if (_ChunkRemaining == 0) await ConsumeCrlfAsync(cancellationToken).ConfigureAwait(false);
+                return read;
             }
-
-            int toRead = (int)Math.Min(buffer.Length, _ChunkRemaining);
-            int read = await _Source.ReadAsync(buffer.Slice(0, toRead), cancellationToken).ConfigureAwait(false);
-            if (read == 0) throw new AwsChunkedTruncatedException("The aws-chunked body ended inside a chunk, " + _ChunkRemaining + " bytes short.");
-
-            _ChunkRemaining -= read;
-            if (_ChunkRemaining == 0) await ConsumeCrlfAsync(cancellationToken).ConfigureAwait(false);
-            return read;
+            catch (AwsChunkedFormatException ex)
+            {
+                _Fault = ExceptionDispatchInfo.Capture(ex);
+                throw;
+            }
         }
 
         /// <summary>Not supported.</summary>
@@ -169,9 +280,77 @@ namespace PepperX.Core.S3
 
         #region Private-Methods
 
+        private async Task CompleteAsync(CancellationToken token)
+        {
+            await ReadTrailerAsync(token).ConfigureAwait(false);
+            if (ExpectedDecodedLength != null && DecodedLength != ExpectedDecodedLength.Value)
+            {
+                throw new AwsChunkedLengthMismatchException("The aws-chunked body decodes to " + DecodedLength + " bytes; x-amz-decoded-content-length declares " + ExpectedDecodedLength.Value + ".");
+            }
+
+            Func<AwsChunkedStream, CancellationToken, Task>? completing = Completing;
+            if (completing != null)
+            {
+                try
+                {
+                    await completing(this, token).ConfigureAwait(false);
+                }
+                catch (Exception ex) when (ex is not OperationCanceledException && ex is not AwsChunkedFormatException)
+                {
+                    _Fault = ExceptionDispatchInfo.Capture(ex);
+                    throw;
+                }
+            }
+
+            _Finished = true;
+            IsComplete = true;
+        }
+
+        private async Task ReadTrailerAsync(CancellationToken token)
+        {
+            int fields = 0;
+            while (true)
+            {
+                // The body may end right after the terminal chunk, or after the last trailer field, without the final
+                // empty line; a body cut inside a line is truncated.
+                string? line = await ReadLineOrEndAsync(token).ConfigureAwait(false);
+                if (line == null || line.Length == 0) return;
+
+                fields++;
+                if (fields > MaxTrailerFields) throw new AwsChunkedFormatException("The aws-chunked trailer has more than " + MaxTrailerFields + " fields.");
+                int colon = line.IndexOf(':');
+                string name = colon > 0 ? line.Substring(0, colon).Trim().ToLowerInvariant() : String.Empty;
+                if (name.Length == 0 || name.IndexOf(' ') >= 0 || name.IndexOf('\t') >= 0)
+                {
+                    throw new AwsChunkedFormatException("An aws-chunked trailer line is not a name:value field.");
+                }
+
+                string value = line.Substring(colon + 1).Trim();
+                if (String.Equals(name, TrailerSignatureName, StringComparison.Ordinal))
+                {
+                    if (TrailerSignature != null) throw new AwsChunkedFormatException("The aws-chunked trailer has more than one " + TrailerSignatureName + ".");
+                    TrailerSignature = value;
+                    continue;
+                }
+
+                if (_Trailers.ContainsKey(name)) throw new AwsChunkedFormatException("The aws-chunked trailer repeats " + name + ".");
+                _Trailers[name] = value;
+            }
+        }
+
+        private async Task<string?> ReadLineOrEndAsync(CancellationToken token)
+        {
+            int read = await _Source.ReadAsync(_One.AsMemory(0, 1), token).ConfigureAwait(false);
+            if (read == 0) return null;
+            StringBuilder sb = new StringBuilder();
+            if (_One[0] == (byte)'\n') throw new AwsChunkedFormatException("An aws-chunked trailer line does not end with CRLF.");
+            sb.Append((char)_One[0]);
+            return await ReadLineAsync(sb, token).ConfigureAwait(false);
+        }
+
         private async Task<long> ReadChunkSizeAsync(CancellationToken token)
         {
-            string line = await ReadLineAsync(token).ConfigureAwait(false);
+            string line = await ReadLineAsync(new StringBuilder(), token).ConfigureAwait(false);
             int semicolon = line.IndexOf(';');
             string hex = (semicolon >= 0 ? line.Substring(0, semicolon) : line).Trim();
             long size;
@@ -193,9 +372,8 @@ namespace PepperX.Core.S3
             if (cr != (byte)'\r' || lf != (byte)'\n') throw new AwsChunkedFormatException("An aws-chunked chunk is not followed by CRLF.");
         }
 
-        private async Task<string> ReadLineAsync(CancellationToken token)
+        private async Task<string> ReadLineAsync(StringBuilder sb, CancellationToken token)
         {
-            StringBuilder sb = new StringBuilder();
             while (true)
             {
                 byte b = await ReadByteStrictAsync(token).ConfigureAwait(false);

@@ -30,10 +30,17 @@ namespace Test.Shared.Suites
         /// <returns>Suite descriptor.</returns>
         public static TestSuiteDescriptor Build()
         {
+            List<TestCaseDescriptor> cases = Cases();
+            cases.AddRange(S3UploadModeCoreCases.Build());
             return new TestSuiteDescriptor(
                 suiteId: SuiteId,
                 displayName: "S3 core (shared by the node and Warden)",
-                cases: new List<TestCaseDescriptor>
+                cases: cases);
+        }
+
+        private static List<TestCaseDescriptor> Cases()
+        {
+            return new List<TestCaseDescriptor>
                 {
                     new TestCaseDescriptor(SuiteId, "SigV4KnownAnswers", "SigV4 in PepperX.Core.S3 reproduces the Amazon S3 header and presigned examples", _ => SigV4KnownAnswersAsync()),
                     new TestCaseDescriptor(SuiteId, "SigV4ParseErrors", "SigV4 parse failures carry the S3ErrorCodes from Core", _ => SigV4ParseErrorsAsync()),
@@ -44,7 +51,7 @@ namespace Test.Shared.Suites
                     new TestCaseDescriptor(SuiteId, "ChecksumVectors", "Each checksum algorithm matches the AWS SDK and catalog test vectors in base64", _ => ChecksumVectorsAsync()),
                     new TestCaseDescriptor(SuiteId, "ChecksumIncremental", "Incremental hashing equals one-shot hashing at any split, and the hasher resets", _ => ChecksumIncrementalAsync()),
                     new TestCaseDescriptor(SuiteId, "ChecksumNames", "Wire names, header names, digest lengths, parsing, and well-formedness", _ => ChecksumNamesAsync())
-                });
+                };
         }
 
         private static Task SigV4KnownAnswersAsync()

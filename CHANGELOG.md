@@ -41,6 +41,20 @@ All notable changes to PepperX are documented here. The format follows
 
 - Memory mode: a RESP `SET`, `MSET`, or `BITOP` over a string the engine wrote in place (for example after `APPEND`)
   kept the old value's user metadata and content headers. It now starts with none, as in Durable mode.
+- S3: uploads in every mode current AWS SDKs and the AWS CLI use at their default settings are accepted and stored
+  byte for byte, with `S3.AllowAnonymous` true and false and through Warden (`docs/S3_API.md`, Upload modes). With
+  `S3.AllowAnonymous` false, a `STREAMING-UNSIGNED-PAYLOAD-TRAILER` upload (what `aws s3 cp` sends by default, and
+  every SDK with payload signing off) failed with `403 SignatureDoesNotMatch`; the node now checks its signature
+  itself. A streamed body whose decoded length is not its `x-amz-decoded-content-length` is refused with
+  `400 IncompleteBody` and nothing is stored; the trailer after the last chunk is read and checked for form; Signature
+  Version 4A streaming is refused with `501 NotImplemented` and an unknown `STREAMING-` mode with
+  `400 InvalidArgument`.
+- S3: a body sent with HTTP `Transfer-Encoding: chunked` and no `Content-Length` (how the AWS SDK for JavaScript v3
+  sends a stream `Body`, as `aws-chunked` with a CRC32 trailer inside) was not decoded: the node never answered, and
+  the object was stored with the chunk framing as its bytes. The HTTP chunking is now removed before any `aws-chunked`
+  decoding, so exactly the payload is stored, and an HTTP chunked body that ends before its last chunk is
+  `400 IncompleteBody`. An error on such a request (for example `404 NoSuchBucket`) now reaches the client; the
+  connection used to close without a response.
 - Durable mode: a noncurrent structured version promoted to current (by deleting the current version) now releases
   the snapshot file it shared with the version it was copied from as soon as its own snapshot is written. The shared
   file was kept until the promoted version was itself removed; it is now reclaimed at once when nothing else (another

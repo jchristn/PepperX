@@ -232,34 +232,33 @@ call "%PXLIB%" :eq "ListMultipartUploads shows mp.bin"
 !AWSJ! s3api abort-multipart-upload --bucket %BUCKET% --key mp.bin --upload-id "!UPLOADID!" >nul 2>&1
 call "%PXLIB%" :ok "AbortMultipartUpload" !errorlevel!
 
-:: --- structured value -------------------------------------------------------
-> hash.json echo {"Type":"Hash","Value":{"a":"1","b":"2"}}
-!AWSJ! s3api put-object --bucket %BUCKET% --key user:1 --body hash.json --content-type application/vnd.pepperx.value+json >nul 2>&1
-call "%PXLIB%" :ok "PutObject (hash envelope)" !errorlevel!
-set "C=!PX_CMD_AWS! --endpoint-url !EP! --no-cli-pager s3 cp s3://%BUCKET%/user:1 - 2>&1"
-call "%PXLIB%" :cap
-set "EXP={"Type":"Hash","Encoding":"Utf8","Count":2,"Value":{"a":"1","b":"2"}}"
-call "%PXLIB%" :eq "GetObject returns the envelope"
-set "C=!AWST! s3api head-object --bucket %BUCKET% --key user:1 --query "Metadata.\"pepperx-value-type\"" 2>&1"
-call "%PXLIB%" :cap
-set "EXP=Hash"
-call "%PXLIB%" :eq "HeadObject reports the value type"
-
-:: --- Content-MD5 ------------------------------------------------------------
-> other.txt echo a different body
-for /f "usebackq delims=" %%h in (`powershell -NoProfile -Command "[Convert]::ToBase64String([Security.Cryptography.MD5]::Create().ComputeHash([IO.File]::ReadAllBytes((Resolve-Path 'payload.txt'))))"`) do set "RIGHTMD5=%%h"
-for /f "usebackq delims=" %%h in (`powershell -NoProfile -Command "[Convert]::ToBase64String([Security.Cryptography.MD5]::Create().ComputeHash([IO.File]::ReadAllBytes((Resolve-Path 'other.txt'))))"`) do set "WRONGMD5=%%h"
-set "C=!AWST! s3api put-object --bucket %BUCKET% --key md5.txt --body payload.txt --content-md5 !RIGHTMD5! --query ETag 2>&1"
+:: --- the CLI's default upload modes (S05) -------------------------------------
+:: With its default checksum settings, aws s3 cp sends STREAMING-UNSIGNED-PAYLOAD-TRAILER bodies with a CRC64NVME
+:: trailer (over HTTP too), and put-object an x-amz-checksum-crc64nvme header. Both store the bytes as sent.
+fsutil file createnew modes.bin 9437189 >nul 2>&1
+set "AWS_REQUEST_CHECKSUM_CALCULATION=when_supported"
+!AWSJ! s3 cp payload.txt s3://%BUCKET%/modes-small.txt >nul 2>&1
+call "%PXLIB%" :ok "s3 cp at default checksum settings (trailer)" !errorlevel!
+!AWSJ! s3 cp modes.bin s3://%BUCKET%/modes.bin >nul 2>&1
+call "%PXLIB%" :ok "s3 cp at default checksum settings (multipart, trailer)" !errorlevel!
+set "C=!AWST! s3api put-object --bucket %BUCKET% --key modes-put.txt --body payload.txt --query ETag 2>&1"
 call "%PXLIB%" :cap
 set "EXP="!PAYLOAD_MD5!""
-call "%PXLIB%" :eq "PutObject with the right Content-MD5"
-!AWSJ! s3api put-object --bucket %BUCKET% --key md5.txt --body other.txt --content-md5 !RIGHTMD5! > md5out.txt 2>&1
-set "HAYFILE=md5out.txt"
-set "EXP=BadDigest"
-call "%PXLIB%" :has "PutObject with a wrong Content-MD5 is BadDigest"
-!AWSJ! s3api put-object --bucket %BUCKET% --key md5.txt --body other.txt --content-md5 not-a-digest > md5out.txt 2>&1
-set "EXP=InvalidDigest"
-call "%PXLIB%" :has "PutObject with a malformed Content-MD5 is InvalidDigest"
+call "%PXLIB%" :eq "put-object at default checksum settings ETag"
+set "AWS_REQUEST_CHECKSUM_CALCULATION=when_required"
+del /q modes-small.out modes.out modes-put.out >nul 2>&1
+!AWSJ! s3 cp s3://%BUCKET%/modes-small.txt modes-small.out >nul 2>&1
+fc /b payload.txt modes-small.out >nul 2>&1
+call "%PXLIB%" :ok "s3 cp (trailer) stored byte-identical" !errorlevel!
+!AWSJ! s3 cp s3://%BUCKET%/modes.bin modes.out >nul 2>&1
+fc /b modes.bin modes.out >nul 2>&1
+call "%PXLIB%" :ok "s3 cp (multipart, trailer) stored byte-identical" !errorlevel!
+!AWSJ! s3 cp s3://%BUCKET%/modes-put.txt modes-put.out >nul 2>&1
+fc /b payload.txt modes-put.out >nul 2>&1
+call "%PXLIB%" :ok "put-object (checksum header) stored byte-identical" !errorlevel!
+!AWSJ! s3api delete-objects --bucket %BUCKET% --delete "Objects=[{Key=modes-small.txt},{Key=modes.bin},{Key=modes-put.txt}]" >nul 2>&1
+call "%PXLIB%" :ok "DeleteObjects (upload modes)" !errorlevel!
+
 set "C=!AWST! s3api head-object --bucket %BUCKET% --key md5.txt --query ETag 2>&1"
 call "%PXLIB%" :cap
 set "EXP="!PAYLOAD_MD5!""

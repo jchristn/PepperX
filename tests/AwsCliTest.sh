@@ -171,6 +171,26 @@ px_eq "ListMultipartUploads shows mp.bin" "mp.bin" "$OUT"
 aws_ s3api abort-multipart-upload --bucket "$BUCKET" --key mp.bin --upload-id "$UPLOADID" >/dev/null 2>&1
 px_ok "AbortMultipartUpload" $?
 
+# --- the CLI's default upload modes (S05) -------------------------------------
+# With its default checksum settings, aws s3 cp sends STREAMING-UNSIGNED-PAYLOAD-TRAILER bodies with a CRC64NVME
+# trailer (over HTTP too), and put-object an x-amz-checksum-crc64nvme header. Both store the bytes as sent.
+px_fill "$PX_WORK/modes.bin" 9437189
+AWS_REQUEST_CHECKSUM_CALCULATION=when_supported aws_ s3 cp payload.txt "s3://$BUCKET/modes-small.txt" >/dev/null 2>&1
+px_ok "s3 cp at default checksum settings (trailer)" $?
+AWS_REQUEST_CHECKSUM_CALCULATION=when_supported aws_ s3 cp modes.bin "s3://$BUCKET/modes.bin" >/dev/null 2>&1
+px_ok "s3 cp at default checksum settings (multipart, trailer)" $?
+OUT="$(AWS_REQUEST_CHECKSUM_CALCULATION=when_supported awst s3api put-object --bucket "$BUCKET" --key modes-put.txt --body payload.txt --query ETag 2>&1)"
+px_eq "put-object at default checksum settings ETag" "\"$PAYLOAD_MD5\"" "$OUT"
+rm -f "$PX_WORK/modes-small.out" "$PX_WORK/modes.out" "$PX_WORK/modes-put.out"
+aws_ s3 cp "s3://$BUCKET/modes-small.txt" modes-small.out >/dev/null 2>&1
+cmp -s "$PX_WORK/payload.txt" "$PX_WORK/modes-small.out"; px_ok "s3 cp (trailer) stored byte-identical" $?
+aws_ s3 cp "s3://$BUCKET/modes.bin" modes.out >/dev/null 2>&1
+cmp -s "$PX_WORK/modes.bin" "$PX_WORK/modes.out"; px_ok "s3 cp (multipart, trailer) stored byte-identical" $?
+aws_ s3 cp "s3://$BUCKET/modes-put.txt" modes-put.out >/dev/null 2>&1
+cmp -s "$PX_WORK/payload.txt" "$PX_WORK/modes-put.out"; px_ok "put-object (checksum header) stored byte-identical" $?
+aws_ s3api delete-objects --bucket "$BUCKET" --delete 'Objects=[{Key=modes-small.txt},{Key=modes.bin},{Key=modes-put.txt}]' >/dev/null 2>&1
+px_ok "DeleteObjects (upload modes)" $?
+
 # --- structured value ---------------------------------------------------------
 printf '{"Type":"Hash","Value":{"a":"1","b":"2"}}' > "$PX_WORK/hash.json"
 aws_ s3api put-object --bucket "$BUCKET" --key user:1 --body hash.json --content-type application/vnd.pepperx.value+json >/dev/null 2>&1

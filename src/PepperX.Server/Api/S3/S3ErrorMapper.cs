@@ -34,7 +34,7 @@ namespace PepperX.Server.Api.S3
             else if (ex is InvalidPartException) code = ErrorCode.InvalidPart;
             else if (ex is InvalidPartOrderException) code = ErrorCode.InvalidPartOrder;
             else if (ex is EntityTooSmallException) code = ErrorCode.EntityTooSmall;
-            else if (ex is AwsChunkedTruncatedException) code = ErrorCode.IncompleteBody;
+            else if (ex is AwsChunkedTruncatedException || ex is AwsChunkedLengthMismatchException || ex is RequestBodyTruncatedException) code = ErrorCode.IncompleteBody;
             else if (ex is InvalidContentDigestException) code = ErrorCode.InvalidDigest;
             else if (ex is ContentDigestMismatchException) code = ErrorCode.BadDigest;
             else if (ex is InvalidVersioningTransitionException) code = ErrorCode.IllegalVersioningConfigurationException;

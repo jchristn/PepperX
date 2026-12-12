@@ -55,6 +55,7 @@ namespace PepperX.Server.Api.S3
         private S3Server? _Server;
         private AnalyticsHost? _Analytics = null;
         private readonly S3VersioningHandler _Versioning;
+        private readonly S3UnsignedTrailerAuthenticator _UnsignedTrailer;
 
         private Func<S3Context, Task<bool>>? _PutVersioning;
         private Func<S3Context, Task<bool>>? _GetLifecycle;
@@ -93,6 +94,7 @@ namespace PepperX.Server.Api.S3
             _Forwarded = new ForwardedClientResolver(_Settings.TrustedProxies);
             _Logging = logging;
             _Versioning = new S3VersioningHandler(_Containers, _Reads, _Settings, _Owner, _Logging, RequestPayload);
+            _UnsignedTrailer = new S3UnsignedTrailerAuthenticator(_Settings);
         }
 
         #endregion
@@ -140,9 +142,14 @@ namespace PepperX.Server.Api.S3
             settings.EnableSignatures = verify;
             settings.EnableSignatureV2 = verify;
 
+            // S05: S3Server 8.1.2 cannot check a STREAMING-UNSIGNED-PAYLOAD-TRAILER signature, so it is checked first,
+            // here, and a request that passes continues as anonymous (S3UnsignedTrailerAuthenticator). The handler also
+            // keeps a Transfer-Encoding: chunked request's connection open for its error response (ConnectionBodyStream).
+            settings.PreRequestHandler = PreRequestAsync;
+
             _Server = new S3Server(settings);
 
-            _Server.Service.IsAnonymousRequestAllowed = _ => Task.FromResult(_Settings.AllowAnonymous);
+            _Server.Service.IsAnonymousRequestAllowed = ctx => Task.FromResult(_Settings.AllowAnonymous || _UnsignedTrailer.IsVerified(ctx));
             _Server.Service.GetSecretKey = SecretKeyFor;
             _Server.Service.ListBuckets = InstrumentResult("ListBuckets", ListBucketsAsync);
 
@@ -232,6 +239,24 @@ namespace PepperX.Server.Api.S3
 
         #region Private-Methods-Telemetry
 
+        /// <summary>
+        /// Runs before S3Server's signature check when authentication is on: verifies a
+        /// <c>STREAMING-UNSIGNED-PAYLOAD-TRAILER</c> upload's signature (<see cref="S3UnsignedTrailerAuthenticator"/>).
+        /// Never answers the request itself.
+        /// </summary>
+        private Task<bool> PreRequestAsync(S3Context ctx)
+        {
+            // S3Server disposes Request.Data with the S3Context, before it sends a failed callback's error; for a chunked
+            // request that is the connection stream, so the client got no answer. Keep the connection out of reach.
+            if (HttpChunkedRequestStream.Applies(ctx.Http.Request) && ctx.Http.Request.Data != null && ctx.Http.Request.Data is not ConnectionBodyStream)
+            {
+                ctx.Http.Request.Data = new ConnectionBodyStream(ctx.Http.Request.Data);
+            }
+
+            if (_UnsignedTrailer.Applies(ctx)) _UnsignedTrailer.Verify(ctx);
+            return Task.FromResult(false);
+        }
+
         private string? SecretKeyFor(S3Context ctx)
         {
             // Only the configured access key has a secret; any other is unknown (S3Server then answers AccessDenied).
@@ -242,18 +267,48 @@ namespace PepperX.Server.Api.S3
         }
 
         /// <summary>
-        /// The body of a PutObject or UploadPart, with AWS chunked framing removed. When S3Server verified a
-        /// Signature Version 4 request whose payload is signed (no <c>x-amz-content-sha256</c>, or a hash), it read the
-        /// whole body to hash it and left the request stream at its end, so the bytes it kept are used instead.
+        /// The body of a PutObject, UploadPart, or bucket configuration request, by its upload mode
+        /// (<see cref="S3PayloadMode"/>, S05):
+        /// <list type="bullet">
+        /// <item>Every supported <c>STREAMING-</c> mode is read from the request stream and decoded while streaming
+        /// (<see cref="AwsChunkedStream"/>), its trailer read, and its decoded length checked against
+        /// <c>x-amz-decoded-content-length</c> (<c>400 IncompleteBody</c> on a mismatch).</item>
+        /// <item>Signature Version 4A streaming is refused with <c>501 NotImplemented</c>, any other <c>STREAMING-</c>
+        /// value with <c>400 InvalidArgument</c>.</item>
+        /// <item>A body sent with HTTP <c>Transfer-Encoding: chunked</c> has that framing removed first
+        /// (<see cref="HttpChunkedRequestStream"/>), whatever its mode.</item>
+        /// <item>A plain body is read from the request stream, except when S3Server verified a Signature Version 4
+        /// request whose payload hash is in the signature (no <c>x-amz-content-sha256</c>, or a hex digest): it read the
+        /// whole body to hash it and left the stream at its end, so the bytes it kept are used instead.</item>
+        /// </list>
+        /// S10 reads a trailing checksum from the returned stream: when it is an <see cref="AwsChunkedStream"/>, its
+        /// <see cref="AwsChunkedStream.Trailers"/> are filled, and its <see cref="AwsChunkedStream.Completing"/> hook
+        /// runs, before the read that returns 0, so a mismatch thrown there commits nothing.
         /// </summary>
         private Stream RequestPayload(S3Context ctx)
         {
-            string? contentSha = ctx.Http.Request.Headers["x-amz-content-sha256"];
+            string? contentSha = ctx.Http.Request.Headers[S3PayloadMode.ContentSha256Header];
+            S3PayloadModeEnum mode = S3PayloadMode.Parse(contentSha);
+
+            if (mode == S3PayloadModeEnum.StreamingSigV4a)
+            {
+                Error sigV4a = new Error(ErrorCode.NotImplemented);
+                sigV4a.Message = "Signature Version 4A (x-amz-content-sha256: " + contentSha + ") is not supported. Sign with AWS4-HMAC-SHA256.";
+                throw new S3Exception(sigV4a);
+            }
+
+            if (mode == S3PayloadModeEnum.StreamingUnknown)
+            {
+                Error unknown = new Error(ErrorCode.InvalidArgument);
+                unknown.Message = "x-amz-content-sha256 must be UNSIGNED-PAYLOAD, a SigV4 streaming value, or a valid SHA-256 hex value.";
+                throw new S3Exception(unknown);
+            }
+
+            bool streaming = S3PayloadMode.IsSupportedStreaming(mode);
             bool hashedByS3Server = S3ContentMd5.IsBodyBuffered(ctx) || !_Settings.AllowAnonymous
                 && ctx.Request.SignatureVersion == S3SignatureVersion.Version4
-                && !String.Equals(contentSha, "STREAMING-AWS4-HMAC-SHA256-PAYLOAD", StringComparison.Ordinal)
-                && !String.Equals(contentSha, "STREAMING-AWS4-HMAC-SHA256-PAYLOAD-TRAILER", StringComparison.Ordinal)
-                && !String.Equals(contentSha, "UNSIGNED-PAYLOAD", StringComparison.Ordinal);
+                && !streaming
+                && mode != S3PayloadModeEnum.Unsigned;
 
             Stream payload;
             if (hashedByS3Server)
@@ -261,17 +316,29 @@ namespace PepperX.Server.Api.S3
                 byte[]? bytes = ctx.Http.Request.DataAsBytes;
                 payload = bytes != null ? new MemoryStream(bytes, false) : Stream.Null;
             }
+            else if (HttpChunkedRequestStream.Applies(ctx.Http.Request))
+            {
+                // Transfer-Encoding: chunked (the AWS SDK for JavaScript v3 with a stream Body): Watson hands over the raw
+                // connection stream, so the HTTP chunk framing is removed here, before any aws-chunked decoding.
+                payload = new HttpChunkedRequestStream(ctx.Http.Request);
+            }
             else
             {
                 payload = ctx.Request.Data ?? Stream.Null;
             }
 
-            if (!String.IsNullOrEmpty(contentSha) && contentSha.StartsWith("STREAMING", StringComparison.OrdinalIgnoreCase))
+            if (!streaming) return payload;
+
+            long? decodedLength;
+            if (!S3PayloadMode.TryParseDecodedContentLength(ctx.Http.Request.Headers[S3PayloadMode.DecodedContentLengthHeader], out decodedLength))
             {
-                payload = new AwsChunkedStream(payload);
+                Error invalid = new Error(ErrorCode.InvalidArgument);
+                invalid.Message = "x-amz-decoded-content-length must be a non-negative integer.";
+                invalid.ArgumentName = S3PayloadMode.DecodedContentLengthHeader;
+                throw new S3Exception(invalid);
             }
 
-            return payload;
+            return new AwsChunkedStream(payload, decodedLength);
         }
 
         private Task PostRequestAsync(S3Context ctx)

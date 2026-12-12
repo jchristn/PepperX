@@ -227,7 +227,7 @@ class Run:
                 eq("bytes", f.read() == big, True)
         # Over plain HTTP botocore signs the payload hash of every part and sends the checksum in a header, so this
         # works with authentication on. (The AWS CLI's "s3 cp" streams with STREAMING-UNSIGNED-PAYLOAD-TRAILER
-        # instead, which an authenticated node refuses today; see tests/AwsCliTest and S05.)
+        # instead, which an authenticated node accepts since S05; see tests/AwsCliTest.)
         self.check("upload_file and download_file at defaults (20 MiB, multipart)", upload_file)
 
         # --- gaps -----------------------------------------------------------------------------------------------

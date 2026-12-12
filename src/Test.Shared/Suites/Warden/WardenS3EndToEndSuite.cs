@@ -3,6 +3,7 @@ namespace Test.Shared.Suites.Warden
     using System;
     using System.Collections.Generic;
     using System.IO;
+    using System.Linq;
     using System.Net.Http;
     using System.Security.Cryptography;
     using System.Text;
@@ -19,6 +20,7 @@ namespace Test.Shared.Suites.Warden
     using PepperX.Warden.Core.Security;
     using PepperX.Warden.Core.Services;
     using PepperX.Warden.Server;
+    using Test.Shared.ExternalClients;
     using Touchstone.Core;
 
     /// <summary>
@@ -47,8 +49,177 @@ namespace Test.Shared.Suites.Warden
                     new TestCaseDescriptor("WardenS3EndToEnd", "AwsSdkNamespace", "The same through Warden's own container namespace (W7): buckets are frontend containers", ct => AwsSdkAsync(true, ct)),
                     new TestCaseDescriptor("WardenS3EndToEnd", "ForwardedContentType", "A body-less request whose signed Content-Type an edge dropped authenticates from X-Forwarded-Content-Type, only from a trusted proxy", ct => ForwardedContentTypeAsync(ct)),
                     new TestCaseDescriptor("WardenS3EndToEnd", "BodylessContentLength", "A body-less ranged GET signed with content-length:0 (the AWS CRT client) authenticates when the edge forwarded no Content-Length", ct => BodylessContentLengthAsync(ct)),
-                    new TestCaseDescriptor("WardenS3EndToEnd", "ContentMd5", "Content-MD5 reaches the node unchanged through Warden: PutObject, UploadPart, DeleteObjects, tagging, versioning, and lifecycle refuse a wrong digest with 400 BadDigest and a malformed one with 400 InvalidDigest, and the preflight allows the header (S09)", ct => WardenS3ContentMd5Cases.RunAsync(ct))
+                    new TestCaseDescriptor("WardenS3EndToEnd", "ContentMd5", "Content-MD5 reaches the node unchanged through Warden: PutObject, UploadPart, DeleteObjects, tagging, versioning, and lifecycle refuse a wrong digest with 400 BadDigest and a malformed one with 400 InvalidDigest, and the preflight allows the header (S09)", ct => WardenS3ContentMd5Cases.RunAsync(ct)),
+                    new TestCaseDescriptor("WardenS3EndToEnd", "UploadModes", "S05: over TLS, AWSSDK.S3 at its defaults and with payload signing off, and each STREAMING mode signed by hand, store byte-identical objects; a wrong decoded length is 400 IncompleteBody and SigV4a is refused", ct => UploadModesAsync(ct)),
+                    new TestCaseDescriptor("WardenS3EndToEnd", "UploadModesSdks", "S05: over TLS, boto3 (tests/boto3/s3_trailers.py) and the AWS SDK for JavaScript v3 (tests/aws-sdk-js/s3_trailers.mjs) at their defaults send trailers and store byte-identical objects, single-part and multipart", ct => UploadModesSdksAsync(ct), skipReason: ExternalToolResolver.SkipReason(ExternalToolEnum.Python, ExternalToolEnum.Node, ExternalToolEnum.Npm))
                 });
+        }
+
+        private static async Task UploadModesAsync(CancellationToken ct)
+        {
+            using (WardenTestCertificate cert = WardenTestCertificate.Current())
+            {
+                WardenHarnessOptions options = new WardenHarnessOptions();
+                options.NodeCount = 1;
+                options.Websockets = false;
+                options.McpHttp = false;
+                options.McpTcp = false;
+                options.Resp = false;
+                options.Configure = w =>
+                {
+                    w.DataPlane.S3.Ssl = true;
+                    w.DataPlane.S3.PemCertificateFile = cert.PemCertificateFile;
+                    w.DataPlane.S3.PemPrivateKeyFile = cert.PemPrivateKeyFile;
+                };
+
+                await using (WardenHarness h = await WardenHarness.StartAsync(options, ct).ConfigureAwait(false))
+                {
+                    int port = h.Settings.DataPlane.S3.Port;
+                    string url = "https://127.0.0.1:" + port;
+                    Tenant tenant = await h.Tenants.CreateAsync(new Tenant { Name = "tenant-modes" }, ct).ConfigureAwait(false);
+                    CredentialSecret admin = await CredentialAsync(h, tenant.Id, "admin@modes.example", BuiltInRoles.TenantAdmin, ct).ConfigureAwait(false);
+                    RecordingHttpClientFactory factory = new RecordingHttpClientFactory(cert.Certificate);
+                    AmazonS3Config config = new AmazonS3Config
+                    {
+                        ServiceURL = url,
+                        ForcePathStyle = true,
+                        AuthenticationRegion = WardenHarness.S3Region,
+                        MaxErrorRetry = 0,
+                        HttpClientFactory = factory
+                    };
+
+                    using (AmazonS3Client s3 = new AmazonS3Client(new BasicAWSCredentials(admin.Credential.AccessKey, admin.SecretKey), config))
+                    {
+                        // The SDK at its defaults over HTTPS, then with payload signing off (STREAMING-UNSIGNED-PAYLOAD-TRAILER).
+                        await S3UploadModeCases.SdkRoundTripAsync(s3, "modes-default", ct).ConfigureAwait(false);
+                        Check.True(factory.ContentSha256.Any(v => v.StartsWith("STREAMING-", StringComparison.Ordinal)), "the SDK streamed at its defaults: " + String.Join(", ", factory.ContentSha256.Distinct()));
+
+                        await s3.PutBucketAsync("modes", ct).ConfigureAwait(false);
+                        byte[] unsignedBody = RandomNumberGenerator.GetBytes(2 * 1024 * 1024 + 7);
+                        PutObjectRequest unsignedPut = new PutObjectRequest { BucketName = "modes", Key = "sdk-unsigned", InputStream = new MemoryStream(unsignedBody), DisablePayloadSigning = true };
+                        await s3.PutObjectAsync(unsignedPut, ct).ConfigureAwait(false);
+                        await S3UploadModeCases.ExpectSdkBodyAsync(s3, "modes", "sdk-unsigned", unsignedBody, ct).ConfigureAwait(false);
+                        Check.True(factory.ContentSha256.Contains(SigV4.StreamingUnsignedPayloadTrailer), "STREAMING-UNSIGNED-PAYLOAD-TRAILER was sent: " + String.Join(", ", factory.ContentSha256.Distinct()));
+
+                        // Each STREAMING mode signed by hand, through Warden to the node.
+                        byte[] payload = RandomNumberGenerator.GetBytes(300000);
+                        string crc = S3ChecksumAlgorithm.ComputeBase64(S3ChecksumAlgorithmEnum.Crc64Nvme, payload);
+                        string chunkSignature = ";chunk-signature=" + new string('a', 64);
+                        Dictionary<string, byte[]> modes = new Dictionary<string, byte[]>
+                        {
+                            { SigV4.StreamingUnsignedPayloadTrailer, S3UploadModeCases.Frame(payload, 65536, null, "x-amz-checksum-crc64nvme:" + crc + "\r\n\r\n") },
+                            { SigV4.StreamingPayloadTrailer, S3UploadModeCases.Frame(payload, 65536, chunkSignature, "x-amz-checksum-crc64nvme:" + crc + "\r\nx-amz-trailer-signature:" + new string('b', 64) + "\r\n\r\n") },
+                            { SigV4.StreamingPayload, S3UploadModeCases.Frame(payload, 65536, chunkSignature, null) }
+                        };
+
+                        using (HttpClient https = Trusting(cert))
+                        {
+                            int index = 0;
+                            foreach (KeyValuePair<string, byte[]> mode in modes)
+                            {
+                                string key = "raw-" + index++;
+                                using (HttpResponseMessage put = await S3UploadModeCases.SignedStreamingAsync(https, "https", port, "/modes/" + key, "", mode.Key, mode.Value, payload.Length, admin.Credential.AccessKey, admin.SecretKey, null, ct).ConfigureAwait(false))
+                                {
+                                    string body = await put.Content.ReadAsStringAsync(ct).ConfigureAwait(false);
+                                    Check.Equal(200, (int)put.StatusCode, mode.Key + " through Warden: " + body);
+                                }
+
+                                await S3UploadModeCases.ExpectSdkBodyAsync(s3, "modes", key, payload, ct).ConfigureAwait(false);
+                                await s3.DeleteObjectAsync("modes", key, ct).ConfigureAwait(false);
+                            }
+
+                            byte[] small = Encoding.UTF8.GetBytes("refused through warden");
+                            byte[] smallFramed = S3UploadModeCases.Frame(small, 8, null, "x-amz-checksum-crc64nvme:" + S3ChecksumAlgorithm.ComputeBase64(S3ChecksumAlgorithmEnum.Crc64Nvme, small) + "\r\n\r\n");
+                            using (HttpResponseMessage mismatch = await S3UploadModeCases.SignedStreamingAsync(https, "https", port, "/modes/refused", "", SigV4.StreamingUnsignedPayloadTrailer, smallFramed, small.Length + 1, admin.Credential.AccessKey, admin.SecretKey, null, ct).ConfigureAwait(false))
+                            {
+                                await S3UploadModeCases.ExpectErrorAsync(mismatch, 400, "IncompleteBody", "a wrong decoded length through Warden", ct).ConfigureAwait(false);
+                            }
+
+                            // Warden refuses a SigV4a payload hash at authentication; the node would answer 501.
+                            using (HttpResponseMessage sigV4a = await S3UploadModeCases.SignedStreamingAsync(https, "https", port, "/modes/refused", "", S3PayloadMode.StreamingEcdsaPayloadTrailer, smallFramed, small.Length, admin.Credential.AccessKey, admin.SecretKey, null, ct).ConfigureAwait(false))
+                            {
+                                await S3UploadModeCases.ExpectErrorAsync(sigV4a, 400, S3ErrorCodes.InvalidArgument, "SigV4a streaming through Warden", ct).ConfigureAwait(false);
+                            }
+                        }
+
+                        try
+                        {
+                            await s3.GetObjectMetadataAsync("modes", "refused", ct).ConfigureAwait(false);
+                            throw new InvalidOperationException("a refused upload was stored");
+                        }
+                        catch (AmazonS3Exception ex)
+                        {
+                            Check.Equal(404, (int)ex.StatusCode, "no refused upload stored anything");
+                        }
+
+                        await s3.DeleteObjectAsync("modes", "sdk-unsigned", ct).ConfigureAwait(false);
+                        await s3.DeleteBucketAsync("modes", ct).ConfigureAwait(false);
+                    }
+                }
+            }
+        }
+
+        private static async Task UploadModesSdksAsync(CancellationToken ct)
+        {
+            // boto3 and the JavaScript SDK send checksums in a header over plain HTTP and switch to aws-chunked bodies
+            // with trailers over HTTPS, so their trailer path is exercised here, through Warden's TLS listener.
+            ExternalTool node = ExternalToolResolver.Resolve(ExternalToolEnum.Node);
+            using (WardenTestCertificate cert = WardenTestCertificate.Current())
+            {
+                WardenHarnessOptions options = new WardenHarnessOptions();
+                options.NodeCount = 1;
+                options.Websockets = false;
+                options.McpHttp = false;
+                options.McpTcp = false;
+                options.Resp = false;
+                options.Configure = w =>
+                {
+                    w.DataPlane.S3.Ssl = true;
+                    w.DataPlane.S3.PemCertificateFile = cert.PemCertificateFile;
+                    w.DataPlane.S3.PemPrivateKeyFile = cert.PemPrivateKeyFile;
+                };
+
+                await using (WardenHarness h = await WardenHarness.StartAsync(options, ct).ConfigureAwait(false))
+                {
+                    string url = "https://127.0.0.1:" + h.Settings.DataPlane.S3.Port;
+                    Tenant tenant = await h.Tenants.CreateAsync(new Tenant { Name = "tenant-sdk-modes" }, ct).ConfigureAwait(false);
+                    CredentialSecret admin = await CredentialAsync(h, tenant.Id, "admin@sdk-modes.example", BuiltInRoles.TenantAdmin, ct).ConfigureAwait(false);
+
+                    {
+                        ExternalTool boto3 = await InteropPackages.Boto3Async(ct).ConfigureAwait(false);
+                        string script = ClientPins.RepositoryPath("tests", "boto3", "s3_trailers.py") ?? throw new InvalidOperationException("tests/boto3/s3_trailers.py not found");
+                        ExternalRunRequest request = new ExternalRunRequest("-I", script, "--endpoint", url, "--expect-trailer");
+                        request.Environment["PEPPERX_S3_ACCESS_KEY"] = admin.Credential.AccessKey;
+                        request.Environment["PEPPERX_S3_SECRET_KEY"] = admin.SecretKey;
+                        request.Environment["AWS_CA_BUNDLE"] = cert.PemCertificateFile;
+                        request.Timeout = TimeSpan.FromMinutes(5);
+                        ExternalRunResult result = await boto3.RunAsync(request, ct).ConfigureAwait(false);
+                        Check.Equal(0, result.ExitCode, "s3_trailers.py over TLS: " + result.Describe());
+                        Check.True(result.Output.Contains("STREAMING-UNSIGNED-PAYLOAD-TRAILER", StringComparison.Ordinal), "boto3 sent STREAMING-UNSIGNED-PAYLOAD-TRAILER: " + result.Output);
+                    }
+
+                    {
+                        string dir = await InteropPackages.AwsSdkJsAsync(ct).ConfigureAwait(false);
+                        ExternalRunRequest request = new ExternalRunRequest(Path.Combine(dir, "s3_trailers.mjs"), "--endpoint", url, "--expect-trailer");
+                        request.WorkDirectory = dir;
+                        request.Environment["PEPPERX_S3_ACCESS_KEY"] = admin.Credential.AccessKey;
+                        request.Environment["PEPPERX_S3_SECRET_KEY"] = admin.SecretKey;
+                        request.Environment["NODE_EXTRA_CA_CERTS"] = cert.PemCertificateFile;
+                        request.Timeout = TimeSpan.FromMinutes(5);
+                        ExternalRunResult result = await node.RunAsync(request, ct).ConfigureAwait(false);
+                        Check.Equal(0, result.ExitCode, "s3_trailers.mjs over TLS: " + result.Describe());
+                        Check.True(result.Output.Contains("STREAMING-UNSIGNED-PAYLOAD-TRAILER", StringComparison.Ordinal), "the JavaScript SDK sent STREAMING-UNSIGNED-PAYLOAD-TRAILER: " + result.Output);
+                    }
+                }
+            }
+        }
+
+        private static HttpClient Trusting(WardenTestCertificate cert)
+        {
+            SocketsHttpHandler handler = new SocketsHttpHandler();
+            string thumbprint = cert.Certificate.GetCertHashString();
+            handler.SslOptions.RemoteCertificateValidationCallback = (sender, certificate, chain, errors) => certificate != null && certificate.GetCertHashString() == thumbprint;
+            return new HttpClient(handler) { Timeout = TimeSpan.FromMinutes(2) };
         }
 
         private static async Task ForwardedContentTypeAsync(CancellationToken ct)
