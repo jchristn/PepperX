@@ -22,6 +22,17 @@ All notable changes to PepperX are documented here. The format follows
   `400 InvalidDigest` and a digest that does not match the body is `400 BadDigest`; either way nothing is stored or
   changed. Uploads are hashed as they stream, so a large `PutObject` is checked without buffering. The header stays
   optional. See `docs/S3_API.md`.
+- S3: flexible checksums on `PutObject`. A CRC32, CRC32C, CRC64NVME, SHA1, or SHA256 checksum sent in an
+  `x-amz-checksum-*` header or as an `aws-chunked` trailer (what current AWS SDKs and the AWS CLI send by default) is
+  verified as the body streams: a mismatch is `400 BadDigest` with Amazon S3's message and stores nothing, and a
+  malformed or conflicting checksum request is `400 InvalidRequest`. The checksum is stored, returned by `PutObject`
+  (`x-amz-checksum-<algorithm>`, `x-amz-checksum-type: FULL_OBJECT`), and returned by `GetObject` and `HeadObject`
+  with `x-amz-checksum-mode: ENABLED` for a whole-object read, so SDKs validate downloads. An upload without a
+  checksum gets CRC64NVME, as Amazon S3 does; the new `S3.DefaultChecksumAlgorithm` (`Crc64Nvme` or `None`,
+  `PEPPERX_S3_DEFAULT_CHECKSUM_ALGORITHM`) turns that off. `CopyObject` keeps the source's checksum or computes the
+  one `x-amz-checksum-algorithm` names, and reports it in `CopyObjectResult`. A structured value's checksum is
+  verified but not stored. Through Warden the checksum headers must be signed, and the CORS preflight allows and
+  exposes them. Multipart checksums follow separately. See `docs/S3_API.md`.
 - REST, WebSockets, and MCP read and write the user metadata and content headers of a string. A raw REST `PUT` stores
   `Content-Disposition`, `Content-Encoding`, `Content-Language`, `Cache-Control`, and `Expires`, and user metadata from
   `x-pepperx-user-<name>` headers; `GET` and `HEAD` return them. The JSON write (`POST /object`, WebSocket
@@ -60,6 +71,10 @@ All notable changes to PepperX are documented here. The format follows
 
 ### Changed
 
+- S3: a `PutObject` whose `x-amz-checksum-*` header or trailer does not match its body, which used to be stored, is
+  now refused with `400 BadDigest`, and a malformed or conflicting checksum request with `400 InvalidRequest`. A
+  `PutObject` and a `CopyObject` now store and return a CRC64NVME checksum by default, which adds a CRC pass over
+  each upload; `S3.DefaultChecksumAlgorithm: None` turns it off.
 - S3: request headers that ask for something PepperX does not provide are now refused instead of ignored, so a
   client is never told its data is encrypted, locked, or tiered when it is not. Requests that used to succeed now
   fail, on purpose: KMS and customer-provided-key (SSE-C) encryption, object lock and legal hold, a website redirect,

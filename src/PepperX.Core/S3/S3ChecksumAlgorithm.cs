@@ -2,6 +2,7 @@ namespace PepperX.Core.S3
 {
     using System;
     using System.Collections.Generic;
+    using PepperX.Core.Enums;
 
     /// <summary>
     /// The Amazon S3 flexible checksum algorithms (CRC32, CRC32C, CRC64NVME, SHA1, SHA256), shared by the node and
@@ -136,6 +137,45 @@ namespace PepperX.Core.S3
             if (String.IsNullOrEmpty(headerName)) return false;
             if (!headerName.StartsWith(HeaderPrefix, StringComparison.OrdinalIgnoreCase)) return false;
             return TryParse(headerName.Substring(HeaderPrefix.Length), out algorithm);
+        }
+
+        /// <summary>
+        /// The algorithm as the object model stores it (<see cref="ChecksumAlgorithmEnum"/>, S06).
+        /// </summary>
+        /// <param name="algorithm">The algorithm.</param>
+        /// <returns>The stored algorithm.</returns>
+        /// <exception cref="ArgumentException"><paramref name="algorithm"/> is <see cref="S3ChecksumAlgorithmEnum.None"/>
+        /// or not defined.</exception>
+        public static ChecksumAlgorithmEnum ToStored(S3ChecksumAlgorithmEnum algorithm)
+        {
+            switch (algorithm)
+            {
+                case S3ChecksumAlgorithmEnum.Crc32: return ChecksumAlgorithmEnum.Crc32;
+                case S3ChecksumAlgorithmEnum.Crc32c: return ChecksumAlgorithmEnum.Crc32c;
+                case S3ChecksumAlgorithmEnum.Crc64Nvme: return ChecksumAlgorithmEnum.Crc64Nvme;
+                case S3ChecksumAlgorithmEnum.Sha1: return ChecksumAlgorithmEnum.Sha1;
+                case S3ChecksumAlgorithmEnum.Sha256: return ChecksumAlgorithmEnum.Sha256;
+                default: throw new ArgumentException("No checksum algorithm " + algorithm + ".", nameof(algorithm));
+            }
+        }
+
+        /// <summary>
+        /// The algorithm of a stored checksum (<see cref="ChecksumAlgorithmEnum"/>, S06).
+        /// </summary>
+        /// <param name="algorithm">The stored algorithm.</param>
+        /// <returns>The algorithm.</returns>
+        /// <exception cref="ArgumentException"><paramref name="algorithm"/> is not defined.</exception>
+        public static S3ChecksumAlgorithmEnum FromStored(ChecksumAlgorithmEnum algorithm)
+        {
+            switch (algorithm)
+            {
+                case ChecksumAlgorithmEnum.Crc32: return S3ChecksumAlgorithmEnum.Crc32;
+                case ChecksumAlgorithmEnum.Crc32c: return S3ChecksumAlgorithmEnum.Crc32c;
+                case ChecksumAlgorithmEnum.Crc64Nvme: return S3ChecksumAlgorithmEnum.Crc64Nvme;
+                case ChecksumAlgorithmEnum.Sha1: return S3ChecksumAlgorithmEnum.Sha1;
+                case ChecksumAlgorithmEnum.Sha256: return S3ChecksumAlgorithmEnum.Sha256;
+                default: throw new ArgumentException("No checksum algorithm " + algorithm + ".", nameof(algorithm));
+            }
         }
 
         /// <summary>

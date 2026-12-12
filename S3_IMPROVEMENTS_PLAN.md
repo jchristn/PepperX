@@ -98,7 +98,7 @@ it. An item that does not touch a surface says so in its Log ("Dashboard: no cha
 | S07 | The new fields over REST, WebSockets, and MCP | S06 | Done |
 | S08 | S3 user metadata, content headers, and `response-*` overrides | S06 | Done |
 | S09 | `Content-MD5` verification | S00 | Done |
-| S10 | Flexible checksums on single-request uploads | S00, S05, S06 | Not started |
+| S10 | Flexible checksums on single-request uploads | S00, S05, S06 | Blocked (S10.6 [HUMAN]: whether a REST write computes CRC64NVME; all S3 work done) |
 | S11 | Multipart checksums | S10, S14 | Not started |
 | S12 | Conditional reads | S01 | Not started |
 | S13 | Conditional writes | S12 | Not started |
@@ -1007,30 +1007,112 @@ Log:
 
 ### S10. Flexible checksums on single-request uploads
 
-Status: Not started · Depends on: S00, S05, S06 · Decision: D6
+Status: Blocked (S10.6 [HUMAN]: whether a REST write computes CRC64NVME; all S3 work done) · Depends on: S00, S05, S06 · Decision: D6
 
-- [ ] S10.1 Read the checksum from `x-amz-checksum-<algorithm>` or from the trailer named by `x-amz-trailer`
+- [x] S10.1 Read the checksum from `x-amz-checksum-<algorithm>` or from the trailer named by `x-amz-trailer`
       (decoded by the chunk decoder), and the algorithm from `x-amz-sdk-checksum-algorithm`. Compute it while
       streaming; a mismatch is `400 BadDigest` with Amazon S3's message ("The CRC32 you specified did not match the
-      calculated checksum."), before commit.
-- [ ] S10.2 With no checksum sent, compute CRC64NVME (D6, `S3.DefaultChecksumAlgorithm`).
-- [ ] S10.3 Store the algorithm, value, and `FULL_OBJECT` type (S06). `PutObject` returns `x-amz-checksum-<algorithm>`
-      and `x-amz-checksum-type`.
-- [ ] S10.4 `GetObject` and `HeadObject` with `x-amz-checksum-mode: ENABLED` return the stored checksum for a whole-object
-      read; a ranged read returns none, as Amazon S3 does.
-- [ ] S10.5 `CopyObject` with `x-amz-checksum-algorithm` computes a new checksum of that algorithm; without it, copies the
-      source's checksum.
-- [ ] S10.6 REST (S07): the checksum appears in object metadata; a REST write computes CRC64NVME too, so every object has
-      one regardless of protocol. [HUMAN] confirm the REST default.
-- [ ] S10.7 Warden: trailers are not covered by the seed signature but by the trailer signature (S19); confirm the
-      `x-amz-trailer` header is signed.
-- [ ] S10.8 Tests: each of the five algorithms in header and trailer form, wrong values, the three SDKs' defaults with
-      response validation on.
+      calculated checksum."), before commit. (Claude, 2026-12-12)
+- [x] S10.2 With no checksum sent, compute CRC64NVME (D6, `S3.DefaultChecksumAlgorithm`). (Claude, 2026-12-12)
+- [x] S10.3 Store the algorithm, value, and `FULL_OBJECT` type (S06). `PutObject` returns `x-amz-checksum-<algorithm>`
+      and `x-amz-checksum-type`. (Claude, 2026-12-12)
+- [x] S10.4 `GetObject` and `HeadObject` with `x-amz-checksum-mode: ENABLED` return the stored checksum for a whole-object
+      read; a ranged read returns none, as Amazon S3 does. (Claude, 2026-12-12)
+- [x] S10.5 `CopyObject` with `x-amz-checksum-algorithm` computes a new checksum of that algorithm; without it, copies the
+      source's checksum. (Claude, 2026-12-12)
+- [ ] S10.6 REST (S07): the checksum appears in object metadata (done, tested); a REST write computes CRC64NVME too, so
+      every object has one regardless of protocol. [HUMAN] confirm the REST default. Not done: D6 covers S3 uploads
+      only, and this task is marked [HUMAN], so a REST write still stores no checksum (see the Log).
+- [x] S10.7 Warden: trailers are not covered by the seed signature but by the trailer signature (S19); confirm the
+      `x-amz-trailer` header is signed. (Claude, 2026-12-12)
+- [x] S10.8 Tests: each of the five algorithms in header and trailer form, wrong values, the three SDKs' defaults with
+      response validation on. (Claude, 2026-12-12)
 
 Acceptance criteria: the three SDKs at default settings upload and download with checksum validation enabled, and a
 wrong checksum is refused with nothing committed.
 
 Log:
+
+- 2026-12-12: S10.1 to S10.5, S10.7, and S10.8 done on `feature/s3` (worktree branch). S10.6's REST default waits for
+  the maintainer; everything S3 needs is in.
+  - **Shared code (`PepperX.Core.S3`, D4).** `S3PayloadChecksum` is one upload's checksum request: `FromHeader`
+    (checks the value's form before the body is read), `FromTrailer` (reads `AwsChunkedStream.Trailers` when the body
+    ends), or `Compute` (nothing to compare: the D6 default and `CopyObject`). Its `Wrap` returns `S3ChecksumStream`, a
+    pass-through modeled on S09's `ContentMd5Stream`: it hashes with `S3ChecksumHasher` as the driver reads and, on the
+    read that reaches the end, compares and throws `ChecksumMismatchException` (`BadDigest`, Amazon S3's message) or
+    `InvalidChecksumException` (`InvalidRequest`: a malformed or missing trailer); a read after a refused end refuses
+    again. `S3ChecksumAlgorithm` gains `ToStored` and `FromStored` (the S06 model enum). The S05 `Completing` hook was
+    not needed: the decoder fills `Trailers` before its own read returns 0, which is the read the wrapper acts on.
+  - **Commit path.** `ObjectWriteService.WriteAsync` takes a trailing `S3PayloadChecksum? checksum`. The wrapper's
+    completion stamps the algorithm, value, and `FullObject` on the extent header; both storage drivers read the whole
+    payload before they write the header (Disk stages it to a temporary file first, Memory buffers it), so the value
+    reaches the header, the extent row, versions, backups, and rehydration with no second pass, and a mismatch aborts
+    the write before anything is published.
+  - **Node (`S3FlexibleChecksum`, new).** `FromRequest` picks the header, the trailer (any `x-amz-checksum-*` name in
+    `x-amz-trailer`; other trailer names are ignored), or the default, and refuses with `400 InvalidRequest`: two
+    checksums (Amazon S3's "Expecting a single x-amz-checksum- header..."), a malformed value ("Value for
+    x-amz-checksum-crc32 header is invalid."), an `x-amz-sdk-checksum-algorithm` that names no algorithm, another
+    one, or one with no value sent, and a checksum trailer on a body that is not `aws-chunked`. `PutObject` returns
+    `x-amz-checksum-<algorithm>` and `x-amz-checksum-type: FULL_OBJECT`; `GetObject` (current and `versionId`, whole
+    only) and `HeadObject` add them with `x-amz-checksum-mode: ENABLED`. `CopyObject` keeps a full-object checksum
+    (COPY and REPLACE), computes the `x-amz-checksum-algorithm` one, and otherwise computes the source's composite
+    algorithm or the default; `CopyObjectResult` carries `ChecksumXXX` and `ChecksumType` (S3Server 8.1.2 has the
+    fields). `S3ErrorMapper` maps the two exceptions with their messages.
+  - **Setting.** `S3.DefaultChecksumAlgorithm` (`S3ChecksumAlgorithmEnum`, `Crc64Nvme` default, `None`; anything else
+    throws), `PEPPERX_S3_DEFAULT_CHECKSUM_ALGORITHM` (`CRC64NVME` or `None`), added to the three Docker settings files.
+  - **Structured values, deviation from D9's wording.** D9 says a structured `PutObject` that carries a checksum fails
+    with `400 InvalidArgument`. Every current SDK sends a checksum by default, so that would refuse every SDK write of
+    an envelope. Instead the checksum is verified against the envelope bytes sent (`BadDigest` on a mismatch, nothing
+    created) and not stored or returned, and no default is computed; D9's point (no stored checksum describing bytes
+    that do not exist) holds. Maintainer to confirm.
+  - **S10.6, not done ([HUMAN]).** The checksum appears in REST, WebSocket, and MCP metadata (S07;
+    `S3Protocol.ChecksumDefault` checks the REST fields). Whether a REST write also computes CRC64NVME is the open
+    question; D6 is worded for S3 uploads, so REST writes store none, and an S3 `CopyObject` of such an object computes
+    one. Adding it is a one-line `S3PayloadChecksum.Compute` on the REST write path once decided.
+  - **S10.7.** Warden's `SigV4.Parse` refuses any `x-amz-*` header not in `SignedHeaders` (`403 AccessDenied`), so
+    `x-amz-trailer`, `x-amz-sdk-checksum-algorithm`, `x-amz-checksum-mode`, and the `x-amz-checksum-*` values are
+    covered by the seed signature (`WardenS3EndToEnd.Checksums` sends an unsigned `x-amz-checksum-crc32`: 403). The
+    trailer's value is covered only by `x-amz-trailer-signature`, which nobody verifies until S19. Warden's CORS
+    preflight default now lists the checksum request headers and the exposed list adds the five checksum headers and
+    `x-amz-checksum-type`.
+  - **Assumptions to confirm under S01.4:** a named checksum trailer the body lacks is `400 InvalidRequest` (Amazon S3
+    may answer `MalformedTrailerError` or `IncompleteBody`; S3Server has neither code); `x-amz-sdk-checksum-algorithm`
+    with no checksum is `InvalidRequest` with the message from the AWS documentation; `PutObject` returns the default
+    CRC64NVME it computed; `CopyObject` of a source with a composite checksum computes a full-object checksum of the
+    same algorithm, and of a source with none computes CRC64NVME.
+  - **Tests.** `S3Protocol` (both modes) gains `S3ChecksumCases`: `ChecksumCore` (every algorithm from a header and a
+    trailer, whole and trickled, sync and async; mismatch message; malformed and missing values; `FromRequest`
+    refusals; the setting, its validation, and the environment override), `ChecksumHeader` and `ChecksumTrailer` (the
+    five algorithms over HTTP: stored, returned by `PutObject`, `HeadObject`, `GetObject` with the mode and not without
+    it or for a range; wrong `BadDigest` leaving the object as it was; malformed, doubled, conflicting `InvalidRequest`;
+    `Content-MD5` with a checksum), `ChecksumDefault` (plain, `aws-chunked`, empty; REST metadata; a node with `None`),
+    `ChecksumCopy`, `ChecksumStructured`, and `ChecksumSdk` (AWSSDK.S3 4.1.4 at its defaults, streaming and not, and with
+    each `ChecksumAlgorithm`, validating downloads, anonymous and with `S3.AllowAnonymous` false). S01's
+    `BaselineS10FlexibleChecksums` is flipped to Amazon S3's answers, and `BaselineS05UnsignedPayloadTrailer` sends a
+    real CRC32. `WardenS3EndToEnd.Checksums` (new, `WardenS3ChecksumCases`). `ExternalClient` `T-EXT-80` (AWS CLI: each
+    `--checksum-algorithm`, given values including `--checksum-crc32-c` and `--checksum-crc64-nvme`, the mode on
+    `head-object` and `get-object`, wrong and malformed values, `s3 cp` at defaults, `copy-object` with and without
+    `--checksum-algorithm`); `T-EXT-63`'s S10 check flipped. `tests/boto3/s3_conformance.py` and
+    `tests/aws-sdk-js/s3_conformance.mjs` turn their S10 GAP checks into PASS checks; both `s3_trailers` scripts now
+    require the `PutObject` checksum and read it back with `ChecksumMode` (the SDKs validate). `tests/AwsCliTest.sh`
+    and `.bat` gain a flexible checksums section. `S3UploadModeCases.SignedStreamingAsync` named a CRC64NVME trailer
+    on every mode, including `STREAMING-AWS4-HMAC-SHA256-PAYLOAD` with no trailer, which S10 now refuses; it names one
+    only for the `-TRAILER` modes.
+  - Results (private PostgreSQL 17 on 5496): `S3Core`, `S3Protocol`, `S3ProtocolMemory`, `S3Multipart`,
+    `S3MultipartMemory`, `S3Versioning`, `S3VersioningMemory`, `ObjectAttributes`, `ObjectAttributesMemory`,
+    `ObjectAttributesProtocol`, `ObjectAttributesProtocolMemory`, `ProtocolParity`, `Settings`: 293 cases, 286 passed,
+    7 skipped (S01's 2 GiB case and the Memory-mode backup and restart cases), 0 failed. `WardenS3`, `WardenS3EndToEnd`
+    with `--provider postgresql`: 17 of 17 (including `UploadModesSdks`, which runs both `s3_trailers` scripts over TLS
+    with `--expect-trailer`). `ExternalClient` and `ExternalClientMemory` `T-EXT-01` to `09`, `57`, `59`, `60`, `62`
+    to `74`, `80`: 52 of 52 (after fixing `T-EXT-80`'s CLI option spelling). Against a Memory node with
+    `S3.AllowAnonymous` false (ports 18320 to 18325): `tests/AwsCliTest.sh --strict` 121 of 121; boto3 1.44.23
+    `s3_trailers.py` 2 of 2 and `s3_conformance.py` 25 of 25; JavaScript v3 `s3_trailers.mjs` 3 of 3 and
+    `s3_conformance.mjs` 22 of 22. The `.bat` scripts were not run (no Windows host). The solution builds with 0
+    warnings other than NU1903.
+  - Surfaces: node and Warden as above; REST, WebSockets, MCP: no change (S07 already returns the fields); storage: no
+    schema change (S06's columns); dashboards, SDKs, Grafana, Postman: no change (S23, S24, S25, S29). Docs:
+    `docs/S3_API.md` (a Flexible checksums section, the setting, Upload modes, Content-MD5, Errors, Through Warden),
+    `docs/OPERATIONS.md` (the environment variable). CHANGELOG: `Added` and `Changed`.
 
 ### S11. Multipart checksums
 

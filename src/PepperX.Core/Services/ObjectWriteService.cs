@@ -118,6 +118,10 @@ namespace PepperX.Core.Services
         /// <param name="expectedMd5">The 16-byte MD5 the payload must have (S3 <c>Content-MD5</c>, from
         /// <see cref="ContentMd5.Parse"/>), or null for no check. The payload is hashed as it streams and the digest is
         /// compared before the object is committed, so a mismatch leaves no extent, no changed metadata, and no event.</param>
+        /// <param name="checksum">The flexible checksum to verify and store (S10), or null for none. The payload is hashed
+        /// as it streams; the value sent (header or trailer) is compared when the payload ends, before the object is
+        /// committed, and the computed value is stored as a <see cref="ChecksumTypeEnum.FullObject"/> checksum, replacing
+        /// any checksum in <paramref name="attributes"/>. <see cref="S3PayloadChecksum.Value"/> holds it afterwards.</param>
         /// <returns>The write result.</returns>
         /// <exception cref="ArgumentException">The expiry is not in the future, or the attributes are malformed.</exception>
         /// <exception cref="UserMetadataTooLargeException">The user metadata exceeds <c>Storage.MaxUserMetadataBytes</c>.</exception>
@@ -125,6 +129,8 @@ namespace PepperX.Core.Services
         /// <exception cref="ObjectAlreadyExistsException">The key exists and no-overwrite was requested.</exception>
         /// <exception cref="ObjectTooLargeException">The payload or a metadata field exceeds a limit.</exception>
         /// <exception cref="ContentDigestMismatchException">The payload's MD5 differs from <paramref name="expectedMd5"/>.</exception>
+        /// <exception cref="ChecksumMismatchException">The payload's checksum differs from the one <paramref name="checksum"/> names.</exception>
+        /// <exception cref="InvalidChecksumException">The checksum trailer <paramref name="checksum"/> names is missing or malformed.</exception>
         public async Task<ObjectWriteResponse> WriteAsync(
             string containerName,
             string key,
@@ -138,7 +144,8 @@ namespace PepperX.Core.Services
             string? etagOverride = null,
             ObjectExpiry? expiry = null,
             ObjectAttributes? attributes = null,
-            byte[]? expectedMd5 = null)
+            byte[]? expectedMd5 = null,
+            S3PayloadChecksum? checksum = null)
         {
             long __ts = Stopwatch.GetTimestamp();
             using Activity? __act = PepperXTelemetry.StartActivity("object.write", ActivityKind.Internal);
@@ -168,6 +175,11 @@ namespace PepperX.Core.Services
                 // throws on a mismatch, before the file is published.
                 ContentMd5Stream? verifying = expectedMd5 != null ? new ContentMd5Stream(payload, expectedMd5) : null;
                 Stream source = verifying ?? payload;
+
+                // S10: the flexible checksum is computed as the payload streams and checked at its end. The drivers read
+                // the whole payload before they write the extent header, so the value stamped here is in the header.
+                Stream? checksumming = checksum != null ? checksum.Wrap(source, value => StampChecksum(header, checksum, value)) : null;
+                if (checksumming != null) source = checksumming;
                 BoundedCaptureStream? capture = tryCapture ? new BoundedCaptureStream(source, ceiling) : null;
 
                 Extent extent;
@@ -229,6 +241,7 @@ namespace PepperX.Core.Services
                 finally
                 {
                     capture?.Dispose();
+                    checksumming?.Dispose();
                     verifying?.Dispose();
                 }
 
@@ -1005,6 +1018,19 @@ namespace PepperX.Core.Services
                     if (container.DefaultTtlSeconds.HasValue) return ObjectExpiry.AddSeconds(DateTime.UtcNow, container.DefaultTtlSeconds.Value);
                     return null;
             }
+        }
+
+        /// <summary>
+        /// S10: record a computed full-object checksum on the header the driver is about to write (and the extent is
+        /// built from), replacing any checksum the attributes carried.
+        /// </summary>
+        private static void StampChecksum(ExtentHeader header, S3PayloadChecksum checksum, string value)
+        {
+            ObjectAttributes attributes = header.Attributes ?? new ObjectAttributes();
+            attributes.ChecksumAlgorithm = checksum.StoredAlgorithm();
+            attributes.ChecksumValue = value;
+            attributes.ChecksumType = ChecksumTypeEnum.FullObject;
+            header.Attributes = attributes;
         }
 
         private static ExtentHeader BuildHeader(Container container, string key, string? contentType, List<string> labels, Dictionary<string, string> tags, object? metadataObject, string? etag, DateTime? expiresUtc, ObjectAttributes? attributes)

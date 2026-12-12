@@ -226,6 +226,61 @@ namespace Test.Shared.Suites
                 await AwsDropAsync(c, bucket);
             });
 
+            add("T-EXT-80", "aws: flexible checksums (S10): put-object with each --checksum-algorithm and with a given value, head-object and get-object --checksum-mode ENABLED, a wrong or malformed value refused with nothing stored, s3 cp at the CLI's defaults, and copy-object with and without --checksum-algorithm", aws, async c =>
+            {
+                string bucket = await AwsBucketAsync(c);
+                byte[] data = Pattern(70000, 80);
+                c.WriteFile("c.bin", data);
+                c.WriteFile("other.bin", Pattern(1000, 81));
+                foreach (string name in new string[] { "CRC32", "CRC32C", "CRC64NVME", "SHA1", "SHA256" })
+                {
+                    PepperX.Core.S3.S3ChecksumAlgorithmEnum algorithm;
+                    Check.True(PepperX.Core.S3.S3ChecksumAlgorithm.TryParse(name, out algorithm), name);
+                    string expected = PepperX.Core.S3.S3ChecksumAlgorithm.ComputeBase64(algorithm, data);
+                    string property = "Checksum" + name;
+                    string key = "c-" + name.ToLowerInvariant();
+                    // The CLI spells two of them with a hyphen: --checksum-crc32-c and --checksum-crc64-nvme.
+                    string option = "--checksum-" + name.ToLowerInvariant().Replace("crc32c", "crc32-c").Replace("crc64nvme", "crc64-nvme");
+
+                    // The CLI computes the checksum and sends it.
+                    JsonElement put = Json((await AwsOkAsync(c, "s3api", "put-object", "--bucket", bucket, "--key", key, "--body", "c.bin", "--checksum-algorithm", name)).Output, "put-object " + name);
+                    Same(expected, Str(put, property), "put-object returns " + property);
+                    Same("FULL_OBJECT", Str(put, "ChecksumType"), "put-object returns the type for " + name);
+                    JsonElement head = Json((await AwsOkAsync(c, "s3api", "head-object", "--bucket", bucket, "--key", key, "--checksum-mode", "ENABLED")).Output, "head-object " + name);
+                    Same(expected, Str(head, property), "head-object --checksum-mode returns " + property);
+                    JsonElement get = Json((await AwsOkAsync(c, "s3api", "get-object", "--bucket", bucket, "--key", key, "--checksum-mode", "ENABLED", key + ".out")).Output, "get-object " + name);
+                    Same(expected, Str(get, property), "get-object --checksum-mode returns " + property);
+                    SameBytes(data, c.ReadFile(key + ".out"), "get-object bytes for " + name);
+                    Check.False(Json((await AwsOkAsync(c, "s3api", "head-object", "--bucket", bucket, "--key", key)).Output, "head-object").TryGetProperty(property, out JsonElement _), "no checksum without --checksum-mode for " + name);
+
+                    // A value given on the command line: the right one is stored, a wrong one refused.
+                    Ok(await AwsAsync(c, "s3api", "put-object", "--bucket", bucket, "--key", key + "-given", "--body", "c.bin", option, expected), "put-object with the right " + option);
+                    AwsRefused(await AwsAsync(c, "s3api", "put-object", "--bucket", bucket, "--key", key + "-given", "--body", "other.bin", option, expected), "BadDigest", "put-object with a wrong " + option);
+                    Same(data.Length.ToString(), Str(Json((await AwsOkAsync(c, "s3api", "head-object", "--bucket", bucket, "--key", key + "-given")).Output, "head-object"), "ContentLength"), "the refused overwrite changed nothing for " + name);
+                }
+
+                AwsRefused(await AwsAsync(c, "s3api", "put-object", "--bucket", bucket, "--key", "never.bin", "--body", "c.bin", "--checksum-crc32", "AAAA"), "InvalidRequest", "put-object with a malformed --checksum-crc32");
+                Check.Equal(254, (await AwsAsync(c, "s3api", "head-object", "--bucket", bucket, "--key", "never.bin")).ExitCode, "the refused put-object created nothing");
+
+                // s3 cp at the CLI's defaults (a CRC64NVME trailer) up and down, validated by the CLI on the way down.
+                string crc64 = PepperX.Core.S3.S3ChecksumAlgorithm.ComputeBase64(PepperX.Core.S3.S3ChecksumAlgorithmEnum.Crc64Nvme, data);
+                Ok(await AwsRunAsync(c, true, new string[] { "s3", "cp", "c.bin", "s3://" + bucket + "/cp.bin", "--no-progress" }), "s3 cp up at defaults");
+                Same(crc64, Str(Json((await AwsOkAsync(c, "s3api", "head-object", "--bucket", bucket, "--key", "cp.bin", "--checksum-mode", "ENABLED")).Output, "head-object cp.bin"), "ChecksumCRC64NVME"), "s3 cp stored the CRC64NVME trailer");
+                Ok(await AwsRunAsync(c, true, new string[] { "s3", "cp", "s3://" + bucket + "/cp.bin", "cp.out", "--no-progress" }), "s3 cp down at defaults");
+                SameBytes(data, c.ReadFile("cp.out"), "s3 cp round trip");
+
+                // copy-object keeps the source's checksum, or computes the one --checksum-algorithm names.
+                string sha1 = PepperX.Core.S3.S3ChecksumAlgorithm.ComputeBase64(PepperX.Core.S3.S3ChecksumAlgorithmEnum.Sha1, data);
+                string sha256 = PepperX.Core.S3.S3ChecksumAlgorithm.ComputeBase64(PepperX.Core.S3.S3ChecksumAlgorithmEnum.Sha256, data);
+                JsonElement kept = Json((await AwsOkAsync(c, "s3api", "copy-object", "--bucket", bucket, "--key", "copy-kept", "--copy-source", bucket + "/c-sha1")).Output, "copy-object");
+                Same(sha1, Str(kept.GetProperty("CopyObjectResult"), "ChecksumSHA1"), "copy-object keeps the source's SHA1");
+                JsonElement recomputed = Json((await AwsOkAsync(c, "s3api", "copy-object", "--bucket", bucket, "--key", "copy-sha256", "--copy-source", bucket + "/c-sha1", "--checksum-algorithm", "SHA256")).Output, "copy-object --checksum-algorithm");
+                Same(sha256, Str(recomputed.GetProperty("CopyObjectResult"), "ChecksumSHA256"), "copy-object --checksum-algorithm SHA256");
+                Same(sha256, Str(Json((await AwsOkAsync(c, "s3api", "head-object", "--bucket", bucket, "--key", "copy-sha256", "--checksum-mode", "ENABLED")).Output, "head-object copy"), "ChecksumSHA256"), "the copy's stored SHA256");
+
+                await AwsDropAsync(c, bucket);
+            });
+
             add("T-EXT-69", "aws: at its default checksum settings, s3 cp (STREAMING-UNSIGNED-PAYLOAD-TRAILER, single and multipart) and put-object store byte-identical objects, with S3.AllowAnonymous true and false", aws, async c =>
             {
                 await AwsDefaultModesAsync(c, c.S3Port).ConfigureAwait(false);
@@ -692,7 +747,7 @@ namespace Test.Shared.Suites
                 await AwsDropAsync(c, bucket);
             });
 
-            add("T-EXT-63", "aws: today's answers for the S3_IMPROVEMENTS_PLAN.md gaps (S10, S12, S13, S14), and the S08, S15, and S16 checks those items flipped", aws, async c =>
+            add("T-EXT-63", "aws: today's answers for the S3_IMPROVEMENTS_PLAN.md gaps (S12, S13, S14), and the S08, S10, S15, and S16 checks those items flipped", aws, async c =>
             {
                 string bucket = await AwsBucketAsync(c);
                 c.WriteFile("x.txt", Encoding.ASCII.GetBytes("x"));
@@ -708,10 +763,12 @@ namespace Test.Shared.Suites
                 Same("{\"pepperx-value-type\":\"String\",\"color\":\"blue\"}", Compact(head.GetProperty("Metadata").GetRawText()), "S08: user metadata and the value type metadata");
                 Same("attachment", Str(head, "ContentDisposition"), "S08: ContentDisposition");
 
-                // S10: a wrong checksum is accepted and nothing is returned.
-                Ok(await AwsAsync(c, "s3api", "put-object", "--bucket", bucket, "--key", "ck", "--body", "x.txt", "--checksum-crc32", "AAAAAA=="), "S10: put-object with a wrong --checksum-crc32 succeeds");
+                // S10 (flipped): a wrong checksum is refused; the right one is stored and returned (T-EXT-80 covers the rest).
+                AwsRefused(await AwsAsync(c, "s3api", "put-object", "--bucket", bucket, "--key", "ck", "--body", "x.txt", "--checksum-crc32", "AAAAAA=="), "BadDigest", "S10: put-object with a wrong --checksum-crc32");
+                string crc = PepperX.Core.S3.S3ChecksumAlgorithm.ComputeBase64(PepperX.Core.S3.S3ChecksumAlgorithmEnum.Crc32, Encoding.ASCII.GetBytes("x"));
+                Ok(await AwsAsync(c, "s3api", "put-object", "--bucket", bucket, "--key", "ck", "--body", "x.txt", "--checksum-crc32", crc), "S10: put-object with the right --checksum-crc32");
                 JsonElement checksummed = Json((await AwsOkAsync(c, "s3api", "head-object", "--bucket", bucket, "--key", "ck", "--checksum-mode", "ENABLED")).Output, "head-object --checksum-mode");
-                Check.False(checksummed.TryGetProperty("ChecksumCRC32", out JsonElement _), "S10: no ChecksumCRC32");
+                Same(crc, Str(checksummed, "ChecksumCRC32"), "S10: ChecksumCRC32");
 
                 // S15 (done): encryption and a storage class other than STANDARD are refused; STANDARD is stored and reported.
                 AwsRefused(await AwsAsync(c, "s3api", "put-object", "--bucket", bucket, "--key", "sse", "--body", "x.txt", "--server-side-encryption", "aws:kms", "--storage-class", "GLACIER"), "NotImplemented", "S15: put-object with aws:kms");

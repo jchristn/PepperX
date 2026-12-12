@@ -271,11 +271,16 @@ async function run() {
     await bytes(got.Body);
   });
 
-  await gap("S10", "the default CRC32 checksum is neither stored nor returned", async () => {
+  await check("the default CRC32 checksum is verified, stored, and returned, and a wrong one is BadDigest (S10)", async () => {
     const put = await s3.send(new PutObjectCommand({ Bucket: bucket, Key: "ck.txt", Body: "checksum me" }));
-    eq("ChecksumCRC32 in the PutObject response", put.ChecksumCRC32 ?? null, null);
+    const crc = put.ChecksumCRC32 ?? null;
+    eq("ChecksumCRC32 in the PutObject response", crc === null, false);
     const head = await s3.send(new HeadObjectCommand({ Bucket: bucket, Key: "ck.txt", ChecksumMode: "ENABLED" }));
-    eq("ChecksumCRC32 on HeadObject", head.ChecksumCRC32 ?? null, null);
+    eq("ChecksumCRC32 on HeadObject", head.ChecksumCRC32 ?? null, crc);
+    eq("ChecksumType on HeadObject", head.ChecksumType ?? null, "FULL_OBJECT");
+    const got = await s3.send(new GetObjectCommand({ Bucket: bucket, Key: "ck.txt", ChecksumMode: "ENABLED" }));
+    eq("GetObject bytes (validated by the SDK)", Buffer.from(await bytes(got.Body)).toString("utf8"), "checksum me");
+    eq("a wrong checksum", await errorOf(() => s3.send(new PutObjectCommand({ Bucket: bucket, Key: "wrong.txt", Body: "checksum me", ChecksumCRC32: "AAAAAA==" }))), [400, "BadDigest"]);
   });
 
   await check("a presigned GET (SigV4) is served" + (authenticated ? ", and a tampered one refused with 403" : "") + " (S18)", async () => {

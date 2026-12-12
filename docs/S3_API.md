@@ -167,6 +167,7 @@ The `S3` section of the node's settings file:
 | `AllowAnonymous` | `true` | With `false`, every request must be signed with the static credentials; see [`S3.AllowAnonymous`](#s3allowanonymous) |
 | `StaticAccessKey`, `StaticSecretKey` | `pepperx`, `pepperx` | The credential pair; see [Authentication](#authentication) |
 | `AttestEncryptionAtRest` | `false` | Set it to `true` only when the volume under the node is encrypted. Then `x-amz-server-side-encryption: AES256` is accepted and every object write and read reports `AES256`, as Amazon S3 does for its default encryption; with `false` the header is refused. `PEPPERX_S3_ATTEST_ENCRYPTION_AT_REST` sets it. See [Headers PepperX refuses](#headers-pepperx-refuses) |
+| `DefaultChecksumAlgorithm` | `Crc64Nvme` | The checksum a node computes and stores for a `PutObject` or `CopyObject` that carries none, as Amazon S3 has done since December 2024: `Crc64Nvme`, or `None` to compute nothing. A checksum the client sends is verified and stored either way. `PEPPERX_S3_DEFAULT_CHECKSUM_ALGORITHM` (`CRC64NVME` or `None`) sets it. See [Flexible checksums](#flexible-checksums) |
 | `MultipartEnabled` | `true` | With `false`, the multipart operations answer `501 NotImplemented` |
 | `MultipartUploadExpiryDays` | `7` | 1 to 365; see [Multipart upload](#multipart-upload) |
 | `MultipartMinPartBytes` | `5242880` (5 MiB) | Minimum size of every part but the last; `0` turns the check off |
@@ -313,7 +314,7 @@ Warden. A streaming body:
   a body that decodes to more or fewer bytes is refused with `400 IncompleteBody`, and a value that is not a
   non-negative integer with `400 InvalidArgument`;
 - may end with a trailer (`name:value` lines after the zero-length chunk, named by `x-amz-trailer`). PepperX reads it
-  and does not yet verify the checksum it carries (S10 in `S3_IMPROVEMENTS_PLAN.md`); a trailer line that is not a
+  and verifies the checksum it carries ([Flexible checksums](#flexible-checksums)); a trailer line that is not a
   `name:value` field, a repeated field, or more than 16 fields is `400 InvalidArgument`;
 - is stored decoded: `aws-chunked` is a transfer framing, not a property of the object, and Amazon S3 removes it from
   the stored `Content-Encoding`. PepperX removes it too: `Content-Encoding: aws-chunked, gzip` is stored as `gzip`,
@@ -476,7 +477,56 @@ aws --endpoint-url http://127.0.0.1:8001 s3api put-object --bucket my-bucket --k
   --body report.pdf --content-md5 "$(openssl dgst -md5 -binary report.pdf | openssl base64)"
 ```
 
-The flexible checksums (`x-amz-checksum-*`) that current SDKs send instead of `Content-MD5` are not verified yet.
+The flexible checksums (`x-amz-checksum-*`) that current SDKs send instead of `Content-MD5` are verified too
+([Flexible checksums](#flexible-checksums)); a request may carry both, and both are checked.
+
+### Flexible checksums
+
+Current SDKs and the AWS CLI send a CRC32, CRC32C, CRC64NVME, SHA1, or SHA256 checksum with every upload, and validate
+one returned on download. On `PutObject` the node:
+
+- reads the checksum from its `x-amz-checksum-<algorithm>` header (`x-amz-checksum-crc32`, `-crc32c`,
+  `-crc64nvme`, `-sha1`, `-sha256`), or from the `aws-chunked` trailer that `x-amz-trailer` names
+  ([Upload modes](#upload-modes)). `x-amz-sdk-checksum-algorithm`, when sent, must name the same algorithm;
+- computes the checksum of the bytes as they stream (the decoded payload for an `aws-chunked` body) and compares it
+  when the body ends, before the object is committed. A mismatch is `400 BadDigest` with Amazon S3's message ("The
+  CRC32 you specified did not match the calculated checksum.") and stores nothing; an overwrite leaves the object as
+  it was;
+- stores the checksum with the object as a full-object checksum and returns it: `PutObject` replies with
+  `x-amz-checksum-<algorithm>` and `x-amz-checksum-type: FULL_OBJECT`;
+- with no checksum sent, computes and stores CRC64NVME, as Amazon S3 does (`S3.DefaultChecksumAlgorithm`,
+  [Listener settings](#listener-settings), turns this off).
+
+`GetObject` and `HeadObject` with `x-amz-checksum-mode: ENABLED` return the stored checksum and its type for a
+whole-object read; a ranged `GetObject` returns none, as Amazon S3 does, since the checksum describes the whole
+object. Without the header nothing is returned. An SDK at its default settings sends the header and validates the
+body it reads against the checksum.
+
+`CopyObject` keeps the source's checksum. With `x-amz-checksum-algorithm` it computes a new checksum of that
+algorithm over the copied bytes; a source without a checksum (one written over REST, or before this release) gets
+CRC64NVME. The `CopyObjectResult` carries the checksum (`ChecksumCRC64NVME` and the others, and `ChecksumType`).
+
+| Request | Answer |
+|---|---|
+| A checksum that does not match the body | `400 BadDigest`, nothing stored |
+| A value that is not base64 of the algorithm's digest length (4 bytes for the CRC32s, 8 for CRC64NVME, 20 for SHA1, 32 for SHA256) | `400 InvalidRequest` ("Value for x-amz-checksum-crc32 header is invalid."), before the body is read |
+| More than one checksum (two headers, or a header and a trailer) | `400 InvalidRequest` |
+| `x-amz-sdk-checksum-algorithm` naming no algorithm, another algorithm, or one with no value sent | `400 InvalidRequest` |
+| `x-amz-trailer` naming a checksum on a body that is not `aws-chunked`, or a trailer the body does not carry | `400 InvalidRequest` |
+| `CopyObject` with an `x-amz-checksum-algorithm` that names no algorithm | `400 InvalidRequest` |
+
+A [structured value](#structured-values) keeps no checksum (its bytes over S3 are a rendered envelope): a checksum sent
+with a structured `PutObject` is verified against the envelope bytes (`400 BadDigest` on a mismatch) but not stored
+or returned, and none is computed for it. Over REST the stored checksum appears in the object's metadata
+(`ChecksumAlgorithm`, `ChecksumValue`, `ChecksumType`; [`REST_API.md`](REST_API.md)); a REST write does not compute
+one. Multipart uploads record the algorithm their `CreateMultipartUpload` names; their part and object checksums are
+S11's in `S3_IMPROVEMENTS_PLAN.md`.
+
+```bash
+aws --endpoint-url http://127.0.0.1:8001 s3api put-object --bucket my-bucket --key report.pdf \
+  --body report.pdf --checksum-algorithm SHA256
+aws --endpoint-url http://127.0.0.1:8001 s3api head-object --bucket my-bucket --key report.pdf --checksum-mode ENABLED
+```
 
 ---
 
@@ -975,6 +1025,8 @@ Errors are returned as S3 XML with the conventional codes, so S3 clients handle 
 | An `aws-chunked` body with broken framing: a chunk size that is not hexadecimal, or a chunk not followed by CRLF (nothing is stored) | `InvalidArgument` | 400 |
 | A `Content-MD5` that is not the base64 encoding of 16 bytes (nothing is read or changed) | `InvalidDigest` | 400 |
 | A `Content-MD5` that does not match the body (nothing is stored or changed; see [Content-MD5](#content-md5)) | `BadDigest` | 400 |
+| An `x-amz-checksum-*` header or trailer that does not match the body (nothing is stored; see [Flexible checksums](#flexible-checksums)) | `BadDigest` | 400 |
+| A malformed checksum value, more than one checksum, an `x-amz-sdk-checksum-algorithm` that does not match, a named checksum trailer the body lacks, or a `CopyObject` `x-amz-checksum-algorithm` that names no algorithm | `InvalidRequest` | 400 |
 | An `aws-chunked` body that decodes to a length other than `x-amz-decoded-content-length` (nothing is stored) | `IncompleteBody` | 400 |
 | A body sent with `Transfer-Encoding: chunked` that ends before its zero-length chunk (nothing is stored) | `IncompleteBody` | 400 |
 | `x-amz-decoded-content-length` that is not a non-negative integer, a trailer line that is not a `name:value` field, a repeated trailer field, or more than 16 trailer fields | `InvalidArgument` | 400 |
@@ -1098,10 +1150,17 @@ CORS follows Warden's management port policy (`management.corsOrigins`, read liv
 configuration: Warden answers a preflight (`OPTIONS` with `Origin` and `Access-Control-Request-Method`) itself,
 applies the policy to every answer it builds, and replaces the node's own CORS headers on forwarded responses, so
 a browser sees one set. `ETag`, `x-amz-request-id`, `x-amz-version-id`, `x-amz-delete-marker`, `Cache-Control`,
-`Content-Disposition`, `Content-Encoding`, `Content-Language`, and `Expires` are exposed to scripts, and so is every
+`Content-Disposition`, `Content-Encoding`, `Content-Language`, `Expires`, the `x-amz-checksum-*` headers, and
+`x-amz-checksum-type` are exposed to scripts, and so is every
 `x-amz-meta-*` header a response carries (CORS has no wildcard for a prefix, so Warden names each one). A preflight
 that names no headers allows the content headers along with the signing headers. The preflight allows `Content-MD5`,
-and Warden forwards it unchanged, so the node [checks it](#content-md5) through Warden as it does directly.
+and Warden forwards it unchanged, so the node [checks it](#content-md5) through Warden as it does directly. The same
+holds for the [flexible checksums](#flexible-checksums): a preflight that names no headers also allows the
+`x-amz-checksum-*` headers, `x-amz-sdk-checksum-algorithm`, `x-amz-checksum-algorithm`, `x-amz-checksum-mode`,
+`x-amz-trailer`, and `x-amz-decoded-content-length`. Those headers, like every `x-amz-*` header, must be signed
+(`403 AccessDenied` otherwise), so `x-amz-trailer` is covered by the seed signature; the trailer's own value is
+covered only by the trailer signature, which neither Warden nor the node verifies yet (S19), so a trailing checksum
+protects against corruption, not against tampering.
 
 User metadata and content headers pass through Warden unchanged. `x-amz-meta-*` headers must be signed like every
 `x-amz-*` header (`403 AccessDenied` otherwise), which the SDKs do. The `response-*` overrides on a presigned URL are

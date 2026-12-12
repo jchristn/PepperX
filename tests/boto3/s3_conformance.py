@@ -23,6 +23,7 @@ passes, 1 on a failure, 2 on bad arguments, and 3 when boto3 is not installed.
 """
 
 import argparse
+import base64
 import hashlib
 import os
 import sys
@@ -260,11 +261,20 @@ class Run:
         self.check("S08: x-amz-meta-* and Content-Disposition are stored and returned; a presigned response-content-disposition applies", user_metadata)
 
         def checksums():
-            put = s3.put_object(Bucket=bucket, Key="ck.txt", Body=b"checksum me", ChecksumAlgorithm="SHA256")
-            eq("ChecksumSHA256 in the PutObject response", put.get("ChecksumSHA256"), None)
+            body = b"checksum me"
+            sha = base64.b64encode(hashlib.sha256(body).digest()).decode("ascii")
+            put = s3.put_object(Bucket=bucket, Key="ck.txt", Body=body, ChecksumAlgorithm="SHA256")
+            eq("ChecksumSHA256 in the PutObject response", put.get("ChecksumSHA256"), sha)
             head = s3.head_object(Bucket=bucket, Key="ck.txt", ChecksumMode="ENABLED")
-            eq("ChecksumSHA256 on HeadObject", head.get("ChecksumSHA256"), None)
-        self.gap("S10", "a SHA256 checksum is neither stored nor returned", checksums)
+            eq("ChecksumSHA256 on HeadObject", head.get("ChecksumSHA256"), sha)
+            eq("ChecksumType on HeadObject", head.get("ChecksumType"), "FULL_OBJECT")
+            got = s3.get_object(Bucket=bucket, Key="ck.txt", ChecksumMode="ENABLED")
+            eq("GetObject bytes (validated by botocore)", got["Body"].read(), body)
+            eq("ChecksumSHA256 on GetObject", got.get("ChecksumSHA256"), sha)
+            default = s3.put_object(Bucket=bucket, Key="default.txt", Body=body)
+            truthy("a CRC checksum at boto3's defaults", any(default.get(k) for k in ("ChecksumCRC32", "ChecksumCRC64NVME")))
+            eq("a wrong checksum", error_of(lambda: s3.put_object(Bucket=bucket, Key="wrong.txt", Body=body, ChecksumCRC32="AAAAAA==")), (400, "BadDigest"))
+        self.check("a SHA256 checksum is verified, stored, and returned, and a wrong CRC32 is BadDigest (S10)", checksums)
 
         def presign_v2():
             # boto3 presigns with Signature Version 2 query parameters for a custom endpoint by default.

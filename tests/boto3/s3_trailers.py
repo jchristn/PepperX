@@ -75,10 +75,16 @@ def main():
     big = os.urandom(12 * 1024 * 1024 + 5)
 
     def put_object():
-        s3.put_object(Bucket=bucket, Key="small.bin", Body=small)
-        got = s3.get_object(Bucket=bucket, Key="small.bin")["Body"].read()
+        put = s3.put_object(Bucket=bucket, Key="small.bin", Body=small)
+        sent = [k for k in ("ChecksumCRC32", "ChecksumCRC32C", "ChecksumCRC64NVME", "ChecksumSHA1", "ChecksumSHA256") if put.get(k)]
+        if not sent:
+            raise AssertionError("no checksum in the PutObject response (S10)")
+        reply = s3.get_object(Bucket=bucket, Key="small.bin", ChecksumMode="ENABLED")
+        got = reply["Body"].read()
         if got != small:
             raise AssertionError("bytes differ: " + str(len(got)) + " read, " + str(len(small)) + " sent")
+        if reply.get(sent[0]) != put.get(sent[0]):
+            raise AssertionError(sent[0] + " on GetObject " + str(reply.get(sent[0])) + " differs from PutObject's " + str(put.get(sent[0])))
 
     def upload_fileobj():
         s3.upload_fileobj(io.BytesIO(big), bucket, "big.bin", Config=TransferConfig(multipart_threshold=8 * 1024 * 1024, multipart_chunksize=5 * 1024 * 1024))
@@ -92,7 +98,7 @@ def main():
 
     try:
         s3.create_bucket(Bucket=bucket)
-        check("put_object at defaults round trip", put_object)
+        check("put_object at defaults round trip, its checksum returned by PutObject and validated on GetObject (S10)", put_object)
         check("upload_fileobj at defaults (12 MiB, multipart) round trip", upload_fileobj)
         if args.expect_trailer:
             check("a STREAMING-...-TRAILER mode was sent", trailer_used)

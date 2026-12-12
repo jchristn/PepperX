@@ -36,8 +36,9 @@ namespace PepperX.Warden.Server.DataPlane.S3
     {
         private const string _Header = "[S3DecisionHandler] ";
         private const string _PreflightMethods = "GET, HEAD, PUT, POST, DELETE, OPTIONS";
-        private const string _PreflightHeaders = "Authorization, Content-Type, Content-MD5, x-amz-date, x-amz-content-sha256, x-amz-security-token, x-amz-copy-source, x-amz-user-agent, Cache-Control, Content-Disposition, Content-Encoding, Content-Language, Expires";
-        private const string _ExposedHeaders = CorsPolicy.ExposedHeaders + ", ETag, x-amz-request-id, x-amz-version-id, x-amz-delete-marker, Cache-Control, Content-Disposition, Content-Encoding, Content-Language, Expires";
+        private const string _PreflightHeaders = "Authorization, Content-Type, Content-MD5, x-amz-date, x-amz-content-sha256, x-amz-security-token, x-amz-copy-source, x-amz-user-agent, Cache-Control, Content-Disposition, Content-Encoding, Content-Language, Expires, " + _ChecksumHeaders + ", x-amz-checksum-algorithm, x-amz-sdk-checksum-algorithm, x-amz-checksum-mode, x-amz-trailer, x-amz-decoded-content-length";
+        private const string _ExposedHeaders = CorsPolicy.ExposedHeaders + ", ETag, x-amz-request-id, x-amz-version-id, x-amz-delete-marker, Cache-Control, Content-Disposition, Content-Encoding, Content-Language, Expires, " + _ChecksumHeaders + ", x-amz-checksum-type";
+        private const string _ChecksumHeaders = "x-amz-checksum-crc32, x-amz-checksum-crc32c, x-amz-checksum-crc64nvme, x-amz-checksum-sha1, x-amz-checksum-sha256";
         private static readonly IReadOnlyCollection<string> _AnyOrigin = new List<string> { "*" };
         private readonly AuthenticationService _Authentication;
         private readonly AuthorizationEvaluator _Authorization;

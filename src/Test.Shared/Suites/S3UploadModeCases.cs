@@ -370,7 +370,8 @@ namespace Test.Shared.Suites
             headers["Content-Encoding"] = "aws-chunked";
             headers["x-amz-content-sha256"] = mode;
             headers["x-amz-decoded-content-length"] = decodedLength.ToString();
-            headers["x-amz-trailer"] = "x-amz-checksum-crc64nvme";
+            // Only a trailer mode names a trailer (S10 refuses a named checksum trailer the body does not carry).
+            if (mode.EndsWith("-TRAILER", StringComparison.Ordinal)) headers["x-amz-trailer"] = "x-amz-checksum-crc64nvme";
             request.Headers = headers;
             WardenS3Suite.SignHeader(request, accessKey, secret, DateTime.UtcNow);
             Dictionary<string, string> sent = request.Headers;
