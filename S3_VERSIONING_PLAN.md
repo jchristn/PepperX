@@ -64,9 +64,9 @@ analytics, tests, docs, the CHANGELOG, and Postman, or the item's Log says why a
 | V22 | Build, publish, and update the local stack | V21 | Done |
 | V23 | Structured values: Durable engine (copy per command, replace and delete keep the value) | D10 | Done |
 | V24 | Structured values: Memory engine | D10 | Done |
-| V25 | Structured values: reads and restore by version ID, protocols, backups | V23, V24 contracts | In progress (implemented; Memory cases pass with V24; the Durable noncurrent cases wait on V23) |
+| V25 | Structured values: reads and restore by version ID, protocols, backups | V23, V24 contracts | Done |
 | V26 | Structured values: docs, CHANGELOG, dashboards, SDK tests, Postman | V23 to V25 | Done |
-| V27 | Structured values: integration, full tests, republish 0.3.0, local stack | V26 | Not started |
+| V27 | Structured values: integration, full tests, republish 0.3.0, local stack | V26 | In progress |
 
 ## Decisions
 
@@ -1084,7 +1084,7 @@ Log:
 
 ### V25. Reads, restore, protocols, backups
 
-Status: In progress (implemented; Memory cases pass with V24; the Durable noncurrent cases need V23)
+Status: Done (the Durable noncurrent cases pass with V23 merged: VersioningStructuredRead, VersioningStructuredReadMemory, VersioningStructuredMemory, and Versioning, 67 passed, 0 failed, 2 skipped)
 
 - [x] V25.1 `IValueEngine.ValueReadVersionAsync` and `ValueRestoreVersionAsync` on both engines; `DataTypeService` and
       `ObjectWriteService.RestoreVersionAsync` accept structured versions.
