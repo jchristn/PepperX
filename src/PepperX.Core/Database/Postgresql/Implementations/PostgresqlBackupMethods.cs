@@ -305,6 +305,7 @@ namespace PepperX.Core.Database.Postgresql.Implementations
 
                 bool liveActive = false;
                 long liveVersion = -1;
+                string? sharedFileExtentId = null;
                 await using (NpgsqlCommand cmd = new NpgsqlCommand(ExtentReferenceQueries.LockLive, connection, tx))
                 {
                     cmd.Parameters.AddWithValue("live", liveExtentId);
@@ -314,6 +315,7 @@ namespace PepperX.Core.Database.Postgresql.Implementations
                         {
                             liveActive = String.Equals(reader.GetString(0), ExtentStateEnum.Active.ToString(), StringComparison.Ordinal);
                             liveVersion = reader.GetInt64(1);
+                            if (!reader.IsDBNull(2)) sharedFileExtentId = reader.GetString(2);
                         }
                     }
                 }
@@ -348,6 +350,18 @@ namespace PepperX.Core.Database.Postgresql.Implementations
                         cmd.Parameters.AddWithValue("live", liveExtentId);
                         cmd.Parameters.AddWithValue("sid", snapshotExtentId);
                         await ReadExtentsAsync(cmd, result.Released, token).ConfigureAwait(false);
+                    }
+
+                    if (!String.IsNullOrEmpty(sharedFileExtentId))
+                    {
+                        // The value shared another extent's file (a promoted noncurrent structured copy, M7) and now
+                        // has a snapshot of its own. If that extent is retained and this was its last reference, it
+                        // can go now; another copy, a restored row, or a backup that references it keeps it retained.
+                        await using (NpgsqlCommand cmd = new NpgsqlCommand(ExtentReferenceQueries.ReleaseRetainedReturning + PostgresqlExtentMethods.Columns + ";", connection, tx))
+                        {
+                            cmd.Parameters.AddWithValue("id", sharedFileExtentId);
+                            await ReadExtentsAsync(cmd, result.Released, token).ConfigureAwait(false);
+                        }
                     }
                     result.Current = true;
                 }

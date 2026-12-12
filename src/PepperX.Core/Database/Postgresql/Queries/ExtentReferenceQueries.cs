@@ -116,9 +116,10 @@ namespace PepperX.Core.Database.Postgresql.Queries
         internal const string CountContainerRows = "SELECT count(*) FROM extents WHERE container_id = @cid;";
 
         /// <summary>
-        /// Lock a live structured value while its snapshot is recorded. Parameter <c>@live</c>.
+        /// Lock a live structured value while its snapshot is recorded; returns its state, its version, and the extent
+        /// whose file it shares (<c>file_extent_id</c>, set on a promoted noncurrent copy, M7). Parameter <c>@live</c>.
         /// </summary>
-        internal const string LockLive = "SELECT state, version FROM extents WHERE id = @live FOR UPDATE;";
+        internal const string LockLive = "SELECT state, version, file_extent_id FROM extents WHERE id = @live FOR UPDATE;";
 
         /// <summary>
         /// Make a written snapshot the value's current snapshot. Parameters <c>@sid</c>, <c>@size</c>,
@@ -128,10 +129,12 @@ namespace PepperX.Core.Database.Postgresql.Queries
             "UPDATE extents SET state = 'Snapshot', size_bytes = @size, sha256 = @sha, md5 = @md5, last_update_utc = now() WHERE id = @sid AND state = 'Pending' RETURNING 1;";
 
         /// <summary>
-        /// Point the live value at its current snapshot. Parameters <c>@live</c>, <c>@loc</c>.
+        /// Point the live value at its current snapshot. The value now has a file of its own, so it stops sharing
+        /// another extent's file (<c>file_extent_id</c>); the caller releases that extent. Parameters <c>@live</c>,
+        /// <c>@loc</c>.
         /// </summary>
         internal const string MarkLiveSnapshot =
-            "UPDATE extents SET snapshot_utc = GREATEST(now(), last_update_utc), storage_location = @loc WHERE id = @live;";
+            "UPDATE extents SET snapshot_utc = GREATEST(now(), last_update_utc), storage_location = @loc, file_extent_id = NULL WHERE id = @live;";
 
         /// <summary>
         /// Release the snapshots a new one supersedes; the column list is appended by the caller. Parameters

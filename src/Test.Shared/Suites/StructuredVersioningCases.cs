@@ -14,6 +14,7 @@ namespace Test.Shared.Suites
     using PepperX.Core.DataTypes.Envelopes;
     using PepperX.Core.DataTypes.Parsing;
     using PepperX.Core.Enums;
+    using PepperX.Core.Helpers;
     using PepperX.Core.Models;
     using PepperX.Core.Requests;
     using PepperX.Core.Services;
@@ -44,7 +45,8 @@ namespace Test.Shared.Suites
             { "StructuredCompactionBlocking", _MemoryReason },
             { "StructuredSearch", _MemoryReason },
             { "StructuredRetention", _MemoryReason },
-            { "StructuredAtomic", _MemoryReason }
+            { "StructuredAtomic", _MemoryReason },
+            { "StructuredPromotionSnapshot", "Snapshot files and extent references are a Durable-mode feature" }
         };
 
         #endregion
@@ -291,6 +293,78 @@ namespace Test.Shared.Suites
                 }
             }));
 
+            cases.Add(DbTest.StackCase(_Suite, "StructuredPromotionSnapshot", "Structured values (M7): a promoted copy releases the snapshot file it shared once it has its own; the file stays while another copy or a backup references it", async (stack, ct) =>
+            {
+                Fixture f = await Fixture.CreateAsync(stack, ContainerVersioningStateEnum.Enabled, ct);
+                try
+                {
+                    ExtentReclaimer reclaimer = new ExtentReclaimer(stack.Db, stack.Storage);
+
+                    // One copy, nothing else: the shared file goes as soon as the promoted copy has its own snapshot.
+                    Extent sharedA = await f.SharedSnapshotAsync("a", ct);
+                    await f.Expect(":0\r\n", ct, "HSET", "a", "f", "2");
+                    Extent copyA = (await f.NoncurrentAsync("a", ct))[0];
+                    Check.Equal(sharedA.Id, copyA.FileExtentId ?? "", "the copy shares the current snapshot file");
+                    await stack.Deletes.DeleteVersionAsync(f.Name, "a", (await f.VersionsAsync("a", ct))[0].VersionId, ct);
+                    Extent promotedA = (await stack.Db.Extents.ReadByIdAsync(copyA.Id, ct))!;
+                    Check.True(promotedA.State == ExtentStateEnum.Active, "the copy is promoted");
+                    Check.Equal(sharedA.Id, promotedA.FileExtentId ?? "", "the promoted copy still needs the shared file");
+                    Check.Equal("Retained", await f.StateAsync(sharedA.Id, ct), "the shared file is retained for the promoted copy");
+                    Check.True(await stack.Storage.ExistsAsync(sharedA.StorageLocation, ct), "the shared file is kept");
+                    using (StructuredSnapshotWriter writer = DurableTestHelper.Writer(stack, 0))
+                    {
+                        Check.True(await writer.WriteSnapshotAsync(copyA.Id, ct), "the promoted copy's own snapshot is written");
+                    }
+                    promotedA = (await stack.Db.Extents.ReadByIdAsync(copyA.Id, ct))!;
+                    Check.True(String.IsNullOrEmpty(promotedA.FileExtentId), "the promoted copy no longer references the shared file");
+                    Check.True(promotedA.StorageLocation != sharedA.StorageLocation, "the promoted copy points at its own snapshot");
+                    Check.True(promotedA.HasMetadataObject, "the promoted copy keeps its metadata object flag");
+                    Check.Equal("(none)", await f.StateAsync(sharedA.Id, ct), "the shared file's row is reclaimed at once");
+                    Check.False(await stack.Storage.ExistsAsync(sharedA.StorageLocation, ct), "the shared file is removed at once");
+                    Check.True(await stack.Storage.ExistsAsync(promotedA.StorageLocation, ct), "the promoted copy's own snapshot exists");
+                    await f.Expect("$1\r\n1\r\n", ct, "HGET", "a", "f");
+
+                    // Two copies share the file and a backup references it: it stays until the last reference goes.
+                    Extent sharedB = await f.SharedSnapshotAsync("b", ct);
+                    await f.Expect(":0\r\n", ct, "HSET", "b", "f", "2");
+                    await f.Expect(":0\r\n", ct, "HSET", "b", "f", "3");
+                    List<Extent> copies = await f.NoncurrentAsync("b", ct);
+                    Check.Equal(2, copies.Count, "two copies");
+                    Check.True(copies[0].FileExtentId == sharedB.Id && copies[1].FileExtentId == sharedB.Id, "both copies share the snapshot file");
+                    Backup backup = new Backup { Id = IdGenerator.GenerateBackupId(), Name = "m7", ContainerId = f.Row.Id, ContainerName = f.Name, State = BackupStateEnum.Completed, CompletedUtc = DateTime.UtcNow };
+                    await stack.Db.Backups!.RegisterAsync(backup, new List<Extent> { sharedB }, ct);
+
+                    await stack.Deletes.DeleteVersionAsync(f.Name, "b", (await f.VersionsAsync("b", ct))[0].VersionId, ct);
+                    Check.Equal("Active", await f.StateAsync(copies[0].Id, ct), "the newer copy is promoted");
+                    using (StructuredSnapshotWriter writer = DurableTestHelper.Writer(stack, 0))
+                    {
+                        Check.True(await writer.WriteSnapshotAsync(copies[0].Id, ct), "the promoted copy's own snapshot is written");
+                    }
+                    Check.True(String.IsNullOrEmpty((await stack.Db.Extents.ReadByIdAsync(copies[0].Id, ct))!.FileExtentId), "the promoted copy released its reference");
+                    Check.Equal("Retained", await f.StateAsync(sharedB.Id, ct), "the other copy and the backup keep the file");
+                    Check.True(await stack.Storage.ExistsAsync(sharedB.StorageLocation, ct), "the file is kept for the other copy");
+                    await f.Expect("$1\r\n2\r\n", ct, "HGET", "b", "f");
+
+                    await stack.Deletes.DeleteVersionAsync(f.Name, "b", copies[1].VersionId, ct);
+                    Check.Equal("(none)", await f.StateAsync(copies[1].Id, ct), "the older copy is removed");
+                    Check.Equal("Retained", await f.StateAsync(sharedB.Id, ct), "the backup still keeps the file");
+                    Check.True(await stack.Storage.ExistsAsync(sharedB.StorageLocation, ct), "the file is kept for the backup");
+                    await stack.Janitor.RunOnceAsync(ct);
+                    Check.Equal("Retained", await f.StateAsync(sharedB.Id, ct), "the janitor keeps a file a backup references");
+
+                    IReadOnlyList<Extent>? released = await stack.Db.Backups.DeleteAsync(backup.Id, ct);
+                    await reclaimer.ReclaimManyAsync(released ?? new List<Extent>(), ct);
+                    Check.Equal("(none)", await f.StateAsync(sharedB.Id, ct), "the file's row is reclaimed with the last reference");
+                    Check.False(await stack.Storage.ExistsAsync(sharedB.StorageLocation, ct), "the file is removed with the last reference");
+                    await f.Expect("$1\r\n2\r\n", ct, "HGET", "b", "f");
+                    await f.CheckCountersAsync(0, ct);
+                }
+                finally
+                {
+                    f.Dispose();
+                }
+            }));
+
             cases.Add(DbTest.StackCase(_Suite, "StructuredCompactionBlocking", "Structured values: compaction feeds only current series; blocking pops keep a version", async (stack, ct) =>
             {
                 Fixture f = await Fixture.CreateAsync(stack, ContainerVersioningStateEnum.Enabled, ct);
@@ -489,6 +563,36 @@ namespace Test.Shared.Suites
                     }
                 }
                 return rows;
+            }
+
+            /// <summary>
+            /// Create a hash at the key (<c>f=1</c>) whose current row has a metadata object and a written snapshot, so
+            /// a copy taken next shares that snapshot's file (M7). Nothing in the engine sets the metadata object of a
+            /// structured value (restore and rehydrate do), so the flag is set on the row directly. Returns the
+            /// snapshot row.
+            /// </summary>
+            internal async Task<Extent> SharedSnapshotAsync(string key, CancellationToken ct)
+            {
+                await Expect(":1\r\n", ct, "HSET", key, "f", "1").ConfigureAwait(false);
+                Extent? live = await Stack.Db.Extents.ReadActiveAsync(Row.Id, key, ct).ConfigureAwait(false);
+                if (live == null) throw new InvalidOperationException("key " + key + " missing");
+                await DurableTestHelper.ScalarAsync(Stack.Db, "UPDATE extents SET has_metadata_object = true WHERE id = @p0 RETURNING 1;", ct, live.Id).ConfigureAwait(false);
+                using (StructuredSnapshotWriter writer = DurableTestHelper.Writer(Stack, 0))
+                {
+                    Check.True(await writer.WriteSnapshotAsync(live.Id, ct).ConfigureAwait(false), key + ": snapshot written");
+                }
+                Extent? snapshot = await Stack.Db.Backups!.ReadCurrentSnapshotAsync(live.Id, ct).ConfigureAwait(false);
+                if (snapshot == null) throw new InvalidOperationException("key " + key + " has no snapshot");
+                return snapshot;
+            }
+
+            /// <summary>
+            /// An extent row's state, or <c>(none)</c> when the row is gone.
+            /// </summary>
+            internal async Task<string> StateAsync(string extentId, CancellationToken ct)
+            {
+                object? state = await DurableTestHelper.ScalarAsync(Stack.Db, "SELECT state FROM extents WHERE id = @p0;", ct, extentId).ConfigureAwait(false);
+                return state == null || state == DBNull.Value ? "(none)" : Convert.ToString(state, CultureInfo.InvariantCulture) ?? "(none)";
             }
 
             /// <summary>

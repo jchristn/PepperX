@@ -1025,6 +1025,18 @@ Log:
     seen only in that forced mode were expected versioned behavior (old snapshots and files are kept, so the purge
     cases fail) and cost: the 1,000,000-member and 100,000-entry budget cases copy the whole value on every command
     and filled a 3.9 GB test database, which is the O(value size) per command cost D10 accepts.
+- 2026-12-12: M7 follow-up. Confirmed the note above: `MarkLiveSnapshot` moved a promoted N's `storage_location` to
+  its own new snapshot but left `file_extent_id`, so the shared file stayed Retained until N was reclaimed. Now
+  `RecordSnapshotAsync` (current branch) reads the live row's `file_extent_id` under `LockLive`, `MarkLiveSnapshot`
+  clears it, and the old extent is released in the same transaction through `ReleaseRetainedReturning` (only when
+  Retained and no backup or other row references it), then reclaimed with the record's `Released`. Promotion itself
+  keeps `file_extent_id`, since N needs the file for its metadata object until it has a snapshot of its own. New
+  Durable-only case `Versioning/StructuredPromotionSnapshot` (fails without the fix): one copy, the shared file is
+  reclaimed at once after the promoted copy's own snapshot; two copies plus a backup, the file stays Retained after the
+  promotion snapshot, after the other copy is removed, and through a janitor pass, and goes when the backup is deleted.
+  Results (private PostgreSQL): Versioning (Durable and Memory), VersioningStructuredRead (Durable and Memory),
+  VersioningProtocol (Durable and Memory), S3Versioning, Backup, DurableSnapshot, Rehydration, ExpiryRehydration, and
+  DataTypeEngineContract (Memory, Durable, DurableVersioned): 1074 total, 1059 passed, 0 failed, 15 skipped.
 
 ### V24. Memory engine
 

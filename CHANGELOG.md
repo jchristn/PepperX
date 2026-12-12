@@ -6,6 +6,13 @@ All notable changes to PepperX are documented here. The format follows
 
 ## [Unreleased]
 
+### Fixed
+
+- Durable mode: a noncurrent structured version promoted to current (by deleting the current version) now releases
+  the snapshot file it shared with the version it was copied from as soon as its own snapshot is written. The shared
+  file was kept until the promoted version was itself removed; it is now reclaimed at once when nothing else (another
+  noncurrent version, a restored value, or a backup) still references it.
+
 ## [0.3.0] - 2026-12-11
 
 PepperX 0.3.0 adds two things. **Object versioning** keeps the earlier versions of a container's objects: an
