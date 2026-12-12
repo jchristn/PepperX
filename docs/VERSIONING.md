@@ -56,7 +56,8 @@ growth automatically. A cache, a counter that changes every second, or a queue i
 those containers unversioned.
 
 Versioning is not a backup. Versions live on the same volume and in the same database as the current
-objects, and deleting the container removes all of them. For recovery from a lost volume, see
+objects, and deleting the container removes all of them (a container that holds only noncurrent
+versions or delete markers is not empty: deleting it needs `force`). For recovery from a lost volume, see
 [`BACKUPS.md`](BACKUPS.md) and [`OPERATIONS.md`](OPERATIONS.md#backups).
 
 ---
@@ -159,8 +160,10 @@ Permanent deletion of the latest version promotes the next newest one. If that o
 content, it becomes current (the object reappears); if it is a delete marker, the key stays missing.
 
 Each version carries its own metadata: labels, tags, the metadata object, content type, and expiry.
-Changing tags or metadata without a version ID changes the current version; the metadata of a
-noncurrent version cannot be changed.
+Changing tags or metadata without a version ID changes the current version in place: it keeps its
+version ID and no new version is created. The labels and tags of a noncurrent version can be changed
+by naming its version ID; its metadata object, content type, and payload cannot. A delete marker has
+no tags.
 
 **Expiry** belongs to the current version. When a current version's TTL fires in a versioned container,
 it is treated as a delete without a version ID: the version becomes noncurrent and a delete marker is
@@ -184,8 +187,10 @@ silently:
 
 `FLUSHDB` and `FLUSHALL` on a versioned container therefore add one marker per key and free no space:
 the container reads as empty, and every string it held is still recoverable. They run in batches, so
-flushing a large versioned container takes time proportional to its key count. To actually free the
-space, delete versions by ID, let retention remove them, or delete the container.
+flushing a large versioned container takes time proportional to its key count. In Durable mode the
+batches run inside the command's one transaction, so a versioned `FLUSHDB` is atomic, as in Redis: it
+either marks every key or changes nothing. To actually free the space, delete versions by ID, let
+retention remove them, or delete the container.
 
 `RENAME src dst` in a versioned container writes a new version at `dst` and a delete marker at `src`;
 `COPY` writes a new version at the destination. Both keep whatever `dst` held before as a noncurrent
@@ -395,8 +400,9 @@ happens underneath:
 - Structured values behave as in an unversioned container ([above](#structured-values-keep-no-history)),
   apart from the marker a delete leaves.
 - Keyspace notifications: a delete that adds a marker publishes `del`; a permanent delete of a
-  noncurrent version publishes nothing; a permanent delete that promotes an older version to current
-  publishes `set` for the key.
+  noncurrent version (or of a marker that is not the latest) publishes nothing; a permanent delete that
+  promotes an older version to current publishes `set` for the key; a permanent delete of the current
+  version with nothing to promote behind it publishes `del`.
 
 To see or recover what a Redis client overwrote or deleted, use S3, REST, WebSockets, MCP, or the
 dashboard. See [`RESP_API.md`](RESP_API.md#versioned-containers).
@@ -410,7 +416,7 @@ Retention removes old versions automatically. Each container has three settings,
 | Setting | Range | Effect |
 |---|---|---|
 | `NoncurrentVersionExpirationDays` | 1 to 36500, or `null` | A noncurrent version is removed this many days after it became noncurrent (`NoncurrentSinceUtc`), not after it was written. `null` keeps noncurrent versions until they are deleted by ID |
-| `NewerNoncurrentVersions` | 1 to 100, or `null` | The newest this-many noncurrent versions of each key are kept whatever their age. It only protects versions: on its own, without days, it removes nothing |
+| `NewerNoncurrentVersions` | 1 to 100, or `null` | The newest this-many noncurrent versions of each key are kept whatever their age. On its own, without days, every older noncurrent version is removed on the next sweep; with days, a version is removed only when it is both beyond the newest this-many and older than the days |
 | `ExpiredObjectDeleteMarkerCleanup` | `true` or `false` | Remove a delete marker once it is the only version its key has left |
 
 With `NoncurrentVersionExpirationDays` 30 and `NewerNoncurrentVersions` 5, a key keeps its current
@@ -464,9 +470,10 @@ A background service, the version retention sweep, applies the settings. Every
 `Storage.VersionRetentionSweepIntervalSeconds` (default 300, clamped to 10 to 86,400; environment
 `PEPPERX_VERSION_RETENTION_SWEEP_INTERVAL_SECONDS`) it walks the containers that have retention set,
 permanently deletes the noncurrent versions and lone delete markers their settings expire, in batches,
-and logs a debug line per pass. In Durable mode one node runs it at a time (leader election, as for the
-expiry sweeper), and a version is never claimed twice. Removal is therefore not to the second: a
-version becomes eligible when its days are up and is removed on the next pass after that.
+and logs a debug line per pass. It runs in both modes. In Durable mode one node runs each pass (the
+nodes elect it with a database advisory lock), and a version is never claimed twice. Removal is
+therefore not to the second: a version becomes eligible when its days are up and is removed on the
+next pass after that.
 
 Removing a version through retention is the same permanent delete as one by version ID: its file is
 reclaimed, unless a backup references it, in which case it is kept as `Retained` until the backup goes.
@@ -492,7 +499,7 @@ They appear on the container record (REST, WebSockets, MCP), in the `Containers`
 like any other entry: a noncurrent version by its payload size and per-entry overhead, a marker by the
 overhead alone (see [Memory accounting](MEMORY_MODE.md#memory-accounting)). When a write needs room,
 eviction removes noncurrent versions first, oldest first, and only then evicts current keys by the
-policy. This applies under every eviction policy except `noeviction`, where a write that does not fit
+policy. Delete markers are never evicted. This applies under every eviction policy except `noeviction`, where a write that does not fit
 fails as it always has, versions or not. An evicted noncurrent version is gone for good, so in Memory
 mode, history is only as deep as the memory left over after the current data; set retention, or size the
 limit with the history in mind.
@@ -521,11 +528,16 @@ Backups are a Durable-mode feature ([`BACKUPS.md`](BACKUPS.md)). For a versioned
 - **Restore** into a versioned container writes each restored object as a new current version, so what
   was there before the restore stays in the history. A restore of a backup taken with
   `IncludeVersions` into an empty container (a new one, or with `ClearTarget`) recreates each key's
-  version chain, markers included, in its original order.
-- **`rehydrate`** reads the version ID from each extent file's header, so a storage rebuild
-  (`rehydrate --mode Rebuild`) brings back noncurrent versions from their files, ordered by version
-  sequence. Delete markers have no file, so a rebuild from files alone cannot recreate them; restore a
-  backup taken with `IncludeVersions` (`rehydrate --from-backup`) to get them back.
+  version chain, markers included, in its original order. In an enabled container the restored
+  versions keep their version IDs (unless the key already has that ID); the restored delete markers get
+  new IDs. Into an unversioned container the history is replayed, so the key ends as the backup's
+  current version, or absent when its latest version was a delete marker.
+- **`rehydrate`** reads the version ID from each extent file's header, so a repair or rebuild brings
+  back the noncurrent versions whose rows are missing, with their version IDs. Files do not record the
+  version order, so a key's rebuilt versions are ordered by their write times; the version the database
+  still has as current stays current, and when the key has none, the newest file becomes current. Delete
+  markers have no file, so a rebuild from files alone cannot recreate them; restore a backup taken with
+  `IncludeVersions` (`rehydrate --from-backup`) to get them back.
 
 ---
 
@@ -579,8 +591,8 @@ hides or disables each one when the signed-in user lacks its permission.
   the whole container), no transitions or storage classes, no `Expiration` by days or date.
 - **Version access over RESP.** No command reads, lists, or deletes a specific version.
 - **History of structured values.** Only strings get noncurrent versions ([above](#structured-values-keep-no-history)).
-- **Changing a noncurrent version.** Its tags and metadata are fixed; `PutObjectTagging`,
-  `DeleteObjectTagging`, and `PUT .../object/metadata` naming a noncurrent version are `501`.
+- **Changing a noncurrent version.** Only its labels and tags can change; its metadata object,
+  content type, and payload are fixed.
 - **`versionId` on writes.** `PutObject` and the multipart operations take no `versionId`; S3 refuses
   one with `501`.
 - **Pages** of a version listing hold at most 1,000 entries; page with the key and version ID markers.

@@ -90,6 +90,23 @@ released yet; `WARDEN_PLAN.md` tracks what is left.
   `pepperx_versioning_versions_deleted_permanently`, and `pepperx_versioning_versions_removed_by_retention`, labelled
   by the container's versioning state only. `PepperX - S3` and `PepperX - Overview` gain a Versioning row. See
   `docs/ANALYTICS.md` and `docs/TELEMETRY.md`.
+- **Object versioning engine (Durable and Memory).** A versioned container keeps every overwritten string as a
+  noncurrent version and adds a delete marker on every delete without a version ID: service deletes, RESP `DEL`,
+  `UNLINK`, `GETDEL`, the source of `RENAME`, `RENAMENX`, and `MOVE`, `FLUSHDB`, `FLUSHALL`, and TTL expiry (sweeper
+  and lazy). Structured values keep only their latest value. Permanent deletes by version ID promote the next newest
+  version (a marker stays a marker); version reads take read leases; version listings page in key byte order, newest
+  first, with prefix, delimiter, and markers. Suspended containers write the `null` version. Metadata updates keep
+  the current version's ID; a noncurrent version's labels and tags can be changed by version ID. Containers count
+  `NoncurrentVersionCount`, `NoncurrentBytes`, and `DeleteMarkerCount` (also in `/v1.0/admin/stats`). In Memory
+  mode versions count against `MaxMemoryBytes`, and eviction removes noncurrent versions, oldest first, before
+  current keys. Unversioned containers behave as before.
+- **Version retention.** A new background service applies each container's `NoncurrentVersionExpirationDays`
+  (from when a version became noncurrent), `NewerNoncurrentVersions`, and `ExpiredObjectDeleteMarkerCleanup` every
+  `Storage.VersionRetentionSweepIntervalSeconds`, in both modes; in Durable mode one node runs each pass.
+- **Backups with versions.** `IncludeVersions` on a backup captures noncurrent versions and delete markers, and a
+  restore replays each key's history in order, keeping version IDs. Backups and container manifests carry the
+  versioning state and retention settings, extent file headers record the version ID, and rehydrate rebuilds
+  noncurrent versions from their files.
 
 #### PepperX.Warden
 
