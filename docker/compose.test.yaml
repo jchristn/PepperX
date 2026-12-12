@@ -4,6 +4,8 @@ services:
   postgres:
     image: postgres:17
     container_name: pepperx-test-postgres
+    # Parallel test runs each hold a pool of connections; the default of 100 is too few.
+    command: ["postgres", "-c", "max_connections=300"]
     environment:
       POSTGRES_USER: pepperx_test
       POSTGRES_PASSWORD: pepperx_test
