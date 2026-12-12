@@ -82,7 +82,7 @@ namespace Test.Shared.Suites.Warden
                     UploadPartResponse part = await s3.UploadPartAsync(new UploadPartRequest { BucketName = "photos", Key = "mp.bin", UploadId = initiated.UploadId, PartNumber = 1, InputStream = new MemoryStream(payload) }, ct).ConfigureAwait(false);
                     CompleteMultipartUploadResponse completed = await s3.CompleteMultipartUploadAsync(new CompleteMultipartUploadRequest { BucketName = "photos", Key = "mp.bin", UploadId = initiated.UploadId, PartETags = new List<PartETag> { new PartETag(1, part.ETag) } }, ct).ConfigureAwait(false);
                     Check.Equal("photos", completed.BucketName, "CompleteMultipartUpload names the frontend bucket");
-                    Check.Equal("/mp.bin", completed.Location, "CompleteMultipartUpload Location in the virtual-hosted style, no backend name");
+                    Check.Equal("http://photos." + TenantDomain + ":" + port + "/mp.bin", completed.Location, "CompleteMultipartUpload Location: an absolute URL in the virtual-hosted style on Warden's host, no backend name (S01.4)");
 
                     string presigned = await s3.GetPreSignedURLAsync(new GetPreSignedUrlRequest { BucketName = "photos", Key = "copy.bin", Verb = HttpVerb.GET, Expires = DateTime.UtcNow.AddMinutes(5), Protocol = Protocol.HTTP }).ConfigureAwait(false);
                     Check.Equal("photos." + TenantDomain, new Uri(presigned).Host, "the presigned URL is virtual-hosted");

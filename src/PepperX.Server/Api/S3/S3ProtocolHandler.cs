@@ -1225,7 +1225,9 @@ namespace PepperX.Server.Api.S3
 
                 AddExpiryHeader(ctx, extent.ExpiresUtc);
                 S3ObjectHeaders.AddToResponse(ctx.Response.Headers, extent.Attributes);
-                // A range reports no checksum, as Amazon S3 does (S10): only a whole-object read (no total) carries one.
+
+                // The stored checksum describes the whole object: a ranged read reports none, as Amazon S3 does (S10,
+                // probe CHK-6). SDKs validate a returned checksum against the bytes they received.
                 if (reportChecksum && total == null) S3FlexibleChecksum.AddIfRequested(ctx, extent.Attributes);
 
                 return new S3Object
@@ -1307,10 +1309,12 @@ namespace PepperX.Server.Api.S3
                 string? versionId = S3VersioningHandler.RequestedVersionId(ctx);
                 if (versionId != null)
                 {
-                    // A delete with a version ID removes that version or delete marker permanently.
+                    // A delete with a version ID removes that version or delete marker permanently. A well-formed
+                    // version the key does not have (a missing key, another key's version, or null with nothing
+                    // stored as null) is not an error: Amazon S3 answers 204 and echoes the version ID (observed,
+                    // S01.4), as DeleteObjects reports such an entry deleted. RequestedVersionId refused a malformed one.
                     ObjectDeleteResult removed = await _Deletes.DeleteVersionAsync(ctx.Request.Bucket, ctx.Request.Key, versionId, ctx.Http.Token).ConfigureAwait(false);
-                    if (!removed.Deleted) throw new S3Exception(new Error(ErrorCode.NoSuchVersion, S3KeyRules.XmlSafe(ctx.Request.Key), versionId));
-                    if (removed.VersionId == null) removed.VersionId = versionId;
+                    if (!removed.Deleted || removed.VersionId == null) removed.VersionId = versionId;
                     S3VersioningHandler.AddDeleteHeaders(ctx, removed, true);
                     return;
                 }
@@ -1846,13 +1850,22 @@ namespace PepperX.Server.Api.S3
         }
 
         /// <summary>
-        /// The <c>Location</c> of a completed upload in the request's addressing style (S17.3): <c>/{bucket}/{key}</c>
-        /// path-style, <c>/{key}</c> on a virtual-hosted request, whose host already names the bucket.
+        /// The <c>Location</c> of a completed upload: an absolute URL in the request's addressing style, as Amazon S3
+        /// answers (observed, S01.4): <c>{scheme}://{Host}/{bucket}/{key}</c> path-style and
+        /// <c>{scheme}://{Host}/{key}</c> on a virtual-hosted request, whose host already names the bucket (S17.3). The
+        /// key is percent-encoded with <c>/</c> as <c>%2F</c>, as Amazon S3 does. The scheme is the request's; without
+        /// a <c>Host</c> header the path alone is returned.
         /// </summary>
-        private static string LocationOf(S3Context ctx, string bucket, string key)
+        internal static string LocationOf(S3Context ctx, string bucket, string key)
         {
-            if (ctx.Request.RequestStyle == S3RequestStyle.VirtualHostedStyle) return "/" + key;
-            return "/" + bucket + "/" + key;
+            string path = ctx.Request.RequestStyle == S3RequestStyle.VirtualHostedStyle
+                ? "/" + Uri.EscapeDataString(key)
+                : "/" + bucket + "/" + Uri.EscapeDataString(key);
+            string? host = ctx.Http.Request.Headers?.Get("Host")?.Trim();
+            if (String.IsNullOrEmpty(host)) return path;
+            string scheme = ctx.Http.Request.Url?.Scheme ?? "http";
+            if (String.IsNullOrEmpty(scheme)) scheme = "http";
+            return scheme.ToLowerInvariant() + "://" + host + path;
         }
 
         private async Task<CompleteMultipartUploadResult> CompleteMultipartUploadAsync(S3Context ctx, CompleteMultipartUpload upload)

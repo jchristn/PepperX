@@ -607,6 +607,7 @@ namespace Test.Shared.Suites.Warden
                     CompleteMultipartUploadResponse completed = await s3a.CompleteMultipartUploadAsync(complete, ct).ConfigureAwait(false);
                     Check.Equal("images", completed.BucketName, "CompleteMultipartUpload names the frontend bucket");
                     Check.False((completed.Location ?? String.Empty).Contains("wx-", StringComparison.Ordinal), "Location names the frontend bucket: " + completed.Location);
+                    Check.Equal(h.S3Url.TrimEnd('/') + "/images/big.bin", completed.Location, "Location is an absolute URL on Warden, not the node (S01.4)");
                     GetObjectMetadataResponse bigHead = await s3a.GetObjectMetadataAsync("images", "big.bin", ct).ConfigureAwait(false);
                     Check.Equal((long)(part1.Length + part2.Length), bigHead.ContentLength, "assembled size");
 

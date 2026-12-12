@@ -67,6 +67,12 @@ namespace PepperX.Warden.Server.DataPlane.S3
         public bool VirtualHosted { get; set; } = false;
 
         /// <summary>
+        /// The scheme and <c>Host</c> the client sent the request to (<c>https://photos.s3.example.com</c>), or null, so an
+        /// absolute <c>Location</c> in the response names Warden rather than the node (S01.4).
+        /// </summary>
+        public string? PublicOrigin { get; set; } = null;
+
+        /// <summary>
         /// Backend name to frontend name for every bucket the request touched. Never null.
         /// </summary>
         public Dictionary<string, string> Names { get; } = new Dictionary<string, string>(StringComparer.Ordinal);

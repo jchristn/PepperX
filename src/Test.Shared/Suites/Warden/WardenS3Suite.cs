@@ -392,6 +392,16 @@ namespace Test.Shared.Suites.Warden
             Check.Equal("/?x=1", S3ResponseRewriter.RewritePath("/wx-backend00000000000001?x=1", names, "wx-backend00000000000001"), "virtual-hosted bucket path before a query");
             Check.Equal("/adopted/k", S3ResponseRewriter.RewritePath("/legacy/k", names, "wx-backend00000000000001"), "another bucket keeps its (frontend) segment");
 
+            // S01.4: an absolute Location names the origin the client addressed, not the node; Resource is untouched.
+            string publicDone = S3ResponseRewriter.RewriteXml(complete, names, null, "https://warden.example.com:8443");
+            Check.True(publicDone.Contains("<Location>https://warden.example.com:8443/photos/big</Location>", StringComparison.Ordinal), "path-style Location on the public origin: " + publicDone);
+            string publicVirtual = S3ResponseRewriter.RewriteXml(complete, names, "wx-backend00000000000001", "https://photos.s3.example.com");
+            Check.True(publicVirtual.Contains("<Location>https://photos.s3.example.com/big</Location>", StringComparison.Ordinal), "virtual-hosted Location on the bucket's host: " + publicVirtual);
+            Check.Equal("<Error><Code>NoSuchKey</Code><BucketName>adopted</BucketName><Resource>/adopted/legacy</Resource><RequestId>1</RequestId></Error>", S3ResponseRewriter.RewriteXml(error, names, null, "https://warden.example.com"), "Resource keeps its path");
+            Check.Equal("/photos/big", S3ResponseRewriter.ReplaceOrigin("/photos/big", "https://w"), "a relative path is unchanged");
+            Check.Equal("https://w/", S3ResponseRewriter.ReplaceOrigin("http://node:8001", "https://w/"), "a URL without a path gets /");
+            Check.Equal("http://node/x", S3ResponseRewriter.ReplaceOrigin("http://node/x", null), "no origin, no change");
+
             string unchanged = "<Other>wx-backend00000000000001</Other>";
             Check.True(ReferenceEquals(unchanged, S3ResponseRewriter.RewriteXml(unchanged, names)) || S3ResponseRewriter.RewriteXml(unchanged, names) == unchanged, "other elements untouched");
 

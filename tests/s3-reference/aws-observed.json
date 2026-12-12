@@ -1,0 +1,328 @@
+{
+  "probes": {
+    "ACL-1": {
+      "code": "InvalidArgument",
+      "item": "S16",
+      "question": "PutObject x-amz-acl with an undefined canned ACL (ACLs disabled)",
+      "status": 400
+    },
+    "ACL-2": {
+      "code": "AccessControlListNotSupported",
+      "item": "S16",
+      "question": "PutObject x-amz-acl public-read (ACLs disabled)",
+      "status": 400
+    },
+    "ACL-3": {
+      "code": "NoSuchVersion",
+      "item": "S16",
+      "question": "GetObjectAcl with a well-formed versionId the key does not have",
+      "status": 404
+    },
+    "ACL-4": {
+      "code": "MethodNotAllowed",
+      "item": "S16",
+      "question": "GetObjectAcl of a delete marker version",
+      "status": 405,
+      "x-amz-delete-marker": "true"
+    },
+    "CHK-1": {
+      "item": "S10",
+      "question": "PutObject with no checksum: returned checksum headers",
+      "status": 200,
+      "x-amz-checksum-crc32": false,
+      "x-amz-checksum-crc64nvme": true,
+      "x-amz-checksum-type": "FULL_OBJECT"
+    },
+    "CHK-2": {
+      "item": "S10",
+      "question": "HeadObject with x-amz-checksum-mode ENABLED of an object put with no checksum",
+      "status": 200,
+      "x-amz-checksum-crc64nvme": "M3eFcAZSQlc=",
+      "x-amz-checksum-type": "FULL_OBJECT"
+    },
+    "CHK-3": {
+      "Message": "x-amz-sdk-checksum-algorithm specified, but no corresponding x-amz-checksum-* or x-amz-trailer headers were found.",
+      "code": "InvalidRequest",
+      "item": "S10",
+      "question": "PutObject with x-amz-sdk-checksum-algorithm CRC32 and no checksum value",
+      "status": 400,
+      "x-amz-checksum-crc32": false,
+      "x-amz-checksum-crc64nvme": false
+    },
+    "CHK-4": {
+      "Message": "The request contained trailing data that was not well-formed or did not conform to our published schema.",
+      "after_get_status": 404,
+      "code": "MalformedTrailerError",
+      "item": "S10",
+      "question": "aws-chunked STREAMING-UNSIGNED-PAYLOAD-TRAILER with x-amz-trailer naming a CRC32 the body does not carry",
+      "status": 400
+    },
+    "CHK-5": {
+      "copy_crc32": true,
+      "copy_crc32_equals_whole_object_crc32": true,
+      "copy_crc64nvme": false,
+      "copy_result_checksum_elements": [
+        "ChecksumCRC32",
+        "ChecksumType"
+      ],
+      "copy_type": "FULL_OBJECT",
+      "item": "S10",
+      "question": "CopyObject of a multipart source with a composite CRC32 (no checksum header on the copy)",
+      "source_crc32_has_part_suffix": true,
+      "source_type": "COMPOSITE"
+    },
+    "CHK-6": {
+      "item": "S10",
+      "question": "GetObject with Range and x-amz-checksum-mode ENABLED: is the whole-object checksum returned",
+      "range_checksum_headers": [],
+      "status": 206,
+      "whole_checksum_headers": [
+        "x-amz-checksum-crc64nvme",
+        "x-amz-checksum-type"
+      ]
+    },
+    "CND-1": {
+      "item": "S12",
+      "question": "GetObject If-Modified-Since one day in the future",
+      "status": 200
+    },
+    "CND-10": {
+      "item": "S12",
+      "question": "CopyObject with x-amz-copy-source-if-modified-since one day in the future",
+      "status": 200
+    },
+    "CND-2": {
+      "item": "S12",
+      "question": "GetObject If-Match with the ETag unquoted",
+      "status": 200
+    },
+    "CND-3": {
+      "item": "S12",
+      "question": "GetObject If-Match with a W/ weak ETag",
+      "status": 200
+    },
+    "CND-4": {
+      "item": "S12",
+      "question": "GetObject If-None-Match with the ETag unquoted",
+      "status": 304
+    },
+    "CND-5": {
+      "item": "S12",
+      "question": "GetObject If-None-Match with a W/ weak ETag",
+      "status": 304
+    },
+    "CND-6": {
+      "Condition": "If-Match",
+      "Message": "At least one of the pre-conditions you specified did not hold",
+      "code": "PreconditionFailed",
+      "item": "S12",
+      "question": "GetObject If-Match with a wrong ETag: the 412 body",
+      "status": 412
+    },
+    "CND-7": {
+      "Condition": "If-Unmodified-Since",
+      "code": "PreconditionFailed",
+      "item": "S12",
+      "question": "GetObject If-Unmodified-Since in the past: the 412 body",
+      "status": 412
+    },
+    "CND-8": {
+      "content-length": null,
+      "content-type": false,
+      "etag": true,
+      "item": "S12",
+      "last-modified": true,
+      "question": "GetObject If-None-Match on a versioned object: headers on the 304",
+      "status": 304,
+      "x-amz-version-id": true
+    },
+    "CND-9": {
+      "etag_unchanged": true,
+      "item": "S12",
+      "last_modified_unchanged": true,
+      "question": "PutObjectTagging: does Last-Modified change"
+    },
+    "CW-1": {
+      "Condition": "If-None-Match",
+      "code": "PreconditionFailed",
+      "item": "S13",
+      "question": "PutObject If-None-Match * on an existing key",
+      "status": 412
+    },
+    "CW-2": {
+      "Condition": "If-Match",
+      "code": "PreconditionFailed",
+      "item": "S13",
+      "question": "PutObject If-Match with a wrong ETag on an existing key",
+      "status": 412
+    },
+    "CW-3": {
+      "code": "NoSuchKey",
+      "item": "S13",
+      "question": "PutObject If-Match on a missing key",
+      "status": 404
+    },
+    "CW-4": {
+      "Condition": "If-Match",
+      "after_get_status": 200,
+      "code": "PreconditionFailed",
+      "item": "S13",
+      "question": "DeleteObject If-Match with a wrong ETag (general purpose bucket)",
+      "status": 412
+    },
+    "CW-5": {
+      "code": "NoSuchKey",
+      "item": "S13",
+      "question": "DeleteObject If-Match on a missing key",
+      "status": 404
+    },
+    "CW-6": {
+      "Condition": "If-None-Match",
+      "code": "PreconditionFailed",
+      "destination_unchanged": true,
+      "item": "S13",
+      "question": "CopyObject with If-None-Match * on an existing destination",
+      "status": 412
+    },
+    "CW-7": {
+      "Condition": "If-None-Match",
+      "code": "PreconditionFailed",
+      "item": "S13",
+      "question": "CompleteMultipartUpload with If-None-Match * on an existing key",
+      "status": 412
+    },
+    "DEL-1": {
+      "item": "S03",
+      "question": "DeleteObject?versionId=null of a missing key in an unversioned bucket",
+      "status": 204,
+      "x-amz-delete-marker": null,
+      "x-amz-version-id": "null"
+    },
+    "DEL-10": {
+      "ArgumentName": "versionId",
+      "Message": "Invalid version id specified",
+      "after_get_status": 200,
+      "code": "InvalidArgument",
+      "item": "S03",
+      "question": "DeleteObject in an unversioned bucket with a malformed versionId",
+      "status": 400
+    },
+    "DEL-2": {
+      "after_get_status": 404,
+      "item": "S03",
+      "question": "DeleteObject?versionId=null of an existing key in an unversioned bucket (and is it gone)",
+      "status": 204,
+      "x-amz-delete-marker": null,
+      "x-amz-version-id": "null"
+    },
+    "DEL-3": {
+      "Message": null,
+      "after_get_status": 200,
+      "item": "S03",
+      "question": "DeleteObject of an existing key in an unversioned bucket with a well-formed versionId it does not have (another object's version)",
+      "status": 204,
+      "x-amz-delete-marker": null,
+      "x-amz-version-id": "<foreign-version>"
+    },
+    "DEL-4": {
+      "Message": null,
+      "after_get_status": 200,
+      "item": "S03",
+      "question": "DeleteObject of an existing key in a versioned bucket with a well-formed versionId it does not have",
+      "status": 204,
+      "x-amz-delete-marker": null,
+      "x-amz-version-id": "<foreign-version>"
+    },
+    "DEL-5": {
+      "Message": null,
+      "item": "S03",
+      "question": "DeleteObject of a missing key in a versioned bucket with a well-formed versionId",
+      "status": 204,
+      "x-amz-delete-marker": null,
+      "x-amz-version-id": "<foreign-version>"
+    },
+    "DEL-6": {
+      "ArgumentName": "versionId",
+      "Message": "Invalid version id specified",
+      "code": "InvalidArgument",
+      "item": "S03",
+      "question": "DeleteObject in a versioned bucket with a malformed versionId",
+      "status": 400
+    },
+    "DEL-7": {
+      "after_get_status": 200,
+      "item": "S03",
+      "question": "DeleteObject?versionId=null of a key in a versioned bucket that has no null version",
+      "status": 204,
+      "x-amz-delete-marker": null,
+      "x-amz-version-id": "null"
+    },
+    "DEL-8": {
+      "code": "NoSuchVersion",
+      "item": "S03",
+      "question": "GetObject with a well-formed versionId the key does not have (reference)",
+      "status": 404
+    },
+    "DEL-9": {
+      "ArgumentName": "versionId",
+      "Message": "Invalid version id specified",
+      "code": "InvalidArgument",
+      "item": "S03",
+      "question": "GetObject in a versioned bucket with a malformed versionId (reference)",
+      "status": 400
+    },
+    "MD5-1": {
+      "code": "InvalidDigest",
+      "item": "S09",
+      "question": "PutObject with a Content-MD5 that is not base64",
+      "status": 400
+    },
+    "MD5-2": {
+      "code": "InvalidDigest",
+      "item": "S09",
+      "question": "PutObject with a Content-MD5 that is base64 of 15 bytes",
+      "status": 400
+    },
+    "MD5-3": {
+      "code": "BadDigest",
+      "item": "S09",
+      "question": "PutObject with a wrong Content-MD5",
+      "status": 400
+    },
+    "VH-1": {
+      "Location": "<scheme>://<s3-host>/<bucket>/<tag>%2Fvh1",
+      "item": "S17",
+      "question": "CompleteMultipartUpload Location, path-style request"
+    },
+    "VH-2": {
+      "Location": "<scheme>://<bucket>.<s3-host>/<tag>%2Fvh2",
+      "item": "S17",
+      "question": "CompleteMultipartUpload Location, virtual-hosted request"
+    },
+    "VH-3": {
+      "Key": "<prefix>/vh3-missing",
+      "Resource": null,
+      "code": "NoSuchKey",
+      "item": "S17",
+      "question": "GetObject of a missing key, path-style: error Resource",
+      "status": 404
+    },
+    "VH-4": {
+      "Key": "<prefix>/vh4-missing",
+      "Resource": null,
+      "code": "NoSuchKey",
+      "item": "S17",
+      "question": "GetObject of a missing key, virtual-hosted: error Resource",
+      "status": 404
+    },
+    "VH-5": {
+      "BucketName": "<tag>.x",
+      "code": "NoSuchBucket",
+      "item": "S17",
+      "question": "A host two labels under the base domain names a dotted bucket",
+      "status": 404
+    }
+  },
+  "recorded_utc": "2026-12-12T22:14:41Z",
+  "region": "us-west-1"
+}

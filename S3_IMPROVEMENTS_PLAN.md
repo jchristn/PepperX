@@ -89,7 +89,7 @@ it. An item that does not touch a surface says so in its Log ("Dashboard: no cha
 | L3 | S3Server: browser-based POST uploads | | Not started |
 | L4 | S3Server: verification sweep for callbacks this plan uses | | Not started |
 | S00 | Shared S3 core in PepperX.Core | | Done |
-| S01 | Conformance baseline and client matrix | | Blocked (S01.4 needs the maintainer's choice of reference) |
+| S01 | Conformance baseline and client matrix | | Done |
 | S02 | Streaming `GetObject` | L1 | Done |
 | S03 | Idempotent `DeleteObject` | S01 | Done |
 | S04 | `ListBuckets` paging and prefix | L2 | Not started |
@@ -295,6 +295,11 @@ Acceptance criteria: every callback and behavior S12, S14, S16, and S17 rely on 
 
 Log:
 
+- 2026-12-12 (recorded by S01.4): a finding for the sweep. Amazon S3 answers a body that lacks the trailer
+  `x-amz-trailer` names with `400 MalformedTrailerError` (probe CHK-4); S3Server 8.1.5's `ErrorCode` has no such value
+  and an `Object.Write` callback can only throw `S3Exception` with an `ErrorCode`, so PepperX answers
+  `400 InvalidRequest`. Needed: the code (or a way to send a string code from a callback). Then S10 maps it.
+
 ### S00. Shared S3 core in PepperX.Core
 
 Status: Done · Depends on: none · Decision: D4
@@ -356,7 +361,7 @@ Log:
 
 ### S01. Conformance baseline and client matrix
 
-Status: Blocked (S01.4 needs the maintainer's choice of reference; S01.1 to S01.3 are done) · Depends on: none
+Status: Done · Depends on: none
 
 - [x] S01.1 Add one ~~failing (skipped with a reason)~~ Touchstone case per gap in [Gap traceability](#gap-traceability) to
       `S3ProtocolSuite.cs` and `ExternalClientSuite.S3.cs`, each named for the item that will turn it on. (2026-12-12;
@@ -366,11 +371,74 @@ Status: Blocked (S01.4 needs the maintainer's choice of reference; S01.1 to S01.
       1, 2, 3, the `--other-access-key` Warden mode). They start with today's passing subset. (2026-12-12)
 - [x] S01.3 Add boto3 and `@aws-sdk/client-s3` scripts at their current releases with default settings (which send
       CRC checksums and trailers), so S05 and S10 are tested against what consumers actually run. (2026-12-12)
-- [ ] S01.4 [HUMAN] Agree how ambiguous Amazon S3 behavior is confirmed (a maintainer-owned AWS test bucket, or the
+- [x] S01.4 [HUMAN] Agree how ambiguous Amazon S3 behavior is confirmed (a maintainer-owned AWS test bucket, or the
       published reference only). Record observed responses in `tests/s3-reference/` as the expected outputs.
+      (maintainer, 2026-12-12: "A real S3 test bucket"; Claude, 2026-12-12: probes, recorded answers, fixes, see the
+      table below and the Log)
 
 Acceptance criteria: the baseline runs in CI, every gap has a named ~~skipped~~ case, and the new client scripts pass on
 the current build for what PepperX already supports.
+
+**Amazon S3 reference answers (S01.4).** Observed 2026-12-12 against real Amazon S3 in `us-west-1` (objects under a
+fresh prefix in the maintainer's bucket; versioned and ACL-disabled probes in temporary buckets, deleted afterwards)
+and against a PepperX Memory node built from this branch with `S3.AllowAnonymous` false. The same raw SigV4 requests
+go to both. `tests/s3-reference/s3_reference_probe.py` repeats them (opt-in, never in CI; see its header),
+`aws-observed.json` holds the Amazon S3 answers, and `accepted-differences.json` lists the open differences with the
+item that owns each; the item that fixes one removes its entry. "PepperX" is the answer after this item; "was" marks
+a value changed here.
+
+| Probe | Question | Amazon S3 | PepperX | Item |
+|---|---|---|---|---|
+| DEL-1 | `DeleteObject?versionId=null`, missing key, unversioned bucket | `204`, `x-amz-version-id: null` | same (was `404 NoSuchVersion`) | S03, fixed |
+| DEL-2 | `DeleteObject?versionId=null`, existing key, unversioned | `204`, `null` echoed, object gone | same | S03 |
+| DEL-3 | Another key's (well-formed) version ID, existing key, unversioned | `204`, the ID echoed, object kept | same (was `404 NoSuchVersion`) | S03, fixed |
+| DEL-4 | Another key's version ID, existing key, versioned | `204`, the ID echoed, no marker, object kept | same (was `404 NoSuchVersion`) | S03, fixed |
+| DEL-5 | A version ID, missing key, versioned | `204`, the ID echoed, no marker | same (was `404 NoSuchVersion`) | S03, fixed |
+| DEL-6 | Malformed version ID (`not-a-version-id`), versioned | `400 InvalidArgument` "Invalid version id specified", `ArgumentName` `versionId` | same (was `404 NoSuchVersion`) | S03, fixed |
+| DEL-7 | `versionId=null`, versioned key with no null version | `204`, `null` echoed, nothing removed | same (was `404 NoSuchVersion`) | S03, fixed |
+| DEL-8 | `GetObject` of a well-formed version the key does not have | `404 NoSuchVersion` | same | S03 |
+| DEL-9 | `GetObject` with a malformed version ID | `400 InvalidArgument` "Invalid version id specified" | same (was `404 NoSuchVersion`) | versioning, fixed |
+| DEL-10 | Malformed version ID, unversioned bucket | `400 InvalidArgument`, object kept | same (was `404 NoSuchVersion`) | S03, fixed |
+| CHK-1 | `PutObject` with no checksum | returns `x-amz-checksum-crc64nvme`, `x-amz-checksum-type: FULL_OBJECT` | same | S10 |
+| CHK-2 | `HeadObject` with `x-amz-checksum-mode: ENABLED` of that object | the CRC64NVME, `FULL_OBJECT` | same | S10 |
+| CHK-3 | `x-amz-sdk-checksum-algorithm: CRC32` with no checksum | `400 InvalidRequest` "x-amz-sdk-checksum-algorithm specified, but no corresponding x-amz-checksum-* or x-amz-trailer headers were found." | same | S10 |
+| CHK-4 | `aws-chunked` unsigned-trailer body without the trailer `x-amz-trailer` names | `400 MalformedTrailerError` "The request contained trailing data that was not well-formed or did not conform to our published schema.", nothing stored | `400 InvalidRequest` (own message), nothing stored | S10, L4: open |
+| CHK-5 | `CopyObject` (no checksum header) of a multipart source with a composite CRC32 | source `COMPOSITE` (`...-2`); copy `FULL_OBJECT` CRC32 of the whole object; `CopyObjectResult` has `ChecksumCRC32` and `ChecksumType` | source has no composite checksum, copy gets CRC64NVME | S11: open |
+| CHK-6 | `GetObject` with `Range` and `x-amz-checksum-mode: ENABLED` | `206`, no `x-amz-checksum-*` header (a whole read has them) | same (was the whole object's checksum, a regression from merging S02 over S10 that made boto3 and JavaScript v3 ranged reads fail validation) | S10/S02, fixed |
+| CND-1 | `GetObject` `If-Modified-Since` one day in the future | `200` (ignored) | `304` | S12: open |
+| CND-2 | `If-Match` with the ETag unquoted | `200` | same | S12 |
+| CND-3 | `If-Match: W/"etag"` | `200` | same | S12 |
+| CND-4 | `If-None-Match` unquoted | `304` | same | S12 |
+| CND-5 | `If-None-Match: W/"etag"` | `304` | same | S12 |
+| CND-6 | `If-Match` wrong: the `412` body | `PreconditionFailed`, "At least one of the pre-conditions you specified did not hold", `<Condition>If-Match</Condition>` | same | S12 |
+| CND-7 | `If-Unmodified-Since` in the past | `412`, `<Condition>If-Unmodified-Since</Condition>` | same | S12 |
+| CND-8 | `304` of a versioned object | keeps `x-amz-version-id`, `ETag`, `Last-Modified`; no `Content-Type` | same | S12 |
+| CND-9 | `PutObjectTagging`: `Last-Modified` and `ETag` | both unchanged | same | S12 |
+| CND-10 | `CopyObject` `x-amz-copy-source-if-modified-since` one day in the future | `200` (ignored) | `412 PreconditionFailed` | S12: open |
+| CW-1 | `PutObject` `If-None-Match: *` on an existing key | `412`, `<Condition>If-None-Match</Condition>` | `200` (overwrites) | S13: open |
+| CW-2 | `PutObject` `If-Match` wrong | `412`, `<Condition>If-Match</Condition>` | `200` | S13: open |
+| CW-3 | `PutObject` `If-Match` on a missing key | `404 NoSuchKey` | `200` | S13: open |
+| CW-4 | `DeleteObject` `If-Match` wrong (general purpose bucket) | `412`, `<Condition>If-Match</Condition>`, object kept | `204`, deleted | S13: open |
+| CW-5 | `DeleteObject` `If-Match` on a missing key | `404 NoSuchKey` | `204` | S13: open |
+| CW-6 | `CopyObject` `If-None-Match: *` on an existing destination | `412`, `<Condition>If-None-Match</Condition>`, destination kept | `200`, overwritten | S13: open |
+| CW-7 | `CompleteMultipartUpload` `If-None-Match: *` on an existing key | `412`, `<Condition>If-None-Match</Condition>` | `200` | S13: open |
+| VH-1 | `CompleteMultipartUpload` `Location`, path-style | `https://s3.us-west-1.amazonaws.com/{bucket}/{key}`, key percent-encoded (`/` as `%2F`) | same form (was `/{bucket}/{key}`) | S17, fixed |
+| VH-2 | `Location`, virtual-hosted | `https://{bucket}.s3.us-west-1.amazonaws.com/{key}`, encoded | same form (was `/{key}`) | S17, fixed |
+| VH-3 | `NoSuchKey` error body, path-style | `<Key>`, no `<Resource>` | same | S17 |
+| VH-4 | `NoSuchKey` error body, virtual-hosted | `<Key>`, no `<Resource>` | same | S17 |
+| VH-5 | Host two labels under the base domain (`x.y.{base}`) | `404 NoSuchBucket`, `<BucketName>x.y</BucketName>` | same | S17 |
+| MD5-1 | `Content-MD5` not base64 | `400 InvalidDigest` | same | S09 |
+| MD5-2 | `Content-MD5` base64 of 15 bytes | `400 InvalidDigest` | same | S09 |
+| MD5-3 | Wrong `Content-MD5` | `400 BadDigest` | same | S09 |
+| ACL-1 | `x-amz-acl: everyone` (ACLs disabled) | `400 InvalidArgument` | same | S16 |
+| ACL-2 | `x-amz-acl: public-read` (ACLs disabled) | `400 AccessControlListNotSupported` | same | S16 |
+| ACL-3 | `GetObjectAcl` of a well-formed unknown version | `404 NoSuchVersion` | same | S16 |
+| ACL-4 | `GetObjectAcl` of a delete marker | `405 MethodNotAllowed`, `x-amz-delete-marker: true` | same | S16 |
+
+Not probed, and why: `response-*` overrides on an anonymous request (needs a public bucket, which would change bucket
+configuration; the AWS documentation is explicit that they need a signed request); `CopyObject` of a source with no
+checksum (every Amazon S3 object written since December 2024 has one, so the case cannot be built); the 2 GiB and
+larger behavior (documentation, by instruction).
 
 Log:
 
@@ -457,6 +525,55 @@ Log:
   on each target), 1 failed: T-EXT-28 (Durable, `redis-cli --pipe` of 10,000 SETs timed out in Docker), a RESP case
   this item does not touch; its Memory run passed. Every S01 case passed on both targets. The solution builds with 0
   warnings other than the existing NU1903.
+- 2026-12-12: S01.4 done; S01 is Done. The maintainer chose "A real S3 test bucket". Every "to confirm under S01.4"
+  note in this plan (S03, S10, S12, S13.3, S17) and the questions behind the S09 and S16 answers became probes; the
+  table above has each with the Amazon S3 and PepperX answers.
+  - **Tooling.** `tests/s3-reference/s3_reference_probe.py` (Python standard library only, its own SigV4 signer)
+    sends the same raw requests to Amazon S3 and to a PepperX node and compares normalized answers. Opt-in: nothing
+    runs it, CI does not know it, and without `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, and
+    `S3_REFERENCE_BUCKET` the `--aws` mode exits 3 (skipped); with only a PepperX endpoint it compares against the
+    recorded `aws-observed.json`. Credentials are read from the environment only and never printed or written; the
+    recorded file has placeholders for bucket names, keys, version IDs, hosts, and the scheme. In the maintainer's
+    bucket it writes and deletes only under `pepperx-s01-<random>/`; versioned and ACL-disabled probes use temporary
+    buckets `pepperx-s01-<random>-v` and `-o`, emptied of every version and marker and deleted at the end (checked after
+    each run: no bucket and no object, version, marker, or upload left). Terraform (S16.8) was not needed: the probes
+    are the SDK-level requests.
+  - **Fixed here (Done items).** (1) S03: `DeleteObject` with a well-formed `versionId` the key does not have is `204`
+    echoing it, nothing removed (`S3ProtocolHandler.ObjectDeleteAsync`). (2) S03 and the versioning work: a malformed
+    `versionId` (neither `null` nor `VersionIdGenerator.IsValid`) is `400 InvalidArgument` "Invalid version id
+    specified" with `ArgumentName` on every operation that takes one (`S3VersioningHandler.RequestedVersionId`); the
+    copy-source and `DeleteObjects` version IDs are unchanged. REST keeps its own answers (`404` for an unknown
+    version on a REST delete): S03 was S3-only. (3) S17: the `CompleteMultipartUpload` `Location` is an absolute URL
+    in the request's style, key percent-encoded; Warden replaces the node's origin with the client's
+    (`S3ResponseRewriter.RewriteXml(..., publicOrigin)`, `ReplaceOrigin`, `S3RequestState.PublicOrigin` from the
+    gateway's scheme and `Host`). (4) Found while running the SDK scripts: since the S02 merge a ranged `GetObject`
+    with `x-amz-checksum-mode: ENABLED` returned the whole object's checksum (boto3 and JavaScript v3 "GetObject with
+    Range" failed, and `S3Protocol` `ChecksumHeader`, `ChecksumTrailer`, `ChecksumDefault`, `ChecksumCopy` failed on
+    `feature/s3` at 28317442, checked on a clean worktree); probe CHK-6 confirms Amazon S3 returns none, and
+    `StreamedObject` now adds it only for a whole read.
+  - **Open, listed under their items:** CHK-4 (S10 with L4: `MalformedTrailerError` needs S3Server), CHK-5 (S11),
+    CND-1 and CND-10 (S12: a future `If-Modified-Since` is ignored by Amazon S3), CW-1 to CW-7 (S13; answers S13.3:
+    supported on general purpose buckets). Each is in `tests/s3-reference/accepted-differences.json` with its item.
+  - **Tests.** `S3Protocol.DeleteObjectUnknownVersion` (new, both modes); `SubresourceObjectNotImplemented`,
+    `SubresourceSdkRequests`, `S3AccessControlCases`, and `S3Versioning` now use a well-formed unknown ID
+    (`0000000000zzzzzzzzzzzzzzzzzzzzzz`) where they mean "unknown", and check that the AWS-shaped
+    `3HL4kqtJlcpXroDTDmJ` (malformed for PepperX) is `400`; `VirtualHostedAddressing` checks both absolute `Location`
+    forms; `WardenS3.Rewrite` checks the origin replacement; `WardenS3EndToEnd` checks Warden's origin in the path-style
+    and virtual-hosted `Location`. External clients: T-EXT-101 (AWS CLI: unknown version twice, malformed version,
+    absolute `Location`; both targets); T-EXT-102 and T-EXT-103 unused. `tests/AwsCliTest.sh` and `.bat` gain two
+    checks after the S03 deletes. Postman: "Delete a version the key does not have (204)" in the S3 folder.
+  - **Results** (private PostgreSQL 17 on 5498): `--suite S3Protocol,S3ProtocolMemory,S3Multipart,S3MultipartMemory,
+    S3Versioning,S3VersioningMemory,VersioningProtocol,WardenS3,WardenS3EndToEnd,WardenVersioning --provider
+    postgresql`: 294 cases, 292 passed, 2 skipped (`BaselineS02LargeGetObject`), 0 failed. ExternalClient and
+    ExternalClientMemory T-EXT-08, T-EXT-101, T-EXT-64, T-EXT-65, and ExternalClient T-EXT-63, T-EXT-66, T-EXT-85,
+    T-EXT-86: 12 of 12. `tests/AwsCliTest.sh --strict` against a Memory node with `AllowAnonymous=false`: 140 of 140
+    (before the CHK-6 fix). Newman `--folder S3` against an anonymous Memory node: 63 requests, 119 assertions, 0
+    failed. The probe script: 45 probes, 34 match, 11 accepted (open items), 0 failing, recorded-answer mode and live
+    mode (`--aws` plus the node). The `.bat` script was edited to match, not run (no Windows host). Build: 0 warnings
+    apart from NU1903.
+  - Docs: `docs/S3_API.md` (virtual-hosted answers, `DeleteObject` paragraph, version IDs, errors table). CHANGELOG
+    `Changed` (the three answers) and `Fixed` (ranged checksum). Dashboards, SDKs, REST, WebSockets, MCP, storage,
+    analytics, Grafana: no change.
 
 ## Phase 1: Correct behavior for the operations PepperX already has
 
@@ -606,6 +723,8 @@ Log:
   - **Not changed, for a later item.** `DeleteObject?versionId=null` of a missing key in an unversioned bucket, and a
     well-formed version ID the key does not have, are still `404 NoSuchVersion`. Whether Amazon S3 answers `204` there
     needs S01.4's reference; `DeleteObjects` already reports such entries as deleted.
+    **Resolved by S01.4 (2026-12-12):** Amazon S3 answers `204` with the version ID echoed in every such case, and
+    `400 InvalidArgument` for a malformed version ID; PepperX now does the same (probes DEL-1 to DEL-10).
   - Docs: `docs/S3_API.md` (Objects table, a paragraph under it, errors table). CHANGELOG `Changed`. Dashboards, SDKs,
     REST, WebSockets, MCP, storage, Grafana: no change (S3 only; the operation name is unchanged).
   - Results (private PostgreSQL 17 on 5498): `--suite S3Protocol,S3ProtocolMemory,S3Multipart,S3MultipartMemory,
@@ -1179,6 +1298,15 @@ Log:
     with no checksum is `InvalidRequest` with the message from the AWS documentation; `PutObject` returns the default
     CRC64NVME it computed; `CopyObject` of a source with a composite checksum computes a full-object checksum of the
     same algorithm, and of a source with none computes CRC64NVME.
+    **Checked under S01.4 (2026-12-12):** confirmed: the `x-amz-sdk-checksum-algorithm` answer and message (CHK-3),
+    the default CRC64NVME (CHK-1, CHK-2), and the composite-to-full-object copy (CHK-5, observed on Amazon S3; PepperX
+    cannot store a composite source until S11). Not confirmed: a named trailer the body lacks is
+    `400 MalformedTrailerError` "The request contained trailing data that was not well-formed or did not conform to our
+    published schema." on Amazon S3 (CHK-4), not `InvalidRequest`. **Open for S10 (with L4):** S3Server 8.1.5 has no
+    `MalformedTrailerError` in `ErrorCode`, and the missing trailer is found inside the `Object.Write` callback, where
+    `S3CodedException` cannot be used; the fix is an `ErrorCode` value (or a string code on `Error`) in S3Server, then
+    mapping the "trailer named by x-amz-trailer is missing" case of `InvalidChecksumException` to it. "Source with none"
+    cannot be built on Amazon S3 (every object since December 2024 has a checksum).
   - **Tests.** `S3Protocol` (both modes) gains `S3ChecksumCases`: `ChecksumCore` (every algorithm from a header and a
     trailer, whole and trickled, sync and async; mismatch message; malformed and missing values; `FromRequest`
     refusals; the setting, its validation, and the environment override), `ChecksumHeader` and `ChecksumTrailer` (the
@@ -1256,6 +1384,12 @@ Status: Not started · Depends on: S10, S14
 Acceptance criteria: the four multipart uploaders above complete and validate checksums on download.
 
 Log:
+
+- 2026-12-12 (recorded by S01.4): expected outputs from Amazon S3 (probe CHK-5): a multipart upload with
+  `x-amz-checksum-algorithm: CRC32` reads back with `x-amz-checksum-type: COMPOSITE` and a CRC32 ending `-{parts}`;
+  `CopyObject` of it with no checksum header gives a `FULL_OBJECT` CRC32 of the whole object, and `CopyObjectResult`
+  carries `ChecksumCRC32` and `ChecksumType`. Remove CHK-5 from `tests/s3-reference/accepted-differences.json` when
+  this item lands.
 
 ## Phase 4: Conditional requests
 
@@ -1351,6 +1485,14 @@ Log:
     unquoted ETag and a `W/`-prefixed one match in `If-Match` as well as in `If-None-Match` (lenient, as the copy-source
     conditions already were); the `412` body carries `<Condition>` naming the header; a `304` keeps
     `x-amz-version-id`; a tag change leaves `Last-Modified`.
+    **Checked under S01.4 (2026-12-12):** confirmed: lenient unquoted and `W/` ETags in `If-Match` and
+    `If-None-Match` (CND-2 to CND-5), `<Condition>` in the `412` body (CND-6, CND-7), `x-amz-version-id` on a `304`
+    (CND-8), `Last-Modified` and `ETag` unchanged by tagging (CND-9). Not confirmed: Amazon S3 **ignores** an
+    `If-Modified-Since` later than its clock (`200`, CND-1), and likewise an `x-amz-copy-source-if-modified-since` in
+    the future (`200`, CND-10). **Open for S12** (not fixed under S01): in
+    `S3Preconditions.Evaluate`, skip `If-Modified-Since` when it is later than the current time (one rule serves reads
+    and copy sources), flip `S3Multipart`'s "if-modified-since in the future" `UploadPartCopy` check from `412` to a
+    pass, and remove CND-1 and CND-10 from `tests/s3-reference/accepted-differences.json`.
 - 2026-12-12: S12.5 done; S12 Done. The maintainer chose REST parity for conditional reads.
   - **Evaluator: kept, not moved.** `PepperX.Core.S3.S3Preconditions` is already in `PepperX.Core`, which REST
     references, so REST uses it as it is. It gains `FromHeaders(NameValueCollection)`, `ParseEntityTags` (a comma
@@ -1416,6 +1558,11 @@ Status: Not started · Depends on: S12
       evaluated at completion.
 - [ ] S13.3 `CopyObject` destination and `DeleteObject`: implement `If-Match` / `If-None-Match` where Amazon S3 supports
       them on general purpose buckets as of the work date (confirm in the reference, S01.4); otherwise record why not.
+      (S01.4, 2026-12-12: Amazon S3 supports both on a general purpose bucket: `DeleteObject` `If-Match` wrong is
+      `412` with `<Condition>If-Match</Condition>` and keeps the object, on a missing key `404 NoSuchKey`; `CopyObject`
+      `If-None-Match: *` onto an existing destination is `412` and keeps it. Probes CW-1 to CW-7, whose Amazon S3
+      answers are the expected outputs for S13.2 and S13.3; remove them from
+      `tests/s3-reference/accepted-differences.json` when done.)
 - [ ] S13.4 REST parity (D5): REST `PUT` accepts `If-Match` and `If-None-Match` with the same results; the JSON body's
       `NoOverwrite` stays.
 - [ ] S13.5 Tests: 32 concurrent `If-None-Match: *` writers to one key in a 3-node Durable cluster, exactly one wins;
@@ -1846,6 +1993,13 @@ Log:
     taken to be the request path (`/key`), as the docs' examples show. (3) A host two labels under a base domain
     (`a.b.s3.example.com`) names bucket `a.b`, as in Amazon S3; PepperX bucket names have no dots, so it is
     `404 NoSuchBucket`.
+    **Checked under S01.4 (2026-12-12):** (1) Amazon S3's `Location` is absolute in both styles
+    (`https://s3.us-west-1.amazonaws.com/{bucket}/{key}` and `https://{bucket}.s3.us-west-1.amazonaws.com/{key}`), the
+    key percent-encoded with `/` as `%2F` (VH-1, VH-2). **Fixed here:** the node returns
+    `{scheme}://{Host}/{bucket}/{key}` or `{scheme}://{Host}/{key}`, and Warden replaces the node's origin with the one
+    the client addressed (`S3ResponseRewriter.ReplaceOrigin`, `S3RequestState.PublicOrigin`). (2) A `NoSuchKey` error
+    carries `<Key>` and no `<Resource>` in either style on Amazon S3, and on PepperX too (VH-3, VH-4), so this
+    assumption has nothing to compare for that error. (3) Confirmed: `NoSuchBucket` naming `x.y` (VH-5).
 
 ### S18. Presigned URLs on a node
 

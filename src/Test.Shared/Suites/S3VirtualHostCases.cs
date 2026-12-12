@@ -86,7 +86,7 @@ namespace Test.Shared.Suites
                         }
 
                         CompleteMultipartUploadResponse completed = await s3.CompleteMultipartUploadAsync(new CompleteMultipartUploadRequest { BucketName = bucket, Key = "mp.bin", UploadId = initiated.UploadId, PartETags = parts }, ct);
-                        Check.Equal("/mp.bin", completed.Location, "CompleteMultipartUpload Location in the request's (virtual-hosted) style");
+                        Check.Equal("http://" + bucket + "." + BaseDomain + ":" + port + "/mp.bin", completed.Location, "CompleteMultipartUpload Location: an absolute URL in the request's (virtual-hosted) style, as Amazon S3 answers (S01.4)");
                         Check.Equal(payload.LongLength * 2, (await s3.GetObjectMetadataAsync(bucket, "mp.bin", ct)).ContentLength, "the multipart object (virtual-hosted)");
 
                         string presigned = await s3.GetPreSignedURLAsync(new GetPreSignedUrlRequest { BucketName = bucket, Key = key, Verb = HttpVerb.GET, Expires = DateTime.UtcNow.AddMinutes(5), Protocol = Protocol.HTTP });
@@ -108,6 +108,13 @@ namespace Test.Shared.Suites
                         using (AmazonS3Client pathOnIp = Client("http://127.0.0.1:" + port, true, null))
                         {
                             Check.True(Enumerable.SequenceEqual(payload, await ReadAsync(pathOnIp, bucket, "copy.bin", ct)), "path-style GetObject on 127.0.0.1");
+
+                            // Path-style Location: the bucket in the path and the key percent-encoded, "/" included (S01.4).
+                            InitiateMultipartUploadResponse pathInit = await pathOnIp.InitiateMultipartUploadAsync(new InitiateMultipartUploadRequest { BucketName = bucket, Key = "dir/mp 2.bin" }, ct);
+                            UploadPartResponse pathPart = await pathOnIp.UploadPartAsync(new UploadPartRequest { BucketName = bucket, Key = "dir/mp 2.bin", UploadId = pathInit.UploadId, PartNumber = 1, InputStream = new MemoryStream(payload) }, ct);
+                            CompleteMultipartUploadResponse pathDone = await pathOnIp.CompleteMultipartUploadAsync(new CompleteMultipartUploadRequest { BucketName = bucket, Key = "dir/mp 2.bin", UploadId = pathInit.UploadId, PartETags = new List<PartETag> { new PartETag(1, pathPart.ETag) } }, ct);
+                            Check.Equal("http://127.0.0.1:" + port + "/" + bucket + "/dir%2Fmp%202.bin", pathDone.Location, "CompleteMultipartUpload Location: an absolute path-style URL");
+                            await pathOnIp.DeleteObjectAsync(bucket, "dir/mp 2.bin", ct);
                         }
 
                         // An error names the resource in the request's style: the key alone on a virtual-hosted request.

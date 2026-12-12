@@ -118,6 +118,15 @@ All notable changes to PepperX are documented here. The format follows
 
 ### Changed
 
+- S3: three answers now match what real Amazon S3 returned to the same requests (S01.4, checked against a real bucket;
+  `tests/s3-reference/` repeats the check on demand). `DeleteObject` with a well-formed `versionId` the key does not
+  have (another key's version, a missing key, or `null` when nothing is stored as `null`) answers `204` with the
+  version ID echoed instead of `404 NoSuchVersion`, and removes nothing. A malformed `versionId` (neither `null` nor a
+  PepperX version ID) on `GetObject`, `HeadObject`, `DeleteObject`, the object tagging operations, or an object ACL
+  is `400 InvalidArgument` "Invalid version id specified" instead of `404 NoSuchVersion`. The `Location` of
+  `CompleteMultipartUpload` is an absolute URL (`http://host/bucket/key` path-style, `http://bucket.host/key`
+  virtual-hosted, the key percent-encoded) instead of a path; through Warden it names the scheme and host the client
+  addressed.
 - S3: a `PutObject` whose `x-amz-checksum-*` header or trailer does not match its body, which used to be stored, is
   now refused with `400 BadDigest`, and a malformed or conflicting checksum request with `400 InvalidRequest`. A
   `PutObject` and a `CopyObject` now store and return a CRC64NVME checksum by default, which adds a CRC pass over
@@ -160,6 +169,9 @@ All notable changes to PepperX are documented here. The format follows
 
 ### Fixed
 
+- S3: a ranged `GetObject` with `x-amz-checksum-mode: ENABLED` returned the whole object's checksum (since streaming
+  `GetObject`), so boto3 and the AWS SDK for JavaScript v3 failed their checksum validation of a range. A ranged read
+  returns no checksum again, as Amazon S3 does (checked against Amazon S3, S01.4).
 - REST and S3: a structured-value write (a raw envelope `PUT`, an S3 `PutObject` with the envelope content type, or
   an S3 `CopyObject` `REPLACE` of a structured value) no longer fails with `400` when the request carries
   `Cache-Control` or `Expires`, which Postman, Newman, and browsers send on their own (`Cache-Control: no-cache`).

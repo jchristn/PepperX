@@ -117,6 +117,7 @@ namespace PepperX.Warden.Server.DataPlane.S3
             state.FrontendPath = gateway.Path;
             state.Context = context;
             state.Origin = gateway.Headers.Get("Origin");
+            state.PublicOrigin = PublicOriginOf(gateway);
             bool head = String.Equals(gateway.Method, "HEAD", StringComparison.OrdinalIgnoreCase);
             if (IsPreflight(gateway)) return Preflight(gateway, context, state);
             GatewayDecision decision;
@@ -194,7 +195,7 @@ namespace PepperX.Warden.Server.DataPlane.S3
                     if (response.Mode == GatewayResponseModeEnum.Buffered && response.Body != null && response.Body.Length > 0 && (state.RewritesBody || error))
                     {
                         string? text = response.GetBodyText();
-                        string replaced = S3ResponseRewriter.RewriteXml(text, state.Names, virtualBackend);
+                        string replaced = S3ResponseRewriter.RewriteXml(text, state.Names, virtualBackend, state.PublicOrigin);
 
                         // Q6: the owner is the tenant, not the node's "pepperx".
                         if (state.RewritesBody && !error && !String.IsNullOrEmpty(state.TenantId))
@@ -623,6 +624,21 @@ namespace PepperX.Warden.Server.DataPlane.S3
 
             if (names.Count == 0) return _ExposedHeaders;
             return CorsPolicy.MergeTokens(_ExposedHeaders, String.Join(", ", names));
+        }
+
+        /// <summary>
+        /// The scheme and authority the client addressed (S01.4, for an absolute <c>Location</c>): the client-facing
+        /// scheme and host, with the port of the <c>Host</c> header when it names the same host. Null without a host.
+        /// </summary>
+        private static string? PublicOriginOf(GatewayDecisionContext gateway)
+        {
+            string? header = gateway.Headers.Get("Host")?.Trim();
+            string? host = gateway.Host;
+            if (String.IsNullOrWhiteSpace(host)) host = header;
+            else if (!String.IsNullOrEmpty(header) && header.StartsWith(host + ":", StringComparison.OrdinalIgnoreCase)) host = header;
+            if (String.IsNullOrWhiteSpace(host)) return null;
+            string scheme = String.IsNullOrEmpty(gateway.Scheme) ? "http" : gateway.Scheme.ToLowerInvariant();
+            return scheme + "://" + host;
         }
 
         private static void Fill(S3RequestState state, RequestContext context)

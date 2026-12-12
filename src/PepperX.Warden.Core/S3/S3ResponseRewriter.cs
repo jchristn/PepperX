@@ -38,6 +38,24 @@ namespace PepperX.Warden.Core.S3
         /// <exception cref="ArgumentNullException"><paramref name="backendToFrontend"/> is null.</exception>
         public static string RewriteXml(string? xml, IReadOnlyDictionary<string, string> backendToFrontend, string? virtualBackend)
         {
+            return RewriteXml(xml, backendToFrontend, virtualBackend, null);
+        }
+
+        /// <summary>
+        /// Rewrite an XML body for a request in either addressing style (S17.3), with the origin the client addressed.
+        /// </summary>
+        /// <param name="xml">Body.</param>
+        /// <param name="backendToFrontend">Backend name to frontend name.</param>
+        /// <param name="virtualBackend">For a virtual-hosted request, the backend name of the bucket its host names, or
+        /// null (see <see cref="RewriteXml(string?, IReadOnlyDictionary{string, string}, string?)"/>).</param>
+        /// <param name="publicOrigin">The scheme and authority the client sent the request to
+        /// (<c>https://photos.s3.example.com</c>), or null. An absolute <c>Location</c> element (a completed multipart
+        /// upload's, which the node builds from the Host it was sent) gets this origin in place of the node's, so the
+        /// client sees the URL Amazon S3 would give it (S01.4).</param>
+        /// <returns>The rewritten body, or the input when nothing matched.</returns>
+        /// <exception cref="ArgumentNullException"><paramref name="backendToFrontend"/> is null.</exception>
+        public static string RewriteXml(string? xml, IReadOnlyDictionary<string, string> backendToFrontend, string? virtualBackend, string? publicOrigin)
+        {
             ArgumentNullException.ThrowIfNull(backendToFrontend);
             if (String.IsNullOrEmpty(xml) || backendToFrontend.Count == 0) return xml ?? String.Empty;
             return _Elements.Replace(xml, match =>
@@ -45,7 +63,11 @@ namespace PepperX.Warden.Core.S3
                 string element = match.Groups[1].Value;
                 string text = match.Groups[2].Value;
                 string replaced;
-                if (element == "Resource" || element == "Location")
+                if (element == "Location")
+                {
+                    replaced = ReplaceOrigin(RewritePath(text, backendToFrontend, virtualBackend), publicOrigin);
+                }
+                else if (element == "Resource")
                 {
                     replaced = RewritePath(text, backendToFrontend, virtualBackend);
                 }
@@ -113,6 +135,25 @@ namespace PepperX.Warden.Core.S3
             string? frontend;
             if (segment.Length == 0 || !backendToFrontend.TryGetValue(segment, out frontend)) return value;
             return value.Substring(0, segmentStart) + frontend + value.Substring(segmentEnd);
+        }
+
+        /// <summary>
+        /// Replace the scheme and authority of an absolute URL (<c>http://127.0.0.1:8001/photos/key</c>) with
+        /// <paramref name="origin"/> (<c>https://warden.example.com</c>). A relative path, or a null or empty origin,
+        /// is returned unchanged.
+        /// </summary>
+        /// <param name="value">URL or path.</param>
+        /// <param name="origin">Scheme and authority, without a trailing slash, or null.</param>
+        /// <returns>The rewritten value, or the same instance when nothing changed.</returns>
+        public static string ReplaceOrigin(string value, string? origin)
+        {
+            if (String.IsNullOrEmpty(value) || String.IsNullOrEmpty(origin)) return value;
+            int scheme = value.IndexOf("://", StringComparison.Ordinal);
+            if (scheme < 0) return value;
+            int pathStart = value.IndexOf('/', scheme + 3);
+            string rest = pathStart < 0 ? "/" : value.Substring(pathStart);
+            string replaced = origin.TrimEnd('/') + rest;
+            return String.Equals(replaced, value, StringComparison.Ordinal) ? value : replaced;
         }
     }
 }
