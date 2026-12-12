@@ -9,7 +9,8 @@ All notable changes to PepperX are documented here. The format follows
 ## [0.3.0] - 2026-12-11
 
 PepperX 0.3.0 adds two things. **Object versioning** keeps the earlier versions of a container's objects: an
-overwrite keeps the old value as a noncurrent version and a delete leaves a delete marker, on every protocol, with
+overwrite, or a command that changes a hash, list, or other structured value, keeps the old value as a noncurrent
+version and a delete leaves a delete marker, on every protocol, with
 S3's versioning and lifecycle operations for the AWS CLI and SDKs and retention settings to bound the history. It is
 off by default and turned on per container (`docs/VERSIONING.md`). **PepperX.Warden** is an optional server that puts
 multi-tenant authentication, authorization, and audit in front of PepperX on every protocol, with its own dashboard
@@ -43,7 +44,18 @@ The release is alpha.
   version IDs. See `docs/VERSIONING.md`. A versioned container keeps every overwritten string as a noncurrent
   version and adds a delete marker on every delete without a version ID: service deletes, RESP `DEL`,
   `UNLINK`, `GETDEL`, the source of `RENAME`, `RENAMENX`, and `MOVE`, `FLUSHDB`, `FLUSHALL`, and TTL expiry (sweeper
-  and lazy). Structured values keep only their latest value. Permanent deletes by version ID promote the next newest
+  and lazy). Structured values (hashes, lists, sets, sorted sets, streams, JSON, the probabilistic types, time
+  series, and vector sets) keep every version too: each command that changes one keeps a copy of the whole value as
+  it was (one version per command, each command inside `MULTI`/`EXEC` its own; a command that does not bump the
+  key's `WATCH` counter makes none), and replace and every delete path keep the prior value behind the marker. Field
+  and member TTLs and expiry, `EXPIRE`/`PERSIST`, stream consumer-group commands, and tag, label, and metadata
+  changes make no version. A version includes a stream's consumer groups and a time series' rules; rules on a
+  noncurrent series never fire, and noncurrent versions are never indexed by search. A structured version reads by
+  version ID as the same envelope a current read returns (S3, REST, WebSockets, MCP), can be an S3 `CopyObject`
+  source, and can be restored. The cost is a copy of the whole value per changing command (O(value size)), and
+  `RENAME` and `MOVE` copy in a versioned container (O(n)); keep large or busy structured values in unversioned
+  containers or set retention. In Memory mode the copies count against `MaxMemoryBytes` and, under `noeviction`, a
+  command whose copy does not fit is refused with OOM. Permanent deletes by version ID promote the next newest
   version (a marker stays a marker); version reads take read leases; version listings page in key byte order, newest
   first, with prefix, delimiter, and markers. Suspended containers write the `null` version. Metadata updates keep
   the current version's ID; a noncurrent version's labels and tags can be changed by version ID. Containers count
@@ -55,9 +67,12 @@ The release is alpha.
   `Storage.VersionRetentionSweepIntervalSeconds` (default 300; `PEPPERX_VERSION_RETENTION_SWEEP_INTERVAL_SECONDS`), in
   both modes; in Durable mode one node runs each pass.
 - **Backups with versions.** `IncludeVersions` on a backup captures noncurrent versions and delete markers, and a
-  restore replays each key's history in order, keeping version IDs. Backups and container manifests carry the
+  restore replays each key's history in order, keeping version IDs, noncurrent structured versions included (each
+  backed up as a snapshot file that records its version ID). Backups and container manifests carry the
   versioning state and retention settings, extent file headers record the version ID, and rehydrate rebuilds
-  noncurrent versions from their files.
+  noncurrent string versions from their files. Rehydrate does not recover noncurrent structured versions (they live
+  in the database): for a key with no current row it rebuilds only the newest structured snapshot; as with delete
+  markers, the rest need a backup taken with `IncludeVersions`.
 - **Object versioning on REST, WebSockets, and MCP.** REST: `GET`/`PUT /v1.0/containers/{c}/versioning`
   (`{ State }`; returning a versioned container to `Unversioned` is `400 InvalidVersioningTransition`),
   `GET`/`PUT /v1.0/containers/{c}/retention` (null clears, out of range is `400`), `GET /v1.0/containers/{c}/versions`
@@ -267,7 +282,8 @@ The release is alpha.
   Suspend (enabling asks for confirmation, since it cannot be undone), the retention form, and the noncurrent
   version, noncurrent byte, and delete marker counts. The objects view has a "Show versions" toggle that lists every
   version and delete marker, with Undelete for deleted keys, and each object has a Versions drawer with Download,
-  Restore as current, and Delete permanently. Capacity shows versions and markers per container, and the backup
+  Restore as current, and Delete permanently; a structured version also offers View, which shows its JSON
+  envelope, and downloads as the envelope. Capacity shows versions and markers per container, and the backup
   dialog has "Include all versions". The Warden dashboard hides or disables each action the user's role does not
   allow.
 - **Multi-select delete on tables (both dashboards).** Tables of deletable records have a checkbox column with a
@@ -305,7 +321,9 @@ The release is alpha.
   the versioning fields, backups take `IncludeVersions`, `InvalidVersioningTransition`, `NoSuchVersion`, and
   `MethodNotAllowed` are typed errors (with a version ID, an unknown version raises instead of reading as missing), and
   the Warden enums add the `ObjectVersion` resource type and the `ObjectVersionDeleted` audit event. Each SDK has a
-  versioning example and unit tests; its live versioning tests run with `PEPPERX_VERSIONING=1`.
+  versioning example and unit tests; its live versioning tests run with `PEPPERX_VERSIONING=1` and include reading
+  an older version of a hash as its envelope. The Python `read_object` result carries `value_type`, `version`, and
+  `member_count` from the response headers, as the C# and JavaScript results do.
 
 #### Docker
 
@@ -342,7 +360,7 @@ The release is alpha.
   21 folders) and its environment.
 - **Versioning documentation and Postman.** `docs/VERSIONING.md` covers the model, every protocol, retention,
   capacity, backups, Warden permissions, and the dashboards, and each protocol reference has a "Versioning" section.
-  The PepperX Postman collection has a Versioning folder, and the Warden collection covers the `ObjectVersion`
+  The PepperX Postman collection has a Versioning folder (structured versions included), and the Warden collection covers the `ObjectVersion`
   permission and versioning through the data plane.
 
 ### Changed
