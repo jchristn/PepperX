@@ -5,7 +5,7 @@
 # Usage:
 #   AwsCliTest.sh [--endpoint URL] [--access-key KEY] [--secret-key KEY]
 #                 [--region REGION] [--other-access-key KEY --other-secret-key KEY]
-#                 [--strict]
+#                 [--strict] [--virtual-host]
 #
 # Arguments (all optional):
 #   --endpoint URL    S3 endpoint.        Default: http://localhost:8001
@@ -21,6 +21,12 @@
 #                     S3.AllowAnonymous false, or PepperX.Warden). Adds the
 #                     presigned URL checks: a tampered and an expired presigned
 #                     URL are refused.
+#   --virtual-host    The endpoint's host is a base domain (a node's
+#                     S3.BaseDomains, or a PepperX.Warden base domain) and
+#                     *.<host> resolves to the endpoint. Adds the
+#                     virtual-hosted-style checks (S17); path-style is checked
+#                     throughout as before. Needs the AWS CLI installed
+#                     locally (the docker image cannot resolve those names).
 #
 # The AWS CLI comes from PEPPERX_CLIENT_AWS, the PATH, or the amazon/aws-cli
 # image pinned in tests/clients.env (see clients-lib.sh). Keys travel in
@@ -39,8 +45,9 @@ REGION="us-west-1"
 OTHERKEY=""
 OTHERSECRET=""
 STRICT=0
+VIRTUAL=0
 
-usage() { sed -n '2,25p' "$0" | sed 's/^# \{0,1\}//'; exit 2; }
+usage() { sed -n '2,30p' "$0" | sed 's/^# \{0,1\}//'; exit 2; }
 while [ $# -gt 0 ]; do
   case "$1" in
     --endpoint)   ENDPOINT="${2%/}"; shift 2 ;;
@@ -50,6 +57,7 @@ while [ $# -gt 0 ]; do
     --other-access-key) OTHERKEY="$2"; shift 2 ;;
     --other-secret-key) OTHERSECRET="$2"; shift 2 ;;
     --strict)     STRICT=1; shift ;;
+    --virtual-host) VIRTUAL=1; shift ;;
     --help|-h)    usage ;;
     *) echo "Unknown argument: $1" >&2; usage ;;
   esac
@@ -167,6 +175,31 @@ aws_ s3api delete-object-tagging --bucket "$BUCKET" --key hello.txt >/dev/null 2
 px_ok "DeleteObjectTagging" $?
 OUT="$(awst s3api get-object-tagging --bucket "$BUCKET" --key hello.txt --query 'length(TagSet)' 2>&1)"
 px_eq "GetObjectTagging after delete is empty" "0" "$OUT"
+
+# --- virtual-hosted-style addressing (S17) ----------------------------------
+# The same bucket addressed as <bucket>.<endpoint host>; the CLI picks the style from s3.addressing_style.
+if [ "$VIRTUAL" = "1" ]; then
+  if [ "$(px_mode AWS)" = "docker" ]; then
+    px_fail "Virtual-hosted addressing" "the AWS CLI docker image cannot resolve <bucket>.<host>; install the AWS CLI"
+  else
+    printf '[default]\ns3 =\n    addressing_style = virtual\n' > "$PX_WORK/aws-virtual.cfg"
+    awsv() { AWS_CONFIG_FILE="$PX_WORK/aws-virtual.cfg" px_run AWS --endpoint-url "$EP" --no-cli-pager --output text "$@"; }
+    OUT="$(awsv s3api put-object --bucket "$BUCKET" --key virtual.txt --body payload.txt --query ETag 2>&1)"
+    px_eq "PutObject (virtual-hosted) ETag is the MD5 of the body" "\"$PAYLOAD_MD5\"" "$OUT"
+    rm -f "$PX_WORK/virtual.out"
+    awsv s3api get-object --bucket "$BUCKET" --key virtual.txt virtual.out >/dev/null 2>&1
+    px_ok "GetObject (virtual-hosted)" $?
+    cmp -s "$PX_WORK/payload.txt" "$PX_WORK/virtual.out"; px_ok "GetObject (virtual-hosted) byte-identical" $?
+    OUT="$(awsv s3api list-objects-v2 --bucket "$BUCKET" --prefix virtual --query "join(' ', Contents[].Key)" 2>&1)"
+    px_eq "ListObjectsV2 (virtual-hosted)" "virtual.txt" "$OUT"
+    VURL="$(AWS_CONFIG_FILE="$PX_WORK/aws-virtual.cfg" awst s3 presign "s3://$BUCKET/virtual.txt" --expires-in 300 2>/dev/null)"
+    px_has "Presigned URL is virtual-hosted" "://$BUCKET." "$VURL"
+    OUT="$(curl -s "$VURL" 2>&1)"
+    px_eq "Presigned GET (virtual-hosted) returns the object" "hello pepperx over s3" "$OUT"
+    awsv s3api delete-object --bucket "$BUCKET" --key virtual.txt >/dev/null 2>&1
+    px_ok "DeleteObject (virtual-hosted)" $?
+  fi
+fi
 
 # --- multipart upload ---------------------------------------------------------
 # aws s3 cp switches to multipart above 8 MiB with 8 MiB parts: 20 MiB is 3 parts.

@@ -12,11 +12,17 @@
 //   cd tests/aws-sdk-js && npm ci
 //   node tests/aws-sdk-js/s3_trailers.mjs --endpoint https://127.0.0.1:9000 --expect-trailer
 //
+// Virtual-hosted addressing (S17), with a base domain of s3.localhost and no DNS for it:
+//   node tests/aws-sdk-js/s3_trailers.mjs --endpoint https://s3.localhost:9000 --addressing virtual --resolve-loopback
+//
 // Keys come from PEPPERX_S3_ACCESS_KEY and PEPPERX_S3_SECRET_KEY (default pepperx and pepperx). A private CA for the
 // endpoint's certificate goes in NODE_EXTRA_CA_CERTS. Exits 0 when every check passes, 1 on a failure, 2 on bad
 // arguments, and 3 when the SDK is not installed.
 
 import { randomBytes, randomUUID } from "node:crypto";
+import dns from "node:dns";
+import http from "node:http";
+import https from "node:https";
 import process from "node:process";
 import { Readable } from "node:stream";
 
@@ -32,22 +38,35 @@ try {
 
 const { S3Client, CreateBucketCommand, DeleteBucketCommand, PutObjectCommand, GetObjectCommand, DeleteObjectCommand } = sdk;
 
-const args = { endpoint: "http://127.0.0.1:8001", region: "us-west-1", expectTrailer: false };
+const args = { endpoint: "http://127.0.0.1:8001", region: "us-west-1", expectTrailer: false, addressing: "path", resolveLoopback: false };
 const argv = process.argv.slice(2);
 for (let i = 0; i < argv.length; i++) {
   if (argv[i] === "--endpoint" && i + 1 < argv.length) args.endpoint = argv[++i].replace(/\/+$/, "");
   else if (argv[i] === "--region" && i + 1 < argv.length) args.region = argv[++i];
   else if (argv[i] === "--expect-trailer") args.expectTrailer = true;
+  else if (argv[i] === "--addressing" && i + 1 < argv.length && ["path", "virtual"].includes(argv[i + 1])) args.addressing = argv[++i];
+  else if (argv[i] === "--resolve-loopback") args.resolveLoopback = true;
   else {
-    console.error("Usage: node s3_trailers.mjs [--endpoint URL] [--region REGION] [--expect-trailer]");
+    console.error("Usage: node s3_trailers.mjs [--endpoint URL] [--region REGION] [--expect-trailer] [--addressing path|virtual] [--resolve-loopback]");
     process.exit(2);
   }
+}
+
+// S17: with --resolve-loopback, the endpoint's host and every {bucket}.{host} connect to 127.0.0.1 (a test resolver).
+const base = new URL(args.endpoint).hostname.toLowerCase();
+function lookup(hostname, options, callback) {
+  if (typeof options === "function") { callback = options; options = {}; }
+  const name = String(hostname).toLowerCase();
+  if (name !== base && !name.endsWith("." + base)) return dns.lookup(hostname, options, callback);
+  if (options && options.all) return callback(null, [{ address: "127.0.0.1", family: 4 }]);
+  return callback(null, "127.0.0.1", 4);
 }
 
 const s3 = new S3Client({
   endpoint: args.endpoint,
   region: args.region,
-  forcePathStyle: true,
+  forcePathStyle: args.addressing === "path",
+  ...(args.resolveLoopback ? { requestHandler: { httpAgent: new http.Agent({ lookup }), httpsAgent: new https.Agent({ lookup }) } } : {}),
   maxAttempts: 1,
   credentials: {
     accessKeyId: process.env.PEPPERX_S3_ACCESS_KEY || "pepperx",

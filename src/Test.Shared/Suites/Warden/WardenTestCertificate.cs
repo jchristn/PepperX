@@ -56,6 +56,10 @@ namespace Test.Shared.Suites.Warden
                 CertificateRequest request = new CertificateRequest("CN=127.0.0.1", rsa, HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1);
                 SubjectAlternativeNameBuilder san = new SubjectAlternativeNameBuilder();
                 san.AddIpAddress(IPAddress.Loopback);
+
+                // S17: a wildcard name for virtual-hosted requests ({bucket}.s3.localhost), as a deployment needs.
+                san.AddDnsName("s3.localhost");
+                san.AddDnsName("*.s3.localhost");
                 request.CertificateExtensions.Add(san.Build());
                 request.CertificateExtensions.Add(new X509KeyUsageExtension(X509KeyUsageFlags.DigitalSignature | X509KeyUsageFlags.KeyEncipherment, false));
                 request.CertificateExtensions.Add(new X509EnhancedKeyUsageExtension(new OidCollection { new Oid("1.3.6.1.5.5.7.3.1") }, false));

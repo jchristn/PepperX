@@ -20,6 +20,7 @@ Default port: **8001**. The S3 surface works the same in Durable and Memory mode
 - [Authentication](#authentication)
 - [Listener settings](#listener-settings)
 - [Connecting](#connecting)
+- [Virtual-hosted-style addressing](#virtual-hosted-style-addressing)
 - [Supported operations](#supported-operations)
 - [Structured values](#structured-values)
 - [User metadata and content headers](#user-metadata-and-content-headers)
@@ -171,6 +172,7 @@ The `S3` section of the node's settings file:
 | `MultipartUploadExpiryDays` | `7` | 1 to 365; see [Multipart upload](#multipart-upload) |
 | `MultipartMinPartBytes` | `5242880` (5 MiB) | Minimum size of every part but the last; `0` turns the check off |
 | `MultipartMaxParts` | `10000` | 1 to 10,000 |
+| `BaseDomains` | `[]` | Host names under which a request is [virtual-hosted style](#virtual-hosted-style-addressing) (`{bucket}.s3.example.com`). Empty: every request is path-style. `PEPPERX_S3_BASE_DOMAINS` (comma-separated) sets it |
 | `TrustedProxies` | `[]` | Addresses or CIDR ranges of the load balancers in front of the node. A request from one of them may carry the client's address in `X-Forwarded-For`, which analytics then records; from any other peer the header is ignored. `PEPPERX_S3_TRUSTED_PROXIES` (comma-separated) sets it. See [`HIGH_AVAILABILITY.md`](HIGH_AVAILABILITY.md#forwarded-client-addresses-on-http) |
 
 The largest single `PutObject` is `Storage.MaxObjectBytes`; see [Multipart upload](#multipart-upload).
@@ -179,8 +181,9 @@ The largest single `PutObject` is `Storage.MaxObjectBytes`; see [Multipart uploa
 
 ## Connecting
 
-Every client needs path-style addressing. Virtual-host style (`bucket.host`) requires DNS entries per
-bucket, which is not something a self-hosted node can arrange.
+The examples use path-style addressing (`http://127.0.0.1:8001/telemetry/...`), which works on every node.
+Virtual-hosted style (`http://telemetry.s3.example.com:8001/...`) needs a base domain and a wildcard DNS name; see
+[Virtual-hosted-style addressing](#virtual-hosted-style-addressing).
 
 ### AWS CLI
 
@@ -210,8 +213,8 @@ s3 = boto3.client(
     aws_access_key_id="pepperx",
     aws_secret_access_key="pepperx",
     region_name="us-west-1",
-    # Path-style is required; the default virtual-host style would put the
-    # bucket name in the host name, which does not resolve.
+    # Path-style, as 127.0.0.1 is not a base domain; see "Virtual-hosted-style
+    # addressing" for {bucket}.s3.example.com.
     config=Config(s3={"addressing_style": "path"}),
 )
 
@@ -239,6 +242,62 @@ AmazonS3Config config = new AmazonS3Config
 using AmazonS3Client client = new AmazonS3Client("pepperx", "pepperx", config);
 await client.PutBucketAsync("telemetry");
 ```
+
+---
+
+## Virtual-hosted-style addressing
+
+A request names its bucket in the path (path-style, `/{bucket}/{key}`) or in the host name (virtual-hosted style,
+`{bucket}.{base domain}/{key}`). The SDKs default to virtual-hosted style for Amazon S3. A node answers both once it
+knows its base domains:
+
+```json
+"S3": { "BaseDomains": [ "s3.example.com" ] }
+```
+
+or `PEPPERX_S3_BASE_DOMAINS=s3.example.com`. Then:
+
+- A request whose `Host` is `{bucket}.s3.example.com` (any port) is virtual-hosted: the bucket is the first label and
+  the path is the key. `photos.s3.example.com/2026/a.jpg` is bucket `photos`, key `2026/a.jpg`.
+- A request to `s3.example.com` itself, to an IP address, or to any other name is path-style, as before. Both styles
+  work on the same listener at once.
+- Several base domains may be listed; the longest one that matches wins. A name is written without a scheme, port,
+  path, or wildcard (`*.s3.example.com` and a trailing dot are accepted and normalized). Bucket names in PepperX have
+  no dots, so a host two labels under the base domain (`a.b.s3.example.com`) is `404 NoSuchBucket`.
+- With no base domains (the default) nothing changes: every request is path-style, whatever its host.
+
+Answers follow the request's style: the `Location` of `CompleteMultipartUpload` is `/{key}` on a virtual-hosted request
+and `/{bucket}/{key}` on a path-style one, and so is the `Resource` of an error. Presigned URLs work in both styles,
+with Signature Version 4 and Version 2 (Version 2 signs `/{bucket}/{key}` either way).
+
+What the deployment provides:
+
+- **DNS.** A wildcard record, `*.s3.example.com`, pointing at the node or its load balancer, and one for
+  `s3.example.com` if path-style clients use that name. A bucket created later needs no new record.
+- **TLS.** A certificate for `*.s3.example.com` (and `s3.example.com`) on whatever terminates TLS: a node's S3 listener
+  has none, so that is the load balancer or [Warden](#through-warden). A wildcard covers one label, which is why bucket
+  names without dots matter.
+- **The `Host` header unchanged.** A proxy in front of the node must pass the client's `Host`, as signatures cover it
+  anyway.
+
+Clients:
+
+```bash
+# AWS CLI: ~/.aws/config
+[default]
+s3 =
+    addressing_style = virtual
+aws --endpoint-url http://s3.example.com:8001 s3 ls s3://photos/
+```
+
+```python
+s3 = boto3.client("s3", endpoint_url="http://s3.example.com:8001",
+                  config=Config(s3={"addressing_style": "virtual"}), ...)
+```
+
+For the AWS SDK for .NET, leave `ForcePathStyle` false and set `ServiceURL` to the base domain; for the AWS SDK for
+JavaScript v3, leave `forcePathStyle` false. On one machine, `*.localhost` resolves to the loopback address on most
+systems, so `S3.BaseDomains: [ "s3.localhost" ]` and `http://s3.localhost:8001` try it without DNS.
 
 ---
 
@@ -1125,13 +1184,21 @@ answer the same requests with `501 NotImplemented`:
 | A [header PepperX refuses](#headers-pepperx-refuses) (except `AES256`, which the node decides): answered by Warden after authentication, audited, never forwarded | `NotImplemented`, `InvalidStorageClass`, `InvalidArgument` | 501, 400 |
 | `x-amz-expected-bucket-owner` or `x-amz-source-expected-bucket-owner` other than the tenant GUID | `AccessDenied` | 403 |
 | A `CopyObject` or `UploadPartCopy` whose `x-amz-copy-source` does not parse, or names an access point | `AccessDenied` | 403 |
-| Virtual-host style request to a tenant's `s3basedomain` | `InvalidRequest` | 400 |
+| A request on a tenant's `s3BaseDomain` (path-style or virtual-hosted) signed with another tenant's credential | `InvalidRequest` | 400 |
 | `CreateBucket` with a name that breaks the bucket naming rules | `InvalidBucketName` | 400 |
 | `CreateBucket` with a name the tenant already uses | `BucketAlreadyOwnedByYou` | 409 |
 | A key with a `.` or `..` path segment (refused on purpose: a node that resolved such a segment could reach outside the tenant's bucket) | `InvalidArgument` | 400 |
 | Too many failed attempts | `SlowDown` | 503 |
 
-Path-style addressing is still required. Point a client at Warden's S3 port with the tenant credential:
+Both path-style and [virtual-hosted-style](#virtual-hosted-style-addressing) addressing work through Warden. A
+request is virtual-hosted when its host is `{bucket}.{domain}` for a domain in `DataPlane.S3Protocol.BaseDomains`
+(`PEPPERX_WARDEN_S3_BASE_DOMAINS`, comma-separated; shared by every tenant, the bucket name is the tenant's own) or
+for the `s3BaseDomain` of the credential's tenant. Warden checks the signature against the host the client sent,
+then forwards the request path-style with the bucket's backend name, so the nodes need no base domains of their own.
+On a tenant's `s3BaseDomain`, a credential of another tenant is a tenant conflict (`400 InvalidRequest`). Warden's S3
+listener can terminate TLS with a wildcard certificate ([`WARDEN.md`](WARDEN.md#listener-tls)).
+
+Point a client at Warden's S3 port with the tenant credential:
 
 ```bash
 aws configure set aws_access_key_id access_...

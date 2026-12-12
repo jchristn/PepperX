@@ -601,7 +601,7 @@ curl -X PUT "http://127.0.0.1:8000/v1.0/containers/images/object?key=hello.txt" 
   -H "x-access-key: $ACCESS_KEY" -H "x-secret-key: $SECRET_KEY" \
   -H "Content-Type: text/plain" -d 'hello from acme'
 
-# S3: the same keys, with Signature Version 4 (verified), region us-west-1, path-style
+# S3: the same keys, with Signature Version 4 (verified), region us-west-1, path-style (virtual-hosted needs a base domain)
 AWS_ACCESS_KEY_ID=$ACCESS_KEY AWS_SECRET_ACCESS_KEY=$SECRET_KEY AWS_DEFAULT_REGION=us-west-1 \
   aws --endpoint-url http://127.0.0.1:8001 s3 ls s3://images/
 

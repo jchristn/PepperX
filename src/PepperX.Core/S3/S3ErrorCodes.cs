@@ -30,8 +30,8 @@ namespace PepperX.Core.S3
         /// <summary>400: the bucket name breaks the naming rules.</summary>
         public const string InvalidBucketName = "InvalidBucketName";
 
-        /// <summary>400: the request is not supported in this form (virtual-host style, Signature Version 2, two
-        /// authentication mechanisms).</summary>
+        /// <summary>400: the request is not supported in this form (Signature Version 2 through Warden, two
+        /// authentication mechanisms, a tenant conflict).</summary>
         public const string InvalidRequest = "InvalidRequest";
 
         /// <summary>400: <c>x-amz-storage-class</c> names a class other than <c>STANDARD</c> (S15).</summary>

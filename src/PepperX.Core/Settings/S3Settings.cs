@@ -194,6 +194,27 @@ namespace PepperX.Core.Settings
             }
         }
 
+        /// <summary>
+        /// Base domains for virtual-hosted-style requests (S17), such as <c>s3.example.com</c>: a request whose
+        /// <c>Host</c> is <c>{bucket}.s3.example.com</c> addresses that bucket, with the whole path as the key. A request
+        /// to a base domain itself, to an IP address, or to any other host is path-style, so path-style keeps working on
+        /// every host. Entries are compared without regard to case; a leading <c>*.</c> and a trailing dot are ignored.
+        /// Clients need DNS for <c>*.{base domain}</c> pointing at the node, and over TLS a wildcard certificate. Empty
+        /// (the default) is path-style only. <c>PEPPERX_S3_BASE_DOMAINS</c> (comma-separated) overrides it. Leave it empty
+        /// on a node behind Warden, which forwards path-style. Never null.
+        /// </summary>
+        public List<string> BaseDomains
+        {
+            get
+            {
+                return _BaseDomains;
+            }
+            set
+            {
+                _BaseDomains = value ?? new List<string>();
+            }
+        }
+
         #endregion
 
         #region Private-Members
@@ -207,6 +228,7 @@ namespace PepperX.Core.Settings
         private long _MultipartMinPartBytes = 5 * 1024 * 1024;
         private int _MultipartMaxParts = 10000;
         private List<string> _TrustedProxies = new List<string>();
+        private List<string> _BaseDomains = new List<string>();
 
         #endregion
 
@@ -225,8 +247,8 @@ namespace PepperX.Core.Settings
 
         /// <summary>
         /// Report invalid values, naming the field: a <c>S3.TrustedProxies</c> entry that is not an IP address or CIDR range,
-        /// or <c>S3.AllowAnonymous</c> false with an empty <c>S3.StaticAccessKey</c> or <c>S3.StaticSecretKey</c>, which
-        /// no request could be signed with.
+        /// <c>S3.AllowAnonymous</c> false with an empty <c>S3.StaticAccessKey</c> or <c>S3.StaticSecretKey</c>, which
+        /// no request could be signed with, or a <c>S3.BaseDomains</c> entry that is not a domain name.
         /// </summary>
         /// <param name="error">Reason when the result is false.</param>
         /// <returns>True when valid.</returns>
@@ -238,6 +260,7 @@ namespace PepperX.Core.Settings
                 return false;
             }
 
+            if (!S3.S3VirtualHost.Validate("S3.BaseDomains", _BaseDomains, out error)) return false;
             return TrustedProxyEntries.Validate("S3.TrustedProxies", _TrustedProxies, out error);
         }
 

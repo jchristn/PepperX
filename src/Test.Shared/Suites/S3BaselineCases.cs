@@ -526,7 +526,7 @@ namespace Test.Shared.Suites
                 }, ct);
             }));
 
-            cases.Add(new TestCaseDescriptor(Suite, "BaselineS17PathStyleOnly", "S01 baseline, S17 flips: a virtual-hosted request (Host: <bucket>.<domain>) is read path-style, so the key is taken as the bucket", async ct =>
+            cases.Add(new TestCaseDescriptor(Suite, "BaselineS17VirtualHosted", "S17 (flipped from BaselineS17PathStyleOnly): with S3.BaseDomains, a virtual-hosted request (Host: <bucket>.<domain>) addresses the bucket and GET / lists it; without base domains (the default) it is read path-style as before, so the key is taken as the bucket", async ct =>
             {
                 await WithBucketAsync(async (url, bucket) =>
                 {
@@ -542,6 +542,38 @@ namespace Test.Shared.Suites
                         }
                     }
                 }, ct);
+
+                await using (RestTestServer server = await RestTestServer.StartAsync(TestTarget.Current, true, false, false, false, s => s.S3.BaseDomains = new List<string> { "s3.pepperx.test" }, ct))
+                using (HttpClient http = new HttpClient())
+                {
+                    string url = server.S3ServiceUrl!;
+                    string bucket = DbTest.NewContainerName();
+                    using (HttpResponseMessage created = await SendAsync(http, HttpMethod.Put, url + "/" + bucket, null, null, ct))
+                    {
+                        Check.Equal(200, (int)created.StatusCode, "CreateBucket path-style");
+                    }
+                    await PutAsync(http, url + "/" + bucket + "/k", "virtual", null, ct);
+                    Dictionary<string, string> host = Headers("Host", bucket + ".s3.pepperx.test");
+                    using (HttpResponseMessage get = await SendAsync(http, HttpMethod.Get, url + "/k", host, null, ct))
+                    {
+                        Check.Equal(200, (int)get.StatusCode, "GetObject virtual-hosted (S17)");
+                        Check.Equal("virtual", await get.Content.ReadAsStringAsync(ct), "GetObject virtual-hosted body");
+                    }
+                    using (HttpResponseMessage list = await SendAsync(http, HttpMethod.Get, url + "/", host, null, ct))
+                    {
+                        string body = await list.Content.ReadAsStringAsync(ct);
+                        Check.Equal(200, (int)list.StatusCode, "GET / virtual-hosted");
+                        Check.True(body.Contains("<ListBucketResult", StringComparison.Ordinal) && body.Contains("<Key>k</Key>", StringComparison.Ordinal), "GET / virtual-hosted is ListObjects of the bucket: " + body);
+                    }
+                    using (HttpResponseMessage deleted = await SendAsync(http, HttpMethod.Delete, url + "/k", host, null, ct))
+                    {
+                        Check.Equal(204, (int)deleted.StatusCode, "DeleteObject virtual-hosted");
+                    }
+                    using (HttpResponseMessage dropped = await SendAsync(http, HttpMethod.Delete, url + "/", host, null, ct))
+                    {
+                        Check.Equal(204, (int)dropped.StatusCode, "DeleteBucket virtual-hosted");
+                    }
+                }
             }));
 
             cases.Add(new TestCaseDescriptor(Suite, "BaselineS18Presigned", "S18 (flipped from the S01 baseline): on an authenticated node a SigV4 presigned URL is verified and served, a wrongly signed one is refused with 403 SignatureDoesNotMatch; SigV2 (header and presigned query, D7) is verified and accepted as before", async ct =>

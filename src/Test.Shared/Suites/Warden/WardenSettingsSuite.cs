@@ -189,7 +189,8 @@ namespace Test.Shared.Suites.Warden
                             { "PEPPERX_WARDEN_DB_PASSWORD", "pw" },
                             { "PEPPERX_WARDEN_NODE_HOSTNAME", "nodes" },
                             { "PEPPERX_WARDEN_ADMIN_API_KEY", "admin-key" },
-                            { "PEPPERX_WARDEN_OTLP_ENDPOINT", "http://127.0.0.1:4317" }
+                            { "PEPPERX_WARDEN_OTLP_ENDPOINT", "http://127.0.0.1:4317" },
+                            { "PEPPERX_WARDEN_S3_BASE_DOMAINS", "S3.Example.com, *.files.example.org" }
                         };
                         WardenSettings settings = new WardenSettings();
                         WardenSettingsManager.ApplyEnvironmentOverrides(settings, name => env.ContainsKey(name) ? env[name] : null);
@@ -199,6 +200,9 @@ namespace Test.Shared.Suites.Warden
                         Check.Equal("wardendb", settings.Database.DatabaseName, "db name");
                         Check.Equal("nodes", settings.Backend.NodeHostname, "node host");
                         Check.Equal("admin-key", settings.Auth.AdminApiKeys[0], "admin key");
+                        Check.Equal("s3.example.com,files.example.org", String.Join(",", settings.DataPlane.S3Protocol.BaseDomains), "S3 base domains (S17), normalized");
+                        Check.True(settings.OverriddenFields.Contains("DataPlane.S3Protocol.BaseDomains"), "S3 base domains reported");
+                        Check.Throws<WardenConfigurationException>(() => WardenSettingsManager.ApplyEnvironmentOverrides(new WardenSettings(), name => name == "PEPPERX_WARDEN_S3_BASE_DOMAINS" ? "http://s3.example.com" : null), "a base domain with a scheme");
                         Check.True(settings.OverriddenFields.Contains("Database.Type"), "type reported");
                         Check.True(settings.OverriddenFields.Contains("Backend.NodeHostname"), "node reported");
                         Check.False(settings.OverriddenFields.Contains("Auth.TokenEncryptionKey"), "unset not reported");

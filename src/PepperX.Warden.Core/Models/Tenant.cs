@@ -35,7 +35,7 @@ namespace PepperX.Warden.Core.Models
         public string? Region { get; set; } = null;
 
         /// <summary>
-        /// Host that selects this tenant on the S3 port (virtual-host style), or null.
+        /// Host that selects this tenant on the S3 port, or null; <c>{bucket}.{S3BaseDomain}</c> is a virtual-hosted request (S17).
         /// </summary>
         public string? S3BaseDomain { get; set; } = null;
 

@@ -381,6 +381,140 @@ namespace Test.Shared.Suites
                     Ok(await AwsAtAsync(c, port, "when_required", "s3", "rb", "s3://" + bucket, "--force"), "s3 rb on the strict node");
                 }
             });
+
+            add("T-EXT-85", "aws: with s3.addressing_style virtual against a node with S3.BaseDomains (S17): s3 mb, cp up and down (multipart too), ls, s3api put-object, get-object, list-objects-v2, presign, and rb, signed and verified; path-style still works", aws, async c =>
+            {
+                await using (RestTestServer strict = await VirtualHostNodeAsync(c, false).ConfigureAwait(false))
+                using (HttpClient http = new HttpClient())
+                {
+                    int port = new Uri(strict.S3ServiceUrl!).Port;
+                    string bucket = c.Unique("awsv");
+                    byte[] small = Pattern(10 * 1024 + 3, 85);
+                    byte[] large = Pattern(9 * 1024 * 1024 + 7, 86);
+                    c.WriteFile("v.bin", small);
+                    c.WriteFile("big.bin", large);
+                    Same("make_bucket: " + bucket + "\n", (await AwsVirtualAsync(c, port, "s3", "mb", "s3://" + bucket)).Output, "s3 mb (virtual-hosted)");
+                    Ok(await AwsVirtualAsync(c, port, "s3", "cp", "v.bin", "s3://" + bucket + "/dir/v.bin", "--no-progress"), "s3 cp up (virtual-hosted)");
+                    Ok(await AwsVirtualAsync(c, port, "s3", "cp", "big.bin", "s3://" + bucket + "/big.bin", "--no-progress"), "s3 cp up multipart (virtual-hosted)");
+                    Ok(await AwsVirtualAsync(c, port, "s3", "cp", "s3://" + bucket + "/big.bin", "big.out", "--no-progress"), "s3 cp down (virtual-hosted)");
+                    SameBytes(large, c.ReadFile("big.out"), "multipart round trip (virtual-hosted)");
+                    string ls = (await AwsVirtualAsync(c, port, "s3", "ls", "s3://" + bucket + "/dir/")).Output;
+                    Check.True(ls.EndsWith("      10243 v.bin\n", StringComparison.Ordinal), "s3 ls (virtual-hosted): " + ls);
+
+                    Ok(await AwsVirtualAsync(c, port, "s3api", "put-object", "--bucket", bucket, "--key", "a b+c.txt", "--body", "v.bin"), "put-object of a key with a space and a plus (virtual-hosted)");
+                    Ok(await AwsVirtualAsync(c, port, "s3api", "get-object", "--bucket", bucket, "--key", "a b+c.txt", "abc.out"), "get-object (virtual-hosted)");
+                    SameBytes(small, c.ReadFile("abc.out"), "get-object bytes (virtual-hosted)");
+                    Same("a b+c.txt\tbig.bin\tdir/v.bin\n", (await AwsVirtualAsync(c, port, "s3api", "list-objects-v2", "--bucket", bucket, "--query", "Contents[].Key", "--output", "text")).Output, "list-objects-v2 (virtual-hosted)");
+
+                    string url = (await AwsVirtualAsync(c, port, "s3", "presign", "s3://" + bucket + "/dir/v.bin", "--expires-in", "300")).Output.Trim();
+                    Check.Equal(bucket + ".s3.localhost", new Uri(url).Host, "s3 presign makes a virtual-hosted URL: " + url);
+                    Check.True((await FetchAsync(http, url, port, c.Token)).StartsWith("200 ", StringComparison.Ordinal), "the virtual-hosted presigned GET is served");
+
+                    // Path-style on the same node, by IP address.
+                    Ok(await AwsAtAsync(c, port, "when_required", "s3api", "head-object", "--bucket", bucket, "--key", "dir/v.bin"), "path-style head-object on 127.0.0.1");
+                    ExternalRunResult removed = await AwsVirtualAsync(c, port, "s3", "rb", "s3://" + bucket, "--force");
+                    Ok(removed, "s3 rb --force (virtual-hosted)");
+                    Check.True(removed.Output.Contains("remove_bucket: " + bucket + "\n", StringComparison.Ordinal), "s3 rb --force removed the bucket: " + removed.Output);
+                }
+            });
+
+            add("T-EXT-86", "AWSSDK.S3: at its defaults (virtual-hosted addressing, checksums, trailers) against a node with S3.BaseDomains and S3.AllowAnonymous false, through the loopback resolver (S17)", Tools(), async c =>
+            {
+                await using (RestTestServer strict = await VirtualHostNodeAsync(c, false).ConfigureAwait(false))
+                {
+                    int port = new Uri(strict.S3ServiceUrl!).Port;
+                    LoopbackHttpClientFactory loopback = new LoopbackHttpClientFactory();
+                    Amazon.S3.AmazonS3Config config = new Amazon.S3.AmazonS3Config
+                    {
+                        ServiceURL = "http://s3.localhost:" + port,
+                        ForcePathStyle = false,
+                        UseHttp = true,
+                        AuthenticationRegion = "us-west-1",
+                        MaxErrorRetry = 0,
+                        HttpClientFactory = loopback
+                    };
+                    string bucket = c.Unique("sdkv");
+                    using (Amazon.S3.AmazonS3Client s3 = new Amazon.S3.AmazonS3Client(new Amazon.Runtime.BasicAWSCredentials(ExternalClientServer.AccessKey, ExternalClientServer.SecretKey), config))
+                    {
+                        await S3UploadModeCases.SdkRoundTripAsync(s3, bucket, c.Token).ConfigureAwait(false);
+                    }
+
+                    Check.True(loopback.Hosts.Any(h => h.StartsWith(bucket + ".s3.localhost:", StringComparison.Ordinal)), "the SDK addressed the bucket by host: " + String.Join(", ", loopback.Hosts.Distinct()));
+                }
+            });
+
+            add("T-EXT-87", "boto3: tests/boto3/s3_conformance.py with addressing_style virtual against a node with S3.BaseDomains, through a loopback resolver (S17)", Tools(ExternalToolEnum.Python), async c =>
+            {
+                await using (RestTestServer node = await VirtualHostNodeAsync(c, false).ConfigureAwait(false))
+                {
+                    int port = new Uri(node.S3ServiceUrl!).Port;
+                    ExternalTool python = await InteropPackages.Boto3Async(c.Token);
+                    string script = ClientPins.RepositoryPath("tests", "boto3", "s3_conformance.py") ?? throw new InvalidOperationException("tests/boto3/s3_conformance.py not found");
+                    ExternalRunRequest request = new ExternalRunRequest("-I", script, "--endpoint", "http://s3.localhost:" + port, "--addressing", "virtual", "--resolve-loopback", "--work", c.Work);
+                    request.Environment["PEPPERX_S3_ACCESS_KEY"] = ExternalClientServer.AccessKey;
+                    request.Environment["PEPPERX_S3_SECRET_KEY"] = ExternalClientServer.SecretKey;
+                    request.Timeout = TimeSpan.FromMinutes(5);
+                    ExternalRunResult result = await python.RunAsync(request, c.Token);
+                    Ok(result, "s3_conformance.py --addressing virtual");
+                    Check.True(LastLine(result.Output).EndsWith(" passed, 0 failed", StringComparison.Ordinal), "s3_conformance.py summary: " + result.Output);
+                }
+            });
+
+            add("T-EXT-88", "AWS SDK for JavaScript v3: tests/aws-sdk-js/s3_conformance.mjs with forcePathStyle false against a node with S3.BaseDomains, through a loopback resolver (S17)", Tools(ExternalToolEnum.Node, ExternalToolEnum.Npm), async c =>
+            {
+                await using (RestTestServer node = await VirtualHostNodeAsync(c, false).ConfigureAwait(false))
+                {
+                    int port = new Uri(node.S3ServiceUrl!).Port;
+                    string dir = await InteropPackages.AwsSdkJsAsync(c.Token);
+                    ExternalRunRequest request = new ExternalRunRequest(Path.Combine(dir, "s3_conformance.mjs"), "--endpoint", "http://s3.localhost:" + port, "--addressing", "virtual", "--resolve-loopback");
+                    request.WorkDirectory = dir;
+                    request.Environment["PEPPERX_S3_ACCESS_KEY"] = ExternalClientServer.AccessKey;
+                    request.Environment["PEPPERX_S3_SECRET_KEY"] = ExternalClientServer.SecretKey;
+                    request.Timeout = TimeSpan.FromMinutes(5);
+                    ExternalRunResult result = await Tool(ExternalToolEnum.Node).RunAsync(request, c.Token);
+                    Ok(result, "s3_conformance.mjs --addressing virtual");
+                    Check.True(LastLine(result.Output).EndsWith(" passed, 0 failed", StringComparison.Ordinal), "s3_conformance.mjs summary: " + result.Output);
+                }
+            });
+        }
+
+        /// <summary>
+        /// S17: a node with <c>S3.BaseDomains</c> <c>s3.localhost</c> and the external client keys, with authentication on
+        /// unless <paramref name="anonymous"/>.
+        /// </summary>
+        private static async Task<RestTestServer> VirtualHostNodeAsync(Ctx c, bool anonymous)
+        {
+            return await RestTestServer.StartAsync(c.Target, true, false, false, false, s =>
+            {
+                s.S3.AllowAnonymous = anonymous;
+                s.S3.StaticAccessKey = ExternalClientServer.AccessKey;
+                s.S3.StaticSecretKey = ExternalClientServer.SecretKey;
+                s.S3.BaseDomains = new List<string> { "s3.localhost" };
+            }, c.Token).ConfigureAwait(false);
+        }
+
+        /// <summary>
+        /// The AWS CLI with <c>s3.addressing_style = virtual</c> against <c>http://s3.localhost:{port}</c> (S17). The
+        /// operating system resolves <c>*.localhost</c> to loopback; the CLI runs natively (T-EXT-85 is skipped for the
+        /// docker image, whose resolver has no route to the host for those names).
+        /// </summary>
+        private static async Task<ExternalRunResult> AwsVirtualAsync(Ctx c, int s3Port, params string[] args)
+        {
+            ExternalTool aws = Tool(ExternalToolEnum.Aws);
+            string config = Path.Combine(c.Work, "aws-config-virtual");
+            File.WriteAllText(config, "[default]\ns3 =\n    addressing_style = virtual\n");
+            ExternalRunRequest request = new ExternalRunRequest("--endpoint-url", "http://s3.localhost:" + s3Port, "--no-cli-pager", "--output", "json");
+            request.Arguments.AddRange(args);
+            request.WorkDirectory = c.Work;
+            request.Timeout = TimeSpan.FromMinutes(3);
+            request.Environment["AWS_ACCESS_KEY_ID"] = ExternalClientServer.AccessKey;
+            request.Environment["AWS_SECRET_ACCESS_KEY"] = ExternalClientServer.SecretKey;
+            request.Environment["AWS_DEFAULT_REGION"] = "us-west-1";
+            request.Environment["AWS_EC2_METADATA_DISABLED"] = "true";
+            request.Environment["AWS_PAGER"] = String.Empty;
+            request.Environment["AWS_CONFIG_FILE"] = config;
+            request.Environment["AWS_SHARED_CREDENTIALS_FILE"] = Path.Combine(c.Work, "aws-credentials-none");
+            return await aws.RunAsync(request, c.Token).ConfigureAwait(false);
         }
 
         private static void AwsRefused(ExternalRunResult result, string code, string label)

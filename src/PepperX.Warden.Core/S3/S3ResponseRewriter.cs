@@ -23,6 +23,21 @@ namespace PepperX.Warden.Core.S3
         /// <exception cref="ArgumentNullException"><paramref name="backendToFrontend"/> is null.</exception>
         public static string RewriteXml(string? xml, IReadOnlyDictionary<string, string> backendToFrontend)
         {
+            return RewriteXml(xml, backendToFrontend, null);
+        }
+
+        /// <summary>
+        /// Rewrite an XML body for a request in either addressing style (S17.3).
+        /// </summary>
+        /// <param name="xml">Body.</param>
+        /// <param name="backendToFrontend">Backend name to frontend name.</param>
+        /// <param name="virtualBackend">For a virtual-hosted request, the backend name of the bucket its host names:
+        /// a <c>Resource</c> or <c>Location</c> path in that bucket loses its bucket segment (<c>/wx-abc/key</c> becomes
+        /// <c>/key</c>), since the host already names the bucket. Null for a path-style request.</param>
+        /// <returns>The rewritten body, or the input when nothing matched.</returns>
+        /// <exception cref="ArgumentNullException"><paramref name="backendToFrontend"/> is null.</exception>
+        public static string RewriteXml(string? xml, IReadOnlyDictionary<string, string> backendToFrontend, string? virtualBackend)
+        {
             ArgumentNullException.ThrowIfNull(backendToFrontend);
             if (String.IsNullOrEmpty(xml) || backendToFrontend.Count == 0) return xml ?? String.Empty;
             return _Elements.Replace(xml, match =>
@@ -32,7 +47,7 @@ namespace PepperX.Warden.Core.S3
                 string replaced;
                 if (element == "Resource" || element == "Location")
                 {
-                    replaced = RewritePath(text, backendToFrontend);
+                    replaced = RewritePath(text, backendToFrontend, virtualBackend);
                 }
                 else
                 {
@@ -54,6 +69,22 @@ namespace PepperX.Warden.Core.S3
         /// <exception cref="ArgumentNullException"><paramref name="backendToFrontend"/> is null.</exception>
         public static string RewritePath(string value, IReadOnlyDictionary<string, string> backendToFrontend)
         {
+            return RewritePath(value, backendToFrontend, null);
+        }
+
+        /// <summary>
+        /// Rewrite the bucket segment of a path or URL for a request in either addressing style (S17.3): a backend name
+        /// becomes its frontend name, except that on a virtual-hosted request the segment that is
+        /// <paramref name="virtualBackend"/> is removed (<c>/wx-abc/key</c> becomes <c>/key</c>, <c>/wx-abc</c> becomes
+        /// <c>/</c>), since the host already names the bucket.
+        /// </summary>
+        /// <param name="value">Path or URL.</param>
+        /// <param name="backendToFrontend">Backend name to frontend name.</param>
+        /// <param name="virtualBackend">Backend name of a virtual-hosted request's bucket, or null.</param>
+        /// <returns>The rewritten value, or the same instance when nothing matched.</returns>
+        /// <exception cref="ArgumentNullException"><paramref name="backendToFrontend"/> is null.</exception>
+        public static string RewritePath(string value, IReadOnlyDictionary<string, string> backendToFrontend, string? virtualBackend)
+        {
             ArgumentNullException.ThrowIfNull(backendToFrontend);
             if (String.IsNullOrEmpty(value)) return value;
             int pathStart = 0;
@@ -72,6 +103,13 @@ namespace PepperX.Warden.Core.S3
             int segmentEnd = segmentStart;
             while (segmentEnd < value.Length && value[segmentEnd] != '/' && value[segmentEnd] != '?') segmentEnd++;
             string segment = value.Substring(segmentStart, segmentEnd - segmentStart);
+            if (segment.Length > 0 && virtualBackend != null && String.Equals(segment, virtualBackend, StringComparison.Ordinal))
+            {
+                string rest = value.Substring(segmentEnd);
+                if (rest.Length == 0 || rest[0] == '?') rest = "/" + rest;
+                return value.Substring(0, pathStart) + rest;
+            }
+
             string? frontend;
             if (segment.Length == 0 || !backendToFrontend.TryGetValue(segment, out frontend)) return value;
             return value.Substring(0, segmentStart) + frontend + value.Substring(segmentEnd);

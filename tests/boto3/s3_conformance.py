@@ -17,6 +17,10 @@ Usage (the version is pinned as BOTO3_VERSION in tests/clients.env):
     python3 -m venv .venv && .venv/bin/pip install boto3==<BOTO3_VERSION>
     .venv/bin/python tests/boto3/s3_conformance.py --endpoint http://127.0.0.1:8001
 
+Virtual-hosted addressing (S17), against a node with S3.BaseDomains ["s3.localhost"]:
+
+    .venv/bin/python tests/boto3/s3_conformance.py --endpoint http://s3.localhost:8001 --addressing virtual --resolve-loopback
+
 Keys come from the environment, never the command line: PEPPERX_S3_ACCESS_KEY and PEPPERX_S3_SECRET_KEY (default
 pepperx and pepperx). Every bucket starts with a random prefix and is deleted at the end. Exits 0 when every check
 passes, 1 on a failure, 2 on bad arguments, and 3 when boto3 is not installed.
@@ -25,9 +29,11 @@ passes, 1 on a failure, 2 on bad arguments, and 3 when boto3 is not installed.
 import argparse
 import hashlib
 import os
+import socket
 import sys
 import traceback
 import urllib.error
+import urllib.parse
 import urllib.request
 import uuid
 
@@ -72,7 +78,7 @@ class Run:
         self.failed = 0
         self.failures = []
         self.buckets = []
-        config = Config(region_name=args.region, s3={"addressing_style": "path"}, retries={"max_attempts": 1})
+        config = Config(region_name=args.region, s3={"addressing_style": args.addressing}, retries={"max_attempts": 1})
         self.s3 = boto3.client(
             "s3",
             endpoint_url=args.endpoint,
@@ -277,7 +283,7 @@ class Run:
             v4 = boto3.client("s3", endpoint_url=self.args.endpoint,
                               aws_access_key_id=os.environ.get("PEPPERX_S3_ACCESS_KEY") or "pepperx",
                               aws_secret_access_key=os.environ.get("PEPPERX_S3_SECRET_KEY") or "pepperx",
-                              config=Config(region_name=self.args.region, signature_version="s3v4", s3={"addressing_style": "path"}))
+                              config=Config(region_name=self.args.region, signature_version="s3v4", s3={"addressing_style": self.args.addressing}))
             url = v4.generate_presigned_url("get_object", Params={"Bucket": bucket, "Key": "hello.txt"}, ExpiresIn=300)
             eq("status", self.unsigned_status(url), 200)
             if self.authenticated:
@@ -326,14 +332,36 @@ class Run:
             os.remove(path + ".out")
 
 
+def resolve_loopback(base):
+    """Send the base host and every name under it ({bucket}.{base}) to 127.0.0.1, for virtual-hosted tests."""
+    real = socket.getaddrinfo
+    base = (base or "").lower()
+
+    def getaddrinfo(host, *rest, **kwargs):
+        name = host.decode() if isinstance(host, bytes) else (host or "")
+        if base and (name.lower() == base or name.lower().endswith("." + base)):
+            host = "127.0.0.1"
+        return real(host, *rest, **kwargs)
+
+    socket.getaddrinfo = getaddrinfo
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--endpoint", default="http://127.0.0.1:8001", help="S3 endpoint (default http://127.0.0.1:8001)")
     parser.add_argument("--region", default="us-west-1", help="Region (default us-west-1)")
     parser.add_argument("--work", default=None, help="Directory for temporary files (default: the system temp directory)")
     parser.add_argument("--verbose", action="store_true", help="Print a traceback for each failure")
+    parser.add_argument("--addressing", choices=["path", "virtual"], default="path",
+                        help="S3 addressing style (default path). virtual (S17) needs a node with S3.BaseDomains set to "
+                             "the endpoint's host, and DNS for *.<that host>")
+    parser.add_argument("--resolve-loopback", action="store_true",
+                        help="Resolve the endpoint's host and every name under it to 127.0.0.1 (a test resolver for "
+                             "--addressing virtual without DNS)")
     args = parser.parse_args()
     args.endpoint = args.endpoint.rstrip("/")
+    if args.resolve_loopback:
+        resolve_loopback(urllib.parse.urlsplit(args.endpoint).hostname)
     if args.work is None:
         import tempfile
         args.work = tempfile.gettempdir()
