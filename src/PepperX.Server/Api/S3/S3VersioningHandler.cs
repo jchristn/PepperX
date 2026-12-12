@@ -13,18 +13,21 @@ namespace PepperX.Server.Api.S3
     using PepperX.Core.Models;
     using PepperX.Core.Responses;
     using PepperX.Core.S3;
+    using PepperX.Core.Services;
+    using PepperX.Core.Settings;
     using S3ServerLibrary;
     using S3ServerLibrary.S3Objects;
+    using SyslogLogging;
 
     /// <summary>
     /// Object versioning on S3 (S3_VERSIONING_PLAN.md V6 to V8): <c>Get/PutBucketVersioning</c>, <c>ListObjectVersions</c>,
     /// version IDs on object operations, and the lifecycle configuration subset that expresses a container's version
-    /// retention and multipart expiry. The engine (the read, delete, and write services) resolves versions; this file
-    /// only speaks S3.
+    /// retention and multipart expiry. The engine (the read, delete, and write services) resolves versions; this class
+    /// only speaks S3. <see cref="S3ProtocolHandler"/> wires these handlers and calls the helpers.
     /// </summary>
-    public sealed partial class S3ProtocolHandler
+    internal sealed class S3VersioningHandler
     {
-        #region Private-Members-Versioning
+        #region Private-Members
 
         private const string HeaderVersionId = "x-amz-version-id";
         private const string HeaderDeleteMarker = "x-amz-delete-marker";
@@ -34,52 +37,42 @@ namespace PepperX.Server.Api.S3
         private const int MaxConfigurationBytes = 1024 * 1024;
         private const int MaxLifecycleRules = 1000;
 
-        private Func<S3Context, Task<bool>>? _PutVersioning;
-        private Func<S3Context, Task<bool>>? _GetLifecycle;
-        private Func<S3Context, Task<bool>>? _PutLifecycle;
-        private Func<S3Context, Task<bool>>? _DeleteLifecycle;
+        private readonly ContainerService _Containers;
+        private readonly ObjectReadService _Reads;
+        private readonly S3Settings _Settings;
+        private readonly Owner _Owner;
+        private readonly LoggingModule? _Logging;
+        private readonly Func<S3Context, Stream> _RequestPayload;
 
         #endregion
 
-        #region Private-Methods-Versioning-Wiring
-
-        private void WireVersioning(S3Server server)
-        {
-            server.Bucket.ReadVersioning = InstrumentResult("GetBucketVersioning", GetBucketVersioningAsync);
-            server.Bucket.ReadVersions = InstrumentResult("ListObjectVersions", ListObjectVersionsAsync);
-
-            // S3Server 8.1.2 has no lifecycle callbacks, and it answers a PutBucketVersioning body it cannot parse (a
-            // Status other than Enabled or Suspended) with MalformedXML before any callback runs. These are answered
-            // from the authenticated request handler instead, instrumented like every callback.
-            _PutVersioning = InstrumentResult("PutBucketVersioning", PutBucketVersioningAsync);
-            _GetLifecycle = InstrumentResult("GetBucketLifecycleConfiguration", GetBucketLifecycleAsync);
-            _PutLifecycle = InstrumentResult("PutBucketLifecycleConfiguration", PutBucketLifecycleAsync);
-            _DeleteLifecycle = InstrumentResult("DeleteBucketLifecycle", DeleteBucketLifecycleAsync);
-        }
+        #region Constructors-and-Factories
 
         /// <summary>
-        /// Answer the bucket configuration operations S3Server does not route itself. Returns true when the request
-        /// was answered.
+        /// Instantiate the versioning handler.
         /// </summary>
-        private async Task<bool> HandleBucketConfigurationAsync(S3Context ctx, string? operation)
+        /// <param name="containers">Container service.</param>
+        /// <param name="reads">Read service.</param>
+        /// <param name="settings">S3 settings.</param>
+        /// <param name="owner">Owner reported in version listings.</param>
+        /// <param name="logging">Optional logging module.</param>
+        /// <param name="requestPayload">Opens a request's payload (decoding aws-chunked bodies).</param>
+        /// <exception cref="ArgumentNullException">A required argument is null.</exception>
+        internal S3VersioningHandler(ContainerService containers, ObjectReadService reads, S3Settings settings, Owner owner, LoggingModule? logging, Func<S3Context, Stream> requestPayload)
         {
-            Func<S3Context, Task<bool>>? handler = operation switch
-            {
-                "PutBucketVersioning" => _PutVersioning,
-                "GetBucketLifecycleConfiguration" => _GetLifecycle,
-                "PutBucketLifecycleConfiguration" => _PutLifecycle,
-                "DeleteBucketLifecycle" => _DeleteLifecycle,
-                _ => null
-            };
-            if (handler == null) return false;
-            return await handler(ctx).ConfigureAwait(false);
+            _Containers = containers ?? throw new ArgumentNullException(nameof(containers));
+            _Reads = reads ?? throw new ArgumentNullException(nameof(reads));
+            _Settings = settings ?? throw new ArgumentNullException(nameof(settings));
+            _Owner = owner ?? throw new ArgumentNullException(nameof(owner));
+            _Logging = logging;
+            _RequestPayload = requestPayload ?? throw new ArgumentNullException(nameof(requestPayload));
         }
 
         #endregion
 
-        #region Private-Methods-Versioning-Configuration
+        #region Internal-Methods-Configuration
 
-        private async Task<VersioningConfiguration> GetBucketVersioningAsync(S3Context ctx)
+        internal async Task<VersioningConfiguration> GetBucketVersioningAsync(S3Context ctx)
         {
             try
             {
@@ -106,7 +99,7 @@ namespace PepperX.Server.Api.S3
             }
         }
 
-        private async Task<bool> PutBucketVersioningAsync(S3Context ctx)
+        internal async Task<bool> PutBucketVersioningAsync(S3Context ctx)
         {
             try
             {
@@ -152,7 +145,7 @@ namespace PepperX.Server.Api.S3
             }
         }
 
-        private async Task<bool> GetBucketLifecycleAsync(S3Context ctx)
+        internal async Task<bool> GetBucketLifecycleAsync(S3Context ctx)
         {
             try
             {
@@ -199,13 +192,13 @@ namespace PepperX.Server.Api.S3
             }
         }
 
-        private async Task<bool> PutBucketLifecycleAsync(S3Context ctx)
+        internal async Task<bool> PutBucketLifecycleAsync(S3Context ctx)
         {
             try
             {
                 await RequireBucketAsync(ctx).ConfigureAwait(false);
                 XElement root = await ReadConfigurationAsync(ctx, "LifecycleConfiguration").ConfigureAwait(false);
-                LifecycleSubset subset = ParseLifecycle(root);
+                S3LifecycleSubset subset = ParseLifecycle(root);
 
                 // The configuration replaces the previous one: what it does not set is cleared.
                 ContainerRetentionSettings retention = new ContainerRetentionSettings
@@ -227,7 +220,7 @@ namespace PepperX.Server.Api.S3
             }
         }
 
-        private async Task<bool> DeleteBucketLifecycleAsync(S3Context ctx)
+        internal async Task<bool> DeleteBucketLifecycleAsync(S3Context ctx)
         {
             try
             {
@@ -249,9 +242,9 @@ namespace PepperX.Server.Api.S3
         /// <c>NoncurrentVersionExpiration</c>, <c>Expiration/ExpiredObjectDeleteMarker</c>, and
         /// <c>AbortIncompleteMultipartUpload</c>. Anything else is <c>501 NotImplemented</c> naming the element.
         /// </summary>
-        internal static LifecycleSubset ParseLifecycle(XElement root)
+        internal static S3LifecycleSubset ParseLifecycle(XElement root)
         {
-            LifecycleSubset subset = new LifecycleSubset();
+            S3LifecycleSubset subset = new S3LifecycleSubset();
             List<XElement> rules = root.Elements().ToList();
             if (rules.Count == 0) throw new S3Exception(new Error(ErrorCode.MalformedXML));
             if (rules.Count > MaxLifecycleRules) throw InvalidRequest("A lifecycle configuration holds at most " + MaxLifecycleRules + " rules.");
@@ -333,7 +326,7 @@ namespace PepperX.Server.Api.S3
             }
         }
 
-        private static void ParseNoncurrentExpiration(XElement element, LifecycleSubset subset)
+        private static void ParseNoncurrentExpiration(XElement element, S3LifecycleSubset subset)
         {
             int? days = null;
             foreach (XElement child in element.Elements())
@@ -402,7 +395,7 @@ namespace PepperX.Server.Api.S3
         private async Task<XElement> ReadConfigurationAsync(S3Context ctx, string rootName)
         {
             byte[] body;
-            using (Stream payload = RequestPayload(ctx))
+            using (Stream payload = _RequestPayload(ctx))
             using (MemoryStream buffer = new MemoryStream())
             {
                 byte[] chunk = new byte[8192];
@@ -443,14 +436,14 @@ namespace PepperX.Server.Api.S3
             return container;
         }
 
-        private static S3Exception NotImplemented(string element)
+        internal static S3Exception NotImplemented(string element)
         {
             Error error = new Error(ErrorCode.NotImplemented);
             error.Message = "PepperX does not implement '" + element + "' in this configuration.";
             return new S3Exception(error);
         }
 
-        private static S3Exception InvalidRequest(string message)
+        internal static S3Exception InvalidRequest(string message)
         {
             Error error = new Error(ErrorCode.InvalidRequest);
             error.Message = message;
@@ -459,14 +452,14 @@ namespace PepperX.Server.Api.S3
 
         #endregion
 
-        #region Private-Methods-Versioning-List
+        #region Internal-Methods-List
 
-        private async Task<ListVersionsResult> ListObjectVersionsAsync(S3Context ctx)
+        internal async Task<ListVersionsResult> ListObjectVersionsAsync(S3Context ctx)
         {
             try
             {
                 int maxKeys = 1000;
-                string? maxRaw = QueryParam(ctx, "max-keys");
+                string? maxRaw = S3ProtocolHandler.QueryParam(ctx, "max-keys");
                 if (maxRaw != null)
                 {
                     if (!Int32.TryParse(maxRaw, NumberStyles.Integer, CultureInfo.InvariantCulture, out maxKeys) || maxKeys < 0)
@@ -474,10 +467,10 @@ namespace PepperX.Server.Api.S3
                     maxKeys = Math.Min(maxKeys, 1000);
                 }
 
-                string prefix = QueryParam(ctx, "prefix") ?? String.Empty;
-                string? delimiter = QueryParam(ctx, "delimiter");
-                string? keyMarker = QueryParam(ctx, "key-marker");
-                string? versionIdMarker = QueryParam(ctx, "version-id-marker");
+                string prefix = S3ProtocolHandler.QueryParam(ctx, "prefix") ?? String.Empty;
+                string? delimiter = S3ProtocolHandler.QueryParam(ctx, "delimiter");
+                string? keyMarker = S3ProtocolHandler.QueryParam(ctx, "key-marker");
+                string? versionIdMarker = S3ProtocolHandler.QueryParam(ctx, "version-id-marker");
                 if (versionIdMarker != null && keyMarker == null)
                 {
                     Error error = new Error(ErrorCode.InvalidArgument);
@@ -532,7 +525,7 @@ namespace PepperX.Server.Api.S3
                     }
                     else
                     {
-                        string etag = "\"" + ResolveEtag(version.Etag, version.Md5, version.Sha256) + "\"";
+                        string etag = "\"" + S3ProtocolHandler.ResolveEtag(version.Etag, version.Md5, version.Sha256) + "\"";
                         entries.Add(new S3ServerLibrary.S3Objects.ObjectVersion(version.Key, version.VersionId, version.IsLatest, version.LastModifiedUtc, etag, version.SizeBytes, _Owner));
                     }
                 }
@@ -566,12 +559,12 @@ namespace PepperX.Server.Api.S3
 
         #endregion
 
-        #region Private-Methods-Versioning-Objects
+        #region Internal-Methods-Objects
 
         /// <summary>
         /// The <c>versionId</c> query parameter: null when absent; refused when present but empty, as Amazon S3 does.
         /// </summary>
-        private static string? RequestedVersionId(S3Context ctx)
+        internal static string? RequestedVersionId(S3Context ctx)
         {
             string? raw = ctx.Http.Request.Url?.RawWithQuery;
             int q = String.IsNullOrEmpty(raw) ? -1 : raw.IndexOf('?');
@@ -597,7 +590,7 @@ namespace PepperX.Server.Api.S3
         /// <summary>
         /// The copy source's <c>versionId</c>: null when absent; refused when present but empty.
         /// </summary>
-        private static string? CopySourceVersionId(S3Context ctx, string sourceKey)
+        internal static string? CopySourceVersionId(S3Context ctx, string sourceKey)
         {
             string? versionId = ctx.Request.CopySourceVersionId;
             if (versionId == null) return null;
@@ -609,7 +602,7 @@ namespace PepperX.Server.Api.S3
         /// Resolve a version a request names for reading: <c>404 NoSuchVersion</c> when the key has no such version,
         /// and <c>405 MethodNotAllowed</c> with <c>x-amz-delete-marker: true</c> when it names a delete marker.
         /// </summary>
-        private async Task<PepperX.Core.Models.ObjectMetadata> RequireVersionAsync(S3Context ctx, string bucket, string key, string versionId)
+        internal async Task<PepperX.Core.Models.ObjectMetadata> RequireVersionAsync(S3Context ctx, string bucket, string key, string versionId)
         {
             PepperX.Core.Models.ObjectMetadata? meta = await _Reads.ReadVersionMetadataAsync(bucket, key, versionId, ctx.Http.Token).ConfigureAwait(false);
             if (meta == null) throw new S3Exception(new Error(ErrorCode.NoSuchVersion, S3KeyRules.XmlSafe(key), versionId));
@@ -627,7 +620,7 @@ namespace PepperX.Server.Api.S3
         /// Resolve a copy source version: <c>404 NoSuchVersion</c> when the key has no such version, and
         /// <c>400 InvalidRequest</c> when it names a delete marker, as Amazon S3 does.
         /// </summary>
-        private async Task<PepperX.Core.Models.ObjectMetadata> RequireCopySourceVersionAsync(S3Context ctx, string bucket, string key, string versionId)
+        internal async Task<PepperX.Core.Models.ObjectMetadata> RequireCopySourceVersionAsync(S3Context ctx, string bucket, string key, string versionId)
         {
             PepperX.Core.Models.ObjectMetadata? meta = await _Reads.ReadVersionMetadataAsync(bucket, key, versionId, ctx.Http.Token).ConfigureAwait(false);
             if (meta == null) throw new S3Exception(new Error(ErrorCode.NoSuchVersion, S3KeyRules.XmlSafe(key), versionId));
@@ -639,7 +632,7 @@ namespace PepperX.Server.Api.S3
         /// The 404 for a key without a current version. When its latest version is a delete marker, the answer carries
         /// <c>x-amz-delete-marker: true</c> and the marker's <c>x-amz-version-id</c>, as Amazon S3's does.
         /// </summary>
-        private async Task<Exception> NotFoundAsync(S3Context ctx, string bucket, string key)
+        internal async Task<Exception> NotFoundAsync(S3Context ctx, string bucket, string key)
         {
             PepperX.Core.Models.ObjectVersion? marker = await _Reads.ReadLatestDeleteMarkerAsync(bucket, key, ctx.Http.Token).ConfigureAwait(false);
             if (marker != null)
@@ -655,21 +648,21 @@ namespace PepperX.Server.Api.S3
         /// knowing whether a bucket ever had versioning (Amazon S3 omits the header when it never did) would cost a
         /// container read on every request.
         /// </summary>
-        private static void AddVersionHeader(S3Context ctx, string? versionId, bool requested)
+        internal static void AddVersionHeader(S3Context ctx, string? versionId, bool requested)
         {
             if (String.IsNullOrEmpty(versionId)) return;
             if (!requested && String.Equals(versionId, S3Operations.NullVersionId, StringComparison.Ordinal)) return;
             AddHeader(ctx, HeaderVersionId, versionId);
         }
 
-        private static void AddCopySourceVersionHeader(S3Context ctx, string? versionId, bool requested)
+        internal static void AddCopySourceVersionHeader(S3Context ctx, string? versionId, bool requested)
         {
             if (String.IsNullOrEmpty(versionId)) return;
             if (!requested && String.Equals(versionId, S3Operations.NullVersionId, StringComparison.Ordinal)) return;
             AddHeader(ctx, HeaderCopySourceVersionId, versionId);
         }
 
-        private static void AddDeleteHeaders(S3Context ctx, ObjectDeleteResult result, bool requested)
+        internal static void AddDeleteHeaders(S3Context ctx, ObjectDeleteResult result, bool requested)
         {
             if (result.DeleteMarkerCreated)
             {
@@ -682,7 +675,7 @@ namespace PepperX.Server.Api.S3
             AddVersionHeader(ctx, result.VersionId, requested);
         }
 
-        private static void AddHeader(S3Context ctx, string name, string value)
+        internal static void AddHeader(S3Context ctx, string name, string value)
         {
             try
             {
@@ -693,36 +686,6 @@ namespace PepperX.Server.Api.S3
             {
                 // Header collection rejected the value; the answer still stands without it.
             }
-        }
-
-        #endregion
-
-        #region Private-Classes-Versioning
-
-        /// <summary>
-        /// The settings a lifecycle configuration maps onto.
-        /// </summary>
-        internal sealed class LifecycleSubset
-        {
-            /// <summary>
-            /// NoncurrentVersionExpiration/NoncurrentDays.
-            /// </summary>
-            public int? NoncurrentDays { get; set; } = null;
-
-            /// <summary>
-            /// NoncurrentVersionExpiration/NewerNoncurrentVersions.
-            /// </summary>
-            public int? NewerNoncurrentVersions { get; set; } = null;
-
-            /// <summary>
-            /// Expiration/ExpiredObjectDeleteMarker.
-            /// </summary>
-            public bool ExpiredObjectDeleteMarker { get; set; } = false;
-
-            /// <summary>
-            /// AbortIncompleteMultipartUpload/DaysAfterInitiation.
-            /// </summary>
-            public int? AbortDays { get; set; } = null;
         }
 
         #endregion

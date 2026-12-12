@@ -33,7 +33,7 @@ namespace PepperX.Server.Api.S3
     /// layer. Buckets map to containers and object keys map to extent keys. Unsupported S3 operations are left
     /// unimplemented and return the library's default error.
     /// </summary>
-    public sealed partial class S3ProtocolHandler
+    public sealed class S3ProtocolHandler
     {
         #region Private-Members
 
@@ -54,6 +54,12 @@ namespace PepperX.Server.Api.S3
 
         private S3Server? _Server;
         private AnalyticsHost? _Analytics = null;
+        private readonly S3VersioningHandler _Versioning;
+
+        private Func<S3Context, Task<bool>>? _PutVersioning;
+        private Func<S3Context, Task<bool>>? _GetLifecycle;
+        private Func<S3Context, Task<bool>>? _PutLifecycle;
+        private Func<S3Context, Task<bool>>? _DeleteLifecycle;
 
         #endregion
 
@@ -86,6 +92,7 @@ namespace PepperX.Server.Api.S3
             _Settings = settings ?? throw new ArgumentNullException(nameof(settings));
             _Forwarded = new ForwardedClientResolver(_Settings.TrustedProxies);
             _Logging = logging;
+            _Versioning = new S3VersioningHandler(_Containers, _Reads, _Settings, _Owner, _Logging, RequestPayload);
         }
 
         #endregion
@@ -183,6 +190,42 @@ namespace PepperX.Server.Api.S3
             try { _Server?.Stop(); } catch (Exception) { }
             _Server?.Dispose();
             _Server = null;
+        }
+
+        #endregion
+
+        #region Private-Methods-Versioning-Wiring
+
+        private void WireVersioning(S3Server server)
+        {
+            server.Bucket.ReadVersioning = InstrumentResult("GetBucketVersioning", _Versioning.GetBucketVersioningAsync);
+            server.Bucket.ReadVersions = InstrumentResult("ListObjectVersions", _Versioning.ListObjectVersionsAsync);
+
+            // S3Server 8.1.2 has no lifecycle callbacks, and it answers a PutBucketVersioning body it cannot parse (a
+            // Status other than Enabled or Suspended) with MalformedXML before any callback runs. These are answered
+            // from the authenticated request handler instead, instrumented like every callback.
+            _PutVersioning = InstrumentResult("PutBucketVersioning", _Versioning.PutBucketVersioningAsync);
+            _GetLifecycle = InstrumentResult("GetBucketLifecycleConfiguration", _Versioning.GetBucketLifecycleAsync);
+            _PutLifecycle = InstrumentResult("PutBucketLifecycleConfiguration", _Versioning.PutBucketLifecycleAsync);
+            _DeleteLifecycle = InstrumentResult("DeleteBucketLifecycle", _Versioning.DeleteBucketLifecycleAsync);
+        }
+
+        /// <summary>
+        /// Answer the bucket configuration operations S3Server does not route itself. Returns true when the request
+        /// was answered.
+        /// </summary>
+        private async Task<bool> HandleBucketConfigurationAsync(S3Context ctx, string? operation)
+        {
+            Func<S3Context, Task<bool>>? handler = operation switch
+            {
+                "PutBucketVersioning" => _PutVersioning,
+                "GetBucketLifecycleConfiguration" => _GetLifecycle,
+                "PutBucketLifecycleConfiguration" => _PutLifecycle,
+                "DeleteBucketLifecycle" => _DeleteLifecycle,
+                _ => null
+            };
+            if (handler == null) return false;
+            return await handler(ctx).ConfigureAwait(false);
         }
 
         #endregion
@@ -744,12 +787,12 @@ namespace PepperX.Server.Api.S3
 
                     // The structured write reports no version ID; the value's current version carries it.
                     PepperX.Core.Models.ObjectMetadata? stored = await _Reads.ReadMetadataAsync(ctx.Request.Bucket, ctx.Request.Key, ctx.Http.Token).ConfigureAwait(false);
-                    AddVersionHeader(ctx, stored?.VersionId, false);
+                    S3VersioningHandler.AddVersionHeader(ctx, stored?.VersionId, false);
                     return;
                 }
                 ObjectWriteResponse written = await _Writes.WriteAsync(ctx.Request.Bucket, ctx.Request.Key, payload, ctx.Request.ContentType, null, tags, null, false, ctx.Http.Token, null, expiry).ConfigureAwait(false);
                 AddEtagHeader(ctx, ResolveEtag(null, written.Md5, written.Sha256));
-                AddVersionHeader(ctx, written.VersionId, false);
+                S3VersioningHandler.AddVersionHeader(ctx, written.VersionId, false);
             }
             catch (Exception ex)
             {
@@ -761,13 +804,13 @@ namespace PepperX.Server.Api.S3
         {
             try
             {
-                string? versionId = RequestedVersionId(ctx);
+                string? versionId = S3VersioningHandler.RequestedVersionId(ctx);
                 if (versionId != null) return await ReadVersionObjectAsync(ctx, versionId, false).ConfigureAwait(false);
 
                 await using (ObjectReadHandle? handle = await _Reads.ReadAsync(ctx.Request.Bucket, ctx.Request.Key, null, null, ctx.Http.Token).ConfigureAwait(false))
                 {
-                    if (handle == null) throw await NotFoundAsync(ctx, ctx.Request.Bucket, ctx.Request.Key).ConfigureAwait(false);
-                    AddVersionHeader(ctx, handle.Extent.VersionId, false);
+                    if (handle == null) throw await _Versioning.NotFoundAsync(ctx, ctx.Request.Bucket, ctx.Request.Key).ConfigureAwait(false);
+                    S3VersioningHandler.AddVersionHeader(ctx, handle.Extent.VersionId, false);
                     if (handle.Extent.ValueType != ValueTypeEnum.String)
                     {
                         StructuredValueRead value = await ReadStructuredAsync(ctx).ConfigureAwait(false);
@@ -810,12 +853,12 @@ namespace PepperX.Server.Api.S3
 
             try
             {
-                string? versionId = RequestedVersionId(ctx);
+                string? versionId = S3VersioningHandler.RequestedVersionId(ctx);
                 if (versionId != null) return await ReadVersionObjectAsync(ctx, versionId, true).ConfigureAwait(false);
 
                 PepperX.Core.Models.ObjectMetadata? meta = await _Reads.ReadMetadataAsync(ctx.Request.Bucket, ctx.Request.Key, ctx.Http.Token).ConfigureAwait(false);
-                if (meta == null) throw await NotFoundAsync(ctx, ctx.Request.Bucket, ctx.Request.Key).ConfigureAwait(false);
-                AddVersionHeader(ctx, meta.VersionId, false);
+                if (meta == null) throw await _Versioning.NotFoundAsync(ctx, ctx.Request.Bucket, ctx.Request.Key).ConfigureAwait(false);
+                S3VersioningHandler.AddVersionHeader(ctx, meta.VersionId, false);
                 if (meta.ValueType != ValueTypeEnum.String)
                 {
                     // Range requests apply to the envelope's JSON body (5.1).
@@ -854,8 +897,8 @@ namespace PepperX.Server.Api.S3
             long? suffix = ranged ? ctx.Request.RangeSuffixLength : null;
             long? rangeStart = ranged ? ctx.Request.RangeStart : null;
 
-            PepperX.Core.Models.ObjectMetadata meta = await RequireVersionAsync(ctx, bucket, key, versionId).ConfigureAwait(false);
-            AddVersionHeader(ctx, meta.VersionId, true);
+            PepperX.Core.Models.ObjectMetadata meta = await _Versioning.RequireVersionAsync(ctx, bucket, key, versionId).ConfigureAwait(false);
+            S3VersioningHandler.AddVersionHeader(ctx, meta.VersionId, true);
 
             if (meta.ValueType != ValueTypeEnum.String)
             {
@@ -924,18 +967,18 @@ namespace PepperX.Server.Api.S3
         {
             try
             {
-                string? versionId = RequestedVersionId(ctx);
+                string? versionId = S3VersioningHandler.RequestedVersionId(ctx);
                 PepperX.Core.Models.ObjectMetadata? meta;
                 if (versionId != null)
                 {
-                    meta = await RequireVersionAsync(ctx, ctx.Request.Bucket, ctx.Request.Key, versionId).ConfigureAwait(false);
-                    AddVersionHeader(ctx, meta.VersionId, true);
+                    meta = await _Versioning.RequireVersionAsync(ctx, ctx.Request.Bucket, ctx.Request.Key, versionId).ConfigureAwait(false);
+                    S3VersioningHandler.AddVersionHeader(ctx, meta.VersionId, true);
                 }
                 else
                 {
                     meta = await _Reads.ReadMetadataAsync(ctx.Request.Bucket, ctx.Request.Key, ctx.Http.Token).ConfigureAwait(false);
-                    if (meta == null) throw await NotFoundAsync(ctx, ctx.Request.Bucket, ctx.Request.Key).ConfigureAwait(false);
-                    AddVersionHeader(ctx, meta.VersionId, false);
+                    if (meta == null) throw await _Versioning.NotFoundAsync(ctx, ctx.Request.Bucket, ctx.Request.Key).ConfigureAwait(false);
+                    S3VersioningHandler.AddVersionHeader(ctx, meta.VersionId, false);
                 }
 
                 AddExpiryHeader(ctx, meta.ExpiresUtc);
@@ -962,21 +1005,21 @@ namespace PepperX.Server.Api.S3
         {
             try
             {
-                string? versionId = RequestedVersionId(ctx);
+                string? versionId = S3VersioningHandler.RequestedVersionId(ctx);
                 if (versionId != null)
                 {
                     // A delete with a version ID removes that version or delete marker permanently.
                     ObjectDeleteResult removed = await _Deletes.DeleteVersionAsync(ctx.Request.Bucket, ctx.Request.Key, versionId, ctx.Http.Token).ConfigureAwait(false);
                     if (!removed.Deleted) throw new S3Exception(new Error(ErrorCode.NoSuchVersion, S3KeyRules.XmlSafe(ctx.Request.Key), versionId));
                     if (removed.VersionId == null) removed.VersionId = versionId;
-                    AddDeleteHeaders(ctx, removed, true);
+                    S3VersioningHandler.AddDeleteHeaders(ctx, removed, true);
                     return;
                 }
 
                 // Without one: unversioned, the object goes; versioned, a delete marker becomes its latest version.
                 ObjectDeleteResult result = await _Deletes.DeleteWithResultAsync(ctx.Request.Bucket, ctx.Request.Key, ctx.Http.Token).ConfigureAwait(false);
                 if (!result.Deleted) throw new PepperX.Core.Exceptions.ObjectNotFoundException(ctx.Request.Bucket, ctx.Request.Key);
-                AddDeleteHeaders(ctx, result, false);
+                S3VersioningHandler.AddDeleteHeaders(ctx, result, false);
             }
             catch (Exception ex)
             {
@@ -1031,18 +1074,18 @@ namespace PepperX.Server.Api.S3
         {
             try
             {
-                string? versionId = RequestedVersionId(ctx);
+                string? versionId = S3VersioningHandler.RequestedVersionId(ctx);
                 PepperX.Core.Models.ObjectMetadata? meta;
                 if (versionId != null)
                 {
-                    meta = await RequireVersionAsync(ctx, ctx.Request.Bucket, ctx.Request.Key, versionId).ConfigureAwait(false);
-                    AddVersionHeader(ctx, meta.VersionId, true);
+                    meta = await _Versioning.RequireVersionAsync(ctx, ctx.Request.Bucket, ctx.Request.Key, versionId).ConfigureAwait(false);
+                    S3VersioningHandler.AddVersionHeader(ctx, meta.VersionId, true);
                 }
                 else
                 {
                     meta = await _Reads.ReadMetadataAsync(ctx.Request.Bucket, ctx.Request.Key, ctx.Http.Token).ConfigureAwait(false);
-                    if (meta == null) throw await NotFoundAsync(ctx, ctx.Request.Bucket, ctx.Request.Key).ConfigureAwait(false);
-                    AddVersionHeader(ctx, meta.VersionId, false);
+                    if (meta == null) throw await _Versioning.NotFoundAsync(ctx, ctx.Request.Bucket, ctx.Request.Key).ConfigureAwait(false);
+                    S3VersioningHandler.AddVersionHeader(ctx, meta.VersionId, false);
                 }
                 return ToTagging(meta.Tags);
             }
@@ -1056,9 +1099,7 @@ namespace PepperX.Server.Api.S3
         {
             try
             {
-                string? version = await RequireTaggableVersionAsync(ctx).ConfigureAwait(false);
-                await _Writes.UpdateMetadataAsync(ctx.Request.Bucket, ctx.Request.Key, new UpdateMetadataRequest { Tags = FromTagging(tagging) }, ctx.Http.Token).ConfigureAwait(false);
-                if (version != null) AddVersionHeader(ctx, version, true);
+                await UpdateObjectTagsAsync(ctx, FromTagging(tagging)).ConfigureAwait(false);
             }
             catch (Exception ex)
             {
@@ -1070,9 +1111,7 @@ namespace PepperX.Server.Api.S3
         {
             try
             {
-                string? version = await RequireTaggableVersionAsync(ctx).ConfigureAwait(false);
-                await _Writes.UpdateMetadataAsync(ctx.Request.Bucket, ctx.Request.Key, new UpdateMetadataRequest { Tags = new Dictionary<string, string>() }, ctx.Http.Token).ConfigureAwait(false);
-                if (version != null) AddVersionHeader(ctx, version, true);
+                await UpdateObjectTagsAsync(ctx, new Dictionary<string, string>()).ConfigureAwait(false);
             }
             catch (Exception ex)
             {
@@ -1081,25 +1120,17 @@ namespace PepperX.Server.Api.S3
         }
 
         /// <summary>
-        /// Resolve the version a <c>PutObjectTagging</c> or <c>DeleteObjectTagging</c> with a <c>versionId</c> names. The
-        /// tags of the current version can be changed; those of a noncurrent version cannot yet (the write service
-        /// updates the current version only), so that is <c>501 NotImplemented</c>. Returns null without a version ID.
+        /// Replace the tags of the current version, or with a <c>versionId</c> of that version (a noncurrent one in
+        /// place). An unknown version is <c>404 NoSuchVersion</c> and a delete marker <c>405 MethodNotAllowed</c>.
         /// </summary>
-        private async Task<string?> RequireTaggableVersionAsync(S3Context ctx)
+        private async Task UpdateObjectTagsAsync(S3Context ctx, Dictionary<string, string> tags)
         {
-            string? versionId = RequestedVersionId(ctx);
-            if (versionId == null) return null;
-
-            PepperX.Core.Models.ObjectMetadata version = await RequireVersionAsync(ctx, ctx.Request.Bucket, ctx.Request.Key, versionId).ConfigureAwait(false);
-            PepperX.Core.Models.ObjectMetadata? current = await _Reads.ReadMetadataAsync(ctx.Request.Bucket, ctx.Request.Key, ctx.Http.Token).ConfigureAwait(false);
-            if (current == null || !String.Equals(current.VersionId, version.VersionId, StringComparison.Ordinal))
-            {
-                Error error = new Error(ErrorCode.NotImplemented, S3KeyRules.XmlSafe(ctx.Request.Key), versionId);
-                error.Message = "PepperX does not change the tags of a noncurrent version; only the current version's tags can be changed.";
-                throw new S3Exception(error);
-            }
-            return version.VersionId;
+            string? versionId = S3VersioningHandler.RequestedVersionId(ctx);
+            if (versionId != null) await _Versioning.RequireVersionAsync(ctx, ctx.Request.Bucket, ctx.Request.Key, versionId).ConfigureAwait(false);
+            ObjectWriteResponse written = await _Writes.UpdateMetadataAsync(ctx.Request.Bucket, ctx.Request.Key, new UpdateMetadataRequest { Tags = tags }, versionId, ctx.Http.Token).ConfigureAwait(false);
+            S3VersioningHandler.AddVersionHeader(ctx, written.VersionId, versionId != null);
         }
+
         private async Task<CopyObjectResult> ObjectCopyAsync(S3Context ctx)
         {
             string sourceBucket = ctx.Request.CopySourceBucket ?? String.Empty;
@@ -1113,7 +1144,7 @@ namespace PepperX.Server.Api.S3
                 S3KeyRules.RequireWritable(key);
 
                 // A versionId in x-amz-copy-source names a version of the source (the "null" version included).
-                string? versionId = CopySourceVersionId(ctx, sourceKey);
+                string? versionId = S3VersioningHandler.CopySourceVersionId(ctx, sourceKey);
 
                 bool replaceMetadata = ParseDirective(ctx, "x-amz-metadata-directive", key);
                 bool replaceTags = ParseDirective(ctx, "x-amz-tagging-directive", key);
@@ -1134,10 +1165,10 @@ namespace PepperX.Server.Api.S3
                 Dictionary<string, string>? replacedTags = replaceTags ? (ParseAmzTagging(ctx) ?? new Dictionary<string, string>()) : null;
 
                 PepperX.Core.Models.ObjectMetadata? source = versionId != null
-                    ? await RequireCopySourceVersionAsync(ctx, sourceBucket, sourceKey, versionId).ConfigureAwait(false)
+                    ? await _Versioning.RequireCopySourceVersionAsync(ctx, sourceBucket, sourceKey, versionId).ConfigureAwait(false)
                     : await _Reads.ReadMetadataAsync(sourceBucket, sourceKey, ctx.Http.Token).ConfigureAwait(false);
                 if (source == null) throw new S3Exception(new Error(ErrorCode.NoSuchKey, sourceKey));
-                AddCopySourceVersionHeader(ctx, source.VersionId, versionId != null);
+                S3VersioningHandler.AddCopySourceVersionHeader(ctx, source.VersionId, versionId != null);
 
                 // Structured values keep no history (D1): a structured version is the current value.
                 if (source.ValueType != ValueTypeEnum.String)
@@ -1166,7 +1197,7 @@ namespace PepperX.Server.Api.S3
                     object? metadataObject = sameExtent ? source.Object : null;
 
                     ObjectWriteResponse written = await _Writes.WriteAsync(bucket, key, handle.Payload, contentType, new List<string>(from.Labels), tags, metadataObject, false, ctx.Http.Token, null, expiry).ConfigureAwait(false);
-                    AddVersionHeader(ctx, written.VersionId, false);
+                    S3VersioningHandler.AddVersionHeader(ctx, written.VersionId, false);
                     return await CopyResultAsync(ctx, ResolveEtag(null, written.Md5, written.Sha256)).ConfigureAwait(false);
                 }
             }
@@ -1255,7 +1286,7 @@ namespace PepperX.Server.Api.S3
             StructuredValueRead? result = await _DataTypes.ReadValueAsync(bucket, key, 0, null, CommandSourceEnum.S3, ctx.Http.Token).ConfigureAwait(false);
             if (result == null) throw new S3Exception(new Error(ErrorCode.NoSuchKey, sourceKey));
             PepperX.Core.Models.ObjectMetadata? stored = await _Reads.ReadMetadataAsync(bucket, key, ctx.Http.Token).ConfigureAwait(false);
-            AddVersionHeader(ctx, stored?.VersionId, false);
+            S3VersioningHandler.AddVersionHeader(ctx, stored?.VersionId, false);
             return await CopyResultAsync(ctx, result.Md5 ?? String.Empty).ConfigureAwait(false);
         }
 
@@ -1333,12 +1364,12 @@ namespace PepperX.Server.Api.S3
                     throw new S3Exception(new Error(ErrorCode.InvalidArgument, ctx.Request.Key));
 
                 // A versionId in x-amz-copy-source names a version of the source (the "null" version included).
-                string? versionId = CopySourceVersionId(ctx, sourceKey);
+                string? versionId = S3VersioningHandler.CopySourceVersionId(ctx, sourceKey);
                 PepperX.Core.Models.ObjectMetadata? source = versionId != null
-                    ? await RequireCopySourceVersionAsync(ctx, sourceBucket, sourceKey, versionId).ConfigureAwait(false)
+                    ? await _Versioning.RequireCopySourceVersionAsync(ctx, sourceBucket, sourceKey, versionId).ConfigureAwait(false)
                     : await _Reads.ReadMetadataAsync(sourceBucket, sourceKey, ctx.Http.Token).ConfigureAwait(false);
                 if (source == null) throw new S3Exception(new Error(ErrorCode.NoSuchKey, sourceKey));
-                AddCopySourceVersionHeader(ctx, source.VersionId, versionId != null);
+                S3VersioningHandler.AddCopySourceVersionHeader(ctx, source.VersionId, versionId != null);
 
                 // Multipart uploads always produce strings; a structured value has no byte payload to copy.
                 if (source.ValueType != ValueTypeEnum.String) throw new S3Exception(new Error(ErrorCode.InvalidArgument, sourceKey));
@@ -1447,7 +1478,7 @@ namespace PepperX.Server.Api.S3
             try
             {
                 PepperX.Core.Models.ObjectMetadata? meta = await _Reads.ReadMetadataAsync(ctx.Request.Bucket, result.Key, ctx.Http.Token).ConfigureAwait(false);
-                if (meta != null && String.Equals(meta.ExtentId, result.ExtentId, StringComparison.Ordinal)) AddVersionHeader(ctx, meta.VersionId, false);
+                if (meta != null && String.Equals(meta.ExtentId, result.ExtentId, StringComparison.Ordinal)) S3VersioningHandler.AddVersionHeader(ctx, meta.VersionId, false);
             }
             catch (Exception ex) when (ex is not OperationCanceledException)
             {
@@ -1551,7 +1582,7 @@ namespace PepperX.Server.Api.S3
             }
         }
 
-        private static string? QueryParam(S3Context ctx, string name)
+        internal static string? QueryParam(S3Context ctx, string name)
         {
             string? raw = ctx.Http.Request.Url?.RawWithQuery;
             if (String.IsNullOrEmpty(raw)) return null;
@@ -1566,7 +1597,7 @@ namespace PepperX.Server.Api.S3
 
         #region Private-Methods-Helpers
 
-        private static string ResolveEtag(string? etag, string? md5, string sha256)
+        internal static string ResolveEtag(string? etag, string? md5, string sha256)
         {
             // Multipart-assembled objects carry an explicit S3 ETag (digest-N); single-part objects derive
             // it from the content MD5. Legacy objects written before MD5 was recorded fall back to SHA-256.
