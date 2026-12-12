@@ -238,9 +238,16 @@ await client.PutBucketAsync("telemetry");
 | `CopyObject` | Server-side copy within or across buckets; see [CopyObject](#copyobject) |
 | `GetObject` | Supports `Range` and `versionId`. A structured value returns its JSON envelope |
 | `HeadObject` | Metadata without the payload (length, `ETag`, `Content-Type`, expiry); supports `versionId` |
-| `DeleteObject` | Any type. In a versioned bucket, adds a delete marker, or with `versionId` removes that version |
+| `DeleteObject` | Any type. `204` whether or not the key exists, as in Amazon S3 (see below). In a versioned bucket, adds a delete marker, or with `versionId` removes that version |
 | `DeleteObjects` | Batch delete, with or without a `VersionId` per entry |
 | `GetObjectTagging` / `PutObjectTagging` / `DeleteObjectTagging` | Object tags; support `versionId` |
+
+`DeleteObject` is idempotent, as in Amazon S3: deleting a key that does not exist, was already deleted, or has
+expired answers `204 No Content`, so a retried or repeated delete succeeds. Only a missing bucket is an error
+(`404 NoSuchBucket`). In an unversioned bucket nothing changes and no keyspace notification is published for a key
+that was not there. In a bucket whose versioning is `Enabled` or `Suspended`, a delete without a version ID adds a
+delete marker even when the key has no current version (a new marker each time when `Enabled`, the one `null` marker
+when `Suspended`), and replies `x-amz-delete-marker: true` with the marker's version ID, as Amazon S3 does.
 
 `PutObject` accepts the AWS streaming-signature body format (`STREAMING-AWS4-HMAC-SHA256-PAYLOAD`),
 which the SDKs use by default for uploads. The chunk framing is decoded before the payload is stored,
@@ -711,7 +718,7 @@ Errors are returned as S3 XML with the conventional codes, so S3 clients handle 
 | PepperX condition | S3 code | HTTP |
 |---|---|---|
 | Container not found | `NoSuchBucket` | 404 |
-| Object not found or expired | `NoSuchKey` | 404 |
+| Object not found or expired (except `DeleteObject`, which answers `204` for a missing key) | `NoSuchKey` | 404 |
 | Bucket already exists | `BucketAlreadyExists` | 409 |
 | Bucket not empty | `BucketNotEmpty` | 409 |
 | Payload over `Storage.MaxObjectBytes`, or envelope over `Storage.MaxStructuredWriteBytes` | `EntityTooLarge` | 400 |

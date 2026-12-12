@@ -91,7 +91,7 @@ it. An item that does not touch a surface says so in its Log ("Dashboard: no cha
 | S00 | Shared S3 core in PepperX.Core | | Done |
 | S01 | Conformance baseline and client matrix | | Blocked (S01.4 needs the maintainer's choice of reference) |
 | S02 | Streaming `GetObject` | L1 | Not started |
-| S03 | Idempotent `DeleteObject` | S01 | Not started |
+| S03 | Idempotent `DeleteObject` | S01 | Done |
 | S04 | `ListBuckets` paging and prefix | L2 | Not started |
 | S05 | Current SDK upload modes (trailers, unsigned streaming) | S00 | Not started |
 | S06 | Per-object storage model: user metadata, content headers, checksums, part layout | | Done |
@@ -474,19 +474,64 @@ Log:
 
 ### S03. Idempotent `DeleteObject`
 
-Status: Not started · Depends on: S01
+Status: Done · Depends on: S01
 
-- [ ] S03.1 `ObjectDeleteAsync` returns normally (S3Server sends `204`) when the key does not exist or has expired.
-      A missing bucket stays `404 NoSuchBucket`.
-- [ ] S03.2 Keyspace notifications and analytics: no `del` event for a key that did not exist; the request is recorded
-      as a success.
-- [ ] S03.3 Warden: the audit record says the delete succeeded; nothing else changes.
-- [ ] S03.4 Tests: AWSSDK.S3, `aws s3 rm`, `aws s3api delete-object`, rclone `deletefile`, twice in a row.
-- [ ] S03.5 Docs: errors table; CHANGELOG `Changed` (a client that relied on `404` sees `204`).
+- [x] S03.1 `ObjectDeleteAsync` returns normally (S3Server sends `204`) when the key does not exist or has expired.
+      A missing bucket stays `404 NoSuchBucket`. (2026-12-12)
+- [x] S03.2 Keyspace notifications and analytics: no `del` event for a key that did not exist; the request is recorded
+      as a success. (2026-12-12)
+- [x] S03.3 Warden: the audit record says the delete succeeded; nothing else changes. (2026-12-12)
+- [x] S03.4 Tests: AWSSDK.S3, `aws s3 rm`, `aws s3api delete-object`, rclone ~~`deletefile`~~ `delete` (see the Log),
+      twice in a row. (2026-12-12)
+- [x] S03.5 Docs: errors table; CHANGELOG `Changed` (a client that relied on `404` sees `204`). (2026-12-12)
 
 Acceptance criteria: deleting a missing key returns `204` on a node and through Warden.
 
 Log:
+
+- 2026-12-12: Done.
+  - **Node.** `S3ProtocolHandler.ObjectDeleteAsync` no longer throws `NoSuchKey` when `DeleteWithResultAsync` finds
+    nothing; S3Server sends `204` with no `x-amz-version-id` or `x-amz-delete-marker`. `ObjectDeleteService` already
+    returned a result instead of throwing, already threw `ContainerNotFoundException` (so `404 NoSuchBucket`) for a
+    missing bucket, and already treated an expired key as missing (`liveOnly`). Versioning is unchanged: an `Enabled`
+    bucket adds a new delete marker for each delete of a missing key and a `Suspended` one adds (or replaces) the
+    `null` marker, both answering `204` with `x-amz-delete-marker: true`, which is what Amazon S3 does; the new tests
+    cover all three states.
+  - **Notifications and analytics (S03.2).** `DeleteCurrentCoreAsync` publishes `Deleted` only when a row was found or
+    a marker was made, so an unversioned delete of a missing or expired key publishes nothing (tested). A versioned
+    delete of a missing key still publishes `del` for the marker it adds, as `docs/VERSIONING.md` documents; that is a
+    real change of the key's history, so it was kept. The S3 instrumentation now records the request as a success
+    (T-ANL-54 checks `ObjectDelete` counts 2 and the only `NoSuchKey` error kind is the `GetObject`).
+  - **Warden (S03.3).** No Warden code changed. Warden writes no audit record for a successful object operation (only
+    failures, bucket create and delete, and version deletes), so "the audit record says the delete succeeded" holds as
+    "no failure is recorded": the new case checks the failure count does not move, that a viewer deleting a missing key
+    is still `403 AccessDenied`, and that a bucket the tenant lacks is still `404 NoSuchBucket`.
+  - **Tests.** `BaselineS03DeleteMissingKey` rewritten to the Amazon S3 behavior (raw and AWSSDK.S3, twice).
+    New `src/Test.Shared/Suites/S3DeleteObjectCases.cs` in `S3Protocol` (both modes): `DeleteObjectIdempotent`
+    (never-written, deleted, and expired keys, twice each; no headers or body; missing bucket; notifications; AWSSDK.S3)
+    and `DeleteObjectIdempotentVersioned` (`Enabled` and `Suspended`). New
+    `Warden/WardenS3DeleteObjectCases.cs` as `WardenS3EndToEnd.DeleteObjectIdempotent`. External clients: T-EXT-08 gains
+    `aws s3api delete-object` and `aws s3 rm` twice of an existing and a missing key and the missing-bucket error (the
+    S03 check left T-EXT-63); T-EXT-66 adds `rclone delete` after `deletefile`; T-EXT-67's second `s3cmd del` now
+    succeeds; boto3 and JavaScript v3 turn their S03 GAP checks into PASS checks (two deletes, each `204`).
+    `tests/AwsCliTest`, `RcloneClientTest`, and `S3cmdClientTest` (`.sh` and `.bat`) likewise. Postman: "Delete the
+    same object again (idempotent)" after the S3 Cleanup "Delete object" (the Warden collection is S29's).
+  - **Deviation, S03.4.** `rclone deletefile` of a missing object fails inside rclone (it looks the object up first,
+    S01), so the repeat uses `rclone delete`, which succeeds with nothing to delete without sending `DeleteObject`;
+    the API, AWS CLI, boto3, JavaScript, and s3cmd cases are the ones that send `DeleteObject` twice.
+  - **Not changed, for a later item.** `DeleteObject?versionId=null` of a missing key in an unversioned bucket, and a
+    well-formed version ID the key does not have, are still `404 NoSuchVersion`. Whether Amazon S3 answers `204` there
+    needs S01.4's reference; `DeleteObjects` already reports such entries as deleted.
+  - Docs: `docs/S3_API.md` (Objects table, a paragraph under it, errors table). CHANGELOG `Changed`. Dashboards, SDKs,
+    REST, WebSockets, MCP, storage, Grafana: no change (S3 only; the operation name is unchanged).
+  - Results (private PostgreSQL 17 on 5498): `--suite S3Protocol,S3ProtocolMemory,S3Multipart,S3MultipartMemory,
+    S3Versioning,S3VersioningMemory,WardenS3,WardenS3EndToEnd`: 175 cases, 173 passed, 2 skipped
+    (`BaselineS02LargeGetObject`), 0 failed. `AnalyticsProtocol,AnalyticsProtocolMemory`: 50, 45 passed, 4 skipped,
+    1 failed: T-ANL-71 (Durable, REST container rows after a forced delete, no S3), which passed 3 of 3 reruns.
+    ExternalClient and ExternalClientMemory T-EXT-02, 08, 63 to 67: 14 of 14. Scripts against a Memory node with
+    `AllowAnonymous=false`: `AwsCliTest.sh` 71 of 72 (the one failure is "Presigned GET", a SigV4 presigned URL an
+    authenticated node refuses today, S01 finding 3 and S18), `RcloneClientTest.sh` 19 of 19, `S3cmdClientTest.sh` 20
+    of 20; the `.bat` scripts were not run (no Windows host). The solution builds with 0 warnings other than NU1903.
 
 ### S04. `ListBuckets` paging and prefix
 

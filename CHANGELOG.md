@@ -23,6 +23,16 @@ All notable changes to PepperX are documented here. The format follows
   changed. Uploads are hashed as they stream, so a large `PutObject` is checked without buffering. The header stays
   optional. See `docs/S3_API.md`.
 
+### Changed
+
+- S3: `DeleteObject` of a key that does not exist (never written, already deleted, or expired) now answers
+  `204 No Content`, as Amazon S3 does, instead of `404 NoSuchKey`, directly and through Warden. A retried or repeated
+  delete therefore succeeds, and `aws s3 rm`, `s3cmd del`, and the SDKs no longer report an error for it. A client
+  that relied on the `404` to learn whether the key existed sees `204`; use `HeadObject` first if you need to know. A
+  missing bucket is still `404 NoSuchBucket`. Nothing is published to keyspace notifications for a key that was not
+  there, and analytics record the request as a success. In a versioned bucket the delete adds a delete marker, as
+  before.
+
 ### Upgrade notes
 
 - **Schema migration 9 ("Object attributes") runs at startup** on the first node to start. It only adds columns and
