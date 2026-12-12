@@ -22,7 +22,9 @@ namespace PepperX.Warden.Server.DataPlane.S3
 
     /// <summary>
     /// The S3 surface's decision handler and response transform (W9). For every request: classify the operation
-    /// (W9.5), authenticate the SigV4 signature (W9.1, W9.2), refuse anonymous and virtual-host style requests, resolve
+    /// (W9.5), authenticate the SigV4 signature (W9.1, W9.2) against the Host it was signed with, turn a virtual-hosted
+    /// request (S17: {bucket}.{tenant S3BaseDomain or DataPlane.S3Protocol.BaseDomains}) into the path-style request it
+    /// stands for, refuse anonymous requests, resolve
     /// the bucket in the caller's tenant, authorize the operation on it (and <c>Object:Read</c> on the
     /// <c>x-amz-copy-source</c> bucket), then forward with the backend container name in the path and the copy source
     /// (W9.3). <c>ListBuckets</c> is answered here from the namespace (W9.4); <c>CreateBucket</c> and
@@ -175,6 +177,7 @@ namespace PepperX.Warden.Server.DataPlane.S3
             if (state.VersionDelete && succeeded && state.Bucket != null) await AuditVersionDeleteAsync(state, state.Bucket, response.OriginStatusCode, token).ConfigureAwait(false);
 
             if (state.Names.Count == 0) return;
+            string? virtualBackend = state.VirtualHosted ? state.Bucket?.BackendName : null;
             Stopwatch watch = Stopwatch.StartNew();
             using (Activity? span = WardenTelemetry.StartStage(StageSpanEnum.RewriteOut))
             {
@@ -183,7 +186,7 @@ namespace PepperX.Warden.Server.DataPlane.S3
                     string? location = response.Headers.Get("Location");
                     if (location != null)
                     {
-                        string rewritten = S3ResponseRewriter.RewritePath(location, state.Names);
+                        string rewritten = S3ResponseRewriter.RewritePath(location, state.Names, virtualBackend);
                         if (!ReferenceEquals(rewritten, location)) response.Headers.Set("Location", rewritten);
                     }
 
@@ -191,7 +194,7 @@ namespace PepperX.Warden.Server.DataPlane.S3
                     if (response.Mode == GatewayResponseModeEnum.Buffered && response.Body != null && response.Body.Length > 0 && (state.RewritesBody || error))
                     {
                         string? text = response.GetBodyText();
-                        string replaced = S3ResponseRewriter.RewriteXml(text, state.Names);
+                        string replaced = S3ResponseRewriter.RewriteXml(text, state.Names, virtualBackend);
 
                         // Q6: the owner is the tenant, not the node's "pepperx".
                         if (state.RewritesBody && !error && !String.IsNullOrEmpty(state.TenantId))
@@ -215,20 +218,7 @@ namespace PepperX.Warden.Server.DataPlane.S3
         private async Task<GatewayDecision> DecideCoreAsync(GatewayDecisionContext gateway, RequestContext context, S3RequestState state, bool head, CancellationToken token)
         {
             string resource = gateway.Path;
-            S3ClassifiedRequest classified;
-            using (Activity? span = WardenTelemetry.StartStage(StageSpanEnum.Classify))
-            {
-                Dictionary<string, string> query = SigV4.QueryValues(gateway.QueryString);
-                classified = S3RequestClassifier.Classify(gateway.Method, gateway.Path, query, gateway.Headers.Get("x-amz-copy-source"));
-            }
-
-            state.Operation = classified.Operation;
-            state.RewritesBody = classified.RewritesBody;
-            if (classified.VersionId != null && String.Equals(classified.Scope.RequestType, OperationScopeMap.VersionDeleteRequestType, StringComparison.Ordinal))
-            {
-                VersionDeleteAudit.Add(context, classified.VersionId);
-            }
-
+            S3ClassifiedRequest classified = Classify(gateway, gateway.Path, state);
             AuthenticationRequest authRequest = GatewayRequestBuilder.Authentication(gateway, ProtocolEnum.S3);
             SigV4Request signed = new SigV4Request();
             signed.Method = gateway.Method.ToUpperInvariant();
@@ -258,15 +248,26 @@ namespace PepperX.Warden.Server.DataPlane.S3
                 return Error(authenticated.StatusCode, authenticated.ErrorCode ?? S3ErrorCodes.AccessDenied, authenticated.Message ?? "Authentication failed.", resource, context, state, head, authenticated.RetryAfterSeconds);
             }
 
+            // S17: a virtual-hosted request ({bucket}.{base domain}, the tenant's own S3BaseDomain or a shared
+            // DataPlane.S3Protocol.BaseDomains entry) was verified above against the Host it was signed with; from here on
+            // it is the path-style request it stands for, and it is forwarded path-style with the backend name.
+            string? virtualBucket = VirtualBucket(authRequest.Host, context.Authentication.Tenant);
+            if (virtualBucket != null)
+            {
+                state.VirtualHosted = true;
+                string path = String.IsNullOrEmpty(gateway.Path) || gateway.Path == "/" ? String.Empty : gateway.Path;
+                classified = Classify(gateway, "/" + virtualBucket + path, state);
+            }
+
+            if (classified.VersionId != null && String.Equals(classified.Scope.RequestType, OperationScopeMap.VersionDeleteRequestType, StringComparison.Ordinal))
+            {
+                VersionDeleteAudit.Add(context, classified.VersionId);
+            }
+
             if (!context.IsAuthenticated)
             {
                 await _Authorization.AuthorizeAsync(context, classified.Scope, null, token).ConfigureAwait(false);
                 return Error(403, S3ErrorCodes.AccessDenied, "Anonymous requests are not accepted; sign requests with AWS Signature Version 4.", resource, context, state, head, null);
-            }
-
-            if (IsVirtualHost(authRequest.Host, context.Authentication.Tenant))
-            {
-                return Error(400, S3ErrorCodes.InvalidRequest, "Virtual-host style requests are not supported; use path-style addressing.", resource, context, state, head, null);
             }
 
             if (classified.Operation == null && classified.Unsupported)
@@ -578,11 +579,34 @@ namespace PepperX.Warden.Server.DataPlane.S3
             return false;
         }
 
-        private static bool IsVirtualHost(string? host, Tenant? tenant)
+        private static S3ClassifiedRequest Classify(GatewayDecisionContext gateway, string path, S3RequestState state)
         {
-            if (String.IsNullOrEmpty(host) || tenant == null || String.IsNullOrWhiteSpace(tenant.S3BaseDomain)) return false;
-            string domain = tenant.S3BaseDomain.Trim().TrimEnd('.');
-            return host.Length > domain.Length + 1 && host.EndsWith("." + domain, StringComparison.OrdinalIgnoreCase);
+            S3ClassifiedRequest classified;
+            using (Activity? span = WardenTelemetry.StartStage(StageSpanEnum.Classify))
+            {
+                Dictionary<string, string> query = SigV4.QueryValues(gateway.QueryString);
+                classified = S3RequestClassifier.Classify(gateway.Method, path, query, gateway.Headers.Get("x-amz-copy-source"));
+            }
+
+            state.Operation = classified.Operation;
+            state.RewritesBody = classified.RewritesBody;
+            return classified;
+        }
+
+        /// <summary>
+        /// The bucket a virtual-hosted request's host names (S17), from the tenant's own <c>S3BaseDomain</c> or a shared
+        /// <c>DataPlane.S3Protocol.BaseDomains</c> entry (the longest match wins), or null for a path-style request: a host
+        /// that is a base domain itself, an IP address, or matches none.
+        /// </summary>
+        private string? VirtualBucket(string? host, Tenant? tenant)
+        {
+            if (String.IsNullOrEmpty(host)) return null;
+            List<string> domains = new List<string>(_Options.BaseDomains);
+            string own = S3VirtualHost.Normalize(tenant?.S3BaseDomain);
+            if (own.Length > 0) domains.Add(own);
+            string? bucket;
+            string? domain;
+            return S3VirtualHost.TryGetBucket(host, domains, out bucket, out domain) ? bucket : null;
         }
 
         /// <summary>

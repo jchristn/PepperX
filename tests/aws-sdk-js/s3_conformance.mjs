@@ -16,11 +16,17 @@
 //   cd tests/aws-sdk-js && npm ci
 //   node tests/aws-sdk-js/s3_conformance.mjs --endpoint http://127.0.0.1:8001
 //
+// Virtual-hosted addressing (S17), against a node with S3.BaseDomains ["s3.localhost"]:
+//   node tests/aws-sdk-js/s3_conformance.mjs --endpoint http://s3.localhost:8001 --addressing virtual --resolve-loopback
+//
 // Keys come from the environment, never the command line: PEPPERX_S3_ACCESS_KEY and PEPPERX_S3_SECRET_KEY (default
 // pepperx and pepperx). Every bucket starts with a random prefix and is deleted at the end. Exits 0 when every check
 // passes, 1 on a failure, 2 on bad arguments, and 3 when the SDK is not installed.
 
 import { createHash, randomBytes, randomUUID } from "node:crypto";
+import dns from "node:dns";
+import http from "node:http";
+import https from "node:https";
 import process from "node:process";
 import { Readable } from "node:stream";
 
@@ -45,18 +51,24 @@ const {
 } = sdk;
 
 function usage(code) {
-  console.log("Usage: node s3_conformance.mjs [--endpoint URL] [--region REGION] [--verbose]");
-  console.log("  --endpoint URL   S3 endpoint (default http://127.0.0.1:8001)");
-  console.log("  --region REGION  Region (default us-west-1)");
+  console.log("Usage: node s3_conformance.mjs [--endpoint URL] [--region REGION] [--addressing path|virtual] [--resolve-loopback] [--verbose]");
+  console.log("  --endpoint URL         S3 endpoint (default http://127.0.0.1:8001)");
+  console.log("  --region REGION        Region (default us-west-1)");
+  console.log("  --addressing STYLE     path (default) or virtual (S17: needs a node with S3.BaseDomains set to the");
+  console.log("                         endpoint's host, and DNS for *.<that host>)");
+  console.log("  --resolve-loopback     Resolve the endpoint's host and every name under it to 127.0.0.1 (a test");
+  console.log("                         resolver for --addressing virtual without DNS)");
   process.exit(code);
 }
 
-const args = { endpoint: "http://127.0.0.1:8001", region: "us-west-1", verbose: false };
+const args = { endpoint: "http://127.0.0.1:8001", region: "us-west-1", verbose: false, addressing: "path", resolveLoopback: false };
 const argv = process.argv.slice(2);
 for (let i = 0; i < argv.length; i++) {
   if (argv[i] === "--endpoint" && i + 1 < argv.length) args.endpoint = argv[++i].replace(/\/+$/, "");
   else if (argv[i] === "--region" && i + 1 < argv.length) args.region = argv[++i];
   else if (argv[i] === "--verbose") args.verbose = true;
+  else if (argv[i] === "--addressing" && i + 1 < argv.length && ["path", "virtual"].includes(argv[i + 1])) args.addressing = argv[++i];
+  else if (argv[i] === "--resolve-loopback") args.resolveLoopback = true;
   else if (argv[i] === "--help" || argv[i] === "-h") usage(0);
   else { console.error("Unknown argument: " + argv[i]); usage(2); }
 }
@@ -65,7 +77,22 @@ const credentials = {
   accessKeyId: process.env.PEPPERX_S3_ACCESS_KEY || "pepperx",
   secretAccessKey: process.env.PEPPERX_S3_SECRET_KEY || "pepperx",
 };
-const s3 = new S3Client({ endpoint: args.endpoint, region: args.region, forcePathStyle: true, credentials, maxAttempts: 1 });
+// S17: with --resolve-loopback, the endpoint's host and every {bucket}.{host} connect to 127.0.0.1 (a test resolver).
+const base = new URL(args.endpoint).hostname.toLowerCase();
+function lookup(hostname, options, callback) {
+  if (typeof options === "function") { callback = options; options = {}; }
+  const name = String(hostname).toLowerCase();
+  if (name !== base && !name.endsWith("." + base)) return dns.lookup(hostname, options, callback);
+  if (options && options.all) return callback(null, [{ address: "127.0.0.1", family: 4 }]);
+  return callback(null, "127.0.0.1", 4);
+}
+const agents = args.resolveLoopback
+  ? { httpAgent: new http.Agent({ keepAlive: true, lookup }), httpsAgent: new https.Agent({ keepAlive: true, lookup }) }
+  : null;
+const s3 = new S3Client({
+  endpoint: args.endpoint, region: args.region, forcePathStyle: args.addressing === "path", credentials, maxAttempts: 1,
+  ...(agents ? { requestHandler: agents } : {}),
+});
 
 class Mismatch extends Error {}
 
@@ -93,6 +120,17 @@ async function bytes(stream) {
 }
 
 async function unsignedStatus(url) {
+  if (agents) {
+    const target = new URL(url);
+    const client = target.protocol === "https:" ? https : http;
+    return new Promise((resolve, reject) => {
+      const request = client.get(target, { agent: target.protocol === "https:" ? agents.httpsAgent : agents.httpAgent }, (res) => {
+        res.resume();
+        res.on("end", () => resolve(res.statusCode));
+      });
+      request.on("error", reject);
+    });
+  }
   const response = await fetch(url);
   await response.arrayBuffer();
   return response.status;

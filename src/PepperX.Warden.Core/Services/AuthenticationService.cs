@@ -776,6 +776,15 @@ namespace PepperX.Warden.Core.Services
             if ((request.Protocol == ProtocolEnum.Rest || request.Protocol == ProtocolEnum.S3) && !String.IsNullOrEmpty(request.Host))
             {
                 string? byHost = await TenantForHostAsync(request.Host!, token).ConfigureAwait(false);
+
+                // S17: a virtual-hosted S3 request ({bucket}.{s3BaseDomain}) is pinned to the tenant whose base domain
+                // its host is under, so another tenant's credential there is a TenantConflict, not a path-style request.
+                int dot = request.Host!.IndexOf('.');
+                if (byHost == null && request.Protocol == ProtocolEnum.S3 && dot > 0 && dot < request.Host.Length - 1 && !System.Net.IPAddress.TryParse(request.Host, out _))
+                {
+                    byHost = await TenantForHostAsync(request.Host.Substring(dot + 1), token).ConfigureAwait(false);
+                }
+
                 if (byHost != null) hints.Add(byHost);
             }
 

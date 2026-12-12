@@ -7,7 +7,7 @@ setlocal enabledelayedexpansion
 :: Usage:
 ::   AwsCliTest.bat [--endpoint URL] [--access-key KEY] [--secret-key KEY]
 ::                  [--region REGION] [--other-access-key KEY --other-secret-key KEY]
-::                  [--strict]
+::                  [--strict] [--virtual-host]
 ::
 :: Arguments (all optional):
 ::   --endpoint URL    S3 endpoint.        Default: http://localhost:8001
@@ -23,6 +23,12 @@ setlocal enabledelayedexpansion
 ::                     S3.AllowAnonymous false, or PepperX.Warden). Adds the
 ::                     presigned URL checks: a tampered and an expired presigned
 ::                     URL are refused.
+::   --virtual-host    The endpoint's host is a base domain (a node's
+::                     S3.BaseDomains, or a PepperX.Warden base domain) and
+::                     *.<host> resolves to the endpoint. Adds the
+::                     virtual-hosted-style checks (S17); path-style is checked
+::                     throughout as before. Needs the AWS CLI installed
+::                     locally (the docker image cannot resolve those names).
 ::
 :: The AWS CLI comes from PEPPERX_CLIENT_AWS, the PATH, or the amazon/aws-cli
 :: image pinned in tests\clients.env (see clients-lib.bat). Keys travel in
@@ -41,6 +47,7 @@ set "REGION=us-west-1"
 set "OTHERKEY="
 set "OTHERSECRET="
 set "STRICT="
+set "VIRTUAL="
 
 :parse
 if "%~1"=="" goto parsed
@@ -51,6 +58,7 @@ if /i "%~1"=="--region"     ( set "REGION=%~2"    & shift & shift & goto parse )
 if /i "%~1"=="--other-access-key" ( set "OTHERKEY=%~2"    & shift & shift & goto parse )
 if /i "%~1"=="--other-secret-key" ( set "OTHERSECRET=%~2" & shift & shift & goto parse )
 if /i "%~1"=="--strict"     ( set "STRICT=1" & shift & goto parse )
+if /i "%~1"=="--virtual-host" ( set "VIRTUAL=1" & shift & goto parse )
 if /i "%~1"=="--help"       ( goto usage )
 echo Unknown argument: %~1
 goto usage
@@ -194,6 +202,47 @@ call "%PXLIB%" :hasnt "Another tenant does not list the bucket"
 set "AWS_ACCESS_KEY_ID=%ACCESSKEY%"
 set "AWS_SECRET_ACCESS_KEY=%SECRETKEY%"
 :nowarden
+
+:: --- virtual-hosted-style addressing (S17) ----------------------------------
+:: The same bucket addressed as <bucket>.<endpoint host>; the CLI picks the style from s3.addressing_style.
+if not defined VIRTUAL goto :novirtual
+if /i "!PX_MODE_AWS!"=="docker" (
+    call "%PXLIB%" :fail "Virtual-hosted addressing" "the AWS CLI docker image cannot resolve <bucket>.<host>; install the AWS CLI"
+    goto :novirtual
+)
+> aws-virtual.cfg echo [default]
+>> aws-virtual.cfg echo s3 =
+>> aws-virtual.cfg echo     addressing_style = virtual
+set "PX_SAVED_CONFIG=%AWS_CONFIG_FILE%"
+set "AWS_CONFIG_FILE=%CD%\aws-virtual.cfg"
+set "C=!AWST! s3api put-object --bucket %BUCKET% --key virtual.txt --body payload.txt --query ETag 2>&1"
+call "%PXLIB%" :cap
+set "EXP="!PAYLOAD_MD5!""
+call "%PXLIB%" :eq "PutObject (virtual-hosted) ETag is the MD5 of the body"
+del virtual.out 2>nul
+!AWSJ! s3api get-object --bucket %BUCKET% --key virtual.txt virtual.out >nul 2>&1
+call "%PXLIB%" :ok "GetObject (virtual-hosted)" !errorlevel!
+fc /b payload.txt virtual.out >nul 2>&1
+call "%PXLIB%" :ok "GetObject (virtual-hosted) byte-identical" !errorlevel!
+set "C=!AWST! s3api list-objects-v2 --bucket %BUCKET% --prefix virtual --query "join(' ', Contents[].Key)" 2>&1"
+call "%PXLIB%" :cap
+set "EXP=virtual.txt"
+call "%PXLIB%" :eq "ListObjectsV2 (virtual-hosted)"
+!AWST! s3 presign s3://%BUCKET%/virtual.txt --expires-in 300 > vurl.txt 2>nul
+set "HAYFILE=vurl.txt"
+set "EXP=://%BUCKET%."
+call "%PXLIB%" :has "Presigned URL is virtual-hosted"
+set "VURL="
+set /p VURL=<vurl.txt
+curl -s "!VURL!" > vpresigned.txt 2>nul
+set "C=type vpresigned.txt"
+call "%PXLIB%" :cap
+set "EXP=hello pepperx over s3"
+call "%PXLIB%" :eq "Presigned GET (virtual-hosted) returns the object"
+!AWSJ! s3api delete-object --bucket %BUCKET% --key virtual.txt >nul 2>&1
+call "%PXLIB%" :ok "DeleteObject (virtual-hosted)" !errorlevel!
+set "AWS_CONFIG_FILE=%PX_SAVED_CONFIG%"
+:novirtual
 
 set "C=!AWST! s3api list-objects-v2 --bucket %BUCKET% --query "join(' ', Contents[].Key)" 2>&1"
 call "%PXLIB%" :cap
@@ -627,4 +676,5 @@ echo   --access-key KEY  S3 access key ^(default PEPPERX_S3_ACCESS_KEY or pepper
 echo   --secret-key KEY  S3 secret key ^(default PEPPERX_S3_SECRET_KEY or pepperx^)
 echo   --region REGION   S3 region     ^(default us-west-1^)
 echo   --strict          the endpoint verifies signatures: adds tampered and expired presigned URL checks
+echo   --virtual-host    the endpoint's host is a base domain and *.host resolves to it: adds virtual-hosted checks ^(S17^)
 exit /b 2

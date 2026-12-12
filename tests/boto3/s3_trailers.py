@@ -11,6 +11,9 @@ proves it exercised trailers.
 Usage:
   python3 -I tests/boto3/s3_trailers.py --endpoint https://127.0.0.1:9000 --expect-trailer
 
+Virtual-hosted addressing (S17), with a base domain of s3.localhost and no DNS for it:
+  python3 -I tests/boto3/s3_trailers.py --endpoint https://s3.localhost:9000 --addressing virtual --resolve-loopback
+
 Keys come from PEPPERX_S3_ACCESS_KEY and PEPPERX_S3_SECRET_KEY (default pepperx and pepperx). A private CA for the
 endpoint's certificate goes in AWS_CA_BUNDLE. Exits 0 when every check passes, 1 on a failure, 2 on bad arguments,
 and 3 when boto3 is not installed.
@@ -19,7 +22,9 @@ and 3 when boto3 is not installed.
 import argparse
 import io
 import os
+import socket
 import sys
+import urllib.parse
 import uuid
 
 try:
@@ -31,12 +36,31 @@ except ImportError as e:
     sys.exit(3)
 
 
+def resolve_loopback(base):
+    """Send the base host and every name under it ({bucket}.{base}) to 127.0.0.1, for virtual-hosted tests."""
+    real = socket.getaddrinfo
+    base = (base or "").lower()
+
+    def getaddrinfo(host, *rest, **kwargs):
+        name = host.decode() if isinstance(host, bytes) else (host or "")
+        if base and (name.lower() == base or name.lower().endswith("." + base)):
+            host = "127.0.0.1"
+        return real(host, *rest, **kwargs)
+
+    socket.getaddrinfo = getaddrinfo
+
+
 def main():
     parser = argparse.ArgumentParser(description="boto3 upload modes check for PepperX (S05)")
     parser.add_argument("--endpoint", default="http://127.0.0.1:8001")
     parser.add_argument("--region", default="us-west-1")
     parser.add_argument("--expect-trailer", action="store_true", help="require a STREAMING-...-TRAILER upload")
+    parser.add_argument("--addressing", choices=["path", "virtual"], default="path", help="S3 addressing style (S17)")
+    parser.add_argument("--resolve-loopback", action="store_true",
+                        help="resolve the endpoint's host and every name under it to 127.0.0.1")
     args = parser.parse_args()
+    if args.resolve_loopback:
+        resolve_loopback(urllib.parse.urlsplit(args.endpoint).hostname)
 
     s3 = boto3.client(
         "s3",
@@ -44,7 +68,7 @@ def main():
         region_name=args.region,
         aws_access_key_id=os.environ.get("PEPPERX_S3_ACCESS_KEY", "pepperx"),
         aws_secret_access_key=os.environ.get("PEPPERX_S3_SECRET_KEY", "pepperx"),
-        config=Config(s3={"addressing_style": "path"}, retries={"max_attempts": 1}),
+        config=Config(s3={"addressing_style": args.addressing}, retries={"max_attempts": 1}),
     )
 
     modes = []

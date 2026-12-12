@@ -61,6 +61,12 @@ namespace PepperX.Warden.Server.DataPlane.S3
         public bool VersionDelete { get; set; } = false;
 
         /// <summary>
+        /// Whether the request was virtual-hosted (S17): its host named <see cref="Bucket"/>, so paths in the response
+        /// (<c>Resource</c>, <c>Location</c>) leave the bucket out.
+        /// </summary>
+        public bool VirtualHosted { get; set; } = false;
+
+        /// <summary>
         /// Backend name to frontend name for every bucket the request touched. Never null.
         /// </summary>
         public Dictionary<string, string> Names { get; } = new Dictionary<string, string>(StringComparer.Ordinal);

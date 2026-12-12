@@ -215,6 +215,7 @@ namespace PepperX.Core.Settings
 
             settings.Rest.TrustedProxies = OverrideList("PEPPERX_REST_TRUSTED_PROXIES", settings.Rest.TrustedProxies);
             settings.S3.TrustedProxies = OverrideList("PEPPERX_S3_TRUSTED_PROXIES", settings.S3.TrustedProxies);
+            settings.S3.BaseDomains = OverrideList("PEPPERX_S3_BASE_DOMAINS", settings.S3.BaseDomains);
             settings.Websocket.TrustedProxies = OverrideList("PEPPERX_WS_TRUSTED_PROXIES", settings.Websocket.TrustedProxies);
             settings.Mcp.HttpTrustedProxies = OverrideList("PEPPERX_MCP_HTTP_TRUSTED_PROXIES", settings.Mcp.HttpTrustedProxies);
         }

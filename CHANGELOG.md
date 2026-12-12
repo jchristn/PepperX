@@ -76,6 +76,17 @@ All notable changes to PepperX are documented here. The format follows
   cache or an SDK revalidating an object gets `304` instead of the whole body again. The headers pass through Warden,
   whose CORS preflight now allows them. In analytics a `304` is a success and a `412` a client error with the error
   kind `PreconditionFailed`. Previously the headers were ignored. See `docs/S3_API.md`, Conditional reads.
+- S3: virtual-hosted-style addressing (`{bucket}.s3.example.com/{key}`), the SDKs' default for Amazon S3. Set the new
+  `S3.BaseDomains` (default empty; `PEPPERX_S3_BASE_DOMAINS`, comma-separated) to the host names under which a request
+  names its bucket in the host; any other host, the base domain itself, and IP addresses stay path-style, so both
+  styles work on one listener. With no base domains nothing changes. The `Location` of `CompleteMultipartUpload` and
+  the `Resource` of an error follow the request's style, and presigned URLs (Signature Version 4 and 2) work in both.
+  Through Warden, `DataPlane.S3Protocol.BaseDomains` (`PEPPERX_WARDEN_S3_BASE_DOMAINS`) lists domains shared by every
+  tenant, and a tenant's own `s3BaseDomain` works too: Warden checks the signature against the host the client signed,
+  then forwards path-style with the bucket's backend name, so the nodes need no configuration. The deployment provides
+  a wildcard DNS name and, for TLS, a wildcard certificate. `tests/AwsCliTest.sh` and `.bat` take `--virtual-host`,
+  and the boto3 and JavaScript scripts `--addressing virtual`. See "Virtual-hosted-style addressing" in
+  `docs/S3_API.md`.
 
 ### Changed
 
@@ -100,6 +111,9 @@ All notable changes to PepperX are documented here. The format follows
   missing bucket is still `404 NoSuchBucket`. Nothing is published to keyspace notifications for a key that was not
   there, and analytics record the request as a success. In a versioned bucket the delete adds a delete marker, as
   before.
+- Warden: an S3 request to `{bucket}.{s3BaseDomain}` of a tenant is now served as a virtual-hosted request instead of
+  being refused with `400 InvalidRequest`. Such a host, like the base domain itself, pins the request to that tenant:
+  another tenant's credential there is a tenant conflict (`400 InvalidRequest`, audited as `TenantConflict`).
 
 ### Upgrade notes
 

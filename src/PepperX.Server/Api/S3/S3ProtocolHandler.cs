@@ -159,6 +159,25 @@ namespace PepperX.Server.Api.S3
 
             _Server.Service.IsAnonymousRequestAllowed = ctx => Task.FromResult(_Settings.AllowAnonymous || _UnsignedTrailer.IsVerified(ctx) || (_Presigned != null && _Presigned.IsVerified(ctx)));
             _Server.Service.GetSecretKey = SecretKeyFor;
+
+            // S17: virtual-hosted-style addressing for S3.BaseDomains. S3Server 8.1.2 treats a Host equal to a base domain
+            // as virtual-hosted with an empty bucket, which breaks path-style there (S3Server PX-5), so the callback
+            // matches only {bucket}.{base domain}: for the base domain itself it returns null and the request stays
+            // path-style. Once PX-5 ships the callback may return the base domain for it too.
+            List<string> baseDomains = S3VirtualHost.NormalizeAll(_Settings.BaseDomains);
+            if (baseDomains.Count > 0)
+            {
+                _Server.Service.FindMatchingBaseDomain = host => S3VirtualHost.MatchBaseDomain(host, baseDomains)!;
+
+                // S3Server reads the host from Watson's Url.Full, which Watson builds from the listener's bind host, not
+                // the request's Host header: only a listener bound to "*" sees the Host. A virtual-hosted request's URL is
+                // rebuilt from its Host header first, so the bucket is found whatever S3.Hostname is.
+                _Server.Webserver.Routes.PreRouting = ctx =>
+                {
+                    UseHostHeader(ctx, baseDomains);
+                    return Task.CompletedTask;
+                };
+            }
             _Server.Service.ListBuckets = InstrumentResult("ListBuckets", ListBucketsAsync);
 
             _Server.Bucket.Exists = InstrumentResult("BucketExists", BucketExistsAsync);
@@ -281,6 +300,22 @@ namespace PepperX.Server.Api.S3
             if (_Presigned != null && await _Presigned.PreRequestAsync(ctx).ConfigureAwait(false)) return true;
             if (_UnsignedTrailer.Applies(ctx)) _UnsignedTrailer.Verify(ctx);
             return false;
+        }
+
+        /// <summary>
+        /// S17: when the request's <c>Host</c> header names a bucket under a base domain, rebuild Watson's
+        /// <c>Url.Full</c> from it (scheme, the <c>Host</c> header, path and query), so S3Server parses the request as
+        /// virtual-hosted. Any other request is left alone.
+        /// </summary>
+        private static void UseHostHeader(HttpContextBase ctx, List<string> baseDomains)
+        {
+            string? host = ctx.Request.Headers?.Get("Host");
+            if (S3VirtualHost.MatchBaseDomain(host, baseDomains) == null) return;
+            string raw = ctx.Request.Url?.RawWithQuery ?? "/";
+            if (!raw.StartsWith("/", StringComparison.Ordinal)) raw = "/" + raw;
+            string scheme = ctx.Request.Url?.Scheme ?? "http";
+            if (String.IsNullOrEmpty(scheme)) scheme = "http";
+            ctx.Request.Url!.Full = scheme + "://" + host!.Trim() + raw;
         }
 
         private string? SecretKeyFor(S3Context ctx)
@@ -1762,6 +1797,16 @@ namespace PepperX.Server.Api.S3
             return S3ConditionalRead.CopySource(ctx).Evaluate(sourceEtag, lastModifiedUtc).Passes;
         }
 
+        /// <summary>
+        /// The <c>Location</c> of a completed upload in the request's addressing style (S17.3): <c>/{bucket}/{key}</c>
+        /// path-style, <c>/{key}</c> on a virtual-hosted request, whose host already names the bucket.
+        /// </summary>
+        private static string LocationOf(S3Context ctx, string bucket, string key)
+        {
+            if (ctx.Request.RequestStyle == S3RequestStyle.VirtualHostedStyle) return "/" + key;
+            return "/" + bucket + "/" + key;
+        }
+
         private async Task<CompleteMultipartUploadResult> CompleteMultipartUploadAsync(S3Context ctx, CompleteMultipartUpload upload)
         {
             try
@@ -1779,7 +1824,7 @@ namespace PepperX.Server.Api.S3
                 {
                     Bucket = result.ContainerName,
                     Key = result.Key,
-                    Location = "/" + result.ContainerName + "/" + result.Key,
+                    Location = LocationOf(ctx, result.ContainerName, result.Key),
                     ETag = "\"" + result.ETag + "\""
                 };
             }

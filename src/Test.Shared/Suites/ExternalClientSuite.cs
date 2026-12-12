@@ -39,6 +39,12 @@ namespace Test.Shared.Suites
             void Add(string id, string name, ExternalToolEnum[] tools, Func<Ctx, Task> body)
             {
                 string? skip = databaseSkip ?? ExternalToolResolver.SkipReason(tools);
+
+                // S17: virtual-hosted addressing needs *.s3.localhost to reach this host, which a docker image cannot resolve.
+                if (skip == null && id == "T-EXT-85" && Tool(ExternalToolEnum.Aws).Mode == ExternalToolModeEnum.Docker)
+                {
+                    skip = "aws runs from its docker image, which cannot resolve *.s3.localhost to this host; install the AWS CLI or set PEPPERX_CLIENT_AWS";
+                }
                 cases.Add(new TestCaseDescriptor(suite, id, TestTarget.DisplayName(id + ": " + name, target), async ct =>
                 {
                     RestTestServer server = await ExternalClientServer.GetAsync(target, ct).ConfigureAwait(false);

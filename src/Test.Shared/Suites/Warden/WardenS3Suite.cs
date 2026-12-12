@@ -384,6 +384,14 @@ namespace Test.Shared.Suites.Warden
             Check.Equal("/photos", S3ResponseRewriter.RewritePath("/wx-backend00000000000001", names), "Location header");
             Check.Equal("/legacyish/k", S3ResponseRewriter.RewritePath("/legacyish/k", names), "only whole segments");
             Check.Equal("/adopted?x=1", S3ResponseRewriter.RewritePath("/legacy?x=1", names), "segment before a query");
+            // S17.3: on a virtual-hosted request, paths in the host's bucket lose the bucket segment; other buckets are renamed.
+            string virtualDone = S3ResponseRewriter.RewriteXml(complete, names, "wx-backend00000000000001");
+            Check.True(virtualDone.Contains("<Location>http://127.0.0.1:8001/big</Location>", StringComparison.Ordinal) && virtualDone.Contains("<Bucket>photos</Bucket>", StringComparison.Ordinal), "virtual-hosted multipart result: " + virtualDone);
+            Check.Equal("/a/b", S3ResponseRewriter.RewritePath("/wx-backend00000000000001/a/b", names, "wx-backend00000000000001"), "virtual-hosted Resource is the key alone");
+            Check.Equal("/", S3ResponseRewriter.RewritePath("/wx-backend00000000000001", names, "wx-backend00000000000001"), "virtual-hosted bucket path is /");
+            Check.Equal("/?x=1", S3ResponseRewriter.RewritePath("/wx-backend00000000000001?x=1", names, "wx-backend00000000000001"), "virtual-hosted bucket path before a query");
+            Check.Equal("/adopted/k", S3ResponseRewriter.RewritePath("/legacy/k", names, "wx-backend00000000000001"), "another bucket keeps its (frontend) segment");
+
             string unchanged = "<Other>wx-backend00000000000001</Other>";
             Check.True(ReferenceEquals(unchanged, S3ResponseRewriter.RewriteXml(unchanged, names)) || S3ResponseRewriter.RewriteXml(unchanged, names) == unchanged, "other elements untouched");
 

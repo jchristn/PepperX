@@ -147,5 +147,6 @@ SDK is provided for them. Use the standard clients:
 | Redis RESP | `StackExchange.Redis` | `redis-py` | `ioredis`, `node-redis` |
 | MCP | any MCP client | any MCP client | any MCP client |
 
-Point them at the relevant PepperX port and use path-style addressing for S3. See
+Point them at the relevant PepperX port. For S3, use path-style addressing, or virtual-hosted style once the node
+or Warden has a base domain (`S3.BaseDomains`). See
 [S3_API.md](../docs/S3_API.md), [RESP_API.md](../docs/RESP_API.md), and [MCP_API.md](../docs/MCP_API.md).

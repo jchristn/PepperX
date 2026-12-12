@@ -2,6 +2,7 @@ namespace PepperX.Warden.Core.S3
 {
     using System;
     using System.Collections.Generic;
+    using PepperX.Core.S3;
 
     /// <summary>
     /// S3 data plane options (W9): the SigV4 credential scope Warden accepts, the clock skew, presigned URL lifetimes,
@@ -136,7 +137,30 @@ namespace PepperX.Warden.Core.S3
             }
         }
 
+        /// <summary>
+        /// Base domains for virtual-hosted-style requests shared by every tenant (S17), such as <c>s3.example.com</c>: a
+        /// request whose <c>Host</c> is <c>{bucket}.s3.example.com</c> addresses that bucket of the tenant the credential
+        /// belongs to. A tenant's own <c>S3BaseDomain</c> works the same way for that tenant's credentials. A request to a
+        /// base domain itself is path-style. Entries are normalized (lowercase, no leading <c>*.</c>, no trailing dot).
+        /// Default empty. <c>PEPPERX_WARDEN_S3_BASE_DOMAINS</c> (comma-separated) overrides it. Never null.
+        /// </summary>
+        /// <exception cref="ArgumentException">An entry is not a domain name.</exception>
+        public List<string> BaseDomains
+        {
+            get
+            {
+                return _BaseDomains;
+            }
+            set
+            {
+                string? error;
+                if (!S3VirtualHost.Validate("DataPlane.S3Protocol.BaseDomains", value, out error)) throw new ArgumentException(error, nameof(BaseDomains));
+                _BaseDomains = S3VirtualHost.NormalizeAll(value);
+            }
+        }
+
         private List<string> _Regions = new List<string> { "us-west-1" };
+        private List<string> _BaseDomains = new List<string>();
         private string _Service = "s3";
         private int _ClockSkewSeconds = 900;
         private int _MaxPresignedExpirySeconds = 604800;

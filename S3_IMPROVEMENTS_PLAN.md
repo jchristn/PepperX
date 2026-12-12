@@ -105,7 +105,7 @@ it. An item that does not touch a surface says so in its Log ("Dashboard: no cha
 | S14 | Part-aware reads (`partNumber`) | S06 | Not started |
 | S15 | Header policy: refuse what PepperX cannot honor | S01 | Done |
 | S16 | Compatibility answers: ACLs, ownership, versioning | S01 | Done |
-| S17 | Virtual-hosted-style addressing | S00 | Not started |
+| S17 | Virtual-hosted-style addressing | S00 | Done |
 | S18 | Presigned URLs on a node | S00 | Done |
 | S19 | Chunk and trailer signature verification | S00, S05 | Not started |
 | S20 | Browser-based POST uploads (presigned POST) | L3, S08, S18 | Not started |
@@ -140,7 +140,7 @@ Every gap from the 2026-12-11 evaluation maps to an item, or to [Deferred](#defe
 | SSE, SSE-C, ACL, storage class, object lock headers silently ignored | S15, S16 |
 | `GetBucketAcl`, `GetObjectAcl` fail on `501` | S16 |
 | `GetBucketVersioning`, `ListObjectVersions` fail on `501`; no versioning | [`S3_VERSIONING_PLAN.md`](S3_VERSIONING_PLAN.md) |
-| Path-style only | S17 |
+| ~~Path-style only~~ (closed: virtual-hosted with `S3.BaseDomains` / Warden base domains) | S17 |
 | Presigned URLs refused on a node with `AllowAnonymous=false` | S18 |
 | Chunk signatures not verified (node and Warden) | S19 |
 | No browser form uploads (presigned POST) | S20 (L3) |
@@ -376,7 +376,7 @@ Log:
     `BaselineS08ContentHeaders`, `BaselineS09ContentMd5`, `BaselineS10FlexibleChecksums` (also S11),
     `BaselineS12ConditionalReads`, `BaselineS13ConditionalWrites`, `BaselineS14PartNumber`, `BaselineS15IgnoredHeaders`
     (also `x-amz-expected-bucket-owner`), `BaselineS16AclAndOwnership`, `BaselineVersioningProbes` (already done by
-    `S3_VERSIONING_PLAN.md`), `BaselineS17PathStyleOnly`, `BaselineS18Presigned` (also the SigV2 row, D7),
+    `S3_VERSIONING_PLAN.md`), `BaselineS17PathStyleOnly` (now `BaselineS17VirtualHosted`), `BaselineS18Presigned` (also the SigV2 row, D7),
     `BaselineS19ChunkSignatures`, `BaselineS20PostUpload`, `BaselineS29PostmanWording`. The deferred row has no case.
     `src/Test.Shared/S3RawSigner.cs` is a small independent signer (SigV4 header and query, signed and unsigned
     `aws-chunked` bodies with a trailer, SigV2 header and query) so a case can send exactly what a client sends, or a
@@ -1518,23 +1518,81 @@ Log:
 
 ### S17. Virtual-hosted-style addressing
 
-Status: Not started · Depends on: S00, L4
+Status: Done (S17.6 moves to S22 and S23) · Depends on: S00, L4
 
-- [ ] S17.1 Node: `S3.BaseDomains` (list, default empty; `PEPPERX_S3_BASE_DOMAINS` comma-separated). A request whose
+- [x] S17.1 Node: `S3.BaseDomains` (list, default empty; `PEPPERX_S3_BASE_DOMAINS` comma-separated). A request whose
       `Host` is `<bucket>.<base domain>` addresses that bucket; path-style keeps working on every host.
-- [ ] S17.2 Warden: virtual-hosted requests to a tenant's S3 base domain (today refused with `400 InvalidRequest`) are
+- [x] S17.2 Warden: virtual-hosted requests to a tenant's S3 base domain (today refused with `400 InvalidRequest`) are
       verified against the original `Host`, resolved to the tenant's bucket, and forwarded to the node path-style with
       the backend name. Also a global `DataPlane.S3Protocol.BaseDomains` for base domains shared by all tenants, where
       the tenant comes from the credential.
-- [ ] S17.3 `Location` headers and error bodies use the addressing style of the request.
-- [ ] S17.4 Docker: document the DNS (`*.s3.example.com`) and TLS (wildcard certificate) requirements; the compose
+- [x] S17.3 `Location` headers and error bodies use the addressing style of the request.
+- [x] S17.4 Docker: document the DNS (`*.s3.example.com`) and TLS (wildcard certificate) requirements; the compose
       stacks stay path-style by default.
-- [ ] S17.5 Tests: AWSSDK.S3, boto3, JS v3 with path-style off, against a node and Warden, using a test resolver.
+- [x] S17.5 Tests: AWSSDK.S3, boto3, JS v3 with path-style off, against a node and Warden, using a test resolver.
 - [ ] S17.6 Dashboards' Connect views show the virtual-hosted configuration when base domains are set (S22, S23).
+      Deferred to S22 and S23, which build the Connect views; the settings they read (`S3.BaseDomains`,
+      `DataPlane.S3Protocol.BaseDomains`, a tenant's `s3BaseDomain`) exist.
 
 Acceptance criteria: the three SDKs work at their default (virtual-hosted) addressing when a base domain is configured.
 
 Log:
+
+- 2026-12-12: Done on `feature/s3` (worktree branch), without changing S3Server (8.1.2, PX-5 unreleased).
+  - **Node.** `S3.BaseDomains` (`PEPPERX_S3_BASE_DOMAINS`, comma-separated; default empty, so nothing changes) is
+    normalized and validated by the new `PepperX.Core.S3.S3VirtualHost` (lowercase; a leading `*.` or `.` and a
+    trailing `.` dropped; no scheme, port, path, wildcard, or IP address). `TryGetBucket` takes the first label of a
+    host one label under the longest matching base domain; the base domain itself, IP addresses, and anything else
+    are path-style. `S3ProtocolHandler` sets S3Server's `Service.FindMatchingBaseDomain` only when a base domain is
+    configured. `CompleteMultipartUpload`'s `Location` is `/{key}` on a virtual-hosted request and `/{bucket}/{key}`
+    path-style; error `Resource` already followed the request (S3Server builds it from the request path). The SigV2
+    presign check (S18) signs `/{bucket}/{key}` on a virtual-hosted request too, as SigV2 requires; boto3's default
+    SigV2 presigned URL failed with `403` until then.
+  - **Workarounds to remove once PX-5 ships.** (1) S3Server's `S3Context` treats a `Host` equal to the base domain as
+    virtual-hosted with an empty bucket, so the callback returns null for the bare base domain; once PX-5 handles that,
+    the callback can return `MatchBaseDomain` unfiltered. (2) Not in PX-5: Watson 8 builds `Url.Full` from the
+    listener's bind host (`settings.Hostname`), not the `Host` header, unless the listener binds `*`; so on a node bound
+    to an address S3Server never saw `{bucket}.s3.example.com`. A Watson `Routes.PreRouting` hook
+    (`S3ProtocolHandler.UseHostHeader`) rewrites `Url.Full` from `Host` when it matches a base domain. Suggest adding
+    this to PX-5 (S3Server should read the `Host` header, not `Url.Full`) or a Watson follow-up; then the hook goes.
+    L4.4 observations: one callback covers any number of base domains, and keys with `/`, spaces, and `+` parse
+    correctly from a virtual-hosted request (T-EXT-85 `a b+c.txt`, the 9 MiB multipart, SDK keys with `/`).
+  - **Warden.** `DataPlane.S3Protocol.BaseDomains` (`PEPPERX_WARDEN_S3_BASE_DOMAINS`) holds domains shared by every
+    tenant; a tenant's `s3BaseDomain` works too. `S3DecisionHandler` authenticates with the original `Host`, then
+    takes the bucket from the host (`VirtualBucket`), marks the request `VirtualHosted`, and reclassifies it as
+    `/{bucket}{path}`, so authorization, audit, the header policy, and the path-style forward to the node with the
+    backend name are unchanged. The old `400 InvalidRequest` refusal is gone. `S3ResponseRewriter` drops the backend
+    bucket segment from `Location` and `Resource` of a virtual-hosted request (`/key`, as the client addressed it).
+    `AuthenticationService` also looks up the parent domain of an S3 host as a tenant hint, so another tenant's
+    credential on `{bucket}.{tenant s3BaseDomain}` is a `TenantConflict` (`400`), as on the base domain itself. The
+    edge buffers `POST /` too, for a virtual-hosted `DeleteObjects`. The Warden test certificate gains `s3.localhost`
+    and `*.s3.localhost` SANs.
+  - **Tests.** Touchstone: `S3Protocol.VirtualHostedAddressing` (AWSSDK.S3 at its defaults through a loopback
+    `HttpClientFactory`, `Test.Shared/LoopbackHttpClientFactory.cs`: put, get, head, list, copy, multipart, presign,
+    error `Resource`, path-style on the base domain and on 127.0.0.1), `VirtualHostedDefaultOff`, `VirtualHostedRules`,
+    `BaselineS17VirtualHosted` (flipped from `BaselineS17PathStyleOnly`: default still path-style, configured
+    virtual-hosted); `WardenS3EndToEnd.VirtualHosted` (shared and tenant domains, two tenants with the same bucket
+    name isolated, anonymous `403`, cross-tenant `400`, `Resource` without the backend name, path-style still works)
+    and `VirtualHostedSdks` (boto3 and JavaScript v3 `s3_trailers` scripts with `--addressing virtual` through Warden
+    over TLS with the wildcard certificate, trailers on); `WardenS3.Rewrite`, `WardenSettings.EnvironmentOverrides`.
+    External clients: T-EXT-85 (AWS CLI, `addressing_style = virtual`, small, 9 MiB multipart, a key with a space and
+    `+`, presign, path-style check, local CLI only), T-EXT-86 (AWSSDK.S3), T-EXT-87 (boto3 `s3_conformance.py
+    --addressing virtual --resolve-loopback`), T-EXT-88 (JavaScript v3 `s3_conformance.mjs`, same options); T-EXT-89
+    unused. `tests/AwsCliTest.sh` and `.bat` take `--virtual-host`; the boto3 and JavaScript scripts take
+    `--addressing` and `--resolve-loopback` (a resolver sending the endpoint's host and its subdomains to 127.0.0.1).
+    Results on PostgreSQL (private container): S3Protocol 81 (80 passed, 1 skipped: `BaselineS02LargeGetObject`),
+    WardenS3 5/5, WardenSettings 10/10, WardenS3EndToEnd 13/13, ExternalClient 78 (77 passed; T-EXT-54 Newman fails
+    on the REST `Write hash` envelope request, `400`, unrelated to S17: no REST or Postman change here). Scripts against
+    a node with `BaseDomains` `s3.localhost` and authentication on: `tests/AwsCliTest.sh --strict --virtual-host`
+    116/116, path-style on 127.0.0.1 109/109, `tests/boto3/s3_conformance.py --addressing virtual` 25/25; the
+    `s3_trailers` scripts through Warden over TLS in `VirtualHostedSdks`. `AwsCliTest.bat` was edited to match but not
+    run (no Windows host). Build: 0 warnings apart from NU1903.
+  - **To confirm under S01.4.** (1) Amazon S3's `CompleteMultipartUpload` `Location` is an absolute URL
+    (`https://bucket.s3.region.amazonaws.com/key`); PepperX returns a relative `/key` (virtual-hosted) or
+    `/bucket/key`, which every client tested accepts. (2) Amazon S3's error `Resource` on a virtual-hosted request is
+    taken to be the request path (`/key`), as the docs' examples show. (3) A host two labels under a base domain
+    (`a.b.s3.example.com`) names bucket `a.b`, as in Amazon S3; PepperX bucket names have no dots, so it is
+    `404 NoSuchBucket`.
 
 ### S18. Presigned URLs on a node
 

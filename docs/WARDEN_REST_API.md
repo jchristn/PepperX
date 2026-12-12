@@ -493,7 +493,7 @@ curl -X PUT http://127.0.0.1:9000/v1.0/admins -H "Authorization: Bearer $TOKEN" 
 
 `TenantRequest` has `name` (1 to 256 characters, required on create), `accountId`, `parentId`, `region`,
 `restBaseDomain`, `s3BaseDomain`, and `active`. A host matching `restBaseDomain` or `s3BaseDomain` is a tenant hint
-on the data plane. Only a system administrator may change `active` or `accountId`; a tenant administrator who tries
+on the data plane, and so is `{bucket}.{s3BaseDomain}`, a virtual-hosted S3 request. Only a system administrator may change `active` or `accountId`; a tenant administrator who tries
 gets `403 Forbidden`. A protected tenant (the bootstrap `default`) cannot be disabled, deleted, or nuked.
 
 Tenant names are unique, ignoring case: creating a tenant, or renaming one, to a name another tenant already has
