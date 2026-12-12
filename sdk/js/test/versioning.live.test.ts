@@ -105,6 +105,37 @@ describe('versioning over REST', () => {
     expect(await client.setVersioning(c, 'Suspended')).toBe('Suspended');
   });
 
+  it("keeps every version of a structured value and reads an older one's envelope by version ID", async (ctx) => {
+    need(ctx);
+    const c = await newContainer();
+    await client.setVersioning(c, 'Enabled');
+
+    await client.writeValue(c, 'user:42', { Type: 'Hash', Value: { name: 'Ada' } });
+    await client.writeValue(c, 'user:42', { Type: 'Hash', Value: { name: 'Ada Lovelace' } });
+
+    // The version IDs come from the listing: newest first, the first write now noncurrent.
+    const page = await client.listVersions(c, { prefix: 'user:42' });
+    expect(page.versions).toHaveLength(2);
+    expect(page.versions[0].isLatest).toBe(true);
+    expect(page.versions[1].isLatest).toBe(false);
+    expect(page.versions[1].valueType).toBe('Hash');
+    const first = page.versions[1];
+    expect(first.versionId).not.toBe('null');
+    expect(first.versionId).not.toBe(page.versions[0].versionId);
+
+    const old = await client.readObject(c, 'user:42', { versionId: first.versionId });
+    expect(old!.versionId).toBe(first.versionId);
+    expect(old!.valueType).toBe('Hash');
+    expect(old!.contentType).toContain('application/vnd.pepperx.value+json');
+    const envelope = JSON.parse(decoder.decode(old!.data));
+    expect(envelope.Type).toBe('Hash');
+    expect(envelope.Value).toEqual({ name: 'Ada' });
+
+    const current = await client.readValue(c, 'user:42');
+    expect(current!.valueType).toBe('Hash');
+    expect(JSON.parse(decoder.decode((await client.readObject(c, 'user:42'))!.data)).Value).toEqual({ name: 'Ada Lovelace' });
+  });
+
   it('reads and replaces retention', async (ctx) => {
     need(ctx);
     const c = await newContainer();

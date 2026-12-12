@@ -507,6 +507,51 @@ namespace PepperX.Sdk.Test.Automated
                     }
                 }),
 
+                Live("StructuredVersion", "REST: a hash written twice keeps the first value, read by version ID as its envelope", async ct =>
+                {
+                    using (PepperXRestClient client = new PepperXRestClient(SdkSuites.RestUrl))
+                    {
+                        string container = SdkSuites.NewContainerName();
+                        await client.CreateContainerAsync(container, null, ct);
+                        try
+                        {
+                            await client.SetContainerVersioningAsync(container, ContainerVersioningStateEnum.Enabled, ct);
+                            HashValue firstValue = new HashValue();
+                            firstValue.Fields["name"] = "Ada";
+                            HashValue secondValue = new HashValue();
+                            secondValue.Fields["name"] = "Ada Lovelace";
+                            await client.WriteValueAsync(container, "user:42", firstValue, null, ct);
+                            await client.WriteValueAsync(container, "user:42", secondValue, null, ct);
+
+                            // The version IDs come from the listing: newest first, the first write now noncurrent.
+                            ObjectVersionPage page = await client.ListObjectVersionsAsync(container, new ObjectVersionQuery { Prefix = "user:42" }, ct);
+                            SdkSuites.AssertEqual(2, page.Versions.Count, "two versions of the hash");
+                            SdkSuites.Assert(page.Versions[0].IsLatest && !page.Versions[1].IsLatest, "the first write is noncurrent");
+                            SdkSuites.AssertEqual(ValueTypeEnum.Hash, page.Versions[1].ValueType, "listed as a hash");
+                            ObjectVersion first = page.Versions[1];
+                            SdkSuites.Assert(first.VersionId != "null" && first.VersionId != page.Versions[0].VersionId, "two version IDs");
+
+                            ObjectReadResult? old = await client.ReadObjectAsync(container, "user:42", first.VersionId, ct);
+                            SdkSuites.Assert(old != null, "the old version reads");
+                            SdkSuites.AssertEqual(first.VersionId, old!.VersionId, "read VersionId");
+                            SdkSuites.AssertEqual(ValueTypeEnum.Hash, old.ValueType, "a hash version");
+                            SdkSuites.Assert(old.ContentType != null && old.ContentType.StartsWith("application/vnd.pepperx.value+json", StringComparison.OrdinalIgnoreCase), "the envelope content type");
+                            HashValue? envelope = ValueEnvelope.Parse(Encoding.UTF8.GetString(old.Data)) as HashValue;
+                            SdkSuites.Assert(envelope != null, "the body is a hash envelope");
+                            SdkSuites.AssertEqual("Ada", envelope!.Fields["name"], "the hash as it was");
+                            SdkSuites.AssertEqual(1, envelope.Fields.Count, "one field");
+
+                            ObjectReadResult? now = await client.ReadObjectAsync(container, "user:42", ct);
+                            HashValue? current = ValueEnvelope.Parse(Encoding.UTF8.GetString(now!.Data)) as HashValue;
+                            SdkSuites.AssertEqual("Ada Lovelace", current!.Fields["name"], "the current value");
+                        }
+                        finally
+                        {
+                            await client.DeleteContainerAsync(container, true, ct);
+                        }
+                    }
+                }),
+
                 Live("WebsocketLifecycle", "WebSockets: enable, overwrite, list a key, read an old version, delete, restore", async ct =>
                 {
                     using (PepperXRestClient rest = new PepperXRestClient(SdkSuites.RestUrl))

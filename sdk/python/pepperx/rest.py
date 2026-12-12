@@ -223,6 +223,9 @@ def _read_result(response: httpx.Response, data: bytes) -> ObjectReadResult:
         sha256=response.headers.get("x-pepperx-sha256"),
         has_metadata_object=response.headers.get("x-pepperx-object-available") == "true",
         expires_utc=_parse_optional_datetime(response.headers.get("x-pepperx-expires-utc")),
+        value_type=ValueType.parse(response.headers.get("x-pepperx-value-type")),
+        version=int(response.headers.get("x-pepperx-version") or 0),
+        member_count=int(response.headers.get("x-pepperx-member-count") or 0),
         version_id=response.headers.get("x-pepperx-version-id"),
     )
 
