@@ -16,6 +16,16 @@ All notable changes to PepperX are documented here. The format follows
   `CopyObject` or a version restore keeps the user metadata, content headers, and a full-object checksum, but not the
   part layout. User metadata is limited to `Storage.MaxUserMetadataBytes` (default 2048, maximum 8192;
   `PEPPERX_MAX_USER_METADATA_BYTES`), counted as Amazon S3 counts it. Names starting with `pepperx-` are reserved.
+- S3: `PutObject`, `CreateMultipartUpload`, and `CopyObject` with `x-amz-metadata-directive: REPLACE` store
+  `x-amz-meta-*` user metadata and the `Cache-Control`, `Content-Disposition`, `Content-Encoding`, `Content-Language`,
+  and `Expires` headers, and `GetObject` and `HeadObject` return them (of the version asked for), so `rclone
+  --metadata` and `s3cmd --preserve` keep modification times and attributes. `CopyObject` with `COPY` keeps the
+  source's. The `response-content-type`, `-content-language`, `-expires`, `-cache-control`, `-content-disposition`,
+  and `-content-encoding` query parameters override the response headers on `GetObject` and `HeadObject`, so a
+  presigned link can download under a chosen file name. Over the limit is `400 MetadataTooLarge`; a structured value
+  takes none of these headers (`400 InvalidArgument` naming the header). Through Warden they pass through, and the
+  headers and each `x-amz-meta-*` name are exposed to browser scripts. Previously the headers were accepted and
+  dropped, and the overrides ignored.
 
 ### Upgrade notes
 

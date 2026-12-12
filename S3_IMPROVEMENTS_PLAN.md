@@ -96,7 +96,7 @@ it. An item that does not touch a surface says so in its Log ("Dashboard: no cha
 | S05 | Current SDK upload modes (trailers, unsigned streaming) | S00 | Not started |
 | S06 | Per-object storage model: user metadata, content headers, checksums, part layout | | Done |
 | S07 | The new fields over REST, WebSockets, and MCP | S06 | Not started |
-| S08 | S3 user metadata, content headers, and `response-*` overrides | S06 | Not started |
+| S08 | S3 user metadata, content headers, and `response-*` overrides | S06 | Done |
 | S09 | `Content-MD5` verification | S00 | Not started |
 | S10 | Flexible checksums on single-request uploads | S00, S05, S06 | Not started |
 | S11 | Multipart checksums | S10, S14 | Not started |
@@ -634,28 +634,71 @@ Log:
 
 ### S08. S3 user metadata, content headers, and `response-*` overrides
 
-Status: Not started · Depends on: S06
+Status: Done · Depends on: S06
 
-- [ ] S08.1 `PutObject` and `CreateMultipartUpload` store `x-amz-meta-*` and the content headers. The reserved keys
+- [x] S08.1 `PutObject` and `CreateMultipartUpload` store `x-amz-meta-*` and the content headers. The reserved keys
       (`pepperx-ttl-seconds`, `pepperx-expires-utc`, `pepperx-no-expiry`) keep their expiry meaning and are not stored;
-      `pepperx-value-type` and `pepperx-expires-utc` stay output-only.
-- [ ] S08.2 `GetObject` and `HeadObject` return them, user metadata as lowercase `x-amz-meta-*`. A value that is not
-      US-ASCII is returned as the client sent it (SDKs encode with RFC 2047); document it.
-- [ ] S08.3 `CopyObject`: `COPY` keeps the source's user metadata and content headers; `REPLACE` takes them from the
-      request (completing the existing directive handling).
-- [ ] S08.4 `response-content-type`, `-content-language`, `-expires`, `-cache-control`, `-content-disposition`,
+      `pepperx-value-type` and `pepperx-expires-utc` stay output-only. (claude, 2026-12-12)
+- [x] S08.2 `GetObject` and `HeadObject` return them, user metadata as lowercase `x-amz-meta-*`. A value that is not
+      US-ASCII is returned as the client sent it (SDKs encode with RFC 2047); document it. (claude, 2026-12-12)
+- [x] S08.3 `CopyObject`: `COPY` keeps the source's user metadata and content headers; `REPLACE` takes them from the
+      request (completing the existing directive handling). (claude, 2026-12-12)
+- [x] S08.4 `response-content-type`, `-content-language`, `-expires`, `-cache-control`, `-content-disposition`,
       `-content-encoding` override the response headers on `GetObject`. Amazon S3 allows them only on signed requests:
       on a node with `AllowAnonymous=true` they are honored unsigned (the node does not distinguish); through Warden
-      every request is signed.
-- [ ] S08.5 Over 2 KB: `400 MetadataTooLarge`. A structured-value write with any of these: `400 InvalidArgument` (D9).
-- [ ] S08.6 Warden: forward the headers; `x-amz-meta-*` must be signed like every `x-amz-*` header (existing rule).
-- [ ] S08.7 Tests: rclone `--metadata` mtime round trip, s3cmd `--preserve`, a presigned download with
-      `ResponseContentDisposition`, `aws s3 cp --content-encoding gzip --cache-control`.
+      every request is signed. (claude, 2026-12-12)
+- [x] S08.5 Over 2 KB: `400 MetadataTooLarge`. A structured-value write with any of these: `400 InvalidArgument` (D9). (claude, 2026-12-12)
+- [x] S08.6 Warden: forward the headers; `x-amz-meta-*` must be signed like every `x-amz-*` header (existing rule). (claude, 2026-12-12)
+- [x] S08.7 Tests: rclone `--metadata` mtime round trip, s3cmd `--preserve`, a presigned download with
+      `ResponseContentDisposition`, `aws s3 cp --content-encoding gzip --cache-control`. (claude, 2026-12-12)
 
 Acceptance criteria: rclone and s3cmd preserve mtime and attributes across a round trip, and a presigned link downloads
 with the requested file name.
 
 Log:
+
+- 2026-12-12 (claude): Done. Node: `S3ObjectHeaders` (`src/PepperX.Server/Api/S3/`) reads `x-amz-meta-*` and
+  `Cache-Control`, `Content-Disposition`, `Content-Encoding`, `Content-Language`, `Expires` into `ObjectAttributes`
+  and writes them back on responses; `S3ResponseOverrides` parses and applies the six `response-*` parameters.
+  `S3ProtocolHandler` checks the request's attributes with `ObjectWriteService.NormalizeAttributes` before the body
+  is read (so a refusal writes nothing and carries the rule's message), passes them to `WriteAsync` and
+  `MultipartUploadService.InitiateAsync`, and for `CopyObject` `REPLACE` puts them on top of
+  `ObjectAttributes.ForMetadataReplace` (the kept `FullObject` checksum). `COPY` stays `ForSinglePartCopy` (S06).
+  The overrides are applied by wrappers around the `Object.Read`, `Object.ReadRange`, and `Object.Exists` callbacks,
+  so every read path (current, ranged, by version, structured) gets them; stored headers are added where the expiry
+  header already was. `S3ErrorMapper` maps `UserMetadataTooLargeException` to `400 MetadataTooLarge`.
+- Decisions made here: `x-amz-meta-pepperx-value-type` on a write is ignored rather than refused (a client that
+  copies the metadata it read back, as `aws s3 cp` between buckets can, must not fail); any other unknown `pepperx-`
+  name is `400 InvalidArgument` (S06's reserved prefix). `response-*` overrides apply to `HeadObject` too, as in
+  Amazon S3. A control character in an override is `400 InvalidArgument` (no header splitting). A stored value that is
+  not printable US-ASCII is returned RFC 2047 encoded (`=?UTF-8?B?...?=`), as Amazon S3 does; a value the SDK sent
+  already encoded is ASCII and comes back as sent.
+- Overlap with S05.3: `aws-chunked` is removed from the stored `Content-Encoding` here (in `S3ObjectHeaders`),
+  because without it every SDK streaming upload would have stored and returned `Content-Encoding: aws-chunked`. S05
+  can treat S05.3 as done by S08 or move the rule; nothing else depends on where it lives.
+- D9: a structured `PutObject` (envelope content type) or a `CopyObject` `REPLACE` of a structured source that
+  carries any of the headers is `400 InvalidArgument`; the message and `ArgumentName` name the header.
+- Warden (S08.6): the headers already passed through Switchboard (request and response, `Content-Encoding: gzip`
+  included); the existing rule refuses an unsigned `x-amz-meta-*` header (`403 AccessDenied`, tested). Added:
+  `S3DecisionHandler` exposes `Cache-Control`, `Content-Disposition`, `Content-Encoding`, `Content-Language`,
+  `Expires`, and the name of every `x-amz-meta-*` header on a forwarded response (CORS has no prefix wildcard), and a
+  preflight that names no headers allows the content headers.
+- S01 baseline flipped (merged `feature/s3` first): `BaselineS08UserMetadata`, `BaselineS08ContentHeaders`, the S08
+  checks in `T-EXT-63`, `T-EXT-66` (rclone keeps mtime, and a download gets it back), `T-EXT-67` (s3cmd keeps
+  `s3cmd-attrs`), `tests/RcloneClientTest.*`, `tests/S3cmdClientTest.*`, and the boto3 and AWS SDK for JavaScript
+  conformance scripts (now checks, with a presigned and a `GetObject` `ResponseContentDisposition`).
+- Tests: `S3ObjectHeadersCases` in `S3Protocol` and `S3ProtocolMemory` (round trip with raw-header checks, multipart,
+  COPY and REPLACE and self-copy, versions and copy from a version, overrides on GET, ranged GET, HEAD, and a
+  presigned URL, limits and D9); `WardenS3EndToEnd/ObjectHeaders`; `T-EXT-S08` (aws CLI); `tests/AwsCliTest.sh` and
+  `.bat` section "user metadata and content headers (S08)". Results: see the item's commit report; `AwsCliTest.sh`
+  (67 of 67), `RcloneClientTest.sh` (18 of 18), and `S3cmdClientTest.sh` (20 of 20) pass against a Memory node.
+  The `.bat` files were not run (no Windows host). Suites: `S3Core`, `S3Protocol`, `S3ProtocolMemory`, `S3Multipart`, `S3MultipartMemory`, `S3Versioning`, `S3VersioningMemory`, `ObjectAttributes`, `ObjectAttributesMemory` pass (failures seen only with "53300: too many clients" from parallel runs, each passing on rerun); `WardenS3`, `WardenS3EndToEnd`, `WardenSigningVectors`, `WardenVersioning` (SQLite, 17 of 17) and `WardenS3`, `WardenS3EndToEnd`, `WardenVersioning` (`--provider postgresql`, 16 of 16); the S3 cases of `ExternalClient` and `ExternalClientMemory` (aws, boto3, AWS SDK for JavaScript, rclone, s3cmd) pass.
+- Seen once, not reproduced in three reruns: `S3Protocol/AllowAnonymousFalse` (Durable) answered 500 InternalError
+  in one run of several suites together. Not related to the headers (it passed alone and in later combined runs).
+- Product checklist: Node and Warden as above. REST, WebSockets, MCP: S07 (the fields are the same object fields).
+  Storage: no change (S06). Node and Warden dashboards: no change (S23, S22). SDKs: no change (S24; the S3 SDKs work
+  unchanged). Analytics: no new operation names or statuses. Docs: `docs/S3_API.md` (new section "User metadata and
+  content headers", the overrides, errors, Warden CORS). CHANGELOG: one Added entry. Postman: left to S29.
 
 ## Phase 3: Integrity
 
