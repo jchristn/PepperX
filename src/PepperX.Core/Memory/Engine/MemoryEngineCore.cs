@@ -1035,7 +1035,53 @@ namespace PepperX.Core.Memory.Engine
         /// <returns>True when the key still exists.</returns>
         internal bool Settle(MemoryContainer container, MemoryEntry entry, long reservedBytes, bool keepEmpty = false)
         {
-            Store.ApplyEntryDelta(entry, reservedBytes);
+            return SettleCore(container, entry, reservedBytes, keepEmpty, true);
+        }
+
+        /// <summary>
+        /// Settle an entry after a bookkeeping change (D10: stream consumer groups, field and member expiries): as
+        /// <see cref="Settle"/>, but the current version is changed in place and no noncurrent version is made; a
+        /// pre-image prepared earlier is released.
+        /// </summary>
+        /// <param name="container">Container.</param>
+        /// <param name="entry">Entry.</param>
+        /// <param name="reservedBytes">Bytes reserved before the change.</param>
+        /// <param name="keepEmpty">Keep an empty value (streams).</param>
+        /// <returns>True when the key still exists.</returns>
+        internal bool SettleBookkeeping(MemoryContainer container, MemoryEntry entry, long reservedBytes, bool keepEmpty = false)
+        {
+            return SettleCore(container, entry, reservedBytes, keepEmpty, false);
+        }
+
+        /// <summary>
+        /// Prepare a content change of an entry (D10, V24): in a versioned container a structured value is cloned as the
+        /// pre-image that <see cref="Settle"/> keeps as the key's newest noncurrent version. Call under the key's stripe
+        /// before the first change of the value, after the checks that can refuse the command. Idempotent within a
+        /// command; nothing happens in an unversioned container, for a string, or for a null entry.
+        /// </summary>
+        /// <param name="container">Container.</param>
+        /// <param name="entry">Entry, or null.</param>
+        /// <exception cref="InsufficientStorageException">The pre-image does not fit under the limit.</exception>
+        internal void PrepareChange(MemoryContainer? container, MemoryEntry? entry)
+        {
+            if (container == null || entry == null || entry.Removed) return;
+            Store.PreparePreImage(container, entry);
+        }
+
+        /// <summary>
+        /// Release a pre-image <see cref="PrepareChange"/> took when the command ends up changing nothing.
+        /// </summary>
+        /// <param name="container">Container.</param>
+        /// <param name="entry">Entry, or null.</param>
+        internal void DiscardChange(MemoryContainer? container, MemoryEntry? entry)
+        {
+            if (container == null || entry == null || entry.PreImage == null) return;
+            Store.DiscardPreImage(container, entry);
+        }
+
+        private bool SettleCore(MemoryContainer container, MemoryEntry entry, long reservedBytes, bool keepEmpty, bool versioned)
+        {
+            Store.ApplyEntryDelta(entry, reservedBytes, versioned);
             long oldSize = entry.Metadata.SizeBytes;
             long newSize = SizeOf(entry.Value);
             entry.Metadata.SizeBytes = newSize;
