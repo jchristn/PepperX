@@ -233,7 +233,7 @@ namespace Test.Shared.Suites
                 }, ct);
             }));
 
-            cases.Add(new TestCaseDescriptor(Suite, "BaselineS05UnsignedPayloadTrailer", "S01 baseline, S05 flips: STREAMING-UNSIGNED-PAYLOAD-TRAILER (the AWS CLI's s3 cp at its defaults) is stored correctly on an anonymous node and refused with 403 SignatureDoesNotMatch on an authenticated one", async ct =>
+            cases.Add(new TestCaseDescriptor(Suite, "BaselineS05UnsignedPayloadTrailer", "S05: STREAMING-UNSIGNED-PAYLOAD-TRAILER (the AWS CLI's s3 cp at its defaults) is stored correctly on an anonymous node and on an authenticated one (S01 found 403 SignatureDoesNotMatch there)", async ct =>
             {
                 byte[] data = Encoding.UTF8.GetBytes("unsigned payload with a trailer");
                 byte[] body = S3RawSigner.UnsignedTrailerBody(new List<byte[]> { data }, "x-amz-checksum-crc32", "AAAAAA==");
@@ -266,56 +266,74 @@ namespace Test.Shared.Suites
                     headers["Content-Encoding"] = "aws-chunked";
                     using (HttpResponseMessage put = await SendAsync(http, HttpMethod.Put, target.ToString(), headers, body, ct))
                     {
-                        Check.Equal(403, (int)put.StatusCode, "authenticated node: refused");
-                        Check.True((await put.Content.ReadAsStringAsync(ct)).Contains("<Code>SignatureDoesNotMatch</Code>", StringComparison.Ordinal), "authenticated node: SignatureDoesNotMatch");
+                        Check.Equal(200, (int)put.StatusCode, "authenticated node: accepted: " + await put.Content.ReadAsStringAsync(ct));
                     }
-                    await ExpectMissingAsync(server, bucket, "trailer", ct);
+                    using (AmazonS3Client s3 = S3UploadModeCases.DefaultClient(server.S3ServiceUrl!, AccessKey, SecretKey))
+                    {
+                        await S3UploadModeCases.ExpectSdkBodyAsync(s3, bucket, "trailer", data, ct);
+                    }
                 }, ct);
             }));
 
-            cases.Add(new TestCaseDescriptor(Suite, "BaselineS05ChunkedTransferEncoding", "S01 baseline, S05 flips: a PutObject body sent with Transfer-Encoding: chunked (the AWS SDK for JavaScript v3 with a stream Body) gets no response, and is stored with its chunk framing once the client gives up", async ct =>
+            cases.Add(new TestCaseDescriptor(Suite, "BaselineS05ChunkedTransferEncoding", "S05: a PutObject body sent with Transfer-Encoding: chunked (the AWS SDK for JavaScript v3 with a stream Body), plain or aws-chunked inside, is answered and stores exactly the payload, on an anonymous and an authenticated node (S01 found no answer and the HTTP framing stored)", async ct =>
             {
-                await using (RestTestServer server = await RestTestServer.StartAsync(TestTarget.Current, true, false, false, false, null, ct))
-                using (HttpClient http = new HttpClient { Timeout = TimeSpan.FromSeconds(5) })
+                byte[] data = Encoding.UTF8.GetBytes("hello chunked, " + new string('x', 70000));
+                byte[] framed = S3UploadModeCases.Frame(data, 8192, null, "x-amz-checksum-crc32:" + PepperX.Core.S3.S3ChecksumAlgorithm.ComputeBase64(PepperX.Core.S3.S3ChecksumAlgorithmEnum.Crc32, data) + "\r\n\r\n");
+                Dictionary<string, string> extra = new Dictionary<string, string>
                 {
-                    string bucket = DbTest.NewContainerName();
-                    using (HttpResponseMessage made = await SendAsync(http, HttpMethod.Put, server.S3ServiceUrl + "/" + bucket, null, null, ct))
-                    {
-                        Check.Equal(200, (int)made.StatusCode, "CreateBucket");
-                    }
+                    { "x-amz-decoded-content-length", data.Length.ToString(CultureInfo.InvariantCulture) },
+                    { "x-amz-trailer", "x-amz-checksum-crc32" },
+                    { "x-amz-sdk-checksum-algorithm", "CRC32" }
+                };
 
-                    bool answered = true;
-                    using (HttpRequestMessage request = new HttpRequestMessage(HttpMethod.Put, server.S3ServiceUrl + "/" + bucket + "/chunked"))
+                await WithBucketAsync(async (url, bucket) =>
+                {
+                    using (HttpClient http = new HttpClient { Timeout = TimeSpan.FromSeconds(30) })
                     {
-                        request.Content = new StreamContent(new MemoryStream(Encoding.UTF8.GetBytes("hello chunked")));
-                        request.Headers.TransferEncodingChunked = true;
-                        try
+                        using (HttpResponseMessage put = await ChunkedPutAsync(http, url + "/" + bucket + "/plain", null, data, ct))
                         {
-                            using (HttpResponseMessage response = await http.SendAsync(request, ct)) { }
+                            Check.Equal(200, (int)put.StatusCode, "plain chunked PutObject is answered");
+                            Check.Equal("\"" + Convert.ToHexString(MD5.HashData(data)).ToLowerInvariant() + "\"", put.Headers.ETag?.Tag, "ETag is the MD5 of the payload");
                         }
-                        catch (TaskCanceledException)
-                        {
-                            answered = false;
-                        }
-                    }
-                    Check.False(answered, "the chunked PutObject gets no response within 5 seconds");
+                        Check.Equal(Encoding.UTF8.GetString(data), await GetTextAsync(http, url + "/" + bucket + "/plain", ct), "plain chunked: exactly the payload is stored");
 
-                    using (HttpClient reader = new HttpClient { Timeout = TimeSpan.FromSeconds(30) })
-                    {
-                        // The write commits once the client gives up and closes the connection, so wait for it.
-                        string? stored = null;
-                        for (int attempt = 0; attempt < 40 && stored == null; attempt++)
+                        Dictionary<string, string> headers = new Dictionary<string, string>(extra) { { "x-amz-content-sha256", "STREAMING-UNSIGNED-PAYLOAD-TRAILER" }, { "Content-Encoding", "aws-chunked" } };
+                        using (HttpResponseMessage put = await ChunkedPutAsync(http, url + "/" + bucket + "/aws", headers, framed, ct))
                         {
-                            using (HttpResponseMessage get = await SendAsync(reader, HttpMethod.Get, server.S3ServiceUrl + "/" + bucket + "/chunked", null, null, ct))
-                            {
-                                if ((int)get.StatusCode == 200) stored = await get.Content.ReadAsStringAsync(ct);
-                            }
-                            if (stored == null) await Task.Delay(250, ct);
+                            Check.Equal(200, (int)put.StatusCode, "aws-chunked inside HTTP chunking is answered");
                         }
-                        Check.True(stored != null, "the object is stored after the client disconnects");
-                        Check.Equal("d\r\nhello chunked\r\n0\r\n\r\n", stored!.ToLowerInvariant(), "the object holds the HTTP chunk framing");
+                        Check.Equal(Encoding.UTF8.GetString(data), await GetTextAsync(http, url + "/" + bucket + "/aws", ct), "aws-chunked inside HTTP chunking: exactly the payload is stored");
+
+                        using (HttpResponseMessage put = await ChunkedPutAsync(http, url + "/" + bucket + "-missing/plain", null, data, ct))
+                        {
+                            Check.Equal(404, (int)put.StatusCode, "a chunked PutObject to a missing bucket gets its error (S3Server disposed the connection before sending it)");
+                            Check.True((await put.Content.ReadAsStringAsync(ct)).Contains("<Code>NoSuchBucket</Code>", StringComparison.Ordinal), "NoSuchBucket");
+                        }
+
+                        byte[] cut = new byte[framed.Length / 2];
+                        Array.Copy(framed, cut, cut.Length);
+                        using (HttpResponseMessage put = await ChunkedPutAsync(http, url + "/" + bucket + "/cut", headers, cut, ct))
+                        {
+                            Check.Equal(400, (int)put.StatusCode, "an aws-chunked body cut short inside complete HTTP chunking is refused");
+                            Check.True((await put.Content.ReadAsStringAsync(ct)).Contains("<Code>IncompleteBody</Code>", StringComparison.Ordinal), "IncompleteBody");
+                        }
                     }
-                }
+                }, ct);
+
+                await WithAuthenticatedServerAsync(async (server, http, bucket) =>
+                {
+                    Uri target = new Uri(server.S3ServiceUrl + "/" + bucket + "/signed");
+                    Dictionary<string, string> headers = S3RawSigner.SignHeaders("PUT", target, "STREAMING-UNSIGNED-PAYLOAD-TRAILER", extra, AccessKey, SecretKey, Region, DateTime.UtcNow);
+                    headers["Content-Encoding"] = "aws-chunked";
+                    using (HttpResponseMessage put = await ChunkedPutAsync(http, target.ToString(), headers, framed, ct))
+                    {
+                        Check.Equal(200, (int)put.StatusCode, "authenticated node: chunked STREAMING-UNSIGNED-PAYLOAD-TRAILER accepted: " + await put.Content.ReadAsStringAsync(ct));
+                    }
+                    using (AmazonS3Client s3 = S3UploadModeCases.DefaultClient(server.S3ServiceUrl!, AccessKey, SecretKey))
+                    {
+                        await S3UploadModeCases.ExpectSdkBodyAsync(s3, bucket, "signed", data, ct);
+                    }
+                }, ct);
             }));
 
             cases.Add(new TestCaseDescriptor(Suite, "BaselineS04ListBucketsCap", "S01 baseline, S04 flips: ListBuckets returns at most 1000 buckets and ignores max-buckets, with no continuation token", async ct =>
@@ -650,6 +668,25 @@ namespace Test.Shared.Suites
             {
                 Check.Equal(200, (int)get.StatusCode, "signed GetObject of " + target.AbsolutePath);
                 return await get.Content.ReadAsStringAsync(ct).ConfigureAwait(false);
+            }
+        }
+
+        private static async Task<HttpResponseMessage> ChunkedPutAsync(HttpClient http, string url, IDictionary<string, string>? headers, byte[] body, CancellationToken ct)
+        {
+            using (HttpRequestMessage request = new HttpRequestMessage(HttpMethod.Put, url))
+            {
+                // Sent with Transfer-Encoding: chunked and no Content-Length, as the JavaScript SDK sends a stream Body.
+                request.Content = new StreamContent(new MemoryStream(body, false));
+                request.Headers.TransferEncodingChunked = true;
+                if (headers != null)
+                {
+                    foreach (KeyValuePair<string, string> header in headers)
+                    {
+                        if (String.Equals(header.Key, "Host", StringComparison.OrdinalIgnoreCase)) request.Headers.Host = header.Value;
+                        else if (!request.Headers.TryAddWithoutValidation(header.Key, header.Value)) request.Content.Headers.TryAddWithoutValidation(header.Key, header.Value);
+                    }
+                }
+                return await http.SendAsync(request, ct).ConfigureAwait(false);
             }
         }
 

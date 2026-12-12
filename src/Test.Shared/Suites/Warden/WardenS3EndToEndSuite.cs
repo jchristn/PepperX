@@ -20,6 +20,7 @@ namespace Test.Shared.Suites.Warden
     using PepperX.Warden.Core.Security;
     using PepperX.Warden.Core.Services;
     using PepperX.Warden.Server;
+    using Test.Shared.ExternalClients;
     using Touchstone.Core;
 
     /// <summary>
@@ -48,7 +49,8 @@ namespace Test.Shared.Suites.Warden
                     new TestCaseDescriptor("WardenS3EndToEnd", "AwsSdkNamespace", "The same through Warden's own container namespace (W7): buckets are frontend containers", ct => AwsSdkAsync(true, ct)),
                     new TestCaseDescriptor("WardenS3EndToEnd", "ForwardedContentType", "A body-less request whose signed Content-Type an edge dropped authenticates from X-Forwarded-Content-Type, only from a trusted proxy", ct => ForwardedContentTypeAsync(ct)),
                     new TestCaseDescriptor("WardenS3EndToEnd", "BodylessContentLength", "A body-less ranged GET signed with content-length:0 (the AWS CRT client) authenticates when the edge forwarded no Content-Length", ct => BodylessContentLengthAsync(ct)),
-                    new TestCaseDescriptor("WardenS3EndToEnd", "UploadModes", "S05: over TLS, AWSSDK.S3 at its defaults and with payload signing off, and each STREAMING mode signed by hand, store byte-identical objects; a wrong decoded length is 400 IncompleteBody and SigV4a is refused", ct => UploadModesAsync(ct))
+                    new TestCaseDescriptor("WardenS3EndToEnd", "UploadModes", "S05: over TLS, AWSSDK.S3 at its defaults and with payload signing off, and each STREAMING mode signed by hand, store byte-identical objects; a wrong decoded length is 400 IncompleteBody and SigV4a is refused", ct => UploadModesAsync(ct)),
+                    new TestCaseDescriptor("WardenS3EndToEnd", "UploadModesSdks", "S05: over TLS, boto3 (tests/boto3/s3_trailers.py) and the AWS SDK for JavaScript v3 (tests/aws-sdk-js/s3_trailers.mjs) at their defaults send trailers and store byte-identical objects, single-part and multipart", ct => UploadModesSdksAsync(ct), skipReason: ExternalToolResolver.SkipReason(ExternalToolEnum.Python, ExternalToolEnum.Node, ExternalToolEnum.Npm))
                 });
         }
 
@@ -151,6 +153,61 @@ namespace Test.Shared.Suites.Warden
 
                         await s3.DeleteObjectAsync("modes", "sdk-unsigned", ct).ConfigureAwait(false);
                         await s3.DeleteBucketAsync("modes", ct).ConfigureAwait(false);
+                    }
+                }
+            }
+        }
+
+        private static async Task UploadModesSdksAsync(CancellationToken ct)
+        {
+            // boto3 and the JavaScript SDK send checksums in a header over plain HTTP and switch to aws-chunked bodies
+            // with trailers over HTTPS, so their trailer path is exercised here, through Warden's TLS listener.
+            ExternalTool node = ExternalToolResolver.Resolve(ExternalToolEnum.Node);
+            using (WardenTestCertificate cert = WardenTestCertificate.Current())
+            {
+                WardenHarnessOptions options = new WardenHarnessOptions();
+                options.NodeCount = 1;
+                options.Websockets = false;
+                options.McpHttp = false;
+                options.McpTcp = false;
+                options.Resp = false;
+                options.Configure = w =>
+                {
+                    w.DataPlane.S3.Ssl = true;
+                    w.DataPlane.S3.PemCertificateFile = cert.PemCertificateFile;
+                    w.DataPlane.S3.PemPrivateKeyFile = cert.PemPrivateKeyFile;
+                };
+
+                await using (WardenHarness h = await WardenHarness.StartAsync(options, ct).ConfigureAwait(false))
+                {
+                    string url = "https://127.0.0.1:" + h.Settings.DataPlane.S3.Port;
+                    Tenant tenant = await h.Tenants.CreateAsync(new Tenant { Name = "tenant-sdk-modes" }, ct).ConfigureAwait(false);
+                    CredentialSecret admin = await CredentialAsync(h, tenant.Id, "admin@sdk-modes.example", BuiltInRoles.TenantAdmin, ct).ConfigureAwait(false);
+
+                    {
+                        ExternalTool boto3 = await InteropPackages.Boto3Async(ct).ConfigureAwait(false);
+                        string script = ClientPins.RepositoryPath("tests", "boto3", "s3_trailers.py") ?? throw new InvalidOperationException("tests/boto3/s3_trailers.py not found");
+                        ExternalRunRequest request = new ExternalRunRequest("-I", script, "--endpoint", url, "--expect-trailer");
+                        request.Environment["PEPPERX_S3_ACCESS_KEY"] = admin.Credential.AccessKey;
+                        request.Environment["PEPPERX_S3_SECRET_KEY"] = admin.SecretKey;
+                        request.Environment["AWS_CA_BUNDLE"] = cert.PemCertificateFile;
+                        request.Timeout = TimeSpan.FromMinutes(5);
+                        ExternalRunResult result = await boto3.RunAsync(request, ct).ConfigureAwait(false);
+                        Check.Equal(0, result.ExitCode, "s3_trailers.py over TLS: " + result.Describe());
+                        Check.True(result.Output.Contains("STREAMING-UNSIGNED-PAYLOAD-TRAILER", StringComparison.Ordinal), "boto3 sent STREAMING-UNSIGNED-PAYLOAD-TRAILER: " + result.Output);
+                    }
+
+                    {
+                        string dir = await InteropPackages.AwsSdkJsAsync(ct).ConfigureAwait(false);
+                        ExternalRunRequest request = new ExternalRunRequest(Path.Combine(dir, "s3_trailers.mjs"), "--endpoint", url, "--expect-trailer");
+                        request.WorkDirectory = dir;
+                        request.Environment["PEPPERX_S3_ACCESS_KEY"] = admin.Credential.AccessKey;
+                        request.Environment["PEPPERX_S3_SECRET_KEY"] = admin.SecretKey;
+                        request.Environment["NODE_EXTRA_CA_CERTS"] = cert.PemCertificateFile;
+                        request.Timeout = TimeSpan.FromMinutes(5);
+                        ExternalRunResult result = await node.RunAsync(request, ct).ConfigureAwait(false);
+                        Check.Equal(0, result.ExitCode, "s3_trailers.mjs over TLS: " + result.Describe());
+                        Check.True(result.Output.Contains("STREAMING-UNSIGNED-PAYLOAD-TRAILER", StringComparison.Ordinal), "the JavaScript SDK sent STREAMING-UNSIGNED-PAYLOAD-TRAILER: " + result.Output);
                     }
                 }
             }

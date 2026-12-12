@@ -116,7 +116,8 @@ namespace Test.Shared.ExternalClients
         }
 
         /// <summary>
-        /// A directory holding <c>s3_conformance.mjs</c> with the AWS SDK for JavaScript v3 installed beside it, from
+        /// A directory holding the <c>tests/aws-sdk-js</c> scripts (<c>s3_conformance.mjs</c>, <c>s3_trailers.mjs</c>)
+        /// with the AWS SDK for JavaScript v3 installed beside it, from
         /// <c>tests/aws-sdk-js/package-lock.json</c> (S3_IMPROVEMENTS_PLAN.md S01.3).
         /// </summary>
         /// <param name="token">Cancellation token.</param>
@@ -134,7 +135,10 @@ namespace Test.Shared.ExternalClients
                 Directory.CreateDirectory(dir);
                 File.Copy(Path.Combine(source, "package.json"), Path.Combine(dir, "package.json"), true);
                 File.Copy(lockFile, Path.Combine(dir, "package-lock.json"), true);
-                File.Copy(Path.Combine(source, "s3_conformance.mjs"), Path.Combine(dir, "s3_conformance.mjs"), true);
+                foreach (string script in Directory.GetFiles(source, "*.mjs"))
+                {
+                    File.Copy(script, Path.Combine(dir, Path.GetFileName(script)), true);
+                }
                 if (!Directory.Exists(Path.Combine(dir, "node_modules", "@aws-sdk", "client-s3")))
                 {
                     ExternalTool npm = ExternalToolResolver.Resolve(ExternalToolEnum.Npm);

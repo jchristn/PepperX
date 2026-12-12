@@ -231,19 +231,13 @@ async function run() {
   });
 
   // A stream Body is sent as aws-chunked with a trailing CRC32 (x-amz-content-sha256
-  // STREAMING-UNSIGNED-PAYLOAD-TRAILER) inside an HTTP Transfer-Encoding: chunked body. The node peels one layer of
-  // chunk framing only, so an anonymous node stores the aws-chunked framing as the object's bytes, and an
-  // authenticated node drops the connection.
-  await gap("S05", "PutObject with a stream Body " + (authenticated ? "fails on an authenticated node" : "stores the aws-chunked framing as the object's bytes"), async () => {
-    const send = () => s3.send(new PutObjectCommand({ Bucket: bucket, Key: "stream.txt", Body: Readable.from([Buffer.from("abc")]), ContentLength: 3 }));
-    if (authenticated) {
-      truthy("the upload fails", (await errorOf(send)) !== null);
-    } else {
-      await send();
-      const got = await s3.send(new GetObjectCommand({ Bucket: bucket, Key: "stream.txt" }));
-      const stored = (await bytes(got.Body)).toString();
-      truthy("framing stored: " + JSON.stringify(stored), stored.startsWith("3\r\nabc\r\n0\r\nx-amz-checksum-crc32:"));
-    }
+  // STREAMING-UNSIGNED-PAYLOAD-TRAILER) inside an HTTP Transfer-Encoding: chunked body. The node removes both layers
+  // (S05), on an anonymous and an authenticated node alike.
+  await check("PutObject with a stream Body (aws-chunked with a CRC32 trailer inside HTTP chunking) stores exactly the payload", async () => {
+    const payload = Buffer.concat([Buffer.from("abc"), randomBytes(100000)]);
+    await s3.send(new PutObjectCommand({ Bucket: bucket, Key: "stream.bin", Body: Readable.from([payload.subarray(0, 3), payload.subarray(3)]), ContentLength: payload.length }));
+    const got = await s3.send(new GetObjectCommand({ Bucket: bucket, Key: "stream.bin" }));
+    eq("bytes", (await bytes(got.Body)).equals(payload), true);
   });
 
   await gap("S03", "DeleteObject of a missing key is 404 NoSuchKey", async () => {

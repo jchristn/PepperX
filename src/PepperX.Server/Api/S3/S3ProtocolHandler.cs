@@ -143,8 +143,9 @@ namespace PepperX.Server.Api.S3
             settings.EnableSignatureV2 = verify;
 
             // S05: S3Server 8.1.2 cannot check a STREAMING-UNSIGNED-PAYLOAD-TRAILER signature, so it is checked first,
-            // here, and a request that passes continues as anonymous (S3UnsignedTrailerAuthenticator).
-            if (verify) settings.PreRequestHandler = PreRequestAsync;
+            // here, and a request that passes continues as anonymous (S3UnsignedTrailerAuthenticator). The handler also
+            // keeps a Transfer-Encoding: chunked request's connection open for its error response (ConnectionBodyStream).
+            settings.PreRequestHandler = PreRequestAsync;
 
             _Server = new S3Server(settings);
 
@@ -245,6 +246,13 @@ namespace PepperX.Server.Api.S3
         /// </summary>
         private Task<bool> PreRequestAsync(S3Context ctx)
         {
+            // S3Server disposes Request.Data with the S3Context, before it sends a failed callback's error; for a chunked
+            // request that is the connection stream, so the client got no answer. Keep the connection out of reach.
+            if (HttpChunkedRequestStream.Applies(ctx.Http.Request) && ctx.Http.Request.Data != null && ctx.Http.Request.Data is not ConnectionBodyStream)
+            {
+                ctx.Http.Request.Data = new ConnectionBodyStream(ctx.Http.Request.Data);
+            }
+
             if (_UnsignedTrailer.Applies(ctx)) _UnsignedTrailer.Verify(ctx);
             return Task.FromResult(false);
         }
@@ -267,6 +275,8 @@ namespace PepperX.Server.Api.S3
         /// <c>x-amz-decoded-content-length</c> (<c>400 IncompleteBody</c> on a mismatch).</item>
         /// <item>Signature Version 4A streaming is refused with <c>501 NotImplemented</c>, any other <c>STREAMING-</c>
         /// value with <c>400 InvalidArgument</c>.</item>
+        /// <item>A body sent with HTTP <c>Transfer-Encoding: chunked</c> has that framing removed first
+        /// (<see cref="HttpChunkedRequestStream"/>), whatever its mode.</item>
         /// <item>A plain body is read from the request stream, except when S3Server verified a Signature Version 4
         /// request whose payload hash is in the signature (no <c>x-amz-content-sha256</c>, or a hex digest): it read the
         /// whole body to hash it and left the stream at its end, so the bytes it kept are used instead.</item>
@@ -305,6 +315,12 @@ namespace PepperX.Server.Api.S3
             {
                 byte[]? bytes = ctx.Http.Request.DataAsBytes;
                 payload = bytes != null ? new MemoryStream(bytes, false) : Stream.Null;
+            }
+            else if (HttpChunkedRequestStream.Applies(ctx.Http.Request))
+            {
+                // Transfer-Encoding: chunked (the AWS SDK for JavaScript v3 with a stream Body): Watson hands over the raw
+                // connection stream, so the HTTP chunk framing is removed here, before any aws-chunked decoding.
+                payload = new HttpChunkedRequestStream(ctx.Http.Request);
             }
             else
             {
