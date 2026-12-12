@@ -504,6 +504,82 @@ namespace Test.Shared.Suites
                             Check.True(gone[0].EventType == ObjectEventTypeEnum.Deleted, "del when nothing is left");
                         }
                     }),
+                    DbTest.StackCase("Versioning", "RetentionNewer", "Retention: NewerNoncurrentVersions keeps the newest N noncurrent versions", async (stack, ct) =>
+                    {
+                        string container = await NewContainerAsync(stack, ContainerVersioningStateEnum.Enabled, ct);
+                        List<string> ids = new List<string>();
+                        for (int i = 0; i < 5; i++) ids.Add((await WriteAsync(stack, container, "k", "v" + i, ct)).VersionId);
+                        await WriteAsync(stack, container, "other", "x", ct);
+                        await stack.Containers.SetRetentionAsync(container, new ContainerRetentionSettings { NewerNoncurrentVersions = 2 }, ct);
+                        VersionRetentionService retention = new VersionRetentionService(stack.Db, stack.Deletes, stack.Settings);
+                        Check.Equal(2L, await retention.RunContainerAsync((await RowAsync(stack, container, ct)).Id, ct), "two noncurrent versions removed");
+                        Check.Equal(0L, await retention.RunContainerAsync((await RowAsync(stack, container, ct)).Id, ct), "a second pass removes nothing");
+                        Check.True(await ReadVersionAsync(stack, container, "k", ids[0], ct) == null, "v0 removed");
+                        Check.True(await ReadVersionAsync(stack, container, "k", ids[1], ct) == null, "v1 removed");
+                        Check.Equal("v2", await ReadVersionAsync(stack, container, "k", ids[2], ct), "v2 kept");
+                        Check.Equal("v3", await ReadVersionAsync(stack, container, "k", ids[3], ct), "v3 kept");
+                        Check.Equal("v4", await ReadCurrentAsync(stack, container, "k", ct), "current kept");
+                        Container row = await RowAsync(stack, container, ct);
+                        Check.Equal(2L, row.NoncurrentVersionCount, "two noncurrent left");
+                        Check.Equal(4L, row.NoncurrentBytes, "noncurrent bytes");
+                        Check.Equal(2L, row.ObjectCount, "current objects untouched");
+                    }),
+                    DbTest.StackCase("Versioning", "RetentionDays", "Retention: expiration days from noncurrent time; both rules must agree", async (stack, ct) =>
+                    {
+                        string container = await NewContainerAsync(stack, ContainerVersioningStateEnum.Enabled, ct);
+                        List<string> ids = new List<string>();
+                        for (int i = 0; i < 4; i++) ids.Add((await WriteAsync(stack, container, "k", "v" + i, ct)).VersionId);
+                        DateTime now = DateTime.UtcNow;
+                        DateTime clock = now;
+                        VersionRetentionService retention = new VersionRetentionService(stack.Db, stack.Deletes, stack.Settings, null, () => clock);
+
+                        await stack.Containers.SetRetentionAsync(container, new ContainerRetentionSettings { NoncurrentVersionExpirationDays = 1, NewerNoncurrentVersions = 1 }, ct);
+                        Check.Equal(0L, await retention.RunContainerAsync((await RowAsync(stack, container, ct)).Id, ct), "nothing is a day old yet");
+                        clock = now.AddDays(2);
+                        Check.Equal(2L, await retention.RunContainerAsync((await RowAsync(stack, container, ct)).Id, ct), "old and beyond the newest one: two removed");
+                        Check.Equal("v2", await ReadVersionAsync(stack, container, "k", ids[2], ct), "newest noncurrent kept");
+
+                        await stack.Containers.SetRetentionAsync(container, new ContainerRetentionSettings { NoncurrentVersionExpirationDays = 3 }, ct);
+                        Check.Equal(0L, await retention.RunContainerAsync((await RowAsync(stack, container, ct)).Id, ct), "not three days old");
+                        clock = now.AddDays(4);
+                        Check.Equal(1L, await retention.RunContainerAsync((await RowAsync(stack, container, ct)).Id, ct), "days alone remove the last noncurrent version");
+                        Container row = await RowAsync(stack, container, ct);
+                        Check.Equal(0L, row.NoncurrentVersionCount, "no noncurrent left");
+                        Check.Equal("v3", await ReadCurrentAsync(stack, container, "k", ct), "current kept");
+                    }),
+                    DbTest.StackCase("Versioning", "RetentionMarkers", "Retention: ExpiredObjectDeleteMarkerCleanup removes markers that are the only version", async (stack, ct) =>
+                    {
+                        string container = await NewContainerAsync(stack, ContainerVersioningStateEnum.Enabled, ct);
+                        ObjectWriteResponse a = await WriteAsync(stack, container, "a", "one", ct);
+                        await stack.Deletes.DeleteWithResultAsync(container, "a", ct);
+                        await WriteAsync(stack, container, "b", "one", ct);
+                        await stack.Deletes.DeleteWithResultAsync(container, "b", ct);
+                        await stack.Deletes.DeleteWithResultAsync(container, "never", ct);
+                        await stack.Deletes.DeleteVersionAsync(container, "a", a.VersionId, ct);
+                        Check.Equal(3L, (await RowAsync(stack, container, ct)).DeleteMarkerCount, "three markers");
+
+                        await stack.Containers.SetRetentionAsync(container, new ContainerRetentionSettings { ExpiredObjectDeleteMarkerCleanup = true }, ct);
+                        VersionRetentionService retention = new VersionRetentionService(stack.Db, stack.Deletes, stack.Settings);
+                        Check.Equal(2L, await retention.RunContainerAsync((await RowAsync(stack, container, ct)).Id, ct), "the markers of a and never go");
+                        Container row = await RowAsync(stack, container, ct);
+                        Check.Equal(1L, row.DeleteMarkerCount, "b keeps its marker (it has a noncurrent version)");
+                        Check.Equal(1L, row.NoncurrentVersionCount, "b's version kept");
+                        ObjectVersionEnumerationResult list = await stack.Db.Extents.EnumerateVersionsAsync(row.Id, new ObjectVersionEnumerationQuery(), ct);
+                        Check.Equal(2, list.Versions.Count, "only b's marker and version remain");
+                    }),
+                    DbTest.StackCase("Versioning", "RetentionPass", "Retention: concurrent passes (leader-elected in Durable mode) apply every container's settings once", async (stack, ct) =>
+                    {
+                        string container = await NewContainerAsync(stack, ContainerVersioningStateEnum.Enabled, ct);
+                        for (int i = 0; i < 4; i++) await WriteAsync(stack, container, "k", "v" + i, ct);
+                        await stack.Containers.SetRetentionAsync(container, new ContainerRetentionSettings { NewerNoncurrentVersions = 1 }, ct);
+                        VersionRetentionService first = new VersionRetentionService(stack.Db, stack.Deletes, stack.Settings);
+                        VersionRetentionService second = new VersionRetentionService(stack.Db, stack.Deletes, stack.Settings);
+                        await Task.WhenAll(first.RunOnceAsync(ct), second.RunOnceAsync(ct));
+                        await first.RunOnceAsync(ct);
+                        Container row = await RowAsync(stack, container, ct);
+                        Check.Equal(1L, row.NoncurrentVersionCount, "one noncurrent version kept");
+                        Check.Equal("v3", await ReadCurrentAsync(stack, container, "k", ct), "current kept");
+                    }),
                     MemoryOnly(target, "EvictionOrder", "Memory: noncurrent versions are evicted oldest first, before current keys", async (stack, ct) =>
                     {
                         MemoryStore store = stack.MemoryStore!;

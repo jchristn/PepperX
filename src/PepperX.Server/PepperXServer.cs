@@ -244,6 +244,7 @@ namespace PepperX.Server
         private JanitorService? _Janitor;
         private StructuredSnapshotWriter? _Snapshots;
         private ExpirySweeperService? _Sweeper;
+        private VersionRetentionService? _Retention;
         private ObjectEventBus? _Events;
         private RequestHistoryCaptureService? _Capture;
         private ForwardedClientResolver _RestForwarded = ForwardedClientResolver.None;
@@ -341,6 +342,10 @@ namespace PepperX.Server
 
             _Janitor = new JanitorService(_Db, _Storage, deletes, _Settings, _Logging);
             _Janitor.Start();
+
+            // Object version retention (V4) runs in both modes; in Durable mode one node runs each pass.
+            _Retention = new VersionRetentionService(_Db, deletes, _Settings, _Logging);
+            _Retention.Start();
 
             if (_MemoryStore != null)
             {
@@ -513,6 +518,7 @@ namespace PepperX.Server
             }
 
             _Sweeper?.Dispose();
+            _Retention?.Dispose();
             _Janitor?.Dispose();
             TelemetryMonitor?.Dispose();
             UnregisterTelemetry();

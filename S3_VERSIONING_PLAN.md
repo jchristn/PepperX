@@ -43,7 +43,7 @@ analytics, tests, docs, the CHANGELOG, and Postman, or the item's Log says why a
 | V1 | Durable engine (PostgreSQL) | V0 | Done |
 | V2 | Memory engine | V0 | Done |
 | V3 | Delete paths: markers everywhere | V1, V2 | Done |
-| V4 | Retention: noncurrent expiry and marker cleanup | V1, V2 | Not started |
+| V4 | Retention: noncurrent expiry and marker cleanup | V1, V2 | Done |
 | V5 | Backups, restore, rehydrate | V1 | Not started |
 | V6 | S3: versioning configuration and version-aware object operations | V0 | Done (engine cases wait on V1 to V5, see Log) |
 | V7 | S3: `ListObjectVersions` | V0 | Done (versioned cases wait on V1 to V3) |
@@ -336,19 +336,26 @@ Log:
 
 ### V4. Retention: noncurrent expiry and marker cleanup
 
-Status: Not started · Depends on: V1, V2 · Decision: D4
+Status: Done · Depends on: V1, V2 · Decision: D4
 
-- [ ] V4.1 `VersionRetentionService` (hosted like `ExpirySweeperService`, leader-elected in Durable mode): permanently
+- [x] V4.1 `VersionRetentionService` (hosted like `ExpirySweeperService`, leader-elected in Durable mode): permanently
       deletes noncurrent versions older than `NoncurrentVersionExpirationDays` (measured from when they became
       noncurrent, as Amazon S3 does) beyond the newest `NewerNoncurrentVersions`, and, with
       `ExpiredObjectDeleteMarkerCleanup`, markers that are the only remaining version of their key.
-- [ ] V4.2 Becoming noncurrent records `noncurrent_since_utc` (migration column in V1, field in V2).
-- [ ] V4.3 Batching, metrics (V12), and a debug log line per sweep.
-- [ ] V4.4 Tests with a controllable clock.
+- [x] V4.2 Becoming noncurrent records `noncurrent_since_utc` (migration column in V1, field in V2).
+- [x] V4.3 Batching, metrics (V12), and a debug log line per sweep.
+- [x] V4.4 Tests with a controllable clock.
 
 Acceptance criteria: with retention set, noncurrent storage stays bounded under a sustained overwrite workload.
 
 Log:
+
+- Done. `PepperX.Core.Services.VersionRetentionService`, started by PepperXServer next to the janitor in both modes (the Durable expiry sweeper only runs in Durable mode, retention must also run in Memory mode), every `Storage.VersionRetentionSweepIntervalSeconds`.
+- Leader election (Durable): each pass takes a session advisory lock (`pg_try_advisory_lock`) on a dedicated connection; a node that does not get it skips the pass. The claims themselves use `FOR UPDATE SKIP LOCKED`, so `RunContainerAsync` (one container, no election) is safe alongside a pass. Memory mode has one node and no election.
+- A pass reads `ReadAllStatisticsAsync`, skips containers with no noncurrent versions and no markers, and applies each container's settings: `ClaimNoncurrentForRetentionAsync` (cutoff = clock minus `NoncurrentVersionExpirationDays`, measured from `noncurrent_since_utc`; `NewerNoncurrentVersions` keeps the newest N per key; both must agree when both are set), then `ClaimOrphanDeleteMarkersAsync` when `ExpiredObjectDeleteMarkerCleanup` is on. Claimed versions go to Deleting and their files are reclaimed through `ObjectDeleteService.TryFinishTombstonedAsync` (a leased version is left to the janitor).
+- Batches of 500 (BatchSize), at most 100 batches per container per pass; `PepperXTelemetry.RecordVersioning(VersionRemovedByRetention, n, state)` per batch; one debug log line per pass.
+- V4.2: `noncurrent_since_utc` is set by the engines when a version becomes noncurrent (V1 SQL `now()`, V2 store clock).
+- Tests (both modes): RetentionNewer, RetentionDays (controllable clock passed to the service constructor), RetentionMarkers, RetentionPass (two services running concurrently).
 
 ### V5. Backups, restore, rehydrate
 
