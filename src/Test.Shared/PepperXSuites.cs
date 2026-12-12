@@ -142,6 +142,8 @@ namespace Test.Shared
                     TestTarget.Retarget(McpProtocolSuite.Build(), TestTargetEnum.Memory),
                     VersioningProtocolSuite.Build(),
                     TestTarget.Retarget(VersioningProtocolSuite.Build(), TestTargetEnum.Memory, VersioningProtocolSuite.MemorySkips),
+                    VersioningStructuredReadSuite.Build(),
+                    TestTarget.Retarget(VersioningStructuredReadSuite.Build(), TestTargetEnum.Memory, VersioningStructuredReadSuite.MemorySkips),
                     CommandInterfaceSuite.Build(),
                     TestTarget.Retarget(CommandInterfaceSuite.Build(), TestTargetEnum.Memory),
                     StructuredValueRestSuite.Build(),
