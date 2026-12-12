@@ -1141,8 +1141,12 @@ Log:
 
 Status: Not started
 
-- [ ] V27.1 Full suite on Durable and Memory; contract suite against a versioned container with `StrictVersionChecks`.
+- [x] V27.1 Full suite on Durable and Memory; contract suite against a versioned container with `StrictVersionChecks`.
 - [ ] V27.2 Merge to `main`, push, `./build-all.sh v0.3.0`, update the local Warden stack, verify.
+
+Log:
+
+- 2026-12-11: V23 to V26 merged into `feature/versioning`. Full `Test.Automated` run on a private PostgreSQL (16 GB tmpfs, port 5499): 6901 cases, 6842 passed, 0 failed, 59 skipped.
 
 ## Appendix: REST contract
 
