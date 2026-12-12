@@ -134,6 +134,7 @@ _STATUS_TYPES: dict[int, ApiError] = {
     404: ApiError.NOT_FOUND,
     405: ApiError.METHOD_NOT_ALLOWED,
     409: ApiError.CONFLICT,
+    412: ApiError.PRECONDITION_FAILED,
     413: ApiError.TOO_LARGE,
     429: ApiError.TOO_MANY_REQUESTS,
     501: ApiError.NOT_IMPLEMENTED,

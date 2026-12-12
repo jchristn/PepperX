@@ -124,15 +124,37 @@ namespace PepperX.Server.Api
         /// <exception cref="PepperXException">The version is structured and the node has no data-type engine (501).</exception>
         public static async Task<StructuredValueRead?> ReadStructuredAsync(ObjectReadService reads, DataTypeService? dataTypes, string container, string key, string versionId, long offset, long? count, CommandSourceEnum source, CancellationToken token)
         {
+            (StructuredValueRead? value, ObjectMetadata _) = await ReadStructuredWithMetadataAsync(reads, dataTypes, container, key, versionId, offset, count, source, token).ConfigureAwait(false);
+            return value;
+        }
+
+        /// <summary>
+        /// <see cref="ReadStructuredAsync"/>, also returning the version's metadata (its <c>CreatedUtc</c> is the
+        /// <c>Last-Modified</c> a conditional read compares, S12.5).
+        /// </summary>
+        /// <param name="reads">Read service.</param>
+        /// <param name="dataTypes">Data-type service, or null on a node without structured values.</param>
+        /// <param name="container">Container name.</param>
+        /// <param name="key">Object key.</param>
+        /// <param name="versionId">Version ID.</param>
+        /// <param name="offset">Members to skip.</param>
+        /// <param name="count">Members to return, or null.</param>
+        /// <param name="source">Calling protocol.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>The structured read (null for a string version) and the version's metadata.</returns>
+        /// <exception cref="VersionNotReadableException">The version does not exist or is a delete marker.</exception>
+        /// <exception cref="PepperXException">The version is structured and the node has no data-type engine (501).</exception>
+        public static async Task<(StructuredValueRead? Value, ObjectMetadata Metadata)> ReadStructuredWithMetadataAsync(ObjectReadService reads, DataTypeService? dataTypes, string container, string key, string versionId, long offset, long? count, CommandSourceEnum source, CancellationToken token)
+        {
             if (reads == null) throw new ArgumentNullException(nameof(reads));
             ObjectMetadata metadata = await MetadataAsync(reads, container, key, versionId, token).ConfigureAwait(false);
             if (metadata.IsDeleteMarker) throw VersionNotReadableException.Marker(key, versionId);
-            if (metadata.ValueType == ValueTypeEnum.String) return null;
+            if (metadata.ValueType == ValueTypeEnum.String) return (null, metadata);
             if (dataTypes == null) throw new PepperXException(ApiErrorEnum.NotImplemented, 501, "Structured values are not available on this node.");
             StructuredValueRead? value = await dataTypes.ReadValueVersionAsync(container, key, versionId, offset, count, source, token).ConfigureAwait(false);
             if (value == null) throw VersionNotReadableException.Unknown(key, versionId);
-            if (value.Body == null) return null;
-            return value;
+            if (value.Body == null) return (null, metadata);
+            return (value, metadata);
         }
 
         /// <summary>

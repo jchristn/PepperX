@@ -12,6 +12,7 @@ namespace PepperX.Server.Api.Rest
     using PepperX.Core.Models;
     using PepperX.Core.Requests;
     using PepperX.Core.Responses;
+    using PepperX.Core.S3;
     using PepperX.Core.Services;
     using WatsonWebserver;
     using WatsonWebserver.Core;
@@ -30,6 +31,11 @@ namespace PepperX.Server.Api.Rest
         // M24.6: the key of an object route, in either form.
         private const string KeyParameterText = "Object key, percent-decoded to octets (%FF is the byte 0xFF). Give key or keyBase64. The empty key is refused with 400 (\"The empty key is reachable only over RESP and the command interface.\")";
         private const string VersionIdParameterText = "Version ID from a listing or a write, or null for the null version (the version an unversioned or suspended container writes). Omit for the current version";
+        // S12.5: the conditional read headers, as S3 GetObject and HeadObject evaluate them.
+        private const string IfMatchText = "Entity tags (quoted or not, comma-separated, or *). When none matches the object's ETag, 412 PreconditionFailed. When present, If-Unmodified-Since is not evaluated";
+        private const string IfNoneMatchText = "Entity tags (quoted, weak, comma-separated, or *). When one matches the object's ETag, 304 Not Modified. When present, If-Modified-Since is not evaluated";
+        private const string IfModifiedSinceText = "HTTP date. When the object was not modified after it (whole seconds), 304 Not Modified. An invalid date is ignored";
+        private const string IfUnmodifiedSinceText = "HTTP date. When the object was modified after it (whole seconds), 412 PreconditionFailed. An invalid date is ignored";
         private const string KeyBase64ParameterText = "Object key bytes in base64 (standard or URL-safe alphabet, padding optional), for a key that is not valid UTF-8. With key as well, both must name the same bytes, otherwise 400. Invalid base64 and the empty value are 400";
 
         private readonly ObjectWriteService _Writes;
@@ -77,7 +83,7 @@ namespace PepperX.Server.Api.Rest
             if (server == null) throw new ArgumentNullException(nameof(server));
 
             server.Put("/v1.0/containers/{container}/object", RawWriteAsync, openApi => openApi
-                .WithTags("Objects", "Data Types").WithDescription("Write an object with the payload as the request body. Metadata via x-pepperx-* headers. Expiry via x-pepperx-ttl-seconds (whole seconds), x-pepperx-expires-utc (ISO 8601), or x-pepperx-no-expiry: true; with none, the container's default TTL applies. With Content-Type: application/vnd.pepperx.value+json the body is a value envelope (the JSON a read of a hash, list, set, sorted set, or stream returns) and the key becomes that structured value, replacing any value of any type; an envelope with no members deletes the key (200, Deleted: true). The envelope is capped by Storage.MaxStructuredWriteBytes (413). Any other content type, including application/json, stores the body as a string. The response carries x-pepperx-version-id, the version the write created (null for a null version). A string also stores Content-Disposition, Content-Encoding, Content-Language, Cache-Control, and Expires (returned on reads as sent; the bytes are stored as sent, never decoded) and user metadata from x-pepperx-user-<name> headers (the S3 x-amz-meta-<name> entries; names lowercase, the pepperx- prefix reserved, at most Storage.MaxUserMetadataBytes bytes of names and values, 413 TooLarge over it). A structured value refuses them (400 BadRequest).")
+                .WithTags("Objects", "Data Types").WithDescription("Write an object with the payload as the request body. Metadata via x-pepperx-* headers. Expiry via x-pepperx-ttl-seconds (whole seconds), x-pepperx-expires-utc (ISO 8601), or x-pepperx-no-expiry: true; with none, the container's default TTL applies. With Content-Type: application/vnd.pepperx.value+json the body is a value envelope (the JSON a read of a hash, list, set, sorted set, or stream returns) and the key becomes that structured value, replacing any value of any type; an envelope with no members deletes the key (200, Deleted: true). The envelope is capped by Storage.MaxStructuredWriteBytes (413). Any other content type, including application/json, stores the body as a string. The response carries x-pepperx-version-id, the version the write created (null for a null version). A string also stores Content-Disposition, Content-Encoding, Content-Language, Cache-Control, and Expires (returned on reads as sent; the bytes are stored as sent, never decoded) and user metadata from x-pepperx-user-<name> headers (the S3 x-amz-meta-<name> entries; names lowercase, the pepperx- prefix reserved, at most Storage.MaxUserMetadataBytes bytes of names and values, 413 TooLarge over it). A structured value refuses them (400 BadRequest). A string write also stores a full-object CRC64NVME checksum of its bytes (ChecksumAlgorithm, ChecksumValue, ChecksumType in metadata), as an S3 PutObject does; S3.DefaultChecksumAlgorithm None turns it off.")
                 .WithParameter(OpenApiParameterMetadata.Path("container", "Container name"))
                 .WithParameter(OpenApiParameterMetadata.Query("key", KeyParameterText, false))
                 .WithParameter(OpenApiParameterMetadata.Query("keyBase64", KeyBase64ParameterText, false))
@@ -100,7 +106,7 @@ namespace PepperX.Server.Api.Rest
                 .WithResponse(507, DataTypeOpenApi.Error("Memory mode: the memory limit is reached and nothing can be evicted (InsufficientStorage)")));
 
             server.Post<WriteObjectRequest>("/v1.0/containers/{container}/object", EnvelopeWriteAsync, openApi => openApi
-                .WithTags("Objects", "Data Types").WithDescription("Write an object using a JSON request with a base64 payload and metadata. Optional TtlSeconds, ExpiresUtc, or NoExpiry set the expiry; with none, the container's default TTL applies. For a structured value, send Value (the whole value envelope, or with ValueType only the envelope's inner Value) instead of DataBase64; ContentType application/vnd.pepperx.value+json with DataBase64 holding the envelope also works. The response carries VersionId and the x-pepperx-version-id header. A string also takes UserMetadata, ContentDisposition, ContentEncoding, ContentLanguage, CacheControl, and ExpiresHeader (the Expires header returned on reads, not the object's expiry); a structured value refuses them (400 BadRequest).")
+                .WithTags("Objects", "Data Types").WithDescription("Write an object using a JSON request with a base64 payload and metadata. Optional TtlSeconds, ExpiresUtc, or NoExpiry set the expiry; with none, the container's default TTL applies. For a structured value, send Value (the whole value envelope, or with ValueType only the envelope's inner Value) instead of DataBase64; ContentType application/vnd.pepperx.value+json with DataBase64 holding the envelope also works. The response carries VersionId and the x-pepperx-version-id header. A string also takes UserMetadata, ContentDisposition, ContentEncoding, ContentLanguage, CacheControl, and ExpiresHeader (the Expires header returned on reads, not the object's expiry); a structured value refuses them (400 BadRequest). A string write stores a full-object CRC64NVME checksum of its bytes, as an S3 PutObject does (S3.DefaultChecksumAlgorithm None turns it off).")
                 .WithParameter(OpenApiParameterMetadata.Path("container", "Container name"))
                 .WithParameter(OpenApiParameterMetadata.Query("key", KeyParameterText, false))
                 .WithParameter(OpenApiParameterMetadata.Query("keyBase64", KeyBase64ParameterText, false))
@@ -111,29 +117,41 @@ namespace PepperX.Server.Api.Rest
                 .WithResponse(413, DataTypeOpenApi.Error("Payload or envelope too large, or user metadata over Storage.MaxUserMetadataBytes (TooLarge)")));
 
             server.Get("/v1.0/containers/{container}/object", ReadAsync, openApi => openApi
-                .WithTags("Objects", "Data Types").WithDescription("Read an object. A string returns its bytes. A structured value (hash, list, set, sorted set, stream) returns its JSON value envelope with Content-Type application/vnd.pepperx.value+json, members in deterministic order, paged by offset and count, and truncated at Storage.MaxRenderMembers (Truncated: true; Count is always the total). Content-Length and ETag describe the JSON body, and the Range header applies to it. x-pepperx-value-type, x-pepperx-version, x-pepperx-version-id, and (for structured values) x-pepperx-member-count are returned on every read. A string also returns its stored Content-Disposition, Content-Encoding, Content-Language, Cache-Control, and Expires, and its user metadata as x-pepperx-user-<name> (those of the version read). With versionId, the read returns that version (a noncurrent one too; a structured version returns its envelope exactly as above); a delete marker's version ID is 405 with x-pepperx-delete-marker: true.")
+                .WithTags("Objects", "Data Types").WithDescription("Read an object. A string returns its bytes. A structured value (hash, list, set, sorted set, stream) returns its JSON value envelope with Content-Type application/vnd.pepperx.value+json, members in deterministic order, paged by offset and count, and truncated at Storage.MaxRenderMembers (Truncated: true; Count is always the total). Content-Length and ETag describe the JSON body, and the Range header applies to it. x-pepperx-value-type, x-pepperx-version, x-pepperx-version-id, and (for structured values) x-pepperx-member-count are returned on every read. A string also returns its stored Content-Disposition, Content-Encoding, Content-Language, Cache-Control, and Expires, and its user metadata as x-pepperx-user-<name> (those of the version read). With versionId, the read returns that version (a noncurrent one too; a structured version returns its envelope exactly as above); a delete marker's version ID is 405 with x-pepperx-delete-marker: true. Every read sends ETag (the value S3 reports: the stored S3 ETag of a multipart object, else the content MD5; for a structured value the MD5 of the JSON body) and Last-Modified (the time of the last write). If-Match, If-None-Match, If-Modified-Since, and If-Unmodified-Since are evaluated as S3 GetObject evaluates them, before any body is sent and before a Range: 304 Not Modified with ETag and Last-Modified and no body, or 412 PreconditionFailed.")
                 .WithParameter(OpenApiParameterMetadata.Path("container", "Container name"))
                 .WithParameter(OpenApiParameterMetadata.Query("key", KeyParameterText, false))
                 .WithParameter(OpenApiParameterMetadata.Query("keyBase64", KeyBase64ParameterText, false))
                 .WithParameter(OpenApiParameterMetadata.Query("versionId", VersionIdParameterText, false))
                 .WithParameter(OpenApiParameterMetadata.Query("offset", "Structured values: members to skip (zero or greater). Ignored for strings.", false))
                 .WithParameter(OpenApiParameterMetadata.Query("count", "Structured values: members to return (zero or greater). Ignored for strings.", false))
+                .WithParameter(OpenApiParameterMetadata.Header("If-Match", IfMatchText, false))
+                .WithParameter(OpenApiParameterMetadata.Header("If-None-Match", IfNoneMatchText, false))
+                .WithParameter(OpenApiParameterMetadata.Header("If-Modified-Since", IfModifiedSinceText, false))
+                .WithParameter(OpenApiParameterMetadata.Header("If-Unmodified-Since", IfUnmodifiedSinceText, false))
                 .WithResponse(200, DataTypeOpenApi.ObjectReadResponse())
                 .WithResponse(206, OpenApiResponseMetadata.Binary("Partial content for a Range request"))
+                .WithResponse(304, OpenApiResponseMetadata.Create("Not Modified: If-None-Match matched or the object was not modified since If-Modified-Since. ETag and Last-Modified, no body"))
                 .WithResponse(400, DataTypeOpenApi.Error("Invalid offset, count, or versionId, or a bad key (missing, key and keyBase64 naming different keys, invalid base64, or the empty key)"))
                 .WithResponse(404, DataTypeOpenApi.Error("Object not found (NotFound), or the key has no version with that versionId (NoSuchVersion)"))
-                .WithResponse(405, DataTypeOpenApi.Error("versionId names a delete marker, which has no content (MethodNotAllowed); x-pepperx-delete-marker: true")));
+                .WithResponse(405, DataTypeOpenApi.Error("versionId names a delete marker, which has no content (MethodNotAllowed); x-pepperx-delete-marker: true"))
+                .WithResponse(412, DataTypeOpenApi.Error("If-Match did not match, or the object was modified since If-Unmodified-Since (PreconditionFailed; the message names the header)")));
 
             server.Head("/v1.0/containers/{container}/object", HeadAsync, openApi => openApi
-                .WithTags("Objects", "Data Types").WithDescription("Check object existence and return metadata headers, including x-pepperx-value-type, x-pepperx-version, x-pepperx-version-id, (for structured values) x-pepperx-member-count, and for a string its stored content headers and x-pepperx-user-<name> user metadata, as GET returns them. With versionId, the headers of that version; a delete marker's version ID is 405 with x-pepperx-delete-marker: true.")
+                .WithTags("Objects", "Data Types").WithDescription("Check object existence and return metadata headers, including x-pepperx-value-type, x-pepperx-version, x-pepperx-version-id, (for structured values) x-pepperx-member-count, and for a string its stored content headers and x-pepperx-user-<name> user metadata, as GET returns them, and ETag and Last-Modified. With versionId, the headers of that version; a delete marker's version ID is 405 with x-pepperx-delete-marker: true. The conditional headers are evaluated as on GET: 304 with ETag and Last-Modified, or 412 with no body.")
                 .WithParameter(OpenApiParameterMetadata.Path("container", "Container name"))
                 .WithParameter(OpenApiParameterMetadata.Query("key", KeyParameterText, false))
                 .WithParameter(OpenApiParameterMetadata.Query("keyBase64", KeyBase64ParameterText, false))
                 .WithParameter(OpenApiParameterMetadata.Query("versionId", VersionIdParameterText, false))
+                .WithParameter(OpenApiParameterMetadata.Header("If-Match", IfMatchText, false))
+                .WithParameter(OpenApiParameterMetadata.Header("If-None-Match", IfNoneMatchText, false))
+                .WithParameter(OpenApiParameterMetadata.Header("If-Modified-Since", IfModifiedSinceText, false))
+                .WithParameter(OpenApiParameterMetadata.Header("If-Unmodified-Since", IfUnmodifiedSinceText, false))
                 .WithResponse(400, OpenApiResponseMetadata.Create("A bad key: missing, key and keyBase64 naming different keys, invalid base64, or the empty key; or an invalid versionId (BadRequest)"))
                 .WithResponse(200, OpenApiResponseMetadata.Create("Exists"))
+                .WithResponse(304, OpenApiResponseMetadata.Create("Not Modified (If-None-Match or If-Modified-Since); ETag and Last-Modified"))
                 .WithResponse(404, OpenApiResponseMetadata.Create("Object not found, or no version with that versionId"))
-                .WithResponse(405, OpenApiResponseMetadata.Create("versionId names a delete marker; x-pepperx-delete-marker: true")));
+                .WithResponse(405, OpenApiResponseMetadata.Create("versionId names a delete marker; x-pepperx-delete-marker: true"))
+                .WithResponse(412, OpenApiResponseMetadata.Create("If-Match or If-Unmodified-Since did not hold (PreconditionFailed); no body")));
 
             server.Get("/v1.0/containers/{container}/object/metadata", ReadMetadataAsync, openApi => openApi
                 .WithTags("Objects", "Data Types").WithDescription("Read an object's full metadata, including labels, tags, the metadata object, ValueType, Version, MemberCount, MemberBytes, EncodingHint, VersionId, IsLatest, and IsDeleteMarker, and when set UserMetadata, ContentDisposition, ContentEncoding, ContentLanguage, CacheControl, ExpiresHeader, ChecksumAlgorithm, ChecksumValue, ChecksumType, and PartCount (each omitted when unset; each version has its own). With versionId, the metadata of that version; a delete marker's version ID answers 200 with IsDeleteMarker true (and x-pepperx-delete-marker: true).")
@@ -278,13 +296,14 @@ namespace PepperX.Server.Api.Rest
                     byte[] decoded = request.Http.Request.DataAsBytes ?? Array.Empty<byte>();
                     using (MemoryStream buffered = new MemoryStream(decoded, false))
                     {
-                        response = await _Writes.WriteAsync(container, key, buffered, contentType, labels, tags, metadataObject, noOverwrite, request.CancellationToken, null, expiry, attributes).ConfigureAwait(false);
+                        response = await _Writes.WriteAsync(container, key, buffered, contentType, labels, tags, metadataObject, noOverwrite, request.CancellationToken, null, expiry, attributes, null, _Writes.DefaultChecksum()).ConfigureAwait(false);
                     }
                 }
                 else
                 {
                     Stream payload = request.Http.Request.Data ?? Stream.Null;
-                    response = await _Writes.WriteAsync(container, key, payload, contentType, labels, tags, metadataObject, noOverwrite, request.CancellationToken, null, expiry, attributes).ConfigureAwait(false);
+                    // S10.6: a REST write computes and stores the default full-object checksum, as an S3 PutObject does.
+                    response = await _Writes.WriteAsync(container, key, payload, contentType, labels, tags, metadataObject, noOverwrite, request.CancellationToken, null, expiry, attributes, null, _Writes.DefaultChecksum()).ConfigureAwait(false);
                 }
 
                 request.Http.Response.StatusCode = 201;
@@ -323,7 +342,7 @@ namespace PepperX.Server.Api.Rest
 
                 using (MemoryStream ms = new MemoryStream(data))
                 {
-                    ObjectWriteResponse response = await _Writes.WriteAsync(container, key, ms, body.ContentType, body.Labels, body.Tags, body.Object, body.NoOverwrite, request.CancellationToken, null, expiry, attributes).ConfigureAwait(false);
+                    ObjectWriteResponse response = await _Writes.WriteAsync(container, key, ms, body.ContentType, body.Labels, body.Tags, body.Object, body.NoOverwrite, request.CancellationToken, null, expiry, attributes, null, _Writes.DefaultChecksum()).ConfigureAwait(false);
                     request.Http.Response.StatusCode = 201;
                     AddVersionHeader(request, response.VersionId);
                     return response;
@@ -341,15 +360,17 @@ namespace PepperX.Server.Api.Rest
                 long memberOffset = MemberQuery(request, "offset") ?? 0;
                 long? memberCount = MemberQuery(request, "count");
                 string? versionId = RouteHelpers.VersionId(request);
+                // S12.5: the conditional headers, evaluated as S3 GetObject evaluates them, before any body is sent.
+                S3Preconditions conditions = S3Preconditions.FromHeaders(request.Http.Request.Headers);
 
                 if (versionId != null)
                 {
                     // A structured version (D10, V25): its envelope, exactly as a read of the current value sends it.
-                    StructuredValueRead? version = await ObjectVersions.ReadStructuredAsync(_Reads, _DataTypes, container, key, versionId, memberOffset, memberCount, CommandSourceEnum.Rest, request.CancellationToken).ConfigureAwait(false);
+                    (StructuredValueRead? version, ObjectMetadata versionMetadata) = await ObjectVersions.ReadStructuredWithMetadataAsync(_Reads, _DataTypes, container, key, versionId, memberOffset, memberCount, CommandSourceEnum.Rest, request.CancellationToken).ConfigureAwait(false);
                     if (version != null)
                     {
                         AddVersionHeader(request, version.VersionId);
-                        return await SendEnvelopeAsync(request, version, offset, count).ConfigureAwait(false);
+                        return await SendEnvelopeAsync(request, version, offset, count, versionMetadata.CreatedUtc, conditions).ConfigureAwait(false);
                     }
                 }
 
@@ -367,6 +388,7 @@ namespace PepperX.Server.Api.Rest
                     // authority; if the key became a string in between, read it again as a string. A structured
                     // version was answered above, so this is the current value.
                     string structuredVersionId = handle.Extent.VersionId;
+                    DateTime structuredLastModified = handle.Extent.CreatedUtc;
                     await handle.DisposeAsync().ConfigureAwait(false);
                     handle = null;
                     StructuredValueRead? value = await RequireDataTypes().ReadValueAsync(container, key, memberOffset, memberCount, CommandSourceEnum.Rest, request.CancellationToken).ConfigureAwait(false);
@@ -374,7 +396,7 @@ namespace PepperX.Server.Api.Rest
                     if (value.Body != null)
                     {
                         AddVersionHeader(request, structuredVersionId);
-                        return await SendEnvelopeAsync(request, value, offset, count).ConfigureAwait(false);
+                        return await SendEnvelopeAsync(request, value, offset, count, structuredLastModified, conditions).ConfigureAwait(false);
                     }
                     if (attempt >= 2) throw new InvalidOperationException("The value changed type repeatedly during the read; retry.");
                 }
@@ -388,6 +410,16 @@ namespace PepperX.Server.Api.Rest
                 await using (handle)
                 {
                     HttpResponseBase response = request.Http.Response;
+                    // S12.5: the ETag and Last-Modified S3 reports for the same object; a failed condition answers
+                    // before any payload byte is sent (a 412 throws the REST error).
+                    string etag = RestConditionalRead.Etag(handle.Extent.Etag, handle.Extent.Md5, handle.Extent.Sha256);
+                    DateTime lastModified = handle.Extent.CreatedUtc;
+                    if (RestConditionalRead.NotModified(conditions, etag, lastModified))
+                    {
+                        response.Headers.Add(ObjectVersions.VersionIdHeader, handle.Extent.VersionId);
+                        return await RestConditionalRead.SendNotModifiedAsync(request, etag, lastModified).ConfigureAwait(false);
+                    }
+                    RestConditionalRead.AddValidators(response, etag, lastModified);
                     response.Headers.Add(Constants.ValueTypeHeader, ValueTypeEnum.String.ToString());
                     response.Headers.Add(Constants.VersionHeader, handle.Extent.Version.ToString(CultureInfo.InvariantCulture));
                     response.StatusCode = offset.HasValue ? 206 : 200;
@@ -448,6 +480,41 @@ namespace PepperX.Server.Api.Rest
                     return null!;
                 }
 
+                // The Content-Length and ETag a GET would send are those of the rendered JSON envelope for a structured
+                // value, as S3 HeadObject reports them; for a string, those of its bytes (S12.5).
+                StructuredValueRead? value = null;
+                string etag;
+                if (metadata.ValueType != ValueTypeEnum.String)
+                {
+                    value = versionId != null
+                        ? await RequireDataTypes().ReadValueVersionAsync(container, key, versionId, 0, null, CommandSourceEnum.Rest, request.CancellationToken).ConfigureAwait(false)
+                        : await RequireDataTypes().ReadValueAsync(container, key, 0, null, CommandSourceEnum.Rest, request.CancellationToken).ConfigureAwait(false);
+                    etag = value?.Body != null ? (value.Md5 ?? String.Empty) : String.Empty;
+                }
+                else
+                {
+                    etag = RestConditionalRead.Etag(metadata.Etag, metadata.Md5, metadata.Sha256);
+                }
+
+                // S12.5: the conditions, as S3 HeadObject evaluates them. A HEAD has no body, so the 412 is headers only.
+                S3Preconditions conditions = S3Preconditions.FromHeaders(request.Http.Request.Headers);
+                bool notModified;
+                try
+                {
+                    notModified = RestConditionalRead.NotModified(conditions, etag, metadata.CreatedUtc);
+                }
+                catch (PepperXException failed) when (failed.ErrorType == ApiErrorEnum.PreconditionFailed)
+                {
+                    response.Headers.Add(ObjectVersions.VersionIdHeader, metadata.VersionId);
+                    return await RestConditionalRead.SendHeadFailedAsync(request, failed).ConfigureAwait(false);
+                }
+                if (notModified)
+                {
+                    response.Headers.Add(ObjectVersions.VersionIdHeader, metadata.VersionId);
+                    return await RestConditionalRead.SendNotModifiedAsync(request, etag, metadata.CreatedUtc).ConfigureAwait(false);
+                }
+                RestConditionalRead.AddValidators(response, etag, metadata.CreatedUtc);
+
                 response.Headers.Add(Constants.ExtentIdHeader, metadata.ExtentId);
                 response.Headers.Add(ObjectVersions.VersionIdHeader, metadata.VersionId);
                 response.Headers.Add(Constants.ValueTypeHeader, metadata.ValueType.ToString());
@@ -458,13 +525,7 @@ namespace PepperX.Server.Api.Rest
                     response.ContentType = Constants.ValueEnvelopeContentType;
                     if (metadata.ExpiresUtc.HasValue) response.Headers.Add(Constants.ExpiresUtcHeader, RouteHelpers.FormatExpiry(metadata.ExpiresUtc.Value));
 
-                    // The Content-Length and ETag a GET would send are those of the rendered JSON envelope, as S3
-                    // HeadObject reports them.
-                    StructuredValueRead? value = versionId != null
-                        ? await RequireDataTypes().ReadValueVersionAsync(container, key, versionId, 0, null, CommandSourceEnum.Rest, request.CancellationToken).ConfigureAwait(false)
-                        : await RequireDataTypes().ReadValueAsync(container, key, 0, null, CommandSourceEnum.Rest, request.CancellationToken).ConfigureAwait(false);
                     long length = value?.Body != null ? value.Body.LongLength : 0;
-                    if (value?.Body != null) response.Headers.Add("ETag", "\"" + value.Md5 + "\"");
                     response.StatusCode = 200;
                     await response.Send(length, request.CancellationToken).ConfigureAwait(false);
                     return null!;
@@ -649,16 +710,24 @@ namespace PepperX.Server.Api.Rest
             return value;
         }
 
-        private static async Task<object> SendEnvelopeAsync(ApiRequest request, StructuredValueRead value, long? rangeOffset, long? rangeCount)
+        private static async Task<object> SendEnvelopeAsync(ApiRequest request, StructuredValueRead value, long? rangeOffset, long? rangeCount, DateTime lastModifiedUtc, S3Preconditions conditions)
         {
             byte[] body = value.Body!;
             HttpResponseBase response = request.Http.Response;
+
+            // S12.4 and S12.5: the conditions compare the rendered envelope's ETag, before the range is checked.
+            string etag = value.Md5 ?? String.Empty;
+            if (RestConditionalRead.NotModified(conditions, etag, lastModifiedUtc))
+            {
+                return await RestConditionalRead.SendNotModifiedAsync(request, etag, lastModifiedUtc).ConfigureAwait(false);
+            }
+
             response.ContentType = Constants.ValueEnvelopeContentType;
             if (!String.IsNullOrEmpty(value.ExtentId)) response.Headers.Add(Constants.ExtentIdHeader, value.ExtentId);
             response.Headers.Add(Constants.ValueTypeHeader, value.ValueType.ToString());
             response.Headers.Add(Constants.MemberCountHeader, value.MemberCount.ToString(CultureInfo.InvariantCulture));
             response.Headers.Add(Constants.VersionHeader, value.Version.ToString(CultureInfo.InvariantCulture));
-            response.Headers.Add("ETag", "\"" + value.Md5 + "\"");
+            RestConditionalRead.AddValidators(response, etag, lastModifiedUtc);
             if (value.ExpiresUtc.HasValue) response.Headers.Add(Constants.ExpiresUtcHeader, RouteHelpers.FormatExpiry(value.ExpiresUtc.Value));
 
             // Range requests apply to the JSON body (5.1).

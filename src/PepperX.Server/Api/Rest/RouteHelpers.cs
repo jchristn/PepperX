@@ -50,6 +50,7 @@ namespace PepperX.Server.Api.Rest
             {
                 object result = await body().ConfigureAwait(false);
                 activity?.SetTag("http.response.status_code", request.Http.Response.StatusCode);
+                if (result is ApiErrorResponse answered) MarkError(request, answered.Error);
                 return result;
             }
             catch (PepperXException ex)
@@ -57,6 +58,7 @@ namespace PepperX.Server.Api.Rest
                 request.Http.Response.StatusCode = ex.StatusCode;
                 activity?.SetTag("http.response.status_code", ex.StatusCode);
                 if (ex.StatusCode >= 500) PepperXTelemetry.RecordException(activity, ex);
+                MarkError(request, ex.ErrorType);
                 if (ex is VersionNotReadableException version && version.IsDeleteMarker)
                 {
                     // A delete marker read by its version ID (405), as S3 answers it with x-amz-delete-marker.
@@ -71,12 +73,14 @@ namespace PepperX.Server.Api.Rest
                 // supports it): 501, not an internal error.
                 request.Http.Response.StatusCode = 501;
                 activity?.SetTag("http.response.status_code", 501);
+                MarkError(request, ApiErrorEnum.NotImplemented);
                 return new ApiErrorResponse(ApiErrorEnum.NotImplemented, ex.Message, 501);
             }
             catch (ArgumentException ex)
             {
                 request.Http.Response.StatusCode = 400;
                 activity?.SetTag("http.response.status_code", 400);
+                MarkError(request, ApiErrorEnum.BadRequest);
                 return new ApiErrorResponse(ApiErrorEnum.BadRequest, ClientErrorText.Of(ex), 400);
             }
             catch (OperationCanceledException)
@@ -90,12 +94,25 @@ namespace PepperX.Server.Api.Rest
                 request.Http.Response.StatusCode = 500;
                 activity?.SetTag("http.response.status_code", 500);
                 PepperXTelemetry.RecordException(activity, ex);
+                MarkError(request, ApiErrorEnum.InternalError);
                 return new ApiErrorResponse(ApiErrorEnum.InternalError, ClientErrorText.Of(ex), 500);
             }
             finally
             {
                 activity?.Dispose();
             }
+        }
+
+        /// <summary>
+        /// Record the error kind of a typed REST error for analytics (the <c>errorKind</c> breakdown): the
+        /// <see cref="ApiErrorEnum"/> the JSON error body names, or the one a headers-only answer stands for.
+        /// </summary>
+        /// <param name="request">API request.</param>
+        /// <param name="error">Error kind.</param>
+        public static void MarkError(ApiRequest request, ApiErrorEnum error)
+        {
+            if (request?.Http == null) return;
+            request.Http.Metadata = RestAnalyticsMark.Of(error);
         }
 
         /// <summary>

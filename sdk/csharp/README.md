@@ -46,8 +46,13 @@ using (PepperXRestClient client = new PepperXRestClient("http://127.0.0.1:8000")
 
     ObjectReadResult? read = await client.ReadObjectAsync("photos", "2026/07/cat.jpg");
     Console.WriteLine(read!.Data.Length + " bytes, sha256 " + read.Sha256);
+    Console.WriteLine(read.ETag + " " + read.LastModifiedUtc);   // the validators S3 reports too
 }
 ```
+
+A REST read also returns the object's `ETag` (quoted, the value S3 reports) and `LastModifiedUtc`; the node honors
+`If-Match`, `If-None-Match`, `If-Modified-Since`, and `If-Unmodified-Since` on its object routes (`docs/REST_API.md`,
+Conditional reads), and a failed `If-Match` is a `PepperXException` with `ApiErrorEnum.PreconditionFailed` (412).
 
 ### Searching by labels and tags
 

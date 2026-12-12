@@ -101,6 +101,10 @@ def test_object_lifecycle(client: PepperXClient, container: str) -> None:
     assert read is not None
     assert read.data == b"python-payload"
     assert read.sha256 == written.sha256
+    # S12.5: REST reads send the ETag (the content MD5, quoted) and Last-Modified.
+    assert read.etag is not None and read.etag.startswith('"') and len(read.etag) == 34
+    assert read.last_modified_utc is not None
+    assert abs((read.last_modified_utc - datetime.now(timezone.utc)).total_seconds()) < 300
 
     metadata = client.read_object_metadata(container, "a/b/c.txt")
     assert metadata is not None

@@ -107,6 +107,7 @@ namespace Test.Shared.Suites
             cases.AddRange(S3DeleteObjectCases.Build());
             cases.AddRange(S3ConditionalReadCases.Build());
             cases.AddRange(S3PartReadCases.Build());
+            cases.AddRange(RestConditionalReadCases.Build());
             cases.AddRange(S3ChecksumCases.Build());
             cases.AddRange(S3VirtualHostCases.Build());
 

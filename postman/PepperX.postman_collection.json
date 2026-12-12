@@ -1236,7 +1236,7 @@
                     }
                   ]
                 },
-                "description": "Raw payload bytes; metadata comes back in x-pepperx-* headers. Responses carry ValueType and Version (String for a payload written here); reads also return the x-pepperx-value-type and x-pepperx-version headers."
+                "description": "Raw payload bytes; metadata comes back in x-pepperx-* headers. Responses carry ValueType and Version (String for a payload written here); reads also return the x-pepperx-value-type and x-pepperx-version headers. Every read sends ETag (the value S3 reports) and Last-Modified, and honors If-Match, If-None-Match, If-Modified-Since, and If-Unmodified-Since (docs/REST_API.md, Conditional reads)."
               },
               "response": [
                 {
@@ -1313,12 +1313,111 @@
                       "pm.test(\"Status is 200\", function () { pm.expect(pm.response.code).to.eql(200); });",
                       "pm.test(\"x-pepperx-value-type is String\", function () { pm.expect(pm.response.headers.get(\"x-pepperx-value-type\")).to.eql(\"String\"); });",
                       "pm.test(\"x-pepperx-version is present\", function () { pm.expect(Number(pm.response.headers.get(\"x-pepperx-version\"))).to.be.above(0); });",
-                      "pm.test(\"Body is the payload\", function () { pm.expect(pm.response.text()).to.eql('{\"cpu\":0.42}'); });"
+                      "pm.test(\"Body is the payload\", function () { pm.expect(pm.response.text()).to.eql('{\"cpu\":0.42}'); });",
+                      "pm.test(\"ETag is the quoted MD5 of the body (S12.5)\", function () { pm.expect(pm.response.headers.get(\"ETag\")).to.eql('\"' + require('crypto-js').MD5(pm.response.text()).toString() + '\"'); });",
+                      "pm.test(\"Last-Modified is an HTTP date\", function () { pm.expect(isNaN(Date.parse(pm.response.headers.get(\"Last-Modified\")))).to.eql(false); });",
+                      "pm.collectionVariables.set(\"restObjectEtag\", pm.response.headers.get(\"ETag\"));",
+                      "pm.collectionVariables.set(\"restObjectLastModified\", pm.response.headers.get(\"Last-Modified\"));"
                     ]
                   }
                 }
               ],
               "id": "bb211206-b0ce-547b-a101-8619781a0f7c"
+            },
+            {
+              "name": "Read object if none match (304)",
+              "request": {
+                "method": "GET",
+                "header": [
+                  {
+                    "key": "If-None-Match",
+                    "value": "{{restObjectEtag}}"
+                  }
+                ],
+                "url": {
+                  "raw": "{{baseUrl}}/v1.0/containers/{{container}}/object?key={{objectKey}}",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "v1.0",
+                    "containers",
+                    "{{container}}",
+                    "object"
+                  ],
+                  "query": [
+                    {
+                      "key": "key",
+                      "value": "{{objectKey}}",
+                      "description": "Object key, URL-encoded. May contain slashes."
+                    }
+                  ]
+                },
+                "description": "GET with If-None-Match set to the ETag a read returned: 304 Not Modified with ETag and Last-Modified and no body, as S3 GetObject answers. See docs/REST_API.md, Conditional reads."
+              },
+              "response": [],
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test(\"Status is 304\", function () { pm.expect(pm.response.code).to.eql(304); });",
+                      "pm.test(\"ETag is the object's\", function () { pm.expect(pm.response.headers.get(\"ETag\")).to.eql(pm.collectionVariables.get(\"restObjectEtag\")); });",
+                      "pm.test(\"Last-Modified is the object's\", function () { pm.expect(pm.response.headers.get(\"Last-Modified\")).to.eql(pm.collectionVariables.get(\"restObjectLastModified\")); });",
+                      "pm.test(\"No body\", function () { pm.expect(pm.response.text()).to.eql(\"\"); });"
+                    ]
+                  }
+                }
+              ],
+              "id": "b39e4678-24a5-55df-9544-ce9f177b0bd1"
+            },
+            {
+              "name": "Read object if match a stale ETag (412)",
+              "request": {
+                "method": "GET",
+                "header": [
+                  {
+                    "key": "If-Match",
+                    "value": "\"0123456789abcdef0123456789abcdef\""
+                  }
+                ],
+                "url": {
+                  "raw": "{{baseUrl}}/v1.0/containers/{{container}}/object?key={{objectKey}}",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "v1.0",
+                    "containers",
+                    "{{container}}",
+                    "object"
+                  ],
+                  "query": [
+                    {
+                      "key": "key",
+                      "value": "{{objectKey}}",
+                      "description": "Object key, URL-encoded. May contain slashes."
+                    }
+                  ]
+                },
+                "description": "GET with an If-Match that does not match the object's ETag: 412 with the REST error body (Error PreconditionFailed). See docs/REST_API.md, Conditional reads."
+              },
+              "response": [],
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test(\"Status is 412\", function () { pm.expect(pm.response.code).to.eql(412); });",
+                      "pm.test(\"Error is PreconditionFailed\", function () { pm.expect(pm.response.json().Error).to.eql(\"PreconditionFailed\"); });",
+                      "pm.test(\"The message names If-Match\", function () { pm.expect(pm.response.json().Message).to.include(\"If-Match\"); });"
+                    ]
+                  }
+                }
+              ],
+              "id": "42a98c83-9e38-5e39-9660-69f42f4e897d"
             },
             {
               "name": "Read object range",
@@ -1778,7 +1877,7 @@
                     }
                   ]
                 },
-                "description": "Object metadata carries UserMetadata, ContentDisposition, ContentEncoding, ContentLanguage, CacheControl, ExpiresHeader, and for S3 uploads with a checksum or parts ChecksumAlgorithm, ChecksumValue, ChecksumType, and PartCount; each is omitted when unset."
+                "description": "Object metadata carries UserMetadata, ContentDisposition, ContentEncoding, ContentLanguage, CacheControl, ExpiresHeader, ChecksumAlgorithm, ChecksumValue, and ChecksumType (every string write stores a full-object CRC64NVME, on REST as on S3 PutObject), and for S3 multipart uploads PartCount; each is omitted when unset."
               },
               "response": [],
               "event": [
@@ -1790,7 +1889,8 @@
                       "pm.test(\"Status is 200\", function () { pm.expect(pm.response.code).to.eql(200); });",
                       "const m = pm.response.json();",
                       "pm.test(\"UserMetadata\", function () { pm.expect(m.UserMetadata).to.eql({ mtime: \"1765530000\", source: \"postman\" }); });",
-                      "pm.test(\"Content header fields\", function () { pm.expect(m.ContentDisposition).to.eql(\"attachment; filename=\\\"report.txt\\\"\"); pm.expect(m.ContentLanguage).to.eql(\"en-US\"); pm.expect(m.CacheControl).to.eql(\"max-age=60\"); pm.expect(m.ExpiresHeader).to.eql(\"Thu, 01 Dec 2033 16:00:00 GMT\"); });"
+                      "pm.test(\"Content header fields\", function () { pm.expect(m.ContentDisposition).to.eql(\"attachment; filename=\\\"report.txt\\\"\"); pm.expect(m.ContentLanguage).to.eql(\"en-US\"); pm.expect(m.CacheControl).to.eql(\"max-age=60\"); pm.expect(m.ExpiresHeader).to.eql(\"Thu, 01 Dec 2033 16:00:00 GMT\"); });",
+                      "pm.test(\"A REST write stores the default CRC64NVME (S10.6)\", function () { const m = pm.response.json(); pm.expect(m.ChecksumAlgorithm).to.eql(\"Crc64Nvme\"); pm.expect(m.ChecksumType).to.eql(\"FullObject\"); pm.expect(m.ChecksumValue).to.match(/^[A-Za-z0-9+\\/]{11}=$/); });"
                     ]
                   }
                 }

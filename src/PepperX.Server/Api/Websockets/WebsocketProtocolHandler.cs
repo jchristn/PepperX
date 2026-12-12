@@ -592,7 +592,8 @@ namespace PepperX.Server.Api.Websockets
             using (MemoryStream ms = new MemoryStream(payload))
             {
                 ObjectExpiry expiry = ObjectExpiry.FromRequest(body.TtlSeconds, body.ExpiresUtc, body.NoExpiry);
-                ObjectWriteResponse write = await _Writes.WriteAsync(RequireContainer(request), RequireKey(request), ms, body.ContentType, body.Labels, body.Tags, body.Object, body.NoOverwrite, ct, null, expiry, attributes).ConfigureAwait(false);
+                // S10.6: the default full-object checksum, as an S3 PutObject and a REST write store it.
+                ObjectWriteResponse write = await _Writes.WriteAsync(RequireContainer(request), RequireKey(request), ms, body.ContentType, body.Labels, body.Tags, body.Object, body.NoOverwrite, ct, null, expiry, attributes, null, _Writes.DefaultChecksum()).ConfigureAwait(false);
                 return Ok(request, write, 201);
             }
         }

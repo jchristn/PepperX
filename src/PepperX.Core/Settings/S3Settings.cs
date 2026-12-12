@@ -133,7 +133,8 @@ namespace PepperX.Core.Settings
 
         /// <summary>
         /// The flexible checksum a node computes and stores for an S3 upload (<c>PutObject</c>, <c>CopyObject</c>) that
-        /// carries none, as Amazon S3 has done since December 2024 (D6 in <c>S3_IMPROVEMENTS_PLAN.md</c>):
+        /// carries none, as Amazon S3 has done since December 2024 (D6 in <c>S3_IMPROVEMENTS_PLAN.md</c>), and for a
+        /// string written over REST, WebSockets, or MCP (S10.6), so every object has one whatever the protocol:
         /// <see cref="S3ChecksumAlgorithmEnum.Crc64Nvme"/> (the default) or <see cref="S3ChecksumAlgorithmEnum.None"/>
         /// to compute nothing. A checksum the client sends is verified and stored either way.
         /// <c>PEPPERX_S3_DEFAULT_CHECKSUM_ALGORITHM</c> (<c>CRC64NVME</c> or <c>None</c>) overrides it.

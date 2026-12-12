@@ -157,6 +157,9 @@ namespace PepperX.Sdk.Test.Automated
                             ObjectReadResult? read = await client.ReadObjectAsync(container, "a/b/c.txt", ct);
                             Assert(read != null, "object read");
                             AssertEqual("sdk-payload", Encoding.UTF8.GetString(read!.Data), "payload round-trips");
+                            // S12.5: REST reads send the ETag (the content MD5, quoted) and Last-Modified.
+                            AssertEqual("\"" + Convert.ToHexString(System.Security.Cryptography.MD5.HashData(payload)).ToLowerInvariant() + "\"", read.ETag, "ETag is the quoted MD5");
+                            Assert(read.LastModifiedUtc.HasValue && Math.Abs((read.LastModifiedUtc.Value - DateTime.UtcNow).TotalMinutes) < 5, "Last-Modified is the write time");
 
                             ObjectMetadata? meta = await client.ReadObjectMetadataAsync(container, "a/b/c.txt", ct);
                             Assert(meta != null, "metadata read");

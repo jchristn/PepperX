@@ -95,6 +95,12 @@ namespace PepperX.Core.Enums
         /// The request is not allowed on its target, for example reading a delete marker by its version ID (S3
         /// <c>MethodNotAllowed</c>). Maps to HTTP 405.
         /// </summary>
-        MethodNotAllowed
+        MethodNotAllowed,
+
+        /// <summary>
+        /// A conditional read's <c>If-Match</c> or <c>If-Unmodified-Since</c> did not hold (S3
+        /// <c>PreconditionFailed</c>). Maps to HTTP 412.
+        /// </summary>
+        PreconditionFailed
     }
 }

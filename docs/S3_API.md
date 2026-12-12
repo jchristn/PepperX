@@ -170,7 +170,7 @@ The `S3` section of the node's settings file:
 | `StaticAccessKey`, `StaticSecretKey` | `pepperx`, `pepperx` | The credential pair; see [Authentication](#authentication) |
 | `VerifyChunkSignatures` | `true` | With `AllowAnonymous` false, verify every chunk signature and the trailer signature of a signed streaming upload as it streams; with `false` only the seed signature is checked. No effect while `AllowAnonymous` is `true`. `PEPPERX_S3_VERIFY_CHUNK_SIGNATURES` sets it. See [Chunk and trailer signatures](#chunk-and-trailer-signatures) |
 | `AttestEncryptionAtRest` | `false` | Set it to `true` only when the volume under the node is encrypted. Then `x-amz-server-side-encryption: AES256` is accepted and every object write and read reports `AES256`, as Amazon S3 does for its default encryption; with `false` the header is refused. `PEPPERX_S3_ATTEST_ENCRYPTION_AT_REST` sets it. See [Headers PepperX refuses](#headers-pepperx-refuses) |
-| `DefaultChecksumAlgorithm` | `Crc64Nvme` | The checksum a node computes and stores for a `PutObject` or `CopyObject` that carries none, as Amazon S3 has done since December 2024: `Crc64Nvme`, or `None` to compute nothing. A checksum the client sends is verified and stored either way. `PEPPERX_S3_DEFAULT_CHECKSUM_ALGORITHM` (`CRC64NVME` or `None`) sets it. See [Flexible checksums](#flexible-checksums) |
+| `DefaultChecksumAlgorithm` | `Crc64Nvme` | The checksum a node computes and stores for a `PutObject` or `CopyObject` that carries none, as Amazon S3 has done since December 2024, and for a string written over REST, WebSockets, or MCP, so every object has one whatever the protocol: `Crc64Nvme`, or `None` to compute nothing. A checksum the client sends is verified and stored either way. `PEPPERX_S3_DEFAULT_CHECKSUM_ALGORITHM` (`CRC64NVME` or `None`) sets it. See [Flexible checksums](#flexible-checksums) |
 | `MultipartEnabled` | `true` | With `false`, the multipart operations answer `501 NotImplemented` |
 | `MultipartUploadExpiryDays` | `7` | 1 to 365; see [Multipart upload](#multipart-upload) |
 | `MultipartMinPartBytes` | `5242880` (5 MiB) | Minimum size of every part but the last; `0` turns the check off |
@@ -616,6 +616,10 @@ conditions are checked before either `304` one.
   report; any change to the value changes it. Its `Last-Modified` is the time of its last write.
 - **A missing key** is `404 NoSuchKey` (and a delete marker's version ID `405 MethodNotAllowed`) whatever the
   conditions, as in Amazon S3.
+- **Over REST too.** REST `GET` and `HEAD` of an object send the same `ETag` and `Last-Modified` and evaluate the same
+  headers with the same evaluator, so a validator taken from one protocol revalidates on the other; REST answers a
+  `412` with its JSON error body (`PreconditionFailed`). See
+  [`REST_API.md`](REST_API.md#conditional-reads).
 
 ```bash
 # Revalidate a cached copy: 304 with no body while the object is unchanged.
@@ -676,8 +680,8 @@ object. Without the header nothing is returned. An SDK at its default settings s
 body it reads against the checksum.
 
 `CopyObject` keeps the source's checksum. With `x-amz-checksum-algorithm` it computes a new checksum of that
-algorithm over the copied bytes; a source without a checksum (one written over REST, or before this release) gets
-CRC64NVME. The `CopyObjectResult` carries the checksum (`ChecksumCRC64NVME` and the others, and `ChecksumType`).
+algorithm over the copied bytes; a source without a checksum (one written before this release, or with the default
+off) gets CRC64NVME. The `CopyObjectResult` carries the checksum (`ChecksumCRC64NVME` and the others, and `ChecksumType`).
 
 | Request | Answer |
 |---|---|
@@ -691,8 +695,9 @@ CRC64NVME. The `CopyObjectResult` carries the checksum (`ChecksumCRC64NVME` and 
 A [structured value](#structured-values) keeps no checksum (its bytes over S3 are a rendered envelope): a checksum sent
 with a structured `PutObject` is verified against the envelope bytes (`400 BadDigest` on a mismatch) but not stored
 or returned, and none is computed for it. Over REST the stored checksum appears in the object's metadata
-(`ChecksumAlgorithm`, `ChecksumValue`, `ChecksumType`; [`REST_API.md`](REST_API.md)); a REST write does not compute
-one. Multipart uploads record the algorithm their `CreateMultipartUpload` names; their part and object checksums are
+(`ChecksumAlgorithm`, `ChecksumValue`, `ChecksumType`; [`REST_API.md`](REST_API.md)), and a string written over REST,
+WebSockets, or MCP gets the same default CRC64NVME a `PutObject` gets (`S3.DefaultChecksumAlgorithm` governs both), so
+`GetObject` with `x-amz-checksum-mode` returns it whatever protocol wrote the object. Multipart uploads record the algorithm their `CreateMultipartUpload` names; their part and object checksums are
 S11's in `S3_IMPROVEMENTS_PLAN.md`.
 
 ```bash

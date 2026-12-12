@@ -33,7 +33,8 @@ namespace Test.Shared.Suites
             {
                 new TestCaseDescriptor(SuiteId, "PreconditionsEachHeader", "S12: S3Preconditions with each header alone, holding and failing, and with none", _ => EachHeaderAsync()),
                 new TestCaseDescriptor(SuiteId, "PreconditionsPrecedence", "S12: the precedence table of docs/S3_API.md (RFC 9110 order with Amazon S3's pairs)", _ => PrecedenceAsync()),
-                new TestCaseDescriptor(SuiteId, "PreconditionsMatching", "S12: entity tags match quoted or not, weak or strong, in a list, or as *, ignoring case; times compare at whole seconds; an absent key fails If-Match only", _ => MatchingAsync())
+                new TestCaseDescriptor(SuiteId, "PreconditionsMatching", "S12: entity tags match quoted or not, weak or strong, in a list, or as *, ignoring case; times compare at whole seconds; an absent key fails If-Match only", _ => MatchingAsync()),
+                new TestCaseDescriptor(SuiteId, "PreconditionsFromHeaders", "S12.5: FromHeaders (REST) parses entity tag lists (a comma inside quotes stays in the tag) and the three HTTP date forms, and ignores an invalid date", _ => FromHeadersAsync())
             };
         }
 
@@ -83,6 +84,39 @@ namespace Test.Shared.Suites
             Expect(new S3Preconditions(null, null, after, before), modified, S3PreconditionOutcomeEnum.PreconditionFailed, "If-Unmodified-Since", "false If-Unmodified-Since, false If-Modified-Since");
             Expect(new S3Preconditions(match, match, null, null), modified, S3PreconditionOutcomeEnum.NotModified, "If-None-Match", "true If-Match, false If-None-Match");
             Expect(new S3Preconditions(match, other, after, before), modified, S3PreconditionOutcomeEnum.Pass, null, "all four, the tags true");
+            return Task.CompletedTask;
+        }
+
+        private static Task FromHeadersAsync()
+        {
+            System.Collections.Specialized.NameValueCollection none = new System.Collections.Specialized.NameValueCollection();
+            Check.False(S3Preconditions.FromHeaders(none).Any, "no headers: no conditions");
+            Check.False(S3Preconditions.FromHeaders(null).Any, "null headers: no conditions");
+
+            System.Collections.Specialized.NameValueCollection headers = new System.Collections.Specialized.NameValueCollection
+            {
+                { "If-Match", Quote(Etag) + " , W/\"a,b\"" },
+                { "If-None-Match", "*" },
+                { "If-Modified-Since", "Sat, 12 Dec 2026 10:00:00 GMT" },
+                { "If-Unmodified-Since", "not a date" }
+            };
+            S3Preconditions parsed = S3Preconditions.FromHeaders(headers);
+            Check.Equal(2, parsed.IfMatch!.Count, "If-Match: two tags");
+            Check.Equal(Quote(Etag), parsed.IfMatch[0], "first tag as sent, trimmed");
+            Check.Equal("W/\"a,b\"", parsed.IfMatch[1], "a comma inside quotes stays in the tag");
+            Check.Equal("*", parsed.IfNoneMatch![0], "If-None-Match: *");
+            Check.Equal(new DateTime(2026, 12, 12, 10, 0, 0, DateTimeKind.Utc), parsed.IfModifiedSince, "IMF-fixdate");
+            Check.True(parsed.IfModifiedSince!.Value.Kind == DateTimeKind.Utc, "UTC");
+            Check.True(parsed.IfUnmodifiedSince == null, "an invalid date is ignored");
+
+            DateTime expected = new DateTime(1994, 11, 6, 8, 49, 37, DateTimeKind.Utc);
+            Check.Equal(expected, S3Preconditions.ParseHttpDate("Sun, 06 Nov 1994 08:49:37 GMT"), "IMF-fixdate");
+            Check.Equal(expected, S3Preconditions.ParseHttpDate("Sunday, 06-Nov-94 08:49:37 GMT"), "RFC 850");
+            Check.Equal(expected, S3Preconditions.ParseHttpDate("Sun Nov  6 08:49:37 1994"), "asctime");
+            Check.True(S3Preconditions.ParseHttpDate("yesterday") == null, "not a date");
+            Check.True(S3Preconditions.ParseHttpDate("") == null, "empty");
+            Check.True(S3Preconditions.ParseEntityTags(" , ") == null, "no tags");
+            Check.True(S3Preconditions.ParseEntityTags(null) == null, "absent");
             return Task.CompletedTask;
         }
 
