@@ -339,6 +339,7 @@ function CreateBackupModal({ open, containers, onClose, onCreated }) {
   const [container, setContainer] = useState('');
   const [retentionDays, setRetentionDays] = useState('');
   const [runAsync, setRunAsync] = useState(true);
+  const [includeVersions, setIncludeVersions] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState(null);
   const [tracking, setTracking] = useState(null);
@@ -353,6 +354,7 @@ function CreateBackupModal({ open, containers, onClose, onCreated }) {
     setContainer('');
     setRetentionDays('');
     setRunAsync(true);
+    setIncludeVersions(false);
     setError(null);
     setTracking(null);
   }, [open]);
@@ -386,7 +388,7 @@ function CreateBackupModal({ open, containers, onClose, onCreated }) {
     setBusy(true);
     setError(null);
     try {
-      const backup = await client.createBackup({ name: name.trim(), container: chosen, retentionDays }, { async: runAsync });
+      const backup = await client.createBackup({ name: name.trim(), container: chosen, retentionDays, includeVersions }, { async: runAsync });
       if (backup.State === 'Creating') {
         follow(backup);
         await onCreated();
@@ -451,6 +453,17 @@ function CreateBackupModal({ open, containers, onClose, onCreated }) {
           </Field>
           <Field id="backup-retention" label={t('backups.retentionDays')} hint={t('backups.retentionHint')}>
             <input id="backup-retention" type="number" min="0" step="1" value={retentionDays} onChange={(event) => setRetentionDays(event.target.value)} />
+          </Field>
+          <Field id="backup-versions" label={t('versioning.backupLabel')} hint={t('versioning.backupHint')}>
+            <label className="checkbox-row" htmlFor="backup-versions-input">
+              <input
+                id="backup-versions-input"
+                type="checkbox"
+                checked={includeVersions}
+                onChange={(event) => setIncludeVersions(event.target.checked)}
+              />
+              <span>{t('versioning.backupIncludeVersions')}</span>
+            </label>
           </Field>
           <Field id="backup-async" label={t('backups.mode')}>
             <label className="checkbox-row" htmlFor="backup-async-input">

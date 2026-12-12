@@ -38,6 +38,8 @@ import EmptyState, { ErrorBanner } from '@components/EmptyState.jsx';
 import { ChipInput, Field, FilterActions, FilterGrid, TagEditor, cleanTags } from '@components/FilterBar.jsx';
 import { ContainerIcon, PlusIcon, UploadIcon } from '@components/Icons.jsx';
 import { persistedPageSize } from '@components/TablePagination.jsx';
+import { ObjectVersionsModal, VersionListing, useVersionPermissions, versionHistoryGate } from '@components/Versioning.jsx';
+import { isVersioned } from '@utils/api.js';
 import { writeExpiryOptions } from '@utils/expiry.js';
 
 const EMPTY_FILTERS = { prefix: '', labels: [], tags: {}, valueType: '' };
@@ -54,6 +56,7 @@ export default function ObjectsView() {
   const { client, notify, mayDelete } = useApp();
   const formatters = useFormatters();
   const typeLabel = useValueTypeLabel();
+  const versionPermissions = useVersionPermissions();
 
   // `?valueType=` presets the type filter (the Home and Capacity tiles link here with it) and `?key=`
   // opens that key's viewer (the top-keys table links here with it).
@@ -80,6 +83,14 @@ export default function ObjectsView() {
   const [jsonTarget, setJsonTarget] = useState(null);
   const [editTarget, setEditTarget] = useState(null);
   const [deleteTarget, setDeleteTarget] = useState(null);
+
+  // Versioning (S3_VERSIONING_PLAN.md V14): the container record says whether it keeps versions; "Show versions"
+  // swaps the object table for the version listing, and `versionsTarget` is the key whose history is open.
+  const [containerRecord, setContainerRecord] = useState(null);
+  const [showVersions, setShowVersions] = useState(false);
+  const [appliedPrefix, setAppliedPrefix] = useState('');
+  const [versionsTarget, setVersionsTarget] = useState(null);
+  const versioned = isVersioned(containerRecord) && versionPermissions.read;
 
   const load = useCallback(
     async (nextFilters = filters, nextPageNumber = pageNumber, nextPageSize = pageSize) => {
@@ -124,6 +135,25 @@ export default function ObjectsView() {
     else next.delete('container');
     setSearchParams(next, { replace: true });
   };
+
+  useEffect(() => {
+    setShowVersions(false);
+    setAppliedPrefix('');
+    setVersionsTarget(null);
+    if (!client || !container) {
+      setContainerRecord(null);
+      return;
+    }
+    let alive = true;
+    // A failure (or a client without the route) leaves the page as for an unversioned container.
+    Promise.resolve()
+      .then(() => client.readContainer(container))
+      .then((record) => alive && setContainerRecord(record))
+      .catch(() => alive && setContainerRecord(null));
+    return () => {
+      alive = false;
+    };
+  }, [client, container]);
 
   useEffect(() => {
     setFilters({ ...EMPTY_FILTERS, valueType: linkedType });
@@ -310,6 +340,13 @@ export default function ObjectsView() {
               { key: 'edit', label: t('common.edit'), onClick: () => void openEdit(item), ...gate },
               { key: 'json', label: t('common.viewJson'), onClick: () => void openJson(item), ...gate },
               {
+                key: 'versions',
+                label: t('versioning.versions'),
+                hidden: !versioned,
+                onClick: () => setVersionsTarget(objectKeyOf(item)),
+                ...versionHistoryGate(objectKeyOf(item), t),
+              },
+              {
                 key: 'download',
                 label: t('objects.downloadPayload'),
                 // Warden: a client that downloads with its own credentials does so; a plain link would answer 401.
@@ -340,6 +377,17 @@ export default function ObjectsView() {
         actions={
           container ? (
             <>
+              {versioned ? (
+                <label className="checkbox-row" htmlFor="objects-show-versions">
+                  <input
+                    id="objects-show-versions"
+                    type="checkbox"
+                    checked={showVersions}
+                    onChange={(event) => setShowVersions(event.target.checked)}
+                  />
+                  <span>{t('versioning.showVersions')}</span>
+                </label>
+              ) : null}
               <button type="button" className="button-secondary" onClick={() => setEditorTarget({ key: null, envelope: null })}>
                 <PlusIcon size={16} />
                 {t('editor.newValue')}
@@ -401,11 +449,13 @@ export default function ObjectsView() {
                 disabled={loading}
                 onApply={() => {
                   setPageNumber(1);
+                  setAppliedPrefix(filters.prefix);
                   void load(filters, 1, pageSize);
                 }}
                 onClear={() => {
                   setFilters(EMPTY_FILTERS);
                   setPageNumber(1);
+                  setAppliedPrefix('');
                   void load(EMPTY_FILTERS, 1, pageSize);
                 }}
               />
@@ -467,33 +517,42 @@ export default function ObjectsView() {
             </Collapsible>
           </Card>
 
-          <TableFrame
-            columns={columns}
-            items={page.items}
-            totalRecords={page.totalCount}
-            pageNumber={pageNumber}
-            pageSize={pageSize}
-            onPageChange={setPageNumber}
-            onPageSizeChange={(size) => {
-              setPageSize(size);
-              setPageNumber(1);
-            }}
-            onRefresh={() => void load()}
-            loading={loading}
-            storageKey="objects"
-            emptyMessage={filters.prefix || filters.labels.length || filters.valueType ? t('objects.noMatches') : t('objects.empty')}
-            rowId={(item) => keyId(objectKeyOf(item))}
-            onRowClick={(item) => void openDetail(item)}
-            selectionKey={`${container}|${JSON.stringify(filters)}`}
-            bulkDelete={{
-              enabled: mayDelete ? mayDelete('Object') : true,
-              deleteOne: (item) => client.deleteObject(container, objectKeyOf(item)),
-              rowLabel: (item) => formatKeyRef(objectKeyOf(item)).text,
-              // The empty key cannot be addressed by object routes (D40), so it cannot be deleted from here either.
-              disabledReason: (item) => (isEmptyKey(objectKeyOf(item)) ? t('keys.emptyActionHint') : null),
-              onDone: () => load(),
-            }}
-          />
+          {versioned && showVersions ? (
+            <VersionListing
+              container={container}
+              prefix={appliedPrefix}
+              onOpenHistory={(key) => setVersionsTarget(key)}
+              onChanged={() => load()}
+            />
+          ) : (
+            <TableFrame
+              columns={columns}
+              items={page.items}
+              totalRecords={page.totalCount}
+              pageNumber={pageNumber}
+              pageSize={pageSize}
+              onPageChange={setPageNumber}
+              onPageSizeChange={(size) => {
+                setPageSize(size);
+                setPageNumber(1);
+              }}
+              onRefresh={() => void load()}
+              loading={loading}
+              storageKey="objects"
+              emptyMessage={filters.prefix || filters.labels.length || filters.valueType ? t('objects.noMatches') : t('objects.empty')}
+              rowId={(item) => keyId(objectKeyOf(item))}
+              onRowClick={(item) => void openDetail(item)}
+              selectionKey={`${container}|${JSON.stringify(filters)}`}
+              bulkDelete={{
+                enabled: mayDelete ? mayDelete('Object') : true,
+                deleteOne: (item) => client.deleteObject(container, objectKeyOf(item)),
+                rowLabel: (item) => formatKeyRef(objectKeyOf(item)).text,
+                // The empty key cannot be addressed by object routes (D40), so it cannot be deleted from here either.
+                disabledReason: (item) => (isEmptyKey(objectKeyOf(item)) ? t('keys.emptyActionHint') : null),
+                onDone: () => load(),
+              }}
+            />
+          )}
         </>
       )}
 
@@ -520,6 +579,13 @@ export default function ObjectsView() {
         onEditValue={(item) => void openValueEditor(item)}
         onExpiryChanged={() => refreshDetail(objectKeyOf(detail))}
         onChanged={() => void load()}
+      />
+
+      <ObjectVersionsModal
+        container={container}
+        objectKey={versionsTarget}
+        onClose={() => setVersionsTarget(null)}
+        onChanged={() => load()}
       />
 
       <EnvelopeEditor
@@ -558,6 +624,7 @@ export default function ObjectsView() {
         danger
         title={t('common.delete')}
         message={deleteTarget ? t('objects.deleteConfirm', { key: formatKeyRef(objectKeyOf(deleteTarget)).text }) : ''}
+        detail={isVersioned(containerRecord) ? t('versioning.deleteLeavesMarker') : null}
         confirmLabel={t('common.delete')}
         onConfirm={submitDelete}
         onCancel={() => setDeleteTarget(null)}

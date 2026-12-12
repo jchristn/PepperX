@@ -35,6 +35,7 @@ The scripts read these environment variables:
 | `PEPPERX_ENDPOINT` | `http://127.0.0.1:8100` | The node's REST endpoint |
 | `PEPPERX_QA_PREFIX` | none | Prefix for screenshot and report names, so a Durable and a Memory sweep can share one directory |
 | `PEPPERX_QA_BULK` | on | `visual.mjs` only: `0` skips the multi-delete pass |
+| `PEPPERX_QA_VERSIONED_CONTAINER` | none | `modals.mjs` only: a container with versioning enabled and an overwritten key, for the version listing and history dialog; unset skips them |
 | `PEPPERX_ANALYTICS_MOCK_MODE` | none | With the mock, answer as `Durable` (three nodes, one not live) or `Memory`, whatever the node's mode |
 | `PEPPERX_DOWNLOAD_BASES` | `PEPPERX_DASHBOARD=PEPPERX_ENDPOINT` | `downloads.mjs` only: space-separated `dashboard=endpoint` pairs, for example a loopback and a LAN address, so an insecure non-loopback origin is covered |
 | `PEPPERX_ANALYTICS_MOCK` | none | Turns on the dashboard's dev-only analytics mock (`data`, `empty`, `disabled`, `partial`, `nokeys`) so the Analytics tabs have data on a node without `/v1.0/admin/analytics`. Needs the dev server, not a production build |

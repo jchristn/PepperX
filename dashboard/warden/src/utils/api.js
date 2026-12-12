@@ -50,6 +50,8 @@ export class ApiError extends Error {
     this.status = status;
     this.errorType = errorType;
     this.body = body;
+    /** True when the server answered `x-pepperx-delete-marker: true` (a delete marker read by its version ID). */
+    this.deleteMarker = undefined;
   }
 
   /** Whether the failure looks like the server being unreachable rather than rejecting a request. */
@@ -159,6 +161,60 @@ function toBackupPage(payload) {
   };
 }
 
+/** Versioning states a container can be in (S3_VERSIONING_PLAN.md D5). */
+export const VERSIONING_STATES = ['Unversioned', 'Enabled', 'Suspended'];
+
+/** Retention bounds the server enforces (S3_VERSIONING_PLAN.md, Appendix: REST contract). */
+export const RETENTION_LIMITS = {
+  noncurrentDays: { min: 1, max: 36500 },
+  newerNoncurrentVersions: { min: 1, max: 100 },
+};
+
+/** Whether a container keeps versions: enabled, or suspended (its older versions are still there). */
+export function isVersioned(container) {
+  const state = container?.VersioningState;
+  return state === 'Enabled' || state === 'Suspended';
+}
+
+/**
+ * The query-string suffix for a version ID (`&versionId=...`), or nothing. A null version is addressed by the
+ * literal `null`, as on S3, so a caller passes the string `'null'` for it; `undefined` and `''` mean "the current
+ * version".
+ */
+export function versionQuery(versionId) {
+  if (versionId === undefined || versionId === '') return '';
+  return `&versionId=${encodeURIComponent(versionId === null ? 'null' : versionId)}`;
+}
+
+/** The version ID a listing row is addressed by: its `VersionId`, or the literal `null` for a null version. */
+export function versionIdOf(version) {
+  const id = version?.VersionId;
+  return id === undefined || id === null || id === '' ? 'null' : String(id);
+}
+
+/**
+ * Whether an error is the server refusing to read a delete marker by its version ID: `405` with
+ * `x-pepperx-delete-marker: true`. Only meaningful for a request that named a version.
+ */
+export function isDeleteMarkerError(error) {
+  return Boolean(error && error.status === 405 && error.deleteMarker !== false);
+}
+
+/**
+ * Normalize a version page (`GET /containers/{c}/versions`) into the shape the version tables use. The server
+ * pages by key and version markers, not by count, so there is no total.
+ */
+export function toVersionPage(payload) {
+  return {
+    items: payload?.Versions ?? [],
+    commonPrefixes: payload?.CommonPrefixes ?? [],
+    isTruncated: Boolean(payload?.IsTruncated),
+    nextKeyMarker: payload?.NextKeyMarker ?? null,
+    nextVersionIdMarker: payload?.NextVersionIdMarker ?? null,
+    maxResults: payload?.MaxResults ?? null,
+  };
+}
+
 /**
  * Turn whatever `GET /containers/{c}/indexes` answers (an array of names, an array of index objects, or
  * an envelope holding either) into a sorted list of index names.
@@ -230,7 +286,10 @@ export default class ApiClient {
       } catch {
         // Not a typed payload; keep the status-derived message.
       }
-      throw new ApiError(response.status, errorType, message, text || null);
+      const error = new ApiError(response.status, errorType, message, text || null);
+      const marker = response.headers?.get?.('x-pepperx-delete-marker');
+      if (marker !== null && marker !== undefined) error.deleteMarker = marker.toLowerCase() === 'true';
+      throw error;
     }
 
     if (raw) return response;
@@ -344,6 +403,66 @@ export default class ApiClient {
     });
   }
 
+  /** Read a container's versioning state: `{ State: 'Unversioned' | 'Enabled' | 'Suspended' }`. */
+  getVersioning(name) {
+    return this._request('GET', `/v1.0/containers/${encodeURIComponent(name)}/versioning`);
+  }
+
+  /**
+   * Enable or suspend versioning (`'Enabled'` or `'Suspended'`). Resolves to `{ State }`. A container that has been
+   * enabled cannot return to `Unversioned`: the server answers 400 `InvalidVersioningTransition`.
+   */
+  setVersioning(name, state) {
+    return this._request('PUT', `/v1.0/containers/${encodeURIComponent(name)}/versioning`, { body: { State: state } });
+  }
+
+  /**
+   * Read a container's version retention: `{ NoncurrentVersionExpirationDays, NewerNoncurrentVersions,
+   * ExpiredObjectDeleteMarkerCleanup }` (the two numbers are null when not set).
+   */
+  getRetention(name) {
+    return this._request('GET', `/v1.0/containers/${encodeURIComponent(name)}/retention`);
+  }
+
+  /**
+   * Replace a container's version retention. `NoncurrentVersionExpirationDays` (1..36500) and
+   * `NewerNoncurrentVersions` (1..100) are cleared by null; `ExpiredObjectDeleteMarkerCleanup` is a boolean.
+   * Resolves to the stored values; 400 when a value is out of range.
+   */
+  setRetention(name, { NoncurrentVersionExpirationDays = null, NewerNoncurrentVersions = null, ExpiredObjectDeleteMarkerCleanup = false } = {}) {
+    return this._request('PUT', `/v1.0/containers/${encodeURIComponent(name)}/retention`, {
+      body: {
+        NoncurrentVersionExpirationDays,
+        NewerNoncurrentVersions,
+        ExpiredObjectDeleteMarkerCleanup: Boolean(ExpiredObjectDeleteMarkerCleanup),
+      },
+    });
+  }
+
+  /**
+   * One page of a container's versions and delete markers, in key order and newest first within a key. Page with
+   * the previous page's `nextKeyMarker` and `nextVersionIdMarker`. Resolves to {@link toVersionPage}'s shape.
+   */
+  async listVersions(name, { prefix, delimiter, keyMarker, versionIdMarker, maxResults } = {}) {
+    const payload = await this._request(
+      'GET',
+      `/v1.0/containers/${encodeURIComponent(name)}/versions${buildQuery({ prefix, delimiter, keyMarker, versionIdMarker, maxResults })}`,
+    );
+    return toVersionPage(payload);
+  }
+
+  /** {@link listVersions} through `POST .../versions/enumerate`, for prefixes and markers too long for a URL. */
+  async enumerateVersions(name, { prefix, delimiter, keyMarker, versionIdMarker, maxResults } = {}) {
+    const body = {};
+    if (prefix) body.Prefix = prefix;
+    if (delimiter) body.Delimiter = delimiter;
+    if (keyMarker) body.KeyMarker = keyMarker;
+    if (versionIdMarker) body.VersionIdMarker = versionIdMarker;
+    if (maxResults) body.MaxResults = maxResults;
+    const payload = await this._request('POST', `/v1.0/containers/${encodeURIComponent(name)}/versions/enumerate`, { body });
+    return toVersionPage(payload);
+  }
+
   /**
    * List a container's in-progress multipart uploads: those initiated but never completed or
    * aborted. Returns the server's envelope ({ uploads, isTruncated, nextKeyMarker, nextUploadIdMarker });
@@ -404,8 +523,20 @@ export default class ApiClient {
 
   // --------------------------------------------------------------- objects
 
-  objectUrl(container, key) {
-    return `${this.baseUrl}/v1.0/containers/${encodeURIComponent(container)}/object?${keyQuery(key)}`;
+  /** The URL of an object's payload, or of one version of it when `versionId` is given. */
+  objectUrl(container, key, versionId) {
+    return `${this.baseUrl}/v1.0/containers/${encodeURIComponent(container)}/object?${keyQuery(key)}${versionQuery(versionId)}`;
+  }
+
+  /**
+   * Read an object's payload, or one version of it, as the raw `Response` (headers included:
+   * `x-pepperx-version-id`). A delete marker's version ID fails 405 ({@link isDeleteMarkerError}); an unknown one 404.
+   */
+  readObject(container, key, { versionId, signal } = {}) {
+    return this._request('GET', `/v1.0/containers/${encodeURIComponent(container)}/object?${keyQuery(key)}${versionQuery(versionId)}`, {
+      raw: true,
+      signal,
+    });
   }
 
   writeObject(
@@ -435,11 +566,17 @@ export default class ApiClient {
     return this._request('PUT', path, { body: data, headers });
   }
 
-  readObjectMetadata(container, key) {
+  /** An object's metadata, or one version's when `versionId` is given (with `VersionId`, `IsLatest`, `IsDeleteMarker`). */
+  readObjectMetadata(container, key, { versionId } = {}) {
     return this._request(
       'GET',
-      `/v1.0/containers/${encodeURIComponent(container)}/object/metadata?${keyQuery(key)}`,
+      `/v1.0/containers/${encodeURIComponent(container)}/object/metadata?${keyQuery(key)}${versionQuery(versionId)}`,
     );
+  }
+
+  /** {@link readObjectMetadata} under the name the versioning plan gives it. */
+  readMetadata(container, key, options = {}) {
+    return this.readObjectMetadata(container, key, options);
   }
 
   updateObjectMetadata(container, key, update) {
@@ -464,10 +601,25 @@ export default class ApiClient {
     );
   }
 
-  deleteObject(container, key) {
+  /**
+   * Delete an object. In a versioned container this leaves a delete marker. With `versionId` it permanently removes
+   * that version or delete marker; removing the latest marker undeletes the key.
+   */
+  deleteObject(container, key, { versionId } = {}) {
     return this._request(
       'DELETE',
-      `/v1.0/containers/${encodeURIComponent(container)}/object?${keyQuery(key)}`,
+      `/v1.0/containers/${encodeURIComponent(container)}/object?${keyQuery(key)}${versionQuery(versionId)}`,
+    );
+  }
+
+  /**
+   * Copy a version to a new current version (the "undo" of an overwrite or a delete). Resolves to
+   * `{ Key, SourceVersionId, VersionId }`.
+   */
+  restoreVersion(container, key, versionId) {
+    return this._request(
+      'POST',
+      `/v1.0/containers/${encodeURIComponent(container)}/object/restore?${keyQuery(key)}${versionQuery(versionId ?? null)}`,
     );
   }
 
@@ -647,13 +799,16 @@ export default class ApiClient {
   }
 
   /**
-   * Create a backup of one container (`container`) or the whole node (no container). With `async` the
+   * Create a backup of one container (`container`) or the whole node (no container); `includeVersions` keeps every
+   * version and delete marker of a versioned container, not only the current objects. With `async` the
    * server answers 202 at once with the backup in state Creating; poll {@link readBackup} for progress.
    */
-  createBackup({ name, container, retentionDays } = {}, { async: runAsync = false } = {}) {
+  createBackup({ name, container, retentionDays, includeVersions = false } = {}, { async: runAsync = false } = {}) {
     const body = {};
     if (name) body.Name = name;
     if (container) body.Container = container;
+    // Noncurrent versions and delete markers are left out unless asked for (S3_VERSIONING_PLAN.md V5).
+    if (includeVersions) body.IncludeVersions = true;
     if (retentionDays !== undefined && retentionDays !== null && retentionDays !== '') {
       body.RetentionDays = Number(retentionDays);
     }

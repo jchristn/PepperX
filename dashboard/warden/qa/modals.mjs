@@ -14,6 +14,9 @@ const BASE = process.env.PEPPERX_DASHBOARD || 'http://127.0.0.1:3000';
 const ENDPOINT = process.env.PEPPERX_ENDPOINT || 'http://127.0.0.1:8100';
 const PREFIX = process.env.PEPPERX_QA_PREFIX ? `${process.env.PEPPERX_QA_PREFIX}-` : '';
 const CONTAINER = process.env.PEPPERX_QA_CONTAINER || 'resp0';
+// A container with versioning enabled and at least one overwritten key, for the version listing and history
+// (S3_VERSIONING_PLAN.md V14). Unset skips those checks.
+const VERSIONED_CONTAINER = process.env.PEPPERX_QA_VERSIONED_CONTAINER || '';
 // The dev-only analytics mock scenario (see visual.mjs). The Analytics checks need it until the node
 // serves /v1.0/admin/analytics: without it the tabs show the "not available" state and have no charts.
 const ANALYTICS_MOCK = process.env.PEPPERX_ANALYTICS_MOCK || '';
@@ -336,6 +339,37 @@ for (const theme of ['light', 'dark']) {
       ]);
     } else {
       problems.push(`[settings ${theme}] no Reset analytics button`);
+    }
+  }
+
+  // Versioning: "Show versions" swaps the object table for the version listing, and a row's Versions action opens
+  // that key's history.
+  if (VERSIONED_CONTAINER) {
+    await page.goto(`${BASE}/data/containers/${VERSIONED_CONTAINER}`, { waitUntil: 'networkidle' });
+    const toggle = page.getByLabel('Show versions');
+    if (await toggle.count()) {
+      await toggle.check();
+      await page.waitForTimeout(500);
+      await page.screenshot({ path: `${OUT}/${PREFIX}${theme}-versions-listing.png` });
+      const actions = page.locator('tbody tr').first().getByRole('button', { name: 'Actions' });
+      if (await actions.count()) {
+        orders.push([
+          `${theme} versions`,
+          await checkDialog(
+            page,
+            `${theme}/versions`,
+            async () => {
+              await actions.click();
+              await page.getByRole('menuitem', { name: 'Versions' }).click();
+            },
+            { screenshot: `${OUT}/${PREFIX}${theme}-versions-history.png` },
+          ),
+        ]);
+      } else {
+        problems.push(`[versions ${theme}] the version listing of ${VERSIONED_CONTAINER} is empty`);
+      }
+    } else {
+      problems.push(`[versions ${theme}] no Show versions toggle on ${VERSIONED_CONTAINER}; is versioning enabled?`);
     }
   }
 

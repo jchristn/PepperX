@@ -111,6 +111,7 @@ export default function CapacityView() {
   const containers = [...(stats?.Containers ?? [])].sort((a, b) => b.TotalBytes - a.TotalBytes);
   const largest = containers[0]?.TotalBytes ?? 0;
   const nodes = stats?.Nodes ?? [];
+  const noncurrentBytes = containers.reduce((sum, entry) => sum + (entry.NoncurrentBytes ?? 0), 0);
 
   return (
     <div className="page">
@@ -151,7 +152,11 @@ export default function CapacityView() {
 
       {serverMode === 'Memory' ? null : (
       <div className="metric-grid">
-        <Metric label={t('capacity.storageUsed')} value={formatters.bytes(stats?.TotalBytes ?? 0)} />
+        <Metric
+          label={t('capacity.storageUsed')}
+          value={formatters.bytes(stats?.TotalBytes ?? 0)}
+          note={noncurrentBytes > 0 ? t('versioning.capacityNote', { bytes: formatters.bytes(noncurrentBytes) }) : null}
+        />
         <Metric
           label={t('capacity.storageFree')}
           value={stats?.StorageFreeBytes > 0 ? formatters.bytes(stats.StorageFreeBytes) : '-'}
@@ -183,6 +188,17 @@ export default function CapacityView() {
                     <span className="muted"> · {t('capacity.objectsCount', { count: entry.ObjectCount })}</span>
                   </span>
                 </div>
+                {/* Versioned containers (S3_VERSIONING_PLAN.md D8): TotalBytes counts current objects only, so what
+                    older versions and delete markers hold is shown beside it. */}
+                {entry.NoncurrentVersionCount > 0 || entry.DeleteMarkerCount > 0 ? (
+                  <p className="field-hint">
+                    {t('versioning.capacityLine', {
+                      versions: formatters.number(entry.NoncurrentVersionCount ?? 0),
+                      bytes: formatters.bytes(entry.NoncurrentBytes ?? 0),
+                      markers: formatters.number(entry.DeleteMarkerCount ?? 0),
+                    })}
+                  </p>
+                ) : null}
                 {/* Bars are scaled to the largest container, not the volume: relative size is the
                     question this card answers. */}
                 <div className="usage-bar">

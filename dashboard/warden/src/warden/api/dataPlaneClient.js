@@ -8,7 +8,7 @@
  * session through the same `auth:unauthorized` event the management client raises.
  */
 
-import ApiClient, { ApiError, keyQuery } from '@utils/api.js';
+import ApiClient, { ApiError, keyQuery, versionQuery } from '@utils/api.js';
 import { downloadBlob } from '@utils/chartExport.js';
 import { resolveKey } from '@utils/keys.js';
 import { UNAUTHORIZED_EVENT } from './transport.js';
@@ -107,6 +107,8 @@ export default class WardenDataClient extends ApiClient {
    * caller can see, and each one's object count (an object enumeration of one row). The data plane reports no byte
    * totals or free storage per tenant, so `TotalBytes` and `StorageFreeBytes` are null and the cards show `-`. Object
    * counts stop at `STATS_CONTAINER_LIMIT` containers; past that, and when any count fails, the total is null.
+   * On a node with versioning each row also carries the container record's `VersioningState`,
+   * `NoncurrentVersionCount`, `NoncurrentBytes`, and `DeleteMarkerCount`.
    * @returns {Promise<{ContainerCount: number, ObjectCount: (number|null), TotalBytes: null, StorageFreeBytes: null,
    *   Containers: {Name: string, ObjectCount: (number|null), TotalBytes: null}[], TenantScoped: true}>}
    */
@@ -130,7 +132,20 @@ export default class WardenDataClient extends ApiClient {
     }
 
     const counted = containers.slice(0, STATS_CONTAINER_LIMIT);
-    const rows = counted.map((container) => ({ Name: container.Name, ObjectCount: null, TotalBytes: null }));
+    // A node with versioning carries the noncurrent counters on the container record (S3_VERSIONING_PLAN.md D8).
+    const rows = counted.map((container) => ({
+      Name: container.Name,
+      ObjectCount: null,
+      TotalBytes: null,
+      ...(container.VersioningState === undefined
+        ? {}
+        : {
+            VersioningState: container.VersioningState,
+            NoncurrentVersionCount: container.NoncurrentVersionCount ?? null,
+            NoncurrentBytes: container.NoncurrentBytes ?? null,
+            DeleteMarkerCount: container.DeleteMarkerCount ?? null,
+          }),
+    }));
     let next = 0;
     const worker = async () => {
       while (next < rows.length) {
@@ -161,13 +176,15 @@ export default class WardenDataClient extends ApiClient {
    * Download an object's payload through the data plane and save it as a file. A plain link to `objectUrl` carries
    * no token, and Warden's REST data plane takes credentials only in headers, so the link answers 401; the payload is
    * fetched with the session headers instead and saved from a blob.
+   * With `versionId` the download is that version of the object (a delete marker's version ID answers 405).
    * @param {string} container
    * @param {string|object|Uint8Array} key
    * @param {Document} [doc]
+   * @param {{versionId?: string}} [options]
    * @returns {Promise<string>} The file name used.
    */
-  async downloadObject(container, key, doc = document) {
-    const path = `/v1.0/containers/${encodeURIComponent(container)}/object?${keyQuery(key)}`;
+  async downloadObject(container, key, doc = document, { versionId } = {}) {
+    const path = `/v1.0/containers/${encodeURIComponent(container)}/object?${keyQuery(key)}${versionQuery(versionId)}`;
     const response = await this._request('GET', path, { raw: true });
     const blob = await response.blob();
     const name = downloadFileName(key);

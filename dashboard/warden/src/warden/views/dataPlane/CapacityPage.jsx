@@ -53,6 +53,18 @@ export function TenantCapacityView() {
   const stats = result.data;
   const rows = [...(stats?.Containers ?? [])].sort((a, b) => (b.ObjectCount ?? -1) - (a.ObjectCount ?? -1) || String(a.Name).localeCompare(String(b.Name)));
   const count = (value) => (value === null || value === undefined ? NO_FIGURE : formatters.number(value));
+  // A node with versioning (S3_VERSIONING_PLAN.md D8) reports each container's noncurrent versions and delete markers.
+  const versioning = rows.some((row) => row.VersioningState !== undefined);
+  const versionColumns = [
+    { key: 'NoncurrentVersionCount', label: t('versioning.noncurrentVersions'), align: 'right', render: (item) => count(item.NoncurrentVersionCount) },
+    {
+      key: 'NoncurrentBytes',
+      label: t('versioning.noncurrentBytes'),
+      align: 'right',
+      render: (item) => (item.NoncurrentBytes === null || item.NoncurrentBytes === undefined ? NO_FIGURE : formatters.bytes(item.NoncurrentBytes)),
+    },
+    { key: 'DeleteMarkerCount', label: t('versioning.deleteMarkers'), align: 'right', render: (item) => count(item.DeleteMarkerCount) },
+  ];
 
   return (
     <div className="page">
@@ -86,6 +98,7 @@ export function TenantCapacityView() {
             { key: 'Name', label: t('common.name'), render: (item) => <strong>{item.Name}</strong> },
             { key: 'ObjectCount', label: t('containers.objects'), align: 'right', render: (item) => count(item.ObjectCount) },
             { key: 'TotalBytes', label: t('containers.size'), align: 'right', render: () => NO_FIGURE },
+            ...(versioning ? versionColumns : []),
           ]}
           items={rows}
           loading={result.loading && !stats}

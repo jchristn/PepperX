@@ -13,6 +13,9 @@
  * statistics there. The context also carries `warden: true`, which the copied views read to leave out what the
  * Warden shell already has (PARITY.md). `mayDelete(resourceType)` tells the copied views' multi-delete whether the
  * caller's effective permissions allow `Delete` on that resource type, so a viewer gets no checkboxes.
+ * `mayDo(resourceType, operation)` answers the same for any operation: the versioning controls in the copied views
+ * (`src/components/Versioning.jsx`) ask it for `Object:Read`, `Object:Update`, `ObjectVersion:Delete`, and
+ * `Container:Update` (S3_VERSIONING_PLAN.md D3).
  */
 
 import React, { useEffect, useMemo, useState } from 'react';
@@ -60,6 +63,7 @@ export function DataPlaneProvider({ children, nodeScope = false, extra = null })
       health: state.status === 'ready' ? 'healthy' : 'checking',
       warden: true,
       mayDelete: (resourceType) => can(whoami, resourceType, 'Delete'),
+      mayDo: (resourceType, operation) => can(whoami, resourceType, operation),
     }),
     [app, extra, client, dataUrl, state.serverInfo, state.status, whoami],
   );

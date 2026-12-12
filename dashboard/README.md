@@ -306,6 +306,25 @@ action on each row calls `ApiClient.abortMultipartUpload(name, uploadId)` behind
 refreshes the list; the abort is idempotent server-side. When there are none, the panel shows an
 empty state. All strings live under the `multipart.*` translation keys.
 
+## Object versioning
+
+Containers can keep every version of their objects (`S3_VERSIONING_PLAN.md`). The Containers table has a
+Versioning column, and the container detail a versioning section (`components/Versioning.jsx`): the state
+(Unversioned, Enabled, Suspended), the noncurrent versions, noncurrent bytes, and delete markers, Enable
+and Suspend (Enable warns first: a container cannot return to unversioned once enabled), and the retention
+settings (delete noncurrent versions after 1 to 36500 days, keep 1 to 100 newer noncurrent versions,
+remove expired delete markers; an empty field is not set). Each change is applied at once with
+`ApiClient.setVersioning` or `setRetention`.
+
+On the Objects page of a versioned or suspended container, "Show versions" swaps the object table for the
+version listing (`ApiClient.listVersions`, paged by key and version markers), which also lists keys whose
+latest version is a delete marker. A row's Versions action opens that key's history. Each version offers
+Download (`versionId`), Restore as current (`restoreVersion`, a copy to a new current version), and
+Delete permanently (behind a confirmation that it cannot be undone); a latest delete marker offers
+Undelete, which deletes the marker by its version ID. Delete markers offer no download: reading one by
+its version ID answers 405. Capacity shows each container's noncurrent figures, and the backup form has
+"Include all versions". Strings live under `versioning.*`.
+
 ## Objects and Uploads pages
 
 Two tabs of the Data section sit alongside the container drill-down.

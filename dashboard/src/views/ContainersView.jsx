@@ -22,6 +22,7 @@ import { ErrorBanner } from '@components/EmptyState.jsx';
 import { JsonViewerModal } from '@components/JsonViewer.jsx';
 import { Field, TagEditor, cleanTags } from '@components/FilterBar.jsx';
 import { PlusIcon } from '@components/Icons.jsx';
+import { ContainerVersioningSection, VersioningBadge } from '@components/Versioning.jsx';
 import { persistedPageSize } from '@components/TablePagination.jsx';
 import {
   MAX_DEFAULT_TTL_SECONDS,
@@ -502,6 +503,12 @@ export default function ContainersView() {
       render: (item) => formatters.bytes(item.TotalBytes),
     },
     {
+      key: 'VersioningState',
+      label: t('versioning.column'),
+      render: (item) =>
+        item.VersioningState === undefined ? <span className="muted">-</span> : <VersioningBadge state={item.VersioningState} />,
+    },
+    {
       key: 'Tags',
       label: t('containers.tags'),
       render: (item) => {
@@ -700,6 +707,7 @@ export default function ContainersView() {
           setDetailTarget(null);
           await load();
         }}
+        onChanged={() => load()}
       />
 
       <JsonViewerModal
@@ -738,7 +746,7 @@ export default function ContainersView() {
  * ID, counts, and dates are derived or immutable, so they are read-only in both; the only thing a
  * container has that can change is its tags.
  */
-function ContainerDetailModal({ container, mode, onClose, onSaved }) {
+function ContainerDetailModal({ container, mode, onClose, onSaved, onChanged = null }) {
   const { t } = useTranslation();
   const { client, notify, mode: serverMode, mayDelete } = useApp();
   const formatters = useFormatters();
@@ -1127,6 +1135,8 @@ function ContainerDetailModal({ container, mode, onClose, onSaved }) {
           </dd>
         </dl>
       )}
+
+      <ContainerVersioningSection container={container} editable={editable} onChanged={onChanged} />
 
       <h3 className="detail-heading">{t('multipart.section')}</h3>
       <p className="muted">{t('multipart.hint')}</p>

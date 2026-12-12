@@ -65,7 +65,7 @@ describe('Backups', () => {
     expect(options).toEqual([i18n.t('backups.scopeContainer', { container: 'media' }), i18n.t('backups.scopeContainer', { container: 'logs' })]);
     const buttons = screen.getAllByRole('button', { name: i18n.t('backups.create') });
     fireEvent.click(buttons[buttons.length - 1]);
-    await waitFor(() => expect(client.createBackup).toHaveBeenCalledWith({ name: '', container: 'media', retentionDays: '' }, { async: true }));
+    await waitFor(() => expect(client.createBackup).toHaveBeenCalledWith({ name: '', container: 'media', retentionDays: '', includeVersions: false }, { async: true }));
   });
 
   it('still offers a whole-node backup to a node-scoped client (PepperX behavior)', async () => {

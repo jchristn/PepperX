@@ -53,8 +53,8 @@ analytics, tests, docs, the CHANGELOG, and Postman, or the item's Log says why a
 | V11 | RESP | V3 | Not started |
 | V12 | Analytics, telemetry, Grafana | V6, V9 | Not started |
 | V13 | Warden: data plane and RBAC | V6, V9 | Not started |
-| V14 | Node dashboard | V9 | Not started |
-| V15 | Warden dashboard | V13, V14 | Not started |
+| V14 | Node dashboard | V9 | Done (built against the Appendix contract; live check waits on V9) |
+| V15 | Warden dashboard | V13, V14 | In progress (V15.1, V15.3 done; V15.2 open) |
 | V16 | SDKs | V9, V10, V13 | Not started |
 | V17 | Tests: suites and client scripts | all behavior items | Not started |
 | V18 | Postman | V6, V9, V13 | Not started |
@@ -375,28 +375,57 @@ Log:
 
 ### V14. Node dashboard
 
-Status: Not started · Depends on: V9
+Status: Done · Depends on: V9
 
-- [ ] V14.1 Containers view: versioning state with Enable and Suspend actions (with a confirmation that it cannot be
+- [x] V14.1 Containers view: versioning state with Enable and Suspend actions (with a confirmation that it cannot be
       returned to unversioned), retention settings form, noncurrent counters.
-- [ ] V14.2 Objects view: "Show versions" toggle; per-object version history drawer (version ID, date, size, ETag, marker,
+- [x] V14.2 Objects view: "Show versions" toggle; per-object version history drawer (version ID, date, size, ETag, marker,
       latest) with download, restore as current, and permanent delete (confirmation); deleted keys (latest is a marker)
       shown with an Undelete action when versions are shown.
-- [ ] V14.3 Capacity view: noncurrent bytes and counts; Backups dialog: "Include all versions".
-- [ ] V14.4 i18n in all six languages, tests, `dashboard/qa`.
+- [x] V14.3 Capacity view: noncurrent bytes and counts; Backups dialog: "Include all versions".
+- [x] V14.4 i18n in all six languages, tests, `dashboard/qa`.
 
 Log:
+
+- 2026-12-11: Built against the Appendix contract, in parallel with V9, so it is verified against mocked clients and
+  `fetch` only (`dashboard/src/components/__tests__/versioning.test.jsx`, 19 cases); `npm test`, `npm run lint`, and
+  `npm run build` pass. The client (`dashboard/src/utils/api.js`) has every Appendix route: `getVersioning`,
+  `setVersioning`, `getRetention`, `setRetention`, `listVersions` (GET with markers) and `enumerateVersions` (POST),
+  `readObject`, `readMetadata`, and `deleteObject` with `versionId`, `restoreVersion`, and `createBackup` with
+  `includeVersions`. The UI is one shared file, `dashboard/src/components/Versioning.jsx`, used by
+  `ContainersView`, `ObjectsView`, and the views' row menus, so the Warden copy stays identical. Retention and
+  versioning changes apply at once from the container detail rather than with its Save. Assumptions about the
+  server, to check when V9 lands: a null version is addressed as `versionId=null` and listed with `VersionId` null
+  or `"null"`; `/v1.0/admin/stats` `Containers` entries carry `NoncurrentVersionCount`, `NoncurrentBytes`, and
+  `DeleteMarkerCount` (Capacity shows nothing extra when they are absent); a delete marker read by version ID
+  answers 405 with `x-pepperx-delete-marker: true` (a 405 without the header is also treated as a marker on version
+  reads); one key's history is `GET .../versions?prefix=<key>` filtered to that key, which assumes the key sorts
+  first among the keys it prefixes; a container record without `VersioningState` (an older node) hides every
+  versioning control. The `qa/modals.mjs` versions step runs when `PEPPERX_QA_VERSIONED_CONTAINER` names a
+  versioned container. The CHANGELOG entry is left to V20.
 
 ### V15. Warden dashboard
 
 Status: Not started · Depends on: V13, V14
 
-- [ ] V15.1 The same container and object features in `dashboard/warden/src` (through Warden's REST surface), hidden or
+- [x] V15.1 The same container and object features in `dashboard/warden/src` (through Warden's REST surface), hidden or
       disabled when the signed-in user lacks the permission.
 - [ ] V15.2 Roles and permissions pages list `ObjectVersion` and its operations; audit filters include version deletes.
-- [ ] V15.3 i18n in all six languages, `PARITY.md`, `ROUTES.md`, tests.
+- [x] V15.3 i18n in all six languages, `PARITY.md`, `ROUTES.md`, tests.
 
 Log:
+
+- 2026-12-11: V15.1 and V15.3. The copied views in `dashboard/warden/src` carry the same edits as the node
+  dashboard, and `Versioning.jsx`, `api.js`, the `versioning.*` catalog keys, and the shared test are identical
+  copies. Gating uses the mechanism the copied views already use for multi-delete: `DataPlaneProvider` now also
+  supplies `mayDo(resourceType, operation)` from `can(whoami, ...)`, and `Versioning.jsx` asks it for `Object:Read`
+  (Show versions, Versions, Download), `Object:Update` (Restore as current), `ObjectVersion:Delete` (Delete
+  permanently, Undelete), and `Container:Update` (Enable, Suspend, retention). `can` already honors grants of any
+  resource type name, so `ObjectVersion` needs nothing more here once V13.1 adds it to the server. Versions download
+  through `WardenDataClient.downloadObject` with `{ versionId }`; the tenant view of Capacity shows each container
+  record's noncurrent figures. `src/warden/__tests__/versioning.test.jsx` (6 cases); `npm test`, `npm run lint`,
+  `npm run i18n:check`, and `npm run build` pass. `PARITY.md` and `ROUTES.md` updated. V15.2 (roles, permissions,
+  and audit filters for `ObjectVersion`) is left to the Warden RBAC work.
 
 ### V16. SDKs
 
