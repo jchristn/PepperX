@@ -68,9 +68,6 @@ All notable changes to PepperX are documented here. The format follows
   unless the new `S3.AttestEncryptionAtRest` setting (default `false`, `PEPPERX_S3_ATTEST_ENCRYPTION_AT_REST`) says
   the volume is encrypted; then it is accepted and object writes and reads report `AES256`. See "Headers PepperX
   refuses" in `docs/S3_API.md`.
-
-### Changed
-
 - S3: `DeleteObject` of a key that does not exist (never written, already deleted, or expired) now answers
   `204 No Content`, as Amazon S3 does, instead of `404 NoSuchKey`, directly and through Warden. A retried or repeated
   delete therefore succeeds, and `aws s3 rm`, `s3cmd del`, and the SDKs no longer report an error for it. A client

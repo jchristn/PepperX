@@ -314,8 +314,9 @@ Warden. A streaming body:
   and does not yet verify the checksum it carries (S10 in `S3_IMPROVEMENTS_PLAN.md`); a trailer line that is not a
   `name:value` field, a repeated field, or more than 16 fields is `400 InvalidArgument`;
 - is stored decoded: `aws-chunked` is a transfer framing, not a property of the object, and Amazon S3 removes it from
-  the stored `Content-Encoding`. PepperX stores no `Content-Encoding` today (S08 adds content headers, with
-  `aws-chunked` removed).
+  the stored `Content-Encoding`. PepperX removes it too: `Content-Encoding: aws-chunked, gzip` is stored as `gzip`,
+  and `aws-chunked` alone stores no `Content-Encoding` (see
+  [User metadata and content headers](#user-metadata-and-content-headers)).
 
 Nothing refused is stored. The signatures on individual chunks and on the trailer are not verified (S19).
 
@@ -602,8 +603,8 @@ aws --endpoint-url http://127.0.0.1:8001 s3api head-object --bucket telemetry --
   header. Their bytes over S3 are a rendered envelope, not stored bytes, so a `Content-Encoding` would describe
   something that does not exist.
 - **Other protocols.** The fields belong to the object, not to S3: a REST copy (version restore), RESP `COPY` and
-  `RENAME`, backups, and rehydrate keep them. Reading and setting them over REST, WebSockets, and MCP is tracked in
-  `S3_IMPROVEMENTS_PLAN.md` S07.
+  `RENAME`, backups, and rehydrate keep them. REST, WebSockets, and MCP read and set them too (on a raw REST
+  `PUT`, user metadata is sent as `x-pepperx-user-<name>` headers; see [`REST_API.md`](REST_API.md)).
 
 ### `response-*` overrides
 
@@ -923,7 +924,7 @@ header in Amazon S3. A node and Warden decide from the same table (`PepperX.Core
 | `x-amz-bucket-object-lock-enabled: true` | `CreateBucket` | `501 NotImplemented` (`false` is accepted) |
 | `x-amz-expected-bucket-owner` | Every bucket and object operation (not `ListBuckets` or `CreateBucket`) | Compared with the owner ID: `pepperx` on a node, the tenant GUID through Warden. A different value is `403 AccessDenied` |
 | `x-amz-source-expected-bucket-owner` | `CopyObject`, `UploadPartCopy` | The same, for the source bucket |
-| `x-amz-acl`, `x-amz-grant-*` | | Not decided here: see ACLs (S16 in `S3_IMPROVEMENTS_PLAN.md`) |
+| `x-amz-acl`, `x-amz-grant-*` | | Not decided here: see [ACLs and Object Ownership](#acls-and-object-ownership) (anything other than the owner's full control is `400 AccessControlListNotSupported`) |
 | `x-amz-request-payer`, `x-amz-sdk-*`, `x-amz-user-agent`, `x-amz-security-token` on a node | Any | Ignored: they ask for nothing PepperX would have to honor |
 
 A header on an operation that does not take it in Amazon S3 is ignored there, as Amazon S3 ignores it (a storage

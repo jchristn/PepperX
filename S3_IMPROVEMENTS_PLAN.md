@@ -785,7 +785,7 @@ Status: Done · Depends on: S06 · Decision: D5
 - [x] S07.1 REST raw `PUT`: read `Content-Disposition`, `Content-Encoding`, `Content-Language`, `Cache-Control`,
       `Expires`, and user metadata from `x-pepperx-user-<name>` headers. [HUMAN] confirm the prefix (alternative:
       accept `x-amz-meta-*` on REST too). (claude, 2026-12-12; implemented with `x-pepperx-user-`, the prefix this
-      task names; the [HUMAN] confirmation is still open, see the Log)
+      task names; the maintainer confirmed it on 2026-12-12, see the Log)
 - [x] S07.2 REST JSON `PUT`: `UserMetadata`, `ContentDisposition`, `ContentEncoding`, `ContentLanguage`, `CacheControl`,
       ~~`Expires`~~ `ExpiresHeader`. (claude, 2026-12-12)
 - [x] S07.3 REST `GET` and `HEAD` return the content headers and `x-pepperx-user-*`; the object metadata route returns
@@ -854,6 +854,7 @@ Log:
   dashboard: no change (S23). SDKs: no change (S24). Warden: no change (the REST headers and JSON fields pass through;
   no new route or scope). S3 surface: no change (S08). Through Warden: not added, since Warden forwards REST headers
   and bodies unchanged and adds no rule for them.
+- 2026-12-12: maintainer confirmed the REST user-metadata prefix `x-pepperx-user-<name>` (S07.1)
 
 ### S08. S3 user metadata, content headers, and `response-*` overrides
 
