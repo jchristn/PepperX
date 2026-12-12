@@ -1,7 +1,7 @@
-namespace PepperX.Warden.Core.S3
+namespace PepperX.Core.S3
 {
     /// <summary>
-    /// The Amazon S3 error codes Warden returns itself, as SDKs recognize them.
+    /// The Amazon S3 error codes PepperX (the node and Warden) returns from its own code, as SDKs recognize them.
     /// </summary>
     public static class S3ErrorCodes
     {
@@ -17,7 +17,7 @@ namespace PepperX.Warden.Core.S3
         /// <summary>409: the tenant already has a bucket with that name.</summary>
         public const string BucketAlreadyOwnedByYou = "BucketAlreadyOwnedByYou";
 
-        /// <summary>500: Warden failed.</summary>
+        /// <summary>500: the server failed.</summary>
         public const string InternalError = "InternalError";
 
         /// <summary>400: an argument is invalid.</summary>
@@ -36,7 +36,7 @@ namespace PepperX.Warden.Core.S3
         /// <summary>409: a conflicting operation on the bucket is in progress.</summary>
         public const string OperationAborted = "OperationAborted";
 
-        /// <summary>403: the signing time is too far from Warden's clock.</summary>
+        /// <summary>403: the signing time is too far from the server's clock.</summary>
         public const string RequestTimeTooSkewed = "RequestTimeTooSkewed";
 
         /// <summary>501: an operation PepperX does not implement.</summary>

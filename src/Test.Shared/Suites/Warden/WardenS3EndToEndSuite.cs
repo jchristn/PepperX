@@ -11,6 +11,7 @@ namespace Test.Shared.Suites.Warden
     using Amazon.Runtime;
     using Amazon.S3;
     using Amazon.S3.Model;
+    using PepperX.Core.S3;
     using PepperX.Warden.Core.Enums;
     using PepperX.Warden.Core.Models;
     using PepperX.Warden.Core.Requests;

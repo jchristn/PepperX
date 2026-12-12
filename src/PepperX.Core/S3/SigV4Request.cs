@@ -1,4 +1,4 @@
-namespace PepperX.Warden.Core.S3
+namespace PepperX.Core.S3
 {
     using System;
     using System.Collections.Generic;

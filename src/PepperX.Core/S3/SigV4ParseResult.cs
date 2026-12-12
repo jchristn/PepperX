@@ -1,4 +1,4 @@
-namespace PepperX.Warden.Core.S3
+namespace PepperX.Core.S3
 {
     /// <summary>
     /// What <see cref="SigV4.Parse"/> found: nothing (an anonymous request), a well-formed signature, or a malformed

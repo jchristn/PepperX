@@ -8,6 +8,7 @@ namespace PepperX.Warden.Core.Services
     using System.Text;
     using System.Threading;
     using System.Threading.Tasks;
+    using PepperX.Core.S3;
     using PepperX.Warden.Core.Database;
     using PepperX.Warden.Core.Enums;
     using PepperX.Warden.Core.Models;

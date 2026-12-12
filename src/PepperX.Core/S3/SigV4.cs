@@ -1,4 +1,4 @@
-namespace PepperX.Warden.Core.S3
+namespace PepperX.Core.S3
 {
     using System;
     using System.Collections.Generic;
@@ -7,11 +7,11 @@ namespace PepperX.Warden.Core.S3
     using System.Text;
 
     /// <summary>
-    /// AWS Signature Version 4 (<c>AWS4-HMAC-SHA256</c>) as Amazon S3 applies it (W9.1): parsing of the
-    /// <c>Authorization</c> header and of presigned query parameters, the canonical request (the path is decoded and
-    /// encoded once, never normalized, as S3 does), the string to sign, the derived signing key, and a constant-time
+    /// AWS Signature Version 4 (<c>AWS4-HMAC-SHA256</c>) as Amazon S3 applies it, shared by the node and Warden: parsing
+    /// of the <c>Authorization</c> header and of presigned query parameters, the canonical request (the path is decoded
+    /// and encoded once, never normalized, as S3 does), the string to sign, the derived signing key, and a constant-time
     /// comparison. Streaming uploads (<c>STREAMING-AWS4-HMAC-SHA256-PAYLOAD</c>) are covered by the seed signature only;
-    /// chunk signatures are not verified (Q11). Holds no state; thread-safe.
+    /// chunk signatures are not verified. Holds no state; thread-safe.
     /// </summary>
     public static class SigV4
     {
@@ -167,7 +167,7 @@ namespace PepperX.Warden.Core.S3
         }
 
         /// <summary>
-        /// Whether a payload hash is one Warden accepts: 64 hex characters, <c>UNSIGNED-PAYLOAD</c>, or a SigV4 streaming
+        /// Whether a payload hash is one PepperX accepts: 64 hex characters, <c>UNSIGNED-PAYLOAD</c>, or a SigV4 streaming
         /// value.
         /// </summary>
         /// <param name="value">Value.</param>
