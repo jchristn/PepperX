@@ -9,7 +9,7 @@ Durable node.
 restarts, or is upgraded. This is by design: when data has to survive a restart, use Durable mode.
 Snapshot persistence (RDB- or AOF-style) for Memory mode is not planned.
 
-This document covers PepperX v0.2.0, which is alpha software.
+This document covers PepperX v0.3.0, which is alpha software.
 
 ---
 
@@ -115,7 +115,7 @@ PEPPERX_SETTINGS_FILE=docker/config/memory.json dotnet run --project src/PepperX
 On start, the node logs a banner such as:
 
 ```
-PepperX v0.2.0 started in Memory mode (node <id>): data is held in memory only and is lost when the process stops; limit 1207959552 bytes, policy noeviction
+PepperX v0.3.0 started in Memory mode (node <id>): data is held in memory only and is lost when the process stops; limit 1207959552 bytes, policy noeviction
 ```
 
 `PUT /v1.0/admin/settings` with a `Mode` field changes the mode for the next start. The response
@@ -663,8 +663,6 @@ What a Redis user is most likely to meet in Memory mode:
 - **Not supported:** Lua scripting and functions, `WAIT` and `WAITAOF`, `MEMORY STATS` (only
   `MEMORY USAGE`), the `lrm` eviction policies, `MONITOR`, `ACL`, `MODULE`, and the other commands
   listed in [`RESP_API.md`](RESP_API.md).
-- **Inline commands** (plain-text commands typed without RESP framing, such as over `telnet`) are not
-  accepted in v0.2.0; every client library and `redis-cli` send RESP and are unaffected.
 - **Memory is accounted, not measured.** `used_memory` is the formula above, not allocator bytes, so
   the point at which eviction starts differs from Redis for the same data: PepperX holds more keys
   under the same limit. See [Compared with Redis's accounting](#compared-with-rediss-accounting).

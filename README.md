@@ -7,7 +7,7 @@
   **A protocol-agnostic storage backend: key-value storage with native Redis data types and searchable metadata, reachable over REST, S3, Redis RESP, WebSockets, and MCP from one namespace, in a durable multi-node mode or a single-node in-memory mode.**
 
   [![Status](https://img.shields.io/badge/status-alpha-orange)](#status)
-  [![Version](https://img.shields.io/badge/version-0.2.0-blue)](CHANGELOG.md)
+  [![Version](https://img.shields.io/badge/version-0.3.0-blue)](CHANGELOG.md)
   [![License](https://img.shields.io/badge/license-MIT-green)](LICENSE.md)
   [![.NET](https://img.shields.io/badge/.NET-10.0-512BD4)](https://dotnet.microsoft.com/)
 
@@ -17,13 +17,13 @@
 
 ## Status
 
-**Alpha, v0.2.0.** Everything documented here works and is covered by tests: 5,384 backend test cases
+**Alpha, v0.3.0.** Everything documented here works and is covered by tests: 5,384 backend test cases
 on the console runner, with the same suites run by xUnit and NUnit, on .NET 10, plus Redis parity
 scripts that compare replies with a real Redis 8.12.1. It has not been run in production. Interfaces,
 the database schema, and the on-disk extent format may change before 1.0. Pin your versions.
 
-PepperX.Warden, the authentication and multi-tenancy layer described below, is built in this repository and has
-not shipped in a release yet ([CHANGELOG](CHANGELOG.md#unreleased)).
+PepperX.Warden, the authentication and multi-tenancy layer described below, ships for the first time in 0.3.0,
+together with object versioning ([CHANGELOG](CHANGELOG.md#030---2026-12-11)).
 
 ---
 
@@ -47,7 +47,7 @@ copy, so there is nothing to synchronize.
 | Protocol | Port | Use it for |
 |---|---|---|
 | [**REST**](docs/REST_API.md) | 8000 | The complete surface. Application backends, admin tooling, and anything that speaks HTTP and JSON. Reads and writes every data type as JSON, and runs data-type commands and transactions without a Redis client. Ships an OpenAPI document and Swagger UI. |
-| [**S3**](docs/S3_API.md) | 8001 | Object storage for anything already built on S3 (data pipelines, backup and archive targets, existing S3 applications), using the AWS CLI and SDKs unchanged, including multipart upload for large objects. |
+| [**S3**](docs/S3_API.md) | 8001 | Object storage for anything already built on S3 (data pipelines, backup and archive targets, existing S3 applications), using the AWS CLI and SDKs unchanged, including multipart upload for large objects and bucket versioning. |
 | [**Redis RESP**](docs/RESP_API.md) | 6379 | Code that already speaks Redis: strings, every core and Redis 8 data type, the Query Engine, transactions, pub/sub, keyspace notifications, and blocking commands. |
 | [**WebSockets**](docs/WEBSOCKETS_API.md) | 8002 | REST-equivalent operations over one long-lived connection, plus change notifications, for services doing high request volume without per-call HTTP overhead. |
 | [**MCP**](docs/MCP_API.md) | 8003 (HTTP), 8004 (TCP) | Tool access for LLM agents: store, read, search, and run data-type commands as discoverable tool calls, each with a full JSON Schema. |
@@ -312,10 +312,12 @@ access control and business logic. PepperX.Warden is that layer, built in this r
   mode, but it is one node with no persistence. Neither mode supports Lua scripting or functions
   (`EVAL`, `FUNCTION`), ACLs, loading third-party modules (`MODULE LOAD`), the Redis Cluster protocol,
   replication, sharded pub/sub, `MONITOR`, or `WAIT`. Memory-mode persistence is not available in
-  0.2.0. [RESP_API.md](docs/RESP_API.md) lists every command and every known difference.
+  0.3.0. [RESP_API.md](docs/RESP_API.md) lists every command and every known difference.
 - **Not a full S3.** Buckets and objects, with ranged and large-object reads, multi-object delete,
-  server-side `CopyObject`, bucket and object tags, and the full multipart lifecycle. No versioning,
-  ACLs, or lifecycle rules: those operations answer `501 NotImplemented`.
+  server-side `CopyObject`, bucket and object tags, the full multipart lifecycle, and bucket versioning.
+  Lifecycle configuration covers only what PepperX can enforce: expiring noncurrent versions, removing
+  expired delete markers, and aborting incomplete multipart uploads. ACLs, bucket policies, object lock,
+  and every other lifecycle rule answer `501 NotImplemented`.
 
 ---
 
@@ -330,6 +332,7 @@ access control and business logic. PepperX.Warden is that layer, built in this r
 | **Binary-safe keys** | A key is a byte string, as in Redis: keys that are not valid UTF-8 and the empty key work over RESP and the command interface in both modes, and the JSON protocols carry such keys as `KeyBase64`. See [RESP_API.md](docs/RESP_API.md#keys-and-values). |
 | **JSON on every protocol** | REST, S3, WebSockets, and MCP read any structured value as a JSON envelope and write one by sending the same envelope. REST, WebSockets, and MCP also run single commands and atomic transactions through a command interface. |
 | **Memory mode** | One node, everything in memory, with `Storage.Memory.MaxMemoryBytes` and Redis's eviction policies (`noeviction`, `allkeys-lru`, `allkeys-lfu`, `allkeys-random`, `volatile-lru`, `volatile-lfu`, `volatile-random`, `volatile-ttl`), changeable without a restart. |
+| **Object versioning** | Per container and off by default: an overwrite keeps the previous value as a noncurrent version, and a delete leaves a delete marker, so anything can be read back or restored by version ID. It follows Amazon S3's model on S3 (the AWS CLI's version commands work unchanged) and applies on every other protocol too, with retention rules to bound the history. See [VERSIONING.md](docs/VERSIONING.md). |
 | **Backups** | Durable mode: a backup of a container or of the node is a database record that references the extents of every object. Nothing a backup references is destroyed, and a restore copies no payloads. See [BACKUPS.md](docs/BACKUPS.md). |
 | **Immutable string extents** | A string write never mutates: a replace writes a new extent and atomically repoints the key, so readers already streaming the old one finish safely. Structured values change in place under a per-key lock. |
 | **Metadata search** | Filter by label, tag, key prefix, suffix, value type, and creation window, within a container or across all of them. |
@@ -385,13 +388,13 @@ Only Switchboard publishes ports, on PepperX's usual layout.
 ```bash
 docker compose up -d
 curl http://127.0.0.1:8000/v1.0/api/health
-# {"Status":"Healthy","Product":"PepperX","Version":"0.2.0","Mode":"Durable"}
+# {"Status":"Healthy","Product":"PepperX","Version":"0.3.0","Mode":"Durable"}
 ```
 
 | | |
 |---|---|
 | REST | http://127.0.0.1:8000, Swagger UI at `/swagger` |
-| S3 | http://127.0.0.1:8001 (access key `pepperx`, secret key `pepperx`, region `us-west-1`; signatures are accepted, not verified) |
+| S3 | http://127.0.0.1:8001 (access key `pepperx`, secret key `pepperx`, region `us-west-1`; signatures are accepted, not verified unless `S3.AllowAnonymous` is `false`) |
 | WebSockets | ws://127.0.0.1:8002 |
 | MCP | http://127.0.0.1:8003/mcp, or TCP `127.0.0.1:8004` |
 | RESP | `redis-cli -h 127.0.0.1 -p 6379` |
@@ -483,7 +486,7 @@ A single node in your own setup, for example a Memory-mode node published only o
 docker run -d --name pepperx \
   -p 127.0.0.1:8000:8000 -p 127.0.0.1:8001:8001 -p 127.0.0.1:8003:8003 -p 127.0.0.1:6379:6379 \
   -v "$PWD/config/memory.json:/app/pepperx.json:ro" \
-  jchristn77/pepperx-server:v0.2.0
+  jchristn77/pepperx-server:v0.3.0
 ```
 
 **A single Durable node is a supported production configuration.** Everything works the same: every
@@ -511,8 +514,16 @@ replicas, in front of two Durable-mode PepperX nodes, with PostgreSQL holding th
 databases, the Warden dashboard, and the telemetry profile. The nodes publish nothing: in this stack PepperX is
 reachable only through Warden.
 
-The Warden images, and a PepperX server image with the changes Warden needs (newer than v0.2.0), are not published
-yet, so build them from this repository first (from the repository root, then back in `docker/`):
+The stack pulls the `v0.3.0` images of Warden, its dashboard, and the PepperX server, the first release with
+Warden:
+
+```bash
+docker compose -f compose.warden.yaml up -d
+curl http://127.0.0.1:8000/v1.0/api/ready      # {"ready":true,...} once a replica and a node are up
+```
+
+To run your own build instead, build the three images from the repository root, then start the stack from
+`docker/` with the local tags:
 
 ```bash
 cd ..
@@ -621,7 +632,7 @@ Want a populated stack? `./factory/reset.sh --warden` deletes everything, restar
 images (`linux/amd64` and `linux/arm64/v8`) to Docker Hub with Docker Build Cloud:
 
 ```bash
-./build-all.sh v0.2.0          # build-all.bat on Windows
+./build-all.sh v0.3.0          # build-all.bat on Windows
 ```
 
 That builds `jchristn77/pepperx-server`, `jchristn77/pepperx-dashboard`, `jchristn77/pepperx-warden`, and
@@ -629,8 +640,8 @@ That builds `jchristn77/pepperx-server`, `jchristn77/pepperx-dashboard`, `jchris
 `build-warden.*`, and `build-warden-dashboard.*` do one each. For a single-architecture image on your own machine,
 use `docker build` as above; [`docker/README.md`](docker/README.md#running-a-local-build) shows how to run it.
 
-**Upgrading.** Read the release's CHANGELOG entry. A release that changes the schema (0.1.x to 0.2.0)
-needs every node stopped first; do not mix versions against one database. See
+**Upgrading.** Read the release's CHANGELOG entry. A release that changes the schema (0.1.x to 0.2.0,
+0.2.0 to 0.3.0) needs every node stopped first; do not mix versions against one database. See
 [Operations: Upgrading](docs/OPERATIONS.md#upgrading) and `docker/update.sh`.
 
 ---
@@ -684,7 +695,7 @@ through: an unknown REST route is a `404`, an S3 operation PepperX does not impl
 | Docker stack, factory reset and seed data, `smoke.py --warden` with breach checks | Built |
 | Failover drills under load in the Docker stack (`smoke.py load --warden --failover`) | Not run yet |
 
-Warden has not shipped in a release; [`WARDEN_PLAN.md`](WARDEN_PLAN.md) tracks what is left. Start with
+Warden first ships in 0.3.0; [`WARDEN_PLAN.md`](WARDEN_PLAN.md) tracks what is left. Start with
 [WARDEN.md](docs/WARDEN.md) for the design and settings and [WARDEN_REST_API.md](docs/WARDEN_REST_API.md) for the
 management API.
 
@@ -754,6 +765,7 @@ See [WARDEN.md](docs/WARDEN.md#authentication) and [Operations: Security](docs/O
 | [Data types](docs/DATA_TYPES.md) | Every type, the JSON envelope, how each protocol reads and writes it, and the command interface |
 | [Search](docs/SEARCH.md) | The Query Engine (`FT.*`) |
 | [Memory mode](docs/MEMORY_MODE.md) | Choosing a mode, memory limits and eviction, sizing, and moving from Redis |
+| [Versioning](docs/VERSIONING.md) | Object versioning: versions, delete markers, retention, and how each protocol reads them |
 | [Backups](docs/BACKUPS.md) | Backups, restores, and extent references in Durable mode |
 | [Telemetry](docs/TELEMETRY.md) | Metrics, traces, logs, and the Grafana dashboards |
 | [Analytics](docs/ANALYTICS.md) | Built-in request, latency, and capacity analytics: what is measured, tiers, privacy, and the routes |

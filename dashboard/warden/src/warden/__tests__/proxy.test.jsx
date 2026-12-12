@@ -70,7 +70,7 @@ const DRAINING = {
   reportedBy: 'warden-a-1f2e',
 };
 const INSTANCES = [
-  { id: 'warden-a-1f2e', hostname: 'warden-a', version: '0.2.0', self: true, alive: true, draining: false, startedUtc: '2026-12-09T11:00:00Z', lastHeartbeatUtc: '2026-12-09T12:00:00Z', expiresUtc: '2026-12-09T12:00:30Z', leases: ['maintenance', 'reconciler'] },
+  { id: 'warden-a-1f2e', hostname: 'warden-a', version: '0.3.0', self: true, alive: true, draining: false, startedUtc: '2026-12-09T11:00:00Z', lastHeartbeatUtc: '2026-12-09T12:00:00Z', expiresUtc: '2026-12-09T12:00:30Z', leases: ['maintenance', 'reconciler'] },
   { id: 'warden-b-9c8d', hostname: 'warden-b', self: false, alive: true, draining: true, startedUtc: '2026-12-09T11:00:00Z', lastHeartbeatUtc: '2026-12-09T12:00:00Z', expiresUtc: '2026-12-09T12:00:30Z', leases: [] },
 ];
 
@@ -87,7 +87,7 @@ function mockServer({ whoami = ADMIN, nodes = [IN_ROTATION, DRAINING], instances
     const { pathname } = new URL(url);
     const method = init.method || 'GET';
     if (pathname === '/config.json') return reply(404);
-    if (pathname === '/v1.0/api/health') return reply(200, { status: 'Healthy', product: 'Warden', version: '0.2.0', uptimeMs: 1 });
+    if (pathname === '/v1.0/api/health') return reply(200, { status: 'Healthy', product: 'Warden', version: '0.3.0', uptimeMs: 1 });
     if (pathname === '/v1.0/whoami') return reply(200, whoami);
     if (pathname === '/v1.0/tenants' && method === 'GET') return reply(200, page([]));
     if (pathname.startsWith('/v1.0/proxy/') && deny) {
@@ -184,7 +184,7 @@ describe('proxy page', () => {
 
     const self = within(rowOf('warden-a-1f2e'));
     expect(self.getByText('This replica')).toBeInTheDocument();
-    expect(self.getByText('0.2.0')).toBeInTheDocument();
+    expect(self.getByText('0.3.0')).toBeInTheDocument();
     expect(within(rowOf('warden-b-9c8d')).getByText('Shutting down')).toBeInTheDocument();
     expect(within(rowOf('warden-b-9c8d')).getByText('Unknown')).toBeInTheDocument();
     expect(within(rowOf('warden-b-9c8d')).queryByText('This replica')).toBeNull();
@@ -192,7 +192,7 @@ describe('proxy page', () => {
 
   it('marks the replica the banner names when the edge sends the two lists to different replicas', async () => {
     // The node list comes from warden-a, the replica list from warden-b (its self flag is on warden-b's row).
-    const fromB = INSTANCES.map((instance) => ({ ...instance, version: '0.2.0', self: instance.id === 'warden-b-9c8d' }));
+    const fromB = INSTANCES.map((instance) => ({ ...instance, version: '0.3.0', self: instance.id === 'warden-b-9c8d' }));
     vi.stubGlobal('fetch', mockServer({ instances: fromB }));
     renderAt('/dashboard/proxy');
 
@@ -201,7 +201,7 @@ describe('proxy page', () => {
     expect(within(rowOf('warden-b-9c8d')).queryByText('This replica')).toBeNull();
     expect(screen.getAllByText('This replica')).toHaveLength(1);
     expect(screen.queryByText('Unknown')).toBeNull();
-    expect(within(rowOf('warden-b-9c8d')).getByText('0.2.0')).toBeInTheDocument();
+    expect(within(rowOf('warden-b-9c8d')).getByText('0.3.0')).toBeInTheDocument();
   });
 
   it('names and marks the replica that answered the replica list when there are no nodes', async () => {

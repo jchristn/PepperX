@@ -6,9 +6,9 @@ including binary payloads, labels, tags, the freeform JSON metadata object, and 
 
 | Language | Package | Version | Clients | Docs |
 |---|---|---|---|---|
-| C# | `PepperX.Sdk` | 0.2.0 | `PepperXRestClient`, `PepperXWebsocketClient`, `WardenManagementClient` | [csharp/](csharp/README.md) |
-| Python | `pepperx` | 0.2.0 | `PepperXClient`, `AsyncPepperXClient`, `AsyncPepperXWebsocketClient`, `WardenManagementClient`, `AsyncWardenManagementClient` | [python/](python/README.md) |
-| JavaScript | `@joelchristner/pepperx-sdk` | 0.2.0 | `PepperXClient`, `PepperXWebsocketClient`, `WardenManagementClient` | [js/](js/README.md) |
+| C# | `PepperX.Sdk` | 0.3.0 | `PepperXRestClient`, `PepperXWebsocketClient`, `WardenManagementClient` | [csharp/](csharp/README.md) |
+| Python | `pepperx` | 0.3.0 | `PepperXClient`, `AsyncPepperXClient`, `AsyncPepperXWebsocketClient`, `WardenManagementClient`, `AsyncWardenManagementClient` | [python/](python/README.md) |
+| JavaScript | `@joelchristner/pepperx-sdk` | 0.3.0 | `PepperXClient`, `PepperXWebsocketClient`, `WardenManagementClient` | [js/](js/README.md) |
 
 Shared conventions across all three:
 

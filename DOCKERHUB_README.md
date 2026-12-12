@@ -19,12 +19,14 @@
 | [`jchristn77/pepperx-server`](https://hub.docker.com/r/jchristn77/pepperx-server) | A PepperX node | REST 8000, S3 8001, WebSockets 8002, MCP 8003 (HTTP) and 8004 (TCP), RESP 6379 |
 | [`jchristn77/pepperx-dashboard`](https://hub.docker.com/r/jchristn77/pepperx-dashboard) | The PepperX admin dashboard (React, served by nginx) | 80 |
 
-The current release is **v0.2.0 (alpha)**. It is covered by more than 5,000 backend test cases and by Redis parity
+The current release is **v0.3.0 (alpha)**, which adds object versioning and PepperX.Warden. It is covered by more than 5,000 backend test cases and by Redis parity
 scripts run against a real Redis 8.12.1, but it has not run in production yet. Interfaces, the database schema, and
 the on-disk format may change before 1.0, so pin a tag rather than using `latest`.
 
-PepperX.Warden, the authentication and multi-tenancy layer, is built in the GitHub repository but its images are not
-published yet. Build them from source to try it (see [Two ways to deploy](#two-ways-to-deploy)).
+PepperX.Warden, the authentication and multi-tenancy layer, ships its own images,
+[`jchristn77/pepperx-warden`](https://hub.docker.com/r/jchristn77/pepperx-warden) and
+[`jchristn77/pepperx-warden-dashboard`](https://hub.docker.com/r/jchristn77/pepperx-warden-dashboard), from v0.3.0
+(see [Two ways to deploy](#two-ways-to-deploy)).
 
 ---
 
@@ -50,7 +52,7 @@ t-digest, time series, and vector sets, with `FT.*` search over hashes and JSON 
 | Protocol | Port | Use it for |
 |---|---|---|
 | **REST** | 8000 | The complete surface, with an OpenAPI document and Swagger UI at `/swagger` |
-| **S3** | 8001 | Anything built on S3, with the AWS CLI and SDKs unchanged, including multipart upload |
+| **S3** | 8001 | Anything built on S3, with the AWS CLI and SDKs unchanged, including multipart upload and bucket versioning |
 | **Redis RESP** | 6379 | Code that already speaks Redis: every core and Redis 8 type, transactions, pub/sub, blocking commands |
 | **WebSockets** | 8002 | REST-equivalent operations over one connection, plus change notifications |
 | **MCP** | 8003 (HTTP), 8004 (TCP) | Tool access for LLM agents, each tool with a full JSON Schema |
@@ -70,11 +72,16 @@ on one node is served by a push on another.
 checksum, so the metadata database can be rebuilt from storage alone. Deletes drain in-flight reads before destroying
 anything, and backups pin a point-in-time view without copying payloads.
 
+**History you can roll back.** Turn on versioning for a container and an overwrite keeps the previous value, while a
+delete leaves a marker instead of destroying anything. Old versions can be read, listed, and restored over S3 with
+the AWS CLI's usual version commands, or over REST, WebSockets, and MCP, and retention settings expire them on a
+schedule. See [VERSIONING.md](https://github.com/jchristn/PepperX/blob/main/docs/VERSIONING.md).
+
 **A fast single-node cache.** Memory mode keeps everything in RAM on one node, with Redis's eviction policies and a
 memory limit you can change without a restart.
 
 PepperX is not all of Redis (no Lua, ACLs, modules, Cluster protocol, or replication) and not all of S3 (no
-versioning, ACLs, or lifecycle rules). The [README](https://github.com/jchristn/PepperX#what-it-is-not) lists the gaps.
+ACLs, bucket policies, object lock, or lifecycle rules beyond expiring old versions and incomplete uploads). The [README](https://github.com/jchristn/PepperX#what-it-is-not) lists the gaps.
 
 ---
 
@@ -125,7 +132,7 @@ may do. For a platform that clients connect to directly with their own credentia
 | Authentication | Your application's job | Sessions, access keys, signed requests, S3 Signature Version 4, RESP `AUTH` |
 | Tenants and roles | Your application's job | Built in, enforced on every protocol, with an audit log |
 | Network | Private only | Warden's ports may face clients, with TLS |
-| How to run | `docker run`, or `docker/compose.yaml` from the repository | `docker/compose.warden.yaml` from the repository, images built from source |
+| How to run | `docker run`, or `docker/compose.yaml` from the repository | `docker/compose.warden.yaml` from the repository, with the `pepperx-warden` and `pepperx-warden-dashboard` images |
 
 ---
 
@@ -140,10 +147,10 @@ docker run -d --name pepperx \
   -p 127.0.0.1:8000:8000 -p 127.0.0.1:8001:8001 -p 127.0.0.1:8002:8002 \
   -p 127.0.0.1:8003:8003 -p 127.0.0.1:8004:8004 -p 127.0.0.1:6379:6379 \
   -e PEPPERX_MODE=Memory \
-  jchristn77/pepperx-server:v0.2.0
+  jchristn77/pepperx-server:v0.3.0
 
 curl http://127.0.0.1:8000/v1.0/api/health
-# {"Status":"Healthy","Product":"PepperX","Version":"0.2.0","Mode":"Memory"}
+# {"Status":"Healthy","Product":"PepperX","Version":"0.3.0","Mode":"Memory"}
 ```
 
 Store an object with labels and tags, read it back, and find it by its metadata:
@@ -180,7 +187,7 @@ curl 'http://127.0.0.1:8000/v1.0/containers/resp0/object?key=session:42'   # Red
 ```bash
 docker run -d --name pepperx-dashboard -p 127.0.0.1:3000:80 \
   -e PEPPERX_SERVER_URL=http://127.0.0.1:8000 \
-  jchristn77/pepperx-dashboard:v0.2.0
+  jchristn77/pepperx-dashboard:v0.3.0
 ```
 
 Open http://127.0.0.1:3000. `PEPPERX_SERVER_URL` is the node's REST address as your browser sees it. There is no
@@ -199,7 +206,7 @@ docker run -d --name pepperx \
   -v "$PWD/pepperx.json:/app/pepperx.json" \
   -v pepperx-extents:/app/data/extents \
   -e PEPPERX_DB_HOSTNAME=postgres -e PEPPERX_DB_USERNAME=pepperx -e PEPPERX_DB_PASSWORD=change-me \
-  jchristn77/pepperx-server:v0.2.0
+  jchristn77/pepperx-server:v0.3.0
 ```
 
 Example settings files are in [`docker/config/`](https://github.com/jchristn/PepperX/tree/main/docker/config), and
@@ -233,6 +240,7 @@ The most common ones. Each overrides the matching value in the settings file.
 | `PEPPERX_DB_HOSTNAME`, `PEPPERX_DB_PORT`, `PEPPERX_DB_DATABASE`, `PEPPERX_DB_USERNAME`, `PEPPERX_DB_PASSWORD` | PostgreSQL, in Durable mode |
 | `PEPPERX_STORAGE_ROOT` | Where extent files are written |
 | `PEPPERX_MEMORY_MAX_BYTES`, `PEPPERX_MEMORY_EVICTION_POLICY` | Memory mode's limit and eviction policy |
+| `PEPPERX_VERSION_RETENTION_SWEEP_INTERVAL_SECONDS` | How often version retention runs, in seconds (default 300) |
 | `PEPPERX_REST_PORT`, `PEPPERX_WS_PORT`, `PEPPERX_MCP_HTTP_PORT`, `PEPPERX_MCP_TCP_PORT`, `PEPPERX_RESP_PORT` | Listener ports inside the container |
 | `PEPPERX_TELEMETRY_ENABLED`, `PEPPERX_TELEMETRY_OTLP_ENDPOINT`, `PEPPERX_TELEMETRY_OTLP_PROTOCOL` | OpenTelemetry export |
 | `PEPPERX_SETTINGS_FILE` | A settings file other than `/app/pepperx.json` |

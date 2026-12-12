@@ -61,7 +61,7 @@ function routedFetch({ mode = 'Durable', analytics = null, scenario = 'data', se
   return vi.fn(async (url, init = {}) => {
     const method = init.method || 'GET';
     const path = String(url).replace(ENDPOINT, '');
-    if (path === '/' || path === '') return response({ json: { Name: 'PepperX', Version: '0.2.0', Mode: mode } });
+    if (path === '/' || path === '') return response({ json: { Name: 'PepperX', Version: '0.3.0', Mode: mode } });
     if (path.startsWith('/v1.0/admin/analytics')) {
       if (analytics) {
         const custom = analytics(path, method);

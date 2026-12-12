@@ -55,7 +55,7 @@ function mockServer(whoami) {
   return vi.fn(async (url) => {
     const { pathname } = new URL(url);
     if (pathname === '/config.json') return reply(404);
-    if (pathname === '/v1.0/api/health') return reply(200, { status: 'Healthy', product: 'Warden', version: '0.2.0', uptimeMs: 60_000 });
+    if (pathname === '/v1.0/api/health') return reply(200, { status: 'Healthy', product: 'Warden', version: '0.3.0', uptimeMs: 60_000 });
     if (pathname === '/v1.0/api/ready') return reply(200, { ready: true, draining: false });
     if (pathname === '/v1.0/whoami') return reply(200, whoami);
     if (pathname === '/v1.0/api/request-history/summary') return reply(200, { totalCount: 0, totalSuccess: 0, totalFailure: 0, buckets: [] });

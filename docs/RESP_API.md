@@ -1,6 +1,6 @@
 # PepperX RESP API
 
-PepperX 0.2.0 (alpha) speaks the Redis Serialization Protocol, RESP2 and RESP3, so Redis clients
+PepperX 0.3.0 (alpha) speaks the Redis Serialization Protocol, RESP2 and RESP3, so Redis clients
 (`redis-cli`, StackExchange.Redis, `redis-py`, `ioredis`, `go-redis`) work against it with no
 PepperX-specific code. It answers as Redis 8.12.1: `HELLO` and `INFO server` report that version,
 and the command table, error texts, and reply shapes are taken from it.

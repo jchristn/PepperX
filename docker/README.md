@@ -143,9 +143,9 @@ Host ports are the defaults in `.env`. Every one of them is a Switchboard listen
 | Container | Image | Host port(s), through Switchboard | Inside the network | What it is |
 |---|---|---|---|---|
 | `pepperx-switchboard` | `jchristn77/switchboard:v7.0.0` | all of those below | | Load balancer and the only published container |
-| `pepperx-node-<n>` | `jchristn77/pepperx-server:v0.2.0` | `8000` REST (Swagger UI at `/swagger`), `8001` S3, `8002` WebSockets, `8003` MCP over HTTP (`/mcp`), `8004` MCP over TCP, `6379` RESP | `node:8000` to `node:8004`, `node:6379` | PepperX nodes (`PEPPERX_NODES`, 2 by default) |
+| `pepperx-node-<n>` | `jchristn77/pepperx-server:v0.3.0` | `8000` REST (Swagger UI at `/swagger`), `8001` S3, `8002` WebSockets, `8003` MCP over HTTP (`/mcp`), `8004` MCP over TCP, `6379` RESP | `node:8000` to `node:8004`, `node:6379` | PepperX nodes (`PEPPERX_NODES`, 2 by default) |
 | `pepperx-switchboard` | | `9000` management API | `switchboard:9000` | Switchboard's management API (`/_sb/v1.0/`) |
-| `pepperx-dashboard` | `jchristn77/pepperx-dashboard:v0.2.0` | `3000` | `dashboard:80` | PepperX dashboard (connect it to `http://127.0.0.1:8000`) |
+| `pepperx-dashboard` | `jchristn77/pepperx-dashboard:v0.3.0` | `3000` | `dashboard:80` | PepperX dashboard (connect it to `http://127.0.0.1:8000`) |
 | `pepperx-grafana` | `grafana/grafana:11.4.0` | `3001` | `grafana:3000` | Grafana (`telemetry` profile) |
 | `pepperx-switchboard-ui` | `jchristn77/switchboard-ui:v7.0.0` | `3002` | `switchboard-ui:80` | Switchboard dashboard (sign in to `http://127.0.0.1:9000`) |
 | `pepperx-postgres` | `postgres:17` | none | `postgres:5432` | Databases `pepperx` and `switchboard`; `max_connections` 600 |
@@ -174,8 +174,8 @@ else; see [Security](../docs/OPERATIONS.md#security). PepperX itself has none.
 
 | Service | Image |
 |---|---|
-| `node` | `jchristn77/pepperx-server:v0.2.0` (`PEPPERX_SERVER_IMAGE`:`PEPPERX_VERSION`) |
-| `dashboard` | `jchristn77/pepperx-dashboard:v0.2.0` (`PEPPERX_DASHBOARD_IMAGE`:`PEPPERX_VERSION`) |
+| `node` | `jchristn77/pepperx-server:v0.3.0` (`PEPPERX_SERVER_IMAGE`:`PEPPERX_VERSION`) |
+| `dashboard` | `jchristn77/pepperx-dashboard:v0.3.0` (`PEPPERX_DASHBOARD_IMAGE`:`PEPPERX_VERSION`) |
 | `switchboard` | `jchristn77/switchboard:v7.0.0` (`SWITCHBOARD_IMAGE`:`SWITCHBOARD_VERSION`) |
 | `switchboard-ui` | `jchristn77/switchboard-ui:v7.0.0` (`SWITCHBOARD_UI_IMAGE`:`SWITCHBOARD_VERSION`) |
 
@@ -194,8 +194,8 @@ accept it from the compose network (`PEPPERX_PROXY_PROTOCOL`, `PEPPERX_TRUSTED_P
 
 To turn it on, set `"ProxyProtocol": "V2"` on the `pepperx-resp` and `pepperx-mcp-tcp` TCP endpoints in
 `switchboard/sb.json` and restart Switchboard. `CLIENT LIST` then shows each client's own address.
-**This needs a PepperX server newer than v0.2.0.** A v0.2.0 node closes connections that start with the
-header, so leave it at `None` until the image is upgraded.
+**This needs a PepperX server of version 0.3.0 or later.** A v0.2.0 node closes connections that start with
+the header, so leave it at `None` until the image is upgraded.
 
 ---
 
@@ -253,14 +253,15 @@ and still has no authentication: `compose.yaml` and `compose.memory.yaml` keep w
 ships as container images and compose files only; there are no native installers. [docs/WARDEN.md](../docs/WARDEN.md)
 describes Warden itself.
 
-> **Not released yet.** All six data planes, the management API, and the dashboard work, and the stack starts,
+> **New in 0.3.0.** All six data planes, the management API, and the dashboard work, and the stack starts,
 > seeds, and reports ready. The failover drills (`smoke.py load --warden --failover`) have not been run yet. See
 > `WARDEN_PLAN.md`.
 
 ### Warden images
 
-Neither the Warden images nor a PepperX server with the changes Warden needs (newer than v0.2.0) are published yet,
-so build them from this repository and point the stack at them:
+The stack pulls `jchristn77/pepperx-warden`, `jchristn77/pepperx-warden-dashboard`, and `jchristn77/pepperx-server`
+at `WARDEN_VERSION` and `WARDEN_NODE_VERSION` (`v0.3.0`, the first release with Warden; the nodes need 0.3.0 or
+later). To run your own build instead, build the images from this repository and point the stack at them:
 
 ```bash
 # from the repository root
@@ -274,7 +275,7 @@ export WARDEN_IMAGE=pepperx-warden WARDEN_DASHBOARD_IMAGE=pepperx-warden-dashboa
 ```
 
 Keep those variables set (or put them in `.env`) for every later `docker compose -f compose.warden.yaml` command,
-`factory/reset.sh --warden` included; without them compose looks for the registry images. `build-warden.sh` and
+`factory/reset.sh --warden` included; without them compose uses the registry images. `build-warden.sh` and
 `build-warden.bat` in the repository root build and push the multi-architecture `jchristn77/pepperx-warden` image;
 `build-warden-dashboard.*` builds `jchristn77/pepperx-warden-dashboard`. `build-all.*` builds both, with the
 PepperX images.
@@ -408,9 +409,9 @@ certificate and key; see [docs/WARDEN.md](../docs/WARDEN.md)), before using real
 |---|---|---|
 | `WARDEN_PROJECT_NAME` | `pepperx-warden` | Compose project and network name; prefixes containers and volumes |
 | `WARDEN_REPLICAS`, `WARDEN_NODES` | `2`, `2` | `--scale warden=N --scale node=M` changes them at run time |
-| `WARDEN_VERSION` | `v0.2.0` | Tag of `pepperx-warden` and `pepperx-warden-dashboard` (`local` for a local build) |
+| `WARDEN_VERSION` | `v0.3.0` | Tag of `pepperx-warden` and `pepperx-warden-dashboard` (`local` for a local build) |
 | `WARDEN_IMAGE`, `WARDEN_DASHBOARD_IMAGE` | `jchristn77/pepperx-warden`, `jchristn77/pepperx-warden-dashboard` | Image repositories, for running a local build |
-| `WARDEN_NODE_IMAGE`, `WARDEN_NODE_VERSION` | `jchristn77/pepperx-server`, `v0.2.0` | The nodes behind Warden; they need a server newer than v0.2.0 ([Warden images](#warden-images)) |
+| `WARDEN_NODE_IMAGE`, `WARDEN_NODE_VERSION` | `jchristn77/pepperx-server`, `v0.3.0` | The nodes behind Warden; they need a server of version 0.3.0 or later ([Warden images](#warden-images)) |
 | `WARDEN_TOKEN_KEY`, `WARDEN_SECRET_KEY` | development keys | Base64 of 32 bytes each; see the credentials above |
 | `WARDEN_ADMIN_API_KEY` | `pepperx-warden-dev-admin-key-not-for-production` | Sent as `x-api-key` on the management API. Empty for none |
 | `WARDEN_OTLP_ENDPOINT` | `http://otel-collector:4317` | Where Warden sends metrics and traces; empty turns export off |
@@ -474,7 +475,7 @@ The Memory stack's variables are in [Memory mode](#memory-mode), the Warden stac
 | `COMPOSE_PROFILES` | `telemetry` | Which optional services start ([Profiles](#profiles)). Empty for none |
 | `PEPPERX_PROJECT_NAME` | `pepperx` | Compose project of `compose.yaml`; prefixes containers, volumes, and the network |
 | `PEPPERX_NODES` | `2` | Node replicas. `--scale node=N` changes it at run time |
-| `PEPPERX_VERSION` | `v0.2.0` | Tag of `pepperx-server` and `pepperx-dashboard` |
+| `PEPPERX_VERSION` | `v0.3.0` | Tag of `pepperx-server` and `pepperx-dashboard` |
 | `PEPPERX_SERVER_IMAGE`, `PEPPERX_DASHBOARD_IMAGE` | `jchristn77/pepperx-server`, `jchristn77/pepperx-dashboard` | Image repositories, for running a local build |
 | `SWITCHBOARD_VERSION` | `v7.0.0` | Tag of `switchboard` and `switchboard-ui` (both stacks) |
 | `SWITCHBOARD_IMAGE`, `SWITCHBOARD_UI_IMAGE` | `jchristn77/switchboard`, `jchristn77/switchboard-ui` | |
@@ -563,7 +564,7 @@ For the Memory stack, the same `PEPPERX_SERVER_IMAGE` and `PEPPERX_DASHBOARD_IMA
 `build-all.sh` and `build-all.bat` (and `build-server.*`, `build-dashboard.*`, `build-warden.*`, and
 `build-warden-dashboard.*`) in the repository root build multi-architecture images (`linux/amd64`,
 `linux/arm64/v8`) on Docker Build Cloud and push them to Docker Hub; they take the version tag as their argument
-(`./build-all.sh v0.2.0`).
+(`./build-all.sh v0.3.0`).
 
 To update a local build, run the same `docker build` commands again, then the same `docker compose up -d`:
 compose recreates the containers whose image changed and keeps the volumes. `update.sh` is for registry images
@@ -618,6 +619,13 @@ with `switchboard/rolling-restart.sh` or `warden/rolling-restart.sh` instead
 has nothing to pull: the pull fails with "pull access denied", and the script names the local images and stops.
 For `compose.yaml` it has already run `down`, so start the stack again with `docker compose up -d`; with `--warden`
 it stops before touching the stack. Update a local build as in [Running a local build](#running-a-local-build).
+
+### Upgrading a Durable stack to 0.3.0
+
+0.3.0 changed the database schema (migration 8, object versioning). Stop every node before starting 0.3.0 nodes
+against the database, and do not run 0.2.0 and 0.3.0 nodes against one database at the same time: set
+`PEPPERX_VERSION` and run `./update.sh`, which stops the whole stack first. Copy both volumes first; there is no
+downgrade. [docs/OPERATIONS.md](../docs/OPERATIONS.md#upgrading) has the details.
 
 ### Upgrading a Durable stack to 0.2.0
 

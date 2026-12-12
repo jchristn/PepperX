@@ -5,7 +5,7 @@ many small operations and would otherwise pay connection setup on each one, and 
 several requests in flight at once without a connection pool. It also carries the data-type command
 interface, backups, the Memory-mode report, and pushed change notifications.
 
-This document describes PepperX 0.2.0, which is alpha software.
+This document describes PepperX 0.3.0, which is alpha software.
 
 Default port: **8002** (`Websocket.Port`). Endpoint: `ws://127.0.0.1:8002/`.
 

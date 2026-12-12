@@ -1,6 +1,6 @@
 # PepperX S3 API
 
-PepperX 0.2.0 (alpha) speaks enough of the S3 API that existing S3 tooling (the AWS CLI, the AWS
+PepperX 0.3.0 (alpha) speaks enough of the S3 API that existing S3 tooling (the AWS CLI, the AWS
 SDKs, `s3cmd`, `rclone`) works against it unchanged for the operations it supports. The point is not
 S3 compatibility for its own sake; it is that you do not have to write a PepperX client to use PepperX
 from a language that already has an S3 one.

@@ -77,10 +77,10 @@ services:
       - pepperx-warden
 
   # PepperX nodes (Durable mode), reachable only by Warden. Container names are chosen by compose:
-  # <project>-node-<n>. Warden needs a PepperX server with WARDEN_PLAN.md P1 to P6 (newer than v0.2.0):
+  # <project>-node-<n>. Warden needs a PepperX server with WARDEN_PLAN.md P1 to P6 (0.3.0 or later):
   # container selection by name over RESP, and PROXY v2 and forwarded addresses from Warden.
   node:
-    image: ${WARDEN_NODE_IMAGE:-jchristn77/pepperx-server}:${WARDEN_NODE_VERSION:-v0.2.0}
+    image: ${WARDEN_NODE_IMAGE:-jchristn77/pepperx-server}:${WARDEN_NODE_VERSION:-v0.3.0}
     restart: unless-stopped
     deploy:
       replicas: ${WARDEN_NODES:-2}
@@ -116,7 +116,7 @@ services:
   # reads the same settings file and shares the token and secret keys (from .env), so a token issued
   # by one replica is accepted by the other. Singleton jobs are coordinated with database leases.
   warden:
-    image: ${WARDEN_IMAGE:-jchristn77/pepperx-warden}:${WARDEN_VERSION:-v0.2.0}
+    image: ${WARDEN_IMAGE:-jchristn77/pepperx-warden}:${WARDEN_VERSION:-v0.3.0}
     restart: unless-stopped
     # A stopping replica reports not ready for shutdown.readinessGraceMs (5 s), so the edge moves traffic
     # away, then gives open sessions shutdown.drainTimeoutMs (30 s). Without a grace period of its own the
@@ -215,7 +215,7 @@ services:
   # The Warden dashboard, served through the edge on 3000. A static app: the browser calls Warden's
   # management API (9000) and REST data port (8000) through the edge itself.
   warden-dashboard:
-    image: ${WARDEN_DASHBOARD_IMAGE:-jchristn77/pepperx-warden-dashboard}:${WARDEN_VERSION:-v0.2.0}
+    image: ${WARDEN_DASHBOARD_IMAGE:-jchristn77/pepperx-warden-dashboard}:${WARDEN_VERSION:-v0.3.0}
     container_name: ${WARDEN_PROJECT_NAME:-pepperx-warden}-dashboard
     restart: unless-stopped
     environment:

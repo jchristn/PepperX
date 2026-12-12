@@ -59,7 +59,7 @@ function routedFetch(mode, routes = []) {
         return handler({ path, init, body: typeof init.body === 'string' ? JSON.parse(init.body) : init.body });
       }
     }
-    if (path === '/' || path === '') return response({ json: { Name: 'PepperX', Version: '0.2.0', Mode: mode } });
+    if (path === '/' || path === '') return response({ json: { Name: 'PepperX', Version: '0.3.0', Mode: mode } });
     if (path.startsWith('/v1.0/containers/enumerate')) return response({ json: { Objects: [{ Id: 'c1', Name: 'demo' }], TotalRecords: 1 } });
     return response({ json: {} });
   });

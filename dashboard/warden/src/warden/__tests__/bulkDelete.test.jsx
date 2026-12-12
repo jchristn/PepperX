@@ -60,7 +60,7 @@ function mockServer({ whoami, collections, refuse = {} }) {
     const { pathname } = new URL(url);
     const method = init.method || 'GET';
     if (pathname === '/config.json') return reply(404);
-    if (pathname === '/v1.0/api/health') return reply(200, { status: 'Healthy', product: 'Warden', version: '0.2.0', uptimeMs: 1 });
+    if (pathname === '/v1.0/api/health') return reply(200, { status: 'Healthy', product: 'Warden', version: '0.3.0', uptimeMs: 1 });
     if (pathname === '/v1.0/whoami') return reply(200, whoami);
     if (pathname === '/v1.0/tenants/ten_acme' && method === 'GET') return reply(200, { id: 'ten_acme', name: 'acme', active: true, createdUtc: created });
     if (store[pathname] && method === 'GET') return reply(200, { objects: store[pathname], totalRecords: store[pathname].length });

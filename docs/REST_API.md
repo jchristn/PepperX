@@ -1,6 +1,6 @@
 # PepperX REST API
 
-The native REST surface of PepperX 0.2.0 (alpha). It is the most complete of the five protocols: every
+The native REST surface of PepperX 0.3.0 (alpha). It is the most complete of the five protocols: every
 capability PepperX has is reachable here, and the other four expose subsets shaped by their own
 conventions.
 
@@ -150,7 +150,7 @@ to PepperX rather than some other service on the same port.
 ```json
 {
   "Name": "PepperX",
-  "Version": "0.2.0",
+  "Version": "0.3.0",
   "Mode": "Durable",
   "StartTimeUtc": "2026-12-06T09:27:45.895895Z",
   "UptimeMs": 29133.9071
@@ -168,7 +168,7 @@ Returns `200` when the process is running. No body.
 Health check for monitors and orchestrators.
 
 ```json
-{ "Status": "Healthy", "Product": "PepperX", "Version": "0.2.0", "Mode": "Memory" }
+{ "Status": "Healthy", "Product": "PepperX", "Version": "0.3.0", "Mode": "Memory" }
 ```
 
 This is the endpoint the Docker healthcheck uses. It reports process liveness. It does not probe the
