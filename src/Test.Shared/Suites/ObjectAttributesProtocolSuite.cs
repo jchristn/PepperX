@@ -1,0 +1,537 @@
+namespace Test.Shared.Suites
+{
+    using System;
+    using System.Collections.Generic;
+    using System.Linq;
+    using System.Net;
+    using System.Net.Http;
+    using System.Net.WebSockets;
+    using System.Text;
+    using System.Text.Json;
+    using System.Threading;
+    using System.Threading.Tasks;
+    using Amazon.S3;
+    using Amazon.S3.Model;
+    using Touchstone.Core;
+
+    /// <summary>
+    /// T-ATTR-P: the per-object fields of S3_IMPROVEMENTS_PLAN.md S06 (user metadata and content headers, and the
+    /// checksum and part layout in object metadata) on REST, WebSockets, and MCP (S07, D5): raw and JSON writes, reads,
+    /// heads, the metadata route and its version reads, listings, refusals (reserved names, the size limit, structured
+    /// values per D9), an S3 copy carrying them, and OpenAPI and MCP schemas. Runs on the Durable target and,
+    /// retargeted, on the Memory target.
+    /// </summary>
+    public static class ObjectAttributesProtocolSuite
+    {
+        #region Private-Members
+
+        private const string SuiteId = "ObjectAttributesProtocol";
+        private const string DisplayName = "Object attributes on REST, WebSockets, and MCP (S07)";
+
+        #endregion
+
+        #region Public-Methods
+
+        /// <summary>
+        /// Build the suite.
+        /// </summary>
+        /// <returns>Suite descriptor.</returns>
+        public static TestSuiteDescriptor Build()
+        {
+            if (!PostgresTestFixture.IsAvailable())
+            {
+                return new TestSuiteDescriptor(SuiteId, DisplayName, new List<TestCaseDescriptor>
+                {
+                    new TestCaseDescriptor(SuiteId, "Unavailable", "Object attribute protocols (database unavailable)", _ => Task.CompletedTask, skipReason: "PostgreSQL test database unavailable")
+                });
+            }
+
+            return new TestSuiteDescriptor(
+                suiteId: SuiteId,
+                displayName: DisplayName,
+                cases: new List<TestCaseDescriptor>
+                {
+                    Case("RestRawWrite", "Raw PUT stores the content headers and x-pepperx-user-* headers; GET, HEAD, metadata, and listings return them", RestRawWriteAsync),
+                    Case("RestJsonWrite", "JSON POST stores UserMetadata and the content header fields; reads return them", RestJsonWriteAsync),
+                    Case("RestRefusals", "Reserved and malformed names are 400, oversized user metadata 413, structured values 400; nothing is committed", RestRefusalsAsync),
+                    Case("RestVersions", "Each version keeps its own fields: version GET, HEAD, and metadata; restore carries them", RestVersionsAsync),
+                    Case("RestMetadataUpdateKeeps", "A labels, tags, or metadata object update keeps the fields; an overwrite without them clears them", RestMetadataUpdateKeepsAsync),
+                    Case("WsWriteRead", "WebSocket ObjectWrite stores the fields; ObjectRead and ObjectReadMetadata return them; a structured write with them is 400", WsWriteReadAsync),
+                    Case("McpWriteRead", "MCP pepperx_object_write stores the fields; read and read_metadata return them; a structured write with them is an error", McpWriteReadAsync),
+                    Case("S3CopyAcrossSurfaces", "Written over REST, copied over S3 (CopyObject), read over REST, WebSockets, and MCP", S3CopyAcrossSurfacesAsync),
+                    Case("Schemas", "OpenAPI documents the headers and fields; the MCP write tool declares them", SchemasAsync)
+                });
+        }
+
+        #endregion
+
+        #region REST
+
+        private static async Task RestRawWriteAsync(CancellationToken ct)
+        {
+            HttpClient http = await HttpAsync(ct);
+            string name = await CreateContainerAsync(http, ct);
+            try
+            {
+                string obj = "/v1.0/containers/" + name + "/object?key=dir/report.txt";
+                HttpResponseMessage put = await http.SendAsync(RawPut(obj, "hello", true), ct);
+                Check.Equal(HttpStatusCode.Created, put.StatusCode, "raw PUT: " + await put.Content.ReadAsStringAsync(ct));
+
+                HttpResponseMessage get = await http.GetAsync(obj, ct);
+                Check.Equal(HttpStatusCode.OK, get.StatusCode, "GET");
+                Check.Equal("hello", await get.Content.ReadAsStringAsync(ct), "GET body");
+                CheckHeaders(get, "GET");
+
+                using (HttpRequestMessage head = new HttpRequestMessage(HttpMethod.Head, obj))
+                {
+                    HttpResponseMessage headResponse = await http.SendAsync(head, ct);
+                    Check.Equal(HttpStatusCode.OK, headResponse.StatusCode, "HEAD");
+                    CheckHeaders(headResponse, "HEAD");
+                }
+
+                JsonElement meta = await JsonAsync(await http.GetAsync("/v1.0/containers/" + name + "/object/metadata?key=dir/report.txt", ct), ct);
+                CheckJson(meta, "metadata");
+                Check.False(meta.TryGetProperty("ChecksumValue", out _), "no checksum: omitted");
+                Check.False(meta.TryGetProperty("PartCount", out _), "no part layout: omitted");
+
+                JsonElement list = await JsonAsync(await http.GetAsync("/v1.0/containers/" + name + "/objects?prefix=dir/", ct), ct);
+                JsonElement listed = list.GetProperty("Objects")[0];
+                Check.Equal("blue", listed.GetProperty("UserMetadata").GetProperty("color").GetString(), "listing carries user metadata");
+                Check.Equal("attachment; filename=\"report.txt\"", listed.GetProperty("ContentDisposition").GetString(), "listing carries content headers");
+
+                // A plain write carries none of them.
+                await http.PutAsync("/v1.0/containers/" + name + "/object?key=plain", new ByteArrayContent(Encoding.UTF8.GetBytes("x")), ct);
+                HttpResponseMessage plain = await http.GetAsync("/v1.0/containers/" + name + "/object?key=plain", ct);
+                Check.True(Header(plain, "x-pepperx-user-color") == null && Header(plain, "Content-Disposition") == null, "a plain object has no fields");
+                JsonElement plainMeta = await JsonAsync(await http.GetAsync("/v1.0/containers/" + name + "/object/metadata?key=plain", ct), ct);
+                Check.False(plainMeta.TryGetProperty("UserMetadata", out _), "UserMetadata omitted when unset");
+                Check.False(plainMeta.TryGetProperty("CacheControl", out _), "CacheControl omitted when unset");
+            }
+            finally
+            {
+                await DeleteContainerAsync(http, name, ct);
+            }
+        }
+
+        private static async Task RestJsonWriteAsync(CancellationToken ct)
+        {
+            HttpClient http = await HttpAsync(ct);
+            string name = await CreateContainerAsync(http, ct);
+            try
+            {
+                string body = JsonSerializer.Serialize(new
+                {
+                    DataBase64 = Convert.ToBase64String(Encoding.UTF8.GetBytes("hello")),
+                    ContentType = "text/plain",
+                    UserMetadata = new Dictionary<string, string> { { "Color", "blue" }, { "mtime", "1700000000" } },
+                    ContentDisposition = "attachment; filename=\"report.txt\"",
+                    ContentEncoding = "identity",
+                    ContentLanguage = "en-US",
+                    CacheControl = "max-age=60",
+                    ExpiresHeader = "Thu, 01 Dec 2033 16:00:00 GMT"
+                });
+                HttpResponseMessage post = await http.PostAsync("/v1.0/containers/" + name + "/object?key=dir/report.txt", Json(body), ct);
+                Check.Equal(HttpStatusCode.Created, post.StatusCode, "JSON POST: " + await post.Content.ReadAsStringAsync(ct));
+
+                HttpResponseMessage get = await http.GetAsync("/v1.0/containers/" + name + "/object?key=dir/report.txt", ct);
+                CheckHeaders(get, "GET after JSON write");
+                CheckJson(await JsonAsync(await http.GetAsync("/v1.0/containers/" + name + "/object/metadata?key=dir/report.txt", ct), ct), "metadata after JSON write");
+
+                // A non-ASCII value round-trips through JSON (headers are best kept US-ASCII).
+                string accented = JsonSerializer.Serialize(new { DataBase64 = "", UserMetadata = new Dictionary<string, string> { { "title", "café" } } });
+                Check.Equal(HttpStatusCode.Created, (await http.PostAsync("/v1.0/containers/" + name + "/object?key=accent", Json(accented), ct)).StatusCode, "non-ASCII value");
+                JsonElement accentMeta = await JsonAsync(await http.GetAsync("/v1.0/containers/" + name + "/object/metadata?key=accent", ct), ct);
+                Check.Equal("café", accentMeta.GetProperty("UserMetadata").GetProperty("title").GetString(), "non-ASCII value in metadata");
+            }
+            finally
+            {
+                await DeleteContainerAsync(http, name, ct);
+            }
+        }
+
+        private static async Task RestRefusalsAsync(CancellationToken ct)
+        {
+            HttpClient http = await HttpAsync(ct);
+            string name = await CreateContainerAsync(http, ct);
+            try
+            {
+                string obj = "/v1.0/containers/" + name + "/object?key=refused";
+                await ExpectErrorAsync(await http.SendAsync(Put(obj, "x", "x-pepperx-user-pepperx-ttl-seconds", "5"), ct), 400, "BadRequest", "reserved name", ct);
+                await ExpectErrorAsync(await http.SendAsync(Put(obj, "x", "x-pepperx-user-a", new string('v', 2048)), ct), 413, "TooLarge", "user metadata over 2048 bytes", ct);
+                await ExpectErrorAsync(await http.PostAsync(obj, Json(JsonSerializer.Serialize(new { DataBase64 = "", UserMetadata = new Dictionary<string, string> { { "bad name", "v" } } })), ct), 400, "BadRequest", "a space in a name", ct);
+                await ExpectErrorAsync(await http.PostAsync(obj, Json(JsonSerializer.Serialize(new { DataBase64 = "", UserMetadata = new Dictionary<string, string> { { "A", "1" }, { "a", "2" } } })), ct), 400, "BadRequest", "names differing by case", ct);
+
+                // D9: a structured value takes none of them.
+                using (HttpRequestMessage envelope = new HttpRequestMessage(HttpMethod.Put, obj))
+                {
+                    envelope.Content = new StringContent("{\"Type\":\"Hash\",\"Value\":{\"a\":\"1\"}}", Encoding.UTF8);
+                    envelope.Content.Headers.ContentType = new System.Net.Http.Headers.MediaTypeHeaderValue("application/vnd.pepperx.value+json");
+                    envelope.Headers.TryAddWithoutValidation("x-pepperx-user-color", "blue");
+                    await ExpectErrorAsync(await http.SendAsync(envelope, ct), 400, "BadRequest", "raw envelope with user metadata", ct);
+                }
+                using (HttpRequestMessage envelope = new HttpRequestMessage(HttpMethod.Put, obj))
+                {
+                    envelope.Content = new StringContent("{\"Type\":\"Hash\",\"Value\":{\"a\":\"1\"}}", Encoding.UTF8);
+                    envelope.Content.Headers.ContentType = new System.Net.Http.Headers.MediaTypeHeaderValue("application/vnd.pepperx.value+json");
+                    envelope.Content.Headers.TryAddWithoutValidation("Content-Disposition", "inline");
+                    await ExpectErrorAsync(await http.SendAsync(envelope, ct), 400, "BadRequest", "raw envelope with Content-Disposition", ct);
+                }
+                await ExpectErrorAsync(await http.PostAsync(obj, Json(JsonSerializer.Serialize(new { ValueType = "Hash", Value = new { a = "1" }, ContentDisposition = "inline" })), ct), 400, "BadRequest", "JSON structured value with ContentDisposition", ct);
+
+                Check.Equal(HttpStatusCode.NotFound, (await http.GetAsync("/v1.0/containers/" + name + "/object/metadata?key=refused", ct)).StatusCode, "nothing committed");
+            }
+            finally
+            {
+                await DeleteContainerAsync(http, name, ct);
+            }
+        }
+
+        private static async Task RestVersionsAsync(CancellationToken ct)
+        {
+            HttpClient http = await HttpAsync(ct);
+            string name = await CreateContainerAsync(http, ct);
+            try
+            {
+                await http.PutAsync("/v1.0/containers/" + name + "/versioning", Json("{\"State\":\"Enabled\"}"), ct);
+                string obj = "/v1.0/containers/" + name + "/object?key=doc";
+                string v1 = Header(await http.SendAsync(Put(obj, "one", "x-pepperx-user-gen", "1"), ct), "x-pepperx-version-id")!;
+                string v2 = Header(await http.SendAsync(Put(obj, "two", "x-pepperx-user-gen", "2"), ct), "x-pepperx-version-id")!;
+                Check.True(v1 != v2, "two versions");
+
+                Check.Equal("1", Header(await http.GetAsync(obj + "&versionId=" + v1, ct), "x-pepperx-user-gen"), "GET of the old version");
+                Check.Equal("2", Header(await http.GetAsync(obj, ct), "x-pepperx-user-gen"), "GET of the current version");
+                using (HttpRequestMessage head = new HttpRequestMessage(HttpMethod.Head, obj + "&versionId=" + v1))
+                {
+                    Check.Equal("1", Header(await http.SendAsync(head, ct), "x-pepperx-user-gen"), "HEAD of the old version");
+                }
+                JsonElement oldMeta = await JsonAsync(await http.GetAsync("/v1.0/containers/" + name + "/object/metadata?key=doc&versionId=" + v1, ct), ct);
+                Check.Equal("1", oldMeta.GetProperty("UserMetadata").GetProperty("gen").GetString(), "metadata of the old version");
+
+                // Restore copies the old version's fields to the new current version.
+                HttpResponseMessage restore = await http.PostAsync("/v1.0/containers/" + name + "/object/restore?key=doc&versionId=" + v1, null, ct);
+                Check.Equal(HttpStatusCode.OK, restore.StatusCode, "restore");
+                Check.Equal("1", Header(await http.GetAsync(obj, ct), "x-pepperx-user-gen"), "the restored version carries the fields");
+            }
+            finally
+            {
+                await DeleteContainerAsync(http, name, ct);
+            }
+        }
+
+        private static async Task RestMetadataUpdateKeepsAsync(CancellationToken ct)
+        {
+            HttpClient http = await HttpAsync(ct);
+            string name = await CreateContainerAsync(http, ct);
+            try
+            {
+                string obj = "/v1.0/containers/" + name + "/object?key=doc";
+                Check.Equal(HttpStatusCode.Created, (await http.SendAsync(RawPut(obj, "hello", true), ct)).StatusCode, "write");
+                HttpResponseMessage update = await http.PutAsync("/v1.0/containers/" + name + "/object/metadata?key=doc", Json("{\"Labels\":[\"x\"],\"Tags\":{\"t\":\"1\"},\"Object\":{\"a\":1}}"), ct);
+                Check.Equal(HttpStatusCode.OK, update.StatusCode, "metadata update");
+                CheckHeaders(await http.GetAsync(obj, ct), "after a metadata update");
+
+                // An overwrite without the fields replaces them, as Amazon S3 does.
+                await http.PutAsync(obj, new ByteArrayContent(Encoding.UTF8.GetBytes("again")), ct);
+                JsonElement meta = await JsonAsync(await http.GetAsync("/v1.0/containers/" + name + "/object/metadata?key=doc", ct), ct);
+                Check.False(meta.TryGetProperty("UserMetadata", out _), "an overwrite starts with none");
+            }
+            finally
+            {
+                await DeleteContainerAsync(http, name, ct);
+            }
+        }
+
+        #endregion
+
+        #region WebSockets and MCP
+
+        private static async Task WsWriteReadAsync(CancellationToken ct)
+        {
+            HttpClient http = await HttpAsync(ct);
+            string name = await CreateContainerAsync(http, ct);
+            try
+            {
+                using (ClientWebSocket ws = await WebsocketProtocolSuite.ConnectAsync(ct))
+                {
+                    JsonElement write = await WsAsync(ws, new
+                    {
+                        RequestId = "w",
+                        Operation = "ObjectWrite",
+                        Container = name,
+                        Key = "dir/report.txt",
+                        Body = new
+                        {
+                            DataBase64 = Convert.ToBase64String(Encoding.UTF8.GetBytes("hello")),
+                            UserMetadata = new Dictionary<string, string> { { "Color", "blue" }, { "mtime", "1700000000" } },
+                            ContentDisposition = "attachment; filename=\"report.txt\"",
+                            ContentEncoding = "identity",
+                            ContentLanguage = "en-US",
+                            CacheControl = "max-age=60",
+                            ExpiresHeader = "Thu, 01 Dec 2033 16:00:00 GMT"
+                        }
+                    }, ct);
+                    Check.Equal(201, write.GetProperty("StatusCode").GetInt32(), "WebSocket write: " + write.GetRawText());
+
+                    JsonElement meta = await WsAsync(ws, new { RequestId = "m", Operation = "ObjectReadMetadata", Container = name, Key = "dir/report.txt" }, ct);
+                    CheckJson(meta.GetProperty("Result"), "WebSocket metadata");
+
+                    JsonElement read = await WsAsync(ws, new { RequestId = "r", Operation = "ObjectRead", Container = name, Key = "dir/report.txt" }, ct);
+                    CheckJson(read.GetProperty("Result"), "WebSocket read");
+
+                    JsonElement structured = await WsAsync(ws, new { RequestId = "s", Operation = "ObjectWrite", Container = name, Key = "h", Body = new { ValueType = "Hash", Value = new { a = "1" }, UserMetadata = new Dictionary<string, string> { { "a", "1" } } } }, ct);
+                    Check.Equal(400, structured.GetProperty("StatusCode").GetInt32(), "WebSocket structured write with user metadata");
+                    JsonElement missing = await WsAsync(ws, new { RequestId = "x", Operation = "ObjectReadMetadata", Container = name, Key = "h" }, ct);
+                    Check.Equal(404, missing.GetProperty("StatusCode").GetInt32(), "nothing committed");
+
+                    JsonElement reserved = await WsAsync(ws, new { RequestId = "p", Operation = "ObjectWrite", Container = name, Key = "p", Body = new { DataBase64 = "", UserMetadata = new Dictionary<string, string> { { "pepperx-x", "1" } } } }, ct);
+                    Check.Equal(400, reserved.GetProperty("StatusCode").GetInt32(), "WebSocket reserved name");
+                }
+            }
+            finally
+            {
+                await DeleteContainerAsync(http, name, ct);
+            }
+        }
+
+        private static async Task McpWriteReadAsync(CancellationToken ct)
+        {
+            HttpClient http = await HttpAsync(ct);
+            string name = await CreateContainerAsync(http, ct);
+            try
+            {
+                string args = JsonSerializer.Serialize(new Dictionary<string, object>
+                {
+                    { "container", name },
+                    { "key", "dir/report.txt" },
+                    { "dataBase64", Convert.ToBase64String(Encoding.UTF8.GetBytes("hello")) },
+                    { "userMetadata", new Dictionary<string, string> { { "Color", "blue" }, { "mtime", "1700000000" } } },
+                    { "contentDisposition", "attachment; filename=\"report.txt\"" },
+                    { "contentEncoding", "identity" },
+                    { "contentLanguage", "en-US" },
+                    { "cacheControl", "max-age=60" },
+                    { "expiresHeader", "Thu, 01 Dec 2033 16:00:00 GMT" }
+                });
+                await ToolAsync("pepperx_object_write", args, ct);
+                CheckJson(await ToolAsync("pepperx_object_read_metadata", "{\"container\":\"" + name + "\",\"key\":\"dir/report.txt\"}", ct), "MCP metadata");
+                CheckJson(await ToolAsync("pepperx_object_read", "{\"container\":\"" + name + "\",\"key\":\"dir/report.txt\"}", ct), "MCP read");
+
+                // The same fields over REST.
+                CheckHeaders(await http.GetAsync("/v1.0/containers/" + name + "/object?key=dir/report.txt", ct), "REST read of an MCP write");
+
+                string structured = await McpProtocolSuite.CallToolAsync("pepperx_object_write", "{\"container\":\"" + name + "\",\"key\":\"h\",\"valueType\":\"Hash\",\"value\":{\"a\":\"1\"},\"cacheControl\":\"no-cache\"}", ct);
+                Check.True(IsToolError(structured), "MCP structured write with cacheControl is an error: " + structured);
+                Check.Equal(HttpStatusCode.NotFound, (await http.GetAsync("/v1.0/containers/" + name + "/object/metadata?key=h", ct)).StatusCode, "nothing committed");
+            }
+            finally
+            {
+                await DeleteContainerAsync(http, name, ct);
+            }
+        }
+
+        private static async Task S3CopyAcrossSurfacesAsync(CancellationToken ct)
+        {
+            HttpClient http = await HttpAsync(ct);
+            string name = await CreateContainerAsync(http, ct);
+            try
+            {
+                string obj = "/v1.0/containers/" + name + "/object?key=src";
+                Check.Equal(HttpStatusCode.Created, (await http.SendAsync(RawPut(obj, "hello", true), ct)).StatusCode, "REST write");
+
+                using (AmazonS3Client s3 = await S3ProtocolSuite.NewClientAsync(ct))
+                {
+                    await s3.CopyObjectAsync(new CopyObjectRequest { SourceBucket = name, SourceKey = "src", DestinationBucket = name, DestinationKey = "copied" }, ct);
+                }
+
+                CheckHeaders(await http.GetAsync("/v1.0/containers/" + name + "/object?key=copied", ct), "REST read of an S3 copy");
+                CheckJson(await JsonAsync(await http.GetAsync("/v1.0/containers/" + name + "/object/metadata?key=copied", ct), ct), "REST metadata of an S3 copy");
+                using (ClientWebSocket ws = await WebsocketProtocolSuite.ConnectAsync(ct))
+                {
+                    JsonElement meta = await WsAsync(ws, new { RequestId = "m", Operation = "ObjectReadMetadata", Container = name, Key = "copied" }, ct);
+                    CheckJson(meta.GetProperty("Result"), "WebSocket metadata of an S3 copy");
+                }
+                CheckJson(await ToolAsync("pepperx_object_read_metadata", "{\"container\":\"" + name + "\",\"key\":\"copied\"}", ct), "MCP metadata of an S3 copy");
+            }
+            finally
+            {
+                await DeleteContainerAsync(http, name, ct);
+            }
+        }
+
+        private static async Task SchemasAsync(CancellationToken ct)
+        {
+            HttpClient http = await HttpAsync(ct);
+            string doc = await (await http.GetAsync("/openapi.json", ct)).Content.ReadAsStringAsync(ct);
+            foreach (string expected in new[] { "x-pepperx-user-{name}", "\"UserMetadata\"", "\"ContentDisposition\"", "\"ContentEncoding\"", "\"ContentLanguage\"", "\"CacheControl\"", "\"ExpiresHeader\"", "Cache-Control", "MaxUserMetadataBytes" })
+            {
+                Check.True(doc.Contains(expected, StringComparison.Ordinal), "OpenAPI mentions " + expected);
+            }
+
+            JsonElement root = ParseRpc(await McpProtocolSuite.ToolsListAsync(ct));
+            JsonElement? write = null;
+            foreach (JsonElement tool in root.GetProperty("result").GetProperty("tools").EnumerateArray())
+            {
+                if (tool.GetProperty("name").GetString() == "pepperx_object_write") write = tool;
+            }
+            Check.True(write.HasValue, "pepperx_object_write listed");
+            JsonElement properties = write!.Value.GetProperty("inputSchema").GetProperty("properties");
+            foreach (string argument in new[] { "userMetadata", "contentDisposition", "contentEncoding", "contentLanguage", "cacheControl", "expiresHeader" })
+            {
+                Check.True(properties.TryGetProperty(argument, out _), "pepperx_object_write declares " + argument);
+            }
+        }
+
+        #endregion
+
+        #region Helpers
+
+        private static TestCaseDescriptor Case(string id, string name, Func<CancellationToken, Task> body)
+        {
+            return new TestCaseDescriptor(SuiteId, id, name, body);
+        }
+
+        private static HttpRequestMessage RawPut(string path, string body, bool withFields)
+        {
+            HttpRequestMessage request = new HttpRequestMessage(HttpMethod.Put, path);
+            request.Content = new ByteArrayContent(Encoding.UTF8.GetBytes(body));
+            request.Content.Headers.ContentType = new System.Net.Http.Headers.MediaTypeHeaderValue("text/plain");
+            if (withFields)
+            {
+                request.Content.Headers.TryAddWithoutValidation("Content-Disposition", "attachment; filename=\"report.txt\"");
+                request.Content.Headers.TryAddWithoutValidation("Content-Encoding", "identity");
+                request.Content.Headers.TryAddWithoutValidation("Content-Language", "en-US");
+                request.Content.Headers.TryAddWithoutValidation("Expires", "Thu, 01 Dec 2033 16:00:00 GMT");
+                request.Headers.TryAddWithoutValidation("Cache-Control", "max-age=60");
+                request.Headers.TryAddWithoutValidation("x-pepperx-user-Color", "blue");
+                request.Headers.TryAddWithoutValidation("x-pepperx-user-mtime", "1700000000");
+            }
+            return request;
+        }
+
+        private static HttpRequestMessage Put(string path, string body, string header, string value)
+        {
+            HttpRequestMessage request = new HttpRequestMessage(HttpMethod.Put, path);
+            request.Content = new ByteArrayContent(Encoding.UTF8.GetBytes(body));
+            request.Headers.TryAddWithoutValidation(header, value);
+            return request;
+        }
+
+        private static void CheckHeaders(HttpResponseMessage response, string what)
+        {
+            Check.Equal("blue", Header(response, "x-pepperx-user-color"), what + ": x-pepperx-user-color (name lowercased)");
+            Check.Equal("1700000000", Header(response, "x-pepperx-user-mtime"), what + ": x-pepperx-user-mtime");
+            Check.Equal("attachment; filename=\"report.txt\"", Header(response, "Content-Disposition"), what + ": Content-Disposition");
+            Check.Equal("identity", Header(response, "Content-Encoding"), what + ": Content-Encoding");
+            Check.Equal("en-US", Header(response, "Content-Language"), what + ": Content-Language");
+            Check.Equal("max-age=60", Header(response, "Cache-Control"), what + ": Cache-Control");
+            Check.Equal("Thu, 01 Dec 2033 16:00:00 GMT", Header(response, "Expires"), what + ": Expires");
+        }
+
+        private static void CheckJson(JsonElement element, string what)
+        {
+            JsonElement user = element.GetProperty("UserMetadata");
+            Check.Equal("blue", user.GetProperty("color").GetString(), what + ": UserMetadata.color (name lowercased)");
+            Check.Equal("1700000000", user.GetProperty("mtime").GetString(), what + ": UserMetadata.mtime");
+            Check.Equal("attachment; filename=\"report.txt\"", element.GetProperty("ContentDisposition").GetString(), what + ": ContentDisposition");
+            Check.Equal("identity", element.GetProperty("ContentEncoding").GetString(), what + ": ContentEncoding");
+            Check.Equal("en-US", element.GetProperty("ContentLanguage").GetString(), what + ": ContentLanguage");
+            Check.Equal("max-age=60", element.GetProperty("CacheControl").GetString(), what + ": CacheControl");
+            Check.Equal("Thu, 01 Dec 2033 16:00:00 GMT", element.GetProperty("ExpiresHeader").GetString(), what + ": ExpiresHeader");
+        }
+
+        private static async Task<HttpClient> HttpAsync(CancellationToken ct)
+        {
+            return (await SharedServer.GetAsync(ct).ConfigureAwait(false)).Client;
+        }
+
+        private static async Task<string> CreateContainerAsync(HttpClient http, CancellationToken ct)
+        {
+            string name = DbTest.NewContainerName();
+            HttpResponseMessage create = await http.PutAsync("/v1.0/containers", Json("{\"Name\":\"" + name + "\"}"), ct).ConfigureAwait(false);
+            Check.Equal(HttpStatusCode.Created, create.StatusCode, "container created");
+            return name;
+        }
+
+        private static async Task DeleteContainerAsync(HttpClient http, string name, CancellationToken ct)
+        {
+            try { await http.DeleteAsync("/v1.0/containers/" + name + "?force=true", ct).ConfigureAwait(false); } catch (Exception) { }
+        }
+
+        private static StringContent Json(string json)
+        {
+            return new StringContent(json, Encoding.UTF8, "application/json");
+        }
+
+        private static async Task<JsonElement> JsonAsync(HttpResponseMessage response, CancellationToken ct)
+        {
+            string body = await response.Content.ReadAsStringAsync(ct).ConfigureAwait(false);
+            try
+            {
+                return JsonDocument.Parse(body).RootElement.Clone();
+            }
+            catch (JsonException)
+            {
+                throw new InvalidOperationException("Not JSON (HTTP " + (int)response.StatusCode + "): " + body);
+            }
+        }
+
+        private static async Task ExpectErrorAsync(HttpResponseMessage response, int status, string error, string what, CancellationToken ct)
+        {
+            string body = await response.Content.ReadAsStringAsync(ct).ConfigureAwait(false);
+            Check.Equal(status, (int)response.StatusCode, what + ": status (" + body + ")");
+            using (JsonDocument doc = JsonDocument.Parse(body))
+            {
+                Check.Equal(error, doc.RootElement.GetProperty("Error").GetString(), what + ": error code");
+            }
+        }
+
+        private static string? Header(HttpResponseMessage response, string name)
+        {
+            IEnumerable<string>? values;
+            if (response.Headers.TryGetValues(name, out values)) return String.Join(", ", values);
+            if (response.Content.Headers.TryGetValues(name, out values)) return String.Join(", ", values);
+            return null;
+        }
+
+        private static async Task<JsonElement> WsAsync(ClientWebSocket ws, object request, CancellationToken ct)
+        {
+            byte[] bytes = Encoding.UTF8.GetBytes(JsonSerializer.Serialize(request));
+            await ws.SendAsync(bytes, WebSocketMessageType.Text, true, ct).ConfigureAwait(false);
+            byte[] buffer = new byte[65536];
+            using (System.IO.MemoryStream ms = new System.IO.MemoryStream())
+            {
+                WebSocketReceiveResult result;
+                do
+                {
+                    result = await ws.ReceiveAsync(buffer, ct).ConfigureAwait(false);
+                    ms.Write(buffer, 0, result.Count);
+                }
+                while (!result.EndOfMessage);
+                return JsonDocument.Parse(ms.ToArray()).RootElement.Clone();
+            }
+        }
+
+        private static async Task<JsonElement> ToolAsync(string tool, string arguments, CancellationToken ct)
+        {
+            string raw = await McpProtocolSuite.CallToolAsync(tool, arguments, ct).ConfigureAwait(false);
+            Check.False(IsToolError(raw), tool + " succeeded: " + raw);
+            return CommandInterfaceSuite.Structured(raw);
+        }
+
+        private static bool IsToolError(string raw)
+        {
+            return raw.Contains("\"isError\":true", StringComparison.Ordinal) || raw.Contains("\"error\":", StringComparison.Ordinal);
+        }
+
+        private static JsonElement ParseRpc(string raw)
+        {
+            string json = raw;
+            foreach (string line in raw.Split('\n'))
+            {
+                if (line.StartsWith("data:", StringComparison.Ordinal)) json = line.Substring(5).Trim();
+            }
+            return JsonDocument.Parse(json).RootElement.Clone();
+        }
+
+        #endregion
+    }
+}

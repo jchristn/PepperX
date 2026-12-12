@@ -284,10 +284,13 @@ namespace PepperX.Server.Api.Mcp
                 return Ok(new { Deleted = true });
             });
 
-            Reg("pepperx_object_write", "Write an object. A string: dataBase64 holds the bytes (any content type, including application/json, stores a string). A structured value (Redis data type): give value, either the whole envelope as pepperx_object_read returns it ({\"Type\":\"Hash\",\"Value\":{\"name\":\"Ada\"}}) or, with valueType, only its inner value ({\"name\":\"Ada\"}); this replaces any value at the key, like Redis SET, and an envelope with no members deletes the key. Value shapes: Hash an object of field to value; List an array of strings; Set an array of strings; SortedSet an array of {\"Member\",\"Score\"}; Stream an array of {\"Id\",\"Fields\":[field,value,...]} (ids increasing). Optional ttlSeconds, expiresUtc, or noExpiry set the expiry; with none, the container's default TTL applies. To change part of a structured value, use pepperx_command (HSET, RPUSH, ZADD, ...).", SchemaObjectWrite(), async (a, ct) =>
+            Reg("pepperx_object_write", "Write an object. A string: dataBase64 holds the bytes (any content type, including application/json, stores a string); a string also takes userMetadata (the S3 x-amz-meta-* entries) and the contentDisposition, contentEncoding, contentLanguage, cacheControl, and expiresHeader content headers, which S3 and REST reads return (a structured value refuses them). A structured value (Redis data type): give value, either the whole envelope as pepperx_object_read returns it ({\"Type\":\"Hash\",\"Value\":{\"name\":\"Ada\"}}) or, with valueType, only its inner value ({\"name\":\"Ada\"}); this replaces any value at the key, like Redis SET, and an envelope with no members deletes the key. Value shapes: Hash an object of field to value; List an array of strings; Set an array of strings; SortedSet an array of {\"Member\",\"Score\"}; Stream an array of {\"Id\",\"Fields\":[field,value,...]} (ids increasing). Optional ttlSeconds, expiresUtc, or noExpiry set the expiry; with none, the container's default TTL applies. To change part of a structured value, use pepperx_command (HSET, RPUSH, ZADD, ...).", SchemaObjectWrite(), async (a, ct) =>
             {
+                // S07: user metadata and content headers (S06 fields), strings only (D9).
+                ObjectAttributes? attributes = ObjectAttributeFields.FromFields(a.UserMetadata, a.ContentDisposition, a.ContentEncoding, a.ContentLanguage, a.CacheControl, a.ExpiresHeader);
                 if (a.Value != null)
                 {
+                    ObjectAttributeFields.RefuseForStructured(attributes, false);
                     DataTypeService dataTypes = RequireDataTypes();
                     ObjectExpiry structuredExpiry = ObjectExpiry.FromRequest(a.TtlSeconds, a.ExpiresUtc, a.NoExpiry);
                     using (MemoryStream es = new MemoryStream(DataTypeService.EnvelopeJson(a.ValueType, a.Value), false))
@@ -300,7 +303,7 @@ namespace PepperX.Server.Api.Mcp
                 ObjectExpiry expiry = ObjectExpiry.FromRequest(a.TtlSeconds, a.ExpiresUtc, a.NoExpiry);
                 using (MemoryStream ms = new MemoryStream(payload))
                 {
-                    return Ok(await _Writes.WriteAsync(a.Container ?? string.Empty, ObjectKey(a), ms, a.ContentType, a.Labels, a.Tags, a.Object, a.NoOverwrite, ct, null, expiry).ConfigureAwait(false));
+                    return Ok(await _Writes.WriteAsync(a.Container ?? string.Empty, ObjectKey(a), ms, a.ContentType, a.Labels, a.Tags, a.Object, a.NoOverwrite, ct, null, expiry, attributes).ConfigureAwait(false));
                 }
             });
 
@@ -345,12 +348,13 @@ namespace PepperX.Server.Api.Mcp
                     using (MemoryStream ms = new MemoryStream())
                     {
                         await handle.Payload.CopyToAsync(ms, ct).ConfigureAwait(false);
-                        return Ok(KeyJson.WithKey(new { Key = KeyJson.Text(handle.Extent.Key), ExtentId = handle.Extent.Id, handle.Extent.SizeBytes, handle.Extent.Sha256, handle.Extent.ContentType, ValueType = ValueTypeEnum.String.ToString(), handle.Extent.Version, handle.Extent.VersionId, DataBase64 = Convert.ToBase64String(ms.ToArray()) }, handle.Extent.Key));
+                        ObjectAttributes? attrs = handle.Extent.Attributes;
+                        return Ok(KeyJson.WithKey(new { Key = KeyJson.Text(handle.Extent.Key), ExtentId = handle.Extent.Id, handle.Extent.SizeBytes, handle.Extent.Sha256, handle.Extent.ContentType, ValueType = ValueTypeEnum.String.ToString(), handle.Extent.Version, handle.Extent.VersionId, UserMetadata = attrs?.UserMetadata, ContentDisposition = attrs?.ContentDisposition, ContentEncoding = attrs?.ContentEncoding, ContentLanguage = attrs?.ContentLanguage, CacheControl = attrs?.CacheControl, ExpiresHeader = attrs?.ExpiresHeader, DataBase64 = Convert.ToBase64String(ms.ToArray()) }, handle.Extent.Key));
                     }
                 }
             });
 
-            Reg("pepperx_object_read_metadata", "Read an object's metadata (labels, tags, content type, size, expiry, VersionId, IsLatest, IsDeleteMarker), or with versionId the metadata of that version or delete marker.", SchemaObjectVersioned("Version to describe, from pepperx_object_versions, or null for the null version. Omit for the current version."), async (a, ct) =>
+            Reg("pepperx_object_read_metadata", "Read an object's metadata (labels, tags, content type, size, expiry, VersionId, IsLatest, IsDeleteMarker, and when set UserMetadata, ContentDisposition, ContentEncoding, ContentLanguage, CacheControl, ExpiresHeader, ChecksumAlgorithm, ChecksumValue, ChecksumType, and PartCount), or with versionId the metadata of that version or delete marker.", SchemaObjectVersioned("Version to describe, from pepperx_object_versions, or null for the null version. Omit for the current version."), async (a, ct) =>
             {
                 string? versionId = ObjectVersions.Parse(a.VersionId);
                 ObjectMetadata? meta = versionId != null
@@ -812,6 +816,12 @@ namespace PepperX.Server.Api.Mcp
                     ttlSeconds = Prop("integer", "Expire the object this many seconds after the write (greater than zero)."),
                     expiresUtc = Prop("string", "Expire the object at this ISO 8601 UTC time, for example 2026-12-31T23:59:59Z. Must be in the future."),
                     noExpiry = Prop("boolean", "Never expire the object, even if the container has a default TTL."),
+                    userMetadata = StringMap("String only: user metadata, the entries S3 returns as x-amz-meta-<name>. Names are stored lowercase; the pepperx- prefix is reserved; at most 2048 bytes of names and values by default."),
+                    contentDisposition = Prop("string", "String only: Content-Disposition returned on S3 and REST reads, for example attachment; filename=\"report.pdf\"."),
+                    contentEncoding = Prop("string", "String only: Content-Encoding returned on reads, for example gzip. The bytes are stored as sent, not decoded."),
+                    contentLanguage = Prop("string", "String only: Content-Language returned on reads."),
+                    cacheControl = Prop("string", "String only: Cache-Control returned on reads."),
+                    expiresHeader = Prop("string", "String only: the Expires header returned on reads, stored verbatim. It does not expire the object; use ttlSeconds or expiresUtc for that."),
                     valueType = new { type = "string", @enum = new[] { "Hash", "List", "Set", "SortedSet", "Stream", "Json" }, description = "Structured value type. With value, makes value the envelope's inner Value. Omit when value is the whole envelope." },
                     value = new { description = "Structured value: the whole envelope as pepperx_object_read returns it, or with valueType only its inner value (Hash: object of field to string; List and Set: array of strings; SortedSet: array of {Member, Score}; Stream: array of {Id, Fields}). Replaces dataBase64." }
                 },

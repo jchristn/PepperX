@@ -72,6 +72,41 @@ namespace PepperX.Core.Requests
         /// </summary>
         public object? Value { get; set; } = null;
 
+        /// <summary>
+        /// User metadata (S3 <c>x-amz-meta-*</c>): name to value. Names are stored lowercase; the <c>pepperx-</c> prefix
+        /// is reserved. At most <c>Storage.MaxUserMetadataBytes</c> UTF-8 bytes of names and values together. Strings
+        /// only: refused (400) on a structured value. Null for none.
+        /// </summary>
+        public Dictionary<string, string>? UserMetadata { get; set; } = null;
+
+        /// <summary>
+        /// <c>Content-Disposition</c> returned on reads, for example <c>attachment; filename="a.txt"</c>. Strings only.
+        /// Null or empty for none.
+        /// </summary>
+        public string? ContentDisposition { get; set; } = null;
+
+        /// <summary>
+        /// <c>Content-Encoding</c> returned on reads, for example <c>gzip</c>. The bytes are stored as sent; PepperX
+        /// does not decode them. Strings only. Null or empty for none.
+        /// </summary>
+        public string? ContentEncoding { get; set; } = null;
+
+        /// <summary>
+        /// <c>Content-Language</c> returned on reads. Strings only. Null or empty for none.
+        /// </summary>
+        public string? ContentLanguage { get; set; } = null;
+
+        /// <summary>
+        /// <c>Cache-Control</c> returned on reads. Strings only. Null or empty for none.
+        /// </summary>
+        public string? CacheControl { get; set; } = null;
+
+        /// <summary>
+        /// The <c>Expires</c> header returned on reads, stored verbatim. Unrelated to <see cref="ExpiresUtc"/>, which
+        /// expires the object itself. Strings only. Null or empty for none.
+        /// </summary>
+        public string? ExpiresHeader { get; set; } = null;
+
         #endregion
 
         #region Constructors-and-Factories

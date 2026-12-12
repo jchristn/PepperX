@@ -569,8 +569,11 @@ namespace PepperX.Server.Api.Websockets
         private async Task<WsResponseEnvelope> ObjectWriteAsync(WsRequestEnvelope request, CancellationToken ct)
         {
             WriteObjectRequest body = Bind<WriteObjectRequest>(request.Body) ?? new WriteObjectRequest();
+            // S07: user metadata and content headers (S06 fields), strings only (D9).
+            ObjectAttributes? attributes = ObjectAttributeFields.FromRequest(body);
             if (body.Value != null || DataTypeService.IsEnvelopeContentType(body.ContentType))
             {
+                ObjectAttributeFields.RefuseForStructured(attributes, false);
                 // D12: ValueType plus Value (or an envelope in DataBase64 with the envelope content type) writes a
                 // structured value.
                 byte[] envelope = body.Value != null
@@ -589,7 +592,7 @@ namespace PepperX.Server.Api.Websockets
             using (MemoryStream ms = new MemoryStream(payload))
             {
                 ObjectExpiry expiry = ObjectExpiry.FromRequest(body.TtlSeconds, body.ExpiresUtc, body.NoExpiry);
-                ObjectWriteResponse write = await _Writes.WriteAsync(RequireContainer(request), RequireKey(request), ms, body.ContentType, body.Labels, body.Tags, body.Object, body.NoOverwrite, ct, null, expiry).ConfigureAwait(false);
+                ObjectWriteResponse write = await _Writes.WriteAsync(RequireContainer(request), RequireKey(request), ms, body.ContentType, body.Labels, body.Tags, body.Object, body.NoOverwrite, ct, null, expiry, attributes).ConfigureAwait(false);
                 return Ok(request, write, 201);
             }
         }
@@ -638,7 +641,13 @@ namespace PepperX.Server.Api.Websockets
                         handle.Extent.ExpiresUtc,
                         ValueType = ValueTypeEnum.String.ToString(),
                         handle.Extent.Version,
-                        handle.Extent.VersionId
+                        handle.Extent.VersionId,
+                        UserMetadata = handle.Extent.Attributes?.UserMetadata,
+                        ContentDisposition = handle.Extent.Attributes?.ContentDisposition,
+                        ContentEncoding = handle.Extent.Attributes?.ContentEncoding,
+                        ContentLanguage = handle.Extent.Attributes?.ContentLanguage,
+                        CacheControl = handle.Extent.Attributes?.CacheControl,
+                        ExpiresHeader = handle.Extent.Attributes?.ExpiresHeader
                     }, handle.Extent.Key));
                     response.DataBase64 = Convert.ToBase64String(ms.ToArray());
                     return response;
