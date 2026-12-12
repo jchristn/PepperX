@@ -88,8 +88,8 @@ namespace PepperX.Server.Api.Rest
                 .WithParameter(OpenApiParameterMetadata.Header(ObjectAttributeFields.ContentDispositionHeader, "Stored and returned on reads, for example attachment; filename=\"a.txt\". Strings only", false))
                 .WithParameter(OpenApiParameterMetadata.Header(ObjectAttributeFields.ContentEncodingHeader, "Stored and returned on reads, for example gzip; the bytes are stored as sent. Strings only", false))
                 .WithParameter(OpenApiParameterMetadata.Header(ObjectAttributeFields.ContentLanguageHeader, "Stored and returned on reads. Strings only", false))
-                .WithParameter(OpenApiParameterMetadata.Header(ObjectAttributeFields.CacheControlHeader, "Stored and returned on reads. Strings only", false))
-                .WithParameter(OpenApiParameterMetadata.Header(ObjectAttributeFields.ExpiresHeader, "Stored verbatim and returned on reads; does not expire the object (use x-pepperx-ttl-seconds or x-pepperx-expires-utc). Strings only", false))
+                .WithParameter(OpenApiParameterMetadata.Header(ObjectAttributeFields.CacheControlHeader, "Stored and returned on reads. Strings only; ignored (not stored or refused) on a structured value, since HTTP clients send it as a request directive", false))
+                .WithParameter(OpenApiParameterMetadata.Header(ObjectAttributeFields.ExpiresHeader, "Stored verbatim and returned on reads; does not expire the object (use x-pepperx-ttl-seconds or x-pepperx-expires-utc). Strings only; ignored (not stored or refused) on a structured value", false))
                 .WithParameter(OpenApiParameterMetadata.Header(Constants.UserMetadataHeaderPrefix + "{name}", "User metadata entry {name} (one header per entry; S3 x-amz-meta-{name}). Names are stored lowercase; the pepperx- prefix is reserved. Strings only", false))
                 .WithRequestBody(DataTypeOpenApi.ObjectWriteBody())
                 .WithResponse(201, OpenApiResponseMetadata.Json("Write result", OpenApiSchemaMetadata.CreateRef("ObjectWriteResponse")))
@@ -246,7 +246,9 @@ namespace PepperX.Server.Api.Rest
                 if (DataTypeService.IsEnvelopeContentType(contentType))
                 {
                     // D12: the envelope content type creates or replaces a structured value; any other type is a string.
-                    ObjectAttributeFields.RefuseForStructured(attributes, true);
+                    // D9: the S06 fields are refused, except Cache-Control and Expires, which HTTP clients send as
+                    // request directives on their own; those are ignored (not stored) for a structured value.
+                    ObjectAttributeFields.RefuseForStructured(ObjectAttributeFields.WithoutRequestDirectives(attributes), true);
                     DataTypeService dataTypes = RequireDataTypes();
                     ObjectWriteResponse structured;
                     if (request.Http.Request.ChunkedTransfer)

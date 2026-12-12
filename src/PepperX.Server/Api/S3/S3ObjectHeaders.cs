@@ -87,7 +87,9 @@ namespace PepperX.Server.Api.S3
         /// <summary>
         /// The name of the first header in a request that would set user metadata or a content header, as sent, or
         /// null when there is none. A structured value takes none of them (D9), so a structured write names it in its
-        /// refusal.
+        /// refusal. <c>Cache-Control</c> and <c>Expires</c> are not named: HTTP clients send them as request directives
+        /// on their own (Postman and Newman send <c>Cache-Control: no-cache</c> on every request), so a structured write
+        /// ignores them, neither refusing nor storing them.
         /// </summary>
         /// <param name="headers">Request headers. Null reads as none.</param>
         /// <returns>A header name, or null.</returns>
@@ -101,12 +103,23 @@ namespace PepperX.Server.Api.S3
 
             foreach (string name in _ContentHeaders)
             {
+                if (IsRequestDirective(name)) continue;
                 string? value = Value(headers, name);
                 if (String.Equals(name, "Content-Encoding", StringComparison.Ordinal)) value = AwsChunkedStream.WithoutAwsChunked(value);
                 if (value != null) return name;
             }
 
             return null;
+        }
+
+        /// <summary>
+        /// True for the content headers HTTP clients also send as request directives (<c>Cache-Control</c>,
+        /// <c>Expires</c>), which a structured write ignores.
+        /// </summary>
+        private static bool IsRequestDirective(string name)
+        {
+            return String.Equals(name, "Cache-Control", StringComparison.OrdinalIgnoreCase)
+                || String.Equals(name, "Expires", StringComparison.OrdinalIgnoreCase);
         }
 
         /// <summary>

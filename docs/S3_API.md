@@ -603,7 +603,9 @@ aws --endpoint-url http://127.0.0.1:8001 s3api head-object --bucket telemetry --
 - **Structured values** take none of them: a structured write (`PutObject` with the envelope content type, or a
   `CopyObject` `REPLACE` of a structured value) that carries one is `400 InvalidArgument`, and the message names the
   header. Their bytes over S3 are a rendered envelope, not stored bytes, so a `Content-Encoding` would describe
-  something that does not exist.
+  something that does not exist. `Cache-Control` and `Expires` are the exception: HTTP clients send them as request
+  directives on their own (Postman and Newman send `Cache-Control: no-cache` on every request), so a structured write
+  ignores them, neither refusing nor storing them.
 - **Other protocols.** The fields belong to the object, not to S3: a REST copy (version restore), RESP `COPY` and
   `RENAME`, backups, and rehydrate keep them. REST, WebSockets, and MCP read and set them too (on a raw REST
   `PUT`, user metadata is sent as `x-pepperx-user-<name>` headers; see [`REST_API.md`](REST_API.md)).

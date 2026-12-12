@@ -86,6 +86,12 @@ All notable changes to PepperX are documented here. The format follows
 
 ### Fixed
 
+- REST and S3: a structured-value write (a raw envelope `PUT`, an S3 `PutObject` with the envelope content type, or
+  an S3 `CopyObject` `REPLACE` of a structured value) no longer fails with `400` when the request carries
+  `Cache-Control` or `Expires`, which Postman, Newman, and browsers send on their own (`Cache-Control: no-cache`).
+  For a structured value those two headers are ignored (not stored); user metadata, `Content-Disposition`,
+  `Content-Encoding`, `Content-Language`, and the JSON `CacheControl` and `ExpiresHeader` fields (REST `POST`,
+  WebSockets, MCP) are still refused.
 - Memory mode: a RESP `SET`, `MSET`, or `BITOP` over a string the engine wrote in place (for example after `APPEND`)
   kept the old value's user metadata and content headers. It now starts with none, as in Durable mode.
 - S3: uploads in every mode current AWS SDKs and the AWS CLI use at their default settings are accepted and stored

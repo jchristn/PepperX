@@ -135,6 +135,28 @@ namespace PepperX.Server.Api
         }
 
         /// <summary>
+        /// The attributes of a raw REST write without <c>Cache-Control</c> and <c>Expires</c>, for a structured value.
+        /// HTTP clients send these as request directives on their own (Postman, Newman, and browsers send
+        /// <c>Cache-Control: no-cache</c> on every request), so on a raw envelope <c>PUT</c> they are ignored: neither
+        /// refused nor stored. Every other field is still refused (D9). JSON fields (<c>CacheControl</c>,
+        /// <c>ExpiresHeader</c>) are deliberate and stay refused; only the ambient HTTP headers are ignored.
+        /// </summary>
+        /// <param name="attributes">Attributes read by <see cref="FromHeaders"/>, or null.</param>
+        /// <returns>The attributes without the request directives, or null when nothing else is set.</returns>
+        public static ObjectAttributes? WithoutRequestDirectives(ObjectAttributes? attributes)
+        {
+            if (attributes == null) return null;
+            ObjectAttributes copy = new ObjectAttributes
+            {
+                UserMetadata = attributes.UserMetadata,
+                ContentDisposition = attributes.ContentDisposition,
+                ContentEncoding = attributes.ContentEncoding,
+                ContentLanguage = attributes.ContentLanguage
+            };
+            return NullIfUnset(copy);
+        }
+
+        /// <summary>
         /// Add the content headers and the <c>x-pepperx-user-*</c> headers of a string read or head. Header values are
         /// sent as stored; a value that is not US-ASCII is best read from the object metadata instead. The headers that
         /// are not CORS-safelisted (<c>Content-Disposition</c>, <c>Content-Encoding</c>, and each

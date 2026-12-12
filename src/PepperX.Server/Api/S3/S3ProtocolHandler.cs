@@ -2018,7 +2018,8 @@ namespace PepperX.Server.Api.S3
 
         /// <summary>
         /// D9: a structured value takes no user metadata or content headers; a write that sends one is 400
-        /// InvalidArgument naming the header.
+        /// InvalidArgument naming the header. Cache-Control and Expires, which clients send as request directives on
+        /// their own, are ignored (not refused, not stored).
         /// </summary>
         private static void RefuseStructuredAttributes(S3Context ctx)
         {

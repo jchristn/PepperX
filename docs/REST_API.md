@@ -665,8 +665,13 @@ curl -X PUT 'http://127.0.0.1:8000/v1.0/containers/reports/object?key=2026/q4.pd
   --data-binary @q4.pdf
 ```
 
-A structured value takes none of them: an envelope write that carries any is `400 BadRequest`
-naming the header, and nothing is written.
+A structured value takes none of them: an envelope write that carries `Content-Disposition`,
+`Content-Encoding`, `Content-Language`, or an `x-pepperx-user-<name>` header is `400 BadRequest`
+naming the header, and nothing is written. `Cache-Control` and `Expires` are the exception: HTTP
+clients send them as request directives on their own (Postman, Newman, and browsers send
+`Cache-Control: no-cache` on every request), so an envelope write ignores them, neither refusing nor
+storing them. The JSON fields `CacheControl` and `ExpiresHeader` are not ambient and are still refused
+for a structured value.
 
 | Parameter | Type | Default | Notes |
 |---|---|---|---|
@@ -969,7 +974,9 @@ them.
 
 Rules:
 
-- **Strings only.** A structured value refuses them with `400 BadRequest`.
+- **Strings only.** A structured value refuses them with `400 BadRequest`, except that a raw
+  envelope `PUT` ignores the `Cache-Control` and `Expires` request headers (clients send them on
+  their own); the `CacheControl` and `ExpiresHeader` JSON fields are refused.
 - **Names.** User metadata names are stored lowercase and must be HTTP token characters; two names
   that differ only by case are `400`. Names starting `pepperx-` are reserved (PepperX's own S3 headers
   use them) and are `400`.

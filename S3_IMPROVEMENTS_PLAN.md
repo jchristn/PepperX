@@ -164,7 +164,7 @@ confirmation in this table's last column.
 | D6 | When an S3 upload carries no checksum, the node computes and stores **CRC64NVME**, as Amazon S3 has done since December 2024. `S3.DefaultChecksumAlgorithm` (`Crc64Nvme` or `None`) turns it off. | Current SDKs validate a returned checksum when present. A default full-object checksum also gives REST and backups a cheap integrity value for every S3 object. Cost is measured in S27. || Maintainer, 2026-12-12 |
 | D7 | SigV2 keeps its current split (a node accepts it, Warden refuses it). This plan documents it and does not change it. | Removing SigV2 from the node would break old clients for no consumer benefit on an unauthenticated node. || Maintainer, 2026-12-12 |
 | D8 | S3Server library changes (L1 to L4) are made, tested, and released from `~/Code/S3Server` first, then the PepperX package reference is bumped, the same gate pattern as Switchboard in `WARDEN_PLAN.md` W0. | PepperX does not patch around the library. | |
-| D9 | Structured values (hash, list, and the other non-string types) do **not** take S3 user metadata, content headers, or checksums; a structured `PutObject` that carries them fails with `400 InvalidArgument` naming the header. Pending Q2. | Their bytes over S3 are a rendered envelope, not stored bytes, so a stored checksum or `Content-Encoding` would describe something that does not exist. || Maintainer, 2026-12-12 (Q2: refuse) |
+| D9 | Structured values (hash, list, and the other non-string types) do **not** take S3 user metadata, content headers, or checksums; a structured `PutObject` that carries them fails with `400 InvalidArgument` naming the header. Pending Q2. | Their bytes over S3 are a rendered envelope, not stored bytes, so a stored checksum or `Content-Encoding` would describe something that does not exist. Amended 2026-12-12: the `Cache-Control` and `Expires` request headers, which HTTP clients send on their own, are ignored (not refused, not stored) on a structured REST write (maintainer) and, for the same reason, a structured S3 write (claude, to be confirmed); see the S07 Log. || Maintainer, 2026-12-12 (Q2: refuse) |
 
 ## Open questions
 
@@ -820,7 +820,8 @@ Log:
 - **D9 on these surfaces.** A structured write (raw envelope `PUT`, JSON `Value`, WebSocket, MCP) carrying any of the
   fields is `400 BadRequest` naming the field, checked before anything is written. Note for clients: a browser with
   developer tools' "Disable cache" sends `Cache-Control: no-cache` on every request, which a raw envelope `PUT` then
-  refuses and a raw string `PUT` stores (Amazon S3 stores it the same way).
+  ~~refuses~~ ignores (see the 2026-12-12 regression entry below) and a raw string `PUT` stores (Amazon S3 stores it
+  the same way).
 - **Reads.** REST `GET` and `HEAD` of a string send the content headers and one `x-pepperx-user-<name>` per entry (of
   the version read). The metadata route, WebSocket `ObjectReadMetadata`, and MCP `pepperx_object_read_metadata` return
   the S06 `ObjectMetadata` JSON, which already carried every field (`UserMetadata`, the content headers,
@@ -855,6 +856,19 @@ Log:
   no new route or scope). S3 surface: no change (S08). Through Warden: not added, since Warden forwards REST headers
   and bodies unchanged and adds no rule for them.
 - 2026-12-12: maintainer confirmed the REST user-metadata prefix `x-pepperx-user-<name>` (S07.1)
+- 2026-12-12 (claude): **Regression fixed: `Cache-Control` on a structured raw `PUT`.** D9 as first implemented
+  refused a raw envelope `PUT` carrying `Cache-Control`, which Postman, Newman, and browsers send on every request
+  (`no-cache`), so `T-EXT-54` (the Newman run of the Postman collection) failed 176 requests in both modes. Maintainer's
+  direction: on REST, the `Cache-Control` and `Expires` request headers are client request directives, so for a
+  structured value they are ignored (neither refused nor stored); `Pragma` was never read. User metadata,
+  `Content-Disposition`, `Content-Encoding`, and `Content-Language` are still refused (D9), strings still store
+  `Cache-Control` and `Expires`, and the JSON `CacheControl` and `ExpiresHeader` fields (REST `POST`, WebSockets,
+  MCP) are still refused for a structured value. `ObjectAttributeFields.WithoutRequestDirectives`; test
+  `ObjectAttributesProtocol/RestStructuredRequestDirectives`; `REST_API.md`, OpenAPI descriptions, CHANGELOG. With the
+  REST fix alone `T-EXT-54` still failed 9 requests: the collection's S3 structured `PutObject` requests (S08's D9
+  check) get the same ambient header, so the S3 structured refusal (`S3ObjectHeaders.FirstAttributeHeader`, used by
+  `PutObject` and a structured `CopyObject` `REPLACE`) ignores `Cache-Control` and `Expires` the same way; test in
+  `S3ObjectHeadersCases` (D9 refusals); `S3_API.md`.
 
 ### S08. S3 user metadata, content headers, and `response-*` overrides
 

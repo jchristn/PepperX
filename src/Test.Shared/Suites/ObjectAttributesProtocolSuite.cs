@@ -54,6 +54,7 @@ namespace Test.Shared.Suites
                     Case("RestRawWrite", "Raw PUT stores the content headers and x-pepperx-user-* headers; GET, HEAD, metadata, and listings return them", RestRawWriteAsync),
                     Case("RestJsonWrite", "JSON POST stores UserMetadata and the content header fields; reads return them", RestJsonWriteAsync),
                     Case("RestRefusals", "Reserved and malformed names are 400, oversized user metadata 413, structured values 400; nothing is committed", RestRefusalsAsync),
+                    Case("RestStructuredRequestDirectives", "A raw envelope PUT ignores Cache-Control, Pragma, and Expires (not stored); other fields and the JSON CacheControl field are still 400", RestStructuredRequestDirectivesAsync),
                     Case("RestVersions", "Each version keeps its own fields: version GET, HEAD, and metadata; restore carries them", RestVersionsAsync),
                     Case("RestMetadataUpdateKeeps", "A labels, tags, or metadata object update keeps the fields; an overwrite without them clears them", RestMetadataUpdateKeepsAsync),
                     Case("WsWriteRead", "WebSocket ObjectWrite stores the fields; ObjectRead and ObjectReadMetadata return them; a structured write with them is 400", WsWriteReadAsync),
@@ -186,6 +187,80 @@ namespace Test.Shared.Suites
             {
                 await DeleteContainerAsync(http, name, ct);
             }
+        }
+
+        private static async Task RestStructuredRequestDirectivesAsync(CancellationToken ct)
+        {
+            HttpClient http = await HttpAsync(ct);
+            string name = await CreateContainerAsync(http, ct);
+            try
+            {
+                string obj = "/v1.0/containers/" + name + "/object?key=h";
+
+                // Postman, Newman, and browsers send Cache-Control: no-cache on every request: a structured value
+                // ignores the request directives instead of refusing them, and stores none of them.
+                using (HttpRequestMessage envelope = EnvelopePut(obj))
+                {
+                    envelope.Headers.TryAddWithoutValidation("Cache-Control", "no-cache");
+                    envelope.Headers.TryAddWithoutValidation("Pragma", "no-cache");
+                    envelope.Content!.Headers.TryAddWithoutValidation("Expires", "Thu, 01 Jan 2099 00:00:00 GMT");
+                    HttpResponseMessage written = await http.SendAsync(envelope, ct);
+                    Check.Equal(HttpStatusCode.Created, written.StatusCode, "raw envelope with Cache-Control, Pragma, and Expires: " + await written.Content.ReadAsStringAsync(ct));
+                }
+                JsonElement meta = await JsonAsync(await http.GetAsync("/v1.0/containers/" + name + "/object/metadata?key=h", ct), ct);
+                Check.Equal("Hash", meta.GetProperty("ValueType").GetString(), "the hash was written");
+                Check.False(meta.TryGetProperty("CacheControl", out _), "Cache-Control not stored on a structured value");
+                Check.False(meta.TryGetProperty("ExpiresHeader", out _), "Expires not stored on a structured value");
+                HttpResponseMessage head = await http.SendAsync(new HttpRequestMessage(HttpMethod.Head, obj), ct);
+                Check.Equal(HttpStatusCode.OK, head.StatusCode, "HEAD of the hash");
+                Check.True(Header(head, "Expires") == null, "no stored Expires on HEAD of the hash");
+
+                // Every other field is still refused (D9), with Cache-Control alongside it, and the hash is unchanged.
+                using (HttpRequestMessage envelope = EnvelopePut(obj))
+                {
+                    envelope.Headers.TryAddWithoutValidation("Cache-Control", "no-cache");
+                    envelope.Content!.Headers.TryAddWithoutValidation("Content-Language", "en");
+                    HttpResponseMessage refused = await http.SendAsync(envelope, ct);
+                    string body = await refused.Content.ReadAsStringAsync(ct);
+                    Check.Equal(400, (int)refused.StatusCode, "raw envelope with Content-Language and Cache-Control: " + body);
+                    Check.True(body.Contains("Content-Language", StringComparison.Ordinal), "the refusal names Content-Language: " + body);
+                }
+                using (HttpRequestMessage envelope = EnvelopePut(obj))
+                {
+                    envelope.Headers.TryAddWithoutValidation("Cache-Control", "no-cache");
+                    envelope.Headers.TryAddWithoutValidation("x-pepperx-user-color", "blue");
+                    await ExpectErrorAsync(await http.SendAsync(envelope, ct), 400, "BadRequest", "raw envelope with user metadata and Cache-Control", ct);
+                }
+
+                // The JSON fields are deliberate, not ambient: still refused for a structured value.
+                await ExpectErrorAsync(await http.PostAsync("/v1.0/containers/" + name + "/object?key=j", Json(JsonSerializer.Serialize(new { ValueType = "Hash", Value = new { a = "1" }, CacheControl = "no-cache" })), ct), 400, "BadRequest", "JSON structured value with CacheControl", ct);
+                await ExpectErrorAsync(await http.PostAsync("/v1.0/containers/" + name + "/object?key=j", Json(JsonSerializer.Serialize(new { ValueType = "Hash", Value = new { a = "1" }, ExpiresHeader = "Thu, 01 Jan 2099 00:00:00 GMT" })), ct), 400, "BadRequest", "JSON structured value with ExpiresHeader", ct);
+                Check.Equal(HttpStatusCode.NotFound, (await http.GetAsync("/v1.0/containers/" + name + "/object/metadata?key=j", ct)).StatusCode, "nothing committed for the JSON refusals");
+
+                // A string still stores Cache-Control and Expires.
+                using (HttpRequestMessage plain = new HttpRequestMessage(HttpMethod.Put, "/v1.0/containers/" + name + "/object?key=s"))
+                {
+                    plain.Content = new ByteArrayContent(Encoding.UTF8.GetBytes("x"));
+                    plain.Headers.TryAddWithoutValidation("Cache-Control", "no-cache");
+                    plain.Content.Headers.TryAddWithoutValidation("Expires", "Thu, 01 Jan 2099 00:00:00 GMT");
+                    Check.Equal(HttpStatusCode.Created, (await http.SendAsync(plain, ct)).StatusCode, "string with Cache-Control and Expires");
+                }
+                JsonElement stringMeta = await JsonAsync(await http.GetAsync("/v1.0/containers/" + name + "/object/metadata?key=s", ct), ct);
+                Check.Equal("no-cache", stringMeta.GetProperty("CacheControl").GetString(), "a string stores Cache-Control");
+                Check.Equal("Thu, 01 Jan 2099 00:00:00 GMT", stringMeta.GetProperty("ExpiresHeader").GetString(), "a string stores Expires");
+            }
+            finally
+            {
+                await DeleteContainerAsync(http, name, ct);
+            }
+        }
+
+        private static HttpRequestMessage EnvelopePut(string path)
+        {
+            HttpRequestMessage envelope = new HttpRequestMessage(HttpMethod.Put, path);
+            envelope.Content = new StringContent("{\"Type\":\"Hash\",\"Value\":{\"a\":\"1\"}}", Encoding.UTF8);
+            envelope.Content.Headers.ContentType = new System.Net.Http.Headers.MediaTypeHeaderValue("application/vnd.pepperx.value+json");
+            return envelope;
         }
 
         private static async Task RestVersionsAsync(CancellationToken ct)

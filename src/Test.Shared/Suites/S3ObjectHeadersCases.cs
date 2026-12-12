@@ -37,7 +37,7 @@ namespace Test.Shared.Suites
                 new TestCaseDescriptor(SuiteId, "UserMetadataCopy", "CopyObject COPY keeps the source's user metadata and content headers; REPLACE takes the request's", ct => WithBucketAsync(CopyAsync, ct)),
                 new TestCaseDescriptor(SuiteId, "UserMetadataVersions", "Each version keeps its own user metadata: GetObject and HeadObject by versionId, and CopyObject from a version", ct => WithBucketAsync(VersionsAsync, ct)),
                 new TestCaseDescriptor(SuiteId, "ResponseOverrides", "response-* parameters override the response headers on GetObject, a ranged GetObject, HeadObject, and a presigned URL", ct => WithBucketAsync(OverridesAsync, ct)),
-                new TestCaseDescriptor(SuiteId, "UserMetadataLimits", "Over 2 KB is 400 MetadataTooLarge, a reserved name is 400 InvalidArgument, a structured value refuses every header naming it, and nothing is written", ct => WithBucketAsync(LimitsAsync, ct))
+                new TestCaseDescriptor(SuiteId, "UserMetadataLimits", "Over 2 KB is 400 MetadataTooLarge, a reserved name is 400 InvalidArgument, a structured value refuses every header but the Cache-Control and Expires request directives (ignored) naming it, and nothing is written", ct => WithBucketAsync(LimitsAsync, ct))
             };
         }
 
@@ -328,6 +328,23 @@ namespace Test.Shared.Suites
             refused = await ExpectErrorAsync(() => s3.PutObjectAsync(disposition, ct), 400, "InvalidArgument", "structured with Content-Disposition").ConfigureAwait(false);
             Check.True(refused.Message.Contains("Content-Disposition", StringComparison.Ordinal), "the refusal names Content-Disposition: " + refused.Message);
             Check.False(await ExistsAsync(s3, bucket, "h", ct).ConfigureAwait(false), "no structured value was written");
+
+            // Cache-Control and Expires are request directives clients send on their own (Postman and Newman send
+            // Cache-Control: no-cache): a structured write ignores them, neither refusing nor storing them.
+            PutObjectRequest directives = new PutObjectRequest { BucketName = bucket, Key = "directives", ContentBody = envelope, ContentType = EnvelopeType };
+            directives.Headers.CacheControl = "no-cache";
+            directives.Headers["Expires"] = "Thu, 01 Jan 2099 00:00:00 GMT";
+            await s3.PutObjectAsync(directives, ct).ConfigureAwait(false);
+            GetObjectMetadataResponse directivesHead = await s3.GetObjectMetadataAsync(bucket, "directives", ct).ConfigureAwait(false);
+            Check.True(String.IsNullOrEmpty(directivesHead.Headers.CacheControl), "Cache-Control not stored on a structured value: " + directivesHead.Headers.CacheControl);
+            Check.True(String.IsNullOrEmpty(directivesHead.Headers["Expires"]), "Expires not stored on a structured value");
+            await s3.DeleteObjectAsync(bucket, "directives", ct).ConfigureAwait(false);
+            PutObjectRequest directivesAndLanguage = new PutObjectRequest { BucketName = bucket, Key = "h", ContentBody = envelope, ContentType = EnvelopeType };
+            directivesAndLanguage.Headers.CacheControl = "no-cache";
+            directivesAndLanguage.Headers.ContentLanguage = "en";
+            refused = await ExpectErrorAsync(() => s3.PutObjectAsync(directivesAndLanguage, ct), 400, "InvalidArgument", "structured with Content-Language and Cache-Control").ConfigureAwait(false);
+            Check.True(refused.Message.Contains("Content-Language", StringComparison.Ordinal), "the refusal names Content-Language: " + refused.Message);
+            Check.False(await ExistsAsync(s3, bucket, "h", ct).ConfigureAwait(false), "still no structured value was written");
 
             await s3.PutObjectAsync(new PutObjectRequest { BucketName = bucket, Key = "h", ContentBody = envelope, ContentType = EnvelopeType }, ct).ConfigureAwait(false);
             CopyObjectRequest structuredReplace = new CopyObjectRequest { SourceBucket = bucket, SourceKey = "h", DestinationBucket = bucket, DestinationKey = "h2", MetadataDirective = S3MetadataDirective.REPLACE, ContentType = EnvelopeType };
