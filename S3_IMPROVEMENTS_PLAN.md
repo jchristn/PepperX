@@ -1494,6 +1494,10 @@ Log:
     and copy sources), flip `S3Multipart`'s "if-modified-since in the future" `UploadPartCopy` check from `412` to a
     pass, and remove CND-1 and CND-10 from `tests/s3-reference/accepted-differences.json`.
 - 2026-12-12: S12.5 done; S12 Done. The maintainer chose REST parity for conditional reads.
+- 2026-12-12: S01.4 CND-1 and CND-10 fixed: `S3Preconditions.Evaluate` ignores an `If-Modified-Since` later than the
+  current time (reads over S3 and REST, and copy sources). The conditional-read cases use the current time for a
+  not-modified date and check that a future one is ignored; `S3Multipart`'s future `UploadPartCopy` condition now
+  succeeds; CND-1 and CND-10 are removed from `tests/s3-reference/accepted-differences.json`.
   - **Evaluator: kept, not moved.** `PepperX.Core.S3.S3Preconditions` is already in `PepperX.Core`, which REST
     references, so REST uses it as it is. It gains `FromHeaders(NameValueCollection)`, `ParseEntityTags` (a comma
     inside quotes stays in the tag), and `ParseHttpDate` (IMF-fixdate, RFC 850, asctime; an invalid date is null), so

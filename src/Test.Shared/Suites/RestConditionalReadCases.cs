@@ -28,6 +28,12 @@ namespace Test.Shared.Suites
         private const string Past = "Sat, 01 Jan 2000 00:00:00 GMT";
         private const string Future = "Wed, 01 Jan 2098 00:00:00 GMT";
 
+        /// <summary>
+        /// The current time as an HTTP date: later than an object written before it, and not in the future, so an
+        /// <c>If-Modified-Since</c> of it applies (one in the future is ignored, as Amazon S3 does; S01.4 probe CND-1).
+        /// </summary>
+        private static string Now => DateTime.UtcNow.ToString("R", System.Globalization.CultureInfo.InvariantCulture);
+
         #endregion
 
         #region Public-Methods
@@ -96,7 +102,8 @@ namespace Test.Shared.Suites
                 await ExpectOkAsync(http, url, Headers("If-Modified-Since", Past), "If-Modified-Since in the past", ct);
                 await ExpectOkAsync(http, url, Headers("If-Modified-Since", Http(lastModified.AddSeconds(-1))), "If-Modified-Since one second before Last-Modified", ct);
                 await ExpectNotModifiedAsync(http, url, Headers("If-Modified-Since", Http(lastModified)), etag, lastModified, "If-Modified-Since at Last-Modified", ct);
-                await ExpectNotModifiedAsync(http, url, Headers("If-Modified-Since", Future), etag, lastModified, "If-Modified-Since in the future", ct);
+                await ExpectNotModifiedAsync(http, url, Headers("If-Modified-Since", Now), etag, lastModified, "If-Modified-Since of now", ct);
+                await ExpectOkAsync(http, url, Headers("If-Modified-Since", Future), "If-Modified-Since in the future is ignored, as Amazon S3 does (S01.4 CND-1)", ct);
 
                 await ExpectOkAsync(http, url, Headers("If-Unmodified-Since", Http(lastModified)), "If-Unmodified-Since at Last-Modified", ct);
                 await ExpectOkAsync(http, url, Headers("If-Unmodified-Since", Future), "If-Unmodified-Since in the future", ct);
@@ -114,11 +121,11 @@ namespace Test.Shared.Suites
                 await ExpectOkAsync(http, url, Headers("If-Match", etag, "If-Unmodified-Since", Past), "a true If-Match with a false If-Unmodified-Since", ct);
                 await ExpectFailedAsync(http, url, Headers("If-Match", OtherEtag, "If-Unmodified-Since", Future), "If-Match", "a false If-Match with a true If-Unmodified-Since", ct);
                 await ExpectNotModifiedAsync(http, url, Headers("If-None-Match", etag, "If-Modified-Since", Past), etag, lastModified, "a false If-None-Match with a true If-Modified-Since", ct);
-                await ExpectOkAsync(http, url, Headers("If-None-Match", OtherEtag, "If-Modified-Since", Future), "a true If-None-Match with a false If-Modified-Since", ct);
+                await ExpectOkAsync(http, url, Headers("If-None-Match", OtherEtag, "If-Modified-Since", Now), "a true If-None-Match with a false If-Modified-Since", ct);
                 await ExpectNotModifiedAsync(http, url, Headers("If-Match", etag, "If-None-Match", etag), etag, lastModified, "a true If-Match with a false If-None-Match", ct);
                 await ExpectFailedAsync(http, url, Headers("If-Match", OtherEtag, "If-None-Match", etag), "If-Match", "a false If-Match with a false If-None-Match", ct);
-                await ExpectFailedAsync(http, url, Headers("If-Unmodified-Since", Past, "If-Modified-Since", Future), "If-Unmodified-Since", "a false If-Unmodified-Since with a false If-Modified-Since", ct);
-                await ExpectOkAsync(http, url, Headers("If-Match", etag, "If-None-Match", OtherEtag, "If-Modified-Since", Future, "If-Unmodified-Since", Past), "all four, If-Match and If-None-Match true", ct);
+                await ExpectFailedAsync(http, url, Headers("If-Unmodified-Since", Past, "If-Modified-Since", Now), "If-Unmodified-Since", "a false If-Unmodified-Since with a false If-Modified-Since", ct);
+                await ExpectOkAsync(http, url, Headers("If-Match", etag, "If-None-Match", OtherEtag, "If-Modified-Since", Now, "If-Unmodified-Since", Past), "all four, If-Match and If-None-Match true", ct);
             }, ct).ConfigureAwait(false);
         }
 
@@ -134,7 +141,7 @@ namespace Test.Shared.Suites
                     Check.Equal(Http(lastModified), get.Content.Headers.LastModified?.UtcDateTime.ToString("r", CultureInfo.InvariantCulture), "Last-Modified on the 206");
                 }
                 await ExpectNotModifiedAsync(http, url, Headers("Range", "bytes=2-4", "If-None-Match", etag), etag, lastModified, "a ranged read with a matching If-None-Match", ct, headToo: false);
-                await ExpectNotModifiedAsync(http, url, Headers("Range", "bytes=2-4", "If-Modified-Since", Future), etag, lastModified, "a ranged read with a later If-Modified-Since", ct, headToo: false);
+                await ExpectNotModifiedAsync(http, url, Headers("Range", "bytes=2-4", "If-Modified-Since", Now), etag, lastModified, "a ranged read with If-Modified-Since of now", ct, headToo: false);
                 await ExpectFailedAsync(http, url, Headers("Range", "bytes=2-4", "If-Match", OtherEtag), "If-Match", "a ranged read with a false If-Match", ct, headToo: false);
             }, ct).ConfigureAwait(false);
         }

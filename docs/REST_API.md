@@ -819,7 +819,7 @@ evaluator serves both protocols; the precedence table is in [`S3_API.md`](S3_API
 | 1 | `If-Match` | no listed ETag equals the object's (`*` matches any object) | `412 PreconditionFailed` |
 | 2 | `If-Unmodified-Since`, only when `If-Match` is absent | the object was written after the date | `412 PreconditionFailed` |
 | 3 | `If-None-Match` | a listed ETag equals the object's (`*` matches any object) | `304 Not Modified` |
-| 4 | `If-Modified-Since`, only when `If-None-Match` is absent | the object was not written after the date | `304 Not Modified` |
+| 4 | `If-Modified-Since`, only when `If-None-Match` is absent and the date is not later than the server's clock | the object was not written after the date | `304 Not Modified` |
 
 - **`304 Not Modified`** carries `ETag`, `Last-Modified`, and `x-pepperx-version-id`, and no body.
 - **`412`** is the usual JSON error body with `Error: PreconditionFailed`; the message names the header that failed.

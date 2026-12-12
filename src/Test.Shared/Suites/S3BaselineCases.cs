@@ -84,7 +84,7 @@ namespace Test.Shared.Suites
                             new KeyValuePair<string, Dictionary<string, string>>("a matching If-None-Match", Headers("If-None-Match", etag)),
                             new KeyValuePair<string, Dictionary<string, string>>("If-None-Match: *", Headers("If-None-Match", "*")),
                             new KeyValuePair<string, Dictionary<string, string>>("a mismatched If-Match", Headers("If-Match", "\"0123456789abcdef0123456789abcdef\"")),
-                            new KeyValuePair<string, Dictionary<string, string>>("If-Modified-Since in the future", Headers("If-Modified-Since", "Wed, 01 Jan 2098 00:00:00 GMT")),
+                            new KeyValuePair<string, Dictionary<string, string>>("If-Modified-Since of now", Headers("If-Modified-Since", DateTime.UtcNow.ToString("R", System.Globalization.CultureInfo.InvariantCulture))),
                             new KeyValuePair<string, Dictionary<string, string>>("If-Unmodified-Since in the past", Headers("If-Unmodified-Since", "Sat, 01 Jan 2000 00:00:00 GMT"))
                         };
                         foreach (KeyValuePair<string, Dictionary<string, string>> condition in conditions)

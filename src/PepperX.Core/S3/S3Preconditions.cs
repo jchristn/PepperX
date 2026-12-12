@@ -191,6 +191,8 @@ namespace PepperX.Core.S3
         /// <see cref="NeedsEtag"/> is false.</param>
         /// <param name="lastModifiedUtc">The time of the object's last write. Compared at whole seconds, the resolution of
         /// an HTTP date.</param>
+        /// <remarks>An <c>If-Modified-Since</c> later than the current time is ignored, as Amazon S3 does (S01.4 probes
+        /// CND-1 and CND-10), for reads and copy sources alike.</remarks>
         /// <returns>The outcome and the header that decided it.</returns>
         public S3PreconditionResult Evaluate(string? etag, DateTime lastModifiedUtc)
         {
@@ -209,7 +211,7 @@ namespace PepperX.Core.S3
             {
                 if (Matches(IfNoneMatch!, etag)) return new S3PreconditionResult(S3PreconditionOutcomeEnum.NotModified, IfNoneMatchHeader);
             }
-            else if (IfModifiedSince.HasValue && modified <= TruncateToSecond(IfModifiedSince.Value))
+            else if (IfModifiedSince.HasValue && IfModifiedSince.Value <= DateTime.UtcNow && modified <= TruncateToSecond(IfModifiedSince.Value))
             {
                 return new S3PreconditionResult(S3PreconditionOutcomeEnum.NotModified, IfModifiedSinceHeader);
             }

@@ -75,7 +75,9 @@ All notable changes to PepperX are documented here. The format follows
   `412 PreconditionFailed` naming the condition. A structured value compares the ETag of its rendered envelope. So a
   cache or an SDK revalidating an object gets `304` instead of the whole body again. The headers pass through Warden,
   whose CORS preflight now allows them. In analytics a `304` is a success and a `412` a client error with the error
-  kind `PreconditionFailed`. Previously the headers were ignored. See `docs/S3_API.md`, Conditional reads.
+  kind `PreconditionFailed`. Previously the headers were ignored. An `If-Modified-Since` (or
+  `x-amz-copy-source-if-modified-since`) later than the server's clock is ignored, as Amazon S3 does. See
+  `docs/S3_API.md`, Conditional reads.
 - REST: conditional reads, as on S3. `GET` and `HEAD` of an object (current or a `versionId`, whole or with `Range`)
   now send `ETag` (the value S3 reports: the content MD5, a multipart object's `digest-N`, or for a structured value
   the MD5 of the JSON body) and `Last-Modified` (the time of the last write), and evaluate `If-Match`,

@@ -382,7 +382,8 @@ namespace Test.Shared.Suites
 
                                 CopyPartRequest modified = NewCopy(bucket, "src", init.UploadId);
                                 modified.ModifiedSinceDate = DateTime.UtcNow.AddHours(1);
-                                await ExpectCopyErrorAsync(s3, modified, 412, "PreconditionFailed", "if-modified-since in the future", ct);
+                                // Amazon S3 ignores an if-modified-since later than its clock (S01.4 probe CND-10), so the copy succeeds.
+                                await s3.CopyPartAsync(modified, ct).ConfigureAwait(false);
 
                                 CopyPartRequest version = NewCopy(bucket, "src", init.UploadId);
                                 version.SourceVersionId = "3HL4kqtJlcpXroDTDmJ";

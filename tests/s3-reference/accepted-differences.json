@@ -11,16 +11,6 @@
       "fields": ["source_type", "source_crc32_has_part_suffix", "copy_result_checksum_elements", "copy_type", "copy_crc32", "copy_crc32_equals_whole_object_crc32", "copy_crc64nvme"],
       "reason": "multipart checksums are not stored yet, so the source has no composite CRC32 and the copy gets the CRC64NVME default"
     },
-    "CND-1": {
-      "item": "S12",
-      "fields": ["status"],
-      "reason": "an If-Modified-Since later than the server's clock is applied (304); Amazon S3 ignores it (200)"
-    },
-    "CND-10": {
-      "item": "S12",
-      "fields": ["status", "code"],
-      "reason": "an x-amz-copy-source-if-modified-since later than the server's clock fails the copy (412); Amazon S3 ignores it (200)"
-    },
     "CW-1": {"item": "S13", "fields": ["status", "code", "Condition"], "reason": "conditional writes not implemented"},
     "CW-2": {"item": "S13", "fields": ["status", "code", "Condition"], "reason": "conditional writes not implemented"},
     "CW-3": {"item": "S13", "fields": ["status", "code"], "reason": "conditional writes not implemented"},
