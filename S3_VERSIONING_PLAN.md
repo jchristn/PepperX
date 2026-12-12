@@ -66,7 +66,7 @@ analytics, tests, docs, the CHANGELOG, and Postman, or the item's Log says why a
 | V24 | Structured values: Memory engine | D10 | Done |
 | V25 | Structured values: reads and restore by version ID, protocols, backups | V23, V24 contracts | Done |
 | V26 | Structured values: docs, CHANGELOG, dashboards, SDK tests, Postman | V23 to V25 | Done |
-| V27 | Structured values: integration, full tests, republish 0.3.0, local stack | V26 | In progress |
+| V27 | Structured values: integration, full tests, republish 0.3.0, local stack | V26 | Done |
 
 ## Decisions
 
@@ -1139,14 +1139,18 @@ Log:
 
 ### V27. Integration and release
 
-Status: Not started
+Status: Done
 
 - [x] V27.1 Full suite on Durable and Memory; contract suite against a versioned container with `StrictVersionChecks`.
-- [ ] V27.2 Merge to `main`, push, `./build-all.sh v0.3.0`, update the local Warden stack, verify.
+- [x] V27.2 Merge to `main`, push, `./build-all.sh v0.3.0`, update the local Warden stack, verify.
 
 Log:
 
 - 2026-12-11: V23 to V26 merged into `feature/versioning`. Full `Test.Automated` run on a private PostgreSQL (16 GB tmpfs, port 5499): 6901 cases, 6842 passed, 0 failed, 59 skipped.
+  `./build-all.sh v0.3.0` republished the four images; `docker/update.sh --warden` moved the local stack to them (all
+  healthy). Live check through Warden REST with a temporary tenant-admin user (removed): two hash writes in an Enabled
+  container answered distinct version IDs, the older read back by ID, delete left a marker (404 by key, value still
+  readable by ID), restore of the first version made it current; the container and every version were then removed.
 
 ## Appendix: REST contract
 
