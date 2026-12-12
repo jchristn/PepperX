@@ -8,12 +8,26 @@ All notable changes to PepperX are documented here. The format follows
 
 ### Added
 
+- Objects can now store their own user metadata, standard content headers (`Content-Disposition`,
+  `Content-Encoding`, `Content-Language`, `Cache-Control`, `Expires`), a checksum (algorithm, value, and type), and,
+  for multipart uploads, their part layout. This release adds only the storage model; the S3, REST, WebSocket, and MCP
+  surfaces that set and return the fields follow. Each version keeps its own fields. They survive metadata and tag
+  updates, `RENAME`, `MOVE`, and `COPY`, backups (including `IncludeVersions`), rehydration, and a restart. An S3
+  `CopyObject` or a version restore keeps the user metadata, content headers, and a full-object checksum, but not the
+  part layout. User metadata is limited to `Storage.MaxUserMetadataBytes` (default 2048, maximum 8192;
+  `PEPPERX_MAX_USER_METADATA_BYTES`), counted as Amazon S3 counts it. Names starting with `pepperx-` are reserved.
 - S3: a node with `S3.AllowAnonymous` false verifies presigned URLs against its static credential pair, so URLs made
   by `aws s3 presign` and the AWS SDKs work instead of getting `403`. Signature Version 4 presigned URLs follow
   Warden's rules (valid from `X-Amz-Date`, less 15 minutes of clock skew, for `X-Amz-Expires` seconds, at most 7
   days); an expired one gets `403 AccessDenied` ("Request has expired."), a tampered one or one signed with another
   secret `403 SignatureDoesNotMatch`. Signature Version 2 query signing (`AWSAccessKeyId`, `Expires`, `Signature`)
   is verified too. With `S3.AllowAnonymous` true (the default) nothing changes. See `docs/S3_API.md`.
+
+### Upgrade notes
+
+- **Schema migration 9 ("Object attributes") runs at startup** on the first node to start. It only adds columns and
+  tables, so it is quick and existing objects read with empty fields. A 0.3.0 node ignores the new extent header and
+  backup record properties.
 
 ### Fixed
 

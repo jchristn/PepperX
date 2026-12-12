@@ -544,6 +544,7 @@ namespace PepperX.Core.Services
                 SizeBytes = extent.SizeBytes,
                 Sha256 = extent.Sha256,
                 Object = metadata.Object,
+                Attributes = extent.Attributes,
                 CreatedUtc = extent.CreatedUtc,
                 ExpiresUtc = extent.ExpiresUtc,
                 ValueType = extent.ValueType,
@@ -582,7 +583,8 @@ namespace PepperX.Core.Services
                 IsDeleteMarker = source.IsDeleteMarker,
                 IsLatest = source.IsLatest,
                 VersionSequence = source.VersionSequence,
-                NoncurrentSinceUtc = source.NoncurrentSinceUtc
+                NoncurrentSinceUtc = source.NoncurrentSinceUtc,
+                Attributes = ObjectAttributes.CloneOrNull(source.Attributes)
             };
         }
 
@@ -625,6 +627,7 @@ namespace PepperX.Core.Services
                     try
                     {
                         ExtentPayloadStream payload = await OpenPayloadAsync(acquisition.Extent, offset, count, token).ConfigureAwait(false);
+                        TakeHeaderAttributes(acquisition.Extent, payload);
                         int renewMs = Math.Max(1, _Cluster.ReadLeaseTtlSeconds / 2) * 1000;
                         Timer timer = new Timer(_ => RenewSafe(leaseId), null, renewMs, renewMs);
                         return new ObjectReadHandle(acquisition.Extent, payload, async () =>
@@ -664,6 +667,7 @@ namespace PepperX.Core.Services
             try
             {
                 ExtentPayloadStream payload = await OpenPayloadAsync(extent, offset, count, token).ConfigureAwait(false);
+                TakeHeaderAttributes(extent, payload);
 
                 int renewMs = Math.Max(1, _Cluster.ReadLeaseTtlSeconds / 2) * 1000;
                 Timer timer = new Timer(_ => RenewSafe(leaseId), null, renewMs, renewMs);
@@ -743,6 +747,16 @@ namespace PepperX.Core.Services
             return _Storage.OpenReadAsync(extent.StorageLocation, _StorageSettings.VerifyChecksumOnRead, token);
         }
 
+        /// <summary>
+        /// A leased row carries no labels, tags, or user metadata (the lease query does not join them); a string's file
+        /// header has its complete attributes (S06), written with the same bytes, so the handle's extent takes those.
+        /// </summary>
+        private static void TakeHeaderAttributes(Extent extent, ExtentPayloadStream payload)
+        {
+            if (extent.ValueType != ValueTypeEnum.String) return;
+            if (payload.Header.Attributes != null) extent.Attributes = payload.Header.Attributes;
+        }
+
         private void RenewSafe(string leaseId)
         {
             _ = Task.Run(async () =>
@@ -793,7 +807,8 @@ namespace PepperX.Core.Services
                 // The current version (the Active row) is always its key's latest version.
                 IsLatest = extent.IsLatest || extent.State == ExtentStateEnum.Active,
                 VersionSequence = extent.VersionSequence,
-                NoncurrentSinceUtc = extent.NoncurrentSinceUtc
+                NoncurrentSinceUtc = extent.NoncurrentSinceUtc,
+                Attributes = ObjectAttributes.CloneOrNull(extent.Attributes)
             };
         }
 

@@ -206,6 +206,14 @@ namespace PepperX.Core.Models
         }
 
         /// <summary>
+        /// The object's user metadata, content headers, checksum, and part layout (S06), or null when it has none
+        /// (every structured value, D9, and every object written before they existed). One reference per extent so a
+        /// Memory-mode store of millions of keys pays for them only where they are set. Replaced, never changed in
+        /// place, once the extent is stored.
+        /// </summary>
+        public ObjectAttributes? Attributes { get; set; } = null;
+
+        /// <summary>
         /// Absolute UTC expiry, or null when the object never expires. An extent whose expiry has passed is
         /// invisible to every read, head, list, and search, even before the expiry sweeper reclaims it.
         /// </summary>

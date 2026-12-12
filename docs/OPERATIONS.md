@@ -93,7 +93,7 @@ Each overrides the matching setting at startup.
 | `PEPPERX_NOTIFICATIONS_ENABLED` | `Notifications.Enabled` |
 | `PEPPERX_BACKUP_RETENTION_DAYS`, `PEPPERX_BACKUP_MAX_BACKUPS` | `Backups.*` ([BACKUPS.md](BACKUPS.md)) |
 | `PEPPERX_MEMORY_MAX_BYTES`, `PEPPERX_MEMORY_EVICTION_POLICY` | `Storage.Memory.*` ([MEMORY_MODE.md](MEMORY_MODE.md)) |
-| `PEPPERX_MAX_JSON_DOCUMENT_BYTES`, `PEPPERX_VECTOR_EXACT_SCAN_THRESHOLD`, `PEPPERX_PENDING_EXTENT_TIMEOUT_SECONDS`, `PEPPERX_VERSION_RETENTION_SWEEP_INTERVAL_SECONDS` | `Storage.*` limits |
+| `PEPPERX_MAX_JSON_DOCUMENT_BYTES`, `PEPPERX_MAX_USER_METADATA_BYTES`, `PEPPERX_VECTOR_EXACT_SCAN_THRESHOLD`, `PEPPERX_PENDING_EXTENT_TIMEOUT_SECONDS`, `PEPPERX_VERSION_RETENTION_SWEEP_INTERVAL_SECONDS` | `Storage.*` limits |
 
 Invalid settings stop the node at startup with a line naming the field and the fix.
 
@@ -102,6 +102,7 @@ Invalid settings stop the node at startup with a line naming the field and the f
 | Setting | Default | Effect |
 |---|---|---|
 | `Storage.MaxObjectBytes` | 5 GiB | Largest object on every protocol, including an S3 single `PutObject`; larger S3 objects need a multipart upload |
+| `Storage.MaxUserMetadataBytes` | 2048 | Largest total of an object's user metadata, counted as the UTF-8 bytes of every name and value (the Amazon S3 limit). Clamped to 0 through 8192 |
 | `Resp.MaxValueBytes` | 64 MiB | Largest value a RESP command may write |
 | `Websocket.MaxMessageBytes` | 128 MiB | Largest WebSocket message |
 | `Mcp.MaxInlineBytes` | 8 MiB | Largest object an MCP tool returns inline |

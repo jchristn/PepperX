@@ -10,7 +10,8 @@
 ::   2. the tool on the PATH
 ::   3. its pinned Docker image from tests\clients.env, when docker answers
 ::   4. unavailable: PX_REASON names the tool
-:: TOOL is one of AWS, MC, REDIS_CLI, REDIS_BENCHMARK, CURL, JQ, WEBSOCAT.
+:: TOOL is one of AWS, MC, REDIS_CLI, REDIS_BENCHMARK, CURL, JQ, WEBSOCAT, RCLONE,
+:: S3CMD.
 :: Sets PX_MODE_<TOOL> (local, docker, off) and PX_CMD_<TOOL>, the command to
 :: run it. A Docker run mounts %PX_WORK% at /work and runs there, so file
 :: arguments are relative paths; a server on 127.0.0.1 or localhost is reached
@@ -43,6 +44,8 @@ if /i "%PXT%"=="REDIS_BENCHMARK" ( set "PXT_BIN=redis-benchmark" & set "PXT_IMAG
 if /i "%PXT%"=="CURL"            ( set "PXT_BIN=curl"            & set "PXT_IMAGE=%PXENV_CURL_IMAGE%" )
 if /i "%PXT%"=="JQ"              ( set "PXT_BIN=jq"              & set "PXT_IMAGE=%PXENV_JQ_IMAGE%" )
 if /i "%PXT%"=="WEBSOCAT"        ( set "PXT_BIN=websocat"        & set "PXT_IMAGE=%PXENV_WEBSOCAT_IMAGE%" )
+if /i "%PXT%"=="RCLONE"          ( set "PXT_BIN=rclone"          & set "PXT_IMAGE=%PXENV_RCLONE_IMAGE%" )
+if /i "%PXT%"=="S3CMD"           ( set "PXT_BIN=s3cmd"           & set "PXT_IMAGE=%PXENV_S3CMD_IMAGE%" )
 if not defined PXT_BIN ( echo clients-lib: unknown tool %PXT% & exit /b 2 )
 set "PX_MODE_%PXT%=off"
 set "PX_CMD_%PXT%="

@@ -1,0 +1,773 @@
+namespace Test.Shared.Suites
+{
+    using System;
+    using System.Collections.Generic;
+    using System.Globalization;
+    using System.IO;
+    using System.Linq;
+    using System.Net.Http;
+    using System.Security.Cryptography;
+    using System.Text;
+    using System.Threading;
+    using System.Threading.Tasks;
+    using Amazon.Runtime;
+    using Amazon.S3;
+    using Amazon.S3.Model;
+    using Test.Shared.ExternalClients;
+    using Touchstone.Core;
+
+    /// <summary>
+    /// S3_IMPROVEMENTS_PLAN.md S01: the conformance baseline. One case per row of the plan's gap traceability table,
+    /// named for the item that changes the behavior (<c>BaselineS03...</c> is flipped by S03). Each case asserts what a
+    /// node does today, so it passes on the current build; when an item changes the behavior, its case fails, and the
+    /// item rewrites the case to assert the Amazon S3 behavior in its description. A case that cannot run cheaply is
+    /// skipped with a reason.
+    /// </summary>
+    internal static class S3BaselineCases
+    {
+        #region Private-Members
+
+        private const string Suite = "S3Protocol";
+        private const string AccessKey = "baseline-access";
+        private const string SecretKey = "baseline-secret-key";
+        private const string Region = "us-west-1";
+
+        #endregion
+
+        #region Internal-Methods
+
+        /// <summary>
+        /// Build the cases.
+        /// </summary>
+        /// <returns>Cases.</returns>
+        internal static List<TestCaseDescriptor> Build()
+        {
+            List<TestCaseDescriptor> cases = new List<TestCaseDescriptor>();
+
+            cases.Add(new TestCaseDescriptor(Suite, "BaselineS02LargeGetObject", "S01 baseline, S02 flips: a GetObject of an object over 2 GiB without Range (today the node buffers the whole object, so it fails)", _ => Task.CompletedTask,
+                skipReason: "S02: needs a 3 GiB object and a memory bound; S02.6 adds the case when GetObject streams"));
+
+            cases.Add(new TestCaseDescriptor(Suite, "BaselineS03DeleteMissingKey", "S01 baseline, S03 flips: DeleteObject of a missing key is 404 NoSuchKey (Amazon S3: 204); a missing bucket stays 404 NoSuchBucket", async ct =>
+            {
+                await WithBucketAsync(async (url, bucket) =>
+                {
+                    using (HttpClient http = new HttpClient())
+                    {
+                        await ExpectErrorAsync(http, HttpMethod.Delete, url + "/" + bucket + "/missing", null, null, 404, "NoSuchKey", "DeleteObject of a missing key", ct);
+                        await ExpectErrorAsync(http, HttpMethod.Delete, url + "/" + DbTest.NewContainerName() + "/missing", null, null, 404, "NoSuchBucket", "DeleteObject in a missing bucket", ct);
+                    }
+
+                    using (AmazonS3Client s3 = await S3ProtocolSuite.NewClientAsync(ct))
+                    {
+                        try
+                        {
+                            await s3.DeleteObjectAsync(new DeleteObjectRequest { BucketName = bucket, Key = "missing" }, ct);
+                            throw new InvalidOperationException("AWSSDK.S3 DeleteObject of a missing key succeeded");
+                        }
+                        catch (AmazonS3Exception ex)
+                        {
+                            Check.Equal(404, (int)ex.StatusCode, "AWSSDK.S3 sees 404");
+                            Check.Equal("NoSuchKey", ex.ErrorCode, "AWSSDK.S3 sees NoSuchKey");
+                        }
+                    }
+                }, ct);
+            }));
+
+            cases.Add(new TestCaseDescriptor(Suite, "BaselineS12ConditionalReads", "S01 baseline, S12 flips: If-None-Match, If-Match, If-Modified-Since, and If-Unmodified-Since are ignored on GetObject and HeadObject (Amazon S3: 304 and 412)", async ct =>
+            {
+                await WithBucketAsync(async (url, bucket) =>
+                {
+                    using (HttpClient http = new HttpClient())
+                    {
+                        string etag = await PutAsync(http, url + "/" + bucket + "/k", "hello", null, ct);
+                        Dictionary<string, Dictionary<string, string>> conditions = new Dictionary<string, Dictionary<string, string>>
+                        {
+                            { "a matching If-None-Match", Headers("If-None-Match", etag) },
+                            { "If-None-Match: *", Headers("If-None-Match", "*") },
+                            { "a mismatched If-Match", Headers("If-Match", "\"0123456789abcdef0123456789abcdef\"") },
+                            { "If-Modified-Since in the future", Headers("If-Modified-Since", "Wed, 01 Jan 2098 00:00:00 GMT") },
+                            { "If-Unmodified-Since in the past", Headers("If-Unmodified-Since", "Sat, 01 Jan 2000 00:00:00 GMT") }
+                        };
+                        foreach (KeyValuePair<string, Dictionary<string, string>> condition in conditions)
+                        {
+                            using (HttpResponseMessage get = await SendAsync(http, HttpMethod.Get, url + "/" + bucket + "/k", condition.Value, null, ct))
+                            {
+                                Check.Equal(200, (int)get.StatusCode, "GetObject with " + condition.Key + " is 200");
+                                Check.Equal("hello", await get.Content.ReadAsStringAsync(ct), "GetObject with " + condition.Key + " returns the body");
+                            }
+                            using (HttpResponseMessage head = await SendAsync(http, HttpMethod.Head, url + "/" + bucket + "/k", condition.Value, null, ct))
+                            {
+                                Check.Equal(200, (int)head.StatusCode, "HeadObject with " + condition.Key + " is 200");
+                            }
+                        }
+
+                        Dictionary<string, string> ranged = Headers("If-None-Match", etag);
+                        ranged["Range"] = "bytes=0-1";
+                        using (HttpResponseMessage get = await SendAsync(http, HttpMethod.Get, url + "/" + bucket + "/k", ranged, null, ct))
+                        {
+                            Check.Equal(206, (int)get.StatusCode, "a ranged GetObject with a matching If-None-Match is 206");
+                        }
+                    }
+                }, ct);
+            }));
+
+            cases.Add(new TestCaseDescriptor(Suite, "BaselineS13ConditionalWrites", "S01 baseline, S13 flips: If-None-Match: * and If-Match are ignored on PutObject, so the write always happens (Amazon S3: 412, or 404 for If-Match on a missing key)", async ct =>
+            {
+                await WithBucketAsync(async (url, bucket) =>
+                {
+                    using (HttpClient http = new HttpClient())
+                    {
+                        string first = await PutAsync(http, url + "/" + bucket + "/k", "first", null, ct);
+                        await PutAsync(http, url + "/" + bucket + "/k", "second", Headers("If-None-Match", "*"), ct);
+                        Check.Equal("second", await GetTextAsync(http, url + "/" + bucket + "/k", ct), "If-None-Match: * overwrote an existing key");
+                        await PutAsync(http, url + "/" + bucket + "/k", "third", Headers("If-Match", first), ct);
+                        Check.Equal("third", await GetTextAsync(http, url + "/" + bucket + "/k", ct), "a stale If-Match overwrote the key");
+                        await PutAsync(http, url + "/" + bucket + "/absent", "created", Headers("If-Match", first), ct);
+                        Check.Equal("created", await GetTextAsync(http, url + "/" + bucket + "/absent", ct), "If-Match on a missing key created it");
+                    }
+                }, ct);
+            }));
+
+            cases.Add(new TestCaseDescriptor(Suite, "BaselineS08UserMetadata", "S01 baseline, S06 and S08 flip: x-amz-meta-* user metadata is dropped; HeadObject reports only x-amz-meta-pepperx-value-type", async ct =>
+            {
+                await WithBucketAsync(async (url, bucket) =>
+                {
+                    using (AmazonS3Client s3 = await S3ProtocolSuite.NewClientAsync(ct))
+                    {
+                        PutObjectRequest put = new PutObjectRequest { BucketName = bucket, Key = "m", ContentBody = "metadata" };
+                        put.Metadata.Add("color", "blue");
+                        put.Metadata.Add("mtime", "1700000000");
+                        await s3.PutObjectAsync(put, ct);
+                        GetObjectMetadataResponse head = await s3.GetObjectMetadataAsync(bucket, "m", ct);
+                        Check.Equal("x-amz-meta-pepperx-value-type", String.Join(",", head.Metadata.Keys), "only the value type metadata is reported");
+                        Check.Equal("String", head.Metadata["pepperx-value-type"], "value type");
+                    }
+                }, ct);
+            }));
+
+            cases.Add(new TestCaseDescriptor(Suite, "BaselineS08ContentHeaders", "S01 baseline, S06 and S08 flip: Content-Disposition, Content-Encoding, Cache-Control, Content-Language, and Expires are dropped, and response-* overrides are ignored", async ct =>
+            {
+                await WithBucketAsync(async (url, bucket) =>
+                {
+                    using (HttpClient http = new HttpClient())
+                    {
+                        Dictionary<string, string> headers = new Dictionary<string, string>
+                        {
+                            { "Content-Type", "text/plain" },
+                            { "Content-Disposition", "attachment; filename=\"report.txt\"" },
+                            { "Content-Encoding", "identity" },
+                            { "Cache-Control", "max-age=60" },
+                            { "Content-Language", "en" },
+                            { "Expires", "Wed, 01 Jan 2098 00:00:00 GMT" }
+                        };
+                        await PutAsync(http, url + "/" + bucket + "/h", "headers", headers, ct);
+                        using (HttpResponseMessage head = await SendAsync(http, HttpMethod.Head, url + "/" + bucket + "/h", null, null, ct))
+                        {
+                            Check.Equal(200, (int)head.StatusCode, "HeadObject");
+                            Check.Equal("text/plain", HeaderOf(head, "Content-Type"), "Content-Type is kept");
+                            foreach (string name in new string[] { "Content-Disposition", "Content-Encoding", "Cache-Control", "Content-Language", "Expires" })
+                            {
+                                Check.Equal(null, HeaderOf(head, name), name + " is not returned");
+                            }
+                        }
+
+                        string overrides = "?response-content-type=application/x-override&response-content-disposition=inline&response-cache-control=no-cache&response-content-language=fr&response-expires=Thu,%2001%20Jan%202099%2000:00:00%20GMT";
+                        using (HttpResponseMessage get = await SendAsync(http, HttpMethod.Get, url + "/" + bucket + "/h" + overrides, null, null, ct))
+                        {
+                            Check.Equal(200, (int)get.StatusCode, "GetObject with response-* overrides");
+                            Check.Equal("text/plain", HeaderOf(get, "Content-Type"), "response-content-type is ignored");
+                            Check.Equal(null, HeaderOf(get, "Content-Disposition"), "response-content-disposition is ignored");
+                            Check.Equal(null, HeaderOf(get, "Cache-Control"), "response-cache-control is ignored");
+                        }
+                    }
+                }, ct);
+            }));
+
+            cases.Add(new TestCaseDescriptor(Suite, "BaselineS09ContentMd5", "S01 baseline, S09 flips: a wrong or malformed Content-MD5 is accepted and the object stored (Amazon S3: 400 BadDigest and 400 InvalidDigest)", async ct =>
+            {
+                await WithBucketAsync(async (url, bucket) =>
+                {
+                    using (HttpClient http = new HttpClient())
+                    {
+                        string md5Of = Convert.ToBase64String(MD5.HashData(Encoding.UTF8.GetBytes("something else")));
+                        await PutAsync(http, url + "/" + bucket + "/wrong", "payload", Headers("Content-MD5", md5Of), ct);
+                        Check.Equal("payload", await GetTextAsync(http, url + "/" + bucket + "/wrong", ct), "stored despite a wrong Content-MD5");
+                        await PutAsync(http, url + "/" + bucket + "/malformed", "payload", Headers("Content-MD5", "not-base64!"), ct);
+                        Check.Equal("payload", await GetTextAsync(http, url + "/" + bucket + "/malformed", ct), "stored despite a malformed Content-MD5");
+                    }
+                }, ct);
+            }));
+
+            cases.Add(new TestCaseDescriptor(Suite, "BaselineS10FlexibleChecksums", "S01 baseline, S10 and S11 flip: x-amz-checksum-* is not verified, stored, or returned (Amazon S3: 400 BadDigest on a mismatch, and the checksum back with x-amz-checksum-mode)", async ct =>
+            {
+                await WithBucketAsync(async (url, bucket) =>
+                {
+                    using (HttpClient http = new HttpClient())
+                    {
+                        Dictionary<string, string> wrong = Headers("x-amz-checksum-crc32", "AAAAAA==");
+                        wrong["x-amz-sdk-checksum-algorithm"] = "CRC32";
+                        using (HttpResponseMessage put = await SendAsync(http, HttpMethod.Put, url + "/" + bucket + "/c", wrong, Encoding.UTF8.GetBytes("checksum"), ct))
+                        {
+                            Check.Equal(200, (int)put.StatusCode, "a wrong CRC32 is accepted");
+                            Check.Equal(null, HeaderOf(put, "x-amz-checksum-crc32"), "PutObject returns no checksum");
+                        }
+                        using (HttpResponseMessage head = await SendAsync(http, HttpMethod.Head, url + "/" + bucket + "/c", Headers("x-amz-checksum-mode", "ENABLED"), null, ct))
+                        {
+                            Check.Equal(200, (int)head.StatusCode, "HeadObject with checksum mode");
+                            Check.False(head.Headers.Any(h => h.Key.StartsWith("x-amz-checksum-", StringComparison.OrdinalIgnoreCase)), "HeadObject returns no checksum");
+                        }
+                    }
+
+                    // AWSSDK.S3 at its default checksum settings (WHEN_SUPPORTED) sends a CRC32 and validates a returned one.
+                    using (AmazonS3Client s3 = DefaultChecksumClient((await SharedServer.GetAsync(ct)).S3ServiceUrl!, "pepperx", "pepperx"))
+                    {
+                        PutObjectResponse put = await s3.PutObjectAsync(new PutObjectRequest { BucketName = bucket, Key = "sdk", ContentBody = "sdk default checksum", ChecksumAlgorithm = ChecksumAlgorithm.SHA256 }, ct);
+                        Check.Equal(null, put.ChecksumSHA256, "no SHA256 in the PutObject response");
+                        using (GetObjectResponse get = await s3.GetObjectAsync(new GetObjectRequest { BucketName = bucket, Key = "sdk", ChecksumMode = ChecksumMode.ENABLED }, ct))
+                        using (StreamReader reader = new StreamReader(get.ResponseStream))
+                        {
+                            Check.Equal("sdk default checksum", await reader.ReadToEndAsync(ct), "bytes");
+                            Check.Equal(null, get.ChecksumSHA256, "no SHA256 on GetObject");
+                        }
+                    }
+                }, ct);
+            }));
+
+            cases.Add(new TestCaseDescriptor(Suite, "BaselineS05UnsignedPayloadTrailer", "S01 baseline, S05 flips: STREAMING-UNSIGNED-PAYLOAD-TRAILER (the AWS CLI's s3 cp at its defaults) is stored correctly on an anonymous node and refused with 403 SignatureDoesNotMatch on an authenticated one", async ct =>
+            {
+                byte[] data = Encoding.UTF8.GetBytes("unsigned payload with a trailer");
+                byte[] body = S3RawSigner.UnsignedTrailerBody(new List<byte[]> { data }, "x-amz-checksum-crc32", "AAAAAA==");
+                Dictionary<string, string> extra = new Dictionary<string, string>
+                {
+                    { "x-amz-decoded-content-length", data.Length.ToString(CultureInfo.InvariantCulture) },
+                    { "x-amz-trailer", "x-amz-checksum-crc32" },
+                    { "x-amz-sdk-checksum-algorithm", "CRC32" }
+                };
+
+                await WithBucketAsync(async (url, bucket) =>
+                {
+                    using (HttpClient http = new HttpClient())
+                    {
+                        Uri target = new Uri(url + "/" + bucket + "/trailer");
+                        Dictionary<string, string> headers = S3RawSigner.SignHeaders("PUT", target, "STREAMING-UNSIGNED-PAYLOAD-TRAILER", extra, "pepperx", "pepperx", Region, DateTime.UtcNow);
+                        headers["Content-Encoding"] = "aws-chunked";
+                        using (HttpResponseMessage put = await SendAsync(http, HttpMethod.Put, target.ToString(), headers, body, ct))
+                        {
+                            Check.Equal(200, (int)put.StatusCode, "anonymous node: accepted");
+                        }
+                        Check.Equal(Encoding.UTF8.GetString(data), await GetTextAsync(http, target.ToString(), ct), "anonymous node: the decoded bytes are stored");
+                    }
+                }, ct);
+
+                await WithAuthenticatedServerAsync(async (server, http, bucket) =>
+                {
+                    Uri target = new Uri(server.S3ServiceUrl + "/" + bucket + "/trailer");
+                    Dictionary<string, string> headers = S3RawSigner.SignHeaders("PUT", target, "STREAMING-UNSIGNED-PAYLOAD-TRAILER", extra, AccessKey, SecretKey, Region, DateTime.UtcNow);
+                    headers["Content-Encoding"] = "aws-chunked";
+                    using (HttpResponseMessage put = await SendAsync(http, HttpMethod.Put, target.ToString(), headers, body, ct))
+                    {
+                        Check.Equal(403, (int)put.StatusCode, "authenticated node: refused");
+                        Check.True((await put.Content.ReadAsStringAsync(ct)).Contains("<Code>SignatureDoesNotMatch</Code>", StringComparison.Ordinal), "authenticated node: SignatureDoesNotMatch");
+                    }
+                    await ExpectMissingAsync(server, bucket, "trailer", ct);
+                }, ct);
+            }));
+
+            cases.Add(new TestCaseDescriptor(Suite, "BaselineS05ChunkedTransferEncoding", "S01 baseline, S05 flips: a PutObject body sent with Transfer-Encoding: chunked (the AWS SDK for JavaScript v3 with a stream Body) gets no response, and is stored with its chunk framing once the client gives up", async ct =>
+            {
+                await using (RestTestServer server = await RestTestServer.StartAsync(TestTarget.Current, true, false, false, false, null, ct))
+                using (HttpClient http = new HttpClient { Timeout = TimeSpan.FromSeconds(5) })
+                {
+                    string bucket = DbTest.NewContainerName();
+                    using (HttpResponseMessage made = await SendAsync(http, HttpMethod.Put, server.S3ServiceUrl + "/" + bucket, null, null, ct))
+                    {
+                        Check.Equal(200, (int)made.StatusCode, "CreateBucket");
+                    }
+
+                    bool answered = true;
+                    using (HttpRequestMessage request = new HttpRequestMessage(HttpMethod.Put, server.S3ServiceUrl + "/" + bucket + "/chunked"))
+                    {
+                        request.Content = new StreamContent(new MemoryStream(Encoding.UTF8.GetBytes("hello chunked")));
+                        request.Headers.TransferEncodingChunked = true;
+                        try
+                        {
+                            using (HttpResponseMessage response = await http.SendAsync(request, ct)) { }
+                        }
+                        catch (TaskCanceledException)
+                        {
+                            answered = false;
+                        }
+                    }
+                    Check.False(answered, "the chunked PutObject gets no response within 5 seconds");
+
+                    using (HttpClient reader = new HttpClient { Timeout = TimeSpan.FromSeconds(30) })
+                    {
+                        // The write commits once the client gives up and closes the connection, so wait for it.
+                        string? stored = null;
+                        for (int attempt = 0; attempt < 40 && stored == null; attempt++)
+                        {
+                            using (HttpResponseMessage get = await SendAsync(reader, HttpMethod.Get, server.S3ServiceUrl + "/" + bucket + "/chunked", null, null, ct))
+                            {
+                                if ((int)get.StatusCode == 200) stored = await get.Content.ReadAsStringAsync(ct);
+                            }
+                            if (stored == null) await Task.Delay(250, ct);
+                        }
+                        Check.True(stored != null, "the object is stored after the client disconnects");
+                        Check.Equal("d\r\nhello chunked\r\n0\r\n\r\n", stored!.ToLowerInvariant(), "the object holds the HTTP chunk framing");
+                    }
+                }
+            }));
+
+            cases.Add(new TestCaseDescriptor(Suite, "BaselineS04ListBucketsCap", "S01 baseline, S04 flips: ListBuckets returns at most 1000 buckets and ignores max-buckets, with no continuation token", async ct =>
+            {
+                await using (RestTestServer server = await RestTestServer.StartAsync(TestTarget.Current, true, false, false, false, null, ct))
+                using (HttpClient http = new HttpClient { Timeout = TimeSpan.FromMinutes(2) })
+                {
+                    string prefix = "lb" + Guid.NewGuid().ToString("N").Substring(0, 8);
+                    for (int start = 0; start < 1001; start += 50)
+                    {
+                        List<Task> batch = new List<Task>();
+                        for (int i = start; i < Math.Min(start + 50, 1001); i++)
+                        {
+                            batch.Add(PutAsync(http, server.S3ServiceUrl + "/" + prefix + i.ToString("D4", CultureInfo.InvariantCulture), String.Empty, null, ct));
+                        }
+                        await Task.WhenAll(batch);
+                    }
+
+                    foreach (string query in new string[] { "/", "/?max-buckets=5", "/?max-buckets=5&prefix=" + prefix + "0001" })
+                    {
+                        string xml = await GetTextAsync(http, server.S3ServiceUrl + query, ct);
+                        Check.Equal(1000, Count(xml, "<Bucket>"), "ListBuckets " + query + " returns 1000 buckets");
+                        Check.False(xml.Contains("ContinuationToken", StringComparison.Ordinal), "ListBuckets " + query + " has no continuation token");
+                    }
+                }
+            }));
+
+            cases.Add(new TestCaseDescriptor(Suite, "BaselineS14PartNumber", "S01 baseline, S14 flips: partNumber is ignored on GetObject and HeadObject; the whole object is returned with no x-amz-mp-parts-count (Amazon S3: 206 with the part, or 416 InvalidPartNumber)", async ct =>
+            {
+                await WithBucketAsync(async (url, bucket) =>
+                {
+                    using (HttpClient http = new HttpClient())
+                    using (AmazonS3Client s3 = await S3ProtocolSuite.NewClientAsync(ct))
+                    {
+                        await PutAsync(http, url + "/" + bucket + "/single", "single part", null, ct);
+                        using (HttpResponseMessage get = await SendAsync(http, HttpMethod.Get, url + "/" + bucket + "/single?partNumber=2", null, null, ct))
+                        {
+                            Check.Equal(200, (int)get.StatusCode, "partNumber=2 of a single-part object is 200");
+                            Check.Equal("single part", await get.Content.ReadAsStringAsync(ct), "the whole object");
+                        }
+
+                        byte[] part1 = RandomNumberGenerator.GetBytes(5 * 1024 * 1024);
+                        byte[] part2 = Encoding.UTF8.GetBytes("tail");
+                        InitiateMultipartUploadResponse init = await s3.InitiateMultipartUploadAsync(new InitiateMultipartUploadRequest { BucketName = bucket, Key = "mp" }, ct);
+                        UploadPartResponse up1 = await s3.UploadPartAsync(new UploadPartRequest { BucketName = bucket, Key = "mp", UploadId = init.UploadId, PartNumber = 1, InputStream = new MemoryStream(part1) }, ct);
+                        UploadPartResponse up2 = await s3.UploadPartAsync(new UploadPartRequest { BucketName = bucket, Key = "mp", UploadId = init.UploadId, PartNumber = 2, InputStream = new MemoryStream(part2) }, ct);
+                        CompleteMultipartUploadRequest complete = new CompleteMultipartUploadRequest { BucketName = bucket, Key = "mp", UploadId = init.UploadId };
+                        complete.AddPartETags(new List<PartETag> { new PartETag(1, up1.ETag), new PartETag(2, up2.ETag) });
+                        await s3.CompleteMultipartUploadAsync(complete, ct);
+
+                        foreach (HttpMethod method in new HttpMethod[] { HttpMethod.Get, HttpMethod.Head })
+                        {
+                            using (HttpResponseMessage response = await SendAsync(http, method, url + "/" + bucket + "/mp?partNumber=1", null, null, ct))
+                            {
+                                Check.Equal(200, (int)response.StatusCode, method + " partNumber=1 of a two-part object is 200");
+                                Check.Equal((long)(part1.Length + part2.Length), response.Content.Headers.ContentLength ?? -1, method + " returns the whole object's length");
+                                Check.Equal(null, HeaderOf(response, "x-amz-mp-parts-count"), method + " has no x-amz-mp-parts-count");
+                            }
+                        }
+
+                        GetObjectMetadataResponse head = await s3.GetObjectMetadataAsync(new GetObjectMetadataRequest { BucketName = bucket, Key = "mp", PartNumber = 1 }, ct);
+                        Check.Equal(null, head.PartsCount, "AWSSDK.S3 sees no PartsCount");
+                    }
+                }, ct);
+            }));
+
+            cases.Add(new TestCaseDescriptor(Suite, "BaselineS15IgnoredHeaders", "S01 baseline, S15 flips: SSE, SSE-C, storage class, object lock, website redirect, and expected bucket owner headers are accepted and ignored", async ct =>
+            {
+                await WithBucketAsync(async (url, bucket) =>
+                {
+                    using (HttpClient http = new HttpClient())
+                    {
+                        Dictionary<string, Dictionary<string, string>> writes = new Dictionary<string, Dictionary<string, string>>
+                        {
+                            { "sse-kms", Headers("x-amz-server-side-encryption", "aws:kms") },
+                            { "sse-aes", Headers("x-amz-server-side-encryption", "AES256") },
+                            { "sse-c", SseC() },
+                            { "glacier", Headers("x-amz-storage-class", "GLACIER") },
+                            { "lock", Headers("x-amz-object-lock-mode", "COMPLIANCE", "x-amz-object-lock-retain-until-date", "2098-01-01T00:00:00Z") },
+                            { "hold", Headers("x-amz-object-lock-legal-hold", "ON") },
+                            { "redirect", Headers("x-amz-website-redirect-location", "/elsewhere") },
+                            { "owner", Headers("x-amz-expected-bucket-owner", "111122223333") }
+                        };
+                        foreach (KeyValuePair<string, Dictionary<string, string>> write in writes)
+                        {
+                            using (HttpResponseMessage put = await SendAsync(http, HttpMethod.Put, url + "/" + bucket + "/" + write.Key, write.Value, Encoding.UTF8.GetBytes(write.Key), ct))
+                            {
+                                Check.Equal(200, (int)put.StatusCode, "PutObject with " + write.Key + " headers is accepted");
+                                Check.Equal(null, HeaderOf(put, "x-amz-server-side-encryption"), write.Key + ": no encryption is reported");
+                            }
+                        }
+
+                        using (HttpResponseMessage head = await SendAsync(http, HttpMethod.Head, url + "/" + bucket + "/glacier", Headers("x-amz-expected-bucket-owner", "111122223333"), null, ct))
+                        {
+                            Check.Equal(200, (int)head.StatusCode, "HeadObject with a wrong expected bucket owner is 200");
+                            Check.Equal("STANDARD", HeaderOf(head, "x-amz-storage-class"), "the storage class reported is STANDARD");
+                        }
+                        using (HttpResponseMessage get = await SendAsync(http, HttpMethod.Get, url + "/" + bucket + "/sse-c", SseC(), null, ct))
+                        {
+                            Check.Equal(200, (int)get.StatusCode, "GetObject with SSE-C headers is 200");
+                            Check.Equal("sse-c", await get.Content.ReadAsStringAsync(ct), "the stored bytes are plain");
+                        }
+                        using (HttpResponseMessage copy = await SendAsync(http, HttpMethod.Put, url + "/" + bucket + "/copy", Headers("x-amz-copy-source", "/" + bucket + "/sse-kms", "x-amz-server-side-encryption", "aws:kms"), null, ct))
+                        {
+                            Check.Equal(200, (int)copy.StatusCode, "CopyObject with SSE is accepted");
+                        }
+                        using (HttpResponseMessage init = await SendAsync(http, HttpMethod.Post, url + "/" + bucket + "/mp?uploads", Headers("x-amz-server-side-encryption", "aws:kms", "x-amz-storage-class", "DEEP_ARCHIVE"), null, ct))
+                        {
+                            Check.Equal(200, (int)init.StatusCode, "CreateMultipartUpload with SSE and DEEP_ARCHIVE is accepted");
+                        }
+
+                        string locked = DbTest.NewContainerName();
+                        using (HttpResponseMessage create = await SendAsync(http, HttpMethod.Put, url + "/" + locked, Headers("x-amz-bucket-object-lock-enabled", "true"), null, ct))
+                        {
+                            Check.Equal(200, (int)create.StatusCode, "CreateBucket with object lock enabled is accepted");
+                        }
+                        await DataTypeApi.DeleteContainerAsync(locked, ct);
+                    }
+                }, ct);
+            }));
+
+            cases.Add(new TestCaseDescriptor(Suite, "BaselineS16AclAndOwnership", "S01 baseline, S16 flips: ACL headers are accepted and ignored; the ACL and ownership controls subresources are 501 NotImplemented", async ct =>
+            {
+                await WithBucketAsync(async (url, bucket) =>
+                {
+                    using (HttpClient http = new HttpClient())
+                    {
+                        await PutAsync(http, url + "/" + bucket + "/public", "x", Headers("x-amz-acl", "public-read"), ct);
+                        await PutAsync(http, url + "/" + bucket + "/granted", "x", Headers("x-amz-grant-read", "uri=\"http://acs.amazonaws.com/groups/global/AllUsers\""), ct);
+                        string open = DbTest.NewContainerName();
+                        await PutAsync(http, url + "/" + open, String.Empty, Headers("x-amz-acl", "public-read-write"), ct);
+                        await DataTypeApi.DeleteContainerAsync(open, ct);
+
+                        await ExpectErrorAsync(http, HttpMethod.Get, url + "/" + bucket + "?acl", null, null, 501, "NotImplemented", "GetBucketAcl", ct);
+                        await ExpectErrorAsync(http, HttpMethod.Put, url + "/" + bucket + "?acl", Headers("x-amz-acl", "private"), null, 501, "NotImplemented", "PutBucketAcl", ct);
+                        await ExpectErrorAsync(http, HttpMethod.Get, url + "/" + bucket + "/public?acl", null, null, 501, "NotImplemented", "GetObjectAcl", ct);
+                        await ExpectErrorAsync(http, HttpMethod.Put, url + "/" + bucket + "/public?acl", Headers("x-amz-acl", "private"), null, 501, "NotImplemented", "PutObjectAcl", ct);
+                        await ExpectErrorAsync(http, HttpMethod.Get, url + "/" + bucket + "?ownershipControls", null, null, 501, "NotImplemented", "GetBucketOwnershipControls", ct);
+                        string ownership = "<OwnershipControls xmlns=\"http://s3.amazonaws.com/doc/2006-03-01/\"><Rule><ObjectOwnership>BucketOwnerEnforced</ObjectOwnership></Rule></OwnershipControls>";
+                        await ExpectErrorAsync(http, HttpMethod.Put, url + "/" + bucket + "?ownershipControls", null, Encoding.UTF8.GetBytes(ownership), 501, "NotImplemented", "PutBucketOwnershipControls", ct);
+                    }
+                }, ct);
+            }));
+
+            cases.Add(new TestCaseDescriptor(Suite, "BaselineVersioningProbes", "S01 baseline, already implemented (S3_VERSIONING_PLAN.md V6, V7; supersedes S16.4 and S16.5): a never-versioned bucket answers GetBucketVersioning with an empty configuration and lists its objects as version null", async ct =>
+            {
+                await WithBucketAsync(async (url, bucket) =>
+                {
+                    using (HttpClient http = new HttpClient())
+                    {
+                        await PutAsync(http, url + "/" + bucket + "/k", "v", null, ct);
+                        string versioning = await GetTextAsync(http, url + "/" + bucket + "?versioning", ct);
+                        Check.True(versioning.Contains("<VersioningConfiguration", StringComparison.Ordinal) && !versioning.Contains("<Status>", StringComparison.Ordinal), "an empty VersioningConfiguration: " + versioning);
+                        string versions = await GetTextAsync(http, url + "/" + bucket + "?versions", ct);
+                        Check.True(versions.Contains("<Key>k</Key><VersionId>null</VersionId><IsLatest>true</IsLatest>", StringComparison.Ordinal), "version null, latest: " + versions);
+                    }
+                }, ct);
+            }));
+
+            cases.Add(new TestCaseDescriptor(Suite, "BaselineS17PathStyleOnly", "S01 baseline, S17 flips: a virtual-hosted request (Host: <bucket>.<domain>) is read path-style, so the key is taken as the bucket", async ct =>
+            {
+                await WithBucketAsync(async (url, bucket) =>
+                {
+                    using (HttpClient http = new HttpClient())
+                    {
+                        await PutAsync(http, url + "/" + bucket + "/k", "virtual", null, ct);
+                        Dictionary<string, string> host = Headers("Host", bucket + ".s3.pepperx.test");
+                        await ExpectErrorAsync(http, HttpMethod.Get, url + "/k", host, null, 404, "NoSuchBucket", "GetObject virtual-hosted", ct);
+                        using (HttpResponseMessage list = await SendAsync(http, HttpMethod.Get, url + "/", host, null, ct))
+                        {
+                            Check.Equal(200, (int)list.StatusCode, "GET / virtual-hosted");
+                            Check.True((await list.Content.ReadAsStringAsync(ct)).Contains("<ListAllMyBucketsResult", StringComparison.Ordinal), "GET / virtual-hosted is ListBuckets, not ListObjects");
+                        }
+                    }
+                }, ct);
+            }));
+
+            cases.Add(new TestCaseDescriptor(Suite, "BaselineS18Presigned", "S01 baseline, S18 flips: on an authenticated node a SigV4 presigned URL is refused with 403 AccessDenied, while SigV2 (header and presigned query, D7) is verified and accepted", async ct =>
+            {
+                await WithAuthenticatedServerAsync(async (server, http, bucket) =>
+                {
+                    string url = server.S3ServiceUrl + "/" + bucket + "/k";
+                    await SignedPutAsync(http, new Uri(url), "presigned", ct);
+
+                    using (HttpResponseMessage v4 = await SendAsync(http, HttpMethod.Get, S3RawSigner.PresignV4("GET", new Uri(url), AccessKey, SecretKey, Region, DateTime.UtcNow, 300), null, null, ct))
+                    {
+                        Check.Equal(403, (int)v4.StatusCode, "a valid SigV4 presigned GET is refused");
+                        Check.True((await v4.Content.ReadAsStringAsync(ct)).Contains("<Code>AccessDenied</Code>", StringComparison.Ordinal), "AccessDenied");
+                    }
+
+                    long expires = DateTimeOffset.UtcNow.ToUnixTimeSeconds() + 300;
+                    using (HttpResponseMessage v2 = await SendAsync(http, HttpMethod.Get, S3RawSigner.PresignV2("GET", new Uri(url), AccessKey, SecretKey, expires), null, null, ct))
+                    {
+                        Check.Equal(200, (int)v2.StatusCode, "a valid SigV2 presigned GET is served");
+                        Check.Equal("presigned", await v2.Content.ReadAsStringAsync(ct), "SigV2 presigned body");
+                    }
+                    using (HttpResponseMessage tampered = await SendAsync(http, HttpMethod.Get, S3RawSigner.PresignV2("GET", new Uri(url), AccessKey, "wrong-secret", expires), null, null, ct))
+                    {
+                        Check.Equal(403, (int)tampered.StatusCode, "a SigV2 presigned GET with a wrong signature is refused");
+                    }
+
+                    string date = DateTime.UtcNow.ToString("r", CultureInfo.InvariantCulture);
+                    Dictionary<string, string> v2Header = Headers("Date", date, "Authorization", S3RawSigner.SignV2Header("GET", new Uri(url).AbsolutePath, date, AccessKey, SecretKey));
+                    using (HttpResponseMessage header = await SendAsync(http, HttpMethod.Get, url, v2Header, null, ct))
+                    {
+                        Check.Equal(200, (int)header.StatusCode, "a SigV2 Authorization header is accepted (D7)");
+                    }
+                }, ct);
+            }));
+
+            cases.Add(new TestCaseDescriptor(Suite, "BaselineS19ChunkSignatures", "S01 baseline, S19 flips: on an authenticated node chunk signatures are not verified, so a streamed upload with a forged chunk signature or altered chunk data is stored", async ct =>
+            {
+                await WithAuthenticatedServerAsync(async (server, http, bucket) =>
+                {
+                    List<byte[]> chunks = new List<byte[]> { Encoding.UTF8.GetBytes(new string('a', 64)), Encoding.UTF8.GetBytes(new string('b', 64)), Encoding.UTF8.GetBytes("end") };
+                    string expected = new string('a', 64) + new string('b', 64) + "end";
+
+                    // A correct chain, a forged signature on the middle chunk, and the middle chunk's data altered after signing.
+                    foreach (string mode in new string[] { "valid", "forged", "altered" })
+                    {
+                        Uri target = new Uri(server.S3ServiceUrl + "/" + bucket + "/" + mode);
+                        DateTime now = DateTime.UtcNow;
+                        Dictionary<string, string> extra = new Dictionary<string, string> { { "x-amz-decoded-content-length", expected.Length.ToString(CultureInfo.InvariantCulture) } };
+                        Dictionary<string, string> headers = S3RawSigner.SignHeaders("PUT", target, "STREAMING-AWS4-HMAC-SHA256-PAYLOAD", extra, AccessKey, SecretKey, Region, now);
+                        headers["Content-Encoding"] = "aws-chunked";
+                        byte[] body = S3RawSigner.SignedChunkedBody(chunks, S3RawSigner.SignatureOf(headers["Authorization"]), SecretKey, Region, now, mode == "forged" ? 1 : -1);
+                        string stored = expected;
+                        if (mode == "altered")
+                        {
+                            string text = Encoding.ASCII.GetString(body).Replace(new string('b', 64), new string('c', 64), StringComparison.Ordinal);
+                            body = Encoding.ASCII.GetBytes(text);
+                            stored = new string('a', 64) + new string('c', 64) + "end";
+                        }
+
+                        using (HttpResponseMessage put = await SendAsync(http, HttpMethod.Put, target.ToString(), headers, body, ct))
+                        {
+                            Check.Equal(200, (int)put.StatusCode, mode + " chunk signatures: accepted");
+                        }
+                        Check.Equal(stored, await SignedGetTextAsync(http, target, ct), mode + " chunk signatures: stored");
+                    }
+                }, ct);
+            }));
+
+            cases.Add(new TestCaseDescriptor(Suite, "BaselineS20PostUpload", "S01 baseline, S20 flips: a browser form upload (POST multipart/form-data to the bucket) is 400 InvalidRequest and stores nothing", async ct =>
+            {
+                await WithBucketAsync(async (url, bucket) =>
+                {
+                    using (HttpClient http = new HttpClient())
+                    using (MultipartFormDataContent form = new MultipartFormDataContent())
+                    {
+                        form.Add(new StringContent("form.txt"), "key");
+                        form.Add(new ByteArrayContent(Encoding.UTF8.GetBytes("form body")), "file", "form.txt");
+                        using (HttpResponseMessage post = await http.PostAsync(url + "/" + bucket, form, ct))
+                        {
+                            Check.Equal(400, (int)post.StatusCode, "POST form upload status");
+                            Check.True((await post.Content.ReadAsStringAsync(ct)).Contains("<Code>InvalidRequest</Code>", StringComparison.Ordinal), "InvalidRequest");
+                        }
+                        using (HttpResponseMessage head = await SendAsync(http, HttpMethod.Head, url + "/" + bucket + "/form.txt", null, null, ct))
+                        {
+                            Check.Equal(404, (int)head.StatusCode, "nothing stored");
+                        }
+                    }
+                }, ct);
+            }));
+
+            cases.Add(new TestCaseDescriptor(Suite, "BaselineS29PostmanWording", "S01 baseline, S29: the Postman collection already says a node verifies signatures with S3.AllowAnonymous false (the gap table's wording row is out of date)", _ =>
+            {
+                string? path = ClientPins.RepositoryPath("postman", "PepperX.postman_collection.json");
+                if (path == null) throw new InvalidOperationException("postman/PepperX.postman_collection.json not found");
+                string text = File.ReadAllText(path);
+                Check.False(text.Contains("accepted rather than verified", StringComparison.OrdinalIgnoreCase), "no 'accepted rather than verified'");
+                Check.True(text.Contains("with false it verifies each signature", StringComparison.Ordinal), "the collection says signatures are verified with AllowAnonymous false");
+                return Task.CompletedTask;
+            }));
+
+            return cases;
+        }
+
+        #endregion
+
+        #region Private-Methods
+
+        private static async Task WithBucketAsync(Func<string, string, Task> body, CancellationToken ct)
+        {
+            string bucket = await DataTypeApi.NewContainerAsync(ct).ConfigureAwait(false);
+            try
+            {
+                RestTestServer server = await SharedServer.GetAsync(ct).ConfigureAwait(false);
+                await body(server.S3ServiceUrl!, bucket).ConfigureAwait(false);
+            }
+            finally
+            {
+                await DataTypeApi.DeleteContainerAsync(bucket, CancellationToken.None).ConfigureAwait(false);
+            }
+        }
+
+        private static async Task WithAuthenticatedServerAsync(Func<RestTestServer, HttpClient, string, Task> body, CancellationToken ct)
+        {
+            await using (RestTestServer server = await RestTestServer.StartAsync(TestTarget.Current, true, false, false, false, s =>
+            {
+                s.S3.AllowAnonymous = false;
+                s.S3.StaticAccessKey = AccessKey;
+                s.S3.StaticSecretKey = SecretKey;
+            }, ct).ConfigureAwait(false))
+            using (HttpClient http = new HttpClient())
+            {
+                string bucket = DbTest.NewContainerName();
+                Uri target = new Uri(server.S3ServiceUrl + "/" + bucket);
+                Dictionary<string, string> headers = S3RawSigner.SignHeaders("PUT", target, S3RawSigner.EmptySha256, null, AccessKey, SecretKey, Region, DateTime.UtcNow);
+                using (HttpResponseMessage made = await SendAsync(http, HttpMethod.Put, target.ToString(), headers, null, ct).ConfigureAwait(false))
+                {
+                    Check.Equal(200, (int)made.StatusCode, "signed CreateBucket");
+                }
+                await body(server, http, bucket).ConfigureAwait(false);
+            }
+        }
+
+        private static async Task SignedPutAsync(HttpClient http, Uri target, string text, CancellationToken ct)
+        {
+            byte[] bytes = Encoding.UTF8.GetBytes(text);
+            Dictionary<string, string> headers = S3RawSigner.SignHeaders("PUT", target, S3RawSigner.Hex(SHA256.HashData(bytes)), null, AccessKey, SecretKey, Region, DateTime.UtcNow);
+            using (HttpResponseMessage put = await SendAsync(http, HttpMethod.Put, target.ToString(), headers, bytes, ct).ConfigureAwait(false))
+            {
+                Check.Equal(200, (int)put.StatusCode, "signed PutObject");
+            }
+        }
+
+        private static async Task<string> SignedGetTextAsync(HttpClient http, Uri target, CancellationToken ct)
+        {
+            Dictionary<string, string> headers = S3RawSigner.SignHeaders("GET", target, S3RawSigner.EmptySha256, null, AccessKey, SecretKey, Region, DateTime.UtcNow);
+            using (HttpResponseMessage get = await SendAsync(http, HttpMethod.Get, target.ToString(), headers, null, ct).ConfigureAwait(false))
+            {
+                Check.Equal(200, (int)get.StatusCode, "signed GetObject of " + target.AbsolutePath);
+                return await get.Content.ReadAsStringAsync(ct).ConfigureAwait(false);
+            }
+        }
+
+        private static async Task ExpectMissingAsync(RestTestServer server, string bucket, string key, CancellationToken ct)
+        {
+            using (HttpResponseMessage rest = await server.Client.GetAsync("/v1.0/containers/" + bucket + "/object?key=" + key, ct).ConfigureAwait(false))
+            {
+                Check.Equal(404, (int)rest.StatusCode, "nothing was stored at " + key);
+            }
+        }
+
+        private static async Task<HttpResponseMessage> SendAsync(HttpClient http, HttpMethod method, string url, IDictionary<string, string>? headers, byte[]? body, CancellationToken ct)
+        {
+            HttpRequestMessage request = new HttpRequestMessage(method, url);
+            if (body != null) request.Content = new ByteArrayContent(body);
+            if (headers != null)
+            {
+                foreach (KeyValuePair<string, string> header in headers)
+                {
+                    if (String.Equals(header.Key, "Host", StringComparison.OrdinalIgnoreCase))
+                    {
+                        request.Headers.Host = header.Value;
+                        continue;
+                    }
+                    if (request.Headers.TryAddWithoutValidation(header.Key, header.Value)) continue;
+                    if (request.Content == null) request.Content = new ByteArrayContent(Array.Empty<byte>());
+                    request.Content.Headers.Remove(header.Key);
+                    request.Content.Headers.TryAddWithoutValidation(header.Key, header.Value);
+                }
+            }
+            try
+            {
+                return await http.SendAsync(request, ct).ConfigureAwait(false);
+            }
+            finally
+            {
+                request.Dispose();
+            }
+        }
+
+        private static async Task<string> PutAsync(HttpClient http, string url, string text, IDictionary<string, string>? headers, CancellationToken ct)
+        {
+            using (HttpResponseMessage put = await SendAsync(http, HttpMethod.Put, url, headers, Encoding.UTF8.GetBytes(text), ct).ConfigureAwait(false))
+            {
+                if ((int)put.StatusCode != 200) throw new InvalidOperationException("PUT " + url + " returned " + (int)put.StatusCode + ": " + await put.Content.ReadAsStringAsync(ct).ConfigureAwait(false));
+                return put.Headers.ETag?.Tag ?? String.Empty;
+            }
+        }
+
+        private static async Task<string> GetTextAsync(HttpClient http, string url, CancellationToken ct)
+        {
+            using (HttpResponseMessage get = await SendAsync(http, HttpMethod.Get, url, null, null, ct).ConfigureAwait(false))
+            {
+                string text = await get.Content.ReadAsStringAsync(ct).ConfigureAwait(false);
+                if ((int)get.StatusCode != 200) throw new InvalidOperationException("GET " + url + " returned " + (int)get.StatusCode + ": " + text);
+                return text;
+            }
+        }
+
+        private static async Task ExpectErrorAsync(HttpClient http, HttpMethod method, string url, IDictionary<string, string>? headers, byte[]? body, int status, string code, string label, CancellationToken ct)
+        {
+            using (HttpResponseMessage response = await SendAsync(http, method, url, headers, body, ct).ConfigureAwait(false))
+            {
+                Check.Equal(status, (int)response.StatusCode, label + ": status");
+                string text = await response.Content.ReadAsStringAsync(ct).ConfigureAwait(false);
+                Check.True(text.Contains("<Code>" + code + "</Code>", StringComparison.Ordinal), label + ": code " + code + ", got " + text);
+            }
+        }
+
+        private static string? HeaderOf(HttpResponseMessage response, string name)
+        {
+            IEnumerable<string>? values;
+            if (response.Headers.TryGetValues(name, out values)) return String.Join(",", values);
+            if (response.Content != null && response.Content.Headers.TryGetValues(name, out values)) return String.Join(",", values);
+            return null;
+        }
+
+        private static Dictionary<string, string> Headers(params string[] pairs)
+        {
+            Dictionary<string, string> headers = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+            for (int i = 0; i + 1 < pairs.Length; i += 2) headers[pairs[i]] = pairs[i + 1];
+            return headers;
+        }
+
+        private static Dictionary<string, string> SseC()
+        {
+            byte[] key = new byte[32];
+            return Headers(
+                "x-amz-server-side-encryption-customer-algorithm", "AES256",
+                "x-amz-server-side-encryption-customer-key", Convert.ToBase64String(key),
+                "x-amz-server-side-encryption-customer-key-MD5", Convert.ToBase64String(MD5.HashData(key)));
+        }
+
+        private static int Count(string text, string needle)
+        {
+            int count = 0;
+            int at = text.IndexOf(needle, StringComparison.Ordinal);
+            while (at >= 0)
+            {
+                count++;
+                at = text.IndexOf(needle, at + needle.Length, StringComparison.Ordinal);
+            }
+            return count;
+        }
+
+        private static AmazonS3Client DefaultChecksumClient(string url, string accessKey, string secretKey)
+        {
+            AmazonS3Config config = new AmazonS3Config
+            {
+                ServiceURL = url,
+                ForcePathStyle = true,
+                UseHttp = true,
+                AuthenticationRegion = Region,
+                MaxErrorRetry = 0
+            };
+            return new AmazonS3Client(new BasicAWSCredentials(accessKey, secretKey), config);
+        }
+
+        #endregion
+    }
+}
