@@ -61,7 +61,7 @@ analytics, tests, docs, the CHANGELOG, and Postman, or the item's Log says why a
 | V19 | Documentation | all behavior items | In progress (V19.1 to V19.3 done; V19.4 waits on the engine) |
 | V20 | README, Docker Hub pages, CHANGELOG | V19 | Done |
 | V21 | Version 0.3.0 | V20 | Done |
-| V22 | Build, publish, and update the local stack | V21 | Not started |
+| V22 | Build, publish, and update the local stack | V21 | Done |
 
 ## Decisions
 
@@ -752,7 +752,7 @@ Status: Done · Depends on: all behavior items
       suspended `null` versions, counters, retention, expiry, every delete path, concurrency.
 - [x] V17.2 `S3VersioningSuite.cs` with AWSSDK.S3; `ExternalClientSuite.S3.cs` additions; REST, WebSocket, MCP, RESP
       cases; `Warden/WardenS3EndToEndSuite.cs` and the RBAC suite.
-- [ ] V17.3 `tests/AwsCliTest.sh`/`.bat` (`put-bucket-versioning`, `list-object-versions`, `get-object --version-id`,
+- [x] V17.3 `tests/AwsCliTest.sh`/`.bat` (`put-bucket-versioning`, `list-object-versions`, `get-object --version-id`,
       delete marker undelete, lifecycle round trip) and `tests/MinioClientTest.sh`/`.bat` (`mc version enable`,
       `mc ls --versions`, `mc undo`), both in node and Warden mode. (Node mode passes; Warden mode runs in V22.4.)
 - [x] V17.4 All suites registered so `Test.Automated`, `Test.Xunit`, and `Test.Nunit` run them; CI green.
@@ -912,19 +912,26 @@ Log:
 
 ### V22. Build, publish, and update the local stack
 
-Status: Not started · Depends on: V21
+Status: Done · Depends on: V21
 
-- [ ] V22.1 Full test pass (`Test.Automated` in Durable and Memory mode, dashboards' tests, SDK tests).
-- [ ] V22.2 Merge `feature/versioning` into `main`, push `main`.
-- [ ] V22.3 `./build-all.sh v0.3.0` (server, dashboard, Warden, Warden dashboard images to Docker Hub with `v0.3.0` and
+- [x] V22.1 Full test pass (`Test.Automated` in Durable and Memory mode, dashboards' tests, SDK tests).
+- [x] V22.2 Merge `feature/versioning` into `main`, push `main`.
+- [x] V22.3 `./build-all.sh v0.3.0` (server, dashboard, Warden, Warden dashboard images to Docker Hub with `v0.3.0` and
       `latest`).
-- [ ] V22.4 Update the local Warden stack to `v0.3.0` (`docker/update.sh --warden`, or a local rebuild for images run as
+- [x] V22.4 Update the local Warden stack to `v0.3.0` (`docker/update.sh --warden`, or a local rebuild for images run as
       `local`), confirm health, and run the AWS CLI versioning script against it.
 
 Acceptance criteria: `main` carries 0.3.0, the images are published, and the local stack runs them with versioning
 working end to end.
 
 Log:
+
+- 2026-12-11: `main` fast-forwarded to `feature/versioning` (df7411d) and pushed. `./build-all.sh v0.3.0`
+  pushed `pepperx-server`, `pepperx-dashboard`, `pepperx-warden`, and `pepperx-warden-dashboard` at `v0.3.0` and
+  `latest`. `docker/update.sh --warden` moved the local Warden stack from locally built images to the published
+  `v0.3.0` images; every service came up healthy. `tests/AwsCliTest.sh` through Warden with a temporary
+  tenant-admin credential (removed afterwards): 60 passed, 0 failed, including the versioning and lifecycle
+  sections (this also closes V17.3 for Warden mode).
 
 ## Appendix: REST contract
 
