@@ -3,7 +3,7 @@ namespace PepperX.Server.Api.S3
     using System;
 
     /// <summary>
-    /// An S3 error whose code S3Server 8.1.2 cannot express (its <c>ErrorCode</c> enumeration has no
+    /// An S3 error whose code S3Server 8.1.5 cannot express (its <c>ErrorCode</c> enumeration has no
     /// <c>AccessControlListNotSupported</c>). <see cref="S3ProtocolHandler"/> writes it as an S3 XML error.
     /// </summary>
     internal sealed class S3CodedException : Exception

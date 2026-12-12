@@ -1,8 +1,11 @@
 namespace PepperX.Core.Services
 {
     using System;
+    using System.Buffers;
+    using System.Collections.Concurrent;
     using System.Diagnostics;
     using System.IO;
+    using System.Security.Cryptography;
     using System.Threading;
     using System.Threading.Tasks;
     using PepperX.Core.Caching;
@@ -38,6 +41,7 @@ namespace PepperX.Core.Services
         private readonly ContainerCacheManager _Cache;
         private readonly string _NodeId;
         private readonly LoggingModule? _Logging;
+        private readonly ConcurrentDictionary<string, byte> _Md5Backfills = new ConcurrentDictionary<string, byte>(StringComparer.Ordinal);
 
         #endregion
 
@@ -101,6 +105,52 @@ namespace PepperX.Core.Services
             {
                 PepperXTelemetry.RecordObject("read", Stopwatch.GetElapsedTime(__ts).TotalSeconds, __ok);
             }
+        }
+
+        /// <summary>
+        /// Record the content MD5 of a string extent written before MD5 was recorded (S02.3), in the background: a
+        /// protocol that streams the object answers with the ETag it has (the SHA-256 fallback) and calls this, so the
+        /// MD5 is computed once, off the response path, and later reads answer with it. The extent is read under its own
+        /// read protection, by version ID (or as the current object when that finds nothing), and only when it is still
+        /// the same extent; one backfill per extent runs at a time, and any failure leaves the extent as it was (a later
+        /// read tries again).
+        /// </summary>
+        /// <param name="containerName">Container name.</param>
+        /// <param name="key">Object key.</param>
+        /// <param name="versionId">The extent's version ID (<c>"null"</c> in an unversioned container).</param>
+        /// <param name="extentId">The extent whose MD5 is missing.</param>
+        /// <returns>The background task, which never faults; callers do not need to await it.</returns>
+        public Task RecordMissingMd5InBackground(string containerName, string key, string versionId, string extentId)
+        {
+            if (String.IsNullOrEmpty(containerName) || key == null || String.IsNullOrEmpty(versionId) || String.IsNullOrEmpty(extentId)) return Task.CompletedTask;
+            if (!_Md5Backfills.TryAdd(extentId, 0)) return Task.CompletedTask;
+
+            return Task.Run(async () =>
+            {
+                try
+                {
+                    ObjectReadHandle? opened = await ReadVersionAsync(containerName, key, versionId, null, null, CancellationToken.None).ConfigureAwait(false)
+                        ?? await ReadAsync(containerName, key, null, null, CancellationToken.None).ConfigureAwait(false);
+                    await using (ObjectReadHandle? handle = opened)
+                    {
+                        if (handle == null) return;
+                        if (!String.Equals(handle.Extent.Id, extentId, StringComparison.Ordinal)) return;
+                        if (handle.Extent.ValueType != ValueTypeEnum.String || !String.IsNullOrEmpty(handle.Extent.Md5)) return;
+
+                        string md5 = await Md5HexAsync(handle.Payload).ConfigureAwait(false);
+                        bool recorded = await _Db.Extents.RecordMd5Async(extentId, md5, CancellationToken.None).ConfigureAwait(false);
+                        if (recorded) _Logging?.Debug(_Header + "recorded the missing MD5 of extent " + extentId);
+                    }
+                }
+                catch (Exception ex)
+                {
+                    _Logging?.Debug(_Header + "MD5 backfill failed for extent " + extentId + ": " + ex.Message);
+                }
+                finally
+                {
+                    _Md5Backfills.TryRemove(extentId, out _);
+                }
+            });
         }
 
         /// <summary>
@@ -529,6 +579,27 @@ namespace PepperX.Core.Services
             {
                 await source.CopyToAsync(ms, token).ConfigureAwait(false);
                 return ms.ToArray();
+            }
+        }
+
+        private static async Task<string> Md5HexAsync(Stream source)
+        {
+            byte[] buffer = ArrayPool<byte>.Shared.Rent(81920);
+            try
+            {
+                using (IncrementalHash md5 = IncrementalHash.CreateHash(HashAlgorithmName.MD5))
+                {
+                    int read;
+                    while ((read = await source.ReadAsync(buffer.AsMemory(0, buffer.Length)).ConfigureAwait(false)) > 0)
+                    {
+                        md5.AppendData(buffer, 0, read);
+                    }
+                    return Convert.ToHexString(md5.GetHashAndReset()).ToLowerInvariant();
+                }
+            }
+            finally
+            {
+                ArrayPool<byte>.Shared.Return(buffer);
             }
         }
 

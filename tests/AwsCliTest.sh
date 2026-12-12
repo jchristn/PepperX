@@ -208,6 +208,23 @@ cmp -s "$PX_WORK/payload.txt" "$PX_WORK/modes-put.out"; px_ok "put-object (check
 aws_ s3api delete-objects --bucket "$BUCKET" --delete 'Objects=[{Key=modes-small.txt},{Key=modes.bin},{Key=modes-put.txt}]' >/dev/null 2>&1
 px_ok "DeleteObjects (upload modes)" $?
 
+# --- streaming GetObject (S02) --------------------------------------------------
+# s3api get-object reads an object with one GET (s3 cp splits a large download into ranges), so this exercises the
+# node streaming a whole object from storage. 64 MiB keeps the script quick; the Touchstone suites read 3 and 6 GiB
+# objects in one request (S3Protocol.BaselineS02LargeGetObject, S02GetObject6GiB, T-EXT-90, T-EXT-91).
+px_fill "$PX_WORK/stream.bin" 67108867
+aws_ s3api put-object --bucket "$BUCKET" --key stream.bin --body stream.bin >/dev/null 2>&1
+px_ok "put-object of 64 MiB (S02)" $?
+rm -f "$PX_WORK/stream.out" "$PX_WORK/stream-range.out"
+OUT="$(awst s3api get-object --bucket "$BUCKET" --key stream.bin stream.out --query 'to_string(ContentLength)' 2>&1)"
+px_eq "get-object of 64 MiB in one request (S02)" "67108867" "$OUT"
+cmp -s "$PX_WORK/stream.bin" "$PX_WORK/stream.out"; px_ok "get-object of 64 MiB returns the bytes stored (S02)" $?
+OUT="$(awst s3api get-object --bucket "$BUCKET" --key stream.bin --range bytes=33554000-33554999 stream-range.out --query ContentRange 2>&1)"
+px_eq "get-object --range inside a large object (S02)" "bytes 33554000-33554999/67108867" "$OUT"
+tail -c +33554001 "$PX_WORK/stream.bin" | head -c 1000 | cmp -s - "$PX_WORK/stream-range.out"; px_ok "get-object --range returns the range's bytes (S02)" $?
+aws_ s3api delete-object --bucket "$BUCKET" --key stream.bin >/dev/null 2>&1
+px_ok "DeleteObject (streaming GetObject)" $?
+
 # --- structured value ---------------------------------------------------------
 printf '{"Type":"Hash","Value":{"a":"1","b":"2"}}' > "$PX_WORK/hash.json"
 aws_ s3api put-object --bucket "$BUCKET" --key user:1 --body hash.json --content-type application/vnd.pepperx.value+json >/dev/null 2>&1

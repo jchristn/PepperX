@@ -77,6 +77,10 @@ All notable changes to PepperX are documented here. The format follows
   missing bucket is still `404 NoSuchBucket`. Nothing is published to keyspace notifications for a key that was not
   there, and analytics record the request as a success. In a versioned bucket the delete adds a delete marker, as
   before.
+- Dependencies: S3Server 8.1.2 to 8.1.5, which disposes the stream a `GetObject` callback returns however the send
+  ends, and Watson 8.0.0 to 8.0.4 on the node and 8.0.1 to 8.0.4 on Warden (S3Server 8.1.5 needs 8.0.4; it fixes an
+  HTTP/2 request cancellation that could drop the whole connection and `RequestAborted` being raised twice). No
+  configuration changes.
 
 ### Upgrade notes
 
@@ -106,6 +110,14 @@ All notable changes to PepperX are documented here. The format follows
   the snapshot file it shared with the version it was copied from as soon as its own snapshot is written. The shared
   file was kept until the promoted version was itself removed; it is now reclaimed at once when nothing else (another
   noncurrent version, a restored value, or a backup) still references it.
+- S3: `GetObject` buffered the whole object in memory before sending it, so the node's memory grew with every large
+  download and an object over about 2 GiB could not be read without `Range` (`500 InternalError`). The body is now
+  streamed from storage, whole, as a range, and by `versionId`, in Durable and Memory mode, directly and through
+  Warden: a 6 GiB object is read with one `GetObject`, adding a few MiB to the node's working set. The object's read
+  lease is held while the body is sent and released when the send ends, also when the client disconnects. An object
+  written before PepperX recorded MD5 now reports its SHA-256 as its `GetObject` ETag, as `HeadObject` and
+  `ListObjects` already did, instead of hashing the whole object while answering; its MD5 is recorded in the
+  background and reported from then on.
 
 ## [0.3.0] - 2026-12-11
 

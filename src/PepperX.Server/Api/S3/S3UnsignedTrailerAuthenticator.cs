@@ -11,7 +11,7 @@ namespace PepperX.Server.Api.S3
 
     /// <summary>
     /// Verifies Signature Version 4 header signatures of <c>STREAMING-UNSIGNED-PAYLOAD-TRAILER</c> uploads on a node with
-    /// <c>S3.AllowAnonymous</c> false (S05). S3Server 8.1.2 knows the other streaming modes but checks this one as if the
+    /// <c>S3.AllowAnonymous</c> false (S05). S3Server 8.1.5 knows the other streaming modes but checks this one as if the
     /// payload hash were the SHA-256 of the body, so every such upload (<c>aws s3 cp</c> at its defaults, and every SDK
     /// over HTTPS) failed with <c>403 SignatureDoesNotMatch</c>. The signature is checked here instead, with the shared
     /// verifier Warden uses (<see cref="SigV4"/>), from S3Server's pre-request handler; a request that passes has its

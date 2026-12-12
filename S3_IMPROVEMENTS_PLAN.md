@@ -84,13 +84,13 @@ it. An item that does not touch a surface says so in its Log ("Dashboard: no cha
 
 | ID | Item | Depends on | Status |
 |---|---|---|---|
-| L1 | S3Server: release `GetObject` response streams after sending | | Not started |
+| L1 | S3Server: release `GetObject` response streams after sending | | Done (S3Server 8.1.3) |
 | L2 | S3Server: `ListBuckets` paging and prefix | | Not started |
 | L3 | S3Server: browser-based POST uploads | | Not started |
 | L4 | S3Server: verification sweep for callbacks this plan uses | | Not started |
 | S00 | Shared S3 core in PepperX.Core | | Done |
 | S01 | Conformance baseline and client matrix | | Blocked (S01.4 needs the maintainer's choice of reference) |
-| S02 | Streaming `GetObject` | L1 | Not started |
+| S02 | Streaming `GetObject` | L1 | Done |
 | S03 | Idempotent `DeleteObject` | S01 | Done |
 | S04 | `ListBuckets` paging and prefix | L2 | Not started |
 | S05 | Current SDK upload modes (trailers, unsigned streaming) | S00 | Done |
@@ -217,21 +217,29 @@ persistence, telemetry, tests, documentation, no em-dashes, `127.0.0.1`, 0 warni
 
 ### L1. S3Server: release `GetObject` response streams after sending
 
-Status: Not started · Depends on: none · Repository: `~/Code/S3Server`
+Status: Done · Depends on: none · Repository: `~/Code/S3Server`
 
 Today `ObjectRead` and `ObjectReadRange` send `S3Object.Data` and never dispose it, which is why PepperX copies the
 object into a `MemoryStream` inside the callback (the read handle must be disposed before the callback returns).
 
-- [ ] L1.1 After `Response.Send(size, data)` for `ObjectRead` and `ObjectReadRange`, dispose `S3Object.Data` (and an
+- [x] L1.1 After `Response.Send(size, data)` for `ObjectRead` and `ObjectReadRange`, dispose `S3Object.Data` (and an
       `IAsyncDisposable` data stream asynchronously), on success, on a client disconnect, and on an exception.
-- [ ] L1.2 Document the ownership rule on `S3Object.Data`: the server owns the stream once the callback returns.
-- [ ] L1.3 Tests: a stream that records disposal is disposed in all three cases; a 3 GiB synthetic stream is sent with
+- [x] L1.2 Document the ownership rule on `S3Object.Data`: the server owns the stream once the callback returns.
+- [x] L1.3 Tests: a stream that records disposal is disposed in all three cases; a 3 GiB synthetic stream is sent with
       bounded memory.
-- [ ] L1.4 CHANGELOG, README, version bump, NuGet release.
+- [x] L1.4 CHANGELOG, README, version bump, NuGet release.
 
 Acceptance criteria: a callback can return a stream that wraps an open resource and rely on its disposal.
 
 Log:
+
+- 2026-12-12 (recorded by S02): shipped by the maintainer as S3Server 8.1.3 (on NuGet): `S3Response.Send(long, Stream)`
+  disposes the stream however the send ends (a zero-byte object, a disconnect or failed read partway, a range
+  rejected after the callback), with `ResponseStreamDisposal` tests. 8.1.4 moved to Watson 8.0.2 and leaves the request
+  body stream open; 8.1.5 moved to Watson 8.0.4. The disposal is synchronous (`Stream.Dispose()`, not
+  `DisposeAsync`). The rule is documented on `Send` and in the README and CHANGELOG; the `S3Object.Data` summary itself
+  still says only "Stream containing data". L1.3's bounded-memory 3 GiB check is covered on the PepperX side by S02.6
+  (`S3Protocol.BaselineS02LargeGetObject`, `S02GetObject6GiB`) rather than in S3Server.
 
 ### L2. S3Server: `ListBuckets` paging and prefix
 
@@ -451,26 +459,99 @@ Log:
 
 ### S02. Streaming `GetObject`
 
-Status: Not started · Depends on: L1
+Status: Done · Depends on: L1
 
-- [ ] S02.1 Bump the S3Server package to the L1 release.
-- [ ] S02.2 `ObjectReadAsync` and `ObjectReadRangeAsync` return an `S3Object` whose `Data` is a stream that owns the
-      `ObjectReadHandle` and disposes it when the stream is disposed. No `MemoryStream` for strings.
-- [ ] S02.3 Compute the ETag from the stored ETag or MD5 only; an object with neither (pre-MD5 legacy) gets its MD5
-      computed and recorded once, in the background, not on the response path.
-- [ ] S02.4 Read leases, cache behavior, and analytics byte counts are unchanged; verify a client disconnect mid-body
-      releases the lease (`IReadLeaseMethods`).
-- [ ] S02.5 Structured values keep returning their rendered envelope (already bounded by `Storage.MaxRenderMembers`).
-- [ ] S02.6 Tests: a 3 GiB object read whole with peak working set under 256 MiB above baseline; a 6 GiB object with
-      `Storage.MaxObjectBytes` raised; ranged reads; disconnect at 50 percent.
-- [ ] S02.7 Warden: confirm Switchboard streams the response through (a test with the same 3 GiB object).
-- [ ] S02.8 Docs: remove the large-object caveat this exposes; `docs/S3_API.md` "Downloading large objects". CHANGELOG
-      `Fixed`.
+- [x] S02.1 Bump the S3Server package to the L1 release. (Claude, 2026-12-12)
+- [x] S02.2 `ObjectReadAsync` and `ObjectReadRangeAsync` return an `S3Object` whose `Data` is a stream that owns the
+      `ObjectReadHandle` and disposes it when the stream is disposed. No `MemoryStream` for strings. (Claude, 2026-12-12)
+- [x] S02.3 Compute the ETag from the stored ETag or MD5 only; an object with neither (pre-MD5 legacy) gets its MD5
+      computed and recorded once, in the background, not on the response path. (Claude, 2026-12-12)
+- [x] S02.4 Read leases, cache behavior, and analytics byte counts are unchanged; verify a client disconnect mid-body
+      releases the lease (`IReadLeaseMethods`). (Claude, 2026-12-12)
+- [x] S02.5 Structured values keep returning their rendered envelope (already bounded by `Storage.MaxRenderMembers`).
+      (Claude, 2026-12-12)
+- [x] S02.6 Tests: a 3 GiB object read whole with peak working set under 256 MiB above baseline; a 6 GiB object with
+      `Storage.MaxObjectBytes` raised; ranged reads; disconnect at 50 percent. (Claude, 2026-12-12)
+- [x] S02.7 Warden: confirm Switchboard streams the response through (a test with the same 3 GiB object).
+      (Claude, 2026-12-12)
+- [x] S02.8 Docs: remove the large-object caveat this exposes; `docs/S3_API.md` "Downloading large objects". CHANGELOG
+      `Fixed`. (Claude, 2026-12-12)
 
 Acceptance criteria: any object up to `Storage.MaxObjectBytes` is readable with one `GetObject`, directly and through
 Warden, with memory independent of object size.
 
 Log:
+
+- 2026-12-12: Done on `feature/s3` (worktree branch).
+  - **Package bump (S02.1).** S3Server 8.1.2 to 8.1.5 (L1 shipped in 8.1.3; 8.1.4 and 8.1.5 are Watson updates). 8.1.5
+    depends on Watson 8.0.4, so the node's direct Watson reference goes 8.0.0 to 8.0.4, and Warden's 8.0.1 to 8.0.4
+    (the test process already resolved 8.0.4 for both; production Warden now matches). Not a Watson major for PepperX:
+    the node was already on Watson 8 under S3Server 8.1.2 (which itself asked for 7.2.2). No API break; the solution
+    builds with 0 warnings other than NU1903.
+  - **The S05 chunked-body workaround is still needed with 8.1.5.** S3Server 8.1.5's `S3Context.Dispose` still
+    disposes `Http.Request.Data` (8.1.4 only stopped `S3Response.Send` from disposing it), and Watson 8.0.4 still hands
+    a `Transfer-Encoding: chunked` body over as the raw connection stream. Checked by disabling each piece in turn:
+    without `ConnectionBodyStream`, `S3Protocol.BaselineS05ChunkedTransferEncoding` fails (the chunked PutObject to a
+    missing bucket gets no response); without `HttpChunkedRequestStream`, the plain chunked PutObject never completes
+    (client timeout). Both stay; comments now say "S3Server 8.1.5". The S3Server fix is proposed in
+    `~/Code/S3Server/S3_PEPPERX_PLAN.md` (chunked bodies). The JavaScript SDK scripts pass against a node built from
+    this commit: `tests/aws-sdk-js/s3_conformance.mjs` 22 passed, 0 failed; `tests/aws-sdk-js/s3_trailers.mjs` 3
+    passed, 0 failed (a stream `Body` sent as `STREAMING-UNSIGNED-PAYLOAD-TRAILER` inside HTTP chunking).
+  - **Streaming (S02.2).** New `PepperX.Core.Services.ObjectReadStream`: the payload of an `ObjectReadHandle` as a
+    stream that owns the handle. `S3ProtocolHandler` returns it as `S3Object.Data` for `GetObject` whole, ranged, and by
+    `versionId` (`StreamedObject`); no `MemoryStream` remains on the string read path. S3Server 8.1.5 disposes the
+    response stream synchronously (`Stream.Dispose()`), so `ObjectReadStream.Dispose` waits for the handle's
+    asynchronous release (one lease `DELETE` in Durable cluster mode); `DisposeAsync` awaits it. A handle is disposed
+    by the handler itself on any exception before the stream exists (structured values, not-found, a failed header).
+    Memory mode streams the stored segmented payload directly (no copy).
+  - **ETag (S02.3).** The response ETag is `ResolveEtag(Etag, Md5, Sha256)`, the same value `HeadObject` and
+    `ListObjects` already used. Deviation, intended: an object with neither ETag nor MD5 (written before migration 4
+    added `md5`) used to get its MD5 computed from the buffered bytes on every `GetObject` (so `GetObject` and
+    `HeadObject` disagreed); it now answers with its SHA-256, like `HeadObject`, and
+    `ObjectReadService.RecordMissingMd5InBackground` computes the MD5 once off the response path (under its own read
+    lease, by version ID, only if the extent is still that version's, one backfill per extent at a time) and records it
+    through the new `IExtentMethods.RecordMd5Async` (`UPDATE extents SET md5 = @md5 WHERE id = @id AND md5 IS NULL`;
+    the default implementation records nothing, which is right for Memory mode, where every extent has an MD5).
+    Later reads answer with the MD5. No migration.
+  - **Leases, cache, analytics (S02.4).** Unchanged code paths: the lease (or local read lock) is taken by
+    `ObjectReadService` as before, renewed by its timer while the body is sent, and released when S3Server disposes
+    the stream, which it does on success, on a client disconnect, and on a failed send (L1). A container-cache hit is
+    still served from memory; a cacheable full read still hydrates the cache before the handle is returned; ranges and
+    objects over `MaxCacheableObjectBytes` stream. Analytics read the response's `Content-Length` after the send, as
+    before (`AnalyticsProtocol`, `AnalyticsProtocolMemory` pass).
+  - **Structured values (S02.5).** Unchanged: the envelope path (`EnvelopeObject`) is not touched.
+  - **Measurements (S02.6).** In-process (node and client in one process, working set sampled every 20 ms after a
+    full GC): Durable `GetObject` of 3 GiB +3 MiB, by version ID +0 MiB, 6 GiB (`Storage.MaxObjectBytes` 8 GiB)
+    +3 MiB; Memory `GetObject` of 768 MiB +1 MiB, by version ID +1 MiB; through Warden (S02.7, Memory node) 3 GiB
+    +9 MiB. The same Memory case on the previous code measured +1,281 MiB, and the Durable 3 GiB case failed with
+    `500` (the buffer cannot pass 2 GiB). A standalone Memory node holding a 3 GiB object: RSS 3,309,040 KiB before the
+    `GetObject`, peak 3,312,976 KiB during it (+3.8 MiB), 3 GiB sent in 0.83 s.
+  - **Tests.** `S3Protocol` (both targets) gains `S3StreamingGetCases`: `BaselineS02LargeGetObject` (flipped: 3 GiB in
+    Durable, 768 MiB in Memory, whole and by version ID under a 256 MiB working-set bound, ranges across the 2 GiB mark
+    and a suffix range), `S02GetObject6GiB` (Durable; skipped in Memory: objects live in RAM),
+    `S02GetObjectDisconnect` (256 MiB, the client drops at 50 percent; Durable: the lease row exists mid-body and is
+    gone after the disconnect; both: the object then reads whole and deletes), `S02LegacyObjectEtag` (Durable; skipped
+    in Memory). Each case runs on its own node. `WardenS3EndToEnd.LargeGetObject` (S02.7). `ExternalClient`
+    `T-EXT-90` (AWSSDK.S3 at its defaults, 2.25 GiB from a stream, whole and a range across 2 GiB) and `T-EXT-91`
+    (`aws s3api get-object` of 2.25 GiB in one request), both targets. `tests/AwsCliTest.sh` and `.bat`: a 64 MiB
+    `s3api put-object` and single-request `get-object`, whole and ranged (113 passed, 0 failed against a Memory node).
+    Each new case was checked to fail on the previous handler (Durable large read `500`, Memory working set +1,281 MiB,
+    Durable lease not held during the body). `GeneratedStream` now fills from a pattern table (same bytes, faster) and
+    exposes `Pattern(position, count)` for checking large bodies.
+  - **Through Warden (S02.7).** Switchboard streams the node's response: Warden's S3 endpoint has no response hook and
+    `MaxRequestBodySize = 0`, and `LargeGetObject` reads 3 GiB through it at +9 MiB. No Warden code change.
+  - **Docs (S02.8).** `docs/S3_API.md` "Downloading large objects" and "A note on ETags"; CHANGELOG `Fixed` (streaming)
+    and `Changed` (dependencies). REST, WebSockets, MCP (REST already streamed), storage format, dashboards, SDKs,
+    Grafana, Postman: no change. Nothing here is ambiguous Amazon S3 behavior, so nothing is added to S01.4.
+  - **Test results (PostgreSQL 17 on a private port).** `S3Core,S3Protocol,S3ProtocolMemory,S3Multipart,
+    S3MultipartMemory,S3Versioning,S3VersioningMemory,WardenS3,WardenS3EndToEnd,AnalyticsProtocol,
+    AnalyticsProtocolMemory`: 289 cases, 283 passed, 6 skipped (4 analytics cases that apply to one mode only, and the
+    two Durable-only S02 cases on Memory), 0 failed. `T-EXT-90` and `T-EXT-91`, both targets: 4 passed. Full suite
+    (every suite, the package bump touches everything): 7,111 cases, 7,040 passed, 67 skipped, 4 failed, none caused by
+    this item: `[Memory] T-ANL-57` (BLPOP timing; passes on rerun), `[Memory] T-ANL-91` (Zipf top-keys sampling), and
+    `T-EXT-54` on both targets (Newman: the Postman "Write hash" request gets `400`). `T-ANL-91` and `T-EXT-54` fail
+    the same way with this item's product code reverted to `682efb4f` (S3Server 8.1.2, Watson 8.0.0), so they predate
+    it; they are left for their owners. The solution builds with 0 warnings other than NU1903.
 
 ### S03. Idempotent `DeleteObject`
 

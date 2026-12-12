@@ -8,7 +8,7 @@ namespace PepperX.Server.Api.S3
     /// <summary>
     /// A read-through view of a request's connection stream that ignores disposal (S05). For a request sent with HTTP
     /// <c>Transfer-Encoding: chunked</c>, Watson 8 sets <c>Request.Data</c> to the connection stream itself. S3Server
-    /// 8.1.2 disposes <c>Request.Data</c> when its <c>S3Context</c> is disposed, which happens before it sends the error
+    /// (through 8.1.5) disposes <c>Request.Data</c> when its <c>S3Context</c> is disposed, which happens before it sends the error
     /// response of a callback that threw: the connection closed and the client got no answer at all. The S3 listener
     /// puts this stream in front of the connection stream before any callback runs, so the connection outlives the
     /// context and the error reaches the client. Reads, including Watson's own <c>ReadChunk</c>, pass straight through.

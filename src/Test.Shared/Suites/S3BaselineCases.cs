@@ -44,8 +44,7 @@ namespace Test.Shared.Suites
         {
             List<TestCaseDescriptor> cases = new List<TestCaseDescriptor>();
 
-            cases.Add(new TestCaseDescriptor(Suite, "BaselineS02LargeGetObject", "S01 baseline, S02 flips: a GetObject of an object over 2 GiB without Range (today the node buffers the whole object, so it fails)", _ => Task.CompletedTask,
-                skipReason: "S02: needs a 3 GiB object and a memory bound; S02.6 adds the case when GetObject streams"));
+            // BaselineS02LargeGetObject is flipped by S02 and lives in S3StreamingGetCases with the other streaming cases.
 
             cases.Add(new TestCaseDescriptor(Suite, "BaselineS03DeleteMissingKey", "S03 (flipped from the S01 baseline): DeleteObject of a missing key is 204, as in Amazon S3, raw and through AWSSDK.S3, twice in a row; a missing bucket stays 404 NoSuchBucket", async ct =>
             {

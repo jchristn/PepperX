@@ -45,6 +45,8 @@ namespace Test.Shared
 
         #region Private-Members
 
+        private const int _PatternWindow = 65536;
+        private static readonly byte[] _Pattern = BuildPattern();
         private readonly long _Length;
         private long _Position;
 
@@ -79,6 +81,19 @@ namespace Test.Shared
         }
 
         /// <summary>
+        /// The pattern bytes from an absolute position, up to 65,536 of them. Compare received bytes against them to
+        /// check a large body without materializing it.
+        /// </summary>
+        /// <param name="position">Absolute position of the first byte.</param>
+        /// <param name="count">Number of bytes, at most 65,536.</param>
+        /// <returns>The expected bytes.</returns>
+        public static ReadOnlySpan<byte> Pattern(long position, int count)
+        {
+            if (count < 0 || count > _PatternWindow) throw new ArgumentOutOfRangeException(nameof(count));
+            return new ReadOnlySpan<byte>(_Pattern, (int)(position % 251), count);
+        }
+
+        /// <summary>
         /// Read the next bytes of the pattern.
         /// </summary>
         /// <param name="buffer">Destination buffer.</param>
@@ -91,9 +106,13 @@ namespace Test.Shared
             if (remaining <= 0) return 0;
 
             int toWrite = (int)Math.Min(count, remaining);
-            for (int i = 0; i < toWrite; i++)
+            int written = 0;
+            while (written < toWrite)
             {
-                buffer[offset + i] = ByteAt(_Position + i);
+                int phase = (int)((_Position + written) % 251);
+                int n = Math.Min(toWrite - written, _PatternWindow);
+                Buffer.BlockCopy(_Pattern, phase, buffer, offset + written, n);
+                written += n;
             }
 
             _Position += toWrite;
@@ -136,6 +155,17 @@ namespace Test.Shared
         public override void Write(byte[] buffer, int offset, int count)
         {
             throw new NotSupportedException();
+        }
+
+        #endregion
+
+        #region Private-Methods
+
+        private static byte[] BuildPattern()
+        {
+            byte[] pattern = new byte[251 + _PatternWindow];
+            for (int i = 0; i < pattern.Length; i++) pattern[i] = (byte)(i % 251);
+            return pattern;
         }
 
         #endregion
