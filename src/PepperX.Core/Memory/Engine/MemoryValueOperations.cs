@@ -221,11 +221,7 @@ namespace PepperX.Core.Memory.Engine
             };
             ValueReplaceResult replaced = await MemoryTimeSeriesOperations.ReplaceAsync(_Core, context, replace, series, token).ConfigureAwait(false);
             if (replaced.Deleted || replaced.ExtentId == null) return result;
-            using (MemoryKeyLock held = await _Core.LockKeyAsync(context, request.Key, false, token).ConfigureAwait(false))
-            {
-                MemoryEntry? now = _Core.Lookup(held.Container, request.Key);
-                if (now != null && String.Equals(now.ExtentId, replaced.ExtentId, StringComparison.Ordinal)) result.VersionId = now.Metadata.VersionId;
-            }
+            result.VersionId = replaced.VersionId;
             result.Restored = true;
             result.ExtentId = replaced.ExtentId;
             result.Version = replaced.Version;
@@ -278,6 +274,7 @@ namespace PepperX.Core.Memory.Engine
                 _Core.PublishModified(target, entry, "set");
 
                 result.ExtentId = entry.ExtentId;
+                result.VersionId = entry.Metadata.VersionId;
                 result.Version = entry.Version;
                 result.MemberCount = value.MemberCount;
                 result.MemberBytes = value.ValueBytes;

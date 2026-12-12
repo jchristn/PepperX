@@ -75,6 +75,7 @@ namespace Test.Shared.Suites
                     Case("NullVersionStructured", "An unversioned container's structured value reads by version ID null", NullVersionStructuredAsync),
                     Case("MarkerAndUnknown", "A structured key's delete marker is 405 and an unknown version 404 NoSuchVersion on every protocol", MarkerAndUnknownAsync),
                     Case("RestoreCurrentVersion", "Restoring the current structured version writes a copy of it as a new version", RestoreCurrentVersionAsync),
+                    Case("WriteReportsVersionId", "A whole structured value write reports the version it created on REST, S3, WebSockets, and MCP, and null in an unversioned container (Durable listing check needs V23)", WriteReportsVersionIdAsync),
                     Case("S3CopyCurrentVersion", "S3 CopyObject from the current structured version to another key and onto itself", S3CopyCurrentVersionAsync),
                     Case("NoncurrentReads", "REST, S3, WebSockets, and MCP read a noncurrent structured version as it read when current, paged (needs V23/V24)", NoncurrentReadsAsync),
                     Case("NoncurrentTypes", "A list, set, sorted set, stream, and JSON document read by version ID after a change (needs V23/V24)", NoncurrentTypesAsync),
@@ -171,6 +172,64 @@ namespace Test.Shared.Suites
                 Check.True(VersionIdGenerator.IsValid(v2) && !String.Equals(v1, v2, StringComparison.Ordinal), "a new version ID: " + v2);
                 Check.Equal(v2, await CurrentVersionIdAsync(http, name, "h", ct), "the copy is current");
                 Check.Equal(body1, await ReadBodyAsync(http, name, "h", null, ct), "the copy holds the same value");
+            }, ct);
+        }
+
+        private static async Task WriteReportsVersionIdAsync(CancellationToken ct)
+        {
+            await WithContainerAsync(true, async (http, name) =>
+            {
+                List<string> reported = new List<string>();
+
+                // REST: the response header and body.
+                StringContent content = new StringContent(Hash1, Encoding.UTF8);
+                content.Headers.ContentType = new System.Net.Http.Headers.MediaTypeHeaderValue(EnvelopeType);
+                using (HttpResponseMessage put = await http.PutAsync(ObjectPath(name, "h"), content, ct))
+                {
+                    string header = Header(put, "x-pepperx-version-id") ?? String.Empty;
+                    Check.True(VersionIdGenerator.IsValid(header), "REST x-pepperx-version-id is a generated ID: " + header);
+                    Check.Equal(header, (await JsonAsync(put, ct)).GetProperty("VersionId").GetString(), "REST body VersionId");
+                    Check.Equal(header, await CurrentVersionIdAsync(http, name, "h", ct), "REST reports the current version");
+                    reported.Add(header);
+                }
+
+                // S3 PutObject with the envelope content type.
+                using (AmazonS3Client s3 = await S3ProtocolSuite.NewClientAsync(ct))
+                {
+                    PutObjectResponse put = await s3.PutObjectAsync(new PutObjectRequest { BucketName = name, Key = "h", ContentBody = Hash2, ContentType = EnvelopeType }, ct);
+                    Check.True(VersionIdGenerator.IsValid(put.VersionId), "S3 x-amz-version-id is a generated ID: " + put.VersionId);
+                    Check.Equal(put.VersionId, await CurrentVersionIdAsync(http, name, "h", ct), "S3 reports the current version");
+                    reported.Add(put.VersionId);
+                }
+
+                // WebSockets.
+                using (ClientWebSocket ws = await WebsocketProtocolSuite.ConnectAsync(ct))
+                {
+                    JsonElement write = await WsAsync(ws, new { RequestId = "w", Operation = "ObjectWrite", Container = name, Key = "h", Body = new { ValueType = "Hash", Value = JsonDocument.Parse("{\"w\":\"1\"}").RootElement } }, ct);
+                    Check.Equal(201, write.GetProperty("StatusCode").GetInt32(), "WebSocket write: " + write.GetRawText());
+                    string id = write.GetProperty("Result").GetProperty("VersionId").GetString() ?? String.Empty;
+                    Check.True(VersionIdGenerator.IsValid(id), "WebSocket VersionId is a generated ID: " + id);
+                    Check.Equal(id, await CurrentVersionIdAsync(http, name, "h", ct), "WebSocket reports the current version");
+                    reported.Add(id);
+                }
+
+                // MCP.
+                JsonElement mcp = await ToolAsync("pepperx_object_write", "{\"container\":\"" + name + "\",\"key\":\"h\",\"valueType\":\"Hash\",\"value\":{\"m\":\"1\"}}", ct);
+                string mcpId = mcp.GetProperty("VersionId").GetString() ?? String.Empty;
+                Check.True(VersionIdGenerator.IsValid(mcpId), "MCP VersionId is a generated ID: " + mcpId);
+                Check.Equal(mcpId, await CurrentVersionIdAsync(http, name, "h", ct), "MCP reports the current version");
+                reported.Add(mcpId);
+
+                Check.Equal(4, reported.Distinct(StringComparer.Ordinal).Count(), "every write created its own version");
+                JsonElement page = await JsonAsync(await http.GetAsync("/v1.0/containers/" + name + "/versions?prefix=h", ct), ct);
+                List<string> listed = page.GetProperty("Versions").EnumerateArray().Select(v => v.GetProperty("VersionId").GetString() ?? String.Empty).ToList();
+                foreach (string id in reported) Check.True(listed.Contains(id), "the listing shows the reported version " + id);
+            }, ct);
+
+            await WithContainerAsync(false, async (http, name) =>
+            {
+                JsonElement written = await DataTypeApi.PutEnvelopeAsync(name, "h", Hash1, 201, ct);
+                Check.Equal("null", written.GetProperty("VersionId").GetString(), "an unversioned container reports the null version");
             }, ct);
         }
 

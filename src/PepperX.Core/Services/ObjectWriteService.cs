@@ -329,6 +329,7 @@ namespace PepperX.Core.Services
                     Replaced = existed,
                     ValueType = envelope.ValueType,
                     Version = result.Version,
+                    VersionId = result.Deleted ? String.Empty : (result.VersionId ?? Constants.NullVersionId),
                     ExpiresUtc = result.Deleted ? null : expiresUtc,
                     MemberCount = result.MemberCount,
                     Deleted = result.Deleted

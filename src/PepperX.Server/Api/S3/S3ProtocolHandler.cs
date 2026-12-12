@@ -778,16 +778,16 @@ namespace PepperX.Server.Api.S3
                     // D12: PutObject with the envelope content type creates or replaces a structured value. Its ETag
                     // is the MD5 of the bytes the client sent (what SDKs check against their own MD5), hashed as the
                     // write reads them.
+                    ObjectWriteResponse structured;
                     using (MD5 md5 = MD5.Create())
                     using (CryptoStream hashing = new CryptoStream(payload, md5, CryptoStreamMode.Read, true))
                     {
-                        await _DataTypes.WriteValueAsync(ctx.Request.Bucket, ctx.Request.Key, hashing, null, tags, null, false, expiry, CommandSourceEnum.S3, ctx.Http.Token).ConfigureAwait(false);
+                        structured = await _DataTypes.WriteValueAsync(ctx.Request.Bucket, ctx.Request.Key, hashing, null, tags, null, false, expiry, CommandSourceEnum.S3, ctx.Http.Token).ConfigureAwait(false);
                         if (hashing.HasFlushedFinalBlock && md5.Hash != null) AddEtagHeader(ctx, Convert.ToHexString(md5.Hash).ToLowerInvariant());
                     }
 
-                    // The structured write reports no version ID; the value's current version carries it.
-                    PepperX.Core.Models.ObjectMetadata? stored = await _Reads.ReadMetadataAsync(ctx.Request.Bucket, ctx.Request.Key, ctx.Http.Token).ConfigureAwait(false);
-                    S3VersioningHandler.AddVersionHeader(ctx, stored?.VersionId, false);
+                    // The structured write reports the version it created (an empty envelope deletes the key instead).
+                    if (!structured.Deleted) S3VersioningHandler.AddVersionHeader(ctx, structured.VersionId, false);
                     return;
                 }
                 ObjectWriteResponse written = await _Writes.WriteAsync(ctx.Request.Bucket, ctx.Request.Key, payload, ctx.Request.ContentType, null, tags, null, false, ctx.Http.Token, null, expiry).ConfigureAwait(false);

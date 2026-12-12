@@ -292,6 +292,7 @@ namespace PepperX.Core.Memory.Engine
                 core.PublishModified(container, entry, "set");
 
                 result.ExtentId = entry.ExtentId;
+                result.VersionId = entry.Metadata.VersionId;
                 result.Version = entry.Version;
                 result.MemberCount = value.MemberCount;
                 result.MemberBytes = value.ValueBytes;

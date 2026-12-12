@@ -191,6 +191,7 @@ namespace PepperX.Core.Database.Postgresql
                 s.AfterCommit(() => NotifySnapshotAsync(id));
 
                 result.ExtentId = e.Id;
+                result.VersionId = e.VersionId;
                 result.Version = e.Version;
                 result.MemberCount = inserted.Count;
                 result.MemberBytes = inserted.Bytes;
