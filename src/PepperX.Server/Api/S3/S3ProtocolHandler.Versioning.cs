@@ -52,8 +52,8 @@ namespace PepperX.Server.Api.S3
             // Status other than Enabled or Suspended) with MalformedXML before any callback runs. These are answered
             // from the authenticated request handler instead, instrumented like every callback.
             _PutVersioning = InstrumentResult("PutBucketVersioning", PutBucketVersioningAsync);
-            _GetLifecycle = InstrumentResult("GetBucketLifecycle", GetBucketLifecycleAsync);
-            _PutLifecycle = InstrumentResult("PutBucketLifecycle", PutBucketLifecycleAsync);
+            _GetLifecycle = InstrumentResult("GetBucketLifecycleConfiguration", GetBucketLifecycleAsync);
+            _PutLifecycle = InstrumentResult("PutBucketLifecycleConfiguration", PutBucketLifecycleAsync);
             _DeleteLifecycle = InstrumentResult("DeleteBucketLifecycle", DeleteBucketLifecycleAsync);
         }
 

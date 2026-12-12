@@ -33,7 +33,7 @@ export const MOCK_OPERATIONS = {
     'POST /v1.0/containers/{container}/enumerate',
     'GET /v1.0/admin/stats',
   ],
-  S3: ['ObjectRead', 'ObjectWrite', 'UploadPart', 'CompleteMultipartUpload', 'ListObjectsV2'],
+  S3: ['ObjectRead', 'ObjectWrite', 'UploadPart', 'CompleteMultipartUpload', 'ListObjectsV2', 'ListObjectVersions', 'GetBucketVersioning'],
   Resp: ['GET', 'SET', 'HGET', 'HSET', 'LPUSH', 'XADD', 'ZADD', 'EXPIRE', 'CONFIG|GET'],
   Websocket: ['ReadObject', 'WriteObject', 'Subscribe'],
   McpHttp: ['pepperx_read_object', 'pepperx_write_object'],
@@ -63,7 +63,7 @@ const NODE_DISK = { 'node-a': 1, 'node-b': 0.72, 'node-c': 1.3 };
 
 /** Gauges sampled once for the cluster (M25.5 scope), which a node filter does not narrow. */
 const CLUSTER_GAUGES = new Set([
-  'MultipartUploadsActive', 'MultipartStagedBytes', 'ContainerCount', 'ObjectCount', 'ContainerObjects', 'ContainerBytes', 'KeysByType', 'DatabaseBytes',
+  'MultipartUploadsActive', 'MultipartStagedBytes', 'ContainerCount', 'ObjectCount', 'ContainerObjects', 'ContainerBytes', 'ContainerNoncurrentVersions', 'ContainerNoncurrentBytes', 'ContainerDeleteMarkers', 'KeysByType', 'DatabaseBytes',
 ]);
 
 /** The share of client errors that are 404s, so `excludeStatus=404` and the status code table agree. */
@@ -72,7 +72,7 @@ const NOT_FOUND_SHARE = 0.63;
 /** Error kinds (`groupBy=errorKind`): RESP error prefixes and S3 error codes, with their share. */
 const ERROR_KINDS = {
   Resp: [['WRONGTYPE', 0.52], ['ERR', 0.31], ['NOSCRIPT', 0.09], ['OOM', 0.05], ['BUSYGROUP', 0.03]],
-  S3: [['NoSuchKey', 0.58], ['AccessDenied', 0.17], ['NoSuchUpload', 0.12], ['InvalidRange', 0.08], ['SlowDown', 0.05]],
+  S3: [['NoSuchKey', 0.52], ['AccessDenied', 0.15], ['NoSuchUpload', 0.1], ['NoSuchVersion', 0.08], ['InvalidRange', 0.06], ['SlowDown', 0.04], ['MethodNotAllowed', 0.03], ['IllegalVersioningConfigurationException', 0.02]],
 };
 
 /** A stable pseudo-random number in [0, 1) for a string seed. */

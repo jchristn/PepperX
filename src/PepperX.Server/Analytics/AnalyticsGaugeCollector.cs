@@ -61,6 +61,7 @@ namespace PepperX.Server.Analytics
         private readonly Dictionary<string, long> _Previous = new Dictionary<string, long>(StringComparer.Ordinal);
         private readonly Dictionary<string, long> _PreviousCommands = new Dictionary<string, long>(StringComparer.Ordinal);
         private DateTime _PreviousCommandsUtc = DateTime.MinValue;
+        private readonly HashSet<string> _VersionedContainers = new HashSet<string>(StringComparer.Ordinal);
 
         #endregion
 
@@ -178,23 +179,58 @@ namespace PepperX.Server.Analytics
                 containers.Sort((a, b) => b.TotalBytes.CompareTo(a.TotalBytes));
                 long otherObjects = 0;
                 long otherBytes = 0;
+                long otherNoncurrent = 0;
+                long otherNoncurrentBytes = 0;
+                long otherMarkers = 0;
+                HashSet<string> versioned = new HashSet<string>(StringComparer.Ordinal);
+                HashSet<string> previouslyVersioned;
+                lock (_Lock) previouslyVersioned = new HashSet<string>(_VersionedContainers, StringComparer.Ordinal);
                 for (int i = 0; i < containers.Count; i++)
                 {
+                    ContainerStatistics c = containers[i];
+                    bool hasVersions = c.NoncurrentVersionCount > 0 || c.NoncurrentBytes > 0 || c.DeleteMarkerCount > 0;
                     if (i < _Settings.MaxContainers)
                     {
-                        r.Add(new AnalyticsGaugeReading(AnalyticsGaugeEnum.ContainerObjects, containers[i].Id, true, containers[i].ObjectCount));
-                        r.Add(new AnalyticsGaugeReading(AnalyticsGaugeEnum.ContainerBytes, containers[i].Id, true, containers[i].TotalBytes));
+                        r.Add(new AnalyticsGaugeReading(AnalyticsGaugeEnum.ContainerObjects, c.Id, true, c.ObjectCount));
+                        r.Add(new AnalyticsGaugeReading(AnalyticsGaugeEnum.ContainerBytes, c.Id, true, c.TotalBytes));
+
+                        // Versioning gauges (S3_VERSIONING_PLAN.md V12) only for containers that hold noncurrent
+                        // versions or delete markers, plus one zero reading after the last one goes, so a container
+                        // that never versioned adds no rows.
+                        if (hasVersions || previouslyVersioned.Contains(c.Id))
+                        {
+                            r.Add(new AnalyticsGaugeReading(AnalyticsGaugeEnum.ContainerNoncurrentVersions, c.Id, true, c.NoncurrentVersionCount));
+                            r.Add(new AnalyticsGaugeReading(AnalyticsGaugeEnum.ContainerNoncurrentBytes, c.Id, true, c.NoncurrentBytes));
+                            r.Add(new AnalyticsGaugeReading(AnalyticsGaugeEnum.ContainerDeleteMarkers, c.Id, true, c.DeleteMarkerCount));
+                        }
+                        if (hasVersions) versioned.Add(c.Id);
                     }
                     else
                     {
-                        otherObjects += containers[i].ObjectCount;
-                        otherBytes += containers[i].TotalBytes;
+                        otherObjects += c.ObjectCount;
+                        otherBytes += c.TotalBytes;
+                        otherNoncurrent += c.NoncurrentVersionCount;
+                        otherNoncurrentBytes += c.NoncurrentBytes;
+                        otherMarkers += c.DeleteMarkerCount;
                     }
                 }
                 if (containers.Count > _Settings.MaxContainers)
                 {
                     r.Add(new AnalyticsGaugeReading(AnalyticsGaugeEnum.ContainerObjects, AnalyticsRecorder.OtherName, true, otherObjects));
                     r.Add(new AnalyticsGaugeReading(AnalyticsGaugeEnum.ContainerBytes, AnalyticsRecorder.OtherName, true, otherBytes));
+                    bool otherHasVersions = otherNoncurrent > 0 || otherNoncurrentBytes > 0 || otherMarkers > 0;
+                    if (otherHasVersions || previouslyVersioned.Contains(AnalyticsRecorder.OtherName))
+                    {
+                        r.Add(new AnalyticsGaugeReading(AnalyticsGaugeEnum.ContainerNoncurrentVersions, AnalyticsRecorder.OtherName, true, otherNoncurrent));
+                        r.Add(new AnalyticsGaugeReading(AnalyticsGaugeEnum.ContainerNoncurrentBytes, AnalyticsRecorder.OtherName, true, otherNoncurrentBytes));
+                        r.Add(new AnalyticsGaugeReading(AnalyticsGaugeEnum.ContainerDeleteMarkers, AnalyticsRecorder.OtherName, true, otherMarkers));
+                    }
+                    if (otherHasVersions) versioned.Add(AnalyticsRecorder.OtherName);
+                }
+                lock (_Lock)
+                {
+                    _VersionedContainers.Clear();
+                    _VersionedContainers.UnionWith(versioned);
                 }
             }
 
