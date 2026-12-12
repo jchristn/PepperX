@@ -450,7 +450,9 @@ A container can keep every version of its objects, as an Amazon S3 bucket does. 
 `Unversioned`; `Enabled` keeps the previous version on every overwrite and turns a delete into a
 *delete marker*; `Suspended` stops creating versions but keeps the ones already there. A container
 that has been versioned can never return to `Unversioned` (`InvalidVersioningTransitionException`).
-Only string objects keep noncurrent versions; structured values always act on their latest value.
+Structured values keep every version too: each command that changes a hash, list, or other Redis
+type keeps a copy of the value as it was, and reading one of those versions by ID returns its JSON
+envelope, as a read of the current value does.
 
 ```csharp
 await client.SetContainerVersioningAsync("docs", ContainerVersioningStateEnum.Enabled);

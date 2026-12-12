@@ -318,6 +318,14 @@ namespace PepperX.Server.Api.Mcp
                 string container = a.Container ?? string.Empty;
                 string key = ObjectKey(a);
                 string? versionId = ObjectVersions.Parse(a.VersionId);
+                if (versionId != null)
+                {
+                    // A structured version (D10, V25) reads as its envelope, exactly as the current value does.
+                    if (a.Offset.HasValue && a.Offset.Value < 0) return Err("offset must be zero or greater.");
+                    if (a.Count.HasValue && a.Count.Value < 0) return Err("count must be zero or greater.");
+                    StructuredValueRead? version = await ObjectVersions.ReadStructuredAsync(_Reads, _DataTypes, container, key, versionId, a.Offset ?? 0, a.Count, CommandSourceEnum.Mcp, ct).ConfigureAwait(false);
+                    if (version != null) return StructuredRead(key, version, version.VersionId);
+                }
                 ObjectReadHandle? opened = versionId != null
                     ? await ObjectVersions.OpenAsync(_Reads, container, key, versionId, null, null, ct).ConfigureAwait(false)
                     : await _Reads.ReadAsync(container, key, null, null, ct).ConfigureAwait(false);
@@ -331,21 +339,7 @@ namespace PepperX.Server.Api.Mcp
                         StructuredValueRead? value = await RequireDataTypes().ReadValueAsync(container, key, a.Offset ?? 0, a.Count, CommandSourceEnum.Mcp, ct).ConfigureAwait(false);
                         if (value == null) return Err("Object not found.");
                         if (value.Body == null) return Err("The value changed type during the read; retry.");
-                        if (value.Body.LongLength > _Settings.MaxInlineBytes)
-                            return Err("The value's envelope is " + value.Body.LongLength + " bytes, over the MCP inline limit of " + _Settings.MaxInlineBytes + "; page it with offset and count (it has " + value.MemberCount + " members).");
-                        return Ok(KeyJson.WithKey(new
-                        {
-                            Key = KeyJson.Text(key),
-                            value.ExtentId,
-                            handle.Extent.VersionId,
-                            ValueType = value.ValueType.ToString(),
-                            value.Version,
-                            value.MemberCount,
-                            value.Truncated,
-                            value.ExpiresUtc,
-                            ContentType = PepperX.Core.Constants.ValueEnvelopeContentType,
-                            Value = DataTypeService.ToElement(value.Body)
-                        }, key));
+                        return StructuredRead(key, value, handle.Extent.VersionId);
                     }
                     if (handle.Extent.SizeBytes > _Settings.MaxInlineBytes) return Err("Object exceeds the MCP inline limit; read it via the REST API.");
                     using (MemoryStream ms = new MemoryStream())
@@ -1085,6 +1079,29 @@ namespace PepperX.Server.Api.Mcp
             {
                 probe.Close();
             }
+        }
+
+        /// <summary>
+        /// The <c>pepperx_object_read</c> result of a structured value (D12), current or a version (D10): valueType and
+        /// value, its envelope, within the MCP inline limit.
+        /// </summary>
+        private McpToolCallResult StructuredRead(string key, StructuredValueRead value, string? versionId)
+        {
+            if (value.Body!.LongLength > _Settings.MaxInlineBytes)
+                return Err("The value's envelope is " + value.Body.LongLength + " bytes, over the MCP inline limit of " + _Settings.MaxInlineBytes + "; page it with offset and count (it has " + value.MemberCount + " members).");
+            return Ok(KeyJson.WithKey(new
+            {
+                Key = KeyJson.Text(key),
+                value.ExtentId,
+                VersionId = versionId,
+                ValueType = value.ValueType.ToString(),
+                value.Version,
+                value.MemberCount,
+                value.Truncated,
+                value.ExpiresUtc,
+                ContentType = PepperX.Core.Constants.ValueEnvelopeContentType,
+                Value = DataTypeService.ToElement(value.Body)
+            }, key));
         }
 
         private DataTypeService RequireDataTypes()

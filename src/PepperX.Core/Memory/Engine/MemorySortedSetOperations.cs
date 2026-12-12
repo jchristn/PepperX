@@ -92,6 +92,9 @@ namespace PepperX.Core.Memory.Engine
                     return result;
                 }
 
+                // Prepared up front; released below when no member was added or changed (D10: a no-op ZADD makes no
+                // version, ZINCRBY always does).
+                _Core.PrepareChange(container, entry);
                 long growth = 0;
                 foreach (SortedSetEntry e in request.Entries) growth += MemoryAccountant.SortedSetMemberBytes(e.Member.Length);
                 long reserved = _Core.Reserve(growth);
@@ -149,10 +152,13 @@ namespace PepperX.Core.Memory.Engine
                 }
                 catch (Exception)
                 {
+                    if (addedCount == 0 && updated == 0) _Core.DiscardChange(container, entry);
                     _Core.Settle(container, entry!, reserved);
                     throw;
                 }
 
+                bool incremented = request.Increment && !skipped && lastScore.HasValue;
+                if (addedCount == 0 && updated == 0 && !incremented) _Core.DiscardChange(container, entry);
                 _Core.Settle(container, entry!, reserved);
                 if (addedCount > 0 || updated > 0)
                 {
@@ -182,6 +188,16 @@ namespace PepperX.Core.Memory.Engine
                 MemoryEntry? entry;
                 MemorySortedSetValue? value = _Core.Lookup<MemorySortedSetValue>(container, request.Key, out entry);
                 if (value == null) return result;
+                foreach (byte[] m in request.Members)
+                {
+                    double ignored;
+                    if (value.TryGetScore(new ByteKey(m), out ignored))
+                    {
+                        _Core.PrepareChange(container, entry);
+                        break;
+                    }
+                }
+
                 foreach (byte[] m in request.Members)
                 {
                     if (value.Remove(new ByteKey(m))) result.Count++;
@@ -349,6 +365,7 @@ namespace PepperX.Core.Memory.Engine
                 MemorySortedSetValue? value = _Core.Lookup<MemorySortedSetValue>(container, request.Key, out entry);
                 if (value == null) return result;
                 List<SkipListEntry> doomed = MemorySortedSetHelpers.Collect(value, request.Query);
+                if (doomed.Count > 0) _Core.PrepareChange(container, entry);
                 foreach (SkipListEntry e in doomed)
                 {
                     if (value.Remove(e.Member)) result.Count++;
@@ -382,6 +399,7 @@ namespace PepperX.Core.Memory.Engine
                 MemorySortedSetValue? value = _Core.Lookup<MemorySortedSetValue>(container, request.Key, out entry);
                 if (value == null) return result;
                 long count = request.Count ?? 1;
+                if (count > 0 && value.MemberCount > 0) _Core.PrepareChange(container, entry);
                 Pop(value, request.End, count, result.Entries);
                 if (result.Entries.Count > 0) SettleAndPublish(container!, entry!, request.End == SortedSetEndEnum.Min ? "zpopmin" : "zpopmax");
                 return result;
@@ -406,6 +424,7 @@ namespace PepperX.Core.Memory.Engine
                     MemoryEntry? entry;
                     MemorySortedSetValue? value = _Core.Lookup<MemorySortedSetValue>(container, key, out entry);
                     if (value == null || value.MemberCount == 0) continue;
+                    if (request.Count > 0) _Core.PrepareChange(container, entry);
                     Pop(value, request.End, request.Count, result.Entries);
                     result.Key = key;
                     SettleAndPublish(container!, entry!, request.End == SortedSetEndEnum.Min ? "zpopmin" : "zpopmax");
@@ -751,6 +770,9 @@ namespace PepperX.Core.Memory.Engine
         private void Move(MemoryContainer container, MemoryEntry sourceEntry, MemorySortedSetValue source, string destinationKey, MemoryEntry? destinationEntry, List<SortedSetEntry> moving, string command)
         {
             MemorySortedSetValue? destination = destinationEntry != null ? (MemorySortedSetValue)destinationEntry.Value : null;
+            // Both sorted sets change: each keeps its prior value as a version (D10).
+            _Core.PrepareChange(container, sourceEntry);
+            _Core.PrepareChange(container, destinationEntry);
             if (destination == null)
             {
                 MemorySortedSetValue created = MemorySortedSetHelpers.Build(moving);

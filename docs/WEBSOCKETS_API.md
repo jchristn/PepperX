@@ -408,7 +408,8 @@ can never return to `Unversioned`. The model is described in [`VERSIONING.md`](V
 | `ObjectVersionList` | One version page: `Prefix`, `Delimiter`, `KeyMarker`, `VersionIdMarker`, `NextKeyMarker`, `NextVersionIdMarker`, `MaxResults`, `IsTruncated`, `CommonPrefixes`, `Versions` (each with `Key`, `VersionId`, `IsLatest`, `IsDeleteMarker`, `SizeBytes`, `Etag`, `ContentType`, `ValueType`, `CreatedUtc`, `NoncurrentSinceUtc`). With the envelope's `Key` (or `KeyBase64`), only that key's versions. Page with `KeyMarker` and `VersionIdMarker` set to the previous page's `NextKeyMarker` and `NextVersionIdMarker` |
 | `ObjectVersionRestore` | Copies version `VersionId` of `Key` to a new current version: `{ Key, SourceVersionId, VersionId }`. `VersionId` is required |
 
-With `VersionId`, `ObjectRead` returns that version (its `Result` carries `VersionId`), and
+With `VersionId`, `ObjectRead` returns that version (its `Result` carries `VersionId`; a structured version
+returns `ValueType` and its envelope in `Value`, exactly as the current value does), and
 `ObjectReadMetadata` that version's metadata (a delete marker's too, with `IsDeleteMarker: true`).
 `ObjectUpdateMetadata` with `VersionId` updates that version: a noncurrent version takes `Labels` and `Tags` only, in
 place (an `Object` is `400`), an unknown version is `404 NoSuchVersion`, and a delete marker `405`.

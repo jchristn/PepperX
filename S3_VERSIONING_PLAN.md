@@ -63,9 +63,9 @@ analytics, tests, docs, the CHANGELOG, and Postman, or the item's Log says why a
 | V21 | Version 0.3.0 | V20 | Done |
 | V22 | Build, publish, and update the local stack | V21 | Done |
 | V23 | Structured values: Durable engine (copy per command, replace and delete keep the value) | D10 | Done |
-| V24 | Structured values: Memory engine | D10 | Not started |
-| V25 | Structured values: reads and restore by version ID, protocols, backups | V23, V24 contracts | Not started |
-| V26 | Structured values: docs, CHANGELOG, dashboards, SDK tests, Postman | V23 to V25 | Not started |
+| V24 | Structured values: Memory engine | D10 | Done |
+| V25 | Structured values: reads and restore by version ID, protocols, backups | V23, V24 contracts | In progress (implemented; Memory cases pass with V24; the Durable noncurrent cases wait on V23) |
+| V26 | Structured values: docs, CHANGELOG, dashboards, SDK tests, Postman | V23 to V25 | Done |
 | V27 | Structured values: integration, full tests, republish 0.3.0, local stack | V26 | Not started |
 
 ## Decisions
@@ -73,7 +73,7 @@ analytics, tests, docs, the CHANGELOG, and Postman, or the item's Log says why a
 | ID | Decision | Source |
 |---|---|---|
 | D1 | ~~**Structured values use the latest version only.**~~ Superseded by D10. Hashes, lists, sets, sorted sets, streams, JSON, the probabilistic types, time series, and vector sets keep no history in a versioned container: every command acts on the current value, and an overwrite or delete of a structured value retains no copy of its content. Only string objects get noncurrent versions. | Maintainer, 2026-12-11 |
-| D2 | **Every delete path leaves a delete marker** in a versioned container: S3 `DeleteObject` and `DeleteObjects` without a version ID, REST `DELETE`, RESP `DEL`, `UNLINK`, `GETDEL`, the source of `RENAME` and `MOVE`, TTL expiry, `FLUSHDB`, `FLUSHALL`, and WebSocket and MCP deletes. Deleting a structured value also leaves a marker (D1: its content is not kept). | Maintainer, 2026-12-11 |
+| D2 | **Every delete path leaves a delete marker** in a versioned container: S3 `DeleteObject` and `DeleteObjects` without a version ID, REST `DELETE`, RESP `DEL`, `UNLINK`, `GETDEL`, the source of `RENAME` and `MOVE`, TTL expiry, `FLUSHDB`, `FLUSHALL`, and WebSocket and MCP deletes. Deleting a structured value also leaves a marker, and the value is kept behind it as a noncurrent version (D10; ~~D1: its content is not kept~~). | Maintainer, 2026-12-11 |
 | D3 | **Permanent deletion is its own permission in Warden.** Deleting a specific version or delete marker needs the new resource type `ObjectVersion` with `Delete` (`ObjectVersion:Delete`). Reading and listing versions need `Object:Read`. Changing a container's versioning, retention, or lifecycle configuration needs `Container:Update`. The built-in administrator roles get `ObjectVersion:Delete`; other built-in roles do not. | Maintainer, 2026-12-11 |
 | D4 | **Retention, two ways.** Per-container settings (`NoncurrentVersionExpirationDays`, `NewerNoncurrentVersions`, `ExpiredObjectDeleteMarkerCleanup`) on REST, WebSockets, MCP, and both dashboards, and the S3 `Put/Get/DeleteBucketLifecycleConfiguration` subset that expresses exactly those rules (`NoncurrentVersionExpiration` with `NoncurrentDays` and `NewerNoncurrentVersions`, `Expiration` with `ExpiredObjectDeleteMarker`, and the existing multipart expiry as `AbortIncompleteMultipartUpload`). Any other lifecycle rule is `501 NotImplemented`. Both views edit the same stored settings. | Maintainer, 2026-12-11 |
 | D5 | **Amazon S3 state machine.** A container is `Unversioned` (the default), `Enabled`, or `Suspended`. Once enabled, a container can be suspended but never returned to `Unversioned`. Objects written while unversioned or suspended have version ID `null`. | Amazon S3 |
@@ -85,7 +85,8 @@ analytics, tests, docs, the CHANGELOG, and Postman, or the item's Log says why a
 
 ## Model
 
-**States.** `ExtentStateEnum` gains `Noncurrent` (a superseded string version, readable only by version ID) and
+**States.** `ExtentStateEnum` gains `Noncurrent` (a superseded version, string or structured (D10), readable only by
+version ID) and
 `DeleteMarker` (a marker row: no file, zero size). The partial unique index "one `Active` extent per key" stays: the
 current version of a key is its `Active` row if any. A key's *latest* version (`IsLatest` in `ListObjectVersions`) is
 its newest row among `Active`, `Noncurrent`, and `DeleteMarker` by version sequence; when the latest is a marker, the
@@ -93,14 +94,18 @@ key has no `Active` row.
 
 **Writes in an `Enabled` container.** A new string version is committed `Active` with a new version ID, and the previous
 `Active` row (if any) becomes `Noncurrent` in the same transaction instead of `Deleting`. A structured value written over
-a string makes the string `Noncurrent`. A structured value replaced or deleted is not retained (D1).
+a string makes the string `Noncurrent`. A structured value replaced or deleted is kept as `Noncurrent` (D10;
+~~not retained, D1~~), and every command that changes a structured value's content keeps a copy of the value as it
+was as a new `Noncurrent` version (one per command; none for a command that does not bump the key's `Version`
+counter, nor for TTL, consumer-group, tag, label, or metadata bookkeeping). See Phase 4.
 
 **Writes in a `Suspended` container.** The new version has version ID `null`. An existing `null` version of the key
 (`Active`, `Noncurrent`, or marker) is reclaimed as an overwrite is today; any other `Active` version becomes
 `Noncurrent`.
 
 **Deletes without a version ID** (every path, D2). `Enabled`: a `DeleteMarker` row with a new version ID; the `Active`
-row becomes `Noncurrent` (strings) or is reclaimed (structured values). `Suspended`: the same with version ID `null`,
+row becomes `Noncurrent`, string or structured (D10; ~~structured values reclaimed, D1~~). A command that empties a
+collection keeps the value as it was before the command, then a marker. `Suspended`: the same with version ID `null`,
 replacing any existing `null` version. `Unversioned`: unchanged from today.
 
 **Deletes with a version ID.** Permanently removes that version or marker: its row becomes `Deleting` (or `Retained`)
@@ -1011,28 +1016,114 @@ Log:
 
 ### V24. Memory engine
 
-Status: Not started
+Status: Done
 
-- [ ] V24.1 `RetireOrRemove` keeps structured entries; `PrepareChange` clones (`CloneForVersion`, all types) and
+- [x] V24.1 `RetireOrRemove` keeps structured entries; `PrepareChange` clones (`CloneForVersion`, all types) and
       registers the pre-image; `Settle` assigns the new version ID; emptied values keep the pre-image plus a marker.
-- [ ] V24.2 Every content-changing operation prepares; promotion re-registers field expiry, search, and the key index.
+- [x] V24.2 Every content-changing operation prepares; promotion re-registers field expiry, search, and the key index.
+
+Log:
+
+- Done. Model: `MemoryStore.PreparePreImage` (called through `MemoryEngineCore.PrepareChange` under the key's stripe, before
+  the first change) clones the value with `MemoryValueCloner.CloneForVersion` (every type: sketches via `CopySketch`, vector
+  sets rebuilt from their envelope, time series with rules and source key) into a detached `MemoryEntry` held on
+  `MemoryEntry.PreImage`, with a copy of the metadata under a new extent ID and storage location, and charges it through
+  `ReserveBytes` (so `noeviction` refuses the command with OOM before anything changed). ~~A flag on `MemoryEntry`~~ The
+  pre-image records the entry's `Version` when taken: it is reused while the version is unchanged (one clone per command,
+  and per key within `MULTI` commands) and released when stale. `ApplyEntryDelta(entry, reserved, versioned)` (every
+  `Settle` and `SwapValue`) calls `RetainPreImage`: the clone becomes the key's newest `MemoryVersion` (state Noncurrent,
+  the prior version ID and sequence, `NoncurrentSinceUtc`), queued for eviction, and the live entry gets a new version ID
+  (null when suspended, dropping older null versions) and sequence. `SettleBookkeeping` and store field and member expiry
+  pass `versioned: false` and release the pre-image. `DiscardChange` releases it on no-change paths; removal and retirement
+  release it too.
+- Rules as in the design: no version for SADD/ZADD of existing members, HDEL/SREM/ZREM/LREM/XDEL/XTRIM/VREM that remove
+  nothing, LINSERT with a missing pivot, reads. HSET of an unchanged value, HINCRBY, ZINCRBY (also by 0), and VADD make one.
+  Bookkeeping (no version): HEXPIRE family, HPERSIST, HGETEX TTL changes, SEXPIRE family, SPERSIST, SADDEX TTL-only,
+  EXPIRE/PERSIST, XGROUP *, XREADGROUP, XACK, XNACK, XCLAIM, XAUTOCLAIM, XACKDEL that only acknowledges, sketch allocation
+  changes a command does not report as a write. An expiry time already in the past that removes fields or members is
+  treated as bookkeeping. Time series: write commands open series through a write keyspace that prepares each existing
+  series it opens (compaction destinations included); `Complete` keeps a version for each saved series and releases the
+  rest; a series created in the command settles as bookkeeping.
+- Whole-value paths: `RetireOrRemove` keeps any value except a collection a command emptied (hash, list, set, sorted set,
+  vector set with no members) and a suspended null version; so DEL/UNLINK, replace (`Replace`, `ValueReplace`, RESTORE,
+  COPY REPLACE, SORT STORE, *STORE), FLUSHDB, and expiry keep the value as noncurrent. An emptied value: the pre-image is
+  retained by the settle, then the empty entry is removed and a marker added. `RetireEntry` also leaves the time series
+  label index. RENAME/MOVE in a versioned container copy with `CloneForVersion` (sketches and vector sets work; M5 cost)
+  and keep the source under a marker. COPY still refuses sketches and vector sets.
+- Promotion (`PromoteNewestVersion`) re-registers key expiry, field and member expiries, the time series label index, and
+  search; the promoted value is an ordinary mutable entry.
+- M7 (Memory): structured values in Memory mode carry no stored metadata object (no payload record at their location); the
+  clone copies the metadata flags, labels, tags, and content type, and gets its own storage location so reclaiming a
+  dropped clone's tombstone never touches the live key's location.
+- Accounting: a clone is entry bytes of its type and container accounted bytes from prepare; `NoncurrentVersionCount` and
+  `NoncurrentBytes` include it; eviction (D8) drops clones oldest first through the existing version queue; retention
+  and permanent deletes drop them as any noncurrent version.
+- `MemoryStore.StrictVersionChecks` (process-wide test hook): a versioned content settle that changes the value's bytes
+  without a pre-image throws, except for an entry the command created. The new suite runs with it on.
+- Contract for V25: a structured noncurrent version is a `MemoryVersion` in `MemoryContainer.SnapshotVersions(key)` /
+  `MemoryStore.GetVersionById(extentId)`; `version.Entry.Value` is the cloned `MemoryValue` (never mutated after retain);
+  read it under the key's stripe and build the envelope with `MemoryValueOperations.ToEnvelope(version.Entry.Value)`
+  (then `ValueEnvelopePager.Page` as `ValueReadAsync` does). Metadata: `version.Metadata` (also `version.Entry.ToExtent()`,
+  State Noncurrent): VersionId, VersionSequence, ValueType, SizeBytes/MemberBytes, Labels, Tags, ContentType, ExpiresUtc,
+  CreatedUtc, LastUpdateUtc, NoncurrentSinceUtc, HasMetadataObject (false in practice). Restore: clone again with
+  `CloneForVersion` and `Replace`.
+- Tests: `VersioningStructuredMemorySuite` (15 cases, Memory only, StrictVersionChecks on). The Memory run of
+  `VersioningSuite.StructuredLatestOnly` asserts D1 and fails by design until V23 replaces it.
 
 ### V25. Reads, restore, protocols, backups
 
-Status: Not started
+Status: In progress (implemented; Memory cases pass with V24; the Durable noncurrent cases need V23)
 
-- [ ] V25.1 `IValueEngine.ValueReadVersionAsync` and `ValueRestoreVersionAsync` on both engines; `DataTypeService` and
+- [x] V25.1 `IValueEngine.ValueReadVersionAsync` and `ValueRestoreVersionAsync` on both engines; `DataTypeService` and
       `ObjectWriteService.RestoreVersionAsync` accept structured versions.
-- [ ] V25.2 S3, REST, WebSockets, and MCP return a structured version's envelope by version ID (GET, HEAD, CopyObject
+- [x] V25.2 S3, REST, WebSockets, and MCP return a structured version's envelope by version ID (GET, HEAD, CopyObject
       source, restore).
-- [ ] V25.3 Backups with `IncludeVersions` capture noncurrent structured versions and restore them with their version IDs.
+- [x] V25.3 Backups with `IncludeVersions` capture noncurrent structured versions and restore them with their version IDs.
+
+Log:
+
+- V25.1: new `ValueVersionReadRequest`, `ValueRestoreVersionRequest`, `ValueRestoreVersionResult`; `ValueReadResult` gains `VersionId` and `IsDeleteMarker`. Durable: `PostgresqlStructuredVersionReads.FindVersionAsync` resolves `(container, key, version_id)` among Active, Noncurrent, and DeleteMarker rows under the key lock (an Active row goes through `GetAsync`, so expiry and lazy member expiry apply), then the existing `ReadEnvelopeAsync` plus `ValueEnvelopePager` (a noncurrent extent has its own member rows, so it reads like a current one). Durable restore: `CreateAsync` (retires the current value by the versioning rules) with the version's labels and tags and no expiry, then `CopyMembersAsync` copies the rows in the same transaction (hash fields and set members expired at the command clock are left out); time series and vector sets go through their envelope instead (`InsertEnvelopeAsync`), a series' rules pruned to destinations that still exist. Not yet reusing V23's per-type copy; switch to it after the merge if it exposes one. Memory: the live entry or the key's `MemoryVersion` chain by ID, enveloped by `ToEnvelope`; restore clones (`MemoryValueCloner.Clone`; sketches and vector sets by an envelope round trip, since `Clone` refuses them) and `Replace`s under the stripe; a time series restores through `MemoryTimeSeriesOperations.ReplaceAsync`. `DataTypeService.ReadValueVersionAsync` (NoTouch) and `RestoreValueVersionAsync`; `ObjectWriteService.ValueEngine` (set by the server) restores structured versions; the metadata object is not carried (structured writes do not store one today). `ObjectDeleteService` sets `ValueType` on the promoted `Written` event.
+- V25.2: `ObjectVersions.ReadStructuredAsync` resolves the version's metadata first (404 NoSuchVersion, 405 for a marker) and, for a structured version, reads the envelope through the engine without opening a payload handle; REST GET and HEAD, WebSocket `ObjectRead`, and MCP `pepperx_object_read` use it and return the same body, MD5 ETag, content type, member count, and paging as a current read. S3 GetObject and HeadObject read the named version (`ReadStructuredVersionAsync`). S3 CopyObject from a structured version: onto its own key it restores (`ObjectWriteService.RestoreVersionAsync`, REPLACE expiry applied after); onto another key the whole envelope (no render limit), labels, and tags are written as a structured write; the current version to another key keeps the engine `COPY` path. The D1 comments that made a structured version the current value are gone; no 400, 405, or 501 refused structured versions apart from the removed `ArgumentException` in `RestoreVersionAsync`.
+- V25.3: `StructuredSnapshotWriter.BuildSnapshotHeader` records `VersionId` (omitted for `null`, so unversioned files are unchanged). With `IncludeVersions`, `CountLiveStructured` and `LiveStructuredPageWhere` include Noncurrent structured rows (`@versions`); each gets a snapshot file of its own read from its member rows, which `RecordSnapshotAsync` settles as Retained for the backup (a noncurrent source is never current). `RestoreCoreAsync` (replacing) is versioning-aware: in a versioned target it calls `PostgresqlVersioning.RetireAsync` (writing) instead of tombstoning and keeps a valid `VersionId` the caller set (`BackupService.RestoreStructuredAsync` sets it in an enabled target unless the key already has the ID, as for strings), so a history replays in version order. Memory mode has no backups (V5), so there is nothing to change there. Rehydrate: noncurrent structured versions are not rebuilt (documented in `RehydrationService` comments); a versioned key's row-less structured snapshots are weighed together and only the newest (highest change counter) is rebuilt, and only when the key has no current row; the others are reported and kept. Noncurrent structured rows are skipped by the orphan pass (not counted, not re-snapshotted).
+- Tests: `VersioningStructuredReadSuite` (Durable and Memory). Pass now: CurrentVersionReads, NullVersionStructured, MarkerAndUnknown, RestoreCurrentVersion, S3CopyCurrentVersion. Need V23/V24 (fail with 404 NoSuchVersion before them): NoncurrentReads, NoncurrentTypes, NoncurrentRestore, S3CopyNoncurrentVersion, BackupRoundTrip (Durable only). Regression run (Versioning, Backup, Rehydration, ExpiryRehydration, DurableSnapshot, S3Versioning, VersioningProtocol, StructuredValueRest, StructuredValueProtocol, S3Protocol, WebsocketProtocol, McpProtocol; Memory targets included): 443 passed, 0 failed, 2 skipped.
+- After merging V24 (f6be8ce3): Memory restore clones with `MemoryValueCloner.CloneForVersion` (the envelope workaround for sketches and vector sets is gone); the suite's Memory cases run with `MemoryStore.StrictVersionChecks` on. VersioningStructuredReadMemory: 9 passed, 1 skipped (backups). With VersioningStructuredMemory, VersioningProtocol, S3Versioning, StructuredValueRest, StructuredValueProtocol, WebsocketProtocol, and McpProtocol on Memory: every Memory case passes; the only failures are the five Durable noncurrent cases of VersioningStructuredRead, which wait on V23.
+- Fix (after merging V26): a whole structured value write in an Enabled container answered VersionId `"null"` (x-pepperx-version-id / x-amz-version-id) while the listing showed the real ID. `ValueReplaceResult` now carries `VersionId` (Memory replace and time series replace; the Durable replace sets it from the new extent), `ObjectWriteService.WriteStructuredAsync` returns it, and S3 PutObject uses it in place of a metadata re-read; REST, WebSockets, and MCP return it unchanged. New case WriteReportsVersionId (REST, S3, WebSockets, MCP, and the null version unversioned): passes on Memory; on Durable every reported ID is right and only the final listing check waits on V23. VersioningProtocol, StructuredValueProtocol, S3Protocol, VersioningStructuredRead (Durable and Memory): 200 passed, 6 failed (the V23-marked Durable cases), 2 skipped.
 
 ### V26. Surfaces
 
-Status: Not started
+Status: Done
 
-- [ ] V26.1 `docs/VERSIONING.md`, `RESP_API.md`, `DATA_TYPES.md`, `MEMORY_MODE.md`, `BACKUPS.md`; CHANGELOG `[0.3.0]`.
-- [ ] V26.2 Dashboards show a structured version's envelope; SDK versioning tests and Postman cover a structured version.
+- [x] V26.1 `docs/VERSIONING.md`, `RESP_API.md`, `DATA_TYPES.md`, `MEMORY_MODE.md`, `BACKUPS.md`; CHANGELOG `[0.3.0]`.
+- [x] V26.2 Dashboards show a structured version's envelope; SDK versioning tests and Postman cover a structured version.
+
+Log:
+
+- V26.1: `VERSIONING.md` "Structured values keep no history" became "Structured values keep every version"
+  (`#structured-values-keep-every-version`; every link updated): one version per changing command and per command in
+  `MULTI`, the `WATCH` counter rule with its examples, replace and every delete path, the emptied collection, the
+  bookkeeping that makes no version, consumer groups and rules in a version, rules that never fire and no search
+  indexing, reads by version ID on every protocol, and the cost (O(value size) per command, O(n) `RENAME`/`MOVE`,
+  vector-set clones in Memory). The model table, delete and RESP sections (the counter warning now covers structured
+  keys), Memory accounting and `noeviction` OOM, backups and rehydrate (only the newest row-less snapshot of a key
+  with no current row is rebuilt), dashboards, and limits follow. `RESP_API.md`, `DATA_TYPES.md`, `MEMORY_MODE.md`,
+  `BACKUPS.md`, `REST_API.md`, `S3_API.md` (including CopyObject from a structured version), `WEBSOCKETS_API.md`,
+  `MCP_API.md`, `OPERATIONS.md`, `README.md`, and the three SDK READMEs updated; the REST object GET OpenAPI
+  description and an `ObjectDeleteService` comment too. The Durable engine's metadata-object choice (M7) is not
+  described. The D1 comments in `src/PepperX.Core/Database/Postgresql/` are left to V23. CHANGELOG `[0.3.0]`: the
+  versioning bullet, backups bullet, summary, dashboards, SDKs, and Postman bullets revised; no new version.
+- V26.2: both dashboards' `Versioning.jsx` offer View for a structured version (reads it by version ID through
+  `readObject` and shows the pretty-printed envelope, with Download envelope) and label its download "Download
+  envelope"; `view`, `viewTitle`, `viewHint` in six languages in both dashboards; lint, tests (node 307, Warden 472),
+  build, and `i18n:check` pass. SDKs: a live case in C# (`SdkVersioningLive.StructuredVersion`), JS, and Python writes
+  a hash twice, takes the older version from the listing, and reads its envelope by ID; the Python `read_object`
+  result now fills `value_type`, `version`, and `member_count` from the headers. Unit runs: C# 72 passed, 59 skipped
+  (no node); JS 171 passed; Python 206 passed. Live against a Memory node built from this branch
+  (127.0.0.1:18100): C# 126 passed, 5 skipped; JS versioning live 4 passed; Python versioning 23 passed. Postman: REST
+  > Versioning gains four requests and S3 > Versioning six (338 requests); Newman passes both folders on that node.
+- Found, not fixed (for V27): a structured write in an `Enabled` container answers `VersionId: "null"` and
+  `x-pepperx-version-id: null` (REST envelope `PUT`, so likely every protocol), although the version listing shows a
+  real version ID: `ObjectWriteService.WriteStructuredAsync` builds the response from `ValueReplaceResult`, which
+  carries no version ID. The SDK tests and Postman take the IDs from the listing for that reason.
 
 ### V27. Integration and release
 

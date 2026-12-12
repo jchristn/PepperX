@@ -29,6 +29,12 @@ namespace PepperX.Core.DataTypes.Engine
         public long Version { get; set; }
 
         /// <summary>
+        /// Version ID of the new value (a generated ID in an enabled container, <c>null</c> otherwise), or null when
+        /// deleted.
+        /// </summary>
+        public string? VersionId { get; set; }
+
+        /// <summary>
         /// Members stored.
         /// </summary>
         public long MemberCount { get; set; }

@@ -60,6 +60,8 @@ namespace PepperX.Core.Memory.Engine
                     return first;
                 }
 
+                // The graph changes in place: in a versioned container it is cloned first (D10, V24).
+                _Core.PrepareChange(container, entry);
                 long reserved = _Core.Reserve(GrowthEstimate(value.Graph, request.Element.Length, request.Attributes));
                 BooleanResult result;
                 try
@@ -103,6 +105,7 @@ namespace PepperX.Core.Memory.Engine
                 MemoryVectorSetValue? value = _Core.Lookup<MemoryVectorSetValue>(held.Container, request.Key, out entry);
                 if (value == null || entry == null || value.Graph == null) return new BooleanResult { Value = false };
 
+                _Core.PrepareChange(held.Container, entry);
                 BooleanResult result;
                 value.Access.EnterWriteLock();
                 try
@@ -114,6 +117,8 @@ namespace PepperX.Core.Memory.Engine
                 {
                     value.Access.ExitWriteLock();
                 }
+
+                if (!result.Value) _Core.DiscardChange(held.Container, entry);
 
                 if (result.Value)
                 {
@@ -143,6 +148,7 @@ namespace PepperX.Core.Memory.Engine
                 MemoryVectorSetValue? value = _Core.Lookup<MemoryVectorSetValue>(held.Container, request.Key, out entry);
                 if (value == null || entry == null || value.Graph == null) return new BooleanResult { Value = false };
 
+                _Core.PrepareChange(held.Container, entry);
                 long reserved = _Core.Reserve(request.Attributes.Length);
                 BooleanResult result;
                 value.Access.EnterWriteLock();
@@ -156,6 +162,7 @@ namespace PepperX.Core.Memory.Engine
                 }
 
                 MemoryContainer container = held.Container!;
+                if (!result.Value) _Core.DiscardChange(container, entry);
                 _Core.Settle(container, entry, reserved);
                 if (result.Value)
                 {

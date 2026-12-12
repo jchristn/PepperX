@@ -403,6 +403,8 @@ namespace PepperX.Server
             // The command interface and structured values on the object protocols (D12, D13) share one service
             // over the mode's engine.
             DataTypeService? dataTypeService = _DataTypes != null ? new DataTypeService(_DataTypes, _Db, containers, writes, _Settings) : null;
+            // Restoring a structured version (D10, V25) goes through the engine.
+            writes.ValueEngine = _DataTypes;
 
             if (_Settings.Rest.Enabled) StartRest(containers, writes, reads, deletes, expiry, search, statistics, rehydration, multipart, dataTypeService);
 

@@ -320,7 +320,9 @@ markers alongside its current objects. Backups handle them this way:
 
 - **What is captured.** By default, current objects only, exactly as for an unversioned container.
   With `"IncludeVersions": true` the backup also references every noncurrent version's extent and
-  records every delete marker, with its version ID and its place in the key's history. No bytes are
+  records every delete marker, with its version ID and its place in the key's history. A noncurrent
+  structured value (a hash, a list, and so on: these keep every version too) gets a snapshot file of its
+  own, recording its version ID, which the backup keeps. No bytes are
   copied in either case. The dashboard's backup dialog calls this "Include all versions".
 
   ```bash
@@ -335,14 +337,18 @@ markers alongside its current objects. Backups handle them this way:
   the key held before the restore becomes noncurrent, so a restore can itself be undone.
 - **Restoring a backup taken with versions** into an empty container (a new `TargetContainer`, or with
   `ClearTarget`) recreates each key's versions and delete markers in their original order, with their
-  version IDs.
+  version IDs, noncurrent structured versions included.
 - **References.** A backup that references a noncurrent version keeps its file when the version is
   later deleted by ID or by version retention: the extent becomes `Retained`, as for any other extent
   a backup needs.
 - **Rehydrate.** Each extent file's header records its version ID, so `rehydrate --mode Rebuild`
   brings back noncurrent versions from their files, ordered by version sequence. Delete markers have no
   file and cannot be rebuilt that way; `rehydrate --from-backup` with a backup taken with
-  `IncludeVersions` restores them.
+  `IncludeVersions` restores them. Noncurrent structured versions live in the database, not in files of
+  their own, so a rebuild does not recover them either: for a key with no current version left, the
+  newest structured snapshot file found for it is rebuilt as the current value, and the key's other
+  noncurrent structured versions are lost, as delete markers are. Take backups with `IncludeVersions`
+  to protect structured history.
 
 ---
 

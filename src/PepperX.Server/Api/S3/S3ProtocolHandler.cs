@@ -778,16 +778,16 @@ namespace PepperX.Server.Api.S3
                     // D12: PutObject with the envelope content type creates or replaces a structured value. Its ETag
                     // is the MD5 of the bytes the client sent (what SDKs check against their own MD5), hashed as the
                     // write reads them.
+                    ObjectWriteResponse structured;
                     using (MD5 md5 = MD5.Create())
                     using (CryptoStream hashing = new CryptoStream(payload, md5, CryptoStreamMode.Read, true))
                     {
-                        await _DataTypes.WriteValueAsync(ctx.Request.Bucket, ctx.Request.Key, hashing, null, tags, null, false, expiry, CommandSourceEnum.S3, ctx.Http.Token).ConfigureAwait(false);
+                        structured = await _DataTypes.WriteValueAsync(ctx.Request.Bucket, ctx.Request.Key, hashing, null, tags, null, false, expiry, CommandSourceEnum.S3, ctx.Http.Token).ConfigureAwait(false);
                         if (hashing.HasFlushedFinalBlock && md5.Hash != null) AddEtagHeader(ctx, Convert.ToHexString(md5.Hash).ToLowerInvariant());
                     }
 
-                    // The structured write reports no version ID; the value's current version carries it.
-                    PepperX.Core.Models.ObjectMetadata? stored = await _Reads.ReadMetadataAsync(ctx.Request.Bucket, ctx.Request.Key, ctx.Http.Token).ConfigureAwait(false);
-                    S3VersioningHandler.AddVersionHeader(ctx, stored?.VersionId, false);
+                    // The structured write reports the version it created (an empty envelope deletes the key instead).
+                    if (!structured.Deleted) S3VersioningHandler.AddVersionHeader(ctx, structured.VersionId, false);
                     return;
                 }
                 ObjectWriteResponse written = await _Writes.WriteAsync(ctx.Request.Bucket, ctx.Request.Key, payload, ctx.Request.ContentType, null, tags, null, false, ctx.Http.Token, null, expiry).ConfigureAwait(false);
@@ -902,8 +902,8 @@ namespace PepperX.Server.Api.S3
 
             if (meta.ValueType != ValueTypeEnum.String)
             {
-                // Structured values keep no history (D1): a structured version is the current value.
-                StructuredValueRead value = await ReadStructuredAsync(ctx).ConfigureAwait(false);
+                // A structured version (D10, V25): its envelope, exactly as a read of the current value returns it.
+                StructuredValueRead value = await ReadStructuredVersionAsync(ctx, bucket, key, versionId).ConfigureAwait(false);
                 return EnvelopeObject(ctx, value, rangeStart, ranged ? ctx.Request.RangeEnd : null, suffix);
             }
             AddValueTypeHeader(ctx, ValueTypeEnum.String);
@@ -985,8 +985,11 @@ namespace PepperX.Server.Api.S3
                 AddValueTypeHeader(ctx, meta.ValueType);
                 if (meta.ValueType != ValueTypeEnum.String)
                 {
-                    // HeadObject reports the same length and ETag GetObject returns: those of the JSON envelope.
-                    StructuredValueRead value = await ReadStructuredAsync(ctx).ConfigureAwait(false);
+                    // HeadObject reports the same length and ETag GetObject returns: those of the JSON envelope (of the
+                    // named version, D10).
+                    StructuredValueRead value = versionId != null
+                        ? await ReadStructuredVersionAsync(ctx, ctx.Request.Bucket, ctx.Request.Key, versionId).ConfigureAwait(false)
+                        : await ReadStructuredAsync(ctx).ConfigureAwait(false);
                     S3ServerLibrary.S3Objects.ObjectMetadata head = new S3ServerLibrary.S3Objects.ObjectMetadata(meta.Key, meta.CreatedUtc, "\"" + value.Md5 + "\"", value.Body!.LongLength, _Owner);
                     head.ContentType = PepperX.Core.Constants.ValueEnvelopeContentType;
                     return head;
@@ -1170,9 +1173,14 @@ namespace PepperX.Server.Api.S3
                 if (source == null) throw new S3Exception(new Error(ErrorCode.NoSuchKey, sourceKey));
                 S3VersioningHandler.AddCopySourceVersionHeader(ctx, source.VersionId, versionId != null);
 
-                // Structured values keep no history (D1): a structured version is the current value.
+                // A structured source: the current value is copied by the engine; a named version (D10, V25) is restored
+                // onto its own key or copied through its envelope.
                 if (source.ValueType != ValueTypeEnum.String)
+                {
+                    if (versionId != null && !(source.IsLatest && !self))
+                        return await CopyStructuredVersionAsync(ctx, sourceBucket, sourceKey, versionId, source, self, replacedExpiry, replaceTags).ConfigureAwait(false);
                     return await CopyStructuredAsync(ctx, sourceBucket, sourceKey, source, self, replacedExpiry, replaceTags).ConfigureAwait(false);
+                }
 
                 if (!CopySourceConditionsPass(ctx, ResolveEtag(source.Etag, source.Md5, source.Sha256), source.CreatedUtc))
                     throw new S3Exception(new Error(ErrorCode.PreconditionFailed, sourceKey));
@@ -1288,6 +1296,85 @@ namespace PepperX.Server.Api.S3
             PepperX.Core.Models.ObjectMetadata? stored = await _Reads.ReadMetadataAsync(bucket, key, ctx.Http.Token).ConfigureAwait(false);
             S3VersioningHandler.AddVersionHeader(ctx, stored?.VersionId, false);
             return await CopyResultAsync(ctx, result.Md5 ?? String.Empty).ConfigureAwait(false);
+        }
+
+        /// <summary>
+        /// CopyObject from a named version of a structured value (D10, V25). Onto its own key it is a restore: the
+        /// version becomes the key's new current version (the request's expiry applies with REPLACE). Onto another key
+        /// the version's whole envelope, labels, and tags are written there as a structured write.
+        /// </summary>
+        private async Task<CopyObjectResult> CopyStructuredVersionAsync(S3Context ctx, string sourceBucket, string sourceKey, string versionId, PepperX.Core.Models.ObjectMetadata source, bool self, PepperX.Core.Models.ObjectExpiry? replacedExpiry, bool replaceTags)
+        {
+            if (_DataTypes == null) throw new PepperXException(ApiErrorEnum.NotImplemented, 501, "Structured values are not available on this node.");
+
+            // A structured value has no S3 tag rewrite path, so its copy cannot be given new tags.
+            if (replaceTags) throw new S3Exception(new Error(ErrorCode.NotImplemented, ctx.Request.Key));
+
+            // The whole version (no render limit): its ETag for the copy conditions, and its body for a copy elsewhere.
+            StructuredValueRead? whole = await _DataTypes.ReadValueVersionAsync(sourceBucket, sourceKey, versionId, 0, null, CommandSourceEnum.S3, ctx.Http.Token, Int32.MaxValue).ConfigureAwait(false);
+            if (whole == null || whole.Body == null) throw new S3Exception(new Error(ErrorCode.NoSuchVersion, S3KeyRules.XmlSafe(sourceKey), versionId));
+            StructuredValueRead? rendered = await _DataTypes.ReadValueVersionAsync(sourceBucket, sourceKey, versionId, 0, null, CommandSourceEnum.S3, ctx.Http.Token).ConfigureAwait(false);
+            string sourceEtag = rendered?.Md5 ?? whole.Md5 ?? String.Empty;
+            if (!CopySourceConditionsPass(ctx, sourceEtag, source.CreatedUtc))
+                throw new S3Exception(new Error(ErrorCode.PreconditionFailed, sourceKey));
+
+            string bucket = ctx.Request.Bucket;
+            string key = ctx.Request.Key;
+            _Writes.ValidateWriteKey(key);
+
+            if (self)
+            {
+                await _Writes.RestoreVersionAsync(bucket, key, versionId, ctx.Http.Token).ConfigureAwait(false);
+                if (replacedExpiry != null) await ApplyStructuredExpiryAsync(bucket, key, replacedExpiry, ctx.Http.Token).ConfigureAwait(false);
+            }
+            else
+            {
+                // COPY keeps no expiry for a version (a restored version never expires); REPLACE takes the request's.
+                using (MemoryStream body = new MemoryStream(whole.Body, false))
+                {
+                    ObjectWriteResponse written = await _DataTypes.WriteValueAsync(bucket, key, body, new List<string>(source.Labels), new Dictionary<string, string>(source.Tags), null, false,
+                        replacedExpiry ?? PepperX.Core.Models.ObjectExpiry.Never, CommandSourceEnum.S3, ctx.Http.Token).ConfigureAwait(false);
+                    if (written.Deleted) throw new S3Exception(new Error(ErrorCode.NoSuchVersion, S3KeyRules.XmlSafe(sourceKey), versionId));
+                }
+            }
+
+            StructuredValueRead? result = await _DataTypes.ReadValueAsync(bucket, key, 0, null, CommandSourceEnum.S3, ctx.Http.Token).ConfigureAwait(false);
+            if (result == null) throw new S3Exception(new Error(ErrorCode.NoSuchKey, sourceKey));
+            PepperX.Core.Models.ObjectMetadata? stored = await _Reads.ReadMetadataAsync(bucket, key, ctx.Http.Token).ConfigureAwait(false);
+            S3VersioningHandler.AddVersionHeader(ctx, stored?.VersionId, false);
+            return await CopyResultAsync(ctx, result.Md5 ?? String.Empty).ConfigureAwait(false);
+        }
+
+        /// <summary>
+        /// Set or clear a structured value's expiry from a CopyObject REPLACE request.
+        /// </summary>
+        private async Task ApplyStructuredExpiryAsync(string bucket, string key, PepperX.Core.Models.ObjectExpiry expiry, CancellationToken token)
+        {
+            DateTime? expiresUtc = null;
+            Container? destination = await _Db.Containers.ReadByNameAsync(bucket, token).ConfigureAwait(false);
+            if (destination == null) throw new PepperX.Core.Exceptions.ContainerNotFoundException(bucket);
+            if (expiry.Mode == ExpiryModeEnum.At)
+            {
+                if (!expiry.ExpiresUtc.HasValue || expiry.ExpiresUtc.Value <= DateTime.UtcNow) throw new ArgumentException("The expiry must be in the future.");
+                expiresUtc = expiry.ExpiresUtc.Value;
+            }
+            else if (expiry.Mode == ExpiryModeEnum.Default && destination.DefaultTtlSeconds.HasValue)
+            {
+                expiresUtc = PepperX.Core.Models.ObjectExpiry.AddSeconds(DateTime.UtcNow, destination.DefaultTtlSeconds.Value);
+            }
+
+            CommandRequest command = new CommandRequest { Key = key };
+            if (expiresUtc.HasValue)
+            {
+                command.Command = "PEXPIREAT";
+                command.Arguments = new List<object?> { new DateTimeOffset(DateTime.SpecifyKind(expiresUtc.Value, DateTimeKind.Utc)).ToUnixTimeMilliseconds() };
+            }
+            else
+            {
+                command.Command = "PERSIST";
+                command.Arguments = new List<object?>();
+            }
+            await _DataTypes!.ExecuteAsync(bucket, command, CommandSourceEnum.S3, token).ConfigureAwait(false);
         }
 
         private async Task<CopyObjectResult> CopyResultAsync(S3Context ctx, string etag)
@@ -1649,6 +1736,14 @@ namespace PepperX.Server.Api.S3
             StructuredValueRead? value = await _DataTypes.ReadValueAsync(ctx.Request.Bucket, ctx.Request.Key, 0, null, CommandSourceEnum.S3, ctx.Http.Token).ConfigureAwait(false);
             if (value == null) throw new PepperX.Core.Exceptions.ObjectNotFoundException(ctx.Request.Bucket, ctx.Request.Key);
             if (value.Body == null) throw new PepperXException(ApiErrorEnum.Conflict, 409, "The value changed type during the read; retry.");
+            return value;
+        }
+
+        private async Task<StructuredValueRead> ReadStructuredVersionAsync(S3Context ctx, string bucket, string key, string versionId)
+        {
+            if (_DataTypes == null) throw new PepperXException(ApiErrorEnum.NotImplemented, 501, "Structured values are not available on this node.");
+            StructuredValueRead? value = await _DataTypes.ReadValueVersionAsync(bucket, key, versionId, 0, null, CommandSourceEnum.S3, ctx.Http.Token).ConfigureAwait(false);
+            if (value == null || value.Body == null) throw new S3Exception(new Error(ErrorCode.NoSuchVersion, S3KeyRules.XmlSafe(key), versionId));
             return value;
         }
 

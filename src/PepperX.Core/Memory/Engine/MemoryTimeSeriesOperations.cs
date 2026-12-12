@@ -44,48 +44,48 @@ namespace PepperX.Core.Memory.Engine
 
         internal Task<OkResult> CreateAsync(DataTypeContext context, TimeSeriesCreateRequest request, CancellationToken token)
         {
-            return RunKeysAsync(context, request.GetKeys(), true, 0, ks => TimeSeriesOperations.CreateAsync(ks, request, token), token);
+            return RunKeysAsync(context, true, request.GetKeys(), true, 0, ks => TimeSeriesOperations.CreateAsync(ks, request, token), token);
         }
 
         internal Task<OkResult> AlterAsync(DataTypeContext context, TimeSeriesCreateRequest request, CancellationToken token)
         {
-            return RunKeysAsync(context, request.GetKeys(), false, 0, ks => TimeSeriesOperations.AlterAsync(ks, request, token), token);
+            return RunKeysAsync(context, true, request.GetKeys(), false, 0, ks => TimeSeriesOperations.AlterAsync(ks, request, token), token);
         }
 
         internal Task<TimeSeriesTimestampResult> AddAsync(DataTypeContext context, TimeSeriesAddRequest request, CancellationToken token)
         {
-            return RunKeysAsync(context, request.GetKeys(), true, _SampleReserveBytes, ks => TimeSeriesOperations.AddAsync(ks, request, token), token);
+            return RunKeysAsync(context, true, request.GetKeys(), true, _SampleReserveBytes, ks => TimeSeriesOperations.AddAsync(ks, request, token), token);
         }
 
         internal Task<TimeSeriesMAddResult> MAddAsync(DataTypeContext context, TimeSeriesMAddRequest request, CancellationToken token)
         {
             IReadOnlyList<string> keys = request.GetKeys();
-            return RunKeysAsync(context, keys, false, _SampleReserveBytes * request.Entries.Count, ks => TimeSeriesOperations.MAddAsync(ks, request, token), token);
+            return RunKeysAsync(context, true, keys, false, _SampleReserveBytes * request.Entries.Count, ks => TimeSeriesOperations.MAddAsync(ks, request, token), token);
         }
 
         internal Task<TimeSeriesTimestampResult> IncrByAsync(DataTypeContext context, TimeSeriesIncrByRequest request, CancellationToken token)
         {
-            return RunKeysAsync(context, request.GetKeys(), true, _SampleReserveBytes, ks => TimeSeriesOperations.IncrByAsync(ks, request, token), token);
+            return RunKeysAsync(context, true, request.GetKeys(), true, _SampleReserveBytes, ks => TimeSeriesOperations.IncrByAsync(ks, request, token), token);
         }
 
         internal Task<CountResult> DeleteAsync(DataTypeContext context, TimeSeriesDeleteRequest request, CancellationToken token)
         {
-            return RunKeysAsync(context, request.GetKeys(), false, 0, ks => TimeSeriesOperations.DeleteAsync(ks, request, token), token);
+            return RunKeysAsync(context, true, request.GetKeys(), false, 0, ks => TimeSeriesOperations.DeleteAsync(ks, request, token), token);
         }
 
         internal Task<TimeSeriesGetResult> GetAsync(DataTypeContext context, TimeSeriesGetRequest request, CancellationToken token)
         {
-            return RunKeysAsync(context, request.GetKeys(), false, 0, ks => TimeSeriesOperations.GetAsync(ks, request, token), token);
+            return RunKeysAsync(context, false, request.GetKeys(), false, 0, ks => TimeSeriesOperations.GetAsync(ks, request, token), token);
         }
 
         internal Task<TimeSeriesInfoResult> InfoAsync(DataTypeContext context, TimeSeriesInfoRequest request, CancellationToken token)
         {
-            return RunKeysAsync(context, request.GetKeys(), false, 0, ks => TimeSeriesOperations.InfoAsync(ks, request, token), token);
+            return RunKeysAsync(context, false, request.GetKeys(), false, 0, ks => TimeSeriesOperations.InfoAsync(ks, request, token), token);
         }
 
         internal Task<TimeSeriesRangeResult> RangeAsync(DataTypeContext context, TimeSeriesRangeRequest request, CancellationToken token)
         {
-            return RunKeysAsync(context, request.GetKeys(), false, 0, ks => TimeSeriesOperations.RangeAsync(ks, request, token), token);
+            return RunKeysAsync(context, false, request.GetKeys(), false, 0, ks => TimeSeriesOperations.RangeAsync(ks, request, token), token);
         }
 
         internal Task<TimeSeriesMultiResult> MultiRangeAsync(DataTypeContext context, TimeSeriesMultiRangeRequest request, CancellationToken token)
@@ -110,13 +110,13 @@ namespace PepperX.Core.Memory.Engine
 
         internal Task<TimeSeriesRangeResult> NRangeAsync(DataTypeContext context, TimeSeriesNRangeRequest request, CancellationToken token)
         {
-            return RunKeysAsync(context, request.GetKeys(), false, 0, ks => TimeSeriesMultiOperations.NRangeAsync(ks, request, token), token);
+            return RunKeysAsync(context, false, request.GetKeys(), false, 0, ks => TimeSeriesMultiOperations.NRangeAsync(ks, request, token), token);
         }
 
         internal Task<TimeSeriesRangeResult> ReadAsync(DataTypeContext context, TimeSeriesReadRequest request, CancellationToken token)
         {
             if (request.BlockMs != null && !context.CanBlock) throw new CommandException(TimeSeriesErrors.ReadBlockingNotAllowed);
-            return RunKeysAsync(context, request.GetKeys(), false, 0, async ks =>
+            return RunKeysAsync(context, false, request.GetKeys(), false, 0, async ks =>
             {
                 await TimeSeriesOperations.ResolveReadCursorAsync(ks, request, token).ConfigureAwait(false);
                 // With BLOCK, a Pending result parks the client in the blocking registry (D20), which retries on each
@@ -127,12 +127,12 @@ namespace PepperX.Core.Memory.Engine
 
         internal Task<OkResult> CreateRuleAsync(DataTypeContext context, TimeSeriesCreateRuleRequest request, CancellationToken token)
         {
-            return RunKeysAsync(context, request.GetKeys(), false, 0, ks => TimeSeriesOperations.CreateRuleAsync(ks, request, token), token);
+            return RunKeysAsync(context, true, request.GetKeys(), false, 0, ks => TimeSeriesOperations.CreateRuleAsync(ks, request, token), token);
         }
 
         internal Task<OkResult> DeleteRuleAsync(DataTypeContext context, TimeSeriesDeleteRuleRequest request, CancellationToken token)
         {
-            return RunKeysAsync(context, request.GetKeys(), false, 0, ks => TimeSeriesOperations.DeleteRuleAsync(ks, request, token), token);
+            return RunKeysAsync(context, true, request.GetKeys(), false, 0, ks => TimeSeriesOperations.DeleteRuleAsync(ks, request, token), token);
         }
 
         #endregion
@@ -292,6 +292,7 @@ namespace PepperX.Core.Memory.Engine
                 core.PublishModified(container, entry, "set");
 
                 result.ExtentId = entry.ExtentId;
+                result.VersionId = entry.Metadata.VersionId;
                 result.Version = entry.Version;
                 result.MemberCount = value.MemberCount;
                 result.MemberBytes = value.ValueBytes;
@@ -303,7 +304,7 @@ namespace PepperX.Core.Memory.Engine
 
         #region Private-Methods
 
-        private async Task<T> RunKeysAsync<T>(DataTypeContext context, IReadOnlyList<string> keys, bool create, long reserveBytes, Func<ITimeSeriesKeyspace, Task<T>> body, CancellationToken token)
+        private async Task<T> RunKeysAsync<T>(DataTypeContext context, bool write, IReadOnlyList<string> keys, bool create, long reserveBytes, Func<ITimeSeriesKeyspace, Task<T>> body, CancellationToken token)
         {
             MemoryContainer? container = create ? _Core.EnsureContainer(context.Container) : _Core.FindContainer(context.Container);
             if (container == null)
@@ -315,7 +316,7 @@ namespace PepperX.Core.Memory.Engine
             using (MemoryMultiLock held = await LockClosureAsync(_Core, container, keys, token).ConfigureAwait(false))
             {
                 long reserved = reserveBytes > 0 ? _Core.Reserve(reserveBytes) : 0;
-                MemoryTimeSeriesKeyspace ks = new MemoryTimeSeriesKeyspace(_Core, context, container);
+                MemoryTimeSeriesKeyspace ks = new MemoryTimeSeriesKeyspace(_Core, context, container, write);
                 try
                 {
                     return await body(ks).ConfigureAwait(false);

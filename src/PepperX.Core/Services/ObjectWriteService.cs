@@ -39,6 +39,12 @@ namespace PepperX.Core.Services
         /// </summary>
         public static string EmptyKeyMessage => "The empty key is reachable only over RESP and the command interface.";
 
+        /// <summary>
+        /// The data-type engine that restores structured versions (<see cref="RestoreVersionAsync"/>), or null on a node
+        /// without one. Set once by the server after the engine is built.
+        /// </summary>
+        public PepperX.Core.DataTypes.Engine.IValueEngine? ValueEngine { get; set; } = null;
+
         #endregion
 
         #region Private-Members
@@ -323,6 +329,7 @@ namespace PepperX.Core.Services
                     Replaced = existed,
                     ValueType = envelope.ValueType,
                     Version = result.Version,
+                    VersionId = result.Deleted ? String.Empty : (result.VersionId ?? Constants.NullVersionId),
                     ExpiresUtc = result.Deleted ? null : expiresUtc,
                     MemberCount = result.MemberCount,
                     Deleted = result.Deleted
@@ -610,7 +617,9 @@ namespace PepperX.Core.Services
         /// Restore an older version of an object as its current version (S3 "copy a version onto itself"): the
         /// version's payload, content type, labels, tags, and metadata object are written as a new current version
         /// of the key. The restored version itself is left in place, and the version that was current becomes
-        /// noncurrent, as for any write in a versioned container. The new version has no expiry.
+        /// noncurrent, as for any write in a versioned container. The new version has no expiry. A structured version
+        /// (a hash, list, set, sorted set, stream, JSON document, probabilistic type, time series, or vector set) is
+        /// restored by the data-type engine with its labels and tags (D10).
         /// </summary>
         /// <param name="containerName">Container name.</param>
         /// <param name="key">Object key.</param>
@@ -620,14 +629,20 @@ namespace PepperX.Core.Services
         /// <exception cref="ArgumentNullException"><paramref name="versionId"/> is null or empty.</exception>
         /// <exception cref="ContainerNotFoundException">The container does not exist.</exception>
         /// <exception cref="ObjectNotFoundException">The key has no readable version with that ID (or it is a delete marker).</exception>
-        /// <exception cref="ArgumentException">The version is a structured value (only strings keep versions, D1).</exception>
+        /// <exception cref="PepperXException">The version is a structured value and the node has no data-type engine (501).</exception>
         public async Task<string> RestoreVersionAsync(string containerName, string key, string versionId, CancellationToken token = default)
         {
             if (String.IsNullOrEmpty(versionId)) throw new ArgumentNullException(nameof(versionId));
 
             ObjectMetadata? metadata = await _ReadService.ReadVersionMetadataAsync(containerName, key, versionId, token).ConfigureAwait(false);
             if (metadata == null || metadata.IsDeleteMarker) throw new ObjectNotFoundException(containerName, key);
-            if (metadata.ValueType != ValueTypeEnum.String) throw new ArgumentException("Only string versions can be restored.", nameof(versionId));
+            if (metadata.ValueType != ValueTypeEnum.String)
+            {
+                // A structured version (D10, V25): the engine copies the version's value, labels, and tags into a new
+                // current version under the key lock; the current value is retired by the versioning rules.
+                string? restored = await RestoreStructuredVersionAsync(containerName, key, versionId, token).ConfigureAwait(false);
+                if (restored != null) return restored;
+            }
 
             await using (ObjectReadHandle? handle = await _ReadService.ReadVersionAsync(containerName, key, versionId, null, null, token).ConfigureAwait(false))
             {
@@ -651,6 +666,26 @@ namespace PepperX.Core.Services
         #endregion
 
         #region Private-Methods
+
+        /// <summary>
+        /// Restore a structured version through the engine. Returns the new current version's ID, or null when the
+        /// version turned out to be a string (the caller restores it as one).
+        /// </summary>
+        private async Task<string?> RestoreStructuredVersionAsync(string containerName, string key, string versionId, CancellationToken token)
+        {
+            PepperX.Core.DataTypes.Engine.IValueEngine engine = ValueEngine
+                ?? throw new PepperXException(ApiErrorEnum.NotImplemented, 501, "Structured values are not available on this node.");
+            Container container = await RequireContainerAsync(containerName, token).ConfigureAwait(false);
+            PepperX.Core.DataTypes.Engine.DataTypeContext context = new PepperX.Core.DataTypes.Engine.DataTypeContext(
+                new PepperX.Core.DataTypes.Engine.DataTypeContainer(container.Id, container.Name, container.RespDatabaseIndex));
+            PepperX.Core.DataTypes.Engine.ValueRestoreVersionResult result = await engine.ValueRestoreVersionAsync(
+                context, new PepperX.Core.DataTypes.Engine.ValueRestoreVersionRequest { Key = key, VersionId = versionId }, token).ConfigureAwait(false);
+            if (!result.Found) throw new ObjectNotFoundException(containerName, key);
+            if (result.ValueType == ValueTypeEnum.String) return null;
+            if (!result.Restored) throw new ObjectNotFoundException(containerName, key);
+            _Cache.Get(container.Id)?.Remove(key);
+            return result.VersionId ?? Constants.NullVersionId;
+        }
 
         private static ObjectEvent StagedEvent(StagedObjectWrite staged, ObjectEventTypeEnum type, string command)
         {

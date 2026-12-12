@@ -288,6 +288,8 @@ reports).
   `x-amz-copy-source-version-id`. Copying an older version onto its own key restores it as a new current version
   (no `REPLACE` needed when a version is named). An unknown version is `404 NoSuchVersion`; a delete marker cannot
   be copied (`400 InvalidRequest`). In a versioned destination bucket the reply carries the new `x-amz-version-id`.
+  A structured version can be the source as well: onto its own key it is restored, and onto another key its
+  envelope, labels, and tags are written as a new structured value.
 - The destination must be an existing bucket (`NoSuchBucket`), and its key is checked as for any write
   (`Storage.MaxKeyBytes`). A refused copy writes nothing.
 
@@ -515,6 +517,11 @@ aws --endpoint-url http://127.0.0.1:8001 s3api put-object --bucket docs --key a.
 aws --endpoint-url http://127.0.0.1:8001 s3api list-object-versions --bucket docs
 aws --endpoint-url http://127.0.0.1:8001 s3api get-object --bucket docs --key a.txt --version-id <VersionId> out.txt
 ```
+
+Structured values keep every version in a versioned bucket, as strings do: each command that changes a hash, a
+list, or another Redis type keeps a copy of the value as it was. `GetObject` and `HeadObject` with the `versionId`
+of a structured version return its JSON envelope, content type, and ETag, exactly as a read of the current value
+does ([how](VERSIONING.md#structured-values-keep-every-version)).
 
 **Version IDs on object operations.** `GetObject`, `HeadObject`, `DeleteObject`, and the three object tagging
 operations take `versionId`; `CopyObject` and `UploadPartCopy` take it in `x-amz-copy-source`. Any version ID PepperX

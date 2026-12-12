@@ -832,6 +832,15 @@ namespace PepperX.Core.Services
                 EncodingHint = obj.EncodingHint
             };
 
+            // D10, V25: as for strings (V5.2), in an enabled target a restored version keeps its version ID unless the
+            // key already has it; the restore retires the key's current value by the versioning rules, so a backup taken
+            // with versions replays a structured key's history in version order too.
+            if (target.VersioningState == ContainerVersioningStateEnum.Enabled && VersionIdGenerator.IsValid(obj.VersionId)
+                && await _Db.Extents.ReadVersionAsync(target.Id, obj.Key, obj.VersionId, token).ConfigureAwait(false) == null)
+            {
+                restored.VersionId = obj.VersionId;
+            }
+
             _Cache.Get(target.Id)?.Remove(obj.Key);
             IReadOnlyList<Extent> replaced = await backups.RestoreStructuredAsync(restored, value, token).ConfigureAwait(false);
             _Cache.Get(target.Id)?.Remove(obj.Key);

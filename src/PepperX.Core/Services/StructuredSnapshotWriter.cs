@@ -632,7 +632,10 @@ namespace PepperX.Core.Services
                 Version = extent.Version,
                 MemberCount = extent.MemberCount,
                 MemberBytes = extent.MemberBytes,
-                EncodingHint = extent.EncodingHint
+                EncodingHint = extent.EncodingHint,
+                // D10, V25: the version the snapshot holds (null for an unversioned container's value, so its files
+                // are unchanged).
+                VersionId = String.IsNullOrEmpty(extent.VersionId) || String.Equals(extent.VersionId, Constants.NullVersionId, StringComparison.Ordinal) ? null : extent.VersionId
             };
         }
 

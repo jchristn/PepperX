@@ -47,6 +47,101 @@ namespace PepperX.Core.Database.Postgresql
         }
 
         /// <inheritdoc/>
+        public Task<ValueReadResult> ValueReadVersionAsync(DataTypeContext context, ValueVersionReadRequest request, CancellationToken token = default)
+        {
+            if (request == null) throw new ArgumentNullException(nameof(request));
+            return RunAsync(context, request.GetKeys(), async s =>
+            {
+                ValueReadResult result = new ValueReadResult();
+                Extent? e = await ResolveVersionAsync(s, context.Container, request.Key, request.VersionId, result, token).ConfigureAwait(false);
+                if (e == null) return result;
+
+                result.Exists = true;
+                result.ValueType = e.ValueType;
+                result.Version = e.Version;
+                result.ExtentId = e.Id;
+                result.ExpiresUtc = e.ExpiresUtc;
+                result.VersionId = e.VersionId;
+                string? shown = ValueEncodingHints.Public(e.EncodingHint);
+                result.EncodingHint = String.Equals(shown, ValueEncodingHints.RawString, StringComparison.Ordinal) ? null : shown;
+                if (e.ValueType == ValueTypeEnum.String) return result;
+
+                // A noncurrent version is an extents row with its own member rows (V23): it reads as a current value does.
+                ValueEnvelope? whole = await ReadEnvelopeAsync(s, e, token).ConfigureAwait(false);
+                if (whole != null) result.Envelope = ValueEnvelopePager.Page(whole, Math.Max(0, request.Offset), request.Count, request.MaxRenderMembers);
+                return result;
+            }, token);
+        }
+
+        /// <inheritdoc/>
+        public Task<ValueRestoreVersionResult> ValueRestoreVersionAsync(DataTypeContext context, ValueRestoreVersionRequest request, CancellationToken token = default)
+        {
+            if (request == null) throw new ArgumentNullException(nameof(request));
+            return RunAsync(context, request.GetKeys(), async s =>
+            {
+                ValueRestoreVersionResult result = new ValueRestoreVersionResult();
+                Extent? version = await ResolveVersionAsync(s, context.Container, request.Key, request.VersionId, null, token).ConfigureAwait(false);
+                if (version == null) return result;
+                result.Found = true;
+                result.ValueType = version.ValueType;
+                if (version.ValueType == ValueTypeEnum.String) return result;
+
+                await s.LoadLabelsAndTagsAsync(version, token).ConfigureAwait(false);
+
+                // Time series (whose compaction rules are rewritten for the key) and vector sets are copied through
+                // their envelope, read before the current value is retired; every other type is copied row for row.
+                ValueEnvelope? envelope = null;
+                if (!PostgresqlStructuredVersionReads.HasRowCopy(version.ValueType))
+                {
+                    envelope = await ReadEnvelopeAsync(s, version, token).ConfigureAwait(false);
+                    if (envelope == null) throw new CommandException("ERR a " + version.ValueType + " version cannot be restored");
+                    PepperX.Core.DataTypes.TimeSeries.TimeSeriesEnvelope? series = envelope as PepperX.Core.DataTypes.TimeSeries.TimeSeriesEnvelope;
+                    if (series != null)
+                    {
+                        await PruneSeriesRulesAsync(s, context.Container, request.Key, series, token).ConfigureAwait(false);
+                        await CheckSeriesEnvelopeAsync(s, context.Container, request.Key, series, token).ConfigureAwait(false);
+                    }
+                }
+
+                // The current value is retired by the versioning rules (CreateAsync), as any write retires it. The
+                // restored copy never expires, as a restored string does not; its member rows are copied in this
+                // transaction, before the retired rows can be reclaimed.
+                Extent e = await s.CreateAsync(context.Container, request.Key, version.ValueType, null, false, version.Labels, version.Tags, token).ConfigureAwait(false);
+                MemberCountResult copied = envelope != null
+                    ? await InsertEnvelopeAsync(s, e, envelope, token).ConfigureAwait(false)
+                    : await PostgresqlStructuredVersionReads.CopyMembersAsync(s.Connection, s.Transaction, version, e.Id, s.Now, token).ConfigureAwait(false);
+                if (copied.Count == 0 && (version.ValueType == ValueTypeEnum.Hash || version.ValueType == ValueTypeEnum.Set))
+                {
+                    // Every hash field or set member of the version had expired.
+                    await s.DeleteAsync(context.Container, e, false, token).ConfigureAwait(false);
+                    return result;
+                }
+                if (version.EncodingHint != null)
+                {
+                    await Pg.Structured.SetEncodingHintAsync(s.Connection, s.Transaction, e.Id, version.EncodingHint, token).ConfigureAwait(false);
+                    e.EncodingHint = version.EncodingHint;
+                }
+
+                StructuredValueCounters counters = await Pg.Structured.TouchAsync(s.Connection, s.Transaction, e.Id, copied.Count, copied.Bytes, token).ConfigureAwait(false);
+                e.Version = counters.Version;
+                e.MemberCount = counters.MemberCount;
+                e.MemberBytes = counters.MemberBytes;
+                e.SizeBytes = counters.MemberBytes;
+                s.QueueEvent(ObjectEventTypeEnum.Written, context.Container, e, null);
+                string id = e.Id;
+                s.AfterCommit(() => NotifySnapshotAsync(id));
+
+                result.Restored = true;
+                result.ExtentId = e.Id;
+                result.VersionId = e.VersionId;
+                result.Version = e.Version;
+                result.MemberCount = copied.Count;
+                result.MemberBytes = copied.Bytes;
+                return result;
+            }, token);
+        }
+
+        /// <inheritdoc/>
         public Task<ValueReplaceResult> ValueReplaceAsync(DataTypeContext context, ValueReplaceRequest request, CancellationToken token = default)
         {
             if (request.Envelope == null) throw new ArgumentException("An envelope is required.", nameof(request));
@@ -96,6 +191,7 @@ namespace PepperX.Core.Database.Postgresql
                 s.AfterCommit(() => NotifySnapshotAsync(id));
 
                 result.ExtentId = e.Id;
+                result.VersionId = e.VersionId;
                 result.Version = e.Version;
                 result.MemberCount = inserted.Count;
                 result.MemberBytes = inserted.Bytes;
@@ -119,6 +215,54 @@ namespace PepperX.Core.Database.Postgresql
         #endregion
 
         #region Private-Methods-Values
+
+        /// <summary>
+        /// A key's version by ID, under the key lock: the current value (when it is live), or a noncurrent row. A
+        /// delete marker or an unknown ID returns null; a marker sets <see cref="ValueReadResult.IsDeleteMarker"/> on
+        /// <paramref name="report"/> when one is given.
+        /// </summary>
+        private static async Task<Extent?> ResolveVersionAsync(PostgresqlEngineSession s, DataTypeContainer container, string key, string versionId, ValueReadResult? report, CancellationToken token)
+        {
+            if (String.IsNullOrEmpty(versionId)) return null;
+            Extent? row = await PostgresqlStructuredVersionReads.FindVersionAsync(s.Connection, s.Transaction, container.Id, key, versionId, token).ConfigureAwait(false);
+            if (row == null) return null;
+            if (row.State == ExtentStateEnum.DeleteMarker || row.IsDeleteMarker)
+            {
+                if (report != null)
+                {
+                    report.IsDeleteMarker = true;
+                    report.VersionId = row.VersionId;
+                }
+                return null;
+            }
+            if (row.State != ExtentStateEnum.Active) return row;
+
+            // The current version reads as the current value does (expiry, lazy member expiry).
+            Extent? live = await s.GetAsync(container, key, token).ConfigureAwait(false);
+            if (live == null || !String.Equals(live.Id, row.Id, StringComparison.Ordinal)) return null;
+            return live;
+        }
+
+        /// <summary>
+        /// Drop the compaction rules of a series envelope whose destination is no longer a time series (other than the
+        /// key itself), so a restored series keeps only the rules it can still feed.
+        /// </summary>
+        private static async Task PruneSeriesRulesAsync(PostgresqlEngineSession s, DataTypeContainer container, string key, PepperX.Core.DataTypes.TimeSeries.TimeSeriesEnvelope envelope, CancellationToken token)
+        {
+            List<PepperX.Core.DataTypes.TimeSeries.CompactionRule> rules = envelope.Meta.Rules;
+            if (rules.Count == 0) return;
+            List<string> dests = new List<string>();
+            foreach (PepperX.Core.DataTypes.TimeSeries.CompactionRule r in rules) dests.Add(r.DestinationKey);
+            await s.LockMoreAsync(KeyLockOrder.Order(KeyLockOrder.LockIds(container.Id, dests)), token).ConfigureAwait(false);
+            List<PepperX.Core.DataTypes.TimeSeries.CompactionRule> kept = new List<PepperX.Core.DataTypes.TimeSeries.CompactionRule>(rules.Count);
+            foreach (PepperX.Core.DataTypes.TimeSeries.CompactionRule r in rules)
+            {
+                if (String.Equals(r.DestinationKey, key, StringComparison.Ordinal)) continue;
+                Extent? d = await s.GetAsync(container, r.DestinationKey, token).ConfigureAwait(false);
+                if (d != null && d.ValueType == ValueTypeEnum.TimeSeries) kept.Add(r);
+            }
+            envelope.Meta.Rules = kept;
+        }
 
         /// <summary>
         /// Every live member of a structured value, in the engine's transaction.

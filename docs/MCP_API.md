@@ -469,6 +469,10 @@ newest first within a key; each version has `Key`, `VersionId`, `IsLatest`, `IsD
 `SizeBytes`, `Etag`, `ContentType`, `ValueType`, `CreatedUtc`, and `NoncurrentSinceUtc`. For the next
 page pass `NextKeyMarker` and `NextVersionIdMarker` as `keyMarker` and `versionIdMarker`.
 
+Structured values keep every version as strings do ([how](VERSIONING.md#structured-values-keep-every-version)).
+`pepperx_object_read` with the `versionId` of a structured version returns `valueType` and its envelope in
+`Value`, exactly as a read of the current value does, and `pepperx_object_restore_version` makes it current again.
+
 `versionId` is a version ID from a listing or a write result, or `"null"` for the null version. An
 unknown one is a `NoSuchVersion` error; a delete marker's version ID on `pepperx_object_read` or
 `pepperx_object_restore_version` is a `MethodNotAllowed` error, as it has no content.

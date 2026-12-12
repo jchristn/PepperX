@@ -467,7 +467,7 @@ namespace PepperX.Core.Database.Memory.Implementations
                     return result;
                 }
 
-                // Versioned (V2): the old string stays as a noncurrent version; a structured value (D1) or a suspended
+                // Versioned (V2, D10): the old value, string or structured, stays as a noncurrent version; a suspended
                 // container's null version is replaced outright.
                 MemoryEntry prepared = Prepare(newExtent);
                 if (old != null)

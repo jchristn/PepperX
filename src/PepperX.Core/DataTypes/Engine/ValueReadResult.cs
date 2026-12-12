@@ -50,6 +50,17 @@ namespace PepperX.Core.DataTypes.Engine
         /// </summary>
         public DateTime? ExpiresUtc { get; set; }
 
+        /// <summary>
+        /// Version ID of the value read (<c>null</c> for the null version), or null when not reported.
+        /// </summary>
+        public string? VersionId { get; set; }
+
+        /// <summary>
+        /// True when a version read (<see cref="IValueEngine.ValueReadVersionAsync"/>) named a delete marker, which has
+        /// no value (<see cref="Exists"/> is false).
+        /// </summary>
+        public bool IsDeleteMarker { get; set; }
+
         #endregion
     }
 }

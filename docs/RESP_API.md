@@ -892,8 +892,8 @@ by `Resp.NotifyKeyspaceEvents` (empty, which is off, by default) or at runtime b
 
 ## Versioned containers
 
-A container with [object versioning](VERSIONING.md) enabled keeps the strings it overwrites and
-deletes. RESP has no command that addresses a version, and none was added, so a Redis client sees a
+A container with [object versioning](VERSIONING.md) enabled keeps the values it overwrites, changes,
+and deletes, strings and structured values alike. RESP has no command that addresses a version, and none was added, so a Redis client sees a
 versioned container exactly as an unversioned one:
 
 - Reads see current objects only. `GET`, `MGET`, `EXISTS`, `TYPE`, `SCAN`, `KEYS`, `DBSIZE`, and
@@ -901,14 +901,24 @@ versioned container exactly as an unversioned one:
   missing (`nil`, `0`, `none`).
 - Every string write keeps the value it replaced as a noncurrent version. That includes the commands
   that change a string in place (`APPEND`, `SETRANGE`, `SETBIT`, `INCR` and the rest), so a counter in
-  a versioned container gains one version per increment; keep counters in an unversioned container or
-  set retention.
-- Every delete leaves a delete marker: `DEL`, `UNLINK`, `GETDEL`, the source key of `RENAME`,
-  `RENAMENX`, and `MOVE`, expiry, `FLUSHDB`, and `FLUSHALL`. A flush of a versioned container frees no
-  space; the keys read as gone and their strings stay recoverable. `COPY` and the destination of
-  `RENAME` write a new version.
-- Structured values (hashes, lists, sets, sorted sets, streams, JSON, and the rest) keep no history:
-  commands act on the current value, and a delete leaves a marker with nothing behind it.
+  a versioned container gains one version per increment.
+- Every command that changes a structured value (`HSET`, `LPUSH`, `SADD` of a new member, `ZADD`,
+  `XADD`, `JSON.SET`, `TS.ADD`, `VADD`, and the rest) keeps a copy of the whole value as it was before
+  the command, one version per command; inside `MULTI`/`EXEC` each command is its own version. The rule
+  is the `WATCH` counter: a command that moves it makes a version, and one that leaves it alone (`SADD`
+  of an existing member, an `HDEL` of a missing field) makes none. Field and member TTL commands and
+  expiry, `EXPIRE`, `PERSIST`, and the stream consumer-group commands (`XGROUP`, `XREADGROUP`, `XACK`,
+  `XCLAIM`, `XAUTOCLAIM`) make no version. Details:
+  [Structured values keep every version](VERSIONING.md#structured-values-keep-every-version).
+- That makes every change cost a copy of the value: a large hash, a list used as a queue, a busy
+  stream, or a counter gains one full copy per change, and each command takes time proportional to the
+  value's size. Keep such keys in an unversioned container, or set retention. Under `noeviction` in
+  Memory mode, a command can be refused with `OOM` because the copy does not fit.
+- Every delete leaves a delete marker and keeps the value behind it: `DEL`, `UNLINK`, `GETDEL`, the
+  source key of `RENAME`, `RENAMENX`, and `MOVE`, expiry, `FLUSHDB`, and `FLUSHALL`. A flush of a
+  versioned container frees no space; the keys read as gone and their values stay recoverable. `COPY`
+  and the destination of `RENAME` write a new version. Because the source is kept, `RENAME` and `MOVE`
+  copy the value in a versioned container and take time proportional to its size.
 - Keyspace notifications: `del` when a delete adds a marker. A permanent delete of a noncurrent version,
   made over another protocol, publishes nothing; one that promotes an older version to current
   publishes `set`.

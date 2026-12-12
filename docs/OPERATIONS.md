@@ -337,8 +337,8 @@ docker compose start node
 The extent store matters most. From it alone, a rehydrate rebuilds the database. The database dump
 alone cannot bring back payloads.
 
-**Object versioning** is a third, finer layer: a versioned container keeps every overwritten or
-deleted string as a noncurrent version that a client can restore on its own ([VERSIONING.md](VERSIONING.md)).
+**Object versioning** is a third, finer layer: a versioned container keeps every overwritten,
+changed, or deleted value (strings and structured values alike) as a noncurrent version that a client can restore on its own ([VERSIONING.md](VERSIONING.md)).
 It lives on the same volumes, so it is not a backup either. Noncurrent versions use disk (or, in
 Memory mode, memory) until they are deleted, so give versioned containers a retention setting. The
 version retention sweep applies those settings every `Storage.VersionRetentionSweepIntervalSeconds`

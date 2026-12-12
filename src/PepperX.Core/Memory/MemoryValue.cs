@@ -6,7 +6,7 @@ namespace PepperX.Core.Memory
     /// The value held by a <see cref="MemoryEntry"/>. Each subclass keeps its accounted bytes current as it is
     /// mutated (the plan's section 3.3 formula), so an engine accounts a mutation by reading
     /// <see cref="ValueBytes"/> before and after it and passing the difference to
-    /// <see cref="MemoryStore.ApplyEntryDelta"/>. Values are not thread-safe; the entry's key stripe serializes
+    /// <see cref="MemoryStore.ApplyEntryDelta(MemoryEntry, long)"/>. Values are not thread-safe; the entry's key stripe serializes
     /// access.
     /// </summary>
     public abstract class MemoryValue

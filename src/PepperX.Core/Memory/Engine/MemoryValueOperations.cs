@@ -102,6 +102,135 @@ namespace PepperX.Core.Memory.Engine
         }
 
         /// <summary>
+        /// See <see cref="IValueEngine.ValueReadVersionAsync"/>. A noncurrent structured version is a
+        /// <see cref="MemoryVersion"/> holding a copy of the value (V24); it is enveloped as the current value is.
+        /// </summary>
+        /// <param name="context">Context.</param>
+        /// <param name="request">Request.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>Result.</returns>
+        internal async Task<ValueReadResult> ValueReadVersionAsync(DataTypeContext context, ValueVersionReadRequest request, CancellationToken token)
+        {
+            ValueReadResult result = new ValueReadResult();
+            ValueEnvelope? full = null;
+            using (MemoryKeyLock held = await _Core.LockKeyAsync(context, request.Key, false, token).ConfigureAwait(false))
+            {
+                MemoryEntry? entry = FindVersion(held.Container, request.Key, request.VersionId, result);
+                if (entry == null) return result;
+
+                result.Exists = true;
+                result.ValueType = entry.ValueType;
+                result.Version = entry.Version;
+                result.ExtentId = entry.ExtentId;
+                result.ExpiresUtc = entry.ExpiresUtc;
+                result.EncodingHint = entry.Metadata.EncodingHint;
+                result.VersionId = entry.Metadata.VersionId;
+
+                MemoryStringValue? text = entry.Value as MemoryStringValue;
+                if (text != null)
+                {
+                    if (IsHyperLogLog(text)) result.EncodingHint = "hyperloglog";
+                    return result;
+                }
+
+                full = ToEnvelope(entry.Value);
+            }
+
+            if (full != null)
+            {
+                long offset = request.Offset < 0 ? 0 : request.Offset;
+                long? count = request.Count.HasValue && request.Count.Value < 0 ? 0 : request.Count;
+                int limit = request.MaxRenderMembers < 1 ? 1 : request.MaxRenderMembers;
+                result.Envelope = ValueEnvelopePager.Page(full, offset, count, limit);
+                StreamEnvelope? stream = full as StreamEnvelope;
+                StreamEnvelope? paged = result.Envelope as StreamEnvelope;
+                if (stream != null && paged != null)
+                {
+                    paged.EntriesAdded = stream.EntriesAdded;
+                    paged.MaxDeletedId = stream.MaxDeletedId;
+                }
+            }
+
+            return result;
+        }
+
+        /// <summary>
+        /// See <see cref="IValueEngine.ValueRestoreVersionAsync"/>. The version's value is cloned and replaces the
+        /// current value (which is retired by the versioning rules, V24); a time series goes through its envelope so its
+        /// compaction rules are rewritten for the key.
+        /// </summary>
+        /// <param name="context">Context.</param>
+        /// <param name="request">Request.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>Result.</returns>
+        internal async Task<ValueRestoreVersionResult> ValueRestoreVersionAsync(DataTypeContext context, ValueRestoreVersionRequest request, CancellationToken token)
+        {
+            ValueRestoreVersionResult result = new ValueRestoreVersionResult();
+            PepperX.Core.DataTypes.TimeSeries.TimeSeriesEnvelope? series = null;
+            List<string>? labels = null;
+            Dictionary<string, string>? tags = null;
+            using (MemoryKeyLock held = await _Core.LockKeyAsync(context, request.Key, true, token).ConfigureAwait(false))
+            {
+                MemoryContainer? container = held.Container;
+                MemoryEntry? version = FindVersion(container, request.Key, request.VersionId, null);
+                if (version == null || container == null) return result;
+                result.Found = true;
+                result.ValueType = version.ValueType;
+                if (version.ValueType == ValueTypeEnum.String) return result;
+
+                MemoryTimeSeriesValue? seriesValue = version.Value as MemoryTimeSeriesValue;
+                if (seriesValue != null)
+                {
+                    // Restored below through the series replace, which takes the destinations' locks too.
+                    series = MemoryTimeSeriesOperations.ToEnvelope(seriesValue);
+                    labels = version.Metadata.LabelsIfAny != null ? new List<string>(version.Metadata.LabelsIfAny) : null;
+                    tags = version.Metadata.TagsIfAny != null ? new Dictionary<string, string>(version.Metadata.TagsIfAny) : null;
+                }
+                else
+                {
+                    // A deep copy of every type, sketches and vector sets included (V24); the version stays as it is.
+                    MemoryValue value = MemoryValueCloner.CloneForVersion(version.Value);
+                    if (value.MemberCount == 0 && value.ValueType != ValueTypeEnum.Stream) return result;
+
+                    MemoryEntry? live = _Core.Lookup(container, request.Key);
+                    MemoryEntry created = _Core.Replace(container, live, request.Key, value, null, 0, version.Metadata);
+                    if (version.Metadata.EncodingHint != null) created.Metadata.EncodingHint = version.Metadata.EncodingHint;
+                    _Core.Touched(created);
+                    _Core.PublishModified(container, created, "set");
+
+                    result.Restored = true;
+                    result.ExtentId = created.ExtentId;
+                    result.VersionId = created.Metadata.VersionId;
+                    result.Version = created.Version;
+                    result.MemberCount = value.MemberCount;
+                    result.MemberBytes = value.ValueBytes;
+                    return result;
+                }
+            }
+
+            // A time series: drop the rules whose destination is gone, then replace the key from the envelope.
+            if (series == null) return result;
+            await PruneSeriesRulesAsync(context, request.Key, series, token).ConfigureAwait(false);
+            ValueReplaceRequest replace = new ValueReplaceRequest
+            {
+                Key = request.Key,
+                Envelope = series,
+                Labels = labels,
+                Tags = tags,
+                NoDefaultTtl = true
+            };
+            ValueReplaceResult replaced = await MemoryTimeSeriesOperations.ReplaceAsync(_Core, context, replace, series, token).ConfigureAwait(false);
+            if (replaced.Deleted || replaced.ExtentId == null) return result;
+            result.VersionId = replaced.VersionId;
+            result.Restored = true;
+            result.ExtentId = replaced.ExtentId;
+            result.Version = replaced.Version;
+            result.MemberCount = replaced.MemberCount;
+            result.MemberBytes = replaced.MemberBytes;
+            return result;
+        }
+
+        /// <summary>
         /// See <see cref="IValueEngine.ValueReplaceAsync"/>.
         /// </summary>
         /// <param name="context">Context.</param>
@@ -145,6 +274,7 @@ namespace PepperX.Core.Memory.Engine
                 _Core.PublishModified(target, entry, "set");
 
                 result.ExtentId = entry.ExtentId;
+                result.VersionId = entry.Metadata.VersionId;
                 result.Version = entry.Version;
                 result.MemberCount = value.MemberCount;
                 result.MemberBytes = value.ValueBytes;
@@ -178,6 +308,57 @@ namespace PepperX.Core.Memory.Engine
 
         #region Private-Methods
 
+        /// <summary>
+        /// A key's version by ID under its stripe: the live entry when its version ID matches, otherwise the retired
+        /// entry of a noncurrent version in the key's chain. A delete marker or an unknown ID returns null; a marker
+        /// sets <see cref="ValueReadResult.IsDeleteMarker"/> on <paramref name="report"/> when one is given.
+        /// </summary>
+        private MemoryEntry? FindVersion(MemoryContainer? container, string key, string versionId, ValueReadResult? report)
+        {
+            if (container == null || String.IsNullOrEmpty(versionId)) return null;
+            MemoryEntry? live = _Core.Lookup(container, key);
+            if (live != null && String.Equals(live.Metadata.VersionId, versionId, StringComparison.Ordinal)) return live;
+
+            List<MemoryVersion> chain = container.SnapshotVersions(key);
+            for (int i = chain.Count - 1; i >= 0; i--)
+            {
+                MemoryVersion version = chain[i];
+                if (version.Dropped || !String.Equals(version.Metadata.VersionId, versionId, StringComparison.Ordinal)) continue;
+                if (version.IsDeleteMarker || version.Entry == null)
+                {
+                    if (report != null)
+                    {
+                        report.IsDeleteMarker = true;
+                        report.VersionId = version.Metadata.VersionId;
+                    }
+                    return null;
+                }
+                return version.Entry;
+            }
+
+            return null;
+        }
+
+        /// <summary>
+        /// Drop the compaction rules of a series envelope whose destination is no longer a time series (or is the key
+        /// itself), so a restored series keeps only the rules it can still feed.
+        /// </summary>
+        private async Task PruneSeriesRulesAsync(DataTypeContext context, string key, PepperX.Core.DataTypes.TimeSeries.TimeSeriesEnvelope? envelope, CancellationToken token)
+        {
+            if (envelope == null || envelope.Meta.Rules.Count == 0) return;
+            List<PepperX.Core.DataTypes.TimeSeries.CompactionRule> kept = new List<PepperX.Core.DataTypes.TimeSeries.CompactionRule>(envelope.Meta.Rules.Count);
+            foreach (PepperX.Core.DataTypes.TimeSeries.CompactionRule rule in envelope.Meta.Rules)
+            {
+                if (String.Equals(rule.DestinationKey, key, StringComparison.Ordinal)) continue;
+                using (MemoryKeyLock held = await _Core.LockKeyAsync(context, rule.DestinationKey, false, token).ConfigureAwait(false))
+                {
+                    MemoryEntry? destination = _Core.Lookup(held.Container, rule.DestinationKey);
+                    if (destination != null && destination.ValueType == ValueTypeEnum.TimeSeries) kept.Add(rule);
+                }
+            }
+            envelope.Meta.Rules = kept;
+        }
+
         private static byte[] Copy(byte[] bytes)
         {
             return bytes.Length == 0 ? Array.Empty<byte>() : (byte[])bytes.Clone();
@@ -190,7 +371,12 @@ namespace PepperX.Core.Memory.Engine
             return copy;
         }
 
-        private static VectorSetEnvelope CopyVectorSet(VectorSetEnvelope source)
+        /// <summary>
+        /// A deep copy of a vector set envelope (its arrays are ones the graph keeps or the caller holds).
+        /// </summary>
+        /// <param name="source">Envelope.</param>
+        /// <returns>The copy.</returns>
+        internal static VectorSetEnvelope CopyVectorSet(VectorSetEnvelope source)
         {
             // Elements, vectors, attributes, and quantized vectors are arrays the graph keeps or the caller holds.
             VectorSetEnvelope copy = new VectorSetEnvelope

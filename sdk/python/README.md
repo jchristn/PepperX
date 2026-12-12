@@ -405,8 +405,9 @@ A container can keep every version of its objects, as an Amazon S3 bucket does. 
 object is version `"null"`), `ENABLED` (an overwrite keeps the previous version as *noncurrent*, and a
 delete without a version ID leaves a *delete marker*, so the key reads as absent but its versions
 remain), or `SUSPENDED` (new writes get version `"null"`; kept versions stay). Once versioned, a
-container can be suspended but never returned to `UNVERSIONED`. Only string objects keep noncurrent
-versions; a structured value acts on its latest value.
+container can be suspended but never returned to `UNVERSIONED`. Structured values keep every version
+too: each command that changes a hash, list, or other Redis type keeps a copy of the value as it was,
+and reading one of those versions by ID returns its JSON envelope, as a read of the current value does.
 
 ```python
 from pepperx import ContainerRetention, ObjectVersionQuery, PepperXClient, VersioningState

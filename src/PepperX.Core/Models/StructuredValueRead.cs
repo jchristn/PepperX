@@ -62,6 +62,11 @@ namespace PepperX.Core.Models
         /// </summary>
         public string? Md5 { get; set; } = null;
 
+        /// <summary>
+        /// Version ID of the version read (<c>null</c> for the null version), or null when the read did not name one.
+        /// </summary>
+        public string? VersionId { get; set; } = null;
+
         #endregion
 
         #region Constructors-and-Factories

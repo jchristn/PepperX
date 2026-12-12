@@ -66,25 +66,35 @@ namespace PepperX.Core.Memory.Engine
 
                 MemoryContainer target = container!;
                 long argumentBytes = JsonEngineSupport.ArgumentBytes(request);
-                Dictionary<string, JsonValue> backups = Backups(target, keys, argumentBytes);
-
-                // Commands that add content (Redis flags them denyoom) reserve the text they bring, twice, as the
-                // estimate counts text; the exact size is settled after the write.
-                bool addsContent = argumentBytes > 0 && !(request is JsonNumberRequest);
-                long reserved = addsContent ? _Core.Reserve(argumentBytes * 2 + _GrowthPerMatch) : 0;
-                JsonCommandResult result;
                 try
                 {
-                    result = operation(store);
-                }
-                catch (CommandException)
-                {
-                    KeepPartial(target, store, reserved);
-                    throw;
-                }
+                    // In a versioned container every document the command may change is cloned first (D10, V24): the
+                    // operation changes documents in place. Settling a changed document keeps its pre-image as a
+                    // version; the finally releases the pre-images of documents left unchanged.
+                    Dictionary<string, JsonValue> backups = Backups(target, store, keys, argumentBytes);
 
-                Apply(target, store, result, backups, reserved);
-                return result;
+                    // Commands that add content (Redis flags them denyoom) reserve the text they bring, twice, as the
+                    // estimate counts text; the exact size is settled after the write.
+                    bool addsContent = argumentBytes > 0 && !(request is JsonNumberRequest);
+                    long reserved = addsContent ? _Core.Reserve(argumentBytes * 2 + _GrowthPerMatch) : 0;
+                    JsonCommandResult result;
+                    try
+                    {
+                        result = operation(store);
+                    }
+                    catch (CommandException)
+                    {
+                        KeepPartial(target, store, reserved);
+                        throw;
+                    }
+
+                    Apply(target, store, result, backups, reserved);
+                    return result;
+                }
+                finally
+                {
+                    foreach (MemoryEntry prepared in store.Prepared) _Core.DiscardChange(target, prepared);
+                }
             }
         }
 
@@ -97,7 +107,7 @@ namespace PepperX.Core.Memory.Engine
         /// is copied only when its size plus a bound on the growth (argument bytes plus a constant, per node it could
         /// touch) could exceed the cap, which leaves small documents and small writes without a copy.
         /// </summary>
-        private Dictionary<string, JsonValue> Backups(MemoryContainer container, IReadOnlyList<string> keys, long argumentBytes)
+        private Dictionary<string, JsonValue> Backups(MemoryContainer container, DocumentStore store, IReadOnlyList<string> keys, long argumentBytes)
         {
             Dictionary<string, JsonValue> backups = new Dictionary<string, JsonValue>(StringComparer.Ordinal);
             long cap = _Core.MaxJsonDocumentBytes;
@@ -107,6 +117,7 @@ namespace PepperX.Core.Memory.Engine
                 MemoryEntry? entry = _Core.Lookup(container, key);
                 MemoryJsonValue? json = entry?.Value as MemoryJsonValue;
                 if (json == null || json.Document == null) continue;
+                store.Prepare(entry!);
                 long bound = json.TextLength + (argumentBytes + _GrowthPerMatch) * (json.MemberCount + 1);
                 if (bound > cap) backups[key] = ((JsonValue)json.Document).DeepClone();
             }
@@ -233,11 +244,28 @@ namespace PepperX.Core.Memory.Engine
                     _Seen[key] = entry;
                     if (!_Write) _Core.Accessed(_Context, entry);
                 }
+                if (_Write && entry != null && !entry.Removed && entry.Value is MemoryJsonValue) Prepare(entry);
                 if (entry == null || entry.Removed) return JsonDocumentStateEnum.Missing;
                 MemoryJsonValue? json = entry.Value as MemoryJsonValue;
                 if (json == null) return JsonDocumentStateEnum.WrongType;
                 root = (JsonValue?)json.Document;
                 return root == null ? JsonDocumentStateEnum.Missing : JsonDocumentStateEnum.Json;
+            }
+
+            /// <summary>
+            /// Entries whose pre-image this command prepared (write mode).
+            /// </summary>
+            internal List<MemoryEntry> Prepared { get; } = new List<MemoryEntry>();
+
+            /// <summary>
+            /// Prepare a content change of a JSON entry once (D10, V24).
+            /// </summary>
+            /// <param name="entry">Entry.</param>
+            internal void Prepare(MemoryEntry entry)
+            {
+                if (_Container == null || Prepared.Contains(entry)) return;
+                _Core.PrepareChange(_Container, entry);
+                Prepared.Add(entry);
             }
 
             internal MemoryEntry? Entry(string key)

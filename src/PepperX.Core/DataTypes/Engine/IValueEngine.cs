@@ -32,6 +32,50 @@ namespace PepperX.Core.DataTypes.Engine
         Task<ValueReadResult> ValueReadAsync(DataTypeContext context, ValueReadRequest request, CancellationToken token = default);
 
         /// <summary>
+        /// Read one version of a key by version ID (S3_VERSIONING_PLAN.md D10, V25): the current version or a
+        /// noncurrent one, as its envelope, ordered and paged as <see cref="ValueReadAsync"/> pages the current value,
+        /// under the key lock. A string version returns <see cref="ValueTypeEnum.String"/> with no envelope (the caller
+        /// reads its bytes through the string path). A delete marker returns <see cref="ValueReadResult.IsDeleteMarker"/>
+        /// with <see cref="ValueReadResult.Exists"/> false; an unknown version ID returns neither. Never touches the
+        /// LRU clock.
+        /// <para>Redis: none (object protocols only: <c>GET /object?versionId=</c>, <c>S3 GetObject versionId</c>,
+        /// <c>WebSocket Read</c>, <c>pepperx_object_read</c>).</para>
+        /// <para>Complexity: O(N) for the members returned plus O(offset) to skip, plus O(V) in the key's versions to
+        /// find the version (Memory).</para>
+        /// <para>Errors (<see cref="PepperX.Core.Exceptions.CommandException"/> with the Redis text):
+        /// <list type="bullet">
+        /// <item><description>None.</description></item>
+        /// </list></para>
+        /// </summary>
+        /// <param name="context">Operation context (container, caller, clock).</param>
+        /// <param name="request">Request.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>Result.</returns>
+        Task<ValueReadResult> ValueReadVersionAsync(DataTypeContext context, ValueVersionReadRequest request, CancellationToken token = default);
+
+        /// <summary>
+        /// Restore one version of a structured value (S3_VERSIONING_PLAN.md D10, V25): a copy of the version, with its
+        /// labels and tags and no expiry, becomes the key's new current version, atomically under the key lock; the
+        /// current value is retired by the container's versioning rules as any write retires it. Restoring the current
+        /// version writes a copy of it as a new version, as S3 <c>CopyObject</c> of a version onto its key does.
+        /// Publishes <c>Written</c>. A string version is not restored here (<see cref="ValueRestoreVersionResult.Restored"/>
+        /// false, <see cref="ValueRestoreVersionResult.ValueType"/> String); an unknown version or a delete marker is
+        /// <see cref="ValueRestoreVersionResult.Found"/> false.
+        /// <para>Redis: none (object protocols only).</para>
+        /// <para>Complexity: O(N) in the members copied in both modes.</para>
+        /// <para>Errors (<see cref="PepperX.Core.Exceptions.CommandException"/> with the Redis text):
+        /// <list type="bullet">
+        /// <item><description><c>OOM command not allowed when used memory &gt; 'maxmemory'.</c> (Memory mode; raised as
+        /// <see cref="PepperX.Core.Exceptions.InsufficientStorageException"/>).</description></item>
+        /// </list></para>
+        /// </summary>
+        /// <param name="context">Operation context (container, caller, clock).</param>
+        /// <param name="request">Request.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>Result.</returns>
+        Task<ValueRestoreVersionResult> ValueRestoreVersionAsync(DataTypeContext context, ValueRestoreVersionRequest request, CancellationToken token = default);
+
+        /// <summary>
         /// Replace the key's value (of any type) with the envelope's value, atomically under the key lock,
         /// setting labels, tags, metadata object, and expiry as a string write does. Publishes <c>Written</c>
         /// (D22) and bumps the version.

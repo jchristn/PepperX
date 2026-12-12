@@ -26,6 +26,7 @@ from pepperx import (
     BackupCreateRequest,
     Container,
     ContainerRetention,
+    HashValue,
     InvalidVersioningTransitionError,
     MethodNotAllowedError,
     NoSuchVersionError,
@@ -37,6 +38,8 @@ from pepperx import (
     PepperXClient,
     PepperXError,
     Statistics,
+    ValueEnvelope,
+    ValueType,
     VersioningState,
     WardenAuditEventType,
     WardenResourceType,
@@ -303,6 +306,16 @@ def test_rest_version_id_on_object_routes() -> None:
             return httpx.Response(405, headers=headers, json={"Error": "MethodNotAllowed", "Message": "marker"})
         if query_of(request).get("key") == "gone.txt":
             return error("NotFound", 404)
+        if query_of(request).get("key") == "user:42":
+            headers = {
+                "content-type": "application/vnd.pepperx.value+json",
+                "x-pepperx-value-type": "Hash",
+                "x-pepperx-version": "7",
+                "x-pepperx-member-count": "1",
+                "x-pepperx-version-id": version or V2,
+            }
+            body = b'{"Type":"Hash","Encoding":"Utf8","Count":1,"Value":{"name":"Ada"}}'
+            return httpx.Response(200, headers=headers, content=body)
         if request.url.path.endswith("/metadata"):
             if request.method == "PUT":
                 return httpx.Response(200, json={"Key": "a.txt", "VersionId": V2})
@@ -319,6 +332,12 @@ def test_rest_version_id_on_object_routes() -> None:
         assert current is not None and current.version_id == V2 and "versionId" not in query_of(seen[-1])
         assert client.read_object("docs", "a.txt", version_id="null") is not None
         assert query_of(seen[-1])["versionId"] == "null"
+
+        structured = client.read_object("docs", "user:42", version_id=V1)
+        assert structured is not None and structured.version_id == V1
+        assert (structured.value_type, structured.version, structured.member_count) == (ValueType.HASH, 7, 1)
+        envelope = ValueEnvelope.parse(structured.data)
+        assert isinstance(envelope, HashValue) and envelope.fields == {"name": "Ada"}
 
         assert client.read_object("docs", "gone.txt") is None
         with pytest.raises(NoSuchVersionError):
@@ -671,6 +690,34 @@ def test_live_versioned_lifecycle(live_client: PepperXClient, live_container: st
     with pytest.raises(InvalidVersioningTransitionError):
         live_client.set_container_versioning(live_container, VersioningState.UNVERSIONED)
     assert live_client.set_container_versioning(live_container, VersioningState.SUSPENDED) == VersioningState.SUSPENDED
+
+
+@requires_engine
+@requires_node
+def test_live_structured_version_reads_envelope(live_client: PepperXClient, live_container: str) -> None:
+    """A hash written twice keeps its first value as a noncurrent version, read by ID as its envelope."""
+    live_client.set_container_versioning(live_container, VersioningState.ENABLED)
+    live_client.write_value(live_container, "user:42", HashValue(fields={"name": "Ada"}))
+    live_client.write_value(live_container, "user:42", HashValue(fields={"name": "Ada Lovelace"}))
+
+    # The version IDs come from the listing: newest first, the first write now noncurrent.
+    history = live_client.list_object_versions(live_container, "user:42")
+    assert len(history) == 2 and history[0].is_latest and not history[1].is_latest
+    first = history[1]
+    assert first.version_id != NULL_VERSION_ID and first.version_id != history[0].version_id
+    assert first.value_type == ValueType.HASH
+
+    old = live_client.read_object(live_container, "user:42", version_id=first.version_id)
+    assert old is not None and old.version_id == first.version_id
+    assert old.value_type == ValueType.HASH
+    assert (old.content_type or "").startswith("application/vnd.pepperx.value+json")
+    envelope = ValueEnvelope.parse(old.data)
+    assert isinstance(envelope, HashValue) and envelope.fields == {"name": "Ada"}
+
+    current = live_client.read_object(live_container, "user:42")
+    assert current is not None
+    current_envelope = ValueEnvelope.parse(current.data)
+    assert isinstance(current_envelope, HashValue) and current_envelope.fields == {"name": "Ada Lovelace"}
 
 
 @requires_engine

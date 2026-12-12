@@ -100,10 +100,12 @@ namespace PepperX.Core.Database.Postgresql.Queries
             " FROM extents e WHERE e.state = 'DeleteMarker' AND (@cid::varchar IS NULL OR e.container_id = @cid) AND e.id > @after ORDER BY e.id LIMIT @limit;";
 
         /// <summary>
-        /// Count live structured values in scope (for progress).
+        /// Count live structured values in scope (for progress), and with <c>@versions</c> the noncurrent structured
+        /// versions too (D10, V25).
         /// </summary>
         internal const string CountLiveStructured =
-            "SELECT count(*) FROM extents WHERE state = 'Active' AND value_type <> 0 AND (expires_utc IS NULL OR expires_utc > now()) AND (@cid::varchar IS NULL OR container_id = @cid);";
+            "SELECT count(*) FROM extents WHERE value_type <> 0 AND ((state = 'Active' AND (expires_utc IS NULL OR expires_utc > now())) OR (@versions AND state = 'Noncurrent')) " +
+            "AND (@cid::varchar IS NULL OR container_id = @cid);";
 
         /// <summary>
         /// A page of the backup's referenced strings by id; the column list (prefixed <c>e.</c>) is prepended by
@@ -114,13 +116,15 @@ namespace PepperX.Core.Database.Postgresql.Queries
 
         /// <summary>
         /// A page of live structured values in scope by id, with the id and version of each one's current
-        /// snapshot; the column list (prefixed <c>e.</c>) is prepended by the caller.
+        /// snapshot; the column list (prefixed <c>e.</c>) is prepended by the caller. With <c>@versions</c> the page
+        /// includes noncurrent structured versions (D10, V25), which are snapshotted like current values.
         /// </summary>
         internal const string LiveStructuredPageWhere =
             ", s.id AS snap_id, s.version AS snap_version, s.size_bytes AS snap_size, s.sha256 AS snap_sha, s.storage_location AS snap_location " +
             "FROM extents e LEFT JOIN LATERAL (SELECT x.id, x.version, x.size_bytes, x.sha256, x.storage_location FROM extents x " +
             "WHERE x.source_extent_id = e.id AND x.state = 'Snapshot' ORDER BY x.id DESC LIMIT 1) s ON true " +
-            "WHERE e.state = 'Active' AND e.value_type <> 0 AND (e.expires_utc IS NULL OR e.expires_utc > now()) AND (@cid::varchar IS NULL OR e.container_id = @cid) AND e.id > @after " +
+            "WHERE e.value_type <> 0 AND ((e.state = 'Active' AND (e.expires_utc IS NULL OR e.expires_utc > now())) OR (@versions AND e.state = 'Noncurrent')) " +
+            "AND (@cid::varchar IS NULL OR e.container_id = @cid) AND e.id > @after " +
             "ORDER BY e.id LIMIT @limit;";
 
         /// <summary>

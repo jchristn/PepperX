@@ -5,7 +5,9 @@
  * A container is `Unversioned`, `Enabled`, or `Suspended`; once enabled it can be suspended but never returned to
  * unversioned, so Enable asks first. Every version is addressed by its version ID (the literal `null` for a version
  * written while versioning was off or suspended). Reading a delete marker by its version ID answers 405, so markers
- * offer no download. Deleting a version or a marker by its ID is permanent; deleting the latest marker brings the
+ * offer no download. A structured value (a hash, a list, and the other Redis types) keeps every version as strings
+ * do (D10); its versions read as the JSON envelope a read of the current value returns, so they offer View, which
+ * shows that envelope, and download it. Deleting a version or a marker by its ID is permanent; deleting the latest marker brings the
  * object back ("Undelete").
  *
  * The same file serves the Warden dashboard, whose data plane context supplies `mayDo(resourceType, operation)`:
@@ -20,6 +22,7 @@ import { useTranslation } from 'react-i18next';
 import { useApp } from '@context/AppContext.jsx';
 import useFormatters from '@hooks/useFormatters.js';
 import {
+  ENVELOPE_CONTENT_TYPE,
   RETENTION_LIMITS,
   isDeleteMarkerError,
   versionIdOf,
@@ -96,6 +99,25 @@ export function validateRetentionDraft(draft, t) {
     newer: check(draft.newer, RETENTION_LIMITS.newerNoncurrentVersions),
   };
   return errors.days || errors.newer ? errors : null;
+}
+
+/** Whether a listing row is a version of a structured value (an older node's rows carry no `ValueType`: strings). */
+export function isStructuredVersion(version) {
+  return Boolean(version && !version.IsDeleteMarker && version.ValueType && version.ValueType !== 'String');
+}
+
+/**
+ * Read one version of a structured value: the JSON envelope the server returns for it, exactly as for the current
+ * value (`application/vnd.pepperx.value+json`). Resolves to `{ envelope, text }`, the text pretty-printed; a body of
+ * another content type (a string version) resolves to its text as sent.
+ */
+export async function readVersionEnvelope(client, container, objectKey, versionId) {
+  const response = await client.readObject(container, objectKey, { versionId });
+  const contentType = (response.headers?.get('Content-Type') || '').toLowerCase();
+  const body = await response.text();
+  if (!contentType.startsWith(ENVELOPE_CONTENT_TYPE)) return { envelope: null, text: body };
+  const envelope = JSON.parse(body);
+  return { envelope, text: JSON.stringify(envelope, null, 2) };
 }
 
 /**
@@ -301,14 +323,15 @@ export function ContainerVersioningSection({ container, editable = false, onChan
 }
 
 /**
- * The actions on a version row and the dialogs they open: download, restore as current, undelete (the latest
- * version is a delete marker), and delete permanently. `onDone` runs after any change.
+ * The actions on a version row and the dialogs they open: view (a structured version's envelope), download, restore
+ * as current, undelete (the latest version is a delete marker), and delete permanently. `onDone` runs after any change.
  */
 function useVersionActions({ container, onDone, onOpenHistory = null }) {
   const { t } = useTranslation();
   const { client, notify } = useApp();
   const permissions = useVersionPermissions();
   const [purgeTarget, setPurgeTarget] = useState(null);
+  const [viewTarget, setViewTarget] = useState(null);
 
   const restore = async (version) => {
     try {
@@ -327,6 +350,18 @@ function useVersionActions({ container, onDone, onOpenHistory = null }) {
       await onDone?.();
     } catch (caught) {
       notify(caught.message, 'danger');
+    }
+  };
+
+  const view = async (version) => {
+    const versionId = versionIdOf(version);
+    setViewTarget({ version, loading: true, text: '', error: null });
+    try {
+      const read = await readVersionEnvelope(client, container, objectKeyOf(version), versionId);
+      setViewTarget({ version, loading: false, text: read.text, error: null });
+    } catch (caught) {
+      const message = isDeleteMarkerError(caught) ? t('versioning.markerNotReadable') : caught.message;
+      setViewTarget({ version, loading: false, text: '', error: message });
     }
   };
 
@@ -353,8 +388,14 @@ function useVersionActions({ container, onDone, onOpenHistory = null }) {
         onClick: () => onOpenHistory?.(objectKeyOf(version)),
       },
       {
+        key: 'view',
+        label: t('versioning.view'),
+        hidden: !isStructuredVersion(version) || !permissions.read,
+        onClick: () => void view(version),
+      },
+      {
         key: 'download',
-        label: t('objects.downloadPayload'),
+        label: isStructuredVersion(version) ? t('viewer.downloadEnvelope') : t('objects.downloadPayload'),
         hidden: marker || !permissions.read,
         onClick: () =>
           void downloadVersion({ client, container, objectKey: objectKeyOf(version), versionId: versionIdOf(version), notify, t }),
@@ -382,6 +423,58 @@ function useVersionActions({ container, onDone, onOpenHistory = null }) {
   };
 
   const dialogs = (
+    <>
+    <Modal
+      open={Boolean(viewTarget)}
+      onClose={() => setViewTarget(null)}
+      title={viewTarget ? t('versioning.viewTitle', { version: versionIdOf(viewTarget.version) }) : ''}
+      subtitle={viewTarget ? <KeyLabel item={objectKeyOf(viewTarget.version)} /> : null}
+      size="large"
+      footer={
+        <>
+          {viewTarget && permissions.read ? (
+            <button
+              type="button"
+              className="button-secondary"
+              onClick={() =>
+                void downloadVersion({
+                  client,
+                  container,
+                  objectKey: objectKeyOf(viewTarget.version),
+                  versionId: versionIdOf(viewTarget.version),
+                  notify,
+                  t,
+                })
+              }
+            >
+              {t('viewer.downloadEnvelope')}
+            </button>
+          ) : null}
+          <button type="button" className="button-primary" onClick={() => setViewTarget(null)}>
+            {t('common.close')}
+          </button>
+        </>
+      }
+    >
+      {viewTarget ? (
+        <>
+          <p className="muted">
+            {t('versioning.viewHint', { type: viewTarget.version.ValueType ?? '' })}
+          </p>
+          {viewTarget.loading ? <p className="muted">{t('common.loading')}</p> : null}
+          {viewTarget.error ? (
+            <p className="field-error" role="alert">
+              {viewTarget.error}
+            </p>
+          ) : null}
+          {!viewTarget.loading && !viewTarget.error ? (
+            <pre className="value-pre" data-testid="version-envelope">
+              {viewTarget.text}
+            </pre>
+          ) : null}
+        </>
+      ) : null}
+    </Modal>
     <ConfirmModal
       open={Boolean(purgeTarget)}
       danger
@@ -399,6 +492,7 @@ function useVersionActions({ container, onDone, onOpenHistory = null }) {
       onConfirm={purge}
       onCancel={() => setPurgeTarget(null)}
     />
+    </>
   );
 
   return { itemsFor, dialogs };

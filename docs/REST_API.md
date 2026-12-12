@@ -1007,9 +1007,11 @@ how the other protocols see versions. Versioning is a per-container state:
 | `Enabled` | Every write creates a new version with a generated version ID. An overwrite keeps the previous version (it becomes *noncurrent*), and a delete without a version ID leaves a *delete marker*, so the key reads as absent but its versions remain |
 | `Suspended` | New writes get version `null` and replace any earlier `null` version; versions already kept stay. A container that has been versioned can be suspended but never returned to `Unversioned` |
 
-Only string objects keep noncurrent versions. A structured value (a hash, a list, and the other
-Redis types) always acts on its latest value; replacing or deleting it keeps no copy, although a
-delete still leaves a marker.
+Structured values keep every version too: each command that changes a hash, a list, or another
+Redis type keeps a copy of the value as it was, and replacing or deleting one keeps it as well
+([how](VERSIONING.md#structured-values-keep-every-version)). `GET` and `HEAD` with the `versionId` of
+a structured version return its JSON envelope with the envelope content type and ETag, exactly as a
+read of the current value does, and the restore route makes it current again.
 
 A version ID is a 32-character string of digits and lowercase letters that sorts in write order, or the
 literal `null` for the null version. It is distinct from `x-pepperx-version`, the per-key write
@@ -1114,7 +1116,7 @@ or `null` for the null version.
 
 | Case | Answer |
 |---|---|
-| A version with content, current or noncurrent | `200` with that version's bytes (or headers, or metadata) and `x-pepperx-version-id` |
+| A version with content, current or noncurrent | `200` with that version's bytes (or headers, or metadata) and `x-pepperx-version-id`. A structured version answers its JSON envelope with `application/vnd.pepperx.value+json`, its ETag, and `?offset=&count=` paging, as a read of the current value does |
 | A delete marker's version ID on `GET` or `HEAD` | `405 MethodNotAllowed` with `x-pepperx-delete-marker: true` and the marker's `x-pepperx-version-id` |
 | A delete marker's version ID on `.../object/metadata` | `200` with the marker's metadata (`IsDeleteMarker: true`) and `x-pepperx-delete-marker: true` |
 | A version the key does not have | `404 NoSuchVersion` |
