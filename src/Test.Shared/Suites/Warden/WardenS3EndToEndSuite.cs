@@ -46,8 +46,111 @@ namespace Test.Shared.Suites.Warden
                     new TestCaseDescriptor("WardenS3EndToEnd", "AwsSdk", "AWS SDK through Warden to PepperX: tenants, RBAC, rewrites, presigned URLs", ct => AwsSdkAsync(false, ct)),
                     new TestCaseDescriptor("WardenS3EndToEnd", "AwsSdkNamespace", "The same through Warden's own container namespace (W7): buckets are frontend containers", ct => AwsSdkAsync(true, ct)),
                     new TestCaseDescriptor("WardenS3EndToEnd", "ForwardedContentType", "A body-less request whose signed Content-Type an edge dropped authenticates from X-Forwarded-Content-Type, only from a trusted proxy", ct => ForwardedContentTypeAsync(ct)),
-                    new TestCaseDescriptor("WardenS3EndToEnd", "BodylessContentLength", "A body-less ranged GET signed with content-length:0 (the AWS CRT client) authenticates when the edge forwarded no Content-Length", ct => BodylessContentLengthAsync(ct))
+                    new TestCaseDescriptor("WardenS3EndToEnd", "BodylessContentLength", "A body-less ranged GET signed with content-length:0 (the AWS CRT client) authenticates when the edge forwarded no Content-Length", ct => BodylessContentLengthAsync(ct)),
+                    new TestCaseDescriptor("WardenS3EndToEnd", "ObjectHeaders", "S08: user metadata and content headers through Warden, response-* overrides on a presigned URL, an unsigned x-amz-meta-* header refused, and the headers exposed to a browser", ct => ObjectHeadersAsync(ct))
                 });
+        }
+
+        private static async Task ObjectHeadersAsync(CancellationToken ct)
+        {
+            WardenHarnessOptions options = new WardenHarnessOptions();
+            options.NodeCount = 1;
+            options.Websockets = false;
+            options.McpHttp = false;
+            options.McpTcp = false;
+            options.Resp = false;
+            await using (WardenHarness h = await WardenHarness.StartAsync(options, ct).ConfigureAwait(false))
+            {
+                int port = h.Settings.DataPlane.S3.Port;
+                Tenant tenant = await h.Tenants.CreateAsync(new Tenant { Name = "tenant-md" }, ct).ConfigureAwait(false);
+                CredentialSecret admin = await CredentialAsync(h, tenant.Id, "admin@md.example", BuiltInRoles.TenantAdmin, ct).ConfigureAwait(false);
+                using (AmazonS3Client s3 = h.S3Client(admin))
+                {
+                    await s3.PutBucketAsync("docs", ct).ConfigureAwait(false);
+                    PutObjectRequest put = new PutObjectRequest { BucketName = "docs", Key = "report.csv", ContentBody = "a,b\n1,2\n", ContentType = "text/csv" };
+                    put.Metadata.Add("mtime", "1700000000");
+                    put.Headers.ContentDisposition = "inline";
+                    put.Headers.CacheControl = "max-age=60";
+                    put.Headers.ContentEncoding = "identity";
+                    await s3.PutObjectAsync(put, ct).ConfigureAwait(false);
+
+                    GetObjectMetadataResponse head = await s3.GetObjectMetadataAsync("docs", "report.csv", ct).ConfigureAwait(false);
+                    Check.Equal("1700000000", head.Metadata["x-amz-meta-mtime"], "user metadata through Warden");
+                    Check.Equal("inline", head.Headers.ContentDisposition, "Content-Disposition through Warden");
+                    Check.Equal("max-age=60", head.Headers.CacheControl, "Cache-Control through Warden");
+                    Check.Equal("identity", head.Headers.ContentEncoding, "Content-Encoding through Warden");
+
+                    CopyObjectRequest replace = new CopyObjectRequest { SourceBucket = "docs", SourceKey = "report.csv", DestinationBucket = "docs", DestinationKey = "copy.csv", MetadataDirective = S3MetadataDirective.REPLACE, ContentType = "text/csv" };
+                    replace.Metadata.Add("color", "blue");
+                    await s3.CopyObjectAsync(replace, ct).ConfigureAwait(false);
+                    GetObjectMetadataResponse copied = await s3.GetObjectMetadataAsync("docs", "copy.csv", ct).ConfigureAwait(false);
+                    Check.Equal("blue", copied.Metadata["x-amz-meta-color"], "CopyObject REPLACE through Warden (a body-less request's x-amz-meta-* reaches the node)");
+                    Check.False(copied.Metadata.Keys.Contains("x-amz-meta-mtime"), "REPLACE dropped the source's");
+
+                    PutObjectRequest tooBig = new PutObjectRequest { BucketName = "docs", Key = "big", ContentBody = "x" };
+                    tooBig.Metadata.Add("big", new string('x', 2100));
+                    await ExpectErrorAsync(() => s3.PutObjectAsync(tooBig, ct), 400, "MetadataTooLarge", "over 2 KB through Warden").ConfigureAwait(false);
+
+                    // A presigned link that downloads with the requested file name, from a browser page.
+                    GetPreSignedUrlRequest presign = new GetPreSignedUrlRequest { BucketName = "docs", Key = "report.csv", Verb = HttpVerb.GET, Expires = DateTime.UtcNow.AddMinutes(5), Protocol = Protocol.HTTP };
+                    presign.ResponseHeaderOverrides.ContentDisposition = "attachment; filename=\"q4.csv\"";
+                    string url = s3.GetPreSignedURL(presign);
+                    h.Settings.Management.CorsOrigins = new List<string> { "http://127.0.0.1:5173" };
+                    using (HttpRequestMessage fromPage = new HttpRequestMessage(HttpMethod.Get, url))
+                    {
+                        fromPage.Headers.Add("Origin", "http://127.0.0.1:5173");
+                        using (HttpResponseMessage link = await h.Http.SendAsync(fromPage, ct).ConfigureAwait(false))
+                        {
+                            Check.Equal(200, (int)link.StatusCode, "presigned GET with an override: " + await link.Content.ReadAsStringAsync(ct).ConfigureAwait(false));
+                            Check.Equal("attachment; filename=\"q4.csv\"", HeaderOf(link, "Content-Disposition"), "the presigned link downloads with the requested name");
+                            Check.Equal("1700000000", HeaderOf(link, "x-amz-meta-mtime"), "user metadata on the presigned GET");
+                            string exposed = HeaderOf(link, "Access-Control-Expose-Headers") ?? String.Empty;
+                            Check.True(exposed.Contains("x-amz-meta-mtime", StringComparison.OrdinalIgnoreCase), "the user metadata is exposed to the page: " + exposed);
+                            Check.True(exposed.Contains("Content-Disposition", StringComparison.OrdinalIgnoreCase), "Content-Disposition is exposed to the page: " + exposed);
+                        }
+                    }
+
+                    using (HttpRequestMessage preflight = new HttpRequestMessage(HttpMethod.Options, h.S3Url + "/docs/report.csv"))
+                    {
+                        preflight.Headers.Add("Origin", "http://127.0.0.1:5173");
+                        preflight.Headers.Add("Access-Control-Request-Method", "PUT");
+                        using (HttpResponseMessage response = await h.Http.SendAsync(preflight, ct).ConfigureAwait(false))
+                        {
+                            Check.Equal(204, (int)response.StatusCode, "preflight");
+                            string allowed = HeaderOf(response, "Access-Control-Allow-Headers") ?? String.Empty;
+                            Check.True(allowed.Contains("Content-Disposition", StringComparison.OrdinalIgnoreCase), "a page may send Content-Disposition: " + allowed);
+                        }
+                    }
+
+                    h.Settings.Management.CorsOrigins = new List<string> { "*" };
+                }
+
+                // x-amz-meta-* must be signed like every x-amz-* header.
+                SigV4Request request = new SigV4Request();
+                request.Method = "GET";
+                request.RawPath = "/docs/report.csv";
+                request.RawQuery = "";
+                Dictionary<string, string> headers = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+                headers["Host"] = "127.0.0.1:" + port;
+                request.Headers = headers;
+                WardenS3Suite.SignHeader(request, admin.Credential.AccessKey, admin.SecretKey, DateTime.UtcNow);
+                using (HttpRequestMessage message = new HttpRequestMessage(HttpMethod.Get, "http://127.0.0.1:" + port + "/docs/report.csv"))
+                {
+                    foreach (KeyValuePair<string, string> header in request.Headers)
+                    {
+                        if (String.Equals(header.Key, "Host", StringComparison.OrdinalIgnoreCase)) message.Headers.Host = header.Value;
+                        else message.Headers.TryAddWithoutValidation(header.Key, header.Value);
+                    }
+
+                    message.Headers.TryAddWithoutValidation("x-amz-meta-sneaky", "1");
+                    using (HttpResponseMessage unsigned = await h.Http.SendAsync(message, ct).ConfigureAwait(false))
+                    {
+                        string body = await unsigned.Content.ReadAsStringAsync(ct).ConfigureAwait(false);
+                        Check.Equal(403, (int)unsigned.StatusCode, "an unsigned x-amz-meta-* header is refused: " + body);
+                        Check.True(body.Contains("<Code>AccessDenied</Code>", StringComparison.Ordinal), "AccessDenied: " + body);
+                    }
+                }
+            }
         }
 
         private static async Task ForwardedContentTypeAsync(CancellationToken ct)

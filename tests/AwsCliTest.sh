@@ -180,6 +180,22 @@ px_eq "GetObject returns the envelope" '{"Type":"Hash","Encoding":"Utf8","Count"
 OUT="$(awst s3api head-object --bucket "$BUCKET" --key user:1 --query 'Metadata."pepperx-value-type"' 2>&1)"
 px_eq "HeadObject reports the value type" "Hash" "$OUT"
 
+# --- user metadata and content headers (S08) -----------------------------------
+aws_ s3 cp payload.txt "s3://$BUCKET/meta.txt" --metadata mtime=1700000000,owner=ada --content-encoding gzip --cache-control max-age=60 --content-disposition inline >/dev/null 2>&1
+px_ok "s3 cp --metadata --content-encoding --cache-control" $?
+OUT="$(awst s3api head-object --bucket "$BUCKET" --key meta.txt --query "join(' ', [Metadata.mtime,Metadata.owner,ContentEncoding,CacheControl,ContentDisposition])" 2>&1)"
+px_eq "HeadObject returns the user metadata and content headers" "1700000000 ada gzip max-age=60 inline" "$OUT"
+OUT="$(awst s3api get-object --bucket "$BUCKET" --key meta.txt --response-content-disposition "attachment; filename=m.txt" meta.out --query ContentDisposition 2>&1)"
+px_eq "GetObject --response-content-disposition" "attachment; filename=m.txt" "$OUT"
+aws_ s3api copy-object --bucket "$BUCKET" --key meta2.txt --copy-source "$BUCKET/meta.txt" --metadata-directive REPLACE --metadata color=blue >/dev/null 2>&1
+px_ok "CopyObject (REPLACE with new metadata)" $?
+OUT="$(awst s3api head-object --bucket "$BUCKET" --key meta2.txt --query "join(' ', [Metadata.color,to_string(Metadata.mtime)])" 2>&1)"
+px_eq "CopyObject (REPLACE) takes the request's metadata" "blue null" "$OUT"
+OUT="$(aws_ s3api put-object --bucket "$BUCKET" --key big.txt --body payload.txt --metadata "big=$(printf '%2100s' | tr ' ' x)" 2>&1)"
+px_has "Over 2 KB of metadata is refused" "MetadataTooLarge" "$OUT"
+aws_ s3api delete-objects --bucket "$BUCKET" --delete 'Objects=[{Key=meta.txt},{Key=meta2.txt}]' >/dev/null 2>&1
+px_ok "DeleteObjects (metadata objects)" $?
+
 # --- deletes ------------------------------------------------------------------
 aws_ s3api delete-object --bucket "$BUCKET" --key hello.txt >/dev/null 2>&1
 px_ok "DeleteObject" $?

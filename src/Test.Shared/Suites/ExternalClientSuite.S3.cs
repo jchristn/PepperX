@@ -182,6 +182,37 @@ namespace Test.Shared.Suites
                 Same("{\"Type\":\"SortedSet\",\"Encoding\":\"Utf8\",\"Count\":2,\"Value\":[{\"Member\":\"grace\",\"Score\":99.5},{\"Member\":\"ada\",\"Score\":120}]}", (await AwsOkAsync(c, "s3", "cp", "s3://" + bucket + "/board", "-")).Output, "the sorted set's envelope, by score");
                 await AwsDropAsync(c, bucket);
             });
+
+            add("T-EXT-S08", "aws: s3 cp --metadata --content-encoding --cache-control, get-object --response-content-disposition, copy-object REPLACE metadata, and MetadataTooLarge", aws, async c =>
+            {
+                string bucket = await AwsBucketAsync(c);
+                byte[] body = Encoding.UTF8.GetBytes("pretend this is gzip\n");
+                c.WriteFile("m.txt", body);
+                Ok(await AwsAsync(c, "s3", "cp", "m.txt", "s3://" + bucket + "/m.txt", "--no-progress", "--metadata", "mtime=1700000000,owner=ada", "--content-encoding", "gzip", "--cache-control", "max-age=60", "--content-disposition", "inline", "--content-language", "en"), "s3 cp with metadata and content headers");
+                JsonElement head = Json((await AwsOkAsync(c, "s3api", "head-object", "--bucket", bucket, "--key", "m.txt")).Output, "head-object");
+                Same("{\"mtime\":\"1700000000\",\"owner\":\"ada\",\"pepperx-value-type\":\"String\"}", Compact(head.GetProperty("Metadata").GetRawText()), "user metadata");
+                Same("gzip", Str(head, "ContentEncoding"), "ContentEncoding");
+                Same("max-age=60", Str(head, "CacheControl"), "CacheControl");
+                Same("inline", Str(head, "ContentDisposition"), "ContentDisposition");
+                Same("en", Str(head, "ContentLanguage"), "ContentLanguage");
+
+                JsonElement overridden = Json((await AwsOkAsync(c, "s3api", "get-object", "--bucket", bucket, "--key", "m.txt", "--response-content-disposition", "attachment; filename=\"m.txt\"", "--response-cache-control", "no-cache", "m.out")).Output, "get-object with overrides");
+                Same("attachment; filename=\"m.txt\"", Str(overridden, "ContentDisposition"), "response-content-disposition");
+                Same("no-cache", Str(overridden, "CacheControl"), "response-cache-control");
+                SameBytes(body, c.ReadFile("m.out"), "bytes as stored");
+
+                Ok(await AwsAsync(c, "s3api", "copy-object", "--bucket", bucket, "--key", "r.txt", "--copy-source", bucket + "/m.txt", "--metadata-directive", "REPLACE", "--metadata", "color=blue"), "copy-object REPLACE");
+                JsonElement replaced = Json((await AwsOkAsync(c, "s3api", "head-object", "--bucket", bucket, "--key", "r.txt")).Output, "head replaced");
+                Same("{\"color\":\"blue\",\"pepperx-value-type\":\"String\"}", Compact(replaced.GetProperty("Metadata").GetRawText()), "REPLACE takes the request's metadata");
+                Check.False(replaced.TryGetProperty("ContentEncoding", out JsonElement _), "REPLACE drops the source's Content-Encoding");
+                Ok(await AwsAsync(c, "s3api", "copy-object", "--bucket", bucket, "--key", "k.txt", "--copy-source", bucket + "/m.txt"), "copy-object COPY");
+                Same("gzip", Str(Json((await AwsOkAsync(c, "s3api", "head-object", "--bucket", bucket, "--key", "k.txt")).Output, "head kept"), "ContentEncoding"), "COPY keeps Content-Encoding");
+
+                ExternalRunResult tooBig = await AwsAsync(c, "s3api", "put-object", "--bucket", bucket, "--key", "big.txt", "--body", "m.txt", "--metadata", "big=" + new string('x', 2100));
+                Check.Equal(254, tooBig.ExitCode, "over 2 KB of metadata fails: " + tooBig.Describe());
+                Check.True(tooBig.Error.Contains("(MetadataTooLarge)", StringComparison.Ordinal), "MetadataTooLarge: " + tooBig.Error);
+                await AwsDropAsync(c, bucket);
+            });
         }
 
         private static async Task<ExternalRunResult> AwsAsync(Ctx c, params string[] args)

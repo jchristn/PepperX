@@ -245,6 +245,32 @@ call "%PXLIB%" :cap
 set "EXP=Hash"
 call "%PXLIB%" :eq "HeadObject reports the value type"
 
+:: --- user metadata and content headers (S08) ---------------------------------
+!AWSJ! s3 cp payload.txt s3://%BUCKET%/meta.txt --metadata mtime=1700000000,owner=ada --content-encoding gzip --cache-control max-age=60 --content-disposition inline >nul 2>&1
+call "%PXLIB%" :ok "s3 cp --metadata --content-encoding --cache-control" !errorlevel!
+set "C=!AWST! s3api head-object --bucket %BUCKET% --key meta.txt --query "join(' ', [Metadata.mtime,Metadata.owner,ContentEncoding,CacheControl,ContentDisposition])" 2>&1"
+call "%PXLIB%" :cap
+set "EXP=1700000000 ada gzip max-age=60 inline"
+call "%PXLIB%" :eq "HeadObject returns the user metadata and content headers"
+set "C=!AWST! s3api get-object --bucket %BUCKET% --key meta.txt --response-content-disposition "attachment; filename=m.txt" meta.out --query ContentDisposition 2>&1"
+call "%PXLIB%" :cap
+set "EXP=attachment; filename=m.txt"
+call "%PXLIB%" :eq "GetObject --response-content-disposition"
+!AWSJ! s3api copy-object --bucket %BUCKET% --key meta2.txt --copy-source %BUCKET%/meta.txt --metadata-directive REPLACE --metadata color=blue >nul 2>&1
+call "%PXLIB%" :ok "CopyObject (REPLACE with new metadata)" !errorlevel!
+set "C=!AWST! s3api head-object --bucket %BUCKET% --key meta2.txt --query "join(' ', [Metadata.color,to_string(Metadata.mtime)])" 2>&1"
+call "%PXLIB%" :cap
+set "EXP=blue null"
+call "%PXLIB%" :eq "CopyObject (REPLACE) takes the request's metadata"
+set "BIG="
+for /l %%i in (1,1,210) do set "BIG=!BIG!xxxxxxxxxx"
+!AWSJ! s3api put-object --bucket %BUCKET% --key big.txt --body payload.txt --metadata big=!BIG! > bigmeta.txt 2>&1
+set "HAYFILE=bigmeta.txt"
+set "EXP=MetadataTooLarge"
+call "%PXLIB%" :has "Over 2 KB of metadata is refused"
+!AWSJ! s3api delete-objects --bucket %BUCKET% --delete "Objects=[{Key=meta.txt},{Key=meta2.txt}]" >nul 2>&1
+call "%PXLIB%" :ok "DeleteObjects (metadata objects)" !errorlevel!
+
 :: --- deletes ----------------------------------------------------------------
 !AWSJ! s3api delete-object --bucket %BUCKET% --key hello.txt >nul 2>&1
 call "%PXLIB%" :ok "DeleteObject" !errorlevel!
