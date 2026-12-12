@@ -1,6 +1,6 @@
 # Postman collection
 
-270 requests covering the PepperX REST API (243, in the **REST** folder) and its S3 surface (27, in
+328 requests covering the PepperX REST API (276, in the **REST** folder) and its S3 surface (52, in
 **S3**), grouped by concern.
 Every request has `pm.test` assertions, so the whole collection runs clean in
 [Newman](https://github.com/postmanlabs/newman), and every request carries a description of the
@@ -24,7 +24,7 @@ behavior it shows: why object keys are a query parameter, why deletes wait, why 
 | `baseUrl` | `http://127.0.0.1:8000` | REST endpoint of the node under test (Durable or Memory mode) |
 | `memoryBaseUrl` | `http://127.0.0.1:8100` | REST endpoint of a Memory-mode node (`docker/compose.memory.yaml` publishes it on 8100). Used by the **Memory mode** folder and the backup refusal. Empty: use `baseUrl` when it is a Memory node, otherwise skip those requests. |
 | `s3BaseUrl` | `http://127.0.0.1:8001` | S3 endpoint of the node under test |
-| `s3AccessKey`, `s3SecretKey`, `s3Region` | `pepperx`, `pepperx`, `us-west-1` | Collection variables: the node's `S3.StaticAccessKey`, `S3.StaticSecretKey`, and `S3.Region` defaults |
+| `s3AccessKey`, `s3SecretKey`, `s3Region` | `pepperx`, `pepperx`, `us-west-1` | Collection variables: the node's `S3.StaticAccessKey`, `S3.StaticSecretKey`, and `S3.Region` defaults. Any pair works while `S3.AllowAnonymous` is `true` (the default); with `false` the node verifies every signature, so they must match its static credentials |
 | `container` | `telemetry` | Container used throughout. Use a throwaway name: the run deletes it. |
 | `objectKey` | `metrics/cpu.json` | Object key. URL-encode reserved characters. |
 | `serverMode` | *(set by Server info)* | `Durable` or `Memory`. Set it yourself to force the expectations. |
@@ -34,14 +34,15 @@ behavior it shows: why object keys are a query parameter, why deletes wait, why 
 | `analyticsCaptureKeys` | *(captured)* | `Analytics.CaptureKeys`, captured by **Analytics > Catalog** for the top-keys check |
 | `analyticsCapacityGauge` | *(set)* | `MemoryUsedBytes` or `DatabaseBytes`, set from `serverMode` by **Analytics > Gauges: capacity** |
 
-Upload ids, part ETags, backup ids, key versions, and sketch envelopes are captured into collection
+Upload ids, part ETags, backup ids, key versions, object version IDs (`versionId1`, `versionId2`,
+`deleteMarkerVersionId`, `restoredVersionId`), and sketch envelopes are captured into collection
 variables by the requests that produce them, so nothing needs pasting by hand.
 
 ## Folders
 
 **REST** runs in this order: Health, Containers, Objects, Search, Data types, Redis 8 types and
-search, Backups, Admin, Request history, Analytics, Multipart, Binary and empty keys, Memory mode,
-Cleanup. The destructive deletes live in **Cleanup** at the end (which also empties the container
+search, Backups, Admin, Request history, Analytics, Multipart, Binary and empty keys, Versioning,
+Memory mode, Cleanup. The destructive deletes live in **Cleanup** at the end (which also empties the container
 with `FLUSHDB` through the command interface), so running straight through does not delete what
 later folders depend on.
 
@@ -71,6 +72,18 @@ later folders depend on.
   over RESP and the command interface."), and a listing showing `Key` null plus `KeyBase64` and
   `"Key": ""`. The folder deletes the keys it writes. It needs a server with binary key support
   (0.2.0, Phase M24); an older build fails these requests.
+- **Versioning**: object versioning in its own container, `{{container}}-versions` (see
+  [VERSIONING.md](../docs/VERSIONING.md)): the versioning state read and enabled, two writes whose
+  `x-pepperx-version-id` is captured into `versionId1` and `versionId2`, the container's version
+  counters, `GET /versions` and `POST /versions/enumerate` (a truncated page with its next markers),
+  a version read by ID (`GET`, `HEAD`, and metadata), an invalid version ID (`400`), a delete that
+  leaves a marker (`x-pepperx-delete-marker`, captured into `deleteMarkerVersionId`), the deleted key
+  (`404`), the marker read by ID (`405`) and its metadata, the undelete by deleting the marker,
+  `POST /object/restore` of version 1 as a new current version, a permanent delete of version 2 and
+  its `404 NoSuchVersion`, retention read, set, refused out of range (`400`), and cleared, suspend, a
+  `null` version written while suspended, the refused return to `Unversioned`
+  (`400 InvalidVersioningTransition`), and the container deleted with `force=true`. It runs on its
+  own and in either mode.
 - **Memory mode**: health and stats mode, memory statistics (keys by type, per-container usage) and
   top keys filtered by container and value type, the same routes on a Durable node (`200` with
   `Applicable: false`, and `409 NotSupportedInMode` for `PUT /admin/memory`), a live eviction policy
@@ -95,7 +108,13 @@ later folders depend on.
   example written from the M25 contract; until a node serves these routes they answer `404`.
 
 The **S3** folder mirrors the S3-compatible surface (`{{s3BaseUrl}}`): Buckets, Objects, Multipart,
-then its own Cleanup.
+Versioning, then its own Cleanup. **Versioning** uses its own bucket, `{{container}}-s3versions`:
+`PutBucketVersioning` and `GetBucketVersioning`, two `PutObject` versions, `ListObjectVersions`,
+`GetObject` by version ID, a `DeleteObject` that adds a delete marker (`x-amz-delete-marker`),
+`HeadObject` answering `404` with the marker header, the marker read by ID (`405`), the undelete,
+`DeleteObjects` with a `VersionId`, the lifecycle subset put, read (and read back over REST as
+retention), refused (`501` for a `Transition` rule), and deleted, a versioning configuration without
+a `Status` (`400`), suspend, and the bucket deleted.
 
 Data types and Redis 8 types and search each start with **Create container (when missing)**, so
 they also run on their own. Backups reads values Data types wrote, so run Data types first.
@@ -137,11 +156,13 @@ from the same route definitions it serves.
 
 ## PepperX.Warden collection
 
-`PepperX.Warden.postman_collection.json` (148 requests in 21 folders) and
+`PepperX.Warden.postman_collection.json` (162 requests in 21 folders) and
 `PepperX.Warden.postman_environment.json` cover the
 Warden management API ([docs/WARDEN_REST_API.md](../docs/WARDEN_REST_API.md)), the token routes on
 both ports, node status and drain refusals, and one container create through Warden's REST data
-port. Unlike the node, Warden authenticates everything, so the collection uses a bearer token at the
+port, followed by object versioning on that container: the `ObjectVersion:Delete` permission
+(granted and denied in **Permissions**, absent from an `Editor`'s effective permissions), and an
+`Editor` refused a permanent version delete (`403`) that the tenant administrator then makes. Unlike the node, Warden authenticates everything, so the collection uses a bearer token at the
 collection level. Its pre-request script signs in as `adminEmail` and `adminPassword` when `token`
 is empty and refreshes the token when under a minute is left (administrator tokens live 15 minutes).
 Requests that show what another caller may do (a tenant administrator, a credential, the API key)

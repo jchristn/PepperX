@@ -1,7 +1,7 @@
 {
   "info": {
     "name": "PepperX",
-    "description": "PepperX exposes one namespace over several protocols. This collection covers the two HTTP surfaces:\n\n- **REST** (baseUrl, default http://127.0.0.1:8000): the complete native API, including structured values (Data types; Redis 8 types and search), backups, and Memory mode.\n- **S3** (s3BaseUrl, default http://127.0.0.1:8001): the S3-compatible surface, grouped into Buckets, Objects, Multipart, and Cleanup.\n\nA bucket is the same object as a container, so a value written over REST to {{container}} is readable over S3 in the bucket of the same name, and the reverse.\n\n**Modes.** A node runs in Durable mode (PostgreSQL and extent files) or Memory mode (process memory only). Server info records the mode in serverMode; requests whose answer differs by mode check the right answer for each, and requests that need a Durable node are skipped on a Memory node. The Memory mode folder runs against memoryBaseUrl, or against baseUrl when it is a Memory node.\n\n**Tests.** Every request has pm.test assertions, so the collection runs clean in Newman: tests/newman.sh or tests/newman.bat.\n\n**Authentication.** REST is unauthenticated: it is backend infrastructure meant to sit behind a service that performs its own access control, so every REST request (including the DESTRUCTIVE ones) works against any node you can reach. S3 requests are signed with AWS Signature v4 from the s3* variables; PepperX accepts the signature rather than verifying it.\n\nSet the variables on the collection (use a throwaway container name), then start with **REST > Health > Server info**.",
+    "description": "PepperX exposes one namespace over several protocols. This collection covers the two HTTP surfaces:\n\n- **REST** (baseUrl, default http://127.0.0.1:8000): the complete native API, including structured values (Data types; Redis 8 types and search), backups, and Memory mode.\n- **S3** (s3BaseUrl, default http://127.0.0.1:8001): the S3-compatible surface, grouped into Buckets, Objects, Multipart, Versioning, and Cleanup.\n\nA bucket is the same object as a container, so a value written over REST to {{container}} is readable over S3 in the bucket of the same name, and the reverse.\n\n**Modes.** A node runs in Durable mode (PostgreSQL and extent files) or Memory mode (process memory only). Server info records the mode in serverMode; requests whose answer differs by mode check the right answer for each, and requests that need a Durable node are skipped on a Memory node. The Memory mode folder runs against memoryBaseUrl, or against baseUrl when it is a Memory node.\n\n**Tests.** Every request has pm.test assertions, so the collection runs clean in Newman: tests/newman.sh or tests/newman.bat.\n\n**Authentication.** REST is unauthenticated: it is backend infrastructure meant to sit behind a service that performs its own access control, so every REST request (including the DESTRUCTIVE ones) works against any node you can reach. S3 requests are signed with AWS Signature v4 from the s3* variables. With the default S3.AllowAnonymous true a node accepts any signature (or none); with false it verifies each signature against S3.StaticAccessKey and S3.StaticSecretKey, so set s3AccessKey and s3SecretKey to those values.\n\nSet the variables on the collection (use a throwaway container name), then start with **REST > Health > Server info**.",
     "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
   },
   "variable": [
@@ -35,13 +35,13 @@
       "key": "s3AccessKey",
       "value": "pepperx",
       "type": "string",
-      "description": "S3 access key. A client affordance, not verified by PepperX."
+      "description": "S3 access key. Any value works while S3.AllowAnonymous is true (the default); with false it must be the node's S3.StaticAccessKey."
     },
     {
       "key": "s3SecretKey",
       "value": "pepperx",
       "type": "string",
-      "description": "S3 secret key. A client affordance, not verified by PepperX."
+      "description": "S3 secret key. Any value works while S3.AllowAnonymous is true (the default); with false it must be the node's S3.StaticSecretKey, which verifies the signature."
     },
     {
       "key": "s3Region",
@@ -206,6 +206,30 @@
       "value": "",
       "type": "string",
       "description": "Set by Analytics > Gauges: capacity: MemoryUsedBytes or DatabaseBytes by mode."
+    },
+    {
+      "key": "versionId1",
+      "value": "",
+      "type": "string",
+      "description": "Set by the Versioning folders (REST and S3): the version ID of the first write."
+    },
+    {
+      "key": "versionId2",
+      "value": "",
+      "type": "string",
+      "description": "Set by the Versioning folders (REST and S3): the version ID of the second write."
+    },
+    {
+      "key": "deleteMarkerVersionId",
+      "value": "",
+      "type": "string",
+      "description": "Set by the Versioning folders (REST and S3): the version ID of the delete marker a delete left."
+    },
+    {
+      "key": "restoredVersionId",
+      "value": "",
+      "type": "string",
+      "description": "Set by REST > Versioning > Restore version 1 as current: the new current version."
     }
   ],
   "item": [
@@ -19138,6 +19162,1495 @@
           ]
         },
         {
+          "name": "Versioning",
+          "description": "Object versioning, as in Amazon S3 (see docs/VERSIONING.md and docs/REST_API.md, Versioning). The folder creates its own container, {{container}}-versions, enables versioning, writes ver/report.txt twice (capturing x-pepperx-version-id into versionId1 and versionId2), lists versions, reads a version by ID, deletes the key (a delete marker, captured into deleteMarkerVersionId), undeletes it by deleting the marker, restores version 1 as a new current version, permanently deletes version 2, sets and clears retention, suspends versioning, shows that a versioned container cannot return to Unversioned, and deletes the container. It runs on its own and in either mode.",
+          "item": [
+            {
+              "name": "Create the versioned container",
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test(\"Status is 201\", function () { pm.expect(pm.response.code).to.eql(201); });",
+                      "const c = pm.response.json();",
+                      "pm.test(\"VersioningState is Unversioned\", function () { pm.expect(c.VersioningState).to.eql(\"Unversioned\"); });",
+                      "pm.test(\"Versioning counters are zero\", function () { pm.expect(c.NoncurrentVersionCount).to.eql(0); pm.expect(c.DeleteMarkerCount).to.eql(0); });"
+                    ]
+                  }
+                }
+              ],
+              "request": {
+                "method": "PUT",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "url": {
+                  "raw": "{{baseUrl}}/v1.0/containers",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "v1.0",
+                    "containers"
+                  ]
+                },
+                "description": "Creates {{container}}-versions, the container this folder versions, so the main container stays unversioned for the other folders. A new container is `Unversioned`; its record carries `VersioningState`, the three retention settings, and the `NoncurrentVersionCount`, `NoncurrentBytes`, and `DeleteMarkerCount` counters.",
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"Name\": \"{{container}}-versions\"\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                }
+              },
+              "response": [],
+              "id": "24b89ffa-63e7-5144-ba30-525d48a0f69d"
+            },
+            {
+              "name": "Read versioning state",
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test(\"Status is 200\", function () { pm.expect(pm.response.code).to.eql(200); });",
+                      "pm.test(\"State is Unversioned\", function () { pm.expect(pm.response.json().State).to.eql(\"Unversioned\"); });"
+                    ]
+                  }
+                }
+              ],
+              "request": {
+                "method": "GET",
+                "header": [],
+                "url": {
+                  "raw": "{{baseUrl}}/v1.0/containers/{{container}}-versions/versioning",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "v1.0",
+                    "containers",
+                    "{{container}}-versions",
+                    "versioning"
+                  ]
+                },
+                "description": "`GET .../versioning` answers `{ \"State\": ... }`. Every container starts `Unversioned`."
+              },
+              "response": [],
+              "id": "022485c4-14f7-57a0-bea4-5ebcf4b7f265"
+            },
+            {
+              "name": "Enable versioning",
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test(\"Status is 200\", function () { pm.expect(pm.response.code).to.eql(200); });",
+                      "pm.test(\"State is Enabled\", function () { pm.expect(pm.response.json().State).to.eql(\"Enabled\"); });"
+                    ]
+                  }
+                }
+              ],
+              "request": {
+                "method": "PUT",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "url": {
+                  "raw": "{{baseUrl}}/v1.0/containers/{{container}}-versions/versioning",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "v1.0",
+                    "containers",
+                    "{{container}}-versions",
+                    "versioning"
+                  ]
+                },
+                "description": "Turns versioning on. From now on every write creates a new version with its own version ID, an overwrite keeps the previous version as noncurrent, and a delete without a version ID leaves a delete marker. Setting the current state again is a no-op.",
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"State\": \"Enabled\"\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                }
+              },
+              "response": [],
+              "id": "18dbead2-ead8-57b5-b2da-672269513ab5"
+            },
+            {
+              "name": "Write version 1",
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test(\"Status is one of 200, 201\", function () { pm.expect(pm.response.code).to.be.oneOf([200, 201]); });",
+                      "const id = pm.response.headers.get(\"x-pepperx-version-id\");",
+                      "pm.test(\"x-pepperx-version-id is a version ID\", function () { pm.expect(id).to.match(/^[0-9a-z]{32}$/); });",
+                      "pm.test(\"Body VersionId matches the header\", function () { pm.expect(pm.response.json().VersionId).to.eql(id); });",
+                      "pm.collectionVariables.set(\"versionId1\", id);"
+                    ]
+                  }
+                }
+              ],
+              "request": {
+                "method": "PUT",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "text/plain"
+                  }
+                ],
+                "url": {
+                  "raw": "{{baseUrl}}/v1.0/containers/{{container}}-versions/object?key=ver/report.txt",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "v1.0",
+                    "containers",
+                    "{{container}}-versions",
+                    "object"
+                  ],
+                  "query": [
+                    {
+                      "key": "key",
+                      "value": "ver/report.txt"
+                    }
+                  ]
+                },
+                "description": "The first version of ver/report.txt. The answer carries the new version's ID in `x-pepperx-version-id` (and `VersionId` in the body): a 32-character string of digits and lowercase letters that sorts in write order. Captured into versionId1.",
+                "body": {
+                  "mode": "raw",
+                  "raw": "version one",
+                  "options": {
+                    "raw": {
+                      "language": "text"
+                    }
+                  }
+                }
+              },
+              "response": [],
+              "id": "dc9c1295-e96b-5db4-bf89-9b008390a32c"
+            },
+            {
+              "name": "Write version 2",
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test(\"Status is one of 200, 201\", function () { pm.expect(pm.response.code).to.be.oneOf([200, 201]); });",
+                      "const id = pm.response.headers.get(\"x-pepperx-version-id\");",
+                      "pm.test(\"x-pepperx-version-id is a new version ID\", function () { pm.expect(id).to.match(/^[0-9a-z]{32}$/); pm.expect(id).to.not.eql(pm.variables.get(\"versionId1\")); });",
+                      "pm.test(\"Version IDs sort in write order\", function () { pm.expect(id > pm.variables.get(\"versionId1\")).to.eql(true); });",
+                      "pm.test(\"Replaced the current version\", function () { pm.expect(pm.response.json().Replaced).to.eql(true); });",
+                      "pm.collectionVariables.set(\"versionId2\", id);"
+                    ]
+                  }
+                }
+              ],
+              "request": {
+                "method": "PUT",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "text/plain"
+                  }
+                ],
+                "url": {
+                  "raw": "{{baseUrl}}/v1.0/containers/{{container}}-versions/object?key=ver/report.txt",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "v1.0",
+                    "containers",
+                    "{{container}}-versions",
+                    "object"
+                  ],
+                  "query": [
+                    {
+                      "key": "key",
+                      "value": "ver/report.txt"
+                    }
+                  ]
+                },
+                "description": "An overwrite. Version 1 is not replaced: it becomes noncurrent and stays readable by its version ID. Captured into versionId2.",
+                "body": {
+                  "mode": "raw",
+                  "raw": "version two",
+                  "options": {
+                    "raw": {
+                      "language": "text"
+                    }
+                  }
+                }
+              },
+              "response": [],
+              "id": "65730163-a062-51ba-b9e0-01cbe0ad14e9"
+            },
+            {
+              "name": "Read container (version counters)",
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test(\"Status is 200\", function () { pm.expect(pm.response.code).to.eql(200); });",
+                      "const c = pm.response.json();",
+                      "pm.test(\"VersioningState is Enabled\", function () { pm.expect(c.VersioningState).to.eql(\"Enabled\"); });",
+                      "pm.test(\"One current object\", function () { pm.expect(c.ObjectCount).to.eql(1); });",
+                      "pm.test(\"One noncurrent version of 11 bytes\", function () { pm.expect(c.NoncurrentVersionCount).to.eql(1); pm.expect(c.NoncurrentBytes).to.eql(11); });"
+                    ]
+                  }
+                }
+              ],
+              "request": {
+                "method": "GET",
+                "header": [],
+                "url": {
+                  "raw": "{{baseUrl}}/v1.0/containers/{{container}}-versions",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "v1.0",
+                    "containers",
+                    "{{container}}-versions"
+                  ]
+                },
+                "description": "The container record counts noncurrent versions apart from current objects: `ObjectCount` and `TotalBytes` stay the current objects, and `NoncurrentVersionCount` and `NoncurrentBytes` count the kept versions."
+              },
+              "response": [],
+              "id": "47f5e8e3-b6e2-5d61-8d6d-5f8d4e35cc10"
+            },
+            {
+              "name": "List versions",
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test(\"Status is 200\", function () { pm.expect(pm.response.code).to.eql(200); });",
+                      "const p = pm.response.json();",
+                      "pm.test(\"Two versions\", function () { pm.expect(p.Versions).to.have.lengthOf(2); });",
+                      "pm.test(\"Newest first, and it is the latest\", function () { pm.expect(p.Versions[0].VersionId).to.eql(pm.variables.get(\"versionId2\")); pm.expect(p.Versions[0].IsLatest).to.eql(true); });",
+                      "pm.test(\"Version 1 is noncurrent\", function () { pm.expect(p.Versions[1].VersionId).to.eql(pm.variables.get(\"versionId1\")); pm.expect(p.Versions[1].IsLatest).to.eql(false); pm.expect(p.Versions[1].NoncurrentSinceUtc).to.be.a(\"string\"); });",
+                      "pm.test(\"Not truncated\", function () { pm.expect(p.IsTruncated).to.eql(false); });"
+                    ]
+                  }
+                }
+              ],
+              "request": {
+                "method": "GET",
+                "header": [],
+                "url": {
+                  "raw": "{{baseUrl}}/v1.0/containers/{{container}}-versions/versions?prefix=ver/&maxResults=100",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "v1.0",
+                    "containers",
+                    "{{container}}-versions",
+                    "versions"
+                  ],
+                  "query": [
+                    {
+                      "key": "prefix",
+                      "value": "ver/"
+                    },
+                    {
+                      "key": "maxResults",
+                      "value": "100"
+                    }
+                  ]
+                },
+                "description": "S3 `ListObjectVersions` over REST: every version and delete marker, in key order and newest first within a key. Also takes `delimiter`, `keyMarker`, and `versionIdMarker` (the previous page's `NextKeyMarker` and `NextVersionIdMarker`)."
+              },
+              "response": [],
+              "id": "5497009a-ddeb-5961-b4f6-5f481a70208f"
+            },
+            {
+              "name": "Enumerate versions",
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test(\"Status is 200\", function () { pm.expect(pm.response.code).to.eql(200); });",
+                      "const p = pm.response.json();",
+                      "pm.test(\"One version on the page\", function () { pm.expect(p.Versions).to.have.lengthOf(1); });",
+                      "pm.test(\"Truncated with next markers\", function () { pm.expect(p.IsTruncated).to.eql(true); pm.expect(p.NextKeyMarker).to.eql(\"ver/report.txt\"); pm.expect(p.NextVersionIdMarker).to.eql(pm.variables.get(\"versionId2\")); });"
+                    ]
+                  }
+                }
+              ],
+              "request": {
+                "method": "POST",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "url": {
+                  "raw": "{{baseUrl}}/v1.0/containers/{{container}}-versions/versions/enumerate",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "v1.0",
+                    "containers",
+                    "{{container}}-versions",
+                    "versions",
+                    "enumerate"
+                  ]
+                },
+                "description": "The same listing with the query in a JSON body, for prefixes and markers too long for a URL. `MaxResults` 1 truncates the page and returns the markers for the next one.",
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"Prefix\": \"ver/\",\n  \"MaxResults\": 1\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                }
+              },
+              "response": [],
+              "id": "69c31cf5-7a9f-5563-82d4-f6ecb7dd79b4"
+            },
+            {
+              "name": "Read the current version",
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test(\"Status is 200\", function () { pm.expect(pm.response.code).to.eql(200); });",
+                      "pm.test(\"Body is version 2\", function () { pm.expect(pm.response.text()).to.eql(\"version two\"); });",
+                      "pm.test(\"x-pepperx-version-id is versionId2\", function () { pm.expect(pm.response.headers.get(\"x-pepperx-version-id\")).to.eql(pm.variables.get(\"versionId2\")); });"
+                    ]
+                  }
+                }
+              ],
+              "request": {
+                "method": "GET",
+                "header": [],
+                "url": {
+                  "raw": "{{baseUrl}}/v1.0/containers/{{container}}-versions/object?key=ver/report.txt",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "v1.0",
+                    "containers",
+                    "{{container}}-versions",
+                    "object"
+                  ],
+                  "query": [
+                    {
+                      "key": "key",
+                      "value": "ver/report.txt"
+                    }
+                  ]
+                },
+                "description": "A read without a version ID reads the current version, exactly as in an unversioned container, and names it in `x-pepperx-version-id`."
+              },
+              "response": [],
+              "id": "e00a4b71-35b3-56c1-82a2-8e78d1dafbf5"
+            },
+            {
+              "name": "Read version 1 by version ID",
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test(\"Status is 200\", function () { pm.expect(pm.response.code).to.eql(200); });",
+                      "pm.test(\"Body is version 1\", function () { pm.expect(pm.response.text()).to.eql(\"version one\"); });",
+                      "pm.test(\"x-pepperx-version-id is versionId1\", function () { pm.expect(pm.response.headers.get(\"x-pepperx-version-id\")).to.eql(pm.variables.get(\"versionId1\")); });"
+                    ]
+                  }
+                }
+              ],
+              "request": {
+                "method": "GET",
+                "header": [],
+                "url": {
+                  "raw": "{{baseUrl}}/v1.0/containers/{{container}}-versions/object?key=ver/report.txt&versionId={{versionId1}}",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "v1.0",
+                    "containers",
+                    "{{container}}-versions",
+                    "object"
+                  ],
+                  "query": [
+                    {
+                      "key": "key",
+                      "value": "ver/report.txt"
+                    },
+                    {
+                      "key": "versionId",
+                      "value": "{{versionId1}}"
+                    }
+                  ]
+                },
+                "description": "`versionId` reads a noncurrent version's bytes."
+              },
+              "response": [],
+              "id": "9cdb04f8-6c0d-5152-91dc-0736009a018e"
+            },
+            {
+              "name": "Version 1 exists (HEAD)",
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test(\"Status is 200\", function () { pm.expect(pm.response.code).to.eql(200); });",
+                      "pm.test(\"x-pepperx-version-id is versionId1\", function () { pm.expect(pm.response.headers.get(\"x-pepperx-version-id\")).to.eql(pm.variables.get(\"versionId1\")); });"
+                    ]
+                  }
+                }
+              ],
+              "request": {
+                "method": "HEAD",
+                "header": [],
+                "url": {
+                  "raw": "{{baseUrl}}/v1.0/containers/{{container}}-versions/object?key=ver/report.txt&versionId={{versionId1}}",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "v1.0",
+                    "containers",
+                    "{{container}}-versions",
+                    "object"
+                  ],
+                  "query": [
+                    {
+                      "key": "key",
+                      "value": "ver/report.txt"
+                    },
+                    {
+                      "key": "versionId",
+                      "value": "{{versionId1}}"
+                    }
+                  ]
+                },
+                "description": "`HEAD` takes `versionId` too: headers only."
+              },
+              "response": [],
+              "id": "ae44b5d5-4c76-5beb-9b33-c801ae49111d"
+            },
+            {
+              "name": "Read version 1 metadata",
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test(\"Status is 200\", function () { pm.expect(pm.response.code).to.eql(200); });",
+                      "const m = pm.response.json();",
+                      "pm.test(\"VersionId is versionId1\", function () { pm.expect(m.VersionId).to.eql(pm.variables.get(\"versionId1\")); });",
+                      "pm.test(\"Not the latest, not a marker\", function () { pm.expect(m.IsLatest).to.eql(false); pm.expect(m.IsDeleteMarker).to.eql(false); });"
+                    ]
+                  }
+                }
+              ],
+              "request": {
+                "method": "GET",
+                "header": [],
+                "url": {
+                  "raw": "{{baseUrl}}/v1.0/containers/{{container}}-versions/object/metadata?key=ver/report.txt&versionId={{versionId1}}",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "v1.0",
+                    "containers",
+                    "{{container}}-versions",
+                    "object",
+                    "metadata"
+                  ],
+                  "query": [
+                    {
+                      "key": "key",
+                      "value": "ver/report.txt"
+                    },
+                    {
+                      "key": "versionId",
+                      "value": "{{versionId1}}"
+                    }
+                  ]
+                },
+                "description": "Object metadata of one version carries `VersionId`, `IsLatest`, and `IsDeleteMarker`."
+              },
+              "response": [],
+              "id": "2c88e840-2a3d-5598-9db6-ce1179328531"
+            },
+            {
+              "name": "Read an invalid version ID (400)",
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test(\"Status is 400\", function () { pm.expect(pm.response.code).to.eql(400); });"
+                    ]
+                  }
+                }
+              ],
+              "request": {
+                "method": "GET",
+                "header": [],
+                "url": {
+                  "raw": "{{baseUrl}}/v1.0/containers/{{container}}-versions/object?key=ver/report.txt&versionId=not-a-version",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "v1.0",
+                    "containers",
+                    "{{container}}-versions",
+                    "object"
+                  ],
+                  "query": [
+                    {
+                      "key": "key",
+                      "value": "ver/report.txt"
+                    },
+                    {
+                      "key": "versionId",
+                      "value": "not-a-version"
+                    }
+                  ]
+                },
+                "description": "A `versionId` that is neither `null` nor a 32-character version ID is refused with `400`."
+              },
+              "response": [],
+              "id": "786f9c11-e579-58e7-bce7-078cc2899f57"
+            },
+            {
+              "name": "Delete (leaves a delete marker)",
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test(\"Status is 204\", function () { pm.expect(pm.response.code).to.eql(204); });",
+                      "pm.test(\"x-pepperx-delete-marker is true\", function () { pm.expect(pm.response.headers.get(\"x-pepperx-delete-marker\")).to.eql(\"true\"); });",
+                      "const id = pm.response.headers.get(\"x-pepperx-version-id\");",
+                      "pm.test(\"The marker has its own version ID\", function () { pm.expect(id).to.match(/^[0-9a-z]{32}$/); pm.expect(id).to.not.eql(pm.variables.get(\"versionId2\")); });",
+                      "pm.collectionVariables.set(\"deleteMarkerVersionId\", id);"
+                    ]
+                  }
+                }
+              ],
+              "request": {
+                "method": "DELETE",
+                "header": [],
+                "url": {
+                  "raw": "{{baseUrl}}/v1.0/containers/{{container}}-versions/object?key=ver/report.txt",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "v1.0",
+                    "containers",
+                    "{{container}}-versions",
+                    "object"
+                  ],
+                  "query": [
+                    {
+                      "key": "key",
+                      "value": "ver/report.txt"
+                    }
+                  ]
+                },
+                "description": "In a versioned container a delete without a version ID removes nothing: it adds a delete marker, so the key reads as absent while its versions remain. The answer is `204` with `x-pepperx-delete-marker: true` and the marker's `x-pepperx-version-id`, captured into deleteMarkerVersionId."
+              },
+              "response": [],
+              "id": "ba3df98f-add9-5712-a34f-6e2fd71d867e"
+            },
+            {
+              "name": "Read the deleted key (404)",
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test(\"Status is 404\", function () { pm.expect(pm.response.code).to.eql(404); });"
+                    ]
+                  }
+                }
+              ],
+              "request": {
+                "method": "GET",
+                "header": [],
+                "url": {
+                  "raw": "{{baseUrl}}/v1.0/containers/{{container}}-versions/object?key=ver/report.txt",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "v1.0",
+                    "containers",
+                    "{{container}}-versions",
+                    "object"
+                  ],
+                  "query": [
+                    {
+                      "key": "key",
+                      "value": "ver/report.txt"
+                    }
+                  ]
+                },
+                "description": "A key whose latest version is a delete marker is absent from reads, listings, and search."
+              },
+              "response": [],
+              "id": "5440ef17-0363-5d33-a443-e4a78c4c11d5"
+            },
+            {
+              "name": "Read the delete marker by version ID (405)",
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test(\"Status is 405\", function () { pm.expect(pm.response.code).to.eql(405); });",
+                      "pm.test(\"x-pepperx-delete-marker is true\", function () { pm.expect(pm.response.headers.get(\"x-pepperx-delete-marker\")).to.eql(\"true\"); });",
+                      "pm.test(\"x-pepperx-version-id is the marker\", function () { pm.expect(pm.response.headers.get(\"x-pepperx-version-id\")).to.eql(pm.variables.get(\"deleteMarkerVersionId\")); });"
+                    ]
+                  }
+                }
+              ],
+              "request": {
+                "method": "GET",
+                "header": [],
+                "url": {
+                  "raw": "{{baseUrl}}/v1.0/containers/{{container}}-versions/object?key=ver/report.txt&versionId={{deleteMarkerVersionId}}",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "v1.0",
+                    "containers",
+                    "{{container}}-versions",
+                    "object"
+                  ],
+                  "query": [
+                    {
+                      "key": "key",
+                      "value": "ver/report.txt"
+                    },
+                    {
+                      "key": "versionId",
+                      "value": "{{deleteMarkerVersionId}}"
+                    }
+                  ]
+                },
+                "description": "A delete marker has no content: reading it by version ID is `405 MethodNotAllowed` with `x-pepperx-delete-marker: true`."
+              },
+              "response": [],
+              "id": "5c585693-4ad4-53b6-95b1-64ca97b63b2e"
+            },
+            {
+              "name": "Read the delete marker metadata",
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test(\"Status is 200\", function () { pm.expect(pm.response.code).to.eql(200); });",
+                      "const m = pm.response.json();",
+                      "pm.test(\"IsDeleteMarker and IsLatest\", function () { pm.expect(m.IsDeleteMarker).to.eql(true); pm.expect(m.IsLatest).to.eql(true); });"
+                    ]
+                  }
+                }
+              ],
+              "request": {
+                "method": "GET",
+                "header": [],
+                "url": {
+                  "raw": "{{baseUrl}}/v1.0/containers/{{container}}-versions/object/metadata?key=ver/report.txt&versionId={{deleteMarkerVersionId}}",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "v1.0",
+                    "containers",
+                    "{{container}}-versions",
+                    "object",
+                    "metadata"
+                  ],
+                  "query": [
+                    {
+                      "key": "key",
+                      "value": "ver/report.txt"
+                    },
+                    {
+                      "key": "versionId",
+                      "value": "{{deleteMarkerVersionId}}"
+                    }
+                  ]
+                },
+                "description": "The metadata route does answer for a marker: `200` with `IsDeleteMarker: true`."
+              },
+              "response": [],
+              "id": "e0c2ed0b-d17e-52d2-834d-372bb36d1f4d"
+            },
+            {
+              "name": "List versions (with the marker)",
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test(\"Status is 200\", function () { pm.expect(pm.response.code).to.eql(200); });",
+                      "const v = pm.response.json().Versions;",
+                      "pm.test(\"Three entries\", function () { pm.expect(v).to.have.lengthOf(3); });",
+                      "pm.test(\"The latest is the delete marker\", function () { pm.expect(v[0].IsDeleteMarker).to.eql(true); pm.expect(v[0].IsLatest).to.eql(true); pm.expect(v[0].VersionId).to.eql(pm.variables.get(\"deleteMarkerVersionId\")); });",
+                      "pm.test(\"A marker has no size\", function () { pm.expect(v[0].SizeBytes).to.eql(0); });"
+                    ]
+                  }
+                }
+              ],
+              "request": {
+                "method": "GET",
+                "header": [],
+                "url": {
+                  "raw": "{{baseUrl}}/v1.0/containers/{{container}}-versions/versions?prefix=ver/",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "v1.0",
+                    "containers",
+                    "{{container}}-versions",
+                    "versions"
+                  ],
+                  "query": [
+                    {
+                      "key": "prefix",
+                      "value": "ver/"
+                    }
+                  ]
+                },
+                "description": "The marker is the latest version of the key; both earlier versions are still listed."
+              },
+              "response": [],
+              "id": "888f6cb3-5995-5799-bfd5-16828bad694a"
+            },
+            {
+              "name": "Undelete (delete the marker)",
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test(\"Status is 204\", function () { pm.expect(pm.response.code).to.eql(204); });",
+                      "pm.test(\"x-pepperx-version-id is the marker\", function () { pm.expect(pm.response.headers.get(\"x-pepperx-version-id\")).to.eql(pm.variables.get(\"deleteMarkerVersionId\")); });",
+                      "pm.test(\"x-pepperx-delete-marker is true\", function () { pm.expect(pm.response.headers.get(\"x-pepperx-delete-marker\")).to.eql(\"true\"); });"
+                    ]
+                  }
+                }
+              ],
+              "request": {
+                "method": "DELETE",
+                "header": [],
+                "url": {
+                  "raw": "{{baseUrl}}/v1.0/containers/{{container}}-versions/object?key=ver/report.txt&versionId={{deleteMarkerVersionId}}",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "v1.0",
+                    "containers",
+                    "{{container}}-versions",
+                    "object"
+                  ],
+                  "query": [
+                    {
+                      "key": "key",
+                      "value": "ver/report.txt"
+                    },
+                    {
+                      "key": "versionId",
+                      "value": "{{deleteMarkerVersionId}}"
+                    }
+                  ]
+                },
+                "description": "DESTRUCTIVE for the marker only. Deleting a version by ID is permanent; deleting the latest delete marker undeletes the key, because the next newest version (version 2) becomes current again. Through Warden this needs `ObjectVersion:Delete`."
+              },
+              "response": [],
+              "id": "52bea8f8-23f7-5dc8-9c4e-5e9c3df72b43"
+            },
+            {
+              "name": "Read after the undelete",
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test(\"Status is 200\", function () { pm.expect(pm.response.code).to.eql(200); });",
+                      "pm.test(\"Body is version 2\", function () { pm.expect(pm.response.text()).to.eql(\"version two\"); });",
+                      "pm.test(\"x-pepperx-version-id is versionId2\", function () { pm.expect(pm.response.headers.get(\"x-pepperx-version-id\")).to.eql(pm.variables.get(\"versionId2\")); });"
+                    ]
+                  }
+                }
+              ],
+              "request": {
+                "method": "GET",
+                "header": [],
+                "url": {
+                  "raw": "{{baseUrl}}/v1.0/containers/{{container}}-versions/object?key=ver/report.txt",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "v1.0",
+                    "containers",
+                    "{{container}}-versions",
+                    "object"
+                  ],
+                  "query": [
+                    {
+                      "key": "key",
+                      "value": "ver/report.txt"
+                    }
+                  ]
+                },
+                "description": "Version 2 is current again."
+              },
+              "response": [],
+              "id": "e7be0218-8b68-5986-83f0-2ef82330fa1c"
+            },
+            {
+              "name": "Restore version 1 as current",
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test(\"Status is 200\", function () { pm.expect(pm.response.code).to.eql(200); });",
+                      "const r = pm.response.json();",
+                      "pm.test(\"Key and SourceVersionId\", function () { pm.expect(r.Key).to.eql(\"ver/report.txt\"); pm.expect(r.SourceVersionId).to.eql(pm.variables.get(\"versionId1\")); });",
+                      "pm.test(\"A new current version\", function () { pm.expect(r.VersionId).to.match(/^[0-9a-z]{32}$/); pm.expect(r.VersionId > pm.variables.get(\"versionId2\")).to.eql(true); });",
+                      "pm.collectionVariables.set(\"restoredVersionId\", r.VersionId);"
+                    ]
+                  }
+                }
+              ],
+              "request": {
+                "method": "POST",
+                "header": [],
+                "url": {
+                  "raw": "{{baseUrl}}/v1.0/containers/{{container}}-versions/object/restore?key=ver/report.txt&versionId={{versionId1}}",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "v1.0",
+                    "containers",
+                    "{{container}}-versions",
+                    "object",
+                    "restore"
+                  ],
+                  "query": [
+                    {
+                      "key": "key",
+                      "value": "ver/report.txt"
+                    },
+                    {
+                      "key": "versionId",
+                      "value": "{{versionId1}}"
+                    }
+                  ]
+                },
+                "description": "Copies version 1 to a new current version: the undo of an overwrite or a delete. Version 1 itself stays where it is, and version 2 becomes noncurrent."
+              },
+              "response": [],
+              "id": "3b12a565-227c-5521-ae64-76bcc4aca7dc"
+            },
+            {
+              "name": "Read the restored version",
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test(\"Status is 200\", function () { pm.expect(pm.response.code).to.eql(200); });",
+                      "pm.test(\"Body is version 1\", function () { pm.expect(pm.response.text()).to.eql(\"version one\"); });",
+                      "pm.test(\"x-pepperx-version-id is the restored version\", function () { pm.expect(pm.response.headers.get(\"x-pepperx-version-id\")).to.eql(pm.variables.get(\"restoredVersionId\")); });"
+                    ]
+                  }
+                }
+              ],
+              "request": {
+                "method": "GET",
+                "header": [],
+                "url": {
+                  "raw": "{{baseUrl}}/v1.0/containers/{{container}}-versions/object?key=ver/report.txt",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "v1.0",
+                    "containers",
+                    "{{container}}-versions",
+                    "object"
+                  ],
+                  "query": [
+                    {
+                      "key": "key",
+                      "value": "ver/report.txt"
+                    }
+                  ]
+                },
+                "description": "The current version now holds version 1's bytes under the new version ID."
+              },
+              "response": [],
+              "id": "e423c625-1c89-584e-8eed-e771dd263980"
+            },
+            {
+              "name": "Permanently delete version 2",
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test(\"Status is 204\", function () { pm.expect(pm.response.code).to.eql(204); });",
+                      "pm.test(\"x-pepperx-version-id is versionId2\", function () { pm.expect(pm.response.headers.get(\"x-pepperx-version-id\")).to.eql(pm.variables.get(\"versionId2\")); });",
+                      "pm.test(\"Not a marker\", function () { pm.expect(pm.response.headers.get(\"x-pepperx-delete-marker\")).to.not.eql(\"true\"); });"
+                    ]
+                  }
+                }
+              ],
+              "request": {
+                "method": "DELETE",
+                "header": [],
+                "url": {
+                  "raw": "{{baseUrl}}/v1.0/containers/{{container}}-versions/object?key=ver/report.txt&versionId={{versionId2}}",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "v1.0",
+                    "containers",
+                    "{{container}}-versions",
+                    "object"
+                  ],
+                  "query": [
+                    {
+                      "key": "key",
+                      "value": "ver/report.txt"
+                    },
+                    {
+                      "key": "versionId",
+                      "value": "{{versionId2}}"
+                    }
+                  ]
+                },
+                "description": "DESTRUCTIVE. Removes one noncurrent version for good. Through Warden this needs `ObjectVersion:Delete`, a permission the built-in `Editor` role does not have."
+              },
+              "response": [],
+              "id": "1c9deb5c-0238-50ac-b8b7-9de3ab8875ec"
+            },
+            {
+              "name": "Read the deleted version (404)",
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test(\"Status is 404\", function () { pm.expect(pm.response.code).to.eql(404); });",
+                      "pm.test(\"Error is NoSuchVersion\", function () { pm.expect(pm.response.json().Error).to.eql(\"NoSuchVersion\"); });"
+                    ]
+                  }
+                }
+              ],
+              "request": {
+                "method": "GET",
+                "header": [],
+                "url": {
+                  "raw": "{{baseUrl}}/v1.0/containers/{{container}}-versions/object?key=ver/report.txt&versionId={{versionId2}}",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "v1.0",
+                    "containers",
+                    "{{container}}-versions",
+                    "object"
+                  ],
+                  "query": [
+                    {
+                      "key": "key",
+                      "value": "ver/report.txt"
+                    },
+                    {
+                      "key": "versionId",
+                      "value": "{{versionId2}}"
+                    }
+                  ]
+                },
+                "description": "A version the key no longer has is `404 NoSuchVersion`."
+              },
+              "response": [],
+              "id": "65b97c25-7e48-5aaa-9677-896fe90f39f8"
+            },
+            {
+              "name": "Read retention",
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test(\"Status is 200\", function () { pm.expect(pm.response.code).to.eql(200); });",
+                      "const r = pm.response.json();",
+                      "pm.test(\"Nothing set\", function () { pm.expect(r.NoncurrentVersionExpirationDays).to.eql(null); pm.expect(r.NewerNoncurrentVersions).to.eql(null); pm.expect(r.ExpiredObjectDeleteMarkerCleanup).to.eql(false); });"
+                    ]
+                  }
+                }
+              ],
+              "request": {
+                "method": "GET",
+                "header": [],
+                "url": {
+                  "raw": "{{baseUrl}}/v1.0/containers/{{container}}-versions/retention",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "v1.0",
+                    "containers",
+                    "{{container}}-versions",
+                    "retention"
+                  ]
+                },
+                "description": "Version retention: `NoncurrentVersionExpirationDays`, `NewerNoncurrentVersions`, and `ExpiredObjectDeleteMarkerCleanup`. Unset by default, so versions are kept until deleted."
+              },
+              "response": [],
+              "id": "35d56497-24a0-5976-8143-eee781dfb6f2"
+            },
+            {
+              "name": "Set retention",
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test(\"Status is 200\", function () { pm.expect(pm.response.code).to.eql(200); });",
+                      "const r = pm.response.json();",
+                      "pm.test(\"Stored values\", function () { pm.expect(r.NoncurrentVersionExpirationDays).to.eql(30); pm.expect(r.NewerNoncurrentVersions).to.eql(5); pm.expect(r.ExpiredObjectDeleteMarkerCleanup).to.eql(true); });"
+                    ]
+                  }
+                }
+              ],
+              "request": {
+                "method": "PUT",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "url": {
+                  "raw": "{{baseUrl}}/v1.0/containers/{{container}}-versions/retention",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "v1.0",
+                    "containers",
+                    "{{container}}-versions",
+                    "retention"
+                  ]
+                },
+                "description": "Replaces all three values: remove a version 30 days after it becomes noncurrent, but keep the 5 newest noncurrent versions of each key regardless of age, and remove a delete marker that is the only version left of its key. The S3 lifecycle configuration of the bucket edits the same settings.",
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"NoncurrentVersionExpirationDays\": 30,\n  \"NewerNoncurrentVersions\": 5,\n  \"ExpiredObjectDeleteMarkerCleanup\": true\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                }
+              },
+              "response": [],
+              "id": "1a87d09f-1807-57db-83b4-ca9ddb00dc02"
+            },
+            {
+              "name": "Read retention (set)",
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test(\"Status is 200\", function () { pm.expect(pm.response.code).to.eql(200); });",
+                      "const r = pm.response.json();",
+                      "pm.test(\"Stored values\", function () { pm.expect(r.NoncurrentVersionExpirationDays).to.eql(30); pm.expect(r.NewerNoncurrentVersions).to.eql(5); pm.expect(r.ExpiredObjectDeleteMarkerCleanup).to.eql(true); });"
+                    ]
+                  }
+                }
+              ],
+              "request": {
+                "method": "GET",
+                "header": [],
+                "url": {
+                  "raw": "{{baseUrl}}/v1.0/containers/{{container}}-versions/retention",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "v1.0",
+                    "containers",
+                    "{{container}}-versions",
+                    "retention"
+                  ]
+                },
+                "description": "Reads back what the PUT stored."
+              },
+              "response": [],
+              "id": "f9e25d6d-0e67-5fdb-aaee-5b6a5c2f9702"
+            },
+            {
+              "name": "Set retention out of range (400)",
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test(\"Status is 400\", function () { pm.expect(pm.response.code).to.eql(400); });"
+                    ]
+                  }
+                }
+              ],
+              "request": {
+                "method": "PUT",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "url": {
+                  "raw": "{{baseUrl}}/v1.0/containers/{{container}}-versions/retention",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "v1.0",
+                    "containers",
+                    "{{container}}-versions",
+                    "retention"
+                  ]
+                },
+                "description": "`NoncurrentVersionExpirationDays` is 1 to 36500 and `NewerNoncurrentVersions` 1 to 100; a value outside is refused and nothing changes.",
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"NoncurrentVersionExpirationDays\": 0,\n  \"NewerNoncurrentVersions\": 5,\n  \"ExpiredObjectDeleteMarkerCleanup\": true\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                }
+              },
+              "response": [],
+              "id": "9705e8ed-44d0-5e81-999a-dad4586c52e1"
+            },
+            {
+              "name": "Clear retention",
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test(\"Status is 200\", function () { pm.expect(pm.response.code).to.eql(200); });",
+                      "const r = pm.response.json();",
+                      "pm.test(\"Cleared\", function () { pm.expect(r.NoncurrentVersionExpirationDays).to.eql(null); pm.expect(r.NewerNoncurrentVersions).to.eql(null); pm.expect(r.ExpiredObjectDeleteMarkerCleanup).to.eql(false); });"
+                    ]
+                  }
+                }
+              ],
+              "request": {
+                "method": "PUT",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "url": {
+                  "raw": "{{baseUrl}}/v1.0/containers/{{container}}-versions/retention",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "v1.0",
+                    "containers",
+                    "{{container}}-versions",
+                    "retention"
+                  ]
+                },
+                "description": "`null` clears a value, and an absent boolean is `false`.",
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"NoncurrentVersionExpirationDays\": null,\n  \"NewerNoncurrentVersions\": null\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                }
+              },
+              "response": [],
+              "id": "1a27fe34-5e2b-59f8-85d5-a9886e488f81"
+            },
+            {
+              "name": "Suspend versioning",
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test(\"Status is 200\", function () { pm.expect(pm.response.code).to.eql(200); });",
+                      "pm.test(\"State is Suspended\", function () { pm.expect(pm.response.json().State).to.eql(\"Suspended\"); });"
+                    ]
+                  }
+                }
+              ],
+              "request": {
+                "method": "PUT",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "url": {
+                  "raw": "{{baseUrl}}/v1.0/containers/{{container}}-versions/versioning",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "v1.0",
+                    "containers",
+                    "{{container}}-versions",
+                    "versioning"
+                  ]
+                },
+                "description": "Suspended: new writes get version `null` and replace any earlier `null` version; the versions already kept stay.",
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"State\": \"Suspended\"\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                }
+              },
+              "response": [],
+              "id": "e20fb8ad-477c-54f7-a5bb-30ea8402c221"
+            },
+            {
+              "name": "Write while suspended (null version)",
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test(\"Status is one of 200, 201\", function () { pm.expect(pm.response.code).to.be.oneOf([200, 201]); });",
+                      "pm.test(\"x-pepperx-version-id is null\", function () { pm.expect(pm.response.headers.get(\"x-pepperx-version-id\")).to.eql(\"null\"); });"
+                    ]
+                  }
+                }
+              ],
+              "request": {
+                "method": "PUT",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "text/plain"
+                  }
+                ],
+                "url": {
+                  "raw": "{{baseUrl}}/v1.0/containers/{{container}}-versions/object?key=ver/report.txt",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "v1.0",
+                    "containers",
+                    "{{container}}-versions",
+                    "object"
+                  ],
+                  "query": [
+                    {
+                      "key": "key",
+                      "value": "ver/report.txt"
+                    }
+                  ]
+                },
+                "description": "A write in a suspended container is the `null` version. The restored version stays as a noncurrent version.",
+                "body": {
+                  "mode": "raw",
+                  "raw": "version three",
+                  "options": {
+                    "raw": {
+                      "language": "text"
+                    }
+                  }
+                }
+              },
+              "response": [],
+              "id": "422f2c03-b91a-57f5-b824-76e944797c38"
+            },
+            {
+              "name": "Return to Unversioned (400)",
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test(\"Status is 400\", function () { pm.expect(pm.response.code).to.eql(400); });",
+                      "pm.test(\"Error is InvalidVersioningTransition\", function () { pm.expect(pm.response.json().Error).to.eql(\"InvalidVersioningTransition\"); });"
+                    ]
+                  }
+                }
+              ],
+              "request": {
+                "method": "PUT",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "url": {
+                  "raw": "{{baseUrl}}/v1.0/containers/{{container}}-versions/versioning",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "v1.0",
+                    "containers",
+                    "{{container}}-versions",
+                    "versioning"
+                  ]
+                },
+                "description": "As in Amazon S3, a container that has been versioned can be suspended but never returned to `Unversioned`: `400 InvalidVersioningTransition`.",
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"State\": \"Unversioned\"\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                }
+              },
+              "response": [],
+              "id": "7ed38fd0-a82f-5513-ae12-f50ca082cf15"
+            },
+            {
+              "name": "Delete the versioned container",
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test(\"Status is one of 200, 204\", function () { pm.expect(pm.response.code).to.be.oneOf([200, 204]); });"
+                    ]
+                  }
+                }
+              ],
+              "request": {
+                "method": "DELETE",
+                "header": [],
+                "url": {
+                  "raw": "{{baseUrl}}/v1.0/containers/{{container}}-versions?force=true",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "v1.0",
+                    "containers",
+                    "{{container}}-versions"
+                  ],
+                  "query": [
+                    {
+                      "key": "force",
+                      "value": "true"
+                    }
+                  ]
+                },
+                "description": "DESTRUCTIVE. Cleanup: force=true deletes the container with every version and marker it still holds."
+              },
+              "response": [],
+              "id": "a698612d-0195-53b8-94f4-364b2cf50df0"
+            }
+          ]
+        },
+        {
           "name": "Memory mode",
           "description": "A Memory-mode node (PEPPERX_MODE=Memory, D1) keeps everything in process memory and persists nothing (D14). These requests run against memoryBaseUrl, or against baseUrl when it is itself a Memory node, and are skipped when neither is a Memory node. The folder changes the eviction policy and memory limit live and restores the values it read. Restart with confirmation runs last, and only when allowRestart is \"true\", because it ends the process.",
           "item": [
@@ -21029,7 +22542,7 @@
     },
     {
       "name": "S3",
-      "description": "The S3-compatible surface (port 8001). Buckets map one-to-one onto PepperX containers, so a bucket here is the same container you see under REST. Requests are signed with AWS Signature v4 using the s3AccessKey / s3SecretKey / s3Region variables; PepperX accepts signatures rather than verifying them, and also allows anonymous access. Not implemented: versioning, ACLs, and lifecycle rules.",
+      "description": "The S3-compatible surface (port 8001). Buckets map one-to-one onto PepperX containers, so a bucket here is the same container you see under REST. Requests are signed with AWS Signature v4 using the s3AccessKey / s3SecretKey / s3Region variables. With S3.AllowAnonymous true (the default) a node accepts unsigned requests and any signature; with S3.AllowAnonymous false it verifies every signature against its S3.StaticAccessKey and S3.StaticSecretKey (403 otherwise), so the variables must match them. Bucket versioning and the lifecycle subset for version retention are supported (the Versioning folder). Not implemented: MFA delete, ACLs and bucket policies, object lock, and lifecycle rules outside that subset.",
       "auth": {
         "type": "awsv4",
         "awsv4": [
@@ -22074,6 +23587,1051 @@
                 }
               ],
               "id": "c82df809-ed20-517b-b00d-8a37f8c55afd"
+            }
+          ]
+        },
+        {
+          "name": "Versioning",
+          "description": "S3 bucket versioning and the lifecycle subset (see docs/S3_API.md, Versioning and Lifecycle configuration, and docs/VERSIONING.md). The folder creates its own bucket, {{container}}-s3versions, enables versioning, puts ver/report.txt twice (capturing x-amz-version-id into versionId1 and versionId2), lists versions, gets a version by ID, deletes the key (x-amz-delete-marker, captured into deleteMarkerVersionId), shows HeadObject 404 and the marker's 405, undeletes by deleting the marker, removes a version with DeleteObjects, puts, reads, and deletes a lifecycle configuration (and shows a rule outside the subset refused with 501), suspends versioning, and deletes the bucket.",
+          "item": [
+            {
+              "name": "Create the versioned bucket",
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test(\"Status is 200\", function () { pm.expect(pm.response.code).to.eql(200); });"
+                    ]
+                  }
+                }
+              ],
+              "request": {
+                "method": "PUT",
+                "header": [],
+                "url": {
+                  "raw": "{{s3BaseUrl}}/{{container}}-s3versions",
+                  "host": [
+                    "{{s3BaseUrl}}"
+                  ],
+                  "path": [
+                    "{{container}}-s3versions"
+                  ]
+                },
+                "description": "CreateBucket. Its own bucket, {{container}}-s3versions, so the main bucket stays unversioned."
+              },
+              "response": [],
+              "id": "6c4dbc5f-c90f-5d8b-8f6c-43e5f1a1db42"
+            },
+            {
+              "name": "Get bucket versioning (never versioned)",
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test(\"Status is 200\", function () { pm.expect(pm.response.code).to.eql(200); });",
+                      "pm.test(\"VersioningConfiguration without Status\", function () { pm.expect(pm.response.text()).to.include(\"VersioningConfiguration\"); pm.expect(pm.response.text()).to.not.include(\"<Status>\"); });"
+                    ]
+                  }
+                }
+              ],
+              "request": {
+                "method": "GET",
+                "header": [],
+                "url": {
+                  "raw": "{{s3BaseUrl}}/{{container}}-s3versions?versioning",
+                  "host": [
+                    "{{s3BaseUrl}}"
+                  ],
+                  "path": [
+                    "{{container}}-s3versions"
+                  ],
+                  "query": [
+                    {
+                      "key": "versioning",
+                      "value": null
+                    }
+                  ]
+                },
+                "description": "GetBucketVersioning. A bucket that was never versioned answers an empty `VersioningConfiguration` (no `Status`)."
+              },
+              "response": [],
+              "id": "9bc269fb-70e5-576c-97ae-88408671424f"
+            },
+            {
+              "name": "Put bucket versioning (Enabled)",
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test(\"Status is 200\", function () { pm.expect(pm.response.code).to.eql(200); });"
+                    ]
+                  }
+                }
+              ],
+              "request": {
+                "method": "PUT",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/xml"
+                  }
+                ],
+                "url": {
+                  "raw": "{{s3BaseUrl}}/{{container}}-s3versions?versioning",
+                  "host": [
+                    "{{s3BaseUrl}}"
+                  ],
+                  "path": [
+                    "{{container}}-s3versions"
+                  ],
+                  "query": [
+                    {
+                      "key": "versioning",
+                      "value": null
+                    }
+                  ]
+                },
+                "description": "PutBucketVersioning. Enabled makes every write a new version and every delete without a version ID a delete marker. The same state is the container's `VersioningState` over REST. `MfaDelete` `Enabled` is `501 NotImplemented`.",
+                "body": {
+                  "mode": "raw",
+                  "raw": "<VersioningConfiguration xmlns=\"http://s3.amazonaws.com/doc/2006-03-01/\">\n  <Status>Enabled</Status>\n</VersioningConfiguration>",
+                  "options": {
+                    "raw": {
+                      "language": "xml"
+                    }
+                  }
+                }
+              },
+              "response": [],
+              "id": "27479bba-a821-57fa-a82b-a11662bb1964"
+            },
+            {
+              "name": "Get bucket versioning (Enabled)",
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test(\"Status is 200\", function () { pm.expect(pm.response.code).to.eql(200); });",
+                      "pm.test(\"Status is Enabled\", function () { pm.expect(pm.response.text()).to.include(\"<Status>Enabled</Status>\"); });"
+                    ]
+                  }
+                }
+              ],
+              "request": {
+                "method": "GET",
+                "header": [],
+                "url": {
+                  "raw": "{{s3BaseUrl}}/{{container}}-s3versions?versioning",
+                  "host": [
+                    "{{s3BaseUrl}}"
+                  ],
+                  "path": [
+                    "{{container}}-s3versions"
+                  ],
+                  "query": [
+                    {
+                      "key": "versioning",
+                      "value": null
+                    }
+                  ]
+                },
+                "description": "GetBucketVersioning after the change."
+              },
+              "response": [],
+              "id": "5ce5e9dc-8e30-53db-92d1-a352968a4644"
+            },
+            {
+              "name": "Put object (version 1)",
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test(\"Status is 200\", function () { pm.expect(pm.response.code).to.eql(200); });",
+                      "const id = pm.response.headers.get(\"x-amz-version-id\");",
+                      "pm.test(\"x-amz-version-id is a version ID\", function () { pm.expect(id).to.match(/^[0-9a-z]{32}$/); });",
+                      "pm.collectionVariables.set(\"versionId1\", id);"
+                    ]
+                  }
+                }
+              ],
+              "request": {
+                "method": "PUT",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "text/plain"
+                  }
+                ],
+                "url": {
+                  "raw": "{{s3BaseUrl}}/{{container}}-s3versions/ver/report.txt",
+                  "host": [
+                    "{{s3BaseUrl}}"
+                  ],
+                  "path": [
+                    "{{container}}-s3versions",
+                    "ver",
+                    "report.txt"
+                  ]
+                },
+                "description": "PutObject in a versioned bucket replies `x-amz-version-id`, captured into versionId1.",
+                "body": {
+                  "mode": "raw",
+                  "raw": "version one",
+                  "options": {
+                    "raw": {
+                      "language": "text"
+                    }
+                  }
+                }
+              },
+              "response": [],
+              "id": "2216ca64-c0ce-553c-b489-22b33f8a3e21"
+            },
+            {
+              "name": "Put object (version 2)",
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test(\"Status is 200\", function () { pm.expect(pm.response.code).to.eql(200); });",
+                      "const id = pm.response.headers.get(\"x-amz-version-id\");",
+                      "pm.test(\"x-amz-version-id is a new version ID\", function () { pm.expect(id).to.match(/^[0-9a-z]{32}$/); pm.expect(id).to.not.eql(pm.variables.get(\"versionId1\")); });",
+                      "pm.collectionVariables.set(\"versionId2\", id);"
+                    ]
+                  }
+                }
+              ],
+              "request": {
+                "method": "PUT",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "text/plain"
+                  }
+                ],
+                "url": {
+                  "raw": "{{s3BaseUrl}}/{{container}}-s3versions/ver/report.txt",
+                  "host": [
+                    "{{s3BaseUrl}}"
+                  ],
+                  "path": [
+                    "{{container}}-s3versions",
+                    "ver",
+                    "report.txt"
+                  ]
+                },
+                "description": "An overwrite: version 1 becomes noncurrent. Captured into versionId2.",
+                "body": {
+                  "mode": "raw",
+                  "raw": "version two",
+                  "options": {
+                    "raw": {
+                      "language": "text"
+                    }
+                  }
+                }
+              },
+              "response": [],
+              "id": "cda62ea2-da07-5a9c-a9fa-40cee4f594c0"
+            },
+            {
+              "name": "List object versions",
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test(\"Status is 200\", function () { pm.expect(pm.response.code).to.eql(200); });",
+                      "const x = pm.response.text();",
+                      "pm.test(\"ListVersionsResult\", function () { pm.expect(x).to.include(\"<ListVersionsResult\"); });",
+                      "pm.test(\"Two versions\", function () { pm.expect((x.match(/<Version>/g) || []).length).to.eql(2); });",
+                      "pm.test(\"Names both version IDs\", function () { pm.expect(x).to.include(pm.variables.get(\"versionId1\")); pm.expect(x).to.include(pm.variables.get(\"versionId2\")); });",
+                      "pm.test(\"Version 2 is the latest\", function () { pm.expect(x.indexOf(pm.variables.get(\"versionId2\"))).to.be.below(x.indexOf(pm.variables.get(\"versionId1\"))); pm.expect(x).to.include(\"<IsLatest>true</IsLatest>\"); });"
+                    ]
+                  }
+                }
+              ],
+              "request": {
+                "method": "GET",
+                "header": [],
+                "url": {
+                  "raw": "{{s3BaseUrl}}/{{container}}-s3versions?versions&prefix=ver/",
+                  "host": [
+                    "{{s3BaseUrl}}"
+                  ],
+                  "path": [
+                    "{{container}}-s3versions"
+                  ],
+                  "query": [
+                    {
+                      "key": "versions",
+                      "value": null
+                    },
+                    {
+                      "key": "prefix",
+                      "value": "ver/"
+                    }
+                  ]
+                },
+                "description": "ListObjectVersions: every version and delete marker, by key and newest first within a key, as `Version` and `DeleteMarker` elements. Also takes `delimiter`, `key-marker`, `version-id-marker`, `max-keys`, and `encoding-type=url`."
+              },
+              "response": [],
+              "id": "5ffe985b-53bb-56f1-a837-dcef1f40da20"
+            },
+            {
+              "name": "Get object by version ID",
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test(\"Status is 200\", function () { pm.expect(pm.response.code).to.eql(200); });",
+                      "pm.test(\"Body is version 1\", function () { pm.expect(pm.response.text()).to.eql(\"version one\"); });",
+                      "pm.test(\"x-amz-version-id is versionId1\", function () { pm.expect(pm.response.headers.get(\"x-amz-version-id\")).to.eql(pm.variables.get(\"versionId1\")); });"
+                    ]
+                  }
+                }
+              ],
+              "request": {
+                "method": "GET",
+                "header": [],
+                "url": {
+                  "raw": "{{s3BaseUrl}}/{{container}}-s3versions/ver/report.txt?versionId={{versionId1}}",
+                  "host": [
+                    "{{s3BaseUrl}}"
+                  ],
+                  "path": [
+                    "{{container}}-s3versions",
+                    "ver",
+                    "report.txt"
+                  ],
+                  "query": [
+                    {
+                      "key": "versionId",
+                      "value": "{{versionId1}}"
+                    }
+                  ]
+                },
+                "description": "GetObject with `versionId` reads a noncurrent version."
+              },
+              "response": [],
+              "id": "db15ed9b-c4b8-5487-bc50-4fae04e41c99"
+            },
+            {
+              "name": "Delete object (adds a delete marker)",
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test(\"Status is 204\", function () { pm.expect(pm.response.code).to.eql(204); });",
+                      "pm.test(\"x-amz-delete-marker is true\", function () { pm.expect(pm.response.headers.get(\"x-amz-delete-marker\")).to.eql(\"true\"); });",
+                      "const id = pm.response.headers.get(\"x-amz-version-id\");",
+                      "pm.test(\"x-amz-version-id is the marker's\", function () { pm.expect(id).to.match(/^[0-9a-z]{32}$/); });",
+                      "pm.collectionVariables.set(\"deleteMarkerVersionId\", id);"
+                    ]
+                  }
+                }
+              ],
+              "request": {
+                "method": "DELETE",
+                "header": [],
+                "url": {
+                  "raw": "{{s3BaseUrl}}/{{container}}-s3versions/ver/report.txt",
+                  "host": [
+                    "{{s3BaseUrl}}"
+                  ],
+                  "path": [
+                    "{{container}}-s3versions",
+                    "ver",
+                    "report.txt"
+                  ]
+                },
+                "description": "DeleteObject without a version ID adds a delete marker: `204` with `x-amz-delete-marker: true` and the marker's `x-amz-version-id`, captured into deleteMarkerVersionId."
+              },
+              "response": [],
+              "id": "78d176f2-f4b4-58a4-afdd-784e44897262"
+            },
+            {
+              "name": "Head object (404, delete marker)",
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test(\"Status is 404\", function () { pm.expect(pm.response.code).to.eql(404); });",
+                      "pm.test(\"x-amz-delete-marker is true\", function () { pm.expect(pm.response.headers.get(\"x-amz-delete-marker\")).to.eql(\"true\"); });",
+                      "pm.test(\"x-amz-version-id is the marker\", function () { pm.expect(pm.response.headers.get(\"x-amz-version-id\")).to.eql(pm.variables.get(\"deleteMarkerVersionId\")); });"
+                    ]
+                  }
+                }
+              ],
+              "request": {
+                "method": "HEAD",
+                "header": [],
+                "url": {
+                  "raw": "{{s3BaseUrl}}/{{container}}-s3versions/ver/report.txt",
+                  "host": [
+                    "{{s3BaseUrl}}"
+                  ],
+                  "path": [
+                    "{{container}}-s3versions",
+                    "ver",
+                    "report.txt"
+                  ]
+                },
+                "description": "The key now reads as missing: `404` with `x-amz-delete-marker: true` and the marker's `x-amz-version-id`."
+              },
+              "response": [],
+              "id": "b30d7342-1ca8-56a1-b59a-1e7bdd747bd4"
+            },
+            {
+              "name": "Get the delete marker by version ID (405)",
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test(\"Status is 405\", function () { pm.expect(pm.response.code).to.eql(405); });",
+                      "pm.test(\"x-amz-delete-marker is true\", function () { pm.expect(pm.response.headers.get(\"x-amz-delete-marker\")).to.eql(\"true\"); });",
+                      "pm.test(\"Error is MethodNotAllowed\", function () { pm.expect(pm.response.text()).to.include(\"<Code>MethodNotAllowed</Code>\"); });"
+                    ]
+                  }
+                }
+              ],
+              "request": {
+                "method": "GET",
+                "header": [],
+                "url": {
+                  "raw": "{{s3BaseUrl}}/{{container}}-s3versions/ver/report.txt?versionId={{deleteMarkerVersionId}}",
+                  "host": [
+                    "{{s3BaseUrl}}"
+                  ],
+                  "path": [
+                    "{{container}}-s3versions",
+                    "ver",
+                    "report.txt"
+                  ],
+                  "query": [
+                    {
+                      "key": "versionId",
+                      "value": "{{deleteMarkerVersionId}}"
+                    }
+                  ]
+                },
+                "description": "GetObject with a marker's version ID is `405 MethodNotAllowed`: a marker has no content."
+              },
+              "response": [],
+              "id": "0fbaa051-9257-52ea-9718-6f2c17457718"
+            },
+            {
+              "name": "Undelete (delete the marker)",
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test(\"Status is 204\", function () { pm.expect(pm.response.code).to.eql(204); });",
+                      "pm.test(\"x-amz-delete-marker is true\", function () { pm.expect(pm.response.headers.get(\"x-amz-delete-marker\")).to.eql(\"true\"); });",
+                      "pm.test(\"x-amz-version-id is the marker\", function () { pm.expect(pm.response.headers.get(\"x-amz-version-id\")).to.eql(pm.variables.get(\"deleteMarkerVersionId\")); });"
+                    ]
+                  }
+                }
+              ],
+              "request": {
+                "method": "DELETE",
+                "header": [],
+                "url": {
+                  "raw": "{{s3BaseUrl}}/{{container}}-s3versions/ver/report.txt?versionId={{deleteMarkerVersionId}}",
+                  "host": [
+                    "{{s3BaseUrl}}"
+                  ],
+                  "path": [
+                    "{{container}}-s3versions",
+                    "ver",
+                    "report.txt"
+                  ],
+                  "query": [
+                    {
+                      "key": "versionId",
+                      "value": "{{deleteMarkerVersionId}}"
+                    }
+                  ]
+                },
+                "description": "DESTRUCTIVE for the marker only. DeleteObject with a version ID removes that version permanently; removing the latest delete marker undeletes the key, and the reply carries `x-amz-delete-marker: true`."
+              },
+              "response": [],
+              "id": "07592ca4-afce-5047-836a-c386c259d73d"
+            },
+            {
+              "name": "Get object after the undelete",
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test(\"Status is 200\", function () { pm.expect(pm.response.code).to.eql(200); });",
+                      "pm.test(\"Body is version 2\", function () { pm.expect(pm.response.text()).to.eql(\"version two\"); });",
+                      "pm.test(\"x-amz-version-id is versionId2\", function () { pm.expect(pm.response.headers.get(\"x-amz-version-id\")).to.eql(pm.variables.get(\"versionId2\")); });"
+                    ]
+                  }
+                }
+              ],
+              "request": {
+                "method": "GET",
+                "header": [],
+                "url": {
+                  "raw": "{{s3BaseUrl}}/{{container}}-s3versions/ver/report.txt",
+                  "host": [
+                    "{{s3BaseUrl}}"
+                  ],
+                  "path": [
+                    "{{container}}-s3versions",
+                    "ver",
+                    "report.txt"
+                  ]
+                },
+                "description": "Version 2 is current again."
+              },
+              "response": [],
+              "id": "362d13da-b5e9-564c-804e-204cb1ef30f8"
+            },
+            {
+              "name": "Delete objects with a version ID",
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test(\"Status is 200\", function () { pm.expect(pm.response.code).to.eql(200); });",
+                      "const x = pm.response.text();",
+                      "pm.test(\"Deleted names versionId1\", function () { pm.expect(x).to.include(\"<Deleted>\"); pm.expect(x).to.include(\"<VersionId>\" + pm.variables.get(\"versionId1\") + \"</VersionId>\"); });",
+                      "pm.test(\"No errors\", function () { pm.expect(x).to.not.include(\"<Error>\"); });"
+                    ]
+                  }
+                }
+              ],
+              "request": {
+                "method": "POST",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/xml"
+                  }
+                ],
+                "url": {
+                  "raw": "{{s3BaseUrl}}/{{container}}-s3versions?delete",
+                  "host": [
+                    "{{s3BaseUrl}}"
+                  ],
+                  "path": [
+                    "{{container}}-s3versions"
+                  ],
+                  "query": [
+                    {
+                      "key": "delete",
+                      "value": null
+                    }
+                  ]
+                },
+                "description": "DeleteObjects. DESTRUCTIVE. An entry with `VersionId` removes that version permanently; each `Deleted` result names its `VersionId`. Through Warden a body naming a version needs `ObjectVersion:Delete` as well as `Object:Delete`.",
+                "body": {
+                  "mode": "raw",
+                  "raw": "<Delete>\n  <Object>\n    <Key>ver/report.txt</Key>\n    <VersionId>{{versionId1}}</VersionId>\n  </Object>\n</Delete>",
+                  "options": {
+                    "raw": {
+                      "language": "xml"
+                    }
+                  }
+                }
+              },
+              "response": [],
+              "id": "4f368e73-e27d-50f9-a7d4-285a1c2c5d29"
+            },
+            {
+              "name": "List object versions (one left)",
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test(\"Status is 200\", function () { pm.expect(pm.response.code).to.eql(200); });",
+                      "const x = pm.response.text();",
+                      "pm.test(\"One version, no markers\", function () { pm.expect((x.match(/<Version>/g) || []).length).to.eql(1); pm.expect(x).to.not.include(\"<DeleteMarker>\"); });",
+                      "pm.test(\"It is version 2\", function () { pm.expect(x).to.include(pm.variables.get(\"versionId2\")); pm.expect(x).to.not.include(pm.variables.get(\"versionId1\")); });"
+                    ]
+                  }
+                }
+              ],
+              "request": {
+                "method": "GET",
+                "header": [],
+                "url": {
+                  "raw": "{{s3BaseUrl}}/{{container}}-s3versions?versions&prefix=ver/",
+                  "host": [
+                    "{{s3BaseUrl}}"
+                  ],
+                  "path": [
+                    "{{container}}-s3versions"
+                  ],
+                  "query": [
+                    {
+                      "key": "versions",
+                      "value": null
+                    },
+                    {
+                      "key": "prefix",
+                      "value": "ver/"
+                    }
+                  ]
+                },
+                "description": "Only version 2 is left."
+              },
+              "response": [],
+              "id": "d44e1a01-d0e2-57d8-99c7-fadcf2ffe0f6"
+            },
+            {
+              "name": "Put bucket lifecycle",
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test(\"Status is 200\", function () { pm.expect(pm.response.code).to.eql(200); });"
+                    ]
+                  }
+                }
+              ],
+              "request": {
+                "method": "PUT",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/xml"
+                  }
+                ],
+                "url": {
+                  "raw": "{{s3BaseUrl}}/{{container}}-s3versions?lifecycle",
+                  "host": [
+                    "{{s3BaseUrl}}"
+                  ],
+                  "path": [
+                    "{{container}}-s3versions"
+                  ],
+                  "query": [
+                    {
+                      "key": "lifecycle",
+                      "value": null
+                    }
+                  ]
+                },
+                "description": "PutBucketLifecycleConfiguration, the subset PepperX carries out: whole-bucket rules with `NoncurrentVersionExpiration` (`NoncurrentDays`, `NewerNoncurrentVersions`), `Expiration` with `ExpiredObjectDeleteMarker`, and `AbortIncompleteMultipartUpload`. They map onto the container's retention settings and multipart expiry. `Content-MD5` is not required.",
+                "body": {
+                  "mode": "raw",
+                  "raw": "<LifecycleConfiguration xmlns=\"http://s3.amazonaws.com/doc/2006-03-01/\">\n  <Rule>\n    <ID>retention</ID>\n    <Filter></Filter>\n    <Status>Enabled</Status>\n    <NoncurrentVersionExpiration>\n      <NoncurrentDays>30</NoncurrentDays>\n      <NewerNoncurrentVersions>3</NewerNoncurrentVersions>\n    </NoncurrentVersionExpiration>\n    <Expiration>\n      <ExpiredObjectDeleteMarker>true</ExpiredObjectDeleteMarker>\n    </Expiration>\n  </Rule>\n</LifecycleConfiguration>",
+                  "options": {
+                    "raw": {
+                      "language": "xml"
+                    }
+                  }
+                }
+              },
+              "response": [],
+              "id": "856c170a-b514-51d4-a65a-ee4b37fb62b1"
+            },
+            {
+              "name": "Get bucket lifecycle",
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test(\"Status is 200\", function () { pm.expect(pm.response.code).to.eql(200); });",
+                      "const x = pm.response.text();",
+                      "pm.test(\"One rule, pepperx-lifecycle\", function () { pm.expect(x).to.include(\"<ID>pepperx-lifecycle</ID>\"); });",
+                      "pm.test(\"Noncurrent expiration\", function () { pm.expect(x).to.include(\"<NoncurrentDays>30</NoncurrentDays>\"); pm.expect(x).to.include(\"<NewerNoncurrentVersions>3</NewerNoncurrentVersions>\"); });",
+                      "pm.test(\"Expired delete marker cleanup\", function () { pm.expect(x).to.include(\"<ExpiredObjectDeleteMarker>true</ExpiredObjectDeleteMarker>\"); });"
+                    ]
+                  }
+                }
+              ],
+              "request": {
+                "method": "GET",
+                "header": [],
+                "url": {
+                  "raw": "{{s3BaseUrl}}/{{container}}-s3versions?lifecycle",
+                  "host": [
+                    "{{s3BaseUrl}}"
+                  ],
+                  "path": [
+                    "{{container}}-s3versions"
+                  ],
+                  "query": [
+                    {
+                      "key": "lifecycle",
+                      "value": null
+                    }
+                  ]
+                },
+                "description": "GetBucketLifecycleConfiguration renders the settings as one rule with the ID `pepperx-lifecycle` (rule IDs are not kept)."
+              },
+              "response": [],
+              "id": "6916af4a-1a73-5fc8-a374-5ea7db1c7f4c"
+            },
+            {
+              "name": "Read the same settings over REST",
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test(\"Status is 200\", function () { pm.expect(pm.response.code).to.eql(200); });",
+                      "const r = pm.response.json();",
+                      "pm.test(\"Retention matches the lifecycle\", function () { pm.expect(r.NoncurrentVersionExpirationDays).to.eql(30); pm.expect(r.NewerNoncurrentVersions).to.eql(3); pm.expect(r.ExpiredObjectDeleteMarkerCleanup).to.eql(true); });"
+                    ]
+                  }
+                }
+              ],
+              "request": {
+                "method": "GET",
+                "header": [],
+                "url": {
+                  "raw": "{{baseUrl}}/v1.0/containers/{{container}}-s3versions/retention",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "v1.0",
+                    "containers",
+                    "{{container}}-s3versions",
+                    "retention"
+                  ]
+                },
+                "description": "The lifecycle configuration and the REST retention settings are two views of the same stored values. A REST request, so unsigned.",
+                "auth": {
+                  "type": "noauth"
+                }
+              },
+              "response": [],
+              "id": "3a96ab6e-646d-54dc-b7f2-d0ea8035202d"
+            },
+            {
+              "name": "Put a lifecycle rule PepperX does not carry out (501)",
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test(\"Status is 501\", function () { pm.expect(pm.response.code).to.eql(501); });",
+                      "pm.test(\"Error is NotImplemented\", function () { pm.expect(pm.response.text()).to.include(\"<Code>NotImplemented</Code>\"); });"
+                    ]
+                  }
+                }
+              ],
+              "request": {
+                "method": "PUT",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/xml"
+                  }
+                ],
+                "url": {
+                  "raw": "{{s3BaseUrl}}/{{container}}-s3versions?lifecycle",
+                  "host": [
+                    "{{s3BaseUrl}}"
+                  ],
+                  "path": [
+                    "{{container}}-s3versions"
+                  ],
+                  "query": [
+                    {
+                      "key": "lifecycle",
+                      "value": null
+                    }
+                  ]
+                },
+                "description": "Any lifecycle rule outside the subset (here a prefix filter and a `Transition`) is `501 NotImplemented` naming the element, and a refused configuration changes nothing.",
+                "body": {
+                  "mode": "raw",
+                  "raw": "<LifecycleConfiguration xmlns=\"http://s3.amazonaws.com/doc/2006-03-01/\">\n  <Rule>\n    <ID>archive</ID>\n    <Filter>\n      <Prefix>logs/</Prefix>\n    </Filter>\n    <Status>Enabled</Status>\n    <Transition>\n      <Days>30</Days>\n      <StorageClass>GLACIER</StorageClass>\n    </Transition>\n  </Rule>\n</LifecycleConfiguration>",
+                  "options": {
+                    "raw": {
+                      "language": "xml"
+                    }
+                  }
+                }
+              },
+              "response": [],
+              "id": "2f8b1283-67f7-54fe-af5f-263121d2f07d"
+            },
+            {
+              "name": "Delete bucket lifecycle",
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test(\"Status is 204\", function () { pm.expect(pm.response.code).to.eql(204); });"
+                    ]
+                  }
+                }
+              ],
+              "request": {
+                "method": "DELETE",
+                "header": [],
+                "url": {
+                  "raw": "{{s3BaseUrl}}/{{container}}-s3versions?lifecycle",
+                  "host": [
+                    "{{s3BaseUrl}}"
+                  ],
+                  "path": [
+                    "{{container}}-s3versions"
+                  ],
+                  "query": [
+                    {
+                      "key": "lifecycle",
+                      "value": null
+                    }
+                  ]
+                },
+                "description": "DeleteBucketLifecycle clears the settings."
+              },
+              "response": [],
+              "id": "7b6a9881-49df-5b3e-8ad8-53dc2e6c916b"
+            },
+            {
+              "name": "Get bucket lifecycle (404)",
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test(\"Status is 404\", function () { pm.expect(pm.response.code).to.eql(404); });",
+                      "pm.test(\"Error is NoSuchLifecycleConfiguration\", function () { pm.expect(pm.response.text()).to.include(\"<Code>NoSuchLifecycleConfiguration</Code>\"); });"
+                    ]
+                  }
+                }
+              ],
+              "request": {
+                "method": "GET",
+                "header": [],
+                "url": {
+                  "raw": "{{s3BaseUrl}}/{{container}}-s3versions?lifecycle",
+                  "host": [
+                    "{{s3BaseUrl}}"
+                  ],
+                  "path": [
+                    "{{container}}-s3versions"
+                  ],
+                  "query": [
+                    {
+                      "key": "lifecycle",
+                      "value": null
+                    }
+                  ]
+                },
+                "description": "With no settings, `404 NoSuchLifecycleConfiguration`."
+              },
+              "response": [],
+              "id": "2bbd4e37-de0f-54d5-9f9b-cdc5ffcfae23"
+            },
+            {
+              "name": "Put bucket versioning without a Status (400)",
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test(\"Status is 400\", function () { pm.expect(pm.response.code).to.eql(400); });",
+                      "pm.test(\"Error is IllegalVersioningConfigurationException\", function () { pm.expect(pm.response.text()).to.include(\"IllegalVersioningConfigurationException\"); });"
+                    ]
+                  }
+                }
+              ],
+              "request": {
+                "method": "PUT",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/xml"
+                  }
+                ],
+                "url": {
+                  "raw": "{{s3BaseUrl}}/{{container}}-s3versions?versioning",
+                  "host": [
+                    "{{s3BaseUrl}}"
+                  ],
+                  "path": [
+                    "{{container}}-s3versions"
+                  ],
+                  "query": [
+                    {
+                      "key": "versioning",
+                      "value": null
+                    }
+                  ]
+                },
+                "description": "As in Amazon S3, a bucket never returns to unversioned: a configuration without `Enabled` or `Suspended` as its `Status` is `400 IllegalVersioningConfigurationException`.",
+                "body": {
+                  "mode": "raw",
+                  "raw": "<VersioningConfiguration xmlns=\"http://s3.amazonaws.com/doc/2006-03-01/\">\n</VersioningConfiguration>",
+                  "options": {
+                    "raw": {
+                      "language": "xml"
+                    }
+                  }
+                }
+              },
+              "response": [],
+              "id": "2d469550-59f0-5b9d-b844-402c0472942d"
+            },
+            {
+              "name": "Put bucket versioning (Suspended)",
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test(\"Status is 200\", function () { pm.expect(pm.response.code).to.eql(200); });"
+                    ]
+                  }
+                }
+              ],
+              "request": {
+                "method": "PUT",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/xml"
+                  }
+                ],
+                "url": {
+                  "raw": "{{s3BaseUrl}}/{{container}}-s3versions?versioning",
+                  "host": [
+                    "{{s3BaseUrl}}"
+                  ],
+                  "path": [
+                    "{{container}}-s3versions"
+                  ],
+                  "query": [
+                    {
+                      "key": "versioning",
+                      "value": null
+                    }
+                  ]
+                },
+                "description": "Suspended stops making new versions (a write replaces the `null` version) and keeps the ones there are.",
+                "body": {
+                  "mode": "raw",
+                  "raw": "<VersioningConfiguration xmlns=\"http://s3.amazonaws.com/doc/2006-03-01/\">\n  <Status>Suspended</Status>\n</VersioningConfiguration>",
+                  "options": {
+                    "raw": {
+                      "language": "xml"
+                    }
+                  }
+                }
+              },
+              "response": [],
+              "id": "b99d5622-3559-5ec9-aa18-14c83208e6a9"
+            },
+            {
+              "name": "Delete the last version",
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test(\"Status is 204\", function () { pm.expect(pm.response.code).to.eql(204); });",
+                      "pm.test(\"x-amz-version-id is versionId2\", function () { pm.expect(pm.response.headers.get(\"x-amz-version-id\")).to.eql(pm.variables.get(\"versionId2\")); });"
+                    ]
+                  }
+                }
+              ],
+              "request": {
+                "method": "DELETE",
+                "header": [],
+                "url": {
+                  "raw": "{{s3BaseUrl}}/{{container}}-s3versions/ver/report.txt?versionId={{versionId2}}",
+                  "host": [
+                    "{{s3BaseUrl}}"
+                  ],
+                  "path": [
+                    "{{container}}-s3versions",
+                    "ver",
+                    "report.txt"
+                  ],
+                  "query": [
+                    {
+                      "key": "versionId",
+                      "value": "{{versionId2}}"
+                    }
+                  ]
+                },
+                "description": "DESTRUCTIVE. Cleanup: removes version 2 permanently, which leaves the bucket with no versions."
+              },
+              "response": [],
+              "id": "c8f0b764-66b2-5da6-9cdf-813d08860649"
+            },
+            {
+              "name": "Delete the versioned bucket",
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test(\"Status is 204\", function () { pm.expect(pm.response.code).to.eql(204); });"
+                    ]
+                  }
+                }
+              ],
+              "request": {
+                "method": "DELETE",
+                "header": [],
+                "url": {
+                  "raw": "{{s3BaseUrl}}/{{container}}-s3versions",
+                  "host": [
+                    "{{s3BaseUrl}}"
+                  ],
+                  "path": [
+                    "{{container}}-s3versions"
+                  ]
+                },
+                "description": "DESTRUCTIVE. DeleteBucket on the now empty bucket."
+              },
+              "response": [],
+              "id": "8e03d931-b3ae-5c26-96d0-00d07f454cd8"
             }
           ]
         },

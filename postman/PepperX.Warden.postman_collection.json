@@ -185,6 +185,21 @@
       "key": "adminGuid",
       "value": "",
       "description": "The administrator this run creates."
+    },
+    {
+      "key": "versionPermitPermissionGuid",
+      "value": "",
+      "description": "The permission granting ObjectVersion:Delete (Permissions)."
+    },
+    {
+      "key": "versionDenyPermissionGuid",
+      "value": "",
+      "description": "The permission denying ObjectVersion:Delete (Permissions)."
+    },
+    {
+      "key": "wardenVersionId",
+      "value": "",
+      "description": "The first version written through the REST data port (Containers)."
     }
   ],
   "item": [
@@ -3144,6 +3159,144 @@
               }
             }
           ]
+        },
+        {
+          "id": "c858686f-b611-57cc-b5da-d42a74ec29ce",
+          "name": "Create a permission granting ObjectVersion:Delete",
+          "request": {
+            "method": "PUT",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/v1.0/tenants/{{tenantGuid}}/permissions",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "v1.0",
+                "tenants",
+                "{{tenantGuid}}",
+                "permissions"
+              ]
+            },
+            "description": "`ObjectVersion:Delete` is its own permission: in a versioned container a delete without a version ID only leaves a delete marker (`Object:Delete`), while deleting a specific version or marker is permanent and needs `ObjectVersion:Delete`. Of the built-in roles only `TenantAdmin` and `ContainerAdmin` hold it. Put this permission in a role to let, for example, an `Editor` remove versions. See \"Object versions\" in docs/WARDEN.md.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"name\": \"pm-version-delete\",\n  \"permissionType\": \"Permit\",\n  \"resourceTypes\": [\n    \"ObjectVersion\"\n  ],\n  \"operationTypes\": [\n    \"Delete\"\n  ]\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": [],
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status is 201\", function () { pm.expect(pm.response.code).to.eql(201); });",
+                  "function hasObjectVersion(list) { return (list || []).some(function (r) { return String(r).toLowerCase() === \"objectversion\"; }); }",
+                  "const p = pm.response.json();",
+                  "pm.test(\"Permits ObjectVersion:Delete\", function () { pm.expect(String(p.permissionType).toLowerCase()).to.eql(\"permit\"); pm.expect(hasObjectVersion(p.resourceTypes)).to.eql(true); pm.expect((p.operationTypes || []).map(function (o) { return String(o).toLowerCase(); })).to.include(\"delete\"); });",
+                  "if (pm.response.code < 300) { pm.collectionVariables.set(\"versionPermitPermissionGuid\", p.id); }"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "id": "8160ca38-be9c-519a-ae0b-7696ff4d8fdb",
+          "name": "Create a permission denying ObjectVersion:Delete",
+          "request": {
+            "method": "PUT",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/v1.0/tenants/{{tenantGuid}}/permissions",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "v1.0",
+                "tenants",
+                "{{tenantGuid}}",
+                "permissions"
+              ]
+            },
+            "description": "A `Deny` wins over any `Permit`, so this one in a role keeps its holders from removing versions (and from undeleting by removing a delete marker) whatever else they hold, while they can still overwrite, delete with a marker, read and list versions, and restore an older version.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"name\": \"pm-version-delete-deny\",\n  \"permissionType\": \"Deny\",\n  \"resourceTypes\": [\n    \"ObjectVersion\"\n  ],\n  \"operationTypes\": [\n    \"Delete\"\n  ]\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": [],
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status is 201\", function () { pm.expect(pm.response.code).to.eql(201); });",
+                  "function hasObjectVersion(list) { return (list || []).some(function (r) { return String(r).toLowerCase() === \"objectversion\"; }); }",
+                  "const p = pm.response.json();",
+                  "pm.test(\"Denies ObjectVersion:Delete\", function () { pm.expect(String(p.permissionType).toLowerCase()).to.eql(\"deny\"); pm.expect(hasObjectVersion(p.resourceTypes)).to.eql(true); });",
+                  "if (pm.response.code < 300) { pm.collectionVariables.set(\"versionDenyPermissionGuid\", p.id); }"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "id": "296a5248-81d0-5c35-9651-2ec6f6c77895",
+          "name": "Read the ObjectVersion permission",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/v1.0/tenants/{{tenantGuid}}/permissions/{{versionPermitPermissionGuid}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "v1.0",
+                "tenants",
+                "{{tenantGuid}}",
+                "permissions",
+                "{{versionPermitPermissionGuid}}"
+              ]
+            },
+            "description": "Reads need Permission:Read, writes Permission:Admin."
+          },
+          "response": [],
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status is 200\", function () { pm.expect(pm.response.code).to.eql(200); });",
+                  "function hasObjectVersion(list) { return (list || []).some(function (r) { return String(r).toLowerCase() === \"objectversion\"; }); }",
+                  "pm.test(\"ObjectVersion is a resource type\", function () { pm.expect(hasObjectVersion(pm.response.json().resourceTypes)).to.eql(true); });"
+                ]
+              }
+            }
+          ]
         }
       ]
     },
@@ -3944,7 +4097,7 @@
                 "permissions"
               ]
             },
-            "description": "Bob holds Editor at tenant scope."
+            "description": "Bob holds Editor at tenant scope. Editor reads, writes, and deletes objects, but holds no `ObjectVersion` permission, so Bob cannot remove an object version."
           },
           "response": [],
           "event": [
@@ -3954,7 +4107,8 @@
                 "type": "text/javascript",
                 "exec": [
                   "pm.test(\"Status is 200\", function () { pm.expect(pm.response.code).to.eql(200); });",
-                  "pm.test(\"Has Editor\", function () { pm.expect(JSON.stringify(pm.response.json())).to.include(\"Editor\"); });"
+                  "pm.test(\"Has Editor\", function () { pm.expect(JSON.stringify(pm.response.json())).to.include(\"Editor\"); });",
+                  "pm.test(\"Editor cannot delete versions\", function () { const ps = pm.response.json().permissions || []; pm.expect(ps.some(function (p) { return (p.resourceTypes || []).some(function (r) { return String(r).toLowerCase() === \"objectversion\"; }); })).to.eql(false); });"
                 ]
               }
             }
@@ -4000,7 +4154,7 @@
     {
       "id": "a9183e6f-7f51-5c01-97c7-2a7cfadcc967",
       "name": "Containers",
-      "description": "The container registry: frontend names a tenant sees, mapped to `wx-` backend names on the nodes. Containers are created through a data plane; the management port reads the registry, sets RESP indexes, and lets system administrators adopt and release.",
+      "description": "The container registry: frontend names a tenant sees, mapped to `wx-` backend names on the nodes. Containers are created through a data plane; the management port reads the registry, sets RESP indexes, and lets system administrators adopt and release. After the create, the tenant administrator enables versioning and writes two versions through the REST data port, and Bob (an Editor) shows what `ObjectVersion:Delete` guards: he can read a version and delete with a marker, but removing a version is refused until the tenant administrator does it.",
       "item": [
         {
           "id": "174301ca-dc6a-521d-b019-f55d46a0a1ca",
@@ -4052,6 +4206,497 @@
                 "type": "text/javascript",
                 "exec": [
                   "pm.test(\"Status is one of [200, 201]\", function () { pm.expect(pm.response.code).to.be.oneOf([200, 201]); });"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "id": "bf1508a4-45ad-5f4a-b9d5-b0ed6d046914",
+          "name": "Enable versioning on the REST data port",
+          "request": {
+            "method": "PUT",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{restUrl}}/v1.0/containers/pm-{{runId}}/versioning",
+              "host": [
+                "{{restUrl}}"
+              ],
+              "path": [
+                "v1.0",
+                "containers",
+                "pm-{{runId}}",
+                "versioning"
+              ]
+            },
+            "description": "Changing a container's versioning, retention, or S3 lifecycle configuration needs `Container:Update`; the tenant administrator has everything in the tenant.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"State\": \"Enabled\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{tenantAdminToken}}",
+                  "type": "string"
+                }
+              ]
+            }
+          },
+          "response": [],
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status is 200\", function () { pm.expect(pm.response.code).to.eql(200); });",
+                  "pm.test(\"State is Enabled\", function () { pm.expect(pm.response.json().State).to.eql(\"Enabled\"); });"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "id": "f63fcd59-5641-5841-9094-9168e627f6a4",
+          "name": "Write a version on the REST data port",
+          "request": {
+            "method": "PUT",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "text/plain"
+              }
+            ],
+            "url": {
+              "raw": "{{restUrl}}/v1.0/containers/pm-{{runId}}/object?key=pm/versioned.txt",
+              "host": [
+                "{{restUrl}}"
+              ],
+              "path": [
+                "v1.0",
+                "containers",
+                "pm-{{runId}}",
+                "object"
+              ],
+              "query": [
+                {
+                  "key": "key",
+                  "value": "pm/versioned.txt"
+                }
+              ]
+            },
+            "description": "The first version. Warden forwards the answer unchanged, so `x-pepperx-version-id` is the node's; captured into wardenVersionId.",
+            "body": {
+              "mode": "raw",
+              "raw": "version one",
+              "options": {
+                "raw": {
+                  "language": "text"
+                }
+              }
+            },
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{tenantAdminToken}}",
+                  "type": "string"
+                }
+              ]
+            }
+          },
+          "response": [],
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status is one of [200, 201]\", function () { pm.expect(pm.response.code).to.be.oneOf([200, 201]); });",
+                  "const id = pm.response.headers.get(\"x-pepperx-version-id\");",
+                  "pm.test(\"x-pepperx-version-id is a version ID\", function () { pm.expect(id).to.match(/^[0-9a-z]{32}$/); });",
+                  "pm.collectionVariables.set(\"wardenVersionId\", id);"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "id": "2ef84156-256e-52e3-b470-14cb6abde7d2",
+          "name": "Overwrite on the REST data port",
+          "request": {
+            "method": "PUT",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "text/plain"
+              }
+            ],
+            "url": {
+              "raw": "{{restUrl}}/v1.0/containers/pm-{{runId}}/object?key=pm/versioned.txt",
+              "host": [
+                "{{restUrl}}"
+              ],
+              "path": [
+                "v1.0",
+                "containers",
+                "pm-{{runId}}",
+                "object"
+              ],
+              "query": [
+                {
+                  "key": "key",
+                  "value": "pm/versioned.txt"
+                }
+              ]
+            },
+            "description": "A second version; the first becomes noncurrent.",
+            "body": {
+              "mode": "raw",
+              "raw": "version two",
+              "options": {
+                "raw": {
+                  "language": "text"
+                }
+              }
+            },
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{tenantAdminToken}}",
+                  "type": "string"
+                }
+              ]
+            }
+          },
+          "response": [],
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status is one of [200, 201]\", function () { pm.expect(pm.response.code).to.be.oneOf([200, 201]); });",
+                  "pm.test(\"A new version ID\", function () { pm.expect(pm.response.headers.get(\"x-pepperx-version-id\")).to.not.eql(pm.variables.get(\"wardenVersionId\")); });"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "id": "57096faa-4326-5328-b4da-15f57041cc15",
+          "name": "List versions on the REST data port",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{restUrl}}/v1.0/containers/pm-{{runId}}/versions",
+              "host": [
+                "{{restUrl}}"
+              ],
+              "path": [
+                "v1.0",
+                "containers",
+                "pm-{{runId}}",
+                "versions"
+              ]
+            },
+            "description": "Reading and listing versions need `Object:Read`.",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{tenantAdminToken}}",
+                  "type": "string"
+                }
+              ]
+            }
+          },
+          "response": [],
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status is 200\", function () { pm.expect(pm.response.code).to.eql(200); });",
+                  "pm.test(\"Two versions\", function () { pm.expect(pm.response.json().Versions).to.have.lengthOf(2); });"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "id": "9e68be5b-b2d0-5965-baef-4ae9623ec08b",
+          "name": "Sign in as the user again",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "x-tenant-guid",
+                "value": "{{tenantGuid}}"
+              },
+              {
+                "key": "x-email",
+                "value": "bob-{{runId}}@example.com"
+              },
+              {
+                "key": "x-password",
+                "value": "pm-password-bob"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/v1.0/token",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "v1.0",
+                "token"
+              ]
+            },
+            "description": "Bob's sessions were revoked in Sessions; a new one for the data-port requests below.",
+            "auth": {
+              "type": "noauth"
+            }
+          },
+          "response": [],
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status is 200\", function () { pm.expect(pm.response.code).to.eql(200); });",
+                  "if (pm.response.code < 300) { pm.collectionVariables.set(\"userToken\", pm.response.json().token); }"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "id": "f9f678dc-f6a3-5b6c-b9cf-73c70b3bb4d0",
+          "name": "Editor reads a version",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{restUrl}}/v1.0/containers/pm-{{runId}}/object?key=pm/versioned.txt&versionId={{wardenVersionId}}",
+              "host": [
+                "{{restUrl}}"
+              ],
+              "path": [
+                "v1.0",
+                "containers",
+                "pm-{{runId}}",
+                "object"
+              ],
+              "query": [
+                {
+                  "key": "key",
+                  "value": "pm/versioned.txt"
+                },
+                {
+                  "key": "versionId",
+                  "value": "{{wardenVersionId}}"
+                }
+              ]
+            },
+            "description": "Bob, an Editor, reads the noncurrent version: `Object:Read`.",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{userToken}}",
+                  "type": "string"
+                }
+              ]
+            }
+          },
+          "response": [],
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status is 200\", function () { pm.expect(pm.response.code).to.eql(200); });",
+                  "pm.test(\"Body is version one\", function () { pm.expect(pm.response.text()).to.eql(\"version one\"); });"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "id": "a43198cf-41ed-5e14-a3ad-789c49e2fc3c",
+          "name": "Editor permanently deletes a version",
+          "request": {
+            "method": "DELETE",
+            "header": [],
+            "url": {
+              "raw": "{{restUrl}}/v1.0/containers/pm-{{runId}}/object?key=pm/versioned.txt&versionId={{wardenVersionId}}",
+              "host": [
+                "{{restUrl}}"
+              ],
+              "path": [
+                "v1.0",
+                "containers",
+                "pm-{{runId}}",
+                "object"
+              ],
+              "query": [
+                {
+                  "key": "key",
+                  "value": "pm/versioned.txt"
+                },
+                {
+                  "key": "versionId",
+                  "value": "{{wardenVersionId}}"
+                }
+              ]
+            },
+            "description": "Refused: a delete with `versionId` needs `ObjectVersion:Delete`, which `Editor` does not hold. Warden decides before forwarding, and audits the denial with the version ID.",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{userToken}}",
+                  "type": "string"
+                }
+              ]
+            }
+          },
+          "response": [],
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status is 403\", function () { pm.expect(pm.response.code).to.eql(403); });"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "id": "cb080eda-2dcf-5b8d-8941-a2622cbb5ec1",
+          "name": "Editor deletes without a version ID",
+          "request": {
+            "method": "DELETE",
+            "header": [],
+            "url": {
+              "raw": "{{restUrl}}/v1.0/containers/pm-{{runId}}/object?key=pm/versioned.txt",
+              "host": [
+                "{{restUrl}}"
+              ],
+              "path": [
+                "v1.0",
+                "containers",
+                "pm-{{runId}}",
+                "object"
+              ],
+              "query": [
+                {
+                  "key": "key",
+                  "value": "pm/versioned.txt"
+                }
+              ]
+            },
+            "description": "Allowed with `Object:Delete`: in a versioned container this only leaves a delete marker, so nothing is lost.",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{userToken}}",
+                  "type": "string"
+                }
+              ]
+            }
+          },
+          "response": [],
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status is 204\", function () { pm.expect(pm.response.code).to.eql(204); });",
+                  "pm.test(\"x-pepperx-delete-marker is true\", function () { pm.expect(pm.response.headers.get(\"x-pepperx-delete-marker\")).to.eql(\"true\"); });"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "id": "b102e5ef-4d9c-5c4e-82b2-117dd33c73d8",
+          "name": "Tenant administrator permanently deletes a version",
+          "request": {
+            "method": "DELETE",
+            "header": [],
+            "url": {
+              "raw": "{{restUrl}}/v1.0/containers/pm-{{runId}}/object?key=pm/versioned.txt&versionId={{wardenVersionId}}",
+              "host": [
+                "{{restUrl}}"
+              ],
+              "path": [
+                "v1.0",
+                "containers",
+                "pm-{{runId}}",
+                "object"
+              ],
+              "query": [
+                {
+                  "key": "key",
+                  "value": "pm/versioned.txt"
+                },
+                {
+                  "key": "versionId",
+                  "value": "{{wardenVersionId}}"
+                }
+              ]
+            },
+            "description": "The tenant administrator holds `ObjectVersion:Delete` (through `All`). Audited as `ObjectVersionDeleted`.",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{tenantAdminToken}}",
+                  "type": "string"
+                }
+              ]
+            }
+          },
+          "response": [],
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status is 204\", function () { pm.expect(pm.response.code).to.eql(204); });",
+                  "pm.test(\"x-pepperx-version-id is the deleted version\", function () { pm.expect(pm.response.headers.get(\"x-pepperx-version-id\")).to.eql(pm.variables.get(\"wardenVersionId\")); });"
                 ]
               }
             }
@@ -5924,6 +6569,74 @@
                 "{{tenantGuid}}",
                 "permissions",
                 "{{permissionGuid}}"
+              ]
+            },
+            "description": ""
+          },
+          "response": [],
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status is 204\", function () { pm.expect(pm.response.code).to.eql(204); });"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "id": "37c671e0-a0ab-59c1-b530-5befafecb44f",
+          "name": "Delete the ObjectVersion grant",
+          "request": {
+            "method": "DELETE",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/v1.0/tenants/{{tenantGuid}}/permissions/{{versionPermitPermissionGuid}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "v1.0",
+                "tenants",
+                "{{tenantGuid}}",
+                "permissions",
+                "{{versionPermitPermissionGuid}}"
+              ]
+            },
+            "description": ""
+          },
+          "response": [],
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status is 204\", function () { pm.expect(pm.response.code).to.eql(204); });"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "id": "6aa23b2b-e5e7-584b-813f-f3adf27a1fc0",
+          "name": "Delete the ObjectVersion deny",
+          "request": {
+            "method": "DELETE",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/v1.0/tenants/{{tenantGuid}}/permissions/{{versionDenyPermissionGuid}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "v1.0",
+                "tenants",
+                "{{tenantGuid}}",
+                "permissions",
+                "{{versionDenyPermissionGuid}}"
               ]
             },
             "description": ""
