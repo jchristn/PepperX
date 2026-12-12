@@ -1013,6 +1013,18 @@ Log:
     `has_metadata_object` is true, is the header of the file at its `storage_location` (possibly a file owned by
     another row, named by `file_extent_id`). Promotion (`DeleteVersionAsync` of the current version) flips N to
     `Active` and it is mutable again.
+  - Results (after merging V24 to V26 from `feature/versioning`, against a private PostgreSQL): contract suites
+    Memory, Durable, and DurableVersioned 831 passed (with new T-ENG-136a and T-ENG-136b for the V25 operations
+    `ValueReadVersionAsync` and `ValueRestoreVersionAsync`, which the coverage check found missing); Versioning,
+    VersioningStructuredRead (the Durable noncurrent cases V25 marked as waiting on V23 now pass),
+    VersioningStructuredMemory, Backup, S3Versioning, VersioningProtocol (Durable and Memory), StructuredValueRest,
+    StructuredValueProtocol, the Durable engine, snapshot, JSON, time series, sketch, vector set, and rehydration
+    suites: 713 passed, 0 failed, 14 skipped; 27 RESP and search suites: 958 passed, 0 failed, 7 skipped.
+  - Strict check of the other suites: a local run with every container forced to Enabled and `StrictVersionChecks`
+    on (not committed) passed 477 of 477 RESP, search, and data type cases with no strict-check failure. Failures
+    seen only in that forced mode were expected versioned behavior (old snapshots and files are kept, so the purge
+    cases fail) and cost: the 1,000,000-member and 100,000-entry budget cases copy the whole value on every command
+    and filled a 3.9 GB test database, which is the O(value size) per command cost D10 accepts.
 
 ### V24. Memory engine
 
