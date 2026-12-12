@@ -89,6 +89,7 @@ namespace PepperX.Core.Services
                 report.ContainersDiscovered = manifests.Count;
                 Dictionary<string, List<RehydrationVersionFile>> versionFiles = new Dictionary<string, List<RehydrationVersionFile>>(StringComparer.Ordinal);
                 Dictionary<string, bool> versioned = new Dictionary<string, bool>(StringComparer.Ordinal);
+                Dictionary<string, List<RehydrationVersionFile>> structuredFiles = new Dictionary<string, List<RehydrationVersionFile>>(StringComparer.Ordinal);
                 foreach (ContainerManifest manifest in manifests)
                 {
                     await EnsureContainerAsync(manifest.Id, manifest.Name, manifest.Tags, manifest.Cache, manifest.RespDatabaseIndex, manifest.MultipartUploadExpiryDays, manifest.DefaultTtlSeconds, mutate, report, token).ConfigureAwait(false);
@@ -142,6 +143,20 @@ namespace PepperX.Core.Services
 
                     if (header.ValueType != ValueTypeEnum.String)
                     {
+                        if (existing == null && mutate && !String.IsNullOrEmpty(header.VersionId) && await IsVersionedAsync(header.ContainerId, versioned, token).ConfigureAwait(false))
+                        {
+                            // D10, V25: a versioned key's structured snapshots without rows are weighed together after
+                            // the scan, so only its newest is rebuilt (see RehydrateStructuredVersionsAsync).
+                            string group = header.ContainerId + "\n" + header.Key;
+                            List<RehydrationVersionFile>? files;
+                            if (!structuredFiles.TryGetValue(group, out files))
+                            {
+                                files = new List<RehydrationVersionFile>();
+                                structuredFiles[group] = files;
+                            }
+                            files.Add(new RehydrationVersionFile(header, location, expiresUtc));
+                            continue;
+                        }
                         await RehydrateStructuredAsync(location, header, existing, expiresUtc, mutate, report, targetCount, targetBytes, counted, token).ConfigureAwait(false);
                         continue;
                     }
@@ -198,6 +213,12 @@ namespace PepperX.Core.Services
                 {
                     token.ThrowIfCancellationRequested();
                     await RebuildVersionsAsync(files, report, targetCount, targetBytes, counted, token).ConfigureAwait(false);
+                }
+
+                foreach (List<RehydrationVersionFile> files in structuredFiles.Values)
+                {
+                    token.ThrowIfCancellationRequested();
+                    await RehydrateStructuredVersionsAsync(files, report, targetCount, targetBytes, counted, token).ConfigureAwait(false);
                 }
 
                 await RemoveOrphansAsync(mutate, report, targetCount, targetBytes, counted, token).ConfigureAwait(false);
@@ -389,6 +410,36 @@ namespace PepperX.Core.Services
             }
         }
 
+        /// <summary>
+        /// The row-less structured snapshots of one key in a versioned container (D10, V25). Noncurrent structured
+        /// versions are not rebuilt by rehydrate (as delete markers are not): a snapshot file cannot tell a noncurrent
+        /// version from a current value, so only the newest snapshot (highest change counter, then creation time) is
+        /// rebuilt as the key's current value, and only when the key has no current value in the database; the others
+        /// are reported and their files kept. Backups taken with IncludeVersions are what preserve a structured key's
+        /// history.
+        /// </summary>
+        private async Task RehydrateStructuredVersionsAsync(List<RehydrationVersionFile> files, RehydrationReport report, Dictionary<string, long> targetCount, Dictionary<string, long> targetBytes, HashSet<string> counted, CancellationToken token)
+        {
+            files.Sort((a, b) =>
+            {
+                int byVersion = b.Header.Version.CompareTo(a.Header.Version);
+                return byVersion != 0 ? byVersion : b.Header.CreatedUtc.CompareTo(a.Header.CreatedUtc);
+            });
+
+            RehydrationVersionFile newest = files[0];
+            Extent? current = await _Db.Extents.ReadActiveAsync(newest.Header.ContainerId, newest.Header.Key, token).ConfigureAwait(false);
+            int skippedFrom = 1;
+            if (current != null) skippedFrom = 0;
+            else await RehydrateStructuredAsync(newest.Location, newest.Header, null, newest.ExpiresUtc, true, report, targetCount, targetBytes, counted, token).ConfigureAwait(false);
+
+            for (int i = skippedFrom; i < files.Count; i++)
+            {
+                RehydrationVersionFile skipped = files[i];
+                report.Drift.Add("Snapshot " + skipped.Header.ExtentId + " of " + RedisKeyCodec.Display(skipped.Header.Key) + " (version " + skipped.Header.VersionId + ") is an older or noncurrent structured version; noncurrent structured versions are not rehydrated, so its file is kept and reported.");
+                AddUnreferenced(report, skipped.Location, skipped.Header.SizeBytes);
+            }
+        }
+
         private async Task RehydrateStructuredAsync(string location, ExtentHeader header, Extent? existing, DateTime? expiresUtc, bool mutate, RehydrationReport report, Dictionary<string, long> targetCount, Dictionary<string, long> targetBytes, HashSet<string> counted, CancellationToken token)
         {
             IStructuredValueMethods? values = _Db.StructuredValues;
@@ -541,6 +592,10 @@ namespace PepperX.Core.Services
                 {
                     if (extent.ValueType != ValueTypeEnum.String)
                     {
+                        // A noncurrent structured version (D10, V25) lives in its member rows and has no snapshot of
+                        // its own; it is neither counted as an object nor re-snapshotted.
+                        if (extent.State == ExtentStateEnum.Noncurrent) continue;
+
                         // A structured value lives in its member rows; a missing snapshot file is not data loss.
                         // Count it, and have the snapshot writer write it again.
                         if (counted.Add(extent.Id)) AddTarget(targetCount, targetBytes, extent.ContainerId, extent.SizeBytes);

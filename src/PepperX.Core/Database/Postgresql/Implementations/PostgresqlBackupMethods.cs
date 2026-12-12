@@ -353,8 +353,9 @@ namespace PepperX.Core.Database.Postgresql.Implementations
                 }
                 else
                 {
-                    // The value changed (or went away) since it was read. A backup still needs the snapshot as of its
-                    // point in time; nothing else does.
+                    // The value changed (or went away) since it was read, or the source is a noncurrent structured
+                    // version (D10, V25), whose snapshot never becomes a current one. A backup still needs the snapshot
+                    // as of its point in time; nothing else does.
                     string state = String.IsNullOrEmpty(backupId) ? ExtentStateEnum.Deleting.ToString() : ExtentStateEnum.Retained.ToString();
                     List<Extent> settled = new List<Extent>();
                     await using (NpgsqlCommand cmd = new NpgsqlCommand(ExtentReferenceQueries.SettleSnapshotReturning + PostgresqlExtentMethods.Columns + ";", connection, tx))
@@ -748,6 +749,7 @@ namespace PepperX.Core.Database.Postgresql.Implementations
                 long structured;
                 await using (NpgsqlCommand cmd = new NpgsqlCommand(BackupQueries.CountLiveStructured, connection, tx))
                 {
+                    cmd.Parameters.AddWithValue("versions", backup.IncludeVersions);
                     cmd.Parameters.Add(new NpgsqlParameter("cid", NpgsqlDbType.Varchar) { Value = (object?)backup.ContainerId ?? DBNull.Value });
                     object? value = await cmd.ExecuteScalarAsync(token).ConfigureAwait(false);
                     structured = value == null || value == DBNull.Value ? 0 : Convert.ToInt64(value);
@@ -811,13 +813,16 @@ namespace PepperX.Core.Database.Postgresql.Implementations
                     if (page.Count < _PageSize) break;
                 }
 
-                // Structured values: referenced through a snapshot as of this point in time.
+                // Structured values: referenced through a snapshot as of this point in time. With IncludeVersions,
+                // every noncurrent structured version too (D10, V25): its own member rows are read and written to a
+                // snapshot file of its own, which the backup references (Retained, since the version is not current).
                 after = String.Empty;
                 while (true)
                 {
                     List<StructuredRow> page = new List<StructuredRow>();
                     await using (NpgsqlCommand cmd = new NpgsqlCommand("SELECT " + PrefixedColumns() + BackupQueries.LiveStructuredPageWhere, connection, tx))
                     {
+                        cmd.Parameters.AddWithValue("versions", backup.IncludeVersions);
                         cmd.Parameters.Add(new NpgsqlParameter("cid", NpgsqlDbType.Varchar) { Value = (object?)backup.ContainerId ?? DBNull.Value });
                         cmd.Parameters.AddWithValue("after", after);
                         cmd.Parameters.AddWithValue("limit", _PageSize);

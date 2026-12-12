@@ -451,23 +451,41 @@ namespace PepperX.Core.Database.Postgresql.Implementations
                         lockKey.Parameters.Add(PostgresqlKeys.Param("key", extent.Key));
                         await lockKey.ExecuteNonQueryAsync(token).ConfigureAwait(false);
                     }
-                    await using (NpgsqlCommand tomb = new NpgsqlCommand(Queries.ExtentReferenceQueries.TombstoneKeyReturning + PostgresqlExtentMethods.Columns + ";", connection, tx))
+                    ContainerVersioningStateEnum versioning = await PostgresqlVersioning.ReadStateAsync(connection, tx, extent.ContainerId, token).ConfigureAwait(false);
+                    if (PostgresqlVersioning.IsVersioned(versioning))
                     {
-                        tomb.Parameters.AddWithValue("cid", extent.ContainerId);
-                        tomb.Parameters.Add(PostgresqlKeys.Param("key", extent.Key));
-                        await using (NpgsqlDataReader reader = await tomb.ExecuteReaderAsync(token).ConfigureAwait(false))
+                        // Versioned (D10, V25): the current value is retired by the versioning rules, as a write retires
+                        // it (a structured value stays as a noncurrent version), so replaying a backup's history in
+                        // version order rebuilds the key's chain. The restored version keeps a valid version ID the
+                        // caller set (an enabled container), otherwise it gets a new one.
+                        VersionRetireOutcome outcome = await PostgresqlVersioning.RetireAsync(connection, tx, extent.ContainerId, extent.Key, versioning, RetireScopeEnum.All, true, false, false, token).ConfigureAwait(false);
+                        PostgresqlVersioning.AssignVersionId(extent, versioning);
+                        extent.Version = PostgresqlExtentMethods.NextVersion(extent.Version, PostgresqlVersioning.PriorVersionAfter(outcome));
+                        countDelta -= outcome.ActiveCount;
+                        byteDelta -= outcome.ActiveBytes;
+                        tombstoned.AddRange(outcome.AllReclaimed());
+                    }
+                    else
+                    {
+                        extent.VersionId = Constants.NullVersionId;
+                        await using (NpgsqlCommand tomb = new NpgsqlCommand(Queries.ExtentReferenceQueries.TombstoneKeyReturning + PostgresqlExtentMethods.Columns + ";", connection, tx))
                         {
-                            while (await reader.ReadAsync(token).ConfigureAwait(false)) tombstoned.Add(Converters.ReadExtent(reader));
+                            tomb.Parameters.AddWithValue("cid", extent.ContainerId);
+                            tomb.Parameters.Add(PostgresqlKeys.Param("key", extent.Key));
+                            await using (NpgsqlDataReader reader = await tomb.ExecuteReaderAsync(token).ConfigureAwait(false))
+                            {
+                                while (await reader.ReadAsync(token).ConfigureAwait(false)) tombstoned.Add(Converters.ReadExtent(reader));
+                            }
                         }
+                        long priorVersion = -1;
+                        foreach (Extent old in tombstoned)
+                        {
+                            countDelta -= 1;
+                            byteDelta -= old.SizeBytes;
+                            priorVersion = Math.Max(priorVersion, old.Version);
+                        }
+                        extent.Version = PostgresqlExtentMethods.NextVersion(extent.Version, priorVersion);
                     }
-                    long priorVersion = -1;
-                    foreach (Extent old in tombstoned)
-                    {
-                        countDelta -= 1;
-                        byteDelta -= old.SizeBytes;
-                        priorVersion = Math.Max(priorVersion, old.Version);
-                    }
-                    extent.Version = PostgresqlExtentMethods.NextVersion(extent.Version, priorVersion);
                 }
 
                 await PostgresqlExtentMethods.InsertExtentAsync(connection, tx, extent, token).ConfigureAwait(false);
