@@ -248,9 +248,13 @@ class Run:
         def user_metadata():
             s3.put_object(Bucket=bucket, Key="meta.txt", Body=b"m", Metadata={"color": "blue"}, ContentDisposition="attachment")
             head = s3.head_object(Bucket=bucket, Key="meta.txt")
-            eq("metadata", head["Metadata"], {"pepperx-value-type": "String"})
-            eq("ContentDisposition", head.get("ContentDisposition"), None)
-        self.gap("S08", "x-amz-meta-* and Content-Disposition are dropped", user_metadata)
+            eq("metadata", head["Metadata"], {"color": "blue", "pepperx-value-type": "String"})
+            eq("ContentDisposition", head.get("ContentDisposition"), "attachment")
+            url = s3.generate_presigned_url("get_object", ExpiresIn=300, Params={
+                "Bucket": bucket, "Key": "meta.txt", "ResponseContentDisposition": 'attachment; filename="m.txt"'})
+            with urllib.request.urlopen(url) as reply:
+                eq("presigned response-content-disposition", reply.headers.get("Content-Disposition"), 'attachment; filename="m.txt"')
+        self.check("S08: x-amz-meta-* and Content-Disposition are stored and returned; a presigned response-content-disposition applies", user_metadata)
 
         def checksums():
             put = s3.put_object(Bucket=bucket, Key="ck.txt", Body=b"checksum me", ChecksumAlgorithm="SHA256")

@@ -86,8 +86,8 @@ cmp -s "$PX_WORK/payload.txt" "$PX_WORK/got.txt";                     px_ok "get
 OUT="$(s3 info "s3://$BUCKET/payload.txt" 2>&1)"
 px_has "info reports the MD5" "MD5 sum:   $PAYLOAD_MD5" "$OUT"
 px_has "info reports STANDARD storage" "Storage:   STANDARD" "$OUT"
-# s3cmd keeps file attributes (mtime, mode, owner) in x-amz-meta-s3cmd-attrs, which the node drops today.
-px_hasnt "file attributes are not kept (S01 baseline, S08 flips)" "s3cmd-attrs" "$OUT"
+# s3cmd keeps file attributes (mtime, mode, owner) in x-amz-meta-s3cmd-attrs, which the node stores and returns (S08).
+px_has "file attributes are kept (S08)" "s3cmd-attrs" "$OUT"
 OUT="$(s3 info "s3://$BUCKET" 2>&1)"
 px_has "info on the bucket reports the region" "Location:  $REGION" "$OUT"
 s3 put big.bin "s3://$BUCKET/big.bin" >/dev/null 2>&1;                px_ok "put 20 MiB (multipart)" $?
