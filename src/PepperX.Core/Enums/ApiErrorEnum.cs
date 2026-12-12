@@ -98,8 +98,9 @@ namespace PepperX.Core.Enums
         MethodNotAllowed,
 
         /// <summary>
-        /// A conditional read's <c>If-Match</c> or <c>If-Unmodified-Since</c> did not hold (S3
-        /// <c>PreconditionFailed</c>). Maps to HTTP 412.
+        /// A conditional read's <c>If-Match</c> or <c>If-Unmodified-Since</c> did not hold, or a conditional write's or
+        /// delete's <c>If-Match</c> or <c>If-None-Match</c> does not hold for the key's current object
+        /// (S3_IMPROVEMENTS_PLAN.md S12.5, S13; S3 <c>PreconditionFailed</c>). Maps to HTTP 412.
         /// </summary>
         PreconditionFailed
     }

@@ -97,11 +97,15 @@ namespace PepperX.Server.Api.Rest
                 .WithParameter(OpenApiParameterMetadata.Header(ObjectAttributeFields.CacheControlHeader, "Stored and returned on reads. Strings only; ignored (not stored or refused) on a structured value, since HTTP clients send it as a request directive", false))
                 .WithParameter(OpenApiParameterMetadata.Header(ObjectAttributeFields.ExpiresHeader, "Stored verbatim and returned on reads; does not expire the object (use x-pepperx-ttl-seconds or x-pepperx-expires-utc). Strings only; ignored (not stored or refused) on a structured value", false))
                 .WithParameter(OpenApiParameterMetadata.Header(Constants.UserMetadataHeaderPrefix + "{name}", "User metadata entry {name} (one header per entry; S3 x-amz-meta-{name}). Names are stored lowercase; the pepperx- prefix is reserved. Strings only", false))
+                .WithParameter(OpenApiParameterMetadata.Header("If-None-Match", "* to write only if the key has no current object (412 PreconditionFailed if it has one). Only * is accepted (501 otherwise)", false))
+                .WithParameter(OpenApiParameterMetadata.Header("If-Match", "Write only if the current object's ETag (its Md5, a multipart object's S3 ETag, or a structured value's envelope MD5) is one of these entity tags: 412 PreconditionFailed on a mismatch, 404 NotFound when the key has no current object, 409 Conflict when another write changed the key first", false))
                 .WithRequestBody(DataTypeOpenApi.ObjectWriteBody())
                 .WithResponse(201, OpenApiResponseMetadata.Json("Write result", OpenApiSchemaMetadata.CreateRef("ObjectWriteResponse")))
                 .WithResponse(200, OpenApiResponseMetadata.Json("An empty envelope deleted the key (Deleted: true)", OpenApiSchemaMetadata.CreateRef("ObjectWriteResponse")))
                 .WithResponse(400, DataTypeOpenApi.Error("Invalid expiry (BadRequest), a malformed envelope (InvalidValueEnvelope, naming the JSON path), a bad key (BadRequest: missing, key and keyBase64 naming different keys, invalid base64, or the empty key), an invalid user metadata name or value or a content header over 8 KB, or user metadata or content headers on a structured value (BadRequest)"))
-                .WithResponse(409, OpenApiResponseMetadata.Create("Key exists"))
+                .WithResponse(404, DataTypeOpenApi.Error("Container not found, or If-Match on a key with no current object (NotFound)"))
+                .WithResponse(409, OpenApiResponseMetadata.Create("Key exists (nooverwrite), or a conditional write lost a race with another write of the key (Conflict)"))
+                .WithResponse(412, DataTypeOpenApi.Error("If-None-Match: * on a key that has an object, or an If-Match that does not match its ETag (PreconditionFailed)"))
                 .WithResponse(413, DataTypeOpenApi.Error("Payload, envelope over Storage.MaxStructuredWriteBytes, or user metadata over Storage.MaxUserMetadataBytes (TooLarge)"))
                 .WithResponse(507, DataTypeOpenApi.Error("Memory mode: the memory limit is reached and nothing can be evicted (InsufficientStorage)")));
 
@@ -261,6 +265,10 @@ namespace PepperX.Server.Api.Rest
                 // S07: the content headers and x-pepperx-user-* user metadata (S06 fields), strings only (D9).
                 ObjectAttributes? attributes = ObjectAttributeFields.FromHeaders(request.Http.Request.Headers);
 
+                // S13.4: If-Match and If-None-Match: *, evaluated before the body is read and held to the commit, with the
+                // results S3 PutObject gives.
+                ObjectWriteCondition? condition = noOverwrite ? null : await ResolveWriteConditionAsync(request, container, key).ConfigureAwait(false);
+
                 if (DataTypeService.IsEnvelopeContentType(contentType))
                 {
                     // D12: the envelope content type creates or replaces a structured value; any other type is a string.
@@ -273,12 +281,12 @@ namespace PepperX.Server.Api.Rest
                     {
                         using (MemoryStream buffered = new MemoryStream(request.Http.Request.DataAsBytes ?? Array.Empty<byte>(), false))
                         {
-                            structured = await dataTypes.WriteValueAsync(container, key, buffered, labels, tags, metadataObject, noOverwrite, expiry, CommandSourceEnum.Rest, request.CancellationToken).ConfigureAwait(false);
+                            structured = await dataTypes.WriteValueAsync(container, key, buffered, labels, tags, metadataObject, noOverwrite, expiry, CommandSourceEnum.Rest, request.CancellationToken, condition).ConfigureAwait(false);
                         }
                     }
                     else
                     {
-                        structured = await dataTypes.WriteValueAsync(container, key, request.Http.Request.Data ?? Stream.Null, labels, tags, metadataObject, noOverwrite, expiry, CommandSourceEnum.Rest, request.CancellationToken).ConfigureAwait(false);
+                        structured = await dataTypes.WriteValueAsync(container, key, request.Http.Request.Data ?? Stream.Null, labels, tags, metadataObject, noOverwrite, expiry, CommandSourceEnum.Rest, request.CancellationToken, condition).ConfigureAwait(false);
                     }
                     request.Http.Response.StatusCode = structured.Deleted ? 200 : 201;
                     if (!structured.Deleted) AddVersionHeader(request, structured.VersionId);
@@ -296,14 +304,14 @@ namespace PepperX.Server.Api.Rest
                     byte[] decoded = request.Http.Request.DataAsBytes ?? Array.Empty<byte>();
                     using (MemoryStream buffered = new MemoryStream(decoded, false))
                     {
-                        response = await _Writes.WriteAsync(container, key, buffered, contentType, labels, tags, metadataObject, noOverwrite, request.CancellationToken, null, expiry, attributes, null, _Writes.DefaultChecksum()).ConfigureAwait(false);
+                        response = await _Writes.WriteAsync(container, key, buffered, contentType, labels, tags, metadataObject, noOverwrite, request.CancellationToken, null, expiry, attributes, null, _Writes.DefaultChecksum(), condition).ConfigureAwait(false);
                     }
                 }
                 else
                 {
                     Stream payload = request.Http.Request.Data ?? Stream.Null;
                     // S10.6: a REST write computes and stores the default full-object checksum, as an S3 PutObject does.
-                    response = await _Writes.WriteAsync(container, key, payload, contentType, labels, tags, metadataObject, noOverwrite, request.CancellationToken, null, expiry, attributes, null, _Writes.DefaultChecksum()).ConfigureAwait(false);
+                    response = await _Writes.WriteAsync(container, key, payload, contentType, labels, tags, metadataObject, noOverwrite, request.CancellationToken, null, expiry, attributes, null, _Writes.DefaultChecksum(), condition).ConfigureAwait(false);
                 }
 
                 request.Http.Response.StatusCode = 201;
@@ -321,6 +329,7 @@ namespace PepperX.Server.Api.Rest
                 WriteObjectRequest body = request.GetData<WriteObjectRequest>() ?? new WriteObjectRequest();
                 PepperX.Core.Models.ObjectExpiry expiry = PepperX.Core.Models.ObjectExpiry.FromRequest(body.TtlSeconds, body.ExpiresUtc, body.NoExpiry);
                 ObjectAttributes? attributes = ObjectAttributeFields.FromRequest(body);
+                ObjectWriteCondition? condition = body.NoOverwrite ? null : await ResolveWriteConditionAsync(request, container, key).ConfigureAwait(false);
 
                 if (body.Value != null || DataTypeService.IsEnvelopeContentType(body.ContentType))
                 {
@@ -331,7 +340,7 @@ namespace PepperX.Server.Api.Rest
                         : (String.IsNullOrEmpty(body.DataBase64) ? Array.Empty<byte>() : Convert.FromBase64String(body.DataBase64));
                     using (MemoryStream es = new MemoryStream(envelope, false))
                     {
-                        ObjectWriteResponse structured = await dataTypes.WriteValueAsync(container, key, es, body.Labels, body.Tags, body.Object, body.NoOverwrite, expiry, CommandSourceEnum.Rest, request.CancellationToken).ConfigureAwait(false);
+                        ObjectWriteResponse structured = await dataTypes.WriteValueAsync(container, key, es, body.Labels, body.Tags, body.Object, body.NoOverwrite, expiry, CommandSourceEnum.Rest, request.CancellationToken, condition).ConfigureAwait(false);
                         request.Http.Response.StatusCode = structured.Deleted ? 200 : 201;
                         if (!structured.Deleted) AddVersionHeader(request, structured.VersionId);
                         return structured;
@@ -342,12 +351,29 @@ namespace PepperX.Server.Api.Rest
 
                 using (MemoryStream ms = new MemoryStream(data))
                 {
-                    ObjectWriteResponse response = await _Writes.WriteAsync(container, key, ms, body.ContentType, body.Labels, body.Tags, body.Object, body.NoOverwrite, request.CancellationToken, null, expiry, attributes, null, _Writes.DefaultChecksum()).ConfigureAwait(false);
+                    ObjectWriteResponse response = await _Writes.WriteAsync(container, key, ms, body.ContentType, body.Labels, body.Tags, body.Object, body.NoOverwrite, request.CancellationToken, null, expiry, attributes, null, _Writes.DefaultChecksum(), condition).ConfigureAwait(false);
                     request.Http.Response.StatusCode = 201;
                     AddVersionHeader(request, response.VersionId);
                     return response;
                 }
             });
+        }
+
+        /// <summary>
+        /// S13.4: the compare-and-write condition of a REST write from its <c>If-Match</c> and <c>If-None-Match</c>
+        /// headers (the same evaluator and results as S3 <c>PutObject</c>), or null when it has neither.
+        /// </summary>
+        private Task<ObjectWriteCondition?> ResolveWriteConditionAsync(ApiRequest request, string container, string key)
+        {
+            PepperX.Core.S3.S3Preconditions conditions = PepperX.Core.S3.S3Preconditions.FromEntityTagHeaders(
+                request.Headers[PepperX.Core.S3.S3Preconditions.IfMatchHeader],
+                request.Headers[PepperX.Core.S3.S3Preconditions.IfNoneMatchHeader]);
+            if (!conditions.NeedsEtag) return Task.FromResult<ObjectWriteCondition?>(null);
+            DataTypeService? dataTypes = _DataTypes;
+            Func<System.Threading.CancellationToken, Task<StructuredValueRead?>>? readStructured = dataTypes == null
+                ? null
+                : ct => dataTypes.ReadValueAsync(container, key, 0, null, CommandSourceEnum.Rest, ct);
+            return _Writes.ResolveConditionAsync(container, key, conditions, readStructured, request.CancellationToken);
         }
 
         private Task<object> ReadAsync(ApiRequest request)

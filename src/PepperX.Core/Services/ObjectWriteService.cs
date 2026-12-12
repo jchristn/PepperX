@@ -138,7 +138,11 @@ namespace PepperX.Core.Services
         /// as it streams; the value sent (header or trailer) is compared when the payload ends, before the object is
         /// committed, and the computed value is stored as a <see cref="ChecksumTypeEnum.FullObject"/> checksum, replacing
         /// any checksum in <paramref name="attributes"/>. <see cref="S3PayloadChecksum.Value"/> holds it afterwards.</param>
+        /// <param name="condition">Compare-and-write condition (S13.1, from <see cref="ResolveConditionAsync"/>), or null for
+        /// none. Checked under the key lock in the commit's transaction; when the key's current object no longer satisfies
+        /// it the written extent is abandoned and nothing changes. Ignored with <paramref name="noOverwrite"/>.</param>
         /// <returns>The write result.</returns>
+        /// <exception cref="ConditionalWriteConflictException">The key changed after <paramref name="condition"/> was evaluated.</exception>
         /// <exception cref="ArgumentException">The expiry is not in the future, or the attributes are malformed.</exception>
         /// <exception cref="UserMetadataTooLargeException">The user metadata exceeds <c>Storage.MaxUserMetadataBytes</c>.</exception>
         /// <exception cref="ContainerNotFoundException">The container does not exist.</exception>
@@ -161,7 +165,8 @@ namespace PepperX.Core.Services
             ObjectExpiry? expiry = null,
             ObjectAttributes? attributes = null,
             byte[]? expectedMd5 = null,
-            S3PayloadChecksum? checksum = null)
+            S3PayloadChecksum? checksum = null,
+            ObjectWriteCondition? condition = null)
         {
             long __ts = Stopwatch.GetTimestamp();
             using Activity? __act = PepperXTelemetry.StartActivity("object.write", ActivityKind.Internal);
@@ -233,7 +238,7 @@ namespace PepperX.Core.Services
                     }
                     else
                     {
-                        replaceResult = await ReplaceWithRetryAsync(extent, token).ConfigureAwait(false);
+                        replaceResult = await ReplaceWithRetryAsync(extent, condition, token).ConfigureAwait(false);
                         replaced = replaceResult.Replaced;
                         if (replaceResult.Noncurrent != null)
                             PepperXTelemetry.RecordVersioning(VersioningTelemetryKindEnum.VersionCreated, 1, container.VersioningState);
@@ -313,7 +318,11 @@ namespace PepperX.Core.Services
         /// <param name="source">Calling protocol.</param>
         /// <param name="token">Cancellation token.</param>
         /// <param name="expiry">Expiry, or null for <see cref="ObjectExpiry.Default"/>.</param>
+        /// <param name="condition">Compare-and-write condition (S13.1, from <see cref="ResolveConditionAsync"/>), or null for
+        /// none, checked by the engine under the key lock before anything changes. Ignored with
+        /// <paramref name="noOverwrite"/>.</param>
         /// <returns>The write result; <see cref="ObjectWriteResponse.Deleted"/> is true when the envelope was empty.</returns>
+        /// <exception cref="ConditionalWriteConflictException">The key changed after <paramref name="condition"/> was evaluated.</exception>
         /// <exception cref="ContainerNotFoundException">The container does not exist.</exception>
         /// <exception cref="ObjectTooLargeException">The envelope exceeds <c>Storage.MaxStructuredWriteBytes</c>, or a key or metadata limit is exceeded.</exception>
         /// <exception cref="InvalidValueEnvelopeException">The envelope is malformed.</exception>
@@ -329,7 +338,8 @@ namespace PepperX.Core.Services
             bool noOverwrite,
             CommandSourceEnum source,
             CancellationToken token = default,
-            ObjectExpiry? expiry = null)
+            ObjectExpiry? expiry = null,
+            ObjectWriteCondition? condition = null)
         {
             long __ts = Stopwatch.GetTimestamp();
             using Activity? __act = PepperXTelemetry.StartActivity("object.write_structured", ActivityKind.Internal);
@@ -366,7 +376,8 @@ namespace PepperX.Core.Services
                     MetadataObject = metadataObject,
                     ExpiresUtc = expiresUtc,
                     NoDefaultTtl = true,
-                    NoOverwrite = noOverwrite
+                    NoOverwrite = noOverwrite,
+                    Condition = noOverwrite ? null : condition
                 };
                 PepperX.Core.DataTypes.Engine.ValueReplaceResult result = await engine.ValueReplaceAsync(context, request, token).ConfigureAwait(false);
 
@@ -398,6 +409,88 @@ namespace PepperX.Core.Services
             {
                 PepperXTelemetry.RecordObject("write_structured", Stopwatch.GetElapsedTime(__ts).TotalSeconds, __ok);
             }
+        }
+
+        /// <summary>
+        /// Evaluate a conditional write's or delete's <c>If-Match</c> and <c>If-None-Match</c> (S3_IMPROVEMENTS_PLAN.md S13)
+        /// against the key's live current object, and return the compare-and-write condition that holds the result until
+        /// the commit (<see cref="ObjectWriteCondition"/>, passed to <see cref="WriteAsync"/>,
+        /// <see cref="WriteStructuredAsync"/>, or <see cref="ObjectDeleteService.DeleteWithResultAsync(string, string, ObjectWriteCondition, CancellationToken)"/>).
+        /// One evaluator serves S3 and REST (<see cref="S3Preconditions"/>, as for conditional reads, S12):
+        /// <list type="bullet">
+        /// <item>No <c>If-Match</c> and no <c>If-None-Match</c>: null, an unconditional write. The date conditions
+        /// (<c>If-Modified-Since</c>, <c>If-Unmodified-Since</c>) do not apply to writes, as in Amazon S3.</item>
+        /// <item><c>If-None-Match</c> other than <c>*</c>: <see cref="NotSupportedException"/> (Amazon S3 accepts only
+        /// <c>*</c> on a write).</item>
+        /// <item>No live current object (none, expired, or a delete marker): <c>If-Match</c> fails with
+        /// <see cref="ObjectNotFoundException"/> (404), as Amazon S3 answers; otherwise
+        /// <see cref="ObjectWriteCondition.Absent"/>.</item>
+        /// <item>A current object: <c>If-None-Match: *</c>, or an <c>If-Match</c> that does not match its ETag, fails with
+        /// <see cref="PreconditionFailedException"/> (412); otherwise <see cref="ObjectWriteCondition.Current"/>.</item>
+        /// </list>
+        /// The ETag compared is the one S3 reports: the stored multipart ETag, else the content MD5 (else, for a legacy
+        /// object, the SHA-256); for a structured value, the MD5 of its rendered envelope, read with
+        /// <paramref name="readStructured"/> (whose extent ID and change counter then name the object).
+        /// </summary>
+        /// <param name="containerName">Container name.</param>
+        /// <param name="key">Object key.</param>
+        /// <param name="conditions">The request's conditions.</param>
+        /// <param name="readStructured">Reads the key's current structured value with its rendered envelope's MD5, or null
+        /// on a node without structured values. Called only when the key holds a structured value and an <c>If-Match</c>
+        /// names an entity tag.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>The condition to commit under, or null when the request is unconditional.</returns>
+        /// <exception cref="ArgumentNullException"><paramref name="conditions"/> is null.</exception>
+        /// <exception cref="ContainerNotFoundException">The container does not exist.</exception>
+        /// <exception cref="NotSupportedException"><c>If-None-Match</c> names an entity tag.</exception>
+        /// <exception cref="ObjectNotFoundException"><c>If-Match</c> on a key with no current object.</exception>
+        /// <exception cref="PreconditionFailedException">A condition does not hold.</exception>
+        /// <exception cref="ConditionalWriteConflictException">The structured value changed or went away while it was read.</exception>
+        public async Task<ObjectWriteCondition?> ResolveConditionAsync(string containerName, string key, S3Preconditions conditions, Func<CancellationToken, Task<StructuredValueRead?>>? readStructured, CancellationToken token = default)
+        {
+            if (conditions == null) throw new ArgumentNullException(nameof(conditions));
+            if (!conditions.NeedsEtag) return null;
+            if (conditions.IfNoneMatch != null)
+            {
+                foreach (string tag in conditions.IfNoneMatch)
+                {
+                    if (!String.Equals(tag?.Trim(), "*", StringComparison.Ordinal))
+                        throw new NotSupportedException("If-None-Match on a write accepts only '*'.");
+                }
+            }
+
+            // Only the entity-tag conditions apply to a write.
+            S3Preconditions tagsOnly = new S3Preconditions(conditions.IfMatch, conditions.IfNoneMatch, null, null);
+            Container container = await RequireContainerAsync(containerName, token).ConfigureAwait(false);
+            Extent? current = await _Db.Extents.ReadActiveAsync(container.Id, key, token).ConfigureAwait(false);
+            if (current == null)
+            {
+                if (!tagsOnly.EvaluateAbsent().Passes) throw new ObjectNotFoundException(containerName, key);
+                return ObjectWriteCondition.Absent();
+            }
+
+            string etag;
+            string extentId = current.Id;
+            long version = current.Version;
+            if (current.ValueType != ValueTypeEnum.String && NamesEntityTag(conditions.IfMatch))
+            {
+                // A structured value's ETag is its rendered envelope's MD5. The read names the value it rendered, so a
+                // change between the two reads is caught at the commit.
+                if (readStructured == null) throw new NotSupportedException("Structured values are not available on this node.");
+                StructuredValueRead? value = await readStructured(token).ConfigureAwait(false);
+                if (value == null || value.Body == null || String.IsNullOrEmpty(value.ExtentId)) throw new ConditionalWriteConflictException(key);
+                etag = value.Md5 ?? String.Empty;
+                extentId = value.ExtentId!;
+                version = value.Version;
+            }
+            else
+            {
+                etag = !String.IsNullOrEmpty(current.Etag) ? current.Etag! : (!String.IsNullOrEmpty(current.Md5) ? current.Md5! : current.Sha256);
+            }
+
+            S3PreconditionResult result = tagsOnly.Evaluate(etag, current.CreatedUtc);
+            if (!result.Passes) throw new PreconditionFailedException(key, result.Condition ?? S3Preconditions.IfMatchHeader);
+            return ObjectWriteCondition.Current(extentId, version);
         }
 
         /// <summary>
@@ -507,7 +600,7 @@ namespace PepperX.Core.Services
 
                         await handle.DisposeAsync().ConfigureAwait(false);
 
-                        ExtentReplaceResult replaceResult = await ReplaceWithRetryAsync(newExtent, token).ConfigureAwait(false);
+                        ExtentReplaceResult replaceResult = await ReplaceWithRetryAsync(newExtent, null, token).ConfigureAwait(false);
                         committed = true;
                         newExtent.State = ExtentStateEnum.Active;
 
@@ -769,6 +862,16 @@ namespace PepperX.Core.Services
 
         #region Private-Methods
 
+        private static bool NamesEntityTag(IReadOnlyList<string>? tags)
+        {
+            if (tags == null) return false;
+            foreach (string tag in tags)
+            {
+                if (tag != null && !String.Equals(tag.Trim(), "*", StringComparison.Ordinal)) return true;
+            }
+            return false;
+        }
+
         /// <summary>
         /// Restore a structured version through the engine. Returns the new current version's ID, or null when the
         /// version turned out to be a string (the caller restores it as one).
@@ -883,14 +986,15 @@ namespace PepperX.Core.Services
             }
         }
 
-        private async Task<ExtentReplaceResult> ReplaceWithRetryAsync(Extent extent, CancellationToken token)
+        private async Task<ExtentReplaceResult> ReplaceWithRetryAsync(Extent extent, ObjectWriteCondition? condition, CancellationToken token)
         {
+            // A retried replace checks a condition again under the lock, so a lost race still fails as a conflict.
             int attempts = _StorageSettings.ReplaceRetryCount + 1;
             for (int i = 0; i < attempts; i++)
             {
                 try
                 {
-                    return await _Db.Extents.ReplaceWithResultAsync(extent, token).ConfigureAwait(false);
+                    return await ReplaceOnceAsync(extent, condition, token).ConfigureAwait(false);
                 }
                 catch (ConcurrentModificationException) when (i < attempts - 1)
                 {
@@ -898,7 +1002,14 @@ namespace PepperX.Core.Services
                 }
             }
 
-            return await _Db.Extents.ReplaceWithResultAsync(extent, token).ConfigureAwait(false);
+            return await ReplaceOnceAsync(extent, condition, token).ConfigureAwait(false);
+        }
+
+        private Task<ExtentReplaceResult> ReplaceOnceAsync(Extent extent, ObjectWriteCondition? condition, CancellationToken token)
+        {
+            return condition == null
+                ? _Db.Extents.ReplaceWithResultAsync(extent, token)
+                : _Db.Extents.ReplaceWithResultAsync(extent, condition, token);
         }
 
         private void FinishOldExtent(string oldExtentId)

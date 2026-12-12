@@ -23,7 +23,15 @@ namespace Test.Shared.Suites
         /// <summary>
         /// Cases skipped when the suite is retargeted to Memory mode, with the reason.
         /// </summary>
-        public static IReadOnlyDictionary<string, string> MemorySkips => S3StreamingGetCases.MemorySkips;
+        public static IReadOnlyDictionary<string, string> MemorySkips
+        {
+            get
+            {
+                Dictionary<string, string> skips = new Dictionary<string, string>(S3StreamingGetCases.MemorySkips);
+                foreach (KeyValuePair<string, string> skip in S3ConditionalWriteCases.MemorySkips) skips[skip.Key] = skip.Value;
+                return skips;
+            }
+        }
 
         /// <summary>
         /// Build the S3 protocol suite.
@@ -108,6 +116,7 @@ namespace Test.Shared.Suites
             cases.AddRange(S3ConditionalReadCases.Build());
             cases.AddRange(S3PartReadCases.Build());
             cases.AddRange(RestConditionalReadCases.Build());
+            cases.AddRange(S3ConditionalWriteCases.Build());
             cases.AddRange(S3ChecksumCases.Build());
             cases.AddRange(S3VirtualHostCases.Build());
 

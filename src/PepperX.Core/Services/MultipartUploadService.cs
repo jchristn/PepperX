@@ -315,13 +315,19 @@ namespace PepperX.Core.Services
         /// <param name="uploadId">Upload id.</param>
         /// <param name="request">The client's ordered list of parts and their ETags.</param>
         /// <param name="token">Cancellation token.</param>
+        /// <param name="condition">Compare-and-write condition for the assembled object (S13.2: <c>If-Match</c> or
+        /// <c>If-None-Match</c> evaluated at completion with <see cref="ObjectWriteService.ResolveConditionAsync"/> before
+        /// this call, so a failed condition leaves the upload open), or null for none. When the key changes after it was
+        /// evaluated, the completion fails with <see cref="ConditionalWriteConflictException"/> and, as in Amazon S3, the
+        /// upload is consumed: the client starts a new one.</param>
         /// <returns>The completion result including the multipart ETag.</returns>
         /// <exception cref="ContainerNotFoundException">The container does not exist.</exception>
+        /// <exception cref="ConditionalWriteConflictException">The key changed after <paramref name="condition"/> was evaluated.</exception>
         /// <exception cref="NoSuchUploadException">The upload does not exist or was completed concurrently.</exception>
         /// <exception cref="InvalidPartOrderException">The parts are not strictly ascending.</exception>
         /// <exception cref="InvalidPartException">A listed part is missing or its ETag does not match.</exception>
         /// <exception cref="EntityTooSmallException">A non-final part is below the minimum part size.</exception>
-        public async Task<CompleteMultipartUploadResponse> CompleteAsync(string containerName, string uploadId, CompleteMultipartUploadRequest request, CancellationToken token = default)
+        public async Task<CompleteMultipartUploadResponse> CompleteAsync(string containerName, string uploadId, CompleteMultipartUploadRequest request, CancellationToken token = default, ObjectWriteCondition? condition = null)
         {
             long __ts = Stopwatch.GetTimestamp();
             using Activity? __act = PepperXTelemetry.StartActivity("multipart.complete", ActivityKind.Internal);
@@ -385,8 +391,18 @@ namespace PepperX.Core.Services
                             token,
                             etag,
                             ObjectExpiry.FromRequest(upload.ObjectTtlSeconds, upload.ObjectExpiresUtc, upload.ObjectNoExpiry),
-                            objectAttributes).ConfigureAwait(false);
+                            objectAttributes,
+                            null,
+                            null,
+                            condition).ConfigureAwait(false);
                     }
+                }
+                catch (ConditionalWriteConflictException)
+                {
+                    // S13.2: a completion that loses a race consumes the upload, as Amazon S3's does (the client starts a
+                    // new one); its staged parts go now rather than waiting for the janitor.
+                    await _Storage.DeletePartsAsync(uploadId, CancellationToken.None).ConfigureAwait(false);
+                    throw;
                 }
                 catch (InsufficientStorageException)
                 {

@@ -232,6 +232,19 @@ namespace PepperX.Core.S3
         }
 
         /// <summary>
+        /// The entity-tag conditions of an HTTP request from its raw <c>If-Match</c> and <c>If-None-Match</c> values (for
+        /// protocols other than S3, whose server parses them; REST conditional writes, S13.4). Each value is a
+        /// comma-separated list of entity tags or <c>*</c>; an absent or blank value is no condition.
+        /// </summary>
+        /// <param name="ifMatch">Raw <c>If-Match</c>, or null.</param>
+        /// <param name="ifNoneMatch">Raw <c>If-None-Match</c>, or null.</param>
+        /// <returns>Conditions; empty when neither header carries a tag.</returns>
+        public static S3Preconditions FromEntityTagHeaders(string? ifMatch, string? ifNoneMatch)
+        {
+            return new S3Preconditions(ParseEntityTags(ifMatch), ParseEntityTags(ifNoneMatch), null, null);
+        }
+
+        /// <summary>
         /// Whether an entity tag list matches an ETag: <c>*</c> matches any existing object; otherwise each tag is
         /// compared with its quotes and any <c>W/</c> prefix removed, ignoring case (PepperX ETags are lowercase hex).
         /// </summary>

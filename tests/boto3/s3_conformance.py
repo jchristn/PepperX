@@ -254,10 +254,22 @@ class Run:
         self.check("S12: GetObject and HeadObject with a matching IfNoneMatch are 304, with a stale IfMatch 412 PreconditionFailed", conditional_read)
 
         def conditional_write():
-            s3.put_object(Bucket=bucket, Key="hello.txt", Body=b"overwritten", IfNoneMatch="*")
-            eq("overwritten", s3.get_object(Bucket=bucket, Key="hello.txt")["Body"].read(), b"overwritten")
-            s3.put_object(Bucket=bucket, Key="hello.txt", Body=body)
-        self.gap("S13", "PutObject with If-None-Match: * overwrites an existing key", conditional_write)
+            stale = '"0123456789abcdef0123456789abcdef"'
+            eq("PutObject IfNoneMatch * on an existing key", error_of(lambda: s3.put_object(Bucket=bucket, Key="hello.txt", Body=b"overwritten", IfNoneMatch="*")), (412, "PreconditionFailed"))
+            eq("the key is unchanged", s3.get_object(Bucket=bucket, Key="hello.txt")["Body"].read(), body)
+            eq("PutObject IfMatch stale", error_of(lambda: s3.put_object(Bucket=bucket, Key="hello.txt", Body=b"overwritten", IfMatch=stale)), (412, "PreconditionFailed"))
+            eq("PutObject IfMatch on a missing key", (error_of(lambda: s3.put_object(Bucket=bucket, Key="cas-missing.txt", Body=b"x", IfMatch=md5)) or (None,))[0], 404)
+            # A compare-and-swap loop: read the counter and its ETag, write the next value only if the ETag still holds.
+            s3.put_object(Bucket=bucket, Key="cas.txt", Body=b"0", IfNoneMatch="*")
+            etag = None
+            for _ in range(5):
+                current = s3.get_object(Bucket=bucket, Key="cas.txt")
+                etag = current["ETag"]
+                s3.put_object(Bucket=bucket, Key="cas.txt", Body=str(int(current["Body"].read()) + 1).encode("ascii"), IfMatch=etag)
+            eq("the counter after five swaps", s3.get_object(Bucket=bucket, Key="cas.txt")["Body"].read(), b"5")
+            eq("a swap with a stale ETag", error_of(lambda: s3.put_object(Bucket=bucket, Key="cas.txt", Body=b"x", IfMatch=etag)), (412, "PreconditionFailed"))
+            s3.delete_object(Bucket=bucket, Key="cas.txt")
+        self.check("S13: PutObject IfNoneMatch * on an existing key and a stale IfMatch are 412, IfMatch on a missing key 404, and an IfMatch compare-and-swap loop loses no update", conditional_write)
 
         def user_metadata():
             s3.put_object(Bucket=bucket, Key="meta.txt", Body=b"m", Metadata={"color": "blue"}, ContentDisposition="attachment")

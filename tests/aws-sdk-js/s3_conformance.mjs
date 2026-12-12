@@ -312,11 +312,26 @@ async function run() {
     eq("body when IfMatch holds", (await bytes(got.Body)).equals(body), true);
   });
 
-  await gap("S13", "PutObject with If-None-Match: * overwrites an existing key", async () => {
-    await s3.send(new PutObjectCommand({ Bucket: bucket, Key: "hello.txt", Body: "overwritten", IfNoneMatch: "*" }));
-    const got = await s3.send(new GetObjectCommand({ Bucket: bucket, Key: "hello.txt" }));
-    eq("overwritten", (await bytes(got.Body)).toString(), "overwritten");
-    await s3.send(new PutObjectCommand({ Bucket: bucket, Key: "hello.txt", Body: body }));
+  await check("S13: PutObject IfNoneMatch * on an existing key and a stale IfMatch are 412, IfMatch on a missing key 404, and an IfMatch compare-and-swap loop loses no update", async () => {
+    const stale = '"0123456789abcdef0123456789abcdef"';
+    eq("PutObject IfNoneMatch * on an existing key", (await errorOf(() => s3.send(new PutObjectCommand({ Bucket: bucket, Key: "hello.txt", Body: "overwritten", IfNoneMatch: "*" }))))?.join(" "), "412 PreconditionFailed");
+    const kept = await s3.send(new GetObjectCommand({ Bucket: bucket, Key: "hello.txt" }));
+    eq("the key is unchanged", (await bytes(kept.Body)).equals(body), true);
+    eq("PutObject IfMatch stale", (await errorOf(() => s3.send(new PutObjectCommand({ Bucket: bucket, Key: "hello.txt", Body: "overwritten", IfMatch: stale }))))?.join(" "), "412 PreconditionFailed");
+    eq("PutObject IfMatch on a missing key", (await errorOf(() => s3.send(new PutObjectCommand({ Bucket: bucket, Key: "cas-missing.txt", Body: "x", IfMatch: md5 }))))?.[0], 404);
+    // A compare-and-swap loop: read the counter and its ETag, write the next value only if the ETag still holds.
+    await s3.send(new PutObjectCommand({ Bucket: bucket, Key: "cas.txt", Body: "0", IfNoneMatch: "*" }));
+    let etag = null;
+    for (let i = 0; i < 5; i++) {
+      const current = await s3.send(new GetObjectCommand({ Bucket: bucket, Key: "cas.txt" }));
+      etag = current.ETag;
+      const next = String(Number((await bytes(current.Body)).toString()) + 1);
+      await s3.send(new PutObjectCommand({ Bucket: bucket, Key: "cas.txt", Body: next, IfMatch: etag }));
+    }
+    const counter = await s3.send(new GetObjectCommand({ Bucket: bucket, Key: "cas.txt" }));
+    eq("the counter after five swaps", (await bytes(counter.Body)).toString(), "5");
+    eq("a swap with a stale ETag", (await errorOf(() => s3.send(new PutObjectCommand({ Bucket: bucket, Key: "cas.txt", Body: "x", IfMatch: etag }))))?.join(" "), "412 PreconditionFailed");
+    await s3.send(new DeleteObjectCommand({ Bucket: bucket, Key: "cas.txt" }));
   });
 
   await check("S08: x-amz-meta-* and Content-Disposition are stored and returned", async () => {

@@ -714,7 +714,7 @@ Headers were chosen over a multipart body so a string payload stays a plain byte
 
 Other outcomes: `400 InvalidValueEnvelope` for a malformed envelope (the message names the problem
 and the JSON path), `404` if the container does not exist, `409` with `nooverwrite` when the key
-exists, `413 TooLarge` for a string over the size limit, an envelope over
+exists, `412 PreconditionFailed` or `409 Conflict` for a [conditional write](#conditional-writes), `413 TooLarge` for a string over the size limit, an envelope over
 `Storage.MaxStructuredWriteBytes` (default 64 MiB), or user metadata over `Storage.MaxUserMetadataBytes`
 (default 2048 bytes), `400 BadRequest` for a reserved or malformed user metadata name or value, and, in Memory mode, `507 InsufficientStorage`
 when the write needs more memory than the limit allows and nothing can be evicted.
@@ -763,6 +763,30 @@ curl -X POST 'http://127.0.0.1:8000/v1.0/containers/users/object?key=user:42' \
 
 The response is the same write result as `PUT`. Base64 costs about a third in transfer size and forces
 the whole payload into memory on both ends, so prefer `PUT` for large strings.
+
+### Conditional writes
+
+`PUT` and `POST` on `/object` take the `If-None-Match: *` and `If-Match` request headers with the results S3
+`PutObject` gives ([S3 conditional writes](S3_API.md#conditional-writes)). The condition is checked against the
+key's current value and again, atomically, when the write commits:
+
+| Header | Writes when | Otherwise |
+|---|---|---|
+| `If-None-Match: *` | the key has no current value | `412 PreconditionFailed` |
+| `If-Match: <etag>` | the current value's ETag is one of those listed (`*` matches any value) | `412 PreconditionFailed`, or `404 NotFound` when the key has no current value |
+
+- **The ETag** is the one S3 reports: the MD5 of a string written in one part, quoted or not, and the ETag of the
+  JSON envelope for a structured value.
+- **`409 Conflict`** answers a write whose condition held when it was checked but not when it committed, because
+  another write or delete of the key committed in between; read again and retry.
+- `If-None-Match` with an ETag rather than `*` is `501 NotImplemented`. With `nooverwrite` the headers are not
+  evaluated (`nooverwrite` is already the create-only condition).
+
+```bash
+# Compare and swap over REST.
+curl -X PUT 'http://127.0.0.1:8000/v1.0/containers/app/object?key=counter' \
+  -H 'If-Match: "5d41402abc4b2a76b9719d911017c592"' --data-binary 6
+```
 
 ### `GET /v1.0/containers/{container}/object?key={key}`
 
@@ -2181,12 +2205,13 @@ Failures return a typed JSON body:
 | `NotFound` | 404 | No such container, object, index, backup, or record, or no such route |
 | `NoSuchVersion` | 404 | The key has no version with the `versionId` given |
 | `MethodNotAllowed` | 405 | `versionId` names a delete marker, which has no content to read or restore (`x-pepperx-delete-marker: true`) |
-| `PreconditionFailed` | 412 | A read's `If-Match` or `If-Unmodified-Since` did not hold ([Conditional reads](#conditional-reads)) |
-| `Conflict` | 409 | Already exists, or a concurrent modification conflict |
+| `PreconditionFailed` | 412 | A read's `If-Match` or `If-Unmodified-Since` did not hold ([Conditional reads](#conditional-reads)), or a write's or delete's `If-Match` or `If-None-Match` did not hold for the key's current object ([Conditional writes](#conditional-writes)) |
+| `Conflict` | 409 | Already exists, or a concurrent modification conflict (including a [conditional write](#conditional-writes) whose key changed before it committed) |
 | `NotEmpty` | 409 | Container still holds objects and `force` was not set |
 | `NotSupportedInMode` | 409 | Not available in this server mode: rehydrate and backups in Memory mode, `PUT /v1.0/admin/memory` in Durable mode |
 | `DataLossConfirmationRequired` | 409 | Restarting a Memory-mode node without `?confirmDataLoss=true` |
 | `Deleting` | 410 | The extent is being deleted and is no longer readable |
+| `PreconditionFailed` | 412 | A [conditional write](#conditional-writes)'s `If-None-Match: *` or `If-Match` does not hold; nothing was written |
 | `TooLarge` | 413 | Payload, envelope, or a metadata field exceeded a configured limit (`Storage.MaxObjectBytes`, `Storage.Memory.MaxObjectBytes`, `Storage.MaxStructuredWriteBytes`) |
 | `InternalError` | 500 | Unexpected server-side failure |
 | `NotImplemented` | 501 | Not available on this protocol surface, or the node has no data-type engine |

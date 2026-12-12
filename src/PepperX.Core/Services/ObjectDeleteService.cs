@@ -130,7 +130,26 @@ namespace PepperX.Core.Services
         /// <param name="token">Cancellation token.</param>
         /// <returns>The delete result. Never null.</returns>
         /// <exception cref="ContainerNotFoundException">The container does not exist.</exception>
-        public async Task<ObjectDeleteResult> DeleteWithResultAsync(string containerName, string key, CancellationToken token = default)
+        public Task<ObjectDeleteResult> DeleteWithResultAsync(string containerName, string key, CancellationToken token = default)
+        {
+            return DeleteWithResultAsync(containerName, key, null, token);
+        }
+
+        /// <summary>
+        /// <see cref="DeleteWithResultAsync(string, string, CancellationToken)"/> with a compare-and-delete condition
+        /// (S3_IMPROVEMENTS_PLAN.md S13.3, S3 <c>DeleteObject</c> with <c>If-Match</c>), from
+        /// <see cref="ObjectWriteService.ResolveConditionAsync"/>: the delete happens only if the key's current object is
+        /// still the one the condition was evaluated against, checked under the key lock; otherwise nothing changes (no
+        /// delete marker either) and <see cref="ConditionalWriteConflictException"/> is thrown.
+        /// </summary>
+        /// <param name="containerName">Container name.</param>
+        /// <param name="key">Object key.</param>
+        /// <param name="condition">Condition, or null for an unconditional delete.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>The delete result. Never null.</returns>
+        /// <exception cref="ContainerNotFoundException">The container does not exist.</exception>
+        /// <exception cref="ConditionalWriteConflictException">The key changed after the condition was evaluated.</exception>
+        public async Task<ObjectDeleteResult> DeleteWithResultAsync(string containerName, string key, ObjectWriteCondition? condition, CancellationToken token = default)
         {
             long __ts = Stopwatch.GetTimestamp();
             using Activity? __act = PepperXTelemetry.StartActivity("object.delete", ActivityKind.Internal);
@@ -144,7 +163,7 @@ namespace PepperX.Core.Services
                 // version becomes noncurrent.
                 if (container.IsVersioned)
                 {
-                    ExtentCurrentDeleteResult current = await DeleteCurrentCoreAsync(container.Id, container.Name, key, true, true, token).ConfigureAwait(false);
+                    ExtentCurrentDeleteResult current = await DeleteCurrentCoreAsync(container.Id, container.Name, key, true, true, token, condition).ConfigureAwait(false);
                     ObjectDeleteResult versioned = new ObjectDeleteResult();
                     if (current.Marker != null)
                     {
@@ -162,8 +181,8 @@ namespace PepperX.Core.Services
                     return versioned;
                 }
 
-                bool deleted = await DeleteCoreAsync(container.Id, container.Name, key, true, token).ConfigureAwait(false);
-                return ObjectDeleteResult.Unversioned(deleted);
+                ExtentCurrentDeleteResult unversioned = await DeleteCurrentCoreAsync(container.Id, container.Name, key, true, false, token, condition).ConfigureAwait(false);
+                return ObjectDeleteResult.Unversioned(unversioned.Found);
             }
             catch (Exception __ex)
             {
@@ -364,9 +383,9 @@ namespace PepperX.Core.Services
             return result.Found;
         }
 
-        private async Task<ExtentCurrentDeleteResult> DeleteCurrentCoreAsync(string containerId, string? containerName, string key, bool liveOnly, bool alwaysMarker, CancellationToken token)
+        private async Task<ExtentCurrentDeleteResult> DeleteCurrentCoreAsync(string containerId, string? containerName, string key, bool liveOnly, bool alwaysMarker, CancellationToken token, ObjectWriteCondition? condition = null)
         {
-            ExtentCurrentDeleteResult result = await DeleteTombstoneAsync(containerId, key, liveOnly, alwaysMarker, token).ConfigureAwait(false);
+            ExtentCurrentDeleteResult result = await DeleteTombstoneAsync(containerId, key, liveOnly, alwaysMarker, token, condition).ConfigureAwait(false);
             if (result.Marker != null || result.Noncurrent != null)
             {
                 ContainerVersioningStateEnum state = (await _Db.Containers.ReadByIdAsync(containerId, token).ConfigureAwait(false))?.VersioningState ?? ContainerVersioningStateEnum.Enabled;
@@ -381,7 +400,7 @@ namespace PepperX.Core.Services
             return result;
         }
 
-        private async Task<ExtentCurrentDeleteResult> DeleteTombstoneAsync(string containerId, string key, bool liveOnly, bool alwaysMarker, CancellationToken token)
+        private async Task<ExtentCurrentDeleteResult> DeleteTombstoneAsync(string containerId, string key, bool liveOnly, bool alwaysMarker, CancellationToken token, ObjectWriteCondition? condition)
         {
             // Delete from cache first (D-goal): drop the entry before tombstoning so a same-node read cannot
             // serve a soon-to-be-destroyed payload. Other nodes self-heal via the D1 coherence check.
@@ -390,7 +409,9 @@ namespace PepperX.Core.Services
             // Tombstone first so a read that starts now finds nothing, then wait for the reads already in flight
             // before destroying the payload. In a versioned container (D2) a current string becomes a noncurrent
             // version instead and keeps its file; only rows the delete replaced outright are reclaimed here.
-            ExtentCurrentDeleteResult result = await _Db.Extents.DeleteCurrentAsync(containerId, key, liveOnly, alwaysMarker, token).ConfigureAwait(false);
+            ExtentCurrentDeleteResult result = condition == null
+                ? await _Db.Extents.DeleteCurrentAsync(containerId, key, liveOnly, alwaysMarker, token).ConfigureAwait(false)
+                : await _Db.Extents.DeleteCurrentAsync(containerId, key, liveOnly, alwaysMarker, condition, token).ConfigureAwait(false);
             foreach (Extent tomb in result.Reclaimed) await ReclaimTombstoneAsync(tomb, token).ConfigureAwait(false);
             return result;
         }

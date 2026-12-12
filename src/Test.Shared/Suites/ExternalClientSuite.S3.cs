@@ -521,6 +521,133 @@ namespace Test.Shared.Suites
                 await DropVersionedAsync(c, bucket);
             });
 
+            add("T-EXT-92", "aws: put-object, copy-object, complete-multipart-upload, and delete-object with --if-none-match * and --if-match get 412 PreconditionFailed or 404 NoSuchKey and change nothing, or write when the condition holds, on a node with S3.AllowAnonymous false (S13)", aws, async c =>
+            {
+                await using (RestTestServer strict = await RestTestServer.StartAsync(c.Target, true, false, false, false, s =>
+                {
+                    s.S3.AllowAnonymous = false;
+                    s.S3.StaticAccessKey = ExternalClientServer.AccessKey;
+                    s.S3.StaticSecretKey = ExternalClientServer.SecretKey;
+                }, c.Token))
+                {
+                    int port = new Uri(strict.S3ServiceUrl ?? throw new InvalidOperationException("S3 is not enabled")).Port;
+                    string bucket = c.Unique("awscw");
+                    string other = "\"0123456789abcdef0123456789abcdef\"";
+                    Ok(await AwsAtAsync(c, port, "when_required", "s3", "mb", "s3://" + bucket), "s3 mb");
+                    c.WriteFile("a.txt", Encoding.ASCII.GetBytes("first\n"));
+                    c.WriteFile("b.txt", Encoding.ASCII.GetBytes("second\n"));
+
+                    // put-object
+                    string e1 = Str(Json((await AwsAtAsync(c, port, "when_required", "s3api", "put-object", "--bucket", bucket, "--key", "k", "--body", "a.txt", "--if-none-match", "*")).Output, "put-object --if-none-match * on a missing key"), "ETag");
+                    AwsRefused(await AwsAtAsync(c, port, "when_required", "s3api", "put-object", "--bucket", bucket, "--key", "k", "--body", "b.txt", "--if-none-match", "*"), "PreconditionFailed", "put-object --if-none-match * on an existing key");
+                    AwsRefused(await AwsAtAsync(c, port, "when_required", "s3api", "put-object", "--bucket", bucket, "--key", "k", "--body", "b.txt", "--if-match", other), "PreconditionFailed", "put-object --if-match a stale ETag");
+                    AwsRefused(await AwsAtAsync(c, port, "when_required", "s3api", "put-object", "--bucket", bucket, "--key", "missing", "--body", "b.txt", "--if-match", e1), "NoSuchKey", "put-object --if-match on a missing key");
+                    Ok(await AwsAtAsync(c, port, "when_required", "s3api", "get-object", "--bucket", bucket, "--key", "k", "k.out"), "get-object");
+                    Same("first\n", Encoding.ASCII.GetString(c.ReadFile("k.out")), "the refused writes changed nothing");
+                    string e2 = Str(Json((await AwsAtAsync(c, port, "when_required", "s3api", "put-object", "--bucket", bucket, "--key", "k", "--body", "b.txt", "--if-match", e1)).Output, "put-object --if-match the ETag"), "ETag");
+
+                    // copy-object: the destination's conditions
+                    AwsRefused(await AwsAtAsync(c, port, "when_required", "s3api", "copy-object", "--bucket", bucket, "--key", "k", "--copy-source", bucket + "/k", "--metadata-directive", "REPLACE", "--if-none-match", "*"), "PreconditionFailed", "copy-object --if-none-match * onto an existing key");
+                    AwsRefused(await AwsAtAsync(c, port, "when_required", "s3api", "copy-object", "--bucket", bucket, "--key", "k", "--copy-source", bucket + "/k", "--metadata-directive", "REPLACE", "--if-match", e1), "PreconditionFailed", "copy-object --if-match a stale destination ETag");
+                    Ok(await AwsAtAsync(c, port, "when_required", "s3api", "copy-object", "--bucket", bucket, "--key", "copy", "--copy-source", bucket + "/k", "--if-none-match", "*"), "copy-object --if-none-match * onto a missing key");
+
+                    // complete-multipart-upload: evaluated at completion; a 412 leaves the upload open
+                    string upload = Str(Json((await AwsAtAsync(c, port, "when_required", "s3api", "create-multipart-upload", "--bucket", bucket, "--key", "k")).Output, "create-multipart-upload"), "UploadId");
+                    string part = Str(Json((await AwsAtAsync(c, port, "when_required", "s3api", "upload-part", "--bucket", bucket, "--key", "k", "--upload-id", upload, "--part-number", "1", "--body", "a.txt")).Output, "upload-part"), "ETag");
+                    string parts = "{\"Parts\":[{\"PartNumber\":1,\"ETag\":" + JsonSerializer.Serialize(part) + "}]}";
+                    AwsRefused(await AwsAtAsync(c, port, "when_required", "s3api", "complete-multipart-upload", "--bucket", bucket, "--key", "k", "--upload-id", upload, "--multipart-upload", parts, "--if-none-match", "*"), "PreconditionFailed", "complete-multipart-upload --if-none-match * onto an existing key");
+                    Ok(await AwsAtAsync(c, port, "when_required", "s3api", "complete-multipart-upload", "--bucket", bucket, "--key", "k", "--upload-id", upload, "--multipart-upload", parts, "--if-match", e2), "complete-multipart-upload --if-match the ETag, after the 412");
+
+                    // delete-object --if-match
+                    string e3 = Str(Json((await AwsAtAsync(c, port, "when_required", "s3api", "head-object", "--bucket", bucket, "--key", "k")).Output, "head-object"), "ETag");
+                    AwsRefused(await AwsAtAsync(c, port, "when_required", "s3api", "delete-object", "--bucket", bucket, "--key", "k", "--if-match", e2), "PreconditionFailed", "delete-object --if-match a stale ETag");
+                    Ok(await AwsAtAsync(c, port, "when_required", "s3api", "delete-object", "--bucket", bucket, "--key", "k", "--if-match", e3), "delete-object --if-match the ETag");
+                    AwsRefused(await AwsAtAsync(c, port, "when_required", "s3api", "head-object", "--bucket", bucket, "--key", "k"), "404", "deleted");
+
+                    Ok(await AwsAtAsync(c, port, "when_required", "s3", "rb", "s3://" + bucket, "--force"), "s3 rb");
+                }
+            });
+
+            add("T-EXT-93", "AWSSDK.S3 with signed requests (S3.AllowAnonymous false): 32 concurrent PutObject IfNoneMatch * to one key, exactly one wins and the rest get 412 PreconditionFailed or 409 ConditionalRequestConflict; 16 IfMatch compare-and-swap workers lose no increment (S13)", Tools(), async c =>
+            {
+                await using (RestTestServer strict = await RestTestServer.StartAsync(c.Target, true, false, false, false, s =>
+                {
+                    s.S3.AllowAnonymous = false;
+                    s.S3.StaticAccessKey = ExternalClientServer.AccessKey;
+                    s.S3.StaticSecretKey = ExternalClientServer.SecretKey;
+                }, c.Token))
+                using (Amazon.S3.AmazonS3Client s3 = S3UploadModeCases.DefaultClient(strict.S3ServiceUrl!, ExternalClientServer.AccessKey, ExternalClientServer.SecretKey))
+                {
+                    string bucket = c.Unique("sdkcw");
+                    await s3.PutBucketAsync(bucket, c.Token);
+                    List<Task<string>> writers = new List<Task<string>>();
+                    for (int i = 0; i < 32; i++)
+                    {
+                        string body = "writer-" + i;
+                        writers.Add(Task.Run(async () =>
+                        {
+                            try
+                            {
+                                await s3.PutObjectAsync(new Amazon.S3.Model.PutObjectRequest { BucketName = bucket, Key = "race", ContentBody = body, IfNoneMatch = "*" }, c.Token);
+                                return "won";
+                            }
+                            catch (Amazon.S3.AmazonS3Exception ex)
+                            {
+                                return (int)ex.StatusCode + " " + ex.ErrorCode;
+                            }
+                        }));
+                    }
+                    string[] outcomes = await Task.WhenAll(writers);
+                    int won = 0;
+                    foreach (string outcome in outcomes)
+                    {
+                        if (outcome == "won") { won++; continue; }
+                        Check.True(outcome == "412 PreconditionFailed" || outcome == "409 ConditionalRequestConflict", "a losing writer: " + outcome);
+                    }
+                    Check.Equal(1, won, "exactly one writer won");
+
+                    await s3.PutObjectAsync(new Amazon.S3.Model.PutObjectRequest { BucketName = bucket, Key = "counter", ContentBody = "0", IfNoneMatch = "*" }, c.Token);
+                    List<Task> workers = new List<Task>();
+                    for (int w = 0; w < 16; w++)
+                    {
+                        workers.Add(Task.Run(async () =>
+                        {
+                            int done = 0;
+                            while (done < 4)
+                            {
+                                string etag;
+                                int value;
+                                using (Amazon.S3.Model.GetObjectResponse get = await s3.GetObjectAsync(bucket, "counter", c.Token))
+                                using (StreamReader reader = new StreamReader(get.ResponseStream))
+                                {
+                                    value = Int32.Parse(await reader.ReadToEndAsync(c.Token));
+                                    etag = get.ETag;
+                                }
+                                try
+                                {
+                                    await s3.PutObjectAsync(new Amazon.S3.Model.PutObjectRequest { BucketName = bucket, Key = "counter", ContentBody = (value + 1).ToString(System.Globalization.CultureInfo.InvariantCulture), IfMatch = etag }, c.Token);
+                                    done++;
+                                }
+                                catch (Amazon.S3.AmazonS3Exception ex) when ((int)ex.StatusCode == 412 || (int)ex.StatusCode == 409)
+                                {
+                                    // Lost the swap; read again.
+                                }
+                            }
+                        }));
+                    }
+                    await Task.WhenAll(workers);
+                    using (Amazon.S3.Model.GetObjectResponse get = await s3.GetObjectAsync(bucket, "counter", c.Token))
+                    using (StreamReader reader = new StreamReader(get.ResponseStream))
+                    {
+                        Same("64", await reader.ReadToEndAsync(c.Token), "16 workers times 4 increments, none lost");
+                    }
+
+                    await s3.DeleteObjectAsync(bucket, "race", c.Token);
+                    await s3.DeleteObjectAsync(bucket, "counter", c.Token);
+                    await s3.DeleteBucketAsync(bucket, c.Token);
+                }
+            });
+
             add("T-EXT-85", "aws: with s3.addressing_style virtual against a node with S3.BaseDomains (S17): s3 mb, cp up and down (multipart too), ls, s3api put-object, get-object, list-objects-v2, presign, and rb, signed and verified; path-style still works", aws, async c =>
             {
                 await using (RestTestServer strict = await VirtualHostNodeAsync(c, false).ConfigureAwait(false))
@@ -1183,15 +1310,16 @@ namespace Test.Shared.Suites
                 await AwsDropAsync(c, bucket);
             });
 
-            add("T-EXT-63", "aws: today's answers for the S3_IMPROVEMENTS_PLAN.md gaps (S13), and the S08, S10, S12, S14, S15, and S16 checks those items flipped", aws, async c =>
+            add("T-EXT-63", "aws: the S08, S10, S12, S13, S14, S15, and S16 checks of the S3_IMPROVEMENTS_PLAN.md items that flipped them", aws, async c =>
             {
                 string bucket = await AwsBucketAsync(c);
                 c.WriteFile("x.txt", Encoding.ASCII.GetBytes("x"));
 
-                // S12 (flipped): a matching --if-none-match is 304 (T-EXT-75 covers the rest). S13: write conditions are ignored.
+                // S12 (flipped): a matching --if-none-match is 304 (T-EXT-75 covers the rest). S13 (flipped): a write
+                // condition that does not hold is 412 (T-EXT-92 covers the rest).
                 string etag = Str(Json((await AwsOkAsync(c, "s3api", "put-object", "--bucket", bucket, "--key", "k", "--body", "x.txt")).Output, "put-object"), "ETag");
                 AwsRefused(await AwsAsync(c, "s3api", "get-object", "--bucket", bucket, "--key", "k", "--if-none-match", etag, "k.out"), "304", "S12: get-object with a matching --if-none-match");
-                Ok(await AwsAsync(c, "s3api", "put-object", "--bucket", bucket, "--key", "k", "--body", "x.txt", "--if-none-match", "*"), "S13: put-object --if-none-match * over an existing key succeeds");
+                AwsRefused(await AwsAsync(c, "s3api", "put-object", "--bucket", bucket, "--key", "k", "--body", "x.txt", "--if-none-match", "*"), "PreconditionFailed", "S13: put-object --if-none-match * over an existing key");
 
                 // S08 (flipped): user metadata and content headers are stored and returned.
                 Ok(await AwsAsync(c, "s3api", "put-object", "--bucket", bucket, "--key", "m", "--body", "x.txt", "--metadata", "color=blue", "--content-disposition", "attachment"), "S08: put-object with metadata");

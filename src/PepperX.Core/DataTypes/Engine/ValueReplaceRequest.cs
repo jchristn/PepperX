@@ -57,6 +57,13 @@ namespace PepperX.Core.DataTypes.Engine
         /// </summary>
         public bool NoOverwrite { get; set; }
 
+        /// <summary>
+        /// Compare-and-write condition (S3_IMPROVEMENTS_PLAN.md S13.1), or null for none: checked under the key lock
+        /// before anything changes; when the key's live current value no longer satisfies it the request fails with
+        /// <see cref="PepperX.Core.Exceptions.ConditionalWriteConflictException"/>.
+        /// </summary>
+        public PepperX.Core.Models.ObjectWriteCondition? Condition { get; set; }
+
         #endregion
 
         #region Public-Methods

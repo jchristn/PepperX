@@ -369,10 +369,12 @@ namespace PepperX.Core.Services
         /// <param name="expiry">Expiry, or null for the container default.</param>
         /// <param name="source">Calling protocol.</param>
         /// <param name="token">Cancellation token.</param>
+        /// <param name="condition">Compare-and-write condition (S13, from
+        /// <see cref="ObjectWriteService.ResolveConditionAsync"/>), or null for none.</param>
         /// <returns>The write result.</returns>
-        public Task<ObjectWriteResponse> WriteValueAsync(string containerName, string key, Stream body, List<string>? labels, Dictionary<string, string>? tags, object? metadataObject, bool noOverwrite, ObjectExpiry? expiry, CommandSourceEnum source, CancellationToken token = default)
+        public Task<ObjectWriteResponse> WriteValueAsync(string containerName, string key, Stream body, List<string>? labels, Dictionary<string, string>? tags, object? metadataObject, bool noOverwrite, ObjectExpiry? expiry, CommandSourceEnum source, CancellationToken token = default, ObjectWriteCondition? condition = null)
         {
-            return _Writes.WriteStructuredAsync(_Engine, containerName, key, body, labels, tags, metadataObject, noOverwrite, source, token, expiry);
+            return _Writes.WriteStructuredAsync(_Engine, containerName, key, body, labels, tags, metadataObject, noOverwrite, source, token, expiry, condition);
         }
 
         /// <summary>

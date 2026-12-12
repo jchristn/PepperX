@@ -30,6 +30,22 @@ namespace PepperX.Server.Api.S3
                 return new S3Exception(checksum);
             }
 
+            // S13: a conditional write or delete whose If-Match or If-None-Match does not hold names the header.
+            if (ex is PreconditionFailedException precondition)
+            {
+                Error failed = new Error(ErrorCode.PreconditionFailed, S3KeyRules.XmlSafe(key));
+                failed.Condition = precondition.Condition;
+                return new S3Exception(failed);
+            }
+
+            // S13: If-None-Match with an entity tag on a write, which Amazon S3 does not implement either.
+            if (ex is NotSupportedException unsupported)
+            {
+                Error notImplemented = new Error(ErrorCode.NotImplemented, S3KeyRules.XmlSafe(key));
+                if (!String.IsNullOrEmpty(unsupported.Message)) notImplemented.Message = unsupported.Message;
+                return new S3Exception(notImplemented);
+            }
+
             ErrorCode code = ErrorCode.InternalError;
 
             if (ex is ContainerNotFoundException) code = ErrorCode.NoSuchBucket;

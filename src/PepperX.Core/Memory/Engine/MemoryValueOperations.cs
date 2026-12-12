@@ -252,6 +252,8 @@ namespace PepperX.Core.Memory.Engine
                 MemoryContainer? container = held.Container;
                 MemoryEntry? old = _Core.Lookup(container, request.Key);
                 if (old != null && request.NoOverwrite) throw new ObjectAlreadyExistsException(context.Container.Id, request.Key);
+                if (request.Condition != null && !request.Condition.IsSatisfiedBy(old?.ExtentId, old?.Version ?? 0))
+                    throw new ConditionalWriteConflictException(request.Key);
 
                 if (value == null)
                 {

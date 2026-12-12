@@ -107,6 +107,49 @@ namespace PepperX.Core.Database.Interfaces
         }
 
         /// <summary>
+        /// <see cref="ReplaceWithResultAsync(Extent, CancellationToken)"/> with a compare-and-write condition
+        /// (S3_IMPROVEMENTS_PLAN.md S13.1), checked under the key lock in the same transaction as the replace: when the
+        /// key's live current object no longer satisfies <paramref name="condition"/>, nothing changes and
+        /// <see cref="PepperX.Core.Exceptions.ConditionalWriteConflictException"/> is thrown. With a null condition this
+        /// is the unconditional replace. The default implementation supports only a null condition.
+        /// </summary>
+        /// <param name="newExtent">New extent, with labels and tags populated.</param>
+        /// <param name="condition">Condition, or null for none.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>What happened to the prior rows. Never null.</returns>
+        /// <exception cref="ArgumentNullException"><paramref name="newExtent"/> is null.</exception>
+        /// <exception cref="PepperX.Core.Exceptions.ConditionalWriteConflictException">The condition does not hold.</exception>
+        /// <exception cref="NotSupportedException">A condition was given to a driver without conditional writes.</exception>
+        Task<ExtentReplaceResult> ReplaceWithResultAsync(Extent newExtent, ObjectWriteCondition? condition, CancellationToken token)
+        {
+            if (condition != null) throw new NotSupportedException("Conditional writes are not supported by this metadata driver.");
+            return ReplaceWithResultAsync(newExtent, token);
+        }
+
+        /// <summary>
+        /// <see cref="DeleteCurrentAsync(string, string, bool, bool, CancellationToken)"/> with a compare-and-delete
+        /// condition (S3_IMPROVEMENTS_PLAN.md S13.3, <c>DeleteObject</c> with <c>If-Match</c>), checked under the key lock
+        /// in the same transaction as the delete: when the key's live current object no longer satisfies
+        /// <paramref name="condition"/>, nothing changes (no delete marker either) and
+        /// <see cref="PepperX.Core.Exceptions.ConditionalWriteConflictException"/> is thrown. With a null condition this is
+        /// the unconditional delete. The default implementation supports only a null condition.
+        /// </summary>
+        /// <param name="containerId">Container identifier.</param>
+        /// <param name="key">Object key.</param>
+        /// <param name="liveOnly">As for the unconditional delete.</param>
+        /// <param name="alwaysMarker">As for the unconditional delete.</param>
+        /// <param name="condition">Condition, or null for none.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>What the delete did. Never null.</returns>
+        /// <exception cref="PepperX.Core.Exceptions.ConditionalWriteConflictException">The condition does not hold.</exception>
+        /// <exception cref="NotSupportedException">A condition was given to a driver without conditional deletes.</exception>
+        Task<ExtentCurrentDeleteResult> DeleteCurrentAsync(string containerId, string key, bool liveOnly, bool alwaysMarker, ObjectWriteCondition? condition, CancellationToken token)
+        {
+            if (condition != null) throw new NotSupportedException("Conditional deletes are not supported by this metadata driver.");
+            return DeleteCurrentAsync(containerId, key, liveOnly, alwaysMarker, token);
+        }
+
+        /// <summary>
         /// Delete a key without a version ID, honoring the container's versioning state (D2): unversioned, the current
         /// row is tombstoned exactly as <see cref="MarkDeletingAsync(string, string, bool, CancellationToken)"/>
         /// does; versioned, a current string becomes <c>Noncurrent</c>, a current structured value is tombstoned, and

@@ -4,7 +4,7 @@ namespace PepperX.Core.Models
     using System.Collections.Generic;
 
     /// <summary>
-    /// What an atomic replace (<see cref="Database.Interfaces.IExtentMethods.ReplaceWithResultAsync"/>) did to the key's
+    /// What an atomic replace (<see cref="Database.Interfaces.IExtentMethods.ReplaceWithResultAsync(Extent, System.Threading.CancellationToken)"/>) did to the key's
     /// prior rows: in an unversioned container the prior current row is tombstoned (<c>Deleting</c>) and must be
     /// finished by the caller; in a versioned container a prior current string becomes <c>Noncurrent</c> and is kept,
     /// and only rows the write replaces outright (a structured value, a <c>null</c> version in a suspended container)
