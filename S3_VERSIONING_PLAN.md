@@ -51,7 +51,7 @@ analytics, tests, docs, the CHANGELOG, and Postman, or the item's Log says why a
 | V9 | REST API and OpenAPI | V0 | Done (versioned behavior answers 501 until V1 to V3) |
 | V10 | WebSockets and MCP | V0 | Done (versioned behavior answers 501 until V1 to V3) |
 | V11 | RESP | V3 | Not started |
-| V12 | Analytics, telemetry, Grafana | V6, V9 | Not started |
+| V12 | Analytics, telemetry, Grafana | V6, V9 | Done (counters wait on engine call sites in V1 to V4, see Log) |
 | V13 | Warden: data plane and RBAC | V6, V9 | In progress (V13.1 to V13.5 done in Warden; waits on the node, see Log) |
 | V14 | Node dashboard | V9 | Done (built against the Appendix contract; live check waits on V9) |
 | V15 | Warden dashboard | V13, V14 | In progress (V15.1, V15.3 done; V15.2 open) |
@@ -471,17 +471,46 @@ Log:
 
 ### V12. Analytics, telemetry, Grafana
 
-Status: Not started · Depends on: V6, V9
+Status: Done · Depends on: V6, V9
 
-- [ ] V12.1 Analytics operations: `GetBucketVersioning`, `PutBucketVersioning`, `ListObjectVersions`,
+- [x] V12.1 Analytics operations: `GetBucketVersioning`, `PutBucketVersioning`, `ListObjectVersions`,
       `GetBucketLifecycle`, `PutBucketLifecycle`, `DeleteBucketLifecycle`, and the REST, WebSocket, and MCP equivalents.
-- [ ] V12.2 Gauges per container (bounded by the existing per-container analytics): noncurrent versions, noncurrent
+- [x] V12.2 Gauges per container (bounded by the existing per-container analytics): noncurrent versions, noncurrent
       bytes, delete markers. Counters: versions created, markers created, versions permanently deleted, versions removed
       by retention.
-- [ ] V12.3 Grafana `pepperx-s3.json` and the overview dashboard: a versioning row.
-- [ ] V12.4 `sdk/fixtures/analytics/catalog.json` updated.
+- [x] V12.3 Grafana `pepperx-s3.json` and the overview dashboard: a versioning row.
+- [x] V12.4 `sdk/fixtures/analytics/catalog.json` updated.
 
 Log:
+
+- 2026-12-11: Analytics has no static operation table: S3 names come from the handler wrappers, REST from the
+  route template, WebSockets from `WsOperationEnum`, MCP from the tool name, so the new operations are recorded
+  without a catalog change. The S3 lifecycle wrappers were renamed to the names `S3Operations` and the Warden scope
+  map use, `GetBucketLifecycleConfiguration` and `PutBucketLifecycleConfiguration` (they were `GetBucketLifecycle`
+  and `PutBucketLifecycle`, which this item's text also used). S3 error codes reach the error-kind breakdown as
+  thrown (`NoSuchVersion`, `MethodNotAllowed`, `IllegalVersioningConfigurationException`); REST, WebSockets, and MCP
+  have no error-kind breakdown. Gauges: `AnalyticsGaugeEnum` gains `ContainerNoncurrentVersions` (33),
+  `ContainerNoncurrentBytes` (34), and `ContainerDeleteMarkers` (35), per container and cluster scope, read from
+  `ContainerStatistics` by `AnalyticsGaugeCollector`, with the same `MaxContainers` cap and `(other)` fold; a
+  container is sampled only while it holds noncurrent versions or markers, plus one zero reading after. Counters:
+  `PepperXTelemetry.RecordVersioning(VersioningTelemetryKindEnum kind, long count, ContainerVersioningStateEnum
+  state)` emits `pepperx.versioning.versions_created`, `.delete_markers_created`, `.versions_deleted_permanently`,
+  and `.versions_removed_by_retention`, labelled `pepperx.versioning` (`enabled`, `suspended`, `unversioned`) only.
+  No call site exists yet, because counting at the protocol layer would miss RESP and double count once the engine
+  counts. **The engine must call it** (V1 to V4): `ObjectWriteService` when a write keeps the superseded version as
+  noncurrent (`VersionCreated`, 1; a Suspended write that replaces the null version does not count);
+  `ObjectDeleteService` when a delete without a version ID leaves a marker (`DeleteMarkerCreated`, 1; a delete in an
+  Enabled container that keeps the previous current version also counts `VersionCreated`, 1), and when a delete names
+  a version ID and removes a version or marker (`VersionDeletedPermanently`, 1, also from `DeleteObjects` and bulk
+  delete, per entry); `VersionRetentionService` per sweep batch (`VersionRemovedByRetention`, the number of versions
+  and markers removed). Grafana: a Versioning row in `pepperx-s3.json` (operation rate, errors, p95 of the six S3
+  operations; the four counters, and the same by `pepperx_versioning`) and in `pepperx-overview.json` (four stats).
+  Dashboards: the error kinds and operations render as recorded (the Errors panel does not translate codes); the
+  three gauges are in both dashboards' `CONTAINER_GAUGES` and `CLUSTER_GAUGES`, and the mock data has the new S3
+  operations and error kinds. The SDKs' gauge enums (C# `AnalyticsGaugeEnum`, Python, JavaScript) do not list the
+  three gauges yet (V16). Tests: `AnalyticsProtocol` and `AnalyticsProtocolMemory` gain T-ANL-95 (operation names on
+  four protocols), T-ANL-96 (gauges, with the counters set through `AdjustVersionCountersAsync`), and T-ANL-97
+  (counters and their label through a `MeterListener`); every analytics suite passes on both targets.
 
 ### V13. Warden: data plane and RBAC
 

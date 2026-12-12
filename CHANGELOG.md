@@ -81,6 +81,15 @@ released yet; `WARDEN_PLAN.md` tracks what is left.
   `Expiration/ExpiredObjectDeleteMarker`, and `AbortIncompleteMultipartUpload`, mapped onto the container's retention
   settings and multipart expiry; any other rule element is `501` naming it. A `versionId` other than `null` used to be
   `501`. See `docs/S3_API.md`.
+- **Versioning in analytics, telemetry, and Grafana.** The versioning operations are named in analytics on every
+  protocol (S3 `GetBucketVersioning`, `PutBucketVersioning`, `ListObjectVersions`,
+  `GetBucketLifecycleConfiguration`, `PutBucketLifecycleConfiguration`, `DeleteBucketLifecycle`, and the REST routes,
+  WebSocket operations, and MCP tools). New per-container analytics gauges `ContainerNoncurrentVersions`,
+  `ContainerNoncurrentBytes`, and `ContainerDeleteMarkers`, sampled only for containers that hold any. New counters
+  `pepperx_versioning_versions_created`, `pepperx_versioning_delete_markers_created`,
+  `pepperx_versioning_versions_deleted_permanently`, and `pepperx_versioning_versions_removed_by_retention`, labelled
+  by the container's versioning state only. `PepperX - S3` and `PepperX - Overview` gain a Versioning row. See
+  `docs/ANALYTICS.md` and `docs/TELEMETRY.md`.
 
 #### PepperX.Warden
 

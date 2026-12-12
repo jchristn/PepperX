@@ -169,6 +169,21 @@ namespace PepperX.Core.Enums
         /// <summary>
         /// Objects found expired on read within the interval (node scope).
         /// </summary>
-        ExpiredOnRead = 32
+        ExpiredOnRead = 32,
+
+        /// <summary>
+        /// Noncurrent versions per container (cluster scope; S3_VERSIONING_PLAN.md V12).
+        /// </summary>
+        ContainerNoncurrentVersions = 33,
+
+        /// <summary>
+        /// Bytes held by noncurrent versions per container (cluster scope).
+        /// </summary>
+        ContainerNoncurrentBytes = 34,
+
+        /// <summary>
+        /// Delete markers per container (cluster scope).
+        /// </summary>
+        ContainerDeleteMarkers = 35
     }
 }

@@ -4,6 +4,7 @@ namespace PepperX.Core.Telemetry
     using System.Threading;
     using System.Diagnostics;
     using System.Diagnostics.Metrics;
+    using PepperX.Core.Enums;
 
     /// <summary>
     /// The process-wide telemetry surface for PepperX. Owns the single <see cref="Meter"/> and
@@ -55,6 +56,7 @@ namespace PepperX.Core.Telemetry
         private const string TagScope = "pepperx.scope";          // search: "container" | "all"
         private const string TagOutcome = "pepperx.outcome";      // expiry change: "applied" | "not_applied" | "not_found"
         private const string TagReason = "pepperx.reason";        // event drop reason
+        private const string TagVersioning = "pepperx.versioning"; // container versioning: "enabled" | "suspended" | "unversioned"
 
         private const string StatusOk = "ok";
         private const string StatusError = "error";
@@ -209,6 +211,17 @@ namespace PepperX.Core.Telemetry
             "pepperx.pubsub.dropped", "{message}", "Pub/sub messages dropped, by reason (output_buffer, publish_failed).");
         private static readonly Counter<long> _BlockingCompleted = Meter.CreateCounter<long>(
             "pepperx.blocking.completed", "{command}", "Blocking commands that waited, by outcome (served, timeout, unblocked, cancelled).");
+
+        // Object versioning (S3_VERSIONING_PLAN.md V12). Labelled by the container's versioning state only, never by
+        // container name.
+        private static readonly Counter<long> _VersionsCreated = Meter.CreateCounter<long>(
+            "pepperx.versioning.versions_created", "{version}", "Versions kept as noncurrent when a write or delete superseded them.");
+        private static readonly Counter<long> _DeleteMarkersCreated = Meter.CreateCounter<long>(
+            "pepperx.versioning.delete_markers_created", "{marker}", "Delete markers left by deletes without a version ID.");
+        private static readonly Counter<long> _VersionsDeletedPermanently = Meter.CreateCounter<long>(
+            "pepperx.versioning.versions_deleted_permanently", "{version}", "Versions and delete markers removed by a delete naming their version ID.");
+        private static readonly Counter<long> _VersionsRemovedByRetention = Meter.CreateCounter<long>(
+            "pepperx.versioning.versions_removed_by_retention", "{version}", "Noncurrent versions and expired delete markers removed by the retention sweep.");
 
         private static Func<StorageCapacitySnapshot?>? _CapacityProvider;
 
@@ -607,6 +620,57 @@ namespace PepperX.Core.Telemetry
         public static void RequestHistoryDropped()
         {
             _RequestHistoryDropped.Add(1);
+        }
+
+        #endregion
+
+        #region Public-Methods-Versioning
+
+        /// <summary>
+        /// Count versioning events (S3_VERSIONING_PLAN.md V12): versions kept as noncurrent, delete markers left,
+        /// versions permanently deleted by version ID, and versions removed by retention. The storage engine calls
+        /// this where the event happens (<c>ObjectWriteService</c>, <c>ObjectDeleteService</c>,
+        /// <c>VersionRetentionService</c>), once per event or once per batch. The only label is the container's
+        /// versioning state, so each counter has at most three series per node. Never throws; a count of zero or
+        /// less is ignored.
+        /// </summary>
+        /// <param name="kind">What happened.</param>
+        /// <param name="count">How many.</param>
+        /// <param name="state">The container's versioning state when it happened.</param>
+        public static void RecordVersioning(VersioningTelemetryKindEnum kind, long count, ContainerVersioningStateEnum state)
+        {
+            if (count <= 0) return;
+            TagList tags = new TagList { { TagVersioning, VersioningLabel(state) } };
+            switch (kind)
+            {
+                case VersioningTelemetryKindEnum.VersionCreated:
+                    _VersionsCreated.Add(count, tags);
+                    break;
+                case VersioningTelemetryKindEnum.DeleteMarkerCreated:
+                    _DeleteMarkersCreated.Add(count, tags);
+                    break;
+                case VersioningTelemetryKindEnum.VersionDeletedPermanently:
+                    _VersionsDeletedPermanently.Add(count, tags);
+                    break;
+                case VersioningTelemetryKindEnum.VersionRemovedByRetention:
+                    _VersionsRemovedByRetention.Add(count, tags);
+                    break;
+            }
+        }
+
+        /// <summary>
+        /// The <c>pepperx.versioning</c> label value of a versioning state.
+        /// </summary>
+        /// <param name="state">State.</param>
+        /// <returns><c>enabled</c>, <c>suspended</c>, or <c>unversioned</c>.</returns>
+        public static string VersioningLabel(ContainerVersioningStateEnum state)
+        {
+            switch (state)
+            {
+                case ContainerVersioningStateEnum.Enabled: return "enabled";
+                case ContainerVersioningStateEnum.Suspended: return "suspended";
+                default: return "unversioned";
+            }
         }
 
         #endregion
