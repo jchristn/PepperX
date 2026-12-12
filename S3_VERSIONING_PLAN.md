@@ -63,7 +63,7 @@ analytics, tests, docs, the CHANGELOG, and Postman, or the item's Log says why a
 | V21 | Version 0.3.0 | V20 | Done |
 | V22 | Build, publish, and update the local stack | V21 | Done |
 | V23 | Structured values: Durable engine (copy per command, replace and delete keep the value) | D10 | Not started |
-| V24 | Structured values: Memory engine | D10 | Not started |
+| V24 | Structured values: Memory engine | D10 | Done |
 | V25 | Structured values: reads and restore by version ID, protocols, backups | V23, V24 contracts | In progress (V25.1 to V25.3 implemented; the noncurrent cases of VersioningStructuredReadSuite wait on the V23 and V24 merge) |
 | V26 | Structured values: docs, CHANGELOG, dashboards, SDK tests, Postman | V23 to V25 | Not started |
 | V27 | Structured values: integration, full tests, republish 0.3.0, local stack | V26 | Not started |
@@ -965,11 +965,59 @@ Status: Not started
 
 ### V24. Memory engine
 
-Status: Not started
+Status: Done
 
-- [ ] V24.1 `RetireOrRemove` keeps structured entries; `PrepareChange` clones (`CloneForVersion`, all types) and
+- [x] V24.1 `RetireOrRemove` keeps structured entries; `PrepareChange` clones (`CloneForVersion`, all types) and
       registers the pre-image; `Settle` assigns the new version ID; emptied values keep the pre-image plus a marker.
-- [ ] V24.2 Every content-changing operation prepares; promotion re-registers field expiry, search, and the key index.
+- [x] V24.2 Every content-changing operation prepares; promotion re-registers field expiry, search, and the key index.
+
+Log:
+
+- Done. Model: `MemoryStore.PreparePreImage` (called through `MemoryEngineCore.PrepareChange` under the key's stripe, before
+  the first change) clones the value with `MemoryValueCloner.CloneForVersion` (every type: sketches via `CopySketch`, vector
+  sets rebuilt from their envelope, time series with rules and source key) into a detached `MemoryEntry` held on
+  `MemoryEntry.PreImage`, with a copy of the metadata under a new extent ID and storage location, and charges it through
+  `ReserveBytes` (so `noeviction` refuses the command with OOM before anything changed). ~~A flag on `MemoryEntry`~~ The
+  pre-image records the entry's `Version` when taken: it is reused while the version is unchanged (one clone per command,
+  and per key within `MULTI` commands) and released when stale. `ApplyEntryDelta(entry, reserved, versioned)` (every
+  `Settle` and `SwapValue`) calls `RetainPreImage`: the clone becomes the key's newest `MemoryVersion` (state Noncurrent,
+  the prior version ID and sequence, `NoncurrentSinceUtc`), queued for eviction, and the live entry gets a new version ID
+  (null when suspended, dropping older null versions) and sequence. `SettleBookkeeping` and store field and member expiry
+  pass `versioned: false` and release the pre-image. `DiscardChange` releases it on no-change paths; removal and retirement
+  release it too.
+- Rules as in the design: no version for SADD/ZADD of existing members, HDEL/SREM/ZREM/LREM/XDEL/XTRIM/VREM that remove
+  nothing, LINSERT with a missing pivot, reads. HSET of an unchanged value, HINCRBY, ZINCRBY (also by 0), and VADD make one.
+  Bookkeeping (no version): HEXPIRE family, HPERSIST, HGETEX TTL changes, SEXPIRE family, SPERSIST, SADDEX TTL-only,
+  EXPIRE/PERSIST, XGROUP *, XREADGROUP, XACK, XNACK, XCLAIM, XAUTOCLAIM, XACKDEL that only acknowledges, sketch allocation
+  changes a command does not report as a write. An expiry time already in the past that removes fields or members is
+  treated as bookkeeping. Time series: write commands open series through a write keyspace that prepares each existing
+  series it opens (compaction destinations included); `Complete` keeps a version for each saved series and releases the
+  rest; a series created in the command settles as bookkeeping.
+- Whole-value paths: `RetireOrRemove` keeps any value except a collection a command emptied (hash, list, set, sorted set,
+  vector set with no members) and a suspended null version; so DEL/UNLINK, replace (`Replace`, `ValueReplace`, RESTORE,
+  COPY REPLACE, SORT STORE, *STORE), FLUSHDB, and expiry keep the value as noncurrent. An emptied value: the pre-image is
+  retained by the settle, then the empty entry is removed and a marker added. `RetireEntry` also leaves the time series
+  label index. RENAME/MOVE in a versioned container copy with `CloneForVersion` (sketches and vector sets work; M5 cost)
+  and keep the source under a marker. COPY still refuses sketches and vector sets.
+- Promotion (`PromoteNewestVersion`) re-registers key expiry, field and member expiries, the time series label index, and
+  search; the promoted value is an ordinary mutable entry.
+- M7 (Memory): structured values in Memory mode carry no stored metadata object (no payload record at their location); the
+  clone copies the metadata flags, labels, tags, and content type, and gets its own storage location so reclaiming a
+  dropped clone's tombstone never touches the live key's location.
+- Accounting: a clone is entry bytes of its type and container accounted bytes from prepare; `NoncurrentVersionCount` and
+  `NoncurrentBytes` include it; eviction (D8) drops clones oldest first through the existing version queue; retention
+  and permanent deletes drop them as any noncurrent version.
+- `MemoryStore.StrictVersionChecks` (process-wide test hook): a versioned content settle that changes the value's bytes
+  without a pre-image throws, except for an entry the command created. The new suite runs with it on.
+- Contract for V25: a structured noncurrent version is a `MemoryVersion` in `MemoryContainer.SnapshotVersions(key)` /
+  `MemoryStore.GetVersionById(extentId)`; `version.Entry.Value` is the cloned `MemoryValue` (never mutated after retain);
+  read it under the key's stripe and build the envelope with `MemoryValueOperations.ToEnvelope(version.Entry.Value)`
+  (then `ValueEnvelopePager.Page` as `ValueReadAsync` does). Metadata: `version.Metadata` (also `version.Entry.ToExtent()`,
+  State Noncurrent): VersionId, VersionSequence, ValueType, SizeBytes/MemberBytes, Labels, Tags, ContentType, ExpiresUtc,
+  CreatedUtc, LastUpdateUtc, NoncurrentSinceUtc, HasMetadataObject (false in practice). Restore: clone again with
+  `CloneForVersion` and `Replace`.
+- Tests: `VersioningStructuredMemorySuite` (15 cases, Memory only, StrictVersionChecks on). The Memory run of
+  `VersioningSuite.StructuredLatestOnly` asserts D1 and fails by design until V23 replaces it.
 
 ### V25. Reads, restore, protocols, backups
 

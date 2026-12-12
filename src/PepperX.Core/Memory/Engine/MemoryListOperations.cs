@@ -67,6 +67,7 @@ namespace PepperX.Core.Memory.Engine
 
                 long growth = 0;
                 foreach (byte[] element in request.Elements) growth += MemoryAccountant.ListElementBytes(element.Length);
+                _Core.PrepareChange(container, entry);
                 long reserved = _Core.Reserve(growth);
                 foreach (byte[] element in request.Elements) Push(list, element, left);
                 result.Count = list.Count;
@@ -96,6 +97,7 @@ namespace PepperX.Core.Memory.Engine
                 long count = request.Count.HasValue ? request.Count.Value : 1;
                 if (count <= 0) return result;
                 bool left = request.End == ListEndEnum.Left;
+                _Core.PrepareChange(held.Container, entry);
                 PopInto(list, left, count, result.Elements);
                 Finish(held.Container!, entry, left ? "lpop" : "rpop");
                 return result;
@@ -123,6 +125,7 @@ namespace PepperX.Core.Memory.Engine
                     MemoryListValue? list = _Core.Lookup<MemoryListValue>(container, key, out entry);
                     if (list == null || entry == null || list.Count == 0) continue;
                     result.Key = key;
+                    _Core.PrepareChange(container, entry);
                     PopInto(list, left, request.Count < 1 ? 1 : request.Count, result.Elements);
                     Finish(container, entry, left ? "lpop" : "rpop");
                     return result;
@@ -216,6 +219,7 @@ namespace PepperX.Core.Memory.Engine
                 long index = request.Index < 0 ? list.Count + request.Index : request.Index;
                 if (index < 0 || index >= list.Count) throw new CommandException(RedisErrors.IndexOutOfRange);
                 long growth = request.Element.Length - list.Get((int)index).Length;
+                _Core.PrepareChange(held.Container, entry);
                 long reserved = growth > 0 ? _Core.Reserve(growth) : 0;
                 list.Set((int)index, request.Element);
                 _Core.Settle(held.Container!, entry, reserved);
@@ -256,6 +260,7 @@ namespace PepperX.Core.Memory.Engine
                     return result;
                 }
 
+                _Core.PrepareChange(held.Container, entry);
                 long reserved = _Core.Reserve(MemoryAccountant.ListElementBytes(request.Element.Length));
                 list.Insert(request.Before ? pivot : pivot + 1, request.Element);
                 result.Count = list.Count;
@@ -283,6 +288,7 @@ namespace PepperX.Core.Memory.Engine
                 if (list == null || entry == null) return result;
                 long limit = request.Count == 0 ? Int64.MaxValue : Math.Abs(request.Count);
                 long removed = 0;
+                _Core.PrepareChange(held.Container, entry);
                 if (request.Count >= 0)
                 {
                     int i = 0;
@@ -313,6 +319,7 @@ namespace PepperX.Core.Memory.Engine
 
                 result.Count = removed;
                 if (removed > 0) Finish(held.Container!, entry, "lrem");
+                else _Core.DiscardChange(held.Container, entry);
                 return result;
             }
         }
@@ -334,7 +341,10 @@ namespace PepperX.Core.Memory.Engine
                 long start;
                 long stop;
                 int before = list.Count;
-                if (!Normalize(list.Count, request.Start, request.Stop, out start, out stop))
+                bool inRange = Normalize(list.Count, request.Start, request.Stop, out start, out stop);
+                // Only a trim that removes something is a change (and a version, D10).
+                if (!inRange || start > 0 || stop < list.Count - 1) _Core.PrepareChange(held.Container, entry);
+                if (!inRange)
                 {
                     while (list.Count > 0) list.PopTail();
                 }
@@ -467,6 +477,10 @@ namespace PepperX.Core.Memory.Engine
 
                 long growth = 0;
                 foreach (byte[] element in moved) growth += MemoryAccountant.ListElementBytes(element.Length);
+
+                // The source and the destination each get one version (one when they are the same key).
+                _Core.PrepareChange(container, sourceEntry);
+                if (!same && destinationList != null) _Core.PrepareChange(container, destinationEntry);
 
                 MemoryEntry? created = null;
                 long reserved = 0;

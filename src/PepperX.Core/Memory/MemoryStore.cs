@@ -280,6 +280,14 @@ namespace PepperX.Core.Memory
         }
 
         /// <summary>
+        /// Test hook (D10, V24): when true, a content change of a structured value in a versioned container that grows
+        /// or shrinks the value without a prepared pre-image (<see cref="PreparePreImage"/>) throws
+        /// <see cref="InvalidOperationException"/>, so a call site that forgets to prepare fails loudly (an entry the same
+        /// command created is exempt). Off in production. Process-wide.
+        /// </summary>
+        public static bool StrictVersionChecks { get; set; } = false;
+
+        /// <summary>
         /// Message of the exception thrown when admission refuses a write; Redis's OOM error text.
         /// </summary>
         public static string OutOfMemoryMessage
@@ -855,6 +863,7 @@ namespace PepperX.Core.Memory
                 entry.MarkRemoved();
             }
 
+            DiscardPreImage(container, entry);
             _Keys.Remove(entry);
             _ExpiryIndex.Forget(entry);
             if (entry.Value is MemoryTimeSeriesValue && container.HasTimeSeriesIndex) container.TimeSeriesIndex.Remove(entry.Key);
@@ -979,10 +988,13 @@ namespace PepperX.Core.Memory
             if (entry.Removed || hash == null || hash.FieldExpiryCount == 0) return 0;
 
             List<ByteKey> fields = removedFields ?? new List<ByteKey>();
+            // Field expiry is bookkeeping (D10): it changes the current version in place and makes no version, so
+            // a pre-image taken before it no longer matches the value.
+            DiscardPreImage(container, entry);
             int removed = hash.RemoveExpiredFields(_Clock.UnixTimeMilliseconds, limit, fields);
             if (removed == 0) return 0;
 
-            ApplyEntryDelta(entry, 0);
+            ApplyEntryDelta(entry, 0, false);
             _Statistics.RecordExpiredFields(removed);
             if (hash.MemberCount == 0)
             {
@@ -1044,10 +1056,12 @@ namespace PepperX.Core.Memory
             if (entry.Removed || set == null || set.MemberExpiryCount == 0) return 0;
 
             List<ByteKey> members = removedMembers ?? new List<ByteKey>();
+            // Member expiry is bookkeeping (D10), as field expiry is.
+            DiscardPreImage(container, entry);
             int removed = set.RemoveExpiredMembers(_Clock.UnixTimeMilliseconds, limit, members);
             if (removed == 0) return 0;
 
-            ApplyEntryDelta(entry, 0);
+            ApplyEntryDelta(entry, 0, false);
             _Statistics.RecordExpiredFields(removed);
             if (set.MemberCount == 0)
             {
@@ -1097,6 +1111,21 @@ namespace PepperX.Core.Memory
         /// <returns>The change in accounted bytes.</returns>
         public long ApplyEntryDelta(MemoryEntry entry, long reservedBytes)
         {
+            return ApplyEntryDelta(entry, reservedBytes, true);
+        }
+
+        /// <summary>
+        /// Settle an entry after its value changed, as <see cref="ApplyEntryDelta(MemoryEntry, long)"/>. With
+        /// <paramref name="versioned"/> (a content change), a pre-image the command prepared becomes the key's newest
+        /// noncurrent version and the entry gets a new version ID (D10, V24); without it (bookkeeping: field and member
+        /// expiry, consumer groups), no version is made and a prepared pre-image is released.
+        /// </summary>
+        /// <param name="entry">Entry.</param>
+        /// <param name="reservedBytes">Bytes the caller reserved before the change.</param>
+        /// <param name="versioned">Whether the change is a content change that makes a version.</param>
+        /// <returns>The change in accounted bytes.</returns>
+        public long ApplyEntryDelta(MemoryEntry entry, long reservedBytes, bool versioned)
+        {
             if (entry == null) throw new ArgumentNullException(nameof(entry));
             long delta = entry.Value.ValueBytes - entry.ChargedValueBytes;
             long settle = delta - reservedBytes;
@@ -1109,6 +1138,12 @@ namespace PepperX.Core.Memory
                 _Accountant.AddEntryBytes(entry.ValueType, delta);
                 MemoryContainer? container = GetContainer(entry.ContainerId);
                 container?.AddAccountedBytes(delta);
+                if (container != null)
+                {
+                    if (!versioned) DiscardPreImage(container, entry);
+                    else if (!RetainPreImage(container, entry) && StrictVersionChecks && delta != 0 && !entry.PendingNew && NeedsPreImage(container, entry))
+                        throw new InvalidOperationException("Unprepared change of versioned key '" + entry.Key + "' in container '" + container.Id + "' (StrictVersionChecks).");
+                }
                 if (container != null && container.HasSearchIndexes) SearchIndexer?.Invoke(container, entry, false);
             }
 
@@ -1349,8 +1384,9 @@ namespace PepperX.Core.Memory
         /// <summary>
         /// Delete a live entry the way a delete without a version ID does (D2): in an unversioned container the entry
         /// is removed (<see cref="RemoveEntry"/> with its payload freed); in a versioned container a string becomes a
-        /// noncurrent version (a suspended container's current <c>null</c> version is removed instead), a structured
-        /// value is removed (D1), and a delete marker is added. Caller holds the key's stripe.
+        /// noncurrent version (a suspended container's current <c>null</c> version is removed instead), as does a
+        /// structured value (D10; a collection a command emptied is removed), and a delete marker is added. Caller holds
+        /// the key's stripe.
         /// </summary>
         /// <param name="container">Container.</param>
         /// <param name="entry">Entry.</param>
@@ -1372,8 +1408,8 @@ namespace PepperX.Core.Memory
 
         /// <summary>
         /// Supersede a live entry ahead of a new value for its key (a write): in an unversioned container the entry is
-        /// removed with its payload freed; in a versioned container a string becomes a noncurrent version and a
-        /// structured value (D1) or a suspended container's current <c>null</c> version is removed; an expired string in
+        /// removed with its payload freed; in a versioned container the value (string or structured, D10) becomes a
+        /// noncurrent version and a suspended container's current <c>null</c> version is removed; an expired value in
         /// an enabled container also gets a delete marker after it (lazy expiry, D2). Caller holds the key's stripe and
         /// commits the new entry next.
         /// </summary>
@@ -1550,7 +1586,12 @@ namespace PepperX.Core.Memory
             container.AdjustCounters(1, entry.Metadata.SizeBytes);
             _ActiveById[entry.ExtentId] = entry;
             _Keys.Add(entry);
+            // A promoted structured value is live and mutable again: its field and member expiries, time series labels,
+            // and search documents are registered as a commit registers them (V24).
             _ExpiryIndex.TrackKey(entry);
+            _ExpiryIndex.TrackFields(entry);
+            MemoryTimeSeriesValue? series = entry.Value as MemoryTimeSeriesValue;
+            if (series != null && series.Meta != null) container.TimeSeriesIndex.Set(entry.Key, series.Meta.Labels);
             if (container.HasSearchIndexes) SearchIndexer?.Invoke(container, entry, false);
             return entry.ToExtent();
         }
@@ -1630,7 +1671,10 @@ namespace PepperX.Core.Memory
 
         private bool RetireOrRemove(MemoryContainer container, MemoryEntry entry, MemoryRemovalReasonEnum reason, ContainerVersioningStateEnum state, bool replacingNull)
         {
-            bool keep = entry.ValueType == ValueTypeEnum.String
+            // Every value is kept as a noncurrent version (D10), except a collection a command emptied (Redis has no
+            // empty hash, list, set, sorted set, or vector set: that value was never a version) and a suspended
+            // container's current null version, which is replaced.
+            bool keep = !IsEmptyCollection(entry)
                 && !(replacingNull && state == ContainerVersioningStateEnum.Suspended && Helpers.VersionIdGenerator.IsNullVersion(entry.Metadata.VersionId));
             if (!keep) return RemoveEntry(container, entry, reason, true, true);
             return RetireEntry(container, entry, reason);
@@ -1644,8 +1688,12 @@ namespace PepperX.Core.Memory
                 entry.MarkRemoved();
             }
 
+            DiscardPreImage(container, entry);
             _Keys.Remove(entry);
             _ExpiryIndex.Forget(entry);
+            // A noncurrent value is never searched, never swept for field or member expiry, and never fires time
+            // series rules (it leaves the label index).
+            if (entry.Value is MemoryTimeSeriesValue && container.HasTimeSeriesIndex) container.TimeSeriesIndex.Remove(entry.Key);
             if (container.HasSearchIndexes) SearchIndexer?.Invoke(container, entry, true);
             _ActiveById.TryRemove(new KeyValuePair<string, MemoryEntry>(entry.ExtentId, entry));
             container.AdjustCounters(-1, -entry.Metadata.SizeBytes);
@@ -1704,6 +1752,140 @@ namespace PepperX.Core.Memory
             finally
             {
                 Monitor.Exit(_EvictableCompactSync);
+            }
+        }
+
+        /// <summary>
+        /// Whether a change of an entry's value must keep the value as it was (D10, V24): a structured value in a
+        /// versioned container, except a suspended container's current <c>null</c> version, which is changed in place.
+        /// Strings are versioned by replacement and never prepared.
+        /// </summary>
+        /// <param name="container">Container.</param>
+        /// <param name="entry">Entry.</param>
+        /// <returns>True when the change needs a pre-image.</returns>
+        public bool NeedsPreImage(MemoryContainer container, MemoryEntry entry)
+        {
+            if (container == null) throw new ArgumentNullException(nameof(container));
+            if (entry == null) throw new ArgumentNullException(nameof(entry));
+            if (entry.Removed || entry.ValueType == ValueTypeEnum.String) return false;
+            ContainerVersioningStateEnum state = container.GetVersioningState();
+            if (state == ContainerVersioningStateEnum.Unversioned) return false;
+            if (state == ContainerVersioningStateEnum.Suspended && Helpers.VersionIdGenerator.IsNullVersion(entry.Metadata.VersionId)) return false;
+            return true;
+        }
+
+        /// <summary>
+        /// Prepare a content change of a structured value in a versioned container (D10, V24): clone the value and copy
+        /// its metadata as the pre-image, charged against the memory limit through the same admission as a write (under
+        /// <c>noeviction</c> a pre-image that does not fit refuses the command with OOM before anything changed). The
+        /// pre-image becomes the key's newest noncurrent version when the change settles
+        /// (<see cref="ApplyEntryDelta(MemoryEntry, long, bool)"/>), keeping the current version ID, sequence, and
+        /// metadata under a new extent ID; the live entry then gets a new version ID. Idempotent while the entry's
+        /// version is unchanged, so a command that changes a key several times keeps one pre-image. Does nothing where
+        /// <see cref="NeedsPreImage"/> is false. Caller holds the key's stripe and calls this before the first change.
+        /// </summary>
+        /// <param name="container">Container.</param>
+        /// <param name="entry">Entry.</param>
+        /// <returns>True when a pre-image is prepared.</returns>
+        /// <exception cref="InsufficientStorageException">The pre-image does not fit under the limit.</exception>
+        public bool PreparePreImage(MemoryContainer container, MemoryEntry entry)
+        {
+            if (!NeedsPreImage(container, entry)) return false;
+            if (entry.PreImage != null)
+            {
+                if (entry.PreImageVersion == entry.Version) return true;
+                DiscardPreImage(container, entry);
+            }
+
+            MemoryValue clone = Engine.MemoryValueCloner.CloneForVersion(entry.Value);
+            Extent metadata = CopyExtent(entry.Metadata);
+            metadata.Id = Helpers.IdGenerator.GenerateExtentId();
+            metadata.StorageLocation = container.Id + "/" + metadata.Id;
+            metadata.MemberCount = clone.MemberCount;
+            MemoryEntry pre = new MemoryEntry(metadata, clone, entry.MetadataObjectBytes);
+            long bytes = pre.BaseBytes + clone.ValueBytes;
+            ReserveBytes(bytes);
+            pre.SetChargedValueBytes(clone.ValueBytes);
+            pre.SetVersion(entry.Version);
+            pre.MarkRemoved();
+            _Accountant.AddEntryBytes(clone.ValueType, bytes);
+            container.AddAccountedBytes(bytes);
+            entry.PreImage = pre;
+            entry.PreImageVersion = entry.Version;
+            return true;
+        }
+
+        /// <summary>
+        /// Release a pre-image the command prepared but did not use (nothing changed, or the change was bookkeeping).
+        /// Caller holds the key's stripe.
+        /// </summary>
+        /// <param name="container">Container.</param>
+        /// <param name="entry">Entry.</param>
+        public void DiscardPreImage(MemoryContainer container, MemoryEntry entry)
+        {
+            if (container == null) throw new ArgumentNullException(nameof(container));
+            if (entry == null) throw new ArgumentNullException(nameof(entry));
+            MemoryEntry? pre = entry.PreImage;
+            if (pre == null) return;
+            entry.PreImage = null;
+            long bytes = pre.AccountedBytes;
+            _Accountant.AddEntryBytes(pre.ValueType, -bytes);
+            container.AddAccountedBytes(-bytes);
+            ReleaseEntryBytes(pre, false);
+        }
+
+        /// <summary>
+        /// Register the pre-image a command prepared as the key's newest noncurrent version and give the live entry a
+        /// new version ID and sequence (D10, V24). A pre-image that no longer matches the value (the version moved on
+        /// since it was taken) is released instead. Caller holds the key's stripe.
+        /// </summary>
+        /// <param name="container">Container.</param>
+        /// <param name="entry">Live entry.</param>
+        /// <returns>True when a version was retained.</returns>
+        public bool RetainPreImage(MemoryContainer container, MemoryEntry entry)
+        {
+            if (container == null) throw new ArgumentNullException(nameof(container));
+            if (entry == null) throw new ArgumentNullException(nameof(entry));
+            MemoryEntry? pre = entry.PreImage;
+            if (pre == null) return false;
+            ContainerVersioningStateEnum state = container.GetVersioningState();
+            if (entry.PreImageVersion != entry.Version || state == ContainerVersioningStateEnum.Unversioned || entry.Removed)
+            {
+                DiscardPreImage(container, entry);
+                return false;
+            }
+
+            entry.PreImage = null;
+            pre.Metadata.State = ExtentStateEnum.Noncurrent;
+            pre.Metadata.NoncurrentSinceUtc = _Clock.UtcNow;
+            MemoryVersion version = new MemoryVersion(pre);
+            lock (container.SyncRoot)
+            {
+                container.AddVersionLocked(version);
+            }
+
+            _VersionsById[pre.ExtentId] = version;
+            _EvictableVersions.Enqueue(version);
+            CompactEvictableVersions();
+
+            entry.Metadata.VersionId = state == ContainerVersioningStateEnum.Enabled ? Helpers.VersionIdGenerator.Generate() : Constants.NullVersionId;
+            entry.Metadata.VersionSequence = NextVersionSequence();
+            if (state == ContainerVersioningStateEnum.Suspended) DropNullVersions(container, entry.Key);
+            return true;
+        }
+
+        private static bool IsEmptyCollection(MemoryEntry entry)
+        {
+            switch (entry.ValueType)
+            {
+                case ValueTypeEnum.Hash:
+                case ValueTypeEnum.List:
+                case ValueTypeEnum.Set:
+                case ValueTypeEnum.SortedSet:
+                case ValueTypeEnum.VectorSet:
+                    return entry.Value.MemberCount == 0;
+                default:
+                    return false;
             }
         }
 

@@ -85,6 +85,8 @@ namespace PepperX.Core.Memory.Engine
                     }
                 }
 
+                // HSET always makes a version (D10, M2: Redis notifies even an unchanged value).
+                _Core.PrepareChange(container, entry);
                 long growth = 0;
                 for (int i = 0; i < request.Fields.Count; i++) growth += MemoryAccountant.HashFieldBytes(request.Fields[i].Field.Length, request.Fields[i].Value.Length);
                 long reserved = _Core.Reserve(growth);
@@ -185,6 +187,15 @@ namespace PepperX.Core.Memory.Engine
                     }
 
                     return result;
+                }
+
+                for (int i = 0; i < request.Fields.Count; i++)
+                {
+                    if (hash.Fields.ContainsKey(new ByteKey(request.Fields[i])))
+                    {
+                        _Core.PrepareChange(held.Container, entry);
+                        break;
+                    }
                 }
 
                 for (int i = 0; i < request.Fields.Count; i++)
@@ -454,6 +465,7 @@ namespace PepperX.Core.Memory.Engine
                     if (hash != null && hash.TryGet(field, out value))
                     {
                         result.Values.Add(value);
+                        if (!changed) _Core.PrepareChange(held.Container, entry);
                         hash.Remove(field);
                         changed = true;
                     }
@@ -529,7 +541,8 @@ namespace PepperX.Core.Memory.Engine
                 if (changed)
                 {
                     string command = expiration.Kind == ExpirationKindEnum.Persist ? "hpersist" : (deleted ? "hdel" : "hexpire");
-                    Finish(held.Container!, entry!, reserved, command);
+                    // Field TTL changes are bookkeeping (D10): no version.
+                    Finish(held.Container!, entry!, reserved, command, false);
                 }
                 else if (reserved > 0)
                 {
@@ -592,6 +605,7 @@ namespace PepperX.Core.Memory.Engine
                 long growth = 0;
                 for (int i = 0; i < request.Fields.Count; i++)
                     growth += MemoryAccountant.HashFieldBytes(request.Fields[i].Field.Length, request.Fields[i].Value.Length) + MemoryAccountant.HashFieldExpiryBytes;
+                _Core.PrepareChange(container, entry);
                 long reserved = _Core.Reserve(growth);
                 ApplySetEx(hash, request, expiration, target, nowMs);
                 Finish(container, entry!, reserved, "hset");
@@ -672,7 +686,8 @@ namespace PepperX.Core.Memory.Engine
                     }
                 }
 
-                if (changed) Finish(held.Container!, entry!, reserved, deleted ? "hdel" : "hexpire");
+                // Field TTL changes, including an expiry in the past that deletes the field, are bookkeeping (D10).
+                if (changed) Finish(held.Container!, entry!, reserved, deleted ? "hdel" : "hexpire", false);
                 else _Core.Store.ReleaseBytes(reserved);
             }
 
@@ -706,7 +721,7 @@ namespace PepperX.Core.Memory.Engine
                     else result.Codes.Add(-1);
                 }
 
-                if (changed) Finish(held.Container!, entry!, 0, "hpersist");
+                if (changed) Finish(held.Container!, entry!, 0, "hpersist", false);
             }
 
             return result;
@@ -782,9 +797,10 @@ namespace PepperX.Core.Memory.Engine
             }
         }
 
-        private void Finish(MemoryContainer container, MemoryEntry entry, long reserved, string command)
+        private void Finish(MemoryContainer container, MemoryEntry entry, long reserved, string command, bool versioned = true)
         {
-            if (_Core.Settle(container, entry, reserved))
+            bool alive = versioned ? _Core.Settle(container, entry, reserved) : _Core.SettleBookkeeping(container, entry, reserved);
+            if (alive)
             {
                 _Core.Store.TrackFieldExpiry(entry);
                 _Core.Touched(entry);
@@ -808,6 +824,7 @@ namespace PepperX.Core.Memory.Engine
                 return;
             }
 
+            _Core.PrepareChange(container, entry);
             long reserved = _Core.Reserve(MemoryAccountant.HashFieldBytes(field.Length, value.Length));
             hash.Set(field, value);
             Finish(container, entry!, reserved, command);

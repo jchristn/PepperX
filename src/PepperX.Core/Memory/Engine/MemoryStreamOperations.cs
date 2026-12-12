@@ -83,6 +83,7 @@ namespace PepperX.Core.Memory.Engine
                     return result;
                 }
 
+                _Core.PrepareChange(container, entry);
                 long reserved = _Core.Reserve(added.AccountedBytes);
                 stream.AddEntry(added);
                 stream.LastId = id;
@@ -113,12 +114,17 @@ namespace PepperX.Core.Memory.Engine
                 MemoryEntry? entry;
                 MemoryStreamValue? stream = _Core.Lookup<MemoryStreamValue>(container, request.Key, out entry);
                 if (stream == null || entry == null || container == null) return result;
+                _Core.PrepareChange(container, entry);
                 result.Count = MemoryStreamSupport.Trim(stream, request.Trim, request.Policy, _Core.StreamNodeMaxEntries, _Core.StreamNodeMaxBytes);
                 if (result.Count > 0)
                 {
                     _Core.Settle(container, entry, 0, true);
                     _Core.Touched(entry);
                     _Core.PublishModified(container, entry, "xtrim");
+                }
+                else
+                {
+                    _Core.DiscardChange(container, entry);
                 }
 
                 return result;
@@ -190,6 +196,7 @@ namespace PepperX.Core.Memory.Engine
                 MemoryEntry? entry;
                 MemoryStreamValue? stream = _Core.Lookup<MemoryStreamValue>(container, request.Key, out entry);
                 if (stream == null || entry == null || container == null) return result;
+                _Core.PrepareChange(container, entry);
                 foreach (StreamId id in request.Ids)
                 {
                     if (MemoryStreamSupport.Delete(stream, id)) result.Count++;
@@ -200,6 +207,10 @@ namespace PepperX.Core.Memory.Engine
                     _Core.Settle(container, entry, 0, true);
                     _Core.Touched(entry);
                     _Core.PublishModified(container, entry, "xdel");
+                }
+                else
+                {
+                    _Core.DiscardChange(container, entry);
                 }
 
                 return result;
@@ -228,6 +239,7 @@ namespace PepperX.Core.Memory.Engine
                 }
 
                 bool changed = false;
+                _Core.PrepareChange(container, entry);
                 foreach (StreamId id in request.Ids)
                 {
                     long code = MemoryStreamSupport.DeleteWithPolicy(stream, id, request.Policy);
@@ -240,6 +252,10 @@ namespace PepperX.Core.Memory.Engine
                     _Core.Settle(container, entry, 0, true);
                     _Core.Touched(entry);
                     _Core.PublishModified(container, entry, "xdel");
+                }
+                else
+                {
+                    _Core.DiscardChange(container, entry);
                 }
 
                 return result;
@@ -267,6 +283,7 @@ namespace PepperX.Core.Memory.Engine
                 if (top != null && request.LastId < top.Id) throw new CommandException(_SetIdTooSmall);
                 if (request.EntriesAdded.HasValue && request.EntriesAdded.Value < stream.Entries.Count) throw new CommandException(_SetIdEntriesAdded);
 
+                _Core.PrepareChange(container, entry);
                 stream.LastId = request.LastId;
                 if (request.EntriesAdded.HasValue) stream.EntriesAdded = request.EntriesAdded.Value;
                 if (request.MaxDeletedId.HasValue && request.MaxDeletedId.Value != StreamId.Min) stream.MaxDeletedId = request.MaxDeletedId.Value;
@@ -372,7 +389,7 @@ namespace PepperX.Core.Memory.Engine
                 if (stream.Groups.ContainsKey(new ByteKey(request.Group))) throw new CommandException(RedisErrors.BusyGroup);
                 long reserved = _Core.Reserve(MemoryAccountant.StreamGroupBytes);
                 NewGroup(stream, request);
-                _Core.Settle(container, entry, reserved, true);
+                _Core.SettleBookkeeping(container, entry, reserved, true);
                 _Core.Touched(entry);
                 _Core.PublishModified(container, entry, "xgroup-create");
                 return new OkResult();
@@ -397,7 +414,7 @@ namespace PepperX.Core.Memory.Engine
                 MemoryStreamGroup group = GroupForKey(stream, request.Key, request.Group);
                 group.LastDeliveredId = request.StartKind == StreamReadStartKindEnum.NewEntries ? stream.LastId : request.StartId;
                 group.EntriesRead = request.EntriesRead.HasValue ? Math.Min(request.EntriesRead.Value, stream.EntriesAdded) : MemoryStreamSupport.InvalidEntriesRead;
-                _Core.Settle(container, entry, 0, true);
+                _Core.SettleBookkeeping(container, entry, 0, true);
                 _Core.Touched(entry);
                 _Core.PublishModified(container, entry, "xgroup-setid");
                 return new OkResult();
@@ -423,7 +440,7 @@ namespace PepperX.Core.Memory.Engine
                 if (stream.DestroyGroup(new ByteKey(request.Group)))
                 {
                     result.Count = 1;
-                    _Core.Settle(container, entry, 0, true);
+                    _Core.SettleBookkeeping(container, entry, 0, true);
                     _Core.Touched(entry);
                     _Core.PublishModified(container, entry, "xgroup-destroy");
                 }
@@ -452,7 +469,7 @@ namespace PepperX.Core.Memory.Engine
                 long reserved = _Core.Reserve(MemoryAccountant.StreamConsumerBytes);
                 bool created;
                 stream.GetOrCreateConsumer(group, new ByteKey(request.Consumer), _Core.NowMs(context), out created);
-                _Core.Settle(container, entry, reserved, true);
+                _Core.SettleBookkeeping(container, entry, reserved, true);
                 if (created)
                 {
                     result.Count = 1;
@@ -485,7 +502,7 @@ namespace PepperX.Core.Memory.Engine
                 if (pending >= 0)
                 {
                     result.Count = pending;
-                    _Core.Settle(container, entry, 0, true);
+                    _Core.SettleBookkeeping(container, entry, 0, true);
                     _Core.Touched(entry);
                     _Core.PublishModified(container, entry, "xgroup-delconsumer");
                 }
@@ -615,7 +632,7 @@ namespace PepperX.Core.Memory.Engine
 
                     if (entry != null && container != null)
                     {
-                        _Core.Settle(container, entry, 0, true);
+                        _Core.SettleBookkeeping(container, entry, 0, true);
                         _Core.Touched(entry);
                     }
                 }
@@ -649,7 +666,7 @@ namespace PepperX.Core.Memory.Engine
 
                 if (result.Count > 0)
                 {
-                    _Core.Settle(container, entry, 0, true);
+                    _Core.SettleBookkeeping(container, entry, 0, true);
                     _Core.Touched(entry);
                 }
 
@@ -680,19 +697,33 @@ namespace PepperX.Core.Memory.Engine
                 }
 
                 bool changed = false;
+                bool deleted = false;
+                _Core.PrepareChange(container, entry);
                 foreach (StreamId id in request.Ids)
                 {
                     if (stream.Acknowledge(group, id)) changed = true;
                     long code = MemoryStreamSupport.DeleteWithPolicy(stream, id, request.Policy);
-                    if (code == 1) changed = true;
+                    if (code == 1) deleted = true;
                     result.Codes.Add(code);
                 }
 
-                if (changed)
+                if (deleted)
                 {
+                    // An entry was deleted: a content change, one version (D10).
                     _Core.Settle(container, entry, 0, true);
                     _Core.Touched(entry);
                     _Core.PublishModified(container, entry, "xdel");
+                }
+                else if (changed)
+                {
+                    // Only acknowledgements: consumer-group bookkeeping, no version.
+                    _Core.SettleBookkeeping(container, entry, 0, true);
+                    _Core.Touched(entry);
+                    _Core.PublishModified(container, entry, "xdel");
+                }
+                else
+                {
+                    _Core.DiscardChange(container, entry);
                 }
 
                 return result;
@@ -741,7 +772,7 @@ namespace PepperX.Core.Memory.Engine
 
                 if (result.Count > 0 && entry != null && container != null)
                 {
-                    _Core.Settle(container, entry, 0, true);
+                    _Core.SettleBookkeeping(container, entry, 0, true);
                     _Core.Touched(entry);
                 }
 
@@ -897,7 +928,7 @@ namespace PepperX.Core.Memory.Engine
 
                 if ((changed || consumerCreated) && entry != null && container != null)
                 {
-                    _Core.Settle(container, entry, 0, true);
+                    _Core.SettleBookkeeping(container, entry, 0, true);
                     _Core.Touched(entry);
                 }
 
@@ -972,7 +1003,7 @@ namespace PepperX.Core.Memory.Engine
                 result.NextStart = i < ids.Count ? ids[i] : StreamId.Min;
                 if ((changed || consumerCreated) && entry != null && container != null)
                 {
-                    _Core.Settle(container, entry, 0, true);
+                    _Core.SettleBookkeeping(container, entry, 0, true);
                     _Core.Touched(entry);
                 }
 

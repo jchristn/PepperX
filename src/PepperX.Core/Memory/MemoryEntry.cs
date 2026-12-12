@@ -378,6 +378,20 @@ namespace PepperX.Core.Memory
         /// </summary>
         internal bool PendingNew { get; set; } = false;
 
+        /// <summary>
+        /// The pre-image a command prepared before changing this entry's structured value in a versioned container
+        /// (D10, V24): a detached entry holding a clone of the value and a copy of the metadata, already charged
+        /// against the memory limit. <see cref="MemoryStore"/> registers it as a noncurrent version when the change
+        /// settles, or releases it. Null when nothing is prepared. Mutate only under the key's stripe.
+        /// </summary>
+        internal MemoryEntry? PreImage { get; set; } = null;
+
+        /// <summary>
+        /// The entry's <see cref="Version"/> when <see cref="PreImage"/> was taken: the pre-image still matches the
+        /// value only while the version is unchanged.
+        /// </summary>
+        internal long PreImageVersion { get; set; } = 0;
+
         internal int KeySlot { get; set; } = -1;
 
         internal int ExpirySlot { get; set; } = -1;

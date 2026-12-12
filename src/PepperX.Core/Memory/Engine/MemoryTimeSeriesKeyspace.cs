@@ -25,6 +25,9 @@ namespace PepperX.Core.Memory.Engine
         private readonly MemoryContainer? _Container;
         private readonly Dictionary<string, TimeSeriesHandle> _Handles = new Dictionary<string, TimeSeriesHandle>(StringComparer.Ordinal);
         private readonly List<MemoryEntry> _Dirty = new List<MemoryEntry>();
+        private readonly List<MemoryEntry> _Prepared = new List<MemoryEntry>();
+        private readonly List<MemoryEntry> _Created = new List<MemoryEntry>();
+        private readonly bool _Write;
         private readonly List<string> _EventNames = new List<string>();
         private readonly List<string> _EventKeys = new List<string>();
 
@@ -39,7 +42,22 @@ namespace PepperX.Core.Memory.Engine
         /// <param name="context">Command context.</param>
         /// <param name="container">Container, or null when it does not exist (every key is missing).</param>
         internal MemoryTimeSeriesKeyspace(MemoryEngineCore core, DataTypeContext context, MemoryContainer? container)
+            : this(core, context, container, false)
         {
+        }
+
+        /// <summary>
+        /// Instantiate for one command, as a writer or a reader. A writer prepares every existing series it opens (D10,
+        /// V24): in a versioned container the series is cloned before the command changes it in place, and
+        /// <see cref="Complete"/> keeps the clone as a version of each series the command saved and releases the rest.
+        /// </summary>
+        /// <param name="core">Engine core.</param>
+        /// <param name="context">Context.</param>
+        /// <param name="container">Container, or null when it does not exist.</param>
+        /// <param name="write">Whether the command may change series.</param>
+        internal MemoryTimeSeriesKeyspace(MemoryEngineCore core, DataTypeContext context, MemoryContainer? container, bool write)
+        {
+            _Write = write;
             _Core = core ?? throw new ArgumentNullException(nameof(core));
             _Context = context ?? throw new ArgumentNullException(nameof(context));
             _Container = container;
@@ -70,6 +88,11 @@ namespace PepperX.Core.Memory.Engine
                 MemoryTimeSeriesValue? series = entry.Value as MemoryTimeSeriesValue;
                 if (series != null && series.Meta != null && series.Samples != null)
                 {
+                    if (_Write && _Container != null)
+                    {
+                        _Core.PrepareChange(_Container, entry);
+                        _Prepared.Add(entry);
+                    }
                     h.Status = TimeSeriesKeyStatusEnum.Series;
                     h.Meta = series.Meta;
                     h.Store = series.Samples;
@@ -99,6 +122,7 @@ namespace PepperX.Core.Memory.Engine
             };
             value.Refresh();
             MemoryEntry entry = _Core.Insert(_Container, key, value, _Core.DefaultExpiry(_Container));
+            _Created.Add(entry);
             TimeSeriesHandle h = new TimeSeriesHandle
             {
                 Key = key,
@@ -169,12 +193,20 @@ namespace PepperX.Core.Memory.Engine
                     MemoryTimeSeriesValue? series = entry.Value as MemoryTimeSeriesValue;
                     if (series == null) continue;
                     series.Refresh();
-                    _Core.Settle(_Container, entry, reserved, true);
+                    // A series this command created is already its own new version; changes to an existing series keep
+                    // the pre-image OpenAsync prepared as a version (D10, V24).
+                    if (_Created.Contains(entry)) _Core.SettleBookkeeping(_Container, entry, reserved, true);
+                    else _Core.Settle(_Container, entry, reserved, true);
                     reserved = 0;
                     _Core.Touched(entry);
                 }
             }
             if (reserved > 0) _Core.Store.ReleaseBytes(reserved);
+            // A series the command opened but did not save keeps no version: its pre-image is released.
+            if (_Container != null)
+            {
+                foreach (MemoryEntry entry in _Prepared) _Core.DiscardChange(_Container, entry);
+            }
 
             if (_Container == null || !_Core.EventsEnabled) return;
             for (int i = 0; i < _EventNames.Count; i++)

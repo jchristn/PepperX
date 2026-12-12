@@ -376,7 +376,12 @@ namespace PepperX.Core.Memory.Engine
             return copy;
         }
 
-        private static VectorSetEnvelope CopyVectorSet(VectorSetEnvelope source)
+        /// <summary>
+        /// A deep copy of a vector set envelope (its arrays are ones the graph keeps or the caller holds).
+        /// </summary>
+        /// <param name="source">Envelope.</param>
+        /// <returns>The copy.</returns>
+        internal static VectorSetEnvelope CopyVectorSet(VectorSetEnvelope source)
         {
             // Elements, vectors, attributes, and quantized vectors are arrays the graph keeps or the caller holds.
             VectorSetEnvelope copy = new VectorSetEnvelope

@@ -4,6 +4,8 @@ namespace PepperX.Core.Memory.Engine
     using System.Collections.Generic;
     using PepperX.Core.DataTypes;
     using PepperX.Core.DataTypes.Engine;
+    using PepperX.Core.DataTypes.Probabilistic;
+    using PepperX.Core.DataTypes.TimeSeries;
     using PepperX.Core.DataTypes.Vectors;
     using PepperX.Core.Exceptions;
 
@@ -84,6 +86,50 @@ namespace PepperX.Core.Memory.Engine
             if (source is MemorySketchValue || source is MemoryVectorSetValue) throw new CommandException(RedisErrors.ModuleCopyNotSupported);
 
             throw new CommandException("ERR COPY of a " + source.ValueType + " value is not supported yet");
+        }
+
+        /// <summary>
+        /// Copy a structured value whole for a noncurrent version (D10, V24): every type, including the probabilistic
+        /// types and vector sets that <c>COPY</c> refuses, and a time series with its compaction rules and source key
+        /// (a version holds the whole value, M4). The copy shares nothing mutable with the source.
+        /// </summary>
+        /// <param name="source">Source value.</param>
+        /// <returns>The copy.</returns>
+        internal static MemoryValue CloneForVersion(MemoryValue source)
+        {
+            if (source == null) throw new ArgumentNullException(nameof(source));
+
+            MemorySketchValue? sketch = source as MemorySketchValue;
+            if (sketch != null)
+            {
+                ProbabilisticSketch? model = sketch.Sketch as ProbabilisticSketch;
+                if (model == null) return new MemorySketchValue(sketch.ValueType);
+                return MemorySketchOperations.NewValue(MemorySketchOperations.CopySketch(model));
+            }
+
+            MemoryVectorSetValue? vectors = source as MemoryVectorSetValue;
+            if (vectors != null)
+            {
+                MemoryVectorSetValue copy = new MemoryVectorSetValue();
+                if (vectors.Graph != null)
+                    copy.Graph = VectorSetEnvelopeCodec.FromEnvelope(MemoryValueOperations.CopyVectorSet(VectorSetEnvelopeCodec.ToEnvelope(vectors.Graph)));
+                return copy;
+            }
+
+            MemoryTimeSeriesValue? series = source as MemoryTimeSeriesValue;
+            if (series != null)
+            {
+                if (series.Meta == null || series.Samples == null) return new MemoryTimeSeriesValue();
+                TimeSeriesMeta meta = series.Meta.Clone();
+                MemoryTimeSeriesValue copy = new MemoryTimeSeriesValue { Meta = meta, Samples = series.Samples.Clone(meta) };
+                copy.Refresh();
+                return copy;
+            }
+
+            MemoryJsonValue? json = source as MemoryJsonValue;
+            if (json != null && json.Document == null) return new MemoryJsonValue();
+
+            return Clone(source);
         }
 
         #endregion
