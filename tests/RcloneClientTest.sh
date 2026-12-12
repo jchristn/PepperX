@@ -106,9 +106,9 @@ rc copyto "PX:$BUCKET/big.bin" big.out >/dev/null 2>&1;              px_ok "copy
 cmp -s "$PX_WORK/big.bin" "$PX_WORK/big.out";                        px_ok "20 MiB round trip byte-identical" $?
 rc copyto "PX:$BUCKET/payload.txt" "PX:$BUCKET/copy.txt" >/dev/null 2>&1; px_ok "server-side copy (CopyObject)" $?
 
-# rclone keeps a file's mtime in x-amz-meta-mtime, which the node drops today.
+# rclone keeps a file's mtime in x-amz-meta-mtime, which the node stores and returns (S08).
 OUT="$(rc lsjson "PX:$BUCKET/payload.txt" 2>/dev/null)"
-px_hasnt "mtime is not kept (S01 baseline, S08 flips)" '"ModTime":"2001-02-03' "$OUT"
+px_has "mtime is kept (S08)" '"ModTime":"2001-02-03' "$OUT"
 
 # --- PepperX.Warden: wrong secret, another tenant -----------------------------
 if [ -n "$OTHERKEY" ]; then

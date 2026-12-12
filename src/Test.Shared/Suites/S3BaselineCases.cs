@@ -128,7 +128,7 @@ namespace Test.Shared.Suites
                 }, ct);
             }));
 
-            cases.Add(new TestCaseDescriptor(Suite, "BaselineS08UserMetadata", "S01 baseline, S06 and S08 flip: x-amz-meta-* user metadata is dropped; HeadObject reports only x-amz-meta-pepperx-value-type", async ct =>
+            cases.Add(new TestCaseDescriptor(Suite, "BaselineS08UserMetadata", "S08 (was the S01 baseline): x-amz-meta-* user metadata is stored and HeadObject returns it with the value type metadata", async ct =>
             {
                 await WithBucketAsync(async (url, bucket) =>
                 {
@@ -139,13 +139,17 @@ namespace Test.Shared.Suites
                         put.Metadata.Add("mtime", "1700000000");
                         await s3.PutObjectAsync(put, ct);
                         GetObjectMetadataResponse head = await s3.GetObjectMetadataAsync(bucket, "m", ct);
-                        Check.Equal("x-amz-meta-pepperx-value-type", String.Join(",", head.Metadata.Keys), "only the value type metadata is reported");
+                        List<string> keys = head.Metadata.Keys.ToList();
+                        keys.Sort(StringComparer.Ordinal);
+                        Check.Equal("x-amz-meta-color,x-amz-meta-mtime,x-amz-meta-pepperx-value-type", String.Join(",", keys), "user metadata and the value type metadata are reported");
+                        Check.Equal("blue", head.Metadata["color"], "color");
+                        Check.Equal("1700000000", head.Metadata["mtime"], "mtime");
                         Check.Equal("String", head.Metadata["pepperx-value-type"], "value type");
                     }
                 }, ct);
             }));
 
-            cases.Add(new TestCaseDescriptor(Suite, "BaselineS08ContentHeaders", "S01 baseline, S06 and S08 flip: Content-Disposition, Content-Encoding, Cache-Control, Content-Language, and Expires are dropped, and response-* overrides are ignored", async ct =>
+            cases.Add(new TestCaseDescriptor(Suite, "BaselineS08ContentHeaders", "S08 (was the S01 baseline): Content-Disposition, Content-Encoding, Cache-Control, Content-Language, and Expires are stored and returned, and response-* overrides replace them on one response", async ct =>
             {
                 await WithBucketAsync(async (url, bucket) =>
                 {
@@ -164,10 +168,9 @@ namespace Test.Shared.Suites
                         using (HttpResponseMessage head = await SendAsync(http, HttpMethod.Head, url + "/" + bucket + "/h", null, null, ct))
                         {
                             Check.Equal(200, (int)head.StatusCode, "HeadObject");
-                            Check.Equal("text/plain", HeaderOf(head, "Content-Type"), "Content-Type is kept");
-                            foreach (string name in new string[] { "Content-Disposition", "Content-Encoding", "Cache-Control", "Content-Language", "Expires" })
+                            foreach (KeyValuePair<string, string> header in headers)
                             {
-                                Check.Equal(null, HeaderOf(head, name), name + " is not returned");
+                                Check.Equal(header.Value, HeaderOf(head, header.Key), header.Key + " is returned");
                             }
                         }
 
@@ -175,9 +178,12 @@ namespace Test.Shared.Suites
                         using (HttpResponseMessage get = await SendAsync(http, HttpMethod.Get, url + "/" + bucket + "/h" + overrides, null, null, ct))
                         {
                             Check.Equal(200, (int)get.StatusCode, "GetObject with response-* overrides");
-                            Check.Equal("text/plain", HeaderOf(get, "Content-Type"), "response-content-type is ignored");
-                            Check.Equal(null, HeaderOf(get, "Content-Disposition"), "response-content-disposition is ignored");
-                            Check.Equal(null, HeaderOf(get, "Cache-Control"), "response-cache-control is ignored");
+                            Check.Equal("application/x-override", HeaderOf(get, "Content-Type"), "response-content-type");
+                            Check.Equal("inline", HeaderOf(get, "Content-Disposition"), "response-content-disposition");
+                            Check.Equal("no-cache", HeaderOf(get, "Cache-Control"), "response-cache-control");
+                            Check.Equal("fr", HeaderOf(get, "Content-Language"), "response-content-language");
+                            Check.Equal("Thu, 01 Jan 2099 00:00:00 GMT", HeaderOf(get, "Expires"), "response-expires");
+                            Check.Equal("identity", HeaderOf(get, "Content-Encoding"), "the stored Content-Encoding where none is overridden");
                         }
                     }
                 }, ct);

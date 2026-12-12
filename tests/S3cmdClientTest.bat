@@ -100,9 +100,9 @@ set "EXP=MD5 sum:   !PAYLOAD_MD5!"
 call "%PXLIB%" :has "info reports the MD5"
 set "EXP=Storage:   STANDARD"
 call "%PXLIB%" :has "info reports STANDARD storage"
-:: s3cmd keeps file attributes (mtime, mode, owner) in x-amz-meta-s3cmd-attrs, which the node drops today.
+:: s3cmd keeps file attributes (mtime, mode, owner) in x-amz-meta-s3cmd-attrs, which the node stores and returns (S08).
 set "EXP=s3cmd-attrs"
-call "%PXLIB%" :hasnt "file attributes are not kept (S01 baseline, S08 flips)"
+call "%PXLIB%" :has "file attributes are kept (S08)"
 !S3! info s3://%BUCKET% > binfo.txt 2>&1
 set "HAYFILE=binfo.txt"
 set "EXP=Location:  %REGION%"

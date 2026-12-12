@@ -35,8 +35,8 @@ namespace PepperX.Warden.Server.DataPlane.S3
     {
         private const string _Header = "[S3DecisionHandler] ";
         private const string _PreflightMethods = "GET, HEAD, PUT, POST, DELETE, OPTIONS";
-        private const string _PreflightHeaders = "Authorization, Content-Type, Content-MD5, x-amz-date, x-amz-content-sha256, x-amz-security-token, x-amz-copy-source, x-amz-user-agent";
-        private const string _ExposedHeaders = CorsPolicy.ExposedHeaders + ", ETag, x-amz-request-id, x-amz-version-id, x-amz-delete-marker";
+        private const string _PreflightHeaders = "Authorization, Content-Type, Content-MD5, x-amz-date, x-amz-content-sha256, x-amz-security-token, x-amz-copy-source, x-amz-user-agent, Cache-Control, Content-Disposition, Content-Encoding, Content-Language, Expires";
+        private const string _ExposedHeaders = CorsPolicy.ExposedHeaders + ", ETag, x-amz-request-id, x-amz-version-id, x-amz-delete-marker, Cache-Control, Content-Disposition, Content-Encoding, Content-Language, Expires";
         private static readonly IReadOnlyCollection<string> _AnyOrigin = new List<string> { "*" };
         private readonly AuthenticationService _Authentication;
         private readonly AuthorizationEvaluator _Authorization;
@@ -153,7 +153,7 @@ namespace PepperX.Warden.Server.DataPlane.S3
             ArgumentNullException.ThrowIfNull(response);
             S3RequestState? state = response.State as S3RequestState;
             if (state == null) return;
-            CorsPolicy.ReplaceForwarded(response.Headers, _CorsOrigins(), state.Origin, _ExposedHeaders);
+            CorsPolicy.ReplaceForwarded(response.Headers, _CorsOrigins(), state.Origin, ExposedWithUserMetadata(response.Headers));
             bool succeeded = response.OriginStatusCode >= 200 && response.OriginStatusCode < 300;
             if (state.Bucket != null && (state.PendingCreate || state.PendingDelete))
             {
@@ -537,6 +537,22 @@ namespace PepperX.Warden.Server.DataPlane.S3
             if (String.IsNullOrEmpty(host) || tenant == null || String.IsNullOrWhiteSpace(tenant.S3BaseDomain)) return false;
             string domain = tenant.S3BaseDomain.Trim().TrimEnd('.');
             return host.Length > domain.Length + 1 && host.EndsWith("." + domain, StringComparison.OrdinalIgnoreCase);
+        }
+
+        /// <summary>
+        /// The exposed headers of a forwarded response, with the names of its <c>x-amz-meta-*</c> headers added (S08), so
+        /// a browser script can read an object's user metadata: CORS has no wildcard for a header prefix.
+        /// </summary>
+        private static string ExposedWithUserMetadata(NameValueCollection headers)
+        {
+            List<string> names = new List<string>();
+            foreach (string? key in headers.AllKeys)
+            {
+                if (key != null && key.StartsWith("x-amz-meta-", StringComparison.OrdinalIgnoreCase)) names.Add(key);
+            }
+
+            if (names.Count == 0) return _ExposedHeaders;
+            return CorsPolicy.MergeTokens(_ExposedHeaders, String.Join(", ", names));
         }
 
         private static void Fill(S3RequestState state, RequestContext context)

@@ -163,9 +163,9 @@ namespace PepperX.Server.Api.S3
             _Server.Bucket.ReadLocation = InstrumentResult("BucketReadLocation", BucketReadLocationAsync);
 
             _Server.Object.Write = InstrumentVoid("ObjectWrite", ObjectWriteAsync);
-            _Server.Object.Read = InstrumentResult("ObjectRead", ObjectReadAsync);
-            _Server.Object.ReadRange = InstrumentResult("ObjectReadRange", ObjectReadRangeAsync);
-            _Server.Object.Exists = InstrumentResult("ObjectExists", ObjectExistsAsync);
+            _Server.Object.Read = InstrumentResult("ObjectRead", ObjectReadWithOverridesAsync);
+            _Server.Object.ReadRange = InstrumentResult("ObjectReadRange", ObjectReadRangeWithOverridesAsync);
+            _Server.Object.Exists = InstrumentResult("ObjectExists", ObjectExistsWithOverridesAsync);
             _Server.Object.Delete = InstrumentVoid("ObjectDelete", ObjectDeleteAsync);
             _Server.Object.DeleteMultiple = InstrumentResult<DeleteMultiple, DeleteResult>("ObjectDeleteMultiple", ObjectDeleteMultipleAsync);
             _Server.Object.ReadTagging = InstrumentResult("ObjectReadTagging", ObjectReadTaggingAsync);
@@ -851,10 +851,16 @@ namespace PepperX.Server.Api.S3
             {
                 S3KeyRules.RequireWritable(ctx.Request.Key);
                 Dictionary<string, string>? tags = ParseAmzTagging(ctx);
+                PepperX.Core.Models.ObjectExpiry expiry = ParseExpiry(ctx);
+                bool structuredWrite = _DataTypes != null && DataTypeService.IsEnvelopeContentType(ctx.Request.ContentType);
+
+                // S08: user metadata and content headers, checked before the body is read. A structured value takes
+                // none of them (D9).
+                if (structuredWrite) RefuseStructuredAttributes(ctx);
+                PepperX.Core.Models.ObjectAttributes? attributes = structuredWrite ? null : RequestAttributes(ctx);
                 byte[]? expectedMd5 = S3ContentMd5.Expected(ctx);
                 Stream payload = RequestPayload(ctx);
-                PepperX.Core.Models.ObjectExpiry expiry = ParseExpiry(ctx);
-                if (_DataTypes != null && DataTypeService.IsEnvelopeContentType(ctx.Request.ContentType))
+                if (structuredWrite && _DataTypes != null)
                 {
                     // D12: PutObject with the envelope content type creates or replaces a structured value. Its ETag
                     // is the MD5 of the bytes the client sent (what SDKs check against their own MD5), hashed as the
@@ -872,7 +878,7 @@ namespace PepperX.Server.Api.S3
                     if (!structured.Deleted) S3VersioningHandler.AddVersionHeader(ctx, structured.VersionId, false);
                     return;
                 }
-                ObjectWriteResponse written = await _Writes.WriteAsync(ctx.Request.Bucket, ctx.Request.Key, payload, ctx.Request.ContentType, null, tags, null, false, ctx.Http.Token, null, expiry, expectedMd5: expectedMd5).ConfigureAwait(false);
+                ObjectWriteResponse written = await _Writes.WriteAsync(ctx.Request.Bucket, ctx.Request.Key, payload, ctx.Request.ContentType, null, tags, null, false, ctx.Http.Token, null, expiry, attributes, expectedMd5).ConfigureAwait(false);
                 AddEtagHeader(ctx, ResolveEtag(null, written.Md5, written.Sha256));
                 S3VersioningHandler.AddVersionHeader(ctx, written.VersionId, false);
             }
@@ -909,6 +915,7 @@ namespace PepperX.Server.Api.S3
                         ?? Convert.ToHexString(System.Security.Cryptography.MD5.HashData(buffer.GetBuffer().AsSpan(0, (int)buffer.Length))).ToLowerInvariant();
                     buffer.Position = 0;
                     AddExpiryHeader(ctx, handle.Extent.ExpiresUtc);
+                    S3ObjectHeaders.AddToResponse(ctx.Response.Headers, handle.Extent.Attributes);
 
                     return new S3Object
                     {
@@ -1012,6 +1019,7 @@ namespace PepperX.Server.Api.S3
                 await handle.Payload.CopyToAsync(buffer, ctx.Http.Token).ConfigureAwait(false);
                 buffer.Position = 0;
                 AddExpiryHeader(ctx, handle.Extent.ExpiresUtc);
+                S3ObjectHeaders.AddToResponse(ctx.Response.Headers, handle.Extent.Attributes);
                 return new S3Object
                 {
                     Key = key,
@@ -1033,6 +1041,7 @@ namespace PepperX.Server.Api.S3
             // the partial range. TotalSize lets S3Server emit Content-Range: bytes start-end/total.
             string etag = ResolveEtag(handle.Extent.Etag, handle.Extent.Md5, handle.Extent.Sha256);
             AddExpiryHeader(ctx, handle.Extent.ExpiresUtc);
+            S3ObjectHeaders.AddToResponse(ctx.Response.Headers, handle.Extent.Attributes);
 
             return new S3Object
             {
@@ -1065,6 +1074,7 @@ namespace PepperX.Server.Api.S3
 
                 AddExpiryHeader(ctx, meta.ExpiresUtc);
                 AddValueTypeHeader(ctx, meta.ValueType);
+                S3ObjectHeaders.AddToResponse(ctx.Response.Headers, meta.Attributes);
                 if (meta.ValueType != ValueTypeEnum.String)
                 {
                     // HeadObject reports the same length and ETag GetObject returns: those of the JSON envelope (of the
@@ -1247,6 +1257,7 @@ namespace PepperX.Server.Api.S3
                 // The request's own expiry metadata applies only with REPLACE; it is parsed (and refused when
                 // malformed) before anything is written.
                 PepperX.Core.Models.ObjectExpiry? replacedExpiry = replaceMetadata ? ParseExpiry(ctx) : null;
+                PepperX.Core.Models.ObjectAttributes? replacedAttributes = replaceMetadata ? RequestAttributes(ctx) : null;
                 Dictionary<string, string>? replacedTags = replaceTags ? (ParseAmzTagging(ctx) ?? new Dictionary<string, string>()) : null;
 
                 PepperX.Core.Models.ObjectMetadata? source = versionId != null
@@ -1259,6 +1270,8 @@ namespace PepperX.Server.Api.S3
                 // onto its own key or copied through its envelope.
                 if (source.ValueType != ValueTypeEnum.String)
                 {
+                    // D9: a structured value takes no user metadata or content headers, so REPLACE may not give it any.
+                    if (replaceMetadata) RefuseStructuredAttributes(ctx);
                     if (versionId != null && !(source.IsLatest && !self))
                         return await CopyStructuredVersionAsync(ctx, sourceBucket, sourceKey, versionId, source, self, replacedExpiry, replaceTags).ConfigureAwait(false);
                     return await CopyStructuredAsync(ctx, sourceBucket, sourceKey, source, self, replacedExpiry, replaceTags).ConfigureAwait(false);
@@ -1287,10 +1300,10 @@ namespace PepperX.Server.Api.S3
                     object? metadataObject = sameExtent ? source.Object : null;
 
                     // S06: the copy is a single-part object (as in Amazon S3), so it keeps the source's user metadata,
-                    // content headers, and full-object checksum, never its part layout. REPLACE keeps only the checksum;
-                    // the request's own user metadata and content headers are S08.
+                    // content headers, and full-object checksum, never its part layout. REPLACE keeps only the checksum
+                    // and takes the user metadata and content headers from the request (S08).
                     PepperX.Core.Models.ObjectAttributes? attributes = replaceMetadata
-                        ? PepperX.Core.Models.ObjectAttributes.ForMetadataReplace(from.Attributes)
+                        ? WithRequestAttributes(PepperX.Core.Models.ObjectAttributes.ForMetadataReplace(from.Attributes), replacedAttributes)
                         : PepperX.Core.Models.ObjectAttributes.ForSinglePartCopy(from.Attributes);
 
                     ObjectWriteResponse written = await _Writes.WriteAsync(bucket, key, handle.Payload, contentType, new List<string>(from.Labels), tags, metadataObject, false, ctx.Http.Token, null, expiry, attributes).ConfigureAwait(false);
@@ -1506,8 +1519,9 @@ namespace PepperX.Server.Api.S3
                     Header(ctx, PepperX.Core.Constants.S3NoExpiryMetadata, PepperX.Core.Constants.NoExpiryHeader));
                 DateTime? expiresUtc = parsed.Mode == PepperX.Core.Enums.ExpiryModeEnum.At ? parsed.ExpiresUtc : null;
                 bool noExpiry = parsed.Mode == PepperX.Core.Enums.ExpiryModeEnum.None;
+                PepperX.Core.Models.ObjectAttributes? attributes = RequestAttributes(ctx);
 
-                PepperX.Core.Models.MultipartUpload upload = await _Multipart.InitiateAsync(ctx.Request.Bucket, ctx.Request.Key, ctx.Request.ContentType, tags, ctx.Http.Token, ttl, expiresUtc, noExpiry).ConfigureAwait(false);
+                PepperX.Core.Models.MultipartUpload upload = await _Multipart.InitiateAsync(ctx.Request.Bucket, ctx.Request.Key, ctx.Request.ContentType, tags, ctx.Http.Token, ttl, expiresUtc, noExpiry, attributes).ConfigureAwait(false);
                 return new InitiateMultipartUploadResult(ctx.Request.Bucket, ctx.Request.Key, upload.Id);
             }
             catch (Exception ex)
@@ -1912,6 +1926,90 @@ namespace PepperX.Server.Api.S3
             {
                 // Headers already sent or duplicate; the expiry is still available over REST.
             }
+        }
+
+        /// <summary>
+        /// The request's user metadata and content headers (S08), checked as the write will check them, so a bad one is
+        /// refused before the body is read: 400 InvalidArgument with the reason, or 400 MetadataTooLarge.
+        /// </summary>
+        private PepperX.Core.Models.ObjectAttributes? RequestAttributes(S3Context ctx)
+        {
+            try
+            {
+                return _Writes.NormalizeAttributes(S3ObjectHeaders.FromRequest(ctx.Http.Request.Headers));
+            }
+            catch (UserMetadataTooLargeException)
+            {
+                throw new S3Exception(new Error(ErrorCode.MetadataTooLarge, S3KeyRules.XmlSafe(ctx.Request.Key)));
+            }
+            catch (ArgumentException ex)
+            {
+                Error error = new Error(ErrorCode.InvalidArgument, S3KeyRules.XmlSafe(ctx.Request.Key));
+                error.Message = ex.Message;
+                throw new S3Exception(error);
+            }
+        }
+
+        /// <summary>
+        /// D9: a structured value takes no user metadata or content headers; a write that sends one is 400
+        /// InvalidArgument naming the header.
+        /// </summary>
+        private static void RefuseStructuredAttributes(S3Context ctx)
+        {
+            string? header = S3ObjectHeaders.FirstAttributeHeader(ctx.Http.Request.Headers);
+            if (header == null) return;
+            Error error = new Error(ErrorCode.InvalidArgument, S3KeyRules.XmlSafe(ctx.Request.Key));
+            error.Message = "Structured values do not take user metadata or content headers: " + header + ".";
+            error.ArgumentName = header;
+            throw new S3Exception(error);
+        }
+
+        /// <summary>
+        /// CopyObject REPLACE: the source's kept checksum with the request's user metadata and content headers.
+        /// </summary>
+        private static PepperX.Core.Models.ObjectAttributes? WithRequestAttributes(PepperX.Core.Models.ObjectAttributes? kept, PepperX.Core.Models.ObjectAttributes? request)
+        {
+            if (request == null) return kept;
+            PepperX.Core.Models.ObjectAttributes result = kept ?? new PepperX.Core.Models.ObjectAttributes();
+            result.UserMetadata = request.UserMetadata;
+            result.CacheControl = request.CacheControl;
+            result.ContentDisposition = request.ContentDisposition;
+            result.ContentEncoding = request.ContentEncoding;
+            result.ContentLanguage = request.ContentLanguage;
+            result.ExpiresHeader = request.ExpiresHeader;
+            return result;
+        }
+
+        private async Task<S3Object> ObjectReadWithOverridesAsync(S3Context ctx)
+        {
+            S3ResponseOverrides overrides = S3ResponseOverrides.Parse(ctx.Http.Request.Url?.RawWithQuery, ctx.Request.Key);
+            S3Object result = await ObjectReadAsync(ctx).ConfigureAwait(false);
+            return ApplyOverrides(ctx, overrides, result);
+        }
+
+        private async Task<S3Object> ObjectReadRangeWithOverridesAsync(S3Context ctx)
+        {
+            S3ResponseOverrides overrides = S3ResponseOverrides.Parse(ctx.Http.Request.Url?.RawWithQuery, ctx.Request.Key);
+            S3Object result = await ObjectReadRangeAsync(ctx).ConfigureAwait(false);
+            return ApplyOverrides(ctx, overrides, result);
+        }
+
+        private async Task<S3ServerLibrary.S3Objects.ObjectMetadata> ObjectExistsWithOverridesAsync(S3Context ctx)
+        {
+            S3ResponseOverrides overrides = S3ResponseOverrides.Parse(ctx.Http.Request.Url?.RawWithQuery, ctx.Request.Key);
+            S3ServerLibrary.S3Objects.ObjectMetadata result = await ObjectExistsAsync(ctx).ConfigureAwait(false);
+            if (overrides.IsEmpty) return result;
+            overrides.Apply(ctx.Response.Headers);
+            if (overrides.ContentType != null) result.ContentType = overrides.ContentType;
+            return result;
+        }
+
+        private static S3Object ApplyOverrides(S3Context ctx, S3ResponseOverrides overrides, S3Object result)
+        {
+            if (overrides.IsEmpty) return result;
+            overrides.Apply(ctx.Response.Headers);
+            if (overrides.ContentType != null) result.ContentType = overrides.ContentType;
+            return result;
         }
 
         private static Dictionary<string, string>? ParseAmzTagging(S3Context ctx)

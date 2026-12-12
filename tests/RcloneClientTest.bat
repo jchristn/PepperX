@@ -125,11 +125,11 @@ call "%PXLIB%" :ok "20 MiB round trip byte-identical" !errorlevel!
 !RC! copyto PX:%BUCKET%/payload.txt PX:%BUCKET%/copy.txt >nul 2>&1
 call "%PXLIB%" :ok "server-side copy (CopyObject)" !errorlevel!
 
-:: rclone keeps a file's mtime in x-amz-meta-mtime, which the node drops today.
+:: rclone keeps a file's mtime in x-amz-meta-mtime, which the node stores and returns (S08).
 !RC! lsjson PX:%BUCKET%/payload.txt > lsjson.txt 2>nul
 set "HAYFILE=lsjson.txt"
 set "EXP=2001-02-03T04:05:06"
-call "%PXLIB%" :hasnt "mtime is not kept (S01 baseline, S08 flips)"
+call "%PXLIB%" :has "mtime is kept (S08)"
 
 :: --- PepperX.Warden: wrong secret, another tenant -----------------------------
 if not defined OTHERKEY goto :nowarden

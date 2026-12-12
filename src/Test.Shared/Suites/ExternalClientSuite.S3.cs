@@ -236,6 +236,37 @@ namespace Test.Shared.Suites
                     await S3UploadModeCases.SdkRoundTripAsync(s3, c.Unique("sdk"), c.Token).ConfigureAwait(false);
                 }
             });
+
+            add("T-EXT-71", "aws: s3 cp --metadata --content-encoding --cache-control, get-object --response-content-disposition, copy-object REPLACE metadata, and MetadataTooLarge", aws, async c =>
+            {
+                string bucket = await AwsBucketAsync(c);
+                byte[] body = Encoding.UTF8.GetBytes("pretend this is gzip\n");
+                c.WriteFile("m.txt", body);
+                Ok(await AwsAsync(c, "s3", "cp", "m.txt", "s3://" + bucket + "/m.txt", "--no-progress", "--metadata", "mtime=1700000000,owner=ada", "--content-encoding", "gzip", "--cache-control", "max-age=60", "--content-disposition", "inline", "--content-language", "en"), "s3 cp with metadata and content headers");
+                JsonElement head = Json((await AwsOkAsync(c, "s3api", "head-object", "--bucket", bucket, "--key", "m.txt")).Output, "head-object");
+                Same("{\"pepperx-value-type\":\"String\",\"mtime\":\"1700000000\",\"owner\":\"ada\"}", Compact(head.GetProperty("Metadata").GetRawText()), "user metadata");
+                Same("gzip", Str(head, "ContentEncoding"), "ContentEncoding");
+                Same("max-age=60", Str(head, "CacheControl"), "CacheControl");
+                Same("inline", Str(head, "ContentDisposition"), "ContentDisposition");
+                Same("en", Str(head, "ContentLanguage"), "ContentLanguage");
+
+                JsonElement overridden = Json((await AwsOkAsync(c, "s3api", "get-object", "--bucket", bucket, "--key", "m.txt", "--response-content-disposition", "attachment; filename=\"m.txt\"", "--response-cache-control", "no-cache", "m.out")).Output, "get-object with overrides");
+                Same("attachment; filename=\"m.txt\"", Str(overridden, "ContentDisposition"), "response-content-disposition");
+                Same("no-cache", Str(overridden, "CacheControl"), "response-cache-control");
+                SameBytes(body, c.ReadFile("m.out"), "bytes as stored");
+
+                Ok(await AwsAsync(c, "s3api", "copy-object", "--bucket", bucket, "--key", "r.txt", "--copy-source", bucket + "/m.txt", "--metadata-directive", "REPLACE", "--metadata", "color=blue"), "copy-object REPLACE");
+                JsonElement replaced = Json((await AwsOkAsync(c, "s3api", "head-object", "--bucket", bucket, "--key", "r.txt")).Output, "head replaced");
+                Same("{\"pepperx-value-type\":\"String\",\"color\":\"blue\"}", Compact(replaced.GetProperty("Metadata").GetRawText()), "REPLACE takes the request's metadata");
+                Check.False(replaced.TryGetProperty("ContentEncoding", out JsonElement _), "REPLACE drops the source's Content-Encoding");
+                Ok(await AwsAsync(c, "s3api", "copy-object", "--bucket", bucket, "--key", "k.txt", "--copy-source", bucket + "/m.txt"), "copy-object COPY");
+                Same("gzip", Str(Json((await AwsOkAsync(c, "s3api", "head-object", "--bucket", bucket, "--key", "k.txt")).Output, "head kept"), "ContentEncoding"), "COPY keeps Content-Encoding");
+
+                ExternalRunResult tooBig = await AwsAsync(c, "s3api", "put-object", "--bucket", bucket, "--key", "big.txt", "--body", "m.txt", "--metadata", "big=" + new string('x', 2100));
+                Check.Equal(254, tooBig.ExitCode, "over 2 KB of metadata fails: " + tooBig.Describe());
+                Check.True(tooBig.Error.Contains("(MetadataTooLarge)", StringComparison.Ordinal), "MetadataTooLarge: " + tooBig.Error);
+                await AwsDropAsync(c, bucket);
+            });
         }
 
         private static void AwsRefused(ExternalRunResult result, string code, string label)
@@ -540,11 +571,11 @@ namespace Test.Shared.Suites
                 Ok(await AwsAsync(c, "s3api", "get-object", "--bucket", bucket, "--key", "k", "--if-none-match", etag, "k.out"), "S12: get-object with a matching --if-none-match succeeds");
                 Ok(await AwsAsync(c, "s3api", "put-object", "--bucket", bucket, "--key", "k", "--body", "x.txt", "--if-none-match", "*"), "S13: put-object --if-none-match * over an existing key succeeds");
 
-                // S08: user metadata is dropped.
+                // S08 (flipped): user metadata and content headers are stored and returned.
                 Ok(await AwsAsync(c, "s3api", "put-object", "--bucket", bucket, "--key", "m", "--body", "x.txt", "--metadata", "color=blue", "--content-disposition", "attachment"), "S08: put-object with metadata");
                 JsonElement head = Json((await AwsOkAsync(c, "s3api", "head-object", "--bucket", bucket, "--key", "m")).Output, "head-object");
-                Same("{\"pepperx-value-type\":\"String\"}", Compact(head.GetProperty("Metadata").GetRawText()), "S08: only the value type metadata");
-                Check.False(head.TryGetProperty("ContentDisposition", out JsonElement _), "S08: no ContentDisposition");
+                Same("{\"pepperx-value-type\":\"String\",\"color\":\"blue\"}", Compact(head.GetProperty("Metadata").GetRawText()), "S08: user metadata and the value type metadata");
+                Same("attachment", Str(head, "ContentDisposition"), "S08: ContentDisposition");
 
                 // S10: a wrong checksum is accepted and nothing is returned.
                 Ok(await AwsAsync(c, "s3api", "put-object", "--bucket", bucket, "--key", "ck", "--body", "x.txt", "--checksum-crc32", "AAAAAA=="), "S10: put-object with a wrong --checksum-crc32 succeeds");
@@ -592,7 +623,7 @@ namespace Test.Shared.Suites
                 Check.True(LastLine(result.Output).EndsWith(" passed, 0 failed", StringComparison.Ordinal), "s3_conformance.mjs summary: " + result.Output);
             });
 
-            add("T-EXT-66", "rclone: mkdir, copyto, cat, copy, check, sync back, deletefile, purge; today it does not keep a file's mtime (S08)", Tools(ExternalToolEnum.Rclone), async c =>
+            add("T-EXT-66", "rclone: mkdir, copyto, cat, copy, check, sync back, deletefile, purge; it keeps a file's mtime (S08)", Tools(ExternalToolEnum.Rclone), async c =>
             {
                 string bucket = c.Unique("rclone");
                 byte[] big = Pattern(20 * 1024 * 1024, 66);
@@ -613,10 +644,12 @@ namespace Test.Shared.Suites
                 Ok(await RcloneAsync(c, "copyto", "px:" + bucket + "/big.bin", "big.out"), "rclone copyto down");
                 SameBytes(big, c.ReadFile("big.out"), "rclone 20 MiB round trip");
 
-                // S08: rclone keeps mtime in x-amz-meta-mtime, which the node drops, so the remote reports Last-Modified.
+                // S08: rclone keeps mtime in x-amz-meta-mtime, which the node stores and returns.
                 List<JsonElement> listed = Json((await RcloneOkAsync(c, "lsjson", "px:" + bucket + "/a.txt")).Output, "lsjson").EnumerateArray().ToList();
                 Check.Equal(1, listed.Count, "one entry");
-                Check.False(Str(listed[0], "ModTime").StartsWith("2001-02-03", StringComparison.Ordinal), "S08: the 2001 mtime is not kept: " + Str(listed[0], "ModTime"));
+                Check.True(Str(listed[0], "ModTime").StartsWith("2001-02-03T04:05:06", StringComparison.Ordinal), "S08: the 2001 mtime is kept: " + Str(listed[0], "ModTime"));
+                Ok(await RcloneAsync(c, "copyto", "px:" + bucket + "/a.txt", "a.back"), "rclone copyto down (mtime)");
+                Check.Equal(new DateTime(2001, 2, 3, 4, 5, 6, DateTimeKind.Utc), File.GetLastWriteTimeUtc(Path.Combine(c.Work, "a.back")), "S08: the downloaded file has the 2001 mtime");
 
                 Ok(await RcloneAsync(c, "deletefile", "px:" + bucket + "/a.txt"), "rclone deletefile");
                 Ok(await RcloneAsync(c, "purge", "px:" + bucket), "rclone purge");
@@ -642,9 +675,9 @@ namespace Test.Shared.Suites
                 string listing = (await S3cmdOkAsync(c, "ls", "-r", "s3://" + bucket)).Output;
                 foreach (string key in new string[] { "a.txt", "big.bin", "c.txt", "dir/one.txt" }) Check.True(listing.Contains("s3://" + bucket + "/" + key, StringComparison.Ordinal), "s3cmd ls lists " + key);
 
-                // S08: s3cmd keeps file attributes in x-amz-meta-s3cmd-attrs, which the node drops.
+                // S08: s3cmd keeps file attributes in x-amz-meta-s3cmd-attrs (--preserve, its default), which the node stores.
                 string info = (await S3cmdOkAsync(c, "info", "s3://" + bucket + "/a.txt")).Output;
-                Check.True(info.Contains("MD5 sum:", StringComparison.Ordinal) && !info.Contains("s3cmd-attrs", StringComparison.Ordinal), "S08: s3cmd info has no s3cmd-attrs: " + info);
+                Check.True(info.Contains("MD5 sum:", StringComparison.Ordinal) && info.Contains("s3cmd-attrs", StringComparison.Ordinal), "S08: s3cmd info has s3cmd-attrs: " + info);
                 Ok(await S3cmdAsync(c, "info", "s3://" + bucket), "s3cmd info of the bucket");
 
                 // S16 and S03.

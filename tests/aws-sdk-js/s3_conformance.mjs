@@ -256,11 +256,15 @@ async function run() {
     await s3.send(new PutObjectCommand({ Bucket: bucket, Key: "hello.txt", Body: body }));
   });
 
-  await gap("S08", "x-amz-meta-* and Content-Disposition are dropped", async () => {
+  await check("S08: x-amz-meta-* and Content-Disposition are stored and returned", async () => {
     await s3.send(new PutObjectCommand({ Bucket: bucket, Key: "meta.txt", Body: "m", Metadata: { color: "blue" }, ContentDisposition: "attachment" }));
     const head = await s3.send(new HeadObjectCommand({ Bucket: bucket, Key: "meta.txt" }));
-    eq("metadata", head.Metadata, { "pepperx-value-type": "String" });
-    eq("ContentDisposition", head.ContentDisposition ?? null, null);
+    eq("metadata color", head.Metadata?.color ?? null, "blue");
+    eq("metadata value type", head.Metadata?.["pepperx-value-type"] ?? null, "String");
+    eq("ContentDisposition", head.ContentDisposition ?? null, "attachment");
+    const got = await s3.send(new GetObjectCommand({ Bucket: bucket, Key: "meta.txt", ResponseContentDisposition: "attachment; filename=\"m.txt\"" }));
+    eq("response-content-disposition", got.ContentDisposition ?? null, "attachment; filename=\"m.txt\"");
+    await bytes(got.Body);
   });
 
   await gap("S10", "the default CRC32 checksum is neither stored nor returned", async () => {

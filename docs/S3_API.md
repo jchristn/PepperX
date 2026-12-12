@@ -22,6 +22,7 @@ Default port: **8001**. The S3 surface works the same in Durable and Memory mode
 - [Connecting](#connecting)
 - [Supported operations](#supported-operations)
 - [Structured values](#structured-values)
+- [User metadata and content headers](#user-metadata-and-content-headers)
 - [Object expiry](#object-expiry)
 - [Versioning](#versioning)
 - [What is not implemented](#what-is-not-implemented)
@@ -38,6 +39,7 @@ Default port: **8001**. The S3 surface works the same in Durable and Memory mode
 | Object key | Object key |
 | Object body | A string's payload, or a structured value's JSON envelope |
 | Object tagging | Object tags |
+| User metadata (`x-amz-meta-*`), `Content-Disposition`, `Content-Encoding`, `Content-Language`, `Cache-Control`, `Expires` | The object's [user metadata and content headers](#user-metadata-and-content-headers), dedicated fields apart from the metadata object |
 | Bucket tagging | Container tags |
 | ETag | MD5 of the payload |
 
@@ -239,8 +241,8 @@ await client.PutBucketAsync("telemetry");
 |---|---|
 | `PutObject` | Streams the body; supports AWS chunked/streaming signatures; replies with the `ETag`. With the envelope content type, writes a [structured value](#structured-values) |
 | `CopyObject` | Server-side copy within or across buckets; see [CopyObject](#copyobject) |
-| `GetObject` | Supports `Range` and `versionId`. A structured value returns its JSON envelope |
-| `HeadObject` | Metadata without the payload (length, `ETag`, `Content-Type`, expiry); supports `versionId` |
+| `GetObject` | Supports `Range`, `versionId`, and the [`response-*` overrides](#response--overrides); returns the [user metadata and content headers](#user-metadata-and-content-headers). A structured value returns its JSON envelope |
+| `HeadObject` | Metadata without the payload (length, `ETag`, `Content-Type`, the [user metadata and content headers](#user-metadata-and-content-headers), expiry); supports `versionId` and the [`response-*` overrides](#response--overrides) |
 | `DeleteObject` | Any type. In a versioned bucket, adds a delete marker, or with `versionId` removes that version |
 | `DeleteObjects` | Batch delete, with or without a `VersionId` per entry |
 | `GetObjectTagging` / `PutObjectTagging` / `DeleteObjectTagging` | Object tags; support `versionId` |
@@ -309,8 +311,9 @@ reports).
   RESP `COPY` refuses (vector sets, Bloom and Cuckoo filters, Count-min sketches, Top-K, and t-digest)
   are refused with `501 NotImplemented`. The ETag is that of the copy's JSON envelope.
 - **`x-amz-metadata-directive`.** `COPY` (the default) keeps the source's content type, labels, metadata
-  object, and expiry (the same absolute time; none stays none). `REPLACE` takes the content type and the
-  [expiry user metadata](#object-expiry) from the request, exactly as `PutObject` does, so a `REPLACE` with
+  object, expiry (the same absolute time; none stays none), and [user metadata and content
+  headers](#user-metadata-and-content-headers). `REPLACE` takes the content type, the user metadata and content
+  headers, and the [expiry user metadata](#object-expiry) from the request, exactly as `PutObject` does, so a `REPLACE` with
   no expiry metadata gets the destination bucket's default TTL, if it has one. A structured value always
   keeps its envelope content type.
 - **`x-amz-tagging-directive`.** `COPY` (the default) keeps the source's tags; `REPLACE` takes them from
@@ -516,6 +519,72 @@ taken from the stored record. `HeadObject` reports the JSON body's length and ET
 - **Keys S3 cannot carry** (not valid UTF-8, an XML-invalid character, or `""`; see
   [Keys S3 cannot address](#keys-s3-cannot-address)) are left out: they do not count against `max-keys`,
   form no `CommonPrefixes`, and never become a token or marker, but paging still moves past them.
+
+---
+
+## User metadata and content headers
+
+`PutObject`, `CreateMultipartUpload`, and `CopyObject` with `x-amz-metadata-directive: REPLACE` store the request's
+user metadata (`x-amz-meta-*`) and its content headers: `Cache-Control`, `Content-Disposition`, `Content-Encoding`,
+`Content-Language`, and `Expires`. `GetObject` and `HeadObject` return them, user metadata as lowercase
+`x-amz-meta-*` headers, so SDKs surface it in their metadata collection and tools such as `rclone --metadata` and
+`s3cmd --preserve` keep a file's modification time and attributes across a round trip. They belong to one version
+of an object: a read by `versionId` returns that version's, and a copy from a version carries them.
+
+```bash
+aws --endpoint-url http://127.0.0.1:8001 s3 cp report.csv.gz s3://telemetry/report.csv.gz \
+  --metadata mtime=1700000000 --content-encoding gzip --cache-control max-age=60 \
+  --content-disposition 'attachment; filename="report.csv"'
+aws --endpoint-url http://127.0.0.1:8001 s3api head-object --bucket telemetry --key report.csv.gz
+# "CacheControl": "max-age=60", "ContentDisposition": "attachment; filename=\"report.csv\"",
+# "ContentEncoding": "gzip", "Metadata": { "mtime": "1700000000", "pepperx-value-type": "String" }
+```
+
+- **Names.** A user metadata name is stored lowercase, as Amazon S3 stores it. Names beginning `pepperx-` are
+  PepperX's own: `pepperx-ttl-seconds`, `pepperx-expires-utc`, and `pepperx-no-expiry` set the
+  [object's expiry](#object-expiry) and are not stored, `pepperx-value-type` is output only and ignored on a write
+  (so a client that copies the metadata it read back is not refused), and any other `pepperx-` name is
+  `400 InvalidArgument`. A name must be HTTP header name characters, and a value may hold no control character
+  other than tab.
+- **Size.** User metadata is at most `Storage.MaxUserMetadataBytes` (2048 by default, the Amazon S3 limit),
+  counting the UTF-8 bytes of every name (without `x-amz-meta-`) and value. More is `400 MetadataTooLarge`, and
+  nothing is written.
+- **Values that are not US-ASCII.** HTTP headers carry ASCII. The SDKs send such a value RFC 2047 encoded
+  (`=?UTF-8?B?...?=`); PepperX stores it as sent and returns it as sent, so the SDK that encoded it decodes it.
+  A stored value that is not printable ASCII is returned RFC 2047 encoded, as Amazon S3 returns it.
+- **`Content-Encoding`.** `aws-chunked`, which only describes an upload's framing, is removed from the stored value,
+  as Amazon S3 does (`gzip,aws-chunked` stores `gzip`; `aws-chunked` alone stores nothing). The stored bytes are
+  returned as they were uploaded: PepperX never compresses or decompresses.
+- **`Expires`** is stored verbatim, even when it is not a valid date, as Amazon S3 does. It is unrelated to
+  PepperX's own [object expiry](#object-expiry).
+- **Overwrites and copies.** A `PutObject` replaces the object, and its user metadata and content headers with it.
+  `CopyObject` with `COPY` (the default) keeps the source's; with `REPLACE` it takes the request's, and a `REPLACE`
+  without any leaves the copy with none. A self-copy with `REPLACE` is how a client changes them in place.
+- **Structured values** take none of them: a structured write (`PutObject` with the envelope content type, or a
+  `CopyObject` `REPLACE` of a structured value) that carries one is `400 InvalidArgument`, and the message names the
+  header. Their bytes over S3 are a rendered envelope, not stored bytes, so a `Content-Encoding` would describe
+  something that does not exist.
+- **Other protocols.** The fields belong to the object, not to S3: a REST copy (version restore), RESP `COPY` and
+  `RENAME`, backups, and rehydrate keep them. Reading and setting them over REST, WebSockets, and MCP is tracked in
+  `S3_IMPROVEMENTS_PLAN.md` S07.
+
+### `response-*` overrides
+
+`GetObject` and `HeadObject` take the query parameters `response-content-type`, `response-content-language`,
+`response-expires`, `response-cache-control`, `response-content-disposition`, and `response-content-encoding`. Each
+one given replaces the response header of the same name for that response only, whatever the object stores. The
+common use is a presigned link that downloads under a chosen file name:
+
+```python
+url = s3.generate_presigned_url("get_object", ExpiresIn=300, Params={
+    "Bucket": "telemetry", "Key": "report.csv",
+    "ResponseContentDisposition": 'attachment; filename="q4.csv"'})
+```
+
+Amazon S3 honors them only on signed requests (`400 InvalidRequest` on an anonymous one). A node does not tell a
+signed request from an unsigned one when `S3.AllowAnonymous` is true, so it honors them on every request; through
+Warden every request is signed. A value holding a control character is `400 InvalidArgument`, so an override can
+never split a response header.
 
 ---
 
@@ -757,6 +826,8 @@ Errors are returned as S3 XML with the conventional codes, so S3 clients handle 
 | Payload over `Storage.MaxObjectBytes`, or envelope over `Storage.MaxStructuredWriteBytes` | `EntityTooLarge` | 400 |
 | A key containing NUL on `PutObject`, `CopyObject`, or `CreateMultipartUpload` | `InvalidArgument` | 400 |
 | Malformed request (a bad expiry or directive value, a malformed `x-amz-copy-source`, a bad `max-keys`), malformed envelope (`InvalidValueEnvelope`), or invalid expiry metadata | `InvalidArgument` | 400 |
+| User metadata over `Storage.MaxUserMetadataBytes` (2 KB by default) on `PutObject`, `CopyObject` `REPLACE`, or `CreateMultipartUpload` | `MetadataTooLarge` | 400 |
+| A malformed or reserved (`pepperx-`) user metadata name, a control character in a value, user metadata or a content header on a structured write (the message names the header), or a control character in a `response-*` parameter | `InvalidArgument` | 400 |
 | An `aws-chunked` body that ends before its terminal zero-length chunk (nothing is stored) | `IncompleteBody` | 400 |
 | An `aws-chunked` body with broken framing: a chunk size that is not hexadecimal, or a chunk not followed by CRLF (nothing is stored) | `InvalidArgument` | 400 |
 | A `Content-MD5` that is not the base64 encoding of 16 bytes (nothing is read or changed) | `InvalidDigest` | 400 |
@@ -865,9 +936,15 @@ operation at all gets `403 AccessDenied` first).
 CORS follows Warden's management port policy (`management.corsOrigins`, read live), not per-bucket CORS
 configuration: Warden answers a preflight (`OPTIONS` with `Origin` and `Access-Control-Request-Method`) itself,
 applies the policy to every answer it builds, and replaces the node's own CORS headers on forwarded responses, so
-a browser sees one set. `ETag`, `x-amz-request-id`, `x-amz-version-id`, and `x-amz-delete-marker` are exposed to
-scripts. The preflight allows `Content-MD5`, and Warden forwards it unchanged, so the node
-[checks it](#content-md5) through Warden as it does directly.
+a browser sees one set. `ETag`, `x-amz-request-id`, `x-amz-version-id`, `x-amz-delete-marker`, `Cache-Control`,
+`Content-Disposition`, `Content-Encoding`, `Content-Language`, and `Expires` are exposed to scripts, and so is every
+`x-amz-meta-*` header a response carries (CORS has no wildcard for a prefix, so Warden names each one). A preflight
+that names no headers allows the content headers along with the signing headers. The preflight allows `Content-MD5`,
+and Warden forwards it unchanged, so the node [checks it](#content-md5) through Warden as it does directly.
+
+User metadata and content headers pass through Warden unchanged. `x-amz-meta-*` headers must be signed like every
+`x-amz-*` header (`403 AccessDenied` otherwise), which the SDKs do. The `response-*` overrides on a presigned URL are
+part of what is signed.
 
 What Warden refuses on top of the [unsupported list](#what-is-not-implemented). Warden refuses every S3
 subresource PepperX does not implement from the [allowlist a node uses](#how-a-node-answers-them), so the two

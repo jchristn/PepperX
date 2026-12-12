@@ -174,19 +174,28 @@ namespace PepperX.Core.S3
         /// <c>gzip</c>.
         /// </summary>
         /// <param name="contentEncoding">The request's <c>Content-Encoding</c>, or null.</param>
-        /// <returns>The remaining codings, comma-separated, or null when none remain.</returns>
+        /// <returns>The remaining codings, comma-separated, or null when none remain. A value without
+        /// <c>aws-chunked</c> is returned as sent (trimmed).</returns>
         public static string? WithoutAwsChunked(string? contentEncoding)
         {
             if (String.IsNullOrEmpty(contentEncoding)) return null;
             List<string> kept = new List<string>();
+            bool removed = false;
             foreach (string part in contentEncoding.Split(','))
             {
                 string coding = part.Trim();
-                if (coding.Length == 0 || String.Equals(coding, "aws-chunked", StringComparison.OrdinalIgnoreCase)) continue;
+                if (coding.Length == 0) continue;
+                if (String.Equals(coding, "aws-chunked", StringComparison.OrdinalIgnoreCase))
+                {
+                    removed = true;
+                    continue;
+                }
+
                 kept.Add(coding);
             }
 
-            return kept.Count == 0 ? null : String.Join(",", kept);
+            if (kept.Count == 0) return null;
+            return removed ? String.Join(",", kept) : contentEncoding.Trim();
         }
 
         /// <summary>
