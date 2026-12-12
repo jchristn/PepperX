@@ -1,6 +1,6 @@
 # Postman collection
 
-328 requests covering the PepperX REST API (276, in the **REST** folder) and its S3 surface (52, in
+338 requests covering the PepperX REST API (280, in the **REST** folder) and its S3 surface (58, in
 **S3**), grouped by concern.
 Every request has `pm.test` assertions, so the whole collection runs clean in
 [Newman](https://github.com/postmanlabs/newman), and every request carries a description of the
@@ -80,7 +80,8 @@ later folders depend on.
   leaves a marker (`x-pepperx-delete-marker`, captured into `deleteMarkerVersionId`), the deleted key
   (`404`), the marker read by ID (`405`) and its metadata, the undelete by deleting the marker,
   `POST /object/restore` of version 1 as a new current version, a permanent delete of version 2 and
-  its `404 NoSuchVersion`, retention read, set, refused out of range (`400`), and cleared, suspend, a
+  its `404 NoSuchVersion`, a hash written twice whose older version (captured from the listing into
+  `structuredVersionId1`) reads by ID as its JSON envelope, retention read, set, refused out of range (`400`), and cleared, suspend, a
   `null` version written while suspended, the refused return to `Unversioned`
   (`400 InvalidVersioningTransition`), and the container deleted with `force=true`. It runs on its
   own and in either mode.
@@ -110,7 +111,8 @@ later folders depend on.
 The **S3** folder mirrors the S3-compatible surface (`{{s3BaseUrl}}`): Buckets, Objects, Multipart,
 Versioning, then its own Cleanup. **Versioning** uses its own bucket, `{{container}}-s3versions`:
 `PutBucketVersioning` and `GetBucketVersioning`, two `PutObject` versions, `ListObjectVersions`,
-`GetObject` by version ID, a `DeleteObject` that adds a delete marker (`x-amz-delete-marker`),
+`GetObject` by version ID, a hash envelope put twice whose older version `GetObject` returns by ID as
+its envelope (both hash versions are then removed), a `DeleteObject` that adds a delete marker (`x-amz-delete-marker`),
 `HeadObject` answering `404` with the marker header, the marker read by ID (`405`), the undelete,
 `DeleteObjects` with a `VersionId`, the lifecycle subset put, read (and read back over REST as
 retention), refused (`501` for a `Transition` rule), and deleted, a versioning configuration without

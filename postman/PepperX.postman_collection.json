@@ -230,6 +230,18 @@
       "value": "",
       "type": "string",
       "description": "Set by REST > Versioning > Restore version 1 as current: the new current version."
+    },
+    {
+      "key": "structuredVersionId1",
+      "value": "",
+      "type": "string",
+      "description": "Set by REST > Versioning > List the hash versions and S3 > Versioning > List the hash versions: the older (noncurrent) version of a hash."
+    },
+    {
+      "key": "structuredVersionId2",
+      "value": "",
+      "type": "string",
+      "description": "Set by S3 > Versioning > List the hash versions: the current version of the hash."
     }
   ],
   "item": [
@@ -19163,7 +19175,7 @@
         },
         {
           "name": "Versioning",
-          "description": "Object versioning, as in Amazon S3 (see docs/VERSIONING.md and docs/REST_API.md, Versioning). The folder creates its own container, {{container}}-versions, enables versioning, writes ver/report.txt twice (capturing x-pepperx-version-id into versionId1 and versionId2), lists versions, reads a version by ID, deletes the key (a delete marker, captured into deleteMarkerVersionId), undeletes it by deleting the marker, restores version 1 as a new current version, permanently deletes version 2, sets and clears retention, suspends versioning, shows that a versioned container cannot return to Unversioned, and deletes the container. It runs on its own and in either mode.",
+          "description": "Object versioning, as in Amazon S3 (see docs/VERSIONING.md and docs/REST_API.md, Versioning). The folder creates its own container, {{container}}-versions, enables versioning, writes ver/report.txt twice (capturing x-pepperx-version-id into versionId1 and versionId2), lists versions, reads a version by ID, deletes the key (a delete marker, captured into deleteMarkerVersionId), undeletes it by deleting the marker, restores version 1 as a new current version, permanently deletes version 2, writes a hash twice and reads its older version by ID as its envelope (structured values keep every version), sets and clears retention, suspends versioning, shows that a versioned container cannot return to Unversioned, and deletes the container. It runs on its own and in either mode.",
           "item": [
             {
               "name": "Create the versioned container",
@@ -20244,6 +20256,205 @@
               },
               "response": [],
               "id": "65b97c25-7e48-5aaa-9677-896fe90f39f8"
+            },
+            {
+              "name": "Write a hash (structured version 1)",
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test(\"Status is one of 200, 201\", function () { pm.expect(pm.response.code).to.be.oneOf([200, 201]); });",
+                      "pm.test(\"A hash\", function () { pm.expect(pm.response.json().ValueType).to.eql(\"Hash\"); });"
+                    ]
+                  }
+                }
+              ],
+              "request": {
+                "method": "PUT",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/vnd.pepperx.value+json"
+                  }
+                ],
+                "url": {
+                  "raw": "{{baseUrl}}/v1.0/containers/{{container}}-versions/object?key=hist/user:42",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "v1.0",
+                    "containers",
+                    "{{container}}-versions",
+                    "object"
+                  ],
+                  "query": [
+                    {
+                      "key": "key",
+                      "value": "hist/user:42"
+                    }
+                  ]
+                },
+                "description": "Structured values keep every version in a versioned container, as strings do. This writes the hash hist/user:42 as its first version (a value envelope).",
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"Type\": \"Hash\",\n  \"Value\": { \"name\": \"Ada\" }\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                }
+              },
+              "response": [],
+              "id": "200717d6-9c15-5861-abb3-a4be3500f294"
+            },
+            {
+              "name": "Write the hash again (structured version 2)",
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test(\"Status is one of 200, 201\", function () { pm.expect(pm.response.code).to.be.oneOf([200, 201]); });",
+                      "pm.test(\"Replaced the current version\", function () { pm.expect(pm.response.json().Replaced).to.eql(true); });"
+                    ]
+                  }
+                }
+              ],
+              "request": {
+                "method": "PUT",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/vnd.pepperx.value+json"
+                  }
+                ],
+                "url": {
+                  "raw": "{{baseUrl}}/v1.0/containers/{{container}}-versions/object?key=hist/user:42",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "v1.0",
+                    "containers",
+                    "{{container}}-versions",
+                    "object"
+                  ],
+                  "query": [
+                    {
+                      "key": "key",
+                      "value": "hist/user:42"
+                    }
+                  ]
+                },
+                "description": "Replacing the hash keeps the first value as a noncurrent version. Every command that changes a structured value (HSET, RPUSH, XADD, and the rest) does the same, one version per command.",
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"Type\": \"Hash\",\n  \"Value\": { \"name\": \"Ada Lovelace\" }\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                }
+              },
+              "response": [],
+              "id": "f9f2ce56-912f-5953-832c-3381d2863e27"
+            },
+            {
+              "name": "List the hash versions",
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test(\"Status is 200\", function () { pm.expect(pm.response.code).to.eql(200); });",
+                      "const p = pm.response.json();",
+                      "pm.test(\"Two versions of the hash\", function () { pm.expect(p.Versions).to.have.lengthOf(2); p.Versions.forEach(function (v) { pm.expect(v.ValueType).to.eql(\"Hash\"); }); });",
+                      "pm.test(\"The first write is noncurrent\", function () { pm.expect(p.Versions[0].IsLatest).to.eql(true); pm.expect(p.Versions[1].IsLatest).to.eql(false); pm.expect(p.Versions[1].NoncurrentSinceUtc).to.be.a(\"string\"); });",
+                      "pm.collectionVariables.set(\"structuredVersionId1\", p.Versions[1].VersionId);"
+                    ]
+                  }
+                }
+              ],
+              "request": {
+                "method": "GET",
+                "header": [],
+                "url": {
+                  "raw": "{{baseUrl}}/v1.0/containers/{{container}}-versions/versions?prefix=hist/",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "v1.0",
+                    "containers",
+                    "{{container}}-versions",
+                    "versions"
+                  ],
+                  "query": [
+                    {
+                      "key": "prefix",
+                      "value": "hist/"
+                    }
+                  ]
+                },
+                "description": "Both versions of the hash, newest first. The older one is captured into structuredVersionId1."
+              },
+              "response": [],
+              "id": "1d216ca3-4f8c-5bbc-b47d-894528cb93c2"
+            },
+            {
+              "name": "Read a structured version",
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test(\"Status is 200\", function () { pm.expect(pm.response.code).to.eql(200); });",
+                      "pm.test(\"The envelope content type\", function () { pm.expect(pm.response.headers.get(\"Content-Type\")).to.include(\"application/vnd.pepperx.value+json\"); });",
+                      "pm.test(\"x-pepperx-value-type is Hash\", function () { pm.expect(pm.response.headers.get(\"x-pepperx-value-type\")).to.eql(\"Hash\"); });",
+                      "pm.test(\"x-pepperx-version-id is structuredVersionId1\", function () { pm.expect(pm.response.headers.get(\"x-pepperx-version-id\")).to.eql(pm.variables.get(\"structuredVersionId1\")); });",
+                      "const e = pm.response.json();",
+                      "pm.test(\"The hash as it was\", function () { pm.expect(e.Type).to.eql(\"Hash\"); pm.expect(e.Count).to.eql(1); pm.expect(e.Value).to.eql({ name: \"Ada\" }); });"
+                    ]
+                  }
+                }
+              ],
+              "request": {
+                "method": "GET",
+                "header": [],
+                "url": {
+                  "raw": "{{baseUrl}}/v1.0/containers/{{container}}-versions/object?key=hist/user:42&versionId={{structuredVersionId1}}",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "v1.0",
+                    "containers",
+                    "{{container}}-versions",
+                    "object"
+                  ],
+                  "query": [
+                    {
+                      "key": "key",
+                      "value": "hist/user:42"
+                    },
+                    {
+                      "key": "versionId",
+                      "value": "{{structuredVersionId1}}"
+                    }
+                  ]
+                },
+                "description": "`versionId` on a structured version returns its JSON envelope, content type, and ETag, exactly as a read of the current value does. Restore it as current with `POST .../object/restore`."
+              },
+              "response": [],
+              "id": "7d791460-4a27-528a-af09-da7cf4d37333"
             },
             {
               "name": "Read retention",
@@ -23592,7 +23803,7 @@
         },
         {
           "name": "Versioning",
-          "description": "S3 bucket versioning and the lifecycle subset (see docs/S3_API.md, Versioning and Lifecycle configuration, and docs/VERSIONING.md). The folder creates its own bucket, {{container}}-s3versions, enables versioning, puts ver/report.txt twice (capturing x-amz-version-id into versionId1 and versionId2), lists versions, gets a version by ID, deletes the key (x-amz-delete-marker, captured into deleteMarkerVersionId), shows HeadObject 404 and the marker's 405, undeletes by deleting the marker, removes a version with DeleteObjects, puts, reads, and deletes a lifecycle configuration (and shows a rule outside the subset refused with 501), suspends versioning, and deletes the bucket.",
+          "description": "S3 bucket versioning and the lifecycle subset (see docs/S3_API.md, Versioning and Lifecycle configuration, and docs/VERSIONING.md). The folder creates its own bucket, {{container}}-s3versions, enables versioning, puts ver/report.txt twice (capturing x-amz-version-id into versionId1 and versionId2), lists versions, gets a version by ID, puts a hash envelope twice and gets its older version by ID as its envelope (then removes both hash versions), deletes the key (x-amz-delete-marker, captured into deleteMarkerVersionId), shows HeadObject 404 and the marker's 405, undeletes by deleting the marker, removes a version with DeleteObjects, puts, reads, and deletes a lifecycle configuration (and shows a rule outside the subset refused with 501), suspends versioning, and deletes the bucket.",
           "item": [
             {
               "name": "Create the versioned bucket",
@@ -23930,6 +24141,261 @@
               },
               "response": [],
               "id": "db15ed9b-c4b8-5487-bc50-4fae04e41c99"
+            },
+            {
+              "name": "Put a hash envelope (structured version 1)",
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test(\"Status is 200\", function () { pm.expect(pm.response.code).to.eql(200); });"
+                    ]
+                  }
+                }
+              ],
+              "request": {
+                "method": "PUT",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/vnd.pepperx.value+json"
+                  }
+                ],
+                "url": {
+                  "raw": "{{s3BaseUrl}}/{{container}}-s3versions/hist/user42",
+                  "host": [
+                    "{{s3BaseUrl}}"
+                  ],
+                  "path": [
+                    "{{container}}-s3versions",
+                    "hist",
+                    "user42"
+                  ]
+                },
+                "description": "PutObject with the value envelope content type writes a structured value (a hash). Structured values keep every version in a versioned bucket, as strings do.",
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"Type\": \"Hash\",\n  \"Value\": { \"name\": \"Ada\" }\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                }
+              },
+              "response": [],
+              "id": "4372b163-b43c-5546-ab7a-8aeb9ce41538"
+            },
+            {
+              "name": "Put the hash again (structured version 2)",
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test(\"Status is 200\", function () { pm.expect(pm.response.code).to.eql(200); });"
+                    ]
+                  }
+                }
+              ],
+              "request": {
+                "method": "PUT",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/vnd.pepperx.value+json"
+                  }
+                ],
+                "url": {
+                  "raw": "{{s3BaseUrl}}/{{container}}-s3versions/hist/user42",
+                  "host": [
+                    "{{s3BaseUrl}}"
+                  ],
+                  "path": [
+                    "{{container}}-s3versions",
+                    "hist",
+                    "user42"
+                  ]
+                },
+                "description": "Replacing the hash keeps the first value as a noncurrent version.",
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"Type\": \"Hash\",\n  \"Value\": { \"name\": \"Ada Lovelace\" }\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                }
+              },
+              "response": [],
+              "id": "b3975568-d515-5350-bf5c-28aaf90e9f54"
+            },
+            {
+              "name": "List the hash versions",
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test(\"Status is 200\", function () { pm.expect(pm.response.code).to.eql(200); });",
+                      "const x = pm.response.text();",
+                      "const ids = (x.match(/<Version>[\\s\\S]*?<\\/Version>/g) || []).filter(function (v) { return v.indexOf(\"<Key>hist/user42</Key>\") >= 0; }).map(function (v) { return v.match(/<VersionId>([^<]+)<\\/VersionId>/)[1]; });",
+                      "pm.test(\"Two versions of the hash\", function () { pm.expect(ids).to.have.lengthOf(2); });",
+                      "pm.collectionVariables.set(\"structuredVersionId1\", ids[1]);",
+                      "pm.collectionVariables.set(\"structuredVersionId2\", ids[0]);"
+                    ]
+                  }
+                }
+              ],
+              "request": {
+                "method": "GET",
+                "header": [],
+                "url": {
+                  "raw": "{{s3BaseUrl}}/{{container}}-s3versions?versions&prefix=hist/",
+                  "host": [
+                    "{{s3BaseUrl}}"
+                  ],
+                  "path": [
+                    "{{container}}-s3versions"
+                  ],
+                  "query": [
+                    {
+                      "key": "versions",
+                      "value": null
+                    },
+                    {
+                      "key": "prefix",
+                      "value": "hist/"
+                    }
+                  ]
+                },
+                "description": "ListObjectVersions for the hash: newest first. Captured into structuredVersionId2 (current) and structuredVersionId1 (noncurrent)."
+              },
+              "response": [],
+              "id": "189c3ead-0e8a-5d99-9e26-e2bab859b0e8"
+            },
+            {
+              "name": "Get a structured version by version ID",
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test(\"Status is 200\", function () { pm.expect(pm.response.code).to.eql(200); });",
+                      "pm.test(\"The envelope content type\", function () { pm.expect(pm.response.headers.get(\"Content-Type\")).to.include(\"application/vnd.pepperx.value+json\"); });",
+                      "pm.test(\"x-amz-version-id is structuredVersionId1\", function () { pm.expect(pm.response.headers.get(\"x-amz-version-id\")).to.eql(pm.variables.get(\"structuredVersionId1\")); });",
+                      "const e = pm.response.json();",
+                      "pm.test(\"The hash as it was\", function () { pm.expect(e.Type).to.eql(\"Hash\"); pm.expect(e.Value).to.eql({ name: \"Ada\" }); });"
+                    ]
+                  }
+                }
+              ],
+              "request": {
+                "method": "GET",
+                "header": [],
+                "url": {
+                  "raw": "{{s3BaseUrl}}/{{container}}-s3versions/hist/user42?versionId={{structuredVersionId1}}",
+                  "host": [
+                    "{{s3BaseUrl}}"
+                  ],
+                  "path": [
+                    "{{container}}-s3versions",
+                    "hist",
+                    "user42"
+                  ],
+                  "query": [
+                    {
+                      "key": "versionId",
+                      "value": "{{structuredVersionId1}}"
+                    }
+                  ]
+                },
+                "description": "GetObject with `versionId` on a structured version returns its JSON envelope, as a read of the current value does."
+              },
+              "response": [],
+              "id": "e2f35c08-3608-5ef8-9f9b-f5cf39cbe213"
+            },
+            {
+              "name": "Delete the noncurrent hash version",
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test(\"Status is 204\", function () { pm.expect(pm.response.code).to.eql(204); });"
+                    ]
+                  }
+                }
+              ],
+              "request": {
+                "method": "DELETE",
+                "header": [],
+                "url": {
+                  "raw": "{{s3BaseUrl}}/{{container}}-s3versions/hist/user42?versionId={{structuredVersionId1}}",
+                  "host": [
+                    "{{s3BaseUrl}}"
+                  ],
+                  "path": [
+                    "{{container}}-s3versions",
+                    "hist",
+                    "user42"
+                  ],
+                  "query": [
+                    {
+                      "key": "versionId",
+                      "value": "{{structuredVersionId1}}"
+                    }
+                  ]
+                },
+                "description": "DESTRUCTIVE. Cleanup: removes the noncurrent hash version permanently."
+              },
+              "response": [],
+              "id": "f7455140-3f2d-55a6-9d98-ac25258c8edb"
+            },
+            {
+              "name": "Delete the current hash version",
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test(\"Status is 204\", function () { pm.expect(pm.response.code).to.eql(204); });"
+                    ]
+                  }
+                }
+              ],
+              "request": {
+                "method": "DELETE",
+                "header": [],
+                "url": {
+                  "raw": "{{s3BaseUrl}}/{{container}}-s3versions/hist/user42?versionId={{structuredVersionId2}}",
+                  "host": [
+                    "{{s3BaseUrl}}"
+                  ],
+                  "path": [
+                    "{{container}}-s3versions",
+                    "hist",
+                    "user42"
+                  ],
+                  "query": [
+                    {
+                      "key": "versionId",
+                      "value": "{{structuredVersionId2}}"
+                    }
+                  ]
+                },
+                "description": "DESTRUCTIVE. Cleanup: removes the last hash version, so the bucket can be deleted empty at the end."
+              },
+              "response": [],
+              "id": "d500666f-461a-5522-be1b-f486fe67b80c"
             },
             {
               "name": "Delete object (adds a delete marker)",
