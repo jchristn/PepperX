@@ -961,6 +961,13 @@ namespace PepperX.Core.Memory.Engine
             {
                 metadata.Labels = labelsAndTagsFrom.LabelsIfAny != null ? new List<string>(labelsAndTagsFrom.LabelsIfAny) : null;
                 metadata.Tags = labelsAndTagsFrom.TagsIfAny != null ? new Dictionary<string, string>(labelsAndTagsFrom.TagsIfAny) : null;
+                // S06: a copy of the same bytes (COPY) keeps the user metadata, content headers, checksum, part layout,
+                // and multipart ETag, as the Durable engine does.
+                if (value.ValueType == ValueTypeEnum.String)
+                {
+                    metadata.Attributes = ObjectAttributes.CloneOrNull(labelsAndTagsFrom.Attributes);
+                    metadata.Etag = labelsAndTagsFrom.Etag;
+                }
             }
             MemoryEntry entry = Store.PrepareEntry(metadata, value, 0, reservedBytes);
             if (value.ValueType != ValueTypeEnum.String) entry.Metadata.MemberBytes = value.ValueBytes;
@@ -987,6 +994,14 @@ namespace PepperX.Core.Memory.Engine
             long oldSize = entry.Metadata.SizeBytes;
             ValueTypeEnum oldType = entry.ValueType;
             entry.SetValue(value);
+            // S06: the bytes changed in place, so a stored checksum, part layout, and multipart ETag no longer describe
+            // them; the user metadata and content headers stay, as labels and tags do. (The entry's base bytes keep the
+            // dropped fields' small charge until the entry is replaced.)
+            if (entry.Metadata.Attributes != null || entry.Metadata.Etag != null)
+            {
+                entry.Metadata.Attributes = ObjectAttributes.ForChangedPayload(entry.Metadata.Attributes);
+                entry.Metadata.Etag = null;
+            }
             if (oldType != value.ValueType)
             {
                 container.AdjustTypeCount(oldType, -1);

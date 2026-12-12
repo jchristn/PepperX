@@ -1097,6 +1097,11 @@ namespace PepperX.Core.Database.Postgresql
                     while (await reader.ReadAsync(token).ConfigureAwait(false)) extent.Tags[reader.GetString(0)] = reader.GetString(1);
                 }
             }
+
+            // User metadata and the part layout (S06), which a rewrite of the same bytes carries too.
+            Dictionary<string, Extent> byId = new Dictionary<string, Extent>(StringComparer.Ordinal);
+            byId[extent.Id] = extent;
+            await PostgresqlObjectAttributes.HydrateAsync(Command, byId, true, token).ConfigureAwait(false);
         }
 
         /// <summary>
@@ -1251,11 +1256,15 @@ namespace PepperX.Core.Database.Postgresql
             List<string>? labels = null;
             Dictionary<string, string>? tags = null;
             object? metadataObject = null;
+            ObjectAttributes? attributes = null;
+            string? etag = null;
             if (carryFrom != null && carryFrom.ValueType == ValueTypeEnum.String)
             {
                 contentType = carryFrom.ContentType;
+                Extent carried = carryFrom;
                 if (_StagedById.TryGetValue(carryFrom.Id, out StagedObjectWrite? prior))
                 {
+                    carried = prior.Extent;
                     labels = prior.Extent.Labels;
                     tags = prior.Extent.Tags;
                     metadataObject = prior.MetadataObject;
@@ -1271,12 +1280,28 @@ namespace PepperX.Core.Database.Postgresql
                         metadataObject = header.Object;
                     }
                 }
+
+                // S06: a rewrite of the same bytes under another key (RENAME, MOVE, COPY) keeps the user metadata,
+                // content headers, checksum, part layout, and multipart ETag; an in-place change of the bytes (APPEND,
+                // SETRANGE, INCR, ...) keeps only the user metadata and content headers, as it keeps labels and tags.
+                if (carried.Attributes != null || carried.Etag != null)
+                {
+                    if (SameBytes(carried, value))
+                    {
+                        attributes = ObjectAttributes.CloneOrNull(carried.Attributes);
+                        etag = carried.Etag;
+                    }
+                    else
+                    {
+                        attributes = ObjectAttributes.ForChangedPayload(carried.Attributes);
+                    }
+                }
             }
 
             StagedObjectWrite staged;
             try
             {
-                staged = await Engine.Writes.StageAsync(info, key, value, contentType, labels, tags, metadataObject, expiresUtc, true, token).ConfigureAwait(false);
+                staged = await Engine.Writes.StageAsync(info, key, value, contentType, labels, tags, metadataObject, expiresUtc, true, attributes, etag, token).ConfigureAwait(false);
             }
             catch (ObjectTooLargeException)
             {
@@ -1325,6 +1350,16 @@ namespace PepperX.Core.Database.Postgresql
         #endregion
 
         #region Private-Methods
+
+        /// <summary>
+        /// Whether a value is byte for byte the payload of a string row (its length and SHA-256 match).
+        /// </summary>
+        private static bool SameBytes(Extent row, byte[] value)
+        {
+            if (row.SizeBytes != value.LongLength || String.IsNullOrEmpty(row.Sha256)) return false;
+            string sha = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(value)).ToLowerInvariant();
+            return String.Equals(sha, row.Sha256, StringComparison.OrdinalIgnoreCase);
+        }
 
         /// <summary>
         /// Order one changed row's events before another's (<c>LMOVE</c> notifies the destination's push before the

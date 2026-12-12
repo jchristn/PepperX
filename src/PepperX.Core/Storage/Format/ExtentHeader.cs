@@ -193,6 +193,14 @@ namespace PepperX.Core.Storage.Format
         public string? VersionId { get; set; } = null;
 
         /// <summary>
+        /// The object's user metadata, content headers, checksum, and part layout (S06), so rehydration rebuilds them.
+        /// Null (not written) when the object has none. Additive to the PXE1 header: a file written before it reads as
+        /// null, and a node that predates it ignores the property (unknown JSON properties are skipped).
+        /// </summary>
+        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+        public PepperX.Core.Models.ObjectAttributes? Attributes { get; set; } = null;
+
+        /// <summary>
         /// Format version of the file: set from the file's prefix when read; written as
         /// <see cref="ExtentFormatConstants.StringFormatVersion"/> for strings and
         /// <see cref="ExtentFormatConstants.FormatVersion"/> for structured values.

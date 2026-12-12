@@ -125,6 +125,13 @@ namespace PepperX.Core.Models
         }
 
         /// <summary>
+        /// The part's flexible checksum (base64, in the upload's <see cref="ObjectAttributes.ChecksumAlgorithm"/>), or
+        /// null when the part was uploaded without one (S06; verified and set by S11). Completion carries it into the
+        /// object's <see cref="ObjectAttributes.PartChecksums"/> when every part has one.
+        /// </summary>
+        public string? Checksum { get; set; } = null;
+
+        /// <summary>
         /// UTC time the part was staged.
         /// </summary>
         public DateTime CreatedUtc { get; set; } = DateTime.UtcNow;

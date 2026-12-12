@@ -146,7 +146,8 @@ namespace PepperX.Core.Services
                     ExpiresUtc = extent.ExpiresUtc,
                     VersionId = extent.VersionId,
                     IsLatest = true,
-                    VersionSequence = extent.VersionSequence
+                    VersionSequence = extent.VersionSequence,
+                    Attributes = ObjectAttributes.CloneOrNull(extent.Attributes)
                 });
             }
 

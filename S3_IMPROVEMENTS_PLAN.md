@@ -89,12 +89,12 @@ it. An item that does not touch a surface says so in its Log ("Dashboard: no cha
 | L3 | S3Server: browser-based POST uploads | | Not started |
 | L4 | S3Server: verification sweep for callbacks this plan uses | | Not started |
 | S00 | Shared S3 core in PepperX.Core | | Done |
-| S01 | Conformance baseline and client matrix | | Not started |
+| S01 | Conformance baseline and client matrix | | Blocked (S01.4 needs the maintainer's choice of reference) |
 | S02 | Streaming `GetObject` | L1 | Not started |
 | S03 | Idempotent `DeleteObject` | S01 | Not started |
 | S04 | `ListBuckets` paging and prefix | L2 | Not started |
 | S05 | Current SDK upload modes (trailers, unsigned streaming) | S00 | In progress (boto3 and JS v3 runs wait for S01.3 or S26) |
-| S06 | Per-object storage model: user metadata, content headers, checksums, part layout | | Not started |
+| S06 | Per-object storage model: user metadata, content headers, checksums, part layout | | Done |
 | S07 | The new fields over REST, WebSockets, and MCP | S06 | Not started |
 | S08 | S3 user metadata, content headers, and `response-*` overrides | S06 | Not started |
 | S09 | `Content-MD5` verification | S00 | Not started |
@@ -345,22 +345,107 @@ Log:
 
 ### S01. Conformance baseline and client matrix
 
-Status: Not started · Depends on: none
+Status: Blocked (S01.4 needs the maintainer's choice of reference; S01.1 to S01.3 are done) · Depends on: none
 
-- [ ] S01.1 Add one failing (skipped with a reason) Touchstone case per gap in [Gap traceability](#gap-traceability) to
-      `S3ProtocolSuite.cs` and `ExternalClientSuite.S3.cs`, each named for the item that will turn it on.
-- [ ] S01.2 Pin and add rclone and s3cmd images to `tests/clients.env`, with `tests/RcloneClientTest.sh`/`.bat` and
+- [x] S01.1 Add one ~~failing (skipped with a reason)~~ Touchstone case per gap in [Gap traceability](#gap-traceability) to
+      `S3ProtocolSuite.cs` and `ExternalClientSuite.S3.cs`, each named for the item that will turn it on. (2026-12-12;
+      the cases assert today's behavior and pass, see the Log)
+- [x] S01.2 Pin and add rclone and s3cmd images to `tests/clients.env`, with `tests/RcloneClientTest.sh`/`.bat` and
       `tests/S3cmdClientTest.sh`/`.bat` following the `AwsCliTest` conventions (keys in the environment, exit codes 0,
-      1, 2, 3, the `--other-access-key` Warden mode). They start with today's passing subset.
-- [ ] S01.3 Add boto3 and `@aws-sdk/client-s3` scripts at their current releases with default settings (which send
-      CRC checksums and trailers), so S05 and S10 are tested against what consumers actually run.
+      1, 2, 3, the `--other-access-key` Warden mode). They start with today's passing subset. (2026-12-12)
+- [x] S01.3 Add boto3 and `@aws-sdk/client-s3` scripts at their current releases with default settings (which send
+      CRC checksums and trailers), so S05 and S10 are tested against what consumers actually run. (2026-12-12)
 - [ ] S01.4 [HUMAN] Agree how ambiguous Amazon S3 behavior is confirmed (a maintainer-owned AWS test bucket, or the
       published reference only). Record observed responses in `tests/s3-reference/` as the expected outputs.
 
-Acceptance criteria: the baseline runs in CI, every gap has a named skipped case, and the new client scripts pass on the
-current build for what PepperX already supports.
+Acceptance criteria: the baseline runs in CI, every gap has a named ~~skipped~~ case, and the new client scripts pass on
+the current build for what PepperX already supports.
 
 Log:
+
+- 2026-12-12: S01.1 to S01.3 done; S01.4 waits for the maintainer (nothing was guessed: there is no
+  `tests/s3-reference/` yet).
+  - **Deviation, S01.1.** A skipped case runs nothing, so it cannot notice that a gap is not what the plan assumes (four
+    rows below were not). Each baseline case instead asserts today's behavior and passes, and its display name says
+    which item flips it and what Amazon S3 does. When an item changes the behavior, its case fails, and the item
+    rewrites the case to assert the new behavior (S26.1 then means "no baseline case left asserting a gap"). The one
+    exception is `BaselineS02LargeGetObject`, skipped because it needs a 3 GiB object (S02.6 adds it).
+  - **Touchstone cases.** `src/Test.Shared/Suites/S3BaselineCases.cs`, added to `S3ProtocolSuite` so they run on
+    Durable and Memory: `BaselineS02LargeGetObject` (skipped), `BaselineS03DeleteMissingKey`, `BaselineS04ListBucketsCap`,
+    `BaselineS05UnsignedPayloadTrailer`, `BaselineS05ChunkedTransferEncoding`, `BaselineS08UserMetadata`,
+    `BaselineS08ContentHeaders`, `BaselineS09ContentMd5`, `BaselineS10FlexibleChecksums` (also S11),
+    `BaselineS12ConditionalReads`, `BaselineS13ConditionalWrites`, `BaselineS14PartNumber`, `BaselineS15IgnoredHeaders`
+    (also `x-amz-expected-bucket-owner`), `BaselineS16AclAndOwnership`, `BaselineVersioningProbes` (already done by
+    `S3_VERSIONING_PLAN.md`), `BaselineS17PathStyleOnly`, `BaselineS18Presigned` (also the SigV2 row, D7),
+    `BaselineS19ChunkSignatures`, `BaselineS20PostUpload`, `BaselineS29PostmanWording`. The deferred row has no case.
+    `src/Test.Shared/S3RawSigner.cs` is a small independent signer (SigV4 header and query, signed and unsigned
+    `aws-chunked` bodies with a trailer, SigV2 header and query) so a case can send exactly what a client sends, or a
+    forged chunk; it does not use the Warden signer S00 is moving.
+  - **External clients.** `ExternalClientSuite.S3.cs` gains T-EXT-62 (the AWS CLI at its default checksum settings),
+    T-EXT-63 (the AWS CLI against the S03, S08, S10, S12 to S16 gaps), T-EXT-64 (boto3), T-EXT-65 (JavaScript v3),
+    T-EXT-66 (rclone), and T-EXT-67 (s3cmd), on both targets. `ExternalToolEnum` gains `Rclone` and `S3cmd`;
+    `InteropPackages` installs boto3 and the JavaScript SDK into the temp cache like redis-py and ioredis. All of this
+    runs in the existing CI console-runner step (Docker, Python, and Node are on the runner); nothing is added to
+    `.github/workflows/tests.yaml` (S26.3 owns the stack matrix).
+  - **Pins.** `tests/clients.env`: `RCLONE_IMAGE=rclone/rclone:1.76.1`; `S3CMD_IMAGE` is `d3fk/s3cmd` pinned by digest
+    (s3cmd 2.4.0; no versioned s3cmd image is published); `BOTO3_VERSION=1.44.23`.
+    `tests/aws-sdk-js/package.json` and `package-lock.json` pin `@aws-sdk/client-s3`, `lib-storage`, and
+    `s3-request-presigner` 3.1189.0. `clients-lib.sh`/`.bat` know `RCLONE` and `S3CMD`; `clients.sh`/`.bat` run the two
+    new scripts.
+  - **Scripts.** `tests/boto3/s3_conformance.py` and `tests/aws-sdk-js/s3_conformance.mjs` run at the SDKs' default
+    settings with PASS checks (supported today) and GAP checks (today's behavior, labeled with the item that flips
+    them; a GAP check that stops holding fails with "behavior changed"). rclone and s3cmd mark their baseline steps
+    "(S01 baseline, Sxx flips)". On the machine used here: the AWS CLI 2.38.1 is installed; mc, rclone, s3cmd, and boto3
+    are not, so mc, rclone, and s3cmd ran from their pinned images, boto3 from a uv virtual environment, and the
+    JavaScript SDK from `npm ci`.
+  - **Results** (a Memory node built from this branch on 127.0.0.1:18100 to 18104 with `AllowAnonymous=true`, and one on
+    18110 to 18114 with `AllowAnonymous=false`): boto3 25/25 and JavaScript 22/22 on both nodes; `RcloneClientTest.sh`
+    18/18 and `S3cmdClientTest.sh` 20/20 on both; `tests/clients.sh` against the anonymous node passes AwsCliTest,
+    MinioClientTest, RcloneClientTest, S3cmdClientTest, RestClientTest, and WebsocketClientTest (RedisClientTest's TTL
+    step, 99 for 100, and McpClientTest's tool count, 33 for 29, fail the same way without this change). Touchstone:
+    see the next entry. The `--other-access-key` Warden mode of the new scripts is written but was not run: no Warden
+    tenant credentials were provisioned in this session (S21 runs the through-Warden versions). The `.bat` scripts
+    follow `AwsCliTest.bat` step for step but were not run (no Windows host).
+  - **Baseline findings: where today's behavior differs from the gap table.**
+    1. `STREAMING-UNSIGNED-PAYLOAD-TRAILER` with `AllowAnonymous=false` is not "may be misread": it is refused with
+       `403 SignatureDoesNotMatch`. `aws s3 cp` at the AWS CLI's defaults therefore fails against an authenticated
+       node (`aws s3api put-object` works, because it signs the payload and sends the CRC64NVME in a header). On an
+       anonymous node the same request stores the right bytes. (S05)
+    2. **Not in the gap table:** a request body sent with HTTP `Transfer-Encoding: chunked` is not decoded. The node
+       never answers (the client times out), and when the client gives up the object is stored with the chunk framing
+       as its bytes. `AwsChunkedStream` peels the HTTP chunk layer instead of the `aws-chunked` one. The AWS SDK for
+       JavaScript v3 sends a stream `Body` this way (`aws-chunked` with a CRC32 trailer inside HTTP chunking), so on an
+       anonymous node it silently stores `3\r\nabc\r\n0\r\nx-amz-checksum-crc32:...` instead of `abc`, and an
+       authenticated node drops the connection. Proposed: add to S05 (it probably needs an S3Server change, an L4
+       finding), with `BaselineS05ChunkedTransferEncoding` and the JavaScript script's S05 check as its cases.
+    3. Presigned URLs on an authenticated node: only Signature Version 4 ones are refused (`403 AccessDenied`).
+       Signature Version 2 query presigning is already verified and accepted (a wrong signature is `403`), so S18.2 is
+       already true. boto3's `generate_presigned_url` against a custom endpoint makes SigV2 URLs by default, so boto3
+       presigned links already work; the AWS CLI's `s3 presign` and the JavaScript presigner make SigV4 and are refused.
+    4. The S29 row is out of date: `postman/PepperX.postman_collection.json` already says a node "verifies each
+       signature" with `S3.AllowAnonymous` false; nothing says "accepted rather than verified".
+    5. Versioning probes work, as `S3_VERSIONING_PLAN.md` says: a never-versioned bucket answers `GetBucketVersioning`
+       with an empty configuration and lists objects as version `null`. Only the ACL and ownership halves of S16
+       remain (`?acl` and `?ownershipControls` are `501`).
+  - **Smaller observations** for the items that pick them up: a malformed `Content-MD5` is accepted, not only a wrong
+    one (S09); `ListBuckets` ignores `prefix` as well as `max-buckets` (S04); `partNumber` on `GetObject` answers `200`
+    with the whole object, even `partNumber=2` of a single-part object (S14); SSE-C headers are accepted on `GetObject`
+    too, and `CreateBucket` accepts `x-amz-bucket-object-lock-enabled: true` and `x-amz-acl: public-read-write` (S15,
+    S16); a virtual-hosted request is not refused but read path-style, so `GET /key` with `Host: bucket.domain` is
+    `404 NoSuchBucket` naming the key and `GET /` is `ListBuckets` (S17); a browser form `POST` is
+    `400 InvalidRequest`, not `501` (S20); boto3 1.44 and the JavaScript SDK over plain HTTP sign each payload and send
+    the checksum in a header, so their multipart uploaders work on an authenticated node, and trailers only appear
+    with a stream body or over HTTPS, so S05.4 needs the HTTPS (Warden) leg to exercise boto3's trailers;
+    `rclone deletefile` of a missing object fails in rclone itself (it looks the object up first), whatever
+    `DeleteObject` returns, so S03.4 should use `rclone delete` or the API for its "twice in a row" check; `s3cmd info`
+    on a bucket already tolerates the `501` ACL and versioning answers (prints `none`).
+  - Node, Warden, REST, storage, dashboards, SDKs, analytics, docs, Postman: no change (test-only item). CHANGELOG: no
+    entry, since nothing a consumer sees changed.
+- 2026-12-12: Touchstone, `--suite S3Protocol,S3ProtocolMemory,S3Multipart,S3MultipartMemory,S3Versioning,
+  S3VersioningMemory,ExternalClient,ExternalClientMemory`: 280 cases, 277 passed, 2 skipped (`BaselineS02LargeGetObject`
+  on each target), 1 failed: T-EXT-28 (Durable, `redis-cli --pipe` of 10,000 SETs timed out in Docker), a RESP case
+  this item does not touch; its Memory run passed. Every S01 case passed on both targets. The solution builds with 0
+  warnings other than the existing NU1903.
 
 ## Phase 1: Correct behavior for the operations PepperX already has
 
@@ -504,9 +589,9 @@ Log:
   unknown mode; broken trailer; a refused overwrite changes nothing; AWSSDK.S3 at defaults) and
   `UploadModesAuthenticated` (`S3.AllowAnonymous` false: a hand-signed `STREAMING-UNSIGNED-PAYLOAD-TRAILER`
   PutObject and UploadPart, wrong secret, unknown key, a signed header changed after signing, a signed wrong decoded
-  length, unsigned; AWSSDK.S3 at defaults). `ExternalClient` (Durable and Memory) gains T-EXT-62 (the AWS CLI at its
+  length, unsigned; AWSSDK.S3 at defaults). `ExternalClient` (Durable and Memory) gains T-EXT-68 (the AWS CLI at its
   default checksum settings: `s3 cp` single and multipart, `put-object`, against a node with `AllowAnonymous` true and
-  one with false) and T-EXT-63 (AWSSDK.S3 at defaults). `WardenS3EndToEnd` gains `UploadModes`: Warden's S3 listener
+  one with false) and T-EXT-69 (AWSSDK.S3 at defaults). `WardenS3EndToEnd` gains `UploadModes`: Warden's S3 listener
   over TLS, AWSSDK.S3 at defaults and with `DisablePayloadSigning` (asserts `STREAMING-UNSIGNED-PAYLOAD-TRAILER` was
   sent), each streaming mode hand-signed over TLS, a wrong decoded length (`400 IncompleteBody` from the node), and
   SigV4a (`400`); the node behind Warden runs Memory mode, as every Warden end-to-end case does (Durable is covered by
@@ -523,7 +608,7 @@ Log:
 
 ### S06. Per-object storage model
 
-Status: Not started · Depends on: none · Decisions: D2, D9
+Status: Done · Depends on: none · Decisions: D2, D9
 
 New fields on an object (strings only, D9):
 
@@ -534,24 +619,77 @@ New fields on an object (strings only, D9):
 | `ChecksumAlgorithm`, `ChecksumValue`, `ChecksumType` | enum, string, enum (`FullObject`, `Composite`) | S10, S11 |
 | `PartSizes`, `PartChecksums` | lists | a completed multipart upload (S11, S14) |
 
-- [ ] S06.1 `ObjectMetadata`, `ExtentHeader` (optional JSON properties; confirm an older node reading a newer header
+- [x] S06.1 `ObjectMetadata`, `ExtentHeader` (optional JSON properties; confirm an older node reading a newer header
       ignores them and record it in the Log), `BackupObjectRecord`, and the multipart upload model gain the fields.
-- [ ] S06.2 Postgres migration 8 in `PostgresqlMigrations.cs`: columns on `extents` for the scalar fields, a child table
+      (claude, 2026-12-12)
+- [x] S06.2 Postgres ~~migration 8~~ migration 9 in `PostgresqlMigrations.cs`: columns on `extents` for the scalar fields, a child table
       `extent_user_metadata (extent_id, container_id, meta_key, meta_value)` like `extent_tags`, a child table
       `extent_parts (extent_id, part_number, size_bytes, checksum)`, and the matching columns on the multipart tables.
-- [ ] S06.3 Memory driver: the same fields, counted in `Storage.Memory.MaxMemoryBytes`.
-- [ ] S06.4 Write paths keep the fields: `ObjectWriteService` (including metadata-only updates and tag updates), copy
+      (claude, 2026-12-12)
+- [x] S06.3 Memory driver: the same fields, counted in `Storage.Memory.MaxMemoryBytes`. (claude, 2026-12-12)
+- [x] S06.4 Write paths keep the fields: `ObjectWriteService` (including metadata-only updates and tag updates), copy
       (S3 `CopyObject`, RESP `COPY`, REST copy), multipart completion, rename (`RENAME`, which must carry them), backups
-      and restore, `rehydrate` from extent headers, cache entries.
-- [ ] S06.5 Limits: user metadata is at most 2 KB (sum of UTF-8 key and value bytes, as Amazon S3 counts it), exposed as
-      `Storage.MaxUserMetadataBytes` (default 2048, maximum 8192).
-- [ ] S06.6 Tests: round trip through every path in S06.4 in both modes; rehydrate rebuilds the fields; restore of a
-      backup taken before migration 8 gives empty fields.
+      and restore, `rehydrate` from extent headers, cache entries. (claude, 2026-12-12)
+- [x] S06.5 Limits: user metadata is at most 2 KB (sum of UTF-8 key and value bytes, as Amazon S3 counts it), exposed as
+      `Storage.MaxUserMetadataBytes` (default 2048, maximum 8192). (claude, 2026-12-12)
+- [x] S06.6 Tests: round trip through every path in S06.4 in both modes; rehydrate rebuilds the fields; restore of a
+      backup taken before ~~migration 8~~ migration 9 gives empty fields. (claude, 2026-12-12)
 
 Acceptance criteria: the fields survive write, copy, rename, backup and restore, rehydrate, and node restart, in both
 modes, and an object written before the migration reads with empty fields.
 
 Log:
+
+- 2026-12-12 (claude): ~~migration 8~~ is migration 9 ("Object attributes"). Migration 8 is object versioning and
+  shipped in 0.3.0, so it is not edited. It adds the eight scalar columns to `extents`, the child tables
+  `extent_user_metadata` and `extent_parts` (both cascade with the extent row), the scalar columns and a child table
+  `multipart_upload_user_metadata` for multipart uploads (a child table, not jsonb, per the no-catch-all-JSON
+  convention), and `multipart_parts.checksum`. It is additive: a row written before it reads with empty fields.
+- The fields live in one `ObjectAttributes` class (`PepperX.Core.Models`), held by `Extent.Attributes`,
+  `ExtentHeader.Attributes`, `BackupObjectRecord.Attributes`, `MultipartUpload.Attributes`, and
+  `ObjectMetadata.Attributes`. Null means none, so an object without them costs one reference in Memory mode.
+  `ObjectMetadata` also exposes them as flat JSON properties (`UserMetadata`, `ContentDisposition`, ...,
+  `ChecksumAlgorithm`, `ChecksumValue`, `ChecksumType`, `PartCount`), each omitted when unset; the part lists are not
+  in its JSON. `MultipartPart.Checksum` holds a part's checksum for S11.
+- Older nodes: `ExtentHeader` and `BackupObjectRecord` are read with the default serializer, which skips unknown
+  properties. Confirmed by `ObjectAttributes/HeaderJson` (a header with an unknown property reads; a header or backup
+  record without `Attributes` reads as none). A 0.3.0 node reading a 0.4.0 extent file therefore ignores the fields.
+- Validation (`ObjectAttributesRules.Normalize`, called by `ObjectWriteService.WriteAsync` before the body is read):
+  user metadata names are lowercased and must be HTTP token characters, two names that differ only by case are
+  refused, the `pepperx-` prefix is reserved (D5), values may not hold control characters other than tab, an empty
+  content header is unset, content headers are at most 8 KB each, a checksum value needs an algorithm (the type
+  defaults to `FullObject`), `Composite` needs a part layout, at most 10,000 parts, and a part layout must sum to the
+  object's size. Too much user metadata throws `UserMetadataTooLargeException` (an `ObjectTooLargeException`), which
+  S08 maps to `400 MetadataTooLarge`; the rest throw `ArgumentException`.
+- Copy rules: engine `RENAME`, `MOVE`, and `COPY` rewrite the same bytes, so they keep every field and a multipart
+  ETag. An in-place change of the bytes (`APPEND`, `SETRANGE`, `INCR`, ...) keeps user metadata and content headers,
+  as labels and tags are kept, and drops the checksum, the part layout, and the multipart ETag
+  (`ObjectAttributes.ForChangedPayload`). S3 `CopyObject` and a version restore write a single-part object (S14.5):
+  user metadata, content headers, and a `FullObject` checksum carry; the part layout and a `Composite` checksum do not
+  (`ForSinglePartCopy`). `CopyObject` with `REPLACE` keeps only a `FullObject` checksum (`ForMetadataReplace`); S08
+  adds the request's own fields. There is no REST copy endpoint other than version restore. Metadata-only and tag
+  updates (current or noncurrent), version promotion, and the cache keep the fields untouched.
+- Follow-up (Memory mode, matches labels and tags today): the Memory engine swaps a string in place when the entry
+  was engine-written and the container is unversioned, for `SET` as well as `APPEND`, so user metadata and content
+  headers stay (as labels and tags do); in a versioned Memory container the write makes a new entry and they are
+  dropped, as labels and tags are. Durable mode carries them on in-place changes (`APPEND`, `INCR`, ...) in both cases and
+  starts a `SET` with none. Only an object copied
+  or renamed by the engine from an S3 object can hit this, since only S3 sets the fields.
+- Each version keeps its own fields (they live on the extent row and in its file header), so noncurrent versions,
+  version reads, promotion, backups with `IncludeVersions`, and rehydrate all carry them.
+- Multipart: `InitiateAsync` takes the user metadata, content headers, and the checksum algorithm and type (no value,
+  no parts). `CompleteAsync` stores them on the object with `PartSizes`, and `PartChecksums` when every part has one.
+  The object's checksum value is left to S11.
+- Listings (`EnumerateAsync`) return user metadata and content headers but not the part layout; single-object reads,
+  version reads, and backups load the layout. Leased reads (cluster mode) take the fields from the extent file header.
+- Memory accounting: `ObjectAttributes.AccountedBytes` is added to an entry's base bytes. An in-place change that drops
+  the checksum keeps that small charge until the entry is replaced (noted in `MemoryEngineCore.SwapValue`).
+- Settings: `Storage.MaxUserMetadataBytes` (`PEPPERX_MAX_USER_METADATA_BYTES`), added to the docker and bench config
+  files and `docs/OPERATIONS.md`.
+- Tests: `ObjectAttributesSuite` (`ObjectAttributes`, `ObjectAttributesMemory`).
+- Product checklist: the storage model only; the protocol surfaces are S07 and S08. Dashboard: no change. SDKs: no
+  change. Warden: no change. Postman: no change. S3 surface: `CopyObject` carries the source's fields (there is no
+  way to set them over S3 until S08).
 
 ### S07. The new fields over REST, WebSockets, and MCP
 

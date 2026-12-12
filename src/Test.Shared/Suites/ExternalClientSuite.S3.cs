@@ -183,7 +183,7 @@ namespace Test.Shared.Suites
                 await AwsDropAsync(c, bucket);
             });
 
-            add("T-EXT-62", "aws: at its default checksum settings, s3 cp (STREAMING-UNSIGNED-PAYLOAD-TRAILER, single and multipart) and put-object store byte-identical objects, with S3.AllowAnonymous true and false", aws, async c =>
+            add("T-EXT-68", "aws: at its default checksum settings, s3 cp (STREAMING-UNSIGNED-PAYLOAD-TRAILER, single and multipart) and put-object store byte-identical objects, with S3.AllowAnonymous true and false", aws, async c =>
             {
                 await AwsDefaultModesAsync(c, c.S3Port).ConfigureAwait(false);
                 await using (RestTestServer strict = await RestTestServer.StartAsync(c.Target, true, false, false, false, s =>
@@ -197,7 +197,7 @@ namespace Test.Shared.Suites
                 }
             });
 
-            add("T-EXT-63", "AWSSDK.S3: at its default checksum settings, PutObject and UploadPart (STREAMING-AWS4-HMAC-SHA256-PAYLOAD-TRAILER) store byte-identical objects", Tools(), async c =>
+            add("T-EXT-69", "AWSSDK.S3: at its default checksum settings, PutObject and UploadPart (STREAMING-AWS4-HMAC-SHA256-PAYLOAD-TRAILER) store byte-identical objects", Tools(), async c =>
             {
                 using (Amazon.S3.AmazonS3Client s3 = S3UploadModeCases.DefaultClient(c.Server.S3ServiceUrl!, ExternalClientServer.AccessKey, ExternalClientServer.SecretKey))
                 {
@@ -238,6 +238,14 @@ namespace Test.Shared.Suites
         private static Task<ExternalRunResult> AwsAsync(Ctx c, params string[] args)
         {
             return AwsAtAsync(c, c.S3Port, "when_required", args);
+        }
+
+        // With checksumDefaults false the CLI sends checksums only when an operation requires one (how the T-EXT cases
+        // have always run it); with true it runs at its own defaults, which add a CRC64NVME checksum to every upload
+        // (S3_IMPROVEMENTS_PLAN.md S01, S05, S10).
+        private static Task<ExternalRunResult> AwsRunAsync(Ctx c, bool checksumDefaults, string[] args)
+        {
+            return AwsAtAsync(c, c.S3Port, checksumDefaults ? "when_supported" : "when_required", args);
         }
 
         /// <summary>
@@ -452,6 +460,210 @@ namespace Test.Shared.Suites
                 lines.Add(Json(line, "a JSON line"));
             }
             return lines;
+        }
+
+        #endregion
+
+        #region S3-Conformance-Baseline
+
+        // S3_IMPROVEMENTS_PLAN.md S01: the client matrix at today's behavior. A check named for an item (S03, S08, ...)
+        // asserts what the node does today for that item's gap; the item flips it to the Amazon S3 behavior.
+        private static void AddS3BaselineCases(Action<string, string, ExternalToolEnum[], Func<Ctx, Task>> add)
+        {
+            ExternalToolEnum[] aws = Tools(ExternalToolEnum.Aws);
+
+            add("T-EXT-62", "aws at its default checksum settings (CRC64NVME): put-object, s3 cp of 20 MiB up and down, byte for byte", aws, async c =>
+            {
+                string bucket = await AwsBucketAsync(c);
+                byte[] small = Encoding.ASCII.GetBytes("default checksums\n");
+                byte[] big = Pattern(20 * 1024 * 1024, 62);
+                c.WriteFile("small.txt", small);
+                c.WriteFile("big.bin", big);
+                Ok(await AwsRunAsync(c, true, new string[] { "s3api", "put-object", "--bucket", bucket, "--key", "small.txt", "--body", "small.txt" }), "put-object at defaults");
+                Ok(await AwsRunAsync(c, true, new string[] { "s3api", "get-object", "--bucket", bucket, "--key", "small.txt", "small.out" }), "get-object at defaults");
+                SameBytes(small, c.ReadFile("small.out"), "put-object round trip");
+                Ok(await AwsRunAsync(c, true, new string[] { "s3", "cp", "big.bin", "s3://" + bucket + "/big.bin" }), "s3 cp up at defaults");
+                Ok(await AwsRunAsync(c, true, new string[] { "s3", "cp", "s3://" + bucket + "/big.bin", "big.out" }), "s3 cp down at defaults");
+                SameBytes(big, c.ReadFile("big.out"), "s3 cp round trip");
+                await AwsDropAsync(c, bucket);
+            });
+
+            add("T-EXT-63", "aws: today's answers for the S3_IMPROVEMENTS_PLAN.md gaps (S03, S08, S10, S12, S13, S14, S15, S16)", aws, async c =>
+            {
+                string bucket = await AwsBucketAsync(c);
+                c.WriteFile("x.txt", Encoding.ASCII.GetBytes("x"));
+
+                // S03: deleting a missing key is 404 NoSuchKey.
+                ExternalRunResult missing = await AwsAsync(c, "s3api", "delete-object", "--bucket", bucket, "--key", "missing");
+                Check.True(missing.ExitCode != 0 && missing.Error.Contains("NoSuchKey", StringComparison.Ordinal), "S03: delete-object of a missing key is NoSuchKey: " + missing.Describe());
+
+                // S12 and S13: conditions are ignored.
+                string etag = Str(Json((await AwsOkAsync(c, "s3api", "put-object", "--bucket", bucket, "--key", "k", "--body", "x.txt")).Output, "put-object"), "ETag");
+                Ok(await AwsAsync(c, "s3api", "get-object", "--bucket", bucket, "--key", "k", "--if-none-match", etag, "k.out"), "S12: get-object with a matching --if-none-match succeeds");
+                Ok(await AwsAsync(c, "s3api", "put-object", "--bucket", bucket, "--key", "k", "--body", "x.txt", "--if-none-match", "*"), "S13: put-object --if-none-match * over an existing key succeeds");
+
+                // S08: user metadata is dropped.
+                Ok(await AwsAsync(c, "s3api", "put-object", "--bucket", bucket, "--key", "m", "--body", "x.txt", "--metadata", "color=blue", "--content-disposition", "attachment"), "S08: put-object with metadata");
+                JsonElement head = Json((await AwsOkAsync(c, "s3api", "head-object", "--bucket", bucket, "--key", "m")).Output, "head-object");
+                Same("{\"pepperx-value-type\":\"String\"}", Compact(head.GetProperty("Metadata").GetRawText()), "S08: only the value type metadata");
+                Check.False(head.TryGetProperty("ContentDisposition", out JsonElement _), "S08: no ContentDisposition");
+
+                // S10: a wrong checksum is accepted and nothing is returned.
+                Ok(await AwsAsync(c, "s3api", "put-object", "--bucket", bucket, "--key", "ck", "--body", "x.txt", "--checksum-crc32", "AAAAAA=="), "S10: put-object with a wrong --checksum-crc32 succeeds");
+                JsonElement checksummed = Json((await AwsOkAsync(c, "s3api", "head-object", "--bucket", bucket, "--key", "ck", "--checksum-mode", "ENABLED")).Output, "head-object --checksum-mode");
+                Check.False(checksummed.TryGetProperty("ChecksumCRC32", out JsonElement _), "S10: no ChecksumCRC32");
+
+                // S15: encryption and storage class are accepted and ignored.
+                Ok(await AwsAsync(c, "s3api", "put-object", "--bucket", bucket, "--key", "sse", "--body", "x.txt", "--server-side-encryption", "aws:kms", "--storage-class", "GLACIER"), "S15: put-object with aws:kms and GLACIER succeeds");
+                Same("STANDARD", Str(Json((await AwsOkAsync(c, "s3api", "head-object", "--bucket", bucket, "--key", "sse")).Output, "head-object"), "StorageClass"), "S15: reported as STANDARD");
+
+                // S16: ACL reads are 501.
+                ExternalRunResult acl = await AwsAsync(c, "s3api", "get-bucket-acl", "--bucket", bucket);
+                Check.True(acl.ExitCode != 0 && acl.Error.Contains("NotImplemented", StringComparison.Ordinal), "S16: get-bucket-acl is NotImplemented: " + acl.Describe());
+
+                // S14: part-number reads return the whole object and no PartsCount.
+                JsonElement part = Json((await AwsOkAsync(c, "s3api", "head-object", "--bucket", bucket, "--key", "k", "--part-number", "1")).Output, "head-object --part-number");
+                Check.False(part.TryGetProperty("PartsCount", out JsonElement _), "S14: no PartsCount");
+
+                await AwsDropAsync(c, bucket);
+            });
+
+            add("T-EXT-64", "boto3: tests/boto3/s3_conformance.py at boto3's default settings", Tools(ExternalToolEnum.Python), async c =>
+            {
+                ExternalTool python = await InteropPackages.Boto3Async(c.Token);
+                string script = ClientPins.RepositoryPath("tests", "boto3", "s3_conformance.py") ?? throw new InvalidOperationException("tests/boto3/s3_conformance.py not found");
+                ExternalRunRequest request = new ExternalRunRequest("-I", script, "--endpoint", "http://127.0.0.1:" + c.S3Port, "--work", c.Work);
+                request.Environment["PEPPERX_S3_ACCESS_KEY"] = ExternalClientServer.AccessKey;
+                request.Environment["PEPPERX_S3_SECRET_KEY"] = ExternalClientServer.SecretKey;
+                request.Timeout = TimeSpan.FromMinutes(5);
+                ExternalRunResult result = await python.RunAsync(request, c.Token);
+                Ok(result, "s3_conformance.py");
+                Check.True(LastLine(result.Output).EndsWith(" passed, 0 failed", StringComparison.Ordinal), "s3_conformance.py summary: " + result.Output);
+            });
+
+            add("T-EXT-65", "AWS SDK for JavaScript v3: tests/aws-sdk-js/s3_conformance.mjs at the SDK's default settings", Tools(ExternalToolEnum.Node, ExternalToolEnum.Npm), async c =>
+            {
+                string dir = await InteropPackages.AwsSdkJsAsync(c.Token);
+                ExternalRunRequest request = new ExternalRunRequest(Path.Combine(dir, "s3_conformance.mjs"), "--endpoint", "http://127.0.0.1:" + c.S3Port);
+                request.WorkDirectory = dir;
+                request.Environment["PEPPERX_S3_ACCESS_KEY"] = ExternalClientServer.AccessKey;
+                request.Environment["PEPPERX_S3_SECRET_KEY"] = ExternalClientServer.SecretKey;
+                request.Timeout = TimeSpan.FromMinutes(5);
+                ExternalRunResult result = await Tool(ExternalToolEnum.Node).RunAsync(request, c.Token);
+                Ok(result, "s3_conformance.mjs");
+                Check.True(LastLine(result.Output).EndsWith(" passed, 0 failed", StringComparison.Ordinal), "s3_conformance.mjs summary: " + result.Output);
+            });
+
+            add("T-EXT-66", "rclone: mkdir, copyto, cat, copy, check, sync back, deletefile, purge; today it does not keep a file's mtime (S08)", Tools(ExternalToolEnum.Rclone), async c =>
+            {
+                string bucket = c.Unique("rclone");
+                byte[] big = Pattern(20 * 1024 * 1024, 66);
+                c.WriteFile("a.txt", Encoding.ASCII.GetBytes("hello rclone\n"));
+                c.WriteFile("dir/one.txt", Encoding.ASCII.GetBytes("one\n"));
+                c.WriteFile("dir/sub/two.txt", Encoding.ASCII.GetBytes("two\n"));
+                c.WriteFile("big.bin", big);
+                File.SetLastWriteTimeUtc(Path.Combine(c.Work, "a.txt"), new DateTime(2001, 2, 3, 4, 5, 6, DateTimeKind.Utc));
+
+                Ok(await RcloneAsync(c, "mkdir", "px:" + bucket), "rclone mkdir");
+                Ok(await RcloneAsync(c, "copyto", "a.txt", "px:" + bucket + "/a.txt"), "rclone copyto");
+                Same("hello rclone\n", (await RcloneOkAsync(c, "cat", "px:" + bucket + "/a.txt")).Output, "rclone cat");
+                Ok(await RcloneAsync(c, "copy", "dir", "px:" + bucket + "/dir"), "rclone copy");
+                Ok(await RcloneAsync(c, "copyto", "big.bin", "px:" + bucket + "/big.bin"), "rclone copyto of 20 MiB (multipart)");
+                Ok(await RcloneAsync(c, "check", "dir", "px:" + bucket + "/dir"), "rclone check");
+                Ok(await RcloneAsync(c, "sync", "px:" + bucket + "/dir", "back"), "rclone sync back");
+                Same("two\n", Encoding.ASCII.GetString(c.ReadFile("back/sub/two.txt")), "rclone sync back bytes");
+                Ok(await RcloneAsync(c, "copyto", "px:" + bucket + "/big.bin", "big.out"), "rclone copyto down");
+                SameBytes(big, c.ReadFile("big.out"), "rclone 20 MiB round trip");
+
+                // S08: rclone keeps mtime in x-amz-meta-mtime, which the node drops, so the remote reports Last-Modified.
+                List<JsonElement> listed = Json((await RcloneOkAsync(c, "lsjson", "px:" + bucket + "/a.txt")).Output, "lsjson").EnumerateArray().ToList();
+                Check.Equal(1, listed.Count, "one entry");
+                Check.False(Str(listed[0], "ModTime").StartsWith("2001-02-03", StringComparison.Ordinal), "S08: the 2001 mtime is not kept: " + Str(listed[0], "ModTime"));
+
+                Ok(await RcloneAsync(c, "deletefile", "px:" + bucket + "/a.txt"), "rclone deletefile");
+                Ok(await RcloneAsync(c, "purge", "px:" + bucket), "rclone purge");
+            });
+
+            add("T-EXT-67", "s3cmd: mb, put, get, info, sync, ls, cp, del, rb; today del of a missing key is NoSuchKey (S03) and setacl is NotImplemented (S16)", Tools(ExternalToolEnum.S3cmd), async c =>
+            {
+                string bucket = c.Unique("s3cmd");
+                byte[] big = Pattern(20 * 1024 * 1024, 67);
+                c.WriteFile("a.txt", Encoding.ASCII.GetBytes("hello s3cmd\n"));
+                c.WriteFile("dir/one.txt", Encoding.ASCII.GetBytes("one\n"));
+                c.WriteFile("big.bin", big);
+
+                Ok(await S3cmdAsync(c, "mb", "s3://" + bucket), "s3cmd mb");
+                Ok(await S3cmdAsync(c, "put", "a.txt", "s3://" + bucket + "/a.txt"), "s3cmd put");
+                Ok(await S3cmdAsync(c, "get", "--force", "s3://" + bucket + "/a.txt", "a.out"), "s3cmd get");
+                Same("hello s3cmd\n", Encoding.ASCII.GetString(c.ReadFile("a.out")), "s3cmd get bytes");
+                Ok(await S3cmdAsync(c, "put", "big.bin", "s3://" + bucket + "/big.bin"), "s3cmd put of 20 MiB (multipart)");
+                Ok(await S3cmdAsync(c, "get", "--force", "s3://" + bucket + "/big.bin", "big.out"), "s3cmd get of 20 MiB");
+                SameBytes(big, c.ReadFile("big.out"), "s3cmd 20 MiB round trip");
+                Ok(await S3cmdAsync(c, "sync", "dir/", "s3://" + bucket + "/dir/"), "s3cmd sync");
+                Ok(await S3cmdAsync(c, "cp", "s3://" + bucket + "/a.txt", "s3://" + bucket + "/c.txt"), "s3cmd cp");
+                string listing = (await S3cmdOkAsync(c, "ls", "-r", "s3://" + bucket)).Output;
+                foreach (string key in new string[] { "a.txt", "big.bin", "c.txt", "dir/one.txt" }) Check.True(listing.Contains("s3://" + bucket + "/" + key, StringComparison.Ordinal), "s3cmd ls lists " + key);
+
+                // S08: s3cmd keeps file attributes in x-amz-meta-s3cmd-attrs, which the node drops.
+                string info = (await S3cmdOkAsync(c, "info", "s3://" + bucket + "/a.txt")).Output;
+                Check.True(info.Contains("MD5 sum:", StringComparison.Ordinal) && !info.Contains("s3cmd-attrs", StringComparison.Ordinal), "S08: s3cmd info has no s3cmd-attrs: " + info);
+                Ok(await S3cmdAsync(c, "info", "s3://" + bucket), "s3cmd info of the bucket");
+
+                // S16 and S03.
+                ExternalRunResult setacl = await S3cmdAsync(c, "setacl", "--acl-public", "s3://" + bucket + "/a.txt");
+                Check.True(setacl.ExitCode != 0 && (setacl.Output + setacl.Error).Contains("NotImplemented", StringComparison.Ordinal), "S16: setacl is NotImplemented: " + setacl.Describe());
+                Ok(await S3cmdAsync(c, "del", "s3://" + bucket + "/a.txt"), "s3cmd del");
+                ExternalRunResult again = await S3cmdAsync(c, "del", "s3://" + bucket + "/a.txt");
+                Check.True(again.ExitCode != 0 && (again.Output + again.Error).Contains("NoSuchKey", StringComparison.Ordinal), "S03: a second del is NoSuchKey: " + again.Describe());
+
+                Ok(await S3cmdAsync(c, "rb", "--recursive", "--force", "s3://" + bucket), "s3cmd rb");
+            });
+        }
+
+        private static async Task<ExternalRunResult> RcloneAsync(Ctx c, params string[] args)
+        {
+            ExternalTool rclone = Tool(ExternalToolEnum.Rclone);
+            ExternalRunRequest request = new ExternalRunRequest(args);
+            request.WorkDirectory = c.Work;
+            request.Timeout = TimeSpan.FromMinutes(3);
+            // The remote lives in the environment, keys included, so they are on no command line.
+            request.Environment["RCLONE_CONFIG"] = rclone.Mode == ExternalToolModeEnum.Docker ? "/work/rclone-none.conf" : Path.Combine(c.Work, "rclone-none.conf");
+            request.Environment["RCLONE_CONFIG_PX_TYPE"] = "s3";
+            request.Environment["RCLONE_CONFIG_PX_PROVIDER"] = "Other";
+            request.Environment["RCLONE_CONFIG_PX_ACCESS_KEY_ID"] = ExternalClientServer.AccessKey;
+            request.Environment["RCLONE_CONFIG_PX_SECRET_ACCESS_KEY"] = ExternalClientServer.SecretKey;
+            request.Environment["RCLONE_CONFIG_PX_ENDPOINT"] = "http://" + rclone.ServerHost + ":" + c.S3Port;
+            request.Environment["RCLONE_CONFIG_PX_REGION"] = "us-west-1";
+            request.Environment["RCLONE_CONFIG_PX_FORCE_PATH_STYLE"] = "true";
+            return await rclone.RunAsync(request, c.Token).ConfigureAwait(false);
+        }
+
+        private static async Task<ExternalRunResult> RcloneOkAsync(Ctx c, params string[] args)
+        {
+            ExternalRunResult result = await RcloneAsync(c, args).ConfigureAwait(false);
+            Ok(result, "rclone " + String.Join(" ", args));
+            return result;
+        }
+
+        private static async Task<ExternalRunResult> S3cmdAsync(Ctx c, params string[] args)
+        {
+            ExternalTool s3cmd = Tool(ExternalToolEnum.S3cmd);
+            string host = s3cmd.ServerHost + ":" + c.S3Port;
+            ExternalRunRequest request = new ExternalRunRequest("--config=" + (s3cmd.Mode == ExternalToolModeEnum.Local && OperatingSystem.IsWindows() ? "NUL" : "/dev/null"), "--host=" + host, "--host-bucket=" + host, "--no-ssl", "--region=us-west-1");
+            request.Arguments.AddRange(args);
+            request.WorkDirectory = c.Work;
+            request.Timeout = TimeSpan.FromMinutes(3);
+            // s3cmd reads the keys from the environment when its configuration has none.
+            request.Environment["AWS_ACCESS_KEY_ID"] = ExternalClientServer.AccessKey;
+            request.Environment["AWS_SECRET_ACCESS_KEY"] = ExternalClientServer.SecretKey;
+            return await s3cmd.RunAsync(request, c.Token).ConfigureAwait(false);
+        }
+
+        private static async Task<ExternalRunResult> S3cmdOkAsync(Ctx c, params string[] args)
+        {
+            ExternalRunResult result = await S3cmdAsync(c, args).ConfigureAwait(false);
+            Ok(result, "s3cmd " + String.Join(" ", args));
+            return result;
         }
 
         #endregion

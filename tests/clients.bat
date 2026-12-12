@@ -23,11 +23,11 @@ setlocal enabledelayedexpansion
 ::                          MinIO script fails its argument check)
 ::   --help                 Show this help.
 ::
-:: Scripts: AwsCliTest, MinioClientTest, RedisClientTest, RestClientTest,
-:: McpClientTest, WebsocketClientTest. Each tool comes from
-:: PEPPERX_CLIENT_<TOOL>, the PATH, or its pinned image in tests\clients.env; a
-:: script whose tool is unavailable is reported as SKIP with the reason. Exits 0
-:: when nothing failed, 1 otherwise, 2 on bad arguments.
+:: Scripts: AwsCliTest, MinioClientTest, RcloneClientTest, S3cmdClientTest,
+:: RedisClientTest, RestClientTest, McpClientTest, WebsocketClientTest. Each
+:: tool comes from PEPPERX_CLIENT_<TOOL>, the PATH, or its pinned image in
+:: tests\clients.env; a script whose tool is unavailable is reported as SKIP with
+:: the reason. Exits 0 when nothing failed, 1 otherwise, 2 on bad arguments.
 ::============================================================================
 
 set "HERE=%~dp0"
@@ -82,6 +82,8 @@ echo PepperX real-client tests: REST %BASE_URL%, S3 %S3_URL%, WS %WS_URL%, MCP %
 
 call :run AwsCliTest          --endpoint "%S3_URL%"
 call :run MinioClientTest     --endpoint "%S3_URL%"
+call :run RcloneClientTest    --endpoint "%S3_URL%"
+call :run S3cmdClientTest     --endpoint "%S3_URL%"
 call :run RedisClientTest     --host %HOST% --port %RESP_PORT% --db %RESP_DB%
 call :run RestClientTest      --endpoint "%BASE_URL%"
 call :run McpClientTest       --endpoint "%MCP_URL%"

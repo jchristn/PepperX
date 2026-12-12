@@ -228,7 +228,7 @@ namespace PepperX.Core.Memory
             _Key = metadata.Key;
             _Metadata.ValueType = value.ValueType;
             _MetadataObjectBytes = metadataObjectBytes < 0 ? 0 : metadataObjectBytes;
-            _BaseBytes = MemoryAccountant.EntryBaseBytes(_Key, _Metadata.LabelsIfAny, _Metadata.TagsIfAny, _MetadataObjectBytes);
+            _BaseBytes = MemoryAccountant.EntryBaseBytes(_Key, _Metadata.LabelsIfAny, _Metadata.TagsIfAny, _MetadataObjectBytes, _Metadata.Attributes);
             _ExpiresAtMs = ToUnixMs(metadata.ExpiresUtc);
         }
 
@@ -290,19 +290,20 @@ namespace PepperX.Core.Memory
                 VersionId = source.VersionId,
                 VersionSequence = source.VersionSequence,
                 NoncurrentSinceUtc = source.NoncurrentSinceUtc,
+                Attributes = ObjectAttributes.CloneOrNull(source.Attributes),
                 CreatedUtc = source.CreatedUtc,
                 LastUpdateUtc = source.LastUpdateUtc
             };
 
             // A string written by the data-type engine carries no stored checksums; its value computes them once,
-            // on the first read that reports them (P9).
+            // on the first read that reports them (P9). Its stored ETag is kept: only a COPY of a multipart object sets
+            // one, and an in-place change clears it (S06).
             MemoryStringValue? text = value as MemoryStringValue;
             if (text != null && text.Record == null && text.Payload != null)
             {
                 copy.SizeBytes = text.Length;
                 copy.Sha256 = text.Sha256;
                 copy.Md5 = text.Md5;
-                copy.Etag = null;
             }
 
             return copy;

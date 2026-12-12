@@ -1,0 +1,15 @@
+{
+  "name": "pepperx-aws-sdk-js-conformance",
+  "version": "0.3.0",
+  "private": true,
+  "description": "AWS SDK for JavaScript v3 S3 conformance check for PepperX (S3_IMPROVEMENTS_PLAN.md S01.3).",
+  "type": "module",
+  "scripts": {
+    "conformance": "node s3_conformance.mjs"
+  },
+  "dependencies": {
+    "@aws-sdk/client-s3": "3.1189.0",
+    "@aws-sdk/lib-storage": "3.1189.0",
+    "@aws-sdk/s3-request-presigner": "3.1189.0"
+  }
+}

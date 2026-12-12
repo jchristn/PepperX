@@ -8,7 +8,8 @@
 #   2. the tool on the PATH
 #   3. its pinned Docker image from tests/clients.env, when docker answers
 #   4. unavailable: PX_REASON names the tool
-# TOOL is one of AWS, MC, REDIS_CLI, REDIS_BENCHMARK, CURL, JQ, WEBSOCAT.
+# TOOL is one of AWS, MC, REDIS_CLI, REDIS_BENCHMARK, CURL, JQ, WEBSOCAT, RCLONE,
+# S3CMD.
 #
 # A Docker run mounts the work directory ($PX_WORK) at /work and runs there,
 # so file arguments are always relative paths. On Linux it uses --network host;
@@ -69,6 +70,8 @@ px_tool_info() {
     CURL)            PX_T_BIN=curl;            PX_T_IMAGE="${PXENV_CURL_IMAGE:-}";     PX_T_PREFIX="" ;;
     JQ)              PX_T_BIN=jq;              PX_T_IMAGE="${PXENV_JQ_IMAGE:-}";       PX_T_PREFIX="" ;;
     WEBSOCAT)        PX_T_BIN=websocat;        PX_T_IMAGE="${PXENV_WEBSOCAT_IMAGE:-}"; PX_T_PREFIX="" ;;
+    RCLONE)          PX_T_BIN=rclone;          PX_T_IMAGE="${PXENV_RCLONE_IMAGE:-}";   PX_T_PREFIX="" ;;
+    S3CMD)           PX_T_BIN=s3cmd;           PX_T_IMAGE="${PXENV_S3CMD_IMAGE:-}";    PX_T_PREFIX="" ;;
     *) echo "px_resolve: unknown tool $1" >&2; return 2 ;;
   esac
 }

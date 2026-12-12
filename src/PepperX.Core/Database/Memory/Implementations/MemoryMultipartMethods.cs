@@ -335,7 +335,8 @@ namespace PepperX.Core.Database.Memory.Implementations
                 ExpiresUtc = source.ExpiresUtc,
                 ObjectTtlSeconds = source.ObjectTtlSeconds,
                 ObjectExpiresUtc = source.ObjectExpiresUtc,
-                ObjectNoExpiry = source.ObjectNoExpiry
+                ObjectNoExpiry = source.ObjectNoExpiry,
+                Attributes = ObjectAttributes.CloneOrNull(source.Attributes)
             };
         }
 
@@ -348,7 +349,8 @@ namespace PepperX.Core.Database.Memory.Implementations
                 PartNumber = source.PartNumber,
                 SizeBytes = source.SizeBytes,
                 StorageLocation = source.StorageLocation,
-                CreatedUtc = source.CreatedUtc
+                CreatedUtc = source.CreatedUtc,
+                Checksum = source.Checksum
             };
             if (!String.IsNullOrEmpty(source.Md5)) copy.Md5 = source.Md5;
             if (!String.IsNullOrEmpty(source.Sha256)) copy.Sha256 = source.Sha256;

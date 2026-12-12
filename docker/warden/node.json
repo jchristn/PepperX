@@ -28,6 +28,7 @@
     "MaxLabelLength": 512,
     "MaxTags": 64,
     "MaxMetadataObjectBytes": 1048576,
+    "MaxUserMetadataBytes": 2048,
     "ReplaceRetryCount": 3
   },
   "Cluster": {
