@@ -11,12 +11,13 @@ import WebSocket from 'ws';
 
 import { PepperXClient, PepperXError, PepperXWebsocketClient } from '../src/index.js';
 import type { ObjectNotification, WebSocketLike } from '../src/index.js';
-import { liveClient, liveWs, probeLive } from './live.js';
+import { liveClient, liveWs, probeLive, probeNodeAdmin } from './live.js';
 
 
 const client = liveClient({ timeoutMs: 30000 });
 
 let available = false;
+let adminReason: string | null = null;
 const containers: string[] = [];
 
 function newContainer(): string {
@@ -38,6 +39,7 @@ async function waitFor(condition: () => boolean, timeoutMs = 10000): Promise<voi
 
 beforeAll(async () => {
   available = (await probeLive(client, 'sdk.test.ts')) === null;
+  if (available) adminReason = await probeNodeAdmin(client, 'sdk.test.ts node-admin tests');
 });
 
 afterAll(async () => {
@@ -333,7 +335,7 @@ describe('PepperXClient', () => {
   });
 
   it('reads statistics and nodes', async (ctx) => {
-    if (!available) ctx.skip();
+    if (!available || adminReason !== null) ctx.skip();
 
     const stats = await client.statistics();
     expect(stats.containerCount).toBeGreaterThanOrEqual(0);

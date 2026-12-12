@@ -32,6 +32,7 @@ namespace PepperX.Sdk.Test.Automated
             Console.WriteLine("  WebSockets: " + SdkSuites.WebsocketUrl);
             Console.WriteLine("  Auth      : " + (SdkSuites.LiveAuth == null ? "none" : SdkSuites.LiveAuth.Mode.ToString()));
             if (!SdkSuites.IsAvailable()) Console.WriteLine("  Live suites skip: " + SdkSuites.SkipReason);
+            else if (SdkSuites.NodeAdminSkipReason != null) Console.WriteLine("  Node-admin cases skip: " + SdkSuites.NodeAdminSkipReason);
             Console.WriteLine();
 
             return await ConsoleRunner.RunAsync(SdkSuites.All, resultsPath: resultsPath).ConfigureAwait(false);

@@ -85,3 +85,31 @@ def live_skip_reason() -> str | None:
         return f"No PepperX node at {REST_URL} ({error})"
     except Exception as error:
         return f"No PepperX node at {REST_URL} ({type(error).__name__}: {error})"
+
+
+@functools.cache
+def node_admin_skip_reason() -> str | None:
+    """None when the server is a bare node serving node administration to this client, otherwise why the node-admin
+    tests (statistics, nodes, memory, settings, restart, and the node's own health fields) skip.
+
+    Detected from the server: health must report the node's ``Status`` and ``GET /v1.0/admin/statistics`` must answer.
+    PepperX.Warden answers health itself and keeps those routes off its data plane (404 or 403).
+    """
+    if live_skip_reason() is not None:
+        return live_skip_reason()
+    try:
+        with live_client(timeout=5.0) as client:
+            if client.health_info().status != "Healthy":
+                return (
+                    f"The server at {REST_URL} is not a bare PepperX node (its health response has no node Status; "
+                    "PepperX.Warden answers health itself)"
+                )
+            client.statistics()
+            return None
+    except Exception as error:
+        detail = f"HTTP {error.status_code}" if isinstance(error, PepperXError) else f"{type(error).__name__}: {error}"
+        return (
+            f"The server at {REST_URL} does not serve node administration to this client ({detail} on GET "
+            "/v1.0/admin/statistics); PepperX.Warden keeps statistics, nodes, memory, and settings off its data plane, "
+            "so run these against a bare node"
+        )

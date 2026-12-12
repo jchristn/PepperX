@@ -13,7 +13,7 @@ from collections.abc import Iterator
 from datetime import datetime, timedelta, timezone
 
 import pytest
-from live import async_live_client, live_client, live_skip_reason, live_ws
+from live import async_live_client, live_client, live_skip_reason, live_ws, node_admin_skip_reason
 
 from pepperx import (
     ApiError,
@@ -27,6 +27,7 @@ from pepperx import (
 
 SKIP_REASON = live_skip_reason()
 requires_node = pytest.mark.skipif(SKIP_REASON is not None, reason=SKIP_REASON or "")
+requires_node_admin = pytest.mark.skipif(node_admin_skip_reason() is not None, reason=node_admin_skip_reason() or "")
 
 
 def _name() -> str:
@@ -182,6 +183,7 @@ def test_duplicate_container_conflict(client: PepperXClient, container: str) -> 
 
 
 @requires_node
+@requires_node_admin
 def test_statistics_and_nodes(client: PepperXClient) -> None:
     """Statistics and node listings return typed objects."""
     stats = client.statistics()
