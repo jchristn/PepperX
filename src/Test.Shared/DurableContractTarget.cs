@@ -13,7 +13,8 @@ namespace Test.Shared
     /// The Durable target of the engine contract suite (T-ENG): one fresh database and storage root for the run,
     /// containers <c>teng-db0</c> to <c>teng-db15</c> (the ids <c>ContractContainerResolver</c> maps), and a fresh
     /// <see cref="PepperX.Core.Database.Postgresql.PostgresqlDataTypeEngine"/> per case over containers emptied
-    /// before the case.
+    /// before the case. A versioned target (V23) enables versioning on every container and turns on the engine's
+    /// strict version checks, so a command that changes a structured value without keeping its prior version fails.
     /// </summary>
     public sealed class DurableContractTarget
     {
@@ -32,6 +33,20 @@ namespace Test.Shared
         private string? _Root;
         private IMetadataDatabaseDriver? _Driver;
         private ServiceStack? _Stack;
+        private readonly bool _Versioned;
+
+        #endregion
+
+        #region Constructors-and-Factories
+
+        /// <summary>
+        /// Instantiate.
+        /// </summary>
+        /// <param name="versioned">Enable versioning on the containers and strict version checks on each engine.</param>
+        public DurableContractTarget(bool versioned = false)
+        {
+            _Versioned = versioned;
+        }
 
         #endregion
 
@@ -51,7 +66,12 @@ namespace Test.Shared
             for (int i = 0; i < 16; i++)
             {
                 string id = "teng-db" + i.ToString(CultureInfo.InvariantCulture);
-                await _Driver.Containers.CreateAsync(new Container { Id = id, Name = id }, token).ConfigureAwait(false);
+                await _Driver.Containers.CreateAsync(new Container
+                {
+                    Id = id,
+                    Name = id,
+                    VersioningState = _Versioned ? ContainerVersioningStateEnum.Enabled : ContainerVersioningStateEnum.Unversioned
+                }, token).ConfigureAwait(false);
             }
         }
 
@@ -75,9 +95,11 @@ namespace Test.Shared
         public IDataTypeEngine CreateEngine()
         {
             if (_Stack == null || _Driver == null) throw new InvalidOperationException("The Durable contract target was not started.");
-            DurableTestHelper.ExecAsync(_Driver, "DELETE FROM extents WHERE container_id LIKE 'teng-db%'; UPDATE containers SET object_count = 0, total_bytes = 0 WHERE id LIKE 'teng-db%';", CancellationToken.None)
+            DurableTestHelper.ExecAsync(_Driver, "DELETE FROM extents WHERE container_id LIKE 'teng-db%'; UPDATE containers SET object_count = 0, total_bytes = 0, noncurrent_version_count = 0, noncurrent_bytes = 0, delete_marker_count = 0 WHERE id LIKE 'teng-db%';", CancellationToken.None)
                 .GetAwaiter().GetResult();
-            return _Stack.CreateEngine();
+            IDataTypeEngine engine = _Stack.CreateEngine();
+            if (_Versioned && engine is PepperX.Core.Database.Postgresql.PostgresqlDataTypeEngine durable) durable.StrictVersionChecks = true;
+            return engine;
         }
 
         #endregion

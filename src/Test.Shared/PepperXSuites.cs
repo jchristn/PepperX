@@ -20,6 +20,7 @@ namespace Test.Shared
             get
             {
                 DurableContractTarget durable = new DurableContractTarget();
+                DurableContractTarget durableVersioned = new DurableContractTarget(true);
                 List<TestSuiteDescriptor> suites = new List<TestSuiteDescriptor>
                 {
                     IdentifierSuite.Build(),
@@ -63,6 +64,8 @@ namespace Test.Shared
                     TDigestSuite.Build(),
                     VectorSetSuite.Build(),
                     DataTypeEngineContractSuite.Build(durable.CreateEngine, null, "Durable", durable.BeforeAsync, durable.AfterAsync,
+                        DurableContractTarget.IsAvailable ? null : "PostgreSQL test database unavailable"),
+                    DataTypeEngineContractSuite.Build(durableVersioned.CreateEngine, null, "DurableVersioned", durableVersioned.BeforeAsync, durableVersioned.AfterAsync,
                         DurableContractTarget.IsAvailable ? null : "PostgreSQL test database unavailable"),
                     SearchSchemaSuite.Build(),
                     SearchStemmerSuite.Build(),
