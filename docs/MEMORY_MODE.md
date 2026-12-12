@@ -340,15 +340,24 @@ The Redis 8 `lrm` policies (`allkeys-lrm`, `volatile-lrm`) are not supported and
 [Object versioning](VERSIONING.md) works in Memory mode as in Durable mode, and its history lives in the
 same memory as everything else:
 
-- **Accounting.** A noncurrent version counts against `MaxMemoryBytes` by the same formula as a current
-  string (its payload plus the per-entry cost). A delete marker counts the per-entry cost, with no
-  value bytes. The container's `ObjectCount` and `TotalBytes` still mean current objects;
+- **Accounting.** A noncurrent string counts against `MaxMemoryBytes` by the same formula as a current
+  string (its payload plus the per-entry cost). A noncurrent structured value is a full copy of the
+  value, made by the command that changed it, and counts as a current value of its type does. A delete
+  marker counts the per-entry cost, with no value bytes. The container's `ObjectCount` and `TotalBytes` still mean current objects;
   `NoncurrentVersionCount`, `NoncurrentBytes`, and `DeleteMarkerCount` report the rest.
 - **Eviction order.** When a write needs room, eviction removes noncurrent versions first, oldest first,
   across every container, and only then evicts current keys by the policy. This holds under every
   policy except `noeviction`: under a `volatile-*` policy noncurrent versions are still evicted first,
   even though they carry no expiry. Under `noeviction` nothing is evicted, versions included, and a
   write that does not fit fails with the usual out-of-memory error.
+- **Structured commands need room for their copy.** A command that changes a structured value in a
+  versioned container first copies the whole value, and the copy is charged before anything changes.
+  Under `noeviction` a small command on a large value (one `HSET` on a big hash, one `XADD` on a long
+  stream) can be refused with the out-of-memory error because the copy does not fit, even though the
+  command alone would; nothing is changed. Under the other policies the copy makes room by evicting, as
+  any write does. Copying a vector set is the most expensive case, since its graph is rebuilt, and
+  `RENAME` and `MOVE` copy the value instead of moving it. Keep large or busy structured values in an
+  unversioned container, or set retention.
 - **Evicted history is gone.** An evicted noncurrent version cannot be restored. On a node near its
   limit, the history a versioned container keeps is whatever memory the current data leaves over. Set
   [retention](VERSIONING.md#retention) to keep it bounded and predictable, and size the limit with the

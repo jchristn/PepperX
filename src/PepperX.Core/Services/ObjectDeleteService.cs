@@ -121,8 +121,8 @@ namespace PepperX.Core.Services
         /// it. In an unversioned container this is <see cref="DeleteAsync(string, string, CancellationToken)"/>: the
         /// current object is removed and the result names version <c>"null"</c>. In a versioned container (D2) the
         /// delete always adds a delete marker, as S3 <c>DeleteObject</c> does (even when the key has no current
-        /// object): a current string becomes a noncurrent version, a current structured value is removed (D1), and
-        /// the result names the marker (<see cref="ObjectDeleteResult.DeleteMarkerCreated"/>,
+        /// object): the current version, string or structured (D10), becomes a noncurrent version, and the result
+        /// names the marker (<see cref="ObjectDeleteResult.DeleteMarkerCreated"/>,
         /// <see cref="ObjectDeleteResult.DeleteMarkerVersionId"/>).
         /// </summary>
         /// <param name="containerName">Container name.</param>

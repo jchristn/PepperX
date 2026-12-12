@@ -23,7 +23,7 @@ both Durable and Memory mode.
 - [Version IDs](#version-ids)
 - [The model](#the-model)
 - [Every delete leaves a marker](#every-delete-leaves-a-marker)
-- [Structured values keep no history](#structured-values-keep-no-history)
+- [Structured values keep every version](#structured-values-keep-every-version)
 - [Reading without a version ID](#reading-without-a-version-id)
 - [S3](#s3)
 - [REST](#rest)
@@ -50,9 +50,11 @@ configuration, anything a sync or backup tool manages. Typical uses:
 - tools that expect S3 versioning, such as backup software that writes into a versioned bucket, or
   `mc undo`.
 
-The cost is storage. Every overwrite of a string keeps the old bytes until you remove them, so a
-versioned container grows with its write rate, not just its data. [Retention](#retention) bounds that
-growth automatically. A cache, a counter that changes every second, or a queue is a poor fit; leave
+The cost is storage. Every overwrite of a string keeps the old bytes until you remove them, and every
+command that changes a hash, list, or other structured value keeps a copy of the whole value as it was
+([below](#structured-values-keep-every-version)), so a versioned container grows with its write rate,
+not just its data. [Retention](#retention) bounds that growth automatically. A cache, a counter that
+changes every second, a queue, or a large hash or stream that changes constantly is a poor fit; leave
 those containers unversioned.
 
 Versioning is not a backup. Versions live on the same volume and in the same database as the current
@@ -134,7 +136,7 @@ Every version of a key is one of three things:
 | Kind | What it is | Readable by key | Readable by version ID |
 |---|---|---|---|
 | Current version | The object a plain read returns. At most one per key | Yes | Yes |
-| Noncurrent version | A string value that was overwritten or deleted | No | Yes |
+| Noncurrent version | A value that was overwritten, changed, or deleted: a string's bytes, or a copy of a structured value | No | Yes |
 | Delete marker | A placeholder that records a delete. No content, size 0 | No (the key is missing) | No: `405`, it has no content |
 
 The *latest* version of a key (`IsLatest: true` in a listing) is its newest version of any kind. When
@@ -174,7 +176,7 @@ added. Noncurrent versions have no TTL of their own; [retention](#retention) rem
 ## Every delete leaves a marker
 
 In a versioned container, every way of deleting a key without naming a version adds a delete marker
-and keeps the previous string version as noncurrent. There is no back door that destroys a version
+and keeps the previous version, string or structured, as noncurrent. There is no back door that destroys a version
 silently:
 
 | Protocol | Delete paths |
@@ -186,7 +188,7 @@ silently:
 | Any | TTL expiry of the current version, by the sweeper or on a read that finds it expired |
 
 `FLUSHDB` and `FLUSHALL` on a versioned container therefore add one marker per key and free no space:
-the container reads as empty, and every string it held is still recoverable. They run in batches, so
+the container reads as empty, and every value it held is still recoverable. They run in batches, so
 flushing a large versioned container takes time proportional to its key count. In Durable mode the
 batches run inside the command's one transaction, so a versioned `FLUSHDB` is atomic, as in Redis: it
 either marks every key or changes nothing. To actually free the space, delete versions by ID, let
@@ -194,7 +196,9 @@ retention remove them, or delete the container.
 
 `RENAME src dst` in a versioned container writes a new version at `dst` and a delete marker at `src`;
 `COPY` writes a new version at the destination. Both keep whatever `dst` held before as a noncurrent
-version when it was a string.
+version. The source of a `RENAME` or `MOVE` is kept behind its marker, so in a versioned container these
+commands copy the value instead of moving it: they take time proportional to the value's size, where
+in an unversioned container they are constant time.
 
 The only requests that remove a version for good are a delete that names a version ID, the retention
 sweep, a Memory-mode eviction of a noncurrent version ([below](#capacity-and-memory-mode)), and deleting
@@ -202,23 +206,63 @@ the whole container.
 
 ---
 
-## Structured values keep no history
+## Structured values keep every version
 
-Only string objects get noncurrent versions. Hashes, lists, sets, sorted sets, streams, JSON documents,
-the probabilistic types (Bloom and Cuckoo filters, Count-min sketches, Top-K, t-digest), time series,
-and vector sets use their latest value only:
+Hashes, lists, sets, sorted sets, streams, JSON documents, the probabilistic types (Bloom and Cuckoo
+filters, Count-min sketches, Top-K, t-digest), time series, and vector sets keep their history just as
+strings do. Every command that changes a structured value keeps a copy of the whole value as it was
+before the command, as a noncurrent version, and the value after the command gets a new version ID:
 
-- Every command acts on the current value, as it does in an unversioned container. An `HSET` or an
-  `RPUSH` changes the value in place and keeps no copy of what it was before.
-- Replacing a structured value (with an envelope write, or a string over it) keeps no copy of its
-  content.
-- Deleting a structured value still adds a delete marker, so the delete shows in the history and a
-  plain read returns `404` or `nil`. There is nothing to restore behind it.
-- A string overwritten by a structured value becomes noncurrent as usual, so it can be restored.
+- **One version per command that changes the content.** `HSET user:42 name Ada` creates the hash as
+  its first version. `HSET user:42 email ada@example.com` then keeps the one-field hash as a noncurrent
+  version, and `HDEL user:42 name` keeps the two-field hash: three versions, one per command. Inside
+  `MULTI`/`EXEC` each command is its own version, not the transaction as a whole.
+- **A command that changes nothing makes no version.** The rule is the key's `Version` counter, the one
+  `WATCH` watches: a command makes a version exactly when it moves that counter. `SADD` of a member the
+  set already has makes none, nor does an `HDEL` or `SREM` that removes nothing. `HSET` of a field to
+  the value it already has, `ZINCRBY` by 0, and `VADD` do move the counter (Redis treats them as
+  writes), so each makes a version.
+- **Replacing and deleting keep the value.** An envelope write over a structured value, a string written
+  over it, `RESTORE ... REPLACE`, `COPY ... REPLACE`, a `*STORE` destination, and every delete path
+  ([above](#every-delete-leaves-a-marker)) keep the prior value as a noncurrent version. A delete also
+  adds a delete marker in front of it, so restoring or undeleting brings the value back. A command that
+  empties a collection (the last `LPOP`, an `SREM` of the last member) removes the key as in Redis; the
+  value as it was before that command is kept, followed by a delete marker.
+- **Some changes are bookkeeping, not versions.** These change the current version in place and make no
+  version: field and member TTL commands (`HEXPIRE`, `HPERSIST`, `HGETEX` with a TTL, and the
+  set-member equivalents), fields and members expiring (including a TTL set in the past, which removes
+  them at once), `EXPIRE` and `PERSIST` on the key, consumer-group commands (`XGROUP`, `XREADGROUP`,
+  `XACK`, `XCLAIM`, `XAUTOCLAIM`), and changes to tags, labels, and the metadata object.
+- **A version is the whole value.** It includes a stream's consumer groups and a time series'
+  compaction rules, so restoring it brings them back. Compaction rules on a noncurrent time series
+  never fire, and noncurrent versions are never indexed by [search](SEARCH.md).
 
-Keeping a copy of a large hash or stream on every field change would cost far more than it is worth,
-and Amazon S3 has no structured values to follow. If a structured value needs history, write it as a
-string (for example a serialized document over S3 or REST) in a versioned container.
+A structured version is read, listed, restored, and deleted like any other. A read by version ID
+returns the same JSON envelope, content type, and ETag a read of the current value returns: S3
+`GetObject` and `HeadObject` with `versionId`, REST `GET` and `HEAD` with `versionId`, WebSocket
+`ObjectRead` and MCP `pepperx_object_read` with a `VersionId`. S3 `CopyObject` takes a structured
+version as its source, and REST, WebSocket, and MCP restore make it current again.
+
+```bash
+curl -X PUT 'http://127.0.0.1:8000/v1.0/containers/docs/object?key=user:42' \
+  -H 'Content-Type: application/vnd.pepperx.value+json' \
+  -d '{"Type":"Hash","Value":{"name":"Ada"}}'
+curl -X PUT 'http://127.0.0.1:8000/v1.0/containers/docs/object?key=user:42' \
+  -H 'Content-Type: application/vnd.pepperx.value+json' \
+  -d '{"Type":"Hash","Value":{"name":"Ada Lovelace"}}'
+
+curl 'http://127.0.0.1:8000/v1.0/containers/docs/versions?prefix=user:42'
+curl 'http://127.0.0.1:8000/v1.0/containers/docs/object?key=user:42&versionId=<older VersionId>'
+# the hash as it was: {"Type":"Hash","Encoding":"Utf8","Count":1,"Value":{"name":"Ada"}}
+```
+
+**What it costs.** A noncurrent structured version is a full copy of the value, not a difference. Every
+command that changes a structured value in a versioned container copies the whole value first, so the
+command takes time and space proportional to the value's size: one `HSET` on a hash of a million fields
+copies a million fields. `RENAME` and `MOVE` copy instead of moving. In Memory mode a vector set is
+especially expensive to copy, since its graph is rebuilt. Keep large or frequently changed structured
+values (a big hash updated per request, a busy stream, a time series taking a sample a second) in an
+unversioned container, or set [retention](#retention) so the copies do not pile up.
 
 ---
 
@@ -395,10 +439,13 @@ happens underneath:
   `FLUSHDB` and `FLUSHALL`.
 - Commands that change a string in place (`APPEND`, `SETRANGE`, `SETBIT`, `INCR`, `INCRBY`,
   `INCRBYFLOAT`, `DECR`) write a new string, so each one also keeps a noncurrent version. A counter
-  incremented a million times in a versioned container leaves a million versions. Keep counters in an
-  unversioned container, or set [retention](#retention).
-- Structured values behave as in an unversioned container ([above](#structured-values-keep-no-history)),
-  apart from the marker a delete leaves.
+  incremented a million times in a versioned container leaves a million versions.
+- Every command that changes a structured value (`HSET`, `RPUSH`, `SADD` of a new member, `XADD`,
+  `JSON.SET`, `TS.ADD`, and the rest) keeps the value as it was before as a noncurrent version, one per
+  command ([above](#structured-values-keep-every-version)). A command that leaves the key's `WATCH`
+  counter alone makes no version. The counter warning applies to them too: a list used as a queue, a
+  hash of counters, or a stream in a versioned container gains one full copy of the value per change.
+  Keep such keys in an unversioned container, or set [retention](#retention).
 - Keyspace notifications: a delete that adds a marker publishes `del`; a permanent delete of a
   noncurrent version (or of a marker that is not the latest) publishes nothing; a permanent delete that
   promotes an older version to current publishes `set` for the key; a permanent delete of the current
@@ -496,11 +543,15 @@ They appear on the container record (REST, WebSockets, MCP), in the `Containers`
 `TotalBytes + NoncurrentBytes`, plus any `Retained` extents kept for backups.
 
 **Memory mode.** Noncurrent versions and delete markers count against `Storage.Memory.MaxMemoryBytes`
-like any other entry: a noncurrent version by its payload size and per-entry overhead, a marker by the
-overhead alone (see [Memory accounting](MEMORY_MODE.md#memory-accounting)). When a write needs room,
+like any other entry: a noncurrent string by its payload size and per-entry overhead, a noncurrent
+structured value as a full copy of the value (the same bytes the current value counts), and a marker by
+the overhead alone (see [Memory accounting](MEMORY_MODE.md#memory-accounting)). When a write needs room,
 eviction removes noncurrent versions first, oldest first, and only then evicts current keys by the
-policy. Delete markers are never evicted. This applies under every eviction policy except `noeviction`, where a write that does not fit
-fails as it always has, versions or not. An evicted noncurrent version is gone for good, so in Memory
+policy. Delete markers are never evicted. This applies under every eviction policy except `noeviction`,
+where a write that does not fit fails as it always has, versions or not. Under `noeviction` the copy a
+structured command keeps must fit as well, so a command that would fit in an unversioned container (an
+`HSET` that adds one small field to a large hash) can be refused with the out-of-memory error because
+the copy of the hash does not fit. Nothing is changed when that happens. An evicted noncurrent version is gone for good, so in Memory
 mode, history is only as deep as the memory left over after the current data; set retention, or size the
 limit with the history in mind.
 
@@ -513,7 +564,8 @@ A Memory-mode node keeps nothing across a restart, versions included.
 Backups are a Durable-mode feature ([`BACKUPS.md`](BACKUPS.md)). For a versioned container:
 
 - **By default a backup captures current objects only**, as it does for an unversioned container.
-- **`IncludeVersions: true`** captures every version and delete marker as well:
+- **`IncludeVersions: true`** captures every version and delete marker as well, noncurrent structured
+  versions included (each with its version ID):
 
   ```bash
   curl -X POST 'http://127.0.0.1:8000/v1.0/backups' \
@@ -528,7 +580,7 @@ Backups are a Durable-mode feature ([`BACKUPS.md`](BACKUPS.md)). For a versioned
 - **Restore** into a versioned container writes each restored object as a new current version, so what
   was there before the restore stays in the history. A restore of a backup taken with
   `IncludeVersions` into an empty container (a new one, or with `ClearTarget`) recreates each key's
-  version chain, markers included, in its original order. In an enabled container the restored
+  version chain, markers and noncurrent structured versions included, in its original order. In an enabled container the restored
   versions keep their version IDs (unless the key already has that ID); the restored delete markers get
   new IDs. Into an unversioned container the history is replayed, so the key ends as the backup's
   current version, or absent when its latest version was a delete marker.
@@ -538,6 +590,12 @@ Backups are a Durable-mode feature ([`BACKUPS.md`](BACKUPS.md)). For a versioned
   still has as current stays current, and when the key has none, the newest file becomes current. Delete
   markers have no file, so a rebuild from files alone cannot recreate them; restore a backup taken with
   `IncludeVersions` (`rehydrate --from-backup`) to get them back.
+- **Noncurrent structured versions and rehydrate.** A noncurrent structured version lives in the
+  database, not in a file of its own, so a rebuild from files does not recover it either. For a key
+  with no current version left in the database, the rebuild restores the newest structured snapshot file
+  it finds for that key as the current value; the key's other noncurrent structured versions are not
+  recovered, as delete markers are not. A backup taken with `IncludeVersions` is the protection for
+  structured history.
 
 ---
 
@@ -573,7 +631,8 @@ hides or disables each one when the signed-in user lacks its permission.
 - **Objects.** A "Show versions" toggle lists every version and delete marker, including deleted keys,
   which get an Undelete action. Each object's Versions drawer shows its history, newest first, with
   version ID, date, size, ETag, and whether it is the latest, noncurrent, or a delete marker, and offers
-  Download, Restore as current, and Delete permanently. Deleting an object in a versioned container
+  View, Download, Restore as current, and Delete permanently. A structured version (a hash, a list, and
+  so on) is shown and downloaded as its JSON envelope. Deleting an object in a versioned container
   says that it leaves a delete marker. The history of a key that is not valid UTF-8 is available over
   S3 and REST only.
 - **Capacity.** Noncurrent versions, their bytes, and delete markers per container.
@@ -590,7 +649,13 @@ hides or disables each one when the signed-in user lacks its permission.
 - **Lifecycle rules beyond the subset above.** No prefix, tag, or size filters (retention applies to
   the whole container), no transitions or storage classes, no `Expiration` by days or date.
 - **Version access over RESP.** No command reads, lists, or deletes a specific version.
-- **History of structured values.** Only strings get noncurrent versions ([above](#structured-values-keep-no-history)).
+- **Cost of structured history.** Each command that changes a structured value copies the whole value
+  (time and space proportional to its size), and `RENAME` and `MOVE` copy instead of moving
+  ([above](#structured-values-keep-every-version)). There is no size cap; keep large or busy structured
+  values in an unversioned container, or set retention.
+- **Structured history after a rebuild from files.** `rehydrate` from files recovers at most the newest
+  structured snapshot of a key with no current version; other noncurrent structured versions need a
+  backup taken with `IncludeVersions` ([above](#backups-restore-and-rehydrate)).
 - **Changing a noncurrent version.** Only its labels and tags can change; its metadata object,
   content type, and payload are fixed.
 - **`versionId` on writes.** `PutObject` and the multipart operations take no `versionId`; S3 refuses

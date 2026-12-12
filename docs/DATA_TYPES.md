@@ -738,22 +738,28 @@ set them. A value restored from a backup does not keep its metadata object (see
 
 ## Versioned containers
 
-In a container with [object versioning](VERSIONING.md) enabled, only strings keep history. Structured
-values (hashes, lists, sets, sorted sets, streams, JSON documents, Bloom and Cuckoo filters, Count-min
-sketches, Top-K, t-digest, time series, and vector sets) use their latest value only:
+In a container with [object versioning](VERSIONING.md) enabled, structured values (hashes, lists,
+sets, sorted sets, streams, JSON documents, Bloom and Cuckoo filters, Count-min sketches, Top-K,
+t-digest, time series, and vector sets) keep every version, as strings do:
 
-- Every command acts on the current value, exactly as in an unversioned container. A change made in
-  place (`HSET`, `RPUSH`, `JSON.SET`, `TS.ADD`) keeps no copy of the value before it.
-- Replacing a structured value, with an envelope write or a string, keeps no copy of its content.
-- Deleting one, by any path (`DEL`, a REST or S3 delete, expiry, `FLUSHDB`), still leaves a delete
-  marker, so the key reads as missing and the delete shows in the version listing. There is nothing
-  behind the marker to restore.
-- A string replaced by a structured value becomes a noncurrent version as usual and can be restored,
-  which turns the key back into a string.
+- Every command that changes the value (`HSET`, `RPUSH`, `JSON.SET`, `TS.ADD`) keeps a copy of the
+  whole value as it was before the command as a noncurrent version, one per command (each command in
+  `MULTI`/`EXEC` counts on its own). A command that does not move the `Version` counter (the `WATCH`
+  counter), such as `SADD` of a member already there, makes no version.
+- Replacing a structured value, with an envelope write or a string, and deleting it by any path (`DEL`,
+  a REST or S3 delete, expiry, `FLUSHDB`) keep the prior value as a noncurrent version; a delete adds a
+  marker in front of it, so the value can be restored or undeleted.
+- Field and member TTL commands and field and member expiry, `EXPIRE`, `PERSIST`, stream
+  consumer-group commands, and tag, label, and metadata changes make no version.
+- A version holds the whole value, a stream's consumer groups and a time series' rules included. A read
+  by version ID returns the same envelope a read of the current value returns.
+- Each changing command copies the whole value, so its cost grows with the value's size, and `RENAME`
+  and `MOVE` copy instead of moving. Keep large or frequently changed values in an unversioned container,
+  or set retention.
 
 The `Version` counter of a structured value (`x-pepperx-version`) is unrelated to version IDs: it
-counts writes to the key and works as before. If a structured value needs history, store it as a string
-(its JSON envelope, say) in a versioned container.
+counts writes to the key and works as before. The full rules are in
+[Structured values keep every version](VERSIONING.md#structured-values-keep-every-version).
 
 ---
 
@@ -893,6 +899,6 @@ is listed in [`REST_API.md`](REST_API.md).
 - [`SEARCH.md`](SEARCH.md): the Query Engine (`FT.*`)
 - [`MEMORY_MODE.md`](MEMORY_MODE.md): Memory mode, accounting, and eviction
 - [`BACKUPS.md`](BACKUPS.md): backups and restore
-- [`VERSIONING.md`](VERSIONING.md): object versioning, and why structured values keep no history
+- [`VERSIONING.md`](VERSIONING.md): object versioning, and the history of structured values
 - [`REST_API.md`](REST_API.md), [`S3_API.md`](S3_API.md), [`WEBSOCKETS_API.md`](WEBSOCKETS_API.md),
   [`MCP_API.md`](MCP_API.md): the routes, operations, and tools
