@@ -140,6 +140,13 @@ namespace PepperX.Core.Memory
             {
                 while (_Store.Accountant.UsedBytes + growthBytes > _Store.MaxMemoryBytes)
                 {
+                    // Object versioning (D8): noncurrent versions are evicted, oldest first, before any current key.
+                    if (_Store.EvictOldestVersion())
+                    {
+                        evicted++;
+                        continue;
+                    }
+
                     MemoryEntry? victim = SelectVictim(policy, skipped);
                     if (victim == null) break;
                     bool gone;

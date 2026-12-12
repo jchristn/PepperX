@@ -965,7 +965,8 @@ namespace PepperX.Core.Memory.Engine
             MemoryEntry entry = Store.PrepareEntry(metadata, value, 0, reservedBytes);
             if (value.ValueType != ValueTypeEnum.String) entry.Metadata.MemberBytes = value.ValueBytes;
             entry.PendingNew = old == null || old.Removed;
-            if (old != null && !old.Removed) Store.RemoveEntry(container, old, MemoryRemovalReasonEnum.Deleted, true, true);
+            // In a versioned container the old string stays as a noncurrent version (V2).
+            if (old != null && !old.Removed) Store.SupersedeEntry(container, old);
             Store.CommitEntry(container, entry);
             return entry;
         }
@@ -1057,7 +1058,8 @@ namespace PepperX.Core.Memory.Engine
         /// <returns>True when removed by this call.</returns>
         internal bool Remove(MemoryContainer container, MemoryEntry entry)
         {
-            return Store.RemoveEntry(container, entry, MemoryRemovalReasonEnum.Deleted, true, true);
+            // A delete without a version ID: in a versioned container it leaves a delete marker (D2).
+            return Store.DeleteEntry(container, entry, MemoryRemovalReasonEnum.Deleted);
         }
 
         /// <summary>

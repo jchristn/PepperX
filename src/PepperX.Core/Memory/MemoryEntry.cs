@@ -270,7 +270,7 @@ namespace PepperX.Core.Memory
                 Id = source.Id,
                 ContainerId = source.ContainerId,
                 Key = source.Key,
-                State = ExtentStateEnum.Active,
+                State = source.State == ExtentStateEnum.Noncurrent ? ExtentStateEnum.Noncurrent : ExtentStateEnum.Active,
                 SizeBytes = source.SizeBytes,
                 Sha256 = source.Sha256,
                 Md5 = source.Md5,
@@ -287,6 +287,9 @@ namespace PepperX.Core.Memory
                 MemberCount = value.MemberCount,
                 MemberBytes = source.MemberBytes,
                 EncodingHint = source.EncodingHint,
+                VersionId = source.VersionId,
+                VersionSequence = source.VersionSequence,
+                NoncurrentSinceUtc = source.NoncurrentSinceUtc,
                 CreatedUtc = source.CreatedUtc,
                 LastUpdateUtc = source.LastUpdateUtc
             };
@@ -360,6 +363,11 @@ namespace PepperX.Core.Memory
         internal void MarkRemoved()
         {
             _Removed = true;
+        }
+
+        internal void ClearRemoved()
+        {
+            _Removed = false;
         }
 
         internal bool OwnsRecord { get; set; } = false;

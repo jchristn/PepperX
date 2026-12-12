@@ -42,7 +42,8 @@ namespace PepperX.Core.Memory.Engine
         {
             MemoryStringValue value = MemoryEngineCore.StringValue(owned);
             MemoryEntry entry;
-            if (existing != null && !existing.Removed && existing.ValueType == ValueTypeEnum.String && MemoryEngineCore.CanSwap(existing))
+            // A versioned container keeps every string write as a new version (V2), so nothing is swapped in place.
+            if (existing != null && !existing.Removed && existing.ValueType == ValueTypeEnum.String && MemoryEngineCore.CanSwap(existing) && !container.IsVersioned())
             {
                 core.SwapValue(container, existing, value);
                 if (existing.ExpiresUtc != expiresUtc) core.SetExpiry(existing, expiresUtc);

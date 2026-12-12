@@ -174,7 +174,8 @@ namespace PepperX.Core.Memory.Engine
 
                 MemoryEntry? existing = _Core.Lookup(container, request.Destination);
                 if (existing != null && request.OnlyIfDestinationMissing) return result;
-                if (existing != null) _Core.Remove(container, existing);
+                // A versioned destination keeps its string as a noncurrent version (V11); nothing marks it deleted.
+                if (existing != null) _Core.Store.SupersedeEntry(container, existing);
 
                 MemoryEntry moved = Rekey(container, source, container, request.Destination);
                 MemoryTimeSeriesValue? series = moved.Value as MemoryTimeSeriesValue;
@@ -768,6 +769,7 @@ namespace PepperX.Core.Memory.Engine
         private MemoryEntry Rekey(MemoryContainer from, MemoryEntry source, MemoryContainer to, string newKey)
         {
             MemoryStore store = _Core.Store;
+            if (from.IsVersioned() || to.IsVersioned()) return RekeyVersioned(from, source, to, newKey);
             Extent metadata = MemoryStore.CopyExtent(source.Metadata);
             metadata.Key = newKey;
             metadata.ContainerId = to.Id;
@@ -782,6 +784,33 @@ namespace PepperX.Core.Memory.Engine
             store.RemoveEntry(from, source, MemoryRemovalReasonEnum.Deleted, false, true);
             store.Accountant.Charge(released);
             MemoryEntry entry = store.PrepareEntry(metadata, value, objectBytes, released + reserved);
+            store.CommitEntry(to, entry);
+            return entry;
+        }
+
+        /// <summary>
+        /// Re-key in a versioned source or destination (V11): the value is copied to a new entry, the new version of
+        /// the destination key, and the source is deleted without a version ID, so a source string stays a noncurrent
+        /// version under a delete marker (D2). Caller holds both stripes.
+        /// </summary>
+        private MemoryEntry RekeyVersioned(MemoryContainer from, MemoryEntry source, MemoryContainer to, string newKey)
+        {
+            MemoryStore store = _Core.Store;
+            MemoryEntry? existing = store.GetEntryIncludingExpired(to, newKey);
+            if (existing != null && !existing.Removed) store.SupersedeEntry(to, existing);
+
+            Extent metadata = MemoryStore.CopyExtent(source.Metadata);
+            metadata.Id = PepperX.Core.Helpers.IdGenerator.GenerateExtentId();
+            metadata.Key = newKey;
+            metadata.ContainerId = to.Id;
+            metadata.StorageLocation = to.Id + "/" + metadata.Id;
+            metadata.StorageDriver = StorageDriverTypeEnum.Memory;
+            metadata.VersionId = Constants.NullVersionId;
+            metadata.State = ExtentStateEnum.Active;
+            MemoryValue value = MemoryValueCloner.Clone(source.Value);
+            MemoryEntry entry = store.PrepareEntry(metadata, value, source.MetadataObjectBytes, 0);
+            if (value.ValueType != ValueTypeEnum.String) entry.Metadata.MemberBytes = value.ValueBytes;
+            _Core.Remove(from, source);
             store.CommitEntry(to, entry);
             return entry;
         }

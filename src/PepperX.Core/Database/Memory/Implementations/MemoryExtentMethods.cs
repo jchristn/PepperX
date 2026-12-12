@@ -61,7 +61,7 @@ namespace PepperX.Core.Database.Memory.Implementations
             {
                 if (_Store.GetEntryForWrite(container, extent.Key) != null) throw new ObjectAlreadyExistsException(extent.ContainerId, extent.Key);
                 MemoryEntry entry = Insert(container, extent, null);
-                extent.Version = entry.Version;
+                CopyBack(entry, extent);
             }
             finally
             {
@@ -102,6 +102,8 @@ namespace PepperX.Core.Database.Memory.Implementations
             if (String.IsNullOrEmpty(id)) throw new ArgumentNullException(nameof(id));
             MemoryEntry? entry = _Store.GetEntryById(id);
             if (entry != null && !entry.Removed) return Task.FromResult<Extent?>(entry.ToExtent());
+            MemoryVersion? version = _Store.GetVersionById(id);
+            if (version != null && !version.Dropped) return Task.FromResult<Extent?>(VersionExtent(version));
             return Task.FromResult(_Store.GetTombstone(id));
         }
 
@@ -176,21 +178,8 @@ namespace PepperX.Core.Database.Memory.Implementations
         /// <returns>The identifier of the tombstoned prior extent, or null if there was none.</returns>
         public async Task<string?> ReplaceAsync(Extent newExtent, CancellationToken token = default)
         {
-            if (newExtent == null) throw new ArgumentNullException(nameof(newExtent));
-            MemoryContainer container = RequireContainer(newExtent.ContainerId);
-            int stripe = _Store.Locks.GetStripe(newExtent.ContainerId, newExtent.Key);
-            await _Store.Locks.WaitAsync(stripe, token).ConfigureAwait(false);
-            try
-            {
-                MemoryEntry? old = _Store.GetEntryIncludingExpired(container, newExtent.Key);
-                MemoryEntry entry = Insert(container, newExtent, old);
-                newExtent.Version = entry.Version;
-                return old?.ExtentId;
-            }
-            finally
-            {
-                _Store.Locks.Release(stripe);
-            }
+            ExtentReplaceResult result = await ReplaceWithResultAsync(newExtent, token).ConfigureAwait(false);
+            return result.ReclaimedIds.Count > 0 ? result.ReclaimedIds[0] : null;
         }
 
         /// <summary>
@@ -378,6 +367,18 @@ namespace PepperX.Core.Database.Memory.Implementations
                 try
                 {
                     if (entry.Removed || !entry.IsExpiredAt(now)) continue;
+                    if (container.IsVersioned())
+                    {
+                        // Expiry is a delete without a version ID (D2): the string stays as a noncurrent version under a
+                        // delete marker, and a structured value is removed. Report it so the sweeper publishes the event.
+                        Extent snapshot = entry.ToExtent();
+                        if (_Store.DeleteEntry(container, entry, MemoryRemovalReasonEnum.Deleted))
+                        {
+                            snapshot.State = entry.Metadata.State == ExtentStateEnum.Noncurrent ? ExtentStateEnum.Noncurrent : ExtentStateEnum.Deleting;
+                            claimed.Add(snapshot);
+                        }
+                        continue;
+                    }
                     Extent? tomb = _Store.TombstoneEntry(container, entry);
                     if (tomb != null) claimed.Add(tomb);
                 }
@@ -438,22 +439,431 @@ namespace PepperX.Core.Database.Memory.Implementations
             return Task.FromResult(total < 0 ? 0 : total);
         }
 
+        /// <inheritdoc />
+        public async Task<ExtentReplaceResult> ReplaceWithResultAsync(Extent newExtent, CancellationToken token = default)
+        {
+            if (newExtent == null) throw new ArgumentNullException(nameof(newExtent));
+            MemoryContainer container = RequireContainer(newExtent.ContainerId);
+            int stripe = _Store.Locks.GetStripe(newExtent.ContainerId, newExtent.Key);
+            await _Store.Locks.WaitAsync(stripe, token).ConfigureAwait(false);
+            try
+            {
+                ExtentReplaceResult result = new ExtentReplaceResult();
+                MemoryEntry? old = _Store.GetEntryIncludingExpired(container, newExtent.Key);
+                result.Replaced = old != null;
+                if (!container.IsVersioned())
+                {
+                    MemoryEntry entry = Insert(container, newExtent, old);
+                    CopyBack(entry, newExtent);
+                    if (old != null) result.ReclaimedIds.Add(old.ExtentId);
+                    return result;
+                }
+
+                // Versioned (V2): the old string stays as a noncurrent version; a structured value (D1) or a suspended
+                // container's null version is replaced outright.
+                MemoryEntry prepared = Prepare(newExtent);
+                if (old != null)
+                {
+                    _Store.SupersedeEntry(container, old);
+                    if (old.Metadata.State == ExtentStateEnum.Noncurrent) result.Noncurrent = old.ToExtent();
+                }
+
+                _Store.CommitEntry(container, prepared);
+                CopyBack(prepared, newExtent);
+                return result;
+            }
+            finally
+            {
+                _Store.Locks.Release(stripe);
+            }
+        }
+
+        /// <inheritdoc />
+        public async Task<ExtentCurrentDeleteResult> DeleteCurrentAsync(string containerId, string key, bool liveOnly, bool alwaysMarker, CancellationToken token = default)
+        {
+            if (String.IsNullOrEmpty(containerId)) throw new ArgumentNullException(nameof(containerId));
+            if (key == null) throw new ArgumentNullException(nameof(key));
+            ExtentCurrentDeleteResult result = new ExtentCurrentDeleteResult();
+            MemoryContainer? container = _Store.GetContainer(containerId);
+            if (container == null) return result;
+            if (!container.IsVersioned())
+            {
+                Extent? tomb = await MarkDeletingAsync(containerId, key, liveOnly, token).ConfigureAwait(false);
+                if (tomb == null) return result;
+                result.Found = true;
+                result.Reclaimed.Add(tomb);
+                return result;
+            }
+
+            int stripe = _Store.Locks.GetStripe(containerId, key);
+            await _Store.Locks.WaitAsync(stripe, token).ConfigureAwait(false);
+            try
+            {
+                MemoryEntry? entry = _Store.GetEntryIncludingExpired(container, key);
+                bool markerAdded = false;
+                if (entry != null && liveOnly && _Store.ExpireIfDue(container, entry))
+                {
+                    // Expiry is itself a delete without a version ID: it already left a marker (D2).
+                    markerAdded = true;
+                    entry = null;
+                }
+
+                if (entry != null && _Store.DeleteEntry(container, entry, MemoryRemovalReasonEnum.Deleted))
+                {
+                    result.Found = true;
+                    markerAdded = true;
+                    if (entry.Metadata.State == ExtentStateEnum.Noncurrent) result.Noncurrent = entry.ToExtent();
+                }
+
+                if (markerAdded)
+                {
+                    result.Marker = NewestMarker(container, key);
+                }
+                else if (alwaysMarker)
+                {
+                    result.Marker = _Store.AddDeleteMarker(container, key);
+                }
+
+                return result;
+            }
+            finally
+            {
+                _Store.Locks.Release(stripe);
+            }
+        }
+
+        /// <inheritdoc />
+        public async Task<IReadOnlyList<Extent>> PurgeVersionsAsync(string containerId, int limit, CancellationToken token = default)
+        {
+            if (String.IsNullOrEmpty(containerId)) throw new ArgumentNullException(nameof(containerId));
+            if (limit < 1) limit = 1;
+            List<Extent> removed = new List<Extent>();
+            MemoryContainer? container = _Store.GetContainer(containerId);
+            if (container == null) return removed;
+            foreach (MemoryVersion version in container.SnapshotAllVersions())
+            {
+                if (removed.Count >= limit) break;
+                int stripe = _Store.Locks.GetStripe(containerId, version.Metadata.Key);
+                await _Store.Locks.WaitAsync(stripe, token).ConfigureAwait(false);
+                try
+                {
+                    Extent? dropped = _Store.DropVersion(container, version, true);
+                    if (dropped != null) removed.Add(dropped);
+                }
+                finally
+                {
+                    _Store.Locks.Release(stripe);
+                }
+            }
+
+            return removed;
+        }
+
+        /// <inheritdoc />
+        public Task<Extent?> ReadVersionAsync(string containerId, string key, string versionId, CancellationToken token = default)
+        {
+            if (String.IsNullOrEmpty(containerId)) throw new ArgumentNullException(nameof(containerId));
+            if (key == null) throw new ArgumentNullException(nameof(key));
+            if (versionId == null) throw new ArgumentNullException(nameof(versionId));
+            MemoryContainer? container = _Store.GetContainer(containerId);
+            if (container == null) return Task.FromResult<Extent?>(null);
+
+            DateTime now = _Store.Clock.UtcNow;
+            MemoryEntry live;
+            bool hasLive = container.TryGetEntry(key, out live) && !live.Removed;
+            if (hasLive && String.Equals(live.Metadata.VersionId, versionId, StringComparison.Ordinal))
+            {
+                if (live.IsExpiredAt(now)) return Task.FromResult<Extent?>(null);
+                Extent current = live.ToExtent();
+                current.IsLatest = true;
+                return Task.FromResult<Extent?>(current);
+            }
+
+            List<MemoryVersion> chain = container.SnapshotVersions(key);
+            for (int i = chain.Count - 1; i >= 0; i--)
+            {
+                MemoryVersion version = chain[i];
+                if (!String.Equals(version.Metadata.VersionId, versionId, StringComparison.Ordinal)) continue;
+                Extent found = VersionExtent(version);
+                found.IsLatest = !hasLive && i == chain.Count - 1;
+                return Task.FromResult<Extent?>(found);
+            }
+
+            return Task.FromResult<Extent?>(null);
+        }
+
+        /// <inheritdoc />
+        public Task<ObjectVersionEnumerationResult> EnumerateVersionsAsync(string containerId, ObjectVersionEnumerationQuery query, CancellationToken token = default)
+        {
+            if (String.IsNullOrEmpty(containerId)) throw new ArgumentNullException(nameof(containerId));
+            if (query == null) throw new ArgumentNullException(nameof(query));
+
+            string prefix = query.Prefix ?? String.Empty;
+            string delimiter = query.Delimiter ?? String.Empty;
+            ObjectVersionEnumerationResult result = new ObjectVersionEnumerationResult
+            {
+                Prefix = query.Prefix,
+                Delimiter = query.Delimiter,
+                KeyMarker = query.KeyMarker,
+                VersionIdMarker = query.VersionIdMarker,
+                MaxResults = query.MaxResults
+            };
+
+            MemoryContainer? container = _Store.GetContainer(containerId);
+            if (container == null) return Task.FromResult(result);
+
+            string? skipUnder = null;
+            if (delimiter.Length > 0 && !String.IsNullOrEmpty(query.KeyMarker)
+                && query.KeyMarker.StartsWith(prefix, StringComparison.Ordinal)
+                && query.KeyMarker.EndsWith(delimiter, StringComparison.Ordinal))
+            {
+                skipUnder = query.KeyMarker;
+            }
+
+            DateTime now = _Store.Clock.UtcNow;
+            string? lastPrefix = null;
+            string? lastKey = null;
+            string? lastVersionId = null;
+            bool lastWasPrefix = false;
+            int count = 0;
+
+            foreach (string key in container.SnapshotVersionedKeys())
+            {
+                token.ThrowIfCancellationRequested();
+                if (prefix.Length > 0 && !key.StartsWith(prefix, StringComparison.Ordinal)) continue;
+                if (skipUnder != null && key.StartsWith(skipUnder, StringComparison.Ordinal)) continue;
+                bool markerKey = false;
+                if (!String.IsNullOrEmpty(query.KeyMarker))
+                {
+                    int cmp = PepperX.Core.DataTypes.RedisKeyComparer.Instance.Compare(key, query.KeyMarker);
+                    if (cmp < 0) continue;
+                    if (cmp == 0)
+                    {
+                        if (String.IsNullOrEmpty(query.VersionIdMarker)) continue;
+                        markerKey = true;
+                    }
+                }
+
+                string? common = null;
+                if (delimiter.Length > 0)
+                {
+                    int at = key.IndexOf(delimiter, prefix.Length, StringComparison.Ordinal);
+                    if (at >= 0) common = key.Substring(0, at + delimiter.Length);
+                }
+
+                if (common != null)
+                {
+                    if (String.Equals(common, lastPrefix, StringComparison.Ordinal)) continue;
+                    if (count >= query.MaxResults)
+                    {
+                        Truncate(result, lastWasPrefix, lastPrefix, lastKey, lastVersionId);
+                        return Task.FromResult(result);
+                    }
+
+                    result.CommonPrefixes.Add(common);
+                    lastPrefix = common;
+                    lastWasPrefix = true;
+                    count++;
+                    continue;
+                }
+
+                List<Extent> versions = KeyVersions(container, key, now);
+                int start = 0;
+                if (markerKey)
+                {
+                    // Start after the version ID marker; an unknown marker starts after the whole key.
+                    start = versions.Count;
+                    for (int i = 0; i < versions.Count; i++)
+                    {
+                        if (String.Equals(versions[i].VersionId, query.VersionIdMarker, StringComparison.Ordinal))
+                        {
+                            start = i + 1;
+                            break;
+                        }
+                    }
+                }
+
+                for (int i = start; i < versions.Count; i++)
+                {
+                    if (count >= query.MaxResults)
+                    {
+                        Truncate(result, lastWasPrefix, lastPrefix, lastKey, lastVersionId);
+                        return Task.FromResult(result);
+                    }
+
+                    Extent v = versions[i];
+                    result.Versions.Add(ObjectVersion.FromExtent(v, v.IsLatest));
+                    lastKey = v.Key;
+                    lastVersionId = v.VersionId;
+                    lastWasPrefix = false;
+                    count++;
+                }
+            }
+
+            return Task.FromResult(result);
+        }
+
+        /// <inheritdoc />
+        public async Task<ExtentVersionDeleteResult> DeleteVersionAsync(string containerId, string key, string versionId, CancellationToken token = default)
+        {
+            if (String.IsNullOrEmpty(containerId)) throw new ArgumentNullException(nameof(containerId));
+            if (key == null) throw new ArgumentNullException(nameof(key));
+            if (versionId == null) throw new ArgumentNullException(nameof(versionId));
+            ExtentVersionDeleteResult result = new ExtentVersionDeleteResult();
+            MemoryContainer? container = _Store.GetContainer(containerId);
+            if (container == null) return result;
+
+            int stripe = _Store.Locks.GetStripe(containerId, key);
+            await _Store.Locks.WaitAsync(stripe, token).ConfigureAwait(false);
+            try
+            {
+                DateTime now = _Store.Clock.UtcNow;
+                MemoryEntry? live = _Store.GetEntryIncludingExpired(container, key);
+                bool liveVisible = live != null && !live.IsExpiredAt(now);
+                if (live != null && liveVisible && String.Equals(live.Metadata.VersionId, versionId, StringComparison.Ordinal))
+                {
+                    Extent? tomb = _Store.TombstoneEntry(container, live);
+                    if (tomb == null) return result;
+                    result.Found = true;
+                    result.WasLatest = true;
+                    result.Removed = tomb;
+                    result.Promoted = _Store.PromoteNewestVersion(container, key);
+                    return result;
+                }
+
+                List<MemoryVersion> chain = container.SnapshotVersions(key);
+                for (int i = chain.Count - 1; i >= 0; i--)
+                {
+                    MemoryVersion version = chain[i];
+                    if (!String.Equals(version.Metadata.VersionId, versionId, StringComparison.Ordinal)) continue;
+                    bool latest = live == null && i == chain.Count - 1;
+                    Extent? dropped = _Store.DropVersion(container, version, true);
+                    if (dropped == null) return result;
+                    result.Found = true;
+                    result.WasLatest = latest;
+                    result.Removed = dropped;
+                    if (latest && version.IsDeleteMarker) result.Promoted = _Store.PromoteNewestVersion(container, key);
+                    return result;
+                }
+
+                return result;
+            }
+            finally
+            {
+                _Store.Locks.Release(stripe);
+            }
+        }
+
+        /// <inheritdoc />
+        public async Task<IReadOnlyList<Extent>> ClaimNoncurrentForRetentionAsync(string containerId, ContainerRetentionSettings retention, DateTime nowUtc, int limit, CancellationToken token = default)
+        {
+            if (String.IsNullOrEmpty(containerId)) throw new ArgumentNullException(nameof(containerId));
+            if (retention == null) throw new ArgumentNullException(nameof(retention));
+            if (limit < 1) limit = 1;
+            List<Extent> claimed = new List<Extent>();
+            if (!retention.NoncurrentVersionExpirationDays.HasValue && !retention.NewerNoncurrentVersions.HasValue) return claimed;
+            MemoryContainer? container = _Store.GetContainer(containerId);
+            if (container == null) return claimed;
+
+            DateTime? cutoff = retention.NoncurrentVersionExpirationDays.HasValue ? nowUtc.AddDays(-retention.NoncurrentVersionExpirationDays.Value) : (DateTime?)null;
+            List<MemoryVersion> candidates = new List<MemoryVersion>();
+            string? currentKey = null;
+            List<MemoryVersion> keyVersions = new List<MemoryVersion>();
+            List<MemoryVersion> all = container.SnapshotAllVersions();
+            all.Add(null!);
+            foreach (MemoryVersion? version in all)
+            {
+                if (version == null || !String.Equals(version.Metadata.Key, currentKey, StringComparison.Ordinal))
+                {
+                    // Rank one key's noncurrent versions newest first; both rules must agree when both are set (D4).
+                    int rank = 0;
+                    for (int i = keyVersions.Count - 1; i >= 0; i--)
+                    {
+                        MemoryVersion v = keyVersions[i];
+                        rank++;
+                        bool old = !cutoff.HasValue || (v.Metadata.NoncurrentSinceUtc.HasValue && v.Metadata.NoncurrentSinceUtc.Value <= cutoff.Value);
+                        bool extra = !retention.NewerNoncurrentVersions.HasValue || rank > retention.NewerNoncurrentVersions.Value;
+                        if (old && extra) candidates.Add(v);
+                    }
+
+                    keyVersions.Clear();
+                    if (version == null) break;
+                    currentKey = version.Metadata.Key;
+                }
+
+                if (!version.IsDeleteMarker) keyVersions.Add(version);
+            }
+
+            candidates.Sort((a, b) => Nullable.Compare(a.Metadata.NoncurrentSinceUtc, b.Metadata.NoncurrentSinceUtc));
+            foreach (MemoryVersion version in candidates)
+            {
+                if (claimed.Count >= limit) break;
+                token.ThrowIfCancellationRequested();
+                int stripe = _Store.Locks.GetStripe(containerId, version.Metadata.Key);
+                if (!_Store.Locks.TryWait(stripe)) continue;
+                try
+                {
+                    Extent? dropped = _Store.DropVersion(container, version, true);
+                    if (dropped != null) claimed.Add(dropped);
+                }
+                finally
+                {
+                    _Store.Locks.Release(stripe);
+                }
+            }
+
+            await Task.CompletedTask.ConfigureAwait(false);
+            return claimed;
+        }
+
+        /// <inheritdoc />
+        public async Task<IReadOnlyList<Extent>> ClaimOrphanDeleteMarkersAsync(string containerId, int limit, CancellationToken token = default)
+        {
+            if (String.IsNullOrEmpty(containerId)) throw new ArgumentNullException(nameof(containerId));
+            if (limit < 1) limit = 1;
+            List<Extent> removed = new List<Extent>();
+            MemoryContainer? container = _Store.GetContainer(containerId);
+            if (container == null) return removed;
+
+            foreach (string key in container.SnapshotVersionedKeys())
+            {
+                if (removed.Count >= limit) break;
+                token.ThrowIfCancellationRequested();
+                int stripe = _Store.Locks.GetStripe(containerId, key);
+                if (!_Store.Locks.TryWait(stripe)) continue;
+                try
+                {
+                    MemoryEntry live;
+                    if (container.TryGetEntry(key, out live)) continue;
+                    List<MemoryVersion> chain = container.SnapshotVersions(key);
+                    bool onlyMarkers = chain.Count > 0;
+                    foreach (MemoryVersion v in chain) if (!v.IsDeleteMarker) onlyMarkers = false;
+                    if (!onlyMarkers) continue;
+                    foreach (MemoryVersion v in chain)
+                    {
+                        if (removed.Count >= limit) break;
+                        Extent? dropped = _Store.DropVersion(container, v, false);
+                        if (dropped != null) removed.Add(dropped);
+                    }
+                }
+                finally
+                {
+                    _Store.Locks.Release(stripe);
+                }
+            }
+
+            await Task.CompletedTask.ConfigureAwait(false);
+            return removed;
+        }
+
         #endregion
 
         #region Private-Methods
 
-        private MemoryContainer RequireContainer(string containerId)
-        {
-            MemoryContainer? container = _Store.GetContainer(containerId);
-            if (container == null) throw new PepperXException(ApiErrorEnum.NotFound, 404, "Container '" + containerId + "' does not exist.");
-            return container;
-        }
-
-        private MemoryEntry Insert(MemoryContainer container, Extent extent, MemoryEntry? replacing)
+        private MemoryEntry Prepare(Extent extent)
         {
             Extent metadata = MemoryStore.CopyExtent(extent);
             metadata.State = ExtentStateEnum.Active;
-
             long objectBytes = 0;
             MemoryValue value;
             MemoryPayloadRecord record;
@@ -474,7 +884,76 @@ namespace PepperX.Core.Database.Memory.Implementations
                 value = EmptyValue(extent.ValueType);
             }
 
-            MemoryEntry entry = _Store.PrepareEntry(metadata, value, objectBytes, 0);
+            return _Store.PrepareEntry(metadata, value, objectBytes, 0);
+        }
+
+        private static void CopyBack(MemoryEntry entry, Extent extent)
+        {
+            extent.Version = entry.Version;
+            extent.VersionId = entry.Metadata.VersionId;
+            extent.VersionSequence = entry.Metadata.VersionSequence;
+        }
+
+        private static Extent? NewestMarker(MemoryContainer container, string key)
+        {
+            List<MemoryVersion> chain = container.SnapshotVersions(key);
+            if (chain.Count == 0) return null;
+            MemoryVersion newest = chain[chain.Count - 1];
+            return newest.IsDeleteMarker ? MemoryStore.CopyExtent(newest.Metadata) : null;
+        }
+
+        private static Extent VersionExtent(MemoryVersion version)
+        {
+            if (version.Entry != null)
+            {
+                Extent noncurrent = version.Entry.ToExtent();
+                noncurrent.State = ExtentStateEnum.Noncurrent;
+                return noncurrent;
+            }
+
+            return MemoryStore.CopyExtent(version.Metadata);
+        }
+
+        private static List<Extent> KeyVersions(MemoryContainer container, string key, DateTime now)
+        {
+            List<Extent> versions = new List<Extent>();
+            MemoryEntry live;
+            bool hasLive = container.TryGetEntry(key, out live) && !live.Removed && !live.IsExpiredAt(now);
+            if (hasLive)
+            {
+                Extent current = live.ToExtent();
+                current.IsLatest = true;
+                versions.Add(current);
+            }
+
+            List<MemoryVersion> chain = container.SnapshotVersions(key);
+            for (int i = chain.Count - 1; i >= 0; i--)
+            {
+                Extent v = VersionExtent(chain[i]);
+                v.IsLatest = !hasLive && i == chain.Count - 1;
+                versions.Add(v);
+            }
+
+            return versions;
+        }
+
+        private static void Truncate(ObjectVersionEnumerationResult result, bool lastWasPrefix, string? lastPrefix, string? lastKey, string? lastVersionId)
+        {
+            result.IsTruncated = true;
+            result.NextKeyMarker = lastWasPrefix ? lastPrefix : lastKey;
+            result.NextVersionIdMarker = lastWasPrefix ? null : lastVersionId;
+        }
+
+        private MemoryContainer RequireContainer(string containerId)
+        {
+            MemoryContainer? container = _Store.GetContainer(containerId);
+            if (container == null) throw new PepperXException(ApiErrorEnum.NotFound, 404, "Container '" + containerId + "' does not exist.");
+            return container;
+        }
+
+        private MemoryEntry Insert(MemoryContainer container, Extent extent, MemoryEntry? replacing)
+        {
+            MemoryEntry entry = Prepare(extent);
             if (replacing != null)
             {
                 MemoryRemovalReasonEnum reason = replacing.IsExpiredAt(_Store.Clock.UtcNow) ? MemoryRemovalReasonEnum.Expired : MemoryRemovalReasonEnum.Deleted;

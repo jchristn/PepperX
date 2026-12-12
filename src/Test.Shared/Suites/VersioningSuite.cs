@@ -12,10 +12,12 @@ namespace Test.Shared.Suites
     using PepperX.Core.DataTypes.Engine;
     using PepperX.Core.Enums;
     using PepperX.Core.Helpers;
+    using PepperX.Core.Memory;
     using PepperX.Core.Models;
     using PepperX.Core.Requests;
     using PepperX.Core.Responses;
     using PepperX.Core.Services;
+    using PepperX.Core.Settings;
     using Test.Shared.Suites.EngineContract;
     using Touchstone.Core;
 
@@ -40,7 +42,8 @@ namespace Test.Shared.Suites
         /// Build the versioning suite.
         /// </summary>
         /// <returns>Suite descriptor.</returns>
-        public static TestSuiteDescriptor Build()
+        /// <param name="target">Target the suite is built for (Memory-only cases are skipped on Durable).</param>
+        public static TestSuiteDescriptor Build(TestTargetEnum target = TestTargetEnum.Durable)
         {
             return new TestSuiteDescriptor(
                 suiteId: "Versioning",
@@ -441,8 +444,64 @@ namespace Test.Shared.Suites
                         Check.True(list.Versions[0].IsLatest, "newest is latest");
                         Check.Equal(1L, row.ObjectCount, "one current");
                         Check.Equal(79L, row.NoncurrentVersionCount, "79 noncurrent");
+                    }),
+                    MemoryOnly(target, "EvictionOrder", "Memory: noncurrent versions are evicted oldest first, before current keys", async (stack, ct) =>
+                    {
+                        MemoryStore store = stack.MemoryStore!;
+                        string container = await NewContainerAsync(stack, ContainerVersioningStateEnum.Enabled, ct);
+                        long before = store.Accountant.UsedBytes;
+                        List<string> versions = new List<string>();
+                        for (int i = 0; i < 6; i++)
+                        {
+                            ObjectWriteResponse w = await WriteAsync(stack, container, "a", Big(i), ct);
+                            versions.Add(w.VersionId);
+                        }
+                        await WriteAsync(stack, container, "b", Big(9), ct);
+                        Container row = await RowAsync(stack, container, ct);
+                        Check.Equal(5L, row.NoncurrentVersionCount, "five noncurrent versions");
+                        Check.True(store.Accountant.UsedBytes - before >= 7L * _BigBytes, "accounting includes noncurrent versions");
+
+                        // noeviction: nothing is evicted, growth is refused.
+                        store.ApplySettings(new MemoryStorageSettings { MaxMemoryBytes = 16L * 1024 * 1024, EvictionPolicy = "noeviction" });
+                        Check.Equal(0, store.Evictor.EvictToLimit(), "noeviction evicts nothing");
+                        Check.Equal(5L, (await RowAsync(stack, container, ct)).NoncurrentVersionCount, "versions kept under noeviction");
+
+                        store.ApplySettings(new MemoryStorageSettings { MaxMemoryBytes = 16L * 1024 * 1024, EvictionPolicy = "allkeys-lru" });
+                        await store.Evictor.BackgroundTask.WaitAsync(TimeSpan.FromSeconds(30), ct);
+                        store.Evictor.EvictToLimit();
+                        Check.True(store.Accountant.UsedBytes <= 16L * 1024 * 1024, "back under the limit");
+                        row = await RowAsync(stack, container, ct);
+                        long evicted = store.Statistics.EvictedKeys;
+                        long kept = row.NoncurrentVersionCount;
+                        store.ApplySettings(new MemoryStorageSettings { MaxMemoryBytes = 512L * 1024 * 1024, EvictionPolicy = "noeviction" });
+
+                        // Seven 4 MiB values over a 16 MiB limit: the four oldest noncurrent versions go, no current key.
+                        Check.Equal(4L, evicted, "four evictions");
+                        Check.Equal(1L, kept, "the newest noncurrent version is kept");
+                        Check.Equal(2L, row.ObjectCount, "current keys untouched");
+                        Check.True(await ReadCurrentAsync(stack, container, "a", ct) == Big(5), "current a kept");
+                        Check.True(await ReadCurrentAsync(stack, container, "b", ct) == Big(9), "current b kept");
+                        for (int i = 0; i < 5; i++)
+                        {
+                            bool expected = i >= 5 - kept;
+                            string? text = await ReadVersionAsync(stack, container, "a", versions[i], ct);
+                            Check.Equal(expected, text != null, "version " + i + (expected ? " kept (newest kept)" : " evicted (oldest first)"));
+                        }
                     })
                 });
+        }
+
+        private const long _BigBytes = 4L * 1024 * 1024;
+
+        private static string Big(int n)
+        {
+            return n.ToString() + new string('x', (int)_BigBytes - 1);
+        }
+
+        private static TestCaseDescriptor MemoryOnly(TestTargetEnum target, string caseId, string name, Func<ServiceStack, CancellationToken, Task> body)
+        {
+            if (target == TestTargetEnum.Memory) return DbTest.StackCase("Versioning", caseId, name, body);
+            return new TestCaseDescriptor("Versioning", caseId, name, _ => Task.CompletedTask, skipReason: "Memory-mode eviction");
         }
 
         private static async Task<string> NewContainerAsync(ServiceStack stack, ContainerVersioningStateEnum state, CancellationToken ct)

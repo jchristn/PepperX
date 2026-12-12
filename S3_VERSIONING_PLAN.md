@@ -41,7 +41,7 @@ analytics, tests, docs, the CHANGELOG, and Postman, or the item's Log says why a
 |---|---|---|---|
 | V0 | Contracts: models, enums, interfaces, settings | | Done |
 | V1 | Durable engine (PostgreSQL) | V0 | Done |
-| V2 | Memory engine | V0 | Not started |
+| V2 | Memory engine | V0 | Done |
 | V3 | Delete paths: markers everywhere | V1, V2 | Not started |
 | V4 | Retention: noncurrent expiry and marker cleanup | V1, V2 | Not started |
 | V5 | Backups, restore, rehydrate | V1 | Not started |
@@ -284,19 +284,28 @@ Log:
 
 ### V2. Memory engine
 
-Status: Not started · Depends on: V0
+Status: Done · Depends on: V0
 
-- [ ] V2.1 `MemoryMetadataDatabaseDriver` and `MemoryExtentStorageDriver`: per-key version chains with the same states,
+- [x] V2.1 `MemoryMetadataDatabaseDriver` and `MemoryExtentStorageDriver`: per-key version chains with the same states,
       ordering, promotion, and counters as V1.
-- [ ] V2.2 Memory accounting includes noncurrent versions and markers; eviction reclaims noncurrent versions oldest
+- [x] V2.2 Memory accounting includes noncurrent versions and markers; eviction reclaims noncurrent versions oldest
       first before evicting current keys (D8), under every eviction policy except `noeviction`, where a write that does
       not fit fails as today.
-- [ ] V2.3 `MemoryKeyOperations` respects the model for `DEL`, `UNLINK`, `RENAME`, `MOVE`, `COPY`, `FLUSHDB`,
+- [x] V2.3 `MemoryKeyOperations` respects the model for `DEL`, `UNLINK`, `RENAME`, `MOVE`, `COPY`, `FLUSHDB`,
       `FLUSHALL`, and expiry (with V3 and V11).
 
 Acceptance criteria: the Memory engine passes the same engine suite as V1.
 
 Log:
+
+- Done. Memory mode keeps the same semantics as V1 (the shared VersioningSuite runs on both targets: 15/15 on Memory, the eviction case is Memory-only).
+- Model: the current version is the live MemoryEntry; noncurrent versions and delete markers sit in a per-key chain on MemoryContainer (MemoryVersion, oldest first), indexed by extent ID in MemoryStore. A noncurrent string is the retired entry itself (value, payload record, and accounted bytes kept; state Noncurrent, NoncurrentSinceUtc from the store clock). A marker is metadata only and is charged its base entry bytes.
+- MemoryStore.DeleteEntry (delete without a version ID: retire or remove, then a marker), SupersedeEntry (write: retire or remove; lazy expiry marker when enabled), AddDeleteMarker, DropVersion (permanent delete, retention, null replacement, eviction; tombstones the payload for the service reclaimer when asked), PromoteNewestVersion (a marker stays a marker), CommitEntry assigns VersionId and a store-wide VersionSequence; suspended commits drop the previous null version.
+- Engine call sites: MemoryEngineCore.Remove, ExpireIfDue/ExpireActive, emptied collections, and FLUSHDB go through DeleteEntry; Replace, value and time-series restores, and RENAME destinations go through SupersedeEntry; in-place string swaps are disabled in versioned containers so every string write is a version; re-keys touching a versioned container copy the value and delete the source with a marker.
+- MemoryExtentMethods implements ReplaceWithResultAsync, DeleteCurrentAsync, ReadVersionAsync, EnumerateVersionsAsync (key byte order, newest first, prefix, delimiter, markers), DeleteVersionAsync with promotion, ClaimNoncurrentForRetentionAsync, ClaimOrphanDeleteMarkersAsync, PurgeVersionsAsync, and a version-aware ClaimExpiredAsync. MemoryExtentStorageDriver reads noncurrent payloads; container deletion drops all versions.
+- Accounting: noncurrent versions and markers stay in used memory and in the container counters (NoncurrentVersionCount, NoncurrentBytes, DeleteMarkerCount, reported by ReadAllStatisticsAsync).
+- Eviction (D8): MemoryEvictor evicts the oldest noncurrent version first (markers are never evicted), then current keys by policy; noeviction evicts nothing. A version whose stripe is busy is skipped for that attempt.
+
 
 ### V3. Delete paths: markers everywhere
 

@@ -192,6 +192,10 @@ namespace PepperX.Core.Memory
         private long _AccountedBytes = 0;
         private bool _Removed = false;
         private readonly long[] _KeysByType = new long[32];
+        // Object versioning (V2): the noncurrent versions and delete markers of each key, oldest first, and the keys
+        // that have any, in key order. Guarded by _Sync.
+        private readonly Dictionary<string, List<MemoryVersion>> _Versions = new Dictionary<string, List<MemoryVersion>>(StringComparer.Ordinal);
+        private readonly SortedSet<string> _VersionKeys = new SortedSet<string>(RedisKeyComparer.Instance);
 
         #endregion
 
@@ -212,6 +216,69 @@ namespace PepperX.Core.Memory
         #endregion
 
         #region Public-Methods
+
+        /// <summary>
+        /// The container's versioning state.
+        /// </summary>
+        /// <returns>State.</returns>
+        public ContainerVersioningStateEnum GetVersioningState()
+        {
+            lock (_Sync)
+            {
+                return _Model.VersioningState;
+            }
+        }
+
+        /// <summary>
+        /// Whether the container keeps versions (enabled or suspended).
+        /// </summary>
+        /// <returns>True when versioned.</returns>
+        public bool IsVersioned()
+        {
+            return GetVersioningState() != ContainerVersioningStateEnum.Unversioned;
+        }
+
+        /// <summary>
+        /// The noncurrent versions and delete markers of a key, oldest first (a copy).
+        /// </summary>
+        /// <param name="key">Key.</param>
+        /// <returns>Versions.</returns>
+        public List<MemoryVersion> SnapshotVersions(string key)
+        {
+            lock (_Sync)
+            {
+                List<MemoryVersion>? chain;
+                return _Versions.TryGetValue(key, out chain) ? new List<MemoryVersion>(chain) : new List<MemoryVersion>();
+            }
+        }
+
+        /// <summary>
+        /// Every key that has a live entry or a non-current version, in key order (a copy).
+        /// </summary>
+        /// <returns>Keys.</returns>
+        public List<string> SnapshotVersionedKeys()
+        {
+            lock (_Sync)
+            {
+                SortedSet<string> keys = new SortedSet<string>(_KeyIndex, RedisKeyComparer.Instance);
+                keys.UnionWith(_VersionKeys);
+                return new List<string>(keys);
+            }
+        }
+
+        /// <summary>
+        /// Every non-current version of the container (a copy), keys in key order, oldest first within a key.
+        /// </summary>
+        /// <returns>Versions.</returns>
+        public List<MemoryVersion> SnapshotAllVersions()
+        {
+            lock (_Sync)
+            {
+                List<MemoryVersion> all = new List<MemoryVersion>();
+                foreach (string key in _VersionKeys) all.AddRange(_Versions[key]);
+                return all;
+            }
+        }
 
         /// <summary>
         /// Look up an entry without any expiry check.
@@ -451,6 +518,54 @@ namespace PepperX.Core.Memory
         internal List<MemoryEntry> SnapshotAllLocked()
         {
             return new List<MemoryEntry>(_Entries.Values);
+        }
+
+        internal void AddVersionLocked(MemoryVersion version)
+        {
+            string key = version.Metadata.Key;
+            List<MemoryVersion>? chain;
+            if (!_Versions.TryGetValue(key, out chain))
+            {
+                chain = new List<MemoryVersion>();
+                _Versions[key] = chain;
+                _VersionKeys.Add(key);
+            }
+
+            chain.Add(version);
+            if (version.IsDeleteMarker) _Model.DeleteMarkerCount = _Model.DeleteMarkerCount + 1;
+            else
+            {
+                _Model.NoncurrentVersionCount = _Model.NoncurrentVersionCount + 1;
+                _Model.NoncurrentBytes = _Model.NoncurrentBytes + version.Metadata.SizeBytes;
+            }
+        }
+
+        internal bool RemoveVersionLocked(MemoryVersion version)
+        {
+            string key = version.Metadata.Key;
+            List<MemoryVersion>? chain;
+            if (!_Versions.TryGetValue(key, out chain)) return false;
+            if (!chain.Remove(version)) return false;
+            if (chain.Count == 0)
+            {
+                _Versions.Remove(key);
+                _VersionKeys.Remove(key);
+            }
+
+            if (version.IsDeleteMarker) _Model.DeleteMarkerCount = Math.Max(0, _Model.DeleteMarkerCount - 1);
+            else
+            {
+                _Model.NoncurrentVersionCount = Math.Max(0, _Model.NoncurrentVersionCount - 1);
+                _Model.NoncurrentBytes = Math.Max(0, _Model.NoncurrentBytes - version.Metadata.SizeBytes);
+            }
+            return true;
+        }
+
+        internal MemoryVersion? NewestVersionLocked(string key)
+        {
+            List<MemoryVersion>? chain;
+            if (!_Versions.TryGetValue(key, out chain) || chain.Count == 0) return null;
+            return chain[chain.Count - 1];
         }
 
         internal void AdjustCounters(long objectDelta, long byteDelta)

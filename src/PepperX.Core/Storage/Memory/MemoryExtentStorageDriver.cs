@@ -661,8 +661,9 @@ namespace PepperX.Core.Storage.Memory
         {
             int slash = location.LastIndexOf('/');
             if (slash <= 0 || slash >= location.Length - 1) return null;
-            MemoryEntry? entry = _Store.GetEntryById(location.Substring(slash + 1));
-            if (entry == null || entry.Removed || !String.Equals(entry.Metadata.StorageLocation, location, StringComparison.Ordinal)) return null;
+            // A live entry, or the retained entry of a noncurrent version (object versioning, V2).
+            MemoryEntry? entry = _Store.GetReadableEntryById(location.Substring(slash + 1));
+            if (entry == null || !String.Equals(entry.Metadata.StorageLocation, location, StringComparison.Ordinal)) return null;
             MemoryStringValue? text = entry.Value as MemoryStringValue;
             if (text == null || text.Payload == null) return null;
             if (text.Record != null) return text.Record.Header != null ? text.Record : null;

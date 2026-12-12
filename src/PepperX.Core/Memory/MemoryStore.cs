@@ -323,6 +323,9 @@ namespace PepperX.Core.Memory
         private int _LfuDecayMinutes = MemoryAccessClock.DefaultLfuDecayMinutes;
         private int _RequestHistoryCapacity = _DefaultRequestHistoryCapacity;
         private long _VersionCounter = 0;
+        private long _VersionSequence = 0;
+        private readonly ConcurrentDictionary<string, MemoryVersion> _VersionsById = new ConcurrentDictionary<string, MemoryVersion>(StringComparer.Ordinal);
+        private readonly ConcurrentQueue<MemoryVersion> _EvictableVersions = new ConcurrentQueue<MemoryVersion>();
         private bool _Disposed = false;
 
         #endregion
@@ -596,6 +599,7 @@ namespace PepperX.Core.Memory
                 }
             }
 
+            await DropAllVersionsAsync(container, token).ConfigureAwait(false);
             return true;
         }
 
@@ -758,6 +762,20 @@ namespace PepperX.Core.Memory
             if (container == null) throw new ArgumentNullException(nameof(container));
             if (entry == null) throw new ArgumentNullException(nameof(entry));
 
+            // Object versioning (V2): every committed entry is the key's newest version.
+            ContainerVersioningStateEnum versioning = container.GetVersioningState();
+            if (versioning == ContainerVersioningStateEnum.Enabled)
+            {
+                if (!Helpers.VersionIdGenerator.IsValid(entry.Metadata.VersionId)) entry.Metadata.VersionId = Helpers.VersionIdGenerator.Generate();
+            }
+            else
+            {
+                entry.Metadata.VersionId = Constants.NullVersionId;
+            }
+            entry.Metadata.VersionSequence = NextVersionSequence();
+            entry.Metadata.NoncurrentSinceUtc = null;
+            entry.Metadata.IsDeleteMarker = false;
+
             bool added;
             lock (container.SyncRoot)
             {
@@ -780,6 +798,7 @@ namespace PepperX.Core.Memory
             _Keys.Add(entry);
             _ExpiryIndex.TrackKey(entry);
             _ExpiryIndex.TrackFields(entry);
+            if (versioning == ContainerVersioningStateEnum.Suspended) DropNullVersions(container, entry.Key);
             MemoryTimeSeriesValue? series = entry.Value as MemoryTimeSeriesValue;
             if (series != null && series.Meta != null) container.TimeSeriesIndex.Set(entry.Key, series.Meta.Labels);
             if (container.HasSearchIndexes) SearchIndexer?.Invoke(container, entry, false);
@@ -890,7 +909,7 @@ namespace PepperX.Core.Memory
         {
             if (entry == null) throw new ArgumentNullException(nameof(entry));
             if (!entry.IsExpiredAt(_Clock.UtcNow)) return false;
-            if (RemoveEntry(container, entry, MemoryRemovalReasonEnum.Expired, true, true)) PepperXTelemetry.ExpiredOnRead();
+            if (DeleteEntry(container, entry, MemoryRemovalReasonEnum.Expired)) PepperXTelemetry.ExpiredOnRead();
             return true;
         }
 
@@ -905,7 +924,7 @@ namespace PepperX.Core.Memory
         {
             if (entry == null) throw new ArgumentNullException(nameof(entry));
             if (!entry.IsExpiredAt(_Clock.UnixTimeMilliseconds)) return false;
-            return RemoveEntry(container, entry, MemoryRemovalReasonEnum.Expired, true, true);
+            return DeleteEntry(container, entry, MemoryRemovalReasonEnum.Expired);
         }
 
         /// <summary>
@@ -950,7 +969,7 @@ namespace PepperX.Core.Memory
             _Statistics.RecordExpiredFields(removed);
             if (hash.MemberCount == 0)
             {
-                keyRemoved = RemoveEntry(container, entry, MemoryRemovalReasonEnum.Deleted, true, true);
+                keyRemoved = DeleteEntry(container, entry, MemoryRemovalReasonEnum.Deleted);
             }
             else
             {
@@ -1015,7 +1034,7 @@ namespace PepperX.Core.Memory
             _Statistics.RecordExpiredFields(removed);
             if (set.MemberCount == 0)
             {
-                keyRemoved = RemoveEntry(container, entry, MemoryRemovalReasonEnum.Deleted, true, true);
+                keyRemoved = DeleteEntry(container, entry, MemoryRemovalReasonEnum.Deleted);
             }
             else
             {
@@ -1311,6 +1330,351 @@ namespace PepperX.Core.Memory
         }
 
         /// <summary>
+        /// Delete a live entry the way a delete without a version ID does (D2): in an unversioned container the entry
+        /// is removed (<see cref="RemoveEntry"/> with its payload freed); in a versioned container a string becomes a
+        /// noncurrent version (a suspended container's current <c>null</c> version is removed instead), a structured
+        /// value is removed (D1), and a delete marker is added. Caller holds the key's stripe.
+        /// </summary>
+        /// <param name="container">Container.</param>
+        /// <param name="entry">Entry.</param>
+        /// <param name="reason">Reason (<see cref="MemoryRemovalReasonEnum.Deleted"/> or
+        /// <see cref="MemoryRemovalReasonEnum.Expired"/>).</param>
+        /// <returns>True when the entry was removed by this call.</returns>
+        public bool DeleteEntry(MemoryContainer container, MemoryEntry entry, MemoryRemovalReasonEnum reason)
+        {
+            if (container == null) throw new ArgumentNullException(nameof(container));
+            if (entry == null) throw new ArgumentNullException(nameof(entry));
+            ContainerVersioningStateEnum state = container.GetVersioningState();
+            if (state == ContainerVersioningStateEnum.Unversioned || reason == MemoryRemovalReasonEnum.Evicted)
+                return RemoveEntry(container, entry, reason, true, true);
+
+            if (!RetireOrRemove(container, entry, reason, state, true)) return false;
+            AddDeleteMarker(container, entry.Key);
+            return true;
+        }
+
+        /// <summary>
+        /// Supersede a live entry ahead of a new value for its key (a write): in an unversioned container the entry is
+        /// removed with its payload freed; in a versioned container a string becomes a noncurrent version and a
+        /// structured value (D1) or a suspended container's current <c>null</c> version is removed; an expired string in
+        /// an enabled container also gets a delete marker after it (lazy expiry, D2). Caller holds the key's stripe and
+        /// commits the new entry next.
+        /// </summary>
+        /// <param name="container">Container.</param>
+        /// <param name="entry">Entry.</param>
+        /// <returns>True when the entry was removed by this call.</returns>
+        public bool SupersedeEntry(MemoryContainer container, MemoryEntry entry)
+        {
+            if (container == null) throw new ArgumentNullException(nameof(container));
+            if (entry == null) throw new ArgumentNullException(nameof(entry));
+            ContainerVersioningStateEnum state = container.GetVersioningState();
+            bool expired = entry.IsExpiredAt(_Clock.UtcNow);
+            MemoryRemovalReasonEnum reason = expired ? MemoryRemovalReasonEnum.Expired : MemoryRemovalReasonEnum.Deleted;
+            if (state == ContainerVersioningStateEnum.Unversioned) return RemoveEntry(container, entry, reason, true, true);
+
+            if (!RetireOrRemove(container, entry, reason, state, true)) return false;
+            if (expired && state == ContainerVersioningStateEnum.Enabled) AddDeleteMarker(container, entry.Key);
+            return true;
+        }
+
+        /// <summary>
+        /// Add a delete marker as the newest version of a key in a versioned container (the version ID is generated when
+        /// enabled; when suspended it is <c>null</c> and replaces the key's existing <c>null</c> version). Does nothing in
+        /// an unversioned container. Caller holds the key's stripe.
+        /// </summary>
+        /// <param name="container">Container.</param>
+        /// <param name="key">Key.</param>
+        /// <returns>The marker (a copy), or null.</returns>
+        public Extent? AddDeleteMarker(MemoryContainer container, string key)
+        {
+            if (container == null) throw new ArgumentNullException(nameof(container));
+            ContainerVersioningStateEnum state = container.GetVersioningState();
+            if (state == ContainerVersioningStateEnum.Unversioned) return null;
+            if (state == ContainerVersioningStateEnum.Suspended) DropNullVersions(container, key);
+
+            DateTime now = _Clock.UtcNow;
+            Extent marker = new Extent
+            {
+                Id = Helpers.IdGenerator.GenerateExtentId(),
+                ContainerId = container.Id,
+                Key = key,
+                State = ExtentStateEnum.DeleteMarker,
+                IsDeleteMarker = true,
+                SizeBytes = 0,
+                Sha256 = String.Empty,
+                StorageDriver = StorageDriverTypeEnum.Memory,
+                StorageLocation = String.Empty,
+                ValueType = ValueTypeEnum.String,
+                Version = NextVersion(),
+                VersionId = state == ContainerVersioningStateEnum.Enabled ? Helpers.VersionIdGenerator.Generate() : Constants.NullVersionId,
+                VersionSequence = NextVersionSequence(),
+                CreatedUtc = now,
+                LastUpdateUtc = now
+            };
+
+            // A marker holds no value; it is charged its key and bookkeeping like an empty entry, without admission.
+            long bytes = MemoryAccountant.EntryBaseBytes(key, null, null, 0);
+            _Accountant.Charge(bytes);
+            container.AddAccountedBytes(bytes);
+            MemoryVersion version = new MemoryVersion(marker, bytes);
+            lock (container.SyncRoot)
+            {
+                container.AddVersionLocked(version);
+            }
+
+            _VersionsById[marker.Id] = version;
+            return CopyExtent(marker);
+        }
+
+        /// <summary>
+        /// A non-current version (noncurrent object or delete marker) by extent identifier, or null.
+        /// </summary>
+        /// <param name="extentId">Extent identifier.</param>
+        /// <returns>Version, or null.</returns>
+        public MemoryVersion? GetVersionById(string extentId)
+        {
+            MemoryVersion? version;
+            if (String.IsNullOrEmpty(extentId) || !_VersionsById.TryGetValue(extentId, out version)) return null;
+            return version;
+        }
+
+        /// <summary>
+        /// The entry whose value a read by extent identifier serves: a live entry, or the retired entry of a noncurrent
+        /// version. Null otherwise.
+        /// </summary>
+        /// <param name="extentId">Extent identifier.</param>
+        /// <returns>Entry, or null.</returns>
+        public MemoryEntry? GetReadableEntryById(string extentId)
+        {
+            MemoryEntry? live = GetEntryById(extentId);
+            if (live != null && !live.Removed) return live;
+            MemoryVersion? version = GetVersionById(extentId);
+            return version?.Entry;
+        }
+
+        /// <summary>
+        /// Drop a non-current version from its chain (a permanent delete, retention, the null-version replacement of a
+        /// suspended container, eviction, or container deletion), releasing its bytes. With
+        /// <paramref name="toTombstone"/>, a noncurrent object moves to the tombstone table (<c>Deleting</c>) with its
+        /// payload record kept for the service to reclaim, as <see cref="TombstoneEntry"/> does; otherwise its payload is
+        /// freed now. Caller holds the key's stripe.
+        /// </summary>
+        /// <param name="container">Container.</param>
+        /// <param name="version">Version.</param>
+        /// <param name="toTombstone">Tombstone a noncurrent object instead of freeing its payload.</param>
+        /// <returns>The dropped version's metadata (a copy; <c>Deleting</c> when tombstoned), or null when it was gone.</returns>
+        public Extent? DropVersion(MemoryContainer container, MemoryVersion version, bool toTombstone)
+        {
+            if (container == null) throw new ArgumentNullException(nameof(container));
+            if (version == null) throw new ArgumentNullException(nameof(version));
+            lock (container.SyncRoot)
+            {
+                if (version.Dropped || !container.RemoveVersionLocked(version)) return null;
+                version.MarkDropped();
+            }
+
+            _VersionsById.TryRemove(new KeyValuePair<string, MemoryVersion>(version.Metadata.Id, version));
+            if (version.Entry == null)
+            {
+                _Accountant.Release(version.MarkerBytes);
+                container.AddAccountedBytes(-version.MarkerBytes);
+                return CopyExtent(version.Metadata);
+            }
+
+            MemoryEntry entry = version.Entry;
+            long accounted = entry.AccountedBytes;
+            _Accountant.AddEntryBytes(entry.ValueType, -accounted);
+            container.AddAccountedBytes(-accounted);
+            ReleaseEntryBytes(entry, !toTombstone);
+            Extent copy = CopyExtent(entry.Metadata);
+            if (toTombstone)
+            {
+                copy.State = ExtentStateEnum.Deleting;
+                copy.LastUpdateUtc = _Clock.UtcNow;
+                _Deleting[copy.Id] = CopyExtent(copy);
+            }
+
+            return copy;
+        }
+
+        /// <summary>
+        /// Make the newest non-current version of a key current again after the current version or the newest marker
+        /// was permanently deleted: a noncurrent object is re-inserted as the live entry (same extent, same version ID);
+        /// a marker stays a marker. Caller holds the key's stripe and the key has no live entry.
+        /// </summary>
+        /// <param name="container">Container.</param>
+        /// <param name="key">Key.</param>
+        /// <returns>The promoted extent (a copy), or null.</returns>
+        public Extent? PromoteNewestVersion(MemoryContainer container, string key)
+        {
+            if (container == null) throw new ArgumentNullException(nameof(container));
+            MemoryVersion? newest;
+            lock (container.SyncRoot)
+            {
+                MemoryEntry existing;
+                if (container.TryGetEntry(key, out existing)) return null;
+                newest = container.NewestVersionLocked(key);
+                if (newest == null || newest.IsDeleteMarker) return null;
+                container.RemoveVersionLocked(newest);
+                newest.MarkDropped();
+            }
+
+            _VersionsById.TryRemove(new KeyValuePair<string, MemoryVersion>(newest.Metadata.Id, newest));
+            MemoryEntry entry = newest.Entry!;
+            entry.Metadata.State = ExtentStateEnum.Active;
+            entry.Metadata.NoncurrentSinceUtc = null;
+            entry.ClearRemoved();
+            entry.SetVersion(NextVersion());
+            lock (container.SyncRoot)
+            {
+                container.AddEntryLocked(entry);
+            }
+
+            container.AdjustCounters(1, entry.Metadata.SizeBytes);
+            _ActiveById[entry.ExtentId] = entry;
+            _Keys.Add(entry);
+            _ExpiryIndex.TrackKey(entry);
+            if (container.HasSearchIndexes) SearchIndexer?.Invoke(container, entry, false);
+            return entry.ToExtent();
+        }
+
+        /// <summary>
+        /// Evict the oldest noncurrent version in the store (D8: noncurrent versions go before current keys), if any.
+        /// A version whose key stripe is busy is passed over. Delete markers are not evicted.
+        /// </summary>
+        /// <returns>True when a version was evicted.</returns>
+        public bool EvictOldestVersion()
+        {
+            int attempts = 0;
+            while (attempts < 64)
+            {
+                MemoryVersion? candidate;
+                if (!_EvictableVersions.TryDequeue(out candidate)) return false;
+                if (candidate.Dropped || candidate.Entry == null) continue;
+                attempts++;
+                MemoryContainer? container = GetContainer(candidate.Metadata.ContainerId);
+                if (container == null) continue;
+                int stripe = _Locks.GetStripe(candidate.Metadata.ContainerId, candidate.Metadata.Key);
+                if (!_Locks.TryWait(stripe))
+                {
+                    _EvictableVersions.Enqueue(candidate);
+                    continue;
+                }
+
+                try
+                {
+                    long accounted = candidate.Entry.AccountedBytes;
+                    if (DropVersion(container, candidate, false) == null) continue;
+                    _Statistics.RecordEviction(accounted);
+                    MemoryTelemetry.RecordEviction(EvictionPolicy, accounted);
+                    return true;
+                }
+                finally
+                {
+                    _Locks.Release(stripe);
+                }
+            }
+
+            return false;
+        }
+
+        /// <summary>
+        /// Drop every non-current version of a container, freeing their payloads (container deletion).
+        /// </summary>
+        /// <param name="container">Container.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>Task.</returns>
+        public async Task DropAllVersionsAsync(MemoryContainer container, CancellationToken token = default)
+        {
+            if (container == null) throw new ArgumentNullException(nameof(container));
+            foreach (MemoryVersion version in container.SnapshotAllVersions())
+            {
+                int stripe = _Locks.GetStripe(container.Id, version.Metadata.Key);
+                await _Locks.WaitAsync(stripe, token).ConfigureAwait(false);
+                try
+                {
+                    DropVersion(container, version, false);
+                }
+                finally
+                {
+                    _Locks.Release(stripe);
+                }
+            }
+        }
+
+        /// <summary>
+        /// A store-wide increasing version order number (<see cref="Extent.VersionSequence"/>).
+        /// </summary>
+        /// <returns>Sequence.</returns>
+        public long NextVersionSequence()
+        {
+            return Interlocked.Increment(ref _VersionSequence);
+        }
+
+        private bool RetireOrRemove(MemoryContainer container, MemoryEntry entry, MemoryRemovalReasonEnum reason, ContainerVersioningStateEnum state, bool replacingNull)
+        {
+            bool keep = entry.ValueType == ValueTypeEnum.String
+                && !(replacingNull && state == ContainerVersioningStateEnum.Suspended && Helpers.VersionIdGenerator.IsNullVersion(entry.Metadata.VersionId));
+            if (!keep) return RemoveEntry(container, entry, reason, true, true);
+            return RetireEntry(container, entry, reason);
+        }
+
+        private bool RetireEntry(MemoryContainer container, MemoryEntry entry, MemoryRemovalReasonEnum reason)
+        {
+            lock (container.SyncRoot)
+            {
+                if (entry.Removed || !container.RemoveEntryLocked(entry)) return false;
+                entry.MarkRemoved();
+            }
+
+            _Keys.Remove(entry);
+            _ExpiryIndex.Forget(entry);
+            if (container.HasSearchIndexes) SearchIndexer?.Invoke(container, entry, true);
+            _ActiveById.TryRemove(new KeyValuePair<string, MemoryEntry>(entry.ExtentId, entry));
+            container.AdjustCounters(-1, -entry.Metadata.SizeBytes);
+
+            // The entry keeps its value, payload record, and accounted bytes as a noncurrent version.
+            entry.Metadata.State = ExtentStateEnum.Noncurrent;
+            entry.Metadata.NoncurrentSinceUtc = _Clock.UtcNow;
+            MemoryVersion version = new MemoryVersion(entry);
+            lock (container.SyncRoot)
+            {
+                container.AddVersionLocked(version);
+            }
+
+            _VersionsById[entry.ExtentId] = version;
+            _EvictableVersions.Enqueue(version);
+
+            if (reason == MemoryRemovalReasonEnum.Expired)
+            {
+                _Statistics.RecordExpiredKey();
+                EventHandler<MemoryEntryRemovedEventArgs>? handler = EntryRemoved;
+                if (handler != null)
+                {
+                    MemoryEntryRemovedEventArgs args = new MemoryEntryRemovedEventArgs(entry.ContainerId, entry.Key, entry.ExtentId, entry.ValueType, reason, entry.AccountedBytes);
+                    try
+                    {
+                        handler(this, args);
+                    }
+                    catch (Exception)
+                    {
+                        // A failing subscriber must not break the store; the retire is complete.
+                    }
+                }
+            }
+
+            return true;
+        }
+
+        private void DropNullVersions(MemoryContainer container, string key)
+        {
+            foreach (MemoryVersion version in container.SnapshotVersions(key))
+            {
+                if (Helpers.VersionIdGenerator.IsNullVersion(version.Metadata.VersionId)) DropVersion(container, version, false);
+            }
+        }
+
+        /// <summary>
         /// Copy an extent, with labels and tags copied.
         /// </summary>
         /// <param name="source">Source.</param>
@@ -1340,6 +1704,10 @@ namespace PepperX.Core.Memory
                 MemberCount = source.MemberCount,
                 MemberBytes = source.MemberBytes,
                 EncodingHint = source.EncodingHint,
+                VersionId = source.VersionId,
+                VersionSequence = source.VersionSequence,
+                IsDeleteMarker = source.IsDeleteMarker,
+                NoncurrentSinceUtc = source.NoncurrentSinceUtc,
                 CreatedUtc = source.CreatedUtc,
                 LastUpdateUtc = source.LastUpdateUtc
             };

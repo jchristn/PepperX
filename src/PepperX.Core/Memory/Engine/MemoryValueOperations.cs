@@ -139,7 +139,7 @@ namespace PepperX.Core.Memory.Engine
                 metadata.MemberBytes = value.ValueBytes;
 
                 MemoryEntry entry = _Core.Store.PrepareEntry(metadata, value, 0, 0);
-                if (old != null && !old.Removed) _Core.Store.RemoveEntry(target, old, MemoryRemovalReasonEnum.Deleted, true, true);
+                if (old != null && !old.Removed) _Core.Store.SupersedeEntry(target, old);
                 _Core.Store.CommitEntry(target, entry);
                 _Core.Touched(entry);
                 _Core.PublishModified(target, entry, "set");

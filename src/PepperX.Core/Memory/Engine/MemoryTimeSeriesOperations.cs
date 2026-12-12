@@ -281,7 +281,7 @@ namespace PepperX.Core.Memory.Engine
                 metadata.MemberBytes = value.ValueBytes;
 
                 MemoryEntry entry = core.Store.PrepareEntry(metadata, value, 0, 0);
-                if (old != null && !old.Removed) core.Store.RemoveEntry(container, old, MemoryRemovalReasonEnum.Deleted, true, true);
+                if (old != null && !old.Removed) core.Store.SupersedeEntry(container, old);
                 core.Store.CommitEntry(container, entry);
                 core.Touched(entry);
                 foreach (CompactionRule r in meta.Rules)

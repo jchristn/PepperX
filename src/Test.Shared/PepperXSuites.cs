@@ -25,6 +25,7 @@ namespace Test.Shared
                     IdentifierSuite.Build(),
                     VersionIdSuite.Build(),
                     VersioningSuite.Build(),
+                    TestTarget.Retarget(VersioningSuite.Build(TestTargetEnum.Memory), TestTargetEnum.Memory, VersioningSuite.MemorySkips),
                     ModelValidationSuite.Build(),
                     EnumerationQuerySuite.Build(),
                     SerializationSuite.Build(),
