@@ -22,6 +22,17 @@ namespace PepperX.Core.Exceptions
         {
         }
 
+        /// <summary>
+        /// Instantiate the exception with another HTTP status, for a subclass.
+        /// </summary>
+        /// <param name="statusCode">HTTP status code.</param>
+        /// <param name="message">What is wrong with the body.</param>
+        /// <param name="inner">Optional inner exception.</param>
+        protected AwsChunkedFormatException(int statusCode, string message, Exception? inner = null)
+            : base(ApiErrorEnum.BadRequest, statusCode, message, inner)
+        {
+        }
+
         #endregion
     }
 }

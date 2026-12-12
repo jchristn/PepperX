@@ -118,8 +118,9 @@ What `false` does not do:
 A Signature Version 4 request whose payload is signed (rather than streamed or `UNSIGNED-PAYLOAD`) is read into
 memory whole before the node checks its signature, so a very large single `PutObject` signed that way needs that
 much memory. The SDKs send uploads in one of the [streaming forms](#upload-modes) (`STREAMING-...`), which are
-not held in memory: the seed signature in the `Authorization` header is checked; per-chunk and trailer signatures
-are not. That includes `STREAMING-UNSIGNED-PAYLOAD-TRAILER`, what `aws s3 cp` sends at its defaults even over HTTP:
+not held in memory: the seed signature in the `Authorization` header is checked, and in the two signed streaming
+modes every chunk signature and the trailer signature are checked as the body streams
+([Chunk and trailer signatures](#chunk-and-trailer-signatures)). That includes `STREAMING-UNSIGNED-PAYLOAD-TRAILER`, what `aws s3 cp` sends at its defaults even over HTTP:
 S3Server cannot check that mode's signature itself, so the node checks it, with the same Signature Version 4 code
 Warden uses, before S3Server sees the request.
 
@@ -167,6 +168,7 @@ The `S3` section of the node's settings file:
 | `Region` | `us-west-1` | The region `GetBucketLocation` reports |
 | `AllowAnonymous` | `true` | With `false`, every request must be signed with the static credentials; see [`S3.AllowAnonymous`](#s3allowanonymous) |
 | `StaticAccessKey`, `StaticSecretKey` | `pepperx`, `pepperx` | The credential pair; see [Authentication](#authentication) |
+| `VerifyChunkSignatures` | `true` | With `AllowAnonymous` false, verify every chunk signature and the trailer signature of a signed streaming upload as it streams; with `false` only the seed signature is checked. No effect while `AllowAnonymous` is `true`. `PEPPERX_S3_VERIFY_CHUNK_SIGNATURES` sets it. See [Chunk and trailer signatures](#chunk-and-trailer-signatures) |
 | `AttestEncryptionAtRest` | `false` | Set it to `true` only when the volume under the node is encrypted. Then `x-amz-server-side-encryption: AES256` is accepted and every object write and read reports `AES256`, as Amazon S3 does for its default encryption; with `false` the header is refused. `PEPPERX_S3_ATTEST_ENCRYPTION_AT_REST` sets it. See [Headers PepperX refuses](#headers-pepperx-refuses) |
 | `DefaultChecksumAlgorithm` | `Crc64Nvme` | The checksum a node computes and stores for a `PutObject` or `CopyObject` that carries none, as Amazon S3 has done since December 2024: `Crc64Nvme`, or `None` to compute nothing. A checksum the client sends is verified and stored either way. `PEPPERX_S3_DEFAULT_CHECKSUM_ALGORITHM` (`CRC64NVME` or `None`) sets it. See [Flexible checksums](#flexible-checksums) |
 | `MultipartEnabled` | `true` | With `false`, the multipart operations answer `501 NotImplemented` |
@@ -360,8 +362,8 @@ the AWS SDK for JavaScript v3, the AWS CLI v2) add a CRC checksum to every uploa
 |---|---|---|---|
 | absent, or a SHA-256 hex digest | As is; its hash is in the signature | `aws s3api put-object` | Stores it. With `S3.AllowAnonymous` false, S3Server reads it whole to check the hash |
 | `UNSIGNED-PAYLOAD` | As is, not signed | Presigned URLs | Streams and stores it |
-| `STREAMING-AWS4-HMAC-SHA256-PAYLOAD` | `aws-chunked`, signed chunks | AWSSDK.S3 with checksums off | Decodes while streaming |
-| `STREAMING-AWS4-HMAC-SHA256-PAYLOAD-TRAILER` | `aws-chunked`, signed chunks, signed trailer | AWSSDK.S3 v4 (HTTP and HTTPS) | Decodes while streaming; reads the trailer |
+| `STREAMING-AWS4-HMAC-SHA256-PAYLOAD` | `aws-chunked`, signed chunks | AWSSDK.S3 with checksums off | Decodes while streaming; with `S3.AllowAnonymous` false, verifies each chunk signature |
+| `STREAMING-AWS4-HMAC-SHA256-PAYLOAD-TRAILER` | `aws-chunked`, signed chunks, signed trailer | AWSSDK.S3 v4 (HTTP and HTTPS) | Decodes while streaming; reads the trailer; with `S3.AllowAnonymous` false, verifies each chunk signature and the trailer signature |
 | `STREAMING-UNSIGNED-PAYLOAD-TRAILER` | `aws-chunked`, unsigned chunks, trailer | `aws s3 cp` (HTTP and HTTPS), boto3 and the JavaScript SDK over HTTPS, AWSSDK.S3 with `DisablePayloadSigning` | Decodes while streaming; reads the trailer |
 | `STREAMING-AWS4-ECDSA-P256-SHA256-PAYLOAD`, `-TRAILER` | Signature Version 4A | Multi-Region Access Point clients | Refused: `501 NotImplemented` |
 | Any other `STREAMING-` value | | | Refused: `400 InvalidArgument` |
@@ -380,7 +382,33 @@ Warden. A streaming body:
   and `aws-chunked` alone stores no `Content-Encoding` (see
   [User metadata and content headers](#user-metadata-and-content-headers)).
 
-Nothing refused is stored. The signatures on individual chunks and on the trailer are not verified (S19).
+Nothing refused is stored.
+
+### Chunk and trailer signatures
+
+In the two signed streaming modes each chunk carries a `chunk-signature`, chained from the seed signature in the
+`Authorization` header: chunk *n* signs its own data and chunk *n-1*'s signature, and the terminal zero-length chunk
+is signed the same way. With `STREAMING-AWS4-HMAC-SHA256-PAYLOAD-TRAILER` the trailer is signed too
+(`x-amz-trailer-signature`, chained from the terminal chunk's signature), so the trailing checksum is protected
+against tampering, not only against corruption.
+
+A node with `S3.AllowAnonymous` false and `S3.VerifyChunkSignatures` true (the default) verifies the whole chain while
+the body streams, on `PutObject` and `UploadPart`, without holding the body in memory: each chunk's signature is
+checked when its last byte has been read, the terminal chunk's before the trailer, and the trailer's before the
+trailing checksum ([Flexible checksums](#flexible-checksums)). Any of these is refused with
+`403 SignatureDoesNotMatch`, and nothing is stored (an existing object is left as it was, and a refused part is not
+recorded):
+
+- a chunk whose data or signature was changed after signing, or that has no `chunk-signature`;
+- a changed, added, or removed trailer field, a changed or missing `x-amz-trailer-signature`;
+- any trailer on `STREAMING-AWS4-HMAC-SHA256-PAYLOAD`, which signs none;
+- a signed streaming mode on a request not signed with `AWS4-HMAC-SHA256` in the `Authorization` header.
+
+A body cut short is `400 IncompleteBody`, as above. After a failed signature the node reads and discards up to 64 MiB
+of the rest of the body, so a client still sending gets the `403`; past that the connection is closed without an
+answer. `STREAMING-UNSIGNED-PAYLOAD-TRAILER` has no chunk signatures (its trailing checksum is verified, not signed),
+and with `S3.AllowAnonymous` true nothing is checked. Through Warden the chunk and trailer signatures are not verified
+yet ([Through Warden](#through-warden)).
 
 A body may also be sent with HTTP `Transfer-Encoding: chunked` and no `Content-Length`, in any of these modes: the
 AWS SDK for JavaScript v3 sends a stream `Body` as `aws-chunked` with a CRC32 trailer inside HTTP chunking. The node
@@ -1134,6 +1162,7 @@ Errors are returned as S3 XML with the conventional codes, so S3 clients handle 
 | User metadata over `Storage.MaxUserMetadataBytes` (2 KB by default) on `PutObject`, `CopyObject` `REPLACE`, or `CreateMultipartUpload` | `MetadataTooLarge` | 400 |
 | A malformed or reserved (`pepperx-`) user metadata name, a control character in a value, user metadata or a content header on a structured write (the message names the header), or a control character in a `response-*` parameter | `InvalidArgument` | 400 |
 | An `aws-chunked` body that ends before its terminal zero-length chunk (nothing is stored) | `IncompleteBody` | 400 |
+| With `S3.AllowAnonymous` false, a chunk or trailer changed after signing, or a missing chunk or trailer signature, in a signed streaming upload ([Chunk and trailer signatures](#chunk-and-trailer-signatures); nothing is stored) | `SignatureDoesNotMatch` | 403 |
 | An `aws-chunked` body with broken framing: a chunk size that is not hexadecimal, or a chunk not followed by CRLF (nothing is stored) | `InvalidArgument` | 400 |
 | A `Content-MD5` that is not the base64 encoding of 16 bytes (nothing is read or changed) | `InvalidDigest` | 400 |
 | A `Content-MD5` that does not match the body (nothing is stored or changed; see [Content-MD5](#content-md5)) | `BadDigest` | 400 |
@@ -1214,7 +1243,10 @@ listeners can also terminate TLS ([`WARDEN.md`](WARDEN.md#listener-tls)), which 
   expired").
 - **Streaming uploads** (the three `STREAMING-` [upload modes](#upload-modes), what the SDKs send by default)
   are checked by their seed signature and forwarded unchanged; the node decodes them. The per-chunk and trailer
-  signatures are not verified. Warden refuses a Signature Version 4A payload hash
+  signatures are not verified through Warden: the node behind it has `S3.AllowAnonymous` true and no tenant secrets,
+  and Warden cannot yet check a body while forwarding it (it needs a streaming request-body hook in Switchboard). A
+  node used directly with `S3.AllowAnonymous` false does verify them
+  ([Chunk and trailer signatures](#chunk-and-trailer-signatures)). Warden refuses a Signature Version 4A payload hash
   (`STREAMING-AWS4-ECDSA-P256-SHA256-PAYLOAD`) or any other unknown value at authentication with
   `400 InvalidArgument`, where a node without Warden answers `501 NotImplemented`. Every `x-amz-*` header must be
   signed (`403 AccessDenied` otherwise), and `x-amz-content-sha256` is required on a header-signed request
@@ -1276,8 +1308,8 @@ same holds for the [flexible checksums](#flexible-checksums): a preflight that n
 `x-amz-checksum-*` headers, `x-amz-sdk-checksum-algorithm`, `x-amz-checksum-algorithm`, `x-amz-checksum-mode`,
 `x-amz-trailer`, and `x-amz-decoded-content-length`. Those headers, like every `x-amz-*` header, must be signed
 (`403 AccessDenied` otherwise), so `x-amz-trailer` is covered by the seed signature; the trailer's own value is
-covered only by the trailer signature, which neither Warden nor the node verifies yet (S19), so a trailing checksum
-protects against corruption, not against tampering.
+covered only by the trailer signature, which a node with `S3.AllowAnonymous` false verifies but Warden does not yet,
+so through Warden a trailing checksum protects against corruption, not against tampering.
 
 User metadata and content headers pass through Warden unchanged. `x-amz-meta-*` headers must be signed like every
 `x-amz-*` header (`403 AccessDenied` otherwise), which the SDKs do. The `response-*` overrides on a presigned URL are

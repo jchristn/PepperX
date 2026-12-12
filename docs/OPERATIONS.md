@@ -87,6 +87,7 @@ Each overrides the matching setting at startup.
 | `PEPPERX_RESP_PROXY_PROTOCOL`, `PEPPERX_RESP_TRUSTED_PROXIES` | `Resp.ProxyProtocol` ([HIGH_AVAILABILITY.md](HIGH_AVAILABILITY.md#proxy-protocol)) |
 | `PEPPERX_MCP_TCP_PROXY_PROTOCOL`, `PEPPERX_MCP_TCP_TRUSTED_PROXIES` | `Mcp.ProxyProtocol` |
 | `PEPPERX_S3_BASE_DOMAINS` | `S3.BaseDomains`, comma-separated: host names under which S3 requests are virtual-hosted style ([S3_API.md](S3_API.md#virtual-hosted-style-addressing)) |
+| `PEPPERX_S3_VERIFY_CHUNK_SIGNATURES` | `S3.VerifyChunkSignatures` (`true`, the default, verifies chunk and trailer signatures with `S3.AllowAnonymous` false; [S3_API.md](S3_API.md#chunk-and-trailer-signatures)) |
 | `PEPPERX_S3_ATTEST_ENCRYPTION_AT_REST` | `S3.AttestEncryptionAtRest` (`true` only when the volume is encrypted; [S3_API.md](S3_API.md#headers-pepperx-refuses)) |
 | `PEPPERX_S3_DEFAULT_CHECKSUM_ALGORITHM` | `S3.DefaultChecksumAlgorithm` (`CRC64NVME`, the default, or `None`; [S3_API.md](S3_API.md#flexible-checksums)) |
 | `PEPPERX_REST_TRUSTED_PROXIES`, `PEPPERX_S3_TRUSTED_PROXIES`, `PEPPERX_WS_TRUSTED_PROXIES`, `PEPPERX_MCP_HTTP_TRUSTED_PROXIES` | `Rest.TrustedProxies`, `S3.TrustedProxies`, `Websocket.TrustedProxies`, `Mcp.HttpTrustedProxies` ([HIGH_AVAILABILITY.md](HIGH_AVAILABILITY.md#forwarded-client-addresses-on-http)) |

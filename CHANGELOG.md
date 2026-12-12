@@ -87,6 +87,14 @@ All notable changes to PepperX are documented here. The format follows
   a wildcard DNS name and, for TLS, a wildcard certificate. `tests/AwsCliTest.sh` and `.bat` take `--virtual-host`,
   and the boto3 and JavaScript scripts `--addressing virtual`. See "Virtual-hosted-style addressing" in
   `docs/S3_API.md`.
+- S3: a node with `S3.AllowAnonymous` false now verifies the chunk signatures of signed streaming uploads
+  (`STREAMING-AWS4-HMAC-SHA256-PAYLOAD`, what AWSSDK.S3 sends with checksums off) and also the trailer signature of
+  `STREAMING-AWS4-HMAC-SHA256-PAYLOAD-TRAILER` (AWSSDK.S3 at its defaults), chunk by chunk as the body streams, on
+  `PutObject` and `UploadPart`. A chunk or trailer changed after signing, or a missing chunk or trailer signature, is
+  `403 SignatureDoesNotMatch` and stores nothing, so a trailing checksum now protects against tampering too.
+  `S3.VerifyChunkSignatures` (default `true`, `PEPPERX_S3_VERIFY_CHUNK_SIGNATURES`) turns it off. Through Warden
+  chunk and trailer signatures are still not verified: that needs a streaming request-body hook in Switchboard. See
+  "Chunk and trailer signatures" in `docs/S3_API.md`.
 
 ### Changed
 

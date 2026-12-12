@@ -676,7 +676,7 @@ own form:
 
 | Protocol | Authentication | State |
 |---|---|---|
-| S3 | AWS Signature Version 4 (header and presigned), with the tenant found from the globally unique access key; 15 minutes of clock skew, as AWS allows. Streaming uploads have their seed signature checked, not each chunk. | Built (W9): [S3_API.md](S3_API.md#through-warden) |
+| S3 | AWS Signature Version 4 (header and presigned), with the tenant found from the globally unique access key; 15 minutes of clock skew, as AWS allows. Streaming uploads have their seed signature checked, not each chunk or the trailer (that needs a streaming request-body hook in Switchboard; a node with `S3.AllowAnonymous` false verifies them). | Built (W9): [S3_API.md](S3_API.md#through-warden) |
 | RESP | `AUTH <token>` for a session token, `AUTH <accessKey> <secretKey>` for a credential, and `HELLO 3 AUTH` with the same two forms. Email and password are not accepted. Before authenticating, only `AUTH`, `HELLO`, `PING`, `QUIT`, and `RESET` are answered. | Built (W12): [RESP_API.md](RESP_API.md#through-warden) |
 | MCP over HTTP | Bearer token or access key on every request; the `MCP-Session-Id` issued at `initialize` is bound to its principal and tenant. | Built: see [Through Warden](MCP_API.md#through-warden) (W10) |
 | WebSockets | Bearer token at the upgrade, or an `access_token` query parameter for browsers. | Built: see [Through Warden](WEBSOCKETS_API.md#through-warden) (W11) |
