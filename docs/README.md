@@ -8,6 +8,7 @@
 | [CACHING.md](CACHING.md) | The per-container object cache: what is cached, settings, coherence across nodes, tuning |
 | [MEMORY_MODE.md](MEMORY_MODE.md) | Memory mode: choosing a mode, memory limits and eviction, sizing, moving from Redis |
 | [BACKUPS.md](BACKUPS.md) | Backups, restores, and extent references in Durable mode |
+| [VERSIONING.md](VERSIONING.md) | Object versioning: versions, delete markers, retention, and how each protocol sees them |
 | [TELEMETRY.md](TELEMETRY.md) | Metrics, traces, logs, and the Grafana dashboards |
 | [ANALYTICS.md](ANALYTICS.md) | Built-in request, latency, and capacity analytics |
 | [WARDEN.md](WARDEN.md) | PepperX.Warden: authentication, tenants, and access control in front of the nodes |

@@ -997,8 +997,9 @@ or has already expired: an expired object cannot be revived by clearing its expi
 
 ## Versioning
 
-A container can keep every version of its objects, as an Amazon S3 bucket does. Versioning is a
-per-container state:
+A container can keep every version of its objects, as an Amazon S3 bucket does. This section is the
+route reference; [`VERSIONING.md`](VERSIONING.md) explains the model, retention, capacity, backups, and
+how the other protocols see versions. Versioning is a per-container state:
 
 | State | Meaning |
 |---|---|

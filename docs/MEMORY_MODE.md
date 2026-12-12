@@ -21,6 +21,7 @@ This document covers PepperX v0.2.0, which is alpha software.
 - [Configuration](#configuration)
 - [Memory accounting](#memory-accounting)
 - [Eviction policies](#eviction-policies)
+- [Versioned containers](#versioned-containers)
 - [When memory runs out](#when-memory-runs-out)
 - [Expiry and the node clock](#expiry-and-the-node-clock)
 - [Single node only](#single-node-only)
@@ -331,6 +332,28 @@ Choosing a policy:
 - **Primary data** (nothing may disappear silently): `noeviction`, and size the limit with headroom.
 
 The Redis 8 `lrm` policies (`allkeys-lrm`, `volatile-lrm`) are not supported and fail validation.
+
+---
+
+## Versioned containers
+
+[Object versioning](VERSIONING.md) works in Memory mode as in Durable mode, and its history lives in the
+same memory as everything else:
+
+- **Accounting.** A noncurrent version counts against `MaxMemoryBytes` by the same formula as a current
+  string (its payload plus the per-entry cost). A delete marker counts the per-entry cost, with no
+  value bytes. The container's `ObjectCount` and `TotalBytes` still mean current objects;
+  `NoncurrentVersionCount`, `NoncurrentBytes`, and `DeleteMarkerCount` report the rest.
+- **Eviction order.** When a write needs room, eviction removes noncurrent versions first, oldest first,
+  across every container, and only then evicts current keys by the policy. This holds under every
+  policy except `noeviction`: under a `volatile-*` policy noncurrent versions are still evicted first,
+  even though they carry no expiry. Under `noeviction` nothing is evicted, versions included, and a
+  write that does not fit fails with the usual out-of-memory error.
+- **Evicted history is gone.** An evicted noncurrent version cannot be restored. On a node near its
+  limit, the history a versioned container keeps is whatever memory the current data leaves over. Set
+  [retention](VERSIONING.md#retention) to keep it bounded and predictable, and size the limit with the
+  history in mind.
+- **Restart.** History is lost on restart along with everything else, and Memory mode has no backups.
 
 ---
 

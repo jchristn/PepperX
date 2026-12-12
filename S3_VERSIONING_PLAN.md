@@ -58,7 +58,7 @@ analytics, tests, docs, the CHANGELOG, and Postman, or the item's Log says why a
 | V16 | SDKs | V9, V10, V13 | Not started |
 | V17 | Tests: suites and client scripts | all behavior items | Not started |
 | V18 | Postman | V6, V9, V13 | Not started |
-| V19 | Documentation | all behavior items | Not started |
+| V19 | Documentation | all behavior items | In progress (V19.1 to V19.3 done; V19.4 waits on the engine) |
 | V20 | README, Docker Hub pages, CHANGELOG | V19 | Not started |
 | V21 | Version 0.3.0 | V20 | Not started |
 | V22 | Build, publish, and update the local stack | V21 | Not started |
@@ -630,18 +630,42 @@ Log:
 
 ### V19. Documentation
 
-Status: Not started · Depends on: all behavior items
+Status: In progress · Depends on: all behavior items
 
-- [ ] V19.1 New `docs/VERSIONING.md`: concepts, states, the model, every protocol, retention, capacity, backups, Memory
+- [x] V19.1 New `docs/VERSIONING.md`: concepts, states, the model, every protocol, retention, capacity, backups, Memory
       mode, Warden permissions, examples on each protocol.
-- [ ] V19.2 `docs/S3_API.md` (supported operations, versioning section, lifecycle subset, errors, What is not
+- [x] V19.2 `docs/S3_API.md` (supported operations, versioning section, lifecycle subset, errors, What is not
       implemented, Through Warden), `REST_API.md`, `WEBSOCKETS_API.md`, `MCP_API.md`, `RESP_API.md`, `DATA_TYPES.md`
       (D1), `BACKUPS.md`, `MEMORY_MODE.md`, `OPERATIONS.md`, `ANALYTICS.md`, `WARDEN.md`, `WARDEN_REST_API.md`,
       `docs/README.md` index, `sdk/README.md`.
-- [ ] V19.3 `S3_IMPROVEMENTS_PLAN.md`: S16's versioning tasks point here; versioning leaves its Deferred table.
+- [x] V19.3 `S3_IMPROVEMENTS_PLAN.md`: S16's versioning tasks point here; versioning leaves its Deferred table.
 - [ ] V19.4 Human-voice review; every example run as written.
 
 Log:
+
+- 2026-12-11: V19.1 to V19.3, documentation only. New `docs/VERSIONING.md` (why, states and transitions, version
+  IDs, the model with a worked example, every delete path, D1, reads without a version ID, S3 with AWS CLI examples,
+  REST with curl, WebSockets, MCP, RESP, retention with both views and the sweep, capacity and Memory-mode eviction,
+  backups and rehydrate, Warden permissions, dashboards, limits). "Versioned containers" sections added to
+  `RESP_API.md`, `DATA_TYPES.md`, `BACKUPS.md` (also `IncludeVersions` in the field and WebSocket/MCP tables, the
+  `Noncurrent` and `DeleteMarker` extent states), and `MEMORY_MODE.md`; `OPERATIONS.md` (the retention sweep setting,
+  already in the environment table, now explained under Backups, plus an alert bullet); `docs/README.md` index;
+  `sdk/README.md` one paragraph (the SDK READMEs are V16); links to `VERSIONING.md` from the versioning sections of
+  `S3_API.md`, `REST_API.md`, `WEBSOCKETS_API.md`, `MCP_API.md`, and `WARDEN.md`. `WARDEN_REST_API.md` already
+  lists `ObjectVersion` (V13). `ANALYTICS.md` is left to V12, which has not defined the versioning operations and
+  gauges yet. `S3_IMPROVEMENTS_PLAN.md`: S16.4, S16.5, and the versioning part of S16.6 struck through as superseded,
+  versioning removed from the Deferred table and its gap row, both pointing here. Statements written from the Model
+  and D1 to D9 that the engine (V1 to V5, V11) must make true, to check in V19.4: a write in a suspended container
+  replacing the `null` version; markers from every delete path including expiry, `RENAME`/`RENAMENX`/`MOVE`, and
+  batched `FLUSHDB`/`FLUSHALL`; `COPY` and `RENAME` keeping the destination's previous string as noncurrent;
+  in-place string commands (`APPEND`, `SETRANGE`, `SETBIT`, `INCR` family) creating a version each; keyspace
+  notifications `del`/`set`/none (V3.4); a delete marker reaching WebSocket subscribers as `Deleted`; ordering by
+  `VersionSequence`; retention semantics (days from `NoncurrentSinceUtc`, `NewerNoncurrentVersions` alone removes
+  nothing, lone-marker cleanup, leader-elected sweep, debug line per pass, retained when a backup references the
+  version); Memory-mode accounting of versions and markers and eviction of noncurrent versions first under every
+  policy but `noeviction` (including `volatile-*`); backups with `IncludeVersions`, restore as new versions, chain
+  recreation into an empty container with original version IDs, versioning state and retention in the backup,
+  `rehydrate --mode Rebuild` rebuilding noncurrent versions but not markers.
 
 ### V20. README, Docker Hub pages, CHANGELOG
 

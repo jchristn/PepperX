@@ -81,6 +81,14 @@ blocking), keys in analytics results expose their bytes (`KeyBytes`, `key_bytes`
 the settings models carry the `Analytics` block and its flat update fields. The offline tests in each
 SDK share the contract fixtures in [`fixtures/analytics/`](fixtures/analytics/).
 
+## Versioning
+
+The REST and WebSocket clients cover [object versioning](../docs/VERSIONING.md): enabling or
+suspending it on a container, version retention, listing versions with paging, reading, describing,
+and permanently deleting a version by ID, restoring a version as current, the delete result that
+reports a delete marker, and `IncludeVersions` on backups. The method names and an example are in each
+SDK's README. Over S3, the standard AWS SDKs' version operations work as they do against Amazon S3.
+
 ## Which client to use
 
 Use the REST client by default. Use the WebSocket client when you are issuing many operations and

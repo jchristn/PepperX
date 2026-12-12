@@ -429,7 +429,8 @@ so it stays recoverable. Removing a specific version or delete marker is permane
 `ObjectVersion:Delete`. Of the built-in roles only `TenantAdmin` (through `All`) and `ContainerAdmin` hold it; an
 `Editor` can overwrite and delete (leaving markers) but cannot remove a version. Reading and listing versions, and
 restoring one, need the same permissions as reading and writing objects. Changing a container's versioning, retention,
-or S3 lifecycle configuration is `Container:Update`.
+or S3 lifecycle configuration is `Container:Update`. The versioning model itself is described in
+[`VERSIONING.md`](VERSIONING.md).
 
 | Surface | Operation | Needs |
 |---|---|---|

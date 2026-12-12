@@ -390,7 +390,7 @@ container; by default a backup holds current objects only.
 The versioning operations are the WebSocket form of the REST [versioning](REST_API.md#versioning)
 routes, with the same JSON in `Result`. A container is `Unversioned`, `Enabled` (every overwrite and
 delete keeps the previous version; a delete leaves a delete marker), or `Suspended`; once versioned it
-can never return to `Unversioned`.
+can never return to `Unversioned`. The model is described in [`VERSIONING.md`](VERSIONING.md).
 
 ```json
 { "RequestId": "v1", "Operation": "ContainerVersioningUpdate", "Container": "documents", "Body": { "State": "Enabled" } }

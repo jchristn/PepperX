@@ -547,7 +547,8 @@ marker; otherwise it is left out, so a never-versioned bucket's replies look exa
 current version's tags, by key or by its version ID; naming a noncurrent version is `501 NotImplemented`.
 
 Removing versions through Warden needs its own permission; see
-[`WARDEN.md`](WARDEN.md#object-versions).
+[`WARDEN.md`](WARDEN.md#object-versions). How versioning works across every protocol, including what
+RESP deletes and TTL expiry do in a versioned bucket, is in [`VERSIONING.md`](VERSIONING.md).
 
 ### Listing versions
 
@@ -829,4 +830,5 @@ it) signs in on the management API and creates the credential there.
 - [`REST_API.md`](REST_API.md): the complete surface, including labels, metadata objects, paging, and
   the command interface
 - [`MEMORY_MODE.md`](MEMORY_MODE.md): Memory mode and its memory limit
+- [`VERSIONING.md`](VERSIONING.md): object versioning across every protocol
 - [`RESP_API.md`](RESP_API.md) · [`WEBSOCKETS_API.md`](WEBSOCKETS_API.md) · [`MCP_API.md`](MCP_API.md)

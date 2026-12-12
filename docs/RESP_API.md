@@ -52,6 +52,7 @@ Default port: 6379.
   - [Transactions](#transactions)
   - [Pub/sub](#pubsub)
   - [Keyspace notifications](#keyspace-notifications)
+- [Versioned containers](#versioned-containers)
 - [Not supported](#not-supported)
 - [Semantics by mode](#semantics-by-mode)
 - [Differences from Redis](#differences-from-redis)
@@ -889,6 +890,34 @@ by `Resp.NotifyKeyspaceEvents` (empty, which is off, by default) or at runtime b
 
 ---
 
+## Versioned containers
+
+A container with [object versioning](VERSIONING.md) enabled keeps the strings it overwrites and
+deletes. RESP has no command that addresses a version, and none was added, so a Redis client sees a
+versioned container exactly as an unversioned one:
+
+- Reads see current objects only. `GET`, `MGET`, `EXISTS`, `TYPE`, `SCAN`, `KEYS`, `DBSIZE`, and
+  `RANDOMKEY` ignore noncurrent versions, and a key whose latest version is a delete marker is
+  missing (`nil`, `0`, `none`).
+- Every string write keeps the value it replaced as a noncurrent version. That includes the commands
+  that change a string in place (`APPEND`, `SETRANGE`, `SETBIT`, `INCR` and the rest), so a counter in
+  a versioned container gains one version per increment; keep counters in an unversioned container or
+  set retention.
+- Every delete leaves a delete marker: `DEL`, `UNLINK`, `GETDEL`, the source key of `RENAME`,
+  `RENAMENX`, and `MOVE`, expiry, `FLUSHDB`, and `FLUSHALL`. A flush of a versioned container frees no
+  space; the keys read as gone and their strings stay recoverable. `COPY` and the destination of
+  `RENAME` write a new version.
+- Structured values (hashes, lists, sets, sorted sets, streams, JSON, and the rest) keep no history:
+  commands act on the current value, and a delete leaves a marker with nothing behind it.
+- Keyspace notifications: `del` when a delete adds a marker. A permanent delete of a noncurrent version,
+  made over another protocol, publishes nothing; one that promotes an older version to current
+  publishes `set`.
+
+To list, read, restore, or permanently delete versions, use S3, REST, WebSockets, MCP, or the
+dashboard. See [`VERSIONING.md`](VERSIONING.md).
+
+---
+
 ## Not supported
 
 These reply exactly as Redis does to an unknown command, `ERR unknown command '<cmd>', with args
@@ -1032,4 +1061,5 @@ Without the reference Redis, the differential cases are skipped rather than fail
 - [`MEMORY_MODE.md`](MEMORY_MODE.md): Memory mode, eviction, and moving a workload from Redis
 - [`REST_API.md`](REST_API.md): the REST command and transaction endpoints, settings, and RESP index
   mapping
+- [`VERSIONING.md`](VERSIONING.md): object versioning, and what it means for RESP writes and deletes
 - [`S3_API.md`](S3_API.md) · [`WEBSOCKETS_API.md`](WEBSOCKETS_API.md) · [`MCP_API.md`](MCP_API.md)

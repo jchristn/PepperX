@@ -452,6 +452,7 @@ The versioning tools are the MCP form of the REST [versioning](REST_API.md#versi
 container is `Unversioned` (the default; every object is version `null`), `Enabled` (an overwrite keeps
 the previous version and a delete leaves a delete marker), or `Suspended`. Once versioned it cannot
 return to `Unversioned`; `pepperx_container_set_versioning` accepts only `Enabled` and `Suspended`.
+The model is described in [`VERSIONING.md`](VERSIONING.md).
 
 | Task | Call |
 |---|---|
