@@ -580,6 +580,87 @@ namespace Test.Shared.Suites
                         Check.Equal(1L, row.NoncurrentVersionCount, "one noncurrent version kept");
                         Check.Equal("v3", await ReadCurrentAsync(stack, container, "k", ct), "current kept");
                     }),
+                    DurableOnly(target, "BackupRoundTrip", "Backups: IncludeVersions captures and restores version chains, markers, versioning state, and retention", async (stack, ct) =>
+                    {
+                        BackupService backups = new BackupService(stack.Db, stack.Storage, stack.Settings, stack.Containers, stack.Deletes, stack.Cache, null, stack.Events, stack.NodeId);
+                        string container = await NewContainerAsync(stack, ContainerVersioningStateEnum.Enabled, ct);
+                        await stack.Containers.SetRetentionAsync(container, new ContainerRetentionSettings { NewerNoncurrentVersions = 5 }, ct);
+                        ObjectWriteResponse v1 = await WriteAsync(stack, container, "k", "one", ct);
+                        ObjectWriteResponse v2 = await WriteAsync(stack, container, "k", "two", ct);
+                        await stack.Deletes.DeleteWithResultAsync(container, "k", ct);
+                        ObjectWriteResponse v3 = await WriteAsync(stack, container, "k", "three", ct);
+                        ObjectWriteResponse g1 = await WriteAsync(stack, container, "gone", "g", ct);
+                        await stack.Deletes.DeleteWithResultAsync(container, "gone", ct);
+
+                        Backup all = await backups.CreateAsync(new BackupCreateRequest { Container = container, IncludeVersions = true }, ct);
+                        Backup current = await backups.CreateAsync(new BackupCreateRequest { Container = container }, ct);
+                        Check.Equal(6L, all.ObjectCount, "every version and marker captured");
+                        Check.Equal(1L, current.ObjectCount, "only the current object by default");
+
+                        await stack.Containers.DeleteAsync(container, true, ct);
+                        BackupRestoreResult restored = await backups.RestoreAsync(all.Id, null, ct);
+                        Check.Equal(0, restored.Failed, "nothing failed");
+                        Container row = await RowAsync(stack, container, ct);
+                        Check.True(row.VersioningState == ContainerVersioningStateEnum.Enabled, "versioning state restored");
+                        Check.Equal(5, row.NewerNoncurrentVersions ?? 0, "retention restored");
+                        Check.Equal("three", await ReadCurrentAsync(stack, container, "k", ct), "current version");
+                        Check.Equal("one", await ReadVersionAsync(stack, container, "k", v1.VersionId, ct), "v1 keeps its version ID");
+                        Check.Equal("two", await ReadVersionAsync(stack, container, "k", v2.VersionId, ct), "v2 keeps its version ID");
+                        Check.Equal("three", await ReadVersionAsync(stack, container, "k", v3.VersionId, ct), "v3 keeps its version ID");
+                        Check.True(await ReadCurrentAsync(stack, container, "gone", ct) == null, "gone stays deleted");
+                        Check.Equal("g", await ReadVersionAsync(stack, container, "gone", g1.VersionId, ct), "gone's version kept");
+                        ObjectVersionEnumerationResult list = await stack.Db.Extents.EnumerateVersionsAsync(row.Id, new ObjectVersionEnumerationQuery { Prefix = "k" }, ct);
+                        Check.Equal(4, list.Versions.Count, "k: three versions and a marker");
+                        Check.Equal(v3.VersionId, list.Versions[0].VersionId, "newest first");
+                        Check.True(list.Versions[1].IsDeleteMarker, "then the marker");
+                        Check.Equal(v2.VersionId, list.Versions[2].VersionId, "then v2");
+                        Check.Equal(v1.VersionId, list.Versions[3].VersionId, "then v1");
+                        Check.Equal(3L, row.NoncurrentVersionCount, "noncurrent counter");
+                        Check.Equal(2L, row.DeleteMarkerCount, "marker counter");
+
+                        string target = DbTest.NewContainerName();
+                        BackupRestoreResult plain = await backups.RestoreAsync(current.Id, new BackupRestoreRequest { TargetContainer = target }, ct);
+                        Check.Equal(1L, plain.ObjectsRestored, "one object");
+                        Check.Equal("three", await ReadCurrentAsync(stack, target, "k", ct), "current version restored");
+                        Check.Equal(0L, (await RowAsync(stack, target, ct)).NoncurrentVersionCount, "no history in an unversioned target");
+                    }),
+                    DurableOnly(target, "RehydrateVersions", "Rehydrate rebuilds noncurrent versions from extent files, in order", async (stack, ct) =>
+                    {
+                        string container = await NewContainerAsync(stack, ContainerVersioningStateEnum.Enabled, ct);
+                        ObjectWriteResponse v1 = await WriteAsync(stack, container, "k", "one", ct);
+                        await Task.Delay(20, ct);
+                        ObjectWriteResponse v2 = await WriteAsync(stack, container, "k", "two", ct);
+                        await Task.Delay(20, ct);
+                        ObjectWriteResponse v3 = await WriteAsync(stack, container, "k", "three", ct);
+                        Container row = await RowAsync(stack, container, ct);
+
+                        // Lose the noncurrent rows (and their counters), keep the current one.
+                        await DurableTestHelper.ExecAsync(stack.Db, "DELETE FROM extents WHERE container_id = @p0 AND state = 'Noncurrent';", ct, row.Id);
+                        await DurableTestHelper.ExecAsync(stack.Db, "UPDATE containers SET noncurrent_version_count = 0, noncurrent_bytes = 0 WHERE id = @p0;", ct, row.Id);
+                        RehydrationReport report = await stack.Rehydration.RehydrateAsync(RehydrationModeEnum.Repair, ct);
+                        Check.True(report.Success, "rehydration succeeded");
+                        Check.Equal("three", await ReadCurrentAsync(stack, container, "k", ct), "current kept");
+                        Check.Equal("one", await ReadVersionAsync(stack, container, "k", v1.VersionId, ct), "v1 rebuilt with its version ID");
+                        Check.Equal("two", await ReadVersionAsync(stack, container, "k", v2.VersionId, ct), "v2 rebuilt with its version ID");
+                        ObjectVersionEnumerationResult list = await stack.Db.Extents.EnumerateVersionsAsync(row.Id, new ObjectVersionEnumerationQuery(), ct);
+                        Check.Equal(3, list.Versions.Count, "three versions");
+                        Check.Equal(v3.VersionId, list.Versions[0].VersionId, "current newest");
+                        Check.Equal(v2.VersionId, list.Versions[1].VersionId, "then v2");
+                        Check.Equal(v1.VersionId, list.Versions[2].VersionId, "then v1");
+                        row = await RowAsync(stack, container, ct);
+                        Check.Equal(2L, row.NoncurrentVersionCount, "noncurrent counter rebuilt");
+                        Check.Equal(1L, row.ObjectCount, "one current object");
+
+                        // Lose every row of the key: the newest file becomes current again.
+                        await DurableTestHelper.ExecAsync(stack.Db, "DELETE FROM extents WHERE container_id = @p0;", ct, row.Id);
+                        await DurableTestHelper.ExecAsync(stack.Db, "UPDATE containers SET noncurrent_version_count = 0, noncurrent_bytes = 0 WHERE id = @p0;", ct, row.Id);
+                        await stack.Rehydration.RehydrateAsync(RehydrationModeEnum.Repair, ct);
+                        Check.Equal("three", await ReadCurrentAsync(stack, container, "k", ct), "newest file is current");
+                        Check.Equal("one", await ReadVersionAsync(stack, container, "k", v1.VersionId, ct), "v1 rebuilt again");
+                        row = await RowAsync(stack, container, ct);
+                        Check.Equal(2L, row.NoncurrentVersionCount, "two noncurrent");
+                        Check.Equal(1L, row.ObjectCount, "one current");
+                    }),
                     MemoryOnly(target, "EvictionOrder", "Memory: noncurrent versions are evicted oldest first, before current keys", async (stack, ct) =>
                     {
                         MemoryStore store = stack.MemoryStore!;
@@ -639,6 +720,13 @@ namespace Test.Shared.Suites
         private static string Big(int n)
         {
             return n.ToString() + new string('x', (int)_BigBytes - 1);
+        }
+
+        private static TestCaseDescriptor DurableOnly(TestTargetEnum target, string caseId, string name, Func<ServiceStack, CancellationToken, Task> body)
+        {
+            if (target == TestTargetEnum.Memory || !PostgresTestFixture.IsAvailable())
+                return new TestCaseDescriptor("Versioning", caseId, name, _ => Task.CompletedTask, skipReason: "Durable mode only (backups and rehydration)");
+            return new TestCaseDescriptor("Versioning", caseId, name, ct => DurableTestHelper.WithFreshStackAsync((stack, root) => body(stack, ct), ct));
         }
 
         private static TestCaseDescriptor MemoryOnly(TestTargetEnum target, string caseId, string name, Func<ServiceStack, CancellationToken, Task> body)

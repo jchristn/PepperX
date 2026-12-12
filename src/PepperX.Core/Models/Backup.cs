@@ -145,6 +145,13 @@ namespace PepperX.Core.Models
         /// </summary>
         public DateTime LastUpdateUtc { get; set; } = DateTime.UtcNow;
 
+        /// <summary>
+        /// Object versioning (V5): true when the backup captured every version (noncurrent versions and delete markers)
+        /// of its versioned containers, not only the current objects. Recorded in the export; a backup record read back
+        /// from the database reports false. Default false.
+        /// </summary>
+        public bool IncludeVersions { get; set; } = false;
+
         #endregion
 
         #region Private-Members

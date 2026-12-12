@@ -44,7 +44,7 @@ analytics, tests, docs, the CHANGELOG, and Postman, or the item's Log says why a
 | V2 | Memory engine | V0 | Done |
 | V3 | Delete paths: markers everywhere | V1, V2 | Done |
 | V4 | Retention: noncurrent expiry and marker cleanup | V1, V2 | Done |
-| V5 | Backups, restore, rehydrate | V1 | Not started |
+| V5 | Backups, restore, rehydrate | V1 | Done |
 | V6 | S3: versioning configuration and version-aware object operations | V0 | Done (engine cases wait on V1 to V5, see Log) |
 | V7 | S3: `ListObjectVersions` | V0 | Done (versioned cases wait on V1 to V3) |
 | V8 | S3: lifecycle configuration subset | V4 | Done (settings mapping; enforcement is V4) |
@@ -359,23 +359,28 @@ Log:
 
 ### V5. Backups, restore, rehydrate
 
-Status: Not started · Depends on: V1
+Status: Done · Depends on: V1
 
-- [ ] V5.1 `BackupObjectRecord` carries `VersionId`, state, and `VersionSequence`; a backup of a versioned container
+- [x] V5.1 `BackupObjectRecord` carries `VersionId`, state, and `VersionSequence`; a backup of a versioned container
       captures current versions by default and every version with `IncludeVersions: true` (REST, WebSockets, MCP, and
       the dashboard backup dialog).
-- [ ] V5.2 Restore into a versioned container writes restored objects as new versions; a restore of a backup taken with
+- [x] V5.2 Restore into a versioned container writes restored objects as new versions; a restore of a backup taken with
       versions recreates the version chains in an empty container.
-- [ ] V5.3 Container versioning state and retention settings are part of the container record in backups.
-- [ ] V5.4 `ExtentHeader` records `VersionId`, `IsDeleteMarker` is not needed (markers have no file); `rehydrate` rebuilds
+- [x] V5.3 Container versioning state and retention settings are part of the container record in backups.
+- [x] V5.4 `ExtentHeader` records `VersionId`, `IsDeleteMarker` is not needed (markers have no file); `rehydrate` rebuilds
       noncurrent versions from extent files whose rows are missing, by version sequence.
-- [ ] V5.5 Tests: round trip with and without versions; rehydrate of a versioned container.
+- [x] V5.5 Tests: round trip with and without versions; rehydrate of a versioned container.
 
 Acceptance criteria: a versioned container's history survives backup, restore, and rehydrate.
 
 Log:
 
-## Phase 2: Protocols
+- Done (Durable mode; backups and rehydration do not exist in Memory mode).
+- V5.1: `Backup.IncludeVersions` comes from `BackupCreateRequest.IncludeVersions` (default false, so default backups are unchanged: current objects only). With it, the capture also references every Noncurrent string row (so permanent deletes and retention leave the file Retained for the backup) and exports the delete markers in scope without referencing them (markers have no file, and a reference would block their removal). `BackupObjectRecord` carries VersionId, VersionSequence, State, IsDeleteMarker, and NoncurrentSinceUtc. `IncludeVersions` is recorded in the export; it is not a database column, so a backup record read back from the database reports false.
+- V5.2: restore of a backup that holds history replays the records in VersionSequence order: strings through ReplaceAsync (a versioned target keeps each previous version as noncurrent), markers through DeleteCurrentAsync with a marker (a plain delete in an unversioned target). In an Enabled target a restored version keeps its version ID unless the key already has that ID. Restoring a current-only backup into a versioned container writes each object as a new version.
+- V5.3: the container manifest in backups carries VersioningState, NoncurrentVersionExpirationDays, NewerNoncurrentVersions, and ExpiredObjectDeleteMarkerCleanup; a container recreated by restore or rehydrate gets them back.
+- V5.4: `ExtentHeader.VersionId` (omitted when null, so files of unversioned containers are byte-for-byte unchanged): ObjectWriteService generates the version ID before writing the file in an Enabled container ("null" when Suspended) and the engines keep that pre-generated ID; a metadata update writes the current version's ID. Rehydrate (Repair or Rebuild) groups the row-less string files of a versioned container by key, orders them by creation time (files do not carry the version sequence), keeps the database's current version current (or makes the newest file current when the key has none), and inserts the rest as Noncurrent rows with `IExtentMethods.RestoreNoncurrentVersionsAsync`, which re-sequences the key's versions and raises the noncurrent counters. Delete markers cannot be rebuilt (no file). A rebuilt newest file whose header says "null" in an Enabled container gets a generated ID.
+- V5.5 tests (VersioningSuite, Durable, fresh database): BackupRoundTrip (IncludeVersions round trip with IDs, order, markers, counters, versioning state and retention; current-only restore into an unversioned target) and RehydrateVersions (noncurrent rows lost; every row lost).
 
 ### V6. S3: versioning configuration and version-aware object operations
 

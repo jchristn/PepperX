@@ -185,6 +185,14 @@ namespace PepperX.Core.Storage.Format
         public string? SourceExtentId { get; set; } = null;
 
         /// <summary>
+        /// Object versioning (V5): the version ID of the object version this file holds (a generated ID in an enabled
+        /// container, <c>"null"</c> in a suspended one), so rehydration can rebuild version chains. Null (not written)
+        /// for a file written in an unversioned container, which reads as the <c>"null"</c> version.
+        /// </summary>
+        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+        public string? VersionId { get; set; } = null;
+
+        /// <summary>
         /// Format version of the file: set from the file's prefix when read; written as
         /// <see cref="ExtentFormatConstants.StringFormatVersion"/> for strings and
         /// <see cref="ExtentFormatConstants.FormatVersion"/> for structured values.

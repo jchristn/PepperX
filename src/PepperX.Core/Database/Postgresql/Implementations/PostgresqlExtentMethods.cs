@@ -1123,6 +1123,57 @@ namespace PepperX.Core.Database.Postgresql.Implementations
         }
 
         /// <inheritdoc />
+        public async Task<int> RestoreNoncurrentVersionsAsync(string containerId, string key, IReadOnlyList<Extent> versions, CancellationToken token = default)
+        {
+            if (String.IsNullOrEmpty(containerId)) throw new ArgumentNullException(nameof(containerId));
+            if (key == null) throw new ArgumentNullException(nameof(key));
+            if (versions == null) throw new ArgumentNullException(nameof(versions));
+            if (versions.Count == 0) return 0;
+
+            await using (NpgsqlConnection connection = await _DataSource.OpenConnectionAsync(token).ConfigureAwait(false))
+            await using (NpgsqlTransaction tx = await connection.BeginTransactionAsync(token).ConfigureAwait(false))
+            {
+                await LockKeyAsync(connection, tx, containerId, key, token).ConfigureAwait(false);
+                long bytes = 0;
+                foreach (Extent version in versions)
+                {
+                    version.State = ExtentStateEnum.Noncurrent;
+                    version.IsDeleteMarker = false;
+                    if (!version.NoncurrentSinceUtc.HasValue) version.NoncurrentSinceUtc = DateTime.UtcNow;
+                    await InsertExtentAsync(connection, tx, version, token).ConfigureAwait(false);
+                    bytes += version.SizeBytes;
+                }
+                await PostgresqlVersioning.AdjustCountersAsync(connection, tx, containerId, versions.Count, bytes, 0, token).ConfigureAwait(false);
+
+                // Re-order the key's versions: the current version newest, the rest by creation time.
+                List<string> ordered = new List<string>();
+                await using (NpgsqlCommand list = new NpgsqlCommand(
+                    "SELECT id FROM extents WHERE container_id = @cid AND object_key = @key AND state IN ('Active', 'Noncurrent', 'DeleteMarker') " +
+                    "ORDER BY (state = 'Active'), created_utc, version_seq;", connection, tx))
+                {
+                    list.Parameters.AddWithValue("cid", containerId);
+                    list.Parameters.Add(PostgresqlKeys.Param("key", key));
+                    await using (NpgsqlDataReader reader = await list.ExecuteReaderAsync(token).ConfigureAwait(false))
+                    {
+                        while (await reader.ReadAsync(token).ConfigureAwait(false)) ordered.Add(reader.GetString(0));
+                    }
+                }
+                foreach (string id in ordered)
+                {
+                    await using (NpgsqlCommand seq = new NpgsqlCommand("UPDATE extents SET version_seq = nextval('extents_version_seq') WHERE id = @id;", connection, tx))
+                    {
+                        seq.Parameters.AddWithValue("id", id);
+                        await seq.ExecuteNonQueryAsync(token).ConfigureAwait(false);
+                    }
+                }
+
+                await tx.CommitAsync(token).ConfigureAwait(false);
+            }
+
+            return versions.Count;
+        }
+
+        /// <inheritdoc />
         public async Task<Extent?> UpdateNoncurrentLabelsAndTagsAsync(string containerId, string key, string versionId, List<string>? labels, Dictionary<string, string>? tags, CancellationToken token = default)
         {
             if (String.IsNullOrEmpty(containerId)) throw new ArgumentNullException(nameof(containerId));

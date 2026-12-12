@@ -13,6 +13,7 @@ namespace PepperX.Core.Services
     using PepperX.Core.Enums;
     using PepperX.Core.Events;
     using PepperX.Core.Exceptions;
+    using PepperX.Core.Helpers;
     using PepperX.Core.Models;
     using PepperX.Core.Requests;
     using PepperX.Core.Responses;
@@ -417,6 +418,7 @@ namespace PepperX.Core.Services
 
                     // The expiry is part of the object's identity, not its metadata: a metadata rewrite keeps it.
                     ExtentHeader header = BuildHeader(container, key, existing.ContentType, labels, tags, metadataObject, existing.Etag, existing.ExpiresUtc);
+                    if (container.IsVersioned) header.VersionId = existing.VersionId;
 
                     long ceiling = container.Cache.MaxCacheableObjectBytes;
                     bool tryCapture = container.Cache.Enabled && ceiling > 0;
@@ -914,7 +916,11 @@ namespace PepperX.Core.Services
                 Tags = tags,
                 Object = metadataObject,
                 CreatedUtc = DateTime.UtcNow,
-                ExpiresUtc = expiresUtc
+                ExpiresUtc = expiresUtc,
+                // V5.4: the file records its version ID (generated up front in an enabled container) for rehydration.
+                VersionId = container.VersioningState == ContainerVersioningStateEnum.Enabled
+                    ? VersionIdGenerator.Generate()
+                    : (container.VersioningState == ContainerVersioningStateEnum.Suspended ? Constants.NullVersionId : null)
             };
         }
 
@@ -935,7 +941,8 @@ namespace PepperX.Core.Services
                 HasMetadataObject = hasObject,
                 Labels = labels,
                 Tags = tags,
-                CreatedUtc = header.CreatedUtc
+                CreatedUtc = header.CreatedUtc,
+                VersionId = header.VersionId ?? Constants.NullVersionId
             };
         }
 

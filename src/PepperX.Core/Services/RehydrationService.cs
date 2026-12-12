@@ -87,9 +87,12 @@ namespace PepperX.Core.Services
 
                 IReadOnlyList<ContainerManifest> manifests = await _Storage.ReadAllContainerManifestsAsync(token).ConfigureAwait(false);
                 report.ContainersDiscovered = manifests.Count;
+                Dictionary<string, List<RehydrationVersionFile>> versionFiles = new Dictionary<string, List<RehydrationVersionFile>>(StringComparer.Ordinal);
+                Dictionary<string, bool> versioned = new Dictionary<string, bool>(StringComparer.Ordinal);
                 foreach (ContainerManifest manifest in manifests)
                 {
                     await EnsureContainerAsync(manifest.Id, manifest.Name, manifest.Tags, manifest.Cache, manifest.RespDatabaseIndex, manifest.MultipartUploadExpiryDays, manifest.DefaultTtlSeconds, mutate, report, token).ConfigureAwait(false);
+                    if (mutate) await RestoreVersioningAsync(manifest, token).ConfigureAwait(false);
                     if (!targetCount.ContainsKey(manifest.Id)) { targetCount[manifest.Id] = 0; targetBytes[manifest.Id] = 0; }
                 }
 
@@ -143,6 +146,21 @@ namespace PepperX.Core.Services
                         continue;
                     }
 
+                    if (existing == null && mutate && await IsVersionedAsync(header.ContainerId, versioned, token).ConfigureAwait(false))
+                    {
+                        // V5.4: in a versioned container the files of a key are rebuilt together, in version order,
+                        // after every file is known.
+                        string group = header.ContainerId + "\n" + header.Key;
+                        List<RehydrationVersionFile>? files;
+                        if (!versionFiles.TryGetValue(group, out files))
+                        {
+                            files = new List<RehydrationVersionFile>();
+                            versionFiles[group] = files;
+                        }
+                        files.Add(new RehydrationVersionFile(header, location, expiresUtc));
+                        continue;
+                    }
+
                     if (existing == null)
                     {
                         if (mutate)
@@ -174,6 +192,12 @@ namespace PepperX.Core.Services
                     targetCount[header.ContainerId] += 1;
                     targetBytes[header.ContainerId] += header.SizeBytes;
                     counted.Add(header.ExtentId);
+                }
+
+                foreach (List<RehydrationVersionFile> files in versionFiles.Values)
+                {
+                    token.ThrowIfCancellationRequested();
+                    await RebuildVersionsAsync(files, report, targetCount, targetBytes, counted, token).ConfigureAwait(false);
                 }
 
                 await RemoveOrphansAsync(mutate, report, targetCount, targetBytes, counted, token).ConfigureAwait(false);
@@ -258,6 +282,98 @@ namespace PepperX.Core.Services
                 {
                     report.Drift.Add("Could not recreate container " + containerName + ": " + ex.Message);
                 }
+            }
+        }
+
+        private async Task RestoreVersioningAsync(ContainerManifest manifest, CancellationToken token)
+        {
+            // V5.3: a container whose database row lost its versioning state gets the manifest's back.
+            Container? container = await _Db.Containers.ReadByIdAsync(manifest.Id, token).ConfigureAwait(false);
+            if (container == null) return;
+            if (container.VersioningState == ContainerVersioningStateEnum.Unversioned && manifest.VersioningState != ContainerVersioningStateEnum.Unversioned)
+                await _Db.Containers.UpdateVersioningAsync(manifest.Id, manifest.VersioningState, token).ConfigureAwait(false);
+            bool hasRetention = container.NoncurrentVersionExpirationDays.HasValue || container.NewerNoncurrentVersions.HasValue || container.ExpiredObjectDeleteMarkerCleanup;
+            if (!hasRetention && (manifest.NoncurrentVersionExpirationDays.HasValue || manifest.NewerNoncurrentVersions.HasValue || manifest.ExpiredObjectDeleteMarkerCleanup))
+            {
+                ContainerRetentionSettings retention = new ContainerRetentionSettings
+                {
+                    NoncurrentVersionExpirationDays = manifest.NoncurrentVersionExpirationDays,
+                    NewerNoncurrentVersions = manifest.NewerNoncurrentVersions,
+                    ExpiredObjectDeleteMarkerCleanup = manifest.ExpiredObjectDeleteMarkerCleanup
+                };
+                await _Db.Containers.UpdateRetentionAsync(manifest.Id, retention, token).ConfigureAwait(false);
+            }
+        }
+
+        private async Task<bool> IsVersionedAsync(string containerId, Dictionary<string, bool> cache, CancellationToken token)
+        {
+            bool known;
+            if (cache.TryGetValue(containerId, out known)) return known;
+            Container? container = await _Db.Containers.ReadByIdAsync(containerId, token).ConfigureAwait(false);
+            known = container != null && container.IsVersioned;
+            cache[containerId] = known;
+            return known;
+        }
+
+        private async Task RebuildVersionsAsync(List<RehydrationVersionFile> files, RehydrationReport report, Dictionary<string, long> targetCount, Dictionary<string, long> targetBytes, HashSet<string> counted, CancellationToken token)
+        {
+            // Oldest first. Files do not carry the version order, so creation time (then extent ID) stands in for it.
+            files.Sort((a, b) =>
+            {
+                int byTime = a.Header.CreatedUtc.CompareTo(b.Header.CreatedUtc);
+                return byTime != 0 ? byTime : String.CompareOrdinal(a.Header.ExtentId, b.Header.ExtentId);
+            });
+
+            string containerId = files[0].Header.ContainerId;
+            string key = files[0].Header.Key;
+            List<Extent> versions = new List<Extent>();
+            for (int i = 0; i < files.Count; i++)
+            {
+                Extent rebuilt = BuildExtent(files[i].Header, files[i].Location);
+                rebuilt.ExpiresUtc = files[i].ExpiresUtc;
+                rebuilt.VersionId = String.IsNullOrEmpty(files[i].Header.VersionId) ? Constants.NullVersionId : files[i].Header.VersionId!;
+                // Noncurrent since the next newer version was written.
+                if (i + 1 < files.Count) rebuilt.NoncurrentSinceUtc = files[i + 1].Header.CreatedUtc;
+                versions.Add(rebuilt);
+            }
+
+            Extent? current = await _Db.Extents.ReadActiveAsync(containerId, key, token).ConfigureAwait(false);
+            if (current == null)
+            {
+                // No current version in the database: the newest file becomes current again.
+                Extent newest = versions[versions.Count - 1];
+                versions.RemoveAt(versions.Count - 1);
+                try
+                {
+                    await _Db.Extents.CreateAsync(newest, token).ConfigureAwait(false);
+                    report.RowsAdded++;
+                    counted.Add(newest.Id);
+                    AddTarget(targetCount, targetBytes, containerId, newest.SizeBytes);
+                }
+                catch (Exception ex) when (ex is not OperationCanceledException)
+                {
+                    report.Drift.Add("Extent " + newest.Id + " (" + RedisKeyCodec.Display(key) + ") could not be restored: " + ex.Message + " Its file is kept.");
+                    AddUnreferenced(report, newest.StorageLocation, newest.SizeBytes);
+                }
+            }
+            else if (versions.Count > 0)
+            {
+                // The database's current version stays current; every rebuilt file is older.
+                DateTime since = current.CreatedUtc;
+                Extent last = versions[versions.Count - 1];
+                if (!last.NoncurrentSinceUtc.HasValue) last.NoncurrentSinceUtc = since;
+            }
+
+            if (versions.Count == 0) return;
+            try
+            {
+                report.RowsAdded += await _Db.Extents.RestoreNoncurrentVersionsAsync(containerId, key, versions, token).ConfigureAwait(false);
+                _Logging?.Debug(_Header + versions.Count + " noncurrent version(s) of " + RedisKeyCodec.Display(key) + " rebuilt from storage (delete markers have no file and cannot be rebuilt)");
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                report.Drift.Add("Noncurrent versions of " + RedisKeyCodec.Display(key) + " could not be restored: " + ex.Message + " Their files are kept.");
+                foreach (Extent version in versions) AddUnreferenced(report, version.StorageLocation, version.SizeBytes);
             }
         }
 

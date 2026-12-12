@@ -731,6 +731,7 @@ namespace PepperX.Core.Database.Postgresql.Implementations
             await using (NpgsqlCommand cmd = _DataSource.CreateCommand(BackupQueries.ReferenceLiveStrings))
             {
                 cmd.Parameters.AddWithValue("bid", backup.Id);
+                cmd.Parameters.AddWithValue("versions", backup.IncludeVersions);
                 cmd.Parameters.Add(new NpgsqlParameter("cid", NpgsqlDbType.Varchar) { Value = (object?)backup.ContainerId ?? DBNull.Value });
                 strings = await cmd.ExecuteNonQueryAsync(token).ConfigureAwait(false);
             }
@@ -780,6 +781,30 @@ namespace PepperX.Core.Database.Postgresql.Implementations
                         processed++;
                     }
                     await sink.OnProgressAsync(planned, processed, token).ConfigureAwait(false);
+                    after = page[page.Count - 1].Id;
+                    if (page.Count < _PageSize) break;
+                }
+
+                // Object versioning (V5): with IncludeVersions, the delete markers as of this point in time.
+                after = String.Empty;
+                while (backup.IncludeVersions)
+                {
+                    List<Extent> page = new List<Extent>();
+                    await using (NpgsqlCommand cmd = new NpgsqlCommand("SELECT " + PrefixedColumns() + BackupQueries.DeleteMarkersPageWhere, connection, tx))
+                    {
+                        cmd.Parameters.Add(new NpgsqlParameter("cid", NpgsqlDbType.Varchar) { Value = (object?)backup.ContainerId ?? DBNull.Value });
+                        cmd.Parameters.AddWithValue("after", after);
+                        cmd.Parameters.AddWithValue("limit", _PageSize);
+                        await ReadExtentsAsync(cmd, page, token).ConfigureAwait(false);
+                    }
+                    if (page.Count == 0) break;
+
+                    await ResolveContainerNamesAsync(connection, tx, page, containerNames, token).ConfigureAwait(false);
+                    foreach (Extent extent in page)
+                    {
+                        await sink.OnObjectAsync(BackupObjectRecord.FromExtent(extent, NameOf(containerNames, extent.ContainerId)), token).ConfigureAwait(false);
+                        result.ObjectCount++;
+                    }
                     after = page[page.Count - 1].Id;
                     if (page.Count < _PageSize) break;
                 }

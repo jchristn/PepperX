@@ -179,6 +179,33 @@ namespace PepperX.Core.Models
         /// </summary>
         public string? EncodingHint { get; set; } = null;
 
+        /// <summary>
+        /// Object versioning (V5): the version ID (<c>"null"</c> for the null version).
+        /// </summary>
+        public string VersionId { get; set; } = Constants.NullVersionId;
+
+        /// <summary>
+        /// Object versioning (V5): the version order number when the backup was taken (newer is larger); zero in an
+        /// export written before versioning.
+        /// </summary>
+        public long VersionSequence { get; set; } = 0;
+
+        /// <summary>
+        /// Object versioning (V5): the version's state (<see cref="ExtentStateEnum.Active"/> for the current version,
+        /// <see cref="ExtentStateEnum.Noncurrent"/>, or <see cref="ExtentStateEnum.DeleteMarker"/>).
+        /// </summary>
+        public ExtentStateEnum State { get; set; } = ExtentStateEnum.Active;
+
+        /// <summary>
+        /// Object versioning (V5): true for a delete marker (no file, no payload).
+        /// </summary>
+        public bool IsDeleteMarker { get; set; } = false;
+
+        /// <summary>
+        /// Object versioning (V5): UTC time a noncurrent version became noncurrent, or null.
+        /// </summary>
+        public DateTime? NoncurrentSinceUtc { get; set; } = null;
+
         #endregion
 
         #region Private-Members
@@ -232,7 +259,12 @@ namespace PepperX.Core.Models
                 Version = extent.Version,
                 MemberCount = extent.MemberCount,
                 MemberBytes = extent.MemberBytes,
-                EncodingHint = extent.EncodingHint
+                EncodingHint = extent.EncodingHint,
+                VersionId = extent.VersionId,
+                VersionSequence = extent.VersionSequence,
+                State = extent.State == ExtentStateEnum.Noncurrent || extent.State == ExtentStateEnum.DeleteMarker ? extent.State : ExtentStateEnum.Active,
+                IsDeleteMarker = extent.IsDeleteMarker,
+                NoncurrentSinceUtc = extent.NoncurrentSinceUtc
             };
         }
 

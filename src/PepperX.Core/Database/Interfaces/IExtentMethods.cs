@@ -484,6 +484,22 @@ namespace PepperX.Core.Database.Interfaces
         }
 
         /// <summary>
+        /// Rehydration (V5.4): insert rebuilt noncurrent versions of one key (rows lost from the database whose files
+        /// remain), raise the noncurrent counters, and re-order the key's versions so the current version stays
+        /// newest and the others follow their creation times. The default implementation inserts nothing, which is
+        /// correct for a driver without versioning or rehydration.
+        /// </summary>
+        /// <param name="containerId">Container identifier.</param>
+        /// <param name="key">Object key.</param>
+        /// <param name="versions">Rebuilt versions (state is set to Noncurrent).</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>Rows inserted.</returns>
+        Task<int> RestoreNoncurrentVersionsAsync(string containerId, string key, IReadOnlyList<Extent> versions, CancellationToken token = default)
+        {
+            return Task.FromResult(0);
+        }
+
+        /// <summary>
         /// Replace the labels and/or tags of one noncurrent object version in place (S3 <c>PutObjectTagging</c> with a
         /// version ID). The version keeps its ID, payload, and metadata object; delete markers have no tags. The default
         /// implementation finds nothing, which is correct for a driver without versioning.

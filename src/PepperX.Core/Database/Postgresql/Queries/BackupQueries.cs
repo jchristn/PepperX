@@ -89,7 +89,15 @@ namespace PepperX.Core.Database.Postgresql.Queries
         /// </summary>
         internal const string ReferenceLiveStrings =
             "INSERT INTO backup_extents (backup_id, extent_id) SELECT @bid, id FROM extents " +
-            "WHERE state = 'Active' AND value_type = 0 AND (expires_utc IS NULL OR expires_utc > now()) AND (@cid::varchar IS NULL OR container_id = @cid) ON CONFLICT DO NOTHING;";
+            "WHERE value_type = 0 AND ((state = 'Active' AND (expires_utc IS NULL OR expires_utc > now())) OR (@versions AND state = 'Noncurrent')) " +
+            "AND (@cid::varchar IS NULL OR container_id = @cid) ON CONFLICT DO NOTHING;";
+
+        /// <summary>
+        /// Object versioning (V5): a page of the delete markers in scope by id (markers have no file, so a backup
+        /// exports them without referencing them); the column list (prefixed <c>e.</c>) is prepended by the caller.
+        /// </summary>
+        internal const string DeleteMarkersPageWhere =
+            " FROM extents e WHERE e.state = 'DeleteMarker' AND (@cid::varchar IS NULL OR e.container_id = @cid) AND e.id > @after ORDER BY e.id LIMIT @limit;";
 
         /// <summary>
         /// Count live structured values in scope (for progress).

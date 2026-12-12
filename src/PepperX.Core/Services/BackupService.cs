@@ -377,17 +377,48 @@ namespace PepperX.Core.Services
                     if (request.ClearTarget) await _Deletes.BulkDeleteContainerAsync(target.Id, token).ConfigureAwait(false);
                 }
 
+                // V5.2: a backup taken with versions replays each key's history in version order (oldest first), so a
+                // versioned target ends with the same chain and current version; an unversioned target ends with the
+                // current version (or none, when the newest version is a delete marker).
+                if (HasHistory(selected))
+                {
+                    List<BackupObjectRecord> ordered = new List<BackupObjectRecord>(selected);
+                    Dictionary<BackupObjectRecord, int> position = new Dictionary<BackupObjectRecord, int>(ReferenceEqualityComparer.Instance);
+                    for (int i = 0; i < ordered.Count; i++) position[ordered[i]] = i;
+                    ordered.Sort((a, b) =>
+                    {
+                        int bySequence = a.VersionSequence.CompareTo(b.VersionSequence);
+                        return bySequence != 0 ? bySequence : position[a].CompareTo(position[b]);
+                    });
+                    selected = ordered;
+                }
+
                 DateTime now = DateTime.UtcNow;
                 foreach (BackupObjectRecord obj in selected)
                 {
                     token.ThrowIfCancellationRequested();
+                    Container target = targets[obj.ContainerId];
+                    if (obj.IsDeleteMarker)
+                    {
+                        try
+                        {
+                            await RestoreMarkerAsync(obj, target, token).ConfigureAwait(false);
+                            result.ObjectsRestored++;
+                        }
+                        catch (Exception ex) when (ex is not OperationCanceledException)
+                        {
+                            result.Failed++;
+                            Warn(result.Warnings, "The delete marker of key '" + RedisKeyCodec.Display(obj.Key) + "' in container '" + target.Name + "' could not be restored: " + ex.Message);
+                        }
+                        continue;
+                    }
+
                     if (obj.ExpiresUtc.HasValue && obj.ExpiresUtc.Value <= now)
                     {
                         result.ExpiredSkipped++;
                         continue;
                     }
 
-                    Container target = targets[obj.ContainerId];
                     try
                     {
                         if (obj.ValueType == ValueTypeEnum.String) await RestoreStringAsync(obj, target, token).ConfigureAwait(false);
@@ -536,7 +567,8 @@ namespace PepperX.Core.Services
                 NodeId = _NodeId,
                 State = BackupStateEnum.Creating,
                 CreatedUtc = DateTime.UtcNow,
-                ExpiresUtc = retentionDays > 0 ? DateTime.UtcNow.AddDays(retentionDays) : (DateTime?)null
+                ExpiresUtc = retentionDays > 0 ? DateTime.UtcNow.AddDays(retentionDays) : (DateTime?)null,
+                IncludeVersions = request.IncludeVersions
             };
             backup.Name = String.IsNullOrWhiteSpace(request.Name) ? backup.Id : request.Name;
             await backups.CreateAsync(backup, token).ConfigureAwait(false);
@@ -664,7 +696,7 @@ namespace PepperX.Core.Services
             Dictionary<string, Extent> extents = new Dictionary<string, Extent>(StringComparer.Ordinal);
             foreach (BackupObjectRecord obj in export.Objects)
             {
-                if (String.IsNullOrEmpty(obj.FileExtentId) || extents.ContainsKey(obj.FileExtentId)) continue;
+                if (obj.IsDeleteMarker || String.IsNullOrEmpty(obj.FileExtentId) || extents.ContainsKey(obj.FileExtentId)) continue;
                 if (!await _Storage.ExistsAsync(obj.StorageLocation, token).ConfigureAwait(false))
                 {
                     Warn(result.Warnings, "The file of key '" + RedisKeyCodec.Display(obj.Key) + "' (" + obj.StorageLocation + ") is missing from storage.");
@@ -723,6 +755,13 @@ namespace PepperX.Core.Services
                 FileExtentId = String.IsNullOrEmpty(obj.FileExtentId) ? obj.ExtentId : obj.FileExtentId
             };
 
+            // V5.2: in an enabled target a restored version keeps its version ID unless the key already has it.
+            if (target.VersioningState == ContainerVersioningStateEnum.Enabled && VersionIdGenerator.IsValid(obj.VersionId)
+                && await _Db.Extents.ReadVersionAsync(target.Id, obj.Key, obj.VersionId, token).ConfigureAwait(false) == null)
+            {
+                restored.VersionId = obj.VersionId;
+            }
+
             _Cache.Get(target.Id)?.Remove(obj.Key);
             string? oldId = null;
             for (int attempt = 0; ; attempt++)
@@ -745,6 +784,25 @@ namespace PepperX.Core.Services
                 if (old != null) await _Deletes.FinishTombstonedAsync(old, token).ConfigureAwait(false);
             }
             PublishWritten(target, obj.Key, restored.Id, restored.SizeBytes, restored.ExpiresUtc, ValueTypeEnum.String);
+        }
+
+        private static bool HasHistory(List<BackupObjectRecord> records)
+        {
+            foreach (BackupObjectRecord obj in records)
+            {
+                if (obj.IsDeleteMarker || obj.State == ExtentStateEnum.Noncurrent) return true;
+            }
+            return false;
+        }
+
+        private async Task RestoreMarkerAsync(BackupObjectRecord obj, Container target, CancellationToken token)
+        {
+            // A delete without a version ID at this point of the key's history: a marker in a versioned target, a
+            // plain delete in an unversioned one.
+            _Cache.Get(target.Id)?.Remove(obj.Key);
+            ExtentCurrentDeleteResult deleted = await _Db.Extents.DeleteCurrentAsync(target.Id, obj.Key, false, true, token).ConfigureAwait(false);
+            _Cache.Get(target.Id)?.Remove(obj.Key);
+            foreach (Extent tomb in deleted.Reclaimed) await _Deletes.FinishTombstonedAsync(tomb, token).ConfigureAwait(false);
         }
 
         private async Task RestoreStructuredAsync(IBackupMethods backups, BackupObjectRecord obj, Container target, CancellationToken token)
@@ -820,9 +878,27 @@ namespace PepperX.Core.Services
                 container.RespDatabaseIndex = null;
                 await _Db.Containers.CreateAsync(container, token).ConfigureAwait(false);
             }
+            await ApplyVersioningAsync(manifest, token).ConfigureAwait(false);
             Container created = await _Db.Containers.ReadByIdAsync(manifest.Id, token).ConfigureAwait(false) ?? throw new ContainerNotFoundException(manifest.Name);
             await _Storage.WriteContainerManifestAsync(ToManifest(created), token).ConfigureAwait(false);
             return created;
+        }
+
+        private async Task ApplyVersioningAsync(ContainerManifest manifest, CancellationToken token)
+        {
+            // V5.3: a recreated container gets the versioning state and retention it had (suspended needs enabled first).
+            if (manifest.VersioningState != ContainerVersioningStateEnum.Unversioned)
+                await _Db.Containers.UpdateVersioningAsync(manifest.Id, manifest.VersioningState, token).ConfigureAwait(false);
+            if (manifest.NoncurrentVersionExpirationDays.HasValue || manifest.NewerNoncurrentVersions.HasValue || manifest.ExpiredObjectDeleteMarkerCleanup)
+            {
+                ContainerRetentionSettings retention = new ContainerRetentionSettings
+                {
+                    NoncurrentVersionExpirationDays = manifest.NoncurrentVersionExpirationDays,
+                    NewerNoncurrentVersions = manifest.NewerNoncurrentVersions,
+                    ExpiredObjectDeleteMarkerCleanup = manifest.ExpiredObjectDeleteMarkerCleanup
+                };
+                await _Db.Containers.UpdateRetentionAsync(manifest.Id, retention, token).ConfigureAwait(false);
+            }
         }
 
         private static ContainerManifest ToManifest(Container container)
@@ -836,7 +912,11 @@ namespace PepperX.Core.Services
                 RespDatabaseIndex = container.RespDatabaseIndex,
                 MultipartUploadExpiryDays = container.MultipartUploadExpiryDays,
                 DefaultTtlSeconds = container.DefaultTtlSeconds,
-                Cache = container.Cache
+                Cache = container.Cache,
+                VersioningState = container.VersioningState,
+                NoncurrentVersionExpirationDays = container.NoncurrentVersionExpirationDays,
+                NewerNoncurrentVersions = container.NewerNoncurrentVersions,
+                ExpiredObjectDeleteMarkerCleanup = container.ExpiredObjectDeleteMarkerCleanup
             };
         }
 
