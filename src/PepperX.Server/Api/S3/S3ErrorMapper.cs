@@ -27,6 +27,7 @@ namespace PepperX.Server.Api.S3
             else if (ex is ObjectNotFoundException) code = ErrorCode.NoSuchKey;
             else if (ex is ContainerNotEmptyException) code = ErrorCode.BucketNotEmpty;
             else if (ex is ObjectAlreadyExistsException) code = ErrorCode.BucketAlreadyExists;
+            else if (ex is UserMetadataTooLargeException) code = ErrorCode.MetadataTooLarge;
             else if (ex is ObjectTooLargeException) code = ErrorCode.EntityTooLarge;
             else if (ex is InsufficientStorageException) code = ErrorCode.SlowDown;
             else if (ex is InvalidValueEnvelopeException) code = ErrorCode.InvalidArgument;
