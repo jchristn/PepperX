@@ -284,10 +284,12 @@ namespace PepperX.Core.Services
         /// <param name="count">Members to return, or null for as many as <c>Storage.MaxRenderMembers</c> allows.</param>
         /// <param name="source">Calling protocol.</param>
         /// <param name="token">Cancellation token.</param>
+        /// <param name="maxRenderMembers">Render limit, or null for <c>Storage.MaxRenderMembers</c> (a copy of a whole
+        /// version passes <see cref="Int32.MaxValue"/>).</param>
         /// <returns>The read, or null when the key has no object version with that ID (a delete marker included).</returns>
         /// <exception cref="ContainerNotFoundException">The container does not exist.</exception>
         /// <exception cref="ArgumentException">A negative offset or count, or no version ID.</exception>
-        public async Task<StructuredValueRead?> ReadValueVersionAsync(string containerName, string key, string versionId, long offset, long? count, CommandSourceEnum source, CancellationToken token = default)
+        public async Task<StructuredValueRead?> ReadValueVersionAsync(string containerName, string key, string versionId, long offset, long? count, CommandSourceEnum source, CancellationToken token = default, int? maxRenderMembers = null)
         {
             if (key == null) throw new ArgumentNullException(nameof(key));
             if (String.IsNullOrEmpty(versionId)) throw new ArgumentException("A version ID is required.", nameof(versionId));
@@ -302,7 +304,7 @@ namespace PepperX.Core.Services
                 VersionId = versionId,
                 Offset = offset,
                 Count = count,
-                MaxRenderMembers = _Settings.Storage.MaxRenderMembers
+                MaxRenderMembers = maxRenderMembers ?? _Settings.Storage.MaxRenderMembers
             };
             ValueReadResult result = await _Engine.ValueReadVersionAsync(context, request, token).ConfigureAwait(false);
             if (!result.Exists) return null;

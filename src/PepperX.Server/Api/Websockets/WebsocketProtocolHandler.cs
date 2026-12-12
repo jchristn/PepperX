@@ -600,6 +600,13 @@ namespace PepperX.Server.Api.Websockets
             string key = RequireKey(request);
             // With VersionId, that version (a noncurrent one too); unknown is 404 NoSuchVersion, a delete marker 405.
             string? versionId = ObjectVersions.Parse(request.VersionId);
+            if (versionId != null)
+            {
+                // A structured version (D10, V25) reads as its envelope, exactly as the current value does.
+                WsObjectReadRequest versionPaging = Bind<WsObjectReadRequest>(request.Body) ?? new WsObjectReadRequest();
+                StructuredValueRead? version = await ObjectVersions.ReadStructuredAsync(_Reads, _DataTypes, container, key, versionId, versionPaging.Offset ?? 0, versionPaging.Count, CommandSourceEnum.WebSocket, ct).ConfigureAwait(false);
+                if (version != null) return Ok(request, StructuredReadJson(key, version, version.VersionId));
+            }
             ObjectReadHandle? opened = versionId != null
                 ? await ObjectVersions.OpenAsync(_Reads, container, key, versionId, null, null, ct).ConfigureAwait(false)
                 : await _Reads.ReadAsync(container, key, null, null, ct).ConfigureAwait(false);
@@ -615,19 +622,7 @@ namespace PepperX.Server.Api.Websockets
                     StructuredValueRead? value = await RequireDataTypes().ReadValueAsync(container, key, paging.Offset ?? 0, paging.Count, CommandSourceEnum.WebSocket, ct).ConfigureAwait(false);
                     if (value == null) return Fail(request.RequestId, ApiErrorEnum.NotFound, 404, "Object not found.");
                     if (value.Body == null) return Fail(request.RequestId, ApiErrorEnum.Conflict, 409, "The value changed type during the read; retry.");
-                    return Ok(request, KeyJson.WithKey(new
-                    {
-                        Key = KeyJson.Text(key),
-                        value.ExtentId,
-                        handle.Extent.VersionId,
-                        ValueType = value.ValueType.ToString(),
-                        value.Version,
-                        value.MemberCount,
-                        value.Truncated,
-                        value.ExpiresUtc,
-                        ContentType = Constants.ValueEnvelopeContentType,
-                        Value = DataTypeService.ToElement(value.Body)
-                    }, key));
+                    return Ok(request, StructuredReadJson(key, value, handle.Extent.VersionId));
                 }
 
                 using (MemoryStream ms = new MemoryStream())
@@ -785,6 +780,27 @@ namespace PepperX.Server.Api.Websockets
         {
             if (Memory == null) throw new PepperXException(ApiErrorEnum.NotImplemented, 501, "The memory surface is not available on this node.");
             return Memory;
+        }
+
+        /// <summary>
+        /// The <c>ObjectRead</c> result of a structured value (D12), current or a version (D10): ValueType plus Value,
+        /// the envelope REST returns.
+        /// </summary>
+        private static object StructuredReadJson(string key, StructuredValueRead value, string? versionId)
+        {
+            return KeyJson.WithKey(new
+            {
+                Key = KeyJson.Text(key),
+                value.ExtentId,
+                VersionId = versionId,
+                ValueType = value.ValueType.ToString(),
+                value.Version,
+                value.MemberCount,
+                value.Truncated,
+                value.ExpiresUtc,
+                ContentType = Constants.ValueEnvelopeContentType,
+                Value = DataTypeService.ToElement(value.Body!)
+            }, key);
         }
 
         private DataTypeService RequireDataTypes()

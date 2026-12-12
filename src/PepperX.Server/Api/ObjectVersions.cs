@@ -104,6 +104,38 @@ namespace PepperX.Server.Api
         }
 
         /// <summary>
+        /// Read one structured version as its envelope (S3_VERSIONING_PLAN.md D10, V25), exactly as a read of the current
+        /// value renders it (body, MD5 ETag, member count, truncation), when the version is a structured value; null when
+        /// it is a string (the caller opens it with <see cref="OpenAsync"/>). A delete marker is
+        /// <see cref="ApiErrorEnum.MethodNotAllowed"/> (405) and an unknown version <see cref="ApiErrorEnum.NoSuchVersion"/>
+        /// (404), both as a <see cref="VersionNotReadableException"/>.
+        /// </summary>
+        /// <param name="reads">Read service.</param>
+        /// <param name="dataTypes">Data-type service, or null on a node without structured values.</param>
+        /// <param name="container">Container name.</param>
+        /// <param name="key">Object key.</param>
+        /// <param name="versionId">Version ID.</param>
+        /// <param name="offset">Members to skip.</param>
+        /// <param name="count">Members to return, or null.</param>
+        /// <param name="source">Calling protocol.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>The structured read, or null for a string version.</returns>
+        /// <exception cref="VersionNotReadableException">The version does not exist or is a delete marker.</exception>
+        /// <exception cref="PepperXException">The version is structured and the node has no data-type engine (501).</exception>
+        public static async Task<StructuredValueRead?> ReadStructuredAsync(ObjectReadService reads, DataTypeService? dataTypes, string container, string key, string versionId, long offset, long? count, CommandSourceEnum source, CancellationToken token)
+        {
+            if (reads == null) throw new ArgumentNullException(nameof(reads));
+            ObjectMetadata metadata = await MetadataAsync(reads, container, key, versionId, token).ConfigureAwait(false);
+            if (metadata.IsDeleteMarker) throw VersionNotReadableException.Marker(key, versionId);
+            if (metadata.ValueType == ValueTypeEnum.String) return null;
+            if (dataTypes == null) throw new PepperXException(ApiErrorEnum.NotImplemented, 501, "Structured values are not available on this node.");
+            StructuredValueRead? value = await dataTypes.ReadValueVersionAsync(container, key, versionId, offset, count, source, token).ConfigureAwait(false);
+            if (value == null) throw VersionNotReadableException.Unknown(key, versionId);
+            if (value.Body == null) return null;
+            return value;
+        }
+
+        /// <summary>
         /// Read one version's metadata. A delete marker's metadata is returned (with <c>IsDeleteMarker</c> true); the
         /// caller decides whether a marker is an answer (metadata) or an error (a read of its bytes).
         /// </summary>

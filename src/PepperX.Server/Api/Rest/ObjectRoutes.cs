@@ -329,6 +329,17 @@ namespace PepperX.Server.Api.Rest
                 long? memberCount = MemberQuery(request, "count");
                 string? versionId = RouteHelpers.VersionId(request);
 
+                if (versionId != null)
+                {
+                    // A structured version (D10, V25): its envelope, exactly as a read of the current value sends it.
+                    StructuredValueRead? version = await ObjectVersions.ReadStructuredAsync(_Reads, _DataTypes, container, key, versionId, memberOffset, memberCount, CommandSourceEnum.Rest, request.CancellationToken).ConfigureAwait(false);
+                    if (version != null)
+                    {
+                        AddVersionHeader(request, version.VersionId);
+                        return await SendEnvelopeAsync(request, version, offset, count).ConfigureAwait(false);
+                    }
+                }
+
                 ObjectReadHandle? handle = null;
                 for (int attempt = 0; ; attempt++)
                 {
@@ -340,8 +351,8 @@ namespace PepperX.Server.Api.Rest
                     if (handle == null || handle.Extent.ValueType == ValueTypeEnum.String) break;
 
                     // A structured value: render its envelope through the engine (D12). The engine read is the
-                    // authority; if the key became a string in between, read it again as a string. Structured values
-                    // keep no history (D1), so a structured version is always the current one.
+                    // authority; if the key became a string in between, read it again as a string. A structured
+                    // version was answered above, so this is the current value.
                     string structuredVersionId = handle.Extent.VersionId;
                     await handle.DisposeAsync().ConfigureAwait(false);
                     handle = null;
@@ -435,7 +446,9 @@ namespace PepperX.Server.Api.Rest
 
                     // The Content-Length and ETag a GET would send are those of the rendered JSON envelope, as S3
                     // HeadObject reports them.
-                    StructuredValueRead? value = await RequireDataTypes().ReadValueAsync(container, key, 0, null, CommandSourceEnum.Rest, request.CancellationToken).ConfigureAwait(false);
+                    StructuredValueRead? value = versionId != null
+                        ? await RequireDataTypes().ReadValueVersionAsync(container, key, versionId, 0, null, CommandSourceEnum.Rest, request.CancellationToken).ConfigureAwait(false)
+                        : await RequireDataTypes().ReadValueAsync(container, key, 0, null, CommandSourceEnum.Rest, request.CancellationToken).ConfigureAwait(false);
                     long length = value?.Body != null ? value.Body.LongLength : 0;
                     if (value?.Body != null) response.Headers.Add("ETag", "\"" + value.Md5 + "\"");
                     response.StatusCode = 200;
