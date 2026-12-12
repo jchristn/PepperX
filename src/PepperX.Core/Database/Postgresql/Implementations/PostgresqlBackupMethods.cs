@@ -1001,6 +1001,9 @@ namespace PepperX.Core.Database.Postgresql.Implementations
                     }
                 }
             }
+
+            // User metadata and the part layout (S06) travel in the backup with the rest of the object.
+            await PostgresqlObjectAttributes.HydrateAsync(sql => new NpgsqlCommand(sql, connection, tx), byId, true, token).ConfigureAwait(false);
         }
 
         private static async Task ResolveContainerNamesAsync(NpgsqlConnection connection, NpgsqlTransaction tx, List<Extent> rows, Dictionary<string, string> names, CancellationToken token)

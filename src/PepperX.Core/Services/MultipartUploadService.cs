@@ -116,11 +116,16 @@ namespace PepperX.Core.Services
         /// <param name="objectTtlSeconds">Time-to-live for the completed object, in seconds from completion, or null.</param>
         /// <param name="objectExpiresUtc">Absolute UTC expiry for the completed object, or null.</param>
         /// <param name="objectNoExpiry">When true, the completed object never expires.</param>
+        /// <param name="attributes">The completed object's user metadata and content headers, and the upload's checksum
+        /// algorithm and type (S06; no checksum value and no part layout), or null for none. Checked as a write checks
+        /// them, so a bad value fails here rather than at completion.</param>
         /// <returns>The created upload.</returns>
         /// <exception cref="ContainerNotFoundException">The container does not exist.</exception>
-        /// <exception cref="ArgumentException">More than one expiry option is set, or a value is out of range.</exception>
+        /// <exception cref="ArgumentException">More than one expiry option is set, a value is out of range, or the
+        /// attributes are malformed.</exception>
+        /// <exception cref="UserMetadataTooLargeException">The user metadata exceeds <c>Storage.MaxUserMetadataBytes</c>.</exception>
         public async Task<MultipartUpload> InitiateAsync(string containerName, string key, string? contentType, Dictionary<string, string>? tags, CancellationToken token = default,
-            long? objectTtlSeconds = null, DateTime? objectExpiresUtc = null, bool objectNoExpiry = false)
+            long? objectTtlSeconds = null, DateTime? objectExpiresUtc = null, bool objectNoExpiry = false, ObjectAttributes? attributes = null)
         {
             long __ts = Stopwatch.GetTimestamp();
             using Activity? __act = PepperXTelemetry.StartActivity("multipart.initiate", ActivityKind.Internal);
@@ -131,6 +136,7 @@ namespace PepperX.Core.Services
 
                 // Validate the expiry options now so a bad request fails at initiate, not at completion.
                 ObjectExpiry.FromRequest(objectTtlSeconds, objectExpiresUtc, objectNoExpiry);
+                ObjectAttributes? uploadAttributes = NormalizeUploadAttributes(attributes);
 
                 Container container = await RequireContainerAsync(containerName, token).ConfigureAwait(false);
 
@@ -150,7 +156,8 @@ namespace PepperX.Core.Services
                     ExpiresUtc = now.AddDays(expiryDays),
                     ObjectTtlSeconds = objectTtlSeconds,
                     ObjectExpiresUtc = objectExpiresUtc.HasValue ? ObjectExpiry.ToUtc(objectExpiresUtc.Value) : (DateTime?)null,
-                    ObjectNoExpiry = objectNoExpiry
+                    ObjectNoExpiry = objectNoExpiry,
+                    Attributes = uploadAttributes
                 };
 
                 await _Db.MultipartUploads.CreateUploadAsync(upload, token).ConfigureAwait(false);
@@ -350,6 +357,7 @@ namespace PepperX.Core.Services
                 if (!claimed) throw new NoSuchUploadException(uploadId);
 
                 string etag = ComputeMultipartEtag(ordered);
+                ObjectAttributes? objectAttributes = BuildObjectAttributes(upload, ordered);
 
                 List<Func<CancellationToken, Task<Stream>>> openers = new List<Func<CancellationToken, Task<Stream>>>();
                 long totalLength = 0;
@@ -376,7 +384,8 @@ namespace PepperX.Core.Services
                             false,
                             token,
                             etag,
-                            ObjectExpiry.FromRequest(upload.ObjectTtlSeconds, upload.ObjectExpiresUtc, upload.ObjectNoExpiry)).ConfigureAwait(false);
+                            ObjectExpiry.FromRequest(upload.ObjectTtlSeconds, upload.ObjectExpiresUtc, upload.ObjectNoExpiry),
+                            objectAttributes).ConfigureAwait(false);
                     }
                 }
                 catch (InsufficientStorageException)
@@ -588,6 +597,44 @@ namespace PepperX.Core.Services
         #endregion
 
         #region Private-Methods
+
+        private ObjectAttributes? NormalizeUploadAttributes(ObjectAttributes? attributes)
+        {
+            if (attributes == null) return null;
+            if (attributes.ChecksumValue != null || attributes.PartSizes != null || attributes.PartChecksums != null)
+                throw new ArgumentException("A multipart upload takes a checksum algorithm and type at initiate; its checksum value and part layout come from its parts.");
+            if (attributes.ChecksumType.HasValue && !attributes.ChecksumAlgorithm.HasValue)
+                throw new ArgumentException("A checksum type needs a checksum algorithm.");
+
+            // The user metadata and content headers are checked as a write checks them.
+            ObjectAttributes? normalized = _Writes.NormalizeAttributes(ObjectAttributes.ForChangedPayload(attributes));
+            if (!attributes.ChecksumAlgorithm.HasValue) return normalized;
+            ObjectAttributes result = normalized ?? new ObjectAttributes();
+            result.ChecksumAlgorithm = attributes.ChecksumAlgorithm;
+            result.ChecksumType = attributes.ChecksumType;
+            return result;
+        }
+
+        /// <summary>
+        /// The completed object's attributes (S06): the upload's user metadata and content headers, and the part layout
+        /// with each part's checksum when every part has one. The object checksum is computed from the parts by S11.
+        /// </summary>
+        private static ObjectAttributes? BuildObjectAttributes(MultipartUpload upload, List<MultipartPart> ordered)
+        {
+            ObjectAttributes attributes = ObjectAttributes.ForChangedPayload(upload.Attributes) ?? new ObjectAttributes();
+            List<long> sizes = new List<long>(ordered.Count);
+            List<string> checksums = new List<string>(ordered.Count);
+            bool allChecksums = ordered.Count > 0;
+            foreach (MultipartPart part in ordered)
+            {
+                sizes.Add(part.SizeBytes);
+                if (String.IsNullOrEmpty(part.Checksum)) allChecksums = false;
+                else checksums.Add(part.Checksum);
+            }
+            if (sizes.Count > 0) attributes.PartSizes = sizes;
+            if (allChecksums) attributes.PartChecksums = checksums;
+            return ObjectAttributes.NullIfEmpty(attributes);
+        }
 
         private async Task RestoreUploadAsync(MultipartUpload upload, IReadOnlyList<MultipartPart> parts)
         {

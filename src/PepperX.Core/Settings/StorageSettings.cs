@@ -263,6 +263,24 @@ namespace PepperX.Core.Settings
         }
 
         /// <summary>
+        /// Maximum size of an object's user metadata (<c>x-amz-meta-*</c> over S3), counted as Amazon S3 counts it: the
+        /// UTF-8 bytes of every name and value. A larger write is refused (S3 <c>400 MetadataTooLarge</c>). Clamped to
+        /// the range 0 to 8192. Default 2048 (Amazon S3's limit). Environment override
+        /// <c>PEPPERX_MAX_USER_METADATA_BYTES</c>.
+        /// </summary>
+        public int MaxUserMetadataBytes
+        {
+            get
+            {
+                return _MaxUserMetadataBytes;
+            }
+            set
+            {
+                _MaxUserMetadataBytes = Math.Clamp(value, 0, 8192);
+            }
+        }
+
+        /// <summary>
         /// Number of times to retry a replace that loses a race before failing. Clamped to the range 0 to 20.
         /// Default 3.
         /// </summary>
@@ -297,6 +315,7 @@ namespace PepperX.Core.Settings
         private int _MaxLabelLength = 512;
         private int _MaxTags = 64;
         private int _MaxMetadataObjectBytes = 1048576;
+        private int _MaxUserMetadataBytes = 2048;
         private int _ReplaceRetryCount = 3;
 
         #endregion

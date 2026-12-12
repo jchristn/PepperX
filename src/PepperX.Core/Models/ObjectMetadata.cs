@@ -198,6 +198,207 @@ namespace PepperX.Core.Models
         /// </summary>
         public DateTime CreatedUtc { get; set; } = DateTime.UtcNow;
 
+        /// <summary>
+        /// The version's user metadata, content headers, checksum, and part layout (S06) as one object, or null when it
+        /// has none. The properties below read and write it; it is not itself written to JSON.
+        /// </summary>
+        [JsonIgnore]
+        public ObjectAttributes? Attributes { get; set; } = null;
+
+        /// <summary>
+        /// User metadata (lowercase names, without the <c>x-amz-meta-</c> prefix), or null when the object has none.
+        /// Omitted from JSON when null. See <see cref="ObjectAttributes.UserMetadata"/>.
+        /// </summary>
+        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+        public Dictionary<string, string>? UserMetadata
+        {
+            get
+            {
+                return Attributes?.UserMetadata;
+            }
+            set
+            {
+                if (value == null && Attributes == null) return;
+                EnsureAttributes().UserMetadata = value;
+            }
+        }
+
+        /// <summary>
+        /// <c>Content-Disposition</c>, or null. Omitted from JSON when null.
+        /// </summary>
+        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+        public string? ContentDisposition
+        {
+            get
+            {
+                return Attributes?.ContentDisposition;
+            }
+            set
+            {
+                if (value == null && Attributes == null) return;
+                EnsureAttributes().ContentDisposition = value;
+            }
+        }
+
+        /// <summary>
+        /// <c>Content-Encoding</c>, or null. Omitted from JSON when null.
+        /// </summary>
+        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+        public string? ContentEncoding
+        {
+            get
+            {
+                return Attributes?.ContentEncoding;
+            }
+            set
+            {
+                if (value == null && Attributes == null) return;
+                EnsureAttributes().ContentEncoding = value;
+            }
+        }
+
+        /// <summary>
+        /// <c>Content-Language</c>, or null. Omitted from JSON when null.
+        /// </summary>
+        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+        public string? ContentLanguage
+        {
+            get
+            {
+                return Attributes?.ContentLanguage;
+            }
+            set
+            {
+                if (value == null && Attributes == null) return;
+                EnsureAttributes().ContentLanguage = value;
+            }
+        }
+
+        /// <summary>
+        /// <c>Cache-Control</c>, or null. Omitted from JSON when null.
+        /// </summary>
+        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+        public string? CacheControl
+        {
+            get
+            {
+                return Attributes?.CacheControl;
+            }
+            set
+            {
+                if (value == null && Attributes == null) return;
+                EnsureAttributes().CacheControl = value;
+            }
+        }
+
+        /// <summary>
+        /// The <c>Expires</c> header as sent, or null. Unrelated to <see cref="ExpiresUtc"/>. Omitted from JSON when
+        /// null.
+        /// </summary>
+        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+        public string? ExpiresHeader
+        {
+            get
+            {
+                return Attributes?.ExpiresHeader;
+            }
+            set
+            {
+                if (value == null && Attributes == null) return;
+                EnsureAttributes().ExpiresHeader = value;
+            }
+        }
+
+        /// <summary>
+        /// Algorithm of the stored checksum, or null. Omitted from JSON when null.
+        /// </summary>
+        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+        public ChecksumAlgorithmEnum? ChecksumAlgorithm
+        {
+            get
+            {
+                return Attributes?.ChecksumAlgorithm;
+            }
+            set
+            {
+                if (value == null && Attributes == null) return;
+                EnsureAttributes().ChecksumAlgorithm = value;
+            }
+        }
+
+        /// <summary>
+        /// The stored checksum (base64, <c>-N</c> suffixed when composite), or null. Omitted from JSON when null.
+        /// </summary>
+        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+        public string? ChecksumValue
+        {
+            get
+            {
+                return Attributes?.ChecksumValue;
+            }
+            set
+            {
+                if (value == null && Attributes == null) return;
+                EnsureAttributes().ChecksumValue = value;
+            }
+        }
+
+        /// <summary>
+        /// How the stored checksum was computed, or null. Omitted from JSON when null.
+        /// </summary>
+        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+        public ChecksumTypeEnum? ChecksumType
+        {
+            get
+            {
+                return Attributes?.ChecksumType;
+            }
+            set
+            {
+                if (value == null && Attributes == null) return;
+                EnsureAttributes().ChecksumType = value;
+            }
+        }
+
+        /// <summary>
+        /// Number of parts of an object assembled by a multipart upload, or null for a single-part object. Omitted
+        /// from JSON when null. Read only; the layout itself is <see cref="PartSizes"/>.
+        /// </summary>
+        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+        public int? PartCount
+        {
+            get
+            {
+                int count = Attributes == null ? 0 : Attributes.PartCount;
+                return count > 0 ? count : (int?)null;
+            }
+        }
+
+        /// <summary>
+        /// Part sizes of a multipart object in part order, or null. Not written to JSON (an object may have up to 10000
+        /// parts); see <see cref="PartCount"/>.
+        /// </summary>
+        [JsonIgnore]
+        public List<long>? PartSizes
+        {
+            get
+            {
+                return Attributes?.PartSizes;
+            }
+        }
+
+        /// <summary>
+        /// Part checksums of a multipart object in part order, or null. Not written to JSON.
+        /// </summary>
+        [JsonIgnore]
+        public List<string>? PartChecksums
+        {
+            get
+            {
+                return Attributes?.PartChecksums;
+            }
+        }
+
         #endregion
 
         #region Private-Members
@@ -229,6 +430,16 @@ namespace PepperX.Core.Models
         {
             Key = RedisKeyJsonConverter.ResolveKey(Key, _KeyBase64) ?? String.Empty;
             _KeyBase64 = null;
+        }
+
+        #endregion
+
+        #region Private-Methods
+
+        private ObjectAttributes EnsureAttributes()
+        {
+            if (Attributes == null) Attributes = new ObjectAttributes();
+            return Attributes;
         }
 
         #endregion

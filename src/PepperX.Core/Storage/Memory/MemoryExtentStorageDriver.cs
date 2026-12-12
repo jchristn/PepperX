@@ -682,6 +682,8 @@ namespace PepperX.Core.Storage.Memory
                 Md5 = text.Md5,
                 Labels = new List<string>(metadata.Labels),
                 Tags = new Dictionary<string, string>(metadata.Tags),
+                Etag = metadata.Etag,
+                Attributes = metadata.Attributes,
                 ExpiresUtc = metadata.ExpiresUtc,
                 CreatedUtc = metadata.CreatedUtc,
                 ValueType = ValueTypeEnum.String,
@@ -747,6 +749,7 @@ namespace PepperX.Core.Storage.Memory
                 MemberCount = source.MemberCount,
                 MemberBytes = source.MemberBytes,
                 EncodingHint = source.EncodingHint,
+                Attributes = PepperX.Core.Models.ObjectAttributes.CloneOrNull(source.Attributes),
                 FormatVersion = source.FormatVersion
             };
         }

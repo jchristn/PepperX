@@ -112,11 +112,15 @@ namespace PepperX.Core.Services
         /// whose S3 ETag is derived from the content MD5.</param>
         /// <param name="expiry">Expiry for the written object, or null for <see cref="ObjectExpiry.Default"/>
         /// (the container default time-to-live, if any).</param>
+        /// <param name="attributes">User metadata, content headers, checksum, and part layout to store with the object
+        /// (S06), or null for none. Checked and normalized by <see cref="ObjectAttributesRules.Normalize"/> before the
+        /// payload is read; a part layout must sum to the payload's size, checked before the write commits.</param>
         /// <param name="expectedMd5">The 16-byte MD5 the payload must have (S3 <c>Content-MD5</c>, from
         /// <see cref="ContentMd5.Parse"/>), or null for no check. The payload is hashed as it streams and the digest is
         /// compared before the object is committed, so a mismatch leaves no extent, no changed metadata, and no event.</param>
         /// <returns>The write result.</returns>
-        /// <exception cref="ArgumentException">The expiry is not in the future.</exception>
+        /// <exception cref="ArgumentException">The expiry is not in the future, or the attributes are malformed.</exception>
+        /// <exception cref="UserMetadataTooLargeException">The user metadata exceeds <c>Storage.MaxUserMetadataBytes</c>.</exception>
         /// <exception cref="ContainerNotFoundException">The container does not exist.</exception>
         /// <exception cref="ObjectAlreadyExistsException">The key exists and no-overwrite was requested.</exception>
         /// <exception cref="ObjectTooLargeException">The payload or a metadata field exceeds a limit.</exception>
@@ -133,6 +137,7 @@ namespace PepperX.Core.Services
             CancellationToken token = default,
             string? etagOverride = null,
             ObjectExpiry? expiry = null,
+            ObjectAttributes? attributes = null,
             byte[]? expectedMd5 = null)
         {
             long __ts = Stopwatch.GetTimestamp();
@@ -147,9 +152,10 @@ namespace PepperX.Core.Services
                 List<string> normalizedLabels = NormalizeLabels(labels);
                 Dictionary<string, string> normalizedTags = tags ?? new Dictionary<string, string>();
                 ValidateMetadata(normalizedLabels, normalizedTags, metadataObject);
+                ObjectAttributes? normalizedAttributes = ObjectAttributesRules.Normalize(attributes, _StorageSettings.MaxUserMetadataBytes);
                 DateTime? expiresUtc = await ResolveExpiryAsync(container, key, expiry ?? ObjectExpiry.Default, token).ConfigureAwait(false);
 
-                ExtentHeader header = BuildHeader(container, key, contentType, normalizedLabels, normalizedTags, metadataObject, etagOverride, expiresUtc);
+                ExtentHeader header = BuildHeader(container, key, contentType, normalizedLabels, normalizedTags, metadataObject, etagOverride, expiresUtc, normalizedAttributes);
 
                 // Write-through capture (D-goal): tee the payload into memory as it streams to storage, bounded
                 // by the container's per-object ceiling, so a within-ceiling write can populate the cache in one
@@ -184,6 +190,7 @@ namespace PepperX.Core.Services
                     {
                         throw new ObjectTooLargeException("Payload exceeds the maximum object size of " + _StorageSettings.MaxObjectBytes + " bytes.");
                     }
+                    ObjectAttributesRules.RequireLayoutMatches(normalizedAttributes, result.SizeBytes);
 
                     extent = BuildExtent(container, key, contentType, result, metadataObject != null, normalizedLabels, normalizedTags, header);
                     extent.Etag = etagOverride;
@@ -439,7 +446,8 @@ namespace PepperX.Core.Services
                     if (handle == null) throw new ObjectNotFoundException(containerName, key);
 
                     // The expiry is part of the object's identity, not its metadata: a metadata rewrite keeps it.
-                    ExtentHeader header = BuildHeader(container, key, existing.ContentType, labels, tags, metadataObject, existing.Etag, existing.ExpiresUtc);
+                    // The user metadata, content headers, checksum, and part layout describe the same bytes: kept.
+                    ExtentHeader header = BuildHeader(container, key, existing.ContentType, labels, tags, metadataObject, existing.Etag, existing.ExpiresUtc, existing.Attributes);
                     if (container.IsVersioned) header.VersionId = existing.VersionId;
 
                     long ceiling = container.Cache.MaxCacheableObjectBytes;
@@ -513,6 +521,20 @@ namespace PepperX.Core.Services
         }
 
         /// <summary>
+        /// Check and normalize an object's user metadata, content headers, checksum, and part layout exactly as a write
+        /// does (<see cref="ObjectAttributesRules.Normalize"/> with <c>Storage.MaxUserMetadataBytes</c>), so a protocol
+        /// handler can refuse a request before it reads the body.
+        /// </summary>
+        /// <param name="attributes">Attributes, or null.</param>
+        /// <returns>Normalized attributes (a new instance), or null when there is nothing to store.</returns>
+        /// <exception cref="ArgumentException">A name or value is malformed or reserved, the checksum is incomplete, or the part layout is malformed.</exception>
+        /// <exception cref="UserMetadataTooLargeException">The user metadata exceeds <c>Storage.MaxUserMetadataBytes</c>.</exception>
+        public ObjectAttributes? NormalizeAttributes(ObjectAttributes? attributes)
+        {
+            return ObjectAttributesRules.Normalize(attributes, _StorageSettings.MaxUserMetadataBytes);
+        }
+
+        /// <summary>
         /// Write a string's extent file without touching the database, for a caller that inserts the row inside
         /// its own transaction (the Durable engine, which holds the key lock, D8 and D10). The key, metadata, and
         /// size ceilings are checked as in <see cref="WriteAsync"/>, except that the empty key is allowed (D40). After the caller commits, call
@@ -553,7 +575,33 @@ namespace PepperX.Core.Services
         /// <param name="deferFlush">Leave the flush to disk to the caller.</param>
         /// <param name="token">Cancellation token.</param>
         /// <returns>The staged write.</returns>
-        public async Task<StagedObjectWrite> StageAsync(Container container, string key, byte[] payload, string? contentType, List<string>? labels, Dictionary<string, string>? tags, object? metadataObject, DateTime? expiresUtc, bool deferFlush, CancellationToken token = default)
+        public Task<StagedObjectWrite> StageAsync(Container container, string key, byte[] payload, string? contentType, List<string>? labels, Dictionary<string, string>? tags, object? metadataObject, DateTime? expiresUtc, bool deferFlush, CancellationToken token = default)
+        {
+            return StageAsync(container, key, payload, contentType, labels, tags, metadataObject, expiresUtc, deferFlush, null, null, token);
+        }
+
+        /// <summary>
+        /// Stage a write as <see cref="StageAsync(Container, string, byte[], string?, List{string}?, Dictionary{string, string}?, object?, DateTime?, bool, CancellationToken)"/>,
+        /// with the object's user metadata, content headers, checksum, and part layout (S06), and a multipart ETag to
+        /// keep: the data-type engine passes them when it rewrites a string's unchanged bytes under another key
+        /// (<c>RENAME</c>, <c>MOVE</c>, <c>COPY</c>).
+        /// </summary>
+        /// <param name="container">Container.</param>
+        /// <param name="key">Key.</param>
+        /// <param name="payload">Payload.</param>
+        /// <param name="contentType">Content type, or null.</param>
+        /// <param name="labels">Labels, or null.</param>
+        /// <param name="tags">Tags, or null.</param>
+        /// <param name="metadataObject">Metadata object, or null.</param>
+        /// <param name="expiresUtc">Expiry, or null.</param>
+        /// <param name="deferFlush">Leave the flush to disk to the caller.</param>
+        /// <param name="attributes">Attributes, or null for none. A part layout must sum to the payload's length.</param>
+        /// <param name="etag">Multipart ETag (<c>digest-N</c>) to keep, or null for a single-part object.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>The staged write.</returns>
+        /// <exception cref="ObjectTooLargeException">The payload, key, or metadata exceeds a limit.</exception>
+        /// <exception cref="ArgumentException">The attributes are malformed.</exception>
+        public async Task<StagedObjectWrite> StageAsync(Container container, string key, byte[] payload, string? contentType, List<string>? labels, Dictionary<string, string>? tags, object? metadataObject, DateTime? expiresUtc, bool deferFlush, ObjectAttributes? attributes, string? etag, CancellationToken token = default)
         {
             if (container == null) throw new ArgumentNullException(nameof(container));
             if (payload == null) throw new ArgumentNullException(nameof(payload));
@@ -565,7 +613,9 @@ namespace PepperX.Core.Services
             Dictionary<string, string> normalizedTags = tags != null ? new Dictionary<string, string>(tags) : new Dictionary<string, string>();
             ValidateMetadata(normalizedLabels, normalizedTags, metadataObject);
 
-            ExtentHeader header = BuildHeader(container, key, contentType, normalizedLabels, normalizedTags, metadataObject, null, expiresUtc);
+            ObjectAttributes? normalizedAttributes = ObjectAttributesRules.Normalize(attributes, _StorageSettings.MaxUserMetadataBytes);
+            ObjectAttributesRules.RequireLayoutMatches(normalizedAttributes, payload.LongLength);
+            ExtentHeader header = BuildHeader(container, key, contentType, normalizedLabels, normalizedTags, metadataObject, etag, expiresUtc, normalizedAttributes);
             string? intentLocation = await RecordIntentAsync(container.Id, key, header.ExtentId, token).ConfigureAwait(false);
             ExtentWriteResult result;
             try
@@ -583,6 +633,7 @@ namespace PepperX.Core.Services
 
             Extent extent = BuildExtent(container, key, contentType, result, metadataObject != null, normalizedLabels, normalizedTags, header);
             extent.ExpiresUtc = expiresUtc;
+            extent.Etag = etag;
 
             // The caller's transaction consumes the intent row as it inserts the extent (D37).
             if (intentLocation != null) extent.State = ExtentStateEnum.Pending;
@@ -662,6 +713,8 @@ namespace PepperX.Core.Services
             await using (ObjectReadHandle? handle = await _ReadService.ReadVersionAsync(containerName, key, versionId, null, null, token).ConfigureAwait(false))
             {
                 if (handle == null) throw new ObjectNotFoundException(containerName, key);
+                // A restore is a copy that makes a single-part object (S3 copies a version onto its key): the user
+                // metadata, content headers, and a full-object checksum carry over; the part layout does not (S06).
                 ObjectWriteResponse written = await WriteAsync(
                     containerName,
                     key,
@@ -673,7 +726,8 @@ namespace PepperX.Core.Services
                     false,
                     token,
                     null,
-                    ObjectExpiry.Never).ConfigureAwait(false);
+                    ObjectExpiry.Never,
+                    ObjectAttributes.ForSinglePartCopy(metadata.Attributes)).ConfigureAwait(false);
                 return written.VersionId;
             }
         }
@@ -780,7 +834,8 @@ namespace PepperX.Core.Services
                 EncodingHint = PepperX.Core.Helpers.ValueEncodingHints.Public(extent.EncodingHint),
                 VersionId = extent.VersionId,
                 IsLatest = true,
-                VersionSequence = extent.VersionSequence
+                VersionSequence = extent.VersionSequence,
+                Attributes = ObjectAttributes.CloneOrNull(extent.Attributes)
             };
 
             try
@@ -952,7 +1007,7 @@ namespace PepperX.Core.Services
             }
         }
 
-        private static ExtentHeader BuildHeader(Container container, string key, string? contentType, List<string> labels, Dictionary<string, string> tags, object? metadataObject, string? etag, DateTime? expiresUtc)
+        private static ExtentHeader BuildHeader(Container container, string key, string? contentType, List<string> labels, Dictionary<string, string> tags, object? metadataObject, string? etag, DateTime? expiresUtc, ObjectAttributes? attributes)
         {
             return new ExtentHeader
             {
@@ -967,6 +1022,7 @@ namespace PepperX.Core.Services
                 Object = metadataObject,
                 CreatedUtc = DateTime.UtcNow,
                 ExpiresUtc = expiresUtc,
+                Attributes = attributes,
                 // V5.4: the file records its version ID (generated up front in an enabled container) for rehydration.
                 VersionId = container.VersioningState == ContainerVersioningStateEnum.Enabled
                     ? VersionIdGenerator.Generate()
@@ -992,7 +1048,8 @@ namespace PepperX.Core.Services
                 Labels = labels,
                 Tags = tags,
                 CreatedUtc = header.CreatedUtc,
-                VersionId = header.VersionId ?? Constants.NullVersionId
+                VersionId = header.VersionId ?? Constants.NullVersionId,
+                Attributes = header.Attributes
             };
         }
 

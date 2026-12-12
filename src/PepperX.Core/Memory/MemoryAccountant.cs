@@ -4,6 +4,7 @@ namespace PepperX.Core.Memory
     using System.Collections.Generic;
     using System.Threading;
     using PepperX.Core.Enums;
+    using PepperX.Core.Models;
 
     /// <summary>
     /// Memory-mode accounting. Holds the deterministic per-entry formula from the plan (section 3.3) and the
@@ -288,10 +289,28 @@ namespace PepperX.Core.Memory
         /// <returns>Bytes.</returns>
         public static long EntryBaseBytes(string key, IReadOnlyList<string>? labels, IReadOnlyDictionary<string, string>? tags, long metadataObjectBytes)
         {
+            return EntryBaseBytes(key, labels, tags, metadataObjectBytes, null);
+        }
+
+        /// <summary>
+        /// Accounted bytes of everything in an entry except its value, as
+        /// <see cref="EntryBaseBytes(string, IReadOnlyList{string}?, IReadOnlyDictionary{string, string}?, long)"/>, plus
+        /// the object's user metadata, content headers, checksum, and part layout (S06,
+        /// <see cref="ObjectAttributes.AccountedBytes()"/>).
+        /// </summary>
+        /// <param name="key">Key.</param>
+        /// <param name="labels">Labels, or null.</param>
+        /// <param name="tags">Tags, or null.</param>
+        /// <param name="metadataObjectBytes">Metadata object bytes.</param>
+        /// <param name="attributes">Attributes, or null.</param>
+        /// <returns>Bytes.</returns>
+        public static long EntryBaseBytes(string key, IReadOnlyList<string>? labels, IReadOnlyDictionary<string, string>? tags, long metadataObjectBytes, ObjectAttributes? attributes)
+        {
             long total = _EntryOverheadBytes + (2L * (key == null ? 0 : key.Length));
             total += LabelBytes(labels);
             total += TagBytes(tags);
             total += metadataObjectBytes < 0 ? 0 : metadataObjectBytes;
+            total += ObjectAttributes.AccountedBytes(attributes);
             return total;
         }
 

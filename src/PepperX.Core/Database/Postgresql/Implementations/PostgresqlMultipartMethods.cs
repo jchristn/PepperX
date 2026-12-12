@@ -17,8 +17,9 @@ namespace PepperX.Core.Database.Postgresql.Implementations
     {
         #region Private-Members
 
-        private const string _UploadColumns = "id, container_id, object_key, content_type, tags, initiated_utc, expires_utc, object_ttl_seconds, object_expires_utc, object_no_expiry";
-        private const string _PartColumns = "id, upload_id, part_number, size_bytes, md5, sha256, storage_location, created_utc";
+        private const string _UploadColumns = "id, container_id, object_key, content_type, tags, initiated_utc, expires_utc, object_ttl_seconds, object_expires_utc, object_no_expiry, " +
+            "content_disposition, content_encoding, content_language, cache_control, expires_header, checksum_algorithm, checksum_type";
+        private const string _PartColumns = "id, upload_id, part_number, size_bytes, md5, sha256, storage_location, created_utc, checksum";
         private readonly NpgsqlDataSource _DataSource;
 
         #endregion
@@ -44,9 +45,13 @@ namespace PepperX.Core.Database.Postgresql.Implementations
         {
             if (upload == null) throw new ArgumentNullException(nameof(upload));
 
-            await using (NpgsqlCommand cmd = _DataSource.CreateCommand(
-                "INSERT INTO multipart_uploads (id, container_id, object_key, content_type, tags, initiated_utc, expires_utc, object_ttl_seconds, object_expires_utc, object_no_expiry) " +
-                "VALUES (@id, @cid, @key, @ct, @tags, @iu, @eu, @ottl, @oexp, @onoexp);"))
+            await using (NpgsqlConnection connection = await _DataSource.OpenConnectionAsync(token).ConfigureAwait(false))
+            await using (NpgsqlTransaction tx = await connection.BeginTransactionAsync(token).ConfigureAwait(false))
+            {
+            await using (NpgsqlCommand cmd = new NpgsqlCommand(
+                "INSERT INTO multipart_uploads (id, container_id, object_key, content_type, tags, initiated_utc, expires_utc, object_ttl_seconds, object_expires_utc, object_no_expiry, " +
+                "content_disposition, content_encoding, content_language, cache_control, expires_header, checksum_algorithm, checksum_type) " +
+                "VALUES (@id, @cid, @key, @ct, @tags, @iu, @eu, @ottl, @oexp, @onoexp, @cdisp, @cenc, @clang, @cctl, @chexp, @ckalg, @cktype);", connection, tx))
             {
                 cmd.Parameters.AddWithValue("id", upload.Id);
                 cmd.Parameters.AddWithValue("cid", upload.ContainerId);
@@ -58,7 +63,33 @@ namespace PepperX.Core.Database.Postgresql.Implementations
                 cmd.Parameters.AddWithValue("onoexp", upload.ObjectNoExpiry);
                 cmd.Parameters.AddWithValue("iu", Converters.AsUtc(upload.InitiatedUtc));
                 cmd.Parameters.AddWithValue("eu", Converters.AsUtc(upload.ExpiresUtc));
+                ObjectAttributes? attributes = upload.Attributes;
+                cmd.Parameters.Add(Text("cdisp", attributes?.ContentDisposition));
+                cmd.Parameters.Add(Text("cenc", attributes?.ContentEncoding));
+                cmd.Parameters.Add(Text("clang", attributes?.ContentLanguage));
+                cmd.Parameters.Add(Text("cctl", attributes?.CacheControl));
+                cmd.Parameters.Add(Text("chexp", attributes?.ExpiresHeader));
+                cmd.Parameters.Add(Text("ckalg", attributes?.ChecksumAlgorithm.HasValue == true ? attributes.ChecksumAlgorithm.Value.ToString() : null));
+                cmd.Parameters.Add(Text("cktype", attributes?.ChecksumType.HasValue == true ? attributes.ChecksumType.Value.ToString() : null));
                 await cmd.ExecuteNonQueryAsync(token).ConfigureAwait(false);
+            }
+
+            if (upload.Attributes != null && upload.Attributes.UserMetadata != null)
+            {
+                foreach (KeyValuePair<string, string> entry in upload.Attributes.UserMetadata)
+                {
+                    await using (NpgsqlCommand cmd = new NpgsqlCommand(
+                        "INSERT INTO multipart_upload_user_metadata (upload_id, meta_key, meta_value) VALUES (@uid, @k, @v);", connection, tx))
+                    {
+                        cmd.Parameters.AddWithValue("uid", upload.Id);
+                        cmd.Parameters.AddWithValue("k", entry.Key);
+                        cmd.Parameters.AddWithValue("v", entry.Value ?? String.Empty);
+                        await cmd.ExecuteNonQueryAsync(token).ConfigureAwait(false);
+                    }
+                }
+            }
+
+            await tx.CommitAsync(token).ConfigureAwait(false);
             }
 
             return upload;
@@ -73,13 +104,30 @@ namespace PepperX.Core.Database.Postgresql.Implementations
                 "SELECT " + _UploadColumns + " FROM multipart_uploads WHERE id = @id LIMIT 1;"))
             {
                 cmd.Parameters.AddWithValue("id", uploadId);
+                MultipartUpload? upload = null;
                 await using (NpgsqlDataReader reader = await cmd.ExecuteReaderAsync(token).ConfigureAwait(false))
                 {
-                    if (await reader.ReadAsync(token).ConfigureAwait(false)) return Converters.ReadMultipartUpload(reader);
+                    if (await reader.ReadAsync(token).ConfigureAwait(false)) upload = Converters.ReadMultipartUpload(reader);
                 }
-            }
+                if (upload == null) return null;
 
-            return null;
+                // The completed object's user metadata (S06).
+                Dictionary<string, string> metadata = new Dictionary<string, string>(StringComparer.Ordinal);
+                await using (NpgsqlCommand meta = _DataSource.CreateCommand("SELECT meta_key, meta_value FROM multipart_upload_user_metadata WHERE upload_id = @id;"))
+                {
+                    meta.Parameters.AddWithValue("id", uploadId);
+                    await using (NpgsqlDataReader reader = await meta.ExecuteReaderAsync(token).ConfigureAwait(false))
+                    {
+                        while (await reader.ReadAsync(token).ConfigureAwait(false)) metadata[reader.GetString(0)] = reader.GetString(1);
+                    }
+                }
+                if (metadata.Count > 0)
+                {
+                    if (upload.Attributes == null) upload.Attributes = new ObjectAttributes();
+                    upload.Attributes.UserMetadata = metadata;
+                }
+                return upload;
+            }
         }
 
         /// <inheritdoc />
@@ -163,11 +211,11 @@ namespace PepperX.Core.Database.Postgresql.Implementations
                 }
 
                 await using (NpgsqlCommand upsert = new NpgsqlCommand(
-                    "INSERT INTO multipart_parts (id, upload_id, part_number, size_bytes, md5, sha256, storage_location, created_utc) " +
-                    "VALUES (@id, @uid, @pn, @size, @md5, @sha, @loc, @cu) " +
+                    "INSERT INTO multipart_parts (id, upload_id, part_number, size_bytes, md5, sha256, storage_location, created_utc, checksum) " +
+                    "VALUES (@id, @uid, @pn, @size, @md5, @sha, @loc, @cu, @ck) " +
                     "ON CONFLICT (upload_id, part_number) DO UPDATE SET " +
                     "id = EXCLUDED.id, size_bytes = EXCLUDED.size_bytes, md5 = EXCLUDED.md5, sha256 = EXCLUDED.sha256, " +
-                    "storage_location = EXCLUDED.storage_location, created_utc = EXCLUDED.created_utc;", connection, tx))
+                    "storage_location = EXCLUDED.storage_location, created_utc = EXCLUDED.created_utc, checksum = EXCLUDED.checksum;", connection, tx))
                 {
                     upsert.Parameters.AddWithValue("id", part.Id);
                     upsert.Parameters.AddWithValue("uid", part.UploadId);
@@ -177,6 +225,7 @@ namespace PepperX.Core.Database.Postgresql.Implementations
                     upsert.Parameters.AddWithValue("sha", part.Sha256);
                     upsert.Parameters.AddWithValue("loc", part.StorageLocation);
                     upsert.Parameters.AddWithValue("cu", Converters.AsUtc(part.CreatedUtc));
+                    upsert.Parameters.Add(new NpgsqlParameter("ck", NpgsqlTypes.NpgsqlDbType.Varchar) { Value = (object?)part.Checksum ?? DBNull.Value });
                     await upsert.ExecuteNonQueryAsync(token).ConfigureAwait(false);
                 }
 
@@ -322,6 +371,15 @@ namespace PepperX.Core.Database.Postgresql.Implementations
             }
 
             return ids;
+        }
+
+        #endregion
+
+        #region Private-Methods
+
+        private static NpgsqlParameter Text(string name, string? value)
+        {
+            return new NpgsqlParameter(name, NpgsqlTypes.NpgsqlDbType.Text) { Value = (object?)value ?? DBNull.Value };
         }
 
         #endregion

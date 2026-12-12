@@ -59,6 +59,16 @@ namespace Test.Shared.ExternalClients
         /// <summary>
         /// Newman, from the PATH or through <c>npx</c>. No image.
         /// </summary>
-        Newman
+        Newman,
+
+        /// <summary>
+        /// rclone, image <c>RCLONE_IMAGE</c> (S3_IMPROVEMENTS_PLAN.md S01.2).
+        /// </summary>
+        Rclone,
+
+        /// <summary>
+        /// s3cmd, image <c>S3CMD_IMAGE</c> (S3_IMPROVEMENTS_PLAN.md S01.2).
+        /// </summary>
+        S3cmd
     }
 }

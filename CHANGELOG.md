@@ -8,12 +8,26 @@ All notable changes to PepperX are documented here. The format follows
 
 ### Added
 
+- Objects can now store their own user metadata, standard content headers (`Content-Disposition`,
+  `Content-Encoding`, `Content-Language`, `Cache-Control`, `Expires`), a checksum (algorithm, value, and type), and,
+  for multipart uploads, their part layout. This release adds only the storage model; the S3, REST, WebSocket, and MCP
+  surfaces that set and return the fields follow. Each version keeps its own fields. They survive metadata and tag
+  updates, `RENAME`, `MOVE`, and `COPY`, backups (including `IncludeVersions`), rehydration, and a restart. An S3
+  `CopyObject` or a version restore keeps the user metadata, content headers, and a full-object checksum, but not the
+  part layout. User metadata is limited to `Storage.MaxUserMetadataBytes` (default 2048, maximum 8192;
+  `PEPPERX_MAX_USER_METADATA_BYTES`), counted as Amazon S3 counts it. Names starting with `pepperx-` are reserved.
 - S3: `Content-MD5` is verified on every operation that carries a body (`PutObject`, `UploadPart`,
   `CompleteMultipartUpload`, `DeleteObjects`, object and bucket tagging, `PutBucketVersioning`,
   `PutBucketLifecycleConfiguration`, and `CreateBucket`), directly and through Warden. A malformed value is
   `400 InvalidDigest` and a digest that does not match the body is `400 BadDigest`; either way nothing is stored or
   changed. Uploads are hashed as they stream, so a large `PutObject` is checked without buffering. The header stays
   optional. See `docs/S3_API.md`.
+
+### Upgrade notes
+
+- **Schema migration 9 ("Object attributes") runs at startup** on the first node to start. It only adds columns and
+  tables, so it is quick and existing objects read with empty fields. A 0.3.0 node ignores the new extent header and
+  backup record properties.
 
 ### Fixed
 
