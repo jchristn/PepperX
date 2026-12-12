@@ -214,6 +214,17 @@ contents.
 | `TtlSeconds` | long | Expire this many seconds after the write (greater than zero) |
 | `ExpiresUtc` | string | Expire at this ISO 8601 time (must be in the future) |
 | `NoExpiry` | bool | Never expire, even if the container has a default TTL |
+| `UserMetadata` | object | Strings only: user metadata, name to value (the entries S3 returns as `x-amz-meta-*`) |
+| `ContentDisposition`, `ContentEncoding`, `ContentLanguage`, `CacheControl` | string | Strings only: the content headers S3 and REST reads return |
+| `ExpiresHeader` | string | Strings only: the `Expires` header, stored verbatim. Not the object's expiry (`ExpiresUtc`) |
+
+The user metadata and content header fields follow the [REST rules](REST_API.md#object-attributes-user-metadata-and-content-headers):
+names are stored lowercase, the `pepperx-` prefix is reserved, user metadata is at most
+`Storage.MaxUserMetadataBytes` (default 2048) bytes (`413` over it), and a structured value with any of
+them is `400` with nothing written. `ObjectRead` of a string and `ObjectReadMetadata` return them, each
+version its own; `ObjectReadMetadata` also returns `ChecksumAlgorithm`, `ChecksumValue`,
+`ChecksumType`, and `PartCount` for an object uploaded over S3 with a checksum or in parts. Each is
+omitted when unset.
 
 At most one of `TtlSeconds`, `ExpiresUtc`, and `NoExpiry`; with none, the container's default TTL
 applies, for strings and structured values alike.

@@ -16,6 +16,14 @@ All notable changes to PepperX are documented here. The format follows
   `CopyObject` or a version restore keeps the user metadata, content headers, and a full-object checksum, but not the
   part layout. User metadata is limited to `Storage.MaxUserMetadataBytes` (default 2048, maximum 8192;
   `PEPPERX_MAX_USER_METADATA_BYTES`), counted as Amazon S3 counts it. Names starting with `pepperx-` are reserved.
+- REST, WebSockets, and MCP read and write the user metadata and content headers of a string. A raw REST `PUT` stores
+  `Content-Disposition`, `Content-Encoding`, `Content-Language`, `Cache-Control`, and `Expires`, and user metadata from
+  `x-pepperx-user-<name>` headers; `GET` and `HEAD` return them. The JSON write (`POST /object`, WebSocket
+  `ObjectWrite`, MCP `pepperx_object_write`) takes `UserMetadata`, `ContentDisposition`, `ContentEncoding`,
+  `ContentLanguage`, `CacheControl`, and `ExpiresHeader`. Object metadata on every protocol returns them with the
+  checksum (`ChecksumAlgorithm`, `ChecksumValue`, `ChecksumType`) and `PartCount`, each version its own. A structured
+  value refuses them (`400`), user metadata over the limit is `413 TooLarge`, and OpenAPI and the MCP tool schemas
+  document the new headers and fields.
 
 ### Upgrade notes
 
@@ -25,6 +33,8 @@ All notable changes to PepperX are documented here. The format follows
 
 ### Fixed
 
+- Memory mode: a RESP `SET`, `MSET`, or `BITOP` over a string the engine wrote in place (for example after `APPEND`)
+  kept the old value's user metadata and content headers. It now starts with none, as in Durable mode.
 - Durable mode: a noncurrent structured version promoted to current (by deleting the current version) now releases
   the snapshot file it shared with the version it was copied from as soon as its own snapshot is written. The shared
   file was kept until the promoted version was itself removed; it is now reclaimed at once when nothing else (another

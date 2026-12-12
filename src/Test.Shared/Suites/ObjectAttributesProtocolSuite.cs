@@ -81,6 +81,8 @@ namespace Test.Shared.Suites
                 Check.Equal(HttpStatusCode.OK, get.StatusCode, "GET");
                 Check.Equal("hello", await get.Content.ReadAsStringAsync(ct), "GET body");
                 CheckHeaders(get, "GET");
+                string? expose = Header(get, "Access-Control-Expose-Headers");
+                Check.True(expose != null && expose.Contains("x-pepperx-user-color", StringComparison.OrdinalIgnoreCase) && expose.Contains("Content-Disposition", StringComparison.OrdinalIgnoreCase) && expose.Contains("x-pepperx-version-id", StringComparison.OrdinalIgnoreCase), "CORS exposes the per-object headers with the fixed list: " + expose);
 
                 using (HttpRequestMessage head = new HttpRequestMessage(HttpMethod.Head, obj))
                 {

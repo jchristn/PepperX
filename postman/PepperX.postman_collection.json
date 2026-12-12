@@ -1632,6 +1632,172 @@
               "id": "b6e88a64-ddd2-5422-9908-10eef273f3eb"
             },
             {
+              "name": "Write object with user metadata and content headers",
+              "request": {
+                "method": "PUT",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "text/plain"
+                  },
+                  {
+                    "key": "Content-Disposition",
+                    "value": "attachment; filename=\"report.txt\"",
+                    "description": "Stored and returned on reads (strings only)."
+                  },
+                  {
+                    "key": "Cache-Control",
+                    "value": "max-age=60",
+                    "description": "Stored and returned on reads (strings only)."
+                  },
+                  {
+                    "key": "Content-Language",
+                    "value": "en-US",
+                    "description": "Stored and returned on reads (strings only)."
+                  },
+                  {
+                    "key": "Expires",
+                    "value": "Thu, 01 Dec 2033 16:00:00 GMT",
+                    "description": "Stored verbatim and returned on reads. Does not expire the object."
+                  },
+                  {
+                    "key": "x-pepperx-user-mtime",
+                    "value": "1765530000",
+                    "description": "User metadata entry mtime (S3 x-amz-meta-mtime). Names are stored lowercase; the pepperx- prefix is reserved."
+                  },
+                  {
+                    "key": "x-pepperx-user-Source",
+                    "value": "postman",
+                    "description": "Stored as source."
+                  }
+                ],
+                "url": {
+                  "raw": "{{baseUrl}}/v1.0/containers/{{container}}/object?key=attrs/report.txt",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "v1.0",
+                    "containers",
+                    "{{container}}",
+                    "object"
+                  ],
+                  "query": [
+                    {
+                      "key": "key",
+                      "value": "attrs/report.txt",
+                      "description": "Object key, URL-encoded. May contain slashes."
+                    }
+                  ]
+                },
+                "description": "A string with user metadata (x-pepperx-user-<name>, the entries S3 returns as x-amz-meta-<name>) and content headers. Reads over REST, WebSockets, and MCP return them. A structured value refuses them (400); user metadata over Storage.MaxUserMetadataBytes (default 2048 bytes) is 413 TooLarge.",
+                "body": {
+                  "mode": "raw",
+                  "raw": "quarterly numbers\n"
+                }
+              },
+              "response": [],
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test(\"Status is 201\", function () { pm.expect(pm.response.code).to.eql(201); });",
+                      "pm.test(\"ValueType is String\", function () { pm.expect(pm.response.json().ValueType).to.eql(\"String\"); });"
+                    ]
+                  }
+                }
+              ],
+              "id": "3fc97379-f4d5-5044-84d9-4d07f3ab11fe"
+            },
+            {
+              "name": "Read object user metadata and content headers",
+              "request": {
+                "method": "GET",
+                "header": [],
+                "url": {
+                  "raw": "{{baseUrl}}/v1.0/containers/{{container}}/object?key=attrs/report.txt",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "v1.0",
+                    "containers",
+                    "{{container}}",
+                    "object"
+                  ],
+                  "query": [
+                    {
+                      "key": "key",
+                      "value": "attrs/report.txt",
+                      "description": "Object key, URL-encoded. May contain slashes."
+                    }
+                  ]
+                },
+                "description": "GET (and HEAD) return the stored content headers and one x-pepperx-user-<name> header per user metadata entry."
+              },
+              "response": [],
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test(\"Status is 200\", function () { pm.expect(pm.response.code).to.eql(200); });",
+                      "pm.test(\"User metadata headers\", function () { pm.expect(pm.response.headers.get(\"x-pepperx-user-mtime\")).to.eql(\"1765530000\"); pm.expect(pm.response.headers.get(\"x-pepperx-user-source\")).to.eql(\"postman\"); });",
+                      "pm.test(\"Content headers\", function () { pm.expect(pm.response.headers.get(\"Content-Disposition\")).to.eql(\"attachment; filename=\\\"report.txt\\\"\"); pm.expect(pm.response.headers.get(\"Cache-Control\")).to.eql(\"max-age=60\"); pm.expect(pm.response.headers.get(\"Expires\")).to.eql(\"Thu, 01 Dec 2033 16:00:00 GMT\"); });"
+                    ]
+                  }
+                }
+              ],
+              "id": "adbfb8b5-c2d7-561c-a1ce-97a26d8deb44"
+            },
+            {
+              "name": "Read object attributes in metadata",
+              "request": {
+                "method": "GET",
+                "header": [],
+                "url": {
+                  "raw": "{{baseUrl}}/v1.0/containers/{{container}}/object/metadata?key=attrs/report.txt",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "v1.0",
+                    "containers",
+                    "{{container}}",
+                    "object",
+                    "metadata"
+                  ],
+                  "query": [
+                    {
+                      "key": "key",
+                      "value": "attrs/report.txt",
+                      "description": "Object key, URL-encoded. May contain slashes."
+                    }
+                  ]
+                },
+                "description": "Object metadata carries UserMetadata, ContentDisposition, ContentEncoding, ContentLanguage, CacheControl, ExpiresHeader, and for S3 uploads with a checksum or parts ChecksumAlgorithm, ChecksumValue, ChecksumType, and PartCount; each is omitted when unset."
+              },
+              "response": [],
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test(\"Status is 200\", function () { pm.expect(pm.response.code).to.eql(200); });",
+                      "const m = pm.response.json();",
+                      "pm.test(\"UserMetadata\", function () { pm.expect(m.UserMetadata).to.eql({ mtime: \"1765530000\", source: \"postman\" }); });",
+                      "pm.test(\"Content header fields\", function () { pm.expect(m.ContentDisposition).to.eql(\"attachment; filename=\\\"report.txt\\\"\"); pm.expect(m.ContentLanguage).to.eql(\"en-US\"); pm.expect(m.CacheControl).to.eql(\"max-age=60\"); pm.expect(m.ExpiresHeader).to.eql(\"Thu, 01 Dec 2033 16:00:00 GMT\"); });"
+                    ]
+                  }
+                }
+              ],
+              "id": "0f6cecc1-d3a4-5fd2-913b-56d12e1212c3"
+            },
+            {
               "name": "Update metadata",
               "request": {
                 "method": "PUT",

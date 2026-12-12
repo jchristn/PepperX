@@ -43,6 +43,11 @@ namespace PepperX.Server.Api
         /// </summary>
         public const string ExpiresHeader = "Expires";
 
+        /// <summary>
+        /// The <c>Access-Control-Expose-Headers</c> header name.
+        /// </summary>
+        public const string ExposeHeadersHeader = "Access-Control-Expose-Headers";
+
         #endregion
 
         #region Public-Methods
@@ -131,7 +136,10 @@ namespace PepperX.Server.Api
 
         /// <summary>
         /// Add the content headers and the <c>x-pepperx-user-*</c> headers of a string read or head. Header values are
-        /// sent as stored; a value that is not US-ASCII is best read from the object metadata instead.
+        /// sent as stored; a value that is not US-ASCII is best read from the object metadata instead. The headers that
+        /// are not CORS-safelisted (<c>Content-Disposition</c>, <c>Content-Encoding</c>, and each
+        /// <c>x-pepperx-user-*</c>) are added to <c>Access-Control-Expose-Headers</c> too, since a fixed list cannot
+        /// name per-object headers, so browser code can read them.
         /// </summary>
         /// <param name="response">Response.</param>
         /// <param name="attributes">The object's attributes, or null.</param>
@@ -140,14 +148,30 @@ namespace PepperX.Server.Api
         {
             if (response == null) throw new ArgumentNullException(nameof(response));
             if (attributes == null) return;
-            if (!String.IsNullOrEmpty(attributes.ContentDisposition)) response.Headers.Add(ContentDispositionHeader, attributes.ContentDisposition);
-            if (!String.IsNullOrEmpty(attributes.ContentEncoding)) response.Headers.Add(ContentEncodingHeader, attributes.ContentEncoding);
+            List<string> exposed = new List<string>();
+            if (!String.IsNullOrEmpty(attributes.ContentDisposition))
+            {
+                response.Headers.Add(ContentDispositionHeader, attributes.ContentDisposition);
+                exposed.Add(ContentDispositionHeader);
+            }
+            if (!String.IsNullOrEmpty(attributes.ContentEncoding))
+            {
+                response.Headers.Add(ContentEncodingHeader, attributes.ContentEncoding);
+                exposed.Add(ContentEncodingHeader);
+            }
             if (!String.IsNullOrEmpty(attributes.ContentLanguage)) response.Headers.Add(ContentLanguageHeader, attributes.ContentLanguage);
             if (!String.IsNullOrEmpty(attributes.CacheControl)) response.Headers.Add(CacheControlHeader, attributes.CacheControl);
             if (!String.IsNullOrEmpty(attributes.ExpiresHeader)) response.Headers.Add(ExpiresHeader, attributes.ExpiresHeader);
-            if (attributes.UserMetadata == null) return;
-            foreach (KeyValuePair<string, string> entry in attributes.UserMetadata)
-                response.Headers.Add(Constants.UserMetadataHeaderPrefix + entry.Key, entry.Value ?? String.Empty);
+            if (attributes.UserMetadata != null)
+            {
+                foreach (KeyValuePair<string, string> entry in attributes.UserMetadata)
+                {
+                    string name = Constants.UserMetadataHeaderPrefix + entry.Key;
+                    response.Headers.Add(name, entry.Value ?? String.Empty);
+                    exposed.Add(name);
+                }
+            }
+            if (exposed.Count > 0) response.Headers.Add(ExposeHeadersHeader, String.Join(", ", exposed));
         }
 
         #endregion

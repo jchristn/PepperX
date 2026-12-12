@@ -95,7 +95,7 @@ it. An item that does not touch a surface says so in its Log ("Dashboard: no cha
 | S04 | `ListBuckets` paging and prefix | L2 | Not started |
 | S05 | Current SDK upload modes (trailers, unsigned streaming) | S00 | Not started |
 | S06 | Per-object storage model: user metadata, content headers, checksums, part layout | | Done |
-| S07 | The new fields over REST, WebSockets, and MCP | S06 | Not started |
+| S07 | The new fields over REST, WebSockets, and MCP | S06 | Done |
 | S08 | S3 user metadata, content headers, and `response-*` overrides | S06 | Not started |
 | S09 | `Content-MD5` verification | S00 | Not started |
 | S10 | Flexible checksums on single-request uploads | S00, S05, S06 | Not started |
@@ -530,22 +530,80 @@ Log:
 
 ### S07. The new fields over REST, WebSockets, and MCP
 
-Status: Not started · Depends on: S06 · Decision: D5
+Status: Done · Depends on: S06 · Decision: D5
 
-- [ ] S07.1 REST raw `PUT`: read `Content-Disposition`, `Content-Encoding`, `Content-Language`, `Cache-Control`,
+- [x] S07.1 REST raw `PUT`: read `Content-Disposition`, `Content-Encoding`, `Content-Language`, `Cache-Control`,
       `Expires`, and user metadata from `x-pepperx-user-<name>` headers. [HUMAN] confirm the prefix (alternative:
-      accept `x-amz-meta-*` on REST too).
-- [ ] S07.2 REST JSON `PUT`: `UserMetadata`, `ContentDisposition`, `ContentEncoding`, `ContentLanguage`, `CacheControl`,
-      `Expires`.
-- [ ] S07.3 REST `GET` and `HEAD` return the content headers and `x-pepperx-user-*`; the object metadata route returns
-      every new field, including `Checksum` and `PartCount`.
-- [ ] S07.4 WebSockets and MCP: the object metadata responses and the write operations and tools gain the same fields.
-- [ ] S07.5 OpenAPI (`ObjectRoutes.cs` descriptions and parameters), the dashboard API Explorer picks them up.
-- [ ] S07.6 Tests: written over S3, read over REST, WebSockets, MCP, and the reverse.
+      accept `x-amz-meta-*` on REST too). (claude, 2026-12-12; implemented with `x-pepperx-user-`, the prefix this
+      task names; the [HUMAN] confirmation is still open, see the Log)
+- [x] S07.2 REST JSON `PUT`: `UserMetadata`, `ContentDisposition`, `ContentEncoding`, `ContentLanguage`, `CacheControl`,
+      ~~`Expires`~~ `ExpiresHeader`. (claude, 2026-12-12)
+- [x] S07.3 REST `GET` and `HEAD` return the content headers and `x-pepperx-user-*`; the object metadata route returns
+      every new field, including `Checksum` and `PartCount`. (claude, 2026-12-12)
+- [x] S07.4 WebSockets and MCP: the object metadata responses and the write operations and tools gain the same fields.
+      (claude, 2026-12-12)
+- [x] S07.5 OpenAPI (`ObjectRoutes.cs` descriptions and parameters), the dashboard API Explorer picks them up.
+      (claude, 2026-12-12)
+- [x] S07.6 Tests: written over S3, read over REST, WebSockets, MCP, and the reverse. (claude, 2026-12-12; the S3 half
+      is an S3 `CopyObject` until S08 lands, see the Log)
 
 Acceptance criteria: every field S3 can set can be set and read on the other HTTP surfaces.
 
 Log:
+
+- 2026-12-12 (claude): **Prefix (S07.1 [HUMAN], open).** Implemented as the task names it: `x-pepperx-user-<name>` on a
+  raw REST `PUT` and on `GET` and `HEAD` (`Constants.UserMetadataHeaderPrefix`). `x-amz-meta-*` is not read on REST.
+  The maintainer has not confirmed the prefix yet; changing it later is a rename of one constant plus docs, tests, and
+  Postman.
+- **`ExpiresHeader`, not `Expires`, in JSON.** ~~`Expires`~~ The JSON field is `ExpiresHeader` on every protocol (REST
+  `POST /object`, WebSocket `ObjectWrite`, MCP `expiresHeader`), the name object metadata already returns (S06), so a
+  write and a read use one name and it cannot be confused with `ExpiresUtc` (the object's own expiry). The raw `PUT`
+  header is `Expires`.
+- **Where it lives.** `PepperX.Server.Api.ObjectAttributeFields` reads the fields from raw headers, a
+  `WriteObjectRequest`, or MCP arguments, refuses them on a structured value, and writes the REST response headers.
+  `WriteObjectRequest` (shared by REST and WebSockets) and `McpToolArgs` gained the six fields. Validation is S06's
+  `ObjectAttributesRules.Normalize` in `ObjectWriteService.WriteAsync`, so every surface refuses the same things.
+- **Errors.** Reserved (`pepperx-`), malformed, or case-colliding names, control characters, and a content header over
+  8 KB are `400 BadRequest` (the `ArgumentException` mapping). User metadata over `Storage.MaxUserMetadataBytes` is
+  `413 TooLarge` on REST and WebSockets (`UserMetadataTooLargeException` is an `ObjectTooLargeException`) and a tool
+  error on MCP; S3 maps it to `400 MetadataTooLarge` (S08).
+- **D9 on these surfaces.** A structured write (raw envelope `PUT`, JSON `Value`, WebSocket, MCP) carrying any of the
+  fields is `400 BadRequest` naming the field, checked before anything is written. Note for clients: a browser with
+  developer tools' "Disable cache" sends `Cache-Control: no-cache` on every request, which a raw envelope `PUT` then
+  refuses and a raw string `PUT` stores (Amazon S3 stores it the same way).
+- **Reads.** REST `GET` and `HEAD` of a string send the content headers and one `x-pepperx-user-<name>` per entry (of
+  the version read). The metadata route, WebSocket `ObjectReadMetadata`, and MCP `pepperx_object_read_metadata` return
+  the S06 `ObjectMetadata` JSON, which already carried every field (`UserMetadata`, the content headers,
+  `ChecksumAlgorithm`, `ChecksumValue`, `ChecksumType`, `PartCount`, each omitted when unset); the task's `Checksum`
+  is `ChecksumValue` with its algorithm and type. WebSocket `ObjectRead` and MCP `pepperx_object_read` of a string add
+  `UserMetadata` and the content header fields. Listings carry user metadata and content headers (S06).
+- **CORS.** The node's fixed `Access-Control-Expose-Headers` list cannot name per-object headers, so a string read
+  or head adds one more `Access-Control-Expose-Headers` naming the `x-pepperx-user-*`, `Content-Disposition`, and
+  `Content-Encoding` headers it sent (the others are CORS-safelisted). Browsers merge the two; Warden's
+  `CorsPolicy.ReplaceForwarded` merges the node's exposed list into its own, so it works through Warden too.
+- **Not settable outside S3: the checksum and the part layout.** They describe bytes as an S3 upload sent them, so
+  REST, WebSockets, and MCP read them only. S10.6 adds the REST-computed CRC64NVME. The metadata update route keeps
+  the fields and cannot change them (as in Amazon S3, where only a new write or a copy does).
+- **S06 follow-up, resolved: `SET` is a new value in both modes.** Durable `SET`, `MSET`, and `BITOP` (destination)
+  write a fresh row with no labels, tags, metadata object, or attributes (`WriteStringAsync` with no `carryFrom`).
+  Memory mode swapped an engine-written string in place in an unversioned container and kept the user metadata and
+  content headers. Decision: match Durable. `MemoryStringHelpers.Store` takes `newValue`, passed by `SET`, `MSET`, and
+  `BITOP`, and drops the attributes after the swap; in-place changes (`APPEND`, `SETRANGE`, `INCR`, `SETBIT`, ...)
+  still keep user metadata and content headers in both modes. The dropped fields' small accounted charge stays until
+  the entry is replaced, as `SwapValue` already documents. Remaining divergence, not S07's: Memory `SET` over such a
+  string still keeps its labels and tags, which Durable `SET` drops; recorded for a later item.
+- **Tests.** `ObjectAttributesProtocolSuite` (`ObjectAttributesProtocol`, `ObjectAttributesProtocolMemory`, 9 cases
+  each): raw and JSON writes, `GET`, `HEAD`, metadata, listings, refusals with nothing committed, per-version reads
+  and restore, metadata updates keeping the fields, WebSocket and MCP write and read, written over REST and copied
+  over S3 (`CopyObject`) then read over REST, WebSockets, and MCP, and the OpenAPI and MCP schemas.
+  `ObjectAttributes/EngineCopyRename` gained the `SET` and `MSET` cases (it failed in Memory mode before the fix).
+  Written over S3 itself (`PutObject` with `x-amz-meta-*`) and read back over S3 need S08; S08's tests cover that half.
+- Product checklist: REST, WebSockets, MCP, OpenAPI (the dashboard API Explorer reads `/openapi.json`, so it shows the
+  new headers and fields with no dashboard change). Docs: `REST_API.md` (new "Object attributes" section),
+  `WEBSOCKETS_API.md`, `MCP_API.md`. Postman: three REST requests with tests. Storage: `SET` fix above. Node
+  dashboard: no change (S23). SDKs: no change (S24). Warden: no change (the REST headers and JSON fields pass through;
+  no new route or scope). S3 surface: no change (S08). Through Warden: not added, since Warden forwards REST headers
+  and bodies unchanged and adds no rule for them.
 
 ### S08. S3 user metadata, content headers, and `response-*` overrides
 

@@ -232,9 +232,9 @@ The smoke test in [`docker/smoke/smoke.py`](../docker/smoke/smoke.py) shows the 
 
 | Tool | Required | Notes |
 |---|---|---|
-| `pepperx_object_write` | `container`; `key` or `keyBase64` | A string from `dataBase64` and `contentType`, or a structured value from `value` (with optional `valueType`); plus `labels`, `tags`, `object`, `noOverwrite`, and at most one of `ttlSeconds`, `expiresUtc`, `noExpiry` |
-| `pepperx_object_read` | `container`; `key` or `keyBase64` | A string returns its bytes as `DataBase64`; a structured value returns its envelope in `Value`. `offset` and `count` page a structured value. `versionId` reads one version |
-| `pepperx_object_read_metadata` | `container`; `key` or `keyBase64` | Metadata only, no payload. Includes `ValueType`, `Version`, `VersionId`, `IsLatest`, and `IsDeleteMarker`. `versionId` describes one version |
+| `pepperx_object_write` | `container`; `key` or `keyBase64` | A string from `dataBase64` and `contentType`, or a structured value from `value` (with optional `valueType`); plus `labels`, `tags`, `object`, `noOverwrite`, and at most one of `ttlSeconds`, `expiresUtc`, `noExpiry`. A string also takes `userMetadata` (the entries S3 returns as `x-amz-meta-*`) and `contentDisposition`, `contentEncoding`, `contentLanguage`, `cacheControl`, and `expiresHeader` (the `Expires` header, not the object's expiry); a structured value refuses them ([object attributes](#object-attributes)) |
+| `pepperx_object_read` | `container`; `key` or `keyBase64` | A string returns its bytes as `DataBase64`, with its `UserMetadata` and content headers when set; a structured value returns its envelope in `Value`. `offset` and `count` page a structured value. `versionId` reads one version |
+| `pepperx_object_read_metadata` | `container`; `key` or `keyBase64` | Metadata only, no payload. Includes `ValueType`, `Version`, `VersionId`, `IsLatest`, and `IsDeleteMarker`, and when set `UserMetadata`, `ContentDisposition`, `ContentEncoding`, `ContentLanguage`, `CacheControl`, `ExpiresHeader`, `ChecksumAlgorithm`, `ChecksumValue`, `ChecksumType`, and `PartCount`. `versionId` describes one version |
 | `pepperx_object_update_metadata` | `container`; `key` or `keyBase64` | `labels`, `tags`, `object`. `versionId` updates one version: a noncurrent version takes `labels` and `tags` only |
 | `pepperx_object_exists` | `container`; `key` or `keyBase64` | Returns `{ "Exists": true }` or `false` |
 | `pepperx_object_delete` | `container`; `key` or `keyBase64` | Returns `{ Deleted, VersionId, IsDeleteMarker, DeleteMarkerCreated, DeleteMarkerVersionId, PromotedVersionId }`; a missing object is a tool error. In a versioned container it leaves a delete marker; `versionId` removes one version permanently |
@@ -250,6 +250,23 @@ tool error (`key or keyBase64 is required.`). The object tools cannot address th
 it with a tool error (`The empty key is reachable only over RESP and the command interface.`); use
 `pepperx_command` for it, as the `key` description says. See
 [binary keys and the empty key](#binary-keys-and-the-empty-key).
+
+### Object attributes
+
+User metadata and content headers are the per-object fields S3 clients set with `x-amz-meta-*` and
+`Content-Disposition`, `Content-Encoding`, `Content-Language`, `Cache-Control`, and `Expires`. They
+are the same fields over S3, REST, WebSockets, and MCP ([REST](REST_API.md#object-attributes-user-metadata-and-content-headers)):
+
+```json
+{ "container": "reports", "key": "2026/q4.csv", "dataBase64": "YSxiCjEsMgo=", "contentType": "text/csv",
+  "userMetadata": { "source": "billing" }, "contentDisposition": "attachment; filename=\"q4.csv\"" }
+```
+
+Strings only: a structured value with any of them is a tool error, and nothing is written. Names are
+stored lowercase, the `pepperx-` prefix is reserved, and user metadata is at most
+`Storage.MaxUserMetadataBytes` (default 2048) bytes of names and values. Each version keeps its own,
+and `pepperx_object_update_metadata` keeps them. The checksum and part layout are set only by S3
+uploads and are read from `pepperx_object_read_metadata`.
 
 ### Data types
 
