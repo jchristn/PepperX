@@ -47,7 +47,8 @@ namespace Test.Shared.Suites.Warden
                     new TestCaseDescriptor("WardenS3EndToEnd", "AwsSdkNamespace", "The same through Warden's own container namespace (W7): buckets are frontend containers", ct => AwsSdkAsync(true, ct)),
                     new TestCaseDescriptor("WardenS3EndToEnd", "ForwardedContentType", "A body-less request whose signed Content-Type an edge dropped authenticates from X-Forwarded-Content-Type, only from a trusted proxy", ct => ForwardedContentTypeAsync(ct)),
                     new TestCaseDescriptor("WardenS3EndToEnd", "BodylessContentLength", "A body-less ranged GET signed with content-length:0 (the AWS CRT client) authenticates when the edge forwarded no Content-Length", ct => BodylessContentLengthAsync(ct)),
-                    new TestCaseDescriptor("WardenS3EndToEnd", "ContentMd5", "Content-MD5 reaches the node unchanged through Warden: PutObject, UploadPart, DeleteObjects, tagging, versioning, and lifecycle refuse a wrong digest with 400 BadDigest and a malformed one with 400 InvalidDigest, and the preflight allows the header (S09)", ct => WardenS3ContentMd5Cases.RunAsync(ct))
+                    new TestCaseDescriptor("WardenS3EndToEnd", "ContentMd5", "Content-MD5 reaches the node unchanged through Warden: PutObject, UploadPart, DeleteObjects, tagging, versioning, and lifecycle refuse a wrong digest with 400 BadDigest and a malformed one with 400 InvalidDigest, and the preflight allows the header (S09)", ct => WardenS3ContentMd5Cases.RunAsync(ct)),
+                    new TestCaseDescriptor("WardenS3EndToEnd", "AccessControl", "ACLs and Object Ownership through Warden (S16): reads need Container:Read or Object:Read and writes Container:Update or Object:Update; every owner in ACLs and listings is the tenant GUID and name (Q6); an owner-only policy read through Warden writes back; non-default ACLs are refused as on the node", ct => WardenS3AccessControlCases.RunAsync(ct))
                 });
         }
 
@@ -458,7 +459,7 @@ namespace Test.Shared.Suites.Warden
                     }
 
                     long failuresBefore = await h.FailuresAsync(null, ct).ConfigureAwait(false);
-                    using (HttpResponseMessage acl = await SignedAsync(http, HttpMethod.Get, port, "/images", "acl", adminA, DateTime.UtcNow, ct).ConfigureAwait(false))
+                    using (HttpResponseMessage acl = await SignedAsync(http, HttpMethod.Get, port, "/images", "policy", adminA, DateTime.UtcNow, ct).ConfigureAwait(false))
                     {
                         string body = await acl.Content.ReadAsStringAsync(ct).ConfigureAwait(false);
                         Check.Equal(501, (int)acl.StatusCode, "a subresource PepperX does not implement answers as the node would (UT-13): " + body);

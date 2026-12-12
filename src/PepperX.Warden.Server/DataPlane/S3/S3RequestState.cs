@@ -44,9 +44,15 @@ namespace PepperX.Warden.Server.DataPlane.S3
         public bool PendingDelete { get; set; } = false;
 
         /// <summary>
-        /// Whether the response body carries bucket names that must be rewritten (lists and multipart results).
+        /// Whether the response body carries bucket names or the owner that must be rewritten (lists, multipart
+        /// results, ACLs).
         /// </summary>
         public bool RewritesBody { get; set; } = false;
+
+        /// <summary>
+        /// The tenant's name, the owner display name a response reports in place of the node's (Q6), or null.
+        /// </summary>
+        public string? OwnerName { get; set; } = null;
 
         /// <summary>
         /// Whether the request permanently deletes versions (<c>ObjectVersion:Delete</c> was authorized), so a successful

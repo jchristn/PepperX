@@ -27,7 +27,8 @@ namespace PepperX.Warden.Server.DataPlane.S3
     /// <c>x-amz-copy-source</c> bucket), then forward with the backend container name in the path and the copy source
     /// (W9.3). <c>ListBuckets</c> is answered here from the namespace (W9.4); <c>CreateBucket</c> and
     /// <c>DeleteBucket</c> go through the namespace's create and delete flows. Responses have backend names rewritten to
-    /// frontend names in list and error bodies and in <c>Location</c> (SB-E5). Every refusal is an S3 XML error. The
+    /// frontend names in list and error bodies and in <c>Location</c> (SB-E5), and the node's owner to the tenant
+    /// (Q6). Every refusal is an S3 XML error. The
     /// client's signature is forwarded unchanged: PepperX accepts S3 signatures without verifying them, so nothing is
     /// re-signed. Thread-safe.
     /// </summary>
@@ -190,6 +191,13 @@ namespace PepperX.Warden.Server.DataPlane.S3
                     {
                         string? text = response.GetBodyText();
                         string replaced = S3ResponseRewriter.RewriteXml(text, state.Names);
+
+                        // Q6: the owner is the tenant, not the node's "pepperx".
+                        if (state.RewritesBody && !error && !String.IsNullOrEmpty(state.TenantId))
+                        {
+                            replaced = S3OwnerRewriter.Rewrite(replaced, state.TenantId, state.OwnerName ?? state.TenantId);
+                        }
+
                         if (!String.Equals(replaced, text, StringComparison.Ordinal)) response.ReplaceBodyText(replaced, response.ContentType);
                     }
                 }
@@ -542,6 +550,7 @@ namespace PepperX.Warden.Server.DataPlane.S3
         private static void Fill(S3RequestState state, RequestContext context)
         {
             state.TenantId = context.TenantId;
+            state.OwnerName = context.Authentication.Tenant?.Name;
             state.UserId = context.UserId;
             state.PrincipalName = RequestHistoryState.PrincipalNameOf(context);
         }

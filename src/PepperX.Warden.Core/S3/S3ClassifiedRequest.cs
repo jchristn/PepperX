@@ -41,7 +41,8 @@ namespace PepperX.Warden.Core.S3
         public S3CopySource? CopySource { get; set; } = null;
 
         /// <summary>
-        /// Whether the response carries bucket names in a body that must be rewritten: lists, multipart results.
+        /// Whether the response carries bucket names or the owner in a body that must be rewritten: lists, multipart
+        /// results, ACLs.
         /// </summary>
         public bool RewritesBody { get; set; } = false;
 
