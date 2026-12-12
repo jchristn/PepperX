@@ -678,7 +678,9 @@ namespace PepperX.Core.Services
                 Version = header.Version,
                 MemberCount = header.MemberCount,
                 MemberBytes = header.MemberBytes,
-                EncodingHint = header.EncodingHint
+                EncodingHint = header.EncodingHint,
+                // S06: a string's user metadata, content headers, checksum, and part layout travel in its header.
+                Attributes = header.ValueType == ValueTypeEnum.String ? ObjectAttributes.CloneOrNull(header.Attributes) : null
             };
         }
 

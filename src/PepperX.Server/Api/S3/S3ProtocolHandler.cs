@@ -1204,7 +1204,14 @@ namespace PepperX.Server.Api.S3
                     Dictionary<string, string> tags = replacedTags ?? new Dictionary<string, string>(from.Tags);
                     object? metadataObject = sameExtent ? source.Object : null;
 
-                    ObjectWriteResponse written = await _Writes.WriteAsync(bucket, key, handle.Payload, contentType, new List<string>(from.Labels), tags, metadataObject, false, ctx.Http.Token, null, expiry).ConfigureAwait(false);
+                    // S06: the copy is a single-part object (as in Amazon S3), so it keeps the source's user metadata,
+                    // content headers, and full-object checksum, never its part layout. REPLACE keeps only the checksum;
+                    // the request's own user metadata and content headers are S08.
+                    PepperX.Core.Models.ObjectAttributes? attributes = replaceMetadata
+                        ? PepperX.Core.Models.ObjectAttributes.ForMetadataReplace(from.Attributes)
+                        : PepperX.Core.Models.ObjectAttributes.ForSinglePartCopy(from.Attributes);
+
+                    ObjectWriteResponse written = await _Writes.WriteAsync(bucket, key, handle.Payload, contentType, new List<string>(from.Labels), tags, metadataObject, false, ctx.Http.Token, null, expiry, attributes).ConfigureAwait(false);
                     S3VersioningHandler.AddVersionHeader(ctx, written.VersionId, false);
                     return await CopyResultAsync(ctx, ResolveEtag(null, written.Md5, written.Sha256)).ConfigureAwait(false);
                 }

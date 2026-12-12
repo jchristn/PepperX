@@ -109,6 +109,14 @@ namespace PepperX.Core.Models
         /// </summary>
         public bool ObjectNoExpiry { get; set; } = false;
 
+        /// <summary>
+        /// The completed object's user metadata and content headers given at initiate (S06), and the checksum
+        /// algorithm and type the upload uses (<see cref="ObjectAttributes.ChecksumAlgorithm"/> and
+        /// <see cref="ObjectAttributes.ChecksumType"/>, with no value until completion, S11). Null when none was given.
+        /// The part layout is never set here; completion records it from the parts.
+        /// </summary>
+        public ObjectAttributes? Attributes { get; set; } = null;
+
         #endregion
 
         #region Private-Members

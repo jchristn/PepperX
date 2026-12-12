@@ -23,7 +23,7 @@ namespace PepperX.Core.Database.Postgresql.Implementations
     {
         #region Private-Members
 
-        internal const string Columns = "id, container_id, object_key, state, size_bytes, sha256, md5, etag, content_type, storage_driver, storage_location, has_metadata_object, created_utc, last_update_utc, expires_utc, value_type, version, member_count, member_bytes, snapshot_utc, encoding_hint, source_extent_id, file_extent_id, version_id, version_seq, is_delete_marker, noncurrent_since_utc";
+        internal const string Columns = "id, container_id, object_key, state, size_bytes, sha256, md5, etag, content_type, storage_driver, storage_location, has_metadata_object, created_utc, last_update_utc, expires_utc, value_type, version, member_count, member_bytes, snapshot_utc, encoding_hint, source_extent_id, file_extent_id, version_id, version_seq, is_delete_marker, noncurrent_since_utc, " + PostgresqlObjectAttributes.Columns;
         private const string _Live = "(expires_utc IS NULL OR expires_utc > now())";
         private const string _ExpiredFlag = "(expires_utc IS NOT NULL AND expires_utc <= now()) AS expired";
         private const string _UniqueViolation = "23505";
@@ -131,7 +131,7 @@ namespace PepperX.Core.Database.Postgresql.Implementations
                 return null;
             }
 
-            if (extent != null) await HydrateAsync(new List<Extent> { extent }, token).ConfigureAwait(false);
+            if (extent != null) await HydrateAsync(new List<Extent> { extent }, true, token).ConfigureAwait(false);
             return extent;
         }
 
@@ -150,7 +150,7 @@ namespace PepperX.Core.Database.Postgresql.Implementations
                 }
             }
 
-            if (extent != null) await HydrateAsync(new List<Extent> { extent }, token).ConfigureAwait(false);
+            if (extent != null) await HydrateAsync(new List<Extent> { extent }, true, token).ConfigureAwait(false);
             return extent;
         }
 
@@ -434,7 +434,7 @@ namespace PepperX.Core.Database.Postgresql.Implementations
 
             if (extent == null || expired) return null;
             extent.IsLatest = latest;
-            await HydrateAsync(new List<Extent> { extent }, token).ConfigureAwait(false);
+            await HydrateAsync(new List<Extent> { extent }, true, token).ConfigureAwait(false);
             return extent;
         }
 
@@ -845,7 +845,8 @@ namespace PepperX.Core.Database.Postgresql.Implementations
                 }
             }
 
-            await HydrateAsync(results, token).ConfigureAwait(false);
+            // Listings carry user metadata but not the part layout (up to 10000 rows per object).
+            await HydrateAsync(results, false, token).ConfigureAwait(false);
             return BuildResult(query, total, available, results);
         }
 
@@ -1394,7 +1395,8 @@ namespace PepperX.Core.Database.Postgresql.Implementations
 
         private static string PrefixColumns()
         {
-            return "e.id, e.container_id, e.object_key, e.state, e.size_bytes, e.sha256, e.md5, e.etag, e.content_type, e.storage_driver, e.storage_location, e.has_metadata_object, e.created_utc, e.last_update_utc, e.expires_utc, e.value_type, e.version, e.member_count, e.member_bytes, e.snapshot_utc, e.encoding_hint, e.source_extent_id, e.file_extent_id, e.version_id, e.version_seq, e.is_delete_marker, e.noncurrent_since_utc";
+            return "e.id, e.container_id, e.object_key, e.state, e.size_bytes, e.sha256, e.md5, e.etag, e.content_type, e.storage_driver, e.storage_location, e.has_metadata_object, e.created_utc, e.last_update_utc, e.expires_utc, e.value_type, e.version, e.member_count, e.member_bytes, e.snapshot_utc, e.encoding_hint, e.source_extent_id, e.file_extent_id, e.version_id, e.version_seq, e.is_delete_marker, e.noncurrent_since_utc, " +
+                "e.content_disposition, e.content_encoding, e.content_language, e.cache_control, e.expires_header, e.checksum_algorithm, e.checksum_value, e.checksum_type";
         }
 
         internal static async Task InsertExtentAsync(NpgsqlConnection connection, NpgsqlTransaction tx, Extent extent, CancellationToken token)
@@ -1445,6 +1447,7 @@ namespace PepperX.Core.Database.Postgresql.Implementations
                 cmd.Parameters.AddWithValue("vid", extent.VersionId);
                 cmd.Parameters.AddWithValue("dm", extent.IsDeleteMarker);
                 cmd.Parameters.Add(new NpgsqlParameter("ncs", NpgsqlTypes.NpgsqlDbType.TimestampTz) { Value = extent.NoncurrentSinceUtc.HasValue ? Converters.AsUtc(extent.NoncurrentSinceUtc.Value) : DBNull.Value });
+                PostgresqlObjectAttributes.AddParameters(cmd, extent.Attributes);
                 object? sequence = await cmd.ExecuteScalarAsync(token).ConfigureAwait(false);
 
                 // The extents table no longer has a foreign key to containers (an extent a backup references can
@@ -1479,6 +1482,9 @@ namespace PepperX.Core.Database.Postgresql.Implementations
                     await cmd.ExecuteNonQueryAsync(token).ConfigureAwait(false);
                 }
             }
+
+            // User metadata and the part layout (migration v9, S06).
+            await PostgresqlObjectAttributes.InsertRowsAsync(connection, tx, extent, token).ConfigureAwait(false);
         }
 
         internal static async Task AdjustCountersAsync(NpgsqlConnection connection, NpgsqlTransaction tx, string containerId, long objectDelta, long byteDelta, CancellationToken token)
@@ -1547,7 +1553,7 @@ namespace PepperX.Core.Database.Postgresql.Implementations
             }
         }
 
-        private async Task HydrateAsync(List<Extent> extents, CancellationToken token)
+        private async Task HydrateAsync(List<Extent> extents, bool includeParts, CancellationToken token)
         {
             if (extents.Count == 0) return;
 
@@ -1584,6 +1590,8 @@ namespace PepperX.Core.Database.Postgresql.Implementations
                     }
                 }
             }
+
+            await PostgresqlObjectAttributes.HydrateAsync(sql => _DataSource.CreateCommand(sql), byId, includeParts, token).ConfigureAwait(false);
         }
 
         private static string OrderByClause(EnumerationOrderEnum ordering)

@@ -299,6 +299,10 @@ namespace PepperX.Core.Database.Postgresql
                 extent.NoncurrentSinceUtc = reader.IsDBNull(ncOrdinal) ? (DateTime?)null : DateTime.SpecifyKind(reader.GetDateTime(ncOrdinal), DateTimeKind.Utc);
             }
 
+            // Object attributes (migration v9, S06): the scalar columns. User metadata and the part layout are child
+            // rows, hydrated with the labels and tags. A row written before v9 reads with none.
+            extent.Attributes = PostgresqlObjectAttributes.ReadColumns(reader, c => HasColumn(reader, c));
+
             return extent;
         }
 
@@ -407,6 +411,24 @@ namespace PepperX.Core.Database.Postgresql
                 upload.ObjectNoExpiry = reader.GetBoolean(reader.GetOrdinal("object_no_expiry"));
             }
 
+            // What the completed object gets (migration v9, S06); user metadata is read separately.
+            if (HasColumn(reader, "checksum_type"))
+            {
+                ObjectAttributes attributes = new ObjectAttributes
+                {
+                    ContentDisposition = NullableString(reader, "content_disposition"),
+                    ContentEncoding = NullableString(reader, "content_encoding"),
+                    ContentLanguage = NullableString(reader, "content_language"),
+                    CacheControl = NullableString(reader, "cache_control"),
+                    ExpiresHeader = NullableString(reader, "expires_header")
+                };
+                string? algorithm = NullableString(reader, "checksum_algorithm");
+                if (algorithm != null && Enum.TryParse<ChecksumAlgorithmEnum>(algorithm, out ChecksumAlgorithmEnum parsedAlgorithm)) attributes.ChecksumAlgorithm = parsedAlgorithm;
+                string? type = NullableString(reader, "checksum_type");
+                if (type != null && Enum.TryParse<ChecksumTypeEnum>(type, out ChecksumTypeEnum parsedType)) attributes.ChecksumType = parsedType;
+                upload.Attributes = ObjectAttributes.NullIfEmpty(attributes);
+            }
+
             return upload;
         }
 
@@ -428,8 +450,16 @@ namespace PepperX.Core.Database.Postgresql
                 Md5 = reader.GetString(reader.GetOrdinal("md5")),
                 Sha256 = reader.GetString(reader.GetOrdinal("sha256")),
                 StorageLocation = reader.GetString(reader.GetOrdinal("storage_location")),
-                CreatedUtc = reader.GetDateTime(reader.GetOrdinal("created_utc"))
+                CreatedUtc = reader.GetDateTime(reader.GetOrdinal("created_utc")),
+                // Migration v9 (S06); null for a part staged without a checksum.
+                Checksum = HasColumn(reader, "checksum") ? NullableString(reader, "checksum") : null
             };
+        }
+
+        private static string? NullableString(NpgsqlDataReader reader, string column)
+        {
+            int ordinal = reader.GetOrdinal(column);
+            return reader.IsDBNull(ordinal) ? null : reader.GetString(ordinal);
         }
 
         /// <summary>

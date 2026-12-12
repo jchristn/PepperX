@@ -228,7 +228,7 @@ namespace PepperX.Core.Memory
             _Key = metadata.Key;
             _Metadata.ValueType = value.ValueType;
             _MetadataObjectBytes = metadataObjectBytes < 0 ? 0 : metadataObjectBytes;
-            _BaseBytes = MemoryAccountant.EntryBaseBytes(_Key, _Metadata.LabelsIfAny, _Metadata.TagsIfAny, _MetadataObjectBytes);
+            _BaseBytes = MemoryAccountant.EntryBaseBytes(_Key, _Metadata.LabelsIfAny, _Metadata.TagsIfAny, _MetadataObjectBytes, _Metadata.Attributes);
             _ExpiresAtMs = ToUnixMs(metadata.ExpiresUtc);
         }
 
@@ -290,6 +290,7 @@ namespace PepperX.Core.Memory
                 VersionId = source.VersionId,
                 VersionSequence = source.VersionSequence,
                 NoncurrentSinceUtc = source.NoncurrentSinceUtc,
+                Attributes = ObjectAttributes.CloneOrNull(source.Attributes),
                 CreatedUtc = source.CreatedUtc,
                 LastUpdateUtc = source.LastUpdateUtc
             };
