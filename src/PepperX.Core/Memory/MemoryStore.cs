@@ -326,6 +326,7 @@ namespace PepperX.Core.Memory
         private long _VersionSequence = 0;
         private readonly ConcurrentDictionary<string, MemoryVersion> _VersionsById = new ConcurrentDictionary<string, MemoryVersion>(StringComparer.Ordinal);
         private readonly ConcurrentQueue<MemoryVersion> _EvictableVersions = new ConcurrentQueue<MemoryVersion>();
+        private readonly object _EvictableCompactSync = new object();
         private bool _Disposed = false;
 
         #endregion
@@ -1660,6 +1661,7 @@ namespace PepperX.Core.Memory
 
             _VersionsById[entry.ExtentId] = version;
             _EvictableVersions.Enqueue(version);
+            CompactEvictableVersions();
 
             if (reason == MemoryRemovalReasonEnum.Expired)
             {
@@ -1680,6 +1682,29 @@ namespace PepperX.Core.Memory
             }
 
             return true;
+        }
+
+        private void CompactEvictableVersions()
+        {
+            // Versions dropped by deletes or retention stay queued until eviction reaches them; once they are most of
+            // the queue, rebuild it from the live ones (oldest first is kept) so the queue does not grow without bound.
+            int queued = _EvictableVersions.Count;
+            if (queued < 1024 || queued <= 2 * _VersionsById.Count) return;
+            if (!Monitor.TryEnter(_EvictableCompactSync)) return;
+            try
+            {
+                List<MemoryVersion> live = new List<MemoryVersion>();
+                MemoryVersion? version;
+                while (_EvictableVersions.TryDequeue(out version))
+                {
+                    if (!version.Dropped && version.Entry != null) live.Add(version);
+                }
+                foreach (MemoryVersion kept in live) _EvictableVersions.Enqueue(kept);
+            }
+            finally
+            {
+                Monitor.Exit(_EvictableCompactSync);
+            }
         }
 
         private void DropNullVersions(MemoryContainer container, string key)

@@ -276,7 +276,7 @@ Log:
   - Statistics: `ContainerStatistics` carries `NoncurrentVersionCount`, `NoncurrentBytes`, `DeleteMarkerCount`, filled by
     `ReadAllStatisticsAsync`.
   - `ObjectWriteService.RestoreVersionAsync(container, key, versionId, token)` copies a version to a new current
-    version and returns its version ID. `UpdateMetadataAsync` in a versioned container writes a new version.
+    version and returns its version ID. `UpdateMetadataAsync` in a versioned container rewrites the current version in place and keeps its version ID (changed in V3).
   - Container delete: noncurrent versions and markers make a container non-empty (`ContainerNotEmptyException`, as S3
     `BucketNotEmpty`); a forced delete purges them in batches (`ObjectDeleteService.BulkDeleteContainerAsync`).
   - Tests: `VersioningSuite` (Durable and Memory targets).
