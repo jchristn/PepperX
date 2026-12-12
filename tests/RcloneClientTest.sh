@@ -121,6 +121,8 @@ if [ -n "$OTHERKEY" ]; then
 fi
 
 rc deletefile "PX:$BUCKET/copy.txt" >/dev/null 2>&1;                  px_ok "deletefile (DeleteObject)" $?
+# deletefile of a missing file fails in rclone itself (it looks the file up first), so the repeat is "delete".
+rc delete "PX:$BUCKET/copy.txt" >/dev/null 2>&1;                      px_ok "delete of the deleted file succeeds (S03)" $?
 rc purge "PX:$BUCKET" >/dev/null 2>&1;                               px_ok "purge (empty and delete the bucket)" $?
 OUT="$(rc lsd PX: 2>/dev/null)"
 px_hasnt "the bucket is gone" "$BUCKET" "$OUT"

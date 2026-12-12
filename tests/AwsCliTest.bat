@@ -287,6 +287,12 @@ call "%PXLIB%" :ok "DeleteObject (Content-MD5 object)" !errorlevel!
 :: --- deletes ----------------------------------------------------------------
 !AWSJ! s3api delete-object --bucket %BUCKET% --key hello.txt >nul 2>&1
 call "%PXLIB%" :ok "DeleteObject" !errorlevel!
+!AWSJ! s3api delete-object --bucket %BUCKET% --key hello.txt >nul 2>&1
+call "%PXLIB%" :ok "DeleteObject of the same key again succeeds (S03)" !errorlevel!
+!AWSJ! s3 rm s3://%BUCKET%/never-written.txt >nul 2>&1
+call "%PXLIB%" :ok "s3 rm of a missing key succeeds (S03)" !errorlevel!
+!AWSJ! s3 rm s3://%BUCKET%/never-written.txt >nul 2>&1
+call "%PXLIB%" :ok "s3 rm of a missing key succeeds again (S03)" !errorlevel!
 set "C=!AWST! s3api delete-objects --bucket %BUCKET% --delete "Objects=[{Key=second.txt},{Key=copy.txt},{Key=user:1}]" --query "length(Deleted)" 2>&1"
 call "%PXLIB%" :cap
 set "EXP=3"

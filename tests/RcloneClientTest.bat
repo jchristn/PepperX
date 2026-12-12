@@ -145,6 +145,9 @@ call "%PXLIB%" :hasnt "Another tenant does not list the bucket"
 
 !RC! deletefile PX:%BUCKET%/copy.txt >nul 2>&1
 call "%PXLIB%" :ok "deletefile (DeleteObject)" !errorlevel!
+rem deletefile of a missing file fails in rclone itself (it looks the file up first), so the repeat is "delete".
+!RC! delete PX:%BUCKET%/copy.txt >nul 2>&1
+call "%PXLIB%" :ok "delete of the deleted file succeeds (S03)" !errorlevel!
 !RC! purge PX:%BUCKET% >nul 2>&1
 call "%PXLIB%" :ok "purge (empty and delete the bucket)" !errorlevel!
 !RC! lsd PX: > lsd2.txt 2>nul

@@ -148,10 +148,8 @@ set "AWS_SECRET_ACCESS_KEY=%SECRETKEY%"
 
 !S3! del s3://%BUCKET%/copy.txt >nul 2>&1
 call "%PXLIB%" :ok "del (DeleteObject)" !errorlevel!
-!S3! del s3://%BUCKET%/copy.txt > del2.txt 2>&1
-set "HAYFILE=del2.txt"
-set "EXP=404 (NoSuchKey)"
-call "%PXLIB%" :has "del of a missing key is NoSuchKey (S01 baseline, S03 flips)"
+!S3! del s3://%BUCKET%/copy.txt >nul 2>&1
+call "%PXLIB%" :ok "del of the same key again succeeds (S03)" !errorlevel!
 !S3! rb --recursive --force s3://%BUCKET% >nul 2>&1
 call "%PXLIB%" :ok "rb --recursive (empty and delete the bucket)" !errorlevel!
 !S3! ls > ls2.txt 2>&1

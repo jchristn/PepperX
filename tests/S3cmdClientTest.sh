@@ -112,8 +112,7 @@ if [ -n "$OTHERKEY" ]; then
 fi
 
 s3 del "s3://$BUCKET/copy.txt" >/dev/null 2>&1;                       px_ok "del (DeleteObject)" $?
-OUT="$(s3 del "s3://$BUCKET/copy.txt" 2>&1)"
-px_has "del of a missing key is NoSuchKey (S01 baseline, S03 flips)" "404 (NoSuchKey)" "$OUT"
+s3 del "s3://$BUCKET/copy.txt" >/dev/null 2>&1;                       px_ok "del of the same key again succeeds (S03)" $?
 s3 rb --recursive --force "s3://$BUCKET" >/dev/null 2>&1;             px_ok "rb --recursive (empty and delete the bucket)" $?
 OUT="$(s3 ls 2>&1)"
 px_hasnt "the bucket is gone" "s3://$BUCKET" "$OUT"

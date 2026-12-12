@@ -231,8 +231,11 @@ class Run:
         self.check("upload_file and download_file at defaults (20 MiB, multipart)", upload_file)
 
         # --- gaps -----------------------------------------------------------------------------------------------
-        self.gap("S03", "DeleteObject of a missing key is 404 NoSuchKey",
-                 lambda: eq("error", error_of(lambda: s3.delete_object(Bucket=bucket, Key="missing")), (404, "NoSuchKey")))
+        def delete_missing():
+            for attempt in (1, 2):
+                got = s3.delete_object(Bucket=bucket, Key="missing")
+                eq("status, attempt %d" % attempt, got["ResponseMetadata"]["HTTPStatusCode"], 204)
+        self.check("DeleteObject of a missing key is 204, twice in a row (S03)", delete_missing)
 
         def conditional_read():
             got = s3.get_object(Bucket=bucket, Key="hello.txt", IfNoneMatch=md5)

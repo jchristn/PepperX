@@ -25137,6 +25137,37 @@
               "id": "8dcf7c13-bcf6-5d29-ab42-3826ee0bc86e"
             },
             {
+              "name": "Delete the same object again (idempotent)",
+              "request": {
+                "method": "DELETE",
+                "header": [],
+                "url": {
+                  "raw": "{{s3BaseUrl}}/{{container}}/{{objectKey}}",
+                  "host": [
+                    "{{s3BaseUrl}}"
+                  ],
+                  "path": [
+                    "{{container}}",
+                    "{{objectKey}}"
+                  ]
+                },
+                "description": "DeleteObject of a key that no longer exists. As in Amazon S3, this is not an error: the reply is 204 whether or not the key existed, so a retried delete succeeds. A missing bucket is still 404 NoSuchBucket."
+              },
+              "response": [],
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test(\"Status is 204\", function () { pm.expect(pm.response.code).to.eql(204); });"
+                    ]
+                  }
+                }
+              ],
+              "id": "6e4536e1-e44b-4128-8825-850a8b0624d7"
+            },
+            {
               "name": "Delete objects (batch)",
               "request": {
                 "method": "POST",

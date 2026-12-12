@@ -47,28 +47,28 @@ namespace Test.Shared.Suites
             cases.Add(new TestCaseDescriptor(Suite, "BaselineS02LargeGetObject", "S01 baseline, S02 flips: a GetObject of an object over 2 GiB without Range (today the node buffers the whole object, so it fails)", _ => Task.CompletedTask,
                 skipReason: "S02: needs a 3 GiB object and a memory bound; S02.6 adds the case when GetObject streams"));
 
-            cases.Add(new TestCaseDescriptor(Suite, "BaselineS03DeleteMissingKey", "S01 baseline, S03 flips: DeleteObject of a missing key is 404 NoSuchKey (Amazon S3: 204); a missing bucket stays 404 NoSuchBucket", async ct =>
+            cases.Add(new TestCaseDescriptor(Suite, "BaselineS03DeleteMissingKey", "S03 (flipped from the S01 baseline): DeleteObject of a missing key is 204, as in Amazon S3, raw and through AWSSDK.S3, twice in a row; a missing bucket stays 404 NoSuchBucket", async ct =>
             {
                 await WithBucketAsync(async (url, bucket) =>
                 {
                     using (HttpClient http = new HttpClient())
                     {
-                        await ExpectErrorAsync(http, HttpMethod.Delete, url + "/" + bucket + "/missing", null, null, 404, "NoSuchKey", "DeleteObject of a missing key", ct);
+                        for (int i = 0; i < 2; i++)
+                        {
+                            using (HttpResponseMessage deleted = await SendAsync(http, HttpMethod.Delete, url + "/" + bucket + "/missing", null, null, ct))
+                            {
+                                Check.Equal(204, (int)deleted.StatusCode, "DeleteObject of a missing key, attempt " + (i + 1));
+                            }
+                        }
                         await ExpectErrorAsync(http, HttpMethod.Delete, url + "/" + DbTest.NewContainerName() + "/missing", null, null, 404, "NoSuchBucket", "DeleteObject in a missing bucket", ct);
                     }
 
                     using (AmazonS3Client s3 = await S3ProtocolSuite.NewClientAsync(ct))
                     {
-                        try
-                        {
-                            await s3.DeleteObjectAsync(new DeleteObjectRequest { BucketName = bucket, Key = "missing" }, ct);
-                            throw new InvalidOperationException("AWSSDK.S3 DeleteObject of a missing key succeeded");
-                        }
-                        catch (AmazonS3Exception ex)
-                        {
-                            Check.Equal(404, (int)ex.StatusCode, "AWSSDK.S3 sees 404");
-                            Check.Equal("NoSuchKey", ex.ErrorCode, "AWSSDK.S3 sees NoSuchKey");
-                        }
+                        DeleteObjectResponse first = await s3.DeleteObjectAsync(new DeleteObjectRequest { BucketName = bucket, Key = "missing" }, ct);
+                        DeleteObjectResponse second = await s3.DeleteObjectAsync(new DeleteObjectRequest { BucketName = bucket, Key = "missing" }, ct);
+                        Check.Equal(204, (int)first.HttpStatusCode, "AWSSDK.S3 sees 204");
+                        Check.Equal(204, (int)second.HttpStatusCode, "AWSSDK.S3 sees 204 again");
                     }
                 }, ct);
             }));

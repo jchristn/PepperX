@@ -210,6 +210,12 @@ px_ok "DeleteObject (Content-MD5 object)" $?
 # --- deletes ------------------------------------------------------------------
 aws_ s3api delete-object --bucket "$BUCKET" --key hello.txt >/dev/null 2>&1
 px_ok "DeleteObject" $?
+aws_ s3api delete-object --bucket "$BUCKET" --key hello.txt >/dev/null 2>&1
+px_ok "DeleteObject of the same key again succeeds (S03)" $?
+aws_ s3 rm "s3://$BUCKET/never-written.txt" >/dev/null 2>&1
+px_ok "s3 rm of a missing key succeeds (S03)" $?
+aws_ s3 rm "s3://$BUCKET/never-written.txt" >/dev/null 2>&1
+px_ok "s3 rm of a missing key succeeds again (S03)" $?
 OUT="$(awst s3api delete-objects --bucket "$BUCKET" --delete 'Objects=[{Key=second.txt},{Key=copy.txt},{Key=user:1}]' --query 'length(Deleted)' 2>&1)"
 px_eq "DeleteObjects (batch) deletes 3" "3" "$OUT"
 OUT="$(awst s3api list-objects-v2 --bucket "$BUCKET" --query "Contents[].Key" 2>&1)"
