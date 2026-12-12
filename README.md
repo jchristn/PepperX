@@ -313,7 +313,7 @@ access control and business logic. PepperX.Warden is that layer, built in this r
   (`EVAL`, `FUNCTION`), ACLs, loading third-party modules (`MODULE LOAD`), the Redis Cluster protocol,
   replication, sharded pub/sub, `MONITOR`, or `WAIT`. Memory-mode persistence is not available in
   0.3.0. [RESP_API.md](docs/RESP_API.md) lists every command and every known difference.
-- **Not a full S3.** Buckets and objects, with ranged and large-object reads, multi-object delete,
+- **Not a full S3.** Buckets and objects, with ranged, part-number, and large-object reads, multi-object delete,
   server-side `CopyObject`, bucket and object tags, the full multipart lifecycle, and bucket versioning.
   Lifecycle configuration covers only what PepperX can enforce: expiring noncurrent versions, removing
   expired delete markers, and aborting incomplete multipart uploads. ACLs, bucket policies, object lock,

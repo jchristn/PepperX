@@ -102,7 +102,7 @@ it. An item that does not touch a surface says so in its Log ("Dashboard: no cha
 | S11 | Multipart checksums | S10, S14 | Not started |
 | S12 | Conditional reads | S01 | Blocked (S12.5 [HUMAN]: confirm REST parity for reads; everything else is done) |
 | S13 | Conditional writes | S12 | Not started |
-| S14 | Part-aware reads (`partNumber`) | S06 | Not started |
+| S14 | Part-aware reads (`partNumber`) | S06 | Done |
 | S15 | Header policy: refuse what PepperX cannot honor | S01 | Done |
 | S16 | Compatibility answers: ACLs, ownership, versioning | S01 | Done |
 | S17 | Virtual-hosted-style addressing | S00 | Done |
@@ -136,7 +136,7 @@ Every gap from the 2026-12-11 evaluation maps to an item, or to [Deferred](#defe
 | Flexible checksums not verified, stored, or returned | S10, S11 |
 | `STREAMING-UNSIGNED-PAYLOAD-TRAILER` may be misread with `AllowAnonymous=false` | S05 |
 | `ListBuckets` capped at 1000, no paging | S04 (L2) |
-| `GetObject?partNumber` not honored, no `x-amz-mp-parts-count` | S14 |
+| ~~`GetObject?partNumber` not honored, no `x-amz-mp-parts-count`~~ (closed: part reads, `206`, `InvalidPartNumber`) | S14 |
 | SSE, SSE-C, ACL, storage class, object lock headers silently ignored | S15, S16 |
 | `GetBucketAcl`, `GetObjectAcl` fail on `501` | S16 |
 | `GetBucketVersioning`, `ListObjectVersions` fail on `501`; no versioning | [`S3_VERSIONING_PLAN.md`](S3_VERSIONING_PLAN.md) |
@@ -1349,23 +1349,113 @@ Log:
 
 ### S14. Part-aware reads (`partNumber`)
 
-Status: Not started · Depends on: S06, L4
+Status: Done · Depends on: S06, L4
 
-- [ ] S14.1 `CompleteMultipartUpload` records the part sizes (S06). Objects completed before migration 8 have no layout
-      and behave as single-part objects; document it.
-- [ ] S14.2 `GetObject?partNumber=N` returns that part's bytes with `206 Partial Content`, `Content-Range`, and
+- [x] S14.1 `CompleteMultipartUpload` records the part sizes (S06). Objects completed before ~~migration 8~~ migration 9
+      have no layout and behave as single-part objects; document it. (claude, 2026-12-12)
+- [x] S14.2 `GetObject?partNumber=N` returns that part's bytes with `206 Partial Content`, `Content-Range`, and
       `x-amz-mp-parts-count`; `HeadObject?partNumber=N` returns the part's length and the same headers.
-- [ ] S14.3 A single-part object: `partNumber=1` returns the whole object; any other number is `416 InvalidPartNumber`.
-      `partNumber` with `Range` is `400 InvalidRequest`.
-- [ ] S14.4 `S3Operations` allows `partNumber` on object `GET` and `HEAD` without `uploadId`; Warden scope map unchanged
-      (`Object:Read`).
-- [ ] S14.5 `CopyObject` of a multipart object produces a single-part object, as Amazon S3 does.
-- [ ] S14.6 Tests: the AWS SDK for Java v2 transfer manager (part-based download), AWSSDK.S3, a 3-part object read part
-      by part and compared byte for byte.
+      (claude, 2026-12-12)
+- [x] S14.3 A single-part object: `partNumber=1` returns the whole object; any other number is `416 InvalidPartNumber`.
+      `partNumber` with `Range` is `400 InvalidRequest`. (claude, 2026-12-12)
+- [x] S14.4 `S3Operations` allows `partNumber` on object `GET` and `HEAD` without `uploadId`; Warden scope map unchanged
+      (`Object:Read`). (claude, 2026-12-12; already true, now tested)
+- [x] S14.5 `CopyObject` of a multipart object produces a single-part object, as Amazon S3 does. (claude, 2026-12-12;
+      S06's `ForSinglePartCopy`, now tested)
+- [x] S14.6 Tests: ~~the AWS SDK for Java v2 transfer manager (part-based download)~~ AWSSDK.S3 `TransferUtility`
+      part-based download (see the Log), AWSSDK.S3, a 3-part object read part by part and compared byte for byte.
+      (claude, 2026-12-12)
 
 Acceptance criteria: part-based downloaders reassemble multipart objects byte for byte.
 
 Log:
+
+- 2026-12-12 (claude): Done on `feature/s3` (worktree branch), inside PepperX on S3Server 8.1.5 (PX-3 is not
+  published).
+  - **Why not in the callbacks (the S3Server gap, PX-3).** S3Server 8.1.5's `S3Request.PartNumber` defaults to 1, so
+    an absent `partNumber` and `partNumber=1` look the same to `Object.Read`; `Object.Read` always answers `200` and
+    `Object.Exists` answers `206` only for a `Range` header, so a callback cannot send a part's `206` and
+    `Content-Range`; `ErrorCode` has no `InvalidPartNumber`; and `partNumber` with `Range` is routed to
+    `Object.ReadRange`. So `S3ProtocolHandler.PartRead.cs` (the handler is now `partial`) answers a `GetObject` or
+    `HeadObject` whose raw query has `partNumber` (any of S3Server's three spellings) from the **authenticated request
+    handler**, after S3Server has verified the signature (the pre-request handler runs before that check, so
+    answering there would skip authentication) and has refused a value outside 1 to 10,000 with
+    `400 InvalidArgument`. It reads the metadata (current or `versionId`), evaluates the S12 conditions against the
+    whole object, resolves the part (`PepperX.Core.S3.S3PartNumber.Resolve` over `ObjectAttributes.PartSizes`, new
+    with `S3PartRange`), opens a ranged read of exactly the part's bytes, and sends it itself, streamed (S02's
+    `StreamedObject` and `ObjectReadStream`; `S3Response.Send(length, stream)` disposes the stream, and so the read
+    lease, however the send ends). A current read checks that the extent it opened is the one whose layout it used (an
+    overwrite in between starts the read again, up to 3 times). It is instrumented as `ObjectRead` / `ObjectExists`,
+    the callbacks' names, so analytics and telemetry count part reads with the other reads. `InvalidPartNumber` is an
+    `S3CodedException` (which now carries extra XML elements: `PartNumberRequested`, `ActualPartCount`), and
+    `SendCodedErrorAsync` now sends no body on `HEAD`.
+  - **Behavior.** A multipart object: `206`, the part's bytes and `Content-Length`, `Content-Range: bytes
+    start-end/total`, `x-amz-mp-parts-count`, the whole object's `ETag`, `Last-Modified`, `Accept-Ranges`,
+    `x-amz-storage-class`, user metadata and content headers, `response-*` overrides; `HeadObject` the same without a
+    body. A single-part object (`PutObject`, `CopyObject`, a structured value's envelope, a multipart object completed
+    before migration 9): `partNumber=1` is `206` with the whole object and no parts count; an empty object's part 1 is
+    a `200` with no `Content-Range`. A part past the last: `416 InvalidPartNumber` (`ActualPartCount` 1 for a
+    single-part object). `partNumber` with any `Range` header: `400 InvalidRequest`, before the object is looked up (so
+    also for a missing key). `versionId` reads that version's part and names it; a delete marker is `404` (current) or
+    `405` (named) as before. Conditions come before the part number: `412` and `304` even for a part past the last,
+    `416` only when they hold. `x-amz-checksum-mode`: the stored checksum for part 1 of a single-part object, none for a
+    part of a multipart object until S11 records part checksums (S11.4). A layout that does not sum to the object's
+    size is ignored (the object reads as one part) rather than trusted.
+  - **S14.4, S14.5.** `partNumber` was never a subresource in `S3Operations`, so `GET`/`HEAD ?partNumber` already
+    matched `GetObject`/`HeadObject` (`Object:Read` in Warden) and `?partNumber&uploadId` `ListParts`;
+    `S3Core.PartNumberQuery` now pins that. `CopyObject` already wrote a single-part object (S06,
+    `ObjectAttributes.ForSinglePartCopy`); `PartReadSinglePart` checks it (part 1 is the whole copy, part 2 is `416`).
+  - **Warden.** No routing or scope change. `Content-Range` and `x-amz-mp-parts-count` are added to the S3 CORS
+    exposed headers so a page can drive a part download (`S3DecisionHandler._ExposedHeaders`). The `416` and `400` are
+    the node's answers to authorized requests and are not audited as failures (tested).
+  - **Deviation, S14.6.** No Java runtime on this host, so the AWS SDK for Java v2 transfer manager was not run.
+    AWSSDK.S3 4.1 has the same strategy: `TransferUtility` with `MultipartDownloadType.PART` (its default) reads part
+    1, takes `PartsCount`, and fetches the rest by part number. That is what the tests run (`S3Protocol.PartReadSdk`,
+    `WardenS3EndToEnd.PartReads`, `T-EXT-96`). A Java v2 client case belongs in S26.
+  - **Found and fixed (in the function S14 changes, not S14's own).** A ranged `GetObject` with
+    `x-amz-checksum-mode: ENABLED` reported the whole object's stored checksum: `S3Protocol.ChecksumHeaders`,
+    `ChecksumTrailers`, `DefaultChecksum`, and `CopyObjectChecksum` failed on "no checksum for a range" (both modes)
+    with this item's code before the fix, which left that path as it was at 28317442. The S02 and S10 merges met in
+    `StreamedObject`, which reported the checksum for every read; it now reports one only for a whole-object read.
+    Both sides are unreleased, so there is no CHANGELOG entry.
+  - **Once S3Server PX-3 ships** (bump the package, then): drop the authenticated-handler branch
+    (`HandlePartReadAsync`, `_GetObjectPart`, `_HeadObjectPart`) and serve parts from the `Object.Read` and
+    `Object.Exists` callbacks, keyed on `S3Request.RequestedPartNumber` instead of re-parsing the raw query; set
+    `S3Object.ContentRangeStart`, `TotalSize`, and `PartsCount` (and `ObjectMetadata.ContentRangeStart`, `TotalSize`,
+    `PartsCount` for `HEAD`) and let S3Server send `206`, `Content-Range`, `Content-Length`, and
+    `x-amz-mp-parts-count` (`SendPartAsync` goes); throw `S3Exception(ErrorCode.InvalidPartNumber)` instead of the
+    `S3CodedException` (keep the `PartNumberRequested` / `ActualPartCount` elements only if PX-3's `Error` carries
+    them); remove the `Range` check, which S3Server then makes before the callback; the `response-*` overrides then
+    apply through the existing `*WithOverridesAsync` wrappers. `S3PartNumber.Resolve` and the tests stay.
+  - **To confirm under S01.4** (AWS documentation and SDK behavior followed, not checked against live Amazon S3):
+    `partNumber=1` of a single-part object is `206` with `Content-Range` (PX-3 leaves this open; the SDKs' part
+    downloaders accept it), and an empty object's part 1 is `200` with no `Content-Range`; `HeadObject` with
+    `partNumber` is `206`; the `InvalidPartNumber` message and its `PartNumberRequested` / `ActualPartCount` elements;
+    `partNumber` with `Range` is refused before the key is looked up and before the conditions; the conditions are
+    evaluated before the part number (`412`/`304` before `416`); a part read with checksum mode on a single-part
+    object reports the object's checksum.
+  - **Tests.** `S3Core`: `PartNumberQuery`, `PartNumberResolve` (new `S3PartNumberCoreCases`). `S3Protocol` (both
+    modes, new `S3PartReadCases`): `PartReadMultipart`, `PartReadSinglePart`, `PartReadWithRange`,
+    `PartReadVersioned`, `PartReadConditional`, `PartReadHeaders`, `PartReadSdk`, `PartReadAnalytics`;
+    `BaselineS14PartNumber` flipped. `WardenS3EndToEnd.PartReads` (new `WardenS3PartReadCases`: a viewer, an SDK part
+    loop, `TransferUtility`, `416`, the `Range` refusal, a presigned part read from a page with the exposed headers, no
+    failure audits). External clients: `T-EXT-95` (AWS CLI `--part-number` on a 3-part `s3 cp` object, a single-part
+    object, a version, conditions, `416`, `400`), `T-EXT-96` (AWSSDK.S3 `TransferUtility` upload and part-based
+    download, also of a version), `T-EXT-63`'s S14 check flipped, the boto3 `s3_conformance.py` S14 GAP turned into a
+    check, and a JavaScript v3 check in `s3_conformance.mjs`. `tests/AwsCliTest.sh` and `.bat` gain a part-aware reads
+    section. Postman: "Get object part 1 (206)" and "Get object part 2 (416 InvalidPartNumber)" in the S3 Objects
+    folder (the Warden collection is S29's).
+  - **Results (private PostgreSQL 17 on 5496).** `S3Core,S3Protocol,S3ProtocolMemory,S3Multipart,S3MultipartMemory,
+    S3Versioning,S3VersioningMemory`: 279 cases, 277 passed, 2 skipped (the Durable-only S02 cases on Memory), 0
+    failed. `WardenS3,WardenS3EndToEnd` (`--provider postgresql`): 22 of 22. `AnalyticsProtocol,
+    AnalyticsProtocolMemory,ObjectAttributes,ObjectAttributesMemory`: 86 cases, 77 passed, 9 skipped, 0 failed.
+    ExternalClient and ExternalClientMemory `T-EXT-02, 03, 04, 08, 63, 64, 65, 75, 90, 91, 95, 96`: 24 of 24.
+    `tests/AwsCliTest.sh` against a Memory node on port 18321: 147 passed, 0 failed (10 S14 steps among them).
+    `tests/newman.sh --folder S3` against the same node: 64 requests, 124 assertions, 0 failed. The `.bat` scripts were
+    not run (no Windows host). The solution builds with 0 warnings other than NU1903.
+  - Docs: `docs/S3_API.md` ("Reading by part", the Objects table, the errors table, Warden's exposed headers),
+    `docs/ANALYTICS.md` (part reads), `README.md` (the S3 summary). CHANGELOG `Added`. Dashboards, SDKs, REST,
+    WebSockets, MCP, storage format, Grafana: no change (S3 only; operation names unchanged; the layout is S06's).
 
 ## Phase 5: Honest answers
 

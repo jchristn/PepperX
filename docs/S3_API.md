@@ -334,8 +334,8 @@ systems, so `S3.BaseDomains: [ "s3.localhost" ]` and `http://s3.localhost:8001` 
 |---|---|
 | `PutObject` | Streams the body; supports AWS chunked/streaming signatures; replies with the `ETag`. With the envelope content type, writes a [structured value](#structured-values) |
 | `CopyObject` | Server-side copy within or across buckets; see [CopyObject](#copyobject) |
-| `GetObject` | Supports `Range`, `versionId`, the [conditional headers](#conditional-reads), and the [`response-*` overrides](#response--overrides); returns the [user metadata and content headers](#user-metadata-and-content-headers) and `Last-Modified`. A structured value returns its JSON envelope |
-| `HeadObject` | Metadata without the payload (length, `ETag`, `Last-Modified`, `Content-Type`, the [user metadata and content headers](#user-metadata-and-content-headers), expiry); supports `versionId`, the [conditional headers](#conditional-reads), and the [`response-*` overrides](#response--overrides) |
+| `GetObject` | Supports `Range`, `partNumber` ([reading by part](#reading-by-part)), `versionId`, the [conditional headers](#conditional-reads), and the [`response-*` overrides](#response--overrides); returns the [user metadata and content headers](#user-metadata-and-content-headers) and `Last-Modified`. A structured value returns its JSON envelope |
+| `HeadObject` | Metadata without the payload (length, `ETag`, `Last-Modified`, `Content-Type`, the [user metadata and content headers](#user-metadata-and-content-headers), expiry); supports `partNumber` ([reading by part](#reading-by-part)), `versionId`, the [conditional headers](#conditional-reads), and the [`response-*` overrides](#response--overrides) |
 | `DeleteObject` | Any type. `204` whether or not the key exists, as in Amazon S3 (see below). In a versioned bucket, adds a delete marker, or with `versionId` removes that version |
 | `DeleteObjects` | Batch delete, with or without a `VersionId` per entry |
 | `GetObjectTagging` / `PutObjectTagging` / `DeleteObjectTagging` | Object tags; support `versionId` |
@@ -538,6 +538,41 @@ carries the full object size. The body is streamed from storage as it is sent, w
 a few MiB to the node's working set). The object's read lease (or read lock) is held while the body is being sent
 and released when the send ends, including when the client disconnects partway. Large-object downloads that use
 ranged or multipart transfer (`aws s3 cp`, the AWS SDKs, and `mc cp`) work byte for byte too.
+
+### Reading by part
+
+`GetObject?partNumber=N` and `HeadObject?partNumber=N` address one part of an object, as Amazon S3 does, so
+part-based downloaders (the AWS SDK for Java v2 transfer manager, AWSSDK.S3 `TransferUtility` with
+`MultipartDownloadType.PART`) fetch an object by the boundaries it was uploaded with:
+
+- **A multipart object** (completed with `CompleteMultipartUpload`) answers part `N` with `206 Partial Content`, that
+  part's bytes, `Content-Range: bytes start-end/total` (the whole object's size), `Content-Length` of the part,
+  `x-amz-mp-parts-count` (its number of parts), and the whole object's `ETag`. `HeadObject` answers the same headers
+  without a body.
+- **A single-part object** (a `PutObject`, a `CopyObject`, a structured value's envelope) has one part: `partNumber=1`
+  answers `206` with the whole object and no `x-amz-mp-parts-count`. An empty object's part 1 is a `200` with an empty
+  body (no range of bytes can describe it).
+- **A part past the last** is `416 InvalidPartNumber`, with `PartNumberRequested` and `ActualPartCount` in the XML
+  error (no body on `HEAD`). A value that is not a whole number from 1 to 10,000 is `400 InvalidArgument`.
+- **`partNumber` with a `Range` header** is `400 InvalidRequest` ("Cannot specify both Range header and partNumber
+  query parameter"), checked before the object is looked up.
+- **With `versionId`**, the part comes from that version, which keeps its own layout; the answer names the version.
+- **With the [conditional headers](#conditional-reads)**, the conditions compare the whole object's `ETag` and
+  `Last-Modified` and are evaluated before the part number, so a failing condition is `412` or `304` even for a part
+  past the last.
+- **`x-amz-checksum-mode: ENABLED`** reports the object's checksum for part 1 of a single-part object (it is the whole
+  object), and no checksum for a part of a multipart object.
+- **[`response-*` overrides](#response--overrides)**, user metadata, and content headers apply as on a whole read.
+- **The layout** is recorded when a multipart upload completes. A multipart object completed by PepperX before 0.4.0
+  (before the part layout was stored, migration 9) has none and reads as a single-part object: `partNumber=1` is the
+  whole object. Its `-N` ETag is unchanged. A `CopyObject` of a multipart object writes a single-part object, as
+  Amazon S3 does.
+
+```bash
+# The parts count and the first part, then the rest by number.
+aws --endpoint-url http://127.0.0.1:8001 s3api head-object --bucket my-bucket --key big.bin --part-number 1
+aws --endpoint-url http://127.0.0.1:8001 s3api get-object --bucket my-bucket --key big.bin --part-number 2 part2.bin
+```
 
 ### A note on ETags
 
@@ -1175,6 +1210,9 @@ Errors are returned as S3 XML with the conventional codes, so S3 clients handle 
 | Signature Version 4A streaming (`STREAMING-AWS4-ECDSA-P256-SHA256-PAYLOAD`, `-TRAILER`) | `NotImplemented` | 501 |
 | Memory mode: the write needs more memory than `Storage.Memory.MaxMemoryBytes` allows and nothing can be evicted | `SlowDown` | 503 |
 | Range outside the object or envelope | `InvalidRange` | 416 |
+| `GetObject` or `HeadObject` with a `partNumber` past the object's last part ([reading by part](#reading-by-part)) | `InvalidPartNumber` | 416 |
+| `GetObject` or `HeadObject` with both `partNumber` and a `Range` header | `InvalidRequest` | 400 |
+| A `partNumber` that is not a whole number from 1 to 10,000 | `InvalidArgument` | 400 |
 | Unknown/expired multipart upload | `NoSuchUpload` | 404 |
 | Part missing or ETag mismatch on complete | `InvalidPart` | 400 |
 | Parts not in ascending order | `InvalidPartOrder` | 400 |
@@ -1296,8 +1334,9 @@ CORS follows Warden's management port policy (`management.corsOrigins`, read liv
 configuration: Warden answers a preflight (`OPTIONS` with `Origin` and `Access-Control-Request-Method`) itself,
 applies the policy to every answer it builds, and replaces the node's own CORS headers on forwarded responses, so
 a browser sees one set. `ETag`, `x-amz-request-id`, `x-amz-version-id`, `x-amz-delete-marker`, `Cache-Control`,
-`Content-Disposition`, `Content-Encoding`, `Content-Language`, `Expires`, the `x-amz-checksum-*` headers, and
-`x-amz-checksum-type` are exposed to scripts, and so is every
+`Content-Disposition`, `Content-Encoding`, `Content-Language`, `Expires`, the `x-amz-checksum-*` headers,
+`x-amz-checksum-type`, and the [part read](#reading-by-part) headers `Content-Range` and `x-amz-mp-parts-count` are
+exposed to scripts, and so is every
 `x-amz-meta-*` header a response carries (CORS has no wildcard for a prefix, so Warden names each one). A preflight
 that names no headers allows the content headers along with the signing headers. The preflight allows `Content-MD5`,
 and Warden forwards it unchanged, so the node [checks it](#content-md5) through Warden as it does directly. It also

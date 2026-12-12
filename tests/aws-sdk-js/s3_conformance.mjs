@@ -269,6 +269,22 @@ async function run() {
     eq("bytes", (await bytes(got.Body)).equals(big), true);
   });
 
+  // big.bin is four parts of 5 MiB (the Upload above): read it part by part, as a part-based downloader does.
+  await check("S14: GetObject and HeadObject with PartNumber read each part of a multipart object (PartsCount, ContentRange), and PartNumber 5 of 4 is 416 InvalidPartNumber", async () => {
+    const parts = [];
+    let count = 0;
+    for (let n = 1; n === 1 || n <= count; n++) {
+      const got = await s3.send(new GetObjectCommand({ Bucket: bucket, Key: "big.bin", PartNumber: n }));
+      if (n === 1) count = got.PartsCount;
+      parts.push(await bytes(got.Body));
+    }
+    eq("PartsCount", count, 4);
+    eq("the parts reassemble the object", Buffer.concat(parts).equals(big), true);
+    const head = await s3.send(new HeadObjectCommand({ Bucket: bucket, Key: "big.bin", PartNumber: 2 }));
+    eq("HeadObject PartNumber 2", [head.PartsCount, head.ContentLength, head.ContentRange], [4, 5242880, "bytes 5242880-10485759/20971520"]);
+    eq("PartNumber 5", (await errorOf(() => s3.send(new GetObjectCommand({ Bucket: bucket, Key: "big.bin", PartNumber: 5 }))))?.join(" "), "416 InvalidPartNumber");
+  });
+
   // A stream Body is sent as aws-chunked with a trailing CRC32 (x-amz-content-sha256
   // STREAMING-UNSIGNED-PAYLOAD-TRAILER) inside an HTTP Transfer-Encoding: chunked body. The node removes both layers
   // (S05), on an anonymous and an authenticated node alike.

@@ -399,7 +399,7 @@ namespace Test.Shared.Suites
                 }
             }));
 
-            cases.Add(new TestCaseDescriptor(Suite, "BaselineS14PartNumber", "S01 baseline, S14 flips: partNumber is ignored on GetObject and HeadObject; the whole object is returned with no x-amz-mp-parts-count (Amazon S3: 206 with the part, or 416 InvalidPartNumber)", async ct =>
+            cases.Add(new TestCaseDescriptor(Suite, "BaselineS14PartNumber", "S14 done (flipped): partNumber selects a part on GetObject and HeadObject: 206 with the part, Content-Range, and x-amz-mp-parts-count, partNumber=1 of a single-part object is the whole object, and a part past the last is 416 InvalidPartNumber", async ct =>
             {
                 await WithBucketAsync(async (url, bucket) =>
                 {
@@ -409,7 +409,12 @@ namespace Test.Shared.Suites
                         await PutAsync(http, url + "/" + bucket + "/single", "single part", null, ct);
                         using (HttpResponseMessage get = await SendAsync(http, HttpMethod.Get, url + "/" + bucket + "/single?partNumber=2", null, null, ct))
                         {
-                            Check.Equal(200, (int)get.StatusCode, "partNumber=2 of a single-part object is 200");
+                            Check.Equal(416, (int)get.StatusCode, "partNumber=2 of a single-part object is 416");
+                            Check.True((await get.Content.ReadAsStringAsync(ct)).Contains("<Code>InvalidPartNumber</Code>", StringComparison.Ordinal), "InvalidPartNumber");
+                        }
+                        using (HttpResponseMessage get = await SendAsync(http, HttpMethod.Get, url + "/" + bucket + "/single?partNumber=1", null, null, ct))
+                        {
+                            Check.Equal(206, (int)get.StatusCode, "partNumber=1 of a single-part object is 206");
                             Check.Equal("single part", await get.Content.ReadAsStringAsync(ct), "the whole object");
                         }
 
@@ -426,14 +431,16 @@ namespace Test.Shared.Suites
                         {
                             using (HttpResponseMessage response = await SendAsync(http, method, url + "/" + bucket + "/mp?partNumber=1", null, null, ct))
                             {
-                                Check.Equal(200, (int)response.StatusCode, method + " partNumber=1 of a two-part object is 200");
-                                Check.Equal((long)(part1.Length + part2.Length), response.Content.Headers.ContentLength ?? -1, method + " returns the whole object's length");
-                                Check.Equal(null, HeaderOf(response, "x-amz-mp-parts-count"), method + " has no x-amz-mp-parts-count");
+                                Check.Equal(206, (int)response.StatusCode, method + " partNumber=1 of a two-part object is 206");
+                                Check.Equal((long)part1.Length, response.Content.Headers.ContentLength ?? -1, method + " returns the part's length");
+                                Check.Equal("2", HeaderOf(response, "x-amz-mp-parts-count"), method + " has x-amz-mp-parts-count");
+                                Check.Equal("bytes 0-" + (part1.Length - 1) + "/" + (part1.Length + part2.Length), HeaderOf(response, "Content-Range"), method + " has the part's Content-Range");
                             }
                         }
 
-                        GetObjectMetadataResponse head = await s3.GetObjectMetadataAsync(new GetObjectMetadataRequest { BucketName = bucket, Key = "mp", PartNumber = 1 }, ct);
-                        Check.Equal(null, head.PartsCount, "AWSSDK.S3 sees no PartsCount");
+                        GetObjectMetadataResponse head = await s3.GetObjectMetadataAsync(new GetObjectMetadataRequest { BucketName = bucket, Key = "mp", PartNumber = 2 }, ct);
+                        Check.Equal(2, head.PartsCount, "AWSSDK.S3 sees PartsCount");
+                        Check.Equal((long)part2.Length, head.ContentLength, "AWSSDK.S3 sees part 2's length");
                     }
                 }, ct);
             }));

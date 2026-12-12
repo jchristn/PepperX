@@ -95,6 +95,17 @@ All notable changes to PepperX are documented here. The format follows
   `S3.VerifyChunkSignatures` (default `true`, `PEPPERX_S3_VERIFY_CHUNK_SIGNATURES`) turns it off. Through Warden
   chunk and trailer signatures are still not verified: that needs a streaming request-body hook in Switchboard. See
   "Chunk and trailer signatures" in `docs/S3_API.md`.
+- S3: part-aware reads. `GetObject?partNumber=N` and `HeadObject?partNumber=N` answer with part `N` of an object
+  completed by `CompleteMultipartUpload`: `206 Partial Content`, the part's bytes and length, `Content-Range` against
+  the whole object, `x-amz-mp-parts-count`, and the whole object's `ETag`, so part-based downloaders (the AWS SDK for
+  Java v2 transfer manager, AWSSDK.S3 `TransferUtility` with `MultipartDownloadType.PART`, `aws s3api get-object
+  --part-number`) fetch an object by its upload boundaries. A single-part object answers `partNumber=1` with the
+  whole object; a part past the last is `416 InvalidPartNumber`; `partNumber` with a `Range` header is
+  `400 InvalidRequest`. `versionId`, the conditional headers (evaluated first, against the whole object), and the
+  `response-*` overrides combine with it. Through Warden a part read stays `Object:Read`, and `Content-Range` and
+  `x-amz-mp-parts-count` are exposed to browser scripts. Previously `partNumber` was ignored and the whole object was
+  returned. A multipart object completed before this release has no recorded layout and reads as one part. See
+  "Reading by part" in `docs/S3_API.md`.
 
 ### Changed
 

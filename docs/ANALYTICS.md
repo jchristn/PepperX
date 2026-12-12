@@ -81,6 +81,11 @@ and counts with `pepperx.status=ok` in the `pepperx.s3.operations` telemetry met
 `412 PreconditionFailed` is a client error with the error kind `PreconditionFailed`. Both appear in the status code
 distribution as `304` and `412`.
 
+**Part reads.** An S3 `GetObject` or `HeadObject` with `partNumber` (see
+[`S3_API.md`](S3_API.md#reading-by-part)) keeps the operation name `ObjectRead` or `ObjectExists`. A part answered
+`206` is a success; a part number past the object's last part is `416`, a client error with the error kind
+`InvalidPartNumber`.
+
 **Versioning operations.** Object versioning (see [`S3_API.md`](S3_API.md) and [`REST_API.md`](REST_API.md))
 adds these operation names. Version-aware reads, writes, and deletes (a `versionId` on an object route, an S3
 `?versionId=`) keep the name of the operation they modify (`ObjectRead`, `GET /v1.0/containers/{container}/object`).

@@ -325,10 +325,18 @@ class Run:
         self.gap("S04", "ListBuckets ignores MaxBuckets", list_buckets_paging)
 
         def part_number():
+            # mp.bin is three parts of 8, 8, and 4 MiB (multipart_explicit above).
+            chunk = 8 * 1024 * 1024
             head = s3.head_object(Bucket=bucket, Key="mp.bin", PartNumber=1)
-            eq("PartsCount", head.get("PartsCount"), None)
-            eq("ContentLength is the whole object", head["ContentLength"], len(big))
-        self.gap("S14", "HeadObject with PartNumber=1 returns the whole object and no PartsCount", part_number)
+            eq("PartsCount", head.get("PartsCount"), 3)
+            eq("ContentLength is the part's", head["ContentLength"], chunk)
+            eq("ContentRange", head.get("ContentRange"), "bytes 0-%d/%d" % (chunk - 1, len(big)))
+            got = b"".join(s3.get_object(Bucket=bucket, Key="mp.bin", PartNumber=n)["Body"].read() for n in (1, 2, 3))
+            eq("the parts reassemble the object", got == big, True)
+            eq("PartNumber=4", error_of(lambda: s3.get_object(Bucket=bucket, Key="mp.bin", PartNumber=4)), (416, "InvalidPartNumber"))
+            single = s3.head_object(Bucket=bucket, Key="hello.txt", PartNumber=1)
+            eq("a single-part object has no PartsCount", single.get("PartsCount"), None)
+        self.check("S14: HeadObject and GetObject with PartNumber read each part (PartsCount, ContentRange), reassembled byte for byte; PartNumber=4 of 3 is 416 InvalidPartNumber", part_number)
 
         def sse():
             eq("aws:kms", error_of(lambda: s3.put_object(Bucket=bucket, Key="sse.txt", Body=b"x", ServerSideEncryption="aws:kms")), (501, "NotImplemented"))
