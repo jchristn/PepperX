@@ -292,10 +292,15 @@ class Run:
         self.gap("S14", "HeadObject with PartNumber=1 returns the whole object and no PartsCount", part_number)
 
         def sse():
-            put = s3.put_object(Bucket=bucket, Key="sse.txt", Body=b"x", ServerSideEncryption="aws:kms", StorageClass="GLACIER")
+            eq("aws:kms", error_of(lambda: s3.put_object(Bucket=bucket, Key="sse.txt", Body=b"x", ServerSideEncryption="aws:kms")), (501, "NotImplemented"))
+            eq("GLACIER", error_of(lambda: s3.put_object(Bucket=bucket, Key="sse.txt", Body=b"x", StorageClass="GLACIER")), (400, "InvalidStorageClass"))
+            eq("object lock", error_of(lambda: s3.put_object(Bucket=bucket, Key="sse.txt", Body=b"x", ObjectLockLegalHoldStatus="ON")), (501, "NotImplemented"))
+            eq("wrong expected bucket owner", error_of(lambda: s3.put_object(Bucket=bucket, Key="sse.txt", Body=b"x", ExpectedBucketOwner="111122223333")), (403, "AccessDenied"))
+            eq("nothing stored", error_of(lambda: s3.head_object(Bucket=bucket, Key="sse.txt"))[0], 404)
+            put = s3.put_object(Bucket=bucket, Key="sse.txt", Body=b"x", StorageClass="STANDARD")
             eq("ServerSideEncryption echoed", put.get("ServerSideEncryption"), None)
             eq("StorageClass reported", s3.head_object(Bucket=bucket, Key="sse.txt").get("StorageClass"), "STANDARD")
-        self.gap("S15", "aws:kms encryption and GLACIER storage class are accepted and ignored", sse)
+        self.check("S15: aws:kms, GLACIER, object lock, and a wrong expected bucket owner are refused; STANDARD is accepted", sse)
 
         os.remove(path)
         if os.path.exists(path + ".out"):

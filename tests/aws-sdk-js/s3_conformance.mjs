@@ -292,9 +292,15 @@ async function run() {
     eq("ContinuationToken", out.ContinuationToken ?? null, null);
   });
 
-  await gap("S15", "aws:kms encryption and GLACIER storage class are accepted and ignored", async () => {
-    const put = await s3.send(new PutObjectCommand({ Bucket: bucket, Key: "sse.txt", Body: "x", ServerSideEncryption: "aws:kms", StorageClass: "GLACIER" }));
-    eq("ServerSideEncryption echoed", put.ServerSideEncryption ?? null, null);
+  await check("S15: aws:kms, GLACIER, object lock, and a wrong expected bucket owner are refused; STANDARD is accepted", async () => {
+    const put = (extra) => s3.send(new PutObjectCommand({ Bucket: bucket, Key: "sse.txt", Body: "x", ...extra }));
+    eq("aws:kms", await errorOf(() => put({ ServerSideEncryption: "aws:kms" })), [501, "NotImplemented"]);
+    eq("GLACIER", await errorOf(() => put({ StorageClass: "GLACIER" })), [400, "InvalidStorageClass"]);
+    eq("object lock", await errorOf(() => put({ ObjectLockLegalHoldStatus: "ON" })), [501, "NotImplemented"]);
+    eq("wrong expected bucket owner", await errorOf(() => put({ ExpectedBucketOwner: "111122223333" })), [403, "AccessDenied"]);
+    eq("nothing stored", (await errorOf(() => s3.send(new HeadObjectCommand({ Bucket: bucket, Key: "sse.txt" }))))[0], 404);
+    const stored = await put({ StorageClass: "STANDARD" });
+    eq("ServerSideEncryption echoed", stored.ServerSideEncryption ?? null, null);
     const head = await s3.send(new HeadObjectCommand({ Bucket: bucket, Key: "sse.txt" }));
     eq("StorageClass reported", head.StorageClass, "STANDARD");
   });

@@ -207,6 +207,32 @@ px_has "PutBucketTagging with a wrong Content-MD5 is BadDigest" "BadDigest" "$OU
 aws_ s3api delete-object --bucket "$BUCKET" --key md5.txt >/dev/null 2>&1
 px_ok "DeleteObject (Content-MD5 object)" $?
 
+# --- headers PepperX refuses (S15) -------------------------------------------
+SSECKEY="0123456789abcdef0123456789abcdef"
+OUT="$(aws_ s3api put-object --bucket "$BUCKET" --key sse.txt --body payload.txt --server-side-encryption aws:kms 2>&1)"
+px_has "PutObject --server-side-encryption aws:kms is NotImplemented" "NotImplemented" "$OUT"
+OUT="$(aws_ s3 cp payload.txt "s3://$BUCKET/sse.txt" --sse-c AES256 --sse-c-key "$SSECKEY" 2>&1)"
+px_has "s3 cp --sse-c is NotImplemented" "NotImplemented" "$OUT"
+OUT="$(aws_ s3 cp payload.txt "s3://$BUCKET/sse.txt" --storage-class GLACIER 2>&1)"
+px_has "s3 cp --storage-class GLACIER is InvalidStorageClass" "InvalidStorageClass" "$OUT"
+OUT="$(aws_ s3api put-object --bucket "$BUCKET" --key sse.txt --body payload.txt --object-lock-legal-hold-status ON 2>&1)"
+px_has "PutObject with a legal hold is NotImplemented" "NotImplemented" "$OUT"
+OUT="$(aws_ s3api put-object --bucket "$BUCKET" --key sse.txt --body payload.txt --expected-bucket-owner 111122223333 2>&1)"
+px_has "PutObject with a wrong --expected-bucket-owner is AccessDenied" "AccessDenied" "$OUT"
+aws_ s3api head-object --bucket "$BUCKET" --key sse.txt >/dev/null 2>&1
+if [ $? -ne 0 ]; then px_pass "The refused writes stored nothing"; else px_fail "The refused writes stored nothing" "sse.txt exists"; fi
+OUT="$(aws_ s3api get-object --bucket "$BUCKET" --key hello.txt --sse-customer-algorithm AES256 --sse-customer-key "$SSECKEY" sse.out 2>&1)"
+px_has "GetObject with SSE-C is NotImplemented" "NotImplemented" "$OUT"
+aws_ s3 cp payload.txt "s3://$BUCKET/sse.txt" --storage-class STANDARD >/dev/null 2>&1
+px_ok "s3 cp --storage-class STANDARD" $?
+OUT="$(awst s3api head-object --bucket "$BUCKET" --key sse.txt --query StorageClass 2>&1)"
+px_eq "HeadObject reports STANDARD" "STANDARD" "$OUT"
+aws_ s3api delete-object --bucket "$BUCKET" --key sse.txt >/dev/null 2>&1
+px_ok "DeleteObject (STANDARD object)" $?
+LOCKED="awslock$(px_rand)"
+OUT="$(aws_ s3api create-bucket --bucket "$LOCKED" --object-lock-enabled-for-bucket 2>&1)"
+px_has "CreateBucket --object-lock-enabled-for-bucket is NotImplemented" "NotImplemented" "$OUT"
+
 # --- deletes ------------------------------------------------------------------
 aws_ s3api delete-object --bucket "$BUCKET" --key hello.txt >/dev/null 2>&1
 px_ok "DeleteObject" $?

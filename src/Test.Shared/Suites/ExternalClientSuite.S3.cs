@@ -214,6 +214,39 @@ namespace Test.Shared.Suites
 
                 await AwsDropAsync(c, bucket);
             });
+
+            add("T-EXT-75", "aws: --sse, --sse-c, --storage-class, object lock, website redirect, and --expected-bucket-owner are refused before anything is stored; STANDARD and the node's owner ID are accepted (S15)", aws, async c =>
+            {
+                string bucket = await AwsBucketAsync(c);
+                c.WriteFile("h.txt", Encoding.ASCII.GetBytes("header policy"));
+                string key = "0123456789abcdef0123456789abcdef";
+
+                AwsRefused(await AwsAsync(c, "s3api", "put-object", "--bucket", bucket, "--key", "h", "--body", "h.txt", "--server-side-encryption", "aws:kms"), "NotImplemented", "put-object --server-side-encryption aws:kms");
+                AwsRefused(await AwsAsync(c, "s3api", "put-object", "--bucket", bucket, "--key", "h", "--body", "h.txt", "--server-side-encryption", "AES256"), "NotImplemented", "put-object --server-side-encryption AES256 (S3.AttestEncryptionAtRest is false)");
+                AwsRefused(await AwsAsync(c, "s3api", "put-object", "--bucket", bucket, "--key", "h", "--body", "h.txt", "--sse-customer-algorithm", "AES256", "--sse-customer-key", key), "NotImplemented", "put-object with SSE-C");
+                AwsRefused(await AwsAsync(c, "s3api", "put-object", "--bucket", bucket, "--key", "h", "--body", "h.txt", "--storage-class", "STANDARD_IA"), "InvalidStorageClass", "put-object --storage-class STANDARD_IA");
+                AwsRefused(await AwsAsync(c, "s3api", "put-object", "--bucket", bucket, "--key", "h", "--body", "h.txt", "--object-lock-legal-hold-status", "ON"), "NotImplemented", "put-object --object-lock-legal-hold-status ON");
+                AwsRefused(await AwsAsync(c, "s3api", "put-object", "--bucket", bucket, "--key", "h", "--body", "h.txt", "--website-redirect-location", "/elsewhere"), "NotImplemented", "put-object --website-redirect-location");
+                AwsRefused(await AwsAsync(c, "s3api", "put-object", "--bucket", bucket, "--key", "h", "--body", "h.txt", "--expected-bucket-owner", "111122223333"), "AccessDenied", "put-object --expected-bucket-owner (wrong)");
+                AwsRefused(await AwsAsync(c, "s3", "cp", "h.txt", "s3://" + bucket + "/cp", "--sse", "aws:kms"), "NotImplemented", "s3 cp --sse aws:kms");
+                AwsRefused(await AwsAsync(c, "s3", "cp", "h.txt", "s3://" + bucket + "/cp", "--sse-c", "AES256", "--sse-c-key", key), "NotImplemented", "s3 cp --sse-c");
+                AwsRefused(await AwsAsync(c, "s3", "cp", "h.txt", "s3://" + bucket + "/cp", "--storage-class", "GLACIER"), "InvalidStorageClass", "s3 cp --storage-class GLACIER");
+                Same("None\n", (await AwsOkAsync(c, "s3api", "list-objects-v2", "--bucket", bucket, "--query", "Contents[].Key", "--output", "text")).Output, "nothing was stored");
+
+                Ok(await AwsAsync(c, "s3", "cp", "h.txt", "s3://" + bucket + "/cp", "--storage-class", "STANDARD"), "s3 cp --storage-class STANDARD");
+                Ok(await AwsAsync(c, "s3api", "head-object", "--bucket", bucket, "--key", "cp", "--expected-bucket-owner", "pepperx"), "head-object --expected-bucket-owner pepperx (the node's owner ID)");
+                AwsRefused(await AwsAsync(c, "s3api", "get-object", "--bucket", bucket, "--key", "cp", "--expected-bucket-owner", "111122223333", "out.txt"), "AccessDenied", "get-object --expected-bucket-owner (wrong)");
+                AwsRefused(await AwsAsync(c, "s3api", "get-object", "--bucket", bucket, "--key", "cp", "--sse-customer-algorithm", "AES256", "--sse-customer-key", key, "out.txt"), "NotImplemented", "get-object with SSE-C");
+                AwsRefused(await AwsAsync(c, "s3api", "copy-object", "--bucket", bucket, "--key", "copy", "--copy-source", bucket + "/cp", "--storage-class", "GLACIER"), "InvalidStorageClass", "copy-object --storage-class GLACIER");
+                AwsRefused(await AwsAsync(c, "s3api", "create-multipart-upload", "--bucket", bucket, "--key", "mp", "--server-side-encryption", "aws:kms"), "NotImplemented", "create-multipart-upload --server-side-encryption aws:kms");
+
+                string locked = "lock" + Guid.NewGuid().ToString("N").Substring(0, 12);
+                AwsRefused(await AwsAsync(c, "s3api", "create-bucket", "--bucket", locked, "--object-lock-enabled-for-bucket"), "NotImplemented", "create-bucket --object-lock-enabled-for-bucket");
+                Check.True((await AwsAsync(c, "s3api", "head-bucket", "--bucket", locked)).ExitCode != 0, "the refused create-bucket created nothing");
+
+                Ok(await AwsAsync(c, "s3api", "delete-object", "--bucket", bucket, "--key", "cp"), "delete-object");
+                await AwsDropAsync(c, bucket);
+            });
         }
 
         private static void AwsRefused(ExternalRunResult result, string code, string label)
@@ -491,8 +524,10 @@ namespace Test.Shared.Suites
                 JsonElement checksummed = Json((await AwsOkAsync(c, "s3api", "head-object", "--bucket", bucket, "--key", "ck", "--checksum-mode", "ENABLED")).Output, "head-object --checksum-mode");
                 Check.False(checksummed.TryGetProperty("ChecksumCRC32", out JsonElement _), "S10: no ChecksumCRC32");
 
-                // S15: encryption and storage class are accepted and ignored.
-                Ok(await AwsAsync(c, "s3api", "put-object", "--bucket", bucket, "--key", "sse", "--body", "x.txt", "--server-side-encryption", "aws:kms", "--storage-class", "GLACIER"), "S15: put-object with aws:kms and GLACIER succeeds");
+                // S15 (done): encryption and a storage class other than STANDARD are refused; STANDARD is stored and reported.
+                AwsRefused(await AwsAsync(c, "s3api", "put-object", "--bucket", bucket, "--key", "sse", "--body", "x.txt", "--server-side-encryption", "aws:kms", "--storage-class", "GLACIER"), "NotImplemented", "S15: put-object with aws:kms");
+                AwsRefused(await AwsAsync(c, "s3api", "put-object", "--bucket", bucket, "--key", "sse", "--body", "x.txt", "--storage-class", "GLACIER"), "InvalidStorageClass", "S15: put-object with GLACIER");
+                Ok(await AwsAsync(c, "s3api", "put-object", "--bucket", bucket, "--key", "sse", "--body", "x.txt", "--storage-class", "STANDARD"), "S15: put-object with STANDARD succeeds");
                 Same("STANDARD", Str(Json((await AwsOkAsync(c, "s3api", "head-object", "--bucket", bucket, "--key", "sse")).Output, "head-object"), "StorageClass"), "S15: reported as STANDARD");
 
                 // S16: ACL reads are 501.
