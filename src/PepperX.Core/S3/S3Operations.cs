@@ -8,17 +8,18 @@ namespace PepperX.Core.S3
     /// The S3 operations PepperX implements, and the one allowlist of the subresource query parameters that select them,
     /// per method and level (service, bucket, object). A node's S3 listener and Warden's S3 data plane both decide from
     /// this list, so a request that selects an operation PepperX does not implement (<c>?cors</c>, <c>?policy</c>,
-    /// <c>?lifecycle</c>, a <c>versionId</c> naming a version) is answered <c>501 NotImplemented</c> by both instead of
-    /// running the plain operation for the method and path. Query parameters that select no operation (<c>prefix</c>,
-    /// <c>max-keys</c>, <c>x-id</c>, <c>response-content-type</c>, presigned <c>X-Amz-*</c>) are ignored here. Thread-safe.
+    /// <c>?acl</c>, a <c>versionId</c> on an operation that takes none) is answered <c>501 NotImplemented</c> by both
+    /// instead of running the plain operation for the method and path. Query parameters that select no operation
+    /// (<c>prefix</c>, <c>max-keys</c>, <c>x-id</c>, <c>response-content-type</c>, presigned <c>X-Amz-*</c>) are ignored
+    /// here. Thread-safe.
     /// </summary>
     public static class S3Operations
     {
         #region Public-Members
 
         /// <summary>
-        /// The <c>versionId</c> value that names the current object of a bucket without versioning, as Amazon S3 accepts
-        /// it there. PepperX keeps no versions, so it is the only version ID a request may name.
+        /// The <c>versionId</c> value that names the null version: the current object of a bucket that never had
+        /// versioning, and a version written while versioning was suspended.
         /// </summary>
         public const string NullVersionId = Constants.NullVersionId;
 
@@ -79,17 +80,6 @@ namespace PepperX.Core.S3
 
             selectors.Sort(StringComparer.Ordinal);
 
-            if (level == S3RequestLevelEnum.Object)
-            {
-                // PepperX keeps no versions: versionId=null is the current object, as in a bucket that never had
-                // versioning; any other version ID names something PepperX does not have.
-                foreach (KeyValuePair<string, string> pair in query)
-                {
-                    if (!String.Equals(pair.Key, VersionId, StringComparison.OrdinalIgnoreCase)) continue;
-                    if (!String.Equals(pair.Value, NullVersionId, StringComparison.Ordinal)) return Unsupported(result, pair.Key);
-                }
-            }
-
             string? operation;
             switch (level)
             {
@@ -101,6 +91,18 @@ namespace PepperX.Core.S3
                     break;
                 default:
                     operation = ObjectOperation(verb, selectors, query, copySource);
+
+                    // A versionId selects a version on the operations that take one (GetObject, HeadObject,
+                    // DeleteObject, and object tagging); on any other object operation it names nothing PepperX does,
+                    // so the operation is not run as if it were absent. Which version it names is the node's to resolve
+                    // (an unknown one is 404 NoSuchVersion).
+                    if ((operation != null && !TakesVersionId(operation)) || (operation == null && selectors.Count == 0))
+                    {
+                        foreach (string name in query.Keys)
+                        {
+                            if (String.Equals(name, VersionId, StringComparison.OrdinalIgnoreCase)) return Unsupported(result, name);
+                        }
+                    }
                     break;
             }
 
@@ -117,10 +119,15 @@ namespace PepperX.Core.S3
 
         /// <summary>
         /// Whether a subresource selects an operation PepperX implements, on its own, for a method and level. The
-        /// allowlist: on a bucket, <c>GET ?location</c>, <c>?tagging</c>, and <c>?uploads</c>, <c>PUT</c> and
-        /// <c>DELETE ?tagging</c>, and <c>POST ?delete</c>; on an object, <c>GET ?tagging</c> and <c>?uploadId</c>,
+        /// allowlist: on a bucket, <c>GET ?location</c>, <c>?tagging</c>, <c>?uploads</c>, <c>?versioning</c>
+        /// (GetBucketVersioning), <c>?versions</c> (ListObjectVersions), and <c>?lifecycle</c>
+        /// (GetBucketLifecycleConfiguration); <c>PUT ?tagging</c>, <c>?versioning</c> (PutBucketVersioning), and
+        /// <c>?lifecycle</c> (PutBucketLifecycleConfiguration); <c>DELETE ?tagging</c> and <c>?lifecycle</c>
+        /// (DeleteBucketLifecycle); and <c>POST ?delete</c>. On an object, <c>GET ?tagging</c> and <c>?uploadId</c>,
         /// <c>PUT ?tagging</c> and <c>?uploadId</c> (with <c>partNumber</c>), <c>POST ?uploads</c> and <c>?uploadId</c>,
-        /// and <c>DELETE ?tagging</c> and <c>?uploadId</c>. Nothing on the service.
+        /// and <c>DELETE ?tagging</c> and <c>?uploadId</c>. Nothing on the service. A <c>versionId</c> is not a
+        /// subresource: it is accepted, with any value, on the operations <see cref="TakesVersionId"/> names, and in the
+        /// <c>x-amz-copy-source</c> of <c>CopyObject</c> and <c>UploadPartCopy</c>.
         /// </summary>
         /// <param name="method">HTTP method.</param>
         /// <param name="level">What the path addresses.</param>
@@ -135,9 +142,9 @@ namespace PepperX.Core.S3
                 case S3RequestLevelEnum.Bucket:
                     switch (verb)
                     {
-                        case "GET": return parameter == "location" || parameter == "tagging" || parameter == "uploads";
-                        case "PUT": return parameter == "tagging";
-                        case "DELETE": return parameter == "tagging";
+                        case "GET": return parameter == "location" || parameter == "tagging" || parameter == "uploads" || parameter == "versioning" || parameter == "versions" || parameter == "lifecycle";
+                        case "PUT": return parameter == "tagging" || parameter == "versioning" || parameter == "lifecycle";
+                        case "DELETE": return parameter == "tagging" || parameter == "lifecycle";
                         case "POST": return parameter == "delete";
                         default: return false;
                     }
@@ -150,6 +157,28 @@ namespace PepperX.Core.S3
                         case "DELETE": return parameter == "tagging" || parameter == "uploadId";
                         default: return false;
                     }
+                default:
+                    return false;
+            }
+        }
+
+        /// <summary>
+        /// Whether an object operation takes a <c>versionId</c> query parameter: <c>GetObject</c>, <c>HeadObject</c>,
+        /// <c>DeleteObject</c>, <c>GetObjectTagging</c>, <c>PutObjectTagging</c>, and <c>DeleteObjectTagging</c>.
+        /// </summary>
+        /// <param name="operation">Operation name, as <see cref="Match"/> returns it.</param>
+        /// <returns>True when the operation addresses a version by <c>versionId</c>.</returns>
+        public static bool TakesVersionId(string? operation)
+        {
+            switch (operation)
+            {
+                case "GetObject":
+                case "HeadObject":
+                case "DeleteObject":
+                case "GetObjectTagging":
+                case "PutObjectTagging":
+                case "DeleteObjectTagging":
+                    return true;
                 default:
                     return false;
             }
@@ -197,15 +226,21 @@ namespace PepperX.Core.S3
                     if (Only(selectors, "location")) return "GetBucketLocation";
                     if (Only(selectors, "tagging")) return "GetBucketTagging";
                     if (Only(selectors, "uploads")) return "ListMultipartUploads";
+                    if (Only(selectors, "versioning")) return "GetBucketVersioning";
+                    if (Only(selectors, "versions")) return "ListObjectVersions";
+                    if (Only(selectors, "lifecycle")) return "GetBucketLifecycleConfiguration";
                     if (selectors.Count > 0) return null;
                     string? listType;
                     if (query.TryGetValue(ListType, out listType)) return listType == "2" ? "ListObjectsV2" : null;
                     return "ListObjects";
                 case "PUT":
                     if (Only(selectors, "tagging")) return "PutBucketTagging";
+                    if (Only(selectors, "versioning")) return "PutBucketVersioning";
+                    if (Only(selectors, "lifecycle")) return "PutBucketLifecycleConfiguration";
                     return selectors.Count == 0 ? "CreateBucket" : null;
                 case "DELETE":
                     if (Only(selectors, "tagging")) return "DeleteBucketTagging";
+                    if (Only(selectors, "lifecycle")) return "DeleteBucketLifecycle";
                     return selectors.Count == 0 ? "DeleteBucket" : null;
                 case "POST":
                     return Only(selectors, "delete") ? "DeleteObjects" : null;
