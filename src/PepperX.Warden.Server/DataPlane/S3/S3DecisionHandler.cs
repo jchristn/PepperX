@@ -275,6 +275,9 @@ namespace PepperX.Warden.Server.DataPlane.S3
             }
 
             string tenantId = context.TenantId ?? String.Empty;
+            GatewayDecision? refused = RefuseHeaders(gateway, context, classified, state, head, resource, tenantId);
+            if (refused != null) return refused;
+
             if (classified.Operation == "ListBuckets") return await ListBucketsAsync(context, classified, state, token).ConfigureAwait(false);
             if (classified.Operation == "CreateBucket") return await CreateBucketAsync(context, classified, state, head, resource, token).ConfigureAwait(false);
 
@@ -325,7 +328,41 @@ namespace PepperX.Warden.Server.DataPlane.S3
                 state.PendingDelete = true;
             }
 
-            return Forward(context, classified, bucket, source, state);
+            GatewayDecision forward = Forward(context, classified, bucket, source, state);
+            StripExpectedOwner(gateway, forward);
+            return forward;
+        }
+
+        /// <summary>
+        /// S15: the request headers PepperX cannot honor are refused here, before anything is forwarded, from the table the
+        /// node uses (<see cref="S3HeaderPolicy"/>), and audited. <c>x-amz-server-side-encryption: AES256</c> is left to the
+        /// node, which accepts it only with <c>S3.AttestEncryptionAtRest</c>. The expected bucket owner is the tenant GUID,
+        /// the owner ID Warden reports (Q6).
+        /// </summary>
+        private GatewayDecision? RefuseHeaders(GatewayDecisionContext gateway, RequestContext context, S3ClassifiedRequest classified, S3RequestState state, bool head, string resource, string tenantId)
+        {
+            S3HeaderRefusal? refusal = S3HeaderPolicy.Evaluate(classified.Operation, name => gateway.Headers.Get(name), true, tenantId);
+            if (refusal == null) return null;
+            try
+            {
+                _Authorization.AuditSink?.NotFound(context, classified.Scope, "Refused S3 request header " + refusal.Header + ": " + refusal.Message, refusal.StatusCode);
+            }
+            catch (Exception ex)
+            {
+                _Logging?.Warn(_Header + "audit sink failed: " + ex.Message);
+            }
+
+            return Error(refusal.StatusCode, refusal.Code, refusal.Message, resource, context, state, head, null);
+        }
+
+        /// <summary>
+        /// The expected bucket owner headers were checked against the tenant GUID; the node behind Warden reports its own
+        /// owner ID and would refuse them, so they are not forwarded. The node does not verify the forwarded signature.
+        /// </summary>
+        private static void StripExpectedOwner(GatewayDecisionContext gateway, GatewayDecision decision)
+        {
+            if (gateway.Headers.Get(S3HeaderPolicy.ExpectedBucketOwnerHeader) != null) decision.RemoveHeader(S3HeaderPolicy.ExpectedBucketOwnerHeader);
+            if (gateway.Headers.Get(S3HeaderPolicy.SourceExpectedBucketOwnerHeader) != null) decision.RemoveHeader(S3HeaderPolicy.SourceExpectedBucketOwnerHeader);
         }
 
         private async Task<GatewayDecision?> AuthorizeDeleteObjectsAsync(GatewayDecisionContext gateway, RequestContext context, S3RequestState state, S3BucketMapping bucket, string resource, CancellationToken token)

@@ -34,8 +34,8 @@ namespace PepperX.Warden.Core.Security
         /// <param name="context">The request. Never null.</param>
         /// <param name="scope">The operation, or null when unknown.</param>
         /// <param name="reason">What was not found; never a secret.</param>
-        /// <param name="statusCode">The status the caller gets: 404, or 501 for an S3 operation PepperX does not
-        /// implement.</param>
+        /// <param name="statusCode">The status the caller gets: 404, 501 for an S3 operation PepperX does not
+        /// implement, or the status of a refused S3 request header (400, 403, or 501; S15).</param>
         void NotFound(RequestContext context, OperationScope? scope, string reason, int statusCode = 404);
     }
 }
