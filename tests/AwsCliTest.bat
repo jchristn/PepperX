@@ -337,6 +337,41 @@ call "%PXLIB%" :has "Over 2 KB of metadata is refused"
 !AWSJ! s3api delete-objects --bucket %BUCKET% --delete "Objects=[{Key=meta.txt},{Key=meta2.txt}]" >nul 2>&1
 call "%PXLIB%" :ok "DeleteObjects (metadata objects)" !errorlevel!
 
+:: --- headers PepperX refuses (S15) -------------------------------------------
+set "SSECKEY=0123456789abcdef0123456789abcdef"
+!AWSJ! s3api put-object --bucket %BUCKET% --key sse.txt --body payload.txt --server-side-encryption aws:kms > sseout.txt 2>&1
+set "HAYFILE=sseout.txt"
+set "EXP=NotImplemented"
+call "%PXLIB%" :has "PutObject --server-side-encryption aws:kms is NotImplemented"
+!AWSJ! s3 cp payload.txt "s3://%BUCKET%/sse.txt" --sse-c AES256 --sse-c-key !SSECKEY! > sseout.txt 2>&1
+set "EXP=NotImplemented"
+call "%PXLIB%" :has "s3 cp --sse-c is NotImplemented"
+!AWSJ! s3 cp payload.txt "s3://%BUCKET%/sse.txt" --storage-class GLACIER > sseout.txt 2>&1
+set "EXP=InvalidStorageClass"
+call "%PXLIB%" :has "s3 cp --storage-class GLACIER is InvalidStorageClass"
+!AWSJ! s3api put-object --bucket %BUCKET% --key sse.txt --body payload.txt --object-lock-legal-hold-status ON > sseout.txt 2>&1
+set "EXP=NotImplemented"
+call "%PXLIB%" :has "PutObject with a legal hold is NotImplemented"
+!AWSJ! s3api put-object --bucket %BUCKET% --key sse.txt --body payload.txt --expected-bucket-owner 111122223333 > sseout.txt 2>&1
+set "EXP=AccessDenied"
+call "%PXLIB%" :has "PutObject with a wrong --expected-bucket-owner is AccessDenied"
+!AWSJ! s3api head-object --bucket %BUCKET% --key sse.txt >nul 2>&1
+if errorlevel 1 (call "%PXLIB%" :ok "The refused writes stored nothing" 0) else (call "%PXLIB%" :ok "The refused writes stored nothing" 1)
+!AWSJ! s3api get-object --bucket %BUCKET% --key hello.txt --sse-customer-algorithm AES256 --sse-customer-key !SSECKEY! sse.out > sseout.txt 2>&1
+set "EXP=NotImplemented"
+call "%PXLIB%" :has "GetObject with SSE-C is NotImplemented"
+!AWSJ! s3 cp payload.txt "s3://%BUCKET%/sse.txt" --storage-class STANDARD >nul 2>&1
+call "%PXLIB%" :ok "s3 cp --storage-class STANDARD" !errorlevel!
+set "C=!AWST! s3api head-object --bucket %BUCKET% --key sse.txt --query StorageClass 2>&1"
+call "%PXLIB%" :cap
+set "EXP=STANDARD"
+call "%PXLIB%" :eq "HeadObject reports STANDARD"
+!AWSJ! s3api delete-object --bucket %BUCKET% --key sse.txt >nul 2>&1
+call "%PXLIB%" :ok "DeleteObject (STANDARD object)" !errorlevel!
+!AWSJ! s3api create-bucket --bucket awslock%RANDOM%%RANDOM% --object-lock-enabled-for-bucket > sseout.txt 2>&1
+set "EXP=NotImplemented"
+call "%PXLIB%" :has "CreateBucket --object-lock-enabled-for-bucket is NotImplemented"
+
 :: --- deletes ----------------------------------------------------------------
 !AWSJ! s3api delete-object --bucket %BUCKET% --key hello.txt >nul 2>&1
 call "%PXLIB%" :ok "DeleteObject" !errorlevel!

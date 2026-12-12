@@ -55,6 +55,7 @@
     "Ssl": false,
     "Region": "us-west-1",
     "AllowAnonymous": true,
+    "AttestEncryptionAtRest": false,
     "StaticAccessKey": "pepperx",
     "StaticSecretKey": "pepperx",
     "MultipartUploadExpiryDays": 7

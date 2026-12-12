@@ -108,6 +108,17 @@ namespace PepperX.Core.Settings
         }
 
         /// <summary>
+        /// Whether this node attests that its data is encrypted at rest (the operator encrypts the volume underneath).
+        /// Default false: <c>x-amz-server-side-encryption: AES256</c> is refused with <c>501 NotImplemented</c>, since
+        /// PepperX does not encrypt. With true, <c>AES256</c> is accepted, and every object write and read
+        /// (<c>PutObject</c>, <c>CopyObject</c>, the multipart operations, <c>GetObject</c>, <c>HeadObject</c>) reports
+        /// <c>x-amz-server-side-encryption: AES256</c>, as Amazon S3 does for its default encryption. KMS and
+        /// customer-provided keys (SSE-C) are always refused. Set it only when the claim is true.
+        /// <c>PEPPERX_S3_ATTEST_ENCRYPTION_AT_REST</c> overrides it.
+        /// </summary>
+        public bool AttestEncryptionAtRest { get; set; } = false;
+
+        /// <summary>
         /// Whether S3 multipart upload operations are enabled. When false the multipart callbacks are not
         /// wired and the library returns NotImplemented. Default true.
         /// </summary>
