@@ -42,6 +42,9 @@ namespace PepperX.Core.S3
         /// <summary>501: an operation PepperX does not implement.</summary>
         public const string NotImplemented = "NotImplemented";
 
+        /// <summary>403: the signature does not match the one computed with the access key's secret (a node).</summary>
+        public const string SignatureDoesNotMatch = "SignatureDoesNotMatch";
+
         /// <summary>503: too many failed attempts; retry later.</summary>
         public const string SlowDown = "SlowDown";
 

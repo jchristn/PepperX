@@ -131,14 +131,6 @@ namespace Test.Shared.Suites
                         Check.Equal("v", (await s3.GetObjectTaggingAsync(new GetObjectTaggingRequest { BucketName = bucket, Key = "signed" }, ct)).Tagging[0].Value, "tagging round-trips");
                         Check.Equal(3, (await s3.ListObjectsV2Async(new ListObjectsV2Request { BucketName = bucket }, ct)).KeyCount ?? -1, "three objects listed");
 
-                        // Signature Version 4 presigned URLs are refused: S3Server 8.1.2 verifies only signatures in the
-                        // Authorization header, so a node cannot check one and must not accept it (docs/S3_API.md).
-                        string presigned = await s3.GetPreSignedURLAsync(new GetPreSignedUrlRequest { BucketName = bucket, Key = "signed", Verb = HttpVerb.GET, Expires = DateTime.UtcNow.AddMinutes(5), Protocol = Protocol.HTTP });
-                        using (HttpClient http = new HttpClient())
-                        {
-                            await ExpectRawAsync(http, HttpMethod.Get, presigned, 403, "AccessDenied", "presigned GET", ct);
-                        }
-
                         // A signed request for an unsupported subresource gets 501 after authentication.
                         try
                         {

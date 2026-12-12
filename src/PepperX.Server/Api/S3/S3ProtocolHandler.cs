@@ -140,9 +140,15 @@ namespace PepperX.Server.Api.S3
             settings.EnableSignatures = verify;
             settings.EnableSignatureV2 = verify;
 
+            // Signature Version 4 presigned URLs (S18): S3Server cannot verify them, so the gate does, before S3Server's
+            // own check, and lets an accepted one through as an allowed anonymous request. SigV2 query signing
+            // (AWSAccessKeyId, Expires, Signature) is verified by S3Server itself.
+            S3PresignedUrlGate? presigned = verify ? new S3PresignedUrlGate(SecretForAccessKey) : null;
+            if (presigned != null) settings.PreRequestHandler = presigned.PreRequestAsync;
+
             _Server = new S3Server(settings);
 
-            _Server.Service.IsAnonymousRequestAllowed = _ => Task.FromResult(_Settings.AllowAnonymous);
+            _Server.Service.IsAnonymousRequestAllowed = ctx => Task.FromResult(_Settings.AllowAnonymous || (presigned != null && presigned.IsVerified(ctx)));
             _Server.Service.GetSecretKey = SecretKeyFor;
             _Server.Service.ListBuckets = InstrumentResult("ListBuckets", ListBucketsAsync);
 
@@ -234,8 +240,12 @@ namespace PepperX.Server.Api.S3
 
         private string? SecretKeyFor(S3Context ctx)
         {
+            return SecretForAccessKey(ctx?.Request?.AccessKey);
+        }
+
+        private string? SecretForAccessKey(string? accessKey)
+        {
             // Only the configured access key has a secret; any other is unknown (S3Server then answers AccessDenied).
-            string? accessKey = ctx?.Request?.AccessKey;
             if (String.IsNullOrEmpty(_Settings.StaticSecretKey)) return null;
             if (!String.Equals(accessKey, _Settings.StaticAccessKey, StringComparison.Ordinal)) return null;
             return _Settings.StaticSecretKey;
