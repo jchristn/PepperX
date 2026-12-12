@@ -386,7 +386,7 @@ namespace Test.Shared.Suites
 
                                 CopyPartRequest version = NewCopy(bucket, "src", init.UploadId);
                                 version.SourceVersionId = "3HL4kqtJlcpXroDTDmJ";
-                                await ExpectCopyErrorAsync(s3, version, 400, "InvalidArgument", "unknown source version", ct);
+                                await ExpectCopyErrorAsync(s3, version, 404, "NoSuchVersion", "unknown source version", ct);
 
                                 // A passing If-Match wins over a failing If-Unmodified-Since (Amazon S3 rule).
                                 CopyPartRequest matchWins = NewCopy(bucket, "src", init.UploadId);

@@ -45,9 +45,9 @@ analytics, tests, docs, the CHANGELOG, and Postman, or the item's Log says why a
 | V3 | Delete paths: markers everywhere | V1, V2 | Not started |
 | V4 | Retention: noncurrent expiry and marker cleanup | V1, V2 | Not started |
 | V5 | Backups, restore, rehydrate | V1 | Not started |
-| V6 | S3: versioning configuration and version-aware object operations | V0 | Not started |
-| V7 | S3: `ListObjectVersions` | V0 | Not started |
-| V8 | S3: lifecycle configuration subset | V4 | Not started |
+| V6 | S3: versioning configuration and version-aware object operations | V0 | Done (engine cases wait on V1 to V5, see Log) |
+| V7 | S3: `ListObjectVersions` | V0 | Done (versioned cases wait on V1 to V3) |
+| V8 | S3: lifecycle configuration subset | V4 | Done (settings mapping; enforcement is V4) |
 | V9 | REST API and OpenAPI | V0 | Done (versioned behavior answers 501 until V1 to V3) |
 | V10 | WebSockets and MCP | V0 | Done (versioned behavior answers 501 until V1 to V3) |
 | V11 | RESP | V3 | Not started |
@@ -306,59 +306,93 @@ Log:
 
 ### V6. S3: versioning configuration and version-aware object operations
 
-Status: Not started · Depends on: V0
+Status: Done · Depends on: V0
 
-- [ ] V6.1 `S3Operations`: allow `?versioning` (`GET`, `PUT`) on a bucket and `versionId` on object `GET`, `HEAD`,
+- [x] V6.1 `S3Operations`: allow `?versioning` (`GET`, `PUT`) on a bucket and `versionId` on object `GET`, `HEAD`,
       `DELETE`, `?tagging` (`GET`, `PUT`, `DELETE`), and in `x-amz-copy-source`; update `IsSupported` and its docs.
-- [ ] V6.2 `GetBucketVersioning` returns the state (empty configuration when unversioned); `PutBucketVersioning`
+- [x] V6.2 `GetBucketVersioning` returns the state (empty configuration when unversioned); `PutBucketVersioning`
       accepts `Enabled` and `Suspended`, refuses a return to unversioned and `MfaDelete` (`501 NotImplemented`).
-- [ ] V6.3 `x-amz-version-id` on `PutObject`, `CopyObject` (and `x-amz-copy-source-version-id`),
+- [x] V6.3 `x-amz-version-id` on `PutObject`, `CopyObject` (and `x-amz-copy-source-version-id`),
       `CompleteMultipartUpload`, `GetObject`, `HeadObject`, `DeleteObject`, and in `DeleteObjects` results
       (`VersionId`, `DeleteMarker`, `DeleteMarkerVersionId`).
-- [ ] V6.4 `GetObject`/`HeadObject` with `versionId`, marker answers (`405`, `404` with `x-amz-delete-marker`),
+- [x] V6.4 `GetObject`/`HeadObject` with `versionId`, marker answers (`405`, `404` with `x-amz-delete-marker`),
       `NoSuchVersion`.
-- [ ] V6.5 `DeleteObject` and `DeleteObjects` with and without version IDs per the model.
-- [ ] V6.6 `CopyObject` and `UploadPartCopy` from a source version.
-- [ ] V6.7 Object tagging by version.
-- [ ] V6.8 `ListObjects`/`ListObjectsV2` exclude keys whose latest version is a marker.
+- [x] V6.5 `DeleteObject` and `DeleteObjects` with and without version IDs per the model.
+- [x] V6.6 `CopyObject` and `UploadPartCopy` from a source version.
+- [x] V6.7 Object tagging by version.
+- [x] V6.8 `ListObjects`/`ListObjectsV2` exclude keys whose latest version is a marker.
 
 Acceptance criteria: the AWS CLI's `s3api` version commands, AWSSDK.S3, and boto3 behave as against Amazon S3 for every
 case in V17's S3 suite.
 
 Log:
 
+- V6 (with V7, V8) done on branch worktree-agent-a5645fb7aeacda3c5. `S3Operations` allows `versionId` on GetObject,
+  HeadObject, DeleteObject, and the three object tagging operations (`TakesVersionId`), and in copy sources; any
+  other object operation with `versionId` stays `501`. Operation names match V13's scope map: GetBucketVersioning,
+  PutBucketVersioning, ListObjectVersions, GetBucketLifecycleConfiguration, PutBucketLifecycleConfiguration,
+  DeleteBucketLifecycle. WardenS3Suite expectations updated to the new allowlist.
+- Read-service methods added: `ObjectReadService.EnumerateVersionsAsync(containerName, query)` (wraps
+  `IExtentMethods.EnumerateVersionsAsync`) and `ObjectReadService.ReadLatestDeleteMarkerAsync(containerName, key)`
+  (the latest version when it is a marker, else null; null for an unversioned container), used for the `404` marker
+  headers. `MultipartUploadService.UploadPartCopyAsync` gained an overload with `sourceVersionId`.
+- `PutBucketVersioning` and the lifecycle operations are handled in the authenticated-request handler
+  (`S3ProtocolHandler.Versioning.cs`), since S3Server 8.1.2 has no lifecycle callbacks and its own versioning parse
+  answers `MalformedXML` where Amazon S3 answers `IllegalVersioningConfigurationException` or `501`.
+  `S3ErrorMapper` maps `InvalidVersioningTransitionException` to
+  `IllegalVersioningConfigurationException` and `NotSupportedException` to `NotImplemented`.
+- `x-amz-version-id` rule: always sent for a version other than `null`; for the `null` version only when the
+  request named `versionId=null` or a delete created a `null` marker. This keeps an unversioned bucket's replies as
+  before and avoids a container read per request. `CompleteMultipartUpload` reads metadata back for the version ID
+  (matched by extent ID) rather than changing `CompleteMultipartUploadResponse`.
+- Limitations: `PutObjectTagging`/`DeleteObjectTagging` of a noncurrent version is `501` (the write service updates
+  the current version only); the engine's `UpdateMetadataAsync` must keep the current version's `VersionId`.
+- Tests: `S3VersioningSuite` (13 cases, durable and memory), S3Protocol/S3Multipart/S3SubresourceCases updates,
+  T-EXT-59 to T-EXT-61, versioning sections in `tests/AwsCliTest.*` and `tests/MinioClientTest.*`. Before the engine
+  merge, configuration, lifecycle, unversioned `null`-version, and unversioned `ListObjectVersions` cases pass; the
+  seven cases on versioned buckets, T-EXT-59, and T-EXT-61 fail until V1 to V3 land (nothing is skipped).
+
 ### V7. S3: `ListObjectVersions`
 
-Status: Not started · Depends on: V0
+Status: Done · Depends on: V0
 
-- [ ] V7.1 `GET /{bucket}?versions` with `prefix`, `delimiter`, `key-marker`, `version-id-marker`, `max-keys` (at most
+- [x] V7.1 `GET /{bucket}?versions` with `prefix`, `delimiter`, `key-marker`, `version-id-marker`, `max-keys` (at most
       1000), `encoding-type=url`; `Version` and `DeleteMarker` elements interleaved in Amazon S3's order, `IsLatest`,
       `CommonPrefixes`, `NextKeyMarker`, `NextVersionIdMarker`.
-- [ ] V7.2 Unversioned containers list current objects as version `null` (as `S3_IMPROVEMENTS_PLAN.md` S16.5 planned).
-- [ ] V7.3 Keys S3 cannot carry are omitted as in `ListObjects`.
+- [x] V7.2 Unversioned containers list current objects as version `null` (as `S3_IMPROVEMENTS_PLAN.md` S16.5 planned).
+- [x] V7.3 Keys S3 cannot carry are omitted as in `ListObjects`.
 
 Acceptance criteria: `aws s3api list-object-versions` pages through 5,000 versions with a delimiter, matching a
 reference listing.
 
 Log:
 
+- Done with V6. Unlistable keys and common prefixes are filtered with `S3KeyRules.IsListable`; `version-id-marker`
+  without `key-marker` is `400 InvalidArgument`; `max-keys` is clamped to 1000 and `0` lists nothing. S3Server applies
+  `encoding-type=url` (it encodes a space as `+`).
+
 ### V8. S3: lifecycle configuration subset
 
-Status: Not started · Depends on: V4 · Decision: D4
+Status: Done · Depends on: V4 · Decision: D4
 
-- [ ] V8.1 `GetBucketLifecycleConfiguration` renders the container's retention settings and multipart expiry as rules;
+- [x] V8.1 `GetBucketLifecycleConfiguration` renders the container's retention settings and multipart expiry as rules;
       `NoSuchLifecycleConfiguration` when none is set.
-- [ ] V8.2 `PutBucketLifecycleConfiguration` accepts rules made only of `NoncurrentVersionExpiration`,
+- [x] V8.2 `PutBucketLifecycleConfiguration` accepts rules made only of `NoncurrentVersionExpiration`,
       `Expiration/ExpiredObjectDeleteMarker`, and `AbortIncompleteMultipartUpload`, with an empty filter (whole bucket)
       and `Status: Enabled`; maps them onto the container settings. Anything else (prefix or tag filters, transitions,
       `Expiration` by days or date) is `501 NotImplemented` naming the element.
-- [ ] V8.3 `DeleteBucketLifecycle` clears them.
-- [ ] V8.4 `S3Operations` allows `?lifecycle` (`GET`, `PUT`, `DELETE`).
+- [x] V8.3 `DeleteBucketLifecycle` clears them.
+- [x] V8.4 `S3Operations` allows `?lifecycle` (`GET`, `PUT`, `DELETE`).
 
 Acceptance criteria: a lifecycle configuration written by the AWS CLI reads back identically and changes the retention
 the REST API reports.
 
 Log:
+
+- Done with V6. PUT maps onto `ContainerService.SetRetentionAsync` and `SetMultipartExpiryAsync`; a configuration
+  replaces the previous one (what it leaves out is cleared). Rule IDs are not stored: GET renders one rule,
+  `pepperx-lifecycle`. Each action may appear in one rule only. `Status` `Disabled` and every filter other than an
+  empty one are `501` naming the element. `Content-MD5` is not required.
 
 ### V9. REST API and OpenAPI
 

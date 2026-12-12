@@ -259,6 +259,97 @@ call "%PXLIB%" :eq "Bucket is empty"
 !AWSJ! s3api delete-bucket --bucket %BUCKET% >nul 2>&1
 call "%PXLIB%" :ok "DeleteBucket" !errorlevel!
 
+:: --- versioning and the lifecycle subset -------------------------------------
+set "VBUCKET=awsver%RANDOM%%RANDOM%"
+!AWSJ! s3api create-bucket --bucket %VBUCKET% >nul 2>&1
+call "%PXLIB%" :ok "CreateBucket (versioning)" !errorlevel!
+set "C=!AWST! s3api get-bucket-versioning --bucket %VBUCKET% --query Status 2>&1"
+call "%PXLIB%" :cap
+set "EXP=None"
+call "%PXLIB%" :eq "GetBucketVersioning before enabling has no status"
+!AWSJ! s3api put-bucket-versioning --bucket %VBUCKET% --versioning-configuration Status=Enabled >nul 2>&1
+call "%PXLIB%" :ok "PutBucketVersioning (Enabled)" !errorlevel!
+set "C=!AWST! s3api get-bucket-versioning --bucket %VBUCKET% --query Status 2>&1"
+call "%PXLIB%" :cap
+set "EXP=Enabled"
+call "%PXLIB%" :eq "GetBucketVersioning is Enabled"
+
+> v1.txt echo version one
+> v2.txt echo version two
+set "C=!AWST! s3api put-object --bucket %VBUCKET% --key doc.txt --body v1.txt --query VersionId 2>nul"
+call "%PXLIB%" :cap
+set "V1=!OUT!"
+set "C=!AWST! s3api put-object --bucket %VBUCKET% --key doc.txt --body v2.txt --query VersionId 2>nul"
+call "%PXLIB%" :cap
+set "V2=!OUT!"
+set "TWO=yes"
+if not defined V1 set "TWO=no"
+if "!V1!"=="None" set "TWO=no"
+if "!V1!"=="null" set "TWO=no"
+if "!V1!"=="!V2!" set "TWO=no"
+if "!TWO!"=="yes" ( call "%PXLIB%" :pass "PutObject twice makes two versions" ) else ( call "%PXLIB%" :fail "PutObject twice makes two versions" "got '!V1!' and '!V2!'" )
+set "C=!AWST! s3api list-object-versions --bucket %VBUCKET% --query "join(' ', Versions[].VersionId)" 2>&1"
+call "%PXLIB%" :cap
+set "EXP=!V2! !V1!"
+call "%PXLIB%" :eq "ListObjectVersions lists both, newest first"
+
+del v1.out 2>nul
+!AWSJ! s3api get-object --bucket %VBUCKET% --key doc.txt --version-id "!V1!" v1.out >nul 2>&1
+call "%PXLIB%" :ok "GetObject --version-id" !errorlevel!
+fc /b v1.txt v1.out >nul 2>&1
+call "%PXLIB%" :ok "GetObject --version-id returns the first version" !errorlevel!
+
+set "C=!AWST! s3api delete-object --bucket %VBUCKET% --key doc.txt --query VersionId 2>nul"
+call "%PXLIB%" :cap
+set "MARKER=!OUT!"
+set "C=!AWST! s3api list-object-versions --bucket %VBUCKET% --query "DeleteMarkers[0].VersionId" 2>&1"
+call "%PXLIB%" :cap
+set "EXP=!MARKER!"
+call "%PXLIB%" :eq "DeleteObject leaves a delete marker"
+!AWSJ! s3api head-object --bucket %VBUCKET% --key doc.txt >nul 2>&1
+if errorlevel 1 ( call "%PXLIB%" :pass "HeadObject of a deleted key fails" ) else ( call "%PXLIB%" :fail "HeadObject of a deleted key fails" "the object is still there" )
+set "C=!AWST! s3api list-objects-v2 --bucket %VBUCKET% --query "Contents[].Key" 2>&1"
+call "%PXLIB%" :cap
+set "EXP=None"
+call "%PXLIB%" :eq "ListObjectsV2 leaves the deleted key out"
+
+!AWSJ! s3api delete-object --bucket %VBUCKET% --key doc.txt --version-id "!MARKER!" >nul 2>&1
+call "%PXLIB%" :ok "Undelete (delete the marker by its version ID)" !errorlevel!
+set "C=!PX_CMD_AWS! --endpoint-url !EP! --no-cli-pager s3 cp s3://%VBUCKET%/doc.txt - 2>&1"
+call "%PXLIB%" :cap
+set "EXP=version two"
+call "%PXLIB%" :eq "The undeleted key is the second version"
+!AWSJ! s3api delete-object --bucket %VBUCKET% --key doc.txt --version-id "!V2!" >nul 2>&1
+call "%PXLIB%" :ok "Permanent delete of a version" !errorlevel!
+set "C=!PX_CMD_AWS! --endpoint-url !EP! --no-cli-pager s3 cp s3://%VBUCKET%/doc.txt - 2>&1"
+call "%PXLIB%" :cap
+set "EXP=version one"
+call "%PXLIB%" :eq "The first version is current again"
+
+> lifecycle.json echo {"Rules":[{"ID":"retention","Filter":{},"Status":"Enabled","NoncurrentVersionExpiration":{"NoncurrentDays":30,"NewerNoncurrentVersions":3},"Expiration":{"ExpiredObjectDeleteMarker":true},"AbortIncompleteMultipartUpload":{"DaysAfterInitiation":7}}]}
+!AWSJ! s3api put-bucket-lifecycle-configuration --bucket %VBUCKET% --lifecycle-configuration file://lifecycle.json >nul 2>&1
+call "%PXLIB%" :ok "PutBucketLifecycleConfiguration" !errorlevel!
+set "C=!AWST! s3api get-bucket-lifecycle-configuration --bucket %VBUCKET% --query "join(' ', [to_string(Rules[0].NoncurrentVersionExpiration.NoncurrentDays),to_string(Rules[0].NoncurrentVersionExpiration.NewerNoncurrentVersions),to_string(Rules[0].Expiration.ExpiredObjectDeleteMarker),to_string(Rules[0].AbortIncompleteMultipartUpload.DaysAfterInitiation)])" 2>&1"
+call "%PXLIB%" :cap
+set "EXP=30 3 true 7"
+call "%PXLIB%" :eq "GetBucketLifecycleConfiguration"
+!AWSJ! s3api delete-bucket-lifecycle --bucket %VBUCKET% >nul 2>&1
+call "%PXLIB%" :ok "DeleteBucketLifecycle" !errorlevel!
+!AWSJ! s3api get-bucket-lifecycle-configuration --bucket %VBUCKET% > nolifecycle.txt 2>&1
+set "HAYFILE=nolifecycle.txt"
+set "EXP=NoSuchLifecycleConfiguration"
+call "%PXLIB%" :has "GetBucketLifecycleConfiguration after delete"
+
+:: A versioned bucket is empty only when every version and marker is gone.
+!AWST! s3api list-object-versions --bucket %VBUCKET% --query "[Versions[].VersionId, DeleteMarkers[].VersionId][]" > vids.txt 2>nul
+for /f "usebackq tokens=*" %%L in ("vids.txt") do (
+    for %%V in (%%L) do (
+        if not "%%V"=="None" !AWSJ! s3api delete-object --bucket %VBUCKET% --key doc.txt --version-id "%%V" >nul 2>&1
+    )
+)
+!AWSJ! s3api delete-bucket --bucket %VBUCKET% >nul 2>&1
+call "%PXLIB%" :ok "DeleteBucket (versioning)" !errorlevel!
+
 call "%PXLIB%" :summary
 exit /b !errorlevel!
 

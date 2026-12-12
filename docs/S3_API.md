@@ -23,6 +23,7 @@ Default port: **8001**. The S3 surface works the same in Durable and Memory mode
 - [Supported operations](#supported-operations)
 - [Structured values](#structured-values)
 - [Object expiry](#object-expiry)
+- [Versioning](#versioning)
 - [What is not implemented](#what-is-not-implemented)
 - [Errors](#errors)
 - [Through Warden](#through-warden)
@@ -225,6 +226,9 @@ await client.PutBucketAsync("telemetry");
 | `GetBucketLocation` | Returns the configured `S3.Region` |
 | `DeleteBucket` | Fails if the bucket is not empty, matching S3 |
 | `GetBucketTagging` / `PutBucketTagging` / `DeleteBucketTagging` | Container tags. `GetBucketTagging` on a bucket without tags fails with `404 NoSuchTagSet`, as in Amazon S3 |
+| `GetBucketVersioning` / `PutBucketVersioning` | `Enabled` and `Suspended`; see [Versioning](#versioning) |
+| `ListObjectVersions` | Every version and delete marker; see [Listing versions](#listing-versions) |
+| `GetBucketLifecycleConfiguration` / `PutBucketLifecycleConfiguration` / `DeleteBucketLifecycle` | The version retention and multipart expiry subset; see [Lifecycle configuration](#lifecycle-configuration) |
 
 ### Objects
 
@@ -232,11 +236,11 @@ await client.PutBucketAsync("telemetry");
 |---|---|
 | `PutObject` | Streams the body; supports AWS chunked/streaming signatures; replies with the `ETag`. With the envelope content type, writes a [structured value](#structured-values) |
 | `CopyObject` | Server-side copy within or across buckets; see [CopyObject](#copyobject) |
-| `GetObject` | Supports `Range`. A structured value returns its JSON envelope |
-| `HeadObject` | Metadata without the payload (length, `ETag`, `Content-Type`, expiry) |
-| `DeleteObject` | Any type |
-| `DeleteObjects` | Batch delete |
-| `GetObjectTagging` / `PutObjectTagging` / `DeleteObjectTagging` | Object tags |
+| `GetObject` | Supports `Range` and `versionId`. A structured value returns its JSON envelope |
+| `HeadObject` | Metadata without the payload (length, `ETag`, `Content-Type`, expiry); supports `versionId` |
+| `DeleteObject` | Any type. In a versioned bucket, adds a delete marker, or with `versionId` removes that version |
+| `DeleteObjects` | Batch delete, with or without a `VersionId` per entry |
+| `GetObjectTagging` / `PutObjectTagging` / `DeleteObjectTagging` | Object tags; support `versionId` |
 
 `PutObject` accepts the AWS streaming-signature body format (`STREAMING-AWS4-HMAC-SHA256-PAYLOAD`),
 which the SDKs use by default for uploads. The chunk framing is decoded before the payload is stored,
@@ -280,7 +284,10 @@ reports).
 - **Conditions.** `x-amz-copy-source-if-match`, `-if-none-match`, `-if-modified-since`, and
   `-if-unmodified-since` follow the same Amazon S3 rules as [UploadPartCopy](#multipart-upload)
   (`412 PreconditionFailed`); the ETag compared is the one `HeadObject` reports for the source.
-- **Versions.** PepperX keeps no versions, so a `versionId` in the copy source is accepted only as `null`.
+- **Versions.** `x-amz-copy-source: {bucket}/{key}?versionId={id}` copies that version, and the reply carries
+  `x-amz-copy-source-version-id`. Copying an older version onto its own key restores it as a new current version
+  (no `REPLACE` needed when a version is named). An unknown version is `404 NoSuchVersion`; a delete marker cannot
+  be copied (`400 InvalidRequest`). In a versioned destination bucket the reply carries the new `x-amz-version-id`.
 - The destination must be an existing bucket (`NoSuchBucket`), and its key is checked as for any write
   (`Storage.MaxKeyBytes`). A refused copy writes nothing.
 
@@ -332,7 +339,8 @@ Semantics:
   The `x-amz-copy-source-if-match`, `-if-none-match`, `-if-modified-since`, and `-if-unmodified-since`
   conditions follow Amazon S3: a passing `if-match` overrides a failing `if-unmodified-since`, and a
   passing `if-none-match` overrides a failing `if-modified-since`; a failure replies `PreconditionFailed`.
-  PepperX keeps no versions, so a `versionId` in the copy source is accepted only as `null`. The source
+  A `versionId` in the copy source copies from that version (`404 NoSuchVersion` when unknown,
+  `400 InvalidRequest` for a delete marker), and the reply carries `x-amz-copy-source-version-id`. The source
   must hold a string (bytes); a structured value is refused with `InvalidArgument`. The copied part's
   ETag is its MD5, exactly as if its bytes had been uploaded with `UploadPart`.
 - **Multi-node.** In Durable mode parts and their metadata are shared cluster-wide, so a client may
@@ -446,7 +454,8 @@ taken from the stored record. `HeadObject` reports the JSON body's length and ET
 ## Object expiry
 
 S3 has no per-object expiry of its own (lifecycle rules are bucket-wide and run on a daily schedule),
-and PepperX does not fake one with lifecycle rules. It uses user metadata, which every S3 client
+and PepperX does not fake one with lifecycle rules (it accepts only the
+[version retention subset](#lifecycle-configuration)). It uses user metadata, which every S3 client
 can send and read without anything PepperX-specific:
 
 | User metadata (request header) | Value | Meaning |
@@ -488,18 +497,111 @@ default, use `PUT /v1.0/containers/{bucket}/default-ttl`. See [`REST_API.md`](RE
 
 ---
 
+## Versioning
+
+A bucket starts unversioned. `PutBucketVersioning` with `Enabled` makes every write a new version with its own
+version ID and every delete without a version ID a delete marker; `Suspended` stops making new versions (a write
+replaces the `null` version) and keeps the ones there are. As in Amazon S3, a bucket never returns to unversioned:
+a configuration without `Enabled` or `Suspended` as its `Status` is `400 IllegalVersioningConfigurationException`.
+`MfaDelete` is not implemented: `MfaDelete` `Enabled`, or an `x-amz-mfa` header, is `501 NotImplemented`
+(`Disabled` is accepted, since it is already so). `GetBucketVersioning` returns an empty `VersioningConfiguration`
+for a bucket that was never versioned. The same state is the container's `VersioningState` over REST.
+
+```bash
+aws --endpoint-url http://127.0.0.1:8001 s3api put-bucket-versioning --bucket docs \
+  --versioning-configuration Status=Enabled
+aws --endpoint-url http://127.0.0.1:8001 s3api put-object --bucket docs --key a.txt --body a.txt
+# { "ETag": "\"...\"", "VersionId": "..." }
+aws --endpoint-url http://127.0.0.1:8001 s3api list-object-versions --bucket docs
+aws --endpoint-url http://127.0.0.1:8001 s3api get-object --bucket docs --key a.txt --version-id <VersionId> out.txt
+```
+
+**Version IDs on object operations.** `GetObject`, `HeadObject`, `DeleteObject`, and the three object tagging
+operations take `versionId`; `CopyObject` and `UploadPartCopy` take it in `x-amz-copy-source`. Any version ID PepperX
+does not have is `404 NoSuchVersion`; an empty one is `400 InvalidArgument`. `versionId=null` names the `null` version:
+the object written while the bucket was unversioned or suspended, which in a never-versioned bucket is simply the
+current object. Other operations (`PutObject`, the multipart operations) take no `versionId` and refuse one with
+`501 NotImplemented` ([how](#how-a-node-answers-them)).
+
+**`x-amz-version-id`.** `PutObject`, `CopyObject`, `CompleteMultipartUpload`, `GetObject`, `HeadObject`, and
+`DeleteObject` reply with the version they wrote, read, or deleted. A version ID other than `null` is always sent.
+The `null` version's ID is sent when the request named `versionId=null`, and when a delete created a `null` delete
+marker; otherwise it is left out, so a never-versioned bucket's replies look exactly as before. `CopyObject` and
+`UploadPartCopy` also send `x-amz-copy-source-version-id` when the source is a named version.
+
+**Delete markers.**
+
+- `DeleteObject` without a version ID in a versioned bucket adds a delete marker and replies
+  `x-amz-delete-marker: true` with the marker's version ID. The key then reads as missing: `GetObject` and
+  `HeadObject` answer `404 NoSuchKey` with `x-amz-delete-marker: true` and the marker's `x-amz-version-id`, and
+  `ListObjects` and `ListObjectsV2` leave the key out.
+- `GetObject` or `HeadObject` with a marker's version ID answers `405 MethodNotAllowed` with
+  `x-amz-delete-marker: true`, the marker's `x-amz-version-id`, and its `Last-Modified`. The tagging operations
+  answer the same.
+- `DeleteObject` with a version ID removes that version permanently; removing the latest one makes the next newest
+  current. Removing a delete marker this way undeletes the key, and the reply carries `x-amz-delete-marker: true`.
+- `DeleteObjects` takes a `VersionId` per entry with the same meaning. Each `Deleted` result names its `VersionId`,
+  and `DeleteMarker` with `DeleteMarkerVersionId` when the entry created or removed a marker.
+
+**Tagging.** `GetObjectTagging` reads any version's tags. `PutObjectTagging` and `DeleteObjectTagging` change the
+current version's tags, by key or by its version ID; naming a noncurrent version is `501 NotImplemented`.
+
+Removing versions through Warden needs its own permission; see
+[`WARDEN.md`](WARDEN.md#object-versions).
+
+### Listing versions
+
+`GET /{bucket}?versions` (`ListObjectVersions`) lists every version and delete marker: by key, and newest first within
+a key, as `Version` and `DeleteMarker` elements with `Key`, `VersionId`, `IsLatest`, `LastModified`, and `Owner`
+(versions add `ETag`, `Size`, and `StorageClass`). It takes `prefix`, `delimiter` (with `CommonPrefixes`),
+`key-marker`, `version-id-marker` (which needs `key-marker`; `400 InvalidArgument` otherwise), `max-keys` (at most
+1000), and `encoding-type=url`. A truncated page sets `NextKeyMarker` and `NextVersionIdMarker` for the next request.
+An unversioned bucket lists its objects as version `null`. Keys S3 [cannot carry](#keys-s3-cannot-address) are left
+out, as in `ListObjects`.
+
+### Lifecycle configuration
+
+PepperX accepts the part of S3 lifecycle configuration it can carry out: version retention and incomplete multipart
+uploads, for the whole bucket. `PutBucketLifecycleConfiguration` maps its rules onto the container's settings, which
+REST reports and changes too:
+
+| Lifecycle element | Container setting |
+|---|---|
+| `NoncurrentVersionExpiration/NoncurrentDays` (1 to 36500) | `NoncurrentVersionExpirationDays` |
+| `NoncurrentVersionExpiration/NewerNoncurrentVersions` (1 to 100) | `NewerNoncurrentVersions` |
+| `Expiration/ExpiredObjectDeleteMarker` | `ExpiredObjectDeleteMarkerCleanup` |
+| `AbortIncompleteMultipartUpload/DaysAfterInitiation` (1 to 365) | `MultipartUploadExpiryDays` |
+
+- Every rule must apply to the whole bucket (an empty `Filter`, an empty `Filter/Prefix`, or the legacy empty
+  `Prefix`) and have `Status` `Enabled`. Each action may appear in one rule only; a rule needs at least one.
+- Anything else is `501 NotImplemented` naming the element: a prefix, tag, size, or `And` filter, `Status`
+  `Disabled`, `Transition`, `NoncurrentVersionTransition`, `Expiration` by `Days` or `Date`, and so on. A value out of
+  range is `400 InvalidArgument`; a body that does not parse is `400 MalformedXML`. A refused configuration changes
+  nothing.
+- A configuration replaces the previous one: a setting it leaves out is cleared. `Content-MD5` is not required.
+- `GetBucketLifecycleConfiguration` renders the settings as one rule with the ID `pepperx-lifecycle` (rule IDs are
+  not kept), or answers `404 NoSuchLifecycleConfiguration` when none is set. `DeleteBucketLifecycle` clears them.
+
+```bash
+aws --endpoint-url http://127.0.0.1:8001 s3api put-bucket-lifecycle-configuration --bucket docs \
+  --lifecycle-configuration '{"Rules":[{"ID":"retention","Filter":{},"Status":"Enabled",
+    "NoncurrentVersionExpiration":{"NoncurrentDays":30,"NewerNoncurrentVersions":3},
+    "Expiration":{"ExpiredObjectDeleteMarker":true}}]}'
+```
+
+---
+
 ## What is not implemented
 
 PepperX does not model:
 
-- **Versioning.** Every string write creates a new immutable extent, but only the current one is
-  addressable by key. There is no version ID to expose.
+- **MFA delete.** Versioning is supported ([Versioning](#versioning)), but `MfaDelete` is not.
 - **ACLs and bucket policies.** There is no authentication to attach permissions to. An ACL that
   cannot be enforced is worse than an absent one.
 - **Object lock, retention, and legal hold.** No compliance mode. (PepperX backups are a REST
   feature; see [`BACKUPS.md`](BACKUPS.md).)
-- **Lifecycle rules, replication, inventory, analytics** (per-object expiry is available through
-  [user metadata](#object-expiry) instead)
+- **Lifecycle rules beyond the [retention subset](#lifecycle-configuration), replication, inventory, analytics**
+  (per-object expiry is available through [user metadata](#object-expiry) instead)
 - **Server-side encryption.** Encrypt the volume underneath.
 - **Website hosting, CORS configuration, request payment, logging, notifications**
 - **S3 Select**
@@ -513,7 +615,7 @@ that PepperX does not, rather than a list of things PepperX cannot do.
 
 A node and Warden decide from the same allowlist of the subresources PepperX implements, per method and level
 (`PepperX.Core.S3.S3Operations`). Any other subresource, that is any query parameter that selects an S3 operation
-(`?cors`, `?policy`, `?lifecycle`, `?acl`, and the rest of the table below), gets `501 Not Implemented` with this
+(`?cors`, `?policy`, `?acl`, and the rest of the table below), gets `501 Not Implemented` with this
 body, and nothing runs: the request never falls back to the plain operation for its method and path. The
 `RequestId` and `HostId` vary:
 
@@ -526,8 +628,9 @@ The allowlist:
 | Level | Method | Subresources that select an operation |
 |---|---|---|
 | Service (`/`) | `GET` | None (`ListBuckets`) |
-| Bucket | `GET` | `?location`, `?tagging`, `?uploads`; none for `ListObjects`, and `list-type=2` for `ListObjectsV2` |
-| Bucket | `PUT`, `DELETE` | `?tagging`; none for `CreateBucket` and `DeleteBucket` |
+| Bucket | `GET` | `?location`, `?tagging`, `?uploads`, `?versioning`, `?versions`, `?lifecycle`; none for `ListObjects`, and `list-type=2` for `ListObjectsV2` |
+| Bucket | `PUT` | `?tagging`, `?versioning`, `?lifecycle`; none for `CreateBucket` |
+| Bucket | `DELETE` | `?tagging`, `?lifecycle`; none for `DeleteBucket` |
 | Bucket | `POST` | `?delete` (`DeleteObjects`) |
 | Bucket | `HEAD` | None (`HeadBucket`) |
 | Object | `GET` | `?tagging`, `?uploadId` (`ListParts`); none for `GetObject` |
@@ -541,8 +644,7 @@ Everything else is refused, for example:
 | Subresource | Requests |
 |---|---|
 | `?acl` | Bucket and object ACLs (`GetBucketAcl`, `PutObjectAcl`, and the rest) |
-| `?cors`, `?policy`, `?lifecycle`, `?encryption`, `?replication`, `?object-lock` | Their `Get`, `Put`, and `Delete` operations: `DELETE /{bucket}?cors` does not delete an empty bucket, and `PUT /{bucket}?cors` does not create one |
-| `?versioning`, `?versions` | `GetBucketVersioning`, `PutBucketVersioning`, `ListObjectVersions` |
+| `?cors`, `?policy`, `?encryption`, `?replication`, `?object-lock` | Their `Get`, `Put`, and `Delete` operations: `DELETE /{bucket}?cors` does not delete an empty bucket, and `PUT /{bucket}?cors` does not create one |
 | `?website`, `?logging`, `?notification`, `?requestPayment`, `?publicAccessBlock`, `?ownershipControls`, `?accelerate`, `?analytics`, `?inventory`, `?metrics`, `?intelligent-tiering` | The bucket configuration operations |
 | `?retention`, `?legal-hold` | `GetObjectRetention`, `PutObjectRetention`, `GetObjectLegalHold`, `PutObjectLegalHold` |
 | `?select`, `?restore`, `?torrent`, `?attributes` | `SelectObjectContent`, `RestoreObject`, `GetObjectTorrent`, `GetObjectAttributes` |
@@ -553,13 +655,10 @@ refusal (`?CORS` is refused), while only the exact spelling selects a supported 
 no operation (`prefix`, `max-keys`, `x-id`, `response-content-type`, the presigned `X-Amz-*` parameters) are not
 affected.
 
-**`versionId`.** PepperX keeps no versions. On an object request, `versionId=null` names the current object, as it
-does in an Amazon S3 bucket that never had versioning: `GetObject`, `HeadObject`, and `DeleteObject` with it act on
-the current object. Any other `versionId` (an empty one included) names a version PepperX does not have and gets
-`501 NotImplemented`, so a `DeleteObject` of a specific version never deletes the current object. In a
-`DeleteObjects` body, an entry with a `VersionId` other than `null` is reported in the result's errors with the code
-`NotImplemented` and deletes nothing; the other entries are deleted as usual. The copy source of `CopyObject` and
-`UploadPartCopy` accepts only `versionId=null` too (`400 InvalidArgument` otherwise).
+**`versionId`.** `GetObject`, `HeadObject`, `DeleteObject`, and the object tagging operations take `versionId`, and
+`CopyObject` and `UploadPartCopy` take it in `x-amz-copy-source` ([Versioning](#versioning)). On any other object
+request (`PutObject`, the multipart operations) a `versionId` is refused with `501 NotImplemented`, so it is never
+ignored.
 
 The multipart operations also answer `501` when `S3.MultipartEnabled` is `false`. Through Warden the same requests
 get the same `501`, after authentication, and are never forwarded ([Through Warden](#through-warden)).
@@ -591,15 +690,25 @@ Errors are returned as S3 XML with the conventional codes, so S3 clients handle 
 | `UploadPartCopy` source missing | `NoSuchKey` | 404 |
 | `UploadPartCopy` range outside the source object | `InvalidRange` | 416 |
 | `UploadPartCopy` copy-source condition failed | `PreconditionFailed` | 412 |
-| `UploadPartCopy` source `versionId` other than `null`, or a structured-value source | `InvalidArgument` | 400 |
+| `UploadPartCopy` from a structured-value source | `InvalidArgument` | 400 |
 | `CopyObject` source missing | `NoSuchKey` | 404 |
 | `CopyObject` copy-source condition failed | `PreconditionFailed` | 412 |
 | `CopyObject` onto itself without `x-amz-metadata-directive: REPLACE` | `InvalidRequest` | 400 |
 | `GetBucketTagging` on a bucket without tags | `NoSuchTagSet` | 404 |
 | `ListObjectsV2` with a malformed `continuation-token` | `InvalidArgument` | 400 |
-| `CopyObject` source `versionId` other than `null` | `InvalidArgument` | 400 |
+| A `versionId` (on an object or in a copy source) that names no version | `NoSuchVersion` | 404 |
+| An empty `versionId` | `InvalidArgument` | 400 |
+| `GetObject`, `HeadObject`, or object tagging with a delete marker's version ID | `MethodNotAllowed` | 405 |
+| `CopyObject` or `UploadPartCopy` from a delete marker's version ID | `InvalidRequest` | 400 |
+| `PutObjectTagging` or `DeleteObjectTagging` of a noncurrent version | `NotImplemented` | 501 |
+| `PutBucketVersioning` back to unversioned, or without `Enabled` or `Suspended` | `IllegalVersioningConfigurationException` | 400 |
+| `PutBucketVersioning` with `MfaDelete` `Enabled` or `x-amz-mfa` | `NotImplemented` | 501 |
+| `ListObjectVersions` with `version-id-marker` but no `key-marker` | `InvalidArgument` | 400 |
+| `GetBucketLifecycleConfiguration` with none set | `NoSuchLifecycleConfiguration` | 404 |
+| A lifecycle rule outside the [subset](#lifecycle-configuration) (filter, transition, `Expiration` by days or date, `Disabled`) | `NotImplemented` | 501 |
+| A versioning or lifecycle configuration that does not parse | `MalformedXML` | 400 |
 | `CopyObject` of a type RESP `COPY` refuses, or new tags for a structured copy | `NotImplemented` | 501 |
-| A subresource PepperX does not implement, or a `versionId` other than `null` ([list](#how-a-node-answers-them)) | `NotImplemented` | 501 |
+| A subresource PepperX does not implement, or a `versionId` on an operation that takes none ([list](#how-a-node-answers-them)) | `NotImplemented` | 501 |
 | A method and path that match no S3 operation | `InvalidRequest` | 400 |
 
 `SlowDown` is what S3 clients already treat as retryable back-pressure: the AWS SDKs retry it with
@@ -685,7 +794,7 @@ answer the same requests with `501 NotImplemented`:
 | Malformed or too long presigned parameters | `AuthorizationQueryParametersError` | 400 |
 | Signing time more than 15 minutes off | `RequestTimeTooSkewed` | 403 |
 | Expired presigned URL, an unsigned `x-amz-*` header, failed authentication, denied operation | `AccessDenied` | 403 |
-| An operation PepperX does not implement (a subresource such as `?acl`, `?versioning`, `?policy`, `?lifecycle`, or `?cors`; a `versionId` other than `null`; `ListObjects` with a `list-type` other than `2`; a method with no S3 operation): answered by Warden after authentication, audited, never forwarded | `NotImplemented` | 501 |
+| An operation PepperX does not implement (a subresource such as `?acl`, `?policy`, or `?cors`; a `versionId` on an operation that takes none; `ListObjects` with a `list-type` other than `2`; a method with no S3 operation): answered by Warden after authentication, audited, never forwarded | `NotImplemented` | 501 |
 | A `CopyObject` or `UploadPartCopy` whose `x-amz-copy-source` does not parse, or names an access point | `AccessDenied` | 403 |
 | Virtual-host style request to a tenant's `s3basedomain` | `InvalidRequest` | 400 |
 | `CreateBucket` with a name that breaks the bucket naming rules | `InvalidBucketName` | 400 |

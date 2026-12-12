@@ -69,6 +69,18 @@ released yet; `WARDEN_PLAN.md` tracks what is left.
   `versionId` on `pepperx_object_read`, `pepperx_object_read_metadata`, and `pepperx_object_delete`. An unversioned
   container behaves as before; every object is version `null`. See the "Versioning" sections of
   `docs/REST_API.md`, `docs/WEBSOCKETS_API.md`, and `docs/MCP_API.md`.
+- **S3 object versioning and the lifecycle subset.** `GetBucketVersioning` and `PutBucketVersioning` (`Enabled` and
+  `Suspended`; a return to unversioned is `IllegalVersioningConfigurationException`, `MfaDelete` is `501`).
+  `GetObject`, `HeadObject`, `DeleteObject`, and object tagging take `versionId`, and `CopyObject` and
+  `UploadPartCopy` copy from a source version; `PutObject`, `CopyObject`, `CompleteMultipartUpload`, `GetObject`,
+  `HeadObject`, and `DeleteObject` reply with `x-amz-version-id`. Deletes in a versioned bucket leave delete markers
+  (`404` or `405` with `x-amz-delete-marker`), `DeleteObjects` reports `VersionId`, `DeleteMarker`, and
+  `DeleteMarkerVersionId`, and `ListObjects` leaves out keys whose latest version is a marker. `ListObjectVersions`
+  takes `prefix`, `delimiter`, `key-marker`, `version-id-marker`, `max-keys`, and `encoding-type=url`.
+  `GetBucketLifecycleConfiguration`, `PutBucketLifecycleConfiguration`, and `DeleteBucketLifecycle` take whole-bucket rules made of `NoncurrentVersionExpiration`,
+  `Expiration/ExpiredObjectDeleteMarker`, and `AbortIncompleteMultipartUpload`, mapped onto the container's retention
+  settings and multipart expiry; any other rule element is `501` naming it. A `versionId` other than `null` used to be
+  `501`. See `docs/S3_API.md`.
 
 #### PepperX.Warden
 

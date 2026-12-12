@@ -15,8 +15,8 @@ namespace Test.Shared.Suites
 
     /// <summary>
     /// A node answers every S3 subresource PepperX does not implement with <c>501 NotImplemented</c> and changes
-    /// nothing, on every method and level, from the allowlist Warden shares (<see cref="S3Operations"/>); and a
-    /// <c>versionId</c> other than <c>null</c> on an object is refused the same way.
+    /// nothing, on every method and level, from the allowlist Warden shares (<see cref="S3Operations"/>); a
+    /// <c>versionId</c> is accepted on the operations that take one and refused the same way on the others.
     /// </summary>
     internal static class S3SubresourceCases
     {
@@ -46,8 +46,25 @@ namespace Test.Shared.Suites
                 Check.Equal("UploadPart", Match("PUT", S3RequestLevelEnum.Object, "partNumber=1&uploadId=u").Operation, "upload part");
                 Check.Equal("GetObject", Match("GET", S3RequestLevelEnum.Object, "versionId=null").Operation, "versionId=null is the current object");
                 Check.Equal("DeleteObject", Match("DELETE", S3RequestLevelEnum.Object, "versionId=null").Operation, "versionId=null delete");
-                Check.Equal("versionId", Match("GET", S3RequestLevelEnum.Object, "versionId=3HL4kqtJlcpXroDTDmJ").UnsupportedParameter, "a version ID is unsupported");
-                Check.Equal("versionId", Match("HEAD", S3RequestLevelEnum.Object, "versionId=").UnsupportedParameter, "an empty version ID is unsupported");
+                Check.Equal("GetObject", Match("GET", S3RequestLevelEnum.Object, "versionId=3HL4kqtJlcpXroDTDmJ").Operation, "GetObject takes a version ID");
+                Check.Equal("HeadObject", Match("HEAD", S3RequestLevelEnum.Object, "versionId=").Operation, "an empty version ID is the node's to refuse (400)");
+                Check.Equal("DeleteObject", Match("DELETE", S3RequestLevelEnum.Object, "versionId=3HL4kqtJlcpXroDTDmJ").Operation, "DeleteObject takes a version ID");
+                Check.Equal("GetObjectTagging", Match("GET", S3RequestLevelEnum.Object, "tagging&versionId=v").Operation, "GetObjectTagging takes a version ID");
+                Check.Equal("PutObjectTagging", Match("PUT", S3RequestLevelEnum.Object, "tagging&versionId=v").Operation, "PutObjectTagging takes a version ID");
+                Check.Equal("DeleteObjectTagging", Match("DELETE", S3RequestLevelEnum.Object, "tagging&VersionId=v").Operation, "DeleteObjectTagging takes a version ID");
+                Check.Equal("versionId", Match("PUT", S3RequestLevelEnum.Object, "versionId=v").UnsupportedParameter, "PutObject takes no version ID");
+                Check.Equal("versionId", Match("POST", S3RequestLevelEnum.Object, "uploads&versionId=v").UnsupportedParameter, "CreateMultipartUpload takes no version ID");
+                Check.Equal("versionId", Match("GET", S3RequestLevelEnum.Object, "uploadId=u&versionId=v").UnsupportedParameter, "ListParts takes no version ID");
+                Check.True(S3Operations.TakesVersionId("GetObject") && !S3Operations.TakesVersionId("PutObject") && !S3Operations.TakesVersionId(null), "TakesVersionId");
+                Check.Equal("GetBucketVersioning", Match("GET", S3RequestLevelEnum.Bucket, "versioning").Operation, "GetBucketVersioning");
+                Check.Equal("PutBucketVersioning", Match("PUT", S3RequestLevelEnum.Bucket, "versioning").Operation, "PutBucketVersioning");
+                Check.Equal("ListObjectVersions", Match("GET", S3RequestLevelEnum.Bucket, "versions&prefix=a&key-marker=k&version-id-marker=v").Operation, "ListObjectVersions");
+                Check.Equal("GetBucketLifecycleConfiguration", Match("GET", S3RequestLevelEnum.Bucket, "lifecycle").Operation, "GetBucketLifecycleConfiguration");
+                Check.Equal("PutBucketLifecycleConfiguration", Match("PUT", S3RequestLevelEnum.Bucket, "lifecycle").Operation, "PutBucketLifecycleConfiguration");
+                Check.Equal("DeleteBucketLifecycle", Match("DELETE", S3RequestLevelEnum.Bucket, "lifecycle").Operation, "DeleteBucketLifecycle");
+                Check.Equal("versions", Match("DELETE", S3RequestLevelEnum.Bucket, "versions").UnsupportedParameter, "DELETE ?versions is unsupported");
+                Check.Equal("versioning", Match("DELETE", S3RequestLevelEnum.Bucket, "versioning").UnsupportedParameter, "DELETE ?versioning is unsupported");
+                Check.Equal("lifecycle", Match("POST", S3RequestLevelEnum.Bucket, "lifecycle").UnsupportedParameter, "POST ?lifecycle is unsupported");
                 Check.Equal("cors", Match("DELETE", S3RequestLevelEnum.Bucket, "cors").UnsupportedParameter, "bucket cors delete");
                 Check.Equal("cors", Match("PUT", S3RequestLevelEnum.Bucket, "cors").UnsupportedParameter, "bucket cors put");
                 Check.Equal("retention", Match("DELETE", S3RequestLevelEnum.Object, "retention").UnsupportedParameter, "object retention delete");
@@ -131,7 +148,7 @@ namespace Test.Shared.Suites
                 }
             }));
 
-            cases.Add(new TestCaseDescriptor("S3Protocol", "SubresourceObjectNotImplemented", "Every unsupported object subresource on every method, and a versionId naming a version, answers 501 and changes nothing", async ct =>
+            cases.Add(new TestCaseDescriptor("S3Protocol", "SubresourceObjectNotImplemented", "Every unsupported object subresource on every method, and a versionId on an operation that takes none, answers 501 and changes nothing; an unknown version is 404 NoSuchVersion", async ct =>
             {
                 RestTestServer server = await SharedServer.GetAsync(ct);
                 string bucket = await DataTypeApi.NewContainerAsync(ct);
@@ -153,7 +170,15 @@ namespace Test.Shared.Suites
                             }
 
                             string versioned = method + " ?versionId=v1";
-                            await ExpectNotImplementedAsync(http, method, url + "?versionId=3HL4kqtJlcpXroDTDmJ", method == "PUT" || method == "POST" ? "changed" : null, versioned, ct);
+                            if (method == "PUT" || method == "POST")
+                            {
+                                await ExpectNotImplementedAsync(http, method, url + "?versionId=3HL4kqtJlcpXroDTDmJ", "changed", versioned, ct);
+                            }
+                            else
+                            {
+                                // GetObject, HeadObject, and DeleteObject take a version ID; this bucket has no such version.
+                                Check.Equal(404, await StatusAsync(http, method, url + "?versionId=3HL4kqtJlcpXroDTDmJ", ct), versioned + ": 404 NoSuchVersion");
+                            }
                             await ExpectUnchangedAsync(http, url, versioned, ct);
                         }
 
@@ -169,6 +194,11 @@ namespace Test.Shared.Suites
                             Check.Equal(Body, await get.Content.ReadAsStringAsync(ct), "GET versionId=null body");
                         }
                         Check.Equal(200, await StatusAsync(http, "HEAD", url + "?versionId=null", ct), "HEAD versionId=null");
+                        Check.Equal(400, await StatusAsync(http, "GET", url + "?versionId=", ct), "an empty versionId is 400 InvalidArgument");
+                        using (HttpResponseMessage get = await http.GetAsync(url + "?versionId=3HL4kqtJlcpXroDTDmJ", ct))
+                        {
+                            Check.True((await get.Content.ReadAsStringAsync(ct)).Contains("<Code>NoSuchVersion</Code>", StringComparison.Ordinal), "an unknown version is NoSuchVersion");
+                        }
                         Check.Equal(204, await StatusAsync(http, "DELETE", url + "?versionId=null", ct), "DELETE versionId=null");
                         Check.Equal(404, await StatusAsync(http, "HEAD", url, ct), "deleted by versionId=null");
                     }
@@ -179,7 +209,7 @@ namespace Test.Shared.Suites
                 }
             }));
 
-            cases.Add(new TestCaseDescriptor("S3Protocol", "SubresourceSdkRequests", "The AWS SDK's bucket CORS, policy, and lifecycle deletes and object retention get NotImplemented; DeleteObjects with a version ID keeps the object", async ct =>
+            cases.Add(new TestCaseDescriptor("S3Protocol", "SubresourceSdkRequests", "The AWS SDK's bucket CORS and policy deletes and object retention get NotImplemented; an unknown version is NoSuchVersion and DeleteObjects with it keeps the object", async ct =>
             {
                 string bucket = await DataTypeApi.NewContainerAsync(ct);
                 try
@@ -188,7 +218,6 @@ namespace Test.Shared.Suites
                     {
                         await ExpectSdkNotImplementedAsync(() => s3.DeleteCORSConfigurationAsync(new DeleteCORSConfigurationRequest { BucketName = bucket }, ct), "DeleteBucketCors");
                         await ExpectSdkNotImplementedAsync(() => s3.DeleteBucketPolicyAsync(new DeleteBucketPolicyRequest { BucketName = bucket }, ct), "DeleteBucketPolicy");
-                        await ExpectSdkNotImplementedAsync(() => s3.DeleteLifecycleConfigurationAsync(new DeleteLifecycleConfigurationRequest { BucketName = bucket }, ct), "DeleteBucketLifecycle");
                         await ExpectSdkNotImplementedAsync(() => s3.GetBucketPolicyAsync(new GetBucketPolicyRequest { BucketName = bucket }, ct), "GetBucketPolicy");
                         await ExpectSdkNotImplementedAsync(() => s3.GetBucketEncryptionAsync(new GetBucketEncryptionRequest { BucketName = bucket }, ct), "GetBucketEncryption");
                         await ExpectSdkNotImplementedAsync(() => s3.GetObjectLockConfigurationAsync(new GetObjectLockConfigurationRequest { BucketName = bucket }, ct), "GetObjectLockConfiguration");
@@ -196,21 +225,15 @@ namespace Test.Shared.Suites
                         Check.True((await s3.ListBucketsAsync(ct)).Buckets.Exists(b => b.BucketName == bucket), "the empty bucket survives");
 
                         await s3.PutObjectAsync(new PutObjectRequest { BucketName = bucket, Key = "k", ContentBody = Body }, ct);
-                        await ExpectSdkNotImplementedAsync(() => s3.GetObjectAsync(new GetObjectRequest { BucketName = bucket, Key = "k", VersionId = "3HL4kqtJlcpXroDTDmJ" }, ct), "GetObject with a version");
-                        await ExpectSdkNotImplementedAsync(() => s3.DeleteObjectAsync(new DeleteObjectRequest { BucketName = bucket, Key = "k", VersionId = "3HL4kqtJlcpXroDTDmJ" }, ct), "DeleteObject with a version");
+                        await ExpectSdkErrorAsync(() => s3.GetObjectAsync(new GetObjectRequest { BucketName = bucket, Key = "k", VersionId = "3HL4kqtJlcpXroDTDmJ" }, ct), 404, "NoSuchVersion", "GetObject with an unknown version");
+                        await ExpectSdkErrorAsync(() => s3.DeleteObjectAsync(new DeleteObjectRequest { BucketName = bucket, Key = "k", VersionId = "3HL4kqtJlcpXroDTDmJ" }, ct), 404, "NoSuchVersion", "DeleteObject with an unknown version");
 
+                        // A version the key does not have is reported deleted, as a missing key is, and removes nothing.
                         DeleteObjectsRequest batch = new DeleteObjectsRequest { BucketName = bucket };
                         batch.AddKey("k", "3HL4kqtJlcpXroDTDmJ");
-                        try
-                        {
-                            await s3.DeleteObjectsAsync(batch, ct);
-                            throw new InvalidOperationException("DeleteObjects with a version ID reported no error");
-                        }
-                        catch (DeleteObjectsException ex)
-                        {
-                            Check.Equal(1, ex.Response.DeleteErrors.Count, "one error");
-                            Check.Equal("NotImplemented", ex.Response.DeleteErrors[0].Code, "DeleteObjects version error code");
-                        }
+                        DeleteObjectsResponse batchResult = await s3.DeleteObjectsAsync(batch, ct);
+                        Check.Equal(1, batchResult.DeletedObjects.Count, "one entry reported");
+                        Check.Equal("3HL4kqtJlcpXroDTDmJ", batchResult.DeletedObjects[0].VersionId, "the entry names the version");
 
                         using (GetObjectResponse get = await s3.GetObjectAsync(bucket, "k", ct))
                         using (System.IO.StreamReader reader = new System.IO.StreamReader(get.ResponseStream))
@@ -280,6 +303,22 @@ namespace Test.Shared.Suites
                     return (int)response.StatusCode;
                 }
             }
+        }
+
+        private static async Task ExpectSdkErrorAsync(Func<Task> call, int status, string code, string label)
+        {
+            try
+            {
+                await call().ConfigureAwait(false);
+            }
+            catch (AmazonS3Exception ex)
+            {
+                Check.Equal(status, (int)ex.StatusCode, label + ": status");
+                Check.Equal(code, ex.ErrorCode, label + ": error code");
+                return;
+            }
+
+            throw new InvalidOperationException(label + ": expected " + code + " but the request succeeded");
         }
 
         private static async Task ExpectSdkNotImplementedAsync(Func<Task> call, string label)

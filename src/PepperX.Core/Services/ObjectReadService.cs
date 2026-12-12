@@ -289,6 +289,33 @@ namespace PepperX.Core.Services
             }
         }
 
+        /// <summary>
+        /// The delete marker that is the latest version of a key, or null when the key's latest version is not a marker
+        /// (or the key has no versions, or the container is unversioned). S3 answers a <c>GetObject</c> or
+        /// <c>HeadObject</c> without a version ID of such a key with <c>404</c>, <c>x-amz-delete-marker: true</c>, and the
+        /// marker's version ID. Implemented generically on <see cref="EnumerateVersionsAsync"/>: the key sorts first among
+        /// the keys it prefixes and its versions are newest first, so the first entry is its latest version.
+        /// </summary>
+        /// <param name="containerName">Container name.</param>
+        /// <param name="key">Object key.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>The latest delete marker, or null.</returns>
+        /// <exception cref="ContainerNotFoundException">The container does not exist.</exception>
+        public async Task<ObjectVersion?> ReadLatestDeleteMarkerAsync(string containerName, string key, CancellationToken token = default)
+        {
+            if (String.IsNullOrEmpty(key)) return null;
+            Container container = await RequireContainerAsync(containerName, token).ConfigureAwait(false);
+            if (!container.IsVersioned) return null;
+
+            ObjectVersionEnumerationQuery query = new ObjectVersionEnumerationQuery { Prefix = key, MaxResults = 1 };
+            ObjectVersionEnumerationResult page = await _Db.Extents.EnumerateVersionsAsync(container.Id, query, token).ConfigureAwait(false);
+            if (page.Versions == null || page.Versions.Count == 0) return null;
+
+            ObjectVersion first = page.Versions[0];
+            if (!String.Equals(first.Key, key, StringComparison.Ordinal)) return null;
+            return first.IsDeleteMarker && first.IsLatest ? first : null;
+        }
+
         #endregion
 
         #region Private-Methods
