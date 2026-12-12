@@ -37,7 +37,8 @@ namespace PepperX.Core.Helpers
             // node creates many per millisecond, so ids from this process are kept strictly increasing: a draw
             // that does not sort after the last one becomes the last one's successor instead. (Redrawing until one
             // sorted higher, as before M21, took thousands of draws under the lock once the last tail was high,
-            // and capped a Memory node at a few thousand new keys per second.)
+            // and capped a Memory node at a few thousand new keys per second.) The successor never differs from an
+            // earlier id of its run only in letter case, since an extent id names a file (see Successor).
             string drawn = _Generator.GenerateKSortable(Constants.ExtentIdPrefix, Constants.IdLength);
             lock (_ExtentSync)
             {
@@ -130,14 +131,27 @@ namespace PepperX.Core.Helpers
 
         #region Private-Methods
 
-        private const string _Alphabet = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz";
+        private const string _UpperClass = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ";
+        private const string _LowerClass = "0123456789abcdefghijklmnopqrstuvwxyz";
 
         /// <summary>
         /// The next id after <paramref name="last"/> in ordinal order, with the same prefix and timestamp: the
-        /// random tail (after the last underscore) incremented as a base-62 number. Null when the tail is all
-        /// maximal or not alphanumeric.
+        /// random tail (after the last underscore) incremented by one, each character within its own case class (a
+        /// lowercase letter steps through <c>0-9a-z</c>, a digit or an uppercase letter through <c>0-9A-Z</c>), with a
+        /// carry into the character on its left. Null when every tail character is at the top of its class, or the
+        /// tail is not alphanumeric.
         /// </summary>
-        private static string? Successor(string last)
+        /// <remarks>
+        /// Stepping within the case class keeps a run of successors free of ids that differ only in letter case. A
+        /// plain base-62 increment (<c>0-9A-Za-z</c>) went from <c>...F</c> through <c>...Z</c> and <c>...a</c> to
+        /// <c>...f</c> in 32 steps, and 32 extent ids in one millisecond is an ordinary burst. An extent id names its
+        /// file, and on a case-insensitive filesystem (macOS and Windows by default) <c>ext_..._xF.pxe</c> and
+        /// <c>ext_..._xf.pxe</c> are one file: the second write replaced the first object's bytes, and when that write
+        /// was abandoned (a lost conditional write) its cleanup deleted them. A character only moves from the
+        /// lowercase class to the uppercase one (a carry resets it to <c>0</c>), never back, so where two ids of one run
+        /// first differ they never hold the two cases of one letter.
+        /// </remarks>
+        internal static string? Successor(string last)
         {
             if (System.String.IsNullOrEmpty(last)) return null;
             int tail = last.LastIndexOf('_') + 1;
@@ -145,14 +159,15 @@ namespace PepperX.Core.Helpers
             char[] chars = last.ToCharArray();
             for (int i = chars.Length - 1; i >= tail; i--)
             {
-                int digit = _Alphabet.IndexOf(chars[i]);
+                string digits = chars[i] >= 'a' && chars[i] <= 'z' ? _LowerClass : _UpperClass;
+                int digit = digits.IndexOf(chars[i]);
                 if (digit < 0) return null;
-                if (digit < _Alphabet.Length - 1)
+                if (digit < digits.Length - 1)
                 {
-                    chars[i] = _Alphabet[digit + 1];
+                    chars[i] = digits[digit + 1];
                     return new string(chars);
                 }
-                chars[i] = _Alphabet[0];
+                chars[i] = digits[0];
             }
             return null;
         }

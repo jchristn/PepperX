@@ -181,6 +181,14 @@ All notable changes to PepperX are documented here. The format follows
 
 ### Fixed
 
+- Durable mode on a case-insensitive filesystem (macOS and Windows by default): two objects written in the same
+  millisecond could share one extent file, so one object's bytes were replaced by the other's, or deleted when the
+  other write was abandoned (for example a conditional write that lost its race). A later read answered `500` (missing
+  extent file) or returned the wrong body. The cause: an extent ID names its file, and when several IDs were made in
+  the same millisecond, each new one was the last one's base-62 successor. A run of about 30 such IDs reached one that
+  differed from an earlier one only in letter case (`...F` and then `...f`). Successor IDs now step each character
+  within its case class, so one node's extent IDs are unique ignoring case. Linux filesystems, which are
+  case-sensitive, were not affected. Files that already collided cannot be recovered.
 - S3: a ranged `GetObject` with `x-amz-checksum-mode: ENABLED` returned the whole object's checksum (since streaming
   `GetObject`), so boto3 and the AWS SDK for JavaScript v3 failed their checksum validation of a range. A ranged read
   returns no checksum again, as Amazon S3 does (checked against Amazon S3, S01.4).

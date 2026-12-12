@@ -1678,6 +1678,27 @@ Log:
   ObjectAttributesProtocol, AnalyticsProtocol (each in both modes), WardenS3, and WardenVersioning; ExternalClientMemory
   89/89 and ExternalClient 87/89 (T-EXT-28 and T-EXT-32, redis-cli and redis-benchmark timing out under load).
   `tests/AwsCliTest.sh --strict` passed 163/163.
+- 2026-12-12 (S13.5 cluster flake, root cause found and fixed): the intermittent `500` on a cross-node `GetObject` of
+  `race2` was an extent file name collision on a case-insensitive filesystem (APFS on macOS), not a read or cleanup
+  race. When `IdGenerator.GenerateExtentId` made more than one ID in a millisecond, each new ID was the last one's
+  base-62 successor (`0-9A-Za-z`). The 32 racing writers make 32 IDs in a burst, and that run went from
+  `ext_..._upOO7uMimOF` (the winner) to `ext_..._upOO7uMimOf` (a loser). The loser's `File.Move(..., overwrite: true)`
+  replaced the winner's file. When its commit failed the condition check (409), `AbandonWriteAsync` deleted "its"
+  file, which was the winner's. The winner's node answered from its write-through cache, and the other nodes found no
+  file. A trace of every extent write, commit, abandon, and delete showed this exactly. No delete of the winner's
+  location ever ran. The delete that removed the file named the loser's ID. Fix: `Successor` steps each tail
+  character within its case class (`0-9a-z` for a lowercase letter, `0-9A-Z` otherwise, with a carry resetting to `0`),
+  so a run never holds two IDs that differ only in case. The run stays strictly increasing. Ruled out: the replace
+  and tombstone cleanup (none runs for a new key), read leases and drain, `ObjectReadStream`, the MD5 backfill, and
+  the janitor (it never deletes unreferenced files). Regression: `Identifier.SuccessorCaseSafe` (deterministic,
+  starting from the failing ID) and `Identifier.ExtentIdsCaseInsensitiveUnique` (200,000 burst IDs). Both fail on the
+  old generator. Reproduction: the case alone passed 10 out of 10 runs. With the race looped in one cluster (a
+  temporary harness, not committed), it failed 2 out of 2 runs, at rounds 105 of 150 and 46 of 300. After the fix it
+  passed 3 out of 3 runs of 300 rounds, with no case-insensitive duplicates among 9,600 traced writes. Results
+  (private PostgreSQL, `--provider postgresql`): Identifier 6/6, S3Protocol 130/130, S3ProtocolMemory 127 passed and 3
+  skipped, S3Versioning 13/13, S3Multipart 10/10, RestApi 23/23, AnalyticsCluster 8/8, MultiNodeSemantics 2/2,
+  ContainerCacheConsistency 8/8, DurableEngine 53/53, WardenS3 5/5, WardenS3EndToEnd 18/18. Build: 0 warnings apart
+  from NU1903.
 
 ### S14. Part-aware reads (`partNumber`)
 
