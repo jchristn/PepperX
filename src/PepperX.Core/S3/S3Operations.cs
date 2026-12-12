@@ -8,7 +8,7 @@ namespace PepperX.Core.S3
     /// The S3 operations PepperX implements, and the one allowlist of the subresource query parameters that select them,
     /// per method and level (service, bucket, object). A node's S3 listener and Warden's S3 data plane both decide from
     /// this list, so a request that selects an operation PepperX does not implement (<c>?cors</c>, <c>?policy</c>,
-    /// <c>?acl</c>, a <c>versionId</c> on an operation that takes none) is answered <c>501 NotImplemented</c> by both
+    /// <c>?website</c>, a <c>versionId</c> on an operation that takes none) is answered <c>501 NotImplemented</c> by both
     /// instead of running the plain operation for the method and path. Query parameters that select no operation
     /// (<c>prefix</c>, <c>max-keys</c>, <c>x-id</c>, <c>response-content-type</c>, presigned <c>X-Amz-*</c>) are ignored
     /// here. Thread-safe.
@@ -120,12 +120,16 @@ namespace PepperX.Core.S3
         /// <summary>
         /// Whether a subresource selects an operation PepperX implements, on its own, for a method and level. The
         /// allowlist: on a bucket, <c>GET ?location</c>, <c>?tagging</c>, <c>?uploads</c>, <c>?versioning</c>
-        /// (GetBucketVersioning), <c>?versions</c> (ListObjectVersions), and <c>?lifecycle</c>
-        /// (GetBucketLifecycleConfiguration); <c>PUT ?tagging</c>, <c>?versioning</c> (PutBucketVersioning), and
-        /// <c>?lifecycle</c> (PutBucketLifecycleConfiguration); <c>DELETE ?tagging</c> and <c>?lifecycle</c>
-        /// (DeleteBucketLifecycle); and <c>POST ?delete</c>. On an object, <c>GET ?tagging</c> and <c>?uploadId</c>,
-        /// <c>PUT ?tagging</c> and <c>?uploadId</c> (with <c>partNumber</c>), <c>POST ?uploads</c> and <c>?uploadId</c>,
-        /// and <c>DELETE ?tagging</c> and <c>?uploadId</c>. Nothing on the service. A <c>versionId</c> is not a
+        /// (GetBucketVersioning), <c>?versions</c> (ListObjectVersions), <c>?lifecycle</c>
+        /// (GetBucketLifecycleConfiguration), <c>?acl</c> (GetBucketAcl), and <c>?ownershipControls</c>
+        /// (GetBucketOwnershipControls); <c>PUT ?tagging</c>, <c>?versioning</c> (PutBucketVersioning),
+        /// <c>?lifecycle</c> (PutBucketLifecycleConfiguration), <c>?acl</c> (PutBucketAcl), and
+        /// <c>?ownershipControls</c> (PutBucketOwnershipControls); <c>DELETE ?tagging</c> and <c>?lifecycle</c>
+        /// (DeleteBucketLifecycle); and <c>POST ?delete</c>. On an object, <c>GET ?tagging</c>, <c>?uploadId</c>, and
+        /// <c>?acl</c> (GetObjectAcl), <c>PUT ?tagging</c>, <c>?uploadId</c> (with <c>partNumber</c>), and <c>?acl</c>
+        /// (PutObjectAcl), <c>POST ?uploads</c> and <c>?uploadId</c>, and <c>DELETE ?tagging</c> and <c>?uploadId</c>.
+        /// Nothing on the service. The ACL and ownership operations answer for a bucket whose ACLs are disabled
+        /// (<see cref="S3AccessControl"/>); <c>DeleteBucketOwnershipControls</c> is not supported. A <c>versionId</c> is not a
         /// subresource: it is accepted, with any value, on the operations <see cref="TakesVersionId"/> names, and in the
         /// <c>x-amz-copy-source</c> of <c>CopyObject</c> and <c>UploadPartCopy</c>.
         /// </summary>
@@ -142,8 +146,8 @@ namespace PepperX.Core.S3
                 case S3RequestLevelEnum.Bucket:
                     switch (verb)
                     {
-                        case "GET": return parameter == "location" || parameter == "tagging" || parameter == "uploads" || parameter == "versioning" || parameter == "versions" || parameter == "lifecycle";
-                        case "PUT": return parameter == "tagging" || parameter == "versioning" || parameter == "lifecycle";
+                        case "GET": return parameter == "location" || parameter == "tagging" || parameter == "uploads" || parameter == "versioning" || parameter == "versions" || parameter == "lifecycle" || parameter == "acl" || parameter == "ownershipControls";
+                        case "PUT": return parameter == "tagging" || parameter == "versioning" || parameter == "lifecycle" || parameter == "acl" || parameter == "ownershipControls";
                         case "DELETE": return parameter == "tagging" || parameter == "lifecycle";
                         case "POST": return parameter == "delete";
                         default: return false;
@@ -151,8 +155,8 @@ namespace PepperX.Core.S3
                 case S3RequestLevelEnum.Object:
                     switch (verb)
                     {
-                        case "GET": return parameter == "tagging" || parameter == "uploadId";
-                        case "PUT": return parameter == "tagging" || parameter == "uploadId";
+                        case "GET": return parameter == "tagging" || parameter == "uploadId" || parameter == "acl";
+                        case "PUT": return parameter == "tagging" || parameter == "uploadId" || parameter == "acl";
                         case "POST": return parameter == "uploads" || parameter == "uploadId";
                         case "DELETE": return parameter == "tagging" || parameter == "uploadId";
                         default: return false;
@@ -164,7 +168,8 @@ namespace PepperX.Core.S3
 
         /// <summary>
         /// Whether an object operation takes a <c>versionId</c> query parameter: <c>GetObject</c>, <c>HeadObject</c>,
-        /// <c>DeleteObject</c>, <c>GetObjectTagging</c>, <c>PutObjectTagging</c>, and <c>DeleteObjectTagging</c>.
+        /// <c>DeleteObject</c>, <c>GetObjectTagging</c>, <c>PutObjectTagging</c>, <c>DeleteObjectTagging</c>,
+        /// <c>GetObjectAcl</c>, and <c>PutObjectAcl</c>.
         /// </summary>
         /// <param name="operation">Operation name, as <see cref="Match"/> returns it.</param>
         /// <returns>True when the operation addresses a version by <c>versionId</c>.</returns>
@@ -178,6 +183,8 @@ namespace PepperX.Core.S3
                 case "GetObjectTagging":
                 case "PutObjectTagging":
                 case "DeleteObjectTagging":
+                case "GetObjectAcl":
+                case "PutObjectAcl":
                     return true;
                 default:
                     return false;
@@ -229,6 +236,8 @@ namespace PepperX.Core.S3
                     if (Only(selectors, "versioning")) return "GetBucketVersioning";
                     if (Only(selectors, "versions")) return "ListObjectVersions";
                     if (Only(selectors, "lifecycle")) return "GetBucketLifecycleConfiguration";
+                    if (Only(selectors, "acl")) return "GetBucketAcl";
+                    if (Only(selectors, "ownershipControls")) return "GetBucketOwnershipControls";
                     if (selectors.Count > 0) return null;
                     string? listType;
                     if (query.TryGetValue(ListType, out listType)) return listType == "2" ? "ListObjectsV2" : null;
@@ -237,6 +246,8 @@ namespace PepperX.Core.S3
                     if (Only(selectors, "tagging")) return "PutBucketTagging";
                     if (Only(selectors, "versioning")) return "PutBucketVersioning";
                     if (Only(selectors, "lifecycle")) return "PutBucketLifecycleConfiguration";
+                    if (Only(selectors, "acl")) return "PutBucketAcl";
+                    if (Only(selectors, "ownershipControls")) return "PutBucketOwnershipControls";
                     return selectors.Count == 0 ? "CreateBucket" : null;
                 case "DELETE":
                     if (Only(selectors, "tagging")) return "DeleteBucketTagging";
@@ -258,9 +269,11 @@ namespace PepperX.Core.S3
                 case "GET":
                     if (Only(selectors, "tagging")) return "GetObjectTagging";
                     if (Only(selectors, "uploadId")) return "ListParts";
+                    if (Only(selectors, "acl")) return "GetObjectAcl";
                     return selectors.Count == 0 ? "GetObject" : null;
                 case "PUT":
                     if (Only(selectors, "tagging")) return "PutObjectTagging";
+                    if (Only(selectors, "acl")) return "PutObjectAcl";
 
                     // UploadPart needs both: S3's own routing (and the node's) runs PutObject for ?uploadId alone.
                     if (Only(selectors, "uploadId")) return query.ContainsKey(PartNumber) ? (copySource ? "UploadPartCopy" : "UploadPart") : null;

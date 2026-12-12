@@ -46,8 +46,8 @@ namespace PepperX.Server.Api.S3
         /// </summary>
         /// <param name="operation">Operation name, as <see cref="S3Operations.Match"/> returns it, or null.</param>
         /// <returns>True for <c>DeleteObjects</c>, <c>PutObjectTagging</c>, <c>PutBucketTagging</c>,
-        /// <c>PutBucketVersioning</c>, <c>PutBucketLifecycleConfiguration</c>, <c>CompleteMultipartUpload</c>, and
-        /// <c>CreateBucket</c>.</returns>
+        /// <c>PutBucketVersioning</c>, <c>PutBucketLifecycleConfiguration</c>, <c>CompleteMultipartUpload</c>,
+        /// <c>CreateBucket</c>, <c>PutBucketAcl</c>, <c>PutObjectAcl</c>, and <c>PutBucketOwnershipControls</c>.</returns>
         public static bool IsDocumentBody(string? operation)
         {
             switch (operation)
@@ -59,6 +59,9 @@ namespace PepperX.Server.Api.S3
                 case "PutBucketLifecycleConfiguration":
                 case "CompleteMultipartUpload":
                 case "CreateBucket":
+                case "PutBucketAcl":
+                case "PutObjectAcl":
+                case "PutBucketOwnershipControls":
                     return true;
                 default:
                     return false;

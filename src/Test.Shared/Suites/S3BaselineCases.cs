@@ -453,25 +453,38 @@ namespace Test.Shared.Suites
                 }, ct);
             }));
 
-            cases.Add(new TestCaseDescriptor(Suite, "BaselineS16AclAndOwnership", "S01 baseline, S16 flips: ACL headers are accepted and ignored; the ACL and ownership controls subresources are 501 NotImplemented", async ct =>
+            cases.Add(new TestCaseDescriptor(Suite, "BaselineS16AclAndOwnership", "S16 (flipped from the S01 baseline): a non-default x-amz-acl or any x-amz-grant-* on a write is 400 AccessControlListNotSupported and stores nothing; ACL reads return the owner with FULL_CONTROL; ownership controls answer BucketOwnerEnforced, as Amazon S3 answers for a bucket with ACLs disabled", async ct =>
             {
                 await WithBucketAsync(async (url, bucket) =>
                 {
                     using (HttpClient http = new HttpClient())
                     {
-                        await PutAsync(http, url + "/" + bucket + "/public", "x", Headers("x-amz-acl", "public-read"), ct);
-                        await PutAsync(http, url + "/" + bucket + "/granted", "x", Headers("x-amz-grant-read", "uri=\"http://acs.amazonaws.com/groups/global/AllUsers\""), ct);
-                        string open = DbTest.NewContainerName();
-                        await PutAsync(http, url + "/" + open, String.Empty, Headers("x-amz-acl", "public-read-write"), ct);
-                        await DataTypeApi.DeleteContainerAsync(open, ct);
+                        await ExpectErrorAsync(http, HttpMethod.Put, url + "/" + bucket + "/public", Headers("x-amz-acl", "public-read"), Encoding.UTF8.GetBytes("x"), 400, "AccessControlListNotSupported", "PutObject public-read", ct);
+                        await ExpectErrorAsync(http, HttpMethod.Put, url + "/" + bucket + "/granted", Headers("x-amz-grant-read", "uri=\"http://acs.amazonaws.com/groups/global/AllUsers\""), Encoding.UTF8.GetBytes("x"), 400, "AccessControlListNotSupported", "PutObject x-amz-grant-read", ct);
+                        await ExpectErrorAsync(http, HttpMethod.Get, url + "/" + bucket + "/public", null, null, 404, "NoSuchKey", "the refused PutObject stored nothing", ct);
+                        await PutAsync(http, url + "/" + bucket + "/private", "x", Headers("x-amz-acl", "private"), ct);
+                        await PutAsync(http, url + "/" + bucket + "/owner", "x", Headers("x-amz-acl", "bucket-owner-full-control"), ct);
 
-                        await ExpectErrorAsync(http, HttpMethod.Get, url + "/" + bucket + "?acl", null, null, 501, "NotImplemented", "GetBucketAcl", ct);
-                        await ExpectErrorAsync(http, HttpMethod.Put, url + "/" + bucket + "?acl", Headers("x-amz-acl", "private"), null, 501, "NotImplemented", "PutBucketAcl", ct);
-                        await ExpectErrorAsync(http, HttpMethod.Get, url + "/" + bucket + "/public?acl", null, null, 501, "NotImplemented", "GetObjectAcl", ct);
-                        await ExpectErrorAsync(http, HttpMethod.Put, url + "/" + bucket + "/public?acl", Headers("x-amz-acl", "private"), null, 501, "NotImplemented", "PutObjectAcl", ct);
-                        await ExpectErrorAsync(http, HttpMethod.Get, url + "/" + bucket + "?ownershipControls", null, null, 501, "NotImplemented", "GetBucketOwnershipControls", ct);
+                        string open = DbTest.NewContainerName();
+                        await ExpectErrorAsync(http, HttpMethod.Put, url + "/" + open, Headers("x-amz-acl", "public-read-write"), null, 400, "AccessControlListNotSupported", "CreateBucket public-read-write", ct);
+                        using (HttpResponseMessage head = await SendAsync(http, HttpMethod.Head, url + "/" + open, null, null, ct))
+                        {
+                            Check.Equal(404, (int)head.StatusCode, "the refused CreateBucket created nothing");
+                        }
+
+                        string acl = await GetTextAsync(http, url + "/" + bucket + "?acl", ct);
+                        Check.True(acl.Contains("<Owner><ID>pepperx</ID>", StringComparison.Ordinal) && acl.Contains("<Permission>FULL_CONTROL</Permission>", StringComparison.Ordinal) && Count(acl, "<Grant>") == 1, "GetBucketAcl: the owner with FULL_CONTROL: " + acl);
+                        await PutAsync(http, url + "/" + bucket + "?acl", String.Empty, Headers("x-amz-acl", "private"), ct);
+                        string objectAcl = await GetTextAsync(http, url + "/" + bucket + "/private?acl", ct);
+                        Check.True(objectAcl.Contains("<Permission>FULL_CONTROL</Permission>", StringComparison.Ordinal), "GetObjectAcl: " + objectAcl);
+                        await PutAsync(http, url + "/" + bucket + "/private?acl", String.Empty, Headers("x-amz-acl", "private"), ct);
+                        await ExpectErrorAsync(http, HttpMethod.Put, url + "/" + bucket + "/private?acl", Headers("x-amz-acl", "public-read"), null, 400, "AccessControlListNotSupported", "PutObjectAcl public-read", ct);
+
+                        string ownershipRead = await GetTextAsync(http, url + "/" + bucket + "?ownershipControls", ct);
+                        Check.True(ownershipRead.Contains("<ObjectOwnership>BucketOwnerEnforced</ObjectOwnership>", StringComparison.Ordinal), "GetBucketOwnershipControls: " + ownershipRead);
                         string ownership = "<OwnershipControls xmlns=\"http://s3.amazonaws.com/doc/2006-03-01/\"><Rule><ObjectOwnership>BucketOwnerEnforced</ObjectOwnership></Rule></OwnershipControls>";
-                        await ExpectErrorAsync(http, HttpMethod.Put, url + "/" + bucket + "?ownershipControls", null, Encoding.UTF8.GetBytes(ownership), 501, "NotImplemented", "PutBucketOwnershipControls", ct);
+                        await PutAsync(http, url + "/" + bucket + "?ownershipControls", ownership, null, ct);
+                        await ExpectErrorAsync(http, HttpMethod.Put, url + "/" + bucket + "?ownershipControls", null, Encoding.UTF8.GetBytes(ownership.Replace("BucketOwnerEnforced", "ObjectWriter", StringComparison.Ordinal)), 400, "InvalidRequest", "PutBucketOwnershipControls ObjectWriter", ct);
                     }
                 }, ct);
             }));
