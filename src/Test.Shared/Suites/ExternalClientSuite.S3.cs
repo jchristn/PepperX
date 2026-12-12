@@ -182,12 +182,72 @@ namespace Test.Shared.Suites
                 Same("{\"Type\":\"SortedSet\",\"Encoding\":\"Utf8\",\"Count\":2,\"Value\":[{\"Member\":\"grace\",\"Score\":99.5},{\"Member\":\"ada\",\"Score\":120}]}", (await AwsOkAsync(c, "s3", "cp", "s3://" + bucket + "/board", "-")).Output, "the sorted set's envelope, by score");
                 await AwsDropAsync(c, bucket);
             });
+
+            add("T-EXT-62", "aws: at its default checksum settings, s3 cp (STREAMING-UNSIGNED-PAYLOAD-TRAILER, single and multipart) and put-object store byte-identical objects, with S3.AllowAnonymous true and false", aws, async c =>
+            {
+                await AwsDefaultModesAsync(c, c.S3Port).ConfigureAwait(false);
+                await using (RestTestServer strict = await RestTestServer.StartAsync(c.Target, true, false, false, false, s =>
+                {
+                    s.S3.AllowAnonymous = false;
+                    s.S3.StaticAccessKey = ExternalClientServer.AccessKey;
+                    s.S3.StaticSecretKey = ExternalClientServer.SecretKey;
+                }, c.Token).ConfigureAwait(false))
+                {
+                    await AwsDefaultModesAsync(c, new Uri(strict.S3ServiceUrl!).Port).ConfigureAwait(false);
+                }
+            });
+
+            add("T-EXT-63", "AWSSDK.S3: at its default checksum settings, PutObject and UploadPart (STREAMING-AWS4-HMAC-SHA256-PAYLOAD-TRAILER) store byte-identical objects", Tools(), async c =>
+            {
+                using (Amazon.S3.AmazonS3Client s3 = S3UploadModeCases.DefaultClient(c.Server.S3ServiceUrl!, ExternalClientServer.AccessKey, ExternalClientServer.SecretKey))
+                {
+                    await S3UploadModeCases.SdkRoundTripAsync(s3, c.Unique("sdk"), c.Token).ConfigureAwait(false);
+                }
+            });
         }
 
-        private static async Task<ExternalRunResult> AwsAsync(Ctx c, params string[] args)
+        /// <summary>
+        /// S05: the AWS CLI's own upload modes at its defaults against one S3 port. <c>s3 cp</c> (the CRT transfer
+        /// client) sends <c>STREAMING-UNSIGNED-PAYLOAD-TRAILER</c> with a CRC64NVME trailer even over HTTP, and switches
+        /// to multipart above 8 MiB; <c>s3api put-object</c> sends a signed body with an <c>x-amz-checksum-crc64nvme</c>
+        /// header.
+        /// </summary>
+        private static async Task AwsDefaultModesAsync(Ctx c, int port)
+        {
+            string bucket = c.Unique("awsmodes");
+            byte[] small = Pattern(100 * 1024 + 9, 62);
+            byte[] large = Pattern(9 * 1024 * 1024 + 5, 63);
+            c.WriteFile("small.bin", small);
+            c.WriteFile("large.bin", large);
+            Ok(await AwsAtAsync(c, port, "when_supported", "s3", "mb", "s3://" + bucket), "s3 mb on port " + port);
+            Ok(await AwsAtAsync(c, port, "when_supported", "s3", "cp", "small.bin", "s3://" + bucket + "/cp-small.bin", "--no-progress"), "s3 cp up at defaults");
+            Ok(await AwsAtAsync(c, port, "when_supported", "s3", "cp", "large.bin", "s3://" + bucket + "/cp-large.bin", "--no-progress"), "s3 cp up at defaults (multipart)");
+            ExternalRunResult put = await AwsAtAsync(c, port, "when_supported", "s3api", "put-object", "--bucket", bucket, "--key", "put.bin", "--body", "small.bin");
+            Ok(put, "put-object at defaults");
+            Same("\"" + Md5Hex(small) + "\"", Str(Json(put.Output, "put-object"), "ETag"), "put-object ETag is the MD5 of the bytes");
+
+            foreach (string key in new string[] { "cp-small.bin", "cp-large.bin", "put.bin" })
+            {
+                Ok(await AwsAtAsync(c, port, "when_required", "s3", "cp", "s3://" + bucket + "/" + key, key + ".out", "--no-progress"), "s3 cp down " + key);
+                SameBytes(key == "cp-large.bin" ? large : small, c.ReadFile(key + ".out"), key + " stored byte for byte (port " + port + ")");
+            }
+
+            Ok(await AwsAtAsync(c, port, "when_required", "s3", "rb", "s3://" + bucket, "--force"), "s3 rb");
+        }
+
+        private static Task<ExternalRunResult> AwsAsync(Ctx c, params string[] args)
+        {
+            return AwsAtAsync(c, c.S3Port, "when_required", args);
+        }
+
+        /// <summary>
+        /// Run the AWS CLI against an S3 port with the given checksum settings (<c>when_required</c>, or
+        /// <c>when_supported</c>, the CLI's default, which sends CRC checksums and <c>aws-chunked</c> trailers).
+        /// </summary>
+        private static async Task<ExternalRunResult> AwsAtAsync(Ctx c, int s3Port, string checksums, params string[] args)
         {
             ExternalTool aws = Tool(ExternalToolEnum.Aws);
-            ExternalRunRequest request = new ExternalRunRequest("--endpoint-url", "http://" + aws.ServerHost + ":" + c.S3Port, "--no-cli-pager", "--output", "json");
+            ExternalRunRequest request = new ExternalRunRequest("--endpoint-url", "http://" + aws.ServerHost + ":" + s3Port, "--no-cli-pager", "--output", "json");
             request.Arguments.AddRange(args);
             request.WorkDirectory = c.Work;
             request.Timeout = TimeSpan.FromMinutes(3);
@@ -195,8 +255,8 @@ namespace Test.Shared.Suites
             request.Environment["AWS_SECRET_ACCESS_KEY"] = ExternalClientServer.SecretKey;
             request.Environment["AWS_DEFAULT_REGION"] = "us-west-1";
             request.Environment["AWS_EC2_METADATA_DISABLED"] = "true";
-            request.Environment["AWS_REQUEST_CHECKSUM_CALCULATION"] = "when_required";
-            request.Environment["AWS_RESPONSE_CHECKSUM_VALIDATION"] = "when_required";
+            request.Environment["AWS_REQUEST_CHECKSUM_CALCULATION"] = checksums;
+            request.Environment["AWS_RESPONSE_CHECKSUM_VALIDATION"] = checksums;
             request.Environment["AWS_PAGER"] = String.Empty;
             // Keep the user's own profiles out of the run.
             request.Environment["AWS_CONFIG_FILE"] = Path.Combine(c.Work, "aws-config-none");
