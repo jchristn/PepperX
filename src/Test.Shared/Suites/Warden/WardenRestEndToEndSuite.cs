@@ -378,7 +378,7 @@ namespace Test.Shared.Suites.Warden
                     Check.Equal("*", HeaderOf(reply, "Access-Control-Allow-Origin"), "one Access-Control-Allow-Origin on " + path + ": " + reply.Headers);
                     Check.Equal(null, HeaderOf(reply, "Access-Control-Allow-Methods"), "no preflight headers from the node on " + path + ": " + reply.Headers);
                     string exposed = HeaderOf(reply, "Access-Control-Expose-Headers") ?? String.Empty;
-                    Check.True(exposed.Contains("Retry-After", StringComparison.OrdinalIgnoreCase) && exposed.Contains("x-pepperx-labels", StringComparison.OrdinalIgnoreCase), "Warden's and the node's exposed headers on " + path + ": " + exposed);
+                    Check.True(exposed.Contains("Retry-After", StringComparison.OrdinalIgnoreCase) && exposed.Contains("x-pepperx-labels", StringComparison.OrdinalIgnoreCase) && exposed.Contains("x-pepperx-version-id", StringComparison.OrdinalIgnoreCase) && exposed.Contains("x-pepperx-delete-marker", StringComparison.OrdinalIgnoreCase), "Warden's and the node's exposed headers on " + path + ": " + exposed);
                 }
 
                 h.Settings.Management.CorsOrigins = new List<string> { "http://127.0.0.1:5173" };

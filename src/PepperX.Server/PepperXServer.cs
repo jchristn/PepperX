@@ -760,7 +760,8 @@ namespace PepperX.Server
             // ones such as Content-Type are visible to fetch by default).
             context.Response.Headers.Add("Access-Control-Expose-Headers", "Content-Range, Content-Length, ETag, x-pepperx-labels, x-pepperx-tags, x-pepperx-object, "
                 + Constants.ExtentIdHeader + ", " + Constants.Sha256Header + ", " + Constants.Md5Header + ", " + Constants.ObjectAvailableHeader + ", " + Constants.ExpiresUtcHeader + ", "
-                + Constants.ValueTypeHeader + ", " + Constants.MemberCountHeader + ", " + Constants.VersionHeader);
+                + Constants.ValueTypeHeader + ", " + Constants.MemberCountHeader + ", " + Constants.VersionHeader + ", "
+                + PepperX.Server.Api.ObjectVersions.VersionIdHeader + ", " + PepperX.Server.Api.ObjectVersions.DeleteMarkerHeader);
         }
 
         private const string FixedAllowedHeaders = "Content-Type, Authorization, Range, X-Api-Key, x-pepperx-labels, x-pepperx-tags, x-pepperx-object, "

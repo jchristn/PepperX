@@ -42,6 +42,9 @@ namespace PepperX.Warden.Server.DataPlane.Rest
         };
 
         private const string _PreflightMethods = "GET, HEAD, PUT, POST, DELETE, OPTIONS";
+
+        // The node's version headers stay readable from a browser even when a node does not expose them itself.
+        private const string _ExposedHeaders = CorsPolicy.ExposedHeaders + ", x-pepperx-version-id, x-pepperx-delete-marker";
         private const string _PreflightHeaders = "Authorization, Content-Type, x-token, x-access-key, x-secret-key, x-signature, x-date, x-nonce, x-tenant-guid, x-content-sha256";
 
         private readonly RestContainerApi _Containers;
@@ -113,7 +116,7 @@ namespace PepperX.Warden.Server.DataPlane.Rest
             ArgumentNullException.ThrowIfNull(response);
             RestRequestState? state = response.State as RestRequestState;
             if (state == null) return Task.CompletedTask;
-            CorsPolicy.ReplaceForwarded(response.Headers, Surface.CorsOrigins(), state.Origin, CorsPolicy.ExposedHeaders);
+            CorsPolicy.ReplaceForwarded(response.Headers, Surface.CorsOrigins(), state.Origin, _ExposedHeaders);
             Surface.AuditVersionDelete(state, response.OriginStatusCode);
             if (state.Mode == RestRewriteModeEnum.None) return Task.CompletedTask;
             Stopwatch watch = Stopwatch.StartNew();

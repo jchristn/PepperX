@@ -35,7 +35,7 @@ namespace PepperX.Warden.Server.DataPlane.S3
         private const string _Header = "[S3DecisionHandler] ";
         private const string _PreflightMethods = "GET, HEAD, PUT, POST, DELETE, OPTIONS";
         private const string _PreflightHeaders = "Authorization, Content-Type, Content-MD5, x-amz-date, x-amz-content-sha256, x-amz-security-token, x-amz-copy-source, x-amz-user-agent";
-        private const string _ExposedHeaders = CorsPolicy.ExposedHeaders + ", ETag, x-amz-request-id, x-amz-version-id";
+        private const string _ExposedHeaders = CorsPolicy.ExposedHeaders + ", ETag, x-amz-request-id, x-amz-version-id, x-amz-delete-marker";
         private static readonly IReadOnlyCollection<string> _AnyOrigin = new List<string> { "*" };
         private readonly AuthenticationService _Authentication;
         private readonly AuthorizationEvaluator _Authorization;

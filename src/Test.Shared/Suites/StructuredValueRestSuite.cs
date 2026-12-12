@@ -256,7 +256,7 @@ namespace Test.Shared.Suites
                 using (HttpResponseMessage get = await DataTypeApi.GetObjectAsync(c, "h", String.Empty, ct))
                 {
                     string expose = Header(get, "Access-Control-Expose-Headers");
-                    foreach (string h in new string[] { "x-pepperx-value-type", "x-pepperx-member-count", "x-pepperx-version" })
+                    foreach (string h in new string[] { "x-pepperx-value-type", "x-pepperx-member-count", "x-pepperx-version", "x-pepperx-version-id", "x-pepperx-delete-marker" })
                     {
                         Check.True(expose.Contains(h, StringComparison.OrdinalIgnoreCase), "exposes " + h);
                     }

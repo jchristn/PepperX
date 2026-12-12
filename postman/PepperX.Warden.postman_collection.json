@@ -403,7 +403,7 @@
                 "exec": [
                   "pm.test(\"Status is 200\", function () { pm.expect(pm.response.code).to.eql(200); });",
                   "const b = pm.response.json();",
-                  "pm.test(\"Administrator token\", function () { pm.expect(b.principalType).to.eql(\"Administrator\"); pm.expect(b.token).to.match(/^wt1\\./); });",
+                  "pm.test(\"Administrator token\", function () { pm.expect(b.principalType).to.eql(\"administrator\"); pm.expect(b.token).to.match(/^wt1\\./); });",
                   "pm.test(\"Lives at most 15 minutes\", function () { pm.expect(new Date(b.expiresUtc).getTime() - Date.now()).to.be.below(15 * 60 * 1000 + 5000); });",
                   "pm.collectionVariables.set(\"token\", b.token);",
                   "pm.collectionVariables.set(\"tokenExpiresUtc\", b.expiresUtc);"
@@ -704,7 +704,7 @@
                 "type": "text/javascript",
                 "exec": [
                   "pm.test(\"Status is 200\", function () { pm.expect(pm.response.code).to.eql(200); });",
-                  "pm.test(\"Administrator token\", function () { pm.expect(pm.response.json().principalType).to.eql(\"Administrator\"); });"
+                  "pm.test(\"Administrator token\", function () { pm.expect(pm.response.json().principalType).to.eql(\"administrator\"); });"
                 ]
               }
             }
@@ -1647,7 +1647,7 @@
                 "type": "text/javascript",
                 "exec": [
                   "pm.test(\"Status is 200\", function () { pm.expect(pm.response.code).to.eql(200); });",
-                  "pm.test(\"User token\", function () { pm.expect(pm.response.json().principalType).to.eql(\"User\"); });",
+                  "pm.test(\"User token\", function () { pm.expect(pm.response.json().principalType).to.eql(\"user\"); });",
                   "if (pm.response.code < 300) { pm.collectionVariables.set(\"tenantAdminToken\", pm.response.json().token); }"
                 ]
               }
@@ -2238,7 +2238,7 @@
                 "type": "text/javascript",
                 "exec": [
                   "pm.test(\"Status is 200\", function () { pm.expect(pm.response.code).to.eql(200); });",
-                  "pm.test(\"Credential token\", function () { pm.expect(pm.response.json().principalType).to.eql(\"Credential\"); });"
+                  "pm.test(\"Credential token\", function () { pm.expect(pm.response.json().principalType).to.eql(\"credential\"); });"
                 ]
               }
             }

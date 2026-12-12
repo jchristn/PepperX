@@ -779,7 +779,8 @@ operation at all gets `403 AccessDenied` first).
 CORS follows Warden's management port policy (`management.corsOrigins`, read live), not per-bucket CORS
 configuration: Warden answers a preflight (`OPTIONS` with `Origin` and `Access-Control-Request-Method`) itself,
 applies the policy to every answer it builds, and replaces the node's own CORS headers on forwarded responses, so
-a browser sees one set. `ETag`, `x-amz-request-id`, and `x-amz-version-id` are exposed to scripts.
+a browser sees one set. `ETag`, `x-amz-request-id`, `x-amz-version-id`, and `x-amz-delete-marker` are exposed to
+scripts.
 
 What Warden refuses on top of the [unsupported list](#what-is-not-implemented). Warden refuses every S3
 subresource PepperX does not implement from the [allowlist a node uses](#how-a-node-answers-them), so the two
