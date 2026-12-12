@@ -220,6 +220,9 @@ namespace PepperX.Core.Database.Postgresql
                 @"ALTER TABLE extents ADD COLUMN IF NOT EXISTS noncurrent_since_utc timestamptz;",
                 @"ALTER SEQUENCE extents_version_seq OWNED BY extents.version_seq;",
 
+                // A backup taken with every version (BackupCreateRequest.IncludeVersions) says so when read back.
+                @"ALTER TABLE backups ADD COLUMN IF NOT EXISTS include_versions boolean NOT NULL DEFAULT false;",
+
                 // Version lookups by ID and ListObjectVersions (key order, newest first within a key).
                 @"CREATE INDEX IF NOT EXISTS ix_extents_versions ON extents (container_id, object_key, version_seq DESC);"
             };

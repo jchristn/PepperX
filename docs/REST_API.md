@@ -1124,8 +1124,9 @@ or `null` for the null version.
 curl 'http://127.0.0.1:8000/v1.0/containers/documents/object?key=report.txt&versionId=0mj2b6z5k0a1b2c3d4e5f6g7h8i9j0k1'
 ```
 
-`PUT .../object/metadata` and its tags apply to the current version. With `versionId` the version must be
-the current one: a noncurrent version's metadata cannot be changed (`501`).
+`PUT .../object/metadata` and its tags apply to the current version. With `versionId` they apply to that
+version: the current version takes every change, and a noncurrent version takes `Labels` and `Tags` only, in place
+(changing its `Object` is `400`). An unknown version is `404 NoSuchVersion` and a delete marker is `405`.
 
 ### Deleting
 

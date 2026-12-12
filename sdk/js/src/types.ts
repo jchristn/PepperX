@@ -406,7 +406,7 @@ export interface UpdateMetadataOptions {
   metadataObject?: unknown;
   /** Remove the metadata object. Default false. */
   clearObject?: boolean;
-  /** Apply only when this is the current version's ID; a noncurrent version's metadata cannot be changed. */
+  /** Update this version instead of the current one; a noncurrent version takes labels and tags only. */
   versionId?: string;
 }
 

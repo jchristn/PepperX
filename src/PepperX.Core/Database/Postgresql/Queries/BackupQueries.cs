@@ -10,21 +10,21 @@ namespace PepperX.Core.Database.Postgresql.Queries
         /// The columns of a backup row.
         /// </summary>
         internal const string Columns =
-            "id, name, container_id, container_name, state, node_id, created_utc, completed_utc, expires_utc, object_count, total_bytes, extent_count, planned_objects, processed_objects, export_location, error, last_update_utc";
+            "id, name, container_id, container_name, state, node_id, created_utc, completed_utc, expires_utc, object_count, total_bytes, extent_count, planned_objects, processed_objects, export_location, error, include_versions, last_update_utc";
 
         /// <summary>
         /// Insert a backup.
         /// </summary>
         internal const string Insert =
-            "INSERT INTO backups (id, name, container_id, container_name, state, node_id, created_utc, expires_utc, last_update_utc) " +
-            "VALUES (@id, @name, @cid, @cname, @state, @node, @cu, @exp, now()) ON CONFLICT (id) DO NOTHING;";
+            "INSERT INTO backups (id, name, container_id, container_name, state, node_id, created_utc, expires_utc, include_versions, last_update_utc) " +
+            "VALUES (@id, @name, @cid, @cname, @state, @node, @cu, @exp, @iv, now()) ON CONFLICT (id) DO NOTHING;";
 
         /// <summary>
         /// Insert a backup restored from its export with every column.
         /// </summary>
         internal const string InsertComplete =
-            "INSERT INTO backups (id, name, container_id, container_name, state, node_id, created_utc, completed_utc, expires_utc, object_count, total_bytes, extent_count, planned_objects, processed_objects, export_location, error, last_update_utc) " +
-            "VALUES (@id, @name, @cid, @cname, @state, @node, @cu, @done, @exp, @oc, @tb, @ec, @po, @pr, @loc, @err, now()) ON CONFLICT (id) DO NOTHING;";
+            "INSERT INTO backups (id, name, container_id, container_name, state, node_id, created_utc, completed_utc, expires_utc, object_count, total_bytes, extent_count, planned_objects, processed_objects, export_location, error, include_versions, last_update_utc) " +
+            "VALUES (@id, @name, @cid, @cname, @state, @node, @cu, @done, @exp, @oc, @tb, @ec, @po, @pr, @loc, @err, @iv, now()) ON CONFLICT (id) DO NOTHING;";
 
         /// <summary>
         /// Read one backup; the column list is prepended by the caller.

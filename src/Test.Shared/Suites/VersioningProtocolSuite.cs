@@ -21,6 +21,18 @@ namespace Test.Shared.Suites
     /// </summary>
     public static class VersioningProtocolSuite
     {
+        #region Public-Members
+
+        /// <summary>
+        /// Cases that do not apply to the Memory target, with the reason.
+        /// </summary>
+        public static readonly IReadOnlyDictionary<string, string> MemorySkips = new Dictionary<string, string>
+        {
+            { "VersionedBackupIncludeVersions", "Backups are a Durable-mode feature" }
+        };
+
+        #endregion
+
         #region Public-Methods
 
         /// <summary>
@@ -60,7 +72,9 @@ namespace Test.Shared.Suites
                     Case("McpSchemas", "MCP tools declare the versioning arguments", McpSchemasAsync),
                     Case("VersionedRestLifecycle", "REST: versions, version reads, delete markers (405), restore, permanent delete, undelete (needs V1 to V3)", VersionedRestLifecycleAsync),
                     Case("VersionedWsLifecycle", "WebSockets: list a key's versions, read one, restore it (needs V1 to V3)", VersionedWsLifecycleAsync),
-                    Case("VersionedMcpLifecycle", "MCP: list a key's versions and restore one (needs V1 to V3)", VersionedMcpLifecycleAsync)
+                    Case("VersionedMcpLifecycle", "MCP: list a key's versions and restore one (needs V1 to V3)", VersionedMcpLifecycleAsync),
+                    Case("VersionedBackupIncludeVersions", "REST, WebSockets, and MCP backups pass IncludeVersions to the backup service, which keeps every version only when asked (Durable)", VersionedBackupIncludeVersionsAsync),
+                    Case("VersionedMetadataUpdate", "REST, WebSockets, and MCP metadata updates with versionId: a noncurrent version takes labels and tags in place, not a metadata object; a marker is 405", VersionedMetadataUpdateAsync)
                 });
         }
 
@@ -694,6 +708,7 @@ namespace Test.Shared.Suites
                 { "pepperx_object_read", new[] { "versionId" } },
                 { "pepperx_object_read_metadata", new[] { "versionId" } },
                 { "pepperx_object_delete", new[] { "versionId" } },
+                { "pepperx_object_update_metadata", new[] { "versionId" } },
                 { "pepperx_backup_create", new[] { "includeVersions" } }
             };
             foreach (KeyValuePair<string, string[]> tool in expected)
@@ -864,6 +879,131 @@ namespace Test.Shared.Suites
 
                 JsonElement del = await ToolAsync("pepperx_object_delete", "{\"container\":\"" + name + "\",\"key\":\"k\"}", ct);
                 Check.True(del.GetProperty("DeleteMarkerCreated").GetBoolean(), "a delete leaves a marker");
+            }
+            finally
+            {
+                await DeleteContainerAsync(http, name, ct);
+            }
+        }
+
+        private static async Task VersionedBackupIncludeVersionsAsync(CancellationToken ct)
+        {
+            HttpClient http = await HttpAsync(ct);
+            string name = await CreateContainerAsync(http, ct);
+            List<string> cleanup = new List<string> { name };
+            try
+            {
+                await http.PutAsync("/v1.0/containers/" + name + "/versioning", Json("{\"State\":\"Enabled\"}"), ct);
+                string obj = "/v1.0/containers/" + name + "/object?key=doc.txt";
+                await http.PutAsync(obj, new ByteArrayContent(Encoding.UTF8.GetBytes("one")), ct);
+                await http.PutAsync(obj, new ByteArrayContent(Encoding.UTF8.GetBytes("two")), ct);
+
+                // One backup with versions and one without on each protocol.
+                List<string> withVersions = new List<string>();
+                List<string> currentOnly = new List<string>();
+                foreach (bool include in new[] { true, false })
+                {
+                    HttpResponseMessage rest = await http.PostAsync("/v1.0/backups", Json("{\"Container\":\"" + name + "\",\"IncludeVersions\":" + (include ? "true" : "false") + "}"), ct);
+                    Check.Equal(HttpStatusCode.Created, rest.StatusCode, "REST backup");
+                    JsonElement restBackup = await JsonAsync(rest, ct);
+                    Check.Equal(include, restBackup.GetProperty("IncludeVersions").GetBoolean(), "REST backup IncludeVersions");
+                    (include ? withVersions : currentOnly).Add(restBackup.GetProperty("Id").GetString()!);
+
+                    using (ClientWebSocket ws = await WebsocketProtocolSuite.ConnectAsync(ct))
+                    {
+                        JsonElement wsBackup = await WsAsync(ws, new { RequestId = "b", Operation = "BackupCreate", Container = name, Body = new { IncludeVersions = include } }, ct);
+                        Check.Equal(201, wsBackup.GetProperty("StatusCode").GetInt32(), "WebSocket backup");
+                        Check.Equal(include, wsBackup.GetProperty("Result").GetProperty("IncludeVersions").GetBoolean(), "WebSocket backup IncludeVersions");
+                        (include ? withVersions : currentOnly).Add(wsBackup.GetProperty("Result").GetProperty("Id").GetString()!);
+                    }
+
+                    JsonElement mcpBackup = await ToolAsync("pepperx_backup_create", "{\"container\":\"" + name + "\",\"includeVersions\":" + (include ? "true" : "false") + "}", ct);
+                    Check.Equal(include, mcpBackup.GetProperty("IncludeVersions").GetBoolean(), "MCP backup IncludeVersions");
+                    (include ? withVersions : currentOnly).Add(mcpBackup.GetProperty("Id").GetString()!);
+                }
+
+                // Restored into a versioned container, a backup with versions recreates both versions; one without
+                // restores the current object only.
+                foreach (string id in withVersions.Concat(currentOnly))
+                {
+                    bool include = withVersions.Contains(id);
+                    string target = await CreateContainerAsync(http, ct);
+                    cleanup.Add(target);
+                    await http.PutAsync("/v1.0/containers/" + target + "/versioning", Json("{\"State\":\"Enabled\"}"), ct);
+                    HttpResponseMessage restore = await http.PostAsync("/v1.0/backups/" + id + "/restore", Json("{\"TargetContainer\":\"" + target + "\"}"), ct);
+                    Check.True(restore.IsSuccessStatusCode, "restore " + id + ": " + (int)restore.StatusCode + " " + await restore.Content.ReadAsStringAsync(ct));
+                    JsonElement page = await JsonAsync(await http.GetAsync("/v1.0/containers/" + target + "/versions?prefix=doc.txt", ct), ct);
+                    Check.Equal(include ? 2 : 1, page.GetProperty("Versions").GetArrayLength(), "versions restored from backup " + id + " (IncludeVersions " + include + ")");
+                    Check.Equal("two", await (await http.GetAsync("/v1.0/containers/" + target + "/object?key=doc.txt", ct)).Content.ReadAsStringAsync(ct), "current content restored");
+                }
+
+                foreach (string id in withVersions.Concat(currentOnly))
+                {
+                    try { await http.DeleteAsync("/v1.0/backups/" + id, ct); } catch (Exception) { }
+                }
+            }
+            finally
+            {
+                foreach (string container in cleanup) await DeleteContainerAsync(http, container, ct);
+            }
+        }
+
+        private static async Task VersionedMetadataUpdateAsync(CancellationToken ct)
+        {
+            HttpClient http = await HttpAsync(ct);
+            string name = await CreateContainerAsync(http, ct);
+            try
+            {
+                await http.PutAsync("/v1.0/containers/" + name + "/versioning", Json("{\"State\":\"Enabled\"}"), ct);
+                string obj = "/v1.0/containers/" + name + "/object?key=doc.txt";
+                string meta = "/v1.0/containers/" + name + "/object/metadata?key=doc.txt";
+                string v1 = Header(await http.PutAsync(obj, new ByteArrayContent(Encoding.UTF8.GetBytes("one")), ct), "x-pepperx-version-id")!;
+                string v2 = Header(await http.PutAsync(obj, new ByteArrayContent(Encoding.UTF8.GetBytes("two")), ct), "x-pepperx-version-id")!;
+
+                // REST: the noncurrent version's tags and labels change in place; the current version is untouched.
+                HttpResponseMessage update = await http.PutAsync(meta + "&versionId=" + v1, Json("{\"Tags\":{\"gen\":\"1\"},\"Labels\":[\"old\"]}"), ct);
+                Check.Equal(HttpStatusCode.OK, update.StatusCode, "REST update of a noncurrent version");
+                Check.Equal(v1, Header(update, "x-pepperx-version-id"), "names the noncurrent version");
+                JsonElement oldMeta = await JsonAsync(await http.GetAsync(meta + "&versionId=" + v1, ct), ct);
+                Check.Equal("1", oldMeta.GetProperty("Tags").GetProperty("gen").GetString(), "noncurrent tags changed");
+                Check.Equal("old", oldMeta.GetProperty("Labels")[0].GetString(), "noncurrent labels changed");
+                Check.False(oldMeta.GetProperty("IsLatest").GetBoolean(), "still noncurrent");
+                JsonElement currentMeta = await JsonAsync(await http.GetAsync(meta, ct), ct);
+                Check.Equal(v2, currentMeta.GetProperty("VersionId").GetString(), "current version unchanged");
+                Check.False(currentMeta.GetProperty("Tags").TryGetProperty("gen", out _), "current tags untouched");
+                await ExpectErrorAsync(await http.PutAsync(meta + "&versionId=" + v1, Json("{\"Object\":{\"a\":1}}"), ct), 400, "BadRequest", "a noncurrent version's metadata object", ct);
+
+                // The current version, named by its ID, takes every change and keeps its ID.
+                HttpResponseMessage currentUpdate = await http.PutAsync(meta + "&versionId=" + v2, Json("{\"Object\":{\"a\":1}}"), ct);
+                Check.Equal(HttpStatusCode.OK, currentUpdate.StatusCode, "REST update of the current version by ID");
+                Check.Equal(v2, Header(currentUpdate, "x-pepperx-version-id"), "the current version keeps its ID");
+
+                JsonElement page = await JsonAsync(await http.GetAsync("/v1.0/containers/" + name + "/versions?prefix=doc.txt", ct), ct);
+                Check.Equal(2, page.GetProperty("Versions").GetArrayLength(), "metadata updates create no version");
+
+                string marker = Header(await http.DeleteAsync(obj, ct), "x-pepperx-version-id")!;
+                await ExpectErrorAsync(await http.PutAsync(meta + "&versionId=" + marker, Json("{\"Tags\":{}}"), ct), 405, "MethodNotAllowed", "a marker has no metadata to update", ct);
+
+                // WebSockets.
+                using (ClientWebSocket ws = await WebsocketProtocolSuite.ConnectAsync(ct))
+                {
+                    JsonElement wsUpdate = await WsAsync(ws, new { RequestId = "u", Operation = "ObjectUpdateMetadata", Container = name, Key = "doc.txt", VersionId = v1, Body = new { Tags = new Dictionary<string, string> { { "gen", "ws" } } } }, ct);
+                    Check.Equal(v1, wsUpdate.GetProperty("Result").GetProperty("VersionId").GetString(), "WebSocket update names the version");
+                    JsonElement wsMeta = await WsAsync(ws, new { RequestId = "m", Operation = "ObjectReadMetadata", Container = name, Key = "doc.txt", VersionId = v1 }, ct);
+                    Check.Equal("ws", wsMeta.GetProperty("Result").GetProperty("Tags").GetProperty("gen").GetString(), "WebSocket update applied");
+                    JsonElement wsMarker = await WsAsync(ws, new { RequestId = "x", Operation = "ObjectUpdateMetadata", Container = name, Key = "doc.txt", VersionId = marker, Body = new { Tags = new Dictionary<string, string>() } }, ct);
+                    Check.Equal(405, wsMarker.GetProperty("StatusCode").GetInt32(), "WebSocket update of a marker is 405");
+                    JsonElement wsObject = await WsAsync(ws, new { RequestId = "o", Operation = "ObjectUpdateMetadata", Container = name, Key = "doc.txt", VersionId = v1, Body = new { Object = new { a = 1 } } }, ct);
+                    Check.Equal(400, wsObject.GetProperty("StatusCode").GetInt32(), "WebSocket metadata object on a noncurrent version is 400");
+                }
+
+                // MCP.
+                JsonElement mcpUpdate = await ToolAsync("pepperx_object_update_metadata", "{\"container\":\"" + name + "\",\"key\":\"doc.txt\",\"versionId\":\"" + v1 + "\",\"tags\":{\"gen\":\"mcp\"}}", ct);
+                Check.Equal(v1, mcpUpdate.GetProperty("VersionId").GetString(), "MCP update names the version");
+                JsonElement mcpMeta = await ToolAsync("pepperx_object_read_metadata", "{\"container\":\"" + name + "\",\"key\":\"doc.txt\",\"versionId\":\"" + v1 + "\"}", ct);
+                Check.Equal("mcp", mcpMeta.GetProperty("Tags").GetProperty("gen").GetString(), "MCP update applied");
+                string mcpMarker = await McpProtocolSuite.CallToolAsync("pepperx_object_update_metadata", "{\"container\":\"" + name + "\",\"key\":\"doc.txt\",\"versionId\":\"" + marker + "\",\"tags\":{}}", ct);
+                Check.True(IsToolError(mcpMarker), "MCP update of a marker is an error");
             }
             finally
             {

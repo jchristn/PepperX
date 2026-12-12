@@ -469,7 +469,7 @@ namespace Test.Shared.Suites
                 }, ct);
             }));
 
-            cases.Add(new TestCaseDescriptor(SuiteId, "TaggingByVersion", "Object tagging takes versionId: each version has its own tags; the current version's tags change; a noncurrent version's are read only; a marker is 405", async ct =>
+            cases.Add(new TestCaseDescriptor(SuiteId, "TaggingByVersion", "Object tagging takes versionId: each version has its own tags; the current and a noncurrent version's tags change in place; a marker is 405", async ct =>
             {
                 await WithVersionedBucketAsync(async (bucket, s3, http, url) =>
                 {
@@ -484,10 +484,21 @@ namespace Test.Shared.Suites
                     GetObjectTaggingResponse current = await s3.GetObjectTaggingAsync(new GetObjectTaggingRequest { BucketName = bucket, Key = "k" }, ct);
                     Check.Equal("gen=two", String.Join(",", current.Tagging.Select(t => t.Key + "=" + t.Value)), "the current version's tags changed");
 
-                    await ExpectSdkErrorAsync(() => s3.PutObjectTaggingAsync(new PutObjectTaggingRequest { BucketName = bucket, Key = "k", VersionId = first.VersionId, Tagging = new Tagging { TagSet = new List<Tag>() } }, ct), 501, "NotImplemented", "tagging a noncurrent version");
+                    PutObjectTaggingResponse tagged = await s3.PutObjectTaggingAsync(new PutObjectTaggingRequest { BucketName = bucket, Key = "k", VersionId = first.VersionId, Tagging = new Tagging { TagSet = new List<Tag> { new Tag { Key = "gen", Value = "one" } } } }, ct);
+                    Check.Equal(first.VersionId, tagged.VersionId, "PutObjectTagging names the noncurrent version");
+                    old = await s3.GetObjectTaggingAsync(new GetObjectTaggingRequest { BucketName = bucket, Key = "k", VersionId = first.VersionId }, ct);
+                    Check.Equal("gen=one", String.Join(",", old.Tagging.Select(t => t.Key + "=" + t.Value)), "the noncurrent version's tags changed in place");
+                    current = await s3.GetObjectTaggingAsync(new GetObjectTaggingRequest { BucketName = bucket, Key = "k" }, ct);
+                    Check.Equal("gen=two", String.Join(",", current.Tagging.Select(t => t.Key + "=" + t.Value)), "the current version's tags are untouched");
+                    await s3.DeleteObjectTaggingAsync(new DeleteObjectTaggingRequest { BucketName = bucket, Key = "k", VersionId = first.VersionId }, ct);
+                    old = await s3.GetObjectTaggingAsync(new GetObjectTaggingRequest { BucketName = bucket, Key = "k", VersionId = first.VersionId }, ct);
+                    Check.Equal(0, (old.Tagging ?? new List<Tag>()).Count, "DeleteObjectTagging cleared the noncurrent version's tags");
+                    ListVersionsResponse listed = await s3.ListVersionsAsync(new ListVersionsRequest { BucketName = bucket }, ct);
+                    Check.Equal(2, listed.Versions.Count, "tagging created no version");
 
                     DeleteObjectResponse marker = await s3.DeleteObjectAsync(new DeleteObjectRequest { BucketName = bucket, Key = "k" }, ct);
                     await ExpectSdkErrorAsync(() => s3.GetObjectTaggingAsync(new GetObjectTaggingRequest { BucketName = bucket, Key = "k", VersionId = marker.VersionId }, ct), 405, "MethodNotAllowed", "tagging of a marker");
+                    await ExpectSdkErrorAsync(() => s3.PutObjectTaggingAsync(new PutObjectTaggingRequest { BucketName = bucket, Key = "k", VersionId = marker.VersionId, Tagging = new Tagging { TagSet = new List<Tag>() } }, ct), 405, "MethodNotAllowed", "tagging a marker");
                 }, ct);
             }));
 

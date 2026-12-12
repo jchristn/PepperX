@@ -147,8 +147,8 @@ namespace PepperX.Core.Models
 
         /// <summary>
         /// Object versioning (V5): true when the backup captured every version (noncurrent versions and delete markers)
-        /// of its versioned containers, not only the current objects. Recorded in the export; a backup record read back
-        /// from the database reports false. Default false.
+        /// of its versioned containers, not only the current objects. Stored with the backup record and in its export.
+        /// Default false.
         /// </summary>
         public bool IncludeVersions { get; set; } = false;
 

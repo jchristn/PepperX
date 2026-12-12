@@ -140,15 +140,16 @@ namespace PepperX.Server.Api.Rest
                 .WithResponse(404, DataTypeOpenApi.Error("Object not found (NotFound), or the key has no version with that versionId (NoSuchVersion)")));
 
             server.Put<UpdateMetadataRequest>("/v1.0/containers/{container}/object/metadata", UpdateMetadataAsync, openApi => openApi
-                .WithTag("Objects").WithDescription("Update an object's metadata, labels, and tags (rewrites the extent, preserving the payload). Applies to the current version. With versionId, the version must be the current one: a noncurrent version's metadata cannot be changed (501 NotImplemented), and an unknown version is 404 NoSuchVersion.")
+                .WithTag("Objects").WithDescription("Update an object's metadata, labels, and tags (rewrites the extent, preserving the payload). Applies to the current version. With versionId, applies to that version: the current version takes every change; a noncurrent version takes labels and tags only, in place (changing its metadata object is 400 BadRequest). An unknown version is 404 NoSuchVersion and a delete marker is 405 MethodNotAllowed.")
                 .WithParameter(OpenApiParameterMetadata.Path("container", "Container name"))
                 .WithParameter(OpenApiParameterMetadata.Query("key", KeyParameterText, false))
                 .WithParameter(OpenApiParameterMetadata.Query("keyBase64", KeyBase64ParameterText, false))
-                .WithParameter(OpenApiParameterMetadata.Query("versionId", "The current version's ID, to make the update conditional on it", false))
-                .WithResponse(400, OpenApiResponseMetadata.Create("A bad key: missing, key and keyBase64 naming different keys, invalid base64, or the empty key; or an invalid versionId (BadRequest)"))
+                .WithParameter(OpenApiParameterMetadata.Query("versionId", "Version to update, from a listing or a write, or null for the null version. Omit for the current version. A noncurrent version takes labels and tags only", false))
+                .WithResponse(400, OpenApiResponseMetadata.Create("A bad key: missing, key and keyBase64 naming different keys, invalid base64, or the empty key; an invalid versionId; or a change to a noncurrent version's metadata object (BadRequest)"))
                 .WithRequestBody(OpenApiRequestBodyMetadata.Json(null, "Metadata update", true))
                 .WithResponse(200, OpenApiResponseMetadata.Json("Write result", null))
-                .WithResponse(404, OpenApiResponseMetadata.NotFound()));
+                .WithResponse(404, DataTypeOpenApi.Error("Object not found (NotFound), or the key has no version with that versionId (NoSuchVersion)"))
+                .WithResponse(405, DataTypeOpenApi.Error("versionId names a delete marker, which has no metadata to change (MethodNotAllowed)")));
 
             server.Put<UpdateExpiryRequest>("/v1.0/containers/{container}/object/expiry", UpdateExpiryAsync, openApi => openApi
                 .WithTag("Objects").WithDescription("Set, change, or clear an object's expiry in place (the payload is not rewritten). Send ExpiresUtc or TtlSeconds to set it, or neither to clear it so the object never expires. An expiry at or before now expires the object immediately. Condition (Always, IfNoExpiry, IfHasExpiry, IfGreater, IfLess) mirrors Redis EXPIRE NX/XX/GT/LT; Applied is false when it is not met.")
@@ -483,8 +484,7 @@ namespace PepperX.Server.Api.Rest
                 string key = RouteHelpers.Key(request);
                 string? versionId = RouteHelpers.VersionId(request);
                 UpdateMetadataRequest body = request.GetData<UpdateMetadataRequest>() ?? new UpdateMetadataRequest();
-                if (versionId != null) await RequireCurrentVersionAsync(container, key, versionId, request).ConfigureAwait(false);
-                ObjectWriteResponse response = await _Writes.UpdateMetadataAsync(container, key, body, request.CancellationToken).ConfigureAwait(false);
+                ObjectWriteResponse response = await ObjectVersions.UpdateMetadataAsync(_Reads, _Writes, container, key, body, versionId, request.CancellationToken).ConfigureAwait(false);
                 AddVersionHeader(request, response.VersionId);
                 return response;
             });
@@ -577,14 +577,6 @@ namespace PepperX.Server.Api.Rest
                 AddVersionHeader(request, restored);
                 return RestoreVersionResult.Create(key, versionId, restored);
             });
-        }
-
-        private async Task RequireCurrentVersionAsync(string container, string key, string versionId, ApiRequest request)
-        {
-            ObjectMetadata version = await ObjectVersions.MetadataAsync(_Reads, container, key, versionId, request.CancellationToken).ConfigureAwait(false);
-            if (version.IsDeleteMarker) throw VersionNotReadableException.Marker(key, versionId);
-            if (!version.IsLatest)
-                throw new PepperXException(ApiErrorEnum.NotImplemented, 501, "Version '" + versionId + "' is not the current version; only the current version's metadata can be changed.");
         }
 
         private static void AddVersionHeader(ApiRequest request, string? versionId)

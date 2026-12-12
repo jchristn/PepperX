@@ -235,7 +235,7 @@ The smoke test in [`docker/smoke/smoke.py`](../docker/smoke/smoke.py) shows the 
 | `pepperx_object_write` | `container`; `key` or `keyBase64` | A string from `dataBase64` and `contentType`, or a structured value from `value` (with optional `valueType`); plus `labels`, `tags`, `object`, `noOverwrite`, and at most one of `ttlSeconds`, `expiresUtc`, `noExpiry` |
 | `pepperx_object_read` | `container`; `key` or `keyBase64` | A string returns its bytes as `DataBase64`; a structured value returns its envelope in `Value`. `offset` and `count` page a structured value. `versionId` reads one version |
 | `pepperx_object_read_metadata` | `container`; `key` or `keyBase64` | Metadata only, no payload. Includes `ValueType`, `Version`, `VersionId`, `IsLatest`, and `IsDeleteMarker`. `versionId` describes one version |
-| `pepperx_object_update_metadata` | `container`; `key` or `keyBase64` | `labels`, `tags`, `object` |
+| `pepperx_object_update_metadata` | `container`; `key` or `keyBase64` | `labels`, `tags`, `object`. `versionId` updates one version: a noncurrent version takes `labels` and `tags` only |
 | `pepperx_object_exists` | `container`; `key` or `keyBase64` | Returns `{ "Exists": true }` or `false` |
 | `pepperx_object_delete` | `container`; `key` or `keyBase64` | Returns `{ Deleted, VersionId, IsDeleteMarker, DeleteMarkerCreated, DeleteMarkerVersionId, PromotedVersionId }`; a missing object is a tool error. In a versioned container it leaves a delete marker; `versionId` removes one version permanently |
 | `pepperx_object_set_expiry` | `container`; `key` or `keyBase64` | `ttlSeconds` or `expiresUtc` to set (zero, negative, or past expires now), neither to clear; `condition`: `Always`, `IfNoExpiry`, `IfHasExpiry`, `IfGreater`, `IfLess` |

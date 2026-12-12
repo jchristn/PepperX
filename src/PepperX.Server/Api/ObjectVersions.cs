@@ -10,6 +10,7 @@ namespace PepperX.Server.Api
     using PepperX.Core.Exceptions;
     using PepperX.Core.Helpers;
     using PepperX.Core.Models;
+    using PepperX.Core.Requests;
     using PepperX.Core.Responses;
     using PepperX.Core.Serialization;
     using PepperX.Core.Services;
@@ -122,6 +123,37 @@ namespace PepperX.Server.Api
         }
 
         /// <summary>
+        /// Update the metadata of an object, or with a version ID of one version of it (REST, WebSockets, and MCP). The
+        /// current version takes every change. A noncurrent version takes labels and tags only, in place; changing its
+        /// metadata object is a bad request. An unknown version is <see cref="ApiErrorEnum.NoSuchVersion"/> (404) and a
+        /// delete marker, which has no metadata to change, is <see cref="ApiErrorEnum.MethodNotAllowed"/> (405).
+        /// </summary>
+        /// <param name="reads">Read service.</param>
+        /// <param name="writes">Write service.</param>
+        /// <param name="container">Container name.</param>
+        /// <param name="key">Object key.</param>
+        /// <param name="request">Metadata update.</param>
+        /// <param name="versionId">Version ID, or null for the current version.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>The write result; its <c>VersionId</c> names the version updated.</returns>
+        /// <exception cref="ArgumentNullException">A service or the request is null.</exception>
+        /// <exception cref="VersionNotReadableException">The version does not exist or is a delete marker.</exception>
+        /// <exception cref="ArgumentException">The request changes the metadata object of a noncurrent version.</exception>
+        public static async Task<ObjectWriteResponse> UpdateMetadataAsync(ObjectReadService reads, ObjectWriteService writes, string container, string key, UpdateMetadataRequest request, string? versionId, CancellationToken token)
+        {
+            if (reads == null) throw new ArgumentNullException(nameof(reads));
+            if (writes == null) throw new ArgumentNullException(nameof(writes));
+            if (request == null) throw new ArgumentNullException(nameof(request));
+            if (versionId == null) return await writes.UpdateMetadataAsync(container, key, request, token).ConfigureAwait(false);
+
+            ObjectMetadata version = await MetadataAsync(reads, container, key, versionId, token).ConfigureAwait(false);
+            if (version.IsDeleteMarker) throw VersionNotReadableException.Marker(key, versionId);
+            if (!version.IsLatest && (request.Object != null || request.ClearObject))
+                throw new ArgumentException("Version '" + versionId + "' is noncurrent: only its labels and tags can change, not its metadata object.");
+            return await writes.UpdateMetadataAsync(container, key, request, versionId, token).ConfigureAwait(false);
+        }
+
+        /// <summary>
         /// The version page every protocol returns for a version listing (Appendix: REST contract).
         /// </summary>
         /// <param name="result">The engine's page.</param>
@@ -167,427 +199,5 @@ namespace PepperX.Server.Api
         }
 
         #endregion
-    }
-
-    /// <summary>
-    /// A version that cannot be read: unknown (404 <c>NoSuchVersion</c>) or a delete marker (405
-    /// <c>MethodNotAllowed</c>, with <c>x-pepperx-delete-marker: true</c> on REST).
-    /// </summary>
-    public sealed class VersionNotReadableException : PepperXException
-    {
-        #region Public-Members
-
-        /// <summary>
-        /// True when the version is a delete marker.
-        /// </summary>
-        public bool IsDeleteMarker { get; }
-
-        /// <summary>
-        /// The version ID asked for.
-        /// </summary>
-        public string VersionId { get; }
-
-        #endregion
-
-        #region Constructors-and-Factories
-
-        private VersionNotReadableException(ApiErrorEnum error, int status, string message, bool isDeleteMarker, string versionId)
-            : base(error, status, message)
-        {
-            IsDeleteMarker = isDeleteMarker;
-            VersionId = versionId;
-        }
-
-        /// <summary>
-        /// The key has no version with the ID.
-        /// </summary>
-        /// <param name="key">Object key.</param>
-        /// <param name="versionId">Version ID.</param>
-        /// <returns>The exception.</returns>
-        public static VersionNotReadableException Unknown(string key, string versionId)
-        {
-            return new VersionNotReadableException(ApiErrorEnum.NoSuchVersion, 404, "Object '" + Display(key) + "' has no version '" + versionId + "'.", false, versionId);
-        }
-
-        /// <summary>
-        /// The version is a delete marker, which has no content.
-        /// </summary>
-        /// <param name="key">Object key.</param>
-        /// <param name="versionId">Version ID.</param>
-        /// <returns>The exception.</returns>
-        public static VersionNotReadableException Marker(string key, string versionId)
-        {
-            return new VersionNotReadableException(ApiErrorEnum.MethodNotAllowed, 405, "Version '" + versionId + "' of object '" + Display(key) + "' is a delete marker and has no content.", true, versionId);
-        }
-
-        #endregion
-
-        #region Private-Methods
-
-        private static string Display(string key)
-        {
-            return PepperX.Core.DataTypes.RedisKeyCodec.IsText(key) ? key : "base64:" + PepperX.Core.DataTypes.RedisKeyCodec.ToBase64(key);
-        }
-
-        #endregion
-    }
-
-    /// <summary>
-    /// A container's versioning state, as <c>GET</c> and <c>PUT /v1.0/containers/{container}/versioning</c> carry it.
-    /// </summary>
-    public sealed class VersioningStateBody
-    {
-        /// <summary>
-        /// <c>Unversioned</c>, <c>Enabled</c>, or <c>Suspended</c>.
-        /// </summary>
-        [JsonIgnore(Condition = JsonIgnoreCondition.Never)]
-        public string? State { get; set; } = null;
-
-        /// <summary>
-        /// The state of a container.
-        /// </summary>
-        /// <param name="container">Container.</param>
-        /// <returns>The body.</returns>
-        public static VersioningStateBody From(ContainerResponse container)
-        {
-            if (container == null) throw new ArgumentNullException(nameof(container));
-            return new VersioningStateBody { State = container.VersioningState.ToString() };
-        }
-    }
-
-    /// <summary>
-    /// A container's version retention, as <c>GET</c> and <c>PUT /v1.0/containers/{container}/retention</c> carry it. A
-    /// <c>PUT</c> replaces all three values; null clears a number.
-    /// </summary>
-    public sealed class RetentionBody
-    {
-        /// <summary>
-        /// Days after which a noncurrent version is removed (1 to 36500), or null for never.
-        /// </summary>
-        [JsonIgnore(Condition = JsonIgnoreCondition.Never)]
-        public int? NoncurrentVersionExpirationDays { get; set; } = null;
-
-        /// <summary>
-        /// Newest noncurrent versions of each key always kept (1 to 100), or null.
-        /// </summary>
-        [JsonIgnore(Condition = JsonIgnoreCondition.Never)]
-        public int? NewerNoncurrentVersions { get; set; } = null;
-
-        /// <summary>
-        /// Remove a delete marker that is the only remaining version of its key.
-        /// </summary>
-        public bool ExpiredObjectDeleteMarkerCleanup { get; set; } = false;
-
-        /// <summary>
-        /// The retention of a container.
-        /// </summary>
-        /// <param name="container">Container.</param>
-        /// <returns>The body.</returns>
-        public static RetentionBody From(ContainerResponse container)
-        {
-            if (container == null) throw new ArgumentNullException(nameof(container));
-            return new RetentionBody
-            {
-                NoncurrentVersionExpirationDays = container.NoncurrentVersionExpirationDays,
-                NewerNoncurrentVersions = container.NewerNoncurrentVersions,
-                ExpiredObjectDeleteMarkerCleanup = container.ExpiredObjectDeleteMarkerCleanup
-            };
-        }
-
-        /// <summary>
-        /// Validate and convert to the stored settings.
-        /// </summary>
-        /// <returns>Settings.</returns>
-        /// <exception cref="ArgumentException">A value is out of range.</exception>
-        public ContainerRetentionSettings ToSettings()
-        {
-            if (NoncurrentVersionExpirationDays.HasValue
-                && (NoncurrentVersionExpirationDays.Value < ContainerRetentionSettings.MinNoncurrentVersionExpirationDays || NoncurrentVersionExpirationDays.Value > ContainerRetentionSettings.MaxNoncurrentVersionExpirationDays))
-                throw new ArgumentException("NoncurrentVersionExpirationDays must be from " + ContainerRetentionSettings.MinNoncurrentVersionExpirationDays + " to " + ContainerRetentionSettings.MaxNoncurrentVersionExpirationDays + ", or null.");
-            if (NewerNoncurrentVersions.HasValue
-                && (NewerNoncurrentVersions.Value < ContainerRetentionSettings.MinNewerNoncurrentVersions || NewerNoncurrentVersions.Value > ContainerRetentionSettings.MaxNewerNoncurrentVersions))
-                throw new ArgumentException("NewerNoncurrentVersions must be from " + ContainerRetentionSettings.MinNewerNoncurrentVersions + " to " + ContainerRetentionSettings.MaxNewerNoncurrentVersions + ", or null.");
-            return new ContainerRetentionSettings
-            {
-                NoncurrentVersionExpirationDays = NoncurrentVersionExpirationDays,
-                NewerNoncurrentVersions = NewerNoncurrentVersions,
-                ExpiredObjectDeleteMarkerCleanup = ExpiredObjectDeleteMarkerCleanup
-            };
-        }
-    }
-
-    /// <summary>
-    /// A version listing request (<c>POST .../versions/enumerate</c>, the WebSocket <c>ObjectVersionList</c> body).
-    /// </summary>
-    public sealed class VersionListRequest
-    {
-        /// <summary>
-        /// Only keys that start with this prefix.
-        /// </summary>
-        public string? Prefix { get; set; } = null;
-
-        /// <summary>
-        /// Roll keys up to the first occurrence of this delimiter after the prefix into <c>CommonPrefixes</c>.
-        /// </summary>
-        public string? Delimiter { get; set; } = null;
-
-        /// <summary>
-        /// Start after this key (the previous page's <c>NextKeyMarker</c>).
-        /// </summary>
-        public string? KeyMarker { get; set; } = null;
-
-        /// <summary>
-        /// With <see cref="KeyMarker"/>, start after this version of that key (the previous page's
-        /// <c>NextVersionIdMarker</c>).
-        /// </summary>
-        public string? VersionIdMarker { get; set; } = null;
-
-        /// <summary>
-        /// Versions and common prefixes per page, 1 to 1000; default 1000.
-        /// </summary>
-        public int? MaxResults { get; set; } = null;
-
-        /// <summary>
-        /// Convert to the engine query.
-        /// </summary>
-        /// <returns>The query.</returns>
-        /// <exception cref="ArgumentException">MaxResults is out of range, or VersionIdMarker is given without KeyMarker.</exception>
-        public ObjectVersionEnumerationQuery ToQuery()
-        {
-            if (MaxResults.HasValue && (MaxResults.Value < 1 || MaxResults.Value > ObjectVersionEnumerationQuery.MaxPageSize))
-                throw new ArgumentException("MaxResults must be from 1 to " + ObjectVersionEnumerationQuery.MaxPageSize + ".");
-            if (!String.IsNullOrEmpty(VersionIdMarker) && String.IsNullOrEmpty(KeyMarker))
-                throw new ArgumentException("VersionIdMarker needs KeyMarker.");
-            ObjectVersionEnumerationQuery query = new ObjectVersionEnumerationQuery
-            {
-                Prefix = String.IsNullOrEmpty(Prefix) ? null : Prefix,
-                Delimiter = String.IsNullOrEmpty(Delimiter) ? null : Delimiter,
-                KeyMarker = String.IsNullOrEmpty(KeyMarker) ? null : KeyMarker,
-                VersionIdMarker = String.IsNullOrEmpty(VersionIdMarker) ? null : VersionIdMarker
-            };
-            if (MaxResults.HasValue) query.MaxResults = MaxResults.Value;
-            return query;
-        }
-    }
-
-    /// <summary>
-    /// One page of a container's versions and delete markers (Appendix: REST contract). <c>Versions</c> is the last
-    /// member.
-    /// </summary>
-    public sealed class VersionPage
-    {
-        /// <summary>
-        /// The prefix asked for, or null.
-        /// </summary>
-        [JsonIgnore(Condition = JsonIgnoreCondition.Never)]
-        public string? Prefix { get; set; } = null;
-
-        /// <summary>
-        /// The delimiter asked for, or null.
-        /// </summary>
-        [JsonIgnore(Condition = JsonIgnoreCondition.Never)]
-        public string? Delimiter { get; set; } = null;
-
-        /// <summary>
-        /// The key marker asked for, or null.
-        /// </summary>
-        [JsonIgnore(Condition = JsonIgnoreCondition.Never)]
-        public string? KeyMarker { get; set; } = null;
-
-        /// <summary>
-        /// The version ID marker asked for, or null.
-        /// </summary>
-        [JsonIgnore(Condition = JsonIgnoreCondition.Never)]
-        public string? VersionIdMarker { get; set; } = null;
-
-        /// <summary>
-        /// The key marker of the next page, or null on the last page.
-        /// </summary>
-        [JsonIgnore(Condition = JsonIgnoreCondition.Never)]
-        public string? NextKeyMarker { get; set; } = null;
-
-        /// <summary>
-        /// The version ID marker of the next page, or null.
-        /// </summary>
-        [JsonIgnore(Condition = JsonIgnoreCondition.Never)]
-        public string? NextVersionIdMarker { get; set; } = null;
-
-        /// <summary>
-        /// Entries per page.
-        /// </summary>
-        public int MaxResults { get; set; } = ObjectVersionEnumerationQuery.MaxPageSize;
-
-        /// <summary>
-        /// True when there is another page.
-        /// </summary>
-        public bool IsTruncated { get; set; } = false;
-
-        /// <summary>
-        /// Keys rolled up by the delimiter.
-        /// </summary>
-        public List<string> CommonPrefixes { get; set; } = new List<string>();
-
-        /// <summary>
-        /// Versions and delete markers in key order (byte order of the UTF-8 key), newest first within a key.
-        /// </summary>
-        public List<VersionEntry> Versions { get; set; } = new List<VersionEntry>();
-    }
-
-    /// <summary>
-    /// One version or delete marker in a version page.
-    /// </summary>
-    public sealed class VersionEntry
-    {
-        /// <summary>
-        /// Object key; JSON null for a key that is not valid UTF-8, whose bytes are then in <see cref="KeyBase64"/>.
-        /// </summary>
-        [JsonConverter(typeof(RedisKeyJsonConverter))]
-        public string Key { get; set; } = String.Empty;
-
-        /// <summary>
-        /// The key's bytes in base64 when the key is not valid UTF-8; absent otherwise.
-        /// </summary>
-        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
-        public string? KeyBase64 { get; set; } = null;
-
-        /// <summary>
-        /// Version ID, or <c>null</c> (the string) for a null version.
-        /// </summary>
-        public string VersionId { get; set; } = Constants.NullVersionId;
-
-        /// <summary>
-        /// True for the newest version of the key.
-        /// </summary>
-        public bool IsLatest { get; set; } = false;
-
-        /// <summary>
-        /// True for a delete marker.
-        /// </summary>
-        public bool IsDeleteMarker { get; set; } = false;
-
-        /// <summary>
-        /// Payload size in bytes; zero for a delete marker.
-        /// </summary>
-        public long SizeBytes { get; set; } = 0;
-
-        /// <summary>
-        /// ETag (the payload's MD5, or <c>hex-N</c> for a multipart object); null for a delete marker.
-        /// </summary>
-        [JsonIgnore(Condition = JsonIgnoreCondition.Never)]
-        public string? Etag { get; set; } = null;
-
-        /// <summary>
-        /// Lowercase hex SHA-256 of the payload; null for a delete marker.
-        /// </summary>
-        [JsonIgnore(Condition = JsonIgnoreCondition.Never)]
-        public string? Sha256 { get; set; } = null;
-
-        /// <summary>
-        /// Content type, or null.
-        /// </summary>
-        [JsonIgnore(Condition = JsonIgnoreCondition.Never)]
-        public string? ContentType { get; set; } = null;
-
-        /// <summary>
-        /// Data type name (<c>String</c>, <c>Hash</c>, ...).
-        /// </summary>
-        public string ValueType { get; set; } = ValueTypeEnum.String.ToString();
-
-        /// <summary>
-        /// The version's position in its key's version order (larger is newer).
-        /// </summary>
-        public long VersionSequence { get; set; } = 0;
-
-        /// <summary>
-        /// UTC time the version was written.
-        /// </summary>
-        public DateTime CreatedUtc { get; set; } = DateTime.UtcNow;
-
-        /// <summary>
-        /// UTC time the version became noncurrent, or null.
-        /// </summary>
-        [JsonIgnore(Condition = JsonIgnoreCondition.Never)]
-        public DateTime? NoncurrentSinceUtc { get; set; } = null;
-
-        /// <summary>
-        /// Expiry of a current version, or null; absent when null.
-        /// </summary>
-        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
-        public DateTime? ExpiresUtc { get; set; } = null;
-
-        /// <summary>
-        /// Build an entry from the engine's version.
-        /// </summary>
-        /// <param name="version">Version.</param>
-        /// <returns>Entry.</returns>
-        public static VersionEntry From(ObjectVersion version)
-        {
-            if (version == null) throw new ArgumentNullException(nameof(version));
-            bool marker = version.IsDeleteMarker;
-            return new VersionEntry
-            {
-                Key = version.Key,
-                KeyBase64 = RedisKeyJsonConverter.GetKeyBase64(version.Key),
-                VersionId = version.VersionId,
-                IsLatest = version.IsLatest,
-                IsDeleteMarker = marker,
-                SizeBytes = marker ? 0 : version.SizeBytes,
-                Etag = marker ? null : (version.Etag ?? version.Md5),
-                Sha256 = marker || String.IsNullOrEmpty(version.Sha256) ? null : version.Sha256,
-                ContentType = marker ? null : version.ContentType,
-                ValueType = version.ValueType.ToString(),
-                VersionSequence = version.VersionSequence,
-                CreatedUtc = version.LastModifiedUtc,
-                NoncurrentSinceUtc = version.NoncurrentSinceUtc,
-                ExpiresUtc = version.ExpiresUtc
-            };
-        }
-    }
-
-    /// <summary>
-    /// The answer to a restore: version <see cref="SourceVersionId"/> of <see cref="Key"/> was copied to the new current
-    /// version <see cref="VersionId"/>.
-    /// </summary>
-    public sealed class RestoreVersionResult
-    {
-        /// <summary>
-        /// Object key; JSON null for a key that is not valid UTF-8 (see <see cref="KeyBase64"/>).
-        /// </summary>
-        [JsonConverter(typeof(RedisKeyJsonConverter))]
-        public string Key { get; set; } = String.Empty;
-
-        /// <summary>
-        /// The key's bytes in base64 when the key is not valid UTF-8; absent otherwise.
-        /// </summary>
-        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
-        public string? KeyBase64 { get; set; } = null;
-
-        /// <summary>
-        /// The version copied.
-        /// </summary>
-        public string SourceVersionId { get; set; } = Constants.NullVersionId;
-
-        /// <summary>
-        /// The new current version.
-        /// </summary>
-        public string VersionId { get; set; } = Constants.NullVersionId;
-
-        /// <summary>
-        /// Build a result.
-        /// </summary>
-        /// <param name="key">Key.</param>
-        /// <param name="sourceVersionId">Version copied.</param>
-        /// <param name="versionId">New version.</param>
-        /// <returns>Result.</returns>
-        public static RestoreVersionResult Create(string key, string sourceVersionId, string versionId)
-        {
-            return new RestoreVersionResult
-            {
-                Key = key,
-                KeyBase64 = RedisKeyJsonConverter.GetKeyBase64(key),
-                SourceVersionId = sourceVersionId,
-                VersionId = String.IsNullOrEmpty(versionId) ? Constants.NullVersionId : versionId
-            };
-        }
     }
 }

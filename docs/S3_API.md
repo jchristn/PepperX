@@ -544,7 +544,8 @@ marker; otherwise it is left out, so a never-versioned bucket's replies look exa
   and `DeleteMarker` with `DeleteMarkerVersionId` when the entry created or removed a marker.
 
 **Tagging.** `GetObjectTagging` reads any version's tags. `PutObjectTagging` and `DeleteObjectTagging` change the
-current version's tags, by key or by its version ID; naming a noncurrent version is `501 NotImplemented`.
+current version's tags by key, or any version's tags by its version ID: a noncurrent version's tags change in place and
+it keeps its version ID. Naming a delete marker is `405 MethodNotAllowed`.
 
 Removing versions through Warden needs its own permission; see
 [`WARDEN.md`](WARDEN.md#object-versions). How versioning works across every protocol, including what
@@ -701,7 +702,6 @@ Errors are returned as S3 XML with the conventional codes, so S3 clients handle 
 | An empty `versionId` | `InvalidArgument` | 400 |
 | `GetObject`, `HeadObject`, or object tagging with a delete marker's version ID | `MethodNotAllowed` | 405 |
 | `CopyObject` or `UploadPartCopy` from a delete marker's version ID | `InvalidRequest` | 400 |
-| `PutObjectTagging` or `DeleteObjectTagging` of a noncurrent version | `NotImplemented` | 501 |
 | `PutBucketVersioning` back to unversioned, or without `Enabled` or `Suspended` | `IllegalVersioningConfigurationException` | 400 |
 | `PutBucketVersioning` with `MfaDelete` `Enabled` or `x-amz-mfa` | `NotImplemented` | 501 |
 | `ListObjectVersions` with `version-id-marker` but no `key-marker` | `InvalidArgument` | 400 |

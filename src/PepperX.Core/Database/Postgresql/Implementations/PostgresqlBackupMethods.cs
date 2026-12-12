@@ -390,6 +390,7 @@ namespace PepperX.Core.Database.Postgresql.Implementations
                 cmd.Parameters.Add(new NpgsqlParameter("node", NpgsqlDbType.Varchar) { Value = (object?)backup.NodeId ?? DBNull.Value });
                 cmd.Parameters.AddWithValue("cu", Converters.AsUtc(backup.CreatedUtc));
                 cmd.Parameters.Add(new NpgsqlParameter("exp", NpgsqlDbType.TimestampTz) { Value = backup.ExpiresUtc.HasValue ? Converters.AsUtc(backup.ExpiresUtc.Value) : DBNull.Value });
+                cmd.Parameters.AddWithValue("iv", backup.IncludeVersions);
                 await cmd.ExecuteNonQueryAsync(token).ConfigureAwait(false);
             }
             return backup;
@@ -663,6 +664,7 @@ namespace PepperX.Core.Database.Postgresql.Implementations
                     cmd.Parameters.AddWithValue("pr", backup.ProcessedObjects);
                     cmd.Parameters.Add(new NpgsqlParameter("loc", NpgsqlDbType.Text) { Value = (object?)backup.ExportLocation ?? DBNull.Value });
                     cmd.Parameters.Add(new NpgsqlParameter("err", NpgsqlDbType.Text) { Value = (object?)backup.Error ?? DBNull.Value });
+                    cmd.Parameters.AddWithValue("iv", backup.IncludeVersions);
                     await cmd.ExecuteNonQueryAsync(token).ConfigureAwait(false);
                 }
 
@@ -1054,6 +1056,7 @@ namespace PepperX.Core.Database.Postgresql.Implementations
             backup.Error = NullableString(reader, "error");
             backup.CompletedUtc = NullableTime(reader, "completed_utc");
             backup.ExpiresUtc = NullableTime(reader, "expires_utc");
+            backup.IncludeVersions = reader.GetBoolean(reader.GetOrdinal("include_versions"));
             return backup;
         }
 

@@ -658,8 +658,8 @@ class PepperXClient(DataTypeCommands, AnalyticsRestMethods):
     ) -> ObjectWriteResult:
         """Update an object's metadata (labels, tags, and the metadata object), preserving its payload.
 
-        Updates apply to the current version. ``version_id`` makes the update conditional on it being the
-        current version; a noncurrent version's metadata cannot be changed (the server answers 501).
+        Updates apply to the current version, or with ``version_id`` to that version. A noncurrent version
+        takes labels and tags only, in place; changing its metadata object is a bad request (400).
         """
         body: dict[str, Any] = {"ClearObject": clear_object}
         if labels is not None:

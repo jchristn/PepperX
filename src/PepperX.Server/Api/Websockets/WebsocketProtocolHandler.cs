@@ -409,7 +409,9 @@ namespace PepperX.Server.Api.Websockets
                 }
 
                 case WsOperationEnum.ObjectUpdateMetadata:
-                    return Ok(request, await _Writes.UpdateMetadataAsync(RequireContainer(request), RequireKey(request), Bind<UpdateMetadataRequest>(request.Body) ?? new UpdateMetadataRequest(), ct).ConfigureAwait(false));
+                    // With VersionId, that version: a noncurrent version takes labels and tags only (a metadata object is
+                    // 400), an unknown version is 404 NoSuchVersion, and a delete marker 405.
+                    return Ok(request, await ObjectVersions.UpdateMetadataAsync(_Reads, _Writes, RequireContainer(request), RequireKey(request), Bind<UpdateMetadataRequest>(request.Body) ?? new UpdateMetadataRequest(), ObjectVersions.Parse(request.VersionId), ct).ConfigureAwait(false));
 
                 case WsOperationEnum.ObjectDelete:
                 {

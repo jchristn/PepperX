@@ -307,13 +307,13 @@ namespace PepperX.Sdk
         }
 
         /// <summary>
-        /// Update the metadata and tags of the current version, on the condition that <paramref name="versionId"/> is the
-        /// current version. A noncurrent version's metadata cannot be changed (501).
+        /// Update the metadata and tags of the current version, or of the version <paramref name="versionId"/> names. A
+        /// noncurrent version takes labels and tags only, in place; changing its metadata object is a bad request (400).
         /// </summary>
         /// <param name="container">Container name.</param>
         /// <param name="key">Object key.</param>
         /// <param name="update">Metadata changes.</param>
-        /// <param name="versionId">The current version's ID, or null for no condition.</param>
+        /// <param name="versionId">The version to update, or null for the current version.</param>
         /// <param name="token">Cancellation token.</param>
         /// <returns>The write result for the rewritten object.</returns>
         /// <exception cref="NoSuchVersionException">The key has no such version (404).</exception>
@@ -324,13 +324,13 @@ namespace PepperX.Sdk
         }
 
         /// <summary>
-        /// Update the metadata and tags of the current version, on the condition that <paramref name="versionId"/> is the
-        /// current version.
+        /// Update the metadata and tags of the current version, or of the version <paramref name="versionId"/> names. A
+        /// noncurrent version takes labels and tags only, in place.
         /// </summary>
         /// <param name="container">Container name.</param>
         /// <param name="key">Key bytes; bytes that are not valid UTF-8 travel as <c>keyBase64</c>.</param>
         /// <param name="update">Metadata changes.</param>
-        /// <param name="versionId">The current version's ID, or null for no condition.</param>
+        /// <param name="versionId">The version to update, or null for the current version.</param>
         /// <param name="token">Cancellation token.</param>
         /// <returns>The write result for the rewritten object.</returns>
         /// <exception cref="NoSuchVersionException">The key has no such version (404).</exception>

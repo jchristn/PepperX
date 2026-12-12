@@ -78,7 +78,7 @@ envelopes.
 | `Container` | string | Container name, when the operation needs one |
 | `Key` | string | Object key (or backup id for the `Backup*` operations), when the operation needs one |
 | `KeyBase64` | string | The key bytes in base64 (standard or URL-safe alphabet), in place of `Key`, for a key that is not valid UTF-8. With `Key` as well, both must name the same bytes |
-| `VersionId` | string | An object version for `ObjectRead`, `ObjectReadMetadata`, `ObjectDelete`, and `ObjectVersionRestore`: a version ID from a listing or a write, or `null` (the string) for the null version. Absent addresses the current version. See [versioning](#versioning) |
+| `VersionId` | string | An object version for `ObjectRead`, `ObjectReadMetadata`, `ObjectUpdateMetadata`, `ObjectDelete`, and `ObjectVersionRestore`: a version ID from a listing or a write, or `null` (the string) for the null version. Absent addresses the current version. See [versioning](#versioning) |
 | `Body` | object | Operation-specific payload |
 
 ### Binary keys and the empty key
@@ -410,6 +410,8 @@ can never return to `Unversioned`. The model is described in [`VERSIONING.md`](V
 
 With `VersionId`, `ObjectRead` returns that version (its `Result` carries `VersionId`), and
 `ObjectReadMetadata` that version's metadata (a delete marker's too, with `IsDeleteMarker: true`).
+`ObjectUpdateMetadata` with `VersionId` updates that version: a noncurrent version takes `Labels` and `Tags` only, in
+place (an `Object` is `400`), an unknown version is `404 NoSuchVersion`, and a delete marker `405`.
 `ObjectDelete` returns the delete result with `StatusCode` `204`: `{ Deleted, VersionId, IsDeleteMarker,
 DeleteMarkerCreated, DeleteMarkerVersionId, PromotedVersionId }`. Without `VersionId` in a versioned
 container it creates a delete marker (`DeleteMarkerCreated: true`, `VersionId` the marker's); with it, the
