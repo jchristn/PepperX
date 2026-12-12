@@ -132,6 +132,7 @@ namespace Test.Shared
                     TestTarget.Retarget(ObjectNotificationSuite.Build(), TestTargetEnum.Memory),
                     RestApiSuite.Build(),
                     TestTarget.Retarget(RestApiSuite.Build(), TestTargetEnum.Memory),
+                    S3CoreSuite.Build(),
                     S3ProtocolSuite.Build(),
                     TestTarget.Retarget(S3ProtocolSuite.Build(), TestTargetEnum.Memory),
                     S3MultipartSuite.Build(),
