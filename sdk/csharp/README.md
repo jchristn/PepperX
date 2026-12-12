@@ -444,6 +444,66 @@ await client.ReadObjectAsync("app", "");   // throws PepperXException (400)
 `FromBase64` (standard or URL-safe, padding optional), `FromWire`, `ToWire`, `QueryParameter`, and
 `Display`/`Quote` for redis-cli quoted output.
 
+## Versioning
+
+A container can keep every version of its objects, as an Amazon S3 bucket does. It starts
+`Unversioned`; `Enabled` keeps the previous version on every overwrite and turns a delete into a
+*delete marker*; `Suspended` stops creating versions but keeps the ones already there. A container
+that has been versioned can never return to `Unversioned` (`InvalidVersioningTransitionException`).
+Only string objects keep noncurrent versions; structured values always act on their latest value.
+
+```csharp
+await client.SetContainerVersioningAsync("docs", ContainerVersioningStateEnum.Enabled);
+
+ObjectWriteResponse v1 = await client.WriteObjectAsync("docs", "report.txt", Encoding.UTF8.GetBytes("draft"));
+ObjectWriteResponse v2 = await client.WriteObjectAsync("docs", "report.txt", Encoding.UTF8.GetBytes("final"));
+
+// Every version and delete marker, newest first within a key, across pages.
+await foreach (ObjectVersion version in client.AllObjectVersionsAsync("docs", new ObjectVersionQuery { Prefix = "report.txt" }))
+    Console.WriteLine(version.VersionId + (version.IsLatest ? " (latest)" : "") + (version.IsDeleteMarker ? " (marker)" : ""));
+
+ObjectReadResult? old = await client.ReadObjectAsync("docs", "report.txt", v1.VersionId);   // "draft"
+
+ObjectDeleteResult deleted = await client.DeleteObjectWithResultAsync("docs", "report.txt");
+// deleted.DeleteMarkerCreated is true; ReadObjectAsync("docs", "report.txt") is now null.
+
+await client.DeleteObjectWithResultAsync("docs", "report.txt", deleted.DeleteMarkerVersionId);   // undelete
+ObjectVersionRestoreResult restored = await client.RestoreObjectVersionAsync("docs", "report.txt", v1.VersionId);
+// restored.VersionId is a new current version holding "draft".
+
+await client.SetContainerRetentionAsync("docs", new ContainerRetentionSettings
+{
+    NoncurrentVersionExpirationDays = 30,
+    NewerNoncurrentVersions = 5,
+    ExpiredObjectDeleteMarkerCleanup = true
+});
+```
+
+| Method | Route |
+|---|---|
+| `ReadContainerVersioningAsync`, `SetContainerVersioningAsync` | `GET`/`PUT .../versioning` |
+| `ReadContainerRetentionAsync`, `SetContainerRetentionAsync` | `GET`/`PUT .../retention`; setting replaces all three values, null clears a number |
+| `ListObjectVersionsAsync`, `EnumerateObjectVersionsAsync` | One page: `GET .../versions` or `POST .../versions/enumerate` (`ObjectVersionPage`) |
+| `AllObjectVersionsAsync` | Every version, following `NextKeyMarker` and `NextVersionIdMarker` |
+| `ReadObjectAsync`, `OpenObjectAsync`, `ReadObjectMetadataAsync`, `ObjectExistsAsync`, `UpdateObjectMetadataAsync` with a `versionId` | That version; `"null"` names the null version, and a null `versionId` the current one |
+| `DeleteObjectWithResultAsync` | `ObjectDeleteResult` (`VersionId`, `IsDeleteMarker`, `DeleteMarkerCreated`, `DeleteMarkerVersionId`); with a `versionId`, a permanent delete |
+| `RestoreObjectVersionAsync` | `POST .../object/restore`: copies a version to a new current version |
+
+`ObjectWriteResponse.VersionId` and `ObjectReadResult.VersionId` carry the version a write created or a
+read returned, and `ObjectMetadata` carries `VersionId`, `IsLatest`, `IsDeleteMarker`, `VersionSequence`,
+and `NoncurrentSinceUtc`. The container record has `VersioningState`, the three retention settings,
+and `NoncurrentVersionCount`, `NoncurrentBytes`, and `DeleteMarkerCount`. Set
+`BackupCreateRequest.IncludeVersions` to back up noncurrent versions and delete markers too.
+
+Without a version ID a missing object is still null or false. With one, an unknown version throws
+`NoSuchVersionException` (404), and a delete marker's version ID throws `MethodNotAllowedException`
+(405, `IsDeleteMarker` true) on a read or a restore; its metadata reads with `IsDeleteMarker` true, and
+`ObjectExistsAsync` is false. The WebSocket client has the same methods (no `OpenObjectAsync`,
+`ObjectExistsAsync`, or `UpdateObjectMetadataAsync`), plus `ListKeyVersionsAsync` to list one key's
+versions; its `ObjectDeleteResult` also reports `PromotedVersionId`. A permanent delete through
+PepperX.Warden needs the `ObjectVersion:Delete` permission (`WardenResourceTypeEnum.ObjectVersion`),
+audited as `WardenAuditEventTypeEnum.ObjectVersionDeleted`.
+
 ## Backups
 
 On a Durable node, a backup records the extents of every object at one point in time, so no payload
@@ -760,13 +820,16 @@ dotnet run --project src/Test.Automated     # Touchstone suites
 dotnet run --project src/Sdk.ConsoleApp     # narrated end-to-end walkthrough
 dotnet run --project src/Sdk.ConsoleApp -- datatypes   # data types walkthrough, either mode
 dotnet run --project src/Sdk.ConsoleApp -- keys        # binary keys and the empty key
+dotnet run --project src/Sdk.ConsoleApp -- versioning  # versioning: overwrite, list, delete, undelete, restore
 ```
 
 The data types walkthrough builds a leaderboard, a session hash with field expiry, a job queue on a
 stream with a consumer group, an atomic transfer, a JSON document, a Bloom filter, a time series,
 vector similarity search, and a backup and restore (skipped on a Memory node). The `SdkUnit` and
 `SdkKeys` suites need no node. The `SdkKeysLive` suite (binary keys and the empty key) runs only when
-`PEPPERX_M24=1` is set, against a server with binary and empty key support. Run the live suites once
+`PEPPERX_M24=1` is set, against a server with binary and empty key support. The `SdkVersioning` suite
+needs no node; `SdkVersioningLive` runs only when `PEPPERX_VERSIONING=1` is set, against a server with
+the versioning engine. Run the live suites once
 against a Durable node and once against a Memory node.
 
 The test suites skip rather than fail when no node is reachable.

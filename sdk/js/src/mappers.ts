@@ -17,8 +17,13 @@ import type {
   Node,
   ObjectEvent,
   ObjectExpiryResult,
+  ObjectDeleteResult,
   ObjectMetadata,
+  ObjectVersion,
+  ObjectVersionPage,
+  ObjectVersionRestoreResult,
   ObjectWriteResult,
+  RetentionSettings,
   ServerMode,
   ServerSettings,
   SettingsUpdateRequest,
@@ -26,6 +31,8 @@ import type {
   Statistics,
   TopKeyEntry,
   TopKeysResponse,
+  VersionListQuery,
+  VersioningState,
 } from './types.js';
 import type { ValueType } from './values.js';
 
@@ -55,7 +62,154 @@ export function toContainer(data: Record<string, any>): Container {
     createdUtc: toDate(data.CreatedUtc),
     lastUpdateUtc: toDate(data.LastUpdateUtc),
     defaultTtlSeconds: data.DefaultTtlSeconds ?? null,
+    versioningState: (data.VersioningState ?? 'Unversioned') as VersioningState,
+    noncurrentVersionExpirationDays: data.NoncurrentVersionExpirationDays ?? null,
+    newerNoncurrentVersions: data.NewerNoncurrentVersions ?? null,
+    expiredObjectDeleteMarkerCleanup: data.ExpiredObjectDeleteMarkerCleanup ?? false,
+    noncurrentVersionCount: data.NoncurrentVersionCount ?? 0,
+    noncurrentBytes: data.NoncurrentBytes ?? 0,
+    deleteMarkerCount: data.DeleteMarkerCount ?? 0,
   };
+}
+
+/** The literal version ID of a null version. */
+export const NULL_VERSION_ID = 'null';
+
+/** Map a versioning state answer (`{ State }`). */
+export function toVersioningState(data: Record<string, any>): VersioningState {
+  return (data?.State ?? 'Unversioned') as VersioningState;
+}
+
+/** Map retention settings. */
+export function toRetention(data: Record<string, any>): RetentionSettings {
+  return {
+    noncurrentVersionExpirationDays: data?.NoncurrentVersionExpirationDays ?? null,
+    newerNoncurrentVersions: data?.NewerNoncurrentVersions ?? null,
+    expiredObjectDeleteMarkerCleanup: data?.ExpiredObjectDeleteMarkerCleanup ?? false,
+  };
+}
+
+/** Wire form of retention settings: every value is sent, so an absent number clears it. */
+export function retentionToWire(settings: Partial<RetentionSettings>): Record<string, unknown> {
+  return {
+    NoncurrentVersionExpirationDays: settings.noncurrentVersionExpirationDays ?? null,
+    NewerNoncurrentVersions: settings.newerNoncurrentVersions ?? null,
+    ExpiredObjectDeleteMarkerCleanup: settings.expiredObjectDeleteMarkerCleanup ?? false,
+  };
+}
+
+/** Wire form (JSON body) of a version listing query; only the fields set are sent. */
+export function versionQueryToWire(query: VersionListQuery = {}): Record<string, unknown> {
+  const body: Record<string, unknown> = {};
+  if (query.prefix != null) body.Prefix = query.prefix;
+  if (query.delimiter != null) body.Delimiter = query.delimiter;
+  if (query.keyMarker != null) body.KeyMarker = query.keyMarker;
+  if (query.versionIdMarker != null) body.VersionIdMarker = query.versionIdMarker;
+  if (query.maxResults != null) body.MaxResults = query.maxResults;
+  return body;
+}
+
+/** Query string (without `?`) of a version listing query for `GET .../versions`. */
+export function versionQueryToString(query: VersionListQuery = {}): string {
+  const parts: string[] = [];
+  if (query.prefix != null) parts.push(`prefix=${encodeURIComponent(query.prefix)}`);
+  if (query.delimiter != null) parts.push(`delimiter=${encodeURIComponent(query.delimiter)}`);
+  if (query.keyMarker != null) parts.push(`keyMarker=${encodeURIComponent(query.keyMarker)}`);
+  if (query.versionIdMarker != null) parts.push(`versionIdMarker=${encodeURIComponent(query.versionIdMarker)}`);
+  if (query.maxResults != null) parts.push(`maxResults=${query.maxResults}`);
+  return parts.join('&');
+}
+
+/** Map one version listing entry. */
+export function toObjectVersion(data: Record<string, any>): ObjectVersion {
+  return {
+    ...readKey(data),
+    versionId: data.VersionId ?? NULL_VERSION_ID,
+    isLatest: data.IsLatest ?? false,
+    isDeleteMarker: data.IsDeleteMarker ?? false,
+    sizeBytes: data.SizeBytes ?? 0,
+    etag: data.Etag ?? null,
+    sha256: data.Sha256 ?? null,
+    contentType: data.ContentType ?? null,
+    valueType: (data.ValueType ?? 'String') as ValueType,
+    versionSequence: data.VersionSequence ?? 0,
+    createdUtc: toDate(data.CreatedUtc),
+    noncurrentSinceUtc: toOptionalDate(data.NoncurrentSinceUtc),
+    expiresUtc: toOptionalDate(data.ExpiresUtc),
+  };
+}
+
+/** Map a version listing page. */
+export function toObjectVersionPage(data: Record<string, any>): ObjectVersionPage {
+  return {
+    prefix: data.Prefix ?? null,
+    delimiter: data.Delimiter ?? null,
+    keyMarker: data.KeyMarker ?? null,
+    versionIdMarker: data.VersionIdMarker ?? null,
+    nextKeyMarker: data.NextKeyMarker ?? null,
+    nextVersionIdMarker: data.NextVersionIdMarker ?? null,
+    maxResults: data.MaxResults ?? 1000,
+    isTruncated: data.IsTruncated ?? false,
+    commonPrefixes: data.CommonPrefixes ?? [],
+    versions: (data.Versions ?? []).map(toObjectVersion),
+  };
+}
+
+/** Map a delete result (the WebSocket `ObjectDelete` result). */
+export function toDeleteResult(data: Record<string, any>): ObjectDeleteResult {
+  return {
+    deleted: data.Deleted ?? false,
+    versionId: data.VersionId ?? null,
+    isDeleteMarker: data.IsDeleteMarker ?? false,
+    deleteMarkerCreated: data.DeleteMarkerCreated ?? false,
+    deleteMarkerVersionId: data.DeleteMarkerVersionId ?? null,
+    promotedVersionId: data.PromotedVersionId ?? null,
+  };
+}
+
+/**
+ * Build a delete result from a REST delete's headers: `x-pepperx-version-id` names the version created or removed,
+ * and `x-pepperx-delete-marker: true` says it is a marker. Without a requested version ID a marker was created.
+ */
+export function deleteResultFromHeaders(headers: Headers, requestedVersionId?: string | null): ObjectDeleteResult {
+  const versionId = headers.get('x-pepperx-version-id') ?? requestedVersionId ?? null;
+  const marker = (headers.get('x-pepperx-delete-marker') ?? '').toLowerCase() === 'true';
+  const created = marker && requestedVersionId == null;
+  return {
+    deleted: true,
+    versionId,
+    isDeleteMarker: marker,
+    deleteMarkerCreated: created,
+    deleteMarkerVersionId: created ? versionId : null,
+    promotedVersionId: null,
+  };
+}
+
+/** Map a version restore result. */
+export function toVersionRestoreResult(data: Record<string, any>): ObjectVersionRestoreResult {
+  return {
+    ...readKey(data),
+    sourceVersionId: data.SourceVersionId ?? NULL_VERSION_ID,
+    versionId: data.VersionId ?? NULL_VERSION_ID,
+  };
+}
+
+/**
+ * Follow a version listing page by page, from `query` until a page is not truncated, passing each page's
+ * `nextKeyMarker` and `nextVersionIdMarker` to the next request.
+ */
+export async function* pageVersions(
+  list: (query: VersionListQuery) => Promise<ObjectVersionPage>,
+  query: VersionListQuery = {},
+): AsyncGenerator<ObjectVersionPage, void, undefined> {
+  let next: VersionListQuery = { ...query };
+  for (;;) {
+    const page = await list(next);
+    yield page;
+    if (!page.isTruncated || page.nextKeyMarker == null) return;
+    if (page.nextKeyMarker === next.keyMarker && (page.nextVersionIdMarker ?? null) === (next.versionIdMarker ?? null)) return;
+    next = { ...next, keyMarker: page.nextKeyMarker, versionIdMarker: page.nextVersionIdMarker };
+  }
 }
 
 /** Map object metadata. */
@@ -81,6 +235,11 @@ export function toObjectMetadata(data: Record<string, any>): ObjectMetadata {
     encodingHint: data.EncodingHint ?? null,
     md5: data.Md5 ?? null,
     etag: data.Etag ?? null,
+    versionId: data.VersionId ?? NULL_VERSION_ID,
+    isDeleteMarker: data.IsDeleteMarker ?? false,
+    isLatest: data.IsLatest ?? false,
+    versionSequence: data.VersionSequence ?? 0,
+    noncurrentSinceUtc: toOptionalDate(data.NoncurrentSinceUtc),
   };
 }
 
@@ -100,6 +259,7 @@ export function toWriteResult(data: Record<string, any>): ObjectWriteResult {
     memberCount: data.MemberCount ?? 0,
     deleted: data.Deleted ?? false,
     md5: data.Md5 ?? null,
+    versionId: data.VersionId ?? NULL_VERSION_ID,
   };
 }
 
@@ -215,6 +375,9 @@ export function toStatistics(data: Record<string, any>): Statistics {
       name: c.Name ?? '',
       objectCount: c.ObjectCount ?? 0,
       totalBytes: c.TotalBytes ?? 0,
+      noncurrentVersionCount: c.NoncurrentVersionCount ?? 0,
+      noncurrentBytes: c.NoncurrentBytes ?? 0,
+      deleteMarkerCount: c.DeleteMarkerCount ?? 0,
     })),
     storageTotalBytes: data.StorageTotalBytes ?? 0,
     storageFreeBytes: data.StorageFreeBytes ?? 0,

@@ -16,6 +16,10 @@ namespace PepperX.Sdk.Models
         /// <summary>Days to keep the backup, or null to keep it until deleted.</summary>
         public int? RetentionDays { get; set; } = null;
 
+        /// <summary>Also keep the noncurrent versions and delete markers of versioned containers; by default only
+        /// current objects are backed up.</summary>
+        public bool IncludeVersions { get; set; } = false;
+
         #endregion
 
         #region Constructors-and-Factories

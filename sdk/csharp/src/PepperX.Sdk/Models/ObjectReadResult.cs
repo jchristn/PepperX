@@ -42,6 +42,10 @@ namespace PepperX.Sdk.Models
         /// use <c>ReadValueAsync</c> to get it typed.</summary>
         public ValueTypeEnum ValueType { get; set; } = ValueTypeEnum.String;
 
+        /// <summary>The version ID that was read (<c>x-pepperx-version-id</c>), <c>"null"</c> for the null version, or
+        /// null when the server does not report it.</summary>
+        public string? VersionId { get; set; } = null;
+
         /// <summary>Version of the value, or zero when the server does not report it.</summary>
         public long Version { get; set; } = 0;
 

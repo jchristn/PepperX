@@ -322,7 +322,7 @@ namespace PepperX.Sdk
         public Task<byte[]?> ReadObjectAsync(string container, string key, CancellationToken token = default)
         {
             if (key == null) throw new ArgumentNullException(nameof(key));
-            return ReadObjectCoreAsync(container, key, null, token);
+            return ReadObjectCoreAsync(container, key, null, null, token);
         }
 
         /// <summary>
@@ -336,13 +336,13 @@ namespace PepperX.Sdk
         {
             if (key == null) throw new ArgumentNullException(nameof(key));
             PepperXKey.ToWire(key, out string? keyText, out string? keyBase64);
-            return ReadObjectCoreAsync(container, keyText, keyBase64, token);
+            return ReadObjectCoreAsync(container, keyText, keyBase64, null, token);
         }
 
-        private async Task<byte[]?> ReadObjectCoreAsync(string container, string? keyText, string? keyBase64, CancellationToken token)
+        private async Task<byte[]?> ReadObjectCoreAsync(string container, string? keyText, string? keyBase64, string? versionId, CancellationToken token)
         {
-            WsResponseEnvelope response = await SendAsync(WsOperationEnum.ObjectRead, container, keyText, keyBase64, null, token).ConfigureAwait(false);
-            if (response.StatusCode == 404) return null;
+            WsResponseEnvelope response = await SendAsync(WsOperationEnum.ObjectRead, container, keyText, keyBase64, versionId, null, token).ConfigureAwait(false);
+            if (IsAbsent(response)) return null;
             Throw(response);
             return String.IsNullOrEmpty(response.DataBase64) ? Array.Empty<byte>() : Convert.FromBase64String(response.DataBase64);
         }
@@ -357,7 +357,7 @@ namespace PepperX.Sdk
         public Task<ObjectReadResult?> ReadObjectResultAsync(string container, string key, CancellationToken token = default)
         {
             if (key == null) throw new ArgumentNullException(nameof(key));
-            return ReadObjectResultCoreAsync(container, key, null, token);
+            return ReadObjectResultCoreAsync(container, key, null, null, token);
         }
 
         /// <summary>
@@ -371,13 +371,13 @@ namespace PepperX.Sdk
         {
             if (key == null) throw new ArgumentNullException(nameof(key));
             PepperXKey.ToWire(key, out string? keyText, out string? keyBase64);
-            return ReadObjectResultCoreAsync(container, keyText, keyBase64, token);
+            return ReadObjectResultCoreAsync(container, keyText, keyBase64, null, token);
         }
 
-        private async Task<ObjectReadResult?> ReadObjectResultCoreAsync(string container, string? keyText, string? keyBase64, CancellationToken token)
+        private async Task<ObjectReadResult?> ReadObjectResultCoreAsync(string container, string? keyText, string? keyBase64, string? versionId, CancellationToken token)
         {
-            WsResponseEnvelope response = await SendAsync(WsOperationEnum.ObjectRead, container, keyText, keyBase64, null, token).ConfigureAwait(false);
-            if (response.StatusCode == 404) return null;
+            WsResponseEnvelope response = await SendAsync(WsOperationEnum.ObjectRead, container, keyText, keyBase64, versionId, null, token).ConfigureAwait(false);
+            if (IsAbsent(response)) return null;
             Throw(response);
 
             ObjectReadResult result = response.Result == null
@@ -397,7 +397,7 @@ namespace PepperX.Sdk
         public Task<ObjectMetadata?> ReadObjectMetadataAsync(string container, string key, CancellationToken token = default)
         {
             if (key == null) throw new ArgumentNullException(nameof(key));
-            return ReadObjectMetadataCoreAsync(container, key, null, token);
+            return ReadObjectMetadataCoreAsync(container, key, null, null, token);
         }
 
         /// <summary>
@@ -411,13 +411,13 @@ namespace PepperX.Sdk
         {
             if (key == null) throw new ArgumentNullException(nameof(key));
             PepperXKey.ToWire(key, out string? keyText, out string? keyBase64);
-            return ReadObjectMetadataCoreAsync(container, keyText, keyBase64, token);
+            return ReadObjectMetadataCoreAsync(container, keyText, keyBase64, null, token);
         }
 
-        private async Task<ObjectMetadata?> ReadObjectMetadataCoreAsync(string container, string? keyText, string? keyBase64, CancellationToken token)
+        private async Task<ObjectMetadata?> ReadObjectMetadataCoreAsync(string container, string? keyText, string? keyBase64, string? versionId, CancellationToken token)
         {
-            WsResponseEnvelope response = await SendAsync(WsOperationEnum.ObjectReadMetadata, container, keyText, keyBase64, null, token).ConfigureAwait(false);
-            if (response.StatusCode == 404) return null;
+            WsResponseEnvelope response = await SendAsync(WsOperationEnum.ObjectReadMetadata, container, keyText, keyBase64, versionId, null, token).ConfigureAwait(false);
+            if (IsAbsent(response)) return null;
             return Require<ObjectMetadata>(response);
         }
 
@@ -478,7 +478,7 @@ namespace PepperX.Sdk
         public Task<bool> DeleteObjectAsync(string container, string key, CancellationToken token = default)
         {
             if (key == null) throw new ArgumentNullException(nameof(key));
-            return DeleteObjectCoreAsync(container, key, null, token);
+            return DeleteObjectBoolAsync(container, key, null, token);
         }
 
         /// <summary>
@@ -492,15 +492,22 @@ namespace PepperX.Sdk
         {
             if (key == null) throw new ArgumentNullException(nameof(key));
             PepperXKey.ToWire(key, out string? keyText, out string? keyBase64);
-            return DeleteObjectCoreAsync(container, keyText, keyBase64, token);
+            return DeleteObjectBoolAsync(container, keyText, keyBase64, token);
         }
 
-        private async Task<bool> DeleteObjectCoreAsync(string container, string? keyText, string? keyBase64, CancellationToken token)
+        private async Task<bool> DeleteObjectBoolAsync(string container, string? keyText, string? keyBase64, CancellationToken token)
         {
-            WsResponseEnvelope response = await SendAsync(WsOperationEnum.ObjectDelete, container, keyText, keyBase64, null, token).ConfigureAwait(false);
-            if (response.StatusCode == 404) return false;
+            ObjectDeleteResult result = await DeleteObjectCoreAsync(container, keyText, keyBase64, null, token).ConfigureAwait(false);
+            return result.Deleted;
+        }
+
+        private async Task<ObjectDeleteResult> DeleteObjectCoreAsync(string container, string? keyText, string? keyBase64, string? versionId, CancellationToken token)
+        {
+            WsResponseEnvelope response = await SendAsync(WsOperationEnum.ObjectDelete, container, keyText, keyBase64, versionId, null, token).ConfigureAwait(false);
+            if (IsAbsent(response)) return new ObjectDeleteResult();
             Throw(response);
-            return true;
+            if (response.Result == null) return new ObjectDeleteResult { Deleted = true };
+            return JsonSerializer.Deserialize<ObjectDeleteResult>(response.Result.Value.GetRawText(), SdkJson.Options) ?? new ObjectDeleteResult { Deleted = true };
         }
 
         /// <summary>
@@ -897,10 +904,15 @@ namespace PepperX.Sdk
 
         private Task<WsResponseEnvelope> SendAsync(WsOperationEnum operation, string? container, string? key, object? body, CancellationToken token)
         {
-            return SendAsync(operation, container, key, null, body, token);
+            return SendAsync(operation, container, key, null, null, body, token);
         }
 
-        private async Task<WsResponseEnvelope> SendAsync(WsOperationEnum operation, string? container, string? key, string? keyBase64, object? body, CancellationToken token)
+        private Task<WsResponseEnvelope> SendAsync(WsOperationEnum operation, string? container, string? key, string? keyBase64, object? body, CancellationToken token)
+        {
+            return SendAsync(operation, container, key, keyBase64, null, body, token);
+        }
+
+        private async Task<WsResponseEnvelope> SendAsync(WsOperationEnum operation, string? container, string? key, string? keyBase64, string? versionId, object? body, CancellationToken token)
         {
             if (!IsConnected) throw new InvalidOperationException("The client is not connected; call ConnectAsync first.");
 
@@ -915,6 +927,7 @@ namespace PepperX.Sdk
                 Container = container,
                 Key = key,
                 KeyBase64 = keyBase64,
+                VersionId = versionId,
                 Body = body
             };
 
@@ -1076,6 +1089,14 @@ namespace PepperX.Sdk
                     // A failing handler must not stop delivery to other handlers or end the dispatch loop.
                 }
             }
+        }
+
+        private static bool IsAbsent(WsResponseEnvelope response)
+        {
+            // A 404 is an absent object, except NoSuchVersion: the key exists but not the version asked for.
+            if (response.StatusCode != 404) return false;
+            string? code = response.Error == null ? null : (response.Error.Code ?? response.Error.Error.ToString());
+            return !String.Equals(code, nameof(ApiErrorEnum.NoSuchVersion), StringComparison.Ordinal);
         }
 
         private static T Require<T>(WsResponseEnvelope response) where T : class

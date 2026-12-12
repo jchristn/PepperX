@@ -92,6 +92,7 @@ namespace PepperX.Sdk
                 case 401: return ApiErrorEnum.NotAuthorized;
                 case 403: return ApiErrorEnum.Forbidden;
                 case 404: return ApiErrorEnum.NotFound;
+                case 405: return ApiErrorEnum.MethodNotAllowed;
                 case 409: return ApiErrorEnum.Conflict;
                 case 413: return ApiErrorEnum.TooLarge;
                 case 429: return ApiErrorEnum.TooManyRequests;

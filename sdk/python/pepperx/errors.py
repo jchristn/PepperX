@@ -89,6 +89,20 @@ class CommandNotAllowedError(PepperXError):
     transaction-control commands run only over RESP (400)."""
 
 
+class InvalidVersioningTransitionError(PepperXError):
+    """A versioned container cannot return to ``Unversioned`` (400): it can only be ``Enabled`` or
+    ``Suspended``."""
+
+
+class NoSuchVersionError(PepperXError):
+    """The key has no version with the given version ID (404)."""
+
+
+class MethodNotAllowedError(PepperXError):
+    """The version ID names a delete marker, which has no content to read or restore (405). The REST
+    answer carries ``x-pepperx-delete-marker: true``."""
+
+
 _ERROR_TYPES: dict[ApiError, type[PepperXError]] = {
     ApiError.INSUFFICIENT_STORAGE: InsufficientStorageError,
     ApiError.NOT_SUPPORTED_IN_MODE: NotSupportedInModeError,
@@ -96,6 +110,9 @@ _ERROR_TYPES: dict[ApiError, type[PepperXError]] = {
     ApiError.INVALID_VALUE_ENVELOPE: InvalidValueEnvelopeError,
     ApiError.COMMAND_ERROR: CommandError,
     ApiError.COMMAND_NOT_ALLOWED: CommandNotAllowedError,
+    ApiError.INVALID_VERSIONING_TRANSITION: InvalidVersioningTransitionError,
+    ApiError.NO_SUCH_VERSION: NoSuchVersionError,
+    ApiError.METHOD_NOT_ALLOWED: MethodNotAllowedError,
 }
 
 
@@ -115,6 +132,7 @@ _STATUS_TYPES: dict[int, ApiError] = {
     401: ApiError.NOT_AUTHORIZED,
     403: ApiError.FORBIDDEN,
     404: ApiError.NOT_FOUND,
+    405: ApiError.METHOD_NOT_ALLOWED,
     409: ApiError.CONFLICT,
     413: ApiError.TOO_LARGE,
     429: ApiError.TOO_MANY_REQUESTS,

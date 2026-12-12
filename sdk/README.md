@@ -83,11 +83,30 @@ SDK share the contract fixtures in [`fixtures/analytics/`](fixtures/analytics/).
 
 ## Versioning
 
-The REST and WebSocket clients cover [object versioning](../docs/VERSIONING.md): enabling or
-suspending it on a container, version retention, listing versions with paging, reading, describing,
-and permanently deleting a version by ID, restoring a version as current, the delete result that
-reports a delete marker, and `IncludeVersions` on backups. The method names and an example are in each
-SDK's README. Over S3, the standard AWS SDKs' version operations work as they do against Amazon S3.
+Every SDK covers object versioning ([VERSIONING.md](../docs/VERSIONING.md)): a
+container is `Unversioned`, `Enabled` (an overwrite keeps the previous version and a delete leaves a delete
+marker), or `Suspended`, and once versioned it never returns to `Unversioned`.
+
+| Capability | C# | Python | JavaScript |
+|---|---|---|---|
+| Versioning state | `ReadContainerVersioningAsync`, `SetContainerVersioningAsync` | `read_container_versioning`, `set_container_versioning` | `getVersioning`, `setVersioning` |
+| Retention | `ReadContainerRetentionAsync`, `SetContainerRetentionAsync` | `read_container_retention`, `set_container_retention` | `getRetention`, `setRetention` |
+| One page of versions | `ListObjectVersionsAsync`, `EnumerateObjectVersionsAsync` | `list_versions`, `enumerate_versions` | `listVersions`, `enumerateVersions` |
+| Every version, across pages | `AllObjectVersionsAsync` | `iterate_versions` | `allVersions` |
+| Read, metadata, exists, metadata update for one version | `versionId` argument | `version_id=` | `{ versionId }` option |
+| Delete with its result (marker, permanent delete) | `DeleteObjectWithResultAsync` | `delete_object_with_result` | `deleteObjectResult` |
+| Restore a version | `RestoreObjectVersionAsync` | `restore_version` | `restoreVersion` |
+
+The paging helpers follow `NextKeyMarker` and `NextVersionIdMarker`. A version ID is a 32-character string
+or `"null"` for the null version. Without a version ID a missing object is still null or false; with one,
+an unknown version raises the typed `NoSuchVersion` error and a delete marker's version ID raises
+`MethodNotAllowed` on a read or a restore. Setting `Unversioned` on a versioned container raises
+`InvalidVersioningTransition`. The REST delete result comes from the `x-pepperx-version-id` and
+`x-pepperx-delete-marker` headers; the WebSocket one also reports `PromotedVersionId`. The WebSocket
+clients can list the versions of one key. Behind PepperX.Warden a permanent delete needs `ObjectVersion:Delete`
+(the `ObjectVersion` resource type, audited as `ObjectVersionDeleted`). Each SDK ships a versioning example:
+`dotnet run --project csharp/src/Sdk.ConsoleApp -- versioning`, `python python/examples/versioning.py`, and
+`node js/examples/versioning.mjs`.
 
 ## Which client to use
 

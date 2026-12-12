@@ -111,6 +111,21 @@ namespace PepperX.Sdk.Models
         /// otherwise null.</summary>
         public string? EncodingHint { get; set; } = null;
 
+        /// <summary>The version ID, or <c>"null"</c> for the null version (every object in an unversioned container).</summary>
+        public string VersionId { get; set; } = "null";
+
+        /// <summary>True when this is a delete marker (only when read by version ID).</summary>
+        public bool IsDeleteMarker { get; set; } = false;
+
+        /// <summary>True when this is the newest version of its key.</summary>
+        public bool IsLatest { get; set; } = false;
+
+        /// <summary>Per-key sequence of the version; newer versions have larger values.</summary>
+        public long VersionSequence { get; set; } = 0;
+
+        /// <summary>UTC time the version stopped being current, or null while it is current.</summary>
+        public DateTime? NoncurrentSinceUtc { get; set; } = null;
+
         /// <summary>UTC creation timestamp.</summary>
         public DateTime CreatedUtc { get; set; } = DateTime.UtcNow;
 

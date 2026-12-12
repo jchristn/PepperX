@@ -108,6 +108,13 @@ namespace PepperX.Sdk.Warden
         /// <summary>
         /// Settings.
         /// </summary>
-        Settings
+        Settings,
+
+        /// <summary>
+        /// Individual versions and delete markers of objects in a versioned container. <c>Delete</c> on this type is the
+        /// permanent deletion of a version or delete marker; reading and listing versions need <c>Object:Read</c>, and an
+        /// ordinary delete (which leaves a delete marker) needs <c>Object:Delete</c>.
+        /// </summary>
+        ObjectVersion
     }
 }

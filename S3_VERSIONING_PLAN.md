@@ -55,7 +55,7 @@ analytics, tests, docs, the CHANGELOG, and Postman, or the item's Log says why a
 | V13 | Warden: data plane and RBAC | V6, V9 | In progress (V13.1 to V13.5 done in Warden; waits on the node, see Log) |
 | V14 | Node dashboard | V9 | Done (built against the Appendix contract; live check waits on V9) |
 | V15 | Warden dashboard | V13, V14 | In progress (V15.1, V15.3 done; V15.2 open) |
-| V16 | SDKs | V9, V10, V13 | Not started |
+| V16 | SDKs | V9, V10, V13 | Done (live versioning tests wait on V1 to V3; run with `PEPPERX_VERSIONING=1`) |
 | V17 | Tests: suites and client scripts | all behavior items | Not started |
 | V18 | Postman | V6, V9, V13 | Not started |
 | V19 | Documentation | all behavior items | In progress (V19.1 to V19.3 done; V19.4 waits on the engine) |
@@ -701,16 +701,38 @@ Log:
 
 ### V16. SDKs
 
-Status: Not started · Depends on: V9, V10, V13
+Status: Done · Depends on: V9, V10, V13
 
-- [ ] V16.1 C#, JS, Python: container versioning and retention methods, version listing with paging helpers, `versionId`
+- [x] V16.1 C#, JS, Python: container versioning and retention methods, version listing with paging helpers, `versionId`
       on read, metadata, and delete, restore, models (`VersionId`, `IsLatest`, `IsDeleteMarker`), delete results.
-- [ ] V16.2 WebSocket and MCP clients: the V10 operations.
-- [ ] V16.3 Warden management clients: `ObjectVersion` resource type.
-- [ ] V16.4 READMEs and an example per SDK (enable versioning, overwrite, list versions, restore); tests against a live
+- [x] V16.2 WebSocket and MCP clients: the V10 operations.
+- [x] V16.3 Warden management clients: `ObjectVersion` resource type.
+- [x] V16.4 READMEs and an example per SDK (enable versioning, overwrite, list versions, restore); tests against a live
       server.
 
 Log:
+
+- 2026-12-11: C# (`PepperXRestClient.Versioning.cs`, `PepperXWebsocketClient.Versioning.cs`, models
+  `ContainerVersioningStateEnum`, `ContainerRetentionSettings`, `ObjectVersion`, `ObjectVersionPage`,
+  `ObjectVersionQuery`, `ObjectDeleteResult`, `ObjectVersionRestoreResult`), JS (`getVersioning`, `setVersioning`,
+  `getRetention`, `setRetention`, `listVersions`, `enumerateVersions`, `versionPages`, `allVersions`,
+  `deleteObjectResult`, `restoreVersion`, `{ versionId }` options), and Python (`read_container_versioning`,
+  `set_container_versioning`, `read_container_retention`, `set_container_retention`, `list_versions`,
+  `enumerate_versions`, `iterate_version_pages`, `iterate_versions`, `delete_object_with_result`, `restore_version`,
+  `version_id=`). The paging helpers follow `NextKeyMarker` and `NextVersionIdMarker`. With a version ID, a 404
+  `NoSuchVersion` raises the typed error instead of reading as missing (a plain 404 is still null or false); a 405 is
+  `MethodNotAllowed` (C# reads `x-pepperx-delete-marker` into `MethodNotAllowedException.IsDeleteMarker`), and
+  `HEAD` of a marker's version ID is false. The REST delete result is built from the headers (no
+  `PromotedVersionId`, which only WebSockets report). The WebSocket clients list one key's versions through the
+  envelope `Key`. The SDKs have no MCP client (V16.2 covers WebSockets only). The C# naming follows the existing
+  `ReadContainerAsync`/`SetContainerDefaultTtlAsync`; JS keeps `getVersioning`/`setVersioning`. Warden enums gain
+  `ObjectVersion` and `ObjectVersionDeleted` (the JS and Python audit enums still lack the older `NodeDrained` and
+  `NodeUndrained`; not in scope). `sdk/fixtures` holds only analytics and auth vectors, so it is unchanged. Examples:
+  `Sdk.ConsoleApp -- versioning`, `examples/versioning.mjs`, `examples/versioning.py`. Unit tests pass in all three
+  (C# `SdkVersioning` 9 cases, JS `test/versioning.test.ts` 17, Python `tests/test_versioning.py` 19, plus each
+  SDK's full offline suite). The live versioning tests are skipped unless `PEPPERX_VERSIONING=1`. Run from Python
+  against this branch's node, the unversioned case passes and the versioned cases fail (writes still return version
+  `null`, old version reads are 501) until V1 to V3 land.
 
 ### V17. Tests: suites and client scripts
 

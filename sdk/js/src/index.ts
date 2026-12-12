@@ -43,6 +43,9 @@ export {
   DataLossConfirmationRequiredError,
   InsufficientStorageError,
   InvalidValueEnvelopeError,
+  InvalidVersioningTransitionError,
+  MethodNotAllowedError,
+  NoSuchVersionError,
   NotSupportedInModeError,
   PepperXError,
   WARDEN_ERROR_TYPES,
@@ -68,6 +71,20 @@ export {
 } from './keys.js';
 export type { KeyFields, ObjectKey } from './keys.js';
 export { PepperXWebsocketClient } from './websocket.js';
+export {
+  NULL_VERSION_ID,
+  deleteResultFromHeaders,
+  pageVersions,
+  retentionToWire,
+  toDeleteResult,
+  toObjectVersion,
+  toObjectVersionPage,
+  toRetention,
+  toVersionRestoreResult,
+  toVersioningState,
+  versionQueryToString,
+  versionQueryToWire,
+} from './mappers.js';
 export type {
   NotificationListener,
   OverflowListener,
@@ -147,14 +164,20 @@ export type {
   ObjectEvent,
   ObjectEventFilter,
   ObjectEventType,
+  ObjectDeleteResult,
   ObjectExpiryResult,
   ObjectMetadata,
   ObjectNotification,
   ObjectReadResult,
+  ObjectVersion,
+  ObjectVersionOptions,
+  ObjectVersionPage,
+  ObjectVersionRestoreResult,
   ObjectWriteResult,
   OverflowNotification,
   ProtocolSettings,
   RespDataTypeSettings,
+  RetentionSettings,
   ServerMode,
   ServerSettings,
   SettingsUpdateRequest,
@@ -165,6 +188,8 @@ export type {
   TopKeysResponse,
   UpdateExpiryOptions,
   UpdateMetadataOptions,
+  VersionListQuery,
+  VersioningState,
   WriteObjectOptions,
 } from './types.js';
 

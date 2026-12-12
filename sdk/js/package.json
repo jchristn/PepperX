@@ -30,7 +30,8 @@
     "lint": "tsc -p tsconfig.json --noEmit",
     "typecheck": "tsc -p tsconfig.test.json",
     "example": "node examples/console.mjs",
-    "example:datatypes": "node examples/datatypes.mjs"
+    "example:datatypes": "node examples/datatypes.mjs",
+    "example:versioning": "node examples/versioning.mjs"
   },
   "engines": {
     "node": ">=18"
