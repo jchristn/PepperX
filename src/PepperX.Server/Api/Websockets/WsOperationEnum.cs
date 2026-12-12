@@ -144,6 +144,44 @@ namespace PepperX.Server.Api.Websockets
         /// TopKeys, Catalog) and the REST query parameters as fields; the Result is the REST body of that view.
         /// Reset is not offered over WebSockets.
         /// </summary>
-        Analytics
+        Analytics,
+
+        /// <summary>
+        /// Read a container's versioning state (<c>GET /v1.0/containers/{container}/versioning</c>). Result:
+        /// <c>{ "State": "Unversioned" | "Enabled" | "Suspended" }</c>.
+        /// </summary>
+        ContainerVersioningRead,
+
+        /// <summary>
+        /// Enable or suspend versioning (<c>PUT .../versioning</c>). Body: <c>{ "State": "Enabled" }</c> or
+        /// <c>"Suspended"</c>; Result: the state now in effect. Unversioned after versioning is 400
+        /// <c>InvalidVersioningTransition</c>.
+        /// </summary>
+        ContainerVersioningUpdate,
+
+        /// <summary>
+        /// Read a container's version retention (<c>GET .../retention</c>). Result: <c>NoncurrentVersionExpirationDays</c>,
+        /// <c>NewerNoncurrentVersions</c>, <c>ExpiredObjectDeleteMarkerCleanup</c>.
+        /// </summary>
+        ContainerRetentionRead,
+
+        /// <summary>
+        /// Replace a container's version retention (<c>PUT .../retention</c>). Body: the same shape (null clears a
+        /// number); Result: the stored values. Out of range is 400.
+        /// </summary>
+        ContainerRetentionUpdate,
+
+        /// <summary>
+        /// One page of a container's versions and delete markers (<c>GET .../versions</c>). Body (optional):
+        /// <c>Prefix</c>, <c>Delimiter</c>, <c>KeyMarker</c>, <c>VersionIdMarker</c>, <c>MaxResults</c>. With the
+        /// envelope's <c>Key</c> (or <c>KeyBase64</c>), only that key's versions. Result: the version page.
+        /// </summary>
+        ObjectVersionList,
+
+        /// <summary>
+        /// Copy version <c>VersionId</c> of <c>Key</c> to a new current version (<c>POST .../object/restore</c>).
+        /// Result: <c>{ "Key", "SourceVersionId", "VersionId" }</c>.
+        /// </summary>
+        ObjectVersionRestore
     }
 }

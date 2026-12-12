@@ -133,6 +133,52 @@ namespace PepperX.Server.Api.Mcp
         /// <summary>Keys sampled per eviction (pepperx_memory_update).</summary>
         public int? EvictionSampleSize { get; set; } = null;
 
+        /// <summary>
+        /// Object version ID (S3_VERSIONING_PLAN.md V10): a version ID from a listing or a write, or <c>null</c> (the
+        /// string) for the null version.
+        /// </summary>
+        public string? VersionId { get; set; } = null;
+
+        /// <summary>
+        /// Requested versioning state: <c>Enabled</c> or <c>Suspended</c>.
+        /// </summary>
+        public string? State { get; set; } = null;
+
+        /// <summary>
+        /// Version listing delimiter.
+        /// </summary>
+        public string? Delimiter { get; set; } = null;
+
+        /// <summary>
+        /// Version listing key marker (the previous page's NextKeyMarker).
+        /// </summary>
+        public string? KeyMarker { get; set; } = null;
+
+        /// <summary>
+        /// Version listing version ID marker (the previous page's NextVersionIdMarker).
+        /// </summary>
+        public string? VersionIdMarker { get; set; } = null;
+
+        /// <summary>
+        /// Retention: days after which a noncurrent version is removed, or null.
+        /// </summary>
+        public int? NoncurrentVersionExpirationDays { get; set; } = null;
+
+        /// <summary>
+        /// Retention: newest noncurrent versions of each key always kept, or null.
+        /// </summary>
+        public int? NewerNoncurrentVersions { get; set; } = null;
+
+        /// <summary>
+        /// Retention: remove a delete marker that is the only version left of its key.
+        /// </summary>
+        public bool ExpiredObjectDeleteMarkerCleanup { get; set; } = false;
+
+        /// <summary>
+        /// Backups: keep every version and delete marker of a versioned container.
+        /// </summary>
+        public bool IncludeVersions { get; set; } = false;
+
         #endregion
 
         #region Constructors-and-Factories

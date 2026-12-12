@@ -335,6 +335,21 @@ namespace PepperX.Core.Services
         }
 
         /// <summary>
+        /// Copy one version of an object to a new current version (the "undo" of an overwrite or a delete,
+        /// S3_VERSIONING_PLAN.md V9.4). Not implemented until V1: this stub is replaced by the engine.
+        /// </summary>
+        /// <param name="containerName">Container name.</param>
+        /// <param name="key">Object key.</param>
+        /// <param name="versionId">The version to copy, or <c>"null"</c>.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>The version ID of the new current version.</returns>
+        /// <exception cref="NotSupportedException">Always, until V1.</exception>
+        public Task<string> RestoreVersionAsync(string containerName, string key, string versionId, CancellationToken token = default)
+        {
+            throw new NotSupportedException("V1");
+        }
+
+        /// <summary>
         /// Update an object's metadata by rewriting the extent with the existing payload and new metadata.
         /// </summary>
         /// <param name="containerName">Container name.</param>

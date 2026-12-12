@@ -225,6 +225,41 @@ namespace PepperX.Core.Services
         }
 
         /// <summary>
+        /// Enumerate one page of a container's object versions and delete markers (<c>ListObjectVersions</c>), by
+        /// container name: keys in byte order, newest version first within a key. An unversioned container lists each
+        /// current object as its key's only version, <c>"null"</c>.
+        /// </summary>
+        /// <param name="containerName">Container name.</param>
+        /// <param name="query">The page request.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>The page. Never null.</returns>
+        /// <exception cref="ArgumentNullException"><paramref name="query"/> is null.</exception>
+        /// <exception cref="ContainerNotFoundException">The container does not exist.</exception>
+        public async Task<ObjectVersionEnumerationResult> EnumerateVersionsAsync(string containerName, ObjectVersionEnumerationQuery query, CancellationToken token = default)
+        {
+            if (query == null) throw new ArgumentNullException(nameof(query));
+
+            long __ts = Stopwatch.GetTimestamp();
+            using Activity? __act = PepperXTelemetry.StartActivity("object.enumerate_versions", ActivityKind.Internal);
+            bool __ok = true;
+            try
+            {
+                Container container = await RequireContainerAsync(containerName, token).ConfigureAwait(false);
+                return await _Db.Extents.EnumerateVersionsAsync(container.Id, query, token).ConfigureAwait(false);
+            }
+            catch (Exception __ex)
+            {
+                __ok = false;
+                PepperXTelemetry.RecordException(__act, __ex);
+                throw;
+            }
+            finally
+            {
+                PepperXTelemetry.RecordObject("enumerate_versions", Stopwatch.GetElapsedTime(__ts).TotalSeconds, __ok);
+            }
+        }
+
+        /// <summary>
         /// Determine whether an active object exists.
         /// </summary>
         /// <param name="containerName">Container name.</param>

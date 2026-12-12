@@ -42,6 +42,14 @@ namespace PepperX.Server.Api.Websockets
         public string? KeyBase64 { get; set; } = null;
 
         /// <summary>
+        /// Object version ID for <c>ObjectRead</c>, <c>ObjectReadMetadata</c>, <c>ObjectDelete</c>, and
+        /// <c>ObjectVersionRestore</c> (S3_VERSIONING_PLAN.md V10): a version ID from a listing or a write, or
+        /// <c>null</c> (the string) for the null version. Absent addresses the current version.
+        /// </summary>
+        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+        public string? VersionId { get; set; } = null;
+
+        /// <summary>
         /// Operation-specific request body (bound to the operation's request type).
         /// </summary>
         public object? Body { get; set; } = null;

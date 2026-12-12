@@ -418,7 +418,7 @@ namespace PepperX.Core.Database.Postgresql.Implementations
             List<ContainerStatistics> results = new List<ContainerStatistics>();
 
             await using (NpgsqlCommand cmd = _DataSource.CreateCommand(
-                "SELECT id, name, object_count, total_bytes FROM containers ORDER BY name ASC;"))
+                "SELECT id, name, object_count, total_bytes, noncurrent_version_count, noncurrent_bytes, delete_marker_count FROM containers ORDER BY name ASC;"))
             await using (NpgsqlDataReader reader = await cmd.ExecuteReaderAsync(token).ConfigureAwait(false))
             {
                 while (await reader.ReadAsync(token).ConfigureAwait(false))
@@ -428,7 +428,10 @@ namespace PepperX.Core.Database.Postgresql.Implementations
                         Id = reader.GetString(0),
                         Name = reader.GetString(1),
                         ObjectCount = reader.GetInt64(2),
-                        TotalBytes = reader.GetInt64(3)
+                        TotalBytes = reader.GetInt64(3),
+                        NoncurrentVersionCount = reader.GetInt64(4),
+                        NoncurrentBytes = reader.GetInt64(5),
+                        DeleteMarkerCount = reader.GetInt64(6)
                     });
                 }
             }

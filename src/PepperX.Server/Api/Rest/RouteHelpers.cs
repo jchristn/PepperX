@@ -57,7 +57,21 @@ namespace PepperX.Server.Api.Rest
                 request.Http.Response.StatusCode = ex.StatusCode;
                 activity?.SetTag("http.response.status_code", ex.StatusCode);
                 if (ex.StatusCode >= 500) PepperXTelemetry.RecordException(activity, ex);
+                if (ex is VersionNotReadableException version && version.IsDeleteMarker)
+                {
+                    // A delete marker read by its version ID (405), as S3 answers it with x-amz-delete-marker.
+                    request.Http.Response.Headers.Add(ObjectVersions.DeleteMarkerHeader, "true");
+                    request.Http.Response.Headers.Add(ObjectVersions.VersionIdHeader, version.VersionId);
+                }
                 return new ApiErrorResponse(ex.ErrorType, ex.Message, ex.StatusCode);
+            }
+            catch (NotSupportedException ex)
+            {
+                // A capability this node does not implement yet (for example a versioned container before the engine
+                // supports it): 501, not an internal error.
+                request.Http.Response.StatusCode = 501;
+                activity?.SetTag("http.response.status_code", 501);
+                return new ApiErrorResponse(ApiErrorEnum.NotImplemented, ex.Message, 501);
             }
             catch (ArgumentException ex)
             {
@@ -139,6 +153,18 @@ namespace PepperX.Server.Api.Rest
                 fromBase64 = RequestKeys.FromBase64(System.Text.Encoding.ASCII.GetString(text), "keyBase64");
             }
             return RequestKeys.Merge(key, fromBase64);
+        }
+
+        /// <summary>
+        /// Read the optional <c>versionId</c> query parameter of an object route (S3_VERSIONING_PLAN.md V9): absent or
+        /// empty is none, <c>null</c> names the null version, anything else must be a generated version ID.
+        /// </summary>
+        /// <param name="request">API request.</param>
+        /// <returns>The version ID, or null when none was given.</returns>
+        /// <exception cref="ArgumentException">The value is not a version ID.</exception>
+        public static string? VersionId(ApiRequest request)
+        {
+            return ObjectVersions.Parse(OptionalQuery(request, "versionId"));
         }
 
         /// <summary>

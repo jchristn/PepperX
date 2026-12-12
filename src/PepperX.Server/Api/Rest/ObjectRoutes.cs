@@ -29,6 +29,7 @@ namespace PepperX.Server.Api.Rest
         private const int _ChunkBytes = 65536;
         // M24.6: the key of an object route, in either form.
         private const string KeyParameterText = "Object key, percent-decoded to octets (%FF is the byte 0xFF). Give key or keyBase64. The empty key is refused with 400 (\"The empty key is reachable only over RESP and the command interface.\")";
+        private const string VersionIdParameterText = "Version ID from a listing or a write, or null for the null version (the version an unversioned or suspended container writes). Omit for the current version";
         private const string KeyBase64ParameterText = "Object key bytes in base64 (standard or URL-safe alphabet, padding optional), for a key that is not valid UTF-8. With key as well, both must name the same bytes, otherwise 400. Invalid base64 and the empty value are 400";
 
         private readonly ObjectWriteService _Writes;
@@ -76,7 +77,7 @@ namespace PepperX.Server.Api.Rest
             if (server == null) throw new ArgumentNullException(nameof(server));
 
             server.Put("/v1.0/containers/{container}/object", RawWriteAsync, openApi => openApi
-                .WithTags("Objects", "Data Types").WithDescription("Write an object with the payload as the request body. Metadata via x-pepperx-* headers. Expiry via x-pepperx-ttl-seconds (whole seconds), x-pepperx-expires-utc (ISO 8601), or x-pepperx-no-expiry: true; with none, the container's default TTL applies. With Content-Type: application/vnd.pepperx.value+json the body is a value envelope (the JSON a read of a hash, list, set, sorted set, or stream returns) and the key becomes that structured value, replacing any value of any type; an envelope with no members deletes the key (200, Deleted: true). The envelope is capped by Storage.MaxStructuredWriteBytes (413). Any other content type, including application/json, stores the body as a string.")
+                .WithTags("Objects", "Data Types").WithDescription("Write an object with the payload as the request body. Metadata via x-pepperx-* headers. Expiry via x-pepperx-ttl-seconds (whole seconds), x-pepperx-expires-utc (ISO 8601), or x-pepperx-no-expiry: true; with none, the container's default TTL applies. With Content-Type: application/vnd.pepperx.value+json the body is a value envelope (the JSON a read of a hash, list, set, sorted set, or stream returns) and the key becomes that structured value, replacing any value of any type; an envelope with no members deletes the key (200, Deleted: true). The envelope is capped by Storage.MaxStructuredWriteBytes (413). Any other content type, including application/json, stores the body as a string. The response carries x-pepperx-version-id, the version the write created (null for a null version).")
                 .WithParameter(OpenApiParameterMetadata.Path("container", "Container name"))
                 .WithParameter(OpenApiParameterMetadata.Query("key", KeyParameterText, false))
                 .WithParameter(OpenApiParameterMetadata.Query("keyBase64", KeyBase64ParameterText, false))
@@ -93,7 +94,7 @@ namespace PepperX.Server.Api.Rest
                 .WithResponse(507, DataTypeOpenApi.Error("Memory mode: the memory limit is reached and nothing can be evicted (InsufficientStorage)")));
 
             server.Post<WriteObjectRequest>("/v1.0/containers/{container}/object", EnvelopeWriteAsync, openApi => openApi
-                .WithTags("Objects", "Data Types").WithDescription("Write an object using a JSON request with a base64 payload and metadata. Optional TtlSeconds, ExpiresUtc, or NoExpiry set the expiry; with none, the container's default TTL applies. For a structured value, send Value (the whole value envelope, or with ValueType only the envelope's inner Value) instead of DataBase64; ContentType application/vnd.pepperx.value+json with DataBase64 holding the envelope also works.")
+                .WithTags("Objects", "Data Types").WithDescription("Write an object using a JSON request with a base64 payload and metadata. Optional TtlSeconds, ExpiresUtc, or NoExpiry set the expiry; with none, the container's default TTL applies. For a structured value, send Value (the whole value envelope, or with ValueType only the envelope's inner Value) instead of DataBase64; ContentType application/vnd.pepperx.value+json with DataBase64 holding the envelope also works. The response carries VersionId and the x-pepperx-version-id header.")
                 .WithParameter(OpenApiParameterMetadata.Path("container", "Container name"))
                 .WithParameter(OpenApiParameterMetadata.Query("key", KeyParameterText, false))
                 .WithParameter(OpenApiParameterMetadata.Query("keyBase64", KeyBase64ParameterText, false))
@@ -104,41 +105,47 @@ namespace PepperX.Server.Api.Rest
                 .WithResponse(413, DataTypeOpenApi.Error("Payload or envelope too large")));
 
             server.Get("/v1.0/containers/{container}/object", ReadAsync, openApi => openApi
-                .WithTags("Objects", "Data Types").WithDescription("Read an object. A string returns its bytes. A structured value (hash, list, set, sorted set, stream) returns its JSON value envelope with Content-Type application/vnd.pepperx.value+json, members in deterministic order, paged by offset and count, and truncated at Storage.MaxRenderMembers (Truncated: true; Count is always the total). Content-Length and ETag describe the JSON body, and the Range header applies to it. x-pepperx-value-type, x-pepperx-version, and (for structured values) x-pepperx-member-count are returned on every read.")
+                .WithTags("Objects", "Data Types").WithDescription("Read an object. A string returns its bytes. A structured value (hash, list, set, sorted set, stream) returns its JSON value envelope with Content-Type application/vnd.pepperx.value+json, members in deterministic order, paged by offset and count, and truncated at Storage.MaxRenderMembers (Truncated: true; Count is always the total). Content-Length and ETag describe the JSON body, and the Range header applies to it. x-pepperx-value-type, x-pepperx-version, x-pepperx-version-id, and (for structured values) x-pepperx-member-count are returned on every read. With versionId, the read returns that version (a noncurrent one too); a delete marker's version ID is 405 with x-pepperx-delete-marker: true.")
                 .WithParameter(OpenApiParameterMetadata.Path("container", "Container name"))
                 .WithParameter(OpenApiParameterMetadata.Query("key", KeyParameterText, false))
                 .WithParameter(OpenApiParameterMetadata.Query("keyBase64", KeyBase64ParameterText, false))
+                .WithParameter(OpenApiParameterMetadata.Query("versionId", VersionIdParameterText, false))
                 .WithParameter(OpenApiParameterMetadata.Query("offset", "Structured values: members to skip (zero or greater). Ignored for strings.", false))
                 .WithParameter(OpenApiParameterMetadata.Query("count", "Structured values: members to return (zero or greater). Ignored for strings.", false))
                 .WithResponse(200, DataTypeOpenApi.ObjectReadResponse())
                 .WithResponse(206, OpenApiResponseMetadata.Binary("Partial content for a Range request"))
-                .WithResponse(400, DataTypeOpenApi.Error("Invalid offset or count, or a bad key (missing, key and keyBase64 naming different keys, invalid base64, or the empty key)"))
-                .WithResponse(404, OpenApiResponseMetadata.NotFound()));
+                .WithResponse(400, DataTypeOpenApi.Error("Invalid offset, count, or versionId, or a bad key (missing, key and keyBase64 naming different keys, invalid base64, or the empty key)"))
+                .WithResponse(404, DataTypeOpenApi.Error("Object not found (NotFound), or the key has no version with that versionId (NoSuchVersion)"))
+                .WithResponse(405, DataTypeOpenApi.Error("versionId names a delete marker, which has no content (MethodNotAllowed); x-pepperx-delete-marker: true")));
 
             server.Head("/v1.0/containers/{container}/object", HeadAsync, openApi => openApi
-                .WithTags("Objects", "Data Types").WithDescription("Check object existence and return metadata headers, including x-pepperx-value-type, x-pepperx-version, and (for structured values) x-pepperx-member-count.")
+                .WithTags("Objects", "Data Types").WithDescription("Check object existence and return metadata headers, including x-pepperx-value-type, x-pepperx-version, x-pepperx-version-id, and (for structured values) x-pepperx-member-count. With versionId, the headers of that version; a delete marker's version ID is 405 with x-pepperx-delete-marker: true.")
                 .WithParameter(OpenApiParameterMetadata.Path("container", "Container name"))
                 .WithParameter(OpenApiParameterMetadata.Query("key", KeyParameterText, false))
                 .WithParameter(OpenApiParameterMetadata.Query("keyBase64", KeyBase64ParameterText, false))
-                .WithResponse(400, OpenApiResponseMetadata.Create("A bad key: missing, key and keyBase64 naming different keys, invalid base64, or the empty key (BadRequest)"))
+                .WithParameter(OpenApiParameterMetadata.Query("versionId", VersionIdParameterText, false))
+                .WithResponse(400, OpenApiResponseMetadata.Create("A bad key: missing, key and keyBase64 naming different keys, invalid base64, or the empty key; or an invalid versionId (BadRequest)"))
                 .WithResponse(200, OpenApiResponseMetadata.Create("Exists"))
-                .WithResponse(404, OpenApiResponseMetadata.NotFound()));
+                .WithResponse(404, OpenApiResponseMetadata.Create("Object not found, or no version with that versionId"))
+                .WithResponse(405, OpenApiResponseMetadata.Create("versionId names a delete marker; x-pepperx-delete-marker: true")));
 
             server.Get("/v1.0/containers/{container}/object/metadata", ReadMetadataAsync, openApi => openApi
-                .WithTags("Objects", "Data Types").WithDescription("Read an object's full metadata, including labels, tags, the metadata object, and ValueType, Version, MemberCount, MemberBytes, and EncodingHint.")
+                .WithTags("Objects", "Data Types").WithDescription("Read an object's full metadata, including labels, tags, the metadata object, ValueType, Version, MemberCount, MemberBytes, EncodingHint, and VersionId, IsLatest, and IsDeleteMarker. With versionId, the metadata of that version; a delete marker's version ID answers 200 with IsDeleteMarker true (and x-pepperx-delete-marker: true).")
                 .WithParameter(OpenApiParameterMetadata.Path("container", "Container name"))
                 .WithParameter(OpenApiParameterMetadata.Query("key", KeyParameterText, false))
                 .WithParameter(OpenApiParameterMetadata.Query("keyBase64", KeyBase64ParameterText, false))
-                .WithResponse(400, OpenApiResponseMetadata.Create("A bad key: missing, key and keyBase64 naming different keys, invalid base64, or the empty key (BadRequest)"))
+                .WithParameter(OpenApiParameterMetadata.Query("versionId", VersionIdParameterText, false))
+                .WithResponse(400, OpenApiResponseMetadata.Create("A bad key: missing, key and keyBase64 naming different keys, invalid base64, or the empty key; or an invalid versionId (BadRequest)"))
                 .WithResponse(200, OpenApiResponseMetadata.Json("Object metadata", null))
-                .WithResponse(404, OpenApiResponseMetadata.NotFound()));
+                .WithResponse(404, DataTypeOpenApi.Error("Object not found (NotFound), or the key has no version with that versionId (NoSuchVersion)")));
 
             server.Put<UpdateMetadataRequest>("/v1.0/containers/{container}/object/metadata", UpdateMetadataAsync, openApi => openApi
-                .WithTag("Objects").WithDescription("Update an object's metadata (rewrites the extent, preserving the payload).")
+                .WithTag("Objects").WithDescription("Update an object's metadata, labels, and tags (rewrites the extent, preserving the payload). Applies to the current version. With versionId, the version must be the current one: a noncurrent version's metadata cannot be changed (501 NotImplemented), and an unknown version is 404 NoSuchVersion.")
                 .WithParameter(OpenApiParameterMetadata.Path("container", "Container name"))
                 .WithParameter(OpenApiParameterMetadata.Query("key", KeyParameterText, false))
                 .WithParameter(OpenApiParameterMetadata.Query("keyBase64", KeyBase64ParameterText, false))
-                .WithResponse(400, OpenApiResponseMetadata.Create("A bad key: missing, key and keyBase64 naming different keys, invalid base64, or the empty key (BadRequest)"))
+                .WithParameter(OpenApiParameterMetadata.Query("versionId", "The current version's ID, to make the update conditional on it", false))
+                .WithResponse(400, OpenApiResponseMetadata.Create("A bad key: missing, key and keyBase64 naming different keys, invalid base64, or the empty key; or an invalid versionId (BadRequest)"))
                 .WithRequestBody(OpenApiRequestBodyMetadata.Json(null, "Metadata update", true))
                 .WithResponse(200, OpenApiResponseMetadata.Json("Write result", null))
                 .WithResponse(404, OpenApiResponseMetadata.NotFound()));
@@ -154,13 +161,46 @@ namespace PepperX.Server.Api.Rest
                 .WithResponse(404, OpenApiResponseMetadata.NotFound()));
 
             server.Delete("/v1.0/containers/{container}/object", DeleteAsync, openApi => openApi
-                .WithTag("Objects").WithDescription("Delete an object. Waits for in-flight reads before destroying the payload.")
+                .WithTag("Objects").WithDescription("Delete an object. Waits for in-flight reads before destroying the payload. In a versioned container a delete without versionId leaves a delete marker (the previous version is kept); the response carries the marker's x-pepperx-version-id and x-pepperx-delete-marker: true. With versionId the version or delete marker is removed permanently (x-pepperx-version-id names it, and x-pepperx-delete-marker: true when it was a marker); removing the latest delete marker undeletes the key. In an unversioned container the only version is null.")
                 .WithParameter(OpenApiParameterMetadata.Path("container", "Container name"))
                 .WithParameter(OpenApiParameterMetadata.Query("key", KeyParameterText, false))
                 .WithParameter(OpenApiParameterMetadata.Query("keyBase64", KeyBase64ParameterText, false))
-                .WithResponse(400, OpenApiResponseMetadata.Create("A bad key: missing, key and keyBase64 naming different keys, invalid base64, or the empty key (BadRequest)"))
+                .WithParameter(OpenApiParameterMetadata.Query("versionId", "Version or delete marker to remove permanently, or null for the null version. Omit to delete the current version (a delete marker in a versioned container)", false))
+                .WithResponse(400, OpenApiResponseMetadata.Create("A bad key: missing, key and keyBase64 naming different keys, invalid base64, or the empty key; or an invalid versionId (BadRequest)"))
                 .WithResponse(204, OpenApiResponseMetadata.NoContent())
-                .WithResponse(404, OpenApiResponseMetadata.NotFound()));
+                .WithResponse(404, DataTypeOpenApi.Error("Object not found (NotFound), or the key has no version with that versionId (NoSuchVersion)")));
+
+            // Object versioning (S3_VERSIONING_PLAN.md V9.3, V9.4).
+            server.Get("/v1.0/containers/{container}/versions", ListVersionsAsync, openApi => openApi
+                .WithTags("Objects", "Versioning").WithDescription("List the container's object versions and delete markers (S3 ListObjectVersions), in key order (byte order of the UTF-8 key) and newest first within a key. An unversioned container lists each current object as its only version, null. Page with the previous page's NextKeyMarker and NextVersionIdMarker.")
+                .WithParameter(OpenApiParameterMetadata.Path("container", "Container name"))
+                .WithParameter(OpenApiParameterMetadata.Query("prefix", "Only keys that start with this prefix", false))
+                .WithParameter(OpenApiParameterMetadata.Query("delimiter", "Roll keys up to the first delimiter after the prefix into CommonPrefixes", false))
+                .WithParameter(OpenApiParameterMetadata.Query("keyMarker", "Start after this key (NextKeyMarker)", false))
+                .WithParameter(OpenApiParameterMetadata.Query("versionIdMarker", "With keyMarker, start after this version of that key (NextVersionIdMarker)", false))
+                .WithParameter(OpenApiParameterMetadata.Query("maxResults", "Versions and common prefixes per page (1-1000, default 1000)", false))
+                .WithResponse(200, DataTypeOpenApi.Json("Version page", "VersionPage"))
+                .WithResponse(400, DataTypeOpenApi.Error("maxResults out of range, or versionIdMarker without keyMarker (BadRequest)"))
+                .WithResponse(404, DataTypeOpenApi.Error("Container not found (NotFound)")));
+
+            server.Post<VersionListRequest>("/v1.0/containers/{container}/versions/enumerate", EnumerateVersionsAsync, openApi => openApi
+                .WithTags("Objects", "Versioning").WithDescription("The version listing with the query in a JSON body (Prefix, Delimiter, KeyMarker, VersionIdMarker, MaxResults), for prefixes and markers too long for a URL.")
+                .WithParameter(OpenApiParameterMetadata.Path("container", "Container name"))
+                .WithRequestBody(AdminOpenApi.Body("VersionListRequest", "Version listing query (every field optional)"))
+                .WithResponse(200, DataTypeOpenApi.Json("Version page", "VersionPage"))
+                .WithResponse(400, DataTypeOpenApi.Error("MaxResults out of range, or VersionIdMarker without KeyMarker (BadRequest)"))
+                .WithResponse(404, DataTypeOpenApi.Error("Container not found (NotFound)")));
+
+            server.Post("/v1.0/containers/{container}/object/restore", RestoreVersionAsync, openApi => openApi
+                .WithTags("Objects", "Versioning").WithDescription("Restore a version: copy version versionId of the key to a new current version (the undo of an overwrite or a delete). The source version stays. To undelete a key whose latest version is a delete marker, either restore an older version or DELETE the marker by its versionId.")
+                .WithParameter(OpenApiParameterMetadata.Path("container", "Container name"))
+                .WithParameter(OpenApiParameterMetadata.Query("key", KeyParameterText, false))
+                .WithParameter(OpenApiParameterMetadata.Query("keyBase64", KeyBase64ParameterText, false))
+                .WithParameter(OpenApiParameterMetadata.Query("versionId", "The version to copy (required), or null for the null version", true))
+                .WithResponse(200, DataTypeOpenApi.Json("Restored: Key, SourceVersionId, and the new VersionId", "RestoreVersionResult"))
+                .WithResponse(400, DataTypeOpenApi.Error("A bad key, or versionId missing or invalid (BadRequest)"))
+                .WithResponse(404, DataTypeOpenApi.Error("Container not found (NotFound), or the key has no version with that versionId (NoSuchVersion)"))
+                .WithResponse(405, DataTypeOpenApi.Error("versionId names a delete marker, which has no content to restore (MethodNotAllowed)")));
 
             server.Get("/v1.0/containers/{container}/objects", ListAsync, openApi => openApi
                 .WithTag("Objects").WithDescription("List objects in a container with pagination and filters. Each entry carries ValueType, Version, MemberCount, MemberBytes, and EncodingHint; SizeBytes of a structured value is its member byte total.")
@@ -211,6 +251,7 @@ namespace PepperX.Server.Api.Rest
                         structured = await dataTypes.WriteValueAsync(container, key, request.Http.Request.Data ?? Stream.Null, labels, tags, metadataObject, noOverwrite, expiry, CommandSourceEnum.Rest, request.CancellationToken).ConfigureAwait(false);
                     }
                     request.Http.Response.StatusCode = structured.Deleted ? 200 : 201;
+                    if (!structured.Deleted) AddVersionHeader(request, structured.VersionId);
                     return structured;
                 }
 
@@ -235,6 +276,7 @@ namespace PepperX.Server.Api.Rest
                 }
 
                 request.Http.Response.StatusCode = 201;
+                AddVersionHeader(request, response.VersionId);
                 return response;
             });
         }
@@ -258,6 +300,7 @@ namespace PepperX.Server.Api.Rest
                     {
                         ObjectWriteResponse structured = await dataTypes.WriteValueAsync(container, key, es, body.Labels, body.Tags, body.Object, body.NoOverwrite, expiry, CommandSourceEnum.Rest, request.CancellationToken).ConfigureAwait(false);
                         request.Http.Response.StatusCode = structured.Deleted ? 200 : 201;
+                        if (!structured.Deleted) AddVersionHeader(request, structured.VersionId);
                         return structured;
                     }
                 }
@@ -268,6 +311,7 @@ namespace PepperX.Server.Api.Rest
                 {
                     ObjectWriteResponse response = await _Writes.WriteAsync(container, key, ms, body.ContentType, body.Labels, body.Tags, body.Object, body.NoOverwrite, request.CancellationToken, null, expiry).ConfigureAwait(false);
                     request.Http.Response.StatusCode = 201;
+                    AddVersionHeader(request, response.VersionId);
                     return response;
                 }
             });
@@ -282,20 +326,31 @@ namespace PepperX.Server.Api.Rest
                 ParseRange(request, out long? offset, out long? count);
                 long memberOffset = MemberQuery(request, "offset") ?? 0;
                 long? memberCount = MemberQuery(request, "count");
+                string? versionId = RouteHelpers.VersionId(request);
 
                 ObjectReadHandle? handle = null;
                 for (int attempt = 0; ; attempt++)
                 {
-                    handle = await _Reads.ReadAsync(container, key, offset, count, request.CancellationToken).ConfigureAwait(false);
+                    // With a version ID: that version, a noncurrent one too; an unknown version is 404 NoSuchVersion and
+                    // a delete marker 405 (V9.2).
+                    handle = versionId != null
+                        ? await ObjectVersions.OpenAsync(_Reads, container, key, versionId, offset, count, request.CancellationToken).ConfigureAwait(false)
+                        : await _Reads.ReadAsync(container, key, offset, count, request.CancellationToken).ConfigureAwait(false);
                     if (handle == null || handle.Extent.ValueType == ValueTypeEnum.String) break;
 
                     // A structured value: render its envelope through the engine (D12). The engine read is the
-                    // authority; if the key became a string in between, read it again as a string.
+                    // authority; if the key became a string in between, read it again as a string. Structured values
+                    // keep no history (D1), so a structured version is always the current one.
+                    string structuredVersionId = handle.Extent.VersionId;
                     await handle.DisposeAsync().ConfigureAwait(false);
                     handle = null;
                     StructuredValueRead? value = await RequireDataTypes().ReadValueAsync(container, key, memberOffset, memberCount, CommandSourceEnum.Rest, request.CancellationToken).ConfigureAwait(false);
                     if (value == null) break;
-                    if (value.Body != null) return await SendEnvelopeAsync(request, value, offset, count).ConfigureAwait(false);
+                    if (value.Body != null)
+                    {
+                        AddVersionHeader(request, structuredVersionId);
+                        return await SendEnvelopeAsync(request, value, offset, count).ConfigureAwait(false);
+                    }
                     if (attempt >= 2) throw new InvalidOperationException("The value changed type repeatedly during the read; retry.");
                 }
 
@@ -313,6 +368,7 @@ namespace PepperX.Server.Api.Rest
                     response.StatusCode = offset.HasValue ? 206 : 200;
                     response.ContentType = handle.Extent.ContentType ?? Constants.OctetStreamContentType;
                     response.Headers.Add(Constants.ExtentIdHeader, handle.Extent.Id);
+                    response.Headers.Add(ObjectVersions.VersionIdHeader, handle.Extent.VersionId);
                     response.Headers.Add(Constants.Sha256Header, handle.Extent.Sha256);
                     if (!String.IsNullOrEmpty(handle.Extent.Md5)) response.Headers.Add(Constants.Md5Header, handle.Extent.Md5);
                     if (handle.Extent.HasMetadataObject) response.Headers.Add(Constants.ObjectAvailableHeader, "true");
@@ -346,7 +402,10 @@ namespace PepperX.Server.Api.Rest
             {
                 string container = RouteHelpers.Container(request);
                 string key = RouteHelpers.Key(request);
-                ObjectMetadata? metadata = await _Reads.ReadMetadataAsync(container, key, request.CancellationToken).ConfigureAwait(false);
+                string? versionId = RouteHelpers.VersionId(request);
+                ObjectMetadata? metadata = versionId != null
+                    ? await _Reads.ReadVersionMetadataAsync(container, key, versionId, request.CancellationToken).ConfigureAwait(false)
+                    : await _Reads.ReadMetadataAsync(container, key, request.CancellationToken).ConfigureAwait(false);
                 if (metadata == null)
                 {
                     request.Http.Response.StatusCode = 404;
@@ -354,7 +413,17 @@ namespace PepperX.Server.Api.Rest
                 }
 
                 HttpResponseBase response = request.Http.Response;
+                if (metadata.IsDeleteMarker)
+                {
+                    // A delete marker has no content: 405, as S3 HeadObject answers it (V9.2).
+                    response.StatusCode = 405;
+                    response.Headers.Add(ObjectVersions.DeleteMarkerHeader, "true");
+                    response.Headers.Add(ObjectVersions.VersionIdHeader, metadata.VersionId);
+                    return null!;
+                }
+
                 response.Headers.Add(Constants.ExtentIdHeader, metadata.ExtentId);
+                response.Headers.Add(ObjectVersions.VersionIdHeader, metadata.VersionId);
                 response.Headers.Add(Constants.ValueTypeHeader, metadata.ValueType.ToString());
                 response.Headers.Add(Constants.VersionHeader, metadata.Version.ToString(CultureInfo.InvariantCulture));
                 if (metadata.ValueType != ValueTypeEnum.String)
@@ -391,12 +460,17 @@ namespace PepperX.Server.Api.Rest
             {
                 string container = RouteHelpers.Container(request);
                 string key = RouteHelpers.Key(request);
-                ObjectMetadata? metadata = await _Reads.ReadMetadataAsync(container, key, request.CancellationToken).ConfigureAwait(false);
+                string? versionId = RouteHelpers.VersionId(request);
+                ObjectMetadata? metadata = versionId != null
+                    ? await ObjectVersions.MetadataAsync(_Reads, container, key, versionId, request.CancellationToken).ConfigureAwait(false)
+                    : await _Reads.ReadMetadataAsync(container, key, request.CancellationToken).ConfigureAwait(false);
                 if (metadata == null)
                 {
                     request.Http.Response.StatusCode = 404;
                     return new ApiErrorResponse(ApiErrorEnum.NotFound, "Object '" + key + "' not found.", 404);
                 }
+                AddVersionHeader(request, metadata.VersionId);
+                if (metadata.IsDeleteMarker) request.Http.Response.Headers.Add(ObjectVersions.DeleteMarkerHeader, "true");
                 return metadata;
             });
         }
@@ -407,8 +481,12 @@ namespace PepperX.Server.Api.Rest
             {
                 string container = RouteHelpers.Container(request);
                 string key = RouteHelpers.Key(request);
+                string? versionId = RouteHelpers.VersionId(request);
                 UpdateMetadataRequest body = request.GetData<UpdateMetadataRequest>() ?? new UpdateMetadataRequest();
-                return await _Writes.UpdateMetadataAsync(container, key, body, request.CancellationToken).ConfigureAwait(false);
+                if (versionId != null) await RequireCurrentVersionAsync(container, key, versionId, request).ConfigureAwait(false);
+                ObjectWriteResponse response = await _Writes.UpdateMetadataAsync(container, key, body, request.CancellationToken).ConfigureAwait(false);
+                AddVersionHeader(request, response.VersionId);
+                return response;
             });
         }
 
@@ -429,15 +507,89 @@ namespace PepperX.Server.Api.Rest
             {
                 string container = RouteHelpers.Container(request);
                 string key = RouteHelpers.Key(request);
-                bool deleted = await _Deletes.DeleteAsync(container, key, request.CancellationToken).ConfigureAwait(false);
-                if (!deleted)
+                string? versionId = RouteHelpers.VersionId(request);
+                ObjectDeleteResult result = versionId != null
+                    ? await _Deletes.DeleteVersionAsync(container, key, versionId, request.CancellationToken).ConfigureAwait(false)
+                    : await _Deletes.DeleteWithResultAsync(container, key, request.CancellationToken).ConfigureAwait(false);
+                if (!result.Deleted)
                 {
                     request.Http.Response.StatusCode = 404;
+                    if (versionId != null) return new ApiErrorResponse(ApiErrorEnum.NoSuchVersion, VersionNotReadableException.Unknown(key, versionId).Message, 404);
                     return new ApiErrorResponse(ApiErrorEnum.NotFound, "Object '" + key + "' not found.", 404);
                 }
+
+                // V9.2: the version the delete created (a marker) or removed, and whether it is a marker.
+                AddVersionHeader(request, result.DeleteMarkerCreated ? (result.DeleteMarkerVersionId ?? result.VersionId) : (result.VersionId ?? versionId));
+                if (result.IsDeleteMarker || result.DeleteMarkerCreated) request.Http.Response.Headers.Add(ObjectVersions.DeleteMarkerHeader, "true");
                 request.Http.Response.StatusCode = 204;
                 return null!;
             });
+        }
+
+        private Task<object> ListVersionsAsync(ApiRequest request)
+        {
+            return RouteHelpers.HandleAsync(request, async () =>
+            {
+                string container = RouteHelpers.Container(request);
+                VersionListRequest query = new VersionListRequest
+                {
+                    Prefix = RouteHelpers.OptionalQuery(request, "prefix"),
+                    Delimiter = RouteHelpers.OptionalQuery(request, "delimiter"),
+                    KeyMarker = RouteHelpers.OptionalQuery(request, "keyMarker"),
+                    VersionIdMarker = RouteHelpers.OptionalQuery(request, "versionIdMarker")
+                };
+                string? max = RouteHelpers.OptionalQuery(request, "maxResults");
+                if (max != null)
+                {
+                    if (!Int32.TryParse(max, NumberStyles.Integer, CultureInfo.InvariantCulture, out int parsed)) throw new ArgumentException("maxResults must be a whole number from 1 to 1000.");
+                    query.MaxResults = parsed;
+                }
+                ObjectVersionEnumerationResult result = await _Reads.EnumerateVersionsAsync(container, query.ToQuery(), request.CancellationToken).ConfigureAwait(false);
+                return ObjectVersions.ToPage(result);
+            });
+        }
+
+        private Task<object> EnumerateVersionsAsync(ApiRequest request)
+        {
+            return RouteHelpers.HandleAsync(request, async () =>
+            {
+                string container = RouteHelpers.Container(request);
+                VersionListRequest query = request.GetData<VersionListRequest>() ?? new VersionListRequest();
+                ObjectVersionEnumerationResult result = await _Reads.EnumerateVersionsAsync(container, query.ToQuery(), request.CancellationToken).ConfigureAwait(false);
+                return ObjectVersions.ToPage(result);
+            });
+        }
+
+        private Task<object> RestoreVersionAsync(ApiRequest request)
+        {
+            return RouteHelpers.HandleAsync(request, async () =>
+            {
+                string container = RouteHelpers.Container(request);
+                string key = RouteHelpers.Key(request);
+                string? versionId = RouteHelpers.VersionId(request);
+                if (versionId == null) throw new ArgumentException("The 'versionId' query parameter is required: the version to restore, or null for the null version.");
+
+                // The source must be a version with content: an unknown one is 404 NoSuchVersion, a marker 405.
+                ObjectMetadata source = await ObjectVersions.MetadataAsync(_Reads, container, key, versionId, request.CancellationToken).ConfigureAwait(false);
+                if (source.IsDeleteMarker) throw VersionNotReadableException.Marker(key, versionId);
+
+                string restored = await _Writes.RestoreVersionAsync(container, key, versionId, request.CancellationToken).ConfigureAwait(false);
+                AddVersionHeader(request, restored);
+                return RestoreVersionResult.Create(key, versionId, restored);
+            });
+        }
+
+        private async Task RequireCurrentVersionAsync(string container, string key, string versionId, ApiRequest request)
+        {
+            ObjectMetadata version = await ObjectVersions.MetadataAsync(_Reads, container, key, versionId, request.CancellationToken).ConfigureAwait(false);
+            if (version.IsDeleteMarker) throw VersionNotReadableException.Marker(key, versionId);
+            if (!version.IsLatest)
+                throw new PepperXException(ApiErrorEnum.NotImplemented, 501, "Version '" + versionId + "' is not the current version; only the current version's metadata can be changed.");
+        }
+
+        private static void AddVersionHeader(ApiRequest request, string? versionId)
+        {
+            request.Http.Response.Headers.Add(ObjectVersions.VersionIdHeader, String.IsNullOrEmpty(versionId) ? Constants.NullVersionId : versionId);
         }
 
         private Task<object> ListAsync(ApiRequest request)

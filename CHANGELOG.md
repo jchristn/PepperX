@@ -53,6 +53,22 @@ released yet; `WARDEN_PLAN.md` tracks what is left.
   `RespKeySpec`), the list of server commands (`RespServerCommandNames`), and the embedded Redis `COMMAND INFO` and
   `COMMAND DOCS` captures moved from PepperX.Server to `PepperX.Core.Resp`; `RespCommandSpec` gains `CommandFlags`
   and `IsReadOnly`. No behavior change for PepperX.
+- **Object versioning on REST, WebSockets, and MCP.** REST: `GET`/`PUT /v1.0/containers/{c}/versioning`
+  (`{ State }`; returning a versioned container to `Unversioned` is `400 InvalidVersioningTransition`),
+  `GET`/`PUT /v1.0/containers/{c}/retention` (null clears, out of range is `400`), `GET /v1.0/containers/{c}/versions`
+  and `POST .../versions/enumerate` (one page of versions and delete markers), and
+  `POST .../object/restore?key=&versionId=` (`{ Key, SourceVersionId, VersionId }`). `versionId` on object `GET`,
+  `HEAD`, `DELETE`, and the metadata routes (`null` names the null version); an unknown version is
+  `404 NoSuchVersion` and a delete marker read `405 MethodNotAllowed` with `x-pepperx-delete-marker: true`. Writes and
+  reads answer `x-pepperx-version-id`. Container records and `/v1.0/admin/stats` carry `NoncurrentVersionCount`,
+  `NoncurrentBytes`, and `DeleteMarkerCount`; backups take `IncludeVersions`. WebSockets: `ContainerVersioningRead`,
+  `ContainerVersioningUpdate`, `ContainerRetentionRead`, `ContainerRetentionUpdate`, `ObjectVersionList`,
+  `ObjectVersionRestore`, and an envelope `VersionId` on `ObjectRead`, `ObjectReadMetadata`, and `ObjectDelete`
+  (whose result is now the delete result). MCP: `pepperx_container_set_versioning`,
+  `pepperx_container_set_retention`, `pepperx_object_versions`, `pepperx_object_restore_version` (33 tools), and
+  `versionId` on `pepperx_object_read`, `pepperx_object_read_metadata`, and `pepperx_object_delete`. An unversioned
+  container behaves as before; every object is version `null`. See the "Versioning" sections of
+  `docs/REST_API.md`, `docs/WEBSOCKETS_API.md`, and `docs/MCP_API.md`.
 
 #### PepperX.Warden
 

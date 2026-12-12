@@ -37,6 +37,7 @@ list is empty by default. See
 - [Commands and transactions](#commands-and-transactions)
 - [Object expiry](#object-expiry)
 - [Backups](#backups)
+- [Versioning](#versioning)
 - [Memory mode](#memory-mode)
 - [Analytics](#analytics)
 - [Notifications](#notifications)
@@ -77,6 +78,7 @@ envelopes.
 | `Container` | string | Container name, when the operation needs one |
 | `Key` | string | Object key (or backup id for the `Backup*` operations), when the operation needs one |
 | `KeyBase64` | string | The key bytes in base64 (standard or URL-safe alphabet), in place of `Key`, for a key that is not valid UTF-8. With `Key` as well, both must name the same bytes |
+| `VersionId` | string | An object version for `ObjectRead`, `ObjectReadMetadata`, `ObjectDelete`, and `ObjectVersionRestore`: a version ID from a listing or a write, or `null` (the string) for the null version. Absent addresses the current version. See [versioning](#versioning) |
 | `Body` | object | Operation-specific payload |
 
 ### Binary keys and the empty key
@@ -158,18 +160,18 @@ this with a pending-request map keyed by `RequestId`, which is the pattern to co
 | `ContainerUpdateTags` | yes | | tag map | `PUT /v1.0/containers/{c}/tags` |
 | `ContainerDelete` | yes | | | `DELETE /v1.0/containers/{c}` |
 | `ObjectWrite` | yes | yes | write body (below) | `POST /v1.0/containers/{c}/object` |
-| `ObjectRead` | yes | yes | `{ Offset, Count }` for structured values | `GET .../object` |
+| `ObjectRead` | yes | yes | `{ Offset, Count }` for structured values; the envelope's `VersionId` reads one version | `GET .../object` |
 | `ObjectExists` | yes | yes | | `HEAD .../object` (the result is `{ Exists }`) |
-| `ObjectReadMetadata` | yes | yes | | `GET .../object/metadata` |
+| `ObjectReadMetadata` | yes | yes | the envelope's `VersionId` describes one version | `GET .../object/metadata` |
 | `ObjectUpdateMetadata` | yes | yes | `{ Labels, Tags, Object, ClearObject }` | `PUT .../object/metadata` |
-| `ObjectDelete` | yes | yes | | `DELETE .../object` |
+| `ObjectDelete` | yes | yes | the envelope's `VersionId` removes one version permanently | `DELETE .../object` |
 | `ObjectUpdateExpiry` | yes | yes | `{ ExpiresUtc, TtlSeconds, Condition }` | `PUT .../object/expiry` |
 | `ObjectList` | yes | | enumeration query | `GET .../objects` |
 | `ObjectEnumerate` | yes | | enumeration query | `POST .../objects/enumerate` |
 | `SearchEnumerate` | | | enumeration query | `POST /v1.0/objects/enumerate` |
 | `Command` | yes | optional | `{ Key, Command, Arguments, ArgumentEncoding }` | `POST /v1.0/containers/{c}/command` |
 | `Transaction` | yes | | `{ Watch, Commands }` | `POST /v1.0/containers/{c}/transaction` |
-| `BackupCreate` | optional | | `{ Name, Container, RetentionDays }` | `POST /v1.0/backups` |
+| `BackupCreate` | optional | | `{ Name, Container, RetentionDays, IncludeVersions }` | `POST /v1.0/backups` |
 | `BackupList` | optional | | `{ MaxResults, ContinuationToken, Container, Containers }`; the envelope's `Container` stands in for `Body.Container` | `POST /v1.0/backups/enumerate` |
 | `BackupRead` | | backup id | | `GET /v1.0/backups/{id}` |
 | `BackupDelete` | | backup id | | `DELETE /v1.0/backups/{id}` |
@@ -180,6 +182,12 @@ this with a pending-request map keyed by `RequestId`, which is the pattern to co
 | `MemoryTopKeys` | optional | | `{ Count, Container, ValueType }` | `GET /v1.0/admin/memory/top-keys` |
 | `MemoryUpdate` | | | memory settings (below) | `PUT /v1.0/admin/memory` |
 | `Analytics` | | | `{ View, ... }` (see [Analytics](#analytics)) | `GET /v1.0/admin/analytics/{view}` |
+| `ContainerVersioningRead` | yes | | | `GET /v1.0/containers/{c}/versioning` |
+| `ContainerVersioningUpdate` | yes | | `{ State }` | `PUT /v1.0/containers/{c}/versioning` |
+| `ContainerRetentionRead` | yes | | | `GET /v1.0/containers/{c}/retention` |
+| `ContainerRetentionUpdate` | yes | | `{ NoncurrentVersionExpirationDays, NewerNoncurrentVersions, ExpiredObjectDeleteMarkerCleanup }` | `PUT /v1.0/containers/{c}/retention` |
+| `ObjectVersionList` | yes | optional | `{ Prefix, Delimiter, KeyMarker, VersionIdMarker, MaxResults }` | `POST /v1.0/containers/{c}/versions/enumerate` |
+| `ObjectVersionRestore` | yes | yes | (the envelope's `VersionId`) | `POST .../object/restore` |
 | `Subscribe` | | | event filter | (WebSocket only) |
 | `Unsubscribe` | | | `{ SubscriptionId }` | (WebSocket only) |
 
@@ -372,7 +380,45 @@ A backup record carries `Id`, `Name`, `Scope`, `ContainerId`, `ContainerName`, `
 `CreatedUtc`, `CompletedUtc`, `ExpiresUtc`, `ObjectCount`, `TotalBytes`, `ExtentCount`,
 `PlannedObjects`, `ProcessedObjects`, `Progress`, `ExportLocation`, `Error`, and `LastUpdateUtc`. An
 unknown id fails with `404 NotFound`. A Memory-mode node refuses every backup operation with `409
-NotSupportedInMode`.
+NotSupportedInMode`. `Body.IncludeVersions: true` keeps every version and delete marker of a versioned
+container; by default a backup holds current objects only.
+
+---
+
+## Versioning
+
+The versioning operations are the WebSocket form of the REST [versioning](REST_API.md#versioning)
+routes, with the same JSON in `Result`. A container is `Unversioned`, `Enabled` (every overwrite and
+delete keeps the previous version; a delete leaves a delete marker), or `Suspended`; once versioned it
+can never return to `Unversioned`.
+
+```json
+{ "RequestId": "v1", "Operation": "ContainerVersioningUpdate", "Container": "documents", "Body": { "State": "Enabled" } }
+{ "RequestId": "v2", "Operation": "ObjectVersionList", "Container": "documents", "Key": "report.txt" }
+{ "RequestId": "v3", "Operation": "ObjectRead", "Container": "documents", "Key": "report.txt", "VersionId": "0mj2b6z5k0a1b2c3d4e5f6g7h8i9j0k1" }
+{ "RequestId": "v4", "Operation": "ObjectVersionRestore", "Container": "documents", "Key": "report.txt", "VersionId": "0mj2b6z5k0a1b2c3d4e5f6g7h8i9j0k1" }
+```
+
+| Operation | Result |
+|---|---|
+| `ContainerVersioningRead` | `{ "State": "Unversioned" \| "Enabled" \| "Suspended" }` |
+| `ContainerVersioningUpdate` | `Body.State` is `Enabled` or `Suspended`; the result is the state now in effect. `Unversioned` after versioning is `400 InvalidVersioningTransition` |
+| `ContainerRetentionRead` | `{ NoncurrentVersionExpirationDays, NewerNoncurrentVersions, ExpiredObjectDeleteMarkerCleanup }` |
+| `ContainerRetentionUpdate` | Replaces all three from `Body` (a null or absent number clears it) and returns the stored values; `NoncurrentVersionExpirationDays` 1 to 36500, `NewerNoncurrentVersions` 1 to 100, otherwise `400` |
+| `ObjectVersionList` | One version page: `Prefix`, `Delimiter`, `KeyMarker`, `VersionIdMarker`, `NextKeyMarker`, `NextVersionIdMarker`, `MaxResults`, `IsTruncated`, `CommonPrefixes`, `Versions` (each with `Key`, `VersionId`, `IsLatest`, `IsDeleteMarker`, `SizeBytes`, `Etag`, `ContentType`, `ValueType`, `CreatedUtc`, `NoncurrentSinceUtc`). With the envelope's `Key` (or `KeyBase64`), only that key's versions. Page with `KeyMarker` and `VersionIdMarker` set to the previous page's `NextKeyMarker` and `NextVersionIdMarker` |
+| `ObjectVersionRestore` | Copies version `VersionId` of `Key` to a new current version: `{ Key, SourceVersionId, VersionId }`. `VersionId` is required |
+
+With `VersionId`, `ObjectRead` returns that version (its `Result` carries `VersionId`), and
+`ObjectReadMetadata` that version's metadata (a delete marker's too, with `IsDeleteMarker: true`).
+`ObjectDelete` returns the delete result with `StatusCode` `204`: `{ Deleted, VersionId, IsDeleteMarker,
+DeleteMarkerCreated, DeleteMarkerVersionId, PromotedVersionId }`. Without `VersionId` in a versioned
+container it creates a delete marker (`DeleteMarkerCreated: true`, `VersionId` the marker's); with it, the
+version or marker is removed permanently, and removing the latest marker undeletes the key. In an
+unversioned container every object is version `null`. Every write result carries `VersionId`.
+
+An unknown `VersionId` is `404 NoSuchVersion`; a delete marker's `VersionId` on `ObjectRead` or
+`ObjectVersionRestore` is `405 MethodNotAllowed`; a value that is neither `null` nor a version ID is
+`400`.
 
 ---
 
@@ -670,6 +716,9 @@ A failed operation returns a response envelope, not a closed connection:
 | `TooLarge` | 413 | An envelope is larger than `Storage.MaxStructuredWriteBytes` (this code existed before 0.2.0 and now covers envelopes too) |
 | `InsufficientStorage` | 507 | Memory mode: the write would exceed `Storage.Memory.MaxMemoryBytes` and nothing can be evicted |
 | `NotSupportedInMode` | 409 | A backup operation on a Memory-mode node, or `MemoryUpdate` on a Durable node |
+| `InvalidVersioningTransition` | 400 | `ContainerVersioningUpdate` asked a versioned container to return to `Unversioned` |
+| `NoSuchVersion` | 404 | The key has no version with the `VersionId` given |
+| `MethodNotAllowed` | 405 | `VersionId` names a delete marker, which has no content |
 
 An object operation on the empty key, key sources that name different keys, and invalid `KeyBase64` are
 `400 BadRequest`.

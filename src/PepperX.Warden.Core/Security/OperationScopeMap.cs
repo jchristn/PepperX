@@ -471,6 +471,11 @@ namespace PepperX.Warden.Core.Security
             r.Add(new RouteTemplate("PUT", c + "/resp-index", Authorized("ContainerUpdateRespIndex", ResourceTypeEnum.Container, OperationTypeEnum.Update, "container")));
             r.Add(new RouteTemplate("PUT", c + "/multipart-expiry", Authorized("ContainerUpdateMultipartExpiry", ResourceTypeEnum.Container, OperationTypeEnum.Update, "container")));
             r.Add(new RouteTemplate("PUT", c + "/default-ttl", Authorized("ContainerUpdateDefaultTtl", ResourceTypeEnum.Container, OperationTypeEnum.Update, "container")));
+            // Object versioning (S3_VERSIONING_PLAN.md V9; V13 adds ObjectVersion:Delete for permanent deletes).
+            r.Add(new RouteTemplate("GET", c + "/versioning", Authorized("ContainerReadVersioning", ResourceTypeEnum.Container, OperationTypeEnum.Read, "container")));
+            r.Add(new RouteTemplate("PUT", c + "/versioning", Authorized("ContainerUpdateVersioning", ResourceTypeEnum.Container, OperationTypeEnum.Update, "container")));
+            r.Add(new RouteTemplate("GET", c + "/retention", Authorized("ContainerReadRetention", ResourceTypeEnum.Container, OperationTypeEnum.Read, "container")));
+            r.Add(new RouteTemplate("PUT", c + "/retention", Authorized("ContainerUpdateRetention", ResourceTypeEnum.Container, OperationTypeEnum.Update, "container")));
 
             // Multipart uploads write objects.
             r.Add(new RouteTemplate("GET", c + "/multipart-uploads", Authorized("MultipartList", ResourceTypeEnum.Object, OperationTypeEnum.Read, "container")));
@@ -493,6 +498,9 @@ namespace PepperX.Warden.Core.Security
             r.Add(new RouteTemplate("PUT", c + "/object/expiry", Authorized("ObjectUpdateExpiry", ResourceTypeEnum.Object, OperationTypeEnum.Update, "container")));
             r.Add(new RouteTemplate("GET", c + "/objects", Authorized("ObjectList", ResourceTypeEnum.Object, OperationTypeEnum.Read, "container")));
             r.Add(new RouteTemplate("POST", c + "/objects/enumerate", Authorized("ObjectEnumerate", ResourceTypeEnum.Object, OperationTypeEnum.Read, "container")));
+            r.Add(new RouteTemplate("GET", c + "/versions", Authorized("ObjectVersionList", ResourceTypeEnum.Object, OperationTypeEnum.Read, "container")));
+            r.Add(new RouteTemplate("POST", c + "/versions/enumerate", Authorized("ObjectVersionEnumerate", ResourceTypeEnum.Object, OperationTypeEnum.Read, "container")));
+            r.Add(new RouteTemplate("POST", c + "/object/restore", Authorized("ObjectVersionRestore", ResourceTypeEnum.Object, OperationTypeEnum.Update, "container")));
             r.Add(new RouteTemplate("POST", "/v1.0/objects/enumerate", Listing("SearchEnumerate", ResourceTypeEnum.Object)));
 
             // Payload-classified commands and transactions.
@@ -598,6 +606,12 @@ namespace PepperX.Warden.Core.Security
             d["ObjectList"] = Authorized("ObjectList", ResourceTypeEnum.Object, OperationTypeEnum.Read, "container");
             d["ObjectEnumerate"] = Authorized("ObjectEnumerate", ResourceTypeEnum.Object, OperationTypeEnum.Read, "container");
             d["SearchEnumerate"] = Listing("SearchEnumerate", ResourceTypeEnum.Object);
+            d["ContainerVersioningRead"] = Authorized("ContainerReadVersioning", ResourceTypeEnum.Container, OperationTypeEnum.Read, "container");
+            d["ContainerVersioningUpdate"] = Authorized("ContainerUpdateVersioning", ResourceTypeEnum.Container, OperationTypeEnum.Update, "container");
+            d["ContainerRetentionRead"] = Authorized("ContainerReadRetention", ResourceTypeEnum.Container, OperationTypeEnum.Read, "container");
+            d["ContainerRetentionUpdate"] = Authorized("ContainerUpdateRetention", ResourceTypeEnum.Container, OperationTypeEnum.Update, "container");
+            d["ObjectVersionList"] = Authorized("ObjectVersionList", ResourceTypeEnum.Object, OperationTypeEnum.Read, "container");
+            d["ObjectVersionRestore"] = Authorized("ObjectVersionRestore", ResourceTypeEnum.Object, OperationTypeEnum.Update, "container");
             d["AdminStats"] = SystemOnly("NodeRead", ResourceTypeEnum.Node, OperationTypeEnum.Read);
             d["AdminNodes"] = SystemOnly("NodeRead", ResourceTypeEnum.Node, OperationTypeEnum.Read);
             d["ObjectUpdateExpiry"] = Authorized("ObjectUpdateExpiry", ResourceTypeEnum.Object, OperationTypeEnum.Update, "container");
@@ -648,6 +662,10 @@ namespace PepperX.Warden.Core.Security
             d["pepperx_container_read"] = Authorized("ContainerRead", ResourceTypeEnum.Container, OperationTypeEnum.Read, "container");
             d["pepperx_container_set_default_ttl"] = Authorized("ContainerUpdateDefaultTtl", ResourceTypeEnum.Container, OperationTypeEnum.Update, "container");
             d["pepperx_container_update_tags"] = Authorized("ContainerUpdateTags", ResourceTypeEnum.Container, OperationTypeEnum.Update, "container");
+            d["pepperx_container_set_versioning"] = Authorized("ContainerUpdateVersioning", ResourceTypeEnum.Container, OperationTypeEnum.Update, "container");
+            d["pepperx_container_set_retention"] = Authorized("ContainerUpdateRetention", ResourceTypeEnum.Container, OperationTypeEnum.Update, "container");
+            d["pepperx_object_versions"] = Authorized("ObjectVersionList", ResourceTypeEnum.Object, OperationTypeEnum.Read, "container");
+            d["pepperx_object_restore_version"] = Authorized("ObjectVersionRestore", ResourceTypeEnum.Object, OperationTypeEnum.Update, "container");
             d["pepperx_memory_stats"] = SystemOnly("NodeRead", ResourceTypeEnum.Node, OperationTypeEnum.Read);
             d["pepperx_memory_top_keys"] = SystemOnly("NodeRead", ResourceTypeEnum.Node, OperationTypeEnum.Read);
             d["pepperx_memory_update"] = SystemOnly("NodeUpdateMemory", ResourceTypeEnum.Node, OperationTypeEnum.Admin);

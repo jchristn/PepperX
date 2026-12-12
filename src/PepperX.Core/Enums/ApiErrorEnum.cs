@@ -79,6 +79,22 @@ namespace PepperX.Core.Enums
         /// The command is not allowed on the command interface (blocking, pub/sub, connection, server, or
         /// transaction control). Maps to HTTP 400.
         /// </summary>
-        CommandNotAllowed
+        CommandNotAllowed,
+
+        /// <summary>
+        /// A versioned container was asked to return to unversioned (S3_VERSIONING_PLAN.md D5). Maps to HTTP 400.
+        /// </summary>
+        InvalidVersioningTransition,
+
+        /// <summary>
+        /// The key has no version with the requested version ID (S3 <c>NoSuchVersion</c>). Maps to HTTP 404.
+        /// </summary>
+        NoSuchVersion,
+
+        /// <summary>
+        /// The request is not allowed on its target, for example reading a delete marker by its version ID (S3
+        /// <c>MethodNotAllowed</c>). Maps to HTTP 405.
+        /// </summary>
+        MethodNotAllowed
     }
 }
