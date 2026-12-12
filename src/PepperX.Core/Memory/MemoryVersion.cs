@@ -4,9 +4,11 @@ namespace PepperX.Core.Memory
     using PepperX.Core.Models;
 
     /// <summary>
-    /// One non-current version of a key in a versioned Memory-mode container (S3_VERSIONING_PLAN.md Model, V2): a
-    /// noncurrent string (the retired entry, which keeps its value, payload record, and accounted bytes) or a delete
-    /// marker (metadata only). The current version of a key is its live <see cref="MemoryEntry"/>; versions sit in the
+    /// One non-current version of a key in a versioned Memory-mode container (S3_VERSIONING_PLAN.md Model, V2, D10): a
+    /// noncurrent value or a delete marker (metadata only). A noncurrent value is a retired entry (a string or
+    /// structured value that was replaced or deleted: it keeps its value, payload record, and accounted bytes) or the
+    /// pre-image a content-changing command cloned from a structured value before changing it in place (V24: a detached
+    /// entry holding the clone, under its own extent ID, with the version ID, sequence, and metadata the value had). The current version of a key is its live <see cref="MemoryEntry"/>; versions sit in the
     /// container's per-key chain in version order. Owned by <see cref="MemoryStore"/>; mutate only under the key's stripe.
     /// </summary>
     public sealed class MemoryVersion
@@ -27,7 +29,9 @@ namespace PepperX.Core.Memory
         }
 
         /// <summary>
-        /// The retired entry holding a noncurrent object's value, or null for a delete marker.
+        /// The entry holding a noncurrent version's value, or null for a delete marker. <see cref="MemoryEntry.Value"/>
+        /// is the value as it was (for a structured value, the value an envelope by version ID is built from); the entry
+        /// is detached (<see cref="MemoryEntry.Removed"/>) and never changed while it is noncurrent.
         /// </summary>
         public MemoryEntry? Entry
         {

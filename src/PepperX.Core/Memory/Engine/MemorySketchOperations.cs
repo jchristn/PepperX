@@ -64,6 +64,8 @@ namespace PepperX.Core.Memory.Engine
                 {
                     MemoryEntry? entry = _Core.Lookup(container, key);
                     if (!write) _Core.Accessed(context, entry);
+                    // The operation changes the sketch in place: in a versioned container it is cloned first (D10, V24).
+                    if (write && entry != null && entry.Value is MemorySketchValue) _Core.PrepareChange(container, entry);
                     SketchKeyState state = StateOf(key, entry);
                     T result = default!;
                     ExceptionDispatchInfo? error = null;
@@ -76,7 +78,11 @@ namespace PepperX.Core.Memory.Engine
                         error = ExceptionDispatchInfo.Capture(ex);
                     }
 
-                    if (container != null) reserved = Apply(container, entry, state, command, reserved);
+                    if (container != null)
+                    {
+                        reserved = Apply(container, entry, state, command, reserved);
+                        _Core.DiscardChange(container, entry);
+                    }
                     error?.Throw();
                     return result;
                 }
@@ -128,7 +134,11 @@ namespace PepperX.Core.Memory.Engine
                         error = ExceptionDispatchInfo.Capture(ex);
                     }
 
-                    foreach (string k in order) reserved = Apply(container, entries[k], states[k], command, reserved);
+                    foreach (string k in order)
+                    {
+                        reserved = Apply(container, entries[k], states[k], command, reserved);
+                        _Core.DiscardChange(container, entries[k]);
+                    }
                     error?.Throw();
                     return result;
                 }
@@ -172,6 +182,8 @@ namespace PepperX.Core.Memory.Engine
             SketchKeyState? state;
             if (states.TryGetValue(key, out state)) return state;
             MemoryEntry? entry = _Core.Lookup(container, key);
+            // A merge may change any key it loads in place: in a versioned container each is cloned first (D10, V24).
+            if (entry != null && entry.Value is MemorySketchValue) _Core.PrepareChange(container, entry);
             state = StateOf(key, entry);
             states[key] = state;
             entries[key] = entry;
@@ -213,7 +225,9 @@ namespace PepperX.Core.Memory.Engine
                 long allocated = sketch.AllocatedBytes;
                 if (!state.Written && current.ValueBytes == MemoryAccountant.SketchBytes(allocated)) return reserved;
                 current.SetAllocatedBytes(allocated);
-                _Core.Settle(container, entry, reserved, true);
+                // A state change the command does not report as a write (an allocation) makes no version.
+                if (state.Written) _Core.Settle(container, entry, reserved, true);
+                else _Core.SettleBookkeeping(container, entry, reserved, true);
                 reserved = 0;
             }
 

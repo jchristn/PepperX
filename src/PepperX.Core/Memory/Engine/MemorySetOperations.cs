@@ -70,6 +70,16 @@ namespace PepperX.Core.Memory.Engine
                     return result;
                 }
 
+                // SADD of members that are all present changes nothing and makes no version (D10).
+                foreach (byte[] member in request.Members)
+                {
+                    if (!set.Contains(new ByteKey(member)))
+                    {
+                        _Core.PrepareChange(container, entry);
+                        break;
+                    }
+                }
+
                 long growth = 0;
                 foreach (byte[] member in request.Members) growth += MemoryAccountant.SetMemberBytes(member.Length);
                 long reserved = _Core.Reserve(growth);
@@ -113,6 +123,15 @@ namespace PepperX.Core.Memory.Engine
                     }
 
                     return result;
+                }
+
+                foreach (byte[] member in request.Members)
+                {
+                    if (set.Contains(new ByteKey(member)))
+                    {
+                        _Core.PrepareChange(held.Container, entry);
+                        break;
+                    }
                 }
 
                 foreach (byte[] member in request.Members)
@@ -210,6 +229,7 @@ namespace PepperX.Core.Memory.Engine
                 if (count <= 0) return result;
                 bool hashtable = request.Count.HasValue && String.Equals(MemoryEncodings.SetEncoding(set), "hashtable", StringComparison.Ordinal);
                 List<ByteKey> chosen = Distinct(set, count);
+                if (chosen.Count > 0) _Core.PrepareChange(held.Container, entry);
                 foreach (ByteKey member in chosen)
                 {
                     set.Remove(member);
@@ -294,6 +314,7 @@ namespace PepperX.Core.Memory.Engine
                     MemorySetValue created = new MemorySetValue();
                     created.Add(member);
                     if (sourceHas) created.SetMemberExpiry(member, sourceExpiry);
+                    _Core.PrepareChange(container, sourceEntry);
                     MemoryEntry inserted = _Core.Insert(container, request.Destination, created, _Core.DefaultExpiry(container));
                     source.Remove(member);
                     Finish(container, sourceEntry, "srem", purge);
@@ -302,6 +323,9 @@ namespace PepperX.Core.Memory.Engine
                     return result;
                 }
 
+                // Both sets change: each keeps its prior value as a version (D10).
+                _Core.PrepareChange(container, sourceEntry);
+                _Core.PrepareChange(container, destinationEntry);
                 long reserved = _Core.Reserve(MemoryAccountant.SetMemberBytes(member.Length) + MemoryAccountant.SetMemberExpiryBytes);
                 bool added = destination.Add(member);
                 bool persisted = false;
@@ -488,7 +512,8 @@ namespace PepperX.Core.Memory.Engine
 
                     if (deleted == 0) return result;
                     result.Value = true;
-                    FinishMany(container, entry, 0, "srem");
+                    // An expiry already in the past removes the members as member expiry does: bookkeeping (D10).
+                    FinishMany(container, entry, 0, false, "srem");
                     return result;
                 }
 
@@ -507,6 +532,18 @@ namespace PepperX.Core.Memory.Engine
                     _Core.PublishModified(container, inserted, "sadd");
                     if (setsExpire) _Core.PublishModified(container, inserted, "sexpire");
                     return result;
+                }
+
+                // A new member is a content change (a version, D10); only member expiries changing is bookkeeping.
+                bool adds = false;
+                foreach (byte[] member in request.Members)
+                {
+                    if (!set.Contains(new ByteKey(member)))
+                    {
+                        adds = true;
+                        _Core.PrepareChange(container, entry);
+                        break;
+                    }
                 }
 
                 long growth = 0;
@@ -534,8 +571,8 @@ namespace PepperX.Core.Memory.Engine
                 }
 
                 result.Value = true;
-                if (setsExpire) FinishMany(container, entry, reserved, "sadd", "sexpire");
-                else FinishMany(container, entry, reserved, "sadd");
+                if (setsExpire) FinishMany(container, entry, reserved, adds, "sadd", "sexpire");
+                else FinishMany(container, entry, reserved, adds, "sadd");
                 return result;
             }
         }
@@ -602,8 +639,9 @@ namespace PepperX.Core.Memory.Engine
                     return result;
                 }
 
-                if (deleted && updated) FinishMany(held.Container!, entry, reserved, "srem", "sexpire");
-                else FinishMany(held.Container!, entry, reserved, deleted ? "srem" : "sexpire");
+                // Member TTL changes, including an expiry in the past that removes the member, are bookkeeping (D10).
+                if (deleted && updated) FinishMany(held.Container!, entry, reserved, false, "srem", "sexpire");
+                else FinishMany(held.Container!, entry, reserved, false, deleted ? "srem" : "sexpire");
                 return result;
             }
         }
@@ -635,7 +673,7 @@ namespace PepperX.Core.Memory.Engine
                     else result.Codes.Add(-1);
                 }
 
-                if (changed) FinishMany(held.Container!, entry!, 0, "spersist");
+                if (changed) FinishMany(held.Container!, entry!, 0, false, "spersist");
                 return result;
             }
         }
@@ -693,9 +731,9 @@ namespace PepperX.Core.Memory.Engine
             if (!alive) _Core.PublishDeleted(container, entry, purge != null && purge.Pending.Count > 0 ? String.Empty : "del");
         }
 
-        private void FinishMany(MemoryContainer container, MemoryEntry entry, long reserved, params string[] commands)
+        private void FinishMany(MemoryContainer container, MemoryEntry entry, long reserved, bool versioned, params string[] commands)
         {
-            bool alive = _Core.Settle(container, entry, reserved);
+            bool alive = versioned ? _Core.Settle(container, entry, reserved) : _Core.SettleBookkeeping(container, entry, reserved);
             if (alive)
             {
                 _Core.Store.TrackFieldExpiry(entry);

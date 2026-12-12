@@ -282,8 +282,8 @@ namespace PepperX.Core.Memory
         /// <summary>
         /// Test hook (D10, V24): when true, a content change of a structured value in a versioned container that grows
         /// or shrinks the value without a prepared pre-image (<see cref="PreparePreImage"/>) throws
-        /// <see cref="InvalidOperationException"/>, so a call site that forgets to prepare fails loudly. Off in
-        /// production. Process-wide.
+        /// <see cref="InvalidOperationException"/>, so a call site that forgets to prepare fails loudly (an entry the same
+        /// command created is exempt). Off in production. Process-wide.
         /// </summary>
         public static bool StrictVersionChecks { get; set; } = false;
 
@@ -1141,7 +1141,7 @@ namespace PepperX.Core.Memory
                 if (container != null)
                 {
                     if (!versioned) DiscardPreImage(container, entry);
-                    else if (!RetainPreImage(container, entry) && StrictVersionChecks && delta != 0 && NeedsPreImage(container, entry))
+                    else if (!RetainPreImage(container, entry) && StrictVersionChecks && delta != 0 && !entry.PendingNew && NeedsPreImage(container, entry))
                         throw new InvalidOperationException("Unprepared change of versioned key '" + entry.Key + "' in container '" + container.Id + "' (StrictVersionChecks).");
                 }
                 if (container != null && container.HasSearchIndexes) SearchIndexer?.Invoke(container, entry, false);
