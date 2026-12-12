@@ -83,7 +83,7 @@ namespace PepperX.Server.Api.Rest
             if (server == null) throw new ArgumentNullException(nameof(server));
 
             server.Put("/v1.0/containers/{container}/object", RawWriteAsync, openApi => openApi
-                .WithTags("Objects", "Data Types").WithDescription("Write an object with the payload as the request body. Metadata via x-pepperx-* headers. Expiry via x-pepperx-ttl-seconds (whole seconds), x-pepperx-expires-utc (ISO 8601), or x-pepperx-no-expiry: true; with none, the container's default TTL applies. With Content-Type: application/vnd.pepperx.value+json the body is a value envelope (the JSON a read of a hash, list, set, sorted set, or stream returns) and the key becomes that structured value, replacing any value of any type; an envelope with no members deletes the key (200, Deleted: true). The envelope is capped by Storage.MaxStructuredWriteBytes (413). Any other content type, including application/json, stores the body as a string. The response carries x-pepperx-version-id, the version the write created (null for a null version). A string also stores Content-Disposition, Content-Encoding, Content-Language, Cache-Control, and Expires (returned on reads as sent; the bytes are stored as sent, never decoded) and user metadata from x-pepperx-user-<name> headers (the S3 x-amz-meta-<name> entries; names lowercase, the pepperx- prefix reserved, at most Storage.MaxUserMetadataBytes bytes of names and values, 413 TooLarge over it). A structured value refuses them (400 BadRequest).")
+                .WithTags("Objects", "Data Types").WithDescription("Write an object with the payload as the request body. Metadata via x-pepperx-* headers. Expiry via x-pepperx-ttl-seconds (whole seconds), x-pepperx-expires-utc (ISO 8601), or x-pepperx-no-expiry: true; with none, the container's default TTL applies. With Content-Type: application/vnd.pepperx.value+json the body is a value envelope (the JSON a read of a hash, list, set, sorted set, or stream returns) and the key becomes that structured value, replacing any value of any type; an envelope with no members deletes the key (200, Deleted: true). The envelope is capped by Storage.MaxStructuredWriteBytes (413). Any other content type, including application/json, stores the body as a string. The response carries x-pepperx-version-id, the version the write created (null for a null version). A string also stores Content-Disposition, Content-Encoding, Content-Language, Cache-Control, and Expires (returned on reads as sent; the bytes are stored as sent, never decoded) and user metadata from x-pepperx-user-<name> headers (the S3 x-amz-meta-<name> entries; names lowercase, the pepperx- prefix reserved, at most Storage.MaxUserMetadataBytes bytes of names and values, 413 TooLarge over it). A structured value refuses them (400 BadRequest). A string write also stores a full-object CRC64NVME checksum of its bytes (ChecksumAlgorithm, ChecksumValue, ChecksumType in metadata), as an S3 PutObject does; S3.DefaultChecksumAlgorithm None turns it off.")
                 .WithParameter(OpenApiParameterMetadata.Path("container", "Container name"))
                 .WithParameter(OpenApiParameterMetadata.Query("key", KeyParameterText, false))
                 .WithParameter(OpenApiParameterMetadata.Query("keyBase64", KeyBase64ParameterText, false))
@@ -106,7 +106,7 @@ namespace PepperX.Server.Api.Rest
                 .WithResponse(507, DataTypeOpenApi.Error("Memory mode: the memory limit is reached and nothing can be evicted (InsufficientStorage)")));
 
             server.Post<WriteObjectRequest>("/v1.0/containers/{container}/object", EnvelopeWriteAsync, openApi => openApi
-                .WithTags("Objects", "Data Types").WithDescription("Write an object using a JSON request with a base64 payload and metadata. Optional TtlSeconds, ExpiresUtc, or NoExpiry set the expiry; with none, the container's default TTL applies. For a structured value, send Value (the whole value envelope, or with ValueType only the envelope's inner Value) instead of DataBase64; ContentType application/vnd.pepperx.value+json with DataBase64 holding the envelope also works. The response carries VersionId and the x-pepperx-version-id header. A string also takes UserMetadata, ContentDisposition, ContentEncoding, ContentLanguage, CacheControl, and ExpiresHeader (the Expires header returned on reads, not the object's expiry); a structured value refuses them (400 BadRequest).")
+                .WithTags("Objects", "Data Types").WithDescription("Write an object using a JSON request with a base64 payload and metadata. Optional TtlSeconds, ExpiresUtc, or NoExpiry set the expiry; with none, the container's default TTL applies. For a structured value, send Value (the whole value envelope, or with ValueType only the envelope's inner Value) instead of DataBase64; ContentType application/vnd.pepperx.value+json with DataBase64 holding the envelope also works. The response carries VersionId and the x-pepperx-version-id header. A string also takes UserMetadata, ContentDisposition, ContentEncoding, ContentLanguage, CacheControl, and ExpiresHeader (the Expires header returned on reads, not the object's expiry); a structured value refuses them (400 BadRequest). A string write stores a full-object CRC64NVME checksum of its bytes, as an S3 PutObject does (S3.DefaultChecksumAlgorithm None turns it off).")
                 .WithParameter(OpenApiParameterMetadata.Path("container", "Container name"))
                 .WithParameter(OpenApiParameterMetadata.Query("key", KeyParameterText, false))
                 .WithParameter(OpenApiParameterMetadata.Query("keyBase64", KeyBase64ParameterText, false))
@@ -296,13 +296,14 @@ namespace PepperX.Server.Api.Rest
                     byte[] decoded = request.Http.Request.DataAsBytes ?? Array.Empty<byte>();
                     using (MemoryStream buffered = new MemoryStream(decoded, false))
                     {
-                        response = await _Writes.WriteAsync(container, key, buffered, contentType, labels, tags, metadataObject, noOverwrite, request.CancellationToken, null, expiry, attributes).ConfigureAwait(false);
+                        response = await _Writes.WriteAsync(container, key, buffered, contentType, labels, tags, metadataObject, noOverwrite, request.CancellationToken, null, expiry, attributes, null, _Writes.DefaultChecksum()).ConfigureAwait(false);
                     }
                 }
                 else
                 {
                     Stream payload = request.Http.Request.Data ?? Stream.Null;
-                    response = await _Writes.WriteAsync(container, key, payload, contentType, labels, tags, metadataObject, noOverwrite, request.CancellationToken, null, expiry, attributes).ConfigureAwait(false);
+                    // S10.6: a REST write computes and stores the default full-object checksum, as an S3 PutObject does.
+                    response = await _Writes.WriteAsync(container, key, payload, contentType, labels, tags, metadataObject, noOverwrite, request.CancellationToken, null, expiry, attributes, null, _Writes.DefaultChecksum()).ConfigureAwait(false);
                 }
 
                 request.Http.Response.StatusCode = 201;
@@ -341,7 +342,7 @@ namespace PepperX.Server.Api.Rest
 
                 using (MemoryStream ms = new MemoryStream(data))
                 {
-                    ObjectWriteResponse response = await _Writes.WriteAsync(container, key, ms, body.ContentType, body.Labels, body.Tags, body.Object, body.NoOverwrite, request.CancellationToken, null, expiry, attributes).ConfigureAwait(false);
+                    ObjectWriteResponse response = await _Writes.WriteAsync(container, key, ms, body.ContentType, body.Labels, body.Tags, body.Object, body.NoOverwrite, request.CancellationToken, null, expiry, attributes, null, _Writes.DefaultChecksum()).ConfigureAwait(false);
                     request.Http.Response.StatusCode = 201;
                     AddVersionHeader(request, response.VersionId);
                     return response;

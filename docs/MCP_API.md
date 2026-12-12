@@ -265,8 +265,9 @@ are the same fields over S3, REST, WebSockets, and MCP ([REST](REST_API.md#objec
 Strings only: a structured value with any of them is a tool error, and nothing is written. Names are
 stored lowercase, the `pepperx-` prefix is reserved, and user metadata is at most
 `Storage.MaxUserMetadataBytes` (default 2048) bytes of names and values. Each version keeps its own,
-and `pepperx_object_update_metadata` keeps them. The checksum and part layout are set only by S3
-uploads and are read from `pepperx_object_read_metadata`.
+and `pepperx_object_update_metadata` keeps them. A string write stores a full-object CRC64NVME of its
+bytes, as an S3 `PutObject` does (`S3.DefaultChecksumAlgorithm`; `None` turns it off); the part layout is
+set only by S3 multipart uploads. Both are read from `pepperx_object_read_metadata`.
 
 ### Data types
 

@@ -59,6 +59,7 @@ namespace PepperX.Core.Services
         private readonly ContainerCacheManager _Cache;
         private readonly LoggingModule? _Logging;
         private readonly ObjectEventBus? _Events;
+        private readonly S3Settings _S3Settings;
         private readonly string _Header = "[ObjectWriteService] ";
 
         #endregion
@@ -84,6 +85,7 @@ namespace PepperX.Core.Services
             _Db = db ?? throw new ArgumentNullException(nameof(db));
             _Storage = storage ?? throw new ArgumentNullException(nameof(storage));
             _StorageSettings = settings.Storage;
+            _S3Settings = settings.S3;
             _ReadService = readService ?? throw new ArgumentNullException(nameof(readService));
             _DeleteService = deleteService ?? throw new ArgumentNullException(nameof(deleteService));
             _Cache = cache ?? throw new ArgumentNullException(nameof(cache));
@@ -93,6 +95,20 @@ namespace PepperX.Core.Services
         #endregion
 
         #region Public-Methods
+
+        /// <summary>
+        /// The full-object checksum a string write computes and stores when the client sends none (D6, S10.6): a
+        /// <see cref="S3ChecksumAlgorithmEnum.Crc64Nvme"/> computation by default, or null when
+        /// <c>S3.DefaultChecksumAlgorithm</c> is <see cref="S3ChecksumAlgorithmEnum.None"/>. One setting serves every
+        /// protocol, so every object written as a whole (S3 <c>PutObject</c>, a REST, WebSocket, or MCP write) has one
+        /// or none does. A new instance per write (it carries the computed value).
+        /// </summary>
+        /// <returns>The checksum to pass to <see cref="WriteAsync"/>, or null.</returns>
+        public S3PayloadChecksum? DefaultChecksum()
+        {
+            S3ChecksumAlgorithmEnum algorithm = _S3Settings.DefaultChecksumAlgorithm;
+            return algorithm == S3ChecksumAlgorithmEnum.None ? null : S3PayloadChecksum.Compute(algorithm);
+        }
 
         /// <summary>
         /// Write an object, creating it or (unless <paramref name="noOverwrite"/> is set) atomically replacing

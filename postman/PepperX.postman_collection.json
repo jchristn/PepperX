@@ -1877,7 +1877,7 @@
                     }
                   ]
                 },
-                "description": "Object metadata carries UserMetadata, ContentDisposition, ContentEncoding, ContentLanguage, CacheControl, ExpiresHeader, and for S3 uploads with a checksum or parts ChecksumAlgorithm, ChecksumValue, ChecksumType, and PartCount; each is omitted when unset."
+                "description": "Object metadata carries UserMetadata, ContentDisposition, ContentEncoding, ContentLanguage, CacheControl, ExpiresHeader, ChecksumAlgorithm, ChecksumValue, and ChecksumType (every string write stores a full-object CRC64NVME, on REST as on S3 PutObject), and for S3 multipart uploads PartCount; each is omitted when unset."
               },
               "response": [],
               "event": [
@@ -1889,7 +1889,8 @@
                       "pm.test(\"Status is 200\", function () { pm.expect(pm.response.code).to.eql(200); });",
                       "const m = pm.response.json();",
                       "pm.test(\"UserMetadata\", function () { pm.expect(m.UserMetadata).to.eql({ mtime: \"1765530000\", source: \"postman\" }); });",
-                      "pm.test(\"Content header fields\", function () { pm.expect(m.ContentDisposition).to.eql(\"attachment; filename=\\\"report.txt\\\"\"); pm.expect(m.ContentLanguage).to.eql(\"en-US\"); pm.expect(m.CacheControl).to.eql(\"max-age=60\"); pm.expect(m.ExpiresHeader).to.eql(\"Thu, 01 Dec 2033 16:00:00 GMT\"); });"
+                      "pm.test(\"Content header fields\", function () { pm.expect(m.ContentDisposition).to.eql(\"attachment; filename=\\\"report.txt\\\"\"); pm.expect(m.ContentLanguage).to.eql(\"en-US\"); pm.expect(m.CacheControl).to.eql(\"max-age=60\"); pm.expect(m.ExpiresHeader).to.eql(\"Thu, 01 Dec 2033 16:00:00 GMT\"); });",
+                      "pm.test(\"A REST write stores the default CRC64NVME (S10.6)\", function () { const m = pm.response.json(); pm.expect(m.ChecksumAlgorithm).to.eql(\"Crc64Nvme\"); pm.expect(m.ChecksumType).to.eql(\"FullObject\"); pm.expect(m.ChecksumValue).to.match(/^[A-Za-z0-9+\\/]{11}=$/); });"
                     ]
                   }
                 }

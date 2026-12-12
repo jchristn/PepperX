@@ -223,8 +223,9 @@ names are stored lowercase, the `pepperx-` prefix is reserved, user metadata is 
 `Storage.MaxUserMetadataBytes` (default 2048) bytes (`413` over it), and a structured value with any of
 them is `400` with nothing written. `ObjectRead` of a string and `ObjectReadMetadata` return them, each
 version its own; `ObjectReadMetadata` also returns `ChecksumAlgorithm`, `ChecksumValue`,
-`ChecksumType`, and `PartCount` for an object uploaded over S3 with a checksum or in parts. Each is
-omitted when unset.
+and `ChecksumType` (a string `ObjectWrite` stores a full-object CRC64NVME of its bytes, as an S3
+`PutObject` does; `S3.DefaultChecksumAlgorithm` `None` turns it off), and `PartCount` for an object
+uploaded over S3 in parts. Each is omitted when unset.
 
 At most one of `TtlSeconds`, `ExpiresUtc`, and `NoExpiry`; with none, the container's default TTL
 applies, for strings and structured values alike.

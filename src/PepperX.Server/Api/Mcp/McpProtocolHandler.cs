@@ -303,7 +303,8 @@ namespace PepperX.Server.Api.Mcp
                 ObjectExpiry expiry = ObjectExpiry.FromRequest(a.TtlSeconds, a.ExpiresUtc, a.NoExpiry);
                 using (MemoryStream ms = new MemoryStream(payload))
                 {
-                    return Ok(await _Writes.WriteAsync(a.Container ?? string.Empty, ObjectKey(a), ms, a.ContentType, a.Labels, a.Tags, a.Object, a.NoOverwrite, ct, null, expiry, attributes).ConfigureAwait(false));
+                    // S10.6: the default full-object checksum, as an S3 PutObject and a REST write store it.
+                    return Ok(await _Writes.WriteAsync(a.Container ?? string.Empty, ObjectKey(a), ms, a.ContentType, a.Labels, a.Tags, a.Object, a.NoOverwrite, ct, null, expiry, attributes, null, _Writes.DefaultChecksum()).ConfigureAwait(false));
                 }
             });
 

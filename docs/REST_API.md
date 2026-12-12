@@ -957,9 +957,10 @@ own measure: payload bytes in Durable mode, accounted bytes in Memory mode. `Ver
 transaction's `Watch` compares.
 
 A string that has them also carries `UserMetadata`, `ContentDisposition`, `ContentEncoding`,
-`ContentLanguage`, `CacheControl`, `ExpiresHeader`, and, for an object uploaded over S3 with a
-checksum or in parts, `ChecksumAlgorithm`, `ChecksumValue`, `ChecksumType` (`FullObject` or
-`Composite`), and `PartCount`. Each is omitted when unset. See
+`ContentLanguage`, `CacheControl`, `ExpiresHeader`, `ChecksumAlgorithm`, `ChecksumValue`, and
+`ChecksumType` (`FullObject` or `Composite`; every string written over REST, WebSockets, MCP, or S3
+`PutObject` has a full-object CRC64NVME unless `S3.DefaultChecksumAlgorithm` is `None`), and, for an
+object uploaded over S3 in parts, `PartCount`. Each is omitted when unset. See
 [Object attributes](#object-attributes-user-metadata-and-content-headers).
 
 ### `PUT /v1.0/containers/{container}/object/metadata?key={key}`
@@ -1003,7 +1004,7 @@ them.
 | User metadata | `x-pepperx-user-<name>` | `UserMetadata` | `x-pepperx-user-<name>` headers; `UserMetadata` in metadata |
 | `Content-Disposition` and the other content headers | The header itself | `ContentDisposition`, `ContentEncoding`, `ContentLanguage`, `CacheControl` | The header; the field in metadata |
 | `Expires` | `Expires` | `ExpiresHeader` | `Expires`; `ExpiresHeader` in metadata |
-| Checksum | (S3 only) | (S3 only) | `ChecksumAlgorithm`, `ChecksumValue`, `ChecksumType` in metadata |
+| Checksum | Computed: a full-object CRC64NVME of the bytes written (`S3.DefaultChecksumAlgorithm`, `None` turns it off); a structured value has none | Computed, as for a raw `PUT` | `ChecksumAlgorithm`, `ChecksumValue`, `ChecksumType` in metadata; S3 `GetObject` and `HeadObject` with `x-amz-checksum-mode: ENABLED` |
 | Part layout | (S3 only) | (S3 only) | `PartCount` in metadata |
 
 Rules:

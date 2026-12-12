@@ -60,7 +60,8 @@ namespace Test.Shared.Suites
                     Case("WsWriteRead", "WebSocket ObjectWrite stores the fields; ObjectRead and ObjectReadMetadata return them; a structured write with them is 400", WsWriteReadAsync),
                     Case("McpWriteRead", "MCP pepperx_object_write stores the fields; read and read_metadata return them; a structured write with them is an error", McpWriteReadAsync),
                     Case("S3CopyAcrossSurfaces", "Written over REST, copied over S3 (CopyObject), read over REST, WebSockets, and MCP", S3CopyAcrossSurfacesAsync),
-                    Case("Schemas", "OpenAPI documents the headers and fields; the MCP write tool declares them", SchemasAsync)
+                    Case("Schemas", "OpenAPI documents the headers and fields; the MCP write tool declares them", SchemasAsync),
+                    Case("DefaultChecksum", "S10.6: REST (raw PUT and JSON POST), WebSocket, and MCP string writes store a full-object CRC64NVME, the value S3 HeadObject returns; structured writes store none (D9); S3.DefaultChecksumAlgorithm None turns it off on REST too", DefaultChecksumAsync)
                 });
         }
 
@@ -94,7 +95,8 @@ namespace Test.Shared.Suites
 
                 JsonElement meta = await JsonAsync(await http.GetAsync("/v1.0/containers/" + name + "/object/metadata?key=dir/report.txt", ct), ct);
                 CheckJson(meta, "metadata");
-                Check.False(meta.TryGetProperty("ChecksumValue", out _), "no checksum: omitted");
+                // S10.6: a REST write stores the default CRC64NVME, as an S3 PutObject does.
+                Check.Equal(PepperX.Core.S3.S3ChecksumAlgorithm.ComputeBase64(PepperX.Core.S3.S3ChecksumAlgorithmEnum.Crc64Nvme, Encoding.UTF8.GetBytes("hello")), meta.GetProperty("ChecksumValue").GetString(), "the default CRC64NVME");
                 Check.False(meta.TryGetProperty("PartCount", out _), "no part layout: omitted");
 
                 JsonElement list = await JsonAsync(await http.GetAsync("/v1.0/containers/" + name + "/objects?prefix=dir/", ct), ct);
@@ -402,6 +404,65 @@ namespace Test.Shared.Suites
             finally
             {
                 await DeleteContainerAsync(http, name, ct);
+            }
+        }
+
+        private static async Task DefaultChecksumAsync(CancellationToken ct)
+        {
+            HttpClient http = await HttpAsync(ct);
+            string name = await CreateContainerAsync(http, ct);
+            try
+            {
+                byte[] raw = Encoding.UTF8.GetBytes("raw body");
+                Check.Equal(HttpStatusCode.Created, (await http.PutAsync("/v1.0/containers/" + name + "/object?key=raw", new ByteArrayContent(raw), ct)).StatusCode, "REST raw PUT");
+                byte[] posted = Encoding.UTF8.GetBytes("posted body");
+                Check.Equal(HttpStatusCode.Created, (await http.PostAsync("/v1.0/containers/" + name + "/object?key=posted", Json("{\"DataBase64\":\"" + Convert.ToBase64String(posted) + "\"}"), ct)).StatusCode, "REST JSON POST");
+                byte[] empty = Array.Empty<byte>();
+                Check.Equal(HttpStatusCode.Created, (await http.PutAsync("/v1.0/containers/" + name + "/object?key=empty", new ByteArrayContent(empty), ct)).StatusCode, "REST empty PUT");
+
+                byte[] wsBody = Encoding.UTF8.GetBytes("websocket body");
+                using (ClientWebSocket ws = await WebsocketProtocolSuite.ConnectAsync(ct))
+                {
+                    JsonElement write = await WsAsync(ws, new { RequestId = "w", Operation = "ObjectWrite", Container = name, Key = "ws", Body = new { DataBase64 = Convert.ToBase64String(wsBody) } }, ct);
+                    Check.Equal(201, write.GetProperty("StatusCode").GetInt32(), "WebSocket write: " + write.GetRawText());
+                }
+                byte[] mcpBody = Encoding.UTF8.GetBytes("mcp body");
+                await ToolAsync("pepperx_object_write", "{\"container\":\"" + name + "\",\"key\":\"mcp\",\"dataBase64\":\"" + Convert.ToBase64String(mcpBody) + "\"}", ct);
+
+                Dictionary<string, byte[]> written = new Dictionary<string, byte[]> { { "raw", raw }, { "posted", posted }, { "empty", empty }, { "ws", wsBody }, { "mcp", mcpBody } };
+                using (AmazonS3Client s3 = await S3ProtocolSuite.NewClientAsync(ct))
+                {
+                    foreach (KeyValuePair<string, byte[]> entry in written)
+                    {
+                        string expected = PepperX.Core.S3.S3ChecksumAlgorithm.ComputeBase64(PepperX.Core.S3.S3ChecksumAlgorithmEnum.Crc64Nvme, entry.Value);
+                        JsonElement meta = await JsonAsync(await http.GetAsync("/v1.0/containers/" + name + "/object/metadata?key=" + entry.Key, ct), ct);
+                        Check.Equal("Crc64Nvme", meta.GetProperty("ChecksumAlgorithm").GetString(), entry.Key + ": algorithm");
+                        Check.Equal(expected, meta.GetProperty("ChecksumValue").GetString(), entry.Key + ": value");
+                        Check.Equal("FullObject", meta.GetProperty("ChecksumType").GetString(), entry.Key + ": type");
+
+                        GetObjectMetadataResponse head = await s3.GetObjectMetadataAsync(new GetObjectMetadataRequest { BucketName = name, Key = entry.Key, ChecksumMode = ChecksumMode.ENABLED }, ct);
+                        Check.Equal(expected, head.ChecksumCRC64NVME, entry.Key + ": S3 HeadObject returns it");
+                    }
+                }
+
+                // D9: a structured value stores no checksum, whichever protocol writes it.
+                Check.Equal(HttpStatusCode.Created, (await http.PostAsync("/v1.0/containers/" + name + "/object?key=h", Json("{\"ValueType\":\"Hash\",\"Value\":{\"a\":\"1\"}}"), ct)).StatusCode, "REST structured write");
+                JsonElement hash = await JsonAsync(await http.GetAsync("/v1.0/containers/" + name + "/object/metadata?key=h", ct), ct);
+                Check.False(hash.TryGetProperty("ChecksumValue", out _), "a structured value has no checksum");
+            }
+            finally
+            {
+                await DeleteContainerAsync(http, name, ct);
+            }
+
+            // S3.DefaultChecksumAlgorithm None turns the default off on REST as on S3.
+            await using (RestTestServer server = await RestTestServer.StartAsync(TestTarget.Current, false, false, false, false, settings => settings.S3.DefaultChecksumAlgorithm = PepperX.Core.S3.S3ChecksumAlgorithmEnum.None, ct))
+            {
+                string container = DbTest.NewContainerName();
+                Check.Equal(HttpStatusCode.Created, (await server.Client.PutAsync("/v1.0/containers", Json("{\"Name\":\"" + container + "\"}"), ct)).StatusCode, "container on the None node");
+                Check.Equal(HttpStatusCode.Created, (await server.Client.PutAsync("/v1.0/containers/" + container + "/object?key=k", new ByteArrayContent(Encoding.UTF8.GetBytes("x")), ct)).StatusCode, "REST PUT on the None node");
+                JsonElement meta = await JsonAsync(await server.Client.GetAsync("/v1.0/containers/" + container + "/object/metadata?key=k", ct), ct);
+                Check.False(meta.TryGetProperty("ChecksumValue", out _), "no checksum with the default off");
             }
         }
 

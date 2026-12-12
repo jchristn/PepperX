@@ -103,6 +103,11 @@ All notable changes to PepperX are documented here. The format follows
   now refused with `400 BadDigest`, and a malformed or conflicting checksum request with `400 InvalidRequest`. A
   `PutObject` and a `CopyObject` now store and return a CRC64NVME checksum by default, which adds a CRC pass over
   each upload; `S3.DefaultChecksumAlgorithm: None` turns it off.
+- REST, WebSockets, and MCP: a string write (raw `PUT`, JSON `POST`, `ObjectWrite`, `pepperx_object_write`) now
+  computes and stores a full-object CRC64NVME checksum, as an S3 `PutObject` does, so every object has one whatever
+  protocol wrote it and S3 `GetObject` with `x-amz-checksum-mode` returns it. It adds a CRC pass over each write. The
+  same `S3.DefaultChecksumAlgorithm` setting governs it (`None` turns it off on every protocol). Structured values
+  store none, as on S3. RESP and the command interface are unchanged.
 - S3: request headers that ask for something PepperX does not provide are now refused instead of ignored, so a
   client is never told its data is encrypted, locked, or tiered when it is not. Requests that used to succeed now
   fail, on purpose: KMS and customer-provided-key (SSE-C) encryption, object lock and legal hold, a website redirect,
