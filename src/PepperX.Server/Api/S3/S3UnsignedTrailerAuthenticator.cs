@@ -18,7 +18,8 @@ namespace PepperX.Server.Api.S3
     /// authentication fields cleared so S3Server treats it as anonymous, and <see cref="IsVerified"/> lets
     /// <c>Service.IsAnonymousRequestAllowed</c> accept exactly those. A request that fails gets the same answers S3Server
     /// gives: <c>403 AccessDenied</c> for an unknown access key, <c>403 SignatureDoesNotMatch</c> for a wrong signature.
-    /// Chunk and trailer signatures are not verified (S19). Thread-safe.
+    /// This mode has no chunk or trailer signatures; the signed streaming modes' are verified while the body is read
+    /// (<see cref="SigV4ChunkVerifier"/>, S19). Thread-safe.
     /// </summary>
     public sealed class S3UnsignedTrailerAuthenticator
     {
@@ -107,11 +108,12 @@ namespace PepperX.Server.Api.S3
             return ctx != null && _Verified.TryGetValue(ctx, out _);
         }
 
-        #endregion
-
-        #region Private-Methods
-
-        private static SigV4Request Build(S3Context ctx)
+        /// <summary>
+        /// The request as the shared Signature Version 4 code sees it: method, raw path and query, and headers.
+        /// </summary>
+        /// <param name="ctx">Request context.</param>
+        /// <returns>The request.</returns>
+        internal static SigV4Request Build(S3Context ctx)
         {
             SigV4Request request = new SigV4Request();
             request.Method = ctx.Http.Request.Method.ToString().ToUpperInvariant();
@@ -129,6 +131,10 @@ namespace PepperX.Server.Api.S3
             request.Headers = headers;
             return request;
         }
+
+        #endregion
+
+        #region Private-Methods
 
         private static S3Exception Refuse(string? code, string? message)
         {

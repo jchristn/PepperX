@@ -630,7 +630,7 @@ namespace Test.Shared.Suites
                 }, ct);
             }));
 
-            cases.Add(new TestCaseDescriptor(Suite, "BaselineS19ChunkSignatures", "S01 baseline, S19 flips: on an authenticated node chunk signatures are not verified, so a streamed upload with a forged chunk signature or altered chunk data is stored", async ct =>
+            cases.Add(new TestCaseDescriptor(Suite, "BaselineS19ChunkSignatures", "S01 baseline, flipped by S19: on an authenticated node chunk signatures are verified, so a streamed upload with a forged chunk signature or altered chunk data is 403 SignatureDoesNotMatch and stores nothing, as Amazon S3 answers", async ct =>
             {
                 await WithAuthenticatedServerAsync(async (server, http, bucket) =>
                 {
@@ -646,19 +646,28 @@ namespace Test.Shared.Suites
                         Dictionary<string, string> headers = S3RawSigner.SignHeaders("PUT", target, "STREAMING-AWS4-HMAC-SHA256-PAYLOAD", extra, AccessKey, SecretKey, Region, now);
                         headers["Content-Encoding"] = "aws-chunked";
                         byte[] body = S3RawSigner.SignedChunkedBody(chunks, S3RawSigner.SignatureOf(headers["Authorization"]), SecretKey, Region, now, mode == "forged" ? 1 : -1);
-                        string stored = expected;
                         if (mode == "altered")
                         {
                             string text = Encoding.ASCII.GetString(body).Replace(new string('b', 64), new string('c', 64), StringComparison.Ordinal);
                             body = Encoding.ASCII.GetBytes(text);
-                            stored = new string('a', 64) + new string('c', 64) + "end";
                         }
 
                         using (HttpResponseMessage put = await SendAsync(http, HttpMethod.Put, target.ToString(), headers, body, ct))
                         {
-                            Check.Equal(200, (int)put.StatusCode, mode + " chunk signatures: accepted");
+                            if (mode == "valid")
+                            {
+                                Check.Equal(200, (int)put.StatusCode, mode + " chunk signatures: accepted");
+                            }
+                            else
+                            {
+                                string xml = await put.Content.ReadAsStringAsync(ct);
+                                Check.Equal(403, (int)put.StatusCode, mode + " chunk signatures: refused, " + xml);
+                                Check.True(xml.Contains("<Code>SignatureDoesNotMatch</Code>", StringComparison.Ordinal), mode + " chunk signatures: SignatureDoesNotMatch");
+                            }
                         }
-                        Check.Equal(stored, await SignedGetTextAsync(http, target, ct), mode + " chunk signatures: stored");
+
+                        if (mode == "valid") Check.Equal(expected, await SignedGetTextAsync(http, target, ct), mode + " chunk signatures: stored");
+                        else await ExpectMissingAsync(server, bucket, mode, ct);
                     }
                 }, ct);
             }));

@@ -50,6 +50,10 @@ namespace PepperX.Server.Api.S3
         private readonly DataTypeService? _DataTypes;
         private readonly Owner _Owner = new Owner(S3AccessControl.NodeOwnerId, S3AccessControl.NodeOwnerId);
 
+        // S19: after a chunk or trailer signature fails, read and discard up to this much of the rest of the body so the
+        // client, still sending, gets its 403 SignatureDoesNotMatch; past it the connection closes without an answer.
+        private const long SignatureFailureDrainBytes = 64L * 1024 * 1024;
+
         private const string SelfCopyMessage = "This copy request is illegal because it is trying to copy an object to itself without changing the object's metadata, storage class, website redirect location or encryption attributes.";
 
         private S3Server? _Server;
@@ -337,7 +341,9 @@ namespace PepperX.Server.Api.S3
         /// <list type="bullet">
         /// <item>Every supported <c>STREAMING-</c> mode is read from the request stream and decoded while streaming
         /// (<see cref="AwsChunkedStream"/>), its trailer read, and its decoded length checked against
-        /// <c>x-amz-decoded-content-length</c> (<c>400 IncompleteBody</c> on a mismatch).</item>
+        /// <c>x-amz-decoded-content-length</c> (<c>400 IncompleteBody</c> on a mismatch). With <c>S3.AllowAnonymous</c>
+        /// false and <c>S3.VerifyChunkSignatures</c> true, the chunk and trailer signatures of the signed modes are
+        /// verified as the body streams (<see cref="ChunkVerifierFor"/>, S19; <c>403 SignatureDoesNotMatch</c>).</item>
         /// <item>Signature Version 4A streaming is refused with <c>501 NotImplemented</c>, any other <c>STREAMING-</c>
         /// value with <c>400 InvalidArgument</c>.</item>
         /// <item>A body sent with HTTP <c>Transfer-Encoding: chunked</c> has that framing removed first
@@ -404,7 +410,40 @@ namespace PepperX.Server.Api.S3
                 throw new S3Exception(invalid);
             }
 
-            return new AwsChunkedStream(payload, decodedLength);
+            AwsChunkedStream decoder = new AwsChunkedStream(payload, decodedLength);
+            decoder.SignatureVerifier = ChunkVerifierFor(ctx, mode);
+            if (decoder.SignatureVerifier != null) decoder.DrainOnSignatureFailure = SignatureFailureDrainBytes;
+            return decoder;
+        }
+
+        /// <summary>
+        /// The chunk signature verifier for a signed streaming upload (S19), or null when none applies: authentication
+        /// is off (<c>S3.AllowAnonymous</c>), <c>S3.VerifyChunkSignatures</c> is false, or the mode has no chunk
+        /// signatures. S3Server has already verified the seed signature in the <c>Authorization</c> header with the
+        /// static credential, so the chain starts from it. A signed streaming mode without a Signature Version 4 header
+        /// signature (a SigV2 or presigned request claiming one) has no chain to verify and is refused with
+        /// <c>403 SignatureDoesNotMatch</c>.
+        /// </summary>
+        private SigV4ChunkVerifier? ChunkVerifierFor(S3Context ctx, S3PayloadModeEnum mode)
+        {
+            if (_Settings.AllowAnonymous || !_Settings.VerifyChunkSignatures) return null;
+            if (mode != S3PayloadModeEnum.StreamingSigned && mode != S3PayloadModeEnum.StreamingSignedTrailer) return null;
+
+            SigV4ParseResult parsed = SigV4.Parse(S3UnsignedTrailerAuthenticator.Build(ctx));
+            SigV4ChunkVerifier? verifier = null;
+            if (parsed.IsValid && parsed.Signature != null && !String.IsNullOrEmpty(_Settings.StaticSecretKey))
+            {
+                verifier = SigV4ChunkVerifier.ForRequest(parsed.Signature, _Settings.StaticSecretKey);
+            }
+
+            if (verifier == null)
+            {
+                Error error = new Error(ErrorCode.SignatureDoesNotMatch);
+                error.Message = "A signed streaming upload (x-amz-content-sha256: " + ctx.Http.Request.Headers[S3PayloadMode.ContentSha256Header] + ") must be signed with AWS4-HMAC-SHA256 in the Authorization header.";
+                throw new S3Exception(error);
+            }
+
+            return verifier;
         }
 
         private Task PostRequestAsync(S3Context ctx)

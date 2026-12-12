@@ -97,6 +97,7 @@ namespace Test.Shared.Suites
             cases.AddRange(S3PresignedUrlCases.Build());
             cases.AddRange(S3ChunkedBodyCases.Build());
             cases.AddRange(S3UploadModeCases.Build());
+            cases.AddRange(S3ChunkSignatureCases.Build());
             cases.AddRange(S3ObjectHeadersCases.Build());
             cases.AddRange(S3BaselineCases.Build());
             cases.AddRange(S3StreamingGetCases.Build());

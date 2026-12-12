@@ -212,7 +212,10 @@ namespace Test.Shared.Suites.Warden
                         await S3UploadModeCases.ExpectSdkBodyAsync(s3, "modes", "sdk-unsigned", unsignedBody, ct).ConfigureAwait(false);
                         Check.True(factory.ContentSha256.Contains(SigV4.StreamingUnsignedPayloadTrailer), "STREAMING-UNSIGNED-PAYLOAD-TRAILER was sent: " + String.Join(", ", factory.ContentSha256.Distinct()));
 
-                        // Each STREAMING mode signed by hand, through Warden to the node.
+                        // Each STREAMING mode signed by hand, through Warden to the node. The chunk and trailer signatures are
+                        // placeholders and still pass: Warden checks only the seed signature and the node behind it
+                        // (S3.AllowAnonymous true) checks none. S19.3 flips this once Switchboard can filter a forwarded
+                        // body (Q5, SB-12); a node with authentication refuses them (S3Protocol.ChunkSignaturesAuthenticated).
                         byte[] payload = RandomNumberGenerator.GetBytes(300000);
                         string crc = S3ChecksumAlgorithm.ComputeBase64(S3ChecksumAlgorithmEnum.Crc64Nvme, payload);
                         string chunkSignature = ";chunk-signature=" + new string('a', 64);

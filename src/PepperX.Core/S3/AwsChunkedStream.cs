@@ -5,6 +5,7 @@ namespace PepperX.Core.S3
     using System.Globalization;
     using System.IO;
     using System.Runtime.ExceptionServices;
+    using System.Security.Cryptography;
     using System.Text;
     using System.Threading;
     using System.Threading.Tasks;
@@ -19,10 +20,13 @@ namespace PepperX.Core.S3
     /// (<see cref="S3PayloadMode"/>). This stream yields only the <c>&lt;data&gt;</c> bytes. Before the read that returns
     /// 0 it has read the trailer into <see cref="Trailers"/> and <see cref="TrailerSignature"/>, checked the decoded
     /// length against <c>x-amz-decoded-content-length</c> when one was given, and run <see cref="Completing"/>; any of
-    /// them failing throws from that read, so the upload is refused before it is committed. Chunk and trailer signatures
-    /// are not verified (S19). A body that ends before the terminal chunk throws
-    /// <see cref="AwsChunkedTruncatedException"/>, a decoded length other than the declared one throws
-    /// <see cref="AwsChunkedLengthMismatchException"/>, and broken framing throws
+    /// them failing throws from that read, so the upload is refused before it is committed. With a
+    /// <see cref="SignatureVerifier"/> (S19), each chunk's <c>chunk-signature</c> is verified as the chunk's last byte is
+    /// read, the terminal chunk's before the trailer is read, and the trailer's signature before the length check and
+    /// <see cref="Completing"/>; a failure throws <see cref="AwsChunkedSignatureException"/> from that read, so a tampered
+    /// chunk is refused before the end of the payload is ever returned. Without one, signatures are not checked. A body
+    /// that ends before the terminal chunk throws <see cref="AwsChunkedTruncatedException"/>, a decoded length other than
+    /// the declared one throws <see cref="AwsChunkedLengthMismatchException"/>, and broken framing throws
     /// <see cref="AwsChunkedFormatException"/>, so a truncated upload is never mistaken for a complete one. A body that
     /// ends right after the terminal chunk, or after its last trailer field, without the final empty line, is accepted.
     /// Does not dispose the source. Forward-only and not thread-safe.
@@ -90,8 +94,8 @@ namespace PepperX.Core.S3
         public IReadOnlyDictionary<string, string> Trailers => _Trailers;
 
         /// <summary>
-        /// The trailer's signature (<c>x-amz-trailer-signature</c>), or null when the trailer is unsigned or absent. Not
-        /// verified here (S19).
+        /// The trailer's signature (<c>x-amz-trailer-signature</c>), or null when the trailer is unsigned or absent.
+        /// Verified only with a <see cref="SignatureVerifier"/>.
         /// </summary>
         public string? TrailerSignature { get; private set; } = null;
 
@@ -102,6 +106,20 @@ namespace PepperX.Core.S3
         /// </summary>
         public Func<AwsChunkedStream, CancellationToken, Task>? Completing { get; set; } = null;
 
+        /// <summary>
+        /// Verifies the chunk and trailer signatures of a signed streaming upload as the body is read (S19), or null to
+        /// check none. Set before the first read.
+        /// </summary>
+        public SigV4ChunkVerifier? SignatureVerifier { get; set; } = null;
+
+        /// <summary>
+        /// Most bytes of the source to read and discard after a signature failure, before the
+        /// <see cref="AwsChunkedSignatureException"/> is thrown, so a client still sending the rest of its body finishes
+        /// and reads the error response rather than a reset connection. Default 0 (none). Negative values are treated as
+        /// 0.
+        /// </summary>
+        public long DrainOnSignatureFailure { get; set; } = 0;
+
         #endregion
 
         #region Private-Members
@@ -111,6 +129,9 @@ namespace PepperX.Core.S3
         private readonly Stream _Source;
         private readonly byte[] _One = new byte[1];
         private readonly Dictionary<string, string> _Trailers = new Dictionary<string, string>(StringComparer.Ordinal);
+        private readonly List<string> _TrailerLines = new List<string>();
+        private IncrementalHash? _ChunkHash;
+        private string? _ChunkSignature;
         private long _ChunkRemaining;
         private bool _Finished;
         private ExceptionDispatchInfo? _Fault;
@@ -236,11 +257,13 @@ namespace PepperX.Core.S3
                     long size = await ReadChunkSizeAsync(cancellationToken).ConfigureAwait(false);
                     if (size == 0)
                     {
+                        SignatureVerifier?.VerifyChunk(_ChunkSignature, SHA256.HashData(ReadOnlySpan<byte>.Empty));
                         await CompleteAsync(cancellationToken).ConfigureAwait(false);
                         return 0;
                     }
 
                     _ChunkRemaining = size;
+                    if (SignatureVerifier != null) _ChunkHash ??= IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
                 }
 
                 int toRead = (int)Math.Min(buffer.Length, _ChunkRemaining);
@@ -249,17 +272,24 @@ namespace PepperX.Core.S3
 
                 _ChunkRemaining -= read;
                 DecodedLength += read;
+                _ChunkHash?.AppendData(buffer.Span.Slice(0, read));
                 if (ExpectedDecodedLength != null && DecodedLength > ExpectedDecodedLength.Value)
                 {
                     throw new AwsChunkedLengthMismatchException("The aws-chunked body decodes to more than the " + ExpectedDecodedLength.Value + " bytes x-amz-decoded-content-length declares.");
                 }
 
-                if (_ChunkRemaining == 0) await ConsumeCrlfAsync(cancellationToken).ConfigureAwait(false);
+                if (_ChunkRemaining == 0)
+                {
+                    await ConsumeCrlfAsync(cancellationToken).ConfigureAwait(false);
+                    if (SignatureVerifier != null && _ChunkHash != null) SignatureVerifier.VerifyChunk(_ChunkSignature, _ChunkHash.GetHashAndReset());
+                }
+
                 return read;
             }
             catch (AwsChunkedFormatException ex)
             {
                 _Fault = ExceptionDispatchInfo.Capture(ex);
+                if (ex is AwsChunkedSignatureException && DrainOnSignatureFailure > 0) await DrainAsync(DrainOnSignatureFailure, cancellationToken).ConfigureAwait(false);
                 throw;
             }
         }
@@ -287,11 +317,50 @@ namespace PepperX.Core.S3
 
         #endregion
 
+        #region Protected-Methods
+
+        /// <summary>
+        /// Release the chunk hash. The source is not disposed.
+        /// </summary>
+        /// <param name="disposing">True when called from <see cref="Stream.Dispose()"/>.</param>
+        protected override void Dispose(bool disposing)
+        {
+            if (disposing)
+            {
+                _ChunkHash?.Dispose();
+                _ChunkHash = null;
+            }
+
+            base.Dispose(disposing);
+        }
+
+        #endregion
+
         #region Private-Methods
+
+        private async Task DrainAsync(long limit, CancellationToken token)
+        {
+            byte[] buffer = new byte[65536];
+            long drained = 0;
+            try
+            {
+                while (drained < limit)
+                {
+                    int read = await _Source.ReadAsync(buffer.AsMemory(0, (int)Math.Min(buffer.Length, limit - drained)), token).ConfigureAwait(false);
+                    if (read == 0) return;
+                    drained += read;
+                }
+            }
+            catch (Exception ex) when (ex is IOException || ex is ObjectDisposedException || ex is AwsChunkedFormatException)
+            {
+                // The body is refused either way; a source that fails while draining only means the client gets no answer.
+            }
+        }
 
         private async Task CompleteAsync(CancellationToken token)
         {
             await ReadTrailerAsync(token).ConfigureAwait(false);
+            SignatureVerifier?.VerifyTrailer(TrailerSignature, _TrailerLines);
             if (ExpectedDecodedLength != null && DecodedLength != ExpectedDecodedLength.Value)
             {
                 throw new AwsChunkedLengthMismatchException("The aws-chunked body decodes to " + DecodedLength + " bytes; x-amz-decoded-content-length declares " + ExpectedDecodedLength.Value + ".");
@@ -344,6 +413,7 @@ namespace PepperX.Core.S3
 
                 if (_Trailers.ContainsKey(name)) throw new AwsChunkedFormatException("The aws-chunked trailer repeats " + name + ".");
                 _Trailers[name] = value;
+                _TrailerLines.Add(line);
             }
         }
 
@@ -362,6 +432,7 @@ namespace PepperX.Core.S3
             string line = await ReadLineAsync(new StringBuilder(), token).ConfigureAwait(false);
             int semicolon = line.IndexOf(';');
             string hex = (semicolon >= 0 ? line.Substring(0, semicolon) : line).Trim();
+            _ChunkSignature = semicolon >= 0 ? ChunkSignatureOf(line.Substring(semicolon + 1)) : null;
             long size;
             if (hex.Length == 0
                 || hex.Length > _MaxHexDigits
@@ -372,6 +443,18 @@ namespace PepperX.Core.S3
             }
 
             return size;
+        }
+
+        private static string? ChunkSignatureOf(string extensions)
+        {
+            foreach (string extension in extensions.Split(';'))
+            {
+                int equals = extension.IndexOf('=');
+                if (equals <= 0) continue;
+                if (String.Equals(extension.Substring(0, equals).Trim(), "chunk-signature", StringComparison.OrdinalIgnoreCase)) return extension.Substring(equals + 1).Trim();
+            }
+
+            return null;
         }
 
         private async Task ConsumeCrlfAsync(CancellationToken token)

@@ -110,6 +110,17 @@ namespace PepperX.Core.Settings
         }
 
         /// <summary>
+        /// Whether a node with <see cref="AllowAnonymous"/> false verifies the chunk signatures of a signed streaming
+        /// upload (<c>STREAMING-AWS4-HMAC-SHA256-PAYLOAD</c>) and also the trailer signature of
+        /// <c>STREAMING-AWS4-HMAC-SHA256-PAYLOAD-TRAILER</c>, as the body streams (S19). Default true: a chunk or
+        /// trailer changed after signing, or a missing chunk or trailer signature, is refused with
+        /// <c>403 SignatureDoesNotMatch</c> and nothing is stored. With false only the seed signature in the
+        /// <c>Authorization</c> header is checked. No effect while <see cref="AllowAnonymous"/> is true.
+        /// <c>PEPPERX_S3_VERIFY_CHUNK_SIGNATURES</c> overrides it.
+        /// </summary>
+        public bool VerifyChunkSignatures { get; set; } = true;
+
+        /// <summary>
         /// Whether this node attests that its data is encrypted at rest (the operator encrypts the volume underneath).
         /// Default false: <c>x-amz-server-side-encryption: AES256</c> is refused with <c>501 NotImplemented</c>, since
         /// PepperX does not encrypt. With true, <c>AES256</c> is accepted, and every object write and read

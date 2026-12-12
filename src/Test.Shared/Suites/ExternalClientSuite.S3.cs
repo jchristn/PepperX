@@ -303,7 +303,49 @@ namespace Test.Shared.Suites
                 }
             });
 
-            add("T-EXT-71", "aws: s3 cp --metadata --content-encoding --cache-control, get-object --response-content-disposition, copy-object REPLACE metadata, and MetadataTooLarge", aws, async c =>
+            add("T-EXT-98", "AWSSDK.S3: against a node with S3.AllowAnonymous false (S19), at its defaults (STREAMING-AWS4-HMAC-SHA256-PAYLOAD-TRAILER) and with checksums off (STREAMING-AWS4-HMAC-SHA256-PAYLOAD), PutObject and UploadPart pass chunk and trailer signature verification and store byte-identical objects", Tools(), async c =>
+            {
+                await using (RestTestServer strict = await RestTestServer.StartAsync(c.Target, true, false, false, false, s =>
+                {
+                    s.S3.AllowAnonymous = false;
+                    s.S3.StaticAccessKey = ExternalClientServer.AccessKey;
+                    s.S3.StaticSecretKey = ExternalClientServer.SecretKey;
+                    s.S3.MultipartMinPartBytes = 0;
+                }, c.Token).ConfigureAwait(false))
+                {
+                    await S3ChunkSignatureCases.SdkSignedModesAsync(strict.S3ServiceUrl!, ExternalClientServer.AccessKey, ExternalClientServer.SecretKey, c.Token).ConfigureAwait(false);
+                }
+            });
+
+            add("T-EXT-99", "boto3 and the AWS SDK for JavaScript v3: tests/boto3/s3_trailers.py and tests/aws-sdk-js/s3_trailers.mjs at their defaults against a node with S3.AllowAnonymous false and chunk signature verification on (S19), single-part and multipart", Tools(ExternalToolEnum.Python, ExternalToolEnum.Node, ExternalToolEnum.Npm), async c =>
+            {
+                await using (RestTestServer strict = await RestTestServer.StartAsync(c.Target, true, false, false, false, s =>
+                {
+                    s.S3.AllowAnonymous = false;
+                    s.S3.StaticAccessKey = ExternalClientServer.AccessKey;
+                    s.S3.StaticSecretKey = ExternalClientServer.SecretKey;
+                }, c.Token).ConfigureAwait(false))
+                {
+                    string endpoint = strict.S3ServiceUrl!;
+                    ExternalTool python = await InteropPackages.Boto3Async(c.Token);
+                    string script = ClientPins.RepositoryPath("tests", "boto3", "s3_trailers.py") ?? throw new InvalidOperationException("tests/boto3/s3_trailers.py not found");
+                    ExternalRunRequest boto = new ExternalRunRequest("-I", script, "--endpoint", endpoint);
+                    boto.Environment["PEPPERX_S3_ACCESS_KEY"] = ExternalClientServer.AccessKey;
+                    boto.Environment["PEPPERX_S3_SECRET_KEY"] = ExternalClientServer.SecretKey;
+                    boto.Timeout = TimeSpan.FromMinutes(5);
+                    Ok(await python.RunAsync(boto, c.Token), "s3_trailers.py against an authenticated node");
+
+                    string dir = await InteropPackages.AwsSdkJsAsync(c.Token);
+                    ExternalRunRequest js = new ExternalRunRequest(Path.Combine(dir, "s3_trailers.mjs"), "--endpoint", endpoint);
+                    js.WorkDirectory = dir;
+                    js.Environment["PEPPERX_S3_ACCESS_KEY"] = ExternalClientServer.AccessKey;
+                    js.Environment["PEPPERX_S3_SECRET_KEY"] = ExternalClientServer.SecretKey;
+                    js.Timeout = TimeSpan.FromMinutes(5);
+                    Ok(await Tool(ExternalToolEnum.Node).RunAsync(js, c.Token), "s3_trailers.mjs against an authenticated node");
+                }
+            });
+
+            add("T-EXT-71","aws: s3 cp --metadata --content-encoding --cache-control, get-object --response-content-disposition, copy-object REPLACE metadata, and MetadataTooLarge", aws, async c =>
             {
                 string bucket = await AwsBucketAsync(c);
                 byte[] body = Encoding.UTF8.GetBytes("pretend this is gzip\n");

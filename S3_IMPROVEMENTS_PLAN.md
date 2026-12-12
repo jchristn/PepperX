@@ -107,7 +107,7 @@ it. An item that does not touch a surface says so in its Log ("Dashboard: no cha
 | S16 | Compatibility answers: ACLs, ownership, versioning | S01 | Done |
 | S17 | Virtual-hosted-style addressing | S00 | Done |
 | S18 | Presigned URLs on a node | S00 | Done |
-| S19 | Chunk and trailer signature verification | S00, S05 | Not started |
+| S19 | Chunk and trailer signature verification | S00, S05 | Blocked (S19.3, the Warden half: Q5 open and Switchboard SB-12 unpublished; the node half is done) |
 | S20 | Browser-based POST uploads (presigned POST) | L3, S08, S18 | Not started |
 | S21 | Warden data plane parity | each S item it covers | Not started |
 | S22 | Warden dashboard and management API | S21 | Not started |
@@ -142,7 +142,7 @@ Every gap from the 2026-12-11 evaluation maps to an item, or to [Deferred](#defe
 | `GetBucketVersioning`, `ListObjectVersions` fail on `501`; no versioning | [`S3_VERSIONING_PLAN.md`](S3_VERSIONING_PLAN.md) |
 | ~~Path-style only~~ (closed: virtual-hosted with `S3.BaseDomains` / Warden base domains) | S17 |
 | Presigned URLs refused on a node with `AllowAnonymous=false` | S18 |
-| Chunk signatures not verified (node and Warden) | S19 |
+| Chunk signatures not verified (node and Warden) | S19 (node closed: verified with `S3.AllowAnonymous` false; Warden waits on Q5 / SB-12) |
 | No browser form uploads (presigned POST) | S20 (L3) |
 | SigV2 accepted by a node, refused by Warden | S18 (documented, not changed; D7) |
 | `x-amz-expected-bucket-owner` ignored | S15 |
@@ -185,6 +185,9 @@ confirmation in this table's last column.
   hook in Switchboard; `~/Code/Switchboard/docs/EMBEDDING.md` must be checked for one. If there is none, either add a
   Switchboard item or verify only at the node behind Warden (which then needs the credential secret, which it does not
   have). Recommended: a Switchboard item.
+  Status 2026-12-12 (S19): still open. The Switchboard item is drafted as SB-12
+  (`~/Code/Switchboard/STREAMING_BODY_HOOK_PLAN.md`), not released; the node half of S19 is done, so the node-side
+  alternative would now need only the derived signing key passed by Warden (see the S19 Log).
 - **Q6 [HUMAN]. Bucket owner identity under Warden.** A node reports owner `pepperx`. Recommended: Warden rewrites
   `Owner/ID` to the tenant GUID and `DisplayName` to the tenant name in every response that carries an owner, and
   checks `x-amz-expected-bucket-owner` against the tenant GUID.
@@ -1747,16 +1750,18 @@ Log:
 
 ### S19. Chunk and trailer signature verification
 
-Status: Not started · Depends on: S00, S05 · Pending Q5
+Status: Blocked (S19.3: Q5 is open and Switchboard SB-12 is unpublished; S19.1, S19.2, S19.4 and the node's half of
+S19.5 are done) · Depends on: S00, S05 · Pending Q5
 
-- [ ] S19.1 Shared validating decoder: verify each chunk's signature in the chain from the seed signature, and the
+- [x] S19.1 Shared validating decoder: verify each chunk's signature in the chain from the seed signature, and the
       trailer signature (`x-amz-trailer-signature`) for `STREAMING-AWS4-HMAC-SHA256-PAYLOAD-TRAILER`; a failure is
-      `403 SignatureDoesNotMatch` and nothing is committed.
-- [ ] S19.2 Node: on when `AllowAnonymous=false` (`S3.VerifyChunkSignatures`, default `true`).
+      `403 SignatureDoesNotMatch` and nothing is committed. (Claude, 2026-12-12)
+- [x] S19.2 Node: on when `AllowAnonymous=false` (`S3.VerifyChunkSignatures`, default `true`). (Claude, 2026-12-12)
 - [ ] S19.3 Warden: verify while forwarding (Q5). On a failure, abort the upstream request so the node sees a truncated
       body and commits nothing (S00.2), and answer the client `403`. `DataPlane.S3Protocol.VerifyChunkSignatures`,
       default `true`.
-- [ ] S19.4 Tests: a tampered middle chunk, a tampered trailer, a truncated body, each leaves no object.
+- [x] S19.4 Tests: a tampered middle chunk, a tampered trailer, a truncated body, each leaves no object. (Claude,
+      2026-12-12; on a node. Through Warden waits on S19.3.)
 - [ ] S19.5 Docs: remove the "per-chunk signatures are not verified" caveats from `docs/S3_API.md` and `docs/WARDEN.md`;
       CHANGELOG `Added`. Benchmark the cost (S27).
 
@@ -1764,6 +1769,80 @@ Acceptance criteria: a modified chunk anywhere in a streamed upload is refused o
 through Warden.
 
 Log:
+
+- 2026-12-12: the node half is done; the Warden half (S19.3) is Blocked on Q5 and Switchboard SB-12.
+  - **Shared code (S19.1, D4).** `PepperX.Core.S3.SigV4ChunkVerifier` holds the chain: `ForRequest(signature, secret)`
+    (null unless the payload hash is `STREAMING-AWS4-HMAC-SHA256-PAYLOAD` or `-TRAILER` and the request is
+    header-signed), `VerifyChunk(presented, sha256)`, `VerifyTrailer(presented, lines)`, and the static
+    `ComputeChunkSignature`, `ComputeTrailerSignature`, `CanonicalTrailer` (each trailer line as sent, without CRLF and
+    without the signature line, followed by `\n`). `AwsChunkedStream` gains `SignatureVerifier`: it parses
+    `chunk-signature` from each chunk header (it used to ignore the extensions), hashes each chunk's data incrementally
+    as it is yielded, verifies the chunk when its last byte and CRLF are read (the terminal chunk before the trailer),
+    and the trailer signature before the decoded-length check and `Completing` (so a changed trailer checksum is 403,
+    not `BadDigest`). A failure throws the new `AwsChunkedSignatureException` (an `AwsChunkedFormatException` with
+    status 403, so it is sticky like the other decoder faults) from that read; the read that returns 0 never happens,
+    so the writer commits nothing. No buffering: the bytes of a chunk are passed on before its signature is checked,
+    which is safe on the node because nothing is committed before the end of the stream (the Warden design in the SB-12
+    plan holds each chunk back instead, since forwarded bytes cannot be recalled). `DrainOnSignatureFailure` reads and
+    discards up to N bytes of the rest of the body before throwing; without it a client still sending a large body saw
+    a reset connection, not the 403 (the first run of the 3 MiB case failed exactly so).
+  - **Rules chosen.** A missing `chunk-signature`, a trailer on `STREAMING-AWS4-HMAC-SHA256-PAYLOAD` (nothing signs
+    it), and a missing `x-amz-trailer-signature` on `-TRAILER` (even with no trailer fields) are all
+    `403 SignatureDoesNotMatch`; a signed streaming mode on a request without a SigV4 `Authorization` header (SigV2,
+    presigned) is refused the same way, since there is no chain to verify. The message names the chunk number. To
+    confirm under S01.4: Amazon S3's exact code for a missing chunk signature (`IncompleteSignature` is possible) and
+    whether it drains the body before answering.
+  - **Node (S19.2).** `S3Settings.VerifyChunkSignatures` (default `true`, `PEPPERX_S3_VERIFY_CHUNK_SIGNATURES`, added to
+    the three docker node configs). `S3ProtocolHandler.RequestPayload` attaches a verifier (`ChunkVerifierFor`) when
+    `AllowAnonymous` is false and the setting is on, from the `Authorization` header S3Server already verified and
+    `S3.StaticSecretKey`, with a 64 MiB drain. `S3ErrorMapper` maps `AwsChunkedSignatureException` to
+    `SignatureDoesNotMatch`. `S3UnsignedTrailerAuthenticator.Build` became `internal static` for reuse. This covers
+    `PutObject` and `UploadPart`; S10's checksum and S09's `Content-MD5` wrappers pass the same exception through.
+  - **Warden (S19.3): why Blocked, and exactly what is missing.** Today Warden verifies the seed signature with the
+    tenant credential and forwards the request and body unchanged (no re-signing); the node behind it runs
+    `S3.AllowAnonymous` true and has no tenant secrets, so neither verifies chunks or the trailer, and a tampered chunk
+    through Warden is stored. Switchboard 7.2.2 gives a decision hook the body only buffered
+    (`Hooks.DecisionBodyLimitBytes`, at most 256 MiB; over the limit it streams on unchecked), and nothing can wrap
+    the request body stream it forwards (`ClientBodyContent`); that wrap is SB-12 in
+    `~/Code/Switchboard/STREAMING_BODY_HOOK_PLAN.md`, a draft, unreleased. Nothing was implemented in Warden: verifying
+    only bodies under the buffer limit would delay and hold every small upload in memory and still let a tamperer
+    through by sending more, so it would not meet the acceptance criterion, and a `DataPlane.S3Protocol.
+    VerifyChunkSignatures` setting with no effect would mislead. With SB-12, Warden needs a streaming wrapper that
+    holds one chunk until it verifies (the SB-12 appendix; it can reuse `SigV4ChunkVerifier` and the parsing in
+    `AwsChunkedStream`). The alternative in Q5 (verify at the node) would need Warden to pass the node the day's
+    derived signing key, not the secret, in a header the node trusts only from `S3.TrustedProxies`; that is a
+    maintainer decision, recorded here and not built. `WardenS3EndToEnd.UploadModes` already sends placeholder chunk
+    and trailer signatures through Warden and expects `200`; a comment there says S19.3 flips it.
+  - **Docs (S19.5, node half).** `docs/S3_API.md`: new "Chunk and trailer signatures" under Upload modes, the
+    Authentication and Upload modes caveats replaced, the setting in Listener settings, an Errors row; the Through
+    Warden paragraphs now say only Warden does not verify them, and why. `docs/WARDEN.md` (the S3 row) and
+    `docs/OPERATIONS.md` (the environment variable) updated. CHANGELOG `Added`. Not done: the benchmark of the cost
+    (S27) and removing the Warden caveat (with S19.3).
+  - **Tests.** `S3Core` gains `ChunkSignatureVector` (Amazon's published 66560-byte example: the three chunk
+    signatures and a decode), `ChunkSignatureTampering` (correct bodies whole and one byte at a time; each chunk with a
+    flipped byte, a forged or a missing signature, terminal chunk included, in both modes; a changed, added, or missing
+    trailer value or signature; a trailer on the untrailered mode; refusal before the next chunk is read, and sticky;
+    the drain with and without a limit; no verifier, no check), and `ChunkSignatureSetting`. `S3Protocol` (Durable and
+    Memory) gains `ChunkSignaturesAuthenticated` (raw requests signed by `S3RawSigner`, which gains
+    `SignedChunkedTrailerBody`: both modes stored byte for byte; a flipped byte in chunk 20 of a 3 MiB body answered
+    403 mid-stream; ten tamperings 403; a truncated body 400 `IncompleteBody`; nothing stored, a refused overwrite
+    leaves the object, a refused `UploadPart` is not listed and the correct part completes), `ChunkSignaturesSdk`
+    (AWSSDK.S3 at its defaults and with checksums off, asserting it sent `-TRAILER` and plain
+    `STREAMING-AWS4-HMAC-SHA256-PAYLOAD`), and `ChunkSignaturesSettingOff`; `BaselineS19ChunkSignatures` is flipped to
+    403. `ExternalClient` (both targets) gains T-EXT-98 (AWSSDK.S3 in both signed modes against an authenticated node)
+    and T-EXT-99 (`tests/boto3/s3_trailers.py` and `tests/aws-sdk-js/s3_trailers.mjs` against an authenticated node).
+    T-EXT-100 is unused.
+  - **Results.** `S3Core`, `S3Protocol`, `S3ProtocolMemory`, `S3Multipart`, `S3MultipartMemory`: 234 of 244 passed,
+    2 skipped, 8 failed, all eight the S10 assertion "no checksum for a range" in `ChecksumHeader`, `ChecksumTrailer`,
+    `ChecksumDefault`, `ChecksumCopy` (both modes). That failure is on `feature/s3` at 28317442 before this item
+    (reproduced from a clean export of that commit): since the S02 merge a ranged `GetObject` returns the full-object
+    checksum, and the SDKs then fail the range's validation (T-EXT-64 and T-EXT-65 fail only their "GetObject with
+    Range" step, for the same reason). Not fixed here; it belongs to S02/S10. `WardenS3`, `WardenS3EndToEnd` on
+    PostgreSQL: 21 of 21. `ExternalClient` and `ExternalClientMemory` T-EXT-62, 63, 69, 70, 80, 86, 98, 99: 16 of 16
+    (64 and 65 as above). `tests/AwsCliTest.sh --strict` against a node with `S3.AllowAnonymous` false (Memory, ports
+    18340 to 18345): 138 of 138. The solution builds with 0 warnings apart from the NU1903 advisories.
+  - **Surfaces.** REST, WebSockets, MCP, storage, dashboards, SDKs, analytics, Postman: no change (no new field or
+    operation; `SignatureDoesNotMatch` was already an S3 code). Warden: no code change (a test comment).
 
 ### S20. Browser-based POST uploads (presigned POST)
 
