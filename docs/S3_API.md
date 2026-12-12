@@ -369,6 +369,32 @@ An object's S3 ETag is derived from its MD5: a plain MD5 hex for a single-`PutOb
 native content hash), surfaced over REST as the `md5` and `sha256` fields on object metadata. `GetObject`,
 `HeadObject`, and `ListObjects` all report the same MD5-based ETag for a given object.
 
+### Content-MD5
+
+A request that sends `Content-MD5` (the base64 MD5 of its body, RFC 1864) has it checked, as Amazon S3 does, on every
+operation that carries a body:
+
+- `PutObject` (a string, an `aws-chunked` upload, or a [structured value](#structured-values)) and `UploadPart`. The
+  body is hashed as it streams, with no second pass and no extra buffering, and compared when it ends, before the
+  object or part is committed. For an `aws-chunked` body the digest is of the decoded payload, not the framing; for
+  a structured value it is of the envelope bytes sent.
+- `DeleteObjects`, `PutObjectTagging`, `PutBucketTagging`, `PutBucketVersioning`,
+  `PutBucketLifecycleConfiguration`, `CompleteMultipartUpload`, and `CreateBucket` (with a
+  `CreateBucketConfiguration`). The XML body is checked before the operation runs.
+
+A value that is not the base64 encoding of 16 bytes is `400 InvalidDigest`, refused before the body is read. A
+digest that does not match the body is `400 BadDigest`. Either way nothing changes: no object, no staged part (a part
+already staged under the same number is kept), no deleted key, no tag, and no configuration. The header is
+optional everywhere, so a client that does not send it is unaffected, and a request without a body (`GetObject`,
+`HeadObject`, `CopyObject`, `UploadPartCopy`) ignores it.
+
+```bash
+aws --endpoint-url http://127.0.0.1:8001 s3api put-object --bucket my-bucket --key report.pdf \
+  --body report.pdf --content-md5 "$(openssl dgst -md5 -binary report.pdf | openssl base64)"
+```
+
+The flexible checksums (`x-amz-checksum-*`) that current SDKs send instead of `Content-MD5` are not verified yet.
+
 ---
 
 ## Structured values
@@ -587,7 +613,8 @@ REST reports and changes too:
   `Disabled`, `Transition`, `NoncurrentVersionTransition`, `Expiration` by `Days` or `Date`, and so on. A value out of
   range is `400 InvalidArgument`; a body that does not parse is `400 MalformedXML`. A refused configuration changes
   nothing.
-- A configuration replaces the previous one: a setting it leaves out is cleared. `Content-MD5` is not required.
+- A configuration replaces the previous one: a setting it leaves out is cleared. `Content-MD5` is not required;
+  when sent, it is [checked](#content-md5).
 - `GetBucketLifecycleConfiguration` renders the settings as one rule with the ID `pepperx-lifecycle` (rule IDs are
   not kept), or answers `404 NoSuchLifecycleConfiguration` when none is set. `DeleteBucketLifecycle` clears them.
 
@@ -692,6 +719,8 @@ Errors are returned as S3 XML with the conventional codes, so S3 clients handle 
 | Malformed request (a bad expiry or directive value, a malformed `x-amz-copy-source`, a bad `max-keys`), malformed envelope (`InvalidValueEnvelope`), or invalid expiry metadata | `InvalidArgument` | 400 |
 | An `aws-chunked` body that ends before its terminal zero-length chunk (nothing is stored) | `IncompleteBody` | 400 |
 | An `aws-chunked` body with broken framing: a chunk size that is not hexadecimal, or a chunk not followed by CRLF (nothing is stored) | `InvalidArgument` | 400 |
+| A `Content-MD5` that is not the base64 encoding of 16 bytes (nothing is read or changed) | `InvalidDigest` | 400 |
+| A `Content-MD5` that does not match the body (nothing is stored or changed; see [Content-MD5](#content-md5)) | `BadDigest` | 400 |
 | Memory mode: the write needs more memory than `Storage.Memory.MaxMemoryBytes` allows and nothing can be evicted | `SlowDown` | 503 |
 | Range outside the object or envelope | `InvalidRange` | 416 |
 | Unknown/expired multipart upload | `NoSuchUpload` | 404 |
@@ -789,7 +818,8 @@ CORS follows Warden's management port policy (`management.corsOrigins`, read liv
 configuration: Warden answers a preflight (`OPTIONS` with `Origin` and `Access-Control-Request-Method`) itself,
 applies the policy to every answer it builds, and replaces the node's own CORS headers on forwarded responses, so
 a browser sees one set. `ETag`, `x-amz-request-id`, `x-amz-version-id`, and `x-amz-delete-marker` are exposed to
-scripts.
+scripts. The preflight allows `Content-MD5`, and Warden forwards it unchanged, so the node
+[checks it](#content-md5) through Warden as it does directly.
 
 What Warden refuses on top of the [unsupported list](#what-is-not-implemented). Warden refuses every S3
 subresource PepperX does not implement from the [allowlist a node uses](#how-a-node-answers-them), so the two

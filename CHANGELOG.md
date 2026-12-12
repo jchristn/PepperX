@@ -6,6 +6,15 @@ All notable changes to PepperX are documented here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- S3: `Content-MD5` is verified on every operation that carries a body (`PutObject`, `UploadPart`,
+  `CompleteMultipartUpload`, `DeleteObjects`, object and bucket tagging, `PutBucketVersioning`,
+  `PutBucketLifecycleConfiguration`, and `CreateBucket`), directly and through Warden. A malformed value is
+  `400 InvalidDigest` and a digest that does not match the body is `400 BadDigest`; either way nothing is stored or
+  changed. Uploads are hashed as they stream, so a large `PutObject` is checked without buffering. The header stays
+  optional. See `docs/S3_API.md`.
+
 ### Fixed
 
 - Durable mode: a noncurrent structured version promoted to current (by deleting the current version) now releases

@@ -97,7 +97,7 @@ it. An item that does not touch a surface says so in its Log ("Dashboard: no cha
 | S06 | Per-object storage model: user metadata, content headers, checksums, part layout | | Not started |
 | S07 | The new fields over REST, WebSockets, and MCP | S06 | Not started |
 | S08 | S3 user metadata, content headers, and `response-*` overrides | S06 | Not started |
-| S09 | `Content-MD5` verification | S00 | Not started |
+| S09 | `Content-MD5` verification | S00 | Done |
 | S10 | Flexible checksums on single-request uploads | S00, S05, S06 | Not started |
 | S11 | Multipart checksums | S10, S14 | Not started |
 | S12 | Conditional reads | S01 | Not started |
@@ -523,19 +523,71 @@ Log:
 
 ### S09. `Content-MD5` verification
 
-Status: Not started · Depends on: S00
+Status: Done · Depends on: S00
 
-- [ ] S09.1 On `PutObject`, `UploadPart`, `DeleteObjects`, `PutObjectTagging`, and `PutBucketTagging`: a malformed
+- [x] S09.1 On `PutObject`, `UploadPart`, `DeleteObjects`, `PutObjectTagging`, and `PutBucketTagging`: a malformed
       `Content-MD5` is `400 InvalidDigest`; a mismatch is `400 BadDigest`, detected as the body streams and checked
-      before commit.
-- [ ] S09.2 `ObjectWriteService` and `MultipartUploadService` gain an expected-digest check at the commit point, so a
-      mismatch leaves no extent and no staged part.
-- [ ] S09.3 Warden: `Content-MD5` added to the CORS allowed headers list it already carries; forward unchanged.
-- [ ] S09.4 Tests: correct, wrong, malformed, on a 100 MiB streamed upload, in both modes.
+      before commit. (Claude, 2026-12-12)
+- [x] S09.2 `ObjectWriteService` and `MultipartUploadService` gain an expected-digest check at the commit point, so a
+      mismatch leaves no extent and no staged part. (Claude, 2026-12-12)
+- [x] S09.3 Warden: `Content-MD5` added to the CORS allowed headers list it already carries; forward unchanged.
+      (Claude, 2026-12-12)
+- [x] S09.4 Tests: correct, wrong, malformed, on a 100 MiB streamed upload, in both modes. (Claude, 2026-12-12)
 
 Acceptance criteria: a corrupted upload with `Content-MD5` is refused and leaves nothing behind.
 
 Log:
+
+- 2026-12-12: Done on `feature/s3` (worktree branch). Shared types, in `PepperX.Core.S3` and `PepperX.Core.Exceptions`:
+  - `ContentMd5`: `HeaderName`, `DigestLength`, `Parse` (null for no header; anything but standard base64 of 16
+    bytes after trimming, the empty string included, throws `InvalidContentDigestException`), `Compute`, `Verify`,
+    `VerifyHex` (both throw `ContentDigestMismatchException`).
+  - `ContentMd5Stream`: a read-only pass-through that hashes as it is read and throws `ContentDigestMismatchException`
+    from the read that reaches the end (and from any read after it). Every storage path (Disk object and part
+    writes, Memory buffering, the structured envelope reader) reads to a zero-length read before it publishes, so a
+    mismatch aborts the write before commit with no second pass and no buffering.
+  - `InvalidContentDigestException` and `ContentDigestMismatchException` (both `PepperXException`, 400), mapped in
+    `S3ErrorMapper` to `InvalidDigest` and `BadDigest`.
+- S09.2: `ObjectWriteService.WriteAsync` and `MultipartUploadService.UploadPartAsync` take a trailing optional
+  `byte[]? expectedMd5`. Both wrap the payload in `ContentMd5Stream`, then compare the digest the driver recorded
+  with `VerifyHex` before the extent row or part row is written. For a part the stream check is what matters: the
+  Disk driver moves the staged file over the part's fixed location before the service sees its MD5, so the throw
+  inside the driver's copy (into a private temporary) is what keeps a part already staged under that number intact.
+  REST, WebSockets, and MCP do not pass a digest (no change there; a REST `Content-MD5` is a possible follow-up).
+- S09.1, deviation (scope widened, as the maintainer asked): verified on every S3 operation with a body, not only the
+  five listed. `PutObject` (string, `aws-chunked` where the digest is of the decoded payload, and structured where it
+  is of the envelope bytes sent) and `UploadPart` stream through the services. `DeleteObjects`, `PutObjectTagging`,
+  `PutBucketTagging`, `PutBucketVersioning`, `PutBucketLifecycleConfiguration`, `CompleteMultipartUpload`, and
+  `CreateBucket` are XML bodies that S3Server parses (or `S3VersioningHandler` reads) after the authenticated request
+  handler, so `S3ContentMd5.VerifyBeforeOperationAsync` (new, `src/PepperX.Server/Api/S3/`) reads the body there
+  (`ReadBodyAsync`, which Watson caches for S3Server's later `DataAsString`), decodes `aws-chunked` framing if
+  present, and compares before the operation runs. A malformed header is refused there too, before any body is read,
+  for those operations and for `PutObject` and `UploadPart`. A request without a body ignores the header.
+- Shared-file edits kept small for merging: `S3ProtocolHandler` gets one call in `AuthenticatedRequestAsync`, a
+  wrapper method, the digest passed to the two services (and wrapped around the structured path), and one term in
+  `RequestPayload` (`S3ContentMd5.IsBodyBuffered(ctx) ||`), because once the body is read for the check, the
+  lifecycle and versioning handlers must take it from `DataAsBytes` rather than the spent request stream.
+  `RefuseUnsupported` returns null for a request without a query string, so `S3ContentMd5` resolves the operation
+  itself in that case (`PutObject`, `CreateBucket`). `AwsChunkedStream` is unchanged.
+- S09.3: Warden needed no code change. `S3DecisionHandler` already lists `Content-MD5` in its preflight allowed
+  headers, and forwards the header and the body (including the buffered `DeleteObjects` body) unchanged.
+  `WardenS3EndToEnd.ContentMd5` proves both: the node refuses through Warden exactly as it does directly.
+- Analytics: `PutObject` and `UploadPart` refusals go through the instrumented callbacks and are recorded with the
+  error code. A refusal of an XML-body operation happens in the authenticated request handler, before the callback,
+  so it is recorded the way an unsupported subresource is (by request type, no series). No new operation names, no
+  Grafana change (S25).
+- Tests: `S3Protocol` gains `ContentMd5Core` (parsing, the known RFC 1321 vector, the stream whole and trickled, sync
+  and async), `ContentMd5PutObject`, `ContentMd5Multipart`, `ContentMd5Documents`, `ContentMd5Large` (100 MiB raw,
+  wrong then right), and `ContentMd5Sdk` (AWSSDK.S3 `MD5Digest` on `PutObject` streaming and single-chunk and on
+  `UploadPart`, against an anonymous node and one with `S3.AllowAnonymous` false), each in Durable and Memory mode
+  (`S3ProtocolMemory`). `WardenS3EndToEnd.ContentMd5` (new class `WardenS3ContentMd5Cases`). `ExternalClient` and
+  `ExternalClientMemory` gain `T-EXT-62` (AWS CLI `--content-md5` on `put-object`, `upload-part`,
+  `put-object-tagging`, `put-bucket-tagging`, `put-bucket-versioning`; the CLI has no `--content-md5` for
+  `delete-objects` or the lifecycle PUT). `tests/AwsCliTest.sh` and `.bat` gain a Content-MD5 section; the `.sh` ran
+  69 of 69 against a Memory node built from this branch; the `.bat` was not run (no Windows host).
+- Surfaces: REST, WebSockets, MCP, storage, both dashboards, SDKs, Postman (S29), README, Docker Hub pages: no change.
+  `docs/S3_API.md` gains a Content-MD5 section, two Errors rows, a lifecycle note, and a Warden CORS note. CHANGELOG:
+  one `Added` entry.
 
 ### S10. Flexible checksums on single-request uploads
 
