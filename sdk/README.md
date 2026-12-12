@@ -125,8 +125,9 @@ Without credentials the live tests expect a bare, unauthenticated node; they fir
 skip, with the reason, when the server answers 401 or 403 (PepperX.Warden, or any authenticated
 deployment), so a Warden stack on the default ports no longer makes them fail. With credentials every
 live client in the suite applies them. Through Warden, node administration calls (statistics, nodes,
-memory, settings) are not served to tenant users, so the tests that check those fail there; run them
-against a bare node. See the testing section of each SDK's README.
+memory, settings) and the node's own health fields are not served to tenant users; the suites detect
+that from the server (health response shape, or 403/404 on `GET /v1.0/admin/statistics`) and skip those
+tests with the reason. Run them against a bare node. See the testing section of each SDK's README.
 
 ## Which client to use
 

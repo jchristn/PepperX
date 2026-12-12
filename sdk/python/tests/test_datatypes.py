@@ -14,7 +14,7 @@ import uuid
 from collections.abc import Iterator
 
 import pytest
-from live import REST_URL, async_live_client, live_client, live_skip_reason, live_ws
+from live import REST_URL, async_live_client, live_client, live_skip_reason, live_ws, node_admin_skip_reason
 
 from pepperx import (
     ApiError,
@@ -70,6 +70,8 @@ def _node_mode() -> object:
 
 MODE = _node_mode()
 requires_node = pytest.mark.skipif(MODE is None, reason=SKIP_REASON or f"No PepperX node at {REST_URL}")
+# Statistics, memory, settings, restart, and the node's health fields: a bare node only (not through Warden).
+requires_node_admin = pytest.mark.skipif(node_admin_skip_reason() is not None, reason=node_admin_skip_reason() or "")
 
 
 def _name() -> str:
@@ -93,6 +95,7 @@ def container(client: PepperXClient) -> Iterator[str]:
 
 
 @requires_node
+@requires_node_admin
 def test_health_reports_mode(client: PepperXClient) -> None:
     """Health and statistics report the same mode."""
     info = client.health_info()
@@ -361,6 +364,7 @@ def test_backups(client: PepperXClient, container: str) -> None:
 
 
 @requires_node
+@requires_node_admin
 def test_restart_requires_confirmation_in_memory_mode(client: PepperXClient) -> None:
     """Memory mode refuses an unconfirmed restart (the restart itself is never sent)."""
     if MODE != ServerMode.MEMORY:
@@ -371,6 +375,7 @@ def test_restart_requires_confirmation_in_memory_mode(client: PepperXClient) -> 
 
 
 @requires_node
+@requires_node_admin
 def test_memory_statistics_and_top_keys(client: PepperXClient, container: str) -> None:
     """Memory mode returns memory statistics and top keys; Durable mode answers with applicable False."""
     if MODE == ServerMode.DURABLE:
@@ -401,6 +406,7 @@ def test_memory_statistics_and_top_keys(client: PepperXClient, container: str) -
 
 
 @requires_node
+@requires_node_admin
 def test_memory_update(client: PepperXClient) -> None:
     """A live memory policy change in Memory mode, restored afterwards."""
     if MODE != ServerMode.MEMORY:
@@ -418,6 +424,7 @@ def test_memory_update(client: PepperXClient) -> None:
 
 
 @requires_node
+@requires_node_admin
 def test_settings_blocks_and_update(client: PepperXClient) -> None:
     """Settings blocks, applied_live, restart_required, and the mode-switch warning."""
     settings = client.read_settings()
@@ -517,7 +524,8 @@ async def test_websocket_values_commands_and_events() -> None:
             assert result.executed
             with pytest.raises(CommandError):
                 await ws.list_push(name, "h", ["x"])
-            assert (await ws.health_info()).mode == MODE
+            if node_admin_skip_reason() is None:  # the node's own health fields; Warden answers health itself
+                assert (await ws.health_info()).mode == MODE
 
             for _ in range(200):
                 if any(isinstance(n, ObjectNotification) and n.event.event_type == "Modified" for n in received):
@@ -542,6 +550,7 @@ async def test_websocket_values_commands_and_events() -> None:
 
 
 @requires_node
+@requires_node_admin
 async def test_websocket_memory_operation() -> None:
     """The WebSocket Memory operation in Memory mode; applicable False in Durable mode."""
     async with live_ws(timeout=3.0) as ws:
@@ -553,6 +562,7 @@ async def test_websocket_memory_operation() -> None:
 
 
 @requires_node
+@requires_node_admin
 async def test_websocket_memory_top_keys_and_update() -> None:
     """MemoryTopKeys and MemoryUpdate over WebSockets in both modes."""
     name = _name()

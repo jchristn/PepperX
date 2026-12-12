@@ -791,8 +791,9 @@ server at http://127.0.0.1:8000 requires authentication") instead of failing. Po
 
 Through Warden, use a tenant administrator (or a user with equivalent roles) in the tenant named by
 `PEPPERX_TENANT`. Node administration calls (statistics, nodes, memory, settings) and the node's own
-health fields are not served to tenant users on Warden's data plane, so the live tests that check them
-fail there; run those against a bare node.
+health fields are not served to tenant users on Warden's data plane. The suite detects that from the
+server (health without the node's `Status`, or 403/404 on `GET /v1.0/admin/statistics`) and skips the
+node-admin tests with that reason; run them against a bare node.
 
 The Warden suite (`test/warden.live.test.ts`) starts its own Memory-mode PepperX node and Warden on
 free ports on 127.0.0.1 (SQLite, temporary directories) and stops them afterwards. It needs `dotnet`

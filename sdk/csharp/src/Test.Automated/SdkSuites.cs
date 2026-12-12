@@ -86,6 +86,8 @@ namespace PepperX.Sdk.Test.Automated
 
         private static bool? _Available;
         private static string _SkipReason = "";
+        private static bool _NodeAdminProbed;
+        private static string? _NodeAdminSkipReason;
 
         #endregion
 
@@ -468,7 +470,7 @@ namespace PepperX.Sdk.Test.Automated
                     }
                 }),
 
-                Case("SdkRest", "Statistics", "Statistics and nodes return typed objects", async ct =>
+                AdminCase("SdkRest", "Statistics", "Statistics and nodes return typed objects", async ct =>
                 {
                     using (PepperXRestClient client = Rest())
                     {
@@ -774,6 +776,66 @@ namespace PepperX.Sdk.Test.Automated
             }
 
             return _Available.Value;
+        }
+
+        /// <summary>
+        /// A live case that also needs node administration (statistics, nodes, memory, settings, restart, or the node's
+        /// own health fields): it skips with <see cref="NodeAdminSkipReason"/> when the server is not a bare node.
+        /// </summary>
+        internal static TestCaseDescriptor AdminCase(string suiteId, string caseId, string displayName, Func<CancellationToken, Task> body)
+        {
+            if (IsAvailable() && NodeAdminSkipReason != null)
+            {
+                return new TestCaseDescriptor(suiteId, caseId, displayName, _ => Task.CompletedTask,
+                    skip: true, skipReason: NodeAdminSkipReason);
+            }
+
+            return Case(suiteId, caseId, displayName, body);
+        }
+
+        /// <summary>
+        /// Null when the server is a bare node serving node administration to this client, otherwise why the
+        /// node-admin cases skip. Detected from the server: health must report the node's <c>Status</c> and
+        /// <c>GET /v1.0/admin/statistics</c> must answer. PepperX.Warden answers health itself and keeps those routes
+        /// off its data plane (404 or 403).
+        /// </summary>
+        internal static string? NodeAdminSkipReason
+        {
+            get
+            {
+                if (_NodeAdminProbed) return _NodeAdminSkipReason;
+                _NodeAdminProbed = true;
+                if (!IsAvailable())
+                {
+                    _NodeAdminSkipReason = SkipReason;
+                    return _NodeAdminSkipReason;
+                }
+
+                try
+                {
+                    using (PepperXRestClient client = Rest(TimeSpan.FromSeconds(5)))
+                    {
+                        HealthInfo health = client.HealthInfoAsync(CancellationToken.None).GetAwaiter().GetResult();
+                        if (!String.Equals(health.Status, "Healthy", StringComparison.Ordinal))
+                        {
+                            _NodeAdminSkipReason = "The server at " + RestUrl + " is not a bare PepperX node (its health response has no node Status; PepperX.Warden answers health itself)";
+                        }
+                        else
+                        {
+                            client.StatisticsAsync(CancellationToken.None).GetAwaiter().GetResult();
+                            _NodeAdminSkipReason = null;
+                        }
+                    }
+                }
+                catch (Exception ex)
+                {
+                    string detail = ex is PepperXException pe ? "HTTP " + pe.StatusCode : ex.GetType().Name + ": " + ex.Message;
+                    _NodeAdminSkipReason = "The server at " + RestUrl + " does not serve node administration to this client (" + detail
+                        + " on GET /v1.0/admin/statistics); PepperX.Warden keeps statistics, nodes, memory, and settings off its data plane, so run these against a bare node";
+                }
+
+                return _NodeAdminSkipReason;
+            }
         }
 
         private static string? Env(string name)

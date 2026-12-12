@@ -33,13 +33,15 @@ import {
   VectorSetValue,
 } from '../src/index.js';
 import type { ObjectNotification, ServerMode, WebSocketLike } from '../src/index.js';
-import { liveClient, liveWs, probeLive } from './live.js';
+import { liveClient, liveWs, probeLive, probeNodeAdmin } from './live.js';
 
 const WS_IMPL = WebSocket as unknown as new (url: string) => WebSocketLike;
 
 const client = liveClient({ timeoutMs: 30000 });
 
 let available = false;
+/** Why the node-admin tests skip (the server is not a bare node), or null when they run. */
+let adminReason: string | null = null;
 let mode: ServerMode = 'Durable';
 const containers: string[] = [];
 const backups: string[] = [];
@@ -48,6 +50,12 @@ type Ctx = { skip: () => void };
 
 function need(ctx: Ctx): void {
   if (!available) ctx.skip();
+}
+
+/** Statistics, memory, settings, restart, and the node's health fields: a bare node only (not through Warden). */
+function needAdmin(ctx: Ctx): void {
+  need(ctx);
+  if (adminReason !== null) ctx.skip();
 }
 
 async function newContainer(): Promise<string> {
@@ -74,6 +82,7 @@ async function waitFor(condition: () => boolean, timeoutMs = 10000): Promise<voi
 beforeAll(async () => {
   available = (await probeLive(client, 'datatypes.test.ts')) === null;
   if (!available) return;
+  adminReason = await probeNodeAdmin(client, 'datatypes.test.ts node-admin tests');
   mode = await client.mode();
 });
 
@@ -97,7 +106,7 @@ afterAll(async () => {
 
 describe('server mode', () => {
   it('reports the mode in health and statistics', async (ctx) => {
-    need(ctx);
+    needAdmin(ctx);
     const info = await client.healthInfo();
     expect(info.status).toBe('Healthy');
     expect(['Durable', 'Memory']).toContain(info.mode);
@@ -113,13 +122,13 @@ describe('server mode', () => {
   });
 
   it('refuses a Memory-mode restart without confirmation', async (ctx) => {
-    need(ctx);
+    needAdmin(ctx);
     if (mode !== 'Memory') ctx.skip(); // restart on a Durable node would stop it
     await expect(client.restart(false)).rejects.toBeInstanceOf(DataLossConfirmationRequiredError);
   });
 
   it('reads memory statistics and top keys, or Applicable false in Durable mode', async (ctx) => {
-    need(ctx);
+    needAdmin(ctx);
     if (mode === 'Memory') {
       const c = await newContainer();
       await client.hashSet(c, 'big', { a: 'x'.repeat(1000) });
@@ -150,7 +159,7 @@ describe('server mode', () => {
   });
 
   it('changes the memory policy live in Memory mode', async (ctx) => {
-    need(ctx);
+    needAdmin(ctx);
     if (mode !== 'Memory') ctx.skip(); // the Durable refusal is covered above
     const before = await client.memoryStatistics();
     try {
@@ -164,7 +173,7 @@ describe('server mode', () => {
   });
 
   it('reads the settings blocks and reports AppliedLive, RestartRequired, and the mode warning', async (ctx) => {
-    need(ctx);
+    needAdmin(ctx);
     const settings = await client.readSettings();
     expect(settings.mode).toBe(mode);
     expect(settings.protocols.some((p) => p.name === 'REST' && p.port > 0)).toBe(true);
@@ -540,8 +549,11 @@ describe('typed values over WebSockets', () => {
     const c = await newContainer();
     const ws = await wsClient();
     try {
-      expect((await ws.healthInfo()).mode).toBe(mode);
-      expect(await ws.mode()).toBe(mode);
+      if (adminReason === null) {
+        // The node's own health fields; PepperX.Warden answers health itself.
+        expect((await ws.healthInfo()).mode).toBe(mode);
+        expect(await ws.mode()).toBe(mode);
+      }
 
       const write = await ws.writeValue(c, 'l', new ListValue({ items: ['x', 'y', 'z'] }), { labels: ['ws'] });
       expect(write.valueType).toBe('List');
@@ -614,7 +626,7 @@ describe('typed values over WebSockets', () => {
   });
 
   it('reads memory statistics with the Memory operation', async (ctx) => {
-    need(ctx);
+    needAdmin(ctx);
     const ws = await wsClient(3000);
     try {
       const stats = await ws.memoryStatistics();
@@ -630,7 +642,7 @@ describe('typed values over WebSockets', () => {
   });
 
   it('reads top keys and changes memory settings with MemoryTopKeys and MemoryUpdate', async (ctx) => {
-    need(ctx);
+    needAdmin(ctx);
     const c = await newContainer();
     const ws = await wsClient();
     try {

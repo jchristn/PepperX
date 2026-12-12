@@ -316,7 +316,7 @@ namespace PepperX.Sdk.Test.Automated
             const string S = "SdkRestDataTypes";
             return new TestSuiteDescriptor(S, "SDK: REST data types, commands, transactions, backups", new List<TestCaseDescriptor>
             {
-                SdkSuites.Case(S, "HealthMode", "Health and statistics report the same mode", async ct =>
+                SdkSuites.AdminCase(S, "HealthMode", "Health and statistics report the same mode", async ct =>
                 {
                     using (PepperXRestClient client = Rest())
                     {
@@ -625,7 +625,7 @@ namespace PepperX.Sdk.Test.Automated
                     }, ct);
                 }),
 
-                SdkSuites.Case(S, "RestartConfirmation", "Memory mode refuses a restart without confirmation (never restarts the node)", async ct =>
+                SdkSuites.AdminCase(S, "RestartConfirmation", "Memory mode refuses a restart without confirmation (never restarts the node)", async ct =>
                 {
                     if (Mode() != ServerModeEnum.Memory) return;
                     using (PepperXRestClient client = Rest())
@@ -634,7 +634,7 @@ namespace PepperX.Sdk.Test.Automated
                     }
                 }),
 
-                SdkSuites.Case(S, "MemoryStatistics", "Memory statistics and top keys in Memory mode; Applicable false in Durable mode", async ct =>
+                SdkSuites.AdminCase(S, "MemoryStatistics", "Memory statistics and top keys in Memory mode; Applicable false in Durable mode", async ct =>
                 {
                     using (PepperXRestClient client = Rest())
                     {
@@ -676,7 +676,7 @@ namespace PepperX.Sdk.Test.Automated
                     }
                 }),
 
-                SdkSuites.Case(S, "MemoryUpdate", "A live memory policy change in Memory mode, restored afterwards", async ct =>
+                SdkSuites.AdminCase(S, "MemoryUpdate", "A live memory policy change in Memory mode, restored afterwards", async ct =>
                 {
                     if (Mode() != ServerModeEnum.Memory) return;
                     using (PepperXRestClient client = Rest())
@@ -696,7 +696,7 @@ namespace PepperX.Sdk.Test.Automated
                     }
                 }),
 
-                SdkSuites.Case(S, "Settings", "Settings blocks, AppliedLive, RestartRequired, and the mode-switch warning", async ct =>
+                SdkSuites.AdminCase(S, "Settings", "Settings blocks, AppliedLive, RestartRequired, and the mode-switch warning", async ct =>
                 {
                     using (PepperXRestClient client = Rest())
                     {
@@ -776,8 +776,12 @@ namespace PepperX.Sdk.Test.Automated
                 {
                     await WithWebsocketAsync(async (ws, c) =>
                     {
-                        HealthInfo health = await ws.HealthInfoAsync(ct);
-                        SdkSuites.AssertEqual(Mode(), health.Mode, "mode");
+                        if (SdkSuites.NodeAdminSkipReason == null)
+                        {
+                            // The node's own health fields; PepperX.Warden answers health itself.
+                            HealthInfo health = await ws.HealthInfoAsync(ct);
+                            SdkSuites.AssertEqual(Mode(), health.Mode, "mode");
+                        }
 
                         Dictionary<string, string> fields = new Dictionary<string, string>();
                         for (int i = 0; i < 12; i++) fields["f" + i.ToString("D2")] = "v" + i;
@@ -866,7 +870,7 @@ namespace PepperX.Sdk.Test.Automated
                     }, ct);
                 }),
 
-                SdkSuites.Case(S, "MemoryOperation", "The Memory operation in Memory mode; Applicable false in Durable mode", async ct =>
+                SdkSuites.AdminCase(S, "MemoryOperation", "The Memory operation in Memory mode; Applicable false in Durable mode", async ct =>
                 {
                     await using (PepperXWebsocketClient ws = SdkSuites.Websocket())
                     {
@@ -882,7 +886,7 @@ namespace PepperX.Sdk.Test.Automated
                     }
                 }),
 
-                SdkSuites.Case(S, "MemoryTopKeysAndUpdate", "MemoryTopKeys and MemoryUpdate over WebSockets in both modes", async ct =>
+                SdkSuites.AdminCase(S, "MemoryTopKeysAndUpdate", "MemoryTopKeys and MemoryUpdate over WebSockets in both modes", async ct =>
                 {
                     await WithWebsocketAsync(async (ws, c) =>
                     {

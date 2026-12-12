@@ -77,3 +77,27 @@ export async function probeLive(client: PepperXClient, label = 'live tests'): Pr
   if (reason) console.warn(`Skipping ${label}: ${reason}`);
   return reason;
 }
+
+/**
+ * Check, from the server, that it is a bare node serving node administration to this client: health reports the
+ * node's `Status` and `Mode`, and `GET /v1.0/admin/statistics` answers. PepperX.Warden answers health itself and keeps
+ * statistics, nodes, memory, and settings off its data plane (404 or 403). Returns null when the node-admin tests can
+ * run, otherwise why they skip; the reason is also written to the console. Call it only after {@link probeLive}
+ * returned null.
+ */
+export async function probeNodeAdmin(client: PepperXClient, label = 'node-admin tests'): Promise<string | null> {
+  let reason: string | null = null;
+  try {
+    const info = await client.healthInfo();
+    if (info.status !== 'Healthy' || !info.mode) {
+      reason = `The server at ${REST_URL} is not a bare PepperX node (its health response has no node Status and Mode; PepperX.Warden answers health itself)`;
+    } else {
+      await client.statistics();
+    }
+  } catch (err) {
+    const status = err instanceof PepperXError ? `HTTP ${err.statusCode}` : err instanceof Error ? err.message : String(err);
+    reason = `The server at ${REST_URL} does not serve node administration to this client (${status} on GET /v1.0/admin/statistics); PepperX.Warden keeps statistics, nodes, memory, and settings off its data plane, so run these against a bare node`;
+  }
+  if (reason) console.warn(`Skipping ${label}: ${reason}`);
+  return reason;
+}
