@@ -123,6 +123,8 @@ namespace Test.Shared
                     ContainerCacheSoakSuite.Build(),
                     MultiNodeSemanticsSuite.Build(),
                     RehydrationSuite.Build(),
+                    ObjectAttributesSuite.Build(),
+                    TestTarget.Retarget(ObjectAttributesSuite.Build(), TestTargetEnum.Memory, ObjectAttributesSuite.MemorySkips),
                     ObjectExpirySuite.Build(),
                     TestTarget.Retarget(ObjectExpirySuite.Build(), TestTargetEnum.Memory),
                     ExpirySweeperSuite.Build(),
