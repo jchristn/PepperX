@@ -252,6 +252,41 @@ namespace PepperX.Core.Services
         }
 
         /// <summary>
+        /// Enumerate one page of a container's object versions and delete markers (<c>ListObjectVersions</c>), by
+        /// container name: keys in byte order, newest version first within a key. An unversioned container lists each
+        /// current object as its key's only version, <c>"null"</c>.
+        /// </summary>
+        /// <param name="containerName">Container name.</param>
+        /// <param name="query">The page request.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>The page. Never null.</returns>
+        /// <exception cref="ArgumentNullException"><paramref name="query"/> is null.</exception>
+        /// <exception cref="ContainerNotFoundException">The container does not exist.</exception>
+        public async Task<ObjectVersionEnumerationResult> EnumerateVersionsAsync(string containerName, ObjectVersionEnumerationQuery query, CancellationToken token = default)
+        {
+            if (query == null) throw new ArgumentNullException(nameof(query));
+
+            long __ts = Stopwatch.GetTimestamp();
+            using Activity? __act = PepperXTelemetry.StartActivity("object.enumerate_versions", ActivityKind.Internal);
+            bool __ok = true;
+            try
+            {
+                Container container = await RequireContainerAsync(containerName, token).ConfigureAwait(false);
+                return await _Db.Extents.EnumerateVersionsAsync(container.Id, query, token).ConfigureAwait(false);
+            }
+            catch (Exception __ex)
+            {
+                __ok = false;
+                PepperXTelemetry.RecordException(__act, __ex);
+                throw;
+            }
+            finally
+            {
+                PepperXTelemetry.RecordObject("enumerate_versions", Stopwatch.GetElapsedTime(__ts).TotalSeconds, __ok);
+            }
+        }
+
+        /// <summary>
         /// Determine whether an active object exists.
         /// </summary>
         /// <param name="containerName">Container name.</param>
@@ -279,6 +314,33 @@ namespace PepperX.Core.Services
             {
                 PepperXTelemetry.RecordObject("exists", Stopwatch.GetElapsedTime(__ts).TotalSeconds, __ok);
             }
+        }
+
+        /// <summary>
+        /// The delete marker that is the latest version of a key, or null when the key's latest version is not a marker
+        /// (or the key has no versions, or the container is unversioned). S3 answers a <c>GetObject</c> or
+        /// <c>HeadObject</c> without a version ID of such a key with <c>404</c>, <c>x-amz-delete-marker: true</c>, and the
+        /// marker's version ID. Implemented generically on <see cref="EnumerateVersionsAsync"/>: the key sorts first among
+        /// the keys it prefixes and its versions are newest first, so the first entry is its latest version.
+        /// </summary>
+        /// <param name="containerName">Container name.</param>
+        /// <param name="key">Object key.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>The latest delete marker, or null.</returns>
+        /// <exception cref="ContainerNotFoundException">The container does not exist.</exception>
+        public async Task<ObjectVersion?> ReadLatestDeleteMarkerAsync(string containerName, string key, CancellationToken token = default)
+        {
+            if (String.IsNullOrEmpty(key)) return null;
+            Container container = await RequireContainerAsync(containerName, token).ConfigureAwait(false);
+            if (!container.IsVersioned) return null;
+
+            ObjectVersionEnumerationQuery query = new ObjectVersionEnumerationQuery { Prefix = key, MaxResults = 1 };
+            ObjectVersionEnumerationResult page = await _Db.Extents.EnumerateVersionsAsync(container.Id, query, token).ConfigureAwait(false);
+            if (page.Versions == null || page.Versions.Count == 0) return null;
+
+            ObjectVersion first = page.Versions[0];
+            if (!String.Equals(first.Key, key, StringComparison.Ordinal)) return null;
+            return first.IsDeleteMarker && first.IsLatest ? first : null;
         }
 
         #endregion

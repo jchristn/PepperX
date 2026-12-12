@@ -26,6 +26,7 @@ namespace PepperX.Warden.Server.DataPlane.Rest
             {
                 "/v1.0/containers/enumerate",
                 "/v1.0/containers/{container}/objects/enumerate",
+                "/v1.0/containers/{container}/versions/enumerate",
                 "/v1.0/objects/enumerate",
                 "/v1.0/containers/{container}/command",
                 "/v1.0/containers/{container}/transaction",
@@ -49,6 +50,7 @@ namespace PepperX.Warden.Server.DataPlane.Rest
                 case "ContainerUpdateRespIndex":
                 case "ContainerEnumerate":
                 case "ObjectEnumerate":
+                case "ObjectVersionEnumerate":
                 case "SearchEnumerate":
                 case "Command":
                 case "Transaction":

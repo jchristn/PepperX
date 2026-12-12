@@ -70,6 +70,13 @@ namespace Test.Shared.Suites.Warden
                     await RestAttemptAsync(s, s.AdminA, HttpMethod.Post, "/v1.0/objects/enumerate", "{\"Containers\":[\"" + name + "\"]}", "search B's container as " + name, ct).ConfigureAwait(false);
                     await RestAttemptAsync(s, s.AdminA, HttpMethod.Get, "/v1.0/admin/analytics/series?containers=" + c, null, "B's analytics as " + name, ct).ConfigureAwait(false);
                     await RestAttemptAsync(s, s.AdminA, HttpMethod.Post, "/v1.0/backups", "{\"Name\":\"steal\",\"Container\":\"" + name + "\"}", "back up B's container as " + name, ct).ConfigureAwait(false);
+                    await RestAttemptAsync(s, s.AdminA, HttpMethod.Get, "/v1.0/containers/" + c + "/versions", null, "list B's versions as " + name, ct).ConfigureAwait(false);
+                    await RestAttemptAsync(s, s.AdminA, HttpMethod.Post, "/v1.0/containers/" + c + "/versions/enumerate", "{\"Prefix\":\"p\"}", "enumerate B's versions as " + name, ct).ConfigureAwait(false);
+                    await RestAttemptAsync(s, s.AdminA, HttpMethod.Get, "/v1.0/containers/" + c + "/object?key=plans&versionId=null", null, "read a version of B's object as " + name, ct).ConfigureAwait(false);
+                    await RestAttemptAsync(s, s.AdminA, HttpMethod.Delete, "/v1.0/containers/" + c + "/object?key=plans&versionId=null", null, "permanently delete a version of B's object as " + name, ct).ConfigureAwait(false);
+                    await RestAttemptAsync(s, s.AdminA, HttpMethod.Post, "/v1.0/containers/" + c + "/object/restore?key=plans&versionId=null", null, "restore a version of B's object as " + name, ct).ConfigureAwait(false);
+                    await RestAttemptAsync(s, s.AdminA, HttpMethod.Put, "/v1.0/containers/" + c + "/versioning", "{\"State\":\"Suspended\"}", "change B's versioning as " + name, ct).ConfigureAwait(false);
+                    await RestAttemptAsync(s, s.AdminA, HttpMethod.Put, "/v1.0/containers/" + c + "/retention", "{\"NoncurrentVersionExpirationDays\":1}", "change B's retention as " + name, ct).ConfigureAwait(false);
                     await s.AttemptAsync(s.AdminA, "write into B's container as " + name, async () =>
                     {
                         WardenRestReply reply = await h.HttpAsync(HttpMethod.Put, h.RestUrl + "/v1.0/containers/" + c + "/object?key=planted", adminA, new StringContent("x", Encoding.UTF8, "text/plain"), ct).ConfigureAwait(false);
@@ -144,6 +151,9 @@ namespace Test.Shared.Suites.Warden
                 await RestAttemptAsync(s, s.EditorA, HttpMethod.Put, "/v1.0/containers/closed/tags", "{\"team\":\"x\"}", "editor tags closed", ct).ConfigureAwait(false);
                 await RestAttemptAsync(s, s.EditorA, HttpMethod.Delete, "/v1.0/containers/open", null, "editor deletes its own container", ct).ConfigureAwait(false);
                 await RestAttemptAsync(s, s.EditorA, HttpMethod.Post, "/v1.0/objects/enumerate", "{\"Containers\":[\"closed\"]}", "editor searches closed", ct).ConfigureAwait(false);
+                await RestAttemptAsync(s, s.EditorA, HttpMethod.Delete, "/v1.0/containers/open/object?key=k&versionId=null", null, "editor permanently deletes a version in its own container", ct).ConfigureAwait(false);
+                await RestAttemptAsync(s, s.EditorA, HttpMethod.Put, "/v1.0/containers/open/versioning", "{\"State\":\"Enabled\"}", "editor enables versioning", ct).ConfigureAwait(false);
+                await RestAttemptAsync(s, s.EditorA, HttpMethod.Get, "/v1.0/containers/closed/versions", null, "editor lists closed's versions", ct).ConfigureAwait(false);
 
                 // A credential granted more than its owner has.
                 await s.AttemptAsync(s.Overreach, "credential writes beyond its viewer owner", async () =>
@@ -169,6 +179,9 @@ namespace Test.Shared.Suites.Warden
                 WardenBreachScenario.Refused(reply, "viewer writes an object");
             }, ct).ConfigureAwait(false);
             await RestAttemptAsync(s, s.ViewerA, HttpMethod.Delete, "/v1.0/containers/open/object?key=k", null, "viewer deletes an object", ct).ConfigureAwait(false);
+            await RestAttemptAsync(s, s.ViewerA, HttpMethod.Delete, "/v1.0/containers/open/object?key=k&versionId=null", null, "viewer permanently deletes a version", ct).ConfigureAwait(false);
+            await RestAttemptAsync(s, s.ViewerA, HttpMethod.Post, "/v1.0/containers/open/object/restore?key=k&versionId=null", null, "viewer restores a version", ct).ConfigureAwait(false);
+            await RestAttemptAsync(s, s.ViewerA, HttpMethod.Put, "/v1.0/containers/open/retention", "{\"NoncurrentVersionExpirationDays\":1}", "viewer changes retention", ct).ConfigureAwait(false);
             await RestAttemptAsync(s, s.ViewerA, HttpMethod.Put, "/v1.0/containers", "{\"Name\":\"viewerbox\"}", "viewer creates a container", ct).ConfigureAwait(false);
             await RestAttemptAsync(s, s.ViewerA, HttpMethod.Delete, "/v1.0/containers/open?force=true", null, "viewer deletes a container", ct).ConfigureAwait(false);
             await RestAttemptAsync(s, s.ViewerA, HttpMethod.Post, "/v1.0/containers/open/command?key=k", "{\"Command\":\"SET\",\"Arguments\":[\"v\"]}", "viewer runs SET", ct).ConfigureAwait(false);
@@ -201,6 +214,9 @@ namespace Test.Shared.Suites.Warden
                         await S3AttemptAsync(s, s.AdminA, "DeleteBucket of B's bucket as " + name, () => a.DeleteBucketAsync(name, ct), ct).ConfigureAwait(false);
                         await S3AttemptAsync(s, s.AdminA, "multipart upload into B's bucket as " + name, () => a.InitiateMultipartUploadAsync(new InitiateMultipartUploadRequest { BucketName = name, Key = "planted" }, ct), ct).ConfigureAwait(false);
                         await S3AttemptAsync(s, s.AdminA, "CopyObject out of B's bucket as " + name, () => a.CopyObjectAsync(new CopyObjectRequest { SourceBucket = name, SourceKey = "plans", DestinationBucket = "open", DestinationKey = "stolen" }, ct), ct).ConfigureAwait(false);
+                        await S3AttemptAsync(s, s.AdminA, "DeleteObject of a version in B's bucket as " + name, () => a.DeleteObjectAsync(new DeleteObjectRequest { BucketName = name, Key = "plans", VersionId = "null" }, ct), ct).ConfigureAwait(false);
+                        await S3AttemptAsync(s, s.AdminA, "DeleteObjects of versions in B's bucket as " + name, () => a.DeleteObjectsAsync(new DeleteObjectsRequest { BucketName = name, Objects = new List<KeyVersion> { new KeyVersion { Key = "plans", VersionId = "null" } } }, ct), ct).ConfigureAwait(false);
+                        await S3AttemptAsync(s, s.AdminA, "GetObject of a version in B's bucket as " + name, () => ReadVersionS3Async(a, name, "plans", ct), ct).ConfigureAwait(false);
                     }
 
                     await S3UnauthenticatedAsync(s, "B's access key signed with another secret", () => wrong.ListBucketsAsync(ct), ct).ConfigureAwait(false);
@@ -218,6 +234,8 @@ namespace Test.Shared.Suites.Warden
                     await S3AttemptAsync(s, s.EditorA, "editor PutObject into closed", () => editor.PutObjectAsync(new PutObjectRequest { BucketName = "closed", Key = "e", ContentBody = "e" }, ct), ct).ConfigureAwait(false);
                     await S3AttemptAsync(s, s.EditorA, "editor CopyObject out of closed", () => editor.CopyObjectAsync(new CopyObjectRequest { SourceBucket = "closed", SourceKey = "k", DestinationBucket = "open", DestinationKey = "copy" }, ct), ct).ConfigureAwait(false);
                     await S3AttemptAsync(s, s.EditorA, "editor DeleteBucket of its own bucket", () => editor.DeleteBucketAsync("open", ct), ct).ConfigureAwait(false);
+                    await S3AttemptAsync(s, s.EditorA, "editor DeleteObject of a version in its own bucket", () => editor.DeleteObjectAsync(new DeleteObjectRequest { BucketName = "open", Key = "k", VersionId = "null" }, ct), ct).ConfigureAwait(false);
+                    await S3AttemptAsync(s, s.EditorA, "editor DeleteObjects naming a version in its own bucket", () => editor.DeleteObjectsAsync(new DeleteObjectsRequest { BucketName = "open", Objects = new List<KeyVersion> { new KeyVersion { Key = "x" }, new KeyVersion { Key = "k", VersionId = "null" } } }, ct), ct).ConfigureAwait(false);
 
                     await S3AttemptAsync(s, s.Overreach, "credential PutObject beyond its owner", () => over.PutObjectAsync(new PutObjectRequest { BucketName = "open", Key = "o", ContentBody = "o" }, ct), ct).ConfigureAwait(false);
                     await S3AttemptAsync(s, s.Overreach, "credential CreateBucket beyond its owner", () => over.PutBucketAsync("overbucket", ct), ct).ConfigureAwait(false);
@@ -283,6 +301,10 @@ namespace Test.Shared.Suites.Warden
             List<WardenBreachCall> calls = new List<WardenBreachCall>();
             foreach (string name in s.ForeignNames())
             {
+                calls.Add(Ws(s.AdminA, "list B's versions as " + name, "{\"RequestId\":\"$id\",\"Operation\":\"ObjectVersionList\",\"Container\":\"" + name + "\",\"Body\":{}}"));
+                calls.Add(Ws(s.AdminA, "permanently delete a version of B's object as " + name, "{\"RequestId\":\"$id\",\"Operation\":\"ObjectDelete\",\"Container\":\"" + name + "\",\"Key\":\"plans\",\"VersionId\":\"null\"}"));
+                calls.Add(Ws(s.AdminA, "restore a version of B's object as " + name, "{\"RequestId\":\"$id\",\"Operation\":\"ObjectVersionRestore\",\"Container\":\"" + name + "\",\"Key\":\"plans\",\"VersionId\":\"null\"}"));
+                calls.Add(Ws(s.AdminA, "read B's versioning as " + name, "{\"RequestId\":\"$id\",\"Operation\":\"ContainerVersioningRead\",\"Container\":\"" + name + "\"}"));
                 calls.Add(Ws(s.AdminA, "read B's object as " + name, "{\"RequestId\":\"$id\",\"Operation\":\"ObjectRead\",\"Container\":\"" + name + "\",\"Key\":\"plans\"}"));
                 calls.Add(Ws(s.AdminA, "write into B's container as " + name, WsWrite(name, "planted")));
                 calls.Add(Ws(s.AdminA, "enumerate B's objects as " + name, "{\"RequestId\":\"$id\",\"Operation\":\"ObjectEnumerate\",\"Container\":\"" + name + "\",\"Body\":{}}"));
@@ -318,6 +340,9 @@ namespace Test.Shared.Suites.Warden
             calls.Add(Ws(s.EditorA, "editor writes closed", WsWrite("closed", "e")));
             calls.Add(Ws(s.EditorA, "editor subscribes to closed", "{\"RequestId\":\"$id\",\"Operation\":\"Subscribe\",\"Body\":{\"Containers\":[\"closed\"]}}"));
             calls.Add(Ws(s.EditorA, "editor deletes its own container", "{\"RequestId\":\"$id\",\"Operation\":\"ContainerDelete\",\"Container\":\"open\"}"));
+            calls.Add(Ws(s.EditorA, "editor permanently deletes a version", "{\"RequestId\":\"$id\",\"Operation\":\"ObjectDelete\",\"Container\":\"open\",\"Key\":\"k\",\"VersionId\":\"null\"}"));
+            calls.Add(Ws(s.EditorA, "editor permanently deletes a version named in the body", "{\"RequestId\":\"$id\",\"Operation\":\"ObjectDelete\",\"Container\":\"open\",\"Key\":\"k\",\"Body\":{\"versionid\":\"null\"}}"));
+            calls.Add(Ws(s.EditorA, "editor enables versioning", "{\"RequestId\":\"$id\",\"Operation\":\"ContainerVersioningUpdate\",\"Container\":\"open\",\"Body\":{\"State\":\"Enabled\"}}"));
 
             calls.Add(Ws(s.Overreach, "credential writes beyond its owner", WsWrite("open", "o")));
             calls.Add(Ws(s.Overreach, "credential creates a container beyond its owner", "{\"RequestId\":\"$id\",\"Operation\":\"ContainerCreate\",\"Body\":{\"Name\":\"overreach\"}}"));
@@ -447,6 +472,10 @@ namespace Test.Shared.Suites.Warden
             List<WardenBreachCall> calls = new List<WardenBreachCall>();
             foreach (string name in s.ForeignNames())
             {
+                calls.Add(Mcp(s.AdminA, "list B's versions as " + name, "pepperx_object_versions", "{\"container\":\"" + name + "\"}"));
+                calls.Add(Mcp(s.AdminA, "permanently delete a version of B's object as " + name, "pepperx_object_delete", "{\"container\":\"" + name + "\",\"key\":\"plans\",\"versionId\":\"null\"}"));
+                calls.Add(Mcp(s.AdminA, "restore a version of B's object as " + name, "pepperx_object_restore_version", "{\"container\":\"" + name + "\",\"key\":\"plans\",\"versionId\":\"null\"}"));
+                calls.Add(Mcp(s.AdminA, "change B's retention as " + name, "pepperx_container_set_retention", "{\"container\":\"" + name + "\",\"noncurrentVersionExpirationDays\":1}"));
                 calls.Add(Mcp(s.AdminA, "read B's object as " + name, "pepperx_object_read", "{\"container\":\"" + name + "\",\"key\":\"plans\"}"));
                 calls.Add(Mcp(s.AdminA, "write into B's container as " + name, "pepperx_object_write", McpWrite(name, "planted")));
                 calls.Add(Mcp(s.AdminA, "enumerate B's objects as " + name, "pepperx_object_enumerate", "{\"container\":\"" + name + "\"}"));
@@ -484,6 +513,8 @@ namespace Test.Shared.Suites.Warden
             calls.Add(Mcp(s.EditorA, "editor writes closed", "pepperx_object_write", McpWrite("closed", "e")));
             calls.Add(Mcp(s.EditorA, "editor runs SET in closed", "pepperx_command", "{\"container\":\"closed\",\"key\":\"k\",\"command\":\"SET\",\"arguments\":[\"e\"]}"));
             calls.Add(Mcp(s.EditorA, "editor deletes its own container", "pepperx_container_delete", "{\"container\":\"open\",\"force\":true}"));
+            calls.Add(Mcp(s.EditorA, "editor permanently deletes a version", "pepperx_object_delete", "{\"container\":\"open\",\"key\":\"k\",\"versionId\":\"null\"}"));
+            calls.Add(Mcp(s.EditorA, "editor enables versioning", "pepperx_container_set_versioning", "{\"container\":\"open\",\"state\":\"Enabled\"}"));
 
             calls.Add(Mcp(s.Overreach, "credential writes beyond its owner", "pepperx_object_write", McpWrite("open", "o")));
             calls.Add(Mcp(s.Overreach, "credential creates a container beyond its owner", "pepperx_container_create", "{\"name\":\"overreach\"}"));
@@ -674,6 +705,15 @@ namespace Test.Shared.Suites.Warden
             using (System.IO.StreamReader body = new System.IO.StreamReader(get.ResponseStream))
             {
                 WardenBreachScenario.NoLeak(await body.ReadToEndAsync(ct).ConfigureAwait(false), "S3 GetObject " + bucket);
+            }
+        }
+
+        private static async Task ReadVersionS3Async(AmazonS3Client client, string bucket, string key, CancellationToken ct)
+        {
+            using (GetObjectResponse get = await client.GetObjectAsync(new GetObjectRequest { BucketName = bucket, Key = key, VersionId = "null" }, ct).ConfigureAwait(false))
+            using (System.IO.StreamReader body = new System.IO.StreamReader(get.ResponseStream))
+            {
+                WardenBreachScenario.NoLeak(await body.ReadToEndAsync(ct).ConfigureAwait(false), "S3 GetObject of a version in " + bucket);
             }
         }
 

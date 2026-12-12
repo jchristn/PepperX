@@ -28,6 +28,7 @@ and so on) looks like when you read or write it is described once, in
 - [Structured values on the object routes](#structured-values-on-the-object-routes)
 - [Metadata](#metadata)
 - [Expiry](#expiry)
+- [Versioning](#versioning)
 - [Search and enumeration](#search-and-enumeration)
 - [Command interface](#command-interface)
 - [Search indexes](#search-indexes)
@@ -266,8 +267,8 @@ curl -X POST 'http://127.0.0.1:8000/v1.0/containers/enumerate' \
 
 ### `GET /v1.0/containers/{container}`
 
-Read one container by name, including its live object count and byte total. `404` if it does not
-exist.
+Read one container by name, including its live object count and byte total, and its
+[versioning](#versioning) state, retention, and version counters. `404` if it does not exist.
 
 ### `HEAD /v1.0/containers/{container}`
 
@@ -786,7 +787,8 @@ structured value also gets the envelope's `ETag`, so a `HEAD` renders the envelo
 
 ### `DELETE /v1.0/containers/{container}/object?key={key}`
 
-Delete an object of any type. `204` on success.
+Delete an object of any type. `204` on success. In a versioned container the delete leaves a delete
+marker instead, and `versionId` removes one version permanently: see [Deleting](#deleting).
 
 In Durable mode deletion of a string is not instantaneous by design. The extent is tombstoned first,
 which makes it invisible to new reads; the node then waits for any in-flight read leases across the
@@ -990,6 +992,165 @@ Send `TtlSeconds` or `ExpiresUtc`, not both (`400`). Send neither to clear the e
 
 `200` whether or not the condition was met (`Applied` says which). `404` if the object does not exist
 or has already expired: an expired object cannot be revived by clearing its expiry, as in Redis.
+
+---
+
+## Versioning
+
+A container can keep every version of its objects, as an Amazon S3 bucket does. This section is the
+route reference; [`VERSIONING.md`](VERSIONING.md) explains the model, retention, capacity, backups, and
+how the other protocols see versions. Versioning is a per-container state:
+
+| State | Meaning |
+|---|---|
+| `Unversioned` | The default. An overwrite or a delete replaces the object; nothing is kept. Every object is version `null` |
+| `Enabled` | Every write creates a new version with a generated version ID. An overwrite keeps the previous version (it becomes *noncurrent*), and a delete without a version ID leaves a *delete marker*, so the key reads as absent but its versions remain |
+| `Suspended` | New writes get version `null` and replace any earlier `null` version; versions already kept stay. A container that has been versioned can be suspended but never returned to `Unversioned` |
+
+Only string objects keep noncurrent versions. A structured value (a hash, a list, and the other
+Redis types) always acts on its latest value; replacing or deleting it keeps no copy, although a
+delete still leaves a marker.
+
+A version ID is a 32-character string of digits and lowercase letters that sorts in write order, or the
+literal `null` for the null version. It is distinct from `x-pepperx-version`, the per-key write
+counter of a structured value. Reads without a version ID read the current version, exactly as in an
+unversioned container; a key whose latest version is a delete marker is absent (`404`) from reads,
+listings, and search.
+
+Every write (`PUT` and `POST` object, a multipart completion, a metadata update) answers
+`x-pepperx-version-id`, and its JSON body carries `VersionId`. Every read and `HEAD` answers
+`x-pepperx-version-id`. Object metadata carries `VersionId`, `IsLatest`, and `IsDeleteMarker`.
+
+The container record (every route that returns a container) carries the state, the retention
+settings, and three counters:
+
+| Field | Meaning |
+|---|---|
+| `VersioningState` | `Unversioned`, `Enabled`, or `Suspended` |
+| `NoncurrentVersionExpirationDays` | Retention: days after a version becomes noncurrent before it is removed, or `null` |
+| `NewerNoncurrentVersions` | Retention: newest noncurrent versions of each key kept regardless of age, or `null` |
+| `ExpiredObjectDeleteMarkerCleanup` | Retention: remove a delete marker that is the only version left of its key |
+| `NoncurrentVersionCount`, `NoncurrentBytes` | Noncurrent versions and their bytes; not counted in `ObjectCount` and `TotalBytes` |
+| `DeleteMarkerCount` | Delete markers |
+
+### `GET` and `PUT /v1.0/containers/{container}/versioning`
+
+Read or change the versioning state. The body of a `PUT`, and the answer of both, is
+`{ "State": "Enabled" }`. `PUT` takes `Enabled` or `Suspended` (case-insensitive); setting the current
+state again is a no-op. Asking for `Unversioned` after the container has been versioned is
+`400 InvalidVersioningTransition`. `404` if the container does not exist.
+
+```bash
+curl -X PUT 'http://127.0.0.1:8000/v1.0/containers/documents/versioning' \
+  -H 'Content-Type: application/json' -d '{"State":"Enabled"}'
+```
+```json
+{ "State": "Enabled" }
+```
+
+### `GET` and `PUT /v1.0/containers/{container}/retention`
+
+Read or replace the version retention: how long noncurrent versions are kept. A `PUT` replaces all three
+values and answers the stored values; `null` (or an absent number) clears it, and an absent boolean is
+`false`. `NoncurrentVersionExpirationDays` is 1 to 36500 and `NewerNoncurrentVersions` 1 to 100; a value
+outside is `400`. Retention may be set on an unversioned container and applies once it keeps versions.
+The S3 lifecycle configuration of the bucket edits the same settings.
+
+```bash
+curl -X PUT 'http://127.0.0.1:8000/v1.0/containers/documents/retention' \
+  -H 'Content-Type: application/json' \
+  -d '{"NoncurrentVersionExpirationDays":30,"NewerNoncurrentVersions":5,"ExpiredObjectDeleteMarkerCleanup":true}'
+```
+```json
+{ "NoncurrentVersionExpirationDays": 30, "NewerNoncurrentVersions": 5, "ExpiredObjectDeleteMarkerCleanup": true }
+```
+
+### `GET /v1.0/containers/{container}/versions`
+
+One page of the container's versions and delete markers (S3 `ListObjectVersions`), in key order (the
+byte order of the UTF-8 key) and newest first within a key. Query: `prefix`, `delimiter` (keys are
+rolled up to the first delimiter after the prefix into `CommonPrefixes`), `keyMarker` and
+`versionIdMarker` (the previous page's `NextKeyMarker` and `NextVersionIdMarker`), and `maxResults` (1 to
+1000, default 1000; versions and common prefixes together count toward it). `versionIdMarker` needs
+`keyMarker`. An unversioned container lists each current object as its only version, `null`.
+
+```bash
+curl 'http://127.0.0.1:8000/v1.0/containers/documents/versions?prefix=logs/&delimiter=/&maxResults=2'
+```
+```json
+{
+  "Prefix": "logs/", "Delimiter": "/", "KeyMarker": null, "VersionIdMarker": null,
+  "NextKeyMarker": "logs/a.txt", "NextVersionIdMarker": "0mj2b6z5k0a1b2c3d4e5f6g7h8i9j0k1",
+  "MaxResults": 2, "IsTruncated": true,
+  "CommonPrefixes": ["logs/2026/"],
+  "Versions": [
+    { "Key": "logs/a.txt", "VersionId": "0mj2b6z5k1a1b2c3d4e5f6g7h8i9j0k1", "IsLatest": true, "IsDeleteMarker": false,
+      "SizeBytes": 12, "Etag": "9e107d9d372bb6826bd81d3542a419d6", "Sha256": "...", "ContentType": "text/plain",
+      "ValueType": "String", "VersionSequence": 41, "CreatedUtc": "2026-12-11T18:00:00.000Z", "NoncurrentSinceUtc": null }
+  ]
+}
+```
+
+| Field | Meaning |
+|---|---|
+| `Key`, `KeyBase64` | The key; `Key` is `null` and `KeyBase64` carries the bytes for a key that is not valid UTF-8 |
+| `VersionId` | The version ID, or `null` (the string) for a null version |
+| `IsLatest` | The newest version of its key (a delete marker can be the latest) |
+| `IsDeleteMarker` | A delete marker: no content, `SizeBytes` 0, `Etag`, `Sha256`, and `ContentType` `null` |
+| `Etag` | The payload's MD5, or `hex-N` for a multipart object |
+| `CreatedUtc` | When the version was written |
+| `NoncurrentSinceUtc` | When it stopped being current, or `null` |
+| `ExpiresUtc` | The current version's expiry; absent when none |
+
+### `POST /v1.0/containers/{container}/versions/enumerate`
+
+The same listing with the query in a JSON body (`Prefix`, `Delimiter`, `KeyMarker`, `VersionIdMarker`,
+`MaxResults`; all optional), for prefixes and markers too long for a URL.
+
+### Reading a version
+
+`GET`, `HEAD`, and `GET .../object/metadata` take `versionId`: a version ID from a listing or a write,
+or `null` for the null version.
+
+| Case | Answer |
+|---|---|
+| A version with content, current or noncurrent | `200` with that version's bytes (or headers, or metadata) and `x-pepperx-version-id` |
+| A delete marker's version ID on `GET` or `HEAD` | `405 MethodNotAllowed` with `x-pepperx-delete-marker: true` and the marker's `x-pepperx-version-id` |
+| A delete marker's version ID on `.../object/metadata` | `200` with the marker's metadata (`IsDeleteMarker: true`) and `x-pepperx-delete-marker: true` |
+| A version the key does not have | `404 NoSuchVersion` |
+| A value that is not `null` or a 32-character version ID | `400 BadRequest` |
+
+```bash
+curl 'http://127.0.0.1:8000/v1.0/containers/documents/object?key=report.txt&versionId=0mj2b6z5k0a1b2c3d4e5f6g7h8i9j0k1'
+```
+
+`PUT .../object/metadata` and its tags apply to the current version. With `versionId` the version must be
+the current one: a noncurrent version's metadata cannot be changed (`501`).
+
+### Deleting
+
+| Request | Unversioned container | Versioned container |
+|---|---|---|
+| `DELETE .../object?key=K` | Removes the object; `x-pepperx-version-id: null` | Leaves a delete marker; `x-pepperx-version-id` is the marker's and `x-pepperx-delete-marker: true`. The previous version becomes noncurrent |
+| `DELETE .../object?key=K&versionId=V` | `V` must be `null`: removes the object | Removes version or marker `V` permanently; `x-pepperx-version-id: V`, and `x-pepperx-delete-marker: true` when it was a marker. When `V` was the latest, the next newest version becomes current; removing the latest delete marker undeletes the key |
+
+Both answer `204`. An unknown `versionId` is `404 NoSuchVersion`.
+
+### `POST /v1.0/containers/{container}/object/restore?key={key}&versionId={versionId}`
+
+Copy version `versionId` of the key to a new current version: the undo of an overwrite or a delete. The
+source version stays where it is. `versionId` is required; a delete marker has nothing to restore
+(`405`), and an unknown version is `404 NoSuchVersion`.
+
+```bash
+curl -X POST 'http://127.0.0.1:8000/v1.0/containers/documents/object/restore?key=report.txt&versionId=0mj2b6z5k0a1b2c3d4e5f6g7h8i9j0k1'
+```
+```json
+{ "Key": "report.txt", "SourceVersionId": "0mj2b6z5k0a1b2c3d4e5f6g7h8i9j0k1", "VersionId": "0mj2b6z5k2a1b2c3d4e5f6g7h8i9j0k1" }
+```
+
+To undelete a key whose latest version is a delete marker, either restore an older version or delete the
+marker by its version ID.
 
 ---
 
@@ -1297,7 +1458,7 @@ retention, the extent states, and the `rehydrate --from-backup` command are desc
 
 | Route | Purpose |
 |---|---|
-| `POST /v1.0/backups` | Take a backup. Body (all optional): `Name`, `Container` (omit for the whole node), `RetentionDays`. `201` with the completed record, or with `?async=true`, `202` at once with the record in state `Creating`. `404` if the container does not exist |
+| `POST /v1.0/backups` | Take a backup. Body (all optional): `Name`, `Container` (omit for the whole node), `RetentionDays`, `IncludeVersions` (`true` keeps every version and delete marker of a versioned container; by default only current objects). `201` with the completed record, or with `?async=true`, `202` at once with the record in state `Creating`. `404` if the container does not exist |
 | `GET /v1.0/backups` | List backups, newest first. Query: `maxResults` (1 to 1000, default 100), `continuationToken`, `container`, `containers` (names, comma-separated, at most 1000: only backups of those containers) |
 | `POST /v1.0/backups/enumerate` | The same list with the query in a JSON body: `MaxResults`, `ContinuationToken`, `Container`, `Containers` (an array of at most 1000 names). Use it when the container list is too long for a URL |
 | `GET /v1.0/backups/{id}` | Read one backup, with its state (`Creating`, `Completed`, `Failed`) and progress (`PlannedObjects`, `ProcessedObjects`). `404` if unknown |
@@ -1362,7 +1523,7 @@ snapshot, and backup sections.
   "ContainerCount": 4,
   "ObjectCount": 8,
   "TotalBytes": 18642,
-  "Containers": [ { "Id": "ctr_...", "Name": "telemetry", "ObjectCount": 3, "TotalBytes": 4812 } ],
+  "Containers": [ { "Id": "ctr_...", "Name": "telemetry", "ObjectCount": 3, "TotalBytes": 4812, "NoncurrentVersionCount": 0, "NoncurrentBytes": 0, "DeleteMarkerCount": 0 } ],
   "StorageTotalBytes": 1081101176832,
   "StorageFreeBytes": 577659994112,
   "DatabaseSizeBytes": 8912896,
@@ -1373,6 +1534,7 @@ snapshot, and backup sections.
 | Section | Notes |
 |---|---|
 | `Mode` | `Durable` or `Memory` |
+| `Containers` | Per container: `ObjectCount` and `TotalBytes` (current objects), and the [versioning](#versioning) counters `NoncurrentVersionCount`, `NoncurrentBytes`, and `DeleteMarkerCount` |
 | `KeysByType` | Live keys by value type, both modes; types with no keys are absent |
 | `Memory` | Memory mode: the same report as [`GET /v1.0/admin/memory`](#get-v10adminmemory). `null` in Durable mode |
 | `Snapshots` | Durable mode: structured-value snapshot lag (D7). `DelaySeconds` is `Storage.StructuredSnapshotDelaySeconds`; `Dirty` values await a snapshot; `Stale` values have a snapshot older than their last change. `Applicable: false` in Memory mode |
@@ -1892,7 +2054,10 @@ Failures return a typed JSON body:
 | `InvalidValueEnvelope` | 400 | A structured-value envelope is malformed: bad JSON, an unknown `Type`, duplicate hash fields or set members, decreasing stream ids, bad base64, a non-numeric score. The message names the problem and the JSON path |
 | `CommandError` | 400 | A command on the command interface returned a Redis error; the message is the Redis text verbatim (`WRONGTYPE ...`, `ERR syntax error`, `EXECABORT ...`) |
 | `CommandNotAllowed` | 400 | The command does not run on the command interface (blocking, pub/sub, connection, server, scripting, or transaction control) |
+| `InvalidVersioningTransition` | 400 | A container that has been versioned was asked to return to `Unversioned` |
 | `NotFound` | 404 | No such container, object, index, backup, or record, or no such route |
+| `NoSuchVersion` | 404 | The key has no version with the `versionId` given |
+| `MethodNotAllowed` | 405 | `versionId` names a delete marker, which has no content to read or restore (`x-pepperx-delete-marker: true`) |
 | `Conflict` | 409 | Already exists, or a concurrent modification conflict |
 | `NotEmpty` | 409 | Container still holds objects and `force` was not set |
 | `NotSupportedInMode` | 409 | Not available in this server mode: rehydrate and backups in Memory mode, `PUT /v1.0/admin/memory` in Durable mode |

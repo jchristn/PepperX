@@ -54,7 +54,7 @@ const CHANGE_OPERATIONS = ['All', 'Admin', 'Write', 'Create', 'Update', 'Delete'
 const WRITE_COVERS = new Set(['Create', 'Update', 'Delete']);
 
 /** PepperX resource types whose writes make a principal an operator. */
-const DATA_RESOURCES = new Set(['Container', 'Object', 'SearchIndex', 'Channel', 'Backup']);
+const DATA_RESOURCES = new Set(['Container', 'Object', 'ObjectVersion', 'SearchIndex', 'Channel', 'Backup']);
 
 /** Compare enum names whatever their case on the wire. */
 const same = (a, b) => String(a || '').toLowerCase() === String(b || '').toLowerCase();

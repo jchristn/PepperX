@@ -2,6 +2,7 @@ namespace PepperX.Core.Responses
 {
     using System;
     using System.Collections.Generic;
+    using System.Text.Json.Serialization;
     using PepperX.Core.Enums;
     using PepperX.Core.Models;
 
@@ -83,11 +84,15 @@ namespace PepperX.Core.Responses
         /// <summary>
         /// Days after a version becomes noncurrent before retention deletes it, or null.
         /// </summary>
+        /// <remarks>Written as JSON null when unset (Appendix: REST contract).</remarks>
+        [JsonIgnore(Condition = JsonIgnoreCondition.Never)]
         public int? NoncurrentVersionExpirationDays { get; set; } = null;
 
         /// <summary>
         /// Newest noncurrent versions of each key retention keeps regardless of age, or null.
         /// </summary>
+        /// <remarks>Written as JSON null when unset (Appendix: REST contract).</remarks>
+        [JsonIgnore(Condition = JsonIgnoreCondition.Never)]
         public int? NewerNoncurrentVersions { get; set; } = null;
 
         /// <summary>

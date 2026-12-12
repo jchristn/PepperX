@@ -21,6 +21,7 @@ This document covers PepperX v0.2.0, which is alpha software. The design is deci
 - [Listing, reading, and deleting](#listing-reading-and-deleting)
 - [Restoring](#restoring)
 - [Restoring into a fresh database](#restoring-into-a-fresh-database)
+- [Versioned containers](#versioned-containers)
 - [WebSockets and MCP](#websockets-and-mcp)
 - [Settings](#settings)
 - [Retention](#retention)
@@ -85,6 +86,8 @@ the others say why a file exists.
 | `Pending` | A write intent, recorded before the file is written. The committing transaction makes it live. |
 | `Retained` | No longer live, but a backup (or an object restored from one) still references it. The file is kept. |
 | `Snapshot` | The current snapshot of a structured value. A superseded snapshot becomes `Retained` if a backup references it, and is reclaimed otherwise. |
+| `Noncurrent` | A superseded string version in a [versioned container](VERSIONING.md): readable by version ID only, and a live file, never reclaimed until the version is permanently deleted. |
+| `DeleteMarker` | A delete marker in a versioned container. A row with no file. |
 
 **Write intents.** Every extent file write (a string, a completed multipart upload, a structured-value
 snapshot) first records a `Pending` row naming the file. The transaction that commits the value
@@ -136,6 +139,7 @@ curl -X POST http://127.0.0.1:8000/v1.0/backups \
 | `Name` | the backup id | Up to 256 characters |
 | `Container` | none, so the whole node | The container to back up |
 | `RetentionDays` | `Backups.RetentionDays` | Days to keep this backup; `0` keeps it until deleted. Negative is `400`. |
+| `IncludeVersions` | `false` | Also capture every noncurrent version and delete marker of a versioned container. Without it, a backup holds current objects only. See [Versioned containers](#versioned-containers). |
 
 The request waits until the backup completes and answers `201` with the record. With `?async=true` it
 answers `202` at once with the record in state `Creating`; read it to follow `Progress`.
@@ -304,6 +308,41 @@ The response is the restore result above instead of a rehydration report.
 
 `rehydrate --mode Rebuild` (rebuilding the database from extent files alone) restores live objects
 only. It does not bring back objects whose extents are `Retained`; use `--from-backup` for those.
+In a versioned container it also rebuilds noncurrent versions (see
+[Versioned containers](#versioned-containers)).
+
+---
+
+## Versioned containers
+
+A container with [object versioning](VERSIONING.md) enabled keeps noncurrent versions and delete
+markers alongside its current objects. Backups handle them this way:
+
+- **What is captured.** By default, current objects only, exactly as for an unversioned container.
+  With `"IncludeVersions": true` the backup also references every noncurrent version's extent and
+  records every delete marker, with its version ID and its place in the key's history. No bytes are
+  copied in either case. The dashboard's backup dialog calls this "Include all versions".
+
+  ```bash
+  curl -X POST http://127.0.0.1:8000/v1.0/backups \
+    -H 'Content-Type: application/json' \
+    -d '{"Name":"docs-history","Container":"docs","IncludeVersions":true}'
+  ```
+
+- **The container record.** Its versioning state and retention settings are part of the backup, so a
+  container re-created by a restore comes back with them.
+- **Restoring into a versioned container** writes each restored object as a new current version. What
+  the key held before the restore becomes noncurrent, so a restore can itself be undone.
+- **Restoring a backup taken with versions** into an empty container (a new `TargetContainer`, or with
+  `ClearTarget`) recreates each key's versions and delete markers in their original order, with their
+  version IDs.
+- **References.** A backup that references a noncurrent version keeps its file when the version is
+  later deleted by ID or by version retention: the extent becomes `Retained`, as for any other extent
+  a backup needs.
+- **Rehydrate.** Each extent file's header records its version ID, so `rehydrate --mode Rebuild`
+  brings back noncurrent versions from their files, ordered by version sequence. Delete markers have no
+  file and cannot be rebuilt that way; `rehydrate --from-backup` with a backup taken with
+  `IncludeVersions` restores them.
 
 ---
 
@@ -311,7 +350,7 @@ only. It does not bring back objects whose extents are `Retained`; use `--from-b
 
 | Action | REST | WebSocket operation | MCP tool |
 |---|---|---|---|
-| Take | `POST /v1.0/backups` | `BackupCreate` (Body: `Name`, `Container`, `RetentionDays`; the envelope's `Container` is used when the body names none) | `pepperx_backup_create` (`name`, `container`, `retentionDays`) |
+| Take | `POST /v1.0/backups` | `BackupCreate` (Body: `Name`, `Container`, `RetentionDays`, `IncludeVersions`; the envelope's `Container` is used when the body names none) | `pepperx_backup_create` (`name`, `container`, `retentionDays`, `includeVersions`) |
 | List | `GET /v1.0/backups` (`containers=a,b` for several containers), or `POST /v1.0/backups/enumerate` with the same fields in a JSON body | `BackupList` (Body: `MaxResults`, `ContinuationToken`, `Container`, `Containers`) | `pepperx_backup_list` (`container`, `containers`, `maxResults`, `continuationToken`) |
 | Read | `GET /v1.0/backups/{id}` | `BackupRead` (Key: the backup id) | `pepperx_backup_read` (`backupId`) |
 | Delete | `DELETE /v1.0/backups/{id}` | `BackupDelete` (Key: the backup id) | `pepperx_backup_delete` (`backupId`) |
@@ -466,6 +505,7 @@ The WebSocket operations and MCP tools return the same error, `POST /v1.0/admin/
 
 - [`REST_API.md`](REST_API.md): the backup and rehydrate routes in the full API reference
 - [`DATA_TYPES.md`](DATA_TYPES.md): structured values and their snapshots
+- [`VERSIONING.md`](VERSIONING.md): object versioning, and its noncurrent versions and delete markers
 - [`MEMORY_MODE.md`](MEMORY_MODE.md): why Memory mode refuses backups
 - [`TELEMETRY.md`](TELEMETRY.md): metrics and dashboards
 - [`docker/README.md`](../docker/README.md): copying volumes for disaster recovery

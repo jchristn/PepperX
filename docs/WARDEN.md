@@ -393,6 +393,7 @@ Warden uses the identity resource types from `AUTHENTICATION.md` (`Account`, `Te
 |---|---|---|
 | `Container` | Create, read, list, tags, cache, TTL, RESP index, delete | Yes |
 | `Object` | Objects, keys, data-type commands, transactions, multipart uploads, search inside a container | Yes |
+| `ObjectVersion` | Permanent deletion of an object version or delete marker in a versioned container (`Delete`) | Yes |
 | `SearchIndex` | `FT.*` index definitions and the index routes | Yes |
 | `Channel` | Pub/sub publish and subscribe, WebSocket subscriptions | No, tenant-wide |
 | `Backup` | Container backups and restores | Yes |
@@ -415,11 +416,50 @@ plus the lowercase name, such as `rol_builtin_editor`), so every tenant can assi
 | `TenantAdmin` | Tenant scope | Every operation on every resource type in the tenant |
 | `SecurityAdmin` | Tenant scope | `Admin` on users, credentials, sessions, roles, permissions, assignments, audit, and the tenant; `Read` on those plus request history |
 | `Auditor` | Tenant scope | `Read` on users, credentials, sessions, roles, permissions, assignments, audit, the tenant, and request history |
-| `ContainerAdmin` | One container | Every operation on the container, its objects, search indexes, backups, and analytics |
+| `ContainerAdmin` | One container | Every operation on the container, its objects and object versions, search indexes, backups, and analytics |
 | `Editor` | One container | `Read`, `Write`, and `Delete` on objects, search indexes, and channels; `Read` on the container |
 | `Viewer` | One container | `Read` on the container, its objects, search indexes, and channels |
 | `TenantMember` | Tenant scope | `Read` on the tenant record |
 | `Custom` | Template | None |
+
+### Object versions
+
+A versioned container keeps every version of an object, and a delete without a version ID only adds a delete marker,
+so it stays recoverable. Removing a specific version or delete marker is permanent, and it is its own permission:
+`ObjectVersion:Delete`. Of the built-in roles only `TenantAdmin` (through `All`) and `ContainerAdmin` hold it; an
+`Editor` can overwrite and delete (leaving markers) but cannot remove a version. Reading and listing versions, and
+restoring one, need the same permissions as reading and writing objects. Changing a container's versioning, retention,
+or S3 lifecycle configuration is `Container:Update`. The versioning model itself is described in
+[`VERSIONING.md`](VERSIONING.md).
+
+| Surface | Operation | Needs |
+|---|---|---|
+| REST | `GET /v1.0/containers/{c}/versioning`, `GET .../retention` | `Container:Read` |
+| REST | `PUT /v1.0/containers/{c}/versioning`, `PUT .../retention` | `Container:Update` |
+| REST | `GET /v1.0/containers/{c}/versions`, `POST .../versions/enumerate`; object `GET`, `HEAD`, and `/metadata` with `versionId` | `Object:Read` |
+| REST | `POST /v1.0/containers/{c}/object/restore` | `Object:Update` |
+| REST | `DELETE /v1.0/containers/{c}/object` with `versionId` (without one it stays `Object:Delete`) | `ObjectVersion:Delete` |
+| WebSockets | `ContainerVersioningRead`, `ContainerRetentionRead` | `Container:Read` |
+| WebSockets | `ContainerVersioningUpdate`, `ContainerRetentionUpdate` | `Container:Update` |
+| WebSockets | `ObjectVersionList` / `ObjectVersionRestore` | `Object:Read` / `Object:Update` |
+| WebSockets | `ObjectDelete` with `VersionId` (in the envelope or its body) | `ObjectVersion:Delete` |
+| MCP | `pepperx_container_set_versioning`, `pepperx_container_set_retention` | `Container:Update` |
+| MCP | `pepperx_object_versions` / `pepperx_object_restore_version` | `Object:Read` / `Object:Update` |
+| MCP | `pepperx_object_delete` with `versionId` | `ObjectVersion:Delete` |
+| S3 | `GetBucketVersioning`, `GetBucketLifecycleConfiguration` | `Container:Read` |
+| S3 | `PutBucketVersioning`, `PutBucketLifecycleConfiguration`, `DeleteBucketLifecycle` | `Container:Update` |
+| S3 | `ListObjectVersions`; `GetObject` and `HeadObject` with `versionId` | `Object:Read` |
+| S3 | `DeleteObject` with `versionId` (including `versionId=null`) | `ObjectVersion:Delete` |
+| S3 | `DeleteObjects` whose body names a `VersionId` in any entry | `Object:Delete` and `ObjectVersion:Delete` |
+
+A version ID counts whatever the spelling of its parameter or property. Warden reads a `DeleteObjects` body before
+deciding (up to `DataPlane.S3Protocol.DeleteObjectsBodyLimitBytes`, 4 MiB by default, `aws-chunked` bodies decoded),
+and forwards it unchanged. A body it cannot read (too large, malformed, or with a document type definition) is
+treated as naming a version, so it needs `ObjectVersion:Delete`. RESP has no command that addresses a version.
+
+A denied permanent delete is audited with the version IDs in the record's status description, and a permanent delete
+the node accepts is audited as `ObjectVersionDeleted` with the same detail (on MCP, when Warden forwards the call).
+`ListVersionsResult` has its bucket rewritten to the frontend name, as `ListBucketResult` does.
 
 The "meant for" column is advice, not a rule: any assignment carries its own scope. One consequence of `Channel`
 not being scopable is easy to miss. An `Editor` assigned to one container gets no channel access, because a channel
@@ -888,7 +928,7 @@ JSON property names are camelCase. A file generated by this version (keys shorte
     "resp":      { "enabled": true, "hostname": "127.0.0.1", "port": 6379, "ssl": false, "acceptProxyProtocol": false, "trustedProxies": [] },
     "s3Protocol": {
       "regions": [ "us-west-1" ], "service": "s3", "clockSkewSeconds": 900, "maxPresignedExpirySeconds": 604800,
-      "listBufferLimitBytes": 8388608, "errorBufferLimitBytes": 65536
+      "listBufferLimitBytes": 8388608, "errorBufferLimitBytes": 65536, "deleteObjectsBodyLimitBytes": 4194304
     },
     "restProtocol": {
       "decisionBodyLimitBytes": 1048576, "responseBufferLimitBytes": 8388608, "errorBufferLimitBytes": 65536,
@@ -963,7 +1003,7 @@ variables.
 | `backend` | The PepperX nodes: hostname (resolved to every address it has) or a static list of nodes (`nodes`, see [A static node list](#a-static-node-list)), ports, DNS refresh, health checks (`healthCheckIntervalMs`, default 2000, from 250 to 60000; the embedded Switchboard's probe timeout is capped at the interval), PROXY v2 toward the nodes, per-node concurrency, request timeout, and retries | `PUT /v1.0/settings` saves changes and its answer says which apply live and which need a restart |
 | `database` | Warden's own database: `sqlite`, `mysql`, `postgresql`, or `sqlServer`. Port 0 means the provider's default. `maxPoolSize` (default 100, from 1 to 1000) caps the connections each replica opens to a database server; replicas × `maxPoolSize`, plus every other client of the same server, must fit within its connection limit (PostgreSQL's `max_connections`) | Migrations run at start, under a cross-process lock |
 | `auth` | Token and secret keys, previous token keys for rotation, administrator API keys, token and session lifetimes, signed-request clock skew, failed-login limits, and `keyCacheSeconds`, the longest a replica keeps an authenticated access key ([Access key cache](#access-key-cache); default 30, 0 to 300, 0 turns it off) | Administrator tokens are capped at 900 seconds whatever `accessTokenLifetimeSeconds` says. `keyCacheSeconds` needs a restart |
-| `dataPlane.s3Protocol` | S3 data plane: accepted regions and service, clock skew, longest presigned expiry, and buffer limits for list and error bodies Warden rewrites | |
+| `dataPlane.s3Protocol` | S3 data plane: accepted regions and service, clock skew, longest presigned expiry, and buffer limits for list and error bodies Warden rewrites and for `DeleteObjects` bodies it inspects (64 KiB to 64 MiB) | |
 | `dataPlane.mcpProtocol`, `dataPlane.websocketProtocol` | MCP over HTTP and WebSocket limits and policy: body and reply buffers, session lifetimes, message size, closing after denials, the browser `access_token` parameter, the credential recheck interval | Described in [MCP_API.md](MCP_API.md#through-warden) and [WEBSOCKETS_API.md](WEBSOCKETS_API.md#through-warden) |
 | `dataPlane.restProtocol` | REST data plane limits: `decisionBodyLimitBytes` (bodies Warden inspects: container create, enumerations, commands, transactions, backups; default 1 MiB, at most 128 MiB), `responseBufferLimitBytes` (JSON responses Warden rewrites; default 8 MiB), `errorBufferLimitBytes` (error bodies on streamed routes; default 64 KiB), `maxListResults` (page cap; default 1000) | A command or transaction body over the limit is refused with `413`. Object bodies are not inspected and have no Warden size limit: REST and S3 uploads stream to the node, which enforces `Storage.MaxObjectBytes` |
 | `security` | `allowSecretsWithoutTls`, `allowInsecureDefaultKeys`, and `requireTenantHeaderForAdmins` | `requireTenantHeaderForAdmins` is enforced on the REST data plane: an administrator calling a tenant route without `x-tenant-guid` gets `400 TenantRequired` |

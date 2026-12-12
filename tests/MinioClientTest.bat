@@ -185,6 +185,50 @@ call "%PXLIB%" :eq "bucket is empty"
 !MC! rb %B% >nul 2>&1
 call "%PXLIB%" :ok "rb (remove bucket)" !errorlevel!
 
+:: --- versioning -------------------------------------------------------------
+set "VB=%ALIAS%/mcver%RANDOM%%RANDOM%"
+!MC! mb %VB% >nul 2>&1
+call "%PXLIB%" :ok "mb (versioning bucket)" !errorlevel!
+!MC! version enable %VB% >nul 2>&1
+call "%PXLIB%" :ok "version enable" !errorlevel!
+> f9.jq echo .versioning.status
+set "C=!MC! version info --json %VB% 2>nul | !JQ! -f f9.jq"
+call "%PXLIB%" :cap
+set "EXP=Enabled"
+call "%PXLIB%" :eq "version info is Enabled"
+> v1.txt set /p ="version one" <nul
+> v2.txt set /p ="version two" <nul
+!MC! cp v1.txt %VB%/doc.txt >nul 2>&1
+call "%PXLIB%" :ok "cp (first version)" !errorlevel!
+!MC! cp v2.txt %VB%/doc.txt >nul 2>&1
+call "%PXLIB%" :ok "cp (second version)" !errorlevel!
+> f8.jq echo length
+set "C=!MC! ls --versions --json %VB% 2>nul | !JQ! -s -f f8.jq"
+call "%PXLIB%" :cap
+set "EXP=2"
+call "%PXLIB%" :eq "ls --versions lists two versions"
+!MC! rm %VB%/doc.txt >nul 2>&1
+call "%PXLIB%" :ok "rm (leaves a delete marker)" !errorlevel!
+set "C=!MC! ls --json %VB% 2>nul | !JQ! -s -f f8.jq"
+call "%PXLIB%" :cap
+set "EXP=0"
+call "%PXLIB%" :eq "ls leaves the deleted key out"
+> f10.jq echo [.[] ^| select(.isDeleteMarker == true)] ^| length
+set "C=!MC! ls --versions --json %VB% 2>nul | !JQ! -s -f f10.jq"
+call "%PXLIB%" :cap
+set "EXP=1"
+call "%PXLIB%" :eq "ls --versions shows the delete marker"
+!MC! undo %VB%/doc.txt --force >nul 2>&1
+call "%PXLIB%" :ok "undo (removes the delete marker)" !errorlevel!
+set "C=!MC! cat %VB%/doc.txt 2>&1"
+call "%PXLIB%" :cap
+set "EXP=version two"
+call "%PXLIB%" :eq "undo restores the second version"
+!MC! rm --recursive --versions --force %VB% >nul 2>&1
+call "%PXLIB%" :ok "rm --versions (every version)" !errorlevel!
+!MC! rb %VB% >nul 2>&1
+call "%PXLIB%" :ok "rb (versioning bucket)" !errorlevel!
+
 call "%PXLIB%" :summary
 exit /b !errorlevel!
 

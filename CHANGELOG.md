@@ -53,6 +53,43 @@ released yet; `WARDEN_PLAN.md` tracks what is left.
   `RespKeySpec`), the list of server commands (`RespServerCommandNames`), and the embedded Redis `COMMAND INFO` and
   `COMMAND DOCS` captures moved from PepperX.Server to `PepperX.Core.Resp`; `RespCommandSpec` gains `CommandFlags`
   and `IsReadOnly`. No behavior change for PepperX.
+- **Object versioning on REST, WebSockets, and MCP.** REST: `GET`/`PUT /v1.0/containers/{c}/versioning`
+  (`{ State }`; returning a versioned container to `Unversioned` is `400 InvalidVersioningTransition`),
+  `GET`/`PUT /v1.0/containers/{c}/retention` (null clears, out of range is `400`), `GET /v1.0/containers/{c}/versions`
+  and `POST .../versions/enumerate` (one page of versions and delete markers), and
+  `POST .../object/restore?key=&versionId=` (`{ Key, SourceVersionId, VersionId }`). `versionId` on object `GET`,
+  `HEAD`, `DELETE`, and the metadata routes (`null` names the null version); an unknown version is
+  `404 NoSuchVersion` and a delete marker read `405 MethodNotAllowed` with `x-pepperx-delete-marker: true`. Writes and
+  reads answer `x-pepperx-version-id`. Container records and `/v1.0/admin/stats` carry `NoncurrentVersionCount`,
+  `NoncurrentBytes`, and `DeleteMarkerCount`; backups take `IncludeVersions`. WebSockets: `ContainerVersioningRead`,
+  `ContainerVersioningUpdate`, `ContainerRetentionRead`, `ContainerRetentionUpdate`, `ObjectVersionList`,
+  `ObjectVersionRestore`, and an envelope `VersionId` on `ObjectRead`, `ObjectReadMetadata`, and `ObjectDelete`
+  (whose result is now the delete result). MCP: `pepperx_container_set_versioning`,
+  `pepperx_container_set_retention`, `pepperx_object_versions`, `pepperx_object_restore_version` (33 tools), and
+  `versionId` on `pepperx_object_read`, `pepperx_object_read_metadata`, and `pepperx_object_delete`. An unversioned
+  container behaves as before; every object is version `null`. See the "Versioning" sections of
+  `docs/REST_API.md`, `docs/WEBSOCKETS_API.md`, and `docs/MCP_API.md`.
+- **S3 object versioning and the lifecycle subset.** `GetBucketVersioning` and `PutBucketVersioning` (`Enabled` and
+  `Suspended`; a return to unversioned is `IllegalVersioningConfigurationException`, `MfaDelete` is `501`).
+  `GetObject`, `HeadObject`, `DeleteObject`, and object tagging take `versionId`, and `CopyObject` and
+  `UploadPartCopy` copy from a source version; `PutObject`, `CopyObject`, `CompleteMultipartUpload`, `GetObject`,
+  `HeadObject`, and `DeleteObject` reply with `x-amz-version-id`. Deletes in a versioned bucket leave delete markers
+  (`404` or `405` with `x-amz-delete-marker`), `DeleteObjects` reports `VersionId`, `DeleteMarker`, and
+  `DeleteMarkerVersionId`, and `ListObjects` leaves out keys whose latest version is a marker. `ListObjectVersions`
+  takes `prefix`, `delimiter`, `key-marker`, `version-id-marker`, `max-keys`, and `encoding-type=url`.
+  `GetBucketLifecycleConfiguration`, `PutBucketLifecycleConfiguration`, and `DeleteBucketLifecycle` take whole-bucket rules made of `NoncurrentVersionExpiration`,
+  `Expiration/ExpiredObjectDeleteMarker`, and `AbortIncompleteMultipartUpload`, mapped onto the container's retention
+  settings and multipart expiry; any other rule element is `501` naming it. A `versionId` other than `null` used to be
+  `501`. See `docs/S3_API.md`.
+- **Versioning in analytics, telemetry, and Grafana.** The versioning operations are named in analytics on every
+  protocol (S3 `GetBucketVersioning`, `PutBucketVersioning`, `ListObjectVersions`,
+  `GetBucketLifecycleConfiguration`, `PutBucketLifecycleConfiguration`, `DeleteBucketLifecycle`, and the REST routes,
+  WebSocket operations, and MCP tools). New per-container analytics gauges `ContainerNoncurrentVersions`,
+  `ContainerNoncurrentBytes`, and `ContainerDeleteMarkers`, sampled only for containers that hold any. New counters
+  `pepperx_versioning_versions_created`, `pepperx_versioning_delete_markers_created`,
+  `pepperx_versioning_versions_deleted_permanently`, and `pepperx_versioning_versions_removed_by_retention`, labelled
+  by the container's versioning state only. `PepperX - S3` and `PepperX - Overview` gain a Versioning row. See
+  `docs/ANALYTICS.md` and `docs/TELEMETRY.md`.
 
 #### PepperX.Warden
 
@@ -161,6 +198,13 @@ released yet; `WARDEN_PLAN.md` tracks what is left.
 - **Benchmark.** `Test.Performance --mode warden` and `bench/warden.sh` measure what Warden costs on the Docker stack
   against one node, a vanilla Switchboard, one replica, and the whole stack. The first results are summarized in
   `docs/WARDEN.md`.
+- **Object version permission.** A new `ObjectVersion` resource type: permanently deleting an object version (REST,
+  WebSocket, and MCP deletes with a version ID, S3 `DeleteObject?versionId`, and S3 `DeleteObjects` whose body names
+  a `VersionId`) needs `ObjectVersion:Delete`, which only `TenantAdmin` and `ContainerAdmin` hold. The versioning,
+  retention, lifecycle, version-list, and restore routes, operations, and tools have scope-map rows; Warden reads
+  `DeleteObjects` bodies (bounded by `dataPlane.s3Protocol.deleteObjectsBodyLimitBytes`) and forwards them unchanged;
+  `ListVersionsResult` names the frontend bucket; permanent deletes are audited as `ObjectVersionDeleted` with their
+  version IDs.
 
 #### Dashboards
 

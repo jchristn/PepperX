@@ -370,6 +370,7 @@ namespace PepperX.Warden.Server.DataPlane.Websockets
             }
 
             RestRequestState state = pending.State;
+            if (success) _Owner.Operations.Surface.AuditVersionDelete(state, status);
             if (state.Mode == RestRewriteModeEnum.Json || (state.Mode == RestRewriteModeEnum.ErrorsOnly && !success))
             {
                 obj["Result"] = _Owner.Operations.Rewrite(WebsocketEnvelope.Take(obj, "Result"), state.Containers, state.DropUnmapped);

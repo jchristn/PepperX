@@ -75,6 +75,23 @@ second, smaller accumulator per container and protocol holds counts, errors, byt
 
 A `404` on an object read is a client error, as in HTTP. The Errors tab can hide `404`s.
 
+**Versioning operations.** Object versioning (see [`S3_API.md`](S3_API.md) and [`REST_API.md`](REST_API.md))
+adds these operation names. Version-aware reads, writes, and deletes (a `versionId` on an object route, an S3
+`?versionId=`) keep the name of the operation they modify (`ObjectRead`, `GET /v1.0/containers/{container}/object`).
+
+| Protocol | Operations |
+|---|---|
+| S3 | `GetBucketVersioning`, `PutBucketVersioning`, `ListObjectVersions`, `GetBucketLifecycleConfiguration`, `PutBucketLifecycleConfiguration`, `DeleteBucketLifecycle` |
+| REST | `GET` and `PUT /v1.0/containers/{container}/versioning`, `GET` and `PUT /v1.0/containers/{container}/retention`, `GET /v1.0/containers/{container}/versions`, `POST /v1.0/containers/{container}/versions/enumerate`, `POST /v1.0/containers/{container}/object/restore` |
+| WebSockets | `ContainerVersioningRead`, `ContainerVersioningUpdate`, `ContainerRetentionRead`, `ContainerRetentionUpdate`, `ObjectVersionList`, `ObjectVersionRestore` |
+| MCP | `pepperx_container_set_versioning`, `pepperx_container_set_retention`, `pepperx_object_versions`, `pepperx_object_restore_version` |
+
+The S3 error kinds they add are `NoSuchVersion` (no such version of the key), `MethodNotAllowed` (a `GET` or
+`HEAD` of a delete marker by version ID), and `IllegalVersioningConfigurationException` (a versioned bucket cannot
+return to unversioned). REST, WebSockets, and MCP answer the same cases with `NoSuchVersion` (404),
+`MethodNotAllowed` (405), and `InvalidVersioningTransition` (400); those protocols have no error-kind breakdown, so
+they appear only as client errors and in the status code distribution.
+
 **Not recorded:**
 
 - Request and response bodies and headers. Analytics never stores either.
@@ -183,6 +200,7 @@ on a request path.
 | `MultipartInitiated`, `MultipartCompleted`, `MultipartAborted`, `MultipartExpired` | | node | both |
 | `ContainerCount`, `ObjectCount` | | cluster | both |
 | `ContainerObjects`, `ContainerBytes` | container (top `MaxContainers` by bytes, the rest as `(other)`) | cluster | both |
+| `ContainerNoncurrentVersions`, `ContainerNoncurrentBytes`, `ContainerDeleteMarkers` | container (the same top `MaxContainers`); sampled only for containers that hold noncurrent versions or delete markers, with one zero reading after the last one goes | cluster | both |
 | `KeysByType` | value type | cluster | both |
 | `DiskTotalBytes`, `DiskFreeBytes` | | node | Durable |
 | `DatabaseBytes` | | cluster | Durable |
@@ -540,8 +558,9 @@ curl 'http://127.0.0.1:8000/v1.0/admin/analytics/histogram?measure=total&protoco
 `metric` is one or more gauge names, comma-separated and matched case-insensitively (see
 [Gauges](#gauges)); `groupBy` is `none`, `protocol`, `container`, `node`, or `valueType`. The
 `container` filter narrows only the gauges with a container dimension (`MultipartUploadsActive`,
-`MultipartStagedBytes`, `ContainerObjects`, `ContainerBytes`, `CacheHits`, `CacheMisses`,
-`CacheEvictions`); the others ignore it. `DiskTotalBytes` and `DiskFreeBytes` are always one series
+`MultipartStagedBytes`, `ContainerObjects`, `ContainerBytes`, `ContainerNoncurrentVersions`,
+`ContainerNoncurrentBytes`, `ContainerDeleteMarkers`, `CacheHits`, `CacheMisses`, `CacheEvictions`); the others
+ignore it. `DiskTotalBytes` and `DiskFreeBytes` are always one series
 per node.
 
 ```bash

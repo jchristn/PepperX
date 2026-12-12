@@ -51,7 +51,8 @@ namespace Test.Shared.Suites.Warden
                     WardenHarnessSuite.Build(),
                     WardenExampleDataSuite.Build(),
                     WardenBalanceSuite.Build(),
-                    WardenBreachSuite.Build()
+                    WardenBreachSuite.Build(),
+                    WardenVersioningSuite.Build()
                 };
             }
         }

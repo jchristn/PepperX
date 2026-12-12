@@ -122,4 +122,27 @@ OUT="$(mc_ ls --recursive --json "$B" 2>/dev/null | jqr -s 'length')"
 px_eq "bucket is empty" "0" "$OUT"
 mc_ rb "$B" >/dev/null 2>&1; px_ok "rb (remove bucket)" $?
 
+# --- versioning ---------------------------------------------------------------
+VB="$ALIAS/mcver$(px_rand)"
+mc_ mb "$VB" >/dev/null 2>&1; px_ok "mb (versioning bucket)" $?
+mc_ version enable "$VB" >/dev/null 2>&1; px_ok "version enable" $?
+OUT="$(mc_ version info --json "$VB" 2>/dev/null | jqr '.versioning.status')"
+px_eq "version info is Enabled" "Enabled" "$OUT"
+printf 'version one' > "$PX_WORK/v1.txt"
+printf 'version two' > "$PX_WORK/v2.txt"
+mc_ cp v1.txt "$VB/doc.txt" >/dev/null 2>&1; px_ok "cp (first version)" $?
+mc_ cp v2.txt "$VB/doc.txt" >/dev/null 2>&1; px_ok "cp (second version)" $?
+OUT="$(mc_ ls --versions --json "$VB" 2>/dev/null | jqr -s 'length')"
+px_eq "ls --versions lists two versions" "2" "$OUT"
+mc_ rm "$VB/doc.txt" >/dev/null 2>&1; px_ok "rm (leaves a delete marker)" $?
+OUT="$(mc_ ls --json "$VB" 2>/dev/null | jqr -s 'length')"
+px_eq "ls leaves the deleted key out" "0" "$OUT"
+OUT="$(mc_ ls --versions --json "$VB" 2>/dev/null | jqr -s '[.[] | select(.isDeleteMarker == true)] | length')"
+px_eq "ls --versions shows the delete marker" "1" "$OUT"
+mc_ undo "$VB/doc.txt" --force >/dev/null 2>&1; px_ok "undo (removes the delete marker)" $?
+OUT="$(mc_ cat "$VB/doc.txt" 2>&1)"
+px_eq "undo restores the second version" "version two" "$OUT"
+mc_ rm --recursive --versions --force "$VB" >/dev/null 2>&1; px_ok "rm --versions (every version)" $?
+mc_ rb "$VB" >/dev/null 2>&1; px_ok "rb (versioning bucket)" $?
+
 px_summary

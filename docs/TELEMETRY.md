@@ -236,6 +236,26 @@ cardinality bounded.
 A steadily rising `expired_on_read` with a flat `swept` means the sweeper is disabled or falling
 behind (`Expiry.SweepIntervalSeconds`, `Expiry.SweepBatchSize`).
 
+#### Object versioning (`pepperx_versioning_*`)
+| Metric | Type | Labels |
+|---|---|---|
+| `pepperx_versioning_versions_created` | counter | `pepperx_versioning`; versions kept as noncurrent when a write or delete superseded them |
+| `pepperx_versioning_delete_markers_created` | counter | `pepperx_versioning`; delete markers left by deletes without a version ID |
+| `pepperx_versioning_versions_deleted_permanently` | counter | `pepperx_versioning`; versions and delete markers removed by a delete that named their version ID |
+| `pepperx_versioning_versions_removed_by_retention` | counter | `pepperx_versioning`; noncurrent versions and expired delete markers removed by the retention sweep |
+
+`pepperx_versioning` is the container's versioning state when the event happened: `enabled`, `suspended`, or
+`unversioned`. The counters carry no container name; the per-container numbers (noncurrent versions, their bytes,
+and delete markers) are analytics gauges (`ContainerNoncurrentVersions`, `ContainerNoncurrentBytes`,
+`ContainerDeleteMarkers`, see [ANALYTICS.md](ANALYTICS.md#gauges)) and fields of `GET /v1.0/admin/stats`. They
+count events from every protocol, since versioning lives in the storage engine. The versioning configuration
+operations themselves (`GetBucketVersioning`, `ListObjectVersions`, the lifecycle operations, and their REST,
+WebSocket, and MCP equivalents) are in the protocol metrics above under their operation names.
+
+A `versions_created` rate well above `versions_removed_by_retention` for days means noncurrent versions are
+accumulating: set a noncurrent retention (`PUT /v1.0/containers/{container}/retention` or an S3 lifecycle
+configuration) on the containers that grow.
+
 #### Change notifications (WebSockets)
 | Metric | Type | Labels |
 |---|---|---|
@@ -546,7 +566,7 @@ dashboards are separated by domain through their titles). Switchboard's are in f
 |---|---|
 | `PepperX - Overview` | Cross-protocol request/error/latency, connections, storage, throughput |
 | `PepperX - HTTP` | REST: rate by method/route, 4xx/5xx, p50/p95/p99, body sizes |
-| `PepperX - S3` | S3 operations, errors, latency |
+| `PepperX - S3` | S3 operations, errors, latency; a Versioning row (versioning and lifecycle operation rates, errors, and latency, and the versioning counters) |
 | `PepperX - RESP` | Redis commands, connections, latency |
 | `PepperX - WebSockets` | Operations, messages, connections |
 | `PepperX - MCP` | Tool calls by tool & transport, latency |
@@ -565,6 +585,9 @@ Two existing dashboards gained a row in 0.2.0:
   Memory nodes, the largest snapshot lag on Durable nodes, and links to the two dashboards above.
 - **`PepperX - Storage`, Backups row:** backup count, retained bytes, unreferenced bytes, and the
   backup operation rate.
+
+Object versioning added a **Versioning** row to `PepperX - Overview` (the rate of each `pepperx_versioning_*`
+counter) and to `PepperX - S3`.
 
 `PepperX - Data Types` has four rows: **Operations**, **Transactions, Pub/Sub, and Blocking**,
 **Snapshots (Durable)**, and **Backups**. Its snapshot and backup panels stay empty on a Memory node,

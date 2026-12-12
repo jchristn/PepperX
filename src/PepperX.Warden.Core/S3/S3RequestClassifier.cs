@@ -12,15 +12,16 @@ namespace PepperX.Warden.Core.S3
     /// parameters, and <c>x-amz-copy-source</c>, then looks the operation up in
     /// <see cref="OperationScopeMap.S3Operations"/>, whose operations are exactly the ones PepperX's S3 server wires. The
     /// operation comes from <see cref="S3Operations"/>, the allowlist a node's S3 listener uses too, so a request with a
-    /// subresource PepperX does not implement (ACLs, policies, versioning, a <c>versionId</c> naming a version, and the
-    /// rest) is unmapped, never forwarded (D6), and marked <see cref="S3ClassifiedRequest.Unsupported"/>, and the node
-    /// would answer it the same way. Thread-safe.
+    /// subresource PepperX does not implement (ACLs, policies, and the rest) is unmapped, never forwarded (D6), and marked
+    /// <see cref="S3ClassifiedRequest.Unsupported"/>, and the node would answer it the same way. A <c>versionId</c> query
+    /// parameter makes <c>DeleteObject</c> a permanent version delete (<c>ObjectVersion:Delete</c>,
+    /// <see cref="OperationScopeMap.WithVersionId"/>); version reads stay <c>Object:Read</c>. Thread-safe.
     /// </summary>
     public static class S3RequestClassifier
     {
         private static readonly HashSet<string> _BodyRewrites = new HashSet<string>(StringComparer.Ordinal)
         {
-            "ListObjects", "ListObjectsV2", "ListMultipartUploads", "CreateMultipartUpload", "CompleteMultipartUpload", "ListParts"
+            "ListObjects", "ListObjectsV2", "ListObjectVersions", "ListMultipartUploads", "CreateMultipartUpload", "CompleteMultipartUpload", "ListParts"
         };
 
         /// <summary>
@@ -70,6 +71,7 @@ namespace PepperX.Warden.Core.S3
                 if (result.CopySource == null) return result;
             }
 
+            result.VersionId = VersionIdOf(query);
             Set(result, operation);
             return result;
         }
@@ -95,12 +97,23 @@ namespace PepperX.Warden.Core.S3
             return true;
         }
 
+        private static string? VersionIdOf(IReadOnlyDictionary<string, string> query)
+        {
+            // Any spelling counts: a parameter the node might read as a version ID must not slip past as a plain delete.
+            foreach (KeyValuePair<string, string> pair in query)
+            {
+                if (String.Equals(pair.Key, "versionId", StringComparison.OrdinalIgnoreCase)) return pair.Value ?? String.Empty;
+            }
+
+            return null;
+        }
+
         private static void Set(S3ClassifiedRequest result, string operation)
         {
             OperationScope scope = OperationScopeMap.ClassifyS3(operation);
             if (!scope.IsMapped) return;
             result.Operation = operation;
-            result.Scope = scope;
+            result.Scope = OperationScopeMap.WithVersionId(scope, result.VersionId != null);
             result.RewritesBody = _BodyRewrites.Contains(operation);
         }
     }

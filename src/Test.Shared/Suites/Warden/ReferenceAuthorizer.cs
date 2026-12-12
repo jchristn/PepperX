@@ -14,7 +14,7 @@ namespace Test.Shared.Suites.Warden
     {
         private static readonly ResourceTypeEnum[] _Scopable = new ResourceTypeEnum[]
         {
-            ResourceTypeEnum.Container, ResourceTypeEnum.Object, ResourceTypeEnum.SearchIndex, ResourceTypeEnum.Backup, ResourceTypeEnum.Analytics
+            ResourceTypeEnum.Container, ResourceTypeEnum.Object, ResourceTypeEnum.ObjectVersion, ResourceTypeEnum.SearchIndex, ResourceTypeEnum.Backup, ResourceTypeEnum.Analytics
         };
 
         /// <summary>
@@ -114,7 +114,7 @@ namespace Test.Shared.Suites.Warden
                     list.Add(Make(identityRead.ToArray(), new OperationTypeEnum[] { OperationTypeEnum.Read }));
                     break;
                 case "ContainerAdmin":
-                    list.Add(Make(new ResourceTypeEnum[] { ResourceTypeEnum.Container, ResourceTypeEnum.Object, ResourceTypeEnum.SearchIndex, ResourceTypeEnum.Backup, ResourceTypeEnum.Analytics }, new OperationTypeEnum[] { OperationTypeEnum.All }));
+                    list.Add(Make(new ResourceTypeEnum[] { ResourceTypeEnum.Container, ResourceTypeEnum.Object, ResourceTypeEnum.ObjectVersion, ResourceTypeEnum.SearchIndex, ResourceTypeEnum.Backup, ResourceTypeEnum.Analytics }, new OperationTypeEnum[] { OperationTypeEnum.All }));
                     break;
                 case "Editor":
                     list.Add(Make(new ResourceTypeEnum[] { ResourceTypeEnum.Object, ResourceTypeEnum.SearchIndex, ResourceTypeEnum.Channel }, new OperationTypeEnum[] { OperationTypeEnum.Read, OperationTypeEnum.Create, OperationTypeEnum.Update, OperationTypeEnum.Delete }));

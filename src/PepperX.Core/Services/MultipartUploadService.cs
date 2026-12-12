@@ -222,7 +222,28 @@ namespace PepperX.Core.Services
         /// <returns>The staged part.</returns>
         /// <exception cref="NoSuchUploadException">The upload does not exist.</exception>
         /// <exception cref="ObjectNotFoundException">The source object does not exist.</exception>
-        public async Task<MultipartPart> UploadPartCopyAsync(string containerName, string uploadId, int partNumber, string sourceContainer, string sourceKey, long? rangeStart, long? rangeCount, CancellationToken token = default)
+        public Task<MultipartPart> UploadPartCopyAsync(string containerName, string uploadId, int partNumber, string sourceContainer, string sourceKey, long? rangeStart, long? rangeCount, CancellationToken token = default)
+        {
+            return UploadPartCopyAsync(containerName, uploadId, partNumber, sourceContainer, sourceKey, null, rangeStart, rangeCount, token);
+        }
+
+        /// <summary>
+        /// Stage a part by copying from one version of an existing object (S3 UploadPartCopy with a <c>versionId</c> in
+        /// <c>x-amz-copy-source</c>), optionally a byte range.
+        /// </summary>
+        /// <param name="containerName">Container (bucket) name of the target upload.</param>
+        /// <param name="uploadId">Upload id.</param>
+        /// <param name="partNumber">Part number.</param>
+        /// <param name="sourceContainer">Source container name.</param>
+        /// <param name="sourceKey">Source object key.</param>
+        /// <param name="sourceVersionId">Source version ID, or null for the current version.</param>
+        /// <param name="rangeStart">Optional inclusive range start; null copies the whole object.</param>
+        /// <param name="rangeCount">Optional range length; null copies to the end.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>The staged part.</returns>
+        /// <exception cref="NoSuchUploadException">The upload does not exist.</exception>
+        /// <exception cref="ObjectNotFoundException">The source object or version does not exist.</exception>
+        public async Task<MultipartPart> UploadPartCopyAsync(string containerName, string uploadId, int partNumber, string sourceContainer, string sourceKey, string? sourceVersionId, long? rangeStart, long? rangeCount, CancellationToken token = default)
         {
             long __ts = Stopwatch.GetTimestamp();
             using Activity? __act = PepperXTelemetry.StartActivity("multipart.upload_part_copy", ActivityKind.Internal);
@@ -232,7 +253,10 @@ namespace PepperX.Core.Services
                 MultipartUpload upload = await RequireUploadAsync(containerName, uploadId, token).ConfigureAwait(false);
                 ValidatePartNumber(partNumber);
 
-                await using (ObjectReadHandle? handle = await _Reads.ReadAsync(sourceContainer, sourceKey, rangeStart, rangeCount, token).ConfigureAwait(false))
+                ObjectReadHandle? opened = sourceVersionId == null
+                    ? await _Reads.ReadAsync(sourceContainer, sourceKey, rangeStart, rangeCount, token).ConfigureAwait(false)
+                    : await _Reads.ReadVersionAsync(sourceContainer, sourceKey, sourceVersionId, rangeStart, rangeCount, token).ConfigureAwait(false);
+                await using (ObjectReadHandle? handle = opened)
                 {
                     if (handle == null) throw new ObjectNotFoundException(sourceContainer, sourceKey);
                     MultipartStageResult stage = await _Storage.WritePartAsync(uploadId, partNumber, handle.Payload, token).ConfigureAwait(false);

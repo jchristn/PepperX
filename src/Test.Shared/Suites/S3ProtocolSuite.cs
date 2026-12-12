@@ -304,7 +304,7 @@ namespace Test.Shared.Suites
                     await ExpectCopyErrorAsync(s3, new CopyObjectRequest { SourceBucket = bucket, SourceKey = "nope", DestinationBucket = bucket, DestinationKey = "d" }, 404, "NoSuchKey", "missing source", ct);
                     await ExpectCopyErrorAsync(s3, new CopyObjectRequest { SourceBucket = bucket, SourceKey = "src", DestinationBucket = DbTest.NewContainerName(), DestinationKey = "d" }, 404, "NoSuchBucket", "missing destination bucket", ct);
                     await ExpectCopyErrorAsync(s3, new CopyObjectRequest { SourceBucket = DbTest.NewContainerName(), SourceKey = "src", DestinationBucket = bucket, DestinationKey = "d" }, 404, "NoSuchBucket", "missing source bucket", ct);
-                    await ExpectCopyErrorAsync(s3, new CopyObjectRequest { SourceBucket = bucket, SourceKey = "src", SourceVersionId = "v1", DestinationBucket = bucket, DestinationKey = "d" }, 400, "InvalidArgument", "source version", ct);
+                    await ExpectCopyErrorAsync(s3, new CopyObjectRequest { SourceBucket = bucket, SourceKey = "src", SourceVersionId = "v1", DestinationBucket = bucket, DestinationKey = "d" }, 404, "NoSuchVersion", "unknown source version", ct);
                     CopyObjectRequest badTtl = new CopyObjectRequest { SourceBucket = bucket, SourceKey = "src", DestinationBucket = bucket, DestinationKey = "d", MetadataDirective = S3MetadataDirective.REPLACE };
                     badTtl.Metadata.Add("pepperx-ttl-seconds", "soon");
                     await ExpectCopyErrorAsync(s3, badTtl, 400, "InvalidArgument", "malformed expiry", ct);

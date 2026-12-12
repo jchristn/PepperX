@@ -385,6 +385,7 @@
       "audit": "Audit",
       "container": "Conteneur",
       "object": "Objet",
+      "objectVersion": "Version d'objet",
       "searchIndex": "Index de recherche",
       "channel": "Canal",
       "backup": "Sauvegarde",
@@ -499,7 +500,8 @@
       "accountDeleted": "Compte supprimé",
       "tenantNuked": "Locataire purgé",
       "tenantNukeIncomplete": "Purge du locataire inachevée",
-      "userNuked": "Utilisateur purgé"
+      "userNuked": "Utilisateur purgé",
+      "objectVersionDeleted": "Version d'objet supprimée définitivement"
     }
   },
   "pages": {

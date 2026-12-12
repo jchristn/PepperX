@@ -18,7 +18,7 @@ import { pathFor } from '../../navigation.js';
 
 export const RESOURCE_TYPES = [
   'All', 'Account', 'Tenant', 'Admin', 'User', 'Credential', 'Session', 'Role', 'Permission', 'Assignment', 'Audit',
-  'Container', 'Object', 'SearchIndex', 'Channel', 'Backup', 'Analytics', 'RequestHistory', 'Node', 'Proxy', 'Settings',
+  'Container', 'Object', 'ObjectVersion', 'SearchIndex', 'Channel', 'Backup', 'Analytics', 'RequestHistory', 'Node', 'Proxy', 'Settings',
 ];
 export const OPERATION_TYPES = ['All', 'Create', 'Read', 'Write', 'Update', 'Delete', 'Execute', 'Admin'];
 export const AUTH_MODES = ['DirectHeader', 'SignedRequest', 'SessionExchange', 'Hybrid'];
@@ -37,7 +37,7 @@ export const AUDIT_EVENTS = [
   'roleAssigned', 'roleUnassigned', 'credentialScopeGranted', 'credentialScopeRevoked', 'authorizationDenied', 'authorizationBypass',
   'settingsChanged', 'configurationWarning', 'restartRequested', 'containerProvisioned', 'containerProvisionFailed', 'containerDeleted',
   'containerAdopted', 'containerReleased', 'reconcileFinding', 'auditPurged', 'accountCreated', 'accountUpdated', 'accountDeleted',
-  'tenantNuked', 'tenantNukeIncomplete', 'userNuked',
+  'tenantNuked', 'tenantNukeIncomplete', 'userNuked', 'objectVersionDeleted',
 ];
 
 /**

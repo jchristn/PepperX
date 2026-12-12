@@ -77,12 +77,12 @@ export function useNotPerContainer(...results) {
 
 /** Gauges with a container dimension (M25.5): the only ones the container filter narrows. */
 export const CONTAINER_GAUGES = new Set([
-  'MultipartUploadsActive', 'MultipartStagedBytes', 'ContainerObjects', 'ContainerBytes', 'CacheHits', 'CacheMisses', 'CacheEvictions',
+  'MultipartUploadsActive', 'MultipartStagedBytes', 'ContainerObjects', 'ContainerBytes', 'ContainerNoncurrentVersions', 'ContainerNoncurrentBytes', 'ContainerDeleteMarkers', 'CacheHits', 'CacheMisses', 'CacheEvictions',
 ]);
 
 /** Gauges sampled once for the cluster (M25.5 scope): the node filter does not narrow them. */
 export const CLUSTER_GAUGES = new Set([
-  'MultipartUploadsActive', 'MultipartStagedBytes', 'ContainerCount', 'ObjectCount', 'ContainerObjects', 'ContainerBytes', 'KeysByType', 'DatabaseBytes',
+  'MultipartUploadsActive', 'MultipartStagedBytes', 'ContainerCount', 'ObjectCount', 'ContainerObjects', 'ContainerBytes', 'ContainerNoncurrentVersions', 'ContainerNoncurrentBytes', 'ContainerDeleteMarkers', 'KeysByType', 'DatabaseBytes',
 ]);
 
 /** Gauges with a protocol dimension (M25.5), which a panel can narrow to the chosen protocols itself. */

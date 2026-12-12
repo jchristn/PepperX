@@ -31,6 +31,81 @@
       "Protocol": "Rest",
       "Operation": "GET /v1.0/admin/stats",
       "Count": 12
+    },
+    {
+      "Protocol": "S3",
+      "Operation": "ListObjectVersions",
+      "Count": 40
+    },
+    {
+      "Protocol": "S3",
+      "Operation": "GetBucketVersioning",
+      "Count": 9
+    },
+    {
+      "Protocol": "S3",
+      "Operation": "PutBucketVersioning",
+      "Count": 2
+    },
+    {
+      "Protocol": "S3",
+      "Operation": "GetBucketLifecycleConfiguration",
+      "Count": 3
+    },
+    {
+      "Protocol": "S3",
+      "Operation": "PutBucketLifecycleConfiguration",
+      "Count": 1
+    },
+    {
+      "Protocol": "S3",
+      "Operation": "DeleteBucketLifecycle",
+      "Count": 1
+    },
+    {
+      "Protocol": "Rest",
+      "Operation": "GET /v1.0/containers/{container}/versions",
+      "Count": 25
+    },
+    {
+      "Protocol": "Rest",
+      "Operation": "POST /v1.0/containers/{container}/versions/enumerate",
+      "Count": 6
+    },
+    {
+      "Protocol": "Rest",
+      "Operation": "PUT /v1.0/containers/{container}/versioning",
+      "Count": 2
+    },
+    {
+      "Protocol": "Rest",
+      "Operation": "PUT /v1.0/containers/{container}/retention",
+      "Count": 2
+    },
+    {
+      "Protocol": "Rest",
+      "Operation": "POST /v1.0/containers/{container}/object/restore",
+      "Count": 4
+    },
+    {
+      "Protocol": "Websocket",
+      "Operation": "ObjectVersionList",
+      "Count": 7
+    },
+    {
+      "Protocol": "Websocket",
+      "Operation": "ObjectVersionRestore",
+      "Count": 1
+    },
+    {
+      "Protocol": "McpHttp",
+      "Operation": "pepperx_object_versions",
+      "Count": 3
+    },
+    {
+      "Protocol": "McpHttp",
+      "Operation": "pepperx_object_restore_version",
+      "Count": 1
     }
   ],
   "Containers": [

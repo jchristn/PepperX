@@ -31,6 +31,7 @@ namespace PepperX.Core.Analytics
         {
             AnalyticsGaugeEnum.MultipartUploadsActive, AnalyticsGaugeEnum.MultipartStagedBytes,
             AnalyticsGaugeEnum.ContainerObjects, AnalyticsGaugeEnum.ContainerBytes,
+            AnalyticsGaugeEnum.ContainerNoncurrentVersions, AnalyticsGaugeEnum.ContainerNoncurrentBytes, AnalyticsGaugeEnum.ContainerDeleteMarkers,
             AnalyticsGaugeEnum.CacheHits, AnalyticsGaugeEnum.CacheMisses, AnalyticsGaugeEnum.CacheEvictions
         };
 

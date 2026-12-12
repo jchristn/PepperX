@@ -38,7 +38,7 @@ namespace PepperX.Warden.Server.DataPlane.Rest
         private const string _Header = "[RestDecisionHandler] ";
         private static readonly HashSet<string> _ListTypes = new HashSet<string>(StringComparer.Ordinal)
         {
-            "ObjectList", "ObjectEnumerate", "MultipartList", "MultipartListParts", "SearchIndexList"
+            "ObjectList", "ObjectEnumerate", "ObjectVersionList", "ObjectVersionEnumerate", "MultipartList", "MultipartListParts", "SearchIndexList"
         };
 
         private const string _PreflightMethods = "GET, HEAD, PUT, POST, DELETE, OPTIONS";
@@ -114,6 +114,7 @@ namespace PepperX.Warden.Server.DataPlane.Rest
             RestRequestState? state = response.State as RestRequestState;
             if (state == null) return Task.CompletedTask;
             CorsPolicy.ReplaceForwarded(response.Headers, Surface.CorsOrigins(), state.Origin, CorsPolicy.ExposedHeaders);
+            Surface.AuditVersionDelete(state, response.OriginStatusCode);
             if (state.Mode == RestRewriteModeEnum.None) return Task.CompletedTask;
             Stopwatch watch = Stopwatch.StartNew();
             using (Activity? span = WardenTelemetry.StartStage(StageSpanEnum.RewriteOut))
@@ -184,6 +185,14 @@ namespace PepperX.Warden.Server.DataPlane.Rest
 
             WardenTelemetry.RecordStage(ProtocolEnum.Rest, RequestStageEnum.Classify, classify.Elapsed.TotalSeconds);
             OperationScope scope = route?.Scope ?? OperationScopeMap.Unmapped;
+            if (String.Equals(scope.RequestType, "ObjectDelete", StringComparison.Ordinal))
+            {
+                // DELETE .../object?versionId= removes that version for good: ObjectVersion:Delete (D3).
+                string? versionId = RestSurface.Query(gateway).Get("versionId");
+                scope = OperationScopeMap.WithVersionId(scope, versionId != null);
+                if (versionId != null) VersionDeleteAudit.Add(context, versionId);
+            }
+
             state.RequestType = scope.RequestType;
             if (route != null && scope.Gate == OperationGateEnum.Anonymous) return Anonymous(gateway, state, context, route, scope);
 
@@ -324,6 +333,8 @@ namespace PepperX.Warden.Server.DataPlane.Rest
                 if (!decision.IsPermitted) return Surface.Denied(state, context, s, decision);
             }
 
+            if (scope.ResourceType == ResourceTypeEnum.ObjectVersion) state.VersionDeleteContext = context;
+
             string? copySource = null;
             string? rawCopy = gateway.Headers.Get("x-pepperx-copy-source");
             if (rawCopy != null)
@@ -336,7 +347,7 @@ namespace PepperX.Warden.Server.DataPlane.Rest
             }
 
             byte[]? replacement = null;
-            if (scope.RequestType == "ObjectEnumerate")
+            if (scope.RequestType == "ObjectEnumerate" || scope.RequestType == "ObjectVersionEnumerate")
             {
                 GatewayDecision? refusal = Surface.ReadJson(gateway, state, context, out body);
                 if (refusal != null) return refusal;
@@ -348,7 +359,7 @@ namespace PepperX.Warden.Server.DataPlane.Rest
             }
 
             string? query = null;
-            if (scope.RequestType == "ObjectList") query = CapMaxResults(RestSurface.Query(gateway), gateway.QueryString);
+            if (scope.RequestType == "ObjectList" || scope.RequestType == "ObjectVersionList") query = CapMaxResults(RestSurface.Query(gateway), gateway.QueryString);
 
             string method = gateway.Method.ToUpperInvariant();
             if (method == "HEAD" || scope.RequestType == "ObjectRead") state.Mode = RestRewriteModeEnum.Headers;

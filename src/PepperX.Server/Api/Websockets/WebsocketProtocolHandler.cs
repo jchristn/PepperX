@@ -330,6 +330,13 @@ namespace PepperX.Server.Api.Websockets
                 if (ex.StatusCode >= 500) PepperXTelemetry.RecordException(activity, ex);
                 response = Fail(request.RequestId, ex.ErrorType, ex.StatusCode, ex.Message);
             }
+            catch (NotSupportedException ex)
+            {
+                // A capability this node does not implement yet (for example a versioned container before the engine
+                // supports it).
+                ok = false;
+                response = Fail(request.RequestId, ApiErrorEnum.NotImplemented, 501, ex.Message);
+            }
             catch (ArgumentException ex)
             {
                 ok = false;
@@ -393,7 +400,11 @@ namespace PepperX.Server.Api.Websockets
 
                 case WsOperationEnum.ObjectReadMetadata:
                 {
-                    ObjectMetadata? metadata = await _Reads.ReadMetadataAsync(RequireContainer(request), RequireKey(request), ct).ConfigureAwait(false);
+                    // With VersionId, that version's metadata; a delete marker's is returned with IsDeleteMarker true.
+                    string? versionId = ObjectVersions.Parse(request.VersionId);
+                    ObjectMetadata? metadata = versionId != null
+                        ? await ObjectVersions.MetadataAsync(_Reads, RequireContainer(request), RequireKey(request), versionId, ct).ConfigureAwait(false)
+                        : await _Reads.ReadMetadataAsync(RequireContainer(request), RequireKey(request), ct).ConfigureAwait(false);
                     return metadata == null ? Fail(request.RequestId, ApiErrorEnum.NotFound, 404, "Object not found.") : Ok(request, metadata);
                 }
 
@@ -402,8 +413,18 @@ namespace PepperX.Server.Api.Websockets
 
                 case WsOperationEnum.ObjectDelete:
                 {
-                    bool deleted = await _Deletes.DeleteAsync(RequireContainer(request), RequireKey(request), ct).ConfigureAwait(false);
-                    return deleted ? Ok(request, new { Deleted = true }, 204) : Fail(request.RequestId, ApiErrorEnum.NotFound, 404, "Object not found.");
+                    // Without VersionId: the current version (a delete marker in a versioned container). With it: that
+                    // version or marker, permanently. The Result is the delete result (Deleted, VersionId,
+                    // IsDeleteMarker, DeleteMarkerCreated, DeleteMarkerVersionId, PromotedVersionId).
+                    string key = RequireKey(request);
+                    string? versionId = ObjectVersions.Parse(request.VersionId);
+                    ObjectDeleteResult result = versionId != null
+                        ? await _Deletes.DeleteVersionAsync(RequireContainer(request), key, versionId, ct).ConfigureAwait(false)
+                        : await _Deletes.DeleteWithResultAsync(RequireContainer(request), key, ct).ConfigureAwait(false);
+                    if (result.Deleted) return Ok(request, result, 204);
+                    return versionId != null
+                        ? Fail(request.RequestId, ApiErrorEnum.NoSuchVersion, 404, VersionNotReadableException.Unknown(key, versionId).Message)
+                        : Fail(request.RequestId, ApiErrorEnum.NotFound, 404, "Object not found.");
                 }
 
                 case WsOperationEnum.ObjectExists:
@@ -491,6 +512,53 @@ namespace PepperX.Server.Api.Websockets
                     return Ok(request, await _Analytics.Query.QueryAsync(WsAnalyticsRequest.FromBody(request.Body).ToQuery(), ct).ConfigureAwait(false));
                 }
 
+                case WsOperationEnum.ContainerVersioningRead:
+                    return Ok(request, VersioningStateBody.From(await RequireContainerRecordAsync(request, ct).ConfigureAwait(false)));
+
+                case WsOperationEnum.ContainerVersioningUpdate:
+                {
+                    VersioningStateBody body = Bind<VersioningStateBody>(request.Body) ?? new VersioningStateBody();
+                    ContainerResponse updated = await _Containers.SetVersioningAsync(RequireContainer(request), ObjectVersions.ParseState(body.State), ct).ConfigureAwait(false);
+                    return Ok(request, VersioningStateBody.From(updated));
+                }
+
+                case WsOperationEnum.ContainerRetentionRead:
+                    return Ok(request, RetentionBody.From(await RequireContainerRecordAsync(request, ct).ConfigureAwait(false)));
+
+                case WsOperationEnum.ContainerRetentionUpdate:
+                {
+                    RetentionBody body = Bind<RetentionBody>(request.Body) ?? new RetentionBody();
+                    ContainerResponse updated = await _Containers.SetRetentionAsync(RequireContainer(request), body.ToSettings(), ct).ConfigureAwait(false);
+                    return Ok(request, RetentionBody.From(updated));
+                }
+
+                case WsOperationEnum.ObjectVersionList:
+                {
+                    VersionListRequest body = Bind<VersionListRequest>(request.Body) ?? new VersionListRequest();
+                    string? onlyKey = RequestKeys.Resolve(request.Key, request.KeyBase64);
+                    if (onlyKey != null)
+                    {
+                        // One key's history: list with the key as the prefix and keep only that key.
+                        if (onlyKey.Length == 0) throw new ArgumentException(ObjectWriteService.EmptyKeyMessage);
+                        body.Prefix = onlyKey;
+                        body.Delimiter = null;
+                    }
+                    ObjectVersionEnumerationResult page = await _Reads.EnumerateVersionsAsync(RequireContainer(request), body.ToQuery(), ct).ConfigureAwait(false);
+                    return Ok(request, ObjectVersions.ToPage(page, onlyKey));
+                }
+
+                case WsOperationEnum.ObjectVersionRestore:
+                {
+                    string container = RequireContainer(request);
+                    string key = RequireKey(request);
+                    string? versionId = ObjectVersions.Parse(request.VersionId);
+                    if (versionId == null) throw new ArgumentException("VersionId is required: the version to restore, or null for the null version.");
+                    ObjectMetadata source = await ObjectVersions.MetadataAsync(_Reads, container, key, versionId, ct).ConfigureAwait(false);
+                    if (source.IsDeleteMarker) throw VersionNotReadableException.Marker(key, versionId);
+                    string restored = await _Writes.RestoreVersionAsync(container, key, versionId, ct).ConfigureAwait(false);
+                    return Ok(request, RestoreVersionResult.Create(key, versionId, restored));
+                }
+
                 default:
                     return Fail(request.RequestId, ApiErrorEnum.BadRequest, 400, "Unsupported operation.");
             }
@@ -528,7 +596,12 @@ namespace PepperX.Server.Api.Websockets
         {
             string container = RequireContainer(request);
             string key = RequireKey(request);
-            await using (ObjectReadHandle? handle = await _Reads.ReadAsync(container, key, null, null, ct).ConfigureAwait(false))
+            // With VersionId, that version (a noncurrent one too); unknown is 404 NoSuchVersion, a delete marker 405.
+            string? versionId = ObjectVersions.Parse(request.VersionId);
+            ObjectReadHandle? opened = versionId != null
+                ? await ObjectVersions.OpenAsync(_Reads, container, key, versionId, null, null, ct).ConfigureAwait(false)
+                : await _Reads.ReadAsync(container, key, null, null, ct).ConfigureAwait(false);
+            await using (ObjectReadHandle? handle = opened)
             {
                 if (handle == null) return Fail(request.RequestId, ApiErrorEnum.NotFound, 404, "Object not found.");
 
@@ -544,6 +617,7 @@ namespace PepperX.Server.Api.Websockets
                     {
                         Key = KeyJson.Text(key),
                         value.ExtentId,
+                        handle.Extent.VersionId,
                         ValueType = value.ValueType.ToString(),
                         value.Version,
                         value.MemberCount,
@@ -566,7 +640,8 @@ namespace PepperX.Server.Api.Websockets
                         handle.Extent.ContentType,
                         handle.Extent.ExpiresUtc,
                         ValueType = ValueTypeEnum.String.ToString(),
-                        handle.Extent.Version
+                        handle.Extent.Version,
+                        handle.Extent.VersionId
                     }, handle.Extent.Key));
                     response.DataBase64 = Convert.ToBase64String(ms.ToArray());
                     return response;
@@ -720,6 +795,14 @@ namespace PepperX.Server.Api.Websockets
         {
             if (Backups == null) throw new PepperXException(ApiErrorEnum.NotImplemented, 501, "Backups are not wired on this listener.");
             return Backups;
+        }
+
+        private async Task<ContainerResponse> RequireContainerRecordAsync(WsRequestEnvelope request, CancellationToken ct)
+        {
+            string name = RequireContainer(request);
+            ContainerResponse? container = await _Containers.ReadAsync(name, ct).ConfigureAwait(false);
+            if (container == null) throw new PepperXException(ApiErrorEnum.NotFound, 404, "Container not found.");
+            return container;
         }
 
         private static string RequireContainer(WsRequestEnvelope request)

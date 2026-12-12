@@ -303,6 +303,12 @@ namespace PepperX.Warden.Core.Enums
         /// <summary>
         /// A system administrator ended a PepperX node's drain (W14.5).
         /// </summary>
-        NodeUndrained
+        NodeUndrained,
+
+        /// <summary>
+        /// A permanent delete of object versions or delete markers (<c>ObjectVersion:Delete</c>) succeeded on the data
+        /// plane. The record's status description names the version IDs.
+        /// </summary>
+        ObjectVersionDeleted
     }
 }

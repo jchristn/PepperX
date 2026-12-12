@@ -208,6 +208,35 @@ namespace PepperX.Server.Api.Rest
                 .WithRequestBody(OpenApiRequestBodyMetadata.Json(null, "The default TTL in seconds, or null to clear it", true))
                 .WithResponse(200, OpenApiResponseMetadata.Json("Updated container", null))
                 .WithResponse(404, OpenApiResponseMetadata.NotFound()));
+
+            // Object versioning (S3_VERSIONING_PLAN.md V9.1).
+            server.Get("/v1.0/containers/{container}/versioning", ReadVersioningAsync, openApi => openApi
+                .WithTags("Containers", "Versioning").WithDescription("Read the container's versioning state: Unversioned (the default), Enabled (every overwrite and delete keeps the previous version), or Suspended (new writes get the null version; existing versions stay).")
+                .WithParameter(OpenApiParameterMetadata.Path("container", "Container name"))
+                .WithResponse(200, DataTypeOpenApi.Json("Versioning state", "VersioningState"))
+                .WithResponse(404, DataTypeOpenApi.Error("Container not found (NotFound)")));
+
+            server.Put<VersioningStateBody>("/v1.0/containers/{container}/versioning", UpdateVersioningAsync, openApi => openApi
+                .WithTags("Containers", "Versioning").WithDescription("Enable or suspend versioning: { \"State\": \"Enabled\" } or { \"State\": \"Suspended\" }. A container that has been versioned can be suspended but never returned to Unversioned. Setting the current state again is a no-op.")
+                .WithParameter(OpenApiParameterMetadata.Path("container", "Container name"))
+                .WithRequestBody(AdminOpenApi.Body("VersioningState", "The requested state", true))
+                .WithResponse(200, DataTypeOpenApi.Json("The state now in effect", "VersioningState"))
+                .WithResponse(400, DataTypeOpenApi.Error("State missing or unknown (BadRequest), or Unversioned asked of a container that has been versioned (InvalidVersioningTransition)"))
+                .WithResponse(404, DataTypeOpenApi.Error("Container not found (NotFound)")));
+
+            server.Get("/v1.0/containers/{container}/retention", ReadRetentionAsync, openApi => openApi
+                .WithTags("Containers", "Versioning").WithDescription("Read the container's version retention: NoncurrentVersionExpirationDays (noncurrent versions older than this are removed), NewerNoncurrentVersions (the newest noncurrent versions of each key always kept), and ExpiredObjectDeleteMarkerCleanup (remove a delete marker that is the only version left of its key). The same settings as the S3 lifecycle configuration.")
+                .WithParameter(OpenApiParameterMetadata.Path("container", "Container name"))
+                .WithResponse(200, DataTypeOpenApi.Json("Retention settings", "Retention"))
+                .WithResponse(404, DataTypeOpenApi.Error("Container not found (NotFound)")));
+
+            server.Put<RetentionBody>("/v1.0/containers/{container}/retention", UpdateRetentionAsync, openApi => openApi
+                .WithTags("Containers", "Versioning").WithDescription("Replace the container's version retention. All three values are replaced; null (or an absent number) clears it. Accepted for an unversioned container too; it takes effect once the container keeps versions.")
+                .WithParameter(OpenApiParameterMetadata.Path("container", "Container name"))
+                .WithRequestBody(AdminOpenApi.Body("Retention", "The retention settings", true))
+                .WithResponse(200, DataTypeOpenApi.Json("The stored settings", "Retention"))
+                .WithResponse(400, DataTypeOpenApi.Error("A value out of range (BadRequest): NoncurrentVersionExpirationDays 1 to 36500, NewerNoncurrentVersions 1 to 100"))
+                .WithResponse(404, DataTypeOpenApi.Error("Container not found (NotFound)")));
         }
 
         #endregion
@@ -567,6 +596,55 @@ namespace PepperX.Server.Api.Rest
                 UpdateDefaultTtlRequest body = request.GetData<UpdateDefaultTtlRequest>() ?? new UpdateDefaultTtlRequest();
                 return await _Containers.SetDefaultTtlAsync(name, body.Seconds, request.CancellationToken).ConfigureAwait(false);
             });
+        }
+
+        private Task<object> ReadVersioningAsync(ApiRequest request)
+        {
+            return RouteHelpers.HandleAsync(request, async () =>
+            {
+                ContainerResponse container = await RequireContainerAsync(request).ConfigureAwait(false);
+                return VersioningStateBody.From(container);
+            });
+        }
+
+        private Task<object> UpdateVersioningAsync(ApiRequest request)
+        {
+            return RouteHelpers.HandleAsync(request, async () =>
+            {
+                string name = RouteHelpers.Container(request);
+                VersioningStateBody body = request.GetData<VersioningStateBody>() ?? new VersioningStateBody();
+                Core.Enums.ContainerVersioningStateEnum state = ObjectVersions.ParseState(body.State);
+                ContainerResponse updated = await _Containers.SetVersioningAsync(name, state, request.CancellationToken).ConfigureAwait(false);
+                return VersioningStateBody.From(updated);
+            });
+        }
+
+        private Task<object> ReadRetentionAsync(ApiRequest request)
+        {
+            return RouteHelpers.HandleAsync(request, async () =>
+            {
+                ContainerResponse container = await RequireContainerAsync(request).ConfigureAwait(false);
+                return RetentionBody.From(container);
+            });
+        }
+
+        private Task<object> UpdateRetentionAsync(ApiRequest request)
+        {
+            return RouteHelpers.HandleAsync(request, async () =>
+            {
+                string name = RouteHelpers.Container(request);
+                RetentionBody body = request.GetData<RetentionBody>() ?? new RetentionBody();
+                ContainerResponse updated = await _Containers.SetRetentionAsync(name, body.ToSettings(), request.CancellationToken).ConfigureAwait(false);
+                return RetentionBody.From(updated);
+            });
+        }
+
+        private async Task<ContainerResponse> RequireContainerAsync(ApiRequest request)
+        {
+            string name = RouteHelpers.Container(request);
+            ContainerResponse? container = await _Containers.ReadAsync(name, request.CancellationToken).ConfigureAwait(false);
+            if (container == null) throw new Core.Exceptions.PepperXException(Core.Enums.ApiErrorEnum.NotFound, 404, "Container '" + name + "' not found.");
+            return container;
         }
 
         private Task<object> UpdateMultipartExpiryAsync(ApiRequest request)

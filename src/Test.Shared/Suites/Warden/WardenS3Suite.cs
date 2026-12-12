@@ -259,7 +259,11 @@ namespace Test.Shared.Suites.Warden
             Op("GET", "/photos", "uploads", null, "ListMultipartUploads");
             Op("POST", "/photos", "delete", null, "DeleteObjects");
             Op("GET", "/photos", "acl", null, null);
-            Op("PUT", "/photos", "versioning", null, null);
+            Op("PUT", "/photos", "versioning", null, "PutBucketVersioning");
+            Op("GET", "/photos", "versioning", null, "GetBucketVersioning");
+            Op("GET", "/photos", "versions", null, "ListObjectVersions");
+            Op("GET", "/photos", "lifecycle", null, "GetBucketLifecycleConfiguration");
+            Op("PUT", "/photos", "lifecycle", null, "PutBucketLifecycleConfiguration");
             Op("GET", "/photos", "policy", null, null);
             Op("GET", "/photos/a/b.txt", "", null, "GetObject");
             Op("GET", "/photos/a/b.txt", "x-id=GetObject&response-content-type=text%2Fplain", null, "GetObject");
@@ -284,29 +288,34 @@ namespace Test.Shared.Suites.Warden
             Op("PATCH", "/photos/a", "", null, null);
 
             // The allowlist a node uses too (PepperX.Core.S3.S3Operations): a subresource PepperX does not implement never
-            // falls back to the plain operation, and a versionId other than null names a version PepperX does not keep.
+            // falls back to the plain operation; a versionId selects a version on the operations that take one and is
+            // unsupported on any other.
             Op("DELETE", "/photos", "cors", null, null);
             Op("PUT", "/photos", "cors", null, null);
-            Op("DELETE", "/photos", "lifecycle", null, null);
+            Op("DELETE", "/photos", "lifecycle", null, "DeleteBucketLifecycle");
             Op("GET", "/photos", "encryption", null, null);
             Op("PUT", "/photos", "object-lock", null, null);
             Op("GET", "/photos", "replication", null, null);
             Op("DELETE", "/photos", "CORS", null, null);
             Op("HEAD", "/photos", "acl", null, null);
             Op("DELETE", "/photos/a/b.txt", "retention", null, null);
-            Op("GET", "/photos/a/b.txt", "versionId=3HL4kqtJlcpXroDTDmJ", null, null);
-            Op("HEAD", "/photos/a/b.txt", "versionId=3HL4kqtJlcpXroDTDmJ", null, null);
-            Op("DELETE", "/photos/a/b.txt", "versionId=3HL4kqtJlcpXroDTDmJ", null, null);
+            Op("GET", "/photos/a/b.txt", "versionId=3HL4kqtJlcpXroDTDmJ", null, "GetObject");
+            Op("HEAD", "/photos/a/b.txt", "versionId=3HL4kqtJlcpXroDTDmJ", null, "HeadObject");
+            Op("DELETE", "/photos/a/b.txt", "versionId=3HL4kqtJlcpXroDTDmJ", null, "DeleteObject");
+            Op("GET", "/photos/a/b.txt", "tagging&versionId=3HL4kqtJlcpXroDTDmJ", null, "GetObjectTagging");
+            Op("PUT", "/photos/a/b.txt", "versionId=3HL4kqtJlcpXroDTDmJ", null, null);
+            Op("POST", "/photos/a/b.txt", "uploads&versionId=3HL4kqtJlcpXroDTDmJ", null, null);
             Op("GET", "/photos/a/b.txt", "versionId=null", null, "GetObject");
             Op("DELETE", "/photos/a/b.txt", "versionId=null", null, "DeleteObject");
             Op("PUT", "/photos/a/b.txt", "uploadId=u", null, null);
             Check.True(S3RequestClassifier.Classify("DELETE", "/photos", SigV4.QueryValues("cors"), null).Unsupported, "bucket cors delete is unsupported");
-            Check.True(S3RequestClassifier.Classify("GET", "/photos/a/b.txt", SigV4.QueryValues("versionId=v2"), null).Unsupported, "a version ID is unsupported");
+            Check.False(S3RequestClassifier.Classify("GET", "/photos/a/b.txt", SigV4.QueryValues("versionId=v2"), null).Unsupported, "a version ID on GetObject is supported");
+            Check.True(S3RequestClassifier.Classify("PUT", "/photos/a/b.txt", SigV4.QueryValues("versionId=v2"), null).Unsupported, "a version ID on PutObject is unsupported");
 
             // UT-13: an operation PepperX does not implement is marked unsupported (501 NotImplemented through Warden);
             // a CopyObject whose source does not parse is an operation PepperX has, refused by Warden (403).
             Check.True(S3RequestClassifier.Classify("GET", "/photos", SigV4.QueryValues("acl"), null).Unsupported, "bucket acl is unsupported");
-            Check.True(S3RequestClassifier.Classify("PUT", "/photos", SigV4.QueryValues("versioning"), null).Unsupported, "versioning is unsupported");
+            Check.False(S3RequestClassifier.Classify("PUT", "/photos", SigV4.QueryValues("versioning"), null).Unsupported, "versioning is supported");
             Check.True(S3RequestClassifier.Classify("PUT", "/photos/a/b.txt", SigV4.QueryValues("retention"), null).Unsupported, "object retention is unsupported");
             Check.True(S3RequestClassifier.Classify("PATCH", "/photos/a", SigV4.QueryValues(""), null).Unsupported, "an unknown method is unsupported");
             Check.True(S3RequestClassifier.Classify("PUT", "/", SigV4.QueryValues(""), null).Unsupported, "PUT on the service is unsupported");

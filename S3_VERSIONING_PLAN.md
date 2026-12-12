@@ -45,20 +45,20 @@ analytics, tests, docs, the CHANGELOG, and Postman, or the item's Log says why a
 | V3 | Delete paths: markers everywhere | V1, V2 | Not started |
 | V4 | Retention: noncurrent expiry and marker cleanup | V1, V2 | Not started |
 | V5 | Backups, restore, rehydrate | V1 | Not started |
-| V6 | S3: versioning configuration and version-aware object operations | V0 | Not started |
-| V7 | S3: `ListObjectVersions` | V0 | Not started |
-| V8 | S3: lifecycle configuration subset | V4 | Not started |
-| V9 | REST API and OpenAPI | V0 | Not started |
-| V10 | WebSockets and MCP | V0 | Not started |
+| V6 | S3: versioning configuration and version-aware object operations | V0 | Done (engine cases wait on V1 to V5, see Log) |
+| V7 | S3: `ListObjectVersions` | V0 | Done (versioned cases wait on V1 to V3) |
+| V8 | S3: lifecycle configuration subset | V4 | Done (settings mapping; enforcement is V4) |
+| V9 | REST API and OpenAPI | V0 | Done (versioned behavior answers 501 until V1 to V3) |
+| V10 | WebSockets and MCP | V0 | Done (versioned behavior answers 501 until V1 to V3) |
 | V11 | RESP | V3 | Not started |
-| V12 | Analytics, telemetry, Grafana | V6, V9 | Not started |
-| V13 | Warden: data plane and RBAC | V6, V9 | Not started |
+| V12 | Analytics, telemetry, Grafana | V6, V9 | Done (counters wait on engine call sites in V1 to V4, see Log) |
+| V13 | Warden: data plane and RBAC | V6, V9 | In progress (V13.1 to V13.5 done in Warden; waits on the node, see Log) |
 | V14 | Node dashboard | V9 | Done (built against the Appendix contract; live check waits on V9) |
 | V15 | Warden dashboard | V13, V14 | In progress (V15.1, V15.3 done; V15.2 open) |
 | V16 | SDKs | V9, V10, V13 | Not started |
 | V17 | Tests: suites and client scripts | all behavior items | Not started |
 | V18 | Postman | V6, V9, V13 | Not started |
-| V19 | Documentation | all behavior items | Not started |
+| V19 | Documentation | all behavior items | In progress (V19.1 to V19.3 done; V19.4 waits on the engine) |
 | V20 | README, Docker Hub pages, CHANGELOG | V19 | Not started |
 | V21 | Version 0.3.0 | V20 | Not started |
 | V22 | Build, publish, and update the local stack | V21 | Not started |
@@ -363,92 +363,154 @@ Log:
 
 ### V6. S3: versioning configuration and version-aware object operations
 
-Status: Not started · Depends on: V0
+Status: Done · Depends on: V0
 
-- [ ] V6.1 `S3Operations`: allow `?versioning` (`GET`, `PUT`) on a bucket and `versionId` on object `GET`, `HEAD`,
+- [x] V6.1 `S3Operations`: allow `?versioning` (`GET`, `PUT`) on a bucket and `versionId` on object `GET`, `HEAD`,
       `DELETE`, `?tagging` (`GET`, `PUT`, `DELETE`), and in `x-amz-copy-source`; update `IsSupported` and its docs.
-- [ ] V6.2 `GetBucketVersioning` returns the state (empty configuration when unversioned); `PutBucketVersioning`
+- [x] V6.2 `GetBucketVersioning` returns the state (empty configuration when unversioned); `PutBucketVersioning`
       accepts `Enabled` and `Suspended`, refuses a return to unversioned and `MfaDelete` (`501 NotImplemented`).
-- [ ] V6.3 `x-amz-version-id` on `PutObject`, `CopyObject` (and `x-amz-copy-source-version-id`),
+- [x] V6.3 `x-amz-version-id` on `PutObject`, `CopyObject` (and `x-amz-copy-source-version-id`),
       `CompleteMultipartUpload`, `GetObject`, `HeadObject`, `DeleteObject`, and in `DeleteObjects` results
       (`VersionId`, `DeleteMarker`, `DeleteMarkerVersionId`).
-- [ ] V6.4 `GetObject`/`HeadObject` with `versionId`, marker answers (`405`, `404` with `x-amz-delete-marker`),
+- [x] V6.4 `GetObject`/`HeadObject` with `versionId`, marker answers (`405`, `404` with `x-amz-delete-marker`),
       `NoSuchVersion`.
-- [ ] V6.5 `DeleteObject` and `DeleteObjects` with and without version IDs per the model.
-- [ ] V6.6 `CopyObject` and `UploadPartCopy` from a source version.
-- [ ] V6.7 Object tagging by version.
-- [ ] V6.8 `ListObjects`/`ListObjectsV2` exclude keys whose latest version is a marker.
+- [x] V6.5 `DeleteObject` and `DeleteObjects` with and without version IDs per the model.
+- [x] V6.6 `CopyObject` and `UploadPartCopy` from a source version.
+- [x] V6.7 Object tagging by version.
+- [x] V6.8 `ListObjects`/`ListObjectsV2` exclude keys whose latest version is a marker.
 
 Acceptance criteria: the AWS CLI's `s3api` version commands, AWSSDK.S3, and boto3 behave as against Amazon S3 for every
 case in V17's S3 suite.
 
 Log:
 
+- V6 (with V7, V8) done on branch worktree-agent-a5645fb7aeacda3c5. `S3Operations` allows `versionId` on GetObject,
+  HeadObject, DeleteObject, and the three object tagging operations (`TakesVersionId`), and in copy sources; any
+  other object operation with `versionId` stays `501`. Operation names match V13's scope map: GetBucketVersioning,
+  PutBucketVersioning, ListObjectVersions, GetBucketLifecycleConfiguration, PutBucketLifecycleConfiguration,
+  DeleteBucketLifecycle. WardenS3Suite expectations updated to the new allowlist.
+- Read-service methods added: `ObjectReadService.EnumerateVersionsAsync(containerName, query)` (wraps
+  `IExtentMethods.EnumerateVersionsAsync`) and `ObjectReadService.ReadLatestDeleteMarkerAsync(containerName, key)`
+  (the latest version when it is a marker, else null; null for an unversioned container), used for the `404` marker
+  headers. `MultipartUploadService.UploadPartCopyAsync` gained an overload with `sourceVersionId`.
+- `PutBucketVersioning` and the lifecycle operations are handled in the authenticated-request handler
+  (`S3ProtocolHandler.Versioning.cs`), since S3Server 8.1.2 has no lifecycle callbacks and its own versioning parse
+  answers `MalformedXML` where Amazon S3 answers `IllegalVersioningConfigurationException` or `501`.
+  `S3ErrorMapper` maps `InvalidVersioningTransitionException` to
+  `IllegalVersioningConfigurationException` and `NotSupportedException` to `NotImplemented`.
+- `x-amz-version-id` rule: always sent for a version other than `null`; for the `null` version only when the
+  request named `versionId=null` or a delete created a `null` marker. This keeps an unversioned bucket's replies as
+  before and avoids a container read per request. `CompleteMultipartUpload` reads metadata back for the version ID
+  (matched by extent ID) rather than changing `CompleteMultipartUploadResponse`.
+- Limitations: `PutObjectTagging`/`DeleteObjectTagging` of a noncurrent version is `501` (the write service updates
+  the current version only); the engine's `UpdateMetadataAsync` must keep the current version's `VersionId`.
+- Tests: `S3VersioningSuite` (13 cases, durable and memory), S3Protocol/S3Multipart/S3SubresourceCases updates,
+  T-EXT-59 to T-EXT-61, versioning sections in `tests/AwsCliTest.*` and `tests/MinioClientTest.*`. Before the engine
+  merge, configuration, lifecycle, unversioned `null`-version, and unversioned `ListObjectVersions` cases pass; the
+  seven cases on versioned buckets, T-EXT-59, and T-EXT-61 fail until V1 to V3 land (nothing is skipped).
+
 ### V7. S3: `ListObjectVersions`
 
-Status: Not started · Depends on: V0
+Status: Done · Depends on: V0
 
-- [ ] V7.1 `GET /{bucket}?versions` with `prefix`, `delimiter`, `key-marker`, `version-id-marker`, `max-keys` (at most
+- [x] V7.1 `GET /{bucket}?versions` with `prefix`, `delimiter`, `key-marker`, `version-id-marker`, `max-keys` (at most
       1000), `encoding-type=url`; `Version` and `DeleteMarker` elements interleaved in Amazon S3's order, `IsLatest`,
       `CommonPrefixes`, `NextKeyMarker`, `NextVersionIdMarker`.
-- [ ] V7.2 Unversioned containers list current objects as version `null` (as `S3_IMPROVEMENTS_PLAN.md` S16.5 planned).
-- [ ] V7.3 Keys S3 cannot carry are omitted as in `ListObjects`.
+- [x] V7.2 Unversioned containers list current objects as version `null` (as `S3_IMPROVEMENTS_PLAN.md` S16.5 planned).
+- [x] V7.3 Keys S3 cannot carry are omitted as in `ListObjects`.
 
 Acceptance criteria: `aws s3api list-object-versions` pages through 5,000 versions with a delimiter, matching a
 reference listing.
 
 Log:
 
+- Done with V6. Unlistable keys and common prefixes are filtered with `S3KeyRules.IsListable`; `version-id-marker`
+  without `key-marker` is `400 InvalidArgument`; `max-keys` is clamped to 1000 and `0` lists nothing. S3Server applies
+  `encoding-type=url` (it encodes a space as `+`).
+
 ### V8. S3: lifecycle configuration subset
 
-Status: Not started · Depends on: V4 · Decision: D4
+Status: Done · Depends on: V4 · Decision: D4
 
-- [ ] V8.1 `GetBucketLifecycleConfiguration` renders the container's retention settings and multipart expiry as rules;
+- [x] V8.1 `GetBucketLifecycleConfiguration` renders the container's retention settings and multipart expiry as rules;
       `NoSuchLifecycleConfiguration` when none is set.
-- [ ] V8.2 `PutBucketLifecycleConfiguration` accepts rules made only of `NoncurrentVersionExpiration`,
+- [x] V8.2 `PutBucketLifecycleConfiguration` accepts rules made only of `NoncurrentVersionExpiration`,
       `Expiration/ExpiredObjectDeleteMarker`, and `AbortIncompleteMultipartUpload`, with an empty filter (whole bucket)
       and `Status: Enabled`; maps them onto the container settings. Anything else (prefix or tag filters, transitions,
       `Expiration` by days or date) is `501 NotImplemented` naming the element.
-- [ ] V8.3 `DeleteBucketLifecycle` clears them.
-- [ ] V8.4 `S3Operations` allows `?lifecycle` (`GET`, `PUT`, `DELETE`).
+- [x] V8.3 `DeleteBucketLifecycle` clears them.
+- [x] V8.4 `S3Operations` allows `?lifecycle` (`GET`, `PUT`, `DELETE`).
 
 Acceptance criteria: a lifecycle configuration written by the AWS CLI reads back identically and changes the retention
 the REST API reports.
 
 Log:
 
+- Done with V6. PUT maps onto `ContainerService.SetRetentionAsync` and `SetMultipartExpiryAsync`; a configuration
+  replaces the previous one (what it leaves out is cleared). Rule IDs are not stored: GET renders one rule,
+  `pepperx-lifecycle`. Each action may appear in one rule only. `Status` `Disabled` and every filter other than an
+  empty one are `501` naming the element. `Content-MD5` is not required.
+
 ### V9. REST API and OpenAPI
 
-Status: Not started · Depends on: V0
+Status: Done · Depends on: V0
 
-- [ ] V9.1 `GET`/`PUT /v1.0/containers/{container}/versioning` (`{ "State": "Enabled" }`) and
+- [x] V9.1 `GET`/`PUT /v1.0/containers/{container}/versioning` (`{ "State": "Enabled" }`) and
       `GET`/`PUT /v1.0/containers/{container}/retention`; container responses include the new fields.
-- [ ] V9.2 Object routes take `versionId` (`GET`, `HEAD`, `DELETE`, metadata, tags); writes and deletes return
+- [x] V9.2 Object routes take `versionId` (`GET`, `HEAD`, `DELETE`, metadata, tags); writes and deletes return
       `x-pepperx-version-id` and, for a delete, `x-pepperx-delete-marker`.
-- [ ] V9.3 `GET /v1.0/containers/{container}/versions` and `POST .../versions/enumerate` (`EnumerationQuery` with
+- [x] V9.3 `GET /v1.0/containers/{container}/versions` and `POST .../versions/enumerate` (`EnumerationQuery` with
       `Prefix`, `Delimiter`, `KeyMarker`, `VersionIdMarker`, `MaxResults`).
-- [ ] V9.4 `POST /v1.0/containers/{container}/object/restore?key=&versionId=`: copy a noncurrent version to a new current
+- [x] V9.4 `POST /v1.0/containers/{container}/object/restore?key=&versionId=`: copy a noncurrent version to a new current
       version (the "undo" every dashboard needs), and `DELETE` of a marker by version ID to undelete.
-- [ ] V9.5 OpenAPI descriptions and parameters for every change; the command interface (`/command`) gains nothing.
+- [x] V9.5 OpenAPI descriptions and parameters for every change; the command interface (`/command`) gains nothing.
 
 Acceptance criteria: every S3 versioning capability is available over REST and documented in OpenAPI.
 
 Log:
 
+- 2026-12-11: Routes in `ContainerRoutes.cs` and `ObjectRoutes.cs`; shared shapes and parsing in
+  `src/PepperX.Server/Api/ObjectVersions.cs` (`VersionPage`, `VersionEntry`, `RetentionBody`, `VersioningStateBody`,
+  `VersionListRequest`, `RestoreVersionResult`, `VersionNotReadableException`). The page entry is a server DTO,
+  `VersionEntry`, because the Appendix names the write time `CreatedUtc` and `ObjectVersion` has `LastModifiedUtc`;
+  it also carries `KeyBase64` (non-UTF-8 keys), `Sha256`, `VersionSequence`, and `ExpiresUtc` (absent when none). A
+  null version is listed as the string `"null"`. New `ApiErrorEnum` values `InvalidVersioningTransition` (400),
+  `NoSuchVersion` (404), and `MethodNotAllowed` (405); the SDKs must add them (V16). Metadata of a marker by version
+  ID answers 200 with `IsDeleteMarker: true` and `x-pepperx-delete-marker: true`; `GET`/`HEAD` of a marker are 405.
+  `PUT .../object/metadata?versionId=` must name the current version (a noncurrent one is 501). A
+  `NotSupportedException` from a service now maps to 501 NotImplemented on REST, WebSockets, and MCP, so a versioned
+  container answers 501 until the engine lands. `ObjectReadService.EnumerateVersionsAsync` added;
+  `ObjectWriteService.RestoreVersionAsync` is a stub throwing `NotSupportedException("V1")`, to be replaced by the
+  engine (V1). `BackupCreateRequest.IncludeVersions` is accepted and passed through; `BackupService` must honor it
+  (V5). `ContainerStatistics` gained the three counters, read by both providers' `ReadAllStatisticsAsync`. Warden
+  `OperationScopeMap` has interim rows for the new routes (versioning and retention: Container Read/Update; versions
+  listing: Object Read; restore: Object Update), to be refined in V13. Tests: `VersioningProtocolSuite` (Durable and
+  Memory); the 16 cases that do not need the engine pass, the 3 `Versioned...` lifecycle cases fail until V1 to V3.
+
 ### V10. WebSockets and MCP
 
-Status: Not started · Depends on: V0
+Status: Done · Depends on: V0
 
-- [ ] V10.1 WebSocket operations: `ContainerVersioningRead`, `ContainerVersioningUpdate`, `ContainerRetentionRead`,
+- [x] V10.1 WebSocket operations: `ContainerVersioningRead`, `ContainerVersioningUpdate`, `ContainerRetentionRead`,
       `ContainerRetentionUpdate`, `ObjectVersionList`, `ObjectVersionRestore`; `VersionId` on object read, metadata,
       and delete operations.
-- [ ] V10.2 MCP tools: `pepperx_container_set_versioning`, `pepperx_container_set_retention`, `pepperx_object_versions`,
+- [x] V10.2 MCP tools: `pepperx_container_set_versioning`, `pepperx_container_set_retention`, `pepperx_object_versions`,
       `pepperx_object_restore_version`; `versionId` on `pepperx_object_read`, `pepperx_object_read_metadata`,
       `pepperx_object_delete`.
 
 Acceptance criteria: an MCP client can list a key's versions and restore one.
 
 Log:
+
+- 2026-12-11: WebSockets: the envelope gains `VersionId`; the six operations take `Body` `{ State }`, the retention
+  shape, or the listing query (`Prefix`, `Delimiter`, `KeyMarker`, `VersionIdMarker`, `MaxResults`), and answer in
+  `Result` (the existing envelope field; the Appendix's "Data"). `ObjectVersionList` with an envelope `Key` or
+  `KeyBase64` lists only that key. `ObjectDelete` now returns the `ObjectDeleteResult` (`Deleted`, `VersionId`,
+  `IsDeleteMarker`, `DeleteMarkerCreated`, `DeleteMarkerVersionId`, `PromotedVersionId`) and `ObjectRead` adds
+  `VersionId` to its result. MCP: 33 tools; `pepperx_object_delete` returns the delete result, `pepperx_backup_create`
+  takes `includeVersions`, `pepperx_container_read` documents the versioning fields. Interim Warden scope rows for
+  the operations and tools (V13 refines). Docs: "Versioning" sections in `docs/REST_API.md`,
+  `docs/WEBSOCKETS_API.md`, `docs/MCP_API.md`.
 
 ### V11. RESP
 
@@ -466,35 +528,91 @@ Log:
 
 ### V12. Analytics, telemetry, Grafana
 
-Status: Not started · Depends on: V6, V9
+Status: Done · Depends on: V6, V9
 
-- [ ] V12.1 Analytics operations: `GetBucketVersioning`, `PutBucketVersioning`, `ListObjectVersions`,
+- [x] V12.1 Analytics operations: `GetBucketVersioning`, `PutBucketVersioning`, `ListObjectVersions`,
       `GetBucketLifecycle`, `PutBucketLifecycle`, `DeleteBucketLifecycle`, and the REST, WebSocket, and MCP equivalents.
-- [ ] V12.2 Gauges per container (bounded by the existing per-container analytics): noncurrent versions, noncurrent
+- [x] V12.2 Gauges per container (bounded by the existing per-container analytics): noncurrent versions, noncurrent
       bytes, delete markers. Counters: versions created, markers created, versions permanently deleted, versions removed
       by retention.
-- [ ] V12.3 Grafana `pepperx-s3.json` and the overview dashboard: a versioning row.
-- [ ] V12.4 `sdk/fixtures/analytics/catalog.json` updated.
+- [x] V12.3 Grafana `pepperx-s3.json` and the overview dashboard: a versioning row.
+- [x] V12.4 `sdk/fixtures/analytics/catalog.json` updated.
 
 Log:
 
+- 2026-12-11: Analytics has no static operation table: S3 names come from the handler wrappers, REST from the
+  route template, WebSockets from `WsOperationEnum`, MCP from the tool name, so the new operations are recorded
+  without a catalog change. The S3 lifecycle wrappers were renamed to the names `S3Operations` and the Warden scope
+  map use, `GetBucketLifecycleConfiguration` and `PutBucketLifecycleConfiguration` (they were `GetBucketLifecycle`
+  and `PutBucketLifecycle`, which this item's text also used). S3 error codes reach the error-kind breakdown as
+  thrown (`NoSuchVersion`, `MethodNotAllowed`, `IllegalVersioningConfigurationException`); REST, WebSockets, and MCP
+  have no error-kind breakdown. Gauges: `AnalyticsGaugeEnum` gains `ContainerNoncurrentVersions` (33),
+  `ContainerNoncurrentBytes` (34), and `ContainerDeleteMarkers` (35), per container and cluster scope, read from
+  `ContainerStatistics` by `AnalyticsGaugeCollector`, with the same `MaxContainers` cap and `(other)` fold; a
+  container is sampled only while it holds noncurrent versions or markers, plus one zero reading after. Counters:
+  `PepperXTelemetry.RecordVersioning(VersioningTelemetryKindEnum kind, long count, ContainerVersioningStateEnum
+  state)` emits `pepperx.versioning.versions_created`, `.delete_markers_created`, `.versions_deleted_permanently`,
+  and `.versions_removed_by_retention`, labelled `pepperx.versioning` (`enabled`, `suspended`, `unversioned`) only.
+  No call site exists yet, because counting at the protocol layer would miss RESP and double count once the engine
+  counts. **The engine must call it** (V1 to V4): `ObjectWriteService` when a write keeps the superseded version as
+  noncurrent (`VersionCreated`, 1; a Suspended write that replaces the null version does not count);
+  `ObjectDeleteService` when a delete without a version ID leaves a marker (`DeleteMarkerCreated`, 1; a delete in an
+  Enabled container that keeps the previous current version also counts `VersionCreated`, 1), and when a delete names
+  a version ID and removes a version or marker (`VersionDeletedPermanently`, 1, also from `DeleteObjects` and bulk
+  delete, per entry); `VersionRetentionService` per sweep batch (`VersionRemovedByRetention`, the number of versions
+  and markers removed). Grafana: a Versioning row in `pepperx-s3.json` (operation rate, errors, p95 of the six S3
+  operations; the four counters, and the same by `pepperx_versioning`) and in `pepperx-overview.json` (four stats).
+  Dashboards: the error kinds and operations render as recorded (the Errors panel does not translate codes); the
+  three gauges are in both dashboards' `CONTAINER_GAUGES` and `CLUSTER_GAUGES`, and the mock data has the new S3
+  operations and error kinds. The SDKs' gauge enums (C# `AnalyticsGaugeEnum`, Python, JavaScript) do not list the
+  three gauges yet (V16). Tests: `AnalyticsProtocol` and `AnalyticsProtocolMemory` gain T-ANL-95 (operation names on
+  four protocols), T-ANL-96 (gauges, with the counters set through `AdjustVersionCountersAsync`), and T-ANL-97
+  (counters and their label through a `MeterListener`); every analytics suite passes on both targets.
+
 ### V13. Warden: data plane and RBAC
 
-Status: Not started · Depends on: V6, V9 · Decision: D3
+Status: In progress · Depends on: V6, V9 · Decision: D3
 
-- [ ] V13.1 `ResourceTypeEnum.ObjectVersion`; permission catalog, seeded roles (administrator roles get
+- [x] V13.1 `ResourceTypeEnum.ObjectVersion`; permission catalog, seeded roles (administrator roles get
       `ObjectVersion:Delete`), migrations in all four providers, effective-permission evaluation.
-- [ ] V13.2 Scope map: S3 (`DeleteObject`/`DeleteObjects` entries with a version ID: `ObjectVersion:Delete`;
+- [x] V13.2 Scope map: S3 (`DeleteObject`/`DeleteObjects` entries with a version ID: `ObjectVersion:Delete`;
       `ListObjectVersions`, versioned reads: `Object:Read`; versioning and lifecycle configuration: `Container:Read` to
       read and `Container:Update` to write), REST, WebSockets, MCP, the same mapping. A `DeleteObjects` body is
       inspected: any entry with a version ID requires `ObjectVersion:Delete`.
-- [ ] V13.3 Response rewriting for `ListVersionsResult` and lifecycle XML (bucket names), and REST version listings.
-- [ ] V13.4 Audit records name the version ID for permanent deletes.
-- [ ] V13.5 Warden management API and OpenAPI document the new resource type; the breach suite gains cross-tenant
+- [x] V13.3 Response rewriting for `ListVersionsResult` and lifecycle XML (bucket names), and REST version listings.
+- [x] V13.4 Audit records name the version ID for permanent deletes.
+- [x] V13.5 Warden management API and OpenAPI document the new resource type; the breach suite gains cross-tenant
       version reads and deletes.
 
 Acceptance criteria: a tenant user without `ObjectVersion:Delete` can overwrite and delete (leaving markers) but
 cannot permanently remove a version.
+
+Log:
+
+- 2026-12-11, commit 3ca3f2e on branch worktree-agent-ac05c052c570bf87a (Warden only; no node code touched).
+  `ObjectVersion` appended to `ResourceTypeEnum` and `ObjectVersionDeleted` to `AuditEventTypeEnum`. Built-in roles
+  are seeded in code and refreshed in place at startup, and resource types are stored as strings, so no migration was
+  needed in any provider. `ContainerAdmin` gains `ObjectVersion` and `TenantAdmin` has it through `All`; no other
+  built-in role has it. A grant on `Object` does not imply `ObjectVersion`. Scope-map rows were added for REST, WebSockets, MCP, and S3 as
+  in the Appendix. `OperationScopeMap.WithVersionId` turns a delete with a version ID (any spelling, any value,
+  including `null`) into `ObjectVersionDelete` (`ObjectVersion:Delete`). S3 `DeleteObjects` bodies are buffered up to
+  `dataPlane.s3Protocol.deleteObjectsBodyLimitBytes` (4 MiB, 64 KiB to 64 MiB), aws-chunked bodies are decoded, and
+  the body is forwarded unchanged. A body that is unreadable or too large counts as naming a version. When the body is
+  over budget the request gets a 503 `SlowDown`. `ListVersionsResult` `<Name>` is rewritten. Lifecycle XML carries no
+  bucket names, and REST version pages carry no container names, so they need no rewriting. Denials carry the version
+  IDs in `statusDescription`. Accepted permanent deletes are audited as `ObjectVersionDeleted`: at response time for
+  REST, S3, and WebSockets, and at forward time for MCP. The dashboard knows the new type and event. The tests are the
+  new `WardenVersioning` suite and the new breach rows, and they pass on all four providers. Still to do once V6 to
+  V10 land:
+  (1) remove the `_AwaitingNode` entries from `WardenCoverageSuite`, which keep the rows written ahead of the node
+  from being reported as stale;
+  (2) the S3 operation names in `S3Operations` must match the map (`ListObjectVersions`, `GetBucketVersioning`,
+  `PutBucketVersioning`, `Get/PutBucketLifecycleConfiguration`, `DeleteBucketLifecycle`), and `WardenS3Suite`'s
+  `versionId` expectations will change;
+  (3) the WebSocket `VersionId` envelope field and the MCP `versionId` argument must be what V10 ships;
+  (4) add a breach row for S3 `ListObjectVersions` on a foreign bucket, which was left out because today's node
+  answers 501;
+  (5) run the acceptance check end to end against a versioned container.
 
 Log:
 
@@ -598,18 +716,42 @@ Log:
 
 ### V19. Documentation
 
-Status: Not started · Depends on: all behavior items
+Status: In progress · Depends on: all behavior items
 
-- [ ] V19.1 New `docs/VERSIONING.md`: concepts, states, the model, every protocol, retention, capacity, backups, Memory
+- [x] V19.1 New `docs/VERSIONING.md`: concepts, states, the model, every protocol, retention, capacity, backups, Memory
       mode, Warden permissions, examples on each protocol.
-- [ ] V19.2 `docs/S3_API.md` (supported operations, versioning section, lifecycle subset, errors, What is not
+- [x] V19.2 `docs/S3_API.md` (supported operations, versioning section, lifecycle subset, errors, What is not
       implemented, Through Warden), `REST_API.md`, `WEBSOCKETS_API.md`, `MCP_API.md`, `RESP_API.md`, `DATA_TYPES.md`
       (D1), `BACKUPS.md`, `MEMORY_MODE.md`, `OPERATIONS.md`, `ANALYTICS.md`, `WARDEN.md`, `WARDEN_REST_API.md`,
       `docs/README.md` index, `sdk/README.md`.
-- [ ] V19.3 `S3_IMPROVEMENTS_PLAN.md`: S16's versioning tasks point here; versioning leaves its Deferred table.
+- [x] V19.3 `S3_IMPROVEMENTS_PLAN.md`: S16's versioning tasks point here; versioning leaves its Deferred table.
 - [ ] V19.4 Human-voice review; every example run as written.
 
 Log:
+
+- 2026-12-11: V19.1 to V19.3, documentation only. New `docs/VERSIONING.md` (why, states and transitions, version
+  IDs, the model with a worked example, every delete path, D1, reads without a version ID, S3 with AWS CLI examples,
+  REST with curl, WebSockets, MCP, RESP, retention with both views and the sweep, capacity and Memory-mode eviction,
+  backups and rehydrate, Warden permissions, dashboards, limits). "Versioned containers" sections added to
+  `RESP_API.md`, `DATA_TYPES.md`, `BACKUPS.md` (also `IncludeVersions` in the field and WebSocket/MCP tables, the
+  `Noncurrent` and `DeleteMarker` extent states), and `MEMORY_MODE.md`; `OPERATIONS.md` (the retention sweep setting,
+  already in the environment table, now explained under Backups, plus an alert bullet); `docs/README.md` index;
+  `sdk/README.md` one paragraph (the SDK READMEs are V16); links to `VERSIONING.md` from the versioning sections of
+  `S3_API.md`, `REST_API.md`, `WEBSOCKETS_API.md`, `MCP_API.md`, and `WARDEN.md`. `WARDEN_REST_API.md` already
+  lists `ObjectVersion` (V13). `ANALYTICS.md` is left to V12, which has not defined the versioning operations and
+  gauges yet. `S3_IMPROVEMENTS_PLAN.md`: S16.4, S16.5, and the versioning part of S16.6 struck through as superseded,
+  versioning removed from the Deferred table and its gap row, both pointing here. Statements written from the Model
+  and D1 to D9 that the engine (V1 to V5, V11) must make true, to check in V19.4: a write in a suspended container
+  replacing the `null` version; markers from every delete path including expiry, `RENAME`/`RENAMENX`/`MOVE`, and
+  batched `FLUSHDB`/`FLUSHALL`; `COPY` and `RENAME` keeping the destination's previous string as noncurrent;
+  in-place string commands (`APPEND`, `SETRANGE`, `SETBIT`, `INCR` family) creating a version each; keyspace
+  notifications `del`/`set`/none (V3.4); a delete marker reaching WebSocket subscribers as `Deleted`; ordering by
+  `VersionSequence`; retention semantics (days from `NoncurrentSinceUtc`, `NewerNoncurrentVersions` alone removes
+  nothing, lone-marker cleanup, leader-elected sweep, debug line per pass, retained when a backup references the
+  version); Memory-mode accounting of versions and markers and eviction of noncurrent versions first under every
+  policy but `noeviction` (including `volatile-*`); backups with `IncludeVersions`, restore as new versions, chain
+  recreation into an empty container with original version IDs, versioning state and retention in the backup,
+  `rehydrate --mode Rebuild` rebuilding noncurrent versions but not markers.
 
 ### V20. README, Docker Hub pages, CHANGELOG
 

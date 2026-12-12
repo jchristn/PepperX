@@ -23,6 +23,12 @@ namespace PepperX.Core.Requests
         /// </summary>
         public int? RetentionDays { get; set; } = null;
 
+        /// <summary>
+        /// True to keep every version and delete marker of a versioned container, not only its current objects
+        /// (S3_VERSIONING_PLAN.md V5). Default false. Ignored for an unversioned container.
+        /// </summary>
+        public bool IncludeVersions { get; set; } = false;
+
         #endregion
 
         #region Constructors-and-Factories

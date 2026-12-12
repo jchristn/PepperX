@@ -385,6 +385,7 @@
       "audit": "監査",
       "container": "コンテナー",
       "object": "オブジェクト",
+      "objectVersion": "オブジェクトのバージョン",
       "searchIndex": "検索インデックス",
       "channel": "チャネル",
       "backup": "バックアップ",
@@ -499,7 +500,8 @@
       "accountDeleted": "アカウント削除",
       "tenantNuked": "テナント完全削除",
       "tenantNukeIncomplete": "テナント完全削除が未完了",
-      "userNuked": "ユーザー完全削除"
+      "userNuked": "ユーザー完全削除",
+      "objectVersionDeleted": "オブジェクトのバージョンを完全に削除"
     }
   },
   "pages": {

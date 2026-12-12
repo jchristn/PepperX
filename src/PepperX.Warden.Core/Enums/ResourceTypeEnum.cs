@@ -108,6 +108,13 @@ namespace PepperX.Warden.Core.Enums
         /// <summary>
         /// Warden settings.
         /// </summary>
-        Settings
+        Settings,
+
+        /// <summary>
+        /// Individual versions and delete markers of objects in a versioned container. <c>Delete</c> on this type is the
+        /// permanent deletion of a version (D3 in <c>S3_VERSIONING_PLAN.md</c>); reading and listing versions need
+        /// <c>Object:Read</c>, and an ordinary delete (which leaves a delete marker) needs <c>Object:Delete</c>.
+        /// </summary>
+        ObjectVersion
     }
 }

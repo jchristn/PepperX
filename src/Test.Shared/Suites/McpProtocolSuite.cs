@@ -32,7 +32,8 @@ namespace Test.Shared.Suites
             "pepperx_object_set_expiry", "pepperx_object_enumerate", "pepperx_search", "pepperx_stats", "pepperx_nodes",
             "pepperx_command", "pepperx_transaction",
             "pepperx_backup_create", "pepperx_backup_list", "pepperx_backup_read", "pepperx_backup_delete", "pepperx_backup_restore",
-            "pepperx_memory_stats", "pepperx_memory_top_keys", "pepperx_memory_update", "pepperx_analytics"
+            "pepperx_memory_stats", "pepperx_memory_top_keys", "pepperx_memory_update", "pepperx_analytics",
+            "pepperx_container_set_versioning", "pepperx_container_set_retention", "pepperx_object_versions", "pepperx_object_restore_version"
         };
 
         // Published by Voltaic 1.x on every MCP server; Voltaic 2.x publishes none of them by default.

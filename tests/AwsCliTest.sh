@@ -190,4 +190,67 @@ px_eq "Bucket is empty" "None" "$OUT"
 aws_ s3api delete-bucket --bucket "$BUCKET" >/dev/null 2>&1
 px_ok "DeleteBucket" $?
 
+# --- versioning and the lifecycle subset ---------------------------------------
+VBUCKET="awsver$(px_rand)"
+aws_ s3api create-bucket --bucket "$VBUCKET" >/dev/null 2>&1
+px_ok "CreateBucket (versioning)" $?
+OUT="$(awst s3api get-bucket-versioning --bucket "$VBUCKET" --query Status 2>&1)"
+px_eq "GetBucketVersioning before enabling has no status" "None" "$OUT"
+aws_ s3api put-bucket-versioning --bucket "$VBUCKET" --versioning-configuration Status=Enabled >/dev/null 2>&1
+px_ok "PutBucketVersioning (Enabled)" $?
+OUT="$(awst s3api get-bucket-versioning --bucket "$VBUCKET" --query Status 2>&1)"
+px_eq "GetBucketVersioning is Enabled" "Enabled" "$OUT"
+
+printf 'version one\n' > "$PX_WORK/v1.txt"
+printf 'version two\n' > "$PX_WORK/v2.txt"
+V1="$(awst s3api put-object --bucket "$VBUCKET" --key doc.txt --body v1.txt --query VersionId 2>/dev/null)"
+V2="$(awst s3api put-object --bucket "$VBUCKET" --key doc.txt --body v2.txt --query VersionId 2>/dev/null)"
+if [ -n "$V1" ] && [ "$V1" != "None" ] && [ "$V1" != "null" ] && [ "$V1" != "$V2" ]; then
+  px_pass "PutObject twice makes two versions"
+else
+  px_fail "PutObject twice makes two versions" "got '$V1' and '$V2'"
+fi
+OUT="$(awst s3api list-object-versions --bucket "$VBUCKET" --query "join(' ', Versions[].VersionId)" 2>&1)"
+px_eq "ListObjectVersions lists both, newest first" "$V2 $V1" "$OUT"
+
+rm -f "$PX_WORK/v1.out"
+aws_ s3api get-object --bucket "$VBUCKET" --key doc.txt --version-id "$V1" v1.out >/dev/null 2>&1
+px_ok "GetObject --version-id" $?
+cmp -s "$PX_WORK/v1.txt" "$PX_WORK/v1.out"; px_ok "GetObject --version-id returns the first version" $?
+
+MARKER="$(awst s3api delete-object --bucket "$VBUCKET" --key doc.txt --query VersionId 2>/dev/null)"
+OUT="$(awst s3api list-object-versions --bucket "$VBUCKET" --query "DeleteMarkers[0].VersionId" 2>&1)"
+px_eq "DeleteObject leaves a delete marker" "$MARKER" "$OUT"
+aws_ s3api head-object --bucket "$VBUCKET" --key doc.txt >/dev/null 2>&1
+if [ $? -ne 0 ]; then px_pass "HeadObject of a deleted key fails"; else px_fail "HeadObject of a deleted key fails" "the object is still there"; fi
+OUT="$(awst s3api list-objects-v2 --bucket "$VBUCKET" --query "Contents[].Key" 2>&1)"
+px_eq "ListObjectsV2 leaves the deleted key out" "None" "$OUT"
+
+aws_ s3api delete-object --bucket "$VBUCKET" --key doc.txt --version-id "$MARKER" >/dev/null 2>&1
+px_ok "Undelete (delete the marker by its version ID)" $?
+OUT="$(px_run AWS --endpoint-url "$EP" --no-cli-pager s3 cp "s3://$VBUCKET/doc.txt" - 2>&1)"
+px_eq "The undeleted key is the second version" "version two" "$OUT"
+aws_ s3api delete-object --bucket "$VBUCKET" --key doc.txt --version-id "$V2" >/dev/null 2>&1
+px_ok "Permanent delete of a version" $?
+OUT="$(px_run AWS --endpoint-url "$EP" --no-cli-pager s3 cp "s3://$VBUCKET/doc.txt" - 2>&1)"
+px_eq "The first version is current again" "version one" "$OUT"
+
+LIFECYCLE='{"Rules":[{"ID":"retention","Filter":{},"Status":"Enabled","NoncurrentVersionExpiration":{"NoncurrentDays":30,"NewerNoncurrentVersions":3},"Expiration":{"ExpiredObjectDeleteMarker":true},"AbortIncompleteMultipartUpload":{"DaysAfterInitiation":7}}]}'
+aws_ s3api put-bucket-lifecycle-configuration --bucket "$VBUCKET" --lifecycle-configuration "$LIFECYCLE" >/dev/null 2>&1
+px_ok "PutBucketLifecycleConfiguration" $?
+OUT="$(awst s3api get-bucket-lifecycle-configuration --bucket "$VBUCKET" --query "Rules[0].[NoncurrentVersionExpiration.NoncurrentDays,NoncurrentVersionExpiration.NewerNoncurrentVersions,Expiration.ExpiredObjectDeleteMarker,AbortIncompleteMultipartUpload.DaysAfterInitiation]" 2>&1 | tr -s '\t\n' '  ' | sed 's/ $//')"
+px_eq "GetBucketLifecycleConfiguration" "30 3 True 7" "$OUT"
+aws_ s3api delete-bucket-lifecycle --bucket "$VBUCKET" >/dev/null 2>&1
+px_ok "DeleteBucketLifecycle" $?
+OUT="$(aws_ s3api get-bucket-lifecycle-configuration --bucket "$VBUCKET" 2>&1)"
+px_has "GetBucketLifecycleConfiguration after delete" "NoSuchLifecycleConfiguration" "$OUT"
+
+# A versioned bucket is empty only when every version and marker is gone.
+for VID in $(awst s3api list-object-versions --bucket "$VBUCKET" --query "[Versions[].VersionId, DeleteMarkers[].VersionId][]" 2>/dev/null); do
+  [ "$VID" = "None" ] && continue
+  aws_ s3api delete-object --bucket "$VBUCKET" --key doc.txt --version-id "$VID" >/dev/null 2>&1
+done
+aws_ s3api delete-bucket --bucket "$VBUCKET" >/dev/null 2>&1
+px_ok "DeleteBucket (versioning)" $?
+
 px_summary

@@ -138,7 +138,8 @@ Every gap from the 2026-12-11 evaluation maps to an item, or to [Deferred](#defe
 | `ListBuckets` capped at 1000, no paging | S04 (L2) |
 | `GetObject?partNumber` not honored, no `x-amz-mp-parts-count` | S14 |
 | SSE, SSE-C, ACL, storage class, object lock headers silently ignored | S15, S16 |
-| `GetBucketAcl`, `GetObjectAcl`, `GetBucketVersioning`, `ListObjectVersions` fail on `501` | S16 |
+| `GetBucketAcl`, `GetObjectAcl` fail on `501` | S16 |
+| `GetBucketVersioning`, `ListObjectVersions` fail on `501`; no versioning | [`S3_VERSIONING_PLAN.md`](S3_VERSIONING_PLAN.md) |
 | Path-style only | S17 |
 | Presigned URLs refused on a node with `AllowAnonymous=false` | S18 |
 | Chunk signatures not verified (node and Warden) | S19 |
@@ -146,7 +147,7 @@ Every gap from the 2026-12-11 evaluation maps to an item, or to [Deferred](#defe
 | SigV2 accepted by a node, refused by Warden | S18 (documented, not changed; D7) |
 | `x-amz-expected-bucket-owner` ignored | S15 |
 | Postman S3 folder says signatures are "accepted rather than verified", which is false with `AllowAnonymous=false` | S29 |
-| Versioning, lifecycle, policies, real ACLs, replication, SSE, object lock, Select, website, per-bucket CORS, SigV4a, native TLS | [Deferred](#deferred-and-out-of-scope) |
+| Lifecycle (beyond the version retention subset in [`S3_VERSIONING_PLAN.md`](S3_VERSIONING_PLAN.md)), policies, real ACLs, replication, SSE, object lock, Select, website, per-bucket CORS, SigV4a, native TLS | [Deferred](#deferred-and-out-of-scope) |
 
 ## Decisions
 
@@ -645,13 +646,18 @@ Status: Not started · Depends on: S01, L4 · Decision: D1
       owner-only policy) succeed with no effect; anything else is `400 AccessControlListNotSupported`.
 - [ ] S16.3 `GetBucketOwnershipControls` returns `BucketOwnerEnforced`; `PutBucketOwnershipControls` with
       `BucketOwnerEnforced` succeeds, anything else `400 InvalidRequest`.
-- [ ] S16.4 `GetBucketVersioning` returns an empty `VersioningConfiguration`; `PutBucketVersioning` with `Enabled` or
-      `Suspended` stays `501 NotImplemented`.
-- [ ] S16.5 `ListObjectVersions` lists current objects as `Version` entries with `VersionId` `null` and `IsLatest`
+- [ ] ~~S16.4 `GetBucketVersioning` returns an empty `VersioningConfiguration`; `PutBucketVersioning` with `Enabled` or
+      `Suspended` stays `501 NotImplemented`.~~ Superseded by [`S3_VERSIONING_PLAN.md`](S3_VERSIONING_PLAN.md) (V6):
+      PepperX implements versioning, so `PutBucketVersioning` accepts `Enabled` and `Suspended`. A never-versioned
+      bucket still answers `GetBucketVersioning` with an empty configuration.
+- [ ] ~~S16.5 `ListObjectVersions` lists current objects as `Version` entries with `VersionId` `null` and `IsLatest`
       `true`, with `prefix`, `delimiter` and `CommonPrefixes`, `key-marker`, `max-keys`, `encoding-type`, built on the
-      existing listing code so ordering and the keys-S3-cannot-carry rule match `ListObjects`.
+      existing listing code so ordering and the keys-S3-cannot-carry rule match `ListObjects`.~~ Superseded by
+      [`S3_VERSIONING_PLAN.md`](S3_VERSIONING_PLAN.md) (V7), which lists every version and delete marker and lists an
+      unversioned bucket's objects as version `null`, as planned here.
 - [ ] S16.6 `S3Operations`: allow `?acl` (`GET`, `PUT` on bucket and object), `?ownershipControls` (`GET`, `PUT`),
-      `?versioning` (`GET` only), `?versions` (`GET`); update `IsSupported` and its documentation.
+      ~~`?versioning` (`GET` only), `?versions` (`GET`)~~ (done by `S3_VERSIONING_PLAN.md` V6 and V7); update
+      `IsSupported` and its documentation.
 - [ ] S16.7 Warden: scope map (`GetBucketAcl`, `GetBucketOwnershipControls`, `GetBucketVersioning`: `Container:Read`;
       `PutBucketAcl`, `PutBucketOwnershipControls`: `Container:Update`; `GetObjectAcl`, `ListObjectVersions`:
       `Object:Read`; `PutObjectAcl`: `Object:Update`), bucket-name rewriting in `ListVersionsResult`, owner rewriting
@@ -973,10 +979,11 @@ Log:
 Not in this plan, with the reason. Each still answers `501 NotImplemented` (or, for configuration probes, the D1
 answer).
 
+Versioning was listed here until it became a plan of its own: see [`S3_VERSIONING_PLAN.md`](S3_VERSIONING_PLAN.md).
+
 | Feature | Why not now |
 |---|---|
-| Versioning (real versions, `PutBucketVersioning` `Enabled`) | PepperX keeps one addressable extent per key; versions would change the storage model, the janitor, backups, and every protocol. A product decision of its own. |
-| Lifecycle rules | Per-object expiry and per-container default TTL cover the common case (`docs/S3_API.md` Object expiry). Transition rules have nothing to transition to. |
+| Lifecycle rules (other than the version retention and multipart subset of [`S3_VERSIONING_PLAN.md`](S3_VERSIONING_PLAN.md) D4) | Per-object expiry and per-container default TTL cover the common case (`docs/S3_API.md` Object expiry). Transition rules have nothing to transition to. |
 | Bucket policies, real ACLs, Public Access Block | Authorization belongs to Warden's RBAC. A node has no principals to grant to. |
 | Encryption at rest (SSE-S3, SSE-KMS, SSE-C) | Encrypt the volume. S15 refuses the headers rather than pretend (Q3 covers an operator attestation for `AES256`). |
 | Object lock, retention, legal hold | No compliance mode; S15 refuses the headers. |

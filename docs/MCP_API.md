@@ -6,7 +6,7 @@ data-type commands, as tool calls without anyone writing an integration. Built o
 
 This document describes PepperX 0.2.0, which is alpha software.
 
-Two transports, both serving the same 29 tools:
+Two transports, both serving the same 33 tools:
 
 | Transport | Default | Endpoint |
 |---|---|---|
@@ -23,6 +23,7 @@ Two transports, both serving the same 29 tools:
 - [Structured values](#structured-values)
 - [Commands and transactions](#commands-and-transactions)
 - [Backups](#backups)
+- [Versioning](#versioning)
 - [Memory mode](#memory-mode)
 - [Analytics](#analytics)
 - [Arguments and results](#arguments-and-results)
@@ -218,11 +219,13 @@ The smoke test in [`docker/smoke/smoke.py`](../docker/smoke/smoke.py) shows the 
 | Tool | Required | Notes |
 |---|---|---|
 | `pepperx_container_create` | `name` | Optional `tags`, `defaultTtlSeconds`. Returns the container |
-| `pepperx_container_read` | `container` | Returns the container; a missing one is a tool error (`Container not found.`) |
+| `pepperx_container_read` | `container` | Returns the container, including `VersioningState`, the retention settings, and the version counters; a missing one is a tool error (`Container not found.`) |
 | `pepperx_container_list` | | Optional `prefix` (container name), `names` (up to 1000 exact container names; only the existing ones come back, and more than 1000 is a tool error), `maxResults` (default 100), `continuationToken`. Returns one page of containers |
 | `pepperx_container_enumerate` | | Same as list. Filters containers by name only; label and tag filters are refused |
 | `pepperx_container_update_tags` | `container`, `tags` | Replaces the whole tag map |
 | `pepperx_container_set_default_ttl` | `container` | `defaultTtlSeconds`; omit or `null` to clear. Applies to later writes that give no expiry, structured values included |
+| `pepperx_container_set_versioning` | `container`, `state` | `state` is `Enabled` or `Suspended`. Returns `{ "State": ... }`. See [Versioning](#versioning) |
+| `pepperx_container_set_retention` | `container` | `noncurrentVersionExpirationDays` (1 to 36500 or `null`), `newerNoncurrentVersions` (1 to 100 or `null`), `expiredObjectDeleteMarkerCleanup`. Replaces all three; returns the stored values |
 | `pepperx_container_delete` | `container` | `force: true` deletes its objects too; without it a container that holds objects fails with `NotEmpty`. Returns `{ "Deleted": true }` |
 
 ### Objects
@@ -230,12 +233,14 @@ The smoke test in [`docker/smoke/smoke.py`](../docker/smoke/smoke.py) shows the 
 | Tool | Required | Notes |
 |---|---|---|
 | `pepperx_object_write` | `container`; `key` or `keyBase64` | A string from `dataBase64` and `contentType`, or a structured value from `value` (with optional `valueType`); plus `labels`, `tags`, `object`, `noOverwrite`, and at most one of `ttlSeconds`, `expiresUtc`, `noExpiry` |
-| `pepperx_object_read` | `container`; `key` or `keyBase64` | A string returns its bytes as `DataBase64`; a structured value returns its envelope in `Value`. `offset` and `count` page a structured value |
-| `pepperx_object_read_metadata` | `container`; `key` or `keyBase64` | Metadata only, no payload. Includes `ValueType` and `Version` |
+| `pepperx_object_read` | `container`; `key` or `keyBase64` | A string returns its bytes as `DataBase64`; a structured value returns its envelope in `Value`. `offset` and `count` page a structured value. `versionId` reads one version |
+| `pepperx_object_read_metadata` | `container`; `key` or `keyBase64` | Metadata only, no payload. Includes `ValueType`, `Version`, `VersionId`, `IsLatest`, and `IsDeleteMarker`. `versionId` describes one version |
 | `pepperx_object_update_metadata` | `container`; `key` or `keyBase64` | `labels`, `tags`, `object` |
 | `pepperx_object_exists` | `container`; `key` or `keyBase64` | Returns `{ "Exists": true }` or `false` |
-| `pepperx_object_delete` | `container`; `key` or `keyBase64` | Returns `{ "Deleted": true }`; a missing object is a tool error |
+| `pepperx_object_delete` | `container`; `key` or `keyBase64` | Returns `{ Deleted, VersionId, IsDeleteMarker, DeleteMarkerCreated, DeleteMarkerVersionId, PromotedVersionId }`; a missing object is a tool error. In a versioned container it leaves a delete marker; `versionId` removes one version permanently |
 | `pepperx_object_set_expiry` | `container`; `key` or `keyBase64` | `ttlSeconds` or `expiresUtc` to set (zero, negative, or past expires now), neither to clear; `condition`: `Always`, `IfNoExpiry`, `IfHasExpiry`, `IfGreater`, `IfLess` |
+| `pepperx_object_versions` | `container` | One page of versions and delete markers: `key` or `keyBase64` (only that key), or `prefix` and `delimiter`; `keyMarker`, `versionIdMarker`, `maxResults` (1 to 1000) |
+| `pepperx_object_restore_version` | `container`, `versionId`; `key` or `keyBase64` | Copies the version to a new current version. Returns `{ Key, SourceVersionId, VersionId }` |
 | `pepperx_object_enumerate` | `container` | `prefix`, `labelsFilter`, `tagsFilter`, `maxResults`, `continuationToken`. One page of object metadata |
 
 Every object tool that takes `key` also takes `keyBase64`, the key bytes in base64 (standard or URL-safe
@@ -265,7 +270,7 @@ it with a tool error (`The empty key is reachable only over RESP and the command
 
 | Tool | Required | Notes |
 |---|---|---|
-| `pepperx_backup_create` | | `name`, `container` (omit for the whole node), `retentionDays`. Waits for the backup to complete |
+| `pepperx_backup_create` | | `name`, `container` (omit for the whole node), `retentionDays`, `includeVersions` (keep every version and delete marker). Waits for the backup to complete |
 | `pepperx_backup_list` | | `container`, `containers` (an array of at most 1000 names: only backups of those containers; more is a tool error), `maxResults` (1 to 1000, default 100), `continuationToken`. Newest first |
 | `pepperx_backup_read` | `backupId` | State and progress |
 | `pepperx_backup_delete` | `backupId` | Extents only this backup kept are reclaimed |
@@ -289,7 +294,7 @@ Objects carry `ExpiresUtc` in write results and metadata when they have an expir
 object is reported as not found by every tool at once, as on the other protocols. See
 [`REST_API.md`](REST_API.md#expiry) for the full expiry semantics.
 
-`tools/list` returns exactly these 29 tools. `ping` is an MCP protocol method, not a tool, and answers
+`tools/list` returns exactly these 33 tools. `ping` is an MCP protocol method, not a tool, and answers
 with an empty result (`{}`) on the handshake-era revisions; `2026-07-28` removed `ping`, so a stateless
 `ping` gets `-32601`. Tools are invoked only through `tools/call`; sending a tool name as the
 JSON-RPC method returns `-32601`.
@@ -441,6 +446,35 @@ A Memory-mode node refuses every backup tool with a `NotSupportedInMode` error.
 
 ---
 
+## Versioning
+
+The versioning tools are the MCP form of the REST [versioning](REST_API.md#versioning) routes. A
+container is `Unversioned` (the default; every object is version `null`), `Enabled` (an overwrite keeps
+the previous version and a delete leaves a delete marker), or `Suspended`. Once versioned it cannot
+return to `Unversioned`; `pepperx_container_set_versioning` accepts only `Enabled` and `Suspended`.
+The model is described in [`VERSIONING.md`](VERSIONING.md).
+
+| Task | Call |
+|---|---|
+| Turn versioning on | `pepperx_container_set_versioning` `{ "container": "docs", "state": "Enabled" }` |
+| See a key's history | `pepperx_object_versions` `{ "container": "docs", "key": "report.txt" }` |
+| Read an old version | `pepperx_object_read` `{ "container": "docs", "key": "report.txt", "versionId": "0mj2..." }` |
+| Undo an overwrite or a delete | `pepperx_object_restore_version` `{ "container": "docs", "key": "report.txt", "versionId": "0mj2..." }` |
+| Remove one version for good | `pepperx_object_delete` with `versionId` |
+| Keep 30 days of history | `pepperx_container_set_retention` `{ "container": "docs", "noncurrentVersionExpirationDays": 30 }` |
+
+`pepperx_object_versions` returns `Prefix`, `Delimiter`, `KeyMarker`, `VersionIdMarker`,
+`NextKeyMarker`, `NextVersionIdMarker`, `MaxResults`, `IsTruncated`, `CommonPrefixes`, and `Versions`,
+newest first within a key; each version has `Key`, `VersionId`, `IsLatest`, `IsDeleteMarker`,
+`SizeBytes`, `Etag`, `ContentType`, `ValueType`, `CreatedUtc`, and `NoncurrentSinceUtc`. For the next
+page pass `NextKeyMarker` and `NextVersionIdMarker` as `keyMarker` and `versionIdMarker`.
+
+`versionId` is a version ID from a listing or a write result, or `"null"` for the null version. An
+unknown one is a `NoSuchVersion` error; a delete marker's version ID on `pepperx_object_read` or
+`pepperx_object_restore_version` is a `MethodNotAllowed` error, as it has no content.
+
+---
+
 ## Memory mode
 
 `pepperx_memory_stats` returns the memory report of a Memory-mode node: `MaxMemoryBytes`,
@@ -583,6 +617,9 @@ When the failure carries a PepperX error code, the text starts with it, as `<Err
 | `InvalidValueEnvelope` | A structured write's envelope is malformed; the message names the problem and its JSON path |
 | `InsufficientStorage` | Memory mode: the write would exceed the memory limit and nothing can be evicted |
 | `NotSupportedInMode` | A backup tool on a Memory-mode node, or `pepperx_memory_update` on a Durable node |
+| `InvalidVersioningTransition` | A versioned container was asked to return to `Unversioned` |
+| `NoSuchVersion` | The key has no version with the `versionId` given |
+| `MethodNotAllowed` | `versionId` names a delete marker, which has no content |
 
 An envelope larger than `Storage.MaxStructuredWriteBytes` fails with `TooLarge`. The empty key on an
 object tool, `key` and `keyBase64` naming different keys, and invalid `keyBase64` are tool errors with the

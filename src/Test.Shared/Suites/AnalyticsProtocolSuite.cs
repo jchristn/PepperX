@@ -597,8 +597,125 @@ namespace Test.Shared.Suites
                 }
             }));
 
+            cases.Add(Case("T-ANL-95", "Versioning operations are named on S3, REST, WebSockets, and MCP", durable, async ct =>
+            {
+                await using (RestTestServer server = await AnalyticsTestApi.StartAsync(null, ct))
+                {
+                    string c = AnalyticsTestApi.NewName("verops");
+                    await AnalyticsTestApi.CreateContainerAsync(server, c, ct);
+                    using (HttpClient s3 = S3Client(server))
+                    {
+                        await SendS3Async(s3, HttpMethod.Get, "/" + c + "?versioning", null, ct);
+                        await SendS3Async(s3, HttpMethod.Get, "/" + c + "?versions", null, ct);
+                        byte[] lifecycle = Encoding.UTF8.GetBytes(
+                            "<LifecycleConfiguration><Rule><ID>r</ID><Filter/><Status>Enabled</Status>"
+                            + "<NoncurrentVersionExpiration><NoncurrentDays>30</NoncurrentDays></NoncurrentVersionExpiration>"
+                            + "</Rule></LifecycleConfiguration>");
+                        await SendS3Async(s3, HttpMethod.Put, "/" + c + "?lifecycle", lifecycle, ct);
+                        await SendS3Async(s3, HttpMethod.Get, "/" + c + "?lifecycle", null, ct);
+                        await SendS3Async(s3, HttpMethod.Delete, "/" + c + "?lifecycle", null, ct);
+                    }
+                    foreach (string op in new string[] { "GetBucketVersioning", "ListObjectVersions", "PutBucketLifecycleConfiguration", "GetBucketLifecycleConfiguration", "DeleteBucketLifecycle" })
+                    {
+                        Check.Equal(1L, (await OperationRowAsync(server, "S3", op, ct)).GetProperty("Count").GetInt64(), "S3 " + op);
+                    }
+
+                    await AnalyticsTestApi.GetJsonAsync(server, "/v1.0/containers/" + c + "/versioning", 200, ct);
+                    await AnalyticsTestApi.GetJsonAsync(server, "/v1.0/containers/" + c + "/retention", 200, ct);
+                    await AnalyticsTestApi.GetJsonAsync(server, "/v1.0/containers/" + c + "/versions", 200, ct);
+                    await AnalyticsTestApi.SendAsync(server, HttpMethod.Post, "/v1.0/containers/" + c + "/versions/enumerate", Encoding.UTF8.GetBytes("{}"), ct);
+                    foreach (string op in new string[]
+                    {
+                        "GET /v1.0/containers/{container}/versioning", "GET /v1.0/containers/{container}/retention",
+                        "GET /v1.0/containers/{container}/versions", "POST /v1.0/containers/{container}/versions/enumerate"
+                    })
+                    {
+                        Check.Equal(1L, (await OperationRowAsync(server, "Rest", op, ct)).GetProperty("Count").GetInt64(), "REST " + op);
+                    }
+
+                    using (ClientWebSocket ws = await AnalyticsTestApi.WebsocketAsync(server, ct))
+                    {
+                        await AnalyticsTestApi.WsCallAsync(ws, "{\"RequestId\":\"v1\",\"Operation\":\"ContainerVersioningRead\",\"Container\":\"" + c + "\"}", ct);
+                        await AnalyticsTestApi.WsCallAsync(ws, "{\"RequestId\":\"v2\",\"Operation\":\"ObjectVersionList\",\"Container\":\"" + c + "\"}", ct);
+                        await ws.CloseAsync(WebSocketCloseStatus.NormalClosure, "done", ct);
+                    }
+                    Check.Equal(1L, (await OperationRowAsync(server, "Websocket", "ContainerVersioningRead", ct)).GetProperty("Count").GetInt64(), "WS ContainerVersioningRead");
+                    Check.Equal(1L, (await OperationRowAsync(server, "Websocket", "ObjectVersionList", ct)).GetProperty("Count").GetInt64(), "WS ObjectVersionList");
+
+                    AnalyticsTestApi.McpResult(await AnalyticsTestApi.McpHttpAsync(server, "pepperx_object_versions", "{\"container\":\"" + c + "\"}", ct));
+                    Check.Equal(1L, (await OperationRowAsync(server, "McpHttp", "pepperx_object_versions", ct)).GetProperty("Count").GetInt64(), "MCP pepperx_object_versions");
+                }
+            }));
+
+            cases.Add(Case("T-ANL-96", "Per-container noncurrent version, noncurrent byte, and delete marker gauges", durable, async ct =>
+            {
+                await using (RestTestServer server = await AnalyticsTestApi.StartAsync(null, ct))
+                {
+                    PepperXServer px = server.Server;
+                    IMetadataDatabaseDriver db = (IMetadataDatabaseDriver)typeof(PepperXServer).GetField("_Db", BindingFlags.NonPublic | BindingFlags.Instance)!.GetValue(px)!;
+                    string versioned = AnalyticsTestApi.NewName("vg");
+                    string plain = AnalyticsTestApi.NewName("vg");
+                    await AnalyticsTestApi.CreateContainerAsync(server, versioned, ct);
+                    await AnalyticsTestApi.CreateContainerAsync(server, plain, ct);
+                    Container? container = await db.Containers.ReadByNameAsync(versioned, ct);
+                    Check.True(container != null, "container read");
+                    await db.Containers.AdjustVersionCountersAsync(container!.Id, 3, 300, 2, ct);
+                    await px.Analytics!.SampleNowAsync(ct);
+                    string query = "gauges?range=hour&metric=ContainerNoncurrentVersions,ContainerNoncurrentBytes,ContainerDeleteMarkers&groupBy=container";
+                    JsonElement g = await AnalyticsTestApi.ViewAsync(server, query, ct);
+                    Check.Equal(3L, GaugeLastByContainer(g, "ContainerNoncurrentVersions", versioned), "noncurrent versions");
+                    Check.Equal(300L, GaugeLastByContainer(g, "ContainerNoncurrentBytes", versioned), "noncurrent bytes");
+                    Check.Equal(2L, GaugeLastByContainer(g, "ContainerDeleteMarkers", versioned), "delete markers");
+                    Check.Equal(-1L, GaugeLastByContainer(g, "ContainerNoncurrentVersions", plain), "a container with no versions adds no rows");
+
+                    JsonElement filtered = await AnalyticsTestApi.ViewAsync(server, query + "&container=" + versioned, ct);
+                    Check.Equal(3L, GaugeLastByContainer(filtered, "ContainerNoncurrentVersions", versioned), "the container filter applies");
+                }
+            }));
+
+            cases.Add(Case("T-ANL-97", "Versioning telemetry counters carry only the versioning state label", null, ct =>
+            {
+                Dictionary<string, long> totals = new Dictionary<string, long>(StringComparer.Ordinal);
+                List<string> labels = new List<string>();
+                object gate = new object();
+                using (System.Diagnostics.Metrics.MeterListener listener = new System.Diagnostics.Metrics.MeterListener())
+                {
+                    listener.InstrumentPublished = (instrument, l) =>
+                    {
+                        if (instrument.Meter.Name == PepperX.Core.Telemetry.PepperXTelemetry.SourceName && instrument.Name.StartsWith("pepperx.versioning.", StringComparison.Ordinal)) l.EnableMeasurementEvents(instrument);
+                    };
+                    listener.SetMeasurementEventCallback<long>((instrument, value, tags, state) =>
+                    {
+                        lock (gate)
+                        {
+                            long current;
+                            totals.TryGetValue(instrument.Name, out current);
+                            totals[instrument.Name] = current + value;
+                            foreach (KeyValuePair<string, object?> tag in tags) labels.Add(tag.Key + "=" + tag.Value);
+                        }
+                    });
+                    listener.Start();
+                    PepperX.Core.Telemetry.PepperXTelemetry.RecordVersioning(VersioningTelemetryKindEnum.VersionCreated, 2, ContainerVersioningStateEnum.Enabled);
+                    PepperX.Core.Telemetry.PepperXTelemetry.RecordVersioning(VersioningTelemetryKindEnum.DeleteMarkerCreated, 1, ContainerVersioningStateEnum.Suspended);
+                    PepperX.Core.Telemetry.PepperXTelemetry.RecordVersioning(VersioningTelemetryKindEnum.VersionDeletedPermanently, 1, ContainerVersioningStateEnum.Enabled);
+                    PepperX.Core.Telemetry.PepperXTelemetry.RecordVersioning(VersioningTelemetryKindEnum.VersionRemovedByRetention, 5, ContainerVersioningStateEnum.Enabled);
+                    PepperX.Core.Telemetry.PepperXTelemetry.RecordVersioning(VersioningTelemetryKindEnum.VersionRemovedByRetention, 0, ContainerVersioningStateEnum.Enabled);
+                }
+                lock (gate)
+                {
+                    // Other tests may record concurrently, so the totals are lower bounds.
+                    Check.True(totals.GetValueOrDefault("pepperx.versioning.versions_created") >= 2, "versions created");
+                    Check.True(totals.GetValueOrDefault("pepperx.versioning.delete_markers_created") >= 1, "delete markers created");
+                    Check.True(totals.GetValueOrDefault("pepperx.versioning.versions_deleted_permanently") >= 1, "versions deleted permanently");
+                    Check.True(totals.GetValueOrDefault("pepperx.versioning.versions_removed_by_retention") >= 5, "versions removed by retention");
+                    Check.True(labels.Contains("pepperx.versioning=enabled") && labels.Contains("pepperx.versioning=suspended"), "versioning state label");
+                    foreach (string label in labels) Check.True(label.StartsWith("pepperx.versioning=", StringComparison.Ordinal), "only the versioning label: " + label);
+                }
+                return Task.CompletedTask;
+            }));
+
             if (target == TestTargetEnum.Durable) ApplySkips(cases, DurableSkips);
-            return new TestSuiteDescriptor(SuiteId, "Analytics protocol instrumentation and gauges (T-ANL-51 to 72)", cases);
+            return new TestSuiteDescriptor(SuiteId, "Analytics protocol instrumentation and gauges (T-ANL-51 to 72, 95 to 97)", cases);
         }
 
         /// <summary>
