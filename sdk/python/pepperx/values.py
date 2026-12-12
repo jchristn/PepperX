@@ -353,11 +353,13 @@ class TimeSeriesValue(ValueEnvelope):
         for rule in self.rules:
             destination = rule.destination_key if rule.destination_key is not None else rule.destination_key_bytes
             item: dict[str, Any] = key_fields(destination if destination is not None else "", "DestinationKey")
-            item.update({
-                "Aggregation": rule.aggregation,
-                "BucketDuration": rule.bucket_duration,
-                "AlignTimestamp": rule.align_timestamp,
-            })
+            item.update(
+                {
+                    "Aggregation": rule.aggregation,
+                    "BucketDuration": rule.bucket_duration,
+                    "AlignTimestamp": rule.align_timestamp,
+                }
+            )
             if rule.state is not None:
                 item["State"] = rule.state
             rules.append(item)

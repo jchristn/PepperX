@@ -1,6 +1,8 @@
 namespace Test.Shared
 {
     using System;
+    using System.Collections.Generic;
+    using System.Globalization;
     using System.Threading;
     using System.Threading.Tasks;
     using Npgsql;
@@ -21,6 +23,8 @@ namespace Test.Shared
 
         private static readonly SemaphoreSlim _SharedGate = new SemaphoreSlim(1, 1);
         private static IMetadataDatabaseDriver? _Shared;
+        private static int _StaleSwept;
+        private static readonly TimeSpan _StaleAfter = TimeSpan.FromHours(12);
 
         #endregion
 
@@ -74,10 +78,14 @@ namespace Test.Shared
         /// <returns>The new database name.</returns>
         public static async Task<string> CreateDatabaseAsync(CancellationToken token = default)
         {
-            string name = "pepperx_test_" + Guid.NewGuid().ToString("N");
+            string name = "pepperx_test_" + DateTime.UtcNow.ToString("yyyyMMddHHmmss", CultureInfo.InvariantCulture) + "_" + Guid.NewGuid().ToString("N");
             await using (NpgsqlConnection connection = new NpgsqlConnection(TestEnvironment.AdminConnectionString()))
             {
                 await connection.OpenAsync(token).ConfigureAwait(false);
+                if (Interlocked.Exchange(ref _StaleSwept, 1) == 0)
+                {
+                    await DropStaleDatabasesAsync(connection, token).ConfigureAwait(false);
+                }
                 await using (NpgsqlCommand cmd = new NpgsqlCommand("CREATE DATABASE " + name + ";", connection))
                 {
                     await cmd.ExecuteNonQueryAsync(token).ConfigureAwait(false);
@@ -115,6 +123,53 @@ namespace Test.Shared
         #endregion
 
         #region Private-Methods
+
+        /// <summary>
+        /// Drop test databases left behind by runs that crashed or were killed, so a test server whose data lives in
+        /// tmpfs does not fill up over time. A database is stale when nothing is connected to it and either its name
+        /// carries a creation time more than <see cref="_StaleAfter"/> ago or it uses the older name without a time.
+        /// </summary>
+        private static async Task DropStaleDatabasesAsync(NpgsqlConnection connection, CancellationToken token)
+        {
+            List<string> stale = new List<string>();
+            await using (NpgsqlCommand list = new NpgsqlCommand(
+                "SELECT d.datname FROM pg_database d WHERE d.datname LIKE 'pepperx\\_test\\_%' " +
+                "AND NOT EXISTS (SELECT 1 FROM pg_stat_activity a WHERE a.datname = d.datname);", connection))
+            await using (NpgsqlDataReader reader = await list.ExecuteReaderAsync(token).ConfigureAwait(false))
+            {
+                while (await reader.ReadAsync(token).ConfigureAwait(false))
+                {
+                    string name = reader.GetString(0);
+                    if (IsStale(name)) stale.Add(name);
+                }
+            }
+
+            foreach (string name in stale)
+            {
+                try
+                {
+                    await using (NpgsqlCommand drop = new NpgsqlCommand("DROP DATABASE IF EXISTS \"" + name + "\";", connection))
+                    {
+                        await drop.ExecuteNonQueryAsync(token).ConfigureAwait(false);
+                    }
+                }
+                catch (PostgresException)
+                {
+                    // Another run connected to it or dropped it first; leave it.
+                }
+            }
+        }
+
+        private static bool IsStale(string name)
+        {
+            string rest = name.Substring("pepperx_test_".Length);
+            if (rest.Length == 32) return true;
+            if (rest.Length < 15 || rest[14] != '_') return false;
+            DateTime created;
+            if (!DateTime.TryParseExact(rest.Substring(0, 14), "yyyyMMddHHmmss", CultureInfo.InvariantCulture,
+                DateTimeStyles.AssumeUniversal | DateTimeStyles.AdjustToUniversal, out created)) return false;
+            return DateTime.UtcNow - created > _StaleAfter;
+        }
 
         private static bool Probe()
         {

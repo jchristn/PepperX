@@ -257,9 +257,7 @@ def _recording_client(responses: dict[str, Any]) -> tuple[PepperXClient, list[ht
             return httpx.Response(200, json={"Key": None, "KeyBase64": _b64(BINARY), "Applied": True})
         if path.endswith("/transaction"):
             return httpx.Response(200, json={"Executed": True, "Replies": []})
-        return httpx.Response(
-            400, json={"Error": "BadRequest", "Message": responses.get("message", EMPTY_KEY_MESSAGE)}
-        )
+        return httpx.Response(400, json={"Error": "BadRequest", "Message": responses.get("message", EMPTY_KEY_MESSAGE)})
 
     client = PepperXClient("http://test")
     client._http = httpx.Client(base_url="http://test", transport=httpx.MockTransport(handler))

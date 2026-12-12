@@ -142,7 +142,7 @@ def binary_keys(client: PepperXClient, container: str) -> None:
     if meta is not None:
         detail(f"wrote {format_key(meta.key_bytes)}: key {meta.key!r}, key_bytes {meta.key_bytes!r}")
     client.execute_command(container, "", "SET", "value of the empty key")
-    detail(f"GET \"\" -> {client.execute_command(container, '', 'GET').as_string()}")
+    detail(f'GET "" -> {client.execute_command(container, "", "GET").as_string()}')
     try:
         client.read_object(container, "")
     except PepperXError as exc:

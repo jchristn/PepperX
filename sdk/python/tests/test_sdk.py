@@ -168,9 +168,7 @@ def test_label_and_tag_search(client: PepperXClient, container: str) -> None:
     client.write_object(container, "partial", b"b", labels=["red"], tags={"tier": "gold"})
     client.write_object(container, "other", b"c", labels=["red", "blue"], tags={"tier": "silver"})
 
-    found = client.enumerate_objects(
-        container, EnumerationQuery(labels=["red", "blue"], tags={"tier": "gold"})
-    )
+    found = client.enumerate_objects(container, EnumerationQuery(labels=["red", "blue"], tags={"tier": "gold"}))
     assert found.total_records == 1
     assert found.objects[0].key == "match"
 
@@ -479,9 +477,7 @@ async def test_websocket_notification_filter() -> None:
 
             first = await ws.next_notification(timeout=5.0)
             second = await ws.next_notification(timeout=5.0)
-            types = sorted(
-                n.event.event_type.value for n in (first, second) if isinstance(n, ObjectNotification)
-            )
+            types = sorted(n.event.event_type.value for n in (first, second) if isinstance(n, ObjectNotification))
             assert types == ["Deleted", "ExpiryChanged"]
 
             assert await ws.unsubscribe() == 2

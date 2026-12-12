@@ -578,4 +578,3 @@ def test_live_settings_round_trip(client: PepperXClient) -> None:
 def test_live_reset_last(client: PepperXClient) -> None:
     """Reset with confirmation clears stored analytics (runs last in this module)."""
     assert client.reset_analytics(True).deleted_rows >= 0
-

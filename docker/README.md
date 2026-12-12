@@ -751,7 +751,9 @@ More in [docs/OPERATIONS.md](../docs/OPERATIONS.md#troubleshooting).
 
 `compose.test.yaml` is not a deployment. It starts what the automated tests in `src/Test.Automated`
 need: a throwaway PostgreSQL (`127.0.0.1:5433`, data in tmpfs) for the Durable-mode suites, and a pinned
-Redis 8.12.1 (`127.0.0.1:6391`) that the RESP parity suites compare PepperX's replies against. The CI
+Redis 8.12.1 (`127.0.0.1:6391`) that the RESP parity suites compare PepperX's replies against. The PostgreSQL data lives in tmpfs, so it is limited to
+about half of Docker's memory; each test run drops databases that earlier runs left behind (nothing connected and
+more than 12 hours old), so crashed runs do not fill it up. The CI
 workflow (`.github/workflows/tests.yaml`) starts the same two services.
 
 | Container | Image | Host port | Credentials |

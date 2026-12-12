@@ -392,7 +392,12 @@ async def test_websocket_upgrade_is_signed(monkeypatch: pytest.MonkeyPatch) -> N
         await ws.connect()
     headers = seen["kwargs"].get("additional_headers") or seen["kwargs"].get("extra_headers")
     canonical = canonical_for_url(
-        "GET", "/?x=1", "127.0.0.1:8002", headers["x-date"], headers["x-nonce"], headers["x-tenant-guid"],
+        "GET",
+        "/?x=1",
+        "127.0.0.1:8002",
+        headers["x-date"],
+        headers["x-nonce"],
+        headers["x-tenant-guid"],
         headers["x-content-sha256"],
     )
     assert headers["x-signature"] == sign_canonical(canonical, "sk_ws")

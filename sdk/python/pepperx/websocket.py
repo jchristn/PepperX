@@ -667,9 +667,7 @@ class AsyncPepperXWebsocketClient(DataTypeCommands, AnalyticsWebsocketMethods):
         self._raise(response)
         return True
 
-    async def restore_backup(
-        self, backup_id: str, request: BackupRestoreRequest | None = None
-    ) -> BackupRestoreResult:
+    async def restore_backup(self, backup_id: str, request: BackupRestoreRequest | None = None) -> BackupRestoreResult:
         """Restore a backup into its containers or into ``request.target_container``."""
         response = await self._send("BackupRestore", key=backup_id, body=(request or BackupRestoreRequest()).to_wire())
         return BackupRestoreResult.from_wire(self._require(response))
@@ -785,9 +783,7 @@ class AsyncPepperXWebsocketClient(DataTypeCommands, AnalyticsWebsocketMethods):
             await self._socket.send(json.dumps(envelope))
             return await asyncio.wait_for(future, timeout=self.timeout)
         except asyncio.TimeoutError as exc:
-            raise PepperXError(
-                ApiError.INTERNAL_ERROR, 504, "Timed out waiting for a WebSocket response."
-            ) from exc
+            raise PepperXError(ApiError.INTERNAL_ERROR, 504, "Timed out waiting for a WebSocket response.") from exc
         finally:
             self._pending.pop(request_id, None)
 

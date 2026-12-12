@@ -70,9 +70,7 @@ def rest_walkthrough(container: str) -> None:
         )
 
         step("Searching by label and tag")
-        found = client.enumerate_objects(
-            container, EnumerationQuery(labels=["report"], tags={"year": "2026"})
-        )
+        found = client.enumerate_objects(container, EnumerationQuery(labels=["report"], tags={"year": "2026"}))
         detail(f"{found.total_records} match(es)")
 
         step("Reading statistics")

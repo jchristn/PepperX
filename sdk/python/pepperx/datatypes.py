@@ -346,9 +346,7 @@ class DataTypeCommands:
             arguments += ["SETATTR", json.dumps(attributes)]
         return self._cmd(container, key, "VADD", arguments, _bool)
 
-    def vector_similar(
-        self, container: str, key: KeyLike, query: Sequence[float] | str, count: int = 10
-    ) -> Any:
+    def vector_similar(self, container: str, key: KeyLike, query: Sequence[float] | str, count: int = 10) -> Any:
         """``VSIM``: the elements most similar to a vector or to an element (List[VectorMatch])."""
         arguments: list[Argument]
         if isinstance(query, str):
@@ -381,5 +379,3 @@ class DataTypeCommands:
         """``FT.INFO``: an index's definition and statistics (SearchIndexInfo). A missing index
         raises :class:`~pepperx.CommandError` (``SEARCH_INDEX_NOT_FOUND``)."""
         return self._cmd(container, None, "FT.INFO", [index], SearchIndexInfo.from_reply)
-
-

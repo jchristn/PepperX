@@ -99,9 +99,7 @@ def _object_path(container: str, key: KeyLike, version_id: str | None = None) ->
 
 def _object_metadata_path(container: str, key: KeyLike, version_id: str | None = None) -> str:
     """Build the object-metadata path."""
-    return (
-        f"/v1.0/containers/{quote(container, safe='')}/object/metadata?{key_query(key)}{_version_query(version_id)}"
-    )
+    return f"/v1.0/containers/{quote(container, safe='')}/object/metadata?{key_query(key)}{_version_query(version_id)}"
 
 
 def _restore_path(container: str, key: KeyLike, version_id: str) -> str:
@@ -152,9 +150,7 @@ def _index_path(container: str, name: str) -> str:
     return f"/v1.0/containers/{quote(container, safe='')}/indexes/{quote(name, safe='')}"
 
 
-def _container_create_body(
-    name: str, tags: dict[str, str] | None, default_ttl_seconds: int | None
-) -> dict[str, Any]:
+def _container_create_body(name: str, tags: dict[str, str] | None, default_ttl_seconds: int | None) -> dict[str, Any]:
     """Build the container-create request body."""
     body: dict[str, Any] = {"Name": name}
     if tags:
@@ -344,9 +340,7 @@ def _backups_page(payload: dict[str, Any]) -> EnumerationResult[Backup]:
     )
 
 
-def _backup_list_params(
-    max_results: int, continuation_token: str | None, container: str | None
-) -> dict[str, Any]:
+def _backup_list_params(max_results: int, continuation_token: str | None, container: str | None) -> dict[str, Any]:
     """Query parameters for listing backups."""
     params: dict[str, Any] = {"maxResults": max_results}
     if continuation_token:
@@ -582,9 +576,7 @@ class PepperXClient(DataTypeCommands, AnalyticsRestMethods):
         response = self._http.put(
             path,
             content=data,
-            headers=_write_headers(
-                content_type, labels, tags, metadata_object, ttl_seconds, expires_utc, no_expiry
-            ),
+            headers=_write_headers(content_type, labels, tags, metadata_object, ttl_seconds, expires_utc, no_expiry),
         )
         _raise_for_status(response)
         return ObjectWriteResult.from_wire(response.json())
@@ -613,16 +605,12 @@ class PepperXClient(DataTypeCommands, AnalyticsRestMethods):
         response = self._http.put(
             path,
             content=stream,
-            headers=_write_headers(
-                content_type, labels, tags, metadata_object, ttl_seconds, expires_utc, no_expiry
-            ),
+            headers=_write_headers(content_type, labels, tags, metadata_object, ttl_seconds, expires_utc, no_expiry),
         )
         _raise_for_status(response)
         return ObjectWriteResult.from_wire(response.json())
 
-    def read_object(
-        self, container: str, key: KeyLike, version_id: str | None = None
-    ) -> ObjectReadResult | None:
+    def read_object(self, container: str, key: KeyLike, version_id: str | None = None) -> ObjectReadResult | None:
         """Read an object into memory, or return None when it does not exist.
 
         With ``version_id`` (from a listing or a write, or ``"null"``) read that version, current or
@@ -804,7 +792,6 @@ class PepperXClient(DataTypeCommands, AnalyticsRestMethods):
         _raise_for_status(response)
         return [Node.from_wire(n) for n in response.json()]
 
-
     # ------------------------------------------------------------- mode and health
 
     def health_info(self) -> HealthInfo:
@@ -837,9 +824,7 @@ class PepperXClient(DataTypeCommands, AnalyticsRestMethods):
 
         ``GET /v1.0/admin/memory/top-keys``. A Durable node answers with ``applicable`` False and no keys.
         """
-        response = self._http.get(
-            "/v1.0/admin/memory/top-keys", params=_top_keys_params(count, container, value_type)
-        )
+        response = self._http.get("/v1.0/admin/memory/top-keys", params=_top_keys_params(count, container, value_type))
         _raise_for_status(response)
         return TopKeysResponse.from_wire(response.json())
 
@@ -1199,16 +1184,12 @@ class AsyncPepperXClient(DataTypeCommands, AsyncAnalyticsRestMethods):
         response = await self._http.put(
             path,
             content=data,
-            headers=_write_headers(
-                content_type, labels, tags, metadata_object, ttl_seconds, expires_utc, no_expiry
-            ),
+            headers=_write_headers(content_type, labels, tags, metadata_object, ttl_seconds, expires_utc, no_expiry),
         )
         _raise_for_status(response)
         return ObjectWriteResult.from_wire(response.json())
 
-    async def read_object(
-        self, container: str, key: KeyLike, version_id: str | None = None
-    ) -> ObjectReadResult | None:
+    async def read_object(self, container: str, key: KeyLike, version_id: str | None = None) -> ObjectReadResult | None:
         """Read an object (or, with ``version_id``, one version) into memory, or return None when it does
         not exist. Behaves as :meth:`PepperXClient.read_object`."""
         response = await self._http.get(_object_path(container, key, version_id))
@@ -1587,9 +1568,7 @@ class AsyncPepperXClient(DataTypeCommands, AsyncAnalyticsRestMethods):
         _raise_for_status(response)
         return True
 
-    async def restore_backup(
-        self, backup_id: str, request: BackupRestoreRequest | None = None
-    ) -> BackupRestoreResult:
+    async def restore_backup(self, backup_id: str, request: BackupRestoreRequest | None = None) -> BackupRestoreResult:
         """Restore a backup into its containers or into ``request.target_container``."""
         response = await self._http.post(
             f"/v1.0/backups/{quote(backup_id, safe='')}/restore", json=(request or BackupRestoreRequest()).to_wire()
