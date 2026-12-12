@@ -120,6 +120,7 @@ namespace Test.Shared.Suites
                         await SendS3Async(s3, HttpMethod.Get, "/" + c, null, ct);
                         await SendS3Async(s3, HttpMethod.Get, "/", null, ct);
                         await SendS3Async(s3, HttpMethod.Delete, "/" + c + "/a", null, ct);
+                        await SendS3Async(s3, HttpMethod.Delete, "/" + c + "/a", null, ct);
                         await SendS3Async(s3, HttpMethod.Get, "/" + c + "/missing", null, ct);
                     }
                     JsonElement b = await AnalyticsTestApi.ViewAsync(server, "breakdown?range=hour&protocol=s3&limit=100", ct);
@@ -129,9 +130,9 @@ namespace Test.Shared.Suites
                     Check.Equal(1L, AnalyticsTestApi.RowCount(b, "ObjectExists"), "ObjectExists");
                     Check.Equal(1L, AnalyticsTestApi.RowCount(b, "BucketRead"), "BucketRead");
                     Check.Equal(1L, AnalyticsTestApi.RowCount(b, "ListBuckets"), "ListBuckets");
-                    Check.Equal(1L, AnalyticsTestApi.RowCount(b, "ObjectDelete"), "ObjectDelete");
+                    Check.Equal(2L, AnalyticsTestApi.RowCount(b, "ObjectDelete"), "ObjectDelete (the second of a missing key)");
                     JsonElement codes = await AnalyticsTestApi.ViewAsync(server, "breakdown?range=hour&protocol=s3&groupBy=errorKind", ct);
-                    Check.Equal(1L, AnalyticsTestApi.RowCount(codes, "NoSuchKey"), "S3 error code as error kind");
+                    Check.Equal(1L, AnalyticsTestApi.RowCount(codes, "NoSuchKey"), "S3 error code as error kind (the GetObject; a DeleteObject of a missing key is a success, S03)");
                 }
             }));
 

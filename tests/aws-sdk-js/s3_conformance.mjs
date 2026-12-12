@@ -241,8 +241,11 @@ async function run() {
     eq("bytes", (await bytes(got.Body)).equals(payload), true);
   });
 
-  await gap("S03", "DeleteObject of a missing key is 404 NoSuchKey", async () => {
-    eq("error", await errorOf(() => s3.send(new DeleteObjectCommand({ Bucket: bucket, Key: "missing" }))), [404, "NoSuchKey"]);
+  await check("DeleteObject of a missing key is 204, twice in a row (S03)", async () => {
+    for (const attempt of [1, 2]) {
+      const got = await s3.send(new DeleteObjectCommand({ Bucket: bucket, Key: "missing" }));
+      eq("status, attempt " + attempt, got.$metadata.httpStatusCode, 204);
+    }
   });
 
   await gap("S12", "GetObject with a matching If-None-Match returns 200 and the body, not 304", async () => {

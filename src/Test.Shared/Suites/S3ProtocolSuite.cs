@@ -97,6 +97,7 @@ namespace Test.Shared.Suites
             cases.AddRange(S3ContentMd5Cases.Build());
             cases.AddRange(S3HeaderPolicyCases.Build());
             cases.AddRange(S3AccessControlCases.Build());
+            cases.AddRange(S3DeleteObjectCases.Build());
 
             return new TestSuiteDescriptor(suiteId: "S3Protocol", displayName: "S3 protocol", cases: cases);
         }

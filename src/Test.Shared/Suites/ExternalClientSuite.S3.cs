@@ -152,7 +152,7 @@ namespace Test.Shared.Suites
                 await AwsDropAsync(c, bucket);
             });
 
-            add("T-EXT-08", "aws: delete-objects deletes a batch and reports each key", aws, async c =>
+            add("T-EXT-08", "aws: delete-objects deletes a batch and reports each key; delete-object and s3 rm of a missing key succeed, twice in a row (S03)", aws, async c =>
             {
                 string bucket = await AwsBucketAsync(c);
                 c.WriteFile("x.txt", Encoding.ASCII.GetBytes("x"));
@@ -162,6 +162,16 @@ namespace Test.Shared.Suites
                 Same("a,b,missing", String.Join(",", keys), "Deleted keys (S3 reports a missing key as deleted)");
                 Check.False(deleted.TryGetProperty("Errors", out JsonElement _), "no Errors");
                 Same("c\n", (await AwsOkAsync(c, "s3api", "list-objects-v2", "--bucket", bucket, "--query", "Contents[].Key", "--output", "text")).Output, "only c is left");
+
+                // S03: DeleteObject is idempotent, as in Amazon S3: an existing key, then the same key and a never-written one.
+                for (int i = 1; i <= 2; i++)
+                {
+                    Same(String.Empty, (await AwsOkAsync(c, "s3api", "delete-object", "--bucket", bucket, "--key", "c")).Output, "S03: delete-object of c, attempt " + i);
+                    Same(String.Empty, (await AwsOkAsync(c, "s3api", "delete-object", "--bucket", bucket, "--key", "never")).Output, "S03: delete-object of a missing key, attempt " + i);
+                    Same("delete: s3://" + bucket + "/never\n", (await AwsOkAsync(c, "s3", "rm", "s3://" + bucket + "/never")).Output, "S03: s3 rm of a missing key, attempt " + i);
+                }
+                ExternalRunResult noBucket = await AwsAsync(c, "s3api", "delete-object", "--bucket", c.Unique("nobucket"), "--key", "never");
+                Check.True(noBucket.ExitCode != 0 && noBucket.Error.Contains("NoSuchBucket", StringComparison.Ordinal), "S03: a missing bucket is still NoSuchBucket: " + noBucket.Describe());
                 await AwsDropAsync(c, bucket);
             });
 
@@ -682,14 +692,10 @@ namespace Test.Shared.Suites
                 await AwsDropAsync(c, bucket);
             });
 
-            add("T-EXT-63", "aws: today's answers for the S3_IMPROVEMENTS_PLAN.md gaps (S03, S08, S10, S12, S13, S14, S15), and S16's ACL read", aws, async c =>
+            add("T-EXT-63", "aws: today's answers for the S3_IMPROVEMENTS_PLAN.md gaps (S10, S12, S13, S14), and the S08, S15, and S16 checks those items flipped", aws, async c =>
             {
                 string bucket = await AwsBucketAsync(c);
                 c.WriteFile("x.txt", Encoding.ASCII.GetBytes("x"));
-
-                // S03: deleting a missing key is 404 NoSuchKey.
-                ExternalRunResult missing = await AwsAsync(c, "s3api", "delete-object", "--bucket", bucket, "--key", "missing");
-                Check.True(missing.ExitCode != 0 && missing.Error.Contains("NoSuchKey", StringComparison.Ordinal), "S03: delete-object of a missing key is NoSuchKey: " + missing.Describe());
 
                 // S12 and S13: conditions are ignored.
                 string etag = Str(Json((await AwsOkAsync(c, "s3api", "put-object", "--bucket", bucket, "--key", "k", "--body", "x.txt")).Output, "put-object"), "ETag");
@@ -778,10 +784,13 @@ namespace Test.Shared.Suites
                 Check.Equal(new DateTime(2001, 2, 3, 4, 5, 6, DateTimeKind.Utc), File.GetLastWriteTimeUtc(Path.Combine(c.Work, "a.back")), "S08: the downloaded file has the 2001 mtime");
 
                 Ok(await RcloneAsync(c, "deletefile", "px:" + bucket + "/a.txt"), "rclone deletefile");
+                // S03: deletefile looks the object up first and fails in rclone itself when it is gone, so the second
+                // delete is rclone delete, which succeeds with nothing to delete. The API cases cover DeleteObject itself.
+                Ok(await RcloneAsync(c, "delete", "px:" + bucket + "/a.txt"), "S03: rclone delete of the deleted file");
                 Ok(await RcloneAsync(c, "purge", "px:" + bucket), "rclone purge");
             });
 
-            add("T-EXT-67", "s3cmd: mb, put, get, info, sync, ls, cp, setacl, del, rb; today del of a missing key is NoSuchKey (S03); setacl --acl-private is accepted and --acl-public is AccessControlListNotSupported (S16)", Tools(ExternalToolEnum.S3cmd), async c =>
+            add("T-EXT-67", "s3cmd: mb, put, get, info, sync, ls, cp, setacl, del twice (S03), rb; setacl --acl-private is accepted and --acl-public is AccessControlListNotSupported (S16)", Tools(ExternalToolEnum.S3cmd), async c =>
             {
                 string bucket = c.Unique("s3cmd");
                 byte[] big = Pattern(20 * 1024 * 1024, 67);
@@ -815,8 +824,7 @@ namespace Test.Shared.Suites
 
                 // S03.
                 Ok(await S3cmdAsync(c, "del", "s3://" + bucket + "/a.txt"), "s3cmd del");
-                ExternalRunResult again = await S3cmdAsync(c, "del", "s3://" + bucket + "/a.txt");
-                Check.True(again.ExitCode != 0 && (again.Output + again.Error).Contains("NoSuchKey", StringComparison.Ordinal), "S03: a second del is NoSuchKey: " + again.Describe());
+                Ok(await S3cmdAsync(c, "del", "s3://" + bucket + "/a.txt"), "S03: a second del of the same key succeeds");
 
                 Ok(await S3cmdAsync(c, "rb", "--recursive", "--force", "s3://" + bucket), "s3cmd rb");
             });

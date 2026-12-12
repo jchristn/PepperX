@@ -1177,8 +1177,9 @@ namespace PepperX.Server.Api.S3
                 }
 
                 // Without one: unversioned, the object goes; versioned, a delete marker becomes its latest version.
+                // A key that does not exist or has expired is not an error (S03): Amazon S3 answers 204 either way,
+                // so a retried or repeated delete succeeds. A missing bucket still throws NoSuchBucket.
                 ObjectDeleteResult result = await _Deletes.DeleteWithResultAsync(ctx.Request.Bucket, ctx.Request.Key, ctx.Http.Token).ConfigureAwait(false);
-                if (!result.Deleted) throw new PepperX.Core.Exceptions.ObjectNotFoundException(ctx.Request.Bucket, ctx.Request.Key);
                 S3VersioningHandler.AddDeleteHeaders(ctx, result, false);
             }
             catch (Exception ex)
