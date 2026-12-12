@@ -57,7 +57,7 @@ analytics, tests, docs, the CHANGELOG, and Postman, or the item's Log says why a
 | V15 | Warden dashboard | V13, V14 | In progress (V15.1, V15.3 done; V15.2 open) |
 | V16 | SDKs | V9, V10, V13 | Done (live versioning tests wait on V1 to V3; run with `PEPPERX_VERSIONING=1`) |
 | V17 | Tests: suites and client scripts | all behavior items | Not started |
-| V18 | Postman | V6, V9, V13 | Not started |
+| V18 | Postman | V6, V9, V13 | In progress (V18.1, V18.2 done; V18.3 green on a Memory node and a SQLite Warden, Durable run open) |
 | V19 | Documentation | all behavior items | In progress (V19.1 to V19.3 done; V19.4 waits on the engine) |
 | V20 | README, Docker Hub pages, CHANGELOG | V19 | Not started |
 | V21 | Version 0.3.0 | V20 | Not started |
@@ -751,17 +751,40 @@ Log:
 
 ### V18. Postman
 
-Status: Not started · Depends on: V6, V9, V13
+Status: In progress · Depends on: V6, V9, V13
 
-- [ ] V18.1 `postman/PepperX.postman_collection.json`: a REST "Versioning" folder and an S3 "Versioning" folder
+- [x] V18.1 `postman/PepperX.postman_collection.json`: a REST "Versioning" folder and an S3 "Versioning" folder
       (enable, put twice, list versions, get by version, delete, undelete, permanent delete, lifecycle put/get/delete),
       with test scripts and captured variables (`versionId1`, `versionId2`, `deleteMarkerVersionId`); the S3 folder
       description corrected (signatures are verified when `S3.AllowAnonymous` is false; versioning supported).
-- [ ] V18.2 `postman/PepperX.Warden.postman_collection.json`: the `ObjectVersion` permission in roles and permissions
+- [x] V18.2 `postman/PepperX.Warden.postman_collection.json`: the `ObjectVersion` permission in roles and permissions
       requests.
 - [ ] V18.3 Newman green against fresh stacks.
 
 Log:
+
+- 2026-12-11: V18.1 and V18.2.
+  - `PepperX.postman_collection.json`: REST > Versioning (33 requests, its own container `{{container}}-versions`,
+    between Binary and empty keys and Memory mode) and S3 > Versioning (25 requests, its own bucket
+    `{{container}}-s3versions`, before Cleanup), with the flows of V18.1 plus the container counters, a truncated
+    `versions/enumerate` page, invalid version ID `400`, marker metadata, `NoSuchVersion`, retention out of range,
+    a `null` version written while suspended, a versioning configuration without `Status` (`400`), and the lifecycle
+    read back over REST as retention. Captured collection variables `versionId1`, `versionId2`,
+    `deleteMarkerVersionId`, `restoredVersionId` (not added to the environment file: an environment value, even
+    empty, would shadow the captured collection value). The collection, S3 folder, and `s3AccessKey`/`s3SecretKey`
+    descriptions now say signatures are verified when `S3.AllowAnonymous` is false and versioning and the lifecycle
+    subset are supported. `postman/README.md` counts (328 = 276 REST + 52 S3; Warden 162) and folder notes.
+  - `PepperX.Warden.postman_collection.json`: Permissions creates a permit and a deny over `ObjectVersion:Delete`
+    and reads one back; Bob's effective permissions assert `Editor` has no `ObjectVersion`; Containers, after the
+    data-port create, enables versioning, writes two versions, lists them, signs Bob in again, and shows an `Editor`
+    reading a version (`200`) and deleting with a marker (`204`) but refused a permanent delete (`403`), which the
+    tenant administrator then makes (`204`); cleanup deletes both permissions.
+  - Newman, this branch's build: PepperX collection on a fresh Memory node, 317 requests and 832 assertions, 0
+    failures (11 Durable-only or `allowRestart` requests skipped); the S3 folders also pass with
+    `S3.AllowAnonymous` false (53 requests, every signature verified). Warden collection on a fresh SQLite Warden
+    in front of that node: 162 requests, the 14 new ones pass; 7 assertions fail before and after this change (token
+    `principalType` now answers lowercase, `administrator`/`user`/`credential`, against the collection's
+    PascalCase, and the API-key requests need `adminApiKey`). V18.3 stays open for a Durable run and for those 7.
 
 ### V19. Documentation
 
