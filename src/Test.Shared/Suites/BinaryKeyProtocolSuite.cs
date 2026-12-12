@@ -443,7 +443,9 @@ namespace Test.Shared.Suites
             BinaryKeyJson(CommandInterfaceSuite.Structured(await McpProtocolSuite.CallToolAsync("pepperx_object_read_metadata", "{\"container\":\"" + c + "\",\"keyBase64\":\"" + ob + "\"}", ct)), "pepperx_object_read_metadata result", obj);
             BinaryKeyJson(CommandInterfaceSuite.Structured(await McpProtocolSuite.CallToolAsync("pepperx_object_set_expiry", "{\"container\":\"" + c + "\",\"keyBase64\":\"" + ob + "\",\"ttlSeconds\":3600}", ct)), "pepperx_object_set_expiry result", obj);
             Same("{\"Exists\":true}", CommandInterfaceSuite.Structured(await McpProtocolSuite.CallToolAsync("pepperx_object_exists", "{\"container\":\"" + c + "\",\"keyBase64\":\"" + ob + "\"}", ct)), "pepperx_object_exists");
-            Same("{\"Deleted\":true}", CommandInterfaceSuite.Structured(await McpProtocolSuite.CallToolAsync("pepperx_object_delete", "{\"container\":\"" + c + "\",\"keyBase64\":\"" + ob + "\"}", ct)), "pepperx_object_delete");
+            JsonElement deleted = CommandInterfaceSuite.Structured(await McpProtocolSuite.CallToolAsync("pepperx_object_delete", "{\"container\":\"" + c + "\",\"keyBase64\":\"" + ob + "\"}", ct));
+            Check.True(deleted.GetProperty("Deleted").GetBoolean(), "pepperx_object_delete: Deleted");
+            Check.False(deleted.GetProperty("DeleteMarkerCreated").GetBoolean(), "pepperx_object_delete: no marker in an unversioned container");
             Check.Equal(0L, (await DataTypeApi.EngineAsync(c, ct, "EXISTS", obj)).Integer, "deleted at the key bytes");
         }
 
