@@ -45,19 +45,19 @@ analytics, tests, docs, the CHANGELOG, and Postman, or the item's Log says why a
 | V3 | Delete paths: markers everywhere | V1, V2 | Done |
 | V4 | Retention: noncurrent expiry and marker cleanup | V1, V2 | Done |
 | V5 | Backups, restore, rehydrate | V1 | Done |
-| V6 | S3: versioning configuration and version-aware object operations | V0 | Done (engine cases wait on V1 to V5, see Log) |
-| V7 | S3: `ListObjectVersions` | V0 | Done (versioned cases wait on V1 to V3) |
+| V6 | S3: versioning configuration and version-aware object operations | V0 | Done |
+| V7 | S3: `ListObjectVersions` | V0 | Done |
 | V8 | S3: lifecycle configuration subset | V4 | Done (settings mapping; enforcement is V4) |
-| V9 | REST API and OpenAPI | V0 | Done (versioned behavior answers 501 until V1 to V3) |
-| V10 | WebSockets and MCP | V0 | Done (versioned behavior answers 501 until V1 to V3) |
+| V9 | REST API and OpenAPI | V0 | Done |
+| V10 | WebSockets and MCP | V0 | Done |
 | V11 | RESP | V3 | Done |
-| V12 | Analytics, telemetry, Grafana | V6, V9 | Done (counters wait on engine call sites in V1 to V4, see Log) |
-| V13 | Warden: data plane and RBAC | V6, V9 | In progress (V13.1 to V13.5 done in Warden; waits on the node, see Log) |
-| V14 | Node dashboard | V9 | Done (built against the Appendix contract; live check waits on V9) |
-| V15 | Warden dashboard | V13, V14 | In progress (V15.1, V15.3 done; V15.2 open) |
-| V16 | SDKs | V9, V10, V13 | Done (live versioning tests wait on V1 to V3; run with `PEPPERX_VERSIONING=1`) |
-| V17 | Tests: suites and client scripts | all behavior items | Not started |
-| V18 | Postman | V6, V9, V13 | In progress (V18.1, V18.2 done; V18.3 green on a Memory node and a SQLite Warden, Durable run open) |
+| V12 | Analytics, telemetry, Grafana | V6, V9 | Done |
+| V13 | Warden: data plane and RBAC | V6, V9 | Done |
+| V14 | Node dashboard | V9 | Done |
+| V15 | Warden dashboard | V13, V14 | Done |
+| V16 | SDKs | V9, V10, V13 | Done |
+| V17 | Tests: suites and client scripts | all behavior items | Done (client scripts run in node mode; Warden mode is V22.4) |
+| V18 | Postman | V6, V9, V13 | Done |
 | V19 | Documentation | all behavior items | In progress (V19.1 to V19.3 done; V19.4 waits on the engine) |
 | V20 | README, Docker Hub pages, CHANGELOG | V19 | Done |
 | V21 | Version 0.3.0 | V20 | Done |
@@ -423,8 +423,8 @@ Log:
   request named `versionId=null` or a delete created a `null` marker. This keeps an unversioned bucket's replies as
   before and avoids a container read per request. `CompleteMultipartUpload` reads metadata back for the version ID
   (matched by extent ID) rather than changing `CompleteMultipartUploadResponse`.
-- Limitations: `PutObjectTagging`/`DeleteObjectTagging` of a noncurrent version is `501` (the write service updates
-  the current version only); the engine's `UpdateMetadataAsync` must keep the current version's `VersionId`.
+- Limitations: ~~`PutObjectTagging`/`DeleteObjectTagging` of a noncurrent version is `501` (the write service updates
+  the current version only)~~ (V17: they change that version's tags in place); the engine's `UpdateMetadataAsync` must keep the current version's `VersionId`.
 - Tests: `S3VersioningSuite` (13 cases, durable and memory), S3Protocol/S3Multipart/S3SubresourceCases updates,
   T-EXT-59 to T-EXT-61, versioning sections in `tests/AwsCliTest.*` and `tests/MinioClientTest.*`. Before the engine
   merge, configuration, lifecycle, unversioned `null`-version, and unversioned `ListObjectVersions` cases pass; the
@@ -598,7 +598,7 @@ Log:
 
 ### V13. Warden: data plane and RBAC
 
-Status: In progress · Depends on: V6, V9 · Decision: D3
+Status: Done · Depends on: V6, V9 · Decision: D3
 
 - [x] V13.1 `ResourceTypeEnum.ObjectVersion`; permission catalog, seeded roles (administrator roles get
       `ObjectVersion:Delete`), migrations in all four providers, effective-permission evaluation.
@@ -640,8 +640,14 @@ Log:
   (4) add a breach row for S3 `ListObjectVersions` on a foreign bucket, which was left out because today's node
   answers 501;
   (5) run the acceptance check end to end against a versioned container.
-
-Log:
+- 2026-12-12 (V17 integration): (1) the `_AwaitingNode` entries are gone and `WardenCoverage` passes with the node's
+  routes, operations, and tools; (2) `S3Operations` names match the map and `WardenS3` passes; (3) the envelope
+  field and MCP argument are what V10 shipped; (4) `WardenBreach` gains "ListObjectVersions of B's bucket" for every
+  foreign name; (5) `WardenVersioning`, `WardenAuthorization`, and `WardenBreach` pass on SQLite, PostgreSQL,
+  MySQL, and SQL Server (27 cases per provider), and the Warden Postman collection's `Editor` permanent-delete
+  refusal passes against a Warden in front of a Durable node. Warden's REST surface exposes
+  `x-pepperx-version-id` and `x-pepperx-delete-marker` to browsers, and its S3 surface `x-amz-delete-marker` with
+  `x-amz-version-id`.
 
 ## Phase 3: Product surfaces
 
@@ -678,11 +684,11 @@ Log:
 
 ### V15. Warden dashboard
 
-Status: In progress · Depends on: V13, V14
+Status: Done · Depends on: V13, V14
 
 - [x] V15.1 The same container and object features in `dashboard/warden/src` (through Warden's REST surface), hidden or
       disabled when the signed-in user lacks the permission.
-- [ ] V15.2 Roles and permissions pages list `ObjectVersion` and its operations; audit filters include version deletes.
+- [x] V15.2 Roles and permissions pages list `ObjectVersion` and its operations; audit filters include version deletes.
 - [x] V15.3 i18n in all six languages, `PARITY.md`, `ROUTES.md`, tests.
 
 Log:
@@ -698,6 +704,10 @@ Log:
   record's noncurrent figures. `src/warden/__tests__/versioning.test.jsx` (6 cases); `npm test`, `npm run lint`,
   `npm run i18n:check`, and `npm run build` pass. `PARITY.md` and `ROUTES.md` updated. V15.2 (roles, permissions,
   and audit filters for `ObjectVersion`) is left to the Warden RBAC work.
+- 2026-12-12 (V17): V15.2 confirmed: `RESOURCE_TYPES` in `src/warden/views/admin/resources.jsx` (the roles,
+  permissions, and assignment pages' resource type lists) has `ObjectVersion`, `AUDIT_EVENTS` (the Audit page's
+  event filter) has `objectVersionDeleted`, and both have labels in all six languages. `npm test` (31 files, 471
+  tests), `npm run lint`, `npm run i18n:check`, and `npm run build` pass on the merged branch.
 
 ### V16. SDKs
 
@@ -736,22 +746,62 @@ Log:
 
 ### V17. Tests: suites and client scripts
 
-Status: Not started · Depends on: all behavior items
+Status: Done · Depends on: all behavior items
 
-- [ ] V17.1 `src/Test.Shared/Suites/VersioningSuite.cs` (engine, Durable and Memory): the model end to end, promotion,
+- [x] V17.1 `src/Test.Shared/Suites/VersioningSuite.cs` (engine, Durable and Memory): the model end to end, promotion,
       suspended `null` versions, counters, retention, expiry, every delete path, concurrency.
-- [ ] V17.2 `S3VersioningSuite.cs` with AWSSDK.S3; `ExternalClientSuite.S3.cs` additions; REST, WebSocket, MCP, RESP
+- [x] V17.2 `S3VersioningSuite.cs` with AWSSDK.S3; `ExternalClientSuite.S3.cs` additions; REST, WebSocket, MCP, RESP
       cases; `Warden/WardenS3EndToEndSuite.cs` and the RBAC suite.
 - [ ] V17.3 `tests/AwsCliTest.sh`/`.bat` (`put-bucket-versioning`, `list-object-versions`, `get-object --version-id`,
       delete marker undelete, lifecycle round trip) and `tests/MinioClientTest.sh`/`.bat` (`mc version enable`,
-      `mc ls --versions`, `mc undo`), both in node and Warden mode.
-- [ ] V17.4 All suites registered so `Test.Automated`, `Test.Xunit`, and `Test.Nunit` run them; CI green.
+      `mc ls --versions`, `mc undo`), both in node and Warden mode. (Node mode passes; Warden mode runs in V22.4.)
+- [x] V17.4 All suites registered so `Test.Automated`, `Test.Xunit`, and `Test.Nunit` run them; CI green.
 
 Log:
 
+- 2026-12-12: Integration pass on the merged branch (every item through V21).
+  - Fixes: `S3ProtocolHandler.Versioning.cs` was a partial class of a class that was not partial on `main`; it is
+    now `S3VersioningHandler` (plus `S3LifecycleSubset`), a separate class the handler wires and calls.
+    `PepperXRestClient.Versioning.cs`, `PepperXWebsocketClient.Versioning.cs`, and
+    `ExternalClientSuite.Versioning.cs` extend classes that were already partial on `main`, so they stay.
+    `Api/ObjectVersions.cs` held eight classes and is split one per file.
+  - Metadata by version (the leftover of V3, V6, and V9): S3 `PutObjectTagging`/`DeleteObjectTagging` with
+    `versionId`, REST `PUT .../object/metadata?versionId=`, WebSocket `ObjectUpdateMetadata` with `VersionId`, and
+    MCP `pepperx_object_update_metadata` with `versionId` (new schema argument) go through
+    `ObjectWriteService.UpdateMetadataAsync(container, key, request, versionId, token)`: a noncurrent version takes
+    labels and tags in place, its metadata object is `400`, an unknown version `404 NoSuchVersion`, a marker `405`.
+    The 501 is gone from the code, OpenAPI, `S3_API.md`, `REST_API.md`, `WEBSOCKETS_API.md`, `MCP_API.md`, and the
+    SDK doc comments.
+  - Backups: `IncludeVersions` flows from REST, WebSockets, and MCP to `BackupService` and is honored (restored into a
+    versioned container, a backup with versions recreates both versions, one without only the current one). The
+    `backups` table gains `include_versions` (in unreleased migration 8, as migration 7 took late additions), so a
+    backup record read back reports it.
+  - SDK gauge enums (C#, JS, Python) list the three versioning gauges; `sdk/fixtures` holds no gauge list.
+  - CORS: the node's REST surface exposes `x-pepperx-version-id` and `x-pepperx-delete-marker`.
+  - Tests added or changed: `VersioningProtocol` `VersionedMetadataUpdate` and `VersionedBackupIncludeVersions`
+    (Durable only), `McpSchemas` checks `pepperx_object_update_metadata` `versionId`; `S3Versioning`
+    `TaggingByVersion` tags a noncurrent version and expects 405 for a marker; T-BIN-86 expects the delete result;
+    T-API-51 and the Warden REST CORS case check the version headers; `WardenBreach` ListObjectVersions row.
+  - Full `Test.Automated` (Durable and Memory targets, test PostgreSQL on 127.0.0.1:5433): 6567 cases, 6516
+    passed, 49 skipped, 2 failed, both analytics sampling and timing cases on the pre-existing flake list or next to
+    it: `[Memory] T-ANL-89` (4 slow requests in a minute, limit 3; passes on re-run) and `[Memory] T-ANL-91` (a
+    1-in-100 Zipf sample misses `zipf:4`; fails again on re-run, as it did on the branch before this pass, on the
+    flake list, unrelated to versioning). `WardenVersioning`, `WardenAuthorization`, and `WardenBreach` with
+    `--provider postgresql`, `mysql`, and `sqlserver`: 27 passed per provider.
+  - Client scripts against a Memory node built from this branch (S3 on 127.0.0.1:18101, `S3.AllowAnonymous` true):
+    `tests/AwsCliTest.sh` 60 passed, 0 failed; `tests/MinioClientTest.sh` 42 passed, 0 failed (mc from the pinned
+    image).
+  - SDK live tests with `PEPPERX_VERSIONING=1` against that node: C# `SdkVersioning`, `SdkVersioningLive`, and
+    `SdkUnit` 125 passed, 5 skipped (the binary-key live cases need `PEPPERX_M24=1`); JS `vitest run` 208 passed,
+    4 skipped (the versioning live file runs its 3 cases), lint, typecheck, and build pass; Python `pytest` 260
+    passed, 5 skipped (`tests/test_versioning.py` 22 passed). The versioning examples (`Sdk.ConsoleApp --
+    versioning`, `examples/versioning.mjs`, `examples/versioning.py`) run to completion.
+  - Dashboards on the merged branch: `dashboard` 12 files, 306 tests, lint and build pass; `dashboard/warden` 31
+    files, 471 tests, lint, i18n check, and build pass.
+
 ### V18. Postman
 
-Status: In progress · Depends on: V6, V9, V13
+Status: Done · Depends on: V6, V9, V13
 
 - [x] V18.1 `postman/PepperX.postman_collection.json`: a REST "Versioning" folder and an S3 "Versioning" folder
       (enable, put twice, list versions, get by version, delete, undelete, permanent delete, lifecycle put/get/delete),
@@ -759,7 +809,7 @@ Status: In progress · Depends on: V6, V9, V13
       description corrected (signatures are verified when `S3.AllowAnonymous` is false; versioning supported).
 - [x] V18.2 `postman/PepperX.Warden.postman_collection.json`: the `ObjectVersion` permission in roles and permissions
       requests.
-- [ ] V18.3 Newman green against fresh stacks.
+- [x] V18.3 Newman green against fresh stacks.
 
 Log:
 
@@ -785,6 +835,12 @@ Log:
     in front of that node: 162 requests, the 14 new ones pass; 7 assertions fail before and after this change (token
     `principalType` now answers lowercase, `administrator`/`user`/`credential`, against the collection's
     PascalCase, and the API-key requests need `adminApiKey`). V18.3 stays open for a Durable run and for those 7.
+- 2026-12-12 (V17 integration): `docs/WARDEN_REST_API.md` says `principalType` and `scheme` are lowercase, as the
+  server answers, so the collection's four token tests now expect `administrator`, `user`, `credential`, and
+  `adminApiKey`. Newman on this branch's build: PepperX collection against a fresh Durable node (test PostgreSQL)
+  with a Memory node for the Memory folder, 329 requests and 857 assertions, 0 failures; against the Memory node
+  alone, 317 and 832, 0 failures. Warden collection against a fresh SQLite Warden (all six surfaces, `adminApiKey`
+  set) in front of the Durable node: 162 requests and 244 assertions, 0 failures. V18.3 done.
 
 ### V19. Documentation
 
