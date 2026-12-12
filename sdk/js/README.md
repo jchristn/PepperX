@@ -48,7 +48,12 @@ const written = await client.writeObject(
 
 const read = await client.readObject('photos', '2026/07/cat.jpg');
 console.log(read!.data.length, 'bytes, sha256', read!.sha256);
+console.log(read!.etag, read!.lastModifiedUtc);       // the validators S3 reports too
 ```
+
+A REST read also returns the object's `etag` (quoted, the value S3 reports) and `lastModifiedUtc`; the node honors
+`If-Match`, `If-None-Match`, `If-Modified-Since`, and `If-Unmodified-Since` on its object routes (`docs/REST_API.md`,
+Conditional reads), and a failed `If-Match` is a `PepperXError` with `errorType` `PreconditionFailed` (412).
 
 ### Searching by labels and tags
 

@@ -443,6 +443,8 @@ export class PepperXClient extends PepperXDataTypeClient {
       version: Number(response.headers.get('x-pepperx-version') ?? 0),
       memberCount: Number(response.headers.get('x-pepperx-member-count') ?? 0),
       versionId: response.headers.get('x-pepperx-version-id'),
+      etag: response.headers.get('etag'),
+      lastModifiedUtc: toOptionalDate(response.headers.get('last-modified')),
     };
   }
 

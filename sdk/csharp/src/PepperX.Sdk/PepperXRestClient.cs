@@ -445,7 +445,9 @@ namespace PepperX.Sdk
                     ValueType = ValueTypeHeader(response),
                     Version = LongHeader(response, "x-pepperx-version"),
                     MemberCount = LongHeader(response, "x-pepperx-member-count"),
-                    VersionId = Header(response, VersionIdHeader)
+                    VersionId = Header(response, VersionIdHeader),
+                    ETag = response.Headers.ETag?.Tag ?? Header(response, "ETag"),
+                    LastModifiedUtc = response.Content.Headers.LastModified?.UtcDateTime
                 };
             }
         }

@@ -47,7 +47,12 @@ with PepperXClient("http://127.0.0.1:8000") as client:
 
     read = client.read_object("photos", "2026/07/cat.jpg")
     print(len(read.data), "bytes, sha256", read.sha256)
+    print(read.etag, read.last_modified_utc)        # the validators S3 reports too
 ```
+
+A REST read also returns the object's `etag` (quoted, the value S3 reports) and `last_modified_utc`; the node honors
+`If-Match`, `If-None-Match`, `If-Modified-Since`, and `If-Unmodified-Since` on its object routes (`docs/REST_API.md`,
+Conditional reads), and a failed `If-Match` is a `PepperXError` with `ApiError.PRECONDITION_FAILED` (412).
 
 ### Searching by labels and tags
 

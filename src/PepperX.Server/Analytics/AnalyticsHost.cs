@@ -230,6 +230,9 @@ namespace PepperX.Server.Analytics
             long bytesOut = Math.Max(0, context.Response.ContentLength);
             Recorder.Record(series, cls, startTicks, firstTicks, endTicks, bytesIn, bytesOut);
             Recorder.RecordStatusCode(series, status);
+            // A typed REST error (the Error of the JSON error body, or a headers-only HEAD 412) is an error kind, as an
+            // S3 error code is (S12.5: PreconditionFailed).
+            if (status >= 400 && context.Metadata is PepperX.Server.Api.Rest.RestAnalyticsMark mark) Recorder.RecordDimension(AnalyticsDimensionKindEnum.RespErrorKind, AnalyticsProtocolEnum.Rest, mark.ErrorKind);
             if (Recorder.CaptureClients) Recorder.RecordDimension(AnalyticsDimensionKindEnum.Client, AnalyticsProtocolEnum.Rest, CachedClientName(context.Request.Useragent));
 
             // The container is sliced out of the path and looked up without building a string (M25-17: no added

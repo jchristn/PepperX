@@ -2,6 +2,9 @@ namespace PepperX.Core.S3
 {
     using System;
     using System.Collections.Generic;
+    using System.Collections.Specialized;
+    using System.Globalization;
+    using System.Text;
 
     /// <summary>
     /// HTTP conditional request headers (<c>If-Match</c>, <c>If-None-Match</c>, <c>If-Modified-Since</c>,
@@ -20,6 +23,9 @@ namespace PepperX.Core.S3
     /// One implementation serves <c>GetObject</c> and <c>HeadObject</c>, the <c>x-amz-copy-source-if-*</c> conditions
     /// of <c>CopyObject</c> and <c>UploadPartCopy</c> (which answer <see cref="S3PreconditionOutcomeEnum.NotModified"/>
     /// with <c>412</c>), and the conditional writes of S13 (<see cref="EvaluateAbsent"/> for a key with no object).
+    /// The REST object routes use it too (S12.5, D5): <see cref="FromHeaders"/> parses the four headers as S3Server does,
+    /// so a REST <c>GET</c> or <c>HEAD</c> answers exactly as an S3 <c>GetObject</c> or <c>HeadObject</c>. The class keeps
+    /// its S3 name and namespace (which every protocol already references) rather than moving.
     /// </summary>
     public sealed class S3Preconditions
     {
@@ -78,6 +84,19 @@ namespace PepperX.Core.S3
 
         #endregion
 
+        #region Private-Members
+
+        // RFC 9110 section 5.6.7: IMF-fixdate, then the obsolete RFC 850 and asctime forms a recipient must accept.
+        private static readonly string[] _HttpDateFormats = new string[]
+        {
+            "ddd, dd MMM yyyy HH:mm:ss 'GMT'",
+            "dddd, dd-MMM-yy HH:mm:ss 'GMT'",
+            "ddd MMM d HH:mm:ss yyyy",
+            "ddd MMM dd HH:mm:ss yyyy"
+        };
+
+        #endregion
+
         #region Constructors-and-Factories
 
         /// <summary>
@@ -102,9 +121,68 @@ namespace PepperX.Core.S3
             IfUnmodifiedSince = ifUnmodifiedSince;
         }
 
+        /// <summary>
+        /// The conditions of a request's headers (REST): <c>If-Match</c> and <c>If-None-Match</c> as entity tag lists
+        /// (<see cref="ParseEntityTags"/>), <c>If-Modified-Since</c> and <c>If-Unmodified-Since</c> as HTTP dates
+        /// (<see cref="ParseHttpDate"/>; an invalid date is ignored, as RFC 9110 requires).
+        /// </summary>
+        /// <param name="headers">Request headers.</param>
+        /// <returns>Conditions; empty when none was sent.</returns>
+        public static S3Preconditions FromHeaders(NameValueCollection? headers)
+        {
+            if (headers == null) return new S3Preconditions();
+            return new S3Preconditions(
+                ParseEntityTags(headers[IfMatchHeader]),
+                ParseEntityTags(headers[IfNoneMatchHeader]),
+                ParseHttpDate(headers[IfModifiedSinceHeader]),
+                ParseHttpDate(headers[IfUnmodifiedSinceHeader]));
+        }
+
         #endregion
 
         #region Public-Methods
+
+        /// <summary>
+        /// Split an <c>If-Match</c> or <c>If-None-Match</c> value into its entity tags, as sent (quotes and any
+        /// <c>W/</c> prefix kept): a comma-separated list, where a comma inside quotes belongs to the tag.
+        /// </summary>
+        /// <param name="value">Header value, or null.</param>
+        /// <returns>The tags, or null when the header is absent or holds none.</returns>
+        public static IReadOnlyList<string>? ParseEntityTags(string? value)
+        {
+            if (String.IsNullOrWhiteSpace(value)) return null;
+            List<string> tags = new List<string>();
+            StringBuilder current = new StringBuilder();
+            bool quoted = false;
+            foreach (char c in value)
+            {
+                if (c == '"') quoted = !quoted;
+                if (c == ',' && !quoted)
+                {
+                    AddTag(tags, current);
+                    continue;
+                }
+                current.Append(c);
+            }
+            AddTag(tags, current);
+            return tags.Count > 0 ? tags : null;
+        }
+
+        /// <summary>
+        /// Parse an HTTP date (RFC 9110 section 5.6.7: IMF-fixdate, and the obsolete RFC 850 and asctime forms).
+        /// </summary>
+        /// <param name="value">Header value, or null.</param>
+        /// <returns>The time in UTC, or null when absent or not an HTTP date.</returns>
+        public static DateTime? ParseHttpDate(string? value)
+        {
+            if (String.IsNullOrWhiteSpace(value)) return null;
+            if (DateTime.TryParseExact(value.Trim(), _HttpDateFormats, CultureInfo.InvariantCulture,
+                DateTimeStyles.AdjustToUniversal | DateTimeStyles.AssumeUniversal | DateTimeStyles.AllowInnerWhite, out DateTime parsed))
+            {
+                return DateTime.SpecifyKind(parsed, DateTimeKind.Utc);
+            }
+            return null;
+        }
 
         /// <summary>
         /// Evaluate the conditions against an existing object.
@@ -188,6 +266,13 @@ namespace PepperX.Core.S3
         #endregion
 
         #region Private-Methods
+
+        private static void AddTag(List<string> tags, StringBuilder current)
+        {
+            string tag = current.ToString().Trim();
+            current.Clear();
+            if (tag.Length > 0) tags.Add(tag);
+        }
 
         private static bool HasTags(IReadOnlyList<string>? tags)
         {

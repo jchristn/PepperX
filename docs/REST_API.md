@@ -786,6 +786,8 @@ Response headers for a string:
 | `Content-Type` | As written |
 | `Content-Length` | Payload size in bytes |
 | `x-pepperx-extent-id` | The extent actually served |
+| `ETag` | The object's ETag, quoted: the value S3 reports (the content MD5; the `digest-N` ETag of a multipart object; the SHA-256 of a legacy object with no MD5). See [Conditional reads](#conditional-reads) |
+| `Last-Modified` | Time of the object's last write, as an HTTP date (whole seconds); the value S3 reports |
 | `x-pepperx-sha256` | SHA-256 of the payload |
 | `x-pepperx-md5` | MD5 of the payload (the S3 ETag is derived from this); absent on legacy objects |
 | `x-pepperx-value-type` | `String` |
@@ -805,6 +807,37 @@ curl -H 'Range: bytes=0-1023' \
   'http://127.0.0.1:8000/v1.0/containers/telemetry/object?key=large.bin'
 ```
 
+### Conditional reads
+
+`GET` and `HEAD` of an object (the current value or a `versionId`, whole or with `Range`) evaluate `If-Match`,
+`If-None-Match`, `If-Modified-Since`, and `If-Unmodified-Since` exactly as S3 `GetObject` and `HeadObject` do (one
+evaluator serves both protocols; the precedence table is in [`S3_API.md`](S3_API.md#conditional-reads)), against the
+`ETag` and `Last-Modified` the read sends, before any byte of the body is sent and before a `Range` is applied:
+
+| Step | Header | Fails when | Answer |
+|---|---|---|---|
+| 1 | `If-Match` | no listed ETag equals the object's (`*` matches any object) | `412 PreconditionFailed` |
+| 2 | `If-Unmodified-Since`, only when `If-Match` is absent | the object was written after the date | `412 PreconditionFailed` |
+| 3 | `If-None-Match` | a listed ETag equals the object's (`*` matches any object) | `304 Not Modified` |
+| 4 | `If-Modified-Since`, only when `If-None-Match` is absent | the object was not written after the date | `304 Not Modified` |
+
+- **`304 Not Modified`** carries `ETag`, `Last-Modified`, and `x-pepperx-version-id`, and no body.
+- **`412`** is the usual JSON error body with `Error: PreconditionFailed`; the message names the header that failed.
+  A `HEAD` gets the status with no body.
+- **Comparison.** ETags compare with or without quotes, a `W/` prefix is ignored, and a comma-separated list matches
+  when any entry does. Dates compare at whole seconds; an invalid date is ignored.
+- **The values are S3's.** A string's `ETag` is the stored S3 ETag (multipart) or the content MD5, and its
+  `Last-Modified` the time its bytes were last written (an update of its metadata, labels, or tags does not move it).
+  A structured value compares the ETag of the JSON body the read sends (the MD5 of the rendered envelope, what S3
+  reports), so any change to the value changes it; `offset` and `count` change the body and so the ETag.
+- **A missing key** is `404` (and a delete marker's version ID `405`) whatever the conditions.
+
+```bash
+# Revalidate a cached copy: 304 with no body while the object is unchanged.
+curl -i -H 'If-None-Match: "5d41402abc4b2a76b9719d911017c592"' \
+  'http://127.0.0.1:8000/v1.0/containers/telemetry/object?key=metrics/cpu.json'
+```
+
 In Durable mode a string read takes a lease for its duration. A concurrent delete waits for in-flight
 reads to finish before destroying the payload, so a read that has started always completes; see
 [delete](#delete-v10containerscontainerobjectkeykey). In Memory mode a string payload is an immutable
@@ -818,8 +851,9 @@ type it holds, and how large it is. Every response carries `x-pepperx-extent-id`
 A string adds `x-pepperx-sha256`, `x-pepperx-md5`, its `Content-Type`, and its stored content headers
 and `x-pepperx-user-<name>` headers, as `GET` sends them. A structured value adds
 `x-pepperx-member-count` and `Content-Type: application/vnd.pepperx.value+json`. `Content-Length` is
-what a `GET` would send: the size of a string, or the length of a structured value's JSON envelope (a
-structured value also gets the envelope's `ETag`, so a `HEAD` renders the envelope).
+what a `GET` would send: the size of a string, or the length of a structured value's JSON envelope.
+`ETag` and `Last-Modified` are those a `GET` sends (for a structured value the envelope's `ETag`, so a
+`HEAD` renders the envelope), and the [conditional headers](#conditional-reads) are evaluated as on `GET`.
 
 ### `DELETE /v1.0/containers/{container}/object?key={key}`
 
@@ -2146,6 +2180,7 @@ Failures return a typed JSON body:
 | `NotFound` | 404 | No such container, object, index, backup, or record, or no such route |
 | `NoSuchVersion` | 404 | The key has no version with the `versionId` given |
 | `MethodNotAllowed` | 405 | `versionId` names a delete marker, which has no content to read or restore (`x-pepperx-delete-marker: true`) |
+| `PreconditionFailed` | 412 | A read's `If-Match` or `If-Unmodified-Since` did not hold ([Conditional reads](#conditional-reads)) |
 | `Conflict` | 409 | Already exists, or a concurrent modification conflict |
 | `NotEmpty` | 409 | Container still holds objects and `force` was not set |
 | `NotSupportedInMode` | 409 | Not available in this server mode: rehydrate and backups in Memory mode, `PUT /v1.0/admin/memory` in Durable mode |

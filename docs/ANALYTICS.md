@@ -79,7 +79,9 @@ A `404` on an object read is a client error, as in HTTP. The Errors tab can hide
 an unmodified `If-Modified-Since`, see [`S3_API.md`](S3_API.md#conditional-reads)) is a success with no error kind,
 and counts with `pepperx.status=ok` in the `pepperx.s3.operations` telemetry metric. One answered
 `412 PreconditionFailed` is a client error with the error kind `PreconditionFailed`. Both appear in the status code
-distribution as `304` and `412`.
+distribution as `304` and `412`. REST `GET` and `HEAD` of an object answer the same conditions
+([`REST_API.md`](REST_API.md#conditional-reads)) and are recorded the same way: a `304` is a success, a `412` a
+client error with the error kind `PreconditionFailed`.
 
 **Versioning operations.** Object versioning (see [`S3_API.md`](S3_API.md) and [`REST_API.md`](REST_API.md))
 adds these operation names. Version-aware reads, writes, and deletes (a `versionId` on an object route, an S3
@@ -95,8 +97,9 @@ adds these operation names. Version-aware reads, writes, and deletes (a `version
 The S3 error kinds they add are `NoSuchVersion` (no such version of the key), `MethodNotAllowed` (a `GET` or
 `HEAD` of a delete marker by version ID), and `IllegalVersioningConfigurationException` (a versioned bucket cannot
 return to unversioned). REST, WebSockets, and MCP answer the same cases with `NoSuchVersion` (404),
-`MethodNotAllowed` (405), and `InvalidVersioningTransition` (400); those protocols have no error-kind breakdown, so
-they appear only as client errors and in the status code distribution.
+`MethodNotAllowed` (405), and `InvalidVersioningTransition` (400). REST records the `Error` of its JSON error body as
+the error kind (`groupBy=errorKind&protocol=rest`), so these appear there; WebSockets and MCP have no error-kind
+breakdown, so they appear only as client errors and in the status code distribution.
 
 **ACL and ownership operations.** S3 also records `GetBucketAcl`, `PutBucketAcl`, `GetObjectAcl`, `PutObjectAcl`,
 `GetBucketOwnershipControls`, and `PutBucketOwnershipControls` ([`S3_API.md`](S3_API.md#acls-and-object-ownership)),
@@ -384,7 +387,7 @@ everything else in PepperX, there is no authentication.
 | `node` | Node id | Durable mode |
 | `statusClass` | `Success`, `ClientError`, `ServerError` | |
 | `excludeStatus` | Status codes from 400 to 599, comma-separated | Left out before aggregation, so charts and totals agree; for example `excludeStatus=404` |
-| `groupBy` | `none`, `protocol`, `operation`, `container`, `node`, `statusClass`, `commandFamily`, `statusCode`, `client`, `errorKind` | `commandFamily` groups RESP commands by data type (`@string`, `@hash`, ...); `errorKind` groups by RESP error prefix (`WRONGTYPE`) and S3 error code (`NoSuchKey`). Gauges take their own set (see below) |
+| `groupBy` | `none`, `protocol`, `operation`, `container`, `node`, `statusClass`, `commandFamily`, `statusCode`, `client`, `errorKind` | `commandFamily` groups RESP commands by data type (`@string`, `@hash`, ...); `errorKind` groups by RESP error prefix (`WRONGTYPE`), S3 error code (`NoSuchKey`), and the `Error` of a REST error body (`PreconditionFailed`). Gauges take their own set (see below) |
 | `top` | 1 to 50, default 8 | Groups past `top` (by request count) merge into `(other)`, so groups always add up to the total |
 | `latency` | `ttfb`, `total` | Default `total` |
 | `excludeBlocking` | `true`, `false` | Default `true` |

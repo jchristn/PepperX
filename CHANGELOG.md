@@ -76,6 +76,15 @@ All notable changes to PepperX are documented here. The format follows
   cache or an SDK revalidating an object gets `304` instead of the whole body again. The headers pass through Warden,
   whose CORS preflight now allows them. In analytics a `304` is a success and a `412` a client error with the error
   kind `PreconditionFailed`. Previously the headers were ignored. See `docs/S3_API.md`, Conditional reads.
+- REST: conditional reads, as on S3. `GET` and `HEAD` of an object (current or a `versionId`, whole or with `Range`)
+  now send `ETag` (the value S3 reports: the content MD5, a multipart object's `digest-N`, or for a structured value
+  the MD5 of the JSON body) and `Last-Modified` (the time of the last write), and evaluate `If-Match`,
+  `If-None-Match`, `If-Modified-Since`, and `If-Unmodified-Since` with the evaluator S3 uses: `304 Not Modified` with
+  the validators and no body, or `412` with the JSON error body and the new error `PreconditionFailed` (no body on
+  `HEAD`). In analytics a REST `304` is a success, and REST errors now carry their `Error` as the error kind
+  (`groupBy=errorKind`), so a `412` is a client error of kind `PreconditionFailed`. The C#, JavaScript, and Python SDKs
+  expose the two validators on REST read results (`ETag` and `LastModifiedUtc`, `etag` and `lastModifiedUtc`, `etag`
+  and `last_modified_utc`) and know the `PreconditionFailed` error. See `docs/REST_API.md`, Conditional reads.
 - S3: virtual-hosted-style addressing (`{bucket}.s3.example.com/{key}`), the SDKs' default for Amazon S3. Set the new
   `S3.BaseDomains` (default empty; `PEPPERX_S3_BASE_DOMAINS`, comma-separated) to the host names under which a request
   names its bucket in the host; any other host, the base domain itself, and IP addresses stay path-style, so both

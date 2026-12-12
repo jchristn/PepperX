@@ -553,6 +553,10 @@ conditions are checked before either `304` one.
   report; any change to the value changes it. Its `Last-Modified` is the time of its last write.
 - **A missing key** is `404 NoSuchKey` (and a delete marker's version ID `405 MethodNotAllowed`) whatever the
   conditions, as in Amazon S3.
+- **Over REST too.** REST `GET` and `HEAD` of an object send the same `ETag` and `Last-Modified` and evaluate the same
+  headers with the same evaluator, so a validator taken from one protocol revalidates on the other; REST answers a
+  `412` with its JSON error body (`PreconditionFailed`). See
+  [`REST_API.md`](REST_API.md#conditional-reads).
 
 ```bash
 # Revalidate a cached copy: 304 with no body while the object is unchanged.

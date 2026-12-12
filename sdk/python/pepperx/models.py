@@ -36,6 +36,7 @@ class ApiError(str, Enum):
     INVALID_VERSIONING_TRANSITION = "InvalidVersioningTransition"
     NO_SUCH_VERSION = "NoSuchVersion"
     METHOD_NOT_ALLOWED = "MethodNotAllowed"
+    PRECONDITION_FAILED = "PreconditionFailed"
 
     @staticmethod
     def parse(value: str | None) -> ApiError:
@@ -417,6 +418,10 @@ class ObjectReadResult:
     version: int = 0
     member_count: int = 0
     version_id: str | None = None
+    etag: str | None = None
+    """The object's ETag, quoted, as REST sends it (the value S3 reports), or None when not reported."""
+    last_modified_utc: datetime | None = None
+    """The time of the object's last write, from REST's ``Last-Modified`` (whole seconds, UTC), or None."""
 
 
 @dataclass

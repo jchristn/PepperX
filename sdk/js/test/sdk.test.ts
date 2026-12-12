@@ -101,6 +101,10 @@ describe('PepperXClient', () => {
     expect(read).not.toBeNull();
     expect(decoder.decode(read!.data)).toBe('js-payload');
     expect(read!.sha256).toBe(written.sha256);
+    // S12.5: REST reads send the ETag (the content MD5, quoted) and Last-Modified.
+    expect(read!.etag).toMatch(/^"[0-9a-f]{32}"$/);
+    expect(read!.lastModifiedUtc).toBeInstanceOf(Date);
+    expect(Math.abs(read!.lastModifiedUtc!.getTime() - Date.now())).toBeLessThan(5 * 60 * 1000);
 
     const metadata = await client.readObjectMetadata(name, 'a/b/c.txt');
     expect(metadata!.labels.sort()).toEqual(['js', 'sdk']);

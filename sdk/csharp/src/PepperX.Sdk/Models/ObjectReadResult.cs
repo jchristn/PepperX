@@ -52,6 +52,18 @@ namespace PepperX.Sdk.Models
         /// <summary>Member count of a structured value; zero for strings.</summary>
         public long MemberCount { get; set; } = 0;
 
+        /// <summary>
+        /// The object's ETag as REST sends it, quoted (the value S3 reports: the content MD5 of a string, or of a structured
+        /// value's rendered envelope), or null when not reported (WebSocket reads).
+        /// </summary>
+        public string? ETag { get; set; } = null;
+
+        /// <summary>
+        /// The time of the object's last write, from REST's <c>Last-Modified</c> (whole seconds, UTC), or null when not
+        /// reported (WebSocket reads).
+        /// </summary>
+        public DateTime? LastModifiedUtc { get; set; } = null;
+
         #endregion
 
         #region Private-Members

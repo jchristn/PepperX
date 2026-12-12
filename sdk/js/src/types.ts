@@ -26,7 +26,8 @@ export type ApiError =
   | 'TooManyRequests'
   | 'InvalidVersioningTransition'
   | 'NoSuchVersion'
-  | 'MethodNotAllowed';
+  | 'MethodNotAllowed'
+  | 'PreconditionFailed';
 
 /** The node's mode: `Durable` (PostgreSQL and extent files) or `Memory` (in memory, not persisted). */
 export type ServerMode = 'Durable' | 'Memory';
@@ -371,6 +372,13 @@ export interface ObjectReadResult {
   memberCount: number;
   /** Version ID of the version read, from `x-pepperx-version-id`, or null when not reported. */
   versionId: string | null;
+  /**
+   * The object's ETag, quoted, as REST sends it (the value S3 reports: the content MD5 of a string, or of a structured
+   * value's rendered envelope), or null when not reported (WebSocket reads).
+   */
+  etag?: string | null;
+  /** The time of the object's last write, from REST's `Last-Modified` (whole seconds), or null when not reported. */
+  lastModifiedUtc?: Date | null;
 }
 
 /** Metadata to attach when writing an object. */

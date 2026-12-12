@@ -8,9 +8,10 @@ credentials; pass ``auth`` (see :class:`~pepperx.auth.PepperXAuth`) to reach Pep
 from __future__ import annotations
 
 import base64
+import email.utils
 import json
 from collections.abc import AsyncIterator, Iterator, Sequence
-from datetime import datetime
+from datetime import datetime, timezone
 from typing import Any, Callable, TypeVar
 from urllib.parse import quote, urlencode
 
@@ -223,7 +224,22 @@ def _read_result(response: httpx.Response, data: bytes) -> ObjectReadResult:
         version=int(response.headers.get("x-pepperx-version") or 0),
         member_count=int(response.headers.get("x-pepperx-member-count") or 0),
         version_id=response.headers.get("x-pepperx-version-id"),
+        etag=response.headers.get("etag"),
+        last_modified_utc=_parse_http_date(response.headers.get("last-modified")),
     )
+
+
+def _parse_http_date(value: str | None) -> datetime | None:
+    """Parse an HTTP date (``Last-Modified``) to an aware UTC datetime, or None when absent or malformed."""
+    if not value:
+        return None
+    try:
+        parsed = email.utils.parsedate_to_datetime(value)
+    except (TypeError, ValueError):
+        return None
+    if parsed is None:
+        return None
+    return parsed.astimezone(timezone.utc) if parsed.tzinfo else parsed.replace(tzinfo=timezone.utc)
 
 
 def _containers_page(payload: dict[str, Any]) -> EnumerationResult[Container]:

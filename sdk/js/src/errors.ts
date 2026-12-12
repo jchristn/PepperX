@@ -21,6 +21,7 @@ const KNOWN_ERRORS: readonly string[] = [
   'InvalidVersioningTransition',
   'NoSuchVersion',
   'MethodNotAllowed',
+  'PreconditionFailed',
 ];
 
 /**
@@ -73,6 +74,8 @@ export function errorTypeForStatus(statusCode: number): ApiError {
       return 'MethodNotAllowed';
     case 409:
       return 'Conflict';
+    case 412:
+      return 'PreconditionFailed';
     case 413:
       return 'TooLarge';
     case 429:
