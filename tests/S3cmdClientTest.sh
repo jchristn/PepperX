@@ -98,8 +98,13 @@ OUT="$(s3 ls -r "s3://$BUCKET/tree/" 2>&1 | awk '{print $4}' | sort | tr '\n' ' 
 px_eq "ls -r lists every key" "s3://$BUCKET/tree/a/two.txt s3://$BUCKET/tree/one.txt" "$OUT"
 s3 cp "s3://$BUCKET/payload.txt" "s3://$BUCKET/copy.txt" >/dev/null 2>&1; px_ok "cp (CopyObject)" $?
 
+# S16: a bucket with ACLs disabled (BucketOwnerEnforced). info reads the ACL; a private ACL is accepted (it changes
+# nothing); a public one is refused, as Amazon S3 refuses it on such a bucket.
+OUT="$(s3 info "s3://$BUCKET/payload.txt" 2>&1)"
+px_has "info reports the owner's FULL_CONTROL (S16)" ": FULL_CONTROL" "$OUT"
+s3 setacl --acl-private "s3://$BUCKET/payload.txt" >/dev/null 2>&1;  px_ok "setacl --acl-private (S16)" $?
 OUT="$(s3 setacl --acl-public "s3://$BUCKET/payload.txt" 2>&1)"
-px_has "setacl is NotImplemented (S01 baseline, S16 flips)" "501 (NotImplemented)" "$OUT"
+px_has "setacl --acl-public is AccessControlListNotSupported (S16)" "AccessControlListNotSupported" "$OUT"
 
 # --- PepperX.Warden: wrong secret, another tenant -----------------------------
 if [ -n "$OTHERKEY" ]; then

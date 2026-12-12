@@ -124,10 +124,18 @@ call "%PXLIB%" :has "ls -r lists tree/one.txt"
 !S3! cp s3://%BUCKET%/payload.txt s3://%BUCKET%/copy.txt >nul 2>&1
 call "%PXLIB%" :ok "cp (CopyObject)" !errorlevel!
 
+:: S16: a bucket with ACLs disabled (BucketOwnerEnforced). info reads the ACL; a private ACL is accepted (it changes
+:: nothing); a public one is refused, as Amazon S3 refuses it on such a bucket.
+!S3! info s3://%BUCKET%/payload.txt > aclinfo.txt 2>&1
+set "HAYFILE=aclinfo.txt"
+set "EXP=: FULL_CONTROL"
+call "%PXLIB%" :has "info reports the owner's FULL_CONTROL (S16)"
+!S3! setacl --acl-private s3://%BUCKET%/payload.txt >nul 2>&1
+call "%PXLIB%" :ok "setacl --acl-private (S16)" !errorlevel!
 !S3! setacl --acl-public s3://%BUCKET%/payload.txt > setacl.txt 2>&1
 set "HAYFILE=setacl.txt"
-set "EXP=501 (NotImplemented)"
-call "%PXLIB%" :has "setacl is NotImplemented (S01 baseline, S16 flips)"
+set "EXP=AccessControlListNotSupported"
+call "%PXLIB%" :has "setacl --acl-public is AccessControlListNotSupported (S16)"
 
 :: --- PepperX.Warden: wrong secret, another tenant -----------------------------
 if not defined OTHERKEY goto :nowarden

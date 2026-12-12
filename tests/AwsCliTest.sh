@@ -207,6 +207,29 @@ px_has "PutBucketTagging with a wrong Content-MD5 is BadDigest" "BadDigest" "$OU
 aws_ s3api delete-object --bucket "$BUCKET" --key md5.txt >/dev/null 2>&1
 px_ok "DeleteObject (Content-MD5 object)" $?
 
+# --- ACLs and Object Ownership (S16) ---------------------------------------------
+# A bucket with ACLs disabled (Object Ownership BucketOwnerEnforced), answered as Amazon S3 answers for one.
+OUT="$(awst s3api get-bucket-acl --bucket "$BUCKET" --query 'join(`,`, [to_string(length(Grants)), Grants[0].Permission])' 2>&1)"
+px_eq "GetBucketAcl is one FULL_CONTROL grant" "1,FULL_CONTROL" "$OUT"
+OUT="$(awst s3api get-object-acl --bucket "$BUCKET" --key hello.txt --query 'Grants[0].Permission' 2>&1)"
+px_eq "GetObjectAcl is FULL_CONTROL" "FULL_CONTROL" "$OUT"
+OUT="$(awst s3api get-bucket-ownership-controls --bucket "$BUCKET" --query 'OwnershipControls.Rules[0].ObjectOwnership' 2>&1)"
+px_eq "GetBucketOwnershipControls is BucketOwnerEnforced" "BucketOwnerEnforced" "$OUT"
+aws_ s3api put-bucket-acl --bucket "$BUCKET" --acl private >/dev/null 2>&1
+px_ok "PutBucketAcl private" $?
+aws_ s3api put-object-acl --bucket "$BUCKET" --key hello.txt --acl bucket-owner-full-control >/dev/null 2>&1
+px_ok "PutObjectAcl bucket-owner-full-control" $?
+aws_ s3api put-bucket-ownership-controls --bucket "$BUCKET" --ownership-controls 'Rules=[{ObjectOwnership=BucketOwnerEnforced}]' >/dev/null 2>&1
+px_ok "PutBucketOwnershipControls BucketOwnerEnforced" $?
+OUT="$(aws_ s3api put-object --bucket "$BUCKET" --key public.txt --body payload.txt --acl public-read 2>&1)"
+px_has "PutObject public-read is AccessControlListNotSupported" "AccessControlListNotSupported" "$OUT"
+OUT="$(aws_ s3api head-object --bucket "$BUCKET" --key public.txt 2>&1)"
+px_has "The refused PutObject stored nothing" "Not Found" "$OUT"
+OUT="$(aws_ s3api put-bucket-acl --bucket "$BUCKET" --acl public-read 2>&1)"
+px_has "PutBucketAcl public-read is AccessControlListNotSupported" "AccessControlListNotSupported" "$OUT"
+OUT="$(aws_ s3api put-bucket-ownership-controls --bucket "$BUCKET" --ownership-controls 'Rules=[{ObjectOwnership=ObjectWriter}]' 2>&1)"
+px_has "PutBucketOwnershipControls ObjectWriter is InvalidRequest" "InvalidRequest" "$OUT"
+
 # --- deletes ------------------------------------------------------------------
 aws_ s3api delete-object --bucket "$BUCKET" --key hello.txt >/dev/null 2>&1
 px_ok "DeleteObject" $?

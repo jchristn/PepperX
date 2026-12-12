@@ -284,6 +284,44 @@ call "%PXLIB%" :has "PutBucketTagging with a wrong Content-MD5 is BadDigest"
 !AWSJ! s3api delete-object --bucket %BUCKET% --key md5.txt >nul 2>&1
 call "%PXLIB%" :ok "DeleteObject (Content-MD5 object)" !errorlevel!
 
+:: --- ACLs and Object Ownership (S16) -------------------------------------------
+:: A bucket with ACLs disabled (Object Ownership BucketOwnerEnforced), answered as Amazon S3 answers for one.
+set "C=!AWST! s3api get-bucket-acl --bucket %BUCKET% --query "Grants[0].Permission" 2>&1"
+call "%PXLIB%" :cap
+set "EXP=FULL_CONTROL"
+call "%PXLIB%" :eq "GetBucketAcl is FULL_CONTROL"
+set "C=!AWST! s3api get-bucket-acl --bucket %BUCKET% --query "length(Grants)" 2>&1"
+call "%PXLIB%" :cap
+set "EXP=1"
+call "%PXLIB%" :eq "GetBucketAcl has one grant"
+set "C=!AWST! s3api get-object-acl --bucket %BUCKET% --key hello.txt --query "Grants[0].Permission" 2>&1"
+call "%PXLIB%" :cap
+set "EXP=FULL_CONTROL"
+call "%PXLIB%" :eq "GetObjectAcl is FULL_CONTROL"
+set "C=!AWST! s3api get-bucket-ownership-controls --bucket %BUCKET% --query "OwnershipControls.Rules[0].ObjectOwnership" 2>&1"
+call "%PXLIB%" :cap
+set "EXP=BucketOwnerEnforced"
+call "%PXLIB%" :eq "GetBucketOwnershipControls is BucketOwnerEnforced"
+!AWSJ! s3api put-bucket-acl --bucket %BUCKET% --acl private >nul 2>&1
+call "%PXLIB%" :ok "PutBucketAcl private" !errorlevel!
+!AWSJ! s3api put-object-acl --bucket %BUCKET% --key hello.txt --acl bucket-owner-full-control >nul 2>&1
+call "%PXLIB%" :ok "PutObjectAcl bucket-owner-full-control" !errorlevel!
+!AWSJ! s3api put-bucket-ownership-controls --bucket %BUCKET% --ownership-controls "Rules=[{ObjectOwnership=BucketOwnerEnforced}]" >nul 2>&1
+call "%PXLIB%" :ok "PutBucketOwnershipControls BucketOwnerEnforced" !errorlevel!
+!AWSJ! s3api put-object --bucket %BUCKET% --key public.txt --body payload.txt --acl public-read > aclout.txt 2>&1
+set "HAYFILE=aclout.txt"
+set "EXP=AccessControlListNotSupported"
+call "%PXLIB%" :has "PutObject public-read is AccessControlListNotSupported"
+!AWSJ! s3api head-object --bucket %BUCKET% --key public.txt > aclout.txt 2>&1
+set "EXP=Not Found"
+call "%PXLIB%" :has "The refused PutObject stored nothing"
+!AWSJ! s3api put-bucket-acl --bucket %BUCKET% --acl public-read > aclout.txt 2>&1
+set "EXP=AccessControlListNotSupported"
+call "%PXLIB%" :has "PutBucketAcl public-read is AccessControlListNotSupported"
+!AWSJ! s3api put-bucket-ownership-controls --bucket %BUCKET% --ownership-controls "Rules=[{ObjectOwnership=ObjectWriter}]" > aclout.txt 2>&1
+set "EXP=InvalidRequest"
+call "%PXLIB%" :has "PutBucketOwnershipControls ObjectWriter is InvalidRequest"
+
 :: --- deletes ----------------------------------------------------------------
 !AWSJ! s3api delete-object --bucket %BUCKET% --key hello.txt >nul 2>&1
 call "%PXLIB%" :ok "DeleteObject" !errorlevel!

@@ -214,6 +214,44 @@ namespace Test.Shared.Suites
 
                 await AwsDropAsync(c, bucket);
             });
+
+            add("T-EXT-69", "aws: get-bucket-acl, get-object-acl, put-bucket-acl, put-object-acl, the ownership controls, and --acl on put-object, copy-object, create-multipart-upload, and create-bucket: the owner's FULL_CONTROL and BucketOwnerEnforced are read and accepted, anything else is refused and stores nothing (S16)", aws, async c =>
+            {
+                string bucket = await AwsBucketAsync(c);
+                c.WriteFile("x.txt", Encoding.ASCII.GetBytes("x"));
+                Ok(await AwsAsync(c, "s3api", "put-object", "--bucket", bucket, "--key", "k", "--body", "x.txt", "--acl", "bucket-owner-full-control"), "put-object --acl bucket-owner-full-control");
+
+                JsonElement acl = Json((await AwsOkAsync(c, "s3api", "get-bucket-acl", "--bucket", bucket)).Output, "get-bucket-acl");
+                string owner = Str(acl.GetProperty("Owner"), "ID");
+                Check.Equal(1, acl.GetProperty("Grants").GetArrayLength(), "get-bucket-acl: one grant");
+                JsonElement grant = acl.GetProperty("Grants")[0];
+                Same("FULL_CONTROL", Str(grant, "Permission"), "get-bucket-acl: FULL_CONTROL");
+                Same("CanonicalUser", Str(grant.GetProperty("Grantee"), "Type"), "get-bucket-acl: a CanonicalUser");
+                Same(owner, Str(grant.GetProperty("Grantee"), "ID"), "get-bucket-acl: the grant is the owner's");
+                JsonElement objectAcl = Json((await AwsOkAsync(c, "s3api", "get-object-acl", "--bucket", bucket, "--key", "k")).Output, "get-object-acl");
+                Same(owner, Str(objectAcl.GetProperty("Owner"), "ID"), "get-object-acl: the same owner");
+                Same("BucketOwnerEnforced\n", (await AwsOkAsync(c, "s3api", "get-bucket-ownership-controls", "--bucket", bucket, "--query", "OwnershipControls.Rules[0].ObjectOwnership", "--output", "text")).Output, "get-bucket-ownership-controls");
+
+                Ok(await AwsAsync(c, "s3api", "put-bucket-acl", "--bucket", bucket, "--acl", "private"), "put-bucket-acl --acl private");
+                Ok(await AwsAsync(c, "s3api", "put-object-acl", "--bucket", bucket, "--key", "k", "--acl", "private"), "put-object-acl --acl private");
+                c.WriteFile("policy.json", Encoding.UTF8.GetBytes("{\"Owner\":{\"ID\":\"" + owner + "\"},\"Grants\":[{\"Grantee\":{\"Type\":\"CanonicalUser\",\"ID\":\"" + owner + "\"},\"Permission\":\"FULL_CONTROL\"}]}"));
+                Ok(await AwsAsync(c, "s3api", "put-bucket-acl", "--bucket", bucket, "--access-control-policy", "file://policy.json"), "put-bucket-acl with the owner-only policy");
+                Ok(await AwsAsync(c, "s3api", "put-bucket-ownership-controls", "--bucket", bucket, "--ownership-controls", "Rules=[{ObjectOwnership=BucketOwnerEnforced}]"), "put-bucket-ownership-controls BucketOwnerEnforced");
+
+                AwsRefused(await AwsAsync(c, "s3api", "put-object", "--bucket", bucket, "--key", "public", "--body", "x.txt", "--acl", "public-read"), "AccessControlListNotSupported", "put-object --acl public-read");
+                AwsRefused(await AwsAsync(c, "s3api", "put-object", "--bucket", bucket, "--key", "public", "--body", "x.txt", "--grant-read", "uri=http://acs.amazonaws.com/groups/global/AllUsers"), "AccessControlListNotSupported", "put-object --grant-read");
+                AwsRefused(await AwsAsync(c, "s3api", "copy-object", "--bucket", bucket, "--key", "public", "--copy-source", bucket + "/k", "--acl", "public-read"), "AccessControlListNotSupported", "copy-object --acl public-read");
+                AwsRefused(await AwsAsync(c, "s3api", "create-multipart-upload", "--bucket", bucket, "--key", "public", "--acl", "authenticated-read"), "AccessControlListNotSupported", "create-multipart-upload --acl authenticated-read");
+                Check.Equal(254, (await AwsAsync(c, "s3api", "head-object", "--bucket", bucket, "--key", "public")).ExitCode, "no refused write stored the key");
+                AwsRefused(await AwsAsync(c, "s3api", "put-bucket-acl", "--bucket", bucket, "--acl", "public-read-write"), "AccessControlListNotSupported", "put-bucket-acl --acl public-read-write");
+                AwsRefused(await AwsAsync(c, "s3api", "put-object-acl", "--bucket", bucket, "--key", "k", "--grant-full-control", "id=someone"), "AccessControlListNotSupported", "put-object-acl --grant-full-control");
+                AwsRefused(await AwsAsync(c, "s3api", "put-bucket-ownership-controls", "--bucket", bucket, "--ownership-controls", "Rules=[{ObjectOwnership=ObjectWriter}]"), "InvalidRequest", "put-bucket-ownership-controls ObjectWriter");
+                string open = c.Unique("aclpub");
+                AwsRefused(await AwsAsync(c, "s3api", "create-bucket", "--bucket", open, "--acl", "public-read"), "AccessControlListNotSupported", "create-bucket --acl public-read");
+                Check.Equal(254, (await AwsAsync(c, "s3api", "head-bucket", "--bucket", open)).ExitCode, "the refused create-bucket created nothing");
+
+                await AwsDropAsync(c, bucket);
+            });
         }
 
         private static void AwsRefused(ExternalRunResult result, string code, string label)
@@ -466,7 +504,7 @@ namespace Test.Shared.Suites
                 await AwsDropAsync(c, bucket);
             });
 
-            add("T-EXT-63", "aws: today's answers for the S3_IMPROVEMENTS_PLAN.md gaps (S03, S08, S10, S12, S13, S14, S15, S16)", aws, async c =>
+            add("T-EXT-63", "aws: today's answers for the S3_IMPROVEMENTS_PLAN.md gaps (S03, S08, S10, S12, S13, S14, S15), and S16's ACL read", aws, async c =>
             {
                 string bucket = await AwsBucketAsync(c);
                 c.WriteFile("x.txt", Encoding.ASCII.GetBytes("x"));
@@ -495,9 +533,8 @@ namespace Test.Shared.Suites
                 Ok(await AwsAsync(c, "s3api", "put-object", "--bucket", bucket, "--key", "sse", "--body", "x.txt", "--server-side-encryption", "aws:kms", "--storage-class", "GLACIER"), "S15: put-object with aws:kms and GLACIER succeeds");
                 Same("STANDARD", Str(Json((await AwsOkAsync(c, "s3api", "head-object", "--bucket", bucket, "--key", "sse")).Output, "head-object"), "StorageClass"), "S15: reported as STANDARD");
 
-                // S16: ACL reads are 501.
-                ExternalRunResult acl = await AwsAsync(c, "s3api", "get-bucket-acl", "--bucket", bucket);
-                Check.True(acl.ExitCode != 0 && acl.Error.Contains("NotImplemented", StringComparison.Ordinal), "S16: get-bucket-acl is NotImplemented: " + acl.Describe());
+                // S16 (flipped): the ACL read is the owner with FULL_CONTROL (T-EXT-69 covers the rest).
+                Same("FULL_CONTROL\n", (await AwsOkAsync(c, "s3api", "get-bucket-acl", "--bucket", bucket, "--query", "Grants[0].Permission", "--output", "text")).Output, "S16: get-bucket-acl is FULL_CONTROL");
 
                 // S14: part-number reads return the whole object and no PartsCount.
                 JsonElement part = Json((await AwsOkAsync(c, "s3api", "head-object", "--bucket", bucket, "--key", "k", "--part-number", "1")).Output, "head-object --part-number");
@@ -562,7 +599,7 @@ namespace Test.Shared.Suites
                 Ok(await RcloneAsync(c, "purge", "px:" + bucket), "rclone purge");
             });
 
-            add("T-EXT-67", "s3cmd: mb, put, get, info, sync, ls, cp, del, rb; today del of a missing key is NoSuchKey (S03) and setacl is NotImplemented (S16)", Tools(ExternalToolEnum.S3cmd), async c =>
+            add("T-EXT-67", "s3cmd: mb, put, get, info, sync, ls, cp, setacl, del, rb; today del of a missing key is NoSuchKey (S03); setacl --acl-private is accepted and --acl-public is AccessControlListNotSupported (S16)", Tools(ExternalToolEnum.S3cmd), async c =>
             {
                 string bucket = c.Unique("s3cmd");
                 byte[] big = Pattern(20 * 1024 * 1024, 67);
@@ -587,9 +624,14 @@ namespace Test.Shared.Suites
                 Check.True(info.Contains("MD5 sum:", StringComparison.Ordinal) && !info.Contains("s3cmd-attrs", StringComparison.Ordinal), "S08: s3cmd info has no s3cmd-attrs: " + info);
                 Ok(await S3cmdAsync(c, "info", "s3://" + bucket), "s3cmd info of the bucket");
 
-                // S16 and S03.
+                // S16: info reads the ACL, a private ACL is accepted, a public one refused.
+                string objectInfo = (await S3cmdOkAsync(c, "info", "s3://" + bucket + "/a.txt")).Output;
+                Check.True(objectInfo.Contains(": FULL_CONTROL", StringComparison.Ordinal), "S16: s3cmd info reports the owner's FULL_CONTROL: " + objectInfo);
+                Ok(await S3cmdAsync(c, "setacl", "--acl-private", "s3://" + bucket + "/a.txt"), "S16: setacl --acl-private");
                 ExternalRunResult setacl = await S3cmdAsync(c, "setacl", "--acl-public", "s3://" + bucket + "/a.txt");
-                Check.True(setacl.ExitCode != 0 && (setacl.Output + setacl.Error).Contains("NotImplemented", StringComparison.Ordinal), "S16: setacl is NotImplemented: " + setacl.Describe());
+                Check.True(setacl.ExitCode != 0 && (setacl.Output + setacl.Error).Contains("AccessControlListNotSupported", StringComparison.Ordinal), "S16: setacl --acl-public is AccessControlListNotSupported: " + setacl.Describe());
+
+                // S03.
                 Ok(await S3cmdAsync(c, "del", "s3://" + bucket + "/a.txt"), "s3cmd del");
                 ExternalRunResult again = await S3cmdAsync(c, "del", "s3://" + bucket + "/a.txt");
                 Check.True(again.ExitCode != 0 && (again.Output + again.Error).Contains("NoSuchKey", StringComparison.Ordinal), "S03: a second del is NoSuchKey: " + again.Describe());
