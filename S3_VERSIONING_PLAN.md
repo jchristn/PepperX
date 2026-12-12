@@ -50,7 +50,7 @@ analytics, tests, docs, the CHANGELOG, and Postman, or the item's Log says why a
 | V8 | S3: lifecycle configuration subset | V4 | Done (settings mapping; enforcement is V4) |
 | V9 | REST API and OpenAPI | V0 | Done (versioned behavior answers 501 until V1 to V3) |
 | V10 | WebSockets and MCP | V0 | Done (versioned behavior answers 501 until V1 to V3) |
-| V11 | RESP | V3 | Not started |
+| V11 | RESP | V3 | Done |
 | V12 | Analytics, telemetry, Grafana | V6, V9 | Done (counters wait on engine call sites in V1 to V4, see Log) |
 | V13 | Warden: data plane and RBAC | V6, V9 | In progress (V13.1 to V13.5 done in Warden; waits on the node, see Log) |
 | V14 | Node dashboard | V9 | Done (built against the Appendix contract; live check waits on V9) |
@@ -535,17 +535,23 @@ Log:
 
 ### V11. RESP
 
-Status: Not started · Depends on: V3
+Status: Done · Depends on: V3
 
-- [ ] V11.1 Reads (`GET`, `MGET`, `EXISTS`, `TYPE`, `SCAN`, `KEYS`, `DBSIZE`, `RANDOMKEY`) see only current objects.
-- [ ] V11.2 Writes and deletes follow the model (V3 covers deletes); `COPY` creates a new version at the destination;
+- [x] V11.1 Reads (`GET`, `MGET`, `EXISTS`, `TYPE`, `SCAN`, `KEYS`, `DBSIZE`, `RANDOMKEY`) see only current objects.
+- [x] V11.2 Writes and deletes follow the model (V3 covers deletes); `COPY` creates a new version at the destination;
       `RENAME` creates a version at the destination and a marker at the source.
-- [ ] V11.3 No RESP command addresses a specific version; `docs/RESP_API.md` points to REST, S3, WebSockets, and MCP.
+- [x] V11.3 No RESP command addresses a specific version; `docs/RESP_API.md` points to REST, S3, WebSockets, and MCP.
 
 Acceptance criteria: a Redis client sees a versioned container exactly as an unversioned one, while every overwrite
 and delete it makes is recoverable over S3 and REST.
 
 Log:
+
+- Done, on both engines (VersioningSuite RespCurrentOnly and EngineDeletePaths, Durable and Memory).
+- Reads see only current objects: GET, EXISTS, TYPE, DBSIZE, KEYS, and SCAN read Active rows (Durable) or live entries (Memory); a key whose newest version is a delete marker does not exist. No RESP command reads or lists noncurrent versions.
+- Every string write is a version: SET, APPEND, SETRANGE, SETBIT, INCR and friends each create one version in a versioned container (the Memory engine stops swapping strings in place there). A structured value written over a string (for example COPY ... REPLACE of a hash) keeps the string as a noncurrent version; structured values themselves keep only the latest version (D1).
+- COPY creates a new version at the destination (with REPLACE the previous destination string stays noncurrent; no marker). RENAME/RENAMENX create a version at the destination (its previous string stays noncurrent) and a delete marker at the source; MOVE does the same across containers.
+- Deletes are covered by V3 (DEL, UNLINK, GETDEL, FLUSHDB, FLUSHALL, expiry).
 
 ### V12. Analytics, telemetry, Grafana
 

@@ -340,6 +340,47 @@ namespace Test.Shared.Suites
                         }
                     }),
 
+                    DbTest.StackCase("Versioning", "RespCurrentOnly", "RESP sees only current objects; in-place string commands and structured overwrites keep versions (V11)", async (stack, ct) =>
+                    {
+                        string db0 = await NewContainerAsync(stack, ContainerVersioningStateEnum.Enabled, ct);
+                        Container row0 = await RowAsync(stack, db0, ct);
+                        DataTypeContext context = Context(new List<DataTypeContainer> { new DataTypeContainer(row0.Id, row0.Name, 0) }, 0);
+                        IDataTypeEngine engine = Engine(stack);
+                        try
+                        {
+                            await Expect(engine, context, "+OK\r\n", ct, "SET", "k", "a");
+                            await Expect(engine, context, ":2\r\n", ct, "APPEND", "k", "b");
+                            await Expect(engine, context, ":1\r\n", ct, "INCR", "c");
+                            await Expect(engine, context, ":2\r\n", ct, "INCR", "c");
+                            await Expect(engine, context, "+OK\r\n", ct, "SET", "gone", "x");
+                            await Expect(engine, context, ":1\r\n", ct, "DEL", "gone");
+
+                            await Expect(engine, context, "$2\r\nab\r\n", ct, "GET", "k");
+                            await Expect(engine, context, "_\r\n", ct, "GET", "gone");
+                            await Expect(engine, context, ":0\r\n", ct, "EXISTS", "gone");
+                            await Expect(engine, context, ":2\r\n", ct, "DBSIZE");
+                            await Expect(engine, context, ":2\r\n", ct, "EXISTS", "k", "c", "gone");
+
+                            ObjectVersionEnumerationResult k = await stack.Db.Extents.EnumerateVersionsAsync(row0.Id, new ObjectVersionEnumerationQuery { Prefix = "k" }, ct);
+                            Check.Equal(2, k.Versions.Count, "APPEND made a version");
+                            ObjectVersionEnumerationResult c = await stack.Db.Extents.EnumerateVersionsAsync(row0.Id, new ObjectVersionEnumerationQuery { Prefix = "c" }, ct);
+                            Check.Equal(2, c.Versions.Count, "each INCR made a version");
+
+                            // A structured value copied over a string keeps the string as a noncurrent version.
+                            await Expect(engine, context, ":1\r\n", ct, "HSET", "h", "f", "v");
+                            await Expect(engine, context, ":1\r\n", ct, "COPY", "h", "k", "REPLACE");
+                            await Expect(engine, context, "+hash\r\n", ct, "TYPE", "k");
+                            k = await stack.Db.Extents.EnumerateVersionsAsync(row0.Id, new ObjectVersionEnumerationQuery { Prefix = "k" }, ct);
+                            Check.Equal(3, k.Versions.Count, "the hash plus two noncurrent strings");
+                            Check.True(k.Versions[0].IsLatest && !k.Versions[1].IsLatest, "the hash is current");
+                            await Expect(engine, context, ":3\r\n", ct, "DBSIZE");
+                        }
+                        finally
+                        {
+                            DisposeEngine(stack, engine);
+                        }
+                    }),
+
                     DbTest.StackCase("Versioning", "StructuredLatestOnly", "Structured values keep only the latest version and leave a marker on delete (D1, D2)", async (stack, ct) =>
                     {
                         string db0 = await NewContainerAsync(stack, ContainerVersioningStateEnum.Enabled, ct);
