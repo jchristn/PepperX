@@ -413,6 +413,33 @@ px_eq "A second s3 sync down transfers nothing" "" "$OUT"
 aws_ s3 rm "s3://$BUCKET/sync/" --recursive >/dev/null 2>&1
 px_ok "s3 rm the synced objects" $?
 
+# --- part-aware reads (S14) -----------------------------------------------------
+# s3 cp uploads 17 MiB + 3 bytes as three parts (8 MiB, 8 MiB, 1 MiB + 3); get-object and head-object --part-number read
+# them back one by one, as part-based downloaders do.
+px_fill "$PX_WORK/parts.bin" 17825795
+aws_ s3 cp parts.bin "s3://$BUCKET/parts.bin" --no-progress >/dev/null 2>&1
+px_ok "s3 cp of 17 MiB in three parts (S14)" $?
+OUT="$(awst s3api head-object --bucket "$BUCKET" --key parts.bin --part-number 1 --query "join(' ', [to_string(PartsCount),to_string(ContentLength),ContentRange])" 2>&1)"
+px_eq "head-object --part-number 1: parts count, length, and range (S14)" "3 8388608 bytes 0-8388607/17825795" "$OUT"
+rm -f "$PX_WORK/parts.1" "$PX_WORK/parts.2" "$PX_WORK/parts.3"
+OUT="$(awst s3api get-object --bucket "$BUCKET" --key parts.bin --part-number 1 parts.1 --query ContentRange 2>&1)"
+px_eq "get-object --part-number 1 (S14)" "bytes 0-8388607/17825795" "$OUT"
+OUT="$(awst s3api get-object --bucket "$BUCKET" --key parts.bin --part-number 2 parts.2 --query ContentRange 2>&1)"
+px_eq "get-object --part-number 2 (S14)" "bytes 8388608-16777215/17825795" "$OUT"
+OUT="$(awst s3api get-object --bucket "$BUCKET" --key parts.bin --part-number 3 parts.3 --query "join(' ', [to_string(PartsCount),ContentRange])" 2>&1)"
+px_eq "get-object --part-number 3 (S14)" "3 bytes 16777216-17825794/17825795" "$OUT"
+cat "$PX_WORK/parts.1" "$PX_WORK/parts.2" "$PX_WORK/parts.3" | cmp -s - "$PX_WORK/parts.bin"; px_ok "the three parts reassemble the object byte for byte (S14)" $?
+OUT="$(aws_ s3api get-object --bucket "$BUCKET" --key parts.bin --part-number 4 parts.x 2>&1)"
+px_has "get-object --part-number 4 of 3 is InvalidPartNumber (S14)" "InvalidPartNumber" "$OUT"
+OUT="$(aws_ s3api get-object --bucket "$BUCKET" --key parts.bin --part-number 1 --range bytes=0-9 parts.x 2>&1)"
+px_has "get-object --part-number with --range is InvalidRequest (S14)" "InvalidRequest" "$OUT"
+OUT="$(awst s3api get-object --bucket "$BUCKET" --key hello.txt --part-number 1 parts.x --query "join(' ', [to_string(PartsCount),ContentRange])" 2>&1)"
+px_eq "get-object --part-number 1 of a single-part object is the whole object (S14)" "null bytes 0-21/22" "$OUT"
+OUT="$(aws_ s3api get-object --bucket "$BUCKET" --key hello.txt --part-number 2 parts.x 2>&1)"
+px_has "get-object --part-number 2 of a single-part object is InvalidPartNumber (S14)" "InvalidPartNumber" "$OUT"
+aws_ s3api delete-object --bucket "$BUCKET" --key parts.bin >/dev/null 2>&1
+px_ok "DeleteObject (part-aware reads)" $?
+
 # --- deletes ------------------------------------------------------------------
 aws_ s3api delete-object --bucket "$BUCKET" --key hello.txt >/dev/null 2>&1
 px_ok "DeleteObject" $?

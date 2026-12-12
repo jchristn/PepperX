@@ -644,6 +644,107 @@ namespace Test.Shared.Suites
                     Ok(await AwsAtAsync(c, port, "when_required", "s3", "rb", "s3://" + bucket, "--force"), "s3 rb");
                 }
             });
+
+            add("T-EXT-95", "aws: s3api get-object and head-object with --part-number on a 3-part s3 cp upload (206, ContentRange, PartsCount, reassembled byte for byte), a single-part object, a version, and --if-none-match; a part past the last is InvalidPartNumber and --part-number with --range is InvalidRequest (S14)", aws, async c =>
+            {
+                string bucket = await AwsBucketAsync(c);
+                const int Chunk = 8 * 1024 * 1024;
+                byte[] data = Pattern(20 * 1024 * 1024, 95);
+                c.WriteFile("big.bin", data);
+                Ok(await AwsAsync(c, "s3", "cp", "big.bin", "s3://" + bucket + "/big.bin", "--no-progress"), "s3 cp (3 parts of 8, 8, and 4 MiB)");
+
+                JsonElement head = Json((await AwsOkAsync(c, "s3api", "head-object", "--bucket", bucket, "--key", "big.bin", "--part-number", "1")).Output, "head-object --part-number 1");
+                Same("3", head.GetProperty("PartsCount").GetRawText(), "head-object --part-number 1: PartsCount");
+                Same(Chunk.ToString(System.Globalization.CultureInfo.InvariantCulture), head.GetProperty("ContentLength").GetRawText(), "head-object --part-number 1: ContentLength");
+                Same("bytes 0-" + (Chunk - 1) + "/" + data.Length, Str(head, "ContentRange"), "head-object --part-number 1: ContentRange");
+                string etag = Str(head, "ETag");
+
+                using (MemoryStream whole = new MemoryStream())
+                {
+                    for (int n = 1; n <= 3; n++)
+                    {
+                        JsonElement get = Json((await AwsOkAsync(c, "s3api", "get-object", "--bucket", bucket, "--key", "big.bin", "--part-number", n.ToString(System.Globalization.CultureInfo.InvariantCulture), "part" + n + ".out")).Output, "get-object --part-number " + n);
+                        Same("3", get.GetProperty("PartsCount").GetRawText(), "get-object --part-number " + n + ": PartsCount");
+                        Same(etag, Str(get, "ETag"), "get-object --part-number " + n + ": the whole object's ETag");
+                        long start = (long)(n - 1) * Chunk;
+                        long length = Math.Min(Chunk, data.Length - start);
+                        Same("bytes " + start + "-" + (start + length - 1) + "/" + data.Length, Str(get, "ContentRange"), "get-object --part-number " + n + ": ContentRange");
+                        byte[] part = c.ReadFile("part" + n + ".out");
+                        whole.Write(part, 0, part.Length);
+                    }
+                    SameBytes(data, whole.ToArray(), "the three parts reassemble the object");
+                }
+
+                AwsRefused(await AwsAsync(c, "s3api", "get-object", "--bucket", bucket, "--key", "big.bin", "--part-number", "4", "x.out"), "InvalidPartNumber", "get-object --part-number 4 of 3");
+                AwsRefused(await AwsAsync(c, "s3api", "head-object", "--bucket", bucket, "--key", "big.bin", "--part-number", "4"), "416", "head-object --part-number 4 of 3");
+                AwsRefused(await AwsAsync(c, "s3api", "get-object", "--bucket", bucket, "--key", "big.bin", "--part-number", "1", "--range", "bytes=0-9", "x.out"), "InvalidRequest", "get-object --part-number with --range");
+                AwsRefused(await AwsAsync(c, "s3api", "get-object", "--bucket", bucket, "--key", "big.bin", "--part-number", "2", "--if-none-match", etag, "x.out"), "304", "get-object --part-number 2 --if-none-match the ETag");
+                Ok(await AwsAsync(c, "s3api", "get-object", "--bucket", bucket, "--key", "big.bin", "--part-number", "2", "--if-match", etag, "x.out"), "get-object --part-number 2 --if-match the ETag");
+
+                // A single-part object: part 1 is the whole object, with no parts count; part 2 does not exist.
+                c.WriteFile("small.txt", Encoding.ASCII.GetBytes("one part only\n"));
+                Ok(await AwsAsync(c, "s3api", "put-object", "--bucket", bucket, "--key", "small.txt", "--body", "small.txt"), "put-object");
+                JsonElement single = Json((await AwsOkAsync(c, "s3api", "get-object", "--bucket", bucket, "--key", "small.txt", "--part-number", "1", "small.out")).Output, "get-object --part-number 1 of a single-part object");
+                Check.False(single.TryGetProperty("PartsCount", out _), "a single-part object reports no PartsCount: " + single.GetRawText());
+                Same("bytes 0-13/14", Str(single, "ContentRange"), "a single-part object's part 1 is the whole object");
+                Same("one part only\n", Encoding.ASCII.GetString(c.ReadFile("small.out")), "the single part's bytes");
+                AwsRefused(await AwsAsync(c, "s3api", "get-object", "--bucket", bucket, "--key", "small.txt", "--part-number", "2", "x.out"), "InvalidPartNumber", "get-object --part-number 2 of a single-part object");
+
+                // A version keeps its own layout.
+                Ok(await AwsAsync(c, "s3api", "put-bucket-versioning", "--bucket", bucket, "--versioning-configuration", "Status=Enabled"), "put-bucket-versioning Enabled");
+                Ok(await AwsAsync(c, "s3", "cp", "big.bin", "s3://" + bucket + "/v.bin", "--no-progress"), "s3 cp v1 (multipart)");
+                string v1 = Str(Json((await AwsOkAsync(c, "s3api", "head-object", "--bucket", bucket, "--key", "v.bin")).Output, "head-object v1"), "VersionId");
+                Ok(await AwsAsync(c, "s3api", "put-object", "--bucket", bucket, "--key", "v.bin", "--body", "small.txt"), "put-object v2 (single part)");
+                AwsRefused(await AwsAsync(c, "s3api", "get-object", "--bucket", bucket, "--key", "v.bin", "--part-number", "2", "x.out"), "InvalidPartNumber", "part 2 of the current, single-part version");
+                JsonElement old = Json((await AwsOkAsync(c, "s3api", "get-object", "--bucket", bucket, "--key", "v.bin", "--version-id", v1, "--part-number", "3", "v1p3.out")).Output, "get-object --version-id v1 --part-number 3");
+                Same(v1, Str(old, "VersionId"), "the part read names version one");
+                SameBytes(data.AsSpan(2 * Chunk).ToArray(), c.ReadFile("v1p3.out"), "version one's part 3");
+
+                await DropVersionedAsync(c, bucket);
+            });
+
+            add("T-EXT-96", "AWSSDK.S3: TransferUtility uploads a 3-part object and its part-based download (MultipartDownloadType.PART, the strategy of the AWS SDK for Java v2 transfer manager) reassembles it byte for byte, also for a named version and a single-part object; GetObjectMetadata with PartNumber reports PartsCount (S14)", Tools(), async c =>
+            {
+                Amazon.S3.AmazonS3Config config = new Amazon.S3.AmazonS3Config
+                {
+                    ServiceURL = "http://127.0.0.1:" + c.S3Port,
+                    ForcePathStyle = true,
+                    UseHttp = true,
+                    AuthenticationRegion = "us-west-1",
+                    MaxErrorRetry = 0
+                };
+                using (Amazon.S3.AmazonS3Client s3 = new Amazon.S3.AmazonS3Client(new Amazon.Runtime.BasicAWSCredentials(ExternalClientServer.AccessKey, ExternalClientServer.SecretKey), config))
+                using (Amazon.S3.Transfer.TransferUtility transfer = new Amazon.S3.Transfer.TransferUtility(s3))
+                {
+                    string bucket = c.Unique("sdkparts");
+                    await s3.PutBucketAsync(bucket, c.Token);
+                    await s3.PutBucketVersioningAsync(new Amazon.S3.Model.PutBucketVersioningRequest { BucketName = bucket, VersioningConfig = new Amazon.S3.Model.S3BucketVersioningConfig { Status = Amazon.S3.VersionStatus.Enabled } }, c.Token);
+
+                    byte[] data = Pattern(17 * 1024 * 1024 + 11, 96);
+                    c.WriteFile("up.bin", data);
+                    await transfer.UploadAsync(new Amazon.S3.Transfer.TransferUtilityUploadRequest { BucketName = bucket, Key = "obj", FilePath = Path.Combine(c.Work, "up.bin"), PartSize = 6 * 1024 * 1024 }, c.Token);
+                    Amazon.S3.Model.GetObjectMetadataResponse head = await s3.GetObjectMetadataAsync(new Amazon.S3.Model.GetObjectMetadataRequest { BucketName = bucket, Key = "obj", PartNumber = 1 }, c.Token);
+                    Check.Equal(3, head.PartsCount ?? 0, "GetObjectMetadata PartNumber 1: PartsCount");
+                    string v1 = head.VersionId;
+
+                    await transfer.DownloadWithResponseAsync(new Amazon.S3.Transfer.TransferUtilityDownloadRequest { BucketName = bucket, Key = "obj", FilePath = Path.Combine(c.Work, "down.bin"), MultipartDownloadType = Amazon.S3.Transfer.MultipartDownloadType.PART }, c.Token);
+                    SameBytes(data, c.ReadFile("down.bin"), "part-based download");
+
+                    // Overwrite, then download the first version by its ID, part by part.
+                    await s3.PutObjectAsync(new Amazon.S3.Model.PutObjectRequest { BucketName = bucket, Key = "obj", ContentBody = "version two" }, c.Token);
+                    await transfer.DownloadWithResponseAsync(new Amazon.S3.Transfer.TransferUtilityDownloadRequest { BucketName = bucket, Key = "obj", VersionId = v1, FilePath = Path.Combine(c.Work, "v1.bin"), MultipartDownloadType = Amazon.S3.Transfer.MultipartDownloadType.PART }, c.Token);
+                    SameBytes(data, c.ReadFile("v1.bin"), "part-based download of version one");
+                    await transfer.DownloadWithResponseAsync(new Amazon.S3.Transfer.TransferUtilityDownloadRequest { BucketName = bucket, Key = "obj", FilePath = Path.Combine(c.Work, "v2.bin"), MultipartDownloadType = Amazon.S3.Transfer.MultipartDownloadType.PART }, c.Token);
+                    Same("version two", Encoding.ASCII.GetString(c.ReadFile("v2.bin")), "part-based download of a single-part object");
+
+                    Amazon.S3.Model.ListVersionsResponse versions = await s3.ListVersionsAsync(new Amazon.S3.Model.ListVersionsRequest { BucketName = bucket }, c.Token);
+                    foreach (Amazon.S3.Model.S3ObjectVersion version in versions.Versions ?? new List<Amazon.S3.Model.S3ObjectVersion>())
+                    {
+                        await s3.DeleteObjectAsync(new Amazon.S3.Model.DeleteObjectRequest { BucketName = bucket, Key = version.Key, VersionId = version.VersionId }, c.Token);
+                    }
+                    await s3.DeleteBucketAsync(bucket, c.Token);
+                }
+            });
         }
 
         /// <summary>
@@ -1015,7 +1116,7 @@ namespace Test.Shared.Suites
                 await AwsDropAsync(c, bucket);
             });
 
-            add("T-EXT-63", "aws: today's answers for the S3_IMPROVEMENTS_PLAN.md gaps (S13, S14), and the S08, S10, S12, S15, and S16 checks those items flipped", aws, async c =>
+            add("T-EXT-63", "aws: today's answers for the S3_IMPROVEMENTS_PLAN.md gaps (S13), and the S08, S10, S12, S14, S15, and S16 checks those items flipped", aws, async c =>
             {
                 string bucket = await AwsBucketAsync(c);
                 c.WriteFile("x.txt", Encoding.ASCII.GetBytes("x"));
@@ -1047,9 +1148,12 @@ namespace Test.Shared.Suites
                 // S16 (flipped): the ACL read is the owner with FULL_CONTROL (T-EXT-73 covers the rest).
                 Same("FULL_CONTROL\n", (await AwsOkAsync(c, "s3api", "get-bucket-acl", "--bucket", bucket, "--query", "Grants[0].Permission", "--output", "text")).Output, "S16: get-bucket-acl is FULL_CONTROL");
 
-                // S14: part-number reads return the whole object and no PartsCount.
+                // S14 (flipped): part 1 of a single-part object is the whole object, with no PartsCount; part 2 does not exist
+                // (T-EXT-95 covers multipart objects).
                 JsonElement part = Json((await AwsOkAsync(c, "s3api", "head-object", "--bucket", bucket, "--key", "k", "--part-number", "1")).Output, "head-object --part-number");
-                Check.False(part.TryGetProperty("PartsCount", out JsonElement _), "S14: no PartsCount");
+                Check.False(part.TryGetProperty("PartsCount", out JsonElement _), "S14: no PartsCount for a single-part object");
+                Same("bytes 0-0/1", Str(part, "ContentRange"), "S14: part 1 is the whole object");
+                AwsRefused(await AwsAsync(c, "s3api", "get-object", "--bucket", bucket, "--key", "k", "--part-number", "2", "k.out"), "InvalidPartNumber", "S14: get-object --part-number 2 of a single-part object");
 
                 await AwsDropAsync(c, bucket);
             });

@@ -33,7 +33,7 @@ namespace PepperX.Server.Api.S3
     /// layer. Buckets map to containers and object keys map to extent keys. Unsupported S3 operations are left
     /// unimplemented and return the library's default error.
     /// </summary>
-    public sealed class S3ProtocolHandler
+    public sealed partial class S3ProtocolHandler
     {
         #region Private-Members
 
@@ -202,6 +202,7 @@ namespace PepperX.Server.Api.S3
 
             WireVersioning(_Server);
             WireAccessControl();
+            WirePartReads();
 
             if (_Settings.MultipartEnabled)
             {
@@ -814,6 +815,7 @@ namespace PepperX.Server.Api.S3
                 S3AccessControlHandler.CheckWriteHeaders(ctx, operation);
                 await VerifyContentMd5Async(ctx, operation).ConfigureAwait(false);
                 if (await HandleBucketConfigurationAsync(ctx, operation).ConfigureAwait(false)) return true;
+                if (await HandlePartReadAsync(ctx, operation).ConfigureAwait(false)) return true;
             }
             catch (S3CodedException coded)
             {
@@ -852,11 +854,23 @@ namespace PepperX.Server.Api.S3
             int q = raw.IndexOf('?');
             string resource = System.Security.SecurityElement.Escape(q < 0 ? raw : raw.Substring(0, q)) ?? String.Empty;
             string requestId = System.Security.SecurityElement.Escape(ctx.Request.RequestId ?? String.Empty) ?? String.Empty;
+            System.Text.StringBuilder extra = new System.Text.StringBuilder();
+            foreach (KeyValuePair<string, string> element in coded.Elements)
+            {
+                extra.Append('<').Append(element.Key).Append('>').Append(System.Security.SecurityElement.Escape(element.Value)).Append("</").Append(element.Key).Append('>');
+            }
             string xml = "<?xml version=\"1.0\" encoding=\"UTF-8\"?>"
                 + "<Error><Code>" + coded.Code + "</Code><Message>" + (System.Security.SecurityElement.Escape(coded.Message) ?? String.Empty) + "</Message>"
+                + extra.ToString()
                 + "<Resource>" + resource + "</Resource><RequestId>" + requestId + "</RequestId></Error>";
             ctx.Response.StatusCode = coded.StatusCode;
             ctx.Response.ContentType = "application/xml";
+            if (ctx.Http.Request.Method == HttpMethod.HEAD)
+            {
+                // A HEAD response carries no body (S3Server sends its own errors the same way).
+                await ctx.Response.Send().ConfigureAwait(false);
+                return;
+            }
             await ctx.Response.Send(xml).ConfigureAwait(false);
         }
 
@@ -1155,8 +1169,9 @@ namespace PepperX.Server.Api.S3
         /// <param name="handle">Open read handle of a string value; owned by the returned object.</param>
         /// <param name="key">Object key.</param>
         /// <param name="total">The whole object's size for a range (S3Server emits <c>Content-Range</c> from it), or null for a whole object.</param>
+        /// <param name="reportChecksum">Whether to report the stored checksum (<c>x-amz-checksum-mode</c>); a part read (S14) decides for itself.</param>
         /// <returns>The object to send.</returns>
-        private S3Object StreamedObject(S3Context ctx, ObjectReadHandle handle, string key, long? total)
+        private S3Object StreamedObject(S3Context ctx, ObjectReadHandle handle, string key, long? total, bool reportChecksum = true)
         {
             try
             {
@@ -1171,7 +1186,8 @@ namespace PepperX.Server.Api.S3
 
                 AddExpiryHeader(ctx, extent.ExpiresUtc);
                 S3ObjectHeaders.AddToResponse(ctx.Response.Headers, extent.Attributes);
-                S3FlexibleChecksum.AddIfRequested(ctx, extent.Attributes);
+                // A range reports no checksum, as Amazon S3 does (S10): only a whole-object read (no total) carries one.
+                if (reportChecksum && total == null) S3FlexibleChecksum.AddIfRequested(ctx, extent.Attributes);
 
                 return new S3Object
                 {

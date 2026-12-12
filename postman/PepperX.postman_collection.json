@@ -23466,6 +23466,85 @@
               "id": "1b3b0dc6-694d-5ee5-8436-bb48ab993616"
             },
             {
+              "name": "Get object part 1 (206)",
+              "request": {
+                "method": "GET",
+                "header": [],
+                "url": {
+                  "raw": "{{s3BaseUrl}}/{{container}}/{{objectKey}}?partNumber=1",
+                  "host": [
+                    "{{s3BaseUrl}}"
+                  ],
+                  "path": [
+                    "{{container}}",
+                    "{{objectKey}}"
+                  ],
+                  "query": [
+                    {
+                      "key": "partNumber",
+                      "value": "1"
+                    }
+                  ]
+                },
+                "description": "GetObject with partNumber=1. A single-part object has one part, the whole object: 206 Partial Content with Content-Range and no x-amz-mp-parts-count (a multipart object also reports its parts count). See docs/S3_API.md, Reading by part."
+              },
+              "response": [],
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test(\"Status is 206\", function () { pm.expect(pm.response.code).to.eql(206); });",
+                      "pm.test(\"Content-Range is the whole object\", function () { pm.expect(pm.response.headers.get(\"Content-Range\")).to.eql(\"bytes 0-25/26\"); });",
+                      "pm.test(\"No parts count for a single-part object\", function () { pm.expect(pm.response.headers.has(\"x-amz-mp-parts-count\")).to.eql(false); });",
+                      "pm.test(\"Body is the object\", function () { pm.expect(pm.response.text()).to.eql(\"hello from PepperX over S3\"); });"
+                    ]
+                  }
+                }
+              ],
+              "id": "bed62df9-d037-54d0-b471-e610a56d55f3"
+            },
+            {
+              "name": "Get object part 2 (416 InvalidPartNumber)",
+              "request": {
+                "method": "GET",
+                "header": [],
+                "url": {
+                  "raw": "{{s3BaseUrl}}/{{container}}/{{objectKey}}?partNumber=2",
+                  "host": [
+                    "{{s3BaseUrl}}"
+                  ],
+                  "path": [
+                    "{{container}}",
+                    "{{objectKey}}"
+                  ],
+                  "query": [
+                    {
+                      "key": "partNumber",
+                      "value": "2"
+                    }
+                  ]
+                },
+                "description": "GetObject with partNumber=2 of a single-part object: 416 InvalidPartNumber, with PartNumberRequested and ActualPartCount in the XML error. See docs/S3_API.md, Reading by part."
+              },
+              "response": [],
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test(\"Status is 416\", function () { pm.expect(pm.response.code).to.eql(416); });",
+                      "pm.test(\"Error code is InvalidPartNumber\", function () { pm.expect(pm.response.text()).to.include(\"<Code>InvalidPartNumber</Code>\"); });",
+                      "pm.test(\"ActualPartCount is 1\", function () { pm.expect(pm.response.text()).to.include(\"<ActualPartCount>1</ActualPartCount>\"); });"
+                    ]
+                  }
+                }
+              ],
+              "id": "1e05c77a-70b7-590a-ad45-665cf1bca1c8"
+            },
+            {
               "name": "Copy object",
               "request": {
                 "method": "PUT",
