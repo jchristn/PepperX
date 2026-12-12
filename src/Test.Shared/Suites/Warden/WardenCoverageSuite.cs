@@ -46,32 +46,6 @@ namespace Test.Shared.Suites.Warden
         };
 
         /// <summary>
-        /// Versioning rows (S3_VERSIONING_PLAN.md V13) written ahead of the node's routes, operations, and tools (V9 and
-        /// V10). Until the node exposes them they are not reported as unreachable; once it does, they are checked like
-        /// every other row. Remove an entry when the node ships it.
-        /// </summary>
-        private static readonly HashSet<string> _AwaitingNode = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
-        {
-            "GET /v1.0/containers/{container}/versioning",
-            "PUT /v1.0/containers/{container}/versioning",
-            "GET /v1.0/containers/{container}/retention",
-            "PUT /v1.0/containers/{container}/retention",
-            "GET /v1.0/containers/{container}/versions",
-            "POST /v1.0/containers/{container}/versions/enumerate",
-            "POST /v1.0/containers/{container}/object/restore",
-            "ContainerVersioningRead",
-            "ContainerVersioningUpdate",
-            "ContainerRetentionRead",
-            "ContainerRetentionUpdate",
-            "ObjectVersionList",
-            "ObjectVersionRestore",
-            "pepperx_container_set_versioning",
-            "pepperx_container_set_retention",
-            "pepperx_object_versions",
-            "pepperx_object_restore_version"
-        };
-
-        /// <summary>
         /// Request types the data plane classifies from a payload (W5.6): <c>ClassifyCommand</c>,
         /// <c>ClassifyTransaction</c>, and <c>ClassifyAnalyticsView</c>. A payload-dependent row with any other request
         /// type has no classifier and can never be permitted.
@@ -335,7 +309,6 @@ namespace Test.Shared.Suites.Warden
             {
                 string key = row.Method + " " + row.Template;
                 if (_WardenOwnRest.Contains(key)) continue;
-                if (_AwaitingNode.Contains(key)) continue;
                 if (!exposed.Contains(row.Method + " " + Shape(row.Template)))
                 {
                     gaps.Add(new CoverageGap("REST", key, "map row " + row.Scope.RequestType + " matches no route in PepperX's /openapi.json; it is unreachable (stale or misspelled)"));
@@ -353,7 +326,7 @@ namespace Test.Shared.Suites.Warden
 
             foreach (string op in OperationScopeMap.WebSocketOperations.Keys)
             {
-                if (!exposed.Contains(op) && !_AwaitingNode.Contains(op)) gaps.Add(new CoverageGap("WebSocket", op, "map row names no WsOperationEnum member; it is unreachable (stale or misspelled)"));
+                if (!exposed.Contains(op)) gaps.Add(new CoverageGap("WebSocket", op, "map row names no WsOperationEnum member; it is unreachable (stale or misspelled)"));
             }
         }
 
@@ -367,7 +340,7 @@ namespace Test.Shared.Suites.Warden
 
             foreach (string tool in OperationScopeMap.McpTools.Keys)
             {
-                if (!exposed.Contains(tool) && !_AwaitingNode.Contains(tool)) gaps.Add(new CoverageGap("MCP", tool, "map row names no tool in PepperX's tools/list; it is unreachable (stale or misspelled)"));
+                if (!exposed.Contains(tool)) gaps.Add(new CoverageGap("MCP", tool, "map row names no tool in PepperX's tools/list; it is unreachable (stale or misspelled)"));
             }
         }
 

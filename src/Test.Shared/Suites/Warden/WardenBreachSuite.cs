@@ -217,6 +217,7 @@ namespace Test.Shared.Suites.Warden
                         await S3AttemptAsync(s, s.AdminA, "DeleteObject of a version in B's bucket as " + name, () => a.DeleteObjectAsync(new DeleteObjectRequest { BucketName = name, Key = "plans", VersionId = "null" }, ct), ct).ConfigureAwait(false);
                         await S3AttemptAsync(s, s.AdminA, "DeleteObjects of versions in B's bucket as " + name, () => a.DeleteObjectsAsync(new DeleteObjectsRequest { BucketName = name, Objects = new List<KeyVersion> { new KeyVersion { Key = "plans", VersionId = "null" } } }, ct), ct).ConfigureAwait(false);
                         await S3AttemptAsync(s, s.AdminA, "GetObject of a version in B's bucket as " + name, () => ReadVersionS3Async(a, name, "plans", ct), ct).ConfigureAwait(false);
+                        await S3AttemptAsync(s, s.AdminA, "ListObjectVersions of B's bucket as " + name, () => a.ListVersionsAsync(new ListVersionsRequest { BucketName = name }, ct), ct).ConfigureAwait(false);
                     }
 
                     await S3UnauthenticatedAsync(s, "B's access key signed with another secret", () => wrong.ListBucketsAsync(ct), ct).ConfigureAwait(false);
