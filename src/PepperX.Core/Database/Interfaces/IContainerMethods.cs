@@ -1,9 +1,11 @@
 namespace PepperX.Core.Database.Interfaces
 {
+    using System;
     using System.Collections.Generic;
     using System.Threading;
     using System.Threading.Tasks;
     using PepperX.Core.Enumeration;
+    using PepperX.Core.Enums;
     using PepperX.Core.Exceptions;
     using PepperX.Core.Models;
     using PepperX.Core.Responses;
@@ -109,6 +111,40 @@ namespace PepperX.Core.Database.Interfaces
         /// <param name="token">Cancellation token.</param>
         /// <returns>The updated container, or null if not found.</returns>
         Task<Container?> UpdateCacheSettingsAsync(string id, ContainerCacheSettings settings, CancellationToken token = default);
+
+        /// <summary>
+        /// Set a container's object versioning state (D5). The caller enforces the state machine (no return to
+        /// <see cref="ContainerVersioningStateEnum.Unversioned"/>); the persisted row reflects the supplied value.
+        /// </summary>
+        /// <param name="id">Container identifier.</param>
+        /// <param name="state">New versioning state.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>The updated container, or null if not found.</returns>
+        Task<Container?> UpdateVersioningAsync(string id, ContainerVersioningStateEnum state, CancellationToken token = default);
+
+        /// <summary>
+        /// Replace a container's version retention settings (D4): <c>NoncurrentVersionExpirationDays</c>,
+        /// <c>NewerNoncurrentVersions</c>, and <c>ExpiredObjectDeleteMarkerCleanup</c>.
+        /// </summary>
+        /// <param name="id">Container identifier.</param>
+        /// <param name="settings">New retention settings (validated by the model).</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>The updated container, or null if not found.</returns>
+        /// <exception cref="ArgumentNullException"><paramref name="settings"/> is null.</exception>
+        Task<Container?> UpdateRetentionAsync(string id, ContainerRetentionSettings settings, CancellationToken token = default);
+
+        /// <summary>
+        /// Atomically adjust a container's versioning counters (D8): noncurrent version count, noncurrent bytes, and
+        /// delete marker count. A counter never goes below zero. Engines that change versions inside their own
+        /// transaction adjust the counters there instead.
+        /// </summary>
+        /// <param name="id">Container identifier.</param>
+        /// <param name="noncurrentVersionDelta">Change to the noncurrent version count.</param>
+        /// <param name="noncurrentBytesDelta">Change to the noncurrent byte total.</param>
+        /// <param name="deleteMarkerDelta">Change to the delete marker count.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>Task.</returns>
+        Task AdjustVersionCountersAsync(string id, long noncurrentVersionDelta, long noncurrentBytesDelta, long deleteMarkerDelta, CancellationToken token = default);
 
         /// <summary>
         /// Delete a container by identifier. The caller is responsible for ensuring it is empty or that its

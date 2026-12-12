@@ -191,6 +191,7 @@ namespace PepperX.Core.Settings
             settings.Backups.RetentionDays = OverrideInt("PEPPERX_BACKUP_RETENTION_DAYS", settings.Backups.RetentionDays);
             settings.Backups.MaxBackups = OverrideInt("PEPPERX_BACKUP_MAX_BACKUPS", settings.Backups.MaxBackups);
             settings.Storage.PendingExtentTimeoutSeconds = OverrideInt("PEPPERX_PENDING_EXTENT_TIMEOUT_SECONDS", settings.Storage.PendingExtentTimeoutSeconds);
+            settings.Storage.VersionRetentionSweepIntervalSeconds = OverrideInt("PEPPERX_VERSION_RETENTION_SWEEP_INTERVAL_SECONDS", settings.Storage.VersionRetentionSweepIntervalSeconds);
 
             string? notificationsEnabled = Environment.GetEnvironmentVariable("PEPPERX_NOTIFICATIONS_ENABLED");
             if (!String.IsNullOrEmpty(notificationsEnabled)) settings.Notifications.Enabled = IsTruthy(notificationsEnabled);

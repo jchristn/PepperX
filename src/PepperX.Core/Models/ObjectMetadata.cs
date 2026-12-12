@@ -154,6 +154,46 @@ namespace PepperX.Core.Models
         public string? EncodingHint { get; set; } = null;
 
         /// <summary>
+        /// The version ID of this version (D6): a generated 32-character ID, or <c>"null"</c>
+        /// (<see cref="Constants.NullVersionId"/>, the default) for a version written while its container was
+        /// unversioned or suspended. Never null or empty; a null or empty assignment is coerced to <c>"null"</c>.
+        /// </summary>
+        public string VersionId
+        {
+            get
+            {
+                return _VersionId;
+            }
+            set
+            {
+                _VersionId = String.IsNullOrEmpty(value) ? Constants.NullVersionId : value;
+            }
+        }
+
+        /// <summary>
+        /// True when this version is a delete marker. Default false.
+        /// </summary>
+        public bool IsDeleteMarker { get; set; } = false;
+
+        /// <summary>
+        /// True when this is the newest version of its key. A read without a version ID always describes the latest
+        /// version; version reads and version listings set it per version. Default false.
+        /// </summary>
+        public bool IsLatest { get; set; } = false;
+
+        /// <summary>
+        /// The version's position in its key's total version order (larger is newer); see
+        /// <see cref="Extent.VersionSequence"/>. Zero when unknown.
+        /// </summary>
+        public long VersionSequence { get; set; } = 0;
+
+        /// <summary>
+        /// UTC time the version became noncurrent, or null for a current version. Omitted from JSON when null.
+        /// </summary>
+        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+        public DateTime? NoncurrentSinceUtc { get; set; } = null;
+
+        /// <summary>
         /// UTC creation timestamp.
         /// </summary>
         public DateTime CreatedUtc { get; set; } = DateTime.UtcNow;
@@ -163,6 +203,7 @@ namespace PepperX.Core.Models
         #region Private-Members
 
         private string? _KeyBase64 = null;
+        private string _VersionId = Constants.NullVersionId;
         private List<string> _Labels = new List<string>();
         private Dictionary<string, string> _Tags = new Dictionary<string, string>();
 

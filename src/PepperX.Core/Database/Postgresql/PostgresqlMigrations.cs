@@ -187,13 +187,43 @@ namespace PepperX.Core.Database.Postgresql
                     @"ALTER TABLE multipart_uploads ADD COLUMN IF NOT EXISTS object_no_expiry boolean NOT NULL DEFAULT false;"
                 }),
 
-                new SchemaMigration(7, "Native data types", NativeDataTypesWithBackups())
+                new SchemaMigration(7, "Native data types", NativeDataTypesWithBackups()),
+
+                new SchemaMigration(8, "Object versioning", ObjectVersioning())
             };
         }
 
         #endregion
 
         #region Private-Methods
+
+        private static List<string> ObjectVersioning()
+        {
+            // S3_VERSIONING_PLAN.md V0/V1. A pure addition: every existing container is unversioned with no retention
+            // and zero versioning counters, and every existing extent is the null version (version_id 'null', not a
+            // marker, never noncurrent). version_seq orders the versions of a key cluster-wide; existing rows take
+            // distinct values from the sequence as the column is added. Every statement is idempotent.
+            return new List<string>
+            {
+                @"ALTER TABLE containers ADD COLUMN IF NOT EXISTS versioning_state varchar(16) NOT NULL DEFAULT 'Unversioned';",
+                @"ALTER TABLE containers ADD COLUMN IF NOT EXISTS noncurrent_version_expiration_days integer;",
+                @"ALTER TABLE containers ADD COLUMN IF NOT EXISTS newer_noncurrent_versions integer;",
+                @"ALTER TABLE containers ADD COLUMN IF NOT EXISTS expired_object_delete_marker_cleanup boolean NOT NULL DEFAULT false;",
+                @"ALTER TABLE containers ADD COLUMN IF NOT EXISTS noncurrent_version_count bigint NOT NULL DEFAULT 0;",
+                @"ALTER TABLE containers ADD COLUMN IF NOT EXISTS noncurrent_bytes bigint NOT NULL DEFAULT 0;",
+                @"ALTER TABLE containers ADD COLUMN IF NOT EXISTS delete_marker_count bigint NOT NULL DEFAULT 0;",
+
+                @"CREATE SEQUENCE IF NOT EXISTS extents_version_seq AS bigint;",
+                @"ALTER TABLE extents ADD COLUMN IF NOT EXISTS version_id varchar(64) NOT NULL DEFAULT 'null';",
+                @"ALTER TABLE extents ADD COLUMN IF NOT EXISTS version_seq bigint NOT NULL DEFAULT nextval('extents_version_seq');",
+                @"ALTER TABLE extents ADD COLUMN IF NOT EXISTS is_delete_marker boolean NOT NULL DEFAULT false;",
+                @"ALTER TABLE extents ADD COLUMN IF NOT EXISTS noncurrent_since_utc timestamptz;",
+                @"ALTER SEQUENCE extents_version_seq OWNED BY extents.version_seq;",
+
+                // Version lookups by ID and ListObjectVersions (key order, newest first within a key).
+                @"CREATE INDEX IF NOT EXISTS ix_extents_versions ON extents (container_id, object_key, version_seq DESC);"
+            };
+        }
 
         private static List<string> NativeDataTypesWithBackups()
         {

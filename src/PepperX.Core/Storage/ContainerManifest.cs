@@ -2,6 +2,7 @@ namespace PepperX.Core.Storage
 {
     using System;
     using System.Collections.Generic;
+    using PepperX.Core.Enums;
     using PepperX.Core.Models;
 
     /// <summary>
@@ -59,6 +60,27 @@ namespace PepperX.Core.Storage
         /// it. Null when the container has no default.
         /// </summary>
         public long? DefaultTtlSeconds { get; set; } = null;
+
+        /// <summary>
+        /// Object versioning state, mirrored here so a full rebuild can restore it. Default
+        /// <see cref="ContainerVersioningStateEnum.Unversioned"/> (also what a manifest written before versioning reads as).
+        /// </summary>
+        public ContainerVersioningStateEnum VersioningState { get; set; } = ContainerVersioningStateEnum.Unversioned;
+
+        /// <summary>
+        /// Noncurrent version expiry in days, mirrored here so a full rebuild can restore it. Null when unset.
+        /// </summary>
+        public int? NoncurrentVersionExpirationDays { get; set; } = null;
+
+        /// <summary>
+        /// Newest noncurrent versions retention keeps, mirrored here so a full rebuild can restore it. Null when unset.
+        /// </summary>
+        public int? NewerNoncurrentVersions { get; set; } = null;
+
+        /// <summary>
+        /// Whether lone delete markers are cleaned up, mirrored here so a full rebuild can restore it. Default false.
+        /// </summary>
+        public bool ExpiredObjectDeleteMarkerCleanup { get; set; } = false;
 
         /// <summary>
         /// Per-container cache configuration, mirrored here so a full rebuild restores it. Never null.

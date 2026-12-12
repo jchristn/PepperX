@@ -117,6 +117,97 @@ namespace PepperX.Core.Services
         }
 
         /// <summary>
+        /// Delete an object by container name and key (a delete without a version ID) and report what S3 reports for
+        /// it. In an unversioned container this is <see cref="DeleteAsync(string, string, CancellationToken)"/>: the
+        /// current object is removed and the result names version <c>"null"</c>. In a versioned container (D2) the
+        /// delete leaves a delete marker; that path lands with V3 and is not supported before it.
+        /// </summary>
+        /// <param name="containerName">Container name.</param>
+        /// <param name="key">Object key.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>The delete result. Never null.</returns>
+        /// <exception cref="ContainerNotFoundException">The container does not exist.</exception>
+        /// <exception cref="NotSupportedException">The container is versioned (until V3).</exception>
+        public async Task<ObjectDeleteResult> DeleteWithResultAsync(string containerName, string key, CancellationToken token = default)
+        {
+            long __ts = Stopwatch.GetTimestamp();
+            using Activity? __act = PepperXTelemetry.StartActivity("object.delete", ActivityKind.Internal);
+            bool __ok = true;
+            try
+            {
+                Container? container = await _Db.Containers.ReadByNameAsync(containerName, token).ConfigureAwait(false);
+                if (container == null) throw new ContainerNotFoundException(containerName);
+
+                // V3: in a versioned container a delete without a version ID creates a delete marker (D2) and the
+                // current string version becomes noncurrent.
+                if (container.IsVersioned) throw new NotSupportedException("Deleting from a versioned container is not supported yet (S3_VERSIONING_PLAN.md V3).");
+
+                bool deleted = await DeleteCoreAsync(container.Id, container.Name, key, true, token).ConfigureAwait(false);
+                return ObjectDeleteResult.Unversioned(deleted);
+            }
+            catch (Exception __ex)
+            {
+                __ok = false;
+                PepperXTelemetry.RecordException(__act, __ex);
+                throw;
+            }
+            finally
+            {
+                PepperXTelemetry.RecordObject("delete", Stopwatch.GetElapsedTime(__ts).TotalSeconds, __ok);
+            }
+        }
+
+        /// <summary>
+        /// Permanently delete one version or delete marker of a key by version ID. In an unversioned container the
+        /// only version is the current object, <c>"null"</c>: deleting it is
+        /// <see cref="DeleteAsync(string, string, CancellationToken)"/>, and any other version ID finds nothing. In a
+        /// versioned container the version's row is removed and, when it was the latest, the next newest version is
+        /// promoted; that path lands with V3 and is not supported before it.
+        /// </summary>
+        /// <param name="containerName">Container name.</param>
+        /// <param name="key">Object key.</param>
+        /// <param name="versionId">Version ID, or <c>"null"</c>.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>The delete result; <see cref="ObjectDeleteResult.Deleted"/> is false when the key has no version
+        /// with that ID. Never null.</returns>
+        /// <exception cref="ArgumentNullException"><paramref name="versionId"/> is null or empty.</exception>
+        /// <exception cref="ContainerNotFoundException">The container does not exist.</exception>
+        /// <exception cref="NotSupportedException">The container is versioned (until V3).</exception>
+        public async Task<ObjectDeleteResult> DeleteVersionAsync(string containerName, string key, string versionId, CancellationToken token = default)
+        {
+            if (String.IsNullOrEmpty(versionId)) throw new ArgumentNullException(nameof(versionId));
+
+            long __ts = Stopwatch.GetTimestamp();
+            using Activity? __act = PepperXTelemetry.StartActivity("object.delete_version", ActivityKind.Internal);
+            bool __ok = true;
+            try
+            {
+                Container? container = await _Db.Containers.ReadByNameAsync(containerName, token).ConfigureAwait(false);
+                if (container == null) throw new ContainerNotFoundException(containerName);
+
+                // V3: permanent deletion through IExtentMethods.DeleteVersionAsync, reclaiming the removed row's file
+                // (drain, then ExtentReclaimer) unless it is a delete marker, and evicting the key from the cache
+                // when the current version changed.
+                if (container.IsVersioned) throw new NotSupportedException("Deleting a version from a versioned container is not supported yet (S3_VERSIONING_PLAN.md V3).");
+
+                if (!String.Equals(versionId, Constants.NullVersionId, StringComparison.Ordinal)) return new ObjectDeleteResult();
+
+                bool deleted = await DeleteCoreAsync(container.Id, container.Name, key, true, token).ConfigureAwait(false);
+                return ObjectDeleteResult.Unversioned(deleted);
+            }
+            catch (Exception __ex)
+            {
+                __ok = false;
+                PepperXTelemetry.RecordException(__act, __ex);
+                throw;
+            }
+            finally
+            {
+                PepperXTelemetry.RecordObject("delete_version", Stopwatch.GetElapsedTime(__ts).TotalSeconds, __ok);
+            }
+        }
+
+        /// <summary>
         /// Delete an object by container identifier and key.
         /// </summary>
         /// <param name="containerId">Container identifier.</param>

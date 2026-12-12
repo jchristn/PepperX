@@ -209,5 +209,209 @@ namespace PepperX.Core.Database.Interfaces
             }
             return found;
         }
+
+        /// <summary>
+        /// Read one version of a key by version ID, with labels and tags hydrated: the <c>Active</c> row, a
+        /// <c>Noncurrent</c> row, or a <c>DeleteMarker</c> row (the caller answers a marker as S3 does). The returned
+        /// extent's <see cref="Extent.IsLatest"/> says whether it is the key's newest version. An expired current
+        /// version is not returned. Added for object versioning (V0); the default implementation is correct for an
+        /// unversioned container, where the only version is the current object with version ID <c>"null"</c>.
+        /// Drivers that implement versioning override it (V1, V2).
+        /// </summary>
+        /// <param name="containerId">Container identifier.</param>
+        /// <param name="key">Object key.</param>
+        /// <param name="versionId">Version ID, or <c>"null"</c> for the null version.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>The version's row, or null when the key has no version with that ID.</returns>
+        /// <exception cref="ArgumentNullException"><paramref name="containerId"/>, <paramref name="key"/>, or <paramref name="versionId"/> is null.</exception>
+        async Task<Extent?> ReadVersionAsync(string containerId, string key, string versionId, CancellationToken token = default)
+        {
+            if (String.IsNullOrEmpty(containerId)) throw new ArgumentNullException(nameof(containerId));
+            if (key == null) throw new ArgumentNullException(nameof(key));
+            if (versionId == null) throw new ArgumentNullException(nameof(versionId));
+
+            Extent? active = await ReadActiveAsync(containerId, key, token).ConfigureAwait(false);
+            if (active == null) return null;
+            if (!String.Equals(active.VersionId, versionId, StringComparison.Ordinal)) return null;
+            active.IsLatest = true;
+            return active;
+        }
+
+        /// <summary>
+        /// Enumerate one page of a container's versions and delete markers (<c>ListObjectVersions</c>): keys in byte
+        /// order, newest version first within a key, with prefix, delimiter, key marker, and version ID marker, at most
+        /// <see cref="ObjectVersionEnumerationQuery.MaxResults"/> entries (versions and common prefixes together).
+        /// Added for object versioning (V0); the default implementation is correct for an unversioned container,
+        /// where every current object is its key's only version (<c>"null"</c>, latest). Drivers that implement
+        /// versioning override it with one query (V1, V2).
+        /// </summary>
+        /// <param name="containerId">Container identifier.</param>
+        /// <param name="query">The page request.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>The page. Never null.</returns>
+        /// <exception cref="ArgumentNullException"><paramref name="containerId"/> or <paramref name="query"/> is null.</exception>
+        async Task<ObjectVersionEnumerationResult> EnumerateVersionsAsync(string containerId, ObjectVersionEnumerationQuery query, CancellationToken token = default)
+        {
+            if (String.IsNullOrEmpty(containerId)) throw new ArgumentNullException(nameof(containerId));
+            if (query == null) throw new ArgumentNullException(nameof(query));
+
+            string prefix = query.Prefix ?? String.Empty;
+            string delimiter = query.Delimiter ?? String.Empty;
+            ObjectVersionEnumerationResult result = new ObjectVersionEnumerationResult
+            {
+                Prefix = query.Prefix,
+                Delimiter = query.Delimiter,
+                KeyMarker = query.KeyMarker,
+                VersionIdMarker = query.VersionIdMarker,
+                MaxResults = query.MaxResults
+            };
+
+            // A key marker that is itself a common prefix ends a page on that prefix: the keys under it were rolled up
+            // already and must not start a duplicate one.
+            string? skipUnder = null;
+            if (delimiter.Length > 0 && !String.IsNullOrEmpty(query.KeyMarker)
+                && query.KeyMarker.StartsWith(prefix, StringComparison.Ordinal)
+                && query.KeyMarker.EndsWith(delimiter, StringComparison.Ordinal))
+            {
+                skipUnder = query.KeyMarker;
+            }
+
+            string? lastPrefix = null;
+            string? lastKey = null;
+            string? lastVersionId = null;
+            bool lastWasPrefix = false;
+            int count = 0;
+            string? after = String.IsNullOrEmpty(query.KeyMarker) ? null : query.KeyMarker;
+
+            while (true)
+            {
+                token.ThrowIfCancellationRequested();
+                EnumerationQuery page = new EnumerationQuery
+                {
+                    Ordering = EnumerationOrderEnum.KeyAscending,
+                    Prefix = String.IsNullOrEmpty(prefix) ? null : prefix,
+                    KeyAfter = after,
+                    MaxResults = 1000
+                };
+                EnumerationResult<Extent> rows = await EnumerateAsync(containerId, page, token).ConfigureAwait(false);
+                if (rows.Objects == null || rows.Objects.Count == 0) break;
+
+                foreach (Extent extent in rows.Objects)
+                {
+                    after = extent.Key;
+                    if (skipUnder != null && extent.Key.StartsWith(skipUnder, StringComparison.Ordinal)) continue;
+
+                    string? common = null;
+                    if (delimiter.Length > 0)
+                    {
+                        int at = extent.Key.IndexOf(delimiter, prefix.Length, StringComparison.Ordinal);
+                        if (at >= 0) common = extent.Key.Substring(0, at + delimiter.Length);
+                    }
+
+                    if (common != null && String.Equals(common, lastPrefix, StringComparison.Ordinal)) continue;
+
+                    if (count >= query.MaxResults)
+                    {
+                        result.IsTruncated = true;
+                        result.NextKeyMarker = lastWasPrefix ? lastPrefix : lastKey;
+                        result.NextVersionIdMarker = lastWasPrefix ? null : lastVersionId;
+                        return result;
+                    }
+
+                    if (common != null)
+                    {
+                        result.CommonPrefixes.Add(common);
+                        lastPrefix = common;
+                        lastWasPrefix = true;
+                    }
+                    else
+                    {
+                        extent.IsLatest = true;
+                        result.Versions.Add(ObjectVersion.FromExtent(extent, true));
+                        lastKey = extent.Key;
+                        lastVersionId = extent.VersionId;
+                        lastWasPrefix = false;
+                    }
+                    count++;
+                }
+
+                if (rows.EndOfResults) break;
+            }
+
+            return result;
+        }
+
+        /// <summary>
+        /// Permanently delete one version or delete marker of a key, in one transaction: the row becomes
+        /// <c>Deleting</c> (a marker row is removed outright), the container counters are adjusted, and when it was
+        /// the latest version the next newest row becomes latest (a noncurrent version is promoted to <c>Active</c>;
+        /// a marker stays a marker). The caller reclaims a removed row that has a file (see
+        /// <see cref="ExtentVersionDeleteResult.Removed"/>). Added for object versioning (V0); the default
+        /// implementation is correct for an unversioned container: version <c>"null"</c> tombstones the live object
+        /// exactly as <see cref="MarkDeletingAsync(string, string, bool, CancellationToken)"/> with
+        /// <c>liveOnly</c>, and any other ID finds nothing. Drivers that implement versioning override it (V1, V2).
+        /// </summary>
+        /// <param name="containerId">Container identifier.</param>
+        /// <param name="key">Object key.</param>
+        /// <param name="versionId">Version ID, or <c>"null"</c>.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>What was removed and promoted. Never null.</returns>
+        /// <exception cref="ArgumentNullException"><paramref name="containerId"/>, <paramref name="key"/>, or <paramref name="versionId"/> is null.</exception>
+        async Task<ExtentVersionDeleteResult> DeleteVersionAsync(string containerId, string key, string versionId, CancellationToken token = default)
+        {
+            if (String.IsNullOrEmpty(containerId)) throw new ArgumentNullException(nameof(containerId));
+            if (key == null) throw new ArgumentNullException(nameof(key));
+            if (versionId == null) throw new ArgumentNullException(nameof(versionId));
+
+            ExtentVersionDeleteResult result = new ExtentVersionDeleteResult();
+            if (!String.Equals(versionId, Constants.NullVersionId, StringComparison.Ordinal)) return result;
+
+            Extent? removed = await MarkDeletingAsync(containerId, key, true, token).ConfigureAwait(false);
+            if (removed == null) return result;
+
+            result.Found = true;
+            result.Removed = removed;
+            result.WasLatest = true;
+            return result;
+        }
+
+        /// <summary>
+        /// Retention (D4, V4): claim up to <paramref name="limit"/> noncurrent versions of a container that its
+        /// retention settings expire: versions noncurrent for longer than
+        /// <see cref="ContainerRetentionSettings.NoncurrentVersionExpirationDays"/> at <paramref name="nowUtc"/> and
+        /// not among the newest <see cref="ContainerRetentionSettings.NewerNoncurrentVersions"/> noncurrent versions of
+        /// their key. Claimed rows move to <c>Deleting</c> and release the noncurrent counters atomically; the caller
+        /// reclaims them. Safe to call from several nodes at once; no row is claimed twice. The default implementation
+        /// claims nothing, which is correct for a driver without versioning. Drivers that implement versioning
+        /// override it (V1, V2).
+        /// </summary>
+        /// <param name="containerId">Container identifier.</param>
+        /// <param name="retention">The container's retention settings.</param>
+        /// <param name="nowUtc">The time retention is evaluated at (a controllable clock in tests).</param>
+        /// <param name="limit">Maximum rows to claim. At least 1.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>The claimed rows (labels and tags not hydrated). Never null.</returns>
+        Task<IReadOnlyList<Extent>> ClaimNoncurrentForRetentionAsync(string containerId, ContainerRetentionSettings retention, DateTime nowUtc, int limit, CancellationToken token = default)
+        {
+            IReadOnlyList<Extent> none = Array.Empty<Extent>();
+            return Task.FromResult(none);
+        }
+
+        /// <summary>
+        /// Retention (D4, V4, <see cref="ContainerRetentionSettings.ExpiredObjectDeleteMarkerCleanup"/>): claim up to
+        /// <paramref name="limit"/> delete markers of a container that are the only remaining version of their key,
+        /// remove them, and release the delete marker counter, atomically. Markers have no file, so nothing is left to
+        /// reclaim. Safe to call from several nodes at once. The default implementation claims nothing, which is
+        /// correct for a driver without versioning. Drivers that implement versioning override it (V1, V2).
+        /// </summary>
+        /// <param name="containerId">Container identifier.</param>
+        /// <param name="limit">Maximum markers to claim. At least 1.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>The removed marker rows. Never null.</returns>
+        Task<IReadOnlyList<Extent>> ClaimOrphanDeleteMarkersAsync(string containerId, int limit, CancellationToken token = default)
+        {
+            IReadOnlyList<Extent> none = Array.Empty<Extent>();
+            return Task.FromResult(none);
+        }
     }
 }

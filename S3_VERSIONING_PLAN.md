@@ -39,7 +39,7 @@ analytics, tests, docs, the CHANGELOG, and Postman, or the item's Log says why a
 
 | ID | Item | Depends on | Status |
 |---|---|---|---|
-| V0 | Contracts: models, enums, interfaces, settings | | Not started |
+| V0 | Contracts: models, enums, interfaces, settings | | Done |
 | V1 | Durable engine (PostgreSQL) | V0 | Not started |
 | V2 | Memory engine | V0 | Not started |
 | V3 | Delete paths: markers everywhere | V1, V2 | Not started |
@@ -116,33 +116,103 @@ becomes noncurrent and a marker is added. Noncurrent versions have no TTL; reten
 
 ### V0. Contracts: models, enums, interfaces, settings
 
-Status: Not started · Depends on: none
+Status: Done · Depends on: none
 
-- [ ] V0.1 `ContainerVersioningStateEnum` (`Unversioned`, `Enabled`, `Suspended`); `Container` gains
+- [x] V0.1 `ContainerVersioningStateEnum` (`Unversioned`, `Enabled`, `Suspended`); `Container` gains
       `VersioningState`, `NoncurrentVersionExpirationDays` (int?, 1 to 36500), `NewerNoncurrentVersions` (int?, 1 to
       100), `ExpiredObjectDeleteMarkerCleanup` (bool), `NoncurrentVersionCount`, `NoncurrentBytes`, `DeleteMarkerCount`.
-- [ ] V0.2 `ExtentStateEnum` gains `Noncurrent` and `DeleteMarker`; `Extent` and `ObjectMetadata` gain `VersionId`
+- [x] V0.2 `ExtentStateEnum` gains `Noncurrent` and `DeleteMarker`; `Extent` and `ObjectMetadata` gain `VersionId`
       (string, `null` literal for null versions), `IsDeleteMarker`, `IsLatest` (listing only), `VersionSequence` (long).
-- [ ] V0.3 `ObjectVersion` model and `ObjectVersionEnumerationResult` (versions and markers, `KeyMarker`,
+- [x] V0.3 `ObjectVersion` model and `ObjectVersionEnumerationResult` (versions and markers, `KeyMarker`,
       `VersionIdMarker`, `NextKeyMarker`, `NextVersionIdMarker`, `CommonPrefixes`, `IsTruncated`).
-- [ ] V0.4 Service contracts: `ContainerService.SetVersioningAsync`, `SetRetentionAsync`; `ObjectReadService` reads by
-      version; `ObjectDeleteService.DeleteAsync` returns an `ObjectDeleteResult` (`Deleted`, `VersionId`,
-      `DeleteMarkerCreated`) and gains `DeleteVersionAsync`; `ObjectWriteService` write results carry `VersionId`;
-      `IExtentMethods` gains version reads, version enumeration, version deletion with promotion, and the retention
-      claims; `IContainerMethods` persists the new fields.
-- [ ] V0.5 `VersionIdGenerator` (D6) in `PepperX.Core.Helpers`, with tests for ordering and format.
-- [ ] V0.6 Settings: `Storage.VersionRetentionSweepIntervalSeconds` (default 300) and its environment override.
+- [x] V0.4 Service contracts: `ContainerService.SetVersioningAsync`, `SetRetentionAsync`; `ObjectReadService` reads by
+      version; ~~`ObjectDeleteService.DeleteAsync` returns an `ObjectDeleteResult`~~ `ObjectDeleteService` gains
+      `DeleteWithResultAsync` returning an `ObjectDeleteResult` (`Deleted`, `VersionId`, `DeleteMarkerCreated`;
+      `DeleteAsync` keeps its `bool` signature for its many callers) and gains `DeleteVersionAsync`;
+      `ObjectWriteService` write results carry `VersionId`; `IExtentMethods` gains version reads, version enumeration,
+      version deletion with promotion, and the retention claims; `IContainerMethods` persists the new fields.
+- [x] V0.5 `VersionIdGenerator` (D6) in `PepperX.Core.Helpers`, with tests for ordering and format.
+- [x] V0.6 Settings: `Storage.VersionRetentionSweepIntervalSeconds` (default 300) and its environment override.
 
 Acceptance criteria: the solution builds with stubbed implementations that keep today's behavior for unversioned
 containers, so V1, V2, and V6 to V10 can proceed in parallel.
 
 Log:
 
+- 2026-12-11: Done. Contracts other items build on (all in `PepperX.Core`):
+  - Constants: `Constants.NullVersionId` (`"null"`, the one definition; `S3Operations.NullVersionId` now aliases it)
+    and `Constants.VersionIdLength` (32).
+  - `Enums.ContainerVersioningStateEnum { Unversioned, Enabled, Suspended }`; `ExtentStateEnum` appends `Noncurrent`,
+    `DeleteMarker` (persisted by name).
+  - `Exceptions.InvalidVersioningTransitionException(string container, ContainerVersioningStateEnum current,
+    ContainerVersioningStateEnum requested)`: a `PepperXException` with `ApiErrorEnum.BadRequest`, status 400.
+  - `Models.Container`: `VersioningState`, `NoncurrentVersionExpirationDays` and `NewerNoncurrentVersions` (setters
+    throw `ArgumentOutOfRangeException` outside 1..36500 and 1..100), `ExpiredObjectDeleteMarkerCleanup`,
+    `NoncurrentVersionCount`, `NoncurrentBytes`, `DeleteMarkerCount`, `bool IsVersioned` (Enabled or Suspended),
+    `ContainerRetentionSettings GetRetentionSettings()`.
+  - `Models.ContainerRetentionSettings`: the three retention fields with the same validation, `IsEmpty`, `Clone()`,
+    `ValidateNoncurrentDays(int?, string)`, `ValidateNewerNoncurrentVersions(int?, string)`, and the `Min`/`Max`
+    constants.
+  - `Models.Extent`: `string VersionId` (default and null-coerced to `"null"`), `bool IsDeleteMarker`, `bool IsLatest`
+    (not persisted), `long VersionSequence`, `DateTime? NoncurrentSinceUtc`. `Models.ObjectMetadata`: the same five
+    (`NoncurrentSinceUtc` omitted from JSON when null); reads of the current object set `IsLatest` true.
+  - `Models.ObjectVersion` (`Key`, `KeyBase64`, `VersionId`, `IsLatest`, `IsDeleteMarker`, `ContainerId`, `ExtentId`,
+    `SizeBytes`, `Sha256`, `Md5`, `Etag`, `ContentType`, `ValueType`, `VersionSequence`, `LastModifiedUtc`,
+    `NoncurrentSinceUtc`, `ExpiresUtc`; `static ObjectVersion FromExtent(Extent, bool isLatest)`).
+  - `Models.ObjectVersionEnumerationQuery` (`Prefix`, `Delimiter`, `KeyMarker`, `VersionIdMarker`, `MaxResults`
+    clamped 1..1000, default 1000) and `Models.ObjectVersionEnumerationResult` (`Prefix`, `Delimiter`, `KeyMarker`,
+    `VersionIdMarker`, `MaxResults`, `IsTruncated`, `NextKeyMarker`, `NextVersionIdMarker`, `CommonPrefixes`,
+    `Versions` last). Entries per page count versions and common prefixes together, as S3 does.
+  - `Models.ObjectDeleteResult` (`Deleted`, `VersionId`, `IsDeleteMarker`, `DeleteMarkerCreated`,
+    `DeleteMarkerVersionId`, `PromotedVersionId`; `static Unversioned(bool deleted)`) and
+    `Models.ExtentVersionDeleteResult` (`Found`, `Removed`, `WasLatest`, `Promoted`).
+  - `Responses.ObjectWriteResponse.VersionId` (default `"null"`); `Responses.ContainerResponse` gains the seven
+    container fields; `Storage.ContainerManifest` gains `VersioningState` and the three retention fields (written by
+    `ContainerService`, not yet read back by rehydration: V5).
+  - `IContainerMethods` (implemented in Postgres and Memory): `UpdateVersioningAsync(string id,
+    ContainerVersioningStateEnum state, CancellationToken)`, `UpdateRetentionAsync(string id,
+    ContainerRetentionSettings settings, CancellationToken)`, `AdjustVersionCountersAsync(string id, long
+    noncurrentVersionDelta, long noncurrentBytesDelta, long deleteMarkerDelta, CancellationToken)` (floors at 0).
+  - `IExtentMethods`, as default interface methods correct for unversioned containers (V1 and V2 override them in
+    `PostgresqlExtentMethods` and `MemoryExtentMethods`): `Task<Extent?> ReadVersionAsync(string containerId, string
+    key, string versionId, CancellationToken)`, `Task<ObjectVersionEnumerationResult> EnumerateVersionsAsync(string
+    containerId, ObjectVersionEnumerationQuery query, CancellationToken)`, `Task<ExtentVersionDeleteResult>
+    DeleteVersionAsync(string containerId, string key, string versionId, CancellationToken)`,
+    `Task<IReadOnlyList<Extent>> ClaimNoncurrentForRetentionAsync(string containerId, ContainerRetentionSettings
+    retention, DateTime nowUtc, int limit, CancellationToken)`, `Task<IReadOnlyList<Extent>>
+    ClaimOrphanDeleteMarkersAsync(string containerId, int limit, CancellationToken)`.
+  - Services: `ContainerService.SetVersioningAsync(string name, ContainerVersioningStateEnum state, CancellationToken)`
+    and `SetRetentionAsync(string name, ContainerRetentionSettings settings, CancellationToken)`, both returning
+    `ContainerResponse` and rewriting the manifest; `ObjectDeleteService.DeleteWithResultAsync(string containerName,
+    string key, CancellationToken)` and `DeleteVersionAsync(string containerName, string key, string versionId,
+    CancellationToken)`, both returning `ObjectDeleteResult`; `ObjectReadService.ReadVersionAsync(string
+    containerName, string key, string versionId, long? offset, long? count, CancellationToken)` returning
+    `ObjectReadHandle?` and `ReadVersionMetadataAsync(string containerName, string key, string versionId,
+    CancellationToken)` returning `ObjectMetadata?`. On an unversioned container `"null"` means the current object and
+    any other ID finds nothing. On a versioned container these four service methods throw `NotSupportedException`
+    (marked `// V1/V2` and `// V3` in the code) until V1, V2, and V3 replace the branch. `DeleteAsync`, `ReadAsync`,
+    and `ReadMetadataAsync` are unchanged (and still treat a versioned container as unversioned until V1 to V3).
+  - `Helpers.VersionIdGenerator`: `Generate()`, `Generate(long unixMilliseconds)`, `IsValid(string?)`,
+    `IsNullVersion(string?)`, `GetUnixMilliseconds(string)`, `Alphabet`, `TimeLength` (10). Format: 10 characters of
+    Unix milliseconds in base 36 then 22 random characters, `[0-9a-z]`, ordinal order is time order, strictly
+    increasing within a process, thread-safe.
+  - `Settings.StorageSettings.VersionRetentionSweepIntervalSeconds` (default 300, clamped 10..86400), environment
+    `PEPPERX_VERSION_RETENTION_SWEEP_INTERVAL_SECONDS` (listed in `docs/OPERATIONS.md`).
+  - Migration 8 "Object versioning" landed here (so V1.1 is done apart from its review): the container columns,
+    `extents.version_id varchar(64) NOT NULL DEFAULT 'null'`, `extents.version_seq bigint NOT NULL DEFAULT
+    nextval('extents_version_seq')` (existing rows numbered as the column is added), `extents.is_delete_marker`,
+    `extents.noncurrent_since_utc`, and `ix_extents_versions (container_id, object_key, version_seq DESC)`. The
+    Postgres container and extent methods read and write every new column; `InsertExtentAsync` returns the assigned
+    `version_seq` into `Extent.VersionSequence`. Memory mode keeps `VersionSequence` at 0 until V2.
+  - Tests: `VersionIdSuite` (registered after `IdentifierSuite`), `DatabaseContainer` `VersioningRoundTrip` and
+    `DatabaseExtent` `UnversionedVersionContracts` (both targets), `DurableSchema` T-DMG-16 and the T-DMG-01 to 03
+    version checks now follow the newest migration.
+
 ### V1. Durable engine (PostgreSQL)
 
 Status: Not started · Depends on: V0
 
-- [ ] V1.1 Migration 8 in `PostgresqlMigrations.cs`: `containers.versioning_state`, the retention columns, the
+- [ ] V1.1 (Landed in V0; see V0's Log.) Migration 8 in `PostgresqlMigrations.cs`: `containers.versioning_state`, the retention columns, the
       noncurrent counters; `extents.version_id`, `extents.version_seq` (a sequence), `extents.is_delete_marker`; index
       `(container_id, object_key, version_seq DESC)` for version lookups and listing; backfill existing rows with
       version ID `null`.
@@ -406,7 +476,7 @@ Log:
 
 ### V15. Warden dashboard
 
-Status: Not started · Depends on: V13, V14
+Status: In progress · Depends on: V13, V14
 
 - [x] V15.1 The same container and object features in `dashboard/warden/src` (through Warden's REST surface), hidden or
       disabled when the signed-in user lacks the permission.

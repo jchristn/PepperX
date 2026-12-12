@@ -143,6 +143,41 @@ namespace PepperX.Core.Database.Postgresql
                 container.Cache = cache;
             }
 
+            // Object versioning (migration v8). Guarded like the columns above; a pre-migration read or an omitting
+            // projection leaves the model defaults (unversioned, no retention, zero counters).
+            if (HasColumn(reader, "versioning_state"))
+            {
+                container.VersioningState = Enum.TryParse(reader.GetString(reader.GetOrdinal("versioning_state")), true, out ContainerVersioningStateEnum state)
+                    ? state
+                    : ContainerVersioningStateEnum.Unversioned;
+            }
+            if (HasColumn(reader, "noncurrent_version_expiration_days"))
+            {
+                int nvedOrdinal = reader.GetOrdinal("noncurrent_version_expiration_days");
+                container.NoncurrentVersionExpirationDays = reader.IsDBNull(nvedOrdinal) ? (int?)null : reader.GetInt32(nvedOrdinal);
+            }
+            if (HasColumn(reader, "newer_noncurrent_versions"))
+            {
+                int nnvOrdinal = reader.GetOrdinal("newer_noncurrent_versions");
+                container.NewerNoncurrentVersions = reader.IsDBNull(nnvOrdinal) ? (int?)null : reader.GetInt32(nnvOrdinal);
+            }
+            if (HasColumn(reader, "expired_object_delete_marker_cleanup"))
+            {
+                container.ExpiredObjectDeleteMarkerCleanup = reader.GetBoolean(reader.GetOrdinal("expired_object_delete_marker_cleanup"));
+            }
+            if (HasColumn(reader, "noncurrent_version_count"))
+            {
+                container.NoncurrentVersionCount = Math.Max(0, reader.GetInt64(reader.GetOrdinal("noncurrent_version_count")));
+            }
+            if (HasColumn(reader, "noncurrent_bytes"))
+            {
+                container.NoncurrentBytes = Math.Max(0, reader.GetInt64(reader.GetOrdinal("noncurrent_bytes")));
+            }
+            if (HasColumn(reader, "delete_marker_count"))
+            {
+                container.DeleteMarkerCount = Math.Max(0, reader.GetInt64(reader.GetOrdinal("delete_marker_count")));
+            }
+
             return container;
         }
 
@@ -240,6 +275,28 @@ namespace PepperX.Core.Database.Postgresql
             {
                 int fileOrdinal = reader.GetOrdinal("file_extent_id");
                 extent.FileExtentId = reader.IsDBNull(fileOrdinal) ? null : reader.GetString(fileOrdinal);
+            }
+
+            // Object versioning (migration v8). Guarded like the columns above; a row written before v8 reads as the
+            // null version with sequence 0.
+            if (HasColumn(reader, "version_id"))
+            {
+                int vidOrdinal = reader.GetOrdinal("version_id");
+                extent.VersionId = reader.IsDBNull(vidOrdinal) ? Constants.NullVersionId : reader.GetString(vidOrdinal);
+            }
+            if (HasColumn(reader, "version_seq"))
+            {
+                int seqOrdinal = reader.GetOrdinal("version_seq");
+                extent.VersionSequence = reader.IsDBNull(seqOrdinal) ? 0 : Math.Max(0, reader.GetInt64(seqOrdinal));
+            }
+            if (HasColumn(reader, "is_delete_marker"))
+            {
+                extent.IsDeleteMarker = reader.GetBoolean(reader.GetOrdinal("is_delete_marker"));
+            }
+            if (HasColumn(reader, "noncurrent_since_utc"))
+            {
+                int ncOrdinal = reader.GetOrdinal("noncurrent_since_utc");
+                extent.NoncurrentSinceUtc = reader.IsDBNull(ncOrdinal) ? (DateTime?)null : DateTime.SpecifyKind(reader.GetDateTime(ncOrdinal), DateTimeKind.Utc);
             }
 
             return extent;

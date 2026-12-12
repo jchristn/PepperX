@@ -246,6 +246,13 @@ namespace PepperX.Core.Memory
                     MultipartUploadExpiryDays = _Model.MultipartUploadExpiryDays,
                     DefaultTtlSeconds = _Model.DefaultTtlSeconds,
                     Cache = _Model.Cache.Clone(),
+                    VersioningState = _Model.VersioningState,
+                    NoncurrentVersionExpirationDays = _Model.NoncurrentVersionExpirationDays,
+                    NewerNoncurrentVersions = _Model.NewerNoncurrentVersions,
+                    ExpiredObjectDeleteMarkerCleanup = _Model.ExpiredObjectDeleteMarkerCleanup,
+                    NoncurrentVersionCount = _Model.NoncurrentVersionCount,
+                    NoncurrentBytes = _Model.NoncurrentBytes,
+                    DeleteMarkerCount = _Model.DeleteMarkerCount,
                     CreatedUtc = _Model.CreatedUtc,
                     LastUpdateUtc = _Model.LastUpdateUtc
                 };

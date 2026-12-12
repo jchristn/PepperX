@@ -97,11 +97,29 @@ namespace PepperX.Core.Responses
         /// </summary>
         public bool Deleted { get; set; } = false;
 
+        /// <summary>
+        /// The version ID of the version the write created (D6): a generated 32-character ID in a container with
+        /// versioning enabled, or <c>"null"</c> (<see cref="Constants.NullVersionId"/>, the default) in an unversioned
+        /// or suspended container. Never null or empty; a null or empty assignment is coerced to <c>"null"</c>.
+        /// </summary>
+        public string VersionId
+        {
+            get
+            {
+                return _VersionId;
+            }
+            set
+            {
+                _VersionId = String.IsNullOrEmpty(value) ? Constants.NullVersionId : value;
+            }
+        }
+
         #endregion
 
         #region Private-Members
 
         private string? _KeyBase64 = null;
+        private string _VersionId = Constants.NullVersionId;
 
         #endregion
 

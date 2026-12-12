@@ -3,6 +3,7 @@ namespace PepperX.Core.Models
     using System;
     using System.Collections.Generic;
     using System.Text.RegularExpressions;
+    using PepperX.Core.Enums;
     using PepperX.Core.Helpers;
 
     /// <summary>
@@ -176,6 +177,123 @@ namespace PepperX.Core.Models
         }
 
         /// <summary>
+        /// Object versioning state (D5). Default <see cref="ContainerVersioningStateEnum.Unversioned"/>. The model does
+        /// not enforce transitions; <c>ContainerService.SetVersioningAsync</c> refuses a return to unversioned.
+        /// </summary>
+        public ContainerVersioningStateEnum VersioningState { get; set; } = ContainerVersioningStateEnum.Unversioned;
+
+        /// <summary>
+        /// Noncurrent version retention (D4): days after a version becomes noncurrent before retention permanently
+        /// deletes it. Null (the default) keeps noncurrent versions until they are deleted by version ID. Minimum
+        /// <see cref="ContainerRetentionSettings.MinNoncurrentVersionExpirationDays"/> (1), maximum
+        /// <see cref="ContainerRetentionSettings.MaxNoncurrentVersionExpirationDays"/> (36,500).
+        /// </summary>
+        /// <exception cref="ArgumentOutOfRangeException">The value is outside 1 to 36,500.</exception>
+        public int? NoncurrentVersionExpirationDays
+        {
+            get
+            {
+                return _NoncurrentVersionExpirationDays;
+            }
+            set
+            {
+                _NoncurrentVersionExpirationDays = ContainerRetentionSettings.ValidateNoncurrentDays(value, nameof(NoncurrentVersionExpirationDays));
+            }
+        }
+
+        /// <summary>
+        /// Noncurrent version retention (D4): the number of newest noncurrent versions of each key that retention
+        /// keeps regardless of age. Null (the default) applies no such floor. Minimum
+        /// <see cref="ContainerRetentionSettings.MinNewerNoncurrentVersions"/> (1), maximum
+        /// <see cref="ContainerRetentionSettings.MaxNewerNoncurrentVersions"/> (100).
+        /// </summary>
+        /// <exception cref="ArgumentOutOfRangeException">The value is outside 1 to 100.</exception>
+        public int? NewerNoncurrentVersions
+        {
+            get
+            {
+                return _NewerNoncurrentVersions;
+            }
+            set
+            {
+                _NewerNoncurrentVersions = ContainerRetentionSettings.ValidateNewerNoncurrentVersions(value, nameof(NewerNoncurrentVersions));
+            }
+        }
+
+        /// <summary>
+        /// Retention (D4): when true, a delete marker that is the only remaining version of its key is removed by the
+        /// retention sweep. Default false.
+        /// </summary>
+        public bool ExpiredObjectDeleteMarkerCleanup { get; set; } = false;
+
+        /// <summary>
+        /// Number of noncurrent versions held in the container (D8). Maintained transactionally by the engine. Zero
+        /// or greater.
+        /// </summary>
+        /// <exception cref="ArgumentOutOfRangeException">The value is negative.</exception>
+        public long NoncurrentVersionCount
+        {
+            get
+            {
+                return _NoncurrentVersionCount;
+            }
+            set
+            {
+                if (value < 0) throw new ArgumentOutOfRangeException(nameof(NoncurrentVersionCount));
+                _NoncurrentVersionCount = value;
+            }
+        }
+
+        /// <summary>
+        /// Total bytes of the noncurrent versions held in the container (D8). Maintained transactionally by the
+        /// engine. Zero or greater.
+        /// </summary>
+        /// <exception cref="ArgumentOutOfRangeException">The value is negative.</exception>
+        public long NoncurrentBytes
+        {
+            get
+            {
+                return _NoncurrentBytes;
+            }
+            set
+            {
+                if (value < 0) throw new ArgumentOutOfRangeException(nameof(NoncurrentBytes));
+                _NoncurrentBytes = value;
+            }
+        }
+
+        /// <summary>
+        /// Number of delete markers held in the container (D8). Maintained transactionally by the engine. Zero or
+        /// greater.
+        /// </summary>
+        /// <exception cref="ArgumentOutOfRangeException">The value is negative.</exception>
+        public long DeleteMarkerCount
+        {
+            get
+            {
+                return _DeleteMarkerCount;
+            }
+            set
+            {
+                if (value < 0) throw new ArgumentOutOfRangeException(nameof(DeleteMarkerCount));
+                _DeleteMarkerCount = value;
+            }
+        }
+
+        /// <summary>
+        /// True when the container is <see cref="ContainerVersioningStateEnum.Enabled"/> or
+        /// <see cref="ContainerVersioningStateEnum.Suspended"/>, that is, when it may hold noncurrent versions or
+        /// delete markers.
+        /// </summary>
+        public bool IsVersioned
+        {
+            get
+            {
+                return VersioningState != ContainerVersioningStateEnum.Unversioned;
+            }
+        }
+
+        /// <summary>
         /// UTC creation timestamp.
         /// </summary>
         public DateTime CreatedUtc { get; set; } = DateTime.UtcNow;
@@ -200,6 +318,11 @@ namespace PepperX.Core.Models
         private int? _MultipartUploadExpiryDays = null;
         private long? _DefaultTtlSeconds = null;
         private ContainerCacheSettings _Cache = new ContainerCacheSettings();
+        private int? _NoncurrentVersionExpirationDays = null;
+        private int? _NewerNoncurrentVersions = null;
+        private long _NoncurrentVersionCount = 0;
+        private long _NoncurrentBytes = 0;
+        private long _DeleteMarkerCount = 0;
 
         #endregion
 
@@ -226,6 +349,21 @@ namespace PepperX.Core.Models
             if (String.IsNullOrEmpty(name)) return false;
             if (name.Length < 3 || name.Length > 63) return false;
             return _NamePattern.IsMatch(name);
+        }
+
+        /// <summary>
+        /// The container's retention settings (<see cref="NoncurrentVersionExpirationDays"/>,
+        /// <see cref="NewerNoncurrentVersions"/>, <see cref="ExpiredObjectDeleteMarkerCleanup"/>) as a detached copy.
+        /// </summary>
+        /// <returns>Retention settings. Never null.</returns>
+        public ContainerRetentionSettings GetRetentionSettings()
+        {
+            return new ContainerRetentionSettings
+            {
+                NoncurrentVersionExpirationDays = NoncurrentVersionExpirationDays,
+                NewerNoncurrentVersions = NewerNoncurrentVersions,
+                ExpiredObjectDeleteMarkerCleanup = ExpiredObjectDeleteMarkerCleanup
+            };
         }
 
         #endregion

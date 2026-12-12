@@ -2,7 +2,9 @@ namespace PepperX.Core.Enums
 {
     /// <summary>
     /// Lifecycle state of an extent. Only <see cref="Active"/> rows are visible to reads, listing, search, and
-    /// counters; every other state is bookkeeping that says why a file exists (D37).
+    /// counters; every other state is bookkeeping that says why a file exists (D37), or, in a versioned container,
+    /// a version reachable only by its version ID (<see cref="Noncurrent"/> and <see cref="DeleteMarker"/>). Persisted
+    /// by name; new members are appended.
     /// </summary>
     public enum ExtentStateEnum
     {
@@ -36,6 +38,22 @@ namespace PepperX.Core.Enums
         /// current snapshot. A superseded snapshot becomes <see cref="Retained"/> when a backup references it and
         /// is reclaimed otherwise.
         /// </summary>
-        Snapshot
+        Snapshot,
+
+        /// <summary>
+        /// Versioned containers: a superseded string version. Its file is live (never reclaimed by the pending or
+        /// deleting sweeps) and it is readable only by its version ID; it is invisible to reads without a version ID,
+        /// listing, search, <c>SCAN</c>, and the current-object counters. A permanent delete of the version, or
+        /// noncurrent version retention, reclaims it. When the newest remaining version of its key is removed, the
+        /// next newest <see cref="Noncurrent"/> row is promoted back to <see cref="Active"/>.
+        /// </summary>
+        Noncurrent,
+
+        /// <summary>
+        /// Versioned containers: a delete marker, the version a delete without a version ID leaves. A row with no file
+        /// and zero size. A key whose latest version is a marker has no <see cref="Active"/> row and is absent from
+        /// every read, listing, and counter.
+        /// </summary>
+        DeleteMarker
     }
 }

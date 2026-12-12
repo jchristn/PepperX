@@ -23,6 +23,7 @@ namespace Test.Shared
                 List<TestSuiteDescriptor> suites = new List<TestSuiteDescriptor>
                 {
                     IdentifierSuite.Build(),
+                    VersionIdSuite.Build(),
                     ModelValidationSuite.Build(),
                     EnumerationQuerySuite.Build(),
                     SerializationSuite.Build(),

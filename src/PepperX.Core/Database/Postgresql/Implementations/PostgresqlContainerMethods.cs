@@ -27,7 +27,9 @@ namespace PepperX.Core.Database.Postgresql.Implementations
 
         private const string _Columns = "id, name, tags, object_count, total_bytes, created_utc, last_update_utc, " +
             "cache_enabled, cache_policy, cache_max_objects, cache_max_memory_bytes, cache_evict_count, cache_max_object_bytes, " +
-            "resp_database_index, multipart_upload_expiry_days, default_ttl_seconds";
+            "resp_database_index, multipart_upload_expiry_days, default_ttl_seconds, " +
+            "versioning_state, noncurrent_version_expiration_days, newer_noncurrent_versions, expired_object_delete_marker_cleanup, " +
+            "noncurrent_version_count, noncurrent_bytes, delete_marker_count";
         private readonly NpgsqlDataSource _DataSource;
 
         #endregion
@@ -58,8 +60,11 @@ namespace PepperX.Core.Database.Postgresql.Implementations
             await using (NpgsqlCommand cmd = _DataSource.CreateCommand(
                 "INSERT INTO containers (id, name, tags, object_count, total_bytes, created_utc, last_update_utc, " +
                 "cache_enabled, cache_policy, cache_max_objects, cache_max_memory_bytes, cache_evict_count, cache_max_object_bytes, " +
-                "resp_database_index, multipart_upload_expiry_days, default_ttl_seconds) " +
-                "VALUES (@id, @name, @tags, @oc, @tb, @cu, @lu, @ce, @cp, @cmo, @cmm, @cec, @cmob, @rdi, @mued, @dttl);"))
+                "resp_database_index, multipart_upload_expiry_days, default_ttl_seconds, " +
+                "versioning_state, noncurrent_version_expiration_days, newer_noncurrent_versions, expired_object_delete_marker_cleanup, " +
+                "noncurrent_version_count, noncurrent_bytes, delete_marker_count) " +
+                "VALUES (@id, @name, @tags, @oc, @tb, @cu, @lu, @ce, @cp, @cmo, @cmm, @cec, @cmob, @rdi, @mued, @dttl, " +
+                "@vs, @nved, @nnv, @eodmc, @nvc, @nb, @dmc);"))
             {
                 cmd.Parameters.AddWithValue("id", container.Id);
                 cmd.Parameters.AddWithValue("name", container.Name);
@@ -77,6 +82,13 @@ namespace PepperX.Core.Database.Postgresql.Implementations
                 cmd.Parameters.AddWithValue("rdi", (object?)container.RespDatabaseIndex ?? DBNull.Value);
                 cmd.Parameters.AddWithValue("mued", (object?)container.MultipartUploadExpiryDays ?? DBNull.Value);
                 cmd.Parameters.Add(new NpgsqlParameter("dttl", NpgsqlTypes.NpgsqlDbType.Bigint) { Value = (object?)container.DefaultTtlSeconds ?? DBNull.Value });
+                cmd.Parameters.AddWithValue("vs", container.VersioningState.ToString());
+                cmd.Parameters.Add(new NpgsqlParameter("nved", NpgsqlTypes.NpgsqlDbType.Integer) { Value = (object?)container.NoncurrentVersionExpirationDays ?? DBNull.Value });
+                cmd.Parameters.Add(new NpgsqlParameter("nnv", NpgsqlTypes.NpgsqlDbType.Integer) { Value = (object?)container.NewerNoncurrentVersions ?? DBNull.Value });
+                cmd.Parameters.AddWithValue("eodmc", container.ExpiredObjectDeleteMarkerCleanup);
+                cmd.Parameters.AddWithValue("nvc", container.NoncurrentVersionCount);
+                cmd.Parameters.AddWithValue("nb", container.NoncurrentBytes);
+                cmd.Parameters.AddWithValue("dmc", container.DeleteMarkerCount);
 
                 try
                 {
@@ -314,6 +326,62 @@ namespace PepperX.Core.Database.Postgresql.Implementations
             }
 
             return await ReadByIdAsync(id, token).ConfigureAwait(false);
+        }
+
+        /// <inheritdoc />
+        public async Task<Container?> UpdateVersioningAsync(string id, ContainerVersioningStateEnum state, CancellationToken token = default)
+        {
+            if (String.IsNullOrEmpty(id)) throw new ArgumentNullException(nameof(id));
+
+            await using (NpgsqlCommand cmd = _DataSource.CreateCommand(
+                "UPDATE containers SET versioning_state = @vs, last_update_utc = now() WHERE id = @id;"))
+            {
+                cmd.Parameters.AddWithValue("vs", state.ToString());
+                cmd.Parameters.AddWithValue("id", id);
+                int affected = await cmd.ExecuteNonQueryAsync(token).ConfigureAwait(false);
+                if (affected == 0) return null;
+            }
+
+            return await ReadByIdAsync(id, token).ConfigureAwait(false);
+        }
+
+        /// <inheritdoc />
+        public async Task<Container?> UpdateRetentionAsync(string id, ContainerRetentionSettings settings, CancellationToken token = default)
+        {
+            if (String.IsNullOrEmpty(id)) throw new ArgumentNullException(nameof(id));
+            if (settings == null) throw new ArgumentNullException(nameof(settings));
+
+            await using (NpgsqlCommand cmd = _DataSource.CreateCommand(
+                "UPDATE containers SET noncurrent_version_expiration_days = @nved, newer_noncurrent_versions = @nnv, " +
+                "expired_object_delete_marker_cleanup = @eodmc, last_update_utc = now() WHERE id = @id;"))
+            {
+                cmd.Parameters.Add(new NpgsqlParameter("nved", NpgsqlTypes.NpgsqlDbType.Integer) { Value = (object?)settings.NoncurrentVersionExpirationDays ?? DBNull.Value });
+                cmd.Parameters.Add(new NpgsqlParameter("nnv", NpgsqlTypes.NpgsqlDbType.Integer) { Value = (object?)settings.NewerNoncurrentVersions ?? DBNull.Value });
+                cmd.Parameters.AddWithValue("eodmc", settings.ExpiredObjectDeleteMarkerCleanup);
+                cmd.Parameters.AddWithValue("id", id);
+                int affected = await cmd.ExecuteNonQueryAsync(token).ConfigureAwait(false);
+                if (affected == 0) return null;
+            }
+
+            return await ReadByIdAsync(id, token).ConfigureAwait(false);
+        }
+
+        /// <inheritdoc />
+        public async Task AdjustVersionCountersAsync(string id, long noncurrentVersionDelta, long noncurrentBytesDelta, long deleteMarkerDelta, CancellationToken token = default)
+        {
+            if (String.IsNullOrEmpty(id)) throw new ArgumentNullException(nameof(id));
+
+            await using (NpgsqlCommand cmd = _DataSource.CreateCommand(
+                "UPDATE containers SET noncurrent_version_count = GREATEST(noncurrent_version_count + @nvd, 0), " +
+                "noncurrent_bytes = GREATEST(noncurrent_bytes + @nbd, 0), delete_marker_count = GREATEST(delete_marker_count + @dmd, 0), " +
+                "last_update_utc = now() WHERE id = @id;"))
+            {
+                cmd.Parameters.AddWithValue("nvd", noncurrentVersionDelta);
+                cmd.Parameters.AddWithValue("nbd", noncurrentBytesDelta);
+                cmd.Parameters.AddWithValue("dmd", deleteMarkerDelta);
+                cmd.Parameters.AddWithValue("id", id);
+                await cmd.ExecuteNonQueryAsync(token).ConfigureAwait(false);
+            }
         }
 
         /// <inheritdoc />

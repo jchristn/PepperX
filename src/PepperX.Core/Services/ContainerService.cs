@@ -373,6 +373,92 @@ namespace PepperX.Core.Services
         }
 
         /// <summary>
+        /// Set a container's object versioning state (D5). <see cref="ContainerVersioningStateEnum.Enabled"/> and
+        /// <see cref="ContainerVersioningStateEnum.Suspended"/> are always accepted; asking for
+        /// <see cref="ContainerVersioningStateEnum.Unversioned"/> is accepted only while the container has never been
+        /// versioned (a no-op). Setting the current state again is a no-op that still returns the container.
+        /// </summary>
+        /// <param name="name">Container name.</param>
+        /// <param name="state">Requested versioning state.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>The updated container.</returns>
+        /// <exception cref="ContainerNotFoundException">The container does not exist.</exception>
+        /// <exception cref="InvalidVersioningTransitionException">A versioned container was asked to return to unversioned (400).</exception>
+        public async Task<ContainerResponse> SetVersioningAsync(string name, ContainerVersioningStateEnum state, CancellationToken token = default)
+        {
+            long __ts = Stopwatch.GetTimestamp();
+            using Activity? __act = PepperXTelemetry.StartActivity("container.set_versioning", ActivityKind.Internal);
+            bool __ok = true;
+            try
+            {
+                Container container = await RequireAsync(name, token).ConfigureAwait(false);
+
+                if (state == ContainerVersioningStateEnum.Unversioned && container.VersioningState != ContainerVersioningStateEnum.Unversioned)
+                {
+                    throw new InvalidVersioningTransitionException(container.Name, container.VersioningState, state);
+                }
+
+                if (state == container.VersioningState) return ContainerResponse.FromModel(container);
+
+                Container? updated = await _Db.Containers.UpdateVersioningAsync(container.Id, state, token).ConfigureAwait(false);
+                if (updated == null) throw new ContainerNotFoundException(name);
+
+                await _Storage.WriteContainerManifestAsync(ToManifest(updated), token).ConfigureAwait(false);
+                return ContainerResponse.FromModel(updated);
+            }
+            catch (Exception __ex)
+            {
+                __ok = false;
+                PepperXTelemetry.RecordException(__act, __ex);
+                throw;
+            }
+            finally
+            {
+                PepperXTelemetry.RecordContainer("set_versioning", Stopwatch.GetElapsedTime(__ts).TotalSeconds, __ok);
+            }
+        }
+
+        /// <summary>
+        /// Replace a container's version retention settings (D4): noncurrent version expiry in days, the newest
+        /// noncurrent versions always kept, and lone delete marker cleanup. Accepted for an unversioned container too
+        /// (the settings take effect once it holds versions). The retention sweep (V4) applies them.
+        /// </summary>
+        /// <param name="name">Container name.</param>
+        /// <param name="settings">New retention settings; validated by <see cref="ContainerRetentionSettings"/>.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>The updated container.</returns>
+        /// <exception cref="ArgumentNullException"><paramref name="settings"/> is null.</exception>
+        /// <exception cref="ContainerNotFoundException">The container does not exist.</exception>
+        public async Task<ContainerResponse> SetRetentionAsync(string name, ContainerRetentionSettings settings, CancellationToken token = default)
+        {
+            if (settings == null) throw new ArgumentNullException(nameof(settings));
+
+            long __ts = Stopwatch.GetTimestamp();
+            using Activity? __act = PepperXTelemetry.StartActivity("container.set_retention", ActivityKind.Internal);
+            bool __ok = true;
+            try
+            {
+                Container container = await RequireAsync(name, token).ConfigureAwait(false);
+
+                Container? updated = await _Db.Containers.UpdateRetentionAsync(container.Id, settings.Clone(), token).ConfigureAwait(false);
+                if (updated == null) throw new ContainerNotFoundException(name);
+
+                await _Storage.WriteContainerManifestAsync(ToManifest(updated), token).ConfigureAwait(false);
+                return ContainerResponse.FromModel(updated);
+            }
+            catch (Exception __ex)
+            {
+                __ok = false;
+                PepperXTelemetry.RecordException(__act, __ex);
+                throw;
+            }
+            finally
+            {
+                PepperXTelemetry.RecordContainer("set_retention", Stopwatch.GetElapsedTime(__ts).TotalSeconds, __ok);
+            }
+        }
+
+        /// <summary>
         /// Read a container's cache settings together with this node's live cache statistics.
         /// </summary>
         /// <param name="name">Container name.</param>
@@ -562,6 +648,10 @@ namespace PepperX.Core.Services
                 RespDatabaseIndex = container.RespDatabaseIndex,
                 MultipartUploadExpiryDays = container.MultipartUploadExpiryDays,
                 DefaultTtlSeconds = container.DefaultTtlSeconds,
+                VersioningState = container.VersioningState,
+                NoncurrentVersionExpirationDays = container.NoncurrentVersionExpirationDays,
+                NewerNoncurrentVersions = container.NewerNoncurrentVersions,
+                ExpiredObjectDeleteMarkerCleanup = container.ExpiredObjectDeleteMarkerCleanup,
                 Cache = container.Cache.Clone()
             };
         }

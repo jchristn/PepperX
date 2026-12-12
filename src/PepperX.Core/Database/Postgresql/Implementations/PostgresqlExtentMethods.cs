@@ -22,7 +22,7 @@ namespace PepperX.Core.Database.Postgresql.Implementations
     {
         #region Private-Members
 
-        internal const string Columns = "id, container_id, object_key, state, size_bytes, sha256, md5, etag, content_type, storage_driver, storage_location, has_metadata_object, created_utc, last_update_utc, expires_utc, value_type, version, member_count, member_bytes, snapshot_utc, encoding_hint, source_extent_id, file_extent_id";
+        internal const string Columns = "id, container_id, object_key, state, size_bytes, sha256, md5, etag, content_type, storage_driver, storage_location, has_metadata_object, created_utc, last_update_utc, expires_utc, value_type, version, member_count, member_bytes, snapshot_utc, encoding_hint, source_extent_id, file_extent_id, version_id, version_seq, is_delete_marker, noncurrent_since_utc";
         private const string _Live = "(expires_utc IS NULL OR expires_utc > now())";
         private const string _ExpiredFlag = "(expires_utc IS NOT NULL AND expires_utc <= now()) AS expired";
         private const string _UniqueViolation = "23505";
@@ -681,7 +681,7 @@ namespace PepperX.Core.Database.Postgresql.Implementations
 
         private static string PrefixColumns()
         {
-            return "e.id, e.container_id, e.object_key, e.state, e.size_bytes, e.sha256, e.md5, e.etag, e.content_type, e.storage_driver, e.storage_location, e.has_metadata_object, e.created_utc, e.last_update_utc, e.expires_utc, e.value_type, e.version, e.member_count, e.member_bytes, e.snapshot_utc, e.encoding_hint, e.source_extent_id, e.file_extent_id";
+            return "e.id, e.container_id, e.object_key, e.state, e.size_bytes, e.sha256, e.md5, e.etag, e.content_type, e.storage_driver, e.storage_location, e.has_metadata_object, e.created_utc, e.last_update_utc, e.expires_utc, e.value_type, e.version, e.member_count, e.member_bytes, e.snapshot_utc, e.encoding_hint, e.source_extent_id, e.file_extent_id, e.version_id, e.version_seq, e.is_delete_marker, e.noncurrent_since_utc";
         }
 
         internal static async Task InsertExtentAsync(NpgsqlConnection connection, NpgsqlTransaction tx, Extent extent, CancellationToken token)
@@ -729,11 +729,17 @@ namespace PepperX.Core.Database.Postgresql.Implementations
                 cmd.Parameters.Add(new NpgsqlParameter("hint", NpgsqlTypes.NpgsqlDbType.Varchar) { Value = (object?)extent.EncodingHint ?? DBNull.Value });
                 cmd.Parameters.Add(new NpgsqlParameter("src", NpgsqlTypes.NpgsqlDbType.Varchar) { Value = (object?)extent.SourceExtentId ?? DBNull.Value });
                 cmd.Parameters.Add(new NpgsqlParameter("file", NpgsqlTypes.NpgsqlDbType.Varchar) { Value = (object?)extent.FileExtentId ?? DBNull.Value });
-                int inserted = await cmd.ExecuteNonQueryAsync(token).ConfigureAwait(false);
+                cmd.Parameters.AddWithValue("vid", extent.VersionId);
+                cmd.Parameters.AddWithValue("dm", extent.IsDeleteMarker);
+                cmd.Parameters.Add(new NpgsqlParameter("ncs", NpgsqlTypes.NpgsqlDbType.TimestampTz) { Value = extent.NoncurrentSinceUtc.HasValue ? Converters.AsUtc(extent.NoncurrentSinceUtc.Value) : DBNull.Value });
+                object? sequence = await cmd.ExecuteScalarAsync(token).ConfigureAwait(false);
 
                 // The extents table no longer has a foreign key to containers (an extent a backup references can
                 // outlive its container), so the insert itself checks the container before making a row live.
-                if (inserted != 1) throw new ContainerNotFoundException(extent.ContainerId);
+                if (sequence == null || sequence == DBNull.Value) throw new ContainerNotFoundException(extent.ContainerId);
+
+                // The version order (migration v8): the database sequence assigns it when the row is inserted.
+                extent.VersionSequence = Convert.ToInt64(sequence);
             }
 
             foreach (string label in extent.Labels)
