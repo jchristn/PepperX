@@ -405,7 +405,7 @@ a value changed here.
 | CHK-4 | `aws-chunked` unsigned-trailer body without the trailer `x-amz-trailer` names | `400 MalformedTrailerError` "The request contained trailing data that was not well-formed or did not conform to our published schema.", nothing stored | `400 InvalidRequest` (own message), nothing stored | S10, L4: open |
 | CHK-5 | `CopyObject` (no checksum header) of a multipart source with a composite CRC32 | source `COMPOSITE` (`...-2`); copy `FULL_OBJECT` CRC32 of the whole object; `CopyObjectResult` has `ChecksumCRC32` and `ChecksumType` | source has no composite checksum, copy gets CRC64NVME | S11: open |
 | CHK-6 | `GetObject` with `Range` and `x-amz-checksum-mode: ENABLED` | `206`, no `x-amz-checksum-*` header (a whole read has them) | same (was the whole object's checksum, a regression from merging S02 over S10 that made boto3 and JavaScript v3 ranged reads fail validation) | S10/S02, fixed |
-| CND-1 | `GetObject` `If-Modified-Since` one day in the future | `200` (ignored) | `304` | S12: open |
+| CND-1 | `GetObject` `If-Modified-Since` one day in the future | `200` (ignored) | same (was `304`) | S12, fixed |
 | CND-2 | `If-Match` with the ETag unquoted | `200` | same | S12 |
 | CND-3 | `If-Match: W/"etag"` | `200` | same | S12 |
 | CND-4 | `If-None-Match` unquoted | `304` | same | S12 |
@@ -414,14 +414,14 @@ a value changed here.
 | CND-7 | `If-Unmodified-Since` in the past | `412`, `<Condition>If-Unmodified-Since</Condition>` | same | S12 |
 | CND-8 | `304` of a versioned object | keeps `x-amz-version-id`, `ETag`, `Last-Modified`; no `Content-Type` | same | S12 |
 | CND-9 | `PutObjectTagging`: `Last-Modified` and `ETag` | both unchanged | same | S12 |
-| CND-10 | `CopyObject` `x-amz-copy-source-if-modified-since` one day in the future | `200` (ignored) | `412 PreconditionFailed` | S12: open |
-| CW-1 | `PutObject` `If-None-Match: *` on an existing key | `412`, `<Condition>If-None-Match</Condition>` | `200` (overwrites) | S13: open |
-| CW-2 | `PutObject` `If-Match` wrong | `412`, `<Condition>If-Match</Condition>` | `200` | S13: open |
-| CW-3 | `PutObject` `If-Match` on a missing key | `404 NoSuchKey` | `200` | S13: open |
-| CW-4 | `DeleteObject` `If-Match` wrong (general purpose bucket) | `412`, `<Condition>If-Match</Condition>`, object kept | `204`, deleted | S13: open |
-| CW-5 | `DeleteObject` `If-Match` on a missing key | `404 NoSuchKey` | `204` | S13: open |
-| CW-6 | `CopyObject` `If-None-Match: *` on an existing destination | `412`, `<Condition>If-None-Match</Condition>`, destination kept | `200`, overwritten | S13: open |
-| CW-7 | `CompleteMultipartUpload` `If-None-Match: *` on an existing key | `412`, `<Condition>If-None-Match</Condition>` | `200` | S13: open |
+| CND-10 | `CopyObject` `x-amz-copy-source-if-modified-since` one day in the future | `200` (ignored) | same (was `412 PreconditionFailed`) | S12, fixed |
+| CW-1 | `PutObject` `If-None-Match: *` on an existing key | `412`, `<Condition>If-None-Match</Condition>` | same (was `200`, overwrites) | S13, fixed |
+| CW-2 | `PutObject` `If-Match` wrong | `412`, `<Condition>If-Match</Condition>` | same (was `200`) | S13, fixed |
+| CW-3 | `PutObject` `If-Match` on a missing key | `404 NoSuchKey` | same (was `200`) | S13, fixed |
+| CW-4 | `DeleteObject` `If-Match` wrong (general purpose bucket) | `412`, `<Condition>If-Match</Condition>`, object kept | same (was `204`, deleted) | S13, fixed |
+| CW-5 | `DeleteObject` `If-Match` on a missing key | `404 NoSuchKey` | same (was `204`) | S13, fixed |
+| CW-6 | `CopyObject` `If-None-Match: *` on an existing destination | `412`, `<Condition>If-None-Match</Condition>`, destination kept | same (was `200`, overwritten) | S13, fixed |
+| CW-7 | `CompleteMultipartUpload` `If-None-Match: *` on an existing key | `412`, `<Condition>If-None-Match</Condition>` | same (was `200`) | S13, fixed |
 | VH-1 | `CompleteMultipartUpload` `Location`, path-style | `https://s3.us-west-1.amazonaws.com/{bucket}/{key}`, key percent-encoded (`/` as `%2F`) | same form (was `/{bucket}/{key}`) | S17, fixed |
 | VH-2 | `Location`, virtual-hosted | `https://{bucket}.s3.us-west-1.amazonaws.com/{key}`, encoded | same form (was `/{key}`) | S17, fixed |
 | VH-3 | `NoSuchKey` error body, path-style | `<Key>`, no `<Resource>` | same | S17 |
@@ -1666,6 +1666,18 @@ Log:
     marker); a `412` at `CompleteMultipartUpload` leaves the upload open and a `409` consumes it; `CopyObject` of a
     structured value with destination conditions is `501` (PepperX-only); `DeleteObjects` takes no per-object ETag
     conditions (Amazon S3 added `ETag` per object for directory buckets).
+- 2026-12-12 (merged into `feature/s3` after S19, S14, S12.5, S10.6, and the S01.4 fixes): the S01.4 probes CW-1 to
+  CW-7 were removed from `tests/s3-reference/accepted-differences.json`. Offline mode against a Memory node with
+  `S3.AllowAnonymous` false: 45 probes, 0 failing (CW-1 to CW-7 MATCH; CHK-4 and CHK-5 still accepted, owned by S10/L4
+  and S11). No S13 behavior needed to change. The ranged-checksum finding (1) above was already fixed on
+  `feature/s3`. The merge keeps one `ApiErrorEnum.PreconditionFailed` and one `S3Preconditions.ParseEntityTags`;
+  REST writes pass both the default checksum and the write condition. Stale assertions left over from S12's
+  future-date rule (CND-1, CND-10), the malformed-`versionId` answer (DEL-9), and S10.6 were brought up to date in
+  S3Protocol and WardenS3EndToEnd. Results (private PostgreSQL): S3Protocol 130/130, S3ProtocolMemory 127 passed and 3
+  skipped, WardenS3EndToEnd 18/18, and with no failures S3Core, S3Multipart, S3Versioning, RestApi,
+  ObjectAttributesProtocol, AnalyticsProtocol (each in both modes), WardenS3, and WardenVersioning; ExternalClientMemory
+  89/89 and ExternalClient 87/89 (T-EXT-28 and T-EXT-32, redis-cli and redis-benchmark timing out under load).
+  `tests/AwsCliTest.sh --strict` passed 163/163.
 
 ### S14. Part-aware reads (`partNumber`)
 

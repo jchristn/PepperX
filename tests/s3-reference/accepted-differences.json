@@ -10,13 +10,6 @@
       "item": "S11",
       "fields": ["source_type", "source_crc32_has_part_suffix", "copy_result_checksum_elements", "copy_type", "copy_crc32", "copy_crc32_equals_whole_object_crc32", "copy_crc64nvme"],
       "reason": "multipart checksums are not stored yet, so the source has no composite CRC32 and the copy gets the CRC64NVME default"
-    },
-    "CW-1": {"item": "S13", "fields": ["status", "code", "Condition"], "reason": "conditional writes not implemented"},
-    "CW-2": {"item": "S13", "fields": ["status", "code", "Condition"], "reason": "conditional writes not implemented"},
-    "CW-3": {"item": "S13", "fields": ["status", "code"], "reason": "conditional writes not implemented"},
-    "CW-4": {"item": "S13", "fields": ["status", "code", "Condition", "after_get_status"], "reason": "conditional DeleteObject not implemented"},
-    "CW-5": {"item": "S13", "fields": ["status", "code"], "reason": "conditional DeleteObject not implemented"},
-    "CW-6": {"item": "S13", "fields": ["status", "code", "Condition", "destination_unchanged"], "reason": "conditional CopyObject destination not implemented"},
-    "CW-7": {"item": "S13", "fields": ["status", "code", "Condition"], "reason": "conditional CompleteMultipartUpload not implemented"}
+    }
   }
 }

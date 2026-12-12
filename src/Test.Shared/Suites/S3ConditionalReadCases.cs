@@ -297,7 +297,7 @@ namespace Test.Shared.Suites
 
                     await ExpectSdkStatusAsync(() => s3.GetObjectAsync(new GetObjectRequest { BucketName = bucket, Key = "sdk", EtagToNotMatch = put.ETag }, ct), HttpStatusCode.NotModified, "GetObject EtagToNotMatch");
                     await ExpectSdkStatusAsync(() => s3.GetObjectAsync(new GetObjectRequest { BucketName = bucket, Key = "sdk", EtagToMatch = OtherEtag }, ct), HttpStatusCode.PreconditionFailed, "GetObject EtagToMatch");
-                    await ExpectSdkStatusAsync(() => s3.GetObjectAsync(new GetObjectRequest { BucketName = bucket, Key = "sdk", ModifiedSinceDate = lastModified.AddMinutes(1) }, ct), HttpStatusCode.NotModified, "GetObject ModifiedSinceDate");
+                    await ExpectSdkStatusAsync(() => s3.GetObjectAsync(new GetObjectRequest { BucketName = bucket, Key = "sdk", ModifiedSinceDate = lastModified }, ct), HttpStatusCode.NotModified, "GetObject ModifiedSinceDate");
                     await ExpectSdkStatusAsync(() => s3.GetObjectAsync(new GetObjectRequest { BucketName = bucket, Key = "sdk", UnmodifiedSinceDate = lastModified.AddDays(-1) }, ct), HttpStatusCode.PreconditionFailed, "GetObject UnmodifiedSinceDate");
                     await ExpectSdkStatusAsync(() => s3.GetObjectMetadataAsync(new GetObjectMetadataRequest { BucketName = bucket, Key = "sdk", EtagToNotMatch = put.ETag }, ct), HttpStatusCode.NotModified, "GetObjectMetadata EtagToNotMatch");
                     await ExpectSdkStatusAsync(() => s3.GetObjectMetadataAsync(new GetObjectMetadataRequest { BucketName = bucket, Key = "sdk", EtagToMatch = OtherEtag }, ct), HttpStatusCode.PreconditionFailed, "GetObjectMetadata EtagToMatch");

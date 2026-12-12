@@ -308,7 +308,7 @@ namespace Test.Shared.Suites
                 await ExpectInvalidPartNumberAsync(http, url, 2, 1, null, ct).ConfigureAwait(false);
                 await ExpectInvalidPartNumberAsync(http, v1Url, 4, 3, null, ct).ConfigureAwait(false);
 
-                using (HttpResponseMessage get = await SendAsync(http, HttpMethod.Get, url + "?partNumber=1&versionId=nosuchversion", null, ct).ConfigureAwait(false))
+                using (HttpResponseMessage get = await SendAsync(http, HttpMethod.Get, url + "?partNumber=1&versionId=0000000000zzzzzzzzzzzzzzzzzzzzzz", null, ct).ConfigureAwait(false))
                 {
                     Check.Equal(404, (int)get.StatusCode, "an unknown version with partNumber: status");
                     Check.True((await get.Content.ReadAsStringAsync(ct).ConfigureAwait(false)).Contains("<Code>NoSuchVersion</Code>", StringComparison.Ordinal), "an unknown version with partNumber: NoSuchVersion");
@@ -348,7 +348,8 @@ namespace Test.Shared.Suites
                     lastModified = head.Content.Headers.LastModified!.Value.UtcDateTime;
                 }
                 string past = Http(lastModified.AddDays(-1));
-                string future = Http(lastModified.AddDays(1));
+                // Not modified since its own Last-Modified; a time later than now would be ignored (S01.4 CND-1).
+                string unchangedSince = Http(lastModified);
 
                 foreach (HttpMethod method in new[] { HttpMethod.Get, HttpMethod.Head })
                 {
@@ -365,7 +366,7 @@ namespace Test.Shared.Suites
                     await ExpectStatusAsync(http, method, url + "?partNumber=9", Headers("If-Match", etag), 416, m + " part 9 with a true If-Match", ct).ConfigureAwait(false);
 
                     // A 304 carries the whole object's validators and no body.
-                    foreach (Dictionary<string, string> conditions in new[] { Headers("If-None-Match", etag), Headers("If-Modified-Since", future) })
+                    foreach (Dictionary<string, string> conditions in new[] { Headers("If-None-Match", etag), Headers("If-Modified-Since", unchangedSince) })
                     {
                         using (HttpResponseMessage response = await SendAsync(http, method, url + "?partNumber=1", conditions, ct).ConfigureAwait(false))
                         {

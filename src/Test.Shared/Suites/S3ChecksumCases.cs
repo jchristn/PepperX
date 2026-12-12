@@ -56,7 +56,7 @@ namespace Test.Shared.Suites
                 new TestCaseDescriptor(SuiteId, "ChecksumHeader", "PutObject with x-amz-checksum-<algorithm> for each algorithm: the right value is stored and returned by PutObject, HeadObject, and GetObject with x-amz-checksum-mode ENABLED (not without it, not for a range); a wrong one is 400 BadDigest and leaves the object as it was; malformed, doubled, and conflicting requests are 400 InvalidRequest", ct => HeaderAsync(ct)),
                 new TestCaseDescriptor(SuiteId, "ChecksumTrailer", "PutObject with each algorithm as an aws-chunked trailer (STREAMING-UNSIGNED-PAYLOAD-TRAILER): the right value is stored and returned; a wrong one is 400 BadDigest and a missing or malformed one 400 InvalidRequest, storing nothing", ct => TrailerAsync(ct)),
                 new TestCaseDescriptor(SuiteId, "ChecksumDefault", "D6: PutObject without a checksum stores CRC64NVME (plain, aws-chunked, and empty bodies); REST reports it in the object's metadata; with S3.DefaultChecksumAlgorithm None nothing is computed", ct => DefaultAsync(ct)),
-                new TestCaseDescriptor(SuiteId, "ChecksumCopy", "CopyObject keeps the source's full-object checksum, computes the one x-amz-checksum-algorithm names (a malformed name is 400 InvalidRequest), gives a source without one CRC64NVME, and reports it in CopyObjectResult", ct => CopyAsync(ct)),
+                new TestCaseDescriptor(SuiteId, "ChecksumCopy", "CopyObject keeps the source's full-object checksum, computes the one x-amz-checksum-algorithm names (a malformed name is 400 InvalidRequest), keeps the CRC64NVME a REST write stores (S10.6), and reports it in CopyObjectResult", ct => CopyAsync(ct)),
                 new TestCaseDescriptor(SuiteId, "ChecksumStructured", "A structured PutObject with a checksum is verified against the envelope bytes (a wrong one is 400 BadDigest, nothing created) but keeps no checksum (D9)", ct => StructuredAsync(ct)),
                 new TestCaseDescriptor(SuiteId, "ChecksumSdk", "AWSSDK.S3 at its default checksum settings and with each ChecksumAlgorithm: PutObject returns the checksum, GetObject with ChecksumMode ENABLED returns and validates it, on an anonymous node and with S3.AllowAnonymous false", ct => SdkAsync(ct))
             };
@@ -382,7 +382,7 @@ namespace Test.Shared.Suites
                 await CopyAsync(http, url + "/src", bucket + "/src", Headers("x-amz-metadata-directive", "REPLACE", "x-amz-checksum-algorithm", "CRC64NVME"), ct).ConfigureAwait(false);
                 await ExpectChecksumAsync(http, url + "/src", "x-amz-checksum-crc64nvme", crc64, "self-copy with CRC64NVME", ct).ConfigureAwait(false);
 
-                // A source with no checksum (written over REST) gets the default.
+                // A REST write stores the CRC64NVME default too (S10.6), and a copy of it reports that checksum.
                 RestTestServer server = await SharedServer.GetAsync(ct).ConfigureAwait(false);
                 using (HttpResponseMessage rest = await server.Client.PutAsync("/v1.0/containers/" + bucket + "/object?key=rest", new ByteArrayContent(body), ct).ConfigureAwait(false))
                 {
@@ -391,11 +391,11 @@ namespace Test.Shared.Suites
 
                 using (HttpResponseMessage head = await SendAsync(http, HttpMethod.Head, url + "/rest", null, Headers("x-amz-checksum-mode", "ENABLED"), ct).ConfigureAwait(false))
                 {
-                    Check.Equal(null, HeaderOf(head, "x-amz-checksum-crc64nvme"), "a REST write stores no checksum (S10.6 awaits the maintainer)");
+                    Check.Equal(crc64, HeaderOf(head, "x-amz-checksum-crc64nvme"), "a REST write stores the CRC64NVME default (S10.6)");
                 }
 
                 string fromRest = await CopyAsync(http, url + "/from-rest", bucket + "/rest", null, ct).ConfigureAwait(false);
-                Check.True(fromRest.Contains("<ChecksumCRC64NVME>" + crc64 + "</ChecksumCRC64NVME>", StringComparison.Ordinal), "a source without a checksum: CRC64NVME: " + fromRest);
+                Check.True(fromRest.Contains("<ChecksumCRC64NVME>" + crc64 + "</ChecksumCRC64NVME>", StringComparison.Ordinal), "a copy of a REST-written source: CRC64NVME: " + fromRest);
 
                 using (HttpResponseMessage bad = await SendAsync(http, HttpMethod.Put, url + "/never", null, Headers("x-amz-copy-source", "/" + bucket + "/src", "x-amz-checksum-algorithm", "MD5"), ct).ConfigureAwait(false))
                 {
