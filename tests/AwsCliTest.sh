@@ -308,6 +308,34 @@ px_has "PutBucketAcl public-read is AccessControlListNotSupported" "AccessContro
 OUT="$(aws_ s3api put-bucket-ownership-controls --bucket "$BUCKET" --ownership-controls 'Rules=[{ObjectOwnership=ObjectWriter}]' 2>&1)"
 px_has "PutBucketOwnershipControls ObjectWriter is InvalidRequest" "InvalidRequest" "$OUT"
 
+# --- conditional reads (S12) ----------------------------------------------------
+STALE='"0123456789abcdef0123456789abcdef"'
+LASTMOD="$(awst s3api head-object --bucket "$BUCKET" --key hello.txt --query LastModified 2>&1)"
+OUT="$(aws_ s3api get-object --bucket "$BUCKET" --key hello.txt --if-none-match "\"$PAYLOAD_MD5\"" cond.out 2>&1)"
+px_has "GetObject with a matching --if-none-match is 304" "(304)" "$OUT"
+OUT="$(aws_ s3api head-object --bucket "$BUCKET" --key hello.txt --if-none-match "\"$PAYLOAD_MD5\"" 2>&1)"
+px_has "HeadObject with a matching --if-none-match is 304" "(304)" "$OUT"
+OUT="$(aws_ s3api get-object --bucket "$BUCKET" --key hello.txt --if-modified-since "$LASTMOD" cond.out 2>&1)"
+px_has "GetObject --if-modified-since Last-Modified is 304" "(304)" "$OUT"
+OUT="$(aws_ s3api get-object --bucket "$BUCKET" --key hello.txt --if-match "$STALE" cond.out 2>&1)"
+px_has "GetObject with a stale --if-match is PreconditionFailed" "PreconditionFailed" "$OUT"
+OUT="$(aws_ s3api get-object --bucket "$BUCKET" --key hello.txt --if-unmodified-since 2000-01-01T00:00:00Z cond.out 2>&1)"
+px_has "GetObject --if-unmodified-since 2000 is PreconditionFailed" "PreconditionFailed" "$OUT"
+aws_ s3api get-object --bucket "$BUCKET" --key hello.txt --if-match "\"$PAYLOAD_MD5\"" --if-unmodified-since 2000-01-01T00:00:00Z cond.out >/dev/null 2>&1
+px_ok "GetObject: a true --if-match overrides a false --if-unmodified-since" $?
+mkdir -p "$PX_WORK/sync"
+printf 'sync me\n' > "$PX_WORK/sync/s.txt"
+aws_ s3 sync sync "s3://$BUCKET/sync/" --no-progress >/dev/null 2>&1
+px_ok "s3 sync up" $?
+OUT="$(aws_ s3 sync sync "s3://$BUCKET/sync/" --no-progress 2>&1)"
+px_eq "A second s3 sync up transfers nothing" "" "$OUT"
+aws_ s3 sync "s3://$BUCKET/sync/" syncdown --no-progress >/dev/null 2>&1
+px_ok "s3 sync down" $?
+OUT="$(aws_ s3 sync "s3://$BUCKET/sync/" syncdown --no-progress 2>&1)"
+px_eq "A second s3 sync down transfers nothing" "" "$OUT"
+aws_ s3 rm "s3://$BUCKET/sync/" --recursive >/dev/null 2>&1
+px_ok "s3 rm the synced objects" $?
+
 # --- deletes ------------------------------------------------------------------
 aws_ s3api delete-object --bucket "$BUCKET" --key hello.txt >/dev/null 2>&1
 px_ok "DeleteObject" $?

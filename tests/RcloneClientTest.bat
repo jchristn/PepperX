@@ -116,6 +116,15 @@ fc /b tree\one.txt back\one.txt >nul 2>&1 || set "SAME=1"
 fc /b tree\a\two.txt back\a\two.txt >nul 2>&1 || set "SAME=1"
 fc /b tree\a\b\three.txt back\a\b\three.txt >nul 2>&1 || set "SAME=1"
 call "%PXLIB%" :ok "sync back is identical" !SAME!
+!RC! copy --checksum --dry-run tree PX:%BUCKET%/tree > rcout.txt 2>&1
+set "HAYFILE=rcout.txt"
+set "EXP=Skipped copy"
+call "%PXLIB%" :hasnt "a second copy --checksum up would transfer nothing (S12)"
+!RC! sync --checksum --dry-run PX:%BUCKET%/tree back > rcout.txt 2>&1
+call "%PXLIB%" :hasnt "a second sync --checksum down would transfer nothing (S12)"
+> tree\one.txt echo changed
+!RC! copy --checksum --dry-run tree PX:%BUCKET%/tree > rcout.txt 2>&1
+call "%PXLIB%" :has "a changed file would be copied by copy --checksum"
 !RC! copyto big.bin PX:%BUCKET%/big.bin >nul 2>&1
 call "%PXLIB%" :ok "copyto 20 MiB (multipart)" !errorlevel!
 !RC! copyto PX:%BUCKET%/big.bin big.out >nul 2>&1

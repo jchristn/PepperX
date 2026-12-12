@@ -238,9 +238,13 @@ class Run:
         self.check("DeleteObject of a missing key is 204, twice in a row (S03)", delete_missing)
 
         def conditional_read():
-            got = s3.get_object(Bucket=bucket, Key="hello.txt", IfNoneMatch=md5)
-            eq("body despite a matching If-None-Match", got["Body"].read(), body)
-        self.gap("S12", "GetObject with a matching If-None-Match returns 200 and the body, not 304", conditional_read)
+            stale = '"0123456789abcdef0123456789abcdef"'
+            eq("GetObject IfNoneMatch", (error_of(lambda: s3.get_object(Bucket=bucket, Key="hello.txt", IfNoneMatch=md5)) or (None,))[0], 304)
+            eq("HeadObject IfNoneMatch", (error_of(lambda: s3.head_object(Bucket=bucket, Key="hello.txt", IfNoneMatch=md5)) or (None,))[0], 304)
+            eq("GetObject IfMatch stale", error_of(lambda: s3.get_object(Bucket=bucket, Key="hello.txt", IfMatch=stale)), (412, "PreconditionFailed"))
+            eq("HeadObject IfMatch stale", (error_of(lambda: s3.head_object(Bucket=bucket, Key="hello.txt", IfMatch=stale)) or (None,))[0], 412)
+            eq("body when IfMatch holds", s3.get_object(Bucket=bucket, Key="hello.txt", IfMatch=md5)["Body"].read(), body)
+        self.check("S12: GetObject and HeadObject with a matching IfNoneMatch are 304, with a stale IfMatch 412 PreconditionFailed", conditional_read)
 
         def conditional_write():
             s3.put_object(Bucket=bucket, Key="hello.txt", Body=b"overwritten", IfNoneMatch="*")

@@ -73,31 +73,34 @@ namespace Test.Shared.Suites
                 }, ct);
             }));
 
-            cases.Add(new TestCaseDescriptor(Suite, "BaselineS12ConditionalReads", "S01 baseline, S12 flips: If-None-Match, If-Match, If-Modified-Since, and If-Unmodified-Since are ignored on GetObject and HeadObject (Amazon S3: 304 and 412)", async ct =>
+            cases.Add(new TestCaseDescriptor(Suite, "BaselineS12ConditionalReads", "S12 (flipped from the S01 baseline): GetObject and HeadObject answer a matching If-None-Match, If-None-Match: *, and a later If-Modified-Since with 304, and a mismatched If-Match and an earlier If-Unmodified-Since with 412 PreconditionFailed, as Amazon S3 does; a ranged GetObject too", async ct =>
             {
                 await WithBucketAsync(async (url, bucket) =>
                 {
                     using (HttpClient http = new HttpClient())
                     {
                         string etag = await PutAsync(http, url + "/" + bucket + "/k", "hello", null, ct);
-                        Dictionary<string, Dictionary<string, string>> conditions = new Dictionary<string, Dictionary<string, string>>
+                        List<KeyValuePair<string, Dictionary<string, string>>> conditions = new List<KeyValuePair<string, Dictionary<string, string>>>
                         {
-                            { "a matching If-None-Match", Headers("If-None-Match", etag) },
-                            { "If-None-Match: *", Headers("If-None-Match", "*") },
-                            { "a mismatched If-Match", Headers("If-Match", "\"0123456789abcdef0123456789abcdef\"") },
-                            { "If-Modified-Since in the future", Headers("If-Modified-Since", "Wed, 01 Jan 2098 00:00:00 GMT") },
-                            { "If-Unmodified-Since in the past", Headers("If-Unmodified-Since", "Sat, 01 Jan 2000 00:00:00 GMT") }
+                            new KeyValuePair<string, Dictionary<string, string>>("a matching If-None-Match", Headers("If-None-Match", etag)),
+                            new KeyValuePair<string, Dictionary<string, string>>("If-None-Match: *", Headers("If-None-Match", "*")),
+                            new KeyValuePair<string, Dictionary<string, string>>("a mismatched If-Match", Headers("If-Match", "\"0123456789abcdef0123456789abcdef\"")),
+                            new KeyValuePair<string, Dictionary<string, string>>("If-Modified-Since in the future", Headers("If-Modified-Since", "Wed, 01 Jan 2098 00:00:00 GMT")),
+                            new KeyValuePair<string, Dictionary<string, string>>("If-Unmodified-Since in the past", Headers("If-Unmodified-Since", "Sat, 01 Jan 2000 00:00:00 GMT"))
                         };
                         foreach (KeyValuePair<string, Dictionary<string, string>> condition in conditions)
                         {
+                            int expected = condition.Value.ContainsKey("If-Match") || condition.Value.ContainsKey("If-Unmodified-Since") ? 412 : 304;
                             using (HttpResponseMessage get = await SendAsync(http, HttpMethod.Get, url + "/" + bucket + "/k", condition.Value, null, ct))
                             {
-                                Check.Equal(200, (int)get.StatusCode, "GetObject with " + condition.Key + " is 200");
-                                Check.Equal("hello", await get.Content.ReadAsStringAsync(ct), "GetObject with " + condition.Key + " returns the body");
+                                Check.Equal(expected, (int)get.StatusCode, "GetObject with " + condition.Key);
+                                string text = await get.Content.ReadAsStringAsync(ct);
+                                if (expected == 304) Check.Equal(String.Empty, text, "GetObject with " + condition.Key + " has no body");
+                                else Check.True(text.Contains("<Code>PreconditionFailed</Code>", StringComparison.Ordinal), "GetObject with " + condition.Key + " is PreconditionFailed: " + text);
                             }
                             using (HttpResponseMessage head = await SendAsync(http, HttpMethod.Head, url + "/" + bucket + "/k", condition.Value, null, ct))
                             {
-                                Check.Equal(200, (int)head.StatusCode, "HeadObject with " + condition.Key + " is 200");
+                                Check.Equal(expected, (int)head.StatusCode, "HeadObject with " + condition.Key);
                             }
                         }
 
@@ -105,7 +108,7 @@ namespace Test.Shared.Suites
                         ranged["Range"] = "bytes=0-1";
                         using (HttpResponseMessage get = await SendAsync(http, HttpMethod.Get, url + "/" + bucket + "/k", ranged, null, ct))
                         {
-                            Check.Equal(206, (int)get.StatusCode, "a ranged GetObject with a matching If-None-Match is 206");
+                            Check.Equal(304, (int)get.StatusCode, "a ranged GetObject with a matching If-None-Match is 304");
                         }
                     }
                 }, ct);
