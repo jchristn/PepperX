@@ -94,7 +94,7 @@ it. An item that does not touch a surface says so in its Log ("Dashboard: no cha
 | S03 | Idempotent `DeleteObject` | S01 | Not started |
 | S04 | `ListBuckets` paging and prefix | L2 | Not started |
 | S05 | Current SDK upload modes (trailers, unsigned streaming) | S00 | Not started |
-| S06 | Per-object storage model: user metadata, content headers, checksums, part layout | | Not started |
+| S06 | Per-object storage model: user metadata, content headers, checksums, part layout | | Done |
 | S07 | The new fields over REST, WebSockets, and MCP | S06 | Not started |
 | S08 | S3 user metadata, content headers, and `response-*` overrides | S06 | Not started |
 | S09 | `Content-MD5` verification | S00 | Not started |
@@ -445,7 +445,7 @@ Log:
 
 ### S06. Per-object storage model
 
-Status: Not started · Depends on: none · Decisions: D2, D9
+Status: Done · Depends on: none · Decisions: D2, D9
 
 New fields on an object (strings only, D9):
 
@@ -456,24 +456,77 @@ New fields on an object (strings only, D9):
 | `ChecksumAlgorithm`, `ChecksumValue`, `ChecksumType` | enum, string, enum (`FullObject`, `Composite`) | S10, S11 |
 | `PartSizes`, `PartChecksums` | lists | a completed multipart upload (S11, S14) |
 
-- [ ] S06.1 `ObjectMetadata`, `ExtentHeader` (optional JSON properties; confirm an older node reading a newer header
+- [x] S06.1 `ObjectMetadata`, `ExtentHeader` (optional JSON properties; confirm an older node reading a newer header
       ignores them and record it in the Log), `BackupObjectRecord`, and the multipart upload model gain the fields.
-- [ ] S06.2 Postgres migration 8 in `PostgresqlMigrations.cs`: columns on `extents` for the scalar fields, a child table
+      (claude, 2026-12-12)
+- [x] S06.2 Postgres ~~migration 8~~ migration 9 in `PostgresqlMigrations.cs`: columns on `extents` for the scalar fields, a child table
       `extent_user_metadata (extent_id, container_id, meta_key, meta_value)` like `extent_tags`, a child table
       `extent_parts (extent_id, part_number, size_bytes, checksum)`, and the matching columns on the multipart tables.
-- [ ] S06.3 Memory driver: the same fields, counted in `Storage.Memory.MaxMemoryBytes`.
-- [ ] S06.4 Write paths keep the fields: `ObjectWriteService` (including metadata-only updates and tag updates), copy
+      (claude, 2026-12-12)
+- [x] S06.3 Memory driver: the same fields, counted in `Storage.Memory.MaxMemoryBytes`. (claude, 2026-12-12)
+- [x] S06.4 Write paths keep the fields: `ObjectWriteService` (including metadata-only updates and tag updates), copy
       (S3 `CopyObject`, RESP `COPY`, REST copy), multipart completion, rename (`RENAME`, which must carry them), backups
-      and restore, `rehydrate` from extent headers, cache entries.
-- [ ] S06.5 Limits: user metadata is at most 2 KB (sum of UTF-8 key and value bytes, as Amazon S3 counts it), exposed as
-      `Storage.MaxUserMetadataBytes` (default 2048, maximum 8192).
-- [ ] S06.6 Tests: round trip through every path in S06.4 in both modes; rehydrate rebuilds the fields; restore of a
-      backup taken before migration 8 gives empty fields.
+      and restore, `rehydrate` from extent headers, cache entries. (claude, 2026-12-12)
+- [x] S06.5 Limits: user metadata is at most 2 KB (sum of UTF-8 key and value bytes, as Amazon S3 counts it), exposed as
+      `Storage.MaxUserMetadataBytes` (default 2048, maximum 8192). (claude, 2026-12-12)
+- [x] S06.6 Tests: round trip through every path in S06.4 in both modes; rehydrate rebuilds the fields; restore of a
+      backup taken before ~~migration 8~~ migration 9 gives empty fields. (claude, 2026-12-12)
 
 Acceptance criteria: the fields survive write, copy, rename, backup and restore, rehydrate, and node restart, in both
 modes, and an object written before the migration reads with empty fields.
 
 Log:
+
+- 2026-12-12 (claude): ~~migration 8~~ is migration 9 ("Object attributes"). Migration 8 is object versioning and
+  shipped in 0.3.0, so it is not edited. It adds the eight scalar columns to `extents`, the child tables
+  `extent_user_metadata` and `extent_parts` (both cascade with the extent row), the scalar columns and a child table
+  `multipart_upload_user_metadata` for multipart uploads (a child table, not jsonb, per the no-catch-all-JSON
+  convention), and `multipart_parts.checksum`. It is additive: a row written before it reads with empty fields.
+- The fields live in one `ObjectAttributes` class (`PepperX.Core.Models`), held by `Extent.Attributes`,
+  `ExtentHeader.Attributes`, `BackupObjectRecord.Attributes`, `MultipartUpload.Attributes`, and
+  `ObjectMetadata.Attributes`. Null means none, so an object without them costs one reference in Memory mode.
+  `ObjectMetadata` also exposes them as flat JSON properties (`UserMetadata`, `ContentDisposition`, ...,
+  `ChecksumAlgorithm`, `ChecksumValue`, `ChecksumType`, `PartCount`), each omitted when unset; the part lists are not
+  in its JSON. `MultipartPart.Checksum` holds a part's checksum for S11.
+- Older nodes: `ExtentHeader` and `BackupObjectRecord` are read with the default serializer, which skips unknown
+  properties. Confirmed by `ObjectAttributes/HeaderJson` (a header with an unknown property reads; a header or backup
+  record without `Attributes` reads as none). A 0.3.0 node reading a 0.4.0 extent file therefore ignores the fields.
+- Validation (`ObjectAttributesRules.Normalize`, called by `ObjectWriteService.WriteAsync` before the body is read):
+  user metadata names are lowercased and must be HTTP token characters, two names that differ only by case are
+  refused, the `pepperx-` prefix is reserved (D5), values may not hold control characters other than tab, an empty
+  content header is unset, content headers are at most 8 KB each, a checksum value needs an algorithm (the type
+  defaults to `FullObject`), `Composite` needs a part layout, at most 10,000 parts, and a part layout must sum to the
+  object's size. Too much user metadata throws `UserMetadataTooLargeException` (an `ObjectTooLargeException`), which
+  S08 maps to `400 MetadataTooLarge`; the rest throw `ArgumentException`.
+- Copy rules: engine `RENAME`, `MOVE`, and `COPY` rewrite the same bytes, so they keep every field and a multipart
+  ETag. An in-place change of the bytes (`APPEND`, `SETRANGE`, `INCR`, ...) keeps user metadata and content headers,
+  as labels and tags are kept, and drops the checksum, the part layout, and the multipart ETag
+  (`ObjectAttributes.ForChangedPayload`). S3 `CopyObject` and a version restore write a single-part object (S14.5):
+  user metadata, content headers, and a `FullObject` checksum carry; the part layout and a `Composite` checksum do not
+  (`ForSinglePartCopy`). `CopyObject` with `REPLACE` keeps only a `FullObject` checksum (`ForMetadataReplace`); S08
+  adds the request's own fields. There is no REST copy endpoint other than version restore. Metadata-only and tag
+  updates (current or noncurrent), version promotion, and the cache keep the fields untouched.
+- Follow-up (Memory mode, matches labels and tags today): the Memory engine swaps a string in place when the entry
+  was engine-written and the container is unversioned, for `SET` as well as `APPEND`, so user metadata and content
+  headers stay (as labels and tags do); in a versioned Memory container the write makes a new entry and they are
+  dropped, as labels and tags are. Durable mode carries them on in-place changes (`APPEND`, `INCR`, ...) in both cases and
+  starts a `SET` with none. Only an object copied
+  or renamed by the engine from an S3 object can hit this, since only S3 sets the fields.
+- Each version keeps its own fields (they live on the extent row and in its file header), so noncurrent versions,
+  version reads, promotion, backups with `IncludeVersions`, and rehydrate all carry them.
+- Multipart: `InitiateAsync` takes the user metadata, content headers, and the checksum algorithm and type (no value,
+  no parts). `CompleteAsync` stores them on the object with `PartSizes`, and `PartChecksums` when every part has one.
+  The object's checksum value is left to S11.
+- Listings (`EnumerateAsync`) return user metadata and content headers but not the part layout; single-object reads,
+  version reads, and backups load the layout. Leased reads (cluster mode) take the fields from the extent file header.
+- Memory accounting: `ObjectAttributes.AccountedBytes` is added to an entry's base bytes. An in-place change that drops
+  the checksum keeps that small charge until the entry is replaced (noted in `MemoryEngineCore.SwapValue`).
+- Settings: `Storage.MaxUserMetadataBytes` (`PEPPERX_MAX_USER_METADATA_BYTES`), added to the docker and bench config
+  files and `docs/OPERATIONS.md`.
+- Tests: `ObjectAttributesSuite` (`ObjectAttributes`, `ObjectAttributesMemory`).
+- Product checklist: the storage model only; the protocol surfaces are S07 and S08. Dashboard: no change. SDKs: no
+  change. Warden: no change. Postman: no change. S3 surface: `CopyObject` carries the source's fields (there is no
+  way to set them over S3 until S08).
 
 ### S07. The new fields over REST, WebSockets, and MCP
 

@@ -189,13 +189,70 @@ namespace PepperX.Core.Database.Postgresql
 
                 new SchemaMigration(7, "Native data types", NativeDataTypesWithBackups()),
 
-                new SchemaMigration(8, "Object versioning", ObjectVersioning())
+                new SchemaMigration(8, "Object versioning", ObjectVersioning()),
+
+                new SchemaMigration(9, "Object attributes", ObjectAttributes())
             };
         }
 
         #endregion
 
         #region Private-Methods
+
+        private static List<string> ObjectAttributes()
+        {
+            // S3_IMPROVEMENTS_PLAN.md S06 (D2). A pure addition: every existing object, version, and upload has no user
+            // metadata, content headers, checksum, or part layout (every new column is nullable, every child table
+            // starts empty), so nothing already stored changes. The fields belong to each version of an object, as tags
+            // do. Every statement is idempotent.
+            return new List<string>
+            {
+                @"ALTER TABLE extents ADD COLUMN IF NOT EXISTS content_disposition text;",
+                @"ALTER TABLE extents ADD COLUMN IF NOT EXISTS content_encoding text;",
+                @"ALTER TABLE extents ADD COLUMN IF NOT EXISTS content_language text;",
+                @"ALTER TABLE extents ADD COLUMN IF NOT EXISTS cache_control text;",
+                @"ALTER TABLE extents ADD COLUMN IF NOT EXISTS expires_header text;",
+                @"ALTER TABLE extents ADD COLUMN IF NOT EXISTS checksum_algorithm varchar(16);",
+                @"ALTER TABLE extents ADD COLUMN IF NOT EXISTS checksum_value varchar(128);",
+                @"ALTER TABLE extents ADD COLUMN IF NOT EXISTS checksum_type varchar(16);",
+
+                // x-amz-meta-* user metadata, one row per name, like extent_tags.
+                @"CREATE TABLE IF NOT EXISTS extent_user_metadata (
+                    id bigserial PRIMARY KEY,
+                    extent_id varchar(64) NOT NULL REFERENCES extents(id) ON DELETE CASCADE,
+                    container_id varchar(64) NOT NULL,
+                    meta_key varchar(2048) NOT NULL,
+                    meta_value text NOT NULL
+                );",
+                @"CREATE INDEX IF NOT EXISTS ix_extent_user_metadata_extent ON extent_user_metadata (extent_id);",
+
+                // The part layout of an object assembled by a multipart upload (S14 part reads, S11 part checksums).
+                @"CREATE TABLE IF NOT EXISTS extent_parts (
+                    extent_id varchar(64) NOT NULL REFERENCES extents(id) ON DELETE CASCADE,
+                    part_number integer NOT NULL,
+                    size_bytes bigint NOT NULL,
+                    checksum varchar(128),
+                    PRIMARY KEY (extent_id, part_number)
+                );",
+
+                // What CreateMultipartUpload gives the completed object, and each staged part's checksum.
+                @"ALTER TABLE multipart_uploads ADD COLUMN IF NOT EXISTS content_disposition text;",
+                @"ALTER TABLE multipart_uploads ADD COLUMN IF NOT EXISTS content_encoding text;",
+                @"ALTER TABLE multipart_uploads ADD COLUMN IF NOT EXISTS content_language text;",
+                @"ALTER TABLE multipart_uploads ADD COLUMN IF NOT EXISTS cache_control text;",
+                @"ALTER TABLE multipart_uploads ADD COLUMN IF NOT EXISTS expires_header text;",
+                @"ALTER TABLE multipart_uploads ADD COLUMN IF NOT EXISTS checksum_algorithm varchar(16);",
+                @"ALTER TABLE multipart_uploads ADD COLUMN IF NOT EXISTS checksum_type varchar(16);",
+                @"CREATE TABLE IF NOT EXISTS multipart_upload_user_metadata (
+                    id bigserial PRIMARY KEY,
+                    upload_id varchar(64) NOT NULL REFERENCES multipart_uploads(id) ON DELETE CASCADE,
+                    meta_key varchar(2048) NOT NULL,
+                    meta_value text NOT NULL
+                );",
+                @"CREATE INDEX IF NOT EXISTS ix_multipart_upload_user_metadata_upload ON multipart_upload_user_metadata (upload_id);",
+                @"ALTER TABLE multipart_parts ADD COLUMN IF NOT EXISTS checksum varchar(128);"
+            };
+        }
 
         private static List<string> ObjectVersioning()
         {

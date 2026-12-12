@@ -206,6 +206,14 @@ namespace PepperX.Core.Models
         /// </summary>
         public DateTime? NoncurrentSinceUtc { get; set; } = null;
 
+        /// <summary>
+        /// The object's user metadata, content headers, checksum, and part layout (S06) when the backup was taken, or
+        /// null (not written) when it had none. A record from a backup taken before they existed reads as null, so its
+        /// restore gives an object without them.
+        /// </summary>
+        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+        public ObjectAttributes? Attributes { get; set; } = null;
+
         #endregion
 
         #region Private-Members
@@ -264,7 +272,8 @@ namespace PepperX.Core.Models
                 VersionSequence = extent.VersionSequence,
                 State = extent.State == ExtentStateEnum.Noncurrent || extent.State == ExtentStateEnum.DeleteMarker ? extent.State : ExtentStateEnum.Active,
                 IsDeleteMarker = extent.IsDeleteMarker,
-                NoncurrentSinceUtc = extent.NoncurrentSinceUtc
+                NoncurrentSinceUtc = extent.NoncurrentSinceUtc,
+                Attributes = ObjectAttributes.CloneOrNull(extent.Attributes)
             };
         }
 

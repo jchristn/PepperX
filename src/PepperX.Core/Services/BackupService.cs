@@ -722,7 +722,8 @@ namespace PepperX.Core.Services
                     CreatedUtc = obj.CreatedUtc,
                     ValueType = obj.ValueType,
                     Version = obj.Version,
-                    SourceExtentId = obj.LiveExtentId
+                    SourceExtentId = obj.LiveExtentId,
+                    Attributes = obj.ValueType == ValueTypeEnum.String ? ObjectAttributes.CloneOrNull(obj.Attributes) : null
                 };
             }
 
@@ -752,7 +753,9 @@ namespace PepperX.Core.Services
                 LastUpdateUtc = DateTime.UtcNow,
                 ExpiresUtc = obj.ExpiresUtc,
                 ValueType = ValueTypeEnum.String,
-                FileExtentId = String.IsNullOrEmpty(obj.FileExtentId) ? obj.ExtentId : obj.FileExtentId
+                FileExtentId = String.IsNullOrEmpty(obj.FileExtentId) ? obj.ExtentId : obj.FileExtentId,
+                // S06: a record from a backup taken before the attributes existed has none, so the object has none.
+                Attributes = ObjectAttributes.CloneOrNull(obj.Attributes)
             };
 
             // V5.2: in an enabled target a restored version keeps its version ID unless the key already has it.

@@ -1931,6 +1931,7 @@ namespace PepperX.Core.Memory
                 VersionSequence = source.VersionSequence,
                 IsDeleteMarker = source.IsDeleteMarker,
                 NoncurrentSinceUtc = source.NoncurrentSinceUtc,
+                Attributes = ObjectAttributes.CloneOrNull(source.Attributes),
                 CreatedUtc = source.CreatedUtc,
                 LastUpdateUtc = source.LastUpdateUtc
             };
