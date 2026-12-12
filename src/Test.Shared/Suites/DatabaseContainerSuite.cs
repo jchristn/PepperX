@@ -3,6 +3,7 @@ namespace Test.Shared.Suites
     using System;
     using System.Collections.Generic;
     using PepperX.Core.Enumeration;
+    using PepperX.Core.Enums;
     using PepperX.Core.Exceptions;
     using PepperX.Core.Models;
     using PepperX.Core.Responses;
@@ -124,6 +125,46 @@ namespace Test.Shared.Suites
                         Check.True(cleared!.MultipartUploadExpiryDays == null, "expiry cleared (inherit)");
                         Container? afterClear = await driver.Containers.ReadByIdAsync(created.Id, ct);
                         Check.True(afterClear!.MultipartUploadExpiryDays == null, "cleared value persisted");
+                    }),
+
+                    DbTest.Case(target, "DatabaseContainer", "VersioningRoundTrip", "Versioning state, retention, and version counters round-trip", async (driver, ct) =>
+                    {
+                        Container created = await DbTest.NewContainerAsync(driver, ct);
+                        Check.Equal(ContainerVersioningStateEnum.Unversioned, created.VersioningState, "new container is unversioned");
+                        Container? fresh = await driver.Containers.ReadByIdAsync(created.Id, ct);
+                        Check.Equal(ContainerVersioningStateEnum.Unversioned, fresh!.VersioningState, "unversioned persisted");
+                        Check.True(fresh.NoncurrentVersionExpirationDays == null && fresh.NewerNoncurrentVersions == null && !fresh.ExpiredObjectDeleteMarkerCleanup, "no retention");
+
+                        Container? enabled = await driver.Containers.UpdateVersioningAsync(created.Id, ContainerVersioningStateEnum.Enabled, ct);
+                        Check.Equal(ContainerVersioningStateEnum.Enabled, enabled!.VersioningState, "enabled returned");
+                        Container? suspended = await driver.Containers.UpdateVersioningAsync(created.Id, ContainerVersioningStateEnum.Suspended, ct);
+                        Check.Equal(ContainerVersioningStateEnum.Suspended, suspended!.VersioningState, "suspended returned");
+                        Container? byName = await driver.Containers.ReadByNameAsync(created.Name, ct);
+                        Check.Equal(ContainerVersioningStateEnum.Suspended, byName!.VersioningState, "suspended persisted");
+
+                        ContainerRetentionSettings retention = new ContainerRetentionSettings
+                        {
+                            NoncurrentVersionExpirationDays = 30,
+                            NewerNoncurrentVersions = 5,
+                            ExpiredObjectDeleteMarkerCleanup = true
+                        };
+                        await driver.Containers.UpdateRetentionAsync(created.Id, retention, ct);
+                        Container? withRetention = await driver.Containers.ReadByIdAsync(created.Id, ct);
+                        Check.Equal(30, withRetention!.NoncurrentVersionExpirationDays ?? -1, "expiration days persisted");
+                        Check.Equal(5, withRetention.NewerNoncurrentVersions ?? -1, "newer versions persisted");
+                        Check.True(withRetention.ExpiredObjectDeleteMarkerCleanup, "marker cleanup persisted");
+
+                        await driver.Containers.UpdateRetentionAsync(created.Id, new ContainerRetentionSettings(), ct);
+                        Container? cleared = await driver.Containers.ReadByIdAsync(created.Id, ct);
+                        Check.True(cleared!.GetRetentionSettings().IsEmpty, "retention cleared");
+
+                        await driver.Containers.AdjustVersionCountersAsync(created.Id, 3, 300, 2, ct);
+                        await driver.Containers.AdjustVersionCountersAsync(created.Id, -1, -100, -5, ct);
+                        Container? counted = await driver.Containers.ReadByIdAsync(created.Id, ct);
+                        Check.Equal(2L, counted!.NoncurrentVersionCount, "noncurrent count");
+                        Check.Equal(200L, counted.NoncurrentBytes, "noncurrent bytes");
+                        Check.Equal(0L, counted.DeleteMarkerCount, "marker count floors at zero");
+                        Check.Equal(0L, counted.ObjectCount, "current-object counters untouched");
                     }),
 
                     DbTest.Case(target, "DatabaseContainer", "Delete", "Delete a container", async (driver, ct) =>

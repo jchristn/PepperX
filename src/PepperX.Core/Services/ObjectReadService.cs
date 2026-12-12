@@ -89,13 +89,7 @@ namespace PepperX.Core.Services
             try
             {
                 Container container = await RequireContainerAsync(containerName, token).ConfigureAwait(false);
-
-                ObjectReadHandle? __handle = container.Cache.Enabled
-                    ? await ReadWithCacheAsync(container, key, offset, count, token).ConfigureAwait(false)
-                    : await ReadUncachedAsync(container.Id, key, offset, count, token).ConfigureAwait(false);
-
-                if (__handle != null) PepperXTelemetry.AddObjectBytesRead(count ?? __handle.Extent.SizeBytes);
-                return __handle;
+                return await ReadCurrentAsync(container, key, offset, count, token).ConfigureAwait(false);
             }
             catch (Exception __ex)
             {
@@ -126,53 +120,7 @@ namespace PepperX.Core.Services
             try
             {
                 Container container = await RequireContainerAsync(containerName, token).ConfigureAwait(false);
-
-                Extent? extent = await _Db.Extents.ReadActiveAsync(container.Id, key, token).ConfigureAwait(false);
-
-                // Cache path (D1/D4): a validated hit serves metadata (including the freeform object) from
-                // memory without touching storage. A metadata-only miss does not hydrate the payload cache.
-                if (container.Cache.Enabled)
-                {
-                    ContainerCache? cache = _Cache.Get(container.Id, container.Cache);
-                    if (extent == null)
-                    {
-                        cache?.Remove(key);
-                        return null;
-                    }
-                    if (extent.ValueType == ValueTypeEnum.String && cache != null && cache.TryGet(key, out CachedObject? entry) && entry != null
-                        && String.Equals(entry.ExtentId, extent.Id, StringComparison.Ordinal))
-                    {
-                        // The expiry can change in place (EXPIRE/PERSIST) without a new extent, so the database row,
-                        // not the cached copy, is authoritative for it.
-                        ObjectMetadata hit = CloneMetadata(entry.Metadata);
-                        hit.ExpiresUtc = extent.ExpiresUtc;
-                        return hit;
-                    }
-                    cache?.Remove(key);
-                }
-
-                if (extent == null) return null;
-
-                ObjectMetadata metadata = ToMetadata(extent, container.Name);
-
-                if (extent.HasMetadataObject)
-                {
-                    try
-                    {
-                        ExtentHeader header = await _Storage.ReadHeaderAsync(extent.StorageLocation, token).ConfigureAwait(false);
-                        metadata.Object = header.Object;
-                    }
-                    catch (ExtentCorruptException)
-                    {
-                        return null;
-                    }
-                    catch (System.IO.FileNotFoundException)
-                    {
-                        return null;
-                    }
-                }
-
-                return metadata;
+                return await ReadCurrentMetadataAsync(container, key, token).ConfigureAwait(false);
             }
             catch (Exception __ex)
             {
@@ -183,6 +131,96 @@ namespace PepperX.Core.Services
             finally
             {
                 PepperXTelemetry.RecordObject("read_metadata", Stopwatch.GetElapsedTime(__ts).TotalSeconds, __ok);
+            }
+        }
+
+        /// <summary>
+        /// Open one version of an object for reading by version ID. In an unversioned container the only version is
+        /// the current object, <c>"null"</c>: reading it is <see cref="ReadAsync"/>, and any other version ID returns
+        /// null. In a versioned container any <c>Active</c> or <c>Noncurrent</c> version is readable under a read
+        /// lease; that path lands with V1 and V2 and is not supported before them.
+        /// </summary>
+        /// <param name="containerName">Container name.</param>
+        /// <param name="key">Object key.</param>
+        /// <param name="versionId">Version ID, or <c>"null"</c>.</param>
+        /// <param name="offset">Optional payload byte offset for a range read.</param>
+        /// <param name="count">Optional byte count for a range read.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>A read handle, or null when the key has no readable version with that ID.</returns>
+        /// <exception cref="ArgumentNullException"><paramref name="versionId"/> is null or empty.</exception>
+        /// <exception cref="ContainerNotFoundException">The container does not exist.</exception>
+        /// <exception cref="NotSupportedException">The container is versioned (until V1 and V2).</exception>
+        public async Task<ObjectReadHandle?> ReadVersionAsync(string containerName, string key, string versionId, long? offset, long? count, CancellationToken token = default)
+        {
+            if (String.IsNullOrEmpty(versionId)) throw new ArgumentNullException(nameof(versionId));
+
+            long __ts = Stopwatch.GetTimestamp();
+            using Activity? __act = PepperXTelemetry.StartActivity("object.read_version", ActivityKind.Internal);
+            bool __ok = true;
+            try
+            {
+                Container container = await RequireContainerAsync(containerName, token).ConfigureAwait(false);
+
+                // V1/V2: resolve the version through IExtentMethods.ReadVersionAsync and lease the Noncurrent row exactly
+                // like an Active one; a delete marker is answered by the protocol (S3 405 with x-amz-delete-marker).
+                if (container.IsVersioned) throw new NotSupportedException("Reading a version from a versioned container is not supported yet (S3_VERSIONING_PLAN.md V1, V2).");
+
+                if (!String.Equals(versionId, Constants.NullVersionId, StringComparison.Ordinal)) return null;
+                return await ReadCurrentAsync(container, key, offset, count, token).ConfigureAwait(false);
+            }
+            catch (Exception __ex)
+            {
+                __ok = false;
+                PepperXTelemetry.RecordException(__act, __ex);
+                throw;
+            }
+            finally
+            {
+                PepperXTelemetry.RecordObject("read_version", Stopwatch.GetElapsedTime(__ts).TotalSeconds, __ok);
+            }
+        }
+
+        /// <summary>
+        /// Read one version's metadata by version ID, without the payload. In an unversioned container the only
+        /// version is the current object, <c>"null"</c>: reading it is <see cref="ReadMetadataAsync"/>, and any other
+        /// version ID returns null. In a versioned container any version, including a delete marker
+        /// (<see cref="ObjectMetadata.IsDeleteMarker"/>), is described; that path lands with V1 and V2 and is not
+        /// supported before them.
+        /// </summary>
+        /// <param name="containerName">Container name.</param>
+        /// <param name="key">Object key.</param>
+        /// <param name="versionId">Version ID, or <c>"null"</c>.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>The version's metadata, or null when the key has no version with that ID.</returns>
+        /// <exception cref="ArgumentNullException"><paramref name="versionId"/> is null or empty.</exception>
+        /// <exception cref="ContainerNotFoundException">The container does not exist.</exception>
+        /// <exception cref="NotSupportedException">The container is versioned (until V1 and V2).</exception>
+        public async Task<ObjectMetadata?> ReadVersionMetadataAsync(string containerName, string key, string versionId, CancellationToken token = default)
+        {
+            if (String.IsNullOrEmpty(versionId)) throw new ArgumentNullException(nameof(versionId));
+
+            long __ts = Stopwatch.GetTimestamp();
+            using Activity? __act = PepperXTelemetry.StartActivity("object.read_version_metadata", ActivityKind.Internal);
+            bool __ok = true;
+            try
+            {
+                Container container = await RequireContainerAsync(containerName, token).ConfigureAwait(false);
+
+                // V1/V2: describe the version through IExtentMethods.ReadVersionAsync (markers included).
+                if (container.IsVersioned) throw new NotSupportedException("Reading a version from a versioned container is not supported yet (S3_VERSIONING_PLAN.md V1, V2).");
+
+                if (!String.Equals(versionId, Constants.NullVersionId, StringComparison.Ordinal)) return null;
+                return await ReadCurrentMetadataAsync(container, key, token).ConfigureAwait(false);
+            }
+            catch (Exception __ex)
+            {
+                __ok = false;
+                PepperXTelemetry.RecordException(__act, __ex);
+                throw;
+            }
+            finally
+            {
+                PepperXTelemetry.RecordObject("read_version_metadata", Stopwatch.GetElapsedTime(__ts).TotalSeconds, __ok);
             }
         }
 
@@ -219,6 +257,66 @@ namespace PepperX.Core.Services
         #endregion
 
         #region Private-Methods
+
+        private async Task<ObjectReadHandle?> ReadCurrentAsync(Container container, string key, long? offset, long? count, CancellationToken token)
+        {
+            ObjectReadHandle? handle = container.Cache.Enabled
+                ? await ReadWithCacheAsync(container, key, offset, count, token).ConfigureAwait(false)
+                : await ReadUncachedAsync(container.Id, key, offset, count, token).ConfigureAwait(false);
+
+            if (handle != null) PepperXTelemetry.AddObjectBytesRead(count ?? handle.Extent.SizeBytes);
+            return handle;
+        }
+
+        private async Task<ObjectMetadata?> ReadCurrentMetadataAsync(Container container, string key, CancellationToken token)
+        {
+            Extent? extent = await _Db.Extents.ReadActiveAsync(container.Id, key, token).ConfigureAwait(false);
+
+            // Cache path (D1/D4): a validated hit serves metadata (including the freeform object) from
+            // memory without touching storage. A metadata-only miss does not hydrate the payload cache.
+            if (container.Cache.Enabled)
+            {
+                ContainerCache? cache = _Cache.Get(container.Id, container.Cache);
+                if (extent == null)
+                {
+                    cache?.Remove(key);
+                    return null;
+                }
+                if (extent.ValueType == ValueTypeEnum.String && cache != null && cache.TryGet(key, out CachedObject? entry) && entry != null
+                    && String.Equals(entry.ExtentId, extent.Id, StringComparison.Ordinal))
+                {
+                    // The expiry can change in place (EXPIRE/PERSIST) without a new extent, so the database row,
+                    // not the cached copy, is authoritative for it.
+                    ObjectMetadata hit = CloneMetadata(entry.Metadata);
+                    hit.ExpiresUtc = extent.ExpiresUtc;
+                    return hit;
+                }
+                cache?.Remove(key);
+            }
+
+            if (extent == null) return null;
+
+            ObjectMetadata metadata = ToMetadata(extent, container.Name);
+
+            if (extent.HasMetadataObject)
+            {
+                try
+                {
+                    ExtentHeader header = await _Storage.ReadHeaderAsync(extent.StorageLocation, token).ConfigureAwait(false);
+                    metadata.Object = header.Object;
+                }
+                catch (ExtentCorruptException)
+                {
+                    return null;
+                }
+                catch (System.IO.FileNotFoundException)
+                {
+                    return null;
+                }
+            }
+
+            return metadata;
+        }
 
         private async Task<ObjectReadHandle?> ReadUncachedAsync(string containerId, string key, long? offset, long? count, CancellationToken token)
         {
@@ -390,7 +488,12 @@ namespace PepperX.Core.Services
                 Version = source.Version,
                 MemberCount = source.MemberCount,
                 MemberBytes = source.MemberBytes,
-                EncodingHint = PepperX.Core.Helpers.ValueEncodingHints.Public(source.EncodingHint)
+                EncodingHint = PepperX.Core.Helpers.ValueEncodingHints.Public(source.EncodingHint),
+                VersionId = source.VersionId,
+                IsDeleteMarker = source.IsDeleteMarker,
+                IsLatest = source.IsLatest,
+                VersionSequence = source.VersionSequence,
+                NoncurrentSinceUtc = source.NoncurrentSinceUtc
             };
         }
 
@@ -535,7 +638,13 @@ namespace PepperX.Core.Services
                 Version = extent.Version,
                 MemberCount = extent.MemberCount,
                 MemberBytes = extent.MemberBytes,
-                EncodingHint = PepperX.Core.Helpers.ValueEncodingHints.Public(extent.EncodingHint)
+                EncodingHint = PepperX.Core.Helpers.ValueEncodingHints.Public(extent.EncodingHint),
+                VersionId = extent.VersionId,
+                IsDeleteMarker = extent.IsDeleteMarker,
+                // The current version (the Active row) is always its key's latest version.
+                IsLatest = extent.IsLatest || extent.State == ExtentStateEnum.Active,
+                VersionSequence = extent.VersionSequence,
+                NoncurrentSinceUtc = extent.NoncurrentSinceUtc
             };
         }
 

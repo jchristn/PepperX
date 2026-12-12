@@ -1,0 +1,565 @@
+# PepperX Object Versioning Plan
+
+Status: **Approved for execution** (drafted 2026-12-11). Product decisions D1 to D4 were made by the maintainer on
+2026-12-11. Work happens on `feature/versioning`.
+
+Today a PepperX key has exactly one addressable value. An overwrite or a delete makes the previous extent `Deleting`
+(or `Retained`, when a backup references it) and it is gone from every protocol. Amazon S3 versioning keeps every
+version of an object, turns a delete into a recoverable *delete marker*, and lets a client read, restore, or permanently
+remove any version by its version ID. Backup tools, sync tools, compliance workflows, and "undo" features in
+applications are built on it.
+
+This plan adds versioning to PepperX as a per-container setting, with Amazon S3 semantics on S3 and the same model on
+every other protocol, because PepperX is one namespace (an object written over RESP is the same object over S3). It
+covers the storage engine in both modes, S3, REST, WebSockets, MCP, RESP, backups, analytics, Warden and its RBAC,
+both dashboards, the three SDKs, both Postman collections, the client test scripts, documentation, the README, the
+Docker Hub pages, the CHANGELOG, and the release.
+
+The groundwork exists: every string write already creates a new immutable extent, and the `Retained` state already
+keeps an extent's file alive after its object is gone. Versioning keeps superseded extents as `Noncurrent` instead of
+reclaiming them, and gives each one an ID.
+
+Governing documents: this plan; `WARDEN_PLAN.md` [Conventions for every item](WARDEN_PLAN.md#conventions-for-every-item),
+which apply unchanged; the Amazon S3 API Reference ("Using versioning in S3 buckets", `PutBucketVersioning`,
+`ListObjectVersions`, `DeleteObject`, `PutBucketLifecycleConfiguration`) as the behavioral specification.
+
+## How to use this plan
+
+Work happens on `feature/versioning`, one commit per finished item. Independent items run in parallel in separate
+worktrees and merge back. Each item has an ID (`V0` to `V22`), a status, dependencies, tasks, and acceptance criteria.
+Record progress by ticking tasks, updating the status board, and adding notes under **Log**; strike out (`~~text~~`)
+planned text that proved wrong and say why. An item is **Done** when its tasks, tests, docs, and CHANGELOG entry are
+merged.
+
+The [product checklist in S3_IMPROVEMENTS_PLAN.md](S3_IMPROVEMENTS_PLAN.md#the-product-checklist) applies to every
+item: each behavior change is carried through the node, Warden, every protocol, storage, both dashboards, the SDKs,
+analytics, tests, docs, the CHANGELOG, and Postman, or the item's Log says why a surface is unaffected.
+
+## Status board
+
+| ID | Item | Depends on | Status |
+|---|---|---|---|
+| V0 | Contracts: models, enums, interfaces, settings | | Done |
+| V1 | Durable engine (PostgreSQL) | V0 | Not started |
+| V2 | Memory engine | V0 | Not started |
+| V3 | Delete paths: markers everywhere | V1, V2 | Not started |
+| V4 | Retention: noncurrent expiry and marker cleanup | V1, V2 | Not started |
+| V5 | Backups, restore, rehydrate | V1 | Not started |
+| V6 | S3: versioning configuration and version-aware object operations | V0 | Not started |
+| V7 | S3: `ListObjectVersions` | V0 | Not started |
+| V8 | S3: lifecycle configuration subset | V4 | Not started |
+| V9 | REST API and OpenAPI | V0 | Not started |
+| V10 | WebSockets and MCP | V0 | Not started |
+| V11 | RESP | V3 | Not started |
+| V12 | Analytics, telemetry, Grafana | V6, V9 | Not started |
+| V13 | Warden: data plane and RBAC | V6, V9 | Not started |
+| V14 | Node dashboard | V9 | Not started |
+| V15 | Warden dashboard | V13, V14 | Not started |
+| V16 | SDKs | V9, V10, V13 | Not started |
+| V17 | Tests: suites and client scripts | all behavior items | Not started |
+| V18 | Postman | V6, V9, V13 | Not started |
+| V19 | Documentation | all behavior items | Not started |
+| V20 | README, Docker Hub pages, CHANGELOG | V19 | Not started |
+| V21 | Version 0.3.0 | V20 | Not started |
+| V22 | Build, publish, and update the local stack | V21 | Not started |
+
+## Decisions
+
+| ID | Decision | Source |
+|---|---|---|
+| D1 | **Structured values use the latest version only.** Hashes, lists, sets, sorted sets, streams, JSON, the probabilistic types, time series, and vector sets keep no history in a versioned container: every command acts on the current value, and an overwrite or delete of a structured value retains no copy of its content. Only string objects get noncurrent versions. | Maintainer, 2026-12-11 |
+| D2 | **Every delete path leaves a delete marker** in a versioned container: S3 `DeleteObject` and `DeleteObjects` without a version ID, REST `DELETE`, RESP `DEL`, `UNLINK`, `GETDEL`, the source of `RENAME` and `MOVE`, TTL expiry, `FLUSHDB`, `FLUSHALL`, and WebSocket and MCP deletes. Deleting a structured value also leaves a marker (D1: its content is not kept). | Maintainer, 2026-12-11 |
+| D3 | **Permanent deletion is its own permission in Warden.** Deleting a specific version or delete marker needs the new resource type `ObjectVersion` with `Delete` (`ObjectVersion:Delete`). Reading and listing versions need `Object:Read`. Changing a container's versioning, retention, or lifecycle configuration needs `Container:Update`. The built-in administrator roles get `ObjectVersion:Delete`; other built-in roles do not. | Maintainer, 2026-12-11 |
+| D4 | **Retention, two ways.** Per-container settings (`NoncurrentVersionExpirationDays`, `NewerNoncurrentVersions`, `ExpiredObjectDeleteMarkerCleanup`) on REST, WebSockets, MCP, and both dashboards, and the S3 `Put/Get/DeleteBucketLifecycleConfiguration` subset that expresses exactly those rules (`NoncurrentVersionExpiration` with `NoncurrentDays` and `NewerNoncurrentVersions`, `Expiration` with `ExpiredObjectDeleteMarker`, and the existing multipart expiry as `AbortIncompleteMultipartUpload`). Any other lifecycle rule is `501 NotImplemented`. Both views edit the same stored settings. | Maintainer, 2026-12-11 |
+| D5 | **Amazon S3 state machine.** A container is `Unversioned` (the default), `Enabled`, or `Suspended`. Once enabled, a container can be suspended but never returned to `Unversioned`. Objects written while unversioned or suspended have version ID `null`. | Amazon S3 |
+| D6 | **Version IDs** are 32-character URL-safe strings, K-sortable (newer sorts later), unique per node cluster, generated by the node that commits the write. The literal `null` is reserved. They are distinct from the existing `Version` counter (`x-pepperx-version`, the per-key write counter for structured values) and are surfaced as `VersionId` everywhere (`x-amz-version-id` on S3, `x-pepperx-version-id` on REST). | This plan |
+| D7 | **Reads without a version ID read the current version**, on every protocol, exactly as today. A key whose latest version is a delete marker is absent: `404` (with `x-amz-delete-marker: true` and the marker's `x-amz-version-id` on S3), `nil` on RESP, and missing from listings, search, `SCAN`, `KEYS`, `DBSIZE`, and counters. | Amazon S3 |
+| D8 | **Capacity accounting** keeps `ObjectCount` and `TotalBytes` meaning current objects, and adds `NoncurrentVersionCount`, `NoncurrentBytes`, and `DeleteMarkerCount` per container. Memory mode counts noncurrent versions against `Storage.Memory.MaxMemoryBytes`, and eviction reclaims noncurrent versions (oldest first) before current objects. | This plan |
+| D9 | **Version 0.3.0.** Versioning ships as the minor release 0.3.0 together with everything under `## [Unreleased]` (PepperX.Warden and the other additions). | Maintainer, 2026-12-11 |
+
+## Model
+
+**States.** `ExtentStateEnum` gains `Noncurrent` (a superseded string version, readable only by version ID) and
+`DeleteMarker` (a marker row: no file, zero size). The partial unique index "one `Active` extent per key" stays: the
+current version of a key is its `Active` row if any. A key's *latest* version (`IsLatest` in `ListObjectVersions`) is
+its newest row among `Active`, `Noncurrent`, and `DeleteMarker` by version sequence; when the latest is a marker, the
+key has no `Active` row.
+
+**Writes in an `Enabled` container.** A new string version is committed `Active` with a new version ID, and the previous
+`Active` row (if any) becomes `Noncurrent` in the same transaction instead of `Deleting`. A structured value written over
+a string makes the string `Noncurrent`. A structured value replaced or deleted is not retained (D1).
+
+**Writes in a `Suspended` container.** The new version has version ID `null`. An existing `null` version of the key
+(`Active`, `Noncurrent`, or marker) is reclaimed as an overwrite is today; any other `Active` version becomes
+`Noncurrent`.
+
+**Deletes without a version ID** (every path, D2). `Enabled`: a `DeleteMarker` row with a new version ID; the `Active`
+row becomes `Noncurrent` (strings) or is reclaimed (structured values). `Suspended`: the same with version ID `null`,
+replacing any existing `null` version. `Unversioned`: unchanged from today.
+
+**Deletes with a version ID.** Permanently removes that version or marker: its row becomes `Deleting` (or `Retained`)
+and its file is reclaimed. If it was the latest, the next newest row becomes latest: a `Noncurrent` row is promoted to
+`Active` (the object reappears); a marker stays a marker. S3 returns `x-amz-delete-marker: true` when the removed row
+was a marker.
+
+**Reads with a version ID.** Read that version (`Active` or `Noncurrent`). A marker's version ID on `GET` or `HEAD`
+returns `405 MethodNotAllowed` with `x-amz-delete-marker: true`, as Amazon S3 does. An unknown version ID is
+`404 NoSuchVersion`.
+
+**Metadata.** Tags, labels, the metadata object, content type, and expiry belong to the version. Tag and metadata
+updates without a version ID apply to the current version; S3 tagging takes `versionId`.
+
+**Expiry.** A TTL belongs to the current version. When it fires in a versioned container, D2 applies: the version
+becomes noncurrent and a marker is added. Noncurrent versions have no TTL; retention (D4, V4) removes them.
+
+## Phase 1: Engine
+
+### V0. Contracts: models, enums, interfaces, settings
+
+Status: Done · Depends on: none
+
+- [x] V0.1 `ContainerVersioningStateEnum` (`Unversioned`, `Enabled`, `Suspended`); `Container` gains
+      `VersioningState`, `NoncurrentVersionExpirationDays` (int?, 1 to 36500), `NewerNoncurrentVersions` (int?, 1 to
+      100), `ExpiredObjectDeleteMarkerCleanup` (bool), `NoncurrentVersionCount`, `NoncurrentBytes`, `DeleteMarkerCount`.
+- [x] V0.2 `ExtentStateEnum` gains `Noncurrent` and `DeleteMarker`; `Extent` and `ObjectMetadata` gain `VersionId`
+      (string, `null` literal for null versions), `IsDeleteMarker`, `IsLatest` (listing only), `VersionSequence` (long).
+- [x] V0.3 `ObjectVersion` model and `ObjectVersionEnumerationResult` (versions and markers, `KeyMarker`,
+      `VersionIdMarker`, `NextKeyMarker`, `NextVersionIdMarker`, `CommonPrefixes`, `IsTruncated`).
+- [x] V0.4 Service contracts: `ContainerService.SetVersioningAsync`, `SetRetentionAsync`; `ObjectReadService` reads by
+      version; ~~`ObjectDeleteService.DeleteAsync` returns an `ObjectDeleteResult`~~ `ObjectDeleteService` gains
+      `DeleteWithResultAsync` returning an `ObjectDeleteResult` (`Deleted`, `VersionId`, `DeleteMarkerCreated`;
+      `DeleteAsync` keeps its `bool` signature for its many callers) and gains `DeleteVersionAsync`;
+      `ObjectWriteService` write results carry `VersionId`; `IExtentMethods` gains version reads, version enumeration,
+      version deletion with promotion, and the retention claims; `IContainerMethods` persists the new fields.
+- [x] V0.5 `VersionIdGenerator` (D6) in `PepperX.Core.Helpers`, with tests for ordering and format.
+- [x] V0.6 Settings: `Storage.VersionRetentionSweepIntervalSeconds` (default 300) and its environment override.
+
+Acceptance criteria: the solution builds with stubbed implementations that keep today's behavior for unversioned
+containers, so V1, V2, and V6 to V10 can proceed in parallel.
+
+Log:
+
+- 2026-12-11: Done. Contracts other items build on (all in `PepperX.Core`):
+  - Constants: `Constants.NullVersionId` (`"null"`, the one definition; `S3Operations.NullVersionId` now aliases it)
+    and `Constants.VersionIdLength` (32).
+  - `Enums.ContainerVersioningStateEnum { Unversioned, Enabled, Suspended }`; `ExtentStateEnum` appends `Noncurrent`,
+    `DeleteMarker` (persisted by name).
+  - `Exceptions.InvalidVersioningTransitionException(string container, ContainerVersioningStateEnum current,
+    ContainerVersioningStateEnum requested)`: a `PepperXException` with `ApiErrorEnum.BadRequest`, status 400.
+  - `Models.Container`: `VersioningState`, `NoncurrentVersionExpirationDays` and `NewerNoncurrentVersions` (setters
+    throw `ArgumentOutOfRangeException` outside 1..36500 and 1..100), `ExpiredObjectDeleteMarkerCleanup`,
+    `NoncurrentVersionCount`, `NoncurrentBytes`, `DeleteMarkerCount`, `bool IsVersioned` (Enabled or Suspended),
+    `ContainerRetentionSettings GetRetentionSettings()`.
+  - `Models.ContainerRetentionSettings`: the three retention fields with the same validation, `IsEmpty`, `Clone()`,
+    `ValidateNoncurrentDays(int?, string)`, `ValidateNewerNoncurrentVersions(int?, string)`, and the `Min`/`Max`
+    constants.
+  - `Models.Extent`: `string VersionId` (default and null-coerced to `"null"`), `bool IsDeleteMarker`, `bool IsLatest`
+    (not persisted), `long VersionSequence`, `DateTime? NoncurrentSinceUtc`. `Models.ObjectMetadata`: the same five
+    (`NoncurrentSinceUtc` omitted from JSON when null); reads of the current object set `IsLatest` true.
+  - `Models.ObjectVersion` (`Key`, `KeyBase64`, `VersionId`, `IsLatest`, `IsDeleteMarker`, `ContainerId`, `ExtentId`,
+    `SizeBytes`, `Sha256`, `Md5`, `Etag`, `ContentType`, `ValueType`, `VersionSequence`, `LastModifiedUtc`,
+    `NoncurrentSinceUtc`, `ExpiresUtc`; `static ObjectVersion FromExtent(Extent, bool isLatest)`).
+  - `Models.ObjectVersionEnumerationQuery` (`Prefix`, `Delimiter`, `KeyMarker`, `VersionIdMarker`, `MaxResults`
+    clamped 1..1000, default 1000) and `Models.ObjectVersionEnumerationResult` (`Prefix`, `Delimiter`, `KeyMarker`,
+    `VersionIdMarker`, `MaxResults`, `IsTruncated`, `NextKeyMarker`, `NextVersionIdMarker`, `CommonPrefixes`,
+    `Versions` last). Entries per page count versions and common prefixes together, as S3 does.
+  - `Models.ObjectDeleteResult` (`Deleted`, `VersionId`, `IsDeleteMarker`, `DeleteMarkerCreated`,
+    `DeleteMarkerVersionId`, `PromotedVersionId`; `static Unversioned(bool deleted)`) and
+    `Models.ExtentVersionDeleteResult` (`Found`, `Removed`, `WasLatest`, `Promoted`).
+  - `Responses.ObjectWriteResponse.VersionId` (default `"null"`); `Responses.ContainerResponse` gains the seven
+    container fields; `Storage.ContainerManifest` gains `VersioningState` and the three retention fields (written by
+    `ContainerService`, not yet read back by rehydration: V5).
+  - `IContainerMethods` (implemented in Postgres and Memory): `UpdateVersioningAsync(string id,
+    ContainerVersioningStateEnum state, CancellationToken)`, `UpdateRetentionAsync(string id,
+    ContainerRetentionSettings settings, CancellationToken)`, `AdjustVersionCountersAsync(string id, long
+    noncurrentVersionDelta, long noncurrentBytesDelta, long deleteMarkerDelta, CancellationToken)` (floors at 0).
+  - `IExtentMethods`, as default interface methods correct for unversioned containers (V1 and V2 override them in
+    `PostgresqlExtentMethods` and `MemoryExtentMethods`): `Task<Extent?> ReadVersionAsync(string containerId, string
+    key, string versionId, CancellationToken)`, `Task<ObjectVersionEnumerationResult> EnumerateVersionsAsync(string
+    containerId, ObjectVersionEnumerationQuery query, CancellationToken)`, `Task<ExtentVersionDeleteResult>
+    DeleteVersionAsync(string containerId, string key, string versionId, CancellationToken)`,
+    `Task<IReadOnlyList<Extent>> ClaimNoncurrentForRetentionAsync(string containerId, ContainerRetentionSettings
+    retention, DateTime nowUtc, int limit, CancellationToken)`, `Task<IReadOnlyList<Extent>>
+    ClaimOrphanDeleteMarkersAsync(string containerId, int limit, CancellationToken)`.
+  - Services: `ContainerService.SetVersioningAsync(string name, ContainerVersioningStateEnum state, CancellationToken)`
+    and `SetRetentionAsync(string name, ContainerRetentionSettings settings, CancellationToken)`, both returning
+    `ContainerResponse` and rewriting the manifest; `ObjectDeleteService.DeleteWithResultAsync(string containerName,
+    string key, CancellationToken)` and `DeleteVersionAsync(string containerName, string key, string versionId,
+    CancellationToken)`, both returning `ObjectDeleteResult`; `ObjectReadService.ReadVersionAsync(string
+    containerName, string key, string versionId, long? offset, long? count, CancellationToken)` returning
+    `ObjectReadHandle?` and `ReadVersionMetadataAsync(string containerName, string key, string versionId,
+    CancellationToken)` returning `ObjectMetadata?`. On an unversioned container `"null"` means the current object and
+    any other ID finds nothing. On a versioned container these four service methods throw `NotSupportedException`
+    (marked `// V1/V2` and `// V3` in the code) until V1, V2, and V3 replace the branch. `DeleteAsync`, `ReadAsync`,
+    and `ReadMetadataAsync` are unchanged (and still treat a versioned container as unversioned until V1 to V3).
+  - `Helpers.VersionIdGenerator`: `Generate()`, `Generate(long unixMilliseconds)`, `IsValid(string?)`,
+    `IsNullVersion(string?)`, `GetUnixMilliseconds(string)`, `Alphabet`, `TimeLength` (10). Format: 10 characters of
+    Unix milliseconds in base 36 then 22 random characters, `[0-9a-z]`, ordinal order is time order, strictly
+    increasing within a process, thread-safe.
+  - `Settings.StorageSettings.VersionRetentionSweepIntervalSeconds` (default 300, clamped 10..86400), environment
+    `PEPPERX_VERSION_RETENTION_SWEEP_INTERVAL_SECONDS` (listed in `docs/OPERATIONS.md`).
+  - Migration 8 "Object versioning" landed here (so V1.1 is done apart from its review): the container columns,
+    `extents.version_id varchar(64) NOT NULL DEFAULT 'null'`, `extents.version_seq bigint NOT NULL DEFAULT
+    nextval('extents_version_seq')` (existing rows numbered as the column is added), `extents.is_delete_marker`,
+    `extents.noncurrent_since_utc`, and `ix_extents_versions (container_id, object_key, version_seq DESC)`. The
+    Postgres container and extent methods read and write every new column; `InsertExtentAsync` returns the assigned
+    `version_seq` into `Extent.VersionSequence`. Memory mode keeps `VersionSequence` at 0 until V2.
+  - Tests: `VersionIdSuite` (registered after `IdentifierSuite`), `DatabaseContainer` `VersioningRoundTrip` and
+    `DatabaseExtent` `UnversionedVersionContracts` (both targets), `DurableSchema` T-DMG-16 and the T-DMG-01 to 03
+    version checks now follow the newest migration.
+
+### V1. Durable engine (PostgreSQL)
+
+Status: Not started · Depends on: V0
+
+- [ ] V1.1 (Landed in V0; see V0's Log.) Migration 8 in `PostgresqlMigrations.cs`: `containers.versioning_state`, the retention columns, the
+      noncurrent counters; `extents.version_id`, `extents.version_seq` (a sequence), `extents.is_delete_marker`; index
+      `(container_id, object_key, version_seq DESC)` for version lookups and listing; backfill existing rows with
+      version ID `null`.
+- [ ] V1.2 Write commit: in an `Enabled` or `Suspended` container, `ReplaceAsync` moves the previous `Active` string row
+      to `Noncurrent` (or reclaims a `null` version per the model) in the same transaction, maintaining the counters.
+- [ ] V1.3 Version reads, `ReadVersionAsync`, `HeadVersionAsync`, with read leases on noncurrent extents exactly like
+      active ones.
+- [ ] V1.4 Version enumeration in SQL: key order (byte order of UTF-8, as `ListObjects`), newest version first within a
+      key, prefix, delimiter, key marker and version ID marker, at most 1000 per page.
+- [ ] V1.5 Permanent version delete with promotion of the next newest version, in one transaction.
+- [ ] V1.6 Every query that means "current objects" (reads, listing, search, `SCAN`, counts, expiry claims, cache fills,
+      statistics) is audited to exclude `Noncurrent` and `DeleteMarker`; the audit list goes in the Log.
+- [ ] V1.7 Janitor and `ExtentReclaimer`: `Noncurrent` rows are live files, never reclaimed by the pending or deleting
+      sweeps; backups referencing a noncurrent extent keep it `Retained` after a permanent delete, as today.
+- [ ] V1.8 Multi-node: concurrent writers to one key in a 3-node cluster produce a total version order with no lost
+      version.
+
+Acceptance criteria: the Durable engine implements the [Model](#model) and passes V17's engine suite.
+
+Log:
+
+### V2. Memory engine
+
+Status: Not started · Depends on: V0
+
+- [ ] V2.1 `MemoryMetadataDatabaseDriver` and `MemoryExtentStorageDriver`: per-key version chains with the same states,
+      ordering, promotion, and counters as V1.
+- [ ] V2.2 Memory accounting includes noncurrent versions and markers; eviction reclaims noncurrent versions oldest
+      first before evicting current keys (D8), under every eviction policy except `noeviction`, where a write that does
+      not fit fails as today.
+- [ ] V2.3 `MemoryKeyOperations` respects the model for `DEL`, `UNLINK`, `RENAME`, `MOVE`, `COPY`, `FLUSHDB`,
+      `FLUSHALL`, and expiry (with V3 and V11).
+
+Acceptance criteria: the Memory engine passes the same engine suite as V1.
+
+Log:
+
+### V3. Delete paths: markers everywhere
+
+Status: Not started · Depends on: V1, V2 · Decision: D2
+
+- [ ] V3.1 `ObjectDeleteService` creates markers per the model, returns `ObjectDeleteResult`.
+- [ ] V3.2 `ExpirySweeperService` and lazy expiry on read: in a versioned container, expiry is a delete without a version
+      ID (noncurrent plus marker); keyspace notification `expired` as today.
+- [ ] V3.3 Key engine (`IKeyEngine`, Durable and Memory): `DEL`, `UNLINK`, `GETDEL`, `RENAME`/`RENAMENX` source,
+      `MOVE` source, `FLUSHDB`, `FLUSHALL` leave markers in versioned containers; `FLUSHDB` on a large versioned
+      container runs in batches without holding one transaction.
+- [ ] V3.4 Keyspace notifications: `del` when a marker is created; a permanent version delete of a noncurrent version
+      fires nothing; promotion fires `set` for the key.
+- [ ] V3.5 Tests per path in both modes.
+
+Acceptance criteria: no delete path in a versioned container loses a string version.
+
+Log:
+
+### V4. Retention: noncurrent expiry and marker cleanup
+
+Status: Not started · Depends on: V1, V2 · Decision: D4
+
+- [ ] V4.1 `VersionRetentionService` (hosted like `ExpirySweeperService`, leader-elected in Durable mode): permanently
+      deletes noncurrent versions older than `NoncurrentVersionExpirationDays` (measured from when they became
+      noncurrent, as Amazon S3 does) beyond the newest `NewerNoncurrentVersions`, and, with
+      `ExpiredObjectDeleteMarkerCleanup`, markers that are the only remaining version of their key.
+- [ ] V4.2 Becoming noncurrent records `noncurrent_since_utc` (migration column in V1, field in V2).
+- [ ] V4.3 Batching, metrics (V12), and a debug log line per sweep.
+- [ ] V4.4 Tests with a controllable clock.
+
+Acceptance criteria: with retention set, noncurrent storage stays bounded under a sustained overwrite workload.
+
+Log:
+
+### V5. Backups, restore, rehydrate
+
+Status: Not started · Depends on: V1
+
+- [ ] V5.1 `BackupObjectRecord` carries `VersionId`, state, and `VersionSequence`; a backup of a versioned container
+      captures current versions by default and every version with `IncludeVersions: true` (REST, WebSockets, MCP, and
+      the dashboard backup dialog).
+- [ ] V5.2 Restore into a versioned container writes restored objects as new versions; a restore of a backup taken with
+      versions recreates the version chains in an empty container.
+- [ ] V5.3 Container versioning state and retention settings are part of the container record in backups.
+- [ ] V5.4 `ExtentHeader` records `VersionId`, `IsDeleteMarker` is not needed (markers have no file); `rehydrate` rebuilds
+      noncurrent versions from extent files whose rows are missing, by version sequence.
+- [ ] V5.5 Tests: round trip with and without versions; rehydrate of a versioned container.
+
+Acceptance criteria: a versioned container's history survives backup, restore, and rehydrate.
+
+Log:
+
+## Phase 2: Protocols
+
+### V6. S3: versioning configuration and version-aware object operations
+
+Status: Not started · Depends on: V0
+
+- [ ] V6.1 `S3Operations`: allow `?versioning` (`GET`, `PUT`) on a bucket and `versionId` on object `GET`, `HEAD`,
+      `DELETE`, `?tagging` (`GET`, `PUT`, `DELETE`), and in `x-amz-copy-source`; update `IsSupported` and its docs.
+- [ ] V6.2 `GetBucketVersioning` returns the state (empty configuration when unversioned); `PutBucketVersioning`
+      accepts `Enabled` and `Suspended`, refuses a return to unversioned and `MfaDelete` (`501 NotImplemented`).
+- [ ] V6.3 `x-amz-version-id` on `PutObject`, `CopyObject` (and `x-amz-copy-source-version-id`),
+      `CompleteMultipartUpload`, `GetObject`, `HeadObject`, `DeleteObject`, and in `DeleteObjects` results
+      (`VersionId`, `DeleteMarker`, `DeleteMarkerVersionId`).
+- [ ] V6.4 `GetObject`/`HeadObject` with `versionId`, marker answers (`405`, `404` with `x-amz-delete-marker`),
+      `NoSuchVersion`.
+- [ ] V6.5 `DeleteObject` and `DeleteObjects` with and without version IDs per the model.
+- [ ] V6.6 `CopyObject` and `UploadPartCopy` from a source version.
+- [ ] V6.7 Object tagging by version.
+- [ ] V6.8 `ListObjects`/`ListObjectsV2` exclude keys whose latest version is a marker.
+
+Acceptance criteria: the AWS CLI's `s3api` version commands, AWSSDK.S3, and boto3 behave as against Amazon S3 for every
+case in V17's S3 suite.
+
+Log:
+
+### V7. S3: `ListObjectVersions`
+
+Status: Not started · Depends on: V0
+
+- [ ] V7.1 `GET /{bucket}?versions` with `prefix`, `delimiter`, `key-marker`, `version-id-marker`, `max-keys` (at most
+      1000), `encoding-type=url`; `Version` and `DeleteMarker` elements interleaved in Amazon S3's order, `IsLatest`,
+      `CommonPrefixes`, `NextKeyMarker`, `NextVersionIdMarker`.
+- [ ] V7.2 Unversioned containers list current objects as version `null` (as `S3_IMPROVEMENTS_PLAN.md` S16.5 planned).
+- [ ] V7.3 Keys S3 cannot carry are omitted as in `ListObjects`.
+
+Acceptance criteria: `aws s3api list-object-versions` pages through 5,000 versions with a delimiter, matching a
+reference listing.
+
+Log:
+
+### V8. S3: lifecycle configuration subset
+
+Status: Not started · Depends on: V4 · Decision: D4
+
+- [ ] V8.1 `GetBucketLifecycleConfiguration` renders the container's retention settings and multipart expiry as rules;
+      `NoSuchLifecycleConfiguration` when none is set.
+- [ ] V8.2 `PutBucketLifecycleConfiguration` accepts rules made only of `NoncurrentVersionExpiration`,
+      `Expiration/ExpiredObjectDeleteMarker`, and `AbortIncompleteMultipartUpload`, with an empty filter (whole bucket)
+      and `Status: Enabled`; maps them onto the container settings. Anything else (prefix or tag filters, transitions,
+      `Expiration` by days or date) is `501 NotImplemented` naming the element.
+- [ ] V8.3 `DeleteBucketLifecycle` clears them.
+- [ ] V8.4 `S3Operations` allows `?lifecycle` (`GET`, `PUT`, `DELETE`).
+
+Acceptance criteria: a lifecycle configuration written by the AWS CLI reads back identically and changes the retention
+the REST API reports.
+
+Log:
+
+### V9. REST API and OpenAPI
+
+Status: Not started · Depends on: V0
+
+- [ ] V9.1 `GET`/`PUT /v1.0/containers/{container}/versioning` (`{ "State": "Enabled" }`) and
+      `GET`/`PUT /v1.0/containers/{container}/retention`; container responses include the new fields.
+- [ ] V9.2 Object routes take `versionId` (`GET`, `HEAD`, `DELETE`, metadata, tags); writes and deletes return
+      `x-pepperx-version-id` and, for a delete, `x-pepperx-delete-marker`.
+- [ ] V9.3 `GET /v1.0/containers/{container}/versions` and `POST .../versions/enumerate` (`EnumerationQuery` with
+      `Prefix`, `Delimiter`, `KeyMarker`, `VersionIdMarker`, `MaxResults`).
+- [ ] V9.4 `POST /v1.0/containers/{container}/object/restore?key=&versionId=`: copy a noncurrent version to a new current
+      version (the "undo" every dashboard needs), and `DELETE` of a marker by version ID to undelete.
+- [ ] V9.5 OpenAPI descriptions and parameters for every change; the command interface (`/command`) gains nothing.
+
+Acceptance criteria: every S3 versioning capability is available over REST and documented in OpenAPI.
+
+Log:
+
+### V10. WebSockets and MCP
+
+Status: Not started · Depends on: V0
+
+- [ ] V10.1 WebSocket operations: `ContainerVersioningRead`, `ContainerVersioningUpdate`, `ContainerRetentionRead`,
+      `ContainerRetentionUpdate`, `ObjectVersionList`, `ObjectVersionRestore`; `VersionId` on object read, metadata,
+      and delete operations.
+- [ ] V10.2 MCP tools: `pepperx_container_set_versioning`, `pepperx_container_set_retention`, `pepperx_object_versions`,
+      `pepperx_object_restore_version`; `versionId` on `pepperx_object_read`, `pepperx_object_read_metadata`,
+      `pepperx_object_delete`.
+
+Acceptance criteria: an MCP client can list a key's versions and restore one.
+
+Log:
+
+### V11. RESP
+
+Status: Not started · Depends on: V3
+
+- [ ] V11.1 Reads (`GET`, `MGET`, `EXISTS`, `TYPE`, `SCAN`, `KEYS`, `DBSIZE`, `RANDOMKEY`) see only current objects.
+- [ ] V11.2 Writes and deletes follow the model (V3 covers deletes); `COPY` creates a new version at the destination;
+      `RENAME` creates a version at the destination and a marker at the source.
+- [ ] V11.3 No RESP command addresses a specific version; `docs/RESP_API.md` points to REST, S3, WebSockets, and MCP.
+
+Acceptance criteria: a Redis client sees a versioned container exactly as an unversioned one, while every overwrite
+and delete it makes is recoverable over S3 and REST.
+
+Log:
+
+### V12. Analytics, telemetry, Grafana
+
+Status: Not started · Depends on: V6, V9
+
+- [ ] V12.1 Analytics operations: `GetBucketVersioning`, `PutBucketVersioning`, `ListObjectVersions`,
+      `GetBucketLifecycle`, `PutBucketLifecycle`, `DeleteBucketLifecycle`, and the REST, WebSocket, and MCP equivalents.
+- [ ] V12.2 Gauges per container (bounded by the existing per-container analytics): noncurrent versions, noncurrent
+      bytes, delete markers. Counters: versions created, markers created, versions permanently deleted, versions removed
+      by retention.
+- [ ] V12.3 Grafana `pepperx-s3.json` and the overview dashboard: a versioning row.
+- [ ] V12.4 `sdk/fixtures/analytics/catalog.json` updated.
+
+Log:
+
+### V13. Warden: data plane and RBAC
+
+Status: Not started · Depends on: V6, V9 · Decision: D3
+
+- [ ] V13.1 `ResourceTypeEnum.ObjectVersion`; permission catalog, seeded roles (administrator roles get
+      `ObjectVersion:Delete`), migrations in all four providers, effective-permission evaluation.
+- [ ] V13.2 Scope map: S3 (`DeleteObject`/`DeleteObjects` entries with a version ID: `ObjectVersion:Delete`;
+      `ListObjectVersions`, versioned reads: `Object:Read`; versioning and lifecycle configuration: `Container:Read` to
+      read and `Container:Update` to write), REST, WebSockets, MCP, the same mapping. A `DeleteObjects` body is
+      inspected: any entry with a version ID requires `ObjectVersion:Delete`.
+- [ ] V13.3 Response rewriting for `ListVersionsResult` and lifecycle XML (bucket names), and REST version listings.
+- [ ] V13.4 Audit records name the version ID for permanent deletes.
+- [ ] V13.5 Warden management API and OpenAPI document the new resource type; the breach suite gains cross-tenant
+      version reads and deletes.
+
+Acceptance criteria: a tenant user without `ObjectVersion:Delete` can overwrite and delete (leaving markers) but
+cannot permanently remove a version.
+
+Log:
+
+## Phase 3: Product surfaces
+
+### V14. Node dashboard
+
+Status: Not started · Depends on: V9
+
+- [ ] V14.1 Containers view: versioning state with Enable and Suspend actions (with a confirmation that it cannot be
+      returned to unversioned), retention settings form, noncurrent counters.
+- [ ] V14.2 Objects view: "Show versions" toggle; per-object version history drawer (version ID, date, size, ETag, marker,
+      latest) with download, restore as current, and permanent delete (confirmation); deleted keys (latest is a marker)
+      shown with an Undelete action when versions are shown.
+- [ ] V14.3 Capacity view: noncurrent bytes and counts; Backups dialog: "Include all versions".
+- [ ] V14.4 i18n in all six languages, tests, `dashboard/qa`.
+
+Log:
+
+### V15. Warden dashboard
+
+Status: Not started · Depends on: V13, V14
+
+- [ ] V15.1 The same container and object features in `dashboard/warden/src` (through Warden's REST surface), hidden or
+      disabled when the signed-in user lacks the permission.
+- [ ] V15.2 Roles and permissions pages list `ObjectVersion` and its operations; audit filters include version deletes.
+- [ ] V15.3 i18n in all six languages, `PARITY.md`, `ROUTES.md`, tests.
+
+Log:
+
+### V16. SDKs
+
+Status: Not started · Depends on: V9, V10, V13
+
+- [ ] V16.1 C#, JS, Python: container versioning and retention methods, version listing with paging helpers, `versionId`
+      on read, metadata, and delete, restore, models (`VersionId`, `IsLatest`, `IsDeleteMarker`), delete results.
+- [ ] V16.2 WebSocket and MCP clients: the V10 operations.
+- [ ] V16.3 Warden management clients: `ObjectVersion` resource type.
+- [ ] V16.4 READMEs and an example per SDK (enable versioning, overwrite, list versions, restore); tests against a live
+      server.
+
+Log:
+
+### V17. Tests: suites and client scripts
+
+Status: Not started · Depends on: all behavior items
+
+- [ ] V17.1 `src/Test.Shared/Suites/VersioningSuite.cs` (engine, Durable and Memory): the model end to end, promotion,
+      suspended `null` versions, counters, retention, expiry, every delete path, concurrency.
+- [ ] V17.2 `S3VersioningSuite.cs` with AWSSDK.S3; `ExternalClientSuite.S3.cs` additions; REST, WebSocket, MCP, RESP
+      cases; `Warden/WardenS3EndToEndSuite.cs` and the RBAC suite.
+- [ ] V17.3 `tests/AwsCliTest.sh`/`.bat` (`put-bucket-versioning`, `list-object-versions`, `get-object --version-id`,
+      delete marker undelete, lifecycle round trip) and `tests/MinioClientTest.sh`/`.bat` (`mc version enable`,
+      `mc ls --versions`, `mc undo`), both in node and Warden mode.
+- [ ] V17.4 All suites registered so `Test.Automated`, `Test.Xunit`, and `Test.Nunit` run them; CI green.
+
+Log:
+
+### V18. Postman
+
+Status: Not started · Depends on: V6, V9, V13
+
+- [ ] V18.1 `postman/PepperX.postman_collection.json`: a REST "Versioning" folder and an S3 "Versioning" folder
+      (enable, put twice, list versions, get by version, delete, undelete, permanent delete, lifecycle put/get/delete),
+      with test scripts and captured variables (`versionId1`, `versionId2`, `deleteMarkerVersionId`); the S3 folder
+      description corrected (signatures are verified when `S3.AllowAnonymous` is false; versioning supported).
+- [ ] V18.2 `postman/PepperX.Warden.postman_collection.json`: the `ObjectVersion` permission in roles and permissions
+      requests.
+- [ ] V18.3 Newman green against fresh stacks.
+
+Log:
+
+### V19. Documentation
+
+Status: Not started · Depends on: all behavior items
+
+- [ ] V19.1 New `docs/VERSIONING.md`: concepts, states, the model, every protocol, retention, capacity, backups, Memory
+      mode, Warden permissions, examples on each protocol.
+- [ ] V19.2 `docs/S3_API.md` (supported operations, versioning section, lifecycle subset, errors, What is not
+      implemented, Through Warden), `REST_API.md`, `WEBSOCKETS_API.md`, `MCP_API.md`, `RESP_API.md`, `DATA_TYPES.md`
+      (D1), `BACKUPS.md`, `MEMORY_MODE.md`, `OPERATIONS.md`, `ANALYTICS.md`, `WARDEN.md`, `WARDEN_REST_API.md`,
+      `docs/README.md` index, `sdk/README.md`.
+- [ ] V19.3 `S3_IMPROVEMENTS_PLAN.md`: S16's versioning tasks point here; versioning leaves its Deferred table.
+- [ ] V19.4 Human-voice review; every example run as written.
+
+Log:
+
+### V20. README, Docker Hub pages, CHANGELOG
+
+Status: Not started · Depends on: V19
+
+- [ ] V20.1 `README.md`: capabilities table (object versioning), the "Not a full S3" bullet, the S3 row of the protocol
+      table, version strings.
+- [ ] V20.2 `DOCKERHUB_README.md` and `docs/DOCKERHUB_README.md`.
+- [ ] V20.3 `CHANGELOG.md`: a versioning entry under "PepperX server" and "PepperX.Warden" in `Added`, then the
+      `## [Unreleased]` section becomes `## [0.3.0] - <date>` with a fresh empty `## [Unreleased]` above it.
+
+Log:
+
+### V21. Version 0.3.0
+
+Status: Not started · Depends on: V20 · Decision: D9
+
+- [ ] V21.1 `src/Directory.Build.props`, both dashboards' `package.json` (and lock files), the SDKs (`.csproj`,
+      `package.json`, `pyproject.toml`, version constants), the compose files' default image tags
+      (`docker/compose*.yaml`), docs and READMEs that name `0.2.0` as the current version, OpenAPI info versions.
+- [ ] V21.2 A search for `0.2.0` afterwards finds only historical references (CHANGELOG, "since 0.2.0" prose).
+
+Log:
+
+### V22. Build, publish, and update the local stack
+
+Status: Not started · Depends on: V21
+
+- [ ] V22.1 Full test pass (`Test.Automated` in Durable and Memory mode, dashboards' tests, SDK tests).
+- [ ] V22.2 Merge `feature/versioning` into `main`, push `main`.
+- [ ] V22.3 `./build-all.sh v0.3.0` (server, dashboard, Warden, Warden dashboard images to Docker Hub with `v0.3.0` and
+      `latest`).
+- [ ] V22.4 Update the local Warden stack to `v0.3.0` (`docker/update.sh --warden`, or a local rebuild for images run as
+      `local`), confirm health, and run the AWS CLI versioning script against it.
+
+Acceptance criteria: `main` carries 0.3.0, the images are published, and the local stack runs them with versioning
+working end to end.
+
+Log:

@@ -79,6 +79,22 @@ namespace PepperX.Core
 
         #endregion
 
+        #region Versioning
+
+        /// <summary>
+        /// The reserved version ID of a <c>null</c> version: every object written while its container was unversioned
+        /// or suspended, as Amazon S3 names it. A generated version ID (<see cref="Helpers.VersionIdGenerator"/>) is
+        /// never equal to it.
+        /// </summary>
+        public const string NullVersionId = "null";
+
+        /// <summary>
+        /// Length of a generated version ID (<see cref="Helpers.VersionIdGenerator"/>).
+        /// </summary>
+        public const int VersionIdLength = 32;
+
+        #endregion
+
         #region Content-Types
 
         /// <summary>

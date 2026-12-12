@@ -6,6 +6,7 @@ namespace PepperX.Core.Database.Memory.Implementations
     using System.Threading.Tasks;
     using PepperX.Core.Database.Interfaces;
     using PepperX.Core.Enumeration;
+    using PepperX.Core.Enums;
     using PepperX.Core.Memory;
     using PepperX.Core.Models;
     using PepperX.Core.Responses;
@@ -212,6 +213,61 @@ namespace PepperX.Core.Database.Memory.Implementations
             if (settings == null) throw new ArgumentNullException(nameof(settings));
             ContainerCacheSettings copy = settings.Clone();
             return Task.FromResult(_Store.UpdateContainer(id, c => c.Cache = copy)?.ToContainer());
+        }
+
+        /// <summary>
+        /// Set a container's object versioning state. The caller enforces the state machine.
+        /// </summary>
+        /// <param name="id">Container identifier.</param>
+        /// <param name="state">New versioning state.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>The updated container, or null if not found.</returns>
+        public Task<Container?> UpdateVersioningAsync(string id, ContainerVersioningStateEnum state, CancellationToken token = default)
+        {
+            if (String.IsNullOrEmpty(id)) throw new ArgumentNullException(nameof(id));
+            return Task.FromResult(_Store.UpdateContainer(id, c => c.VersioningState = state)?.ToContainer());
+        }
+
+        /// <summary>
+        /// Replace a container's version retention settings.
+        /// </summary>
+        /// <param name="id">Container identifier.</param>
+        /// <param name="settings">New retention settings.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>The updated container, or null if not found.</returns>
+        /// <exception cref="ArgumentNullException"><paramref name="settings"/> is null.</exception>
+        public Task<Container?> UpdateRetentionAsync(string id, ContainerRetentionSettings settings, CancellationToken token = default)
+        {
+            if (String.IsNullOrEmpty(id)) throw new ArgumentNullException(nameof(id));
+            if (settings == null) throw new ArgumentNullException(nameof(settings));
+            ContainerRetentionSettings copy = settings.Clone();
+            return Task.FromResult(_Store.UpdateContainer(id, c =>
+            {
+                c.NoncurrentVersionExpirationDays = copy.NoncurrentVersionExpirationDays;
+                c.NewerNoncurrentVersions = copy.NewerNoncurrentVersions;
+                c.ExpiredObjectDeleteMarkerCleanup = copy.ExpiredObjectDeleteMarkerCleanup;
+            })?.ToContainer());
+        }
+
+        /// <summary>
+        /// Atomically adjust a container's versioning counters; a counter never goes below zero.
+        /// </summary>
+        /// <param name="id">Container identifier.</param>
+        /// <param name="noncurrentVersionDelta">Change to the noncurrent version count.</param>
+        /// <param name="noncurrentBytesDelta">Change to the noncurrent byte total.</param>
+        /// <param name="deleteMarkerDelta">Change to the delete marker count.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>Task.</returns>
+        public Task AdjustVersionCountersAsync(string id, long noncurrentVersionDelta, long noncurrentBytesDelta, long deleteMarkerDelta, CancellationToken token = default)
+        {
+            if (String.IsNullOrEmpty(id)) throw new ArgumentNullException(nameof(id));
+            _Store.UpdateContainer(id, c =>
+            {
+                c.NoncurrentVersionCount = Math.Max(0, c.NoncurrentVersionCount + noncurrentVersionDelta);
+                c.NoncurrentBytes = Math.Max(0, c.NoncurrentBytes + noncurrentBytesDelta);
+                c.DeleteMarkerCount = Math.Max(0, c.DeleteMarkerCount + deleteMarkerDelta);
+            });
+            return Task.CompletedTask;
         }
 
         /// <summary>

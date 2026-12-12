@@ -2,6 +2,7 @@ namespace PepperX.Core.Responses
 {
     using System;
     using System.Collections.Generic;
+    using PepperX.Core.Enums;
     using PepperX.Core.Models;
 
     /// <summary>
@@ -75,6 +76,41 @@ namespace PepperX.Core.Responses
         public long? DefaultTtlSeconds { get; set; } = null;
 
         /// <summary>
+        /// Object versioning state.
+        /// </summary>
+        public ContainerVersioningStateEnum VersioningState { get; set; } = ContainerVersioningStateEnum.Unversioned;
+
+        /// <summary>
+        /// Days after a version becomes noncurrent before retention deletes it, or null.
+        /// </summary>
+        public int? NoncurrentVersionExpirationDays { get; set; } = null;
+
+        /// <summary>
+        /// Newest noncurrent versions of each key retention keeps regardless of age, or null.
+        /// </summary>
+        public int? NewerNoncurrentVersions { get; set; } = null;
+
+        /// <summary>
+        /// Whether retention removes delete markers that are the only remaining version of their key.
+        /// </summary>
+        public bool ExpiredObjectDeleteMarkerCleanup { get; set; } = false;
+
+        /// <summary>
+        /// Number of noncurrent versions held in the container.
+        /// </summary>
+        public long NoncurrentVersionCount { get; set; } = 0;
+
+        /// <summary>
+        /// Total bytes of the noncurrent versions held in the container.
+        /// </summary>
+        public long NoncurrentBytes { get; set; } = 0;
+
+        /// <summary>
+        /// Number of delete markers held in the container.
+        /// </summary>
+        public long DeleteMarkerCount { get; set; } = 0;
+
+        /// <summary>
         /// Per-container cache configuration. Never null.
         /// </summary>
         public ContainerCacheSettings Cache
@@ -129,6 +165,13 @@ namespace PepperX.Core.Responses
                 RespDatabaseIndex = container.RespDatabaseIndex,
                 MultipartUploadExpiryDays = container.MultipartUploadExpiryDays,
                 DefaultTtlSeconds = container.DefaultTtlSeconds,
+                VersioningState = container.VersioningState,
+                NoncurrentVersionExpirationDays = container.NoncurrentVersionExpirationDays,
+                NewerNoncurrentVersions = container.NewerNoncurrentVersions,
+                ExpiredObjectDeleteMarkerCleanup = container.ExpiredObjectDeleteMarkerCleanup,
+                NoncurrentVersionCount = container.NoncurrentVersionCount,
+                NoncurrentBytes = container.NoncurrentBytes,
+                DeleteMarkerCount = container.DeleteMarkerCount,
                 Cache = container.Cache.Clone()
             };
         }

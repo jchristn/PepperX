@@ -296,6 +296,65 @@ namespace PepperX.Core.Models
         public string? FileExtentId { get; set; } = null;
 
         /// <summary>
+        /// The version ID of this version of the key (D6): a 32-character generated ID
+        /// (<see cref="Helpers.VersionIdGenerator"/>) for a version written while its container was
+        /// <see cref="ContainerVersioningStateEnum.Enabled"/>, or the literal <see cref="Constants.NullVersionId"/>
+        /// (<c>"null"</c>, the default) for a version written while it was unversioned or suspended. Distinct from
+        /// <see cref="Version"/>, the key's change counter. Never null or empty; a null or empty assignment is coerced
+        /// to <c>"null"</c>.
+        /// </summary>
+        public string VersionId
+        {
+            get
+            {
+                return _VersionId;
+            }
+            set
+            {
+                _VersionId = String.IsNullOrEmpty(value) ? Constants.NullVersionId : value;
+            }
+        }
+
+        /// <summary>
+        /// True when this row is a delete marker (<see cref="ExtentStateEnum.DeleteMarker"/>): no file, zero size.
+        /// Default false.
+        /// </summary>
+        public bool IsDeleteMarker { get; set; } = false;
+
+        /// <summary>
+        /// Listing only: true when this row is the newest version of its key (by <see cref="VersionSequence"/>), as
+        /// <c>ListObjectVersions</c> reports it. Not persisted; set by version enumeration and version reads. Default
+        /// false.
+        /// </summary>
+        public bool IsLatest { get; set; } = false;
+
+        /// <summary>
+        /// Total order of the versions of a key: a cluster-wide increasing sequence assigned when the row is committed
+        /// (Durable mode: <c>extents.version_seq</c>). Newer versions have larger values. Zero before the row is
+        /// committed. Zero or greater.
+        /// </summary>
+        /// <exception cref="ArgumentOutOfRangeException">The value is negative.</exception>
+        public long VersionSequence
+        {
+            get
+            {
+                return _VersionSequence;
+            }
+            set
+            {
+                if (value < 0) throw new ArgumentOutOfRangeException(nameof(VersionSequence));
+                _VersionSequence = value;
+            }
+        }
+
+        /// <summary>
+        /// UTC time the version became noncurrent (<see cref="ExtentStateEnum.Noncurrent"/>), from which noncurrent
+        /// version retention measures its age. Null for a current version, a delete marker, and every row of an
+        /// unversioned container.
+        /// </summary>
+        public DateTime? NoncurrentSinceUtc { get; set; } = null;
+
+        /// <summary>
         /// UTC creation timestamp.
         /// </summary>
         public DateTime CreatedUtc { get; set; } = DateTime.UtcNow;
@@ -318,6 +377,8 @@ namespace PepperX.Core.Models
         private long _MemberBytes = 0;
         private string _Sha256 = String.Empty;
         private string _StorageLocation = String.Empty;
+        private string _VersionId = Constants.NullVersionId;
+        private long _VersionSequence = 0;
         // Created on first use: most keys of a Memory-mode store never have labels or tags.
         private List<string>? _Labels = null;
         private Dictionary<string, string>? _Tags = null;

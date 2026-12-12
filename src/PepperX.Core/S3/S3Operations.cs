@@ -20,7 +20,7 @@ namespace PepperX.Core.S3
         /// The <c>versionId</c> value that names the current object of a bucket without versioning, as Amazon S3 accepts
         /// it there. PepperX keeps no versions, so it is the only version ID a request may name.
         /// </summary>
-        public const string NullVersionId = "null";
+        public const string NullVersionId = Constants.NullVersionId;
 
         /// <summary>
         /// Every query parameter that selects an S3 operation, from the Amazon S3 API reference: the subresources

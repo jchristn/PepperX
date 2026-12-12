@@ -23,13 +23,14 @@ namespace PepperX.Core.Database.Postgresql.Queries
         /// Insert a row, making it live only when its container exists. The container row is share-locked until
         /// the transaction ends, so a container delete waits for this insert and its sweep then finds the row.
         /// Rows in a bookkeeping state (re-registered retained extents) skip the check. Parameters as in
-        /// <c>InsertExtentAsync</c>; affects 0 rows when the container is missing.
+        /// <c>InsertExtentAsync</c>; returns no row when the container is missing, otherwise the row's assigned
+        /// <c>version_seq</c> (migration v8).
         /// </summary>
         internal const string InsertExtent =
             "INSERT INTO extents (id, container_id, object_key, state, size_bytes, sha256, md5, etag, content_type, storage_driver, storage_location, has_metadata_object, created_utc, last_update_utc, expires_utc, " +
-            "value_type, version, member_count, member_bytes, snapshot_utc, encoding_hint, source_extent_id, file_extent_id) " +
-            "SELECT @id, @cid, @key, @state, @size, @sha, @md5, @etag, @ct, @driver, @loc, @hasobj, @cu, @lu, @exp, @vt, @ver, @mc, @mb, @snap, @hint, @src, @file " +
-            "WHERE @state::text <> 'Active' OR EXISTS (SELECT 1 FROM containers WHERE id = @cid FOR KEY SHARE);";
+            "value_type, version, member_count, member_bytes, snapshot_utc, encoding_hint, source_extent_id, file_extent_id, version_id, is_delete_marker, noncurrent_since_utc) " +
+            "SELECT @id, @cid, @key, @state, @size, @sha, @md5, @etag, @ct, @driver, @loc, @hasobj, @cu, @lu, @exp, @vt, @ver, @mc, @mb, @snap, @hint, @src, @file, @vid, @dm, @ncs " +
+            "WHERE @state::text <> 'Active' OR EXISTS (SELECT 1 FROM containers WHERE id = @cid FOR KEY SHARE) RETURNING version_seq;";
 
         /// <summary>
         /// Write an intent row before an extent file is written. Parameters <c>@id</c>, <c>@cid</c>, <c>@key</c>,

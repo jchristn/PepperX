@@ -23,6 +23,11 @@ namespace Test.Shared.Suites
         private const string SuiteId = "DurableSchema";
 
         /// <summary>
+        /// The newest migration version (migration 8, object versioning, follows migration 7).
+        /// </summary>
+        private static readonly int LatestVersion = LatestMigrationVersion();
+
+        /// <summary>
         /// Build the suite.
         /// </summary>
         /// <returns>Suite descriptor.</returns>
@@ -37,7 +42,7 @@ namespace Test.Shared.Suites
                     {
                         await WithFreshAsync(async (dbName, conn) =>
                         {
-                            Check.Equal(7, Convert.ToInt32(await Scalar(conn, "SELECT max(version) FROM schema_migrations;", ct)), "schema at v7");
+                            Check.Equal(LatestVersion, Convert.ToInt32(await Scalar(conn, "SELECT max(version) FROM schema_migrations;", ct)), "schema at the latest version");
                             Check.Equal("Native data types", (string)(await Scalar(conn, "SELECT description FROM schema_migrations WHERE version = 7;", ct))!, "v7 description");
                             foreach (string table in AllNewTables())
                             {
@@ -64,7 +69,7 @@ namespace Test.Shared.Suites
 
                             await using (NpgsqlConnection conn = await OpenAsync(dbName, ct))
                             {
-                                Check.Equal(7, Convert.ToInt32(await Scalar(conn, "SELECT max(version) FROM schema_migrations;", ct)), "fixture now at v7");
+                                Check.Equal(LatestVersion, Convert.ToInt32(await Scalar(conn, "SELECT max(version) FROM schema_migrations;", ct)), "fixture now at the latest version");
                                 foreach (string table in AllNewTables()) Check.True(await TableExistsAsync(conn, table, ct), table + " exists on the fixture");
                                 Check.Equal(0L, (long)(await Scalar(conn, "SELECT count(*) FROM extents WHERE value_type <> 0 OR version <> 0 OR member_count <> 0 OR member_bytes <> 0 OR snapshot_utc IS NOT NULL OR encoding_hint IS NOT NULL;", ct))!, "existing rows take the defaults");
                             }
@@ -81,14 +86,14 @@ namespace Test.Shared.Suites
                         {
                             DateTime applied = (DateTime)(await Scalar(conn, "SELECT applied_utc FROM schema_migrations WHERE version = 7;", ct))!;
                             await using (IMetadataDatabaseDriver again = await MetadataDatabaseDriverFactory.CreateAndInitializeAsync(TestEnvironment.SettingsFor(dbName), null, ct)) { }
-                            Check.Equal(7L, (long)(await Scalar(conn, "SELECT count(*) FROM schema_migrations;", ct))!, "no migration recorded twice");
+                            Check.Equal((long)LatestVersion, (long)(await Scalar(conn, "SELECT count(*) FROM schema_migrations;", ct))!, "no migration recorded twice");
                             DateTime after = (DateTime)(await Scalar(conn, "SELECT applied_utc FROM schema_migrations WHERE version = 7;", ct))!;
                             Check.Equal(applied, after, "v7 not re-applied");
 
                             // The statements themselves are idempotent too: replaying them changes nothing.
                             foreach (SchemaMigration m in PepperX.Core.Database.Postgresql.PostgresqlMigrations.All())
                             {
-                                if (m.Version != 7) continue;
+                                if (m.Version < 7) continue;
                                 foreach (string statement in m.Statements) await Exec(conn, statement, ct);
                             }
                         }, ct);
@@ -102,6 +107,22 @@ namespace Test.Shared.Suites
                                 "value_type:smallint:NO:0", "version:bigint:NO:0", "member_count:bigint:NO:0", "member_bytes:bigint:NO:0",
                                 "snapshot_utc:timestamp with time zone:YES:", "encoding_hint:character varying:YES:");
                             Check.True(await IndexExistsAsync(conn, "ix_extents_snapshot_stale", ct), "stale-snapshot partial index");
+                        }, ct);
+                    }),
+
+                    Case("T-DMG-16", "Migration 8 adds the object versioning columns, sequence, and index", async ct =>
+                    {
+                        await WithFreshAsync(async (dbName, conn) =>
+                        {
+                            Check.Equal("Object versioning", (string)(await Scalar(conn, "SELECT description FROM schema_migrations WHERE version = 8;", ct))!, "v8 description");
+                            await AssertColumnsAsync(conn, "containers", ct,
+                                "versioning_state:character varying:NO:'Unversioned'", "noncurrent_version_expiration_days:integer:YES:",
+                                "newer_noncurrent_versions:integer:YES:", "expired_object_delete_marker_cleanup:boolean:NO:false",
+                                "noncurrent_version_count:bigint:NO:0", "noncurrent_bytes:bigint:NO:0", "delete_marker_count:bigint:NO:0");
+                            await AssertColumnsAsync(conn, "extents", ct,
+                                "version_id:character varying:NO:'null'", "version_seq:bigint:NO:nextval('extents_version_seq'",
+                                "is_delete_marker:boolean:NO:false", "noncurrent_since_utc:timestamp with time zone:YES:");
+                            Check.True(await IndexExistsAsync(conn, "ix_extents_versions", ct), "version lookup index");
                         }, ct);
                     }),
 
@@ -328,6 +349,16 @@ namespace Test.Shared.Suites
         }
 
         #region Private-Methods
+
+        private static int LatestMigrationVersion()
+        {
+            int latest = 0;
+            foreach (SchemaMigration m in PepperX.Core.Database.Postgresql.PostgresqlMigrations.All())
+            {
+                if (m.Version > latest) latest = m.Version;
+            }
+            return latest;
+        }
 
         private static TestCaseDescriptor Case(string caseId, string displayName, Func<CancellationToken, Task> body)
         {

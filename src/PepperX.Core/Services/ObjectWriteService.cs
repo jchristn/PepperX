@@ -637,7 +637,10 @@ namespace PepperX.Core.Services
                 Version = extent.Version,
                 MemberCount = extent.MemberCount,
                 MemberBytes = extent.MemberBytes,
-                EncodingHint = PepperX.Core.Helpers.ValueEncodingHints.Public(extent.EncodingHint)
+                EncodingHint = PepperX.Core.Helpers.ValueEncodingHints.Public(extent.EncodingHint),
+                VersionId = extent.VersionId,
+                IsLatest = true,
+                VersionSequence = extent.VersionSequence
             };
 
             try
@@ -862,7 +865,8 @@ namespace PepperX.Core.Services
                 Replaced = replaced,
                 ExpiresUtc = extent.ExpiresUtc,
                 ValueType = extent.ValueType,
-                Version = extent.Version
+                Version = extent.Version,
+                VersionId = extent.VersionId
             };
         }
 

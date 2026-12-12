@@ -80,6 +80,24 @@ namespace PepperX.Core.Settings
         }
 
         /// <summary>
+        /// Seconds between passes of the version retention sweep (D4, S3_VERSIONING_PLAN.md V4), which permanently
+        /// deletes noncurrent versions and lone delete markers that a container's retention settings expire. Clamped
+        /// to the range 10 to 86,400. Default 300. Environment override
+        /// <c>PEPPERX_VERSION_RETENTION_SWEEP_INTERVAL_SECONDS</c>.
+        /// </summary>
+        public int VersionRetentionSweepIntervalSeconds
+        {
+            get
+            {
+                return _VersionRetentionSweepIntervalSeconds;
+            }
+            set
+            {
+                _VersionRetentionSweepIntervalSeconds = Math.Clamp(value, 10, 86400);
+            }
+        }
+
+        /// <summary>
         /// Largest JSON value envelope accepted on a write over REST, S3, WebSockets, or MCP, in bytes.
         /// Clamped to the range 1 KiB to 1 GiB. Default 64 MiB.
         /// </summary>
@@ -268,6 +286,7 @@ namespace PepperX.Core.Settings
         private MemoryStorageSettings _Memory = new MemoryStorageSettings();
         private int _StructuredSnapshotDelaySeconds = 5;
         private int _PendingExtentTimeoutSeconds = 3600;
+        private int _VersionRetentionSweepIntervalSeconds = 300;
         private long _MaxStructuredWriteBytes = 67108864L;
         private int _MaxRenderMembers = 100000;
         private long _MaxJsonDocumentBytes = 67108864L;

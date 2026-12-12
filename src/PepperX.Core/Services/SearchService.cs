@@ -143,7 +143,10 @@ namespace PepperX.Core.Services
                     MemberCount = extent.MemberCount,
                     MemberBytes = extent.MemberBytes,
                     EncodingHint = PepperX.Core.Helpers.ValueEncodingHints.Public(extent.EncodingHint),
-                    ExpiresUtc = extent.ExpiresUtc
+                    ExpiresUtc = extent.ExpiresUtc,
+                    VersionId = extent.VersionId,
+                    IsLatest = true,
+                    VersionSequence = extent.VersionSequence
                 });
             }
 

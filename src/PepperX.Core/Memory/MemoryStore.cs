@@ -1436,6 +1436,13 @@ namespace PepperX.Core.Memory
                 MultipartUploadExpiryDays = source.MultipartUploadExpiryDays,
                 DefaultTtlSeconds = source.DefaultTtlSeconds,
                 Cache = source.Cache.Clone(),
+                VersioningState = source.VersioningState,
+                NoncurrentVersionExpirationDays = source.NoncurrentVersionExpirationDays,
+                NewerNoncurrentVersions = source.NewerNoncurrentVersions,
+                ExpiredObjectDeleteMarkerCleanup = source.ExpiredObjectDeleteMarkerCleanup,
+                NoncurrentVersionCount = source.NoncurrentVersionCount,
+                NoncurrentBytes = source.NoncurrentBytes,
+                DeleteMarkerCount = source.DeleteMarkerCount,
                 CreatedUtc = source.CreatedUtc,
                 LastUpdateUtc = source.LastUpdateUtc
             };
@@ -1452,6 +1459,10 @@ namespace PepperX.Core.Memory
                 RespDatabaseIndex = source.RespDatabaseIndex,
                 MultipartUploadExpiryDays = source.MultipartUploadExpiryDays,
                 DefaultTtlSeconds = source.DefaultTtlSeconds,
+                VersioningState = source.VersioningState,
+                NoncurrentVersionExpirationDays = source.NoncurrentVersionExpirationDays,
+                NewerNoncurrentVersions = source.NewerNoncurrentVersions,
+                ExpiredObjectDeleteMarkerCleanup = source.ExpiredObjectDeleteMarkerCleanup,
                 Cache = source.Cache.Clone()
             };
         }
