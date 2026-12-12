@@ -41,7 +41,7 @@ function renderNode(element, client = nodeClient()) {
     notify: vi.fn(),
     mode: 'Memory',
     endpoint: 'http://127.0.0.1:19100',
-    serverInfo: { Name: 'PepperX', Version: '0.2.0', Mode: 'Memory' },
+    serverInfo: { Name: 'PepperX', Version: '0.3.0', Mode: 'Memory' },
     warden: true,
     theme: 'light',
     setTheme: vi.fn(),
@@ -71,7 +71,7 @@ describe('node pages', () => {
 
   it("show the node's listeners on Clients with the note about Warden's ports", async () => {
     const client = renderNode(<WardenClientsView />);
-    expect(screen.getByText(i18n.t('warden.nodePages.answeredBy', { name: 'PepperX', version: '0.2.0', mode: 'Memory', url: 'http://127.0.0.1:19100' }))).toBeInTheDocument();
+    expect(screen.getByText(i18n.t('warden.nodePages.answeredBy', { name: 'PepperX', version: '0.3.0', mode: 'Memory', url: 'http://127.0.0.1:19100' }))).toBeInTheDocument();
     expect(screen.getByText(i18n.t('warden.nodePages.clientsNote'), { exact: false })).toBeInTheDocument();
     expect(await screen.findByText('redis://127.0.0.1:18105')).toBeInTheDocument();
     expect(client.serverSettings).toHaveBeenCalled();

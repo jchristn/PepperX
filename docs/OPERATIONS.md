@@ -279,9 +279,9 @@ image upgrade with no failed requests, run the nodes under an orchestrator that 
 time and waits for health (Docker Swarm's `update_config`, a Kubernetes Deployment), behind the same
 Switchboard configuration.
 
-**A release that changes the schema or the extent format** (for example 0.1.x to 0.2.0) needs every
-node stopped first. Never run two versions against the same database at once: an older node does not
-know the newer data, and would serve it incorrectly.
+**A release that changes the schema or the extent format** (for example 0.1.x to 0.2.0, or 0.2.0 to
+0.3.0) needs every node stopped first. Never run two versions against the same database at once: an
+older node does not know the newer data, and would serve it incorrectly.
 
 1. Copy both volumes ([Backups](#backups)). There is no supported downgrade: once a migration has run,
    the way back is to restore this copy.

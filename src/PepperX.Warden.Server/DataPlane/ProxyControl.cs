@@ -164,7 +164,7 @@ namespace PepperX.Warden.Server.DataPlane
         /// 64-character lease name.
         /// </summary>
         /// <param name="holderId">Holder ID.</param>
-        /// <param name="version">Version, such as <c>0.2.0</c>.</param>
+        /// <param name="version">Version, such as <c>0.3.0</c>.</param>
         /// <returns>The lease name.</returns>
         public static string VersionLeaseName(string holderId, string version)
         {

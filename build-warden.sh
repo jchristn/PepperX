@@ -3,7 +3,7 @@ set -euo pipefail
 
 if [ $# -lt 1 ] || [ -z "$1" ]; then
     echo "Usage: build-warden.sh [version-tag]"
-    echo "Example: build-warden.sh v0.2.0"
+    echo "Example: build-warden.sh v0.3.0"
     exit 1
 fi
 

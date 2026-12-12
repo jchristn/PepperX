@@ -93,7 +93,7 @@ describe('Capacity, by role', () => {
   function node() {
     return vi.fn(async (url) => {
       const { pathname } = new URL(url);
-      if (pathname === '/') return reply(200, { Name: 'PepperX', Version: '0.2.0', Mode: 'Durable' });
+      if (pathname === '/') return reply(200, { Name: 'PepperX', Version: '0.3.0', Mode: 'Durable' });
       if (pathname === '/v1.0/admin/stats') return reply(200, { Mode: 'Durable', TotalBytes: 2048, Containers: [{ Id: 'c1', Name: 'wx-abc', TotalBytes: 2048, ObjectCount: 3 }], Nodes: [] });
       if (pathname === '/v1.0/containers/enumerate') return reply(200, { Objects: [{ Name: 'media' }], TotalRecords: 1, EndOfResults: true });
       if (pathname.endsWith('/objects/enumerate')) return reply(200, { Objects: [], TotalRecords: 4, EndOfResults: true });

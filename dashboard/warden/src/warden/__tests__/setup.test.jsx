@@ -30,7 +30,7 @@ function mockServer(calls) {
     const body = init.body ? JSON.parse(init.body) : null;
     calls.push({ origin, method, pathname, body, headers: init.headers || {} });
     if (pathname === '/config.json') return reply(404);
-    if (pathname === '/v1.0/api/health') return reply(200, { status: 'Healthy', product: 'Warden', version: '0.2.0', uptimeMs: 1 });
+    if (pathname === '/v1.0/api/health') return reply(200, { status: 'Healthy', product: 'Warden', version: '0.3.0', uptimeMs: 1 });
     if (pathname === '/v1.0/whoami') return reply(200, ADMIN);
     if (pathname === '/v1.0/tenants' && method === 'GET') return reply(200, { objects: [], totalRecords: 0 });
     if (pathname === '/v1.0/tenants' && method === 'PUT') return reply(201, { id: 'ten_new', name: body.name, active: true });

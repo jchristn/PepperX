@@ -35,7 +35,7 @@ name: ${PEPPERX_MEMORY_PROJECT_NAME:-pepperx-memory}
 
 services:
   node:
-    image: ${PEPPERX_SERVER_IMAGE:-jchristn77/pepperx-server}:${PEPPERX_MEMORY_VERSION:-${PEPPERX_VERSION:-v0.2.0}}
+    image: ${PEPPERX_SERVER_IMAGE:-jchristn77/pepperx-server}:${PEPPERX_MEMORY_VERSION:-${PEPPERX_VERSION:-v0.3.0}}
     container_name: ${PEPPERX_MEMORY_PROJECT_NAME:-pepperx-memory}-node
     restart: unless-stopped
     # The container's memory limit. The node's own limit, Storage.Memory.MaxMemoryBytes, defaults to 0,
@@ -79,7 +79,7 @@ services:
       - pepperx
 
   dashboard:
-    image: ${PEPPERX_DASHBOARD_IMAGE:-jchristn77/pepperx-dashboard}:${PEPPERX_MEMORY_VERSION:-${PEPPERX_VERSION:-v0.2.0}}
+    image: ${PEPPERX_DASHBOARD_IMAGE:-jchristn77/pepperx-dashboard}:${PEPPERX_MEMORY_VERSION:-${PEPPERX_VERSION:-v0.3.0}}
     container_name: ${PEPPERX_MEMORY_PROJECT_NAME:-pepperx-memory}-dashboard
     restart: unless-stopped
     environment:

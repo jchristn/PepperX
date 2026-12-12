@@ -7,7 +7,7 @@ so the backup can be restored byte for byte later.
 
 Backups are a Durable-mode feature. A Memory-mode node refuses them (see [Memory mode](#memory-mode)).
 
-This document covers PepperX v0.2.0, which is alpha software. The design is decision D37 in
+This document covers PepperX v0.3.0, which is alpha software. The design is decision D37 in
 `V020_PLAN.md`.
 
 ---

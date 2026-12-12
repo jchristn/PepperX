@@ -117,8 +117,8 @@ CLASSES = {
 
 
 def test_version() -> None:
-    """The package reports version 0.2.0."""
-    assert __version__ == "0.2.0"
+    """The package reports version 0.3.0."""
+    assert __version__ == "0.3.0"
 
 
 @pytest.mark.parametrize("type_name", sorted(FIXTURES))
@@ -338,7 +338,7 @@ def test_metadata_and_results_parse() -> None:
     assert isinstance(stats.memory, MemoryStatistics) and stats.memory.bytes_by_type == {"String": 10}
     assert stats.backups is not None and not stats.backups.applicable
 
-    health = HealthInfo.from_wire({"Status": "Healthy", "Product": "PepperX", "Version": "0.2.0", "Mode": "Durable"})
+    health = HealthInfo.from_wire({"Status": "Healthy", "Product": "PepperX", "Version": "0.3.0", "Mode": "Durable"})
     assert health.mode == ServerMode.DURABLE
 
     top = TopKeysResponse.from_wire({"Keys": [{"Container": "c", "Key": "k", "ValueType": "List", "SizeBytes": 9}]})

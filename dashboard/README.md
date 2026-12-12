@@ -3,7 +3,7 @@
 An administrative console for operating a PepperX node in either mode (Durable or Memory):
 containers and objects with a viewer and editor for every data type, a command console, the Query
 Engine, backups, cross-container metadata search, capacity, memory, and cluster health, request
-history, and an API explorer. Version 0.2.0, alpha.
+history, and an API explorer. Version 0.3.0, alpha.
 
 ```bash
 npm install

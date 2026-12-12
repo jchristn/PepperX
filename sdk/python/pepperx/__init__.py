@@ -277,7 +277,7 @@ from .warden_models import (
 )
 from .websocket import AsyncPepperXWebsocketClient
 
-__version__ = "0.2.0"
+__version__ = "0.3.0"
 
 __all__ = [
     "EMPTY_KEY_MESSAGE",

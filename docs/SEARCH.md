@@ -1,6 +1,6 @@
 # PepperX Search (Query Engine)
 
-PepperX 0.2.0 (alpha) includes the Redis Query Engine: the `FT.*` commands that index hashes and JSON
+PepperX 0.3.0 (alpha) includes the Redis Query Engine: the `FT.*` commands that index hashes and JSON
 documents and search them by text, tag, number, location, shape, and vector. The commands, their
 arguments, their errors, and their replies follow Redis 8.12.1, and the parity suites compare
 PepperX's replies with a live Redis 8.12.1 in RESP2 and RESP3.
@@ -503,7 +503,7 @@ read.
 
 ## Differences from Redis
 
-These are the known differences in 0.2.0. Everything not listed here is intended to match Redis
+These are the known differences in 0.3.0. Everything not listed here is intended to match Redis
 8.12.1, and the parity suites check it.
 
 - **Indexes are per container.** Redis indexes are server-wide and cover database 0. In PepperX an

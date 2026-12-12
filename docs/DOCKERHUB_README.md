@@ -4,14 +4,16 @@
 
 # PepperX
 
-> **Alpha, v0.2.0.** Interfaces, the database schema, and on-disk formats may change between releases.
+> **Alpha, v0.3.0.** Interfaces, the database schema, and on-disk formats may change between releases.
 
 A key-value store with native Redis data types and searchable metadata, reachable over five protocols
 at once: REST, S3, Redis RESP, WebSockets, and MCP. Values are strings or any Redis
 type: hashes, lists, sets, sorted sets, streams, geospatial indexes, HyperLogLog, JSON documents,
 Bloom and Cuckoo filters, Count-min sketches, Top-K, t-digest, time series, and vector sets, plus the
 Query Engine (`FT.*`). RESP adds transactions, pub/sub, keyspace notifications, and blocking commands;
-REST, WebSockets, and MCP read and write every type as JSON.
+REST, WebSockets, and MCP read and write every type as JSON. A container can keep the history of its
+objects with versioning, which follows Amazon S3's model on S3 and works the same way on the other
+protocols ([VERSIONING.md](https://github.com/jchristn/PepperX/blob/main/docs/VERSIONING.md)).
 
 The server image runs in one of two modes:
 
@@ -40,7 +42,7 @@ the internet.
 | `jchristn77/pepperx-warden` | PepperX.Warden: authentication, tenants, and access control in front of the nodes ([below](#pepperxwarden)) |
 | `jchristn77/pepperx-warden-dashboard` | The Warden dashboard (static, served by nginx) |
 
-Tags: `v0.2.0` for a pinned version, `latest` for the newest build. Pin the version in anything you
+Tags: `v0.3.0` for a pinned version, `latest` for the newest build. Pin the version in anything you
 depend on: this is alpha software, and `latest` will move under you.
 
 Both images are multi-architecture: `linux/amd64` and `linux/arm64/v8`, so they run on Intel/AMD
@@ -71,7 +73,7 @@ services:
       retries: 20
 
   pepperx:
-    image: jchristn77/pepperx-server:v0.2.0
+    image: jchristn77/pepperx-server:v0.3.0
     depends_on:
       postgres: { condition: service_healthy }
     ports:
@@ -86,7 +88,7 @@ services:
       - extent-data:/app/data/extents
 
   dashboard:
-    image: jchristn77/pepperx-dashboard:v0.2.0
+    image: jchristn77/pepperx-dashboard:v0.3.0
     environment:
       # Pre-filled on the connect screen. Resolved by the browser, not the container.
       PEPPERX_SERVER_URL: http://127.0.0.1:8000
@@ -122,7 +124,7 @@ name: pepperx-memory
 
 services:
   pepperx:
-    image: jchristn77/pepperx-server:v0.2.0
+    image: jchristn77/pepperx-server:v0.3.0
     mem_limit: 2g
     environment:
       PEPPERX_MODE: Memory
@@ -138,7 +140,7 @@ services:
       - ./memory.json:/app/pepperx.json:ro
 
   dashboard:
-    image: jchristn77/pepperx-dashboard:v0.2.0
+    image: jchristn77/pepperx-dashboard:v0.3.0
     environment:
       PEPPERX_SERVER_URL: http://127.0.0.1:8000
     ports:
@@ -184,6 +186,7 @@ A few environment variables override the file at startup:
 | `PEPPERX_MODE` | `Memory` or `Durable`; sets `Storage.Driver` and `Database.Type` together |
 | `PEPPERX_MEMORY_MAX_BYTES` | `Storage.Memory.MaxMemoryBytes`; `0` means 75% of available memory |
 | `PEPPERX_MEMORY_EVICTION_POLICY` | One of Redis's eight policy names |
+| `PEPPERX_VERSION_RETENTION_SWEEP_INTERVAL_SECONDS` | `Storage.VersionRetentionSweepIntervalSeconds`: how often version retention runs (default 300) |
 | `PEPPERX_TELEMETRY_ENABLED`, `PEPPERX_TELEMETRY_OTLP_ENDPOINT`, `PEPPERX_TELEMETRY_OTLP_PROTOCOL` | OpenTelemetry export |
 
 The mode is the pair `Storage.Driver` and `Database.Type`: `Memory` with `Memory`, or `Disk` with
@@ -228,7 +231,7 @@ object. Memory mode writes nothing to disk.
 | Port | Protocol |
 |---|---|
 | 8000 | REST (plus Swagger UI at `/swagger`) |
-| 8001 | S3 (buckets, objects, tags, and multipart upload; other S3 operations answer `501 NotImplemented`) |
+| 8001 | S3 (buckets, objects, tags, multipart upload, versioning, and the lifecycle rules for old versions and incomplete uploads; other S3 operations answer `501 NotImplemented`) |
 | 8002 | WebSockets |
 | 8003 | MCP over Streamable HTTP |
 | 8004 | MCP over TCP JSON-RPC |
@@ -238,12 +241,13 @@ All are configurable in `pepperx.json`; these are the defaults.
 
 ---
 
-## Upgrading from 0.1.x
+## Upgrading from 0.2.0
 
-Stop every Durable node, then start every node on `v0.2.0`; do not run 0.1.x and 0.2.0 nodes against
-the same database. The first 0.2.0 node applies schema migration 7 at startup. Copy the PostgreSQL and
-extent volumes first: there is no downgrade. See
-[Upgrading a Durable stack](https://github.com/jchristn/PepperX/blob/main/docker/README.md#upgrading-a-durable-stack-to-020).
+Stop every Durable node, then start every node on `v0.3.0`; do not run 0.2.0 and 0.3.0 nodes against
+the same database. The first 0.3.0 node applies schema migration 8 (object versioning) at startup.
+Copy the PostgreSQL and extent volumes first: there is no downgrade. See
+[Upgrading a Durable stack](https://github.com/jchristn/PepperX/blob/main/docker/README.md#upgrading-a-durable-stack-to-030).
+From 0.1.x, the same steps apply; the first node runs migrations 7 and 8 together.
 
 ---
 
@@ -310,8 +314,8 @@ deployment exposes (REST, S3, WebSockets, MCP over HTTP and TCP, and RESP), auth
 one tenant, checks it against that tenant's roles, and rewrites container names so tenants never see each other's
 data. The nodes behind it are the ordinary `pepperx-server` image in Durable mode, with no ports published.
 
-> **Not released yet.** Warden has not shipped in a PepperX release. Until its images are published, build them from source (`docker/warden/server/Dockerfile` and
-> `docker/warden/dashboard/Dockerfile`), along with a `pepperx-server` newer than v0.2.0.
+> **New in v0.3.0.** Warden ships for the first time in this release. Run it with `pepperx-server` v0.3.0 or
+> later behind it: earlier nodes lack the changes Warden needs.
 
 Run it with the repository's `docker/compose.warden.yaml`, which wires an edge Switchboard, two Warden replicas,
 two nodes, and PostgreSQL together. The image itself is small to describe:

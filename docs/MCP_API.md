@@ -4,7 +4,7 @@ PepperX is an MCP server, so an LLM agent can store, search, and retrieve object
 data-type commands, as tool calls without anyone writing an integration. Built on
 [Voltaic](https://www.nuget.org/packages/Voltaic).
 
-This document describes PepperX 0.2.0, which is alpha software.
+This document describes PepperX 0.3.0, which is alpha software.
 
 Two transports, both serving the same 33 tools:
 

@@ -20,7 +20,7 @@ Analytics is on by default (`Analytics.Enabled`), and keys are captured by defau
 (`Analytics.CaptureKeys`); both can be turned off. Request history keeps its own routes and storage
 and is the first tab of the Analytics page.
 
-This document describes PepperX 0.2.0, which is alpha software.
+This document describes PepperX 0.3.0, which is alpha software.
 
 ---
 

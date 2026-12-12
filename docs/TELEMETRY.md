@@ -459,7 +459,7 @@ PEPPERX_TELEMETRY_OTLP_ENDPOINT=http://your-collector.internal:4318
 PEPPERX_TELEMETRY_OTLP_PROTOCOL=http
 ```
 
-> **Known issue (0.1.4 and 0.2.0): use gRPC.** In `http` mode the exporter posts every signal to the endpoint URL
+> **Known issue (0.1.4 to 0.3.0): use gRPC.** In `http` mode the exporter posts every signal to the endpoint URL
 > exactly as given, without appending `/v1/metrics`, `/v1/traces`, or `/v1/logs`. A collector answers
 > `404` on `/`, so nothing arrives. The endpoint is shared by all three signals, so no single URL works
 > for all of them. Use `grpc` (port 4317) until this is fixed in the Radiant telemetry SDK.
@@ -496,7 +496,7 @@ Radiant stamps `service.name` and `service.instance.id`. To add `deployment.envi
 version`, region, etc., set the standard OpenTelemetry env var, which the collector and backends honor:
 
 ```bash
-OTEL_RESOURCE_ATTRIBUTES=deployment.environment=prod,service.version=0.2.0,cloud.region=us-east-1
+OTEL_RESOURCE_ATTRIBUTES=deployment.environment=prod,service.version=0.3.0,cloud.region=us-east-1
 ```
 
 ---

@@ -59,8 +59,8 @@ analytics, tests, docs, the CHANGELOG, and Postman, or the item's Log says why a
 | V17 | Tests: suites and client scripts | all behavior items | Not started |
 | V18 | Postman | V6, V9, V13 | In progress (V18.1, V18.2 done; V18.3 green on a Memory node and a SQLite Warden, Durable run open) |
 | V19 | Documentation | all behavior items | In progress (V19.1 to V19.3 done; V19.4 waits on the engine) |
-| V20 | README, Docker Hub pages, CHANGELOG | V19 | Not started |
-| V21 | Version 0.3.0 | V20 | Not started |
+| V20 | README, Docker Hub pages, CHANGELOG | V19 | Done |
+| V21 | Version 0.3.0 | V20 | Done |
 | V22 | Build, publish, and update the local stack | V21 | Not started |
 
 ## Decisions
@@ -827,24 +827,30 @@ Log:
 
 ### V20. README, Docker Hub pages, CHANGELOG
 
-Status: Not started · Depends on: V19
+Status: Done · Depends on: V19
 
-- [ ] V20.1 `README.md`: capabilities table (object versioning), the "Not a full S3" bullet, the S3 row of the protocol
+- [x] V20.1 `README.md`: capabilities table (object versioning), the "Not a full S3" bullet, the S3 row of the protocol
       table, version strings.
-- [ ] V20.2 `DOCKERHUB_README.md` and `docs/DOCKERHUB_README.md`.
-- [ ] V20.3 `CHANGELOG.md`: a versioning entry under "PepperX server" and "PepperX.Warden" in `Added`, then the
+- [x] V20.2 `DOCKERHUB_README.md` and `docs/DOCKERHUB_README.md`.
+- [x] V20.3 `CHANGELOG.md`: a versioning entry under "PepperX server" and "PepperX.Warden" in `Added`, then the
       `## [Unreleased]` section becomes `## [0.3.0] - <date>` with a fresh empty `## [Unreleased]` above it.
 
 Log:
 
+- 2026-12-11: README (capabilities row, "Not a full S3", S3 protocol row, documentation table, status and Warden as
+  shipping in 0.3.0, the Warden quick start pulling `v0.3.0` images), both Docker Hub pages (versioning lines, the
+  retention sweep variable, Warden images from v0.3.0, upgrading from 0.2.0), and CHANGELOG `[0.3.0] - 2026-12-11`
+  with a lead paragraph, upgrade notes for migration 8, the versioning bullets grouped first under PepperX server, a
+  dashboards bullet, and compare links.
+
 ### V21. Version 0.3.0
 
-Status: Not started · Depends on: V20 · Decision: D9
+Status: Done · Depends on: V20 · Decision: D9
 
-- [ ] V21.1 `src/Directory.Build.props`, both dashboards' `package.json` (and lock files), the SDKs (`.csproj`,
+- [x] V21.1 `src/Directory.Build.props`, both dashboards' `package.json` (and lock files), the SDKs (`.csproj`,
       `package.json`, `pyproject.toml`, version constants), the compose files' default image tags
       (`docker/compose*.yaml`), docs and READMEs that name `0.2.0` as the current version, OpenAPI info versions.
-- [ ] V21.2 A search for `0.2.0` afterwards finds only historical references (CHANGELOG, "since 0.2.0" prose).
+- [x] V21.2 A search for `0.2.0` afterwards finds only historical references (CHANGELOG, "since 0.2.0" prose).
 
 Log:
 

@@ -1,6 +1,6 @@
 {
   "name": "@joelchristner/pepperx-sdk",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": "Client SDK for PepperX, a high-performance key-value store with rich metadata.",
   "license": "MIT",
   "author": "Joel Christner",

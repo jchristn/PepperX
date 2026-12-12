@@ -72,7 +72,7 @@ services:
 
   # PepperX nodes (Durable mode). Container names are chosen by compose: <project>-node-<n>.
   node:
-    image: ${PEPPERX_SERVER_IMAGE:-jchristn77/pepperx-server}:${PEPPERX_VERSION:-v0.2.0}
+    image: ${PEPPERX_SERVER_IMAGE:-jchristn77/pepperx-server}:${PEPPERX_VERSION:-v0.3.0}
     restart: unless-stopped
     deploy:
       replicas: ${PEPPERX_NODES:-2}
@@ -89,7 +89,7 @@ services:
       # is). With it, CLIENT LIST and MCP rate limits see each client's own address instead of
       # Switchboard's. Accepting the header does nothing until Switchboard sends it: set ProxyProtocol
       # to V2 on the two TCP endpoints in switchboard/sb.json (docs/HIGH_AVAILABILITY.md). Needs a
-      # PepperX server newer than v0.2.0; older servers ignore these variables.
+      # PepperX server of version 0.3.0 or later; older servers ignore these variables.
       PEPPERX_RESP_PROXY_PROTOCOL: "${PEPPERX_PROXY_PROTOCOL:-true}"
       PEPPERX_RESP_TRUSTED_PROXIES: "${PEPPERX_TRUSTED_PROXIES:-172.16.0.0/12,192.168.0.0/16,10.0.0.0/8}"
       PEPPERX_MCP_TCP_PROXY_PROTOCOL: "${PEPPERX_PROXY_PROTOCOL:-true}"
@@ -159,7 +159,7 @@ services:
 
   # PepperX's dashboard, served through Switchboard on 3000.
   dashboard:
-    image: ${PEPPERX_DASHBOARD_IMAGE:-jchristn77/pepperx-dashboard}:${PEPPERX_VERSION:-v0.2.0}
+    image: ${PEPPERX_DASHBOARD_IMAGE:-jchristn77/pepperx-dashboard}:${PEPPERX_VERSION:-v0.3.0}
     container_name: ${PEPPERX_PROJECT_NAME:-pepperx}-dashboard
     restart: unless-stopped
     environment:

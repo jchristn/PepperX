@@ -25,7 +25,7 @@ function reply(json) {
 const nodeFetch = () =>
   vi.fn(async (url) => {
     const path = String(url).replace(ENDPOINT, '');
-    if (path === '/' || path === '') return reply({ Name: 'PepperX', Version: '0.2.0', Mode: 'Memory' });
+    if (path === '/' || path === '') return reply({ Name: 'PepperX', Version: '0.3.0', Mode: 'Memory' });
     return reply({});
   });
 

@@ -368,7 +368,7 @@ parse discards the whole transaction with `CommandErrorException` (`EXECABORT`).
 ## Binary keys and the empty key
 
 A PepperX key is a byte string, as in Redis: any bytes, including NUL and bytes that are not valid
-UTF-8, and `""` is a valid key. These need a server with binary and empty key support (v0.2.0).
+UTF-8, and `""` is a valid key. These need a server with binary and empty key support (v0.2.0 or later).
 
 Every model that carries a key has three members:
 

@@ -9,7 +9,7 @@ Durable node.
 restarts, or is upgraded. This is by design: when data has to survive a restart, use Durable mode.
 Snapshot persistence (RDB- or AOF-style) for Memory mode is not planned.
 
-This document covers PepperX v0.2.0, which is alpha software.
+This document covers PepperX v0.3.0, which is alpha software.
 
 ---
 
@@ -115,7 +115,7 @@ PEPPERX_SETTINGS_FILE=docker/config/memory.json dotnet run --project src/PepperX
 On start, the node logs a banner such as:
 
 ```
-PepperX v0.2.0 started in Memory mode (node <id>): data is held in memory only and is lost when the process stops; limit 1207959552 bytes, policy noeviction
+PepperX v0.3.0 started in Memory mode (node <id>): data is held in memory only and is lost when the process stops; limit 1207959552 bytes, policy noeviction
 ```
 
 `PUT /v1.0/admin/settings` with a `Mode` field changes the mode for the next start. The response

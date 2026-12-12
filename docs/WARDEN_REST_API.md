@@ -295,7 +295,7 @@ curl http://127.0.0.1:9000/v1.0/api/health
 ```
 
 ```json
-{ "status": "Healthy", "product": "PepperX.Warden", "version": "0.2.0", "startTimeUtc": "2026-12-09T22:02:09.500399Z", "uptimeMs": 234228.545 }
+{ "status": "Healthy", "product": "PepperX.Warden", "version": "0.3.0", "startTimeUtc": "2026-12-09T22:02:09.500399Z", "uptimeMs": 234228.545 }
 ```
 
 Readiness has five checks (`nodes`, `database`, `sharedstate`, `proxy`, `dataplane`; what each means is in
@@ -1419,7 +1419,7 @@ Every replica renews a heartbeat lease every 10 seconds, and the list is read fr
 {
   "id": "joels-mbp-dbad413f",
   "hostname": "joels-mbp",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "self": true,
   "alive": true,
   "draining": false,
