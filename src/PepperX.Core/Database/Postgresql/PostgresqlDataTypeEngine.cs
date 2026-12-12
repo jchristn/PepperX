@@ -105,6 +105,14 @@ namespace PepperX.Core.Database.Postgresql
         /// </summary>
         internal Func<NpgsqlConnection, CancellationToken, Task>? BeforeCommitHook { get; set; }
 
+        /// <summary>
+        /// Test hook (D10): when true, a command that changes a structured value's content in a versioned container
+        /// without first calling <see cref="PostgresqlEngineSession.PrepareChangeAsync"/> fails with
+        /// <see cref="InvalidOperationException"/> and rolls back, so a call site that would lose a version is found.
+        /// False in production.
+        /// </summary>
+        internal bool StrictVersionChecks { get; set; }
+
         #endregion
 
         #region Private-Members

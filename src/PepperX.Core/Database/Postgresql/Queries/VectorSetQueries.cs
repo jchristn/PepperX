@@ -83,6 +83,15 @@ namespace PepperX.Core.Database.Postgresql.Queries
             + "ORDER BY element LIMIT @limit;";
 
         /// <summary>
+        /// Copy a vector set's meta row and elements to another extent (a noncurrent version, D10). Parameters
+        /// <c>@src</c>, <c>@dst</c>.
+        /// </summary>
+        internal const string Copy =
+            "INSERT INTO vset_meta (extent_id, dimensions, reduced_dimensions, quantization, projection, m, ef_construction) " +
+            "SELECT @dst, dimensions, reduced_dimensions, quantization, projection, m, ef_construction FROM vset_meta WHERE extent_id = @src; " +
+            "INSERT INTO vset_elements (extent_id, element, vector, attributes) SELECT @dst, element, vector, attributes FROM vset_elements WHERE extent_id = @src;";
+
+        /// <summary>
         /// Binary COPY target for bulk insert of element rows.
         /// </summary>
         internal const string CopyIn = "COPY vset_elements (extent_id, element, vector, attributes) FROM STDIN (FORMAT BINARY)";

@@ -1074,8 +1074,8 @@ namespace PepperX.Core.Database.Postgresql.Implementations
         private async Task ClaimExpiredVersionedAsync(int limit, List<Extent> results, CancellationToken token)
         {
             // Versioned containers (D2): TTL expiry is a delete without a version ID. Each expired key is handled in its
-            // own transaction under the key's lock: a string becomes a noncurrent version and a delete marker is added;
-            // a structured value is tombstoned (D1) and also leaves a marker.
+            // own transaction under the key's lock: the value, string or structured, becomes a noncurrent version (D10)
+            // and a delete marker is added.
             List<KeyValuePair<string, string>> keys = new List<KeyValuePair<string, string>>();
             await using (NpgsqlCommand cmd = _DataSource.CreateCommand(
                 "SELECT e.container_id, e.object_key FROM extents e JOIN containers c ON c.id = e.container_id " +

@@ -70,6 +70,8 @@ namespace PepperX.Core.Database.Postgresql
         private readonly Dictionary<string, StagedObjectWrite> _StagedById = new Dictionary<string, StagedObjectWrite>(StringComparer.Ordinal);
         private readonly HashSet<string> _CreatedIds = new HashSet<string>(StringComparer.Ordinal);
         private readonly Dictionary<string, Container?> _Containers = new Dictionary<string, Container?>(StringComparer.Ordinal);
+        private readonly Dictionary<string, PreparedChange> _Prepared = new Dictionary<string, PreparedChange>(StringComparer.Ordinal);
+        private readonly HashSet<string> _CommandCreated = new HashSet<string>(StringComparer.Ordinal);
 
         #endregion
 
@@ -193,7 +195,24 @@ namespace PepperX.Core.Database.Postgresql
             foreach (ChangeRecord change in _Changes)
             {
                 if (change.Deleted) continue;
-                StructuredValueCounters counters = await Pg.Structured.TouchAsync(Connection, Transaction, change.Extent.Id, change.CountDelta, change.BytesDelta, token).ConfigureAwait(false);
+                PreparedChange? prepared = FindPrepared(change.Extent.Id);
+                if (change.Unprepared && Engine.StrictVersionChecks && await IsVersionedAsync(change.Container, token).ConfigureAwait(false))
+                {
+                    throw new InvalidOperationException("StrictVersionChecks: the " + change.Extent.ValueType + " at key '" + RedisKeyCodec.Display(change.Extent.Key) +
+                        "' changed (" + (change.Command ?? "no event") + ") in a versioned container without PrepareChangeAsync.");
+                }
+
+                StructuredValueCounters counters;
+                if (prepared != null && prepared.Copy != null && prepared.ContentChanged)
+                {
+                    // D10: the command changed a value whose pre-image is now a noncurrent version; the current row
+                    // becomes the key's next version.
+                    counters = await TouchVersionedAsync(change.Extent, change.CountDelta, change.BytesDelta, PostgresqlVersioning.NewVersionId(prepared.State), token).ConfigureAwait(false);
+                }
+                else
+                {
+                    counters = await Pg.Structured.TouchAsync(Connection, Transaction, change.Extent.Id, change.CountDelta, change.BytesDelta, token).ConfigureAwait(false);
+                }
                 change.Extent.Version = counters.Version;
                 change.Extent.MemberCount = counters.MemberCount;
                 change.Extent.MemberBytes = counters.MemberBytes;
@@ -241,7 +260,105 @@ namespace PepperX.Core.Database.Postgresql
                 _CommandAfterCommit.Add(() => Engine.NotifySnapshotAsync(id));
             }
             _Changes.Clear();
+            await SettlePreparedAsync(token).ConfigureAwait(false);
             await FlushCountersAsync(token).ConfigureAwait(false);
+        }
+
+        /// <summary>
+        /// Prepare a structured value for a content change in this command (D10): in a versioned container, copy the
+        /// current value to a noncurrent version (<see cref="PostgresqlStructuredVersioning.CopyToNoncurrentAsync"/>)
+        /// before the command's first change to it. Call before the first statement that changes the value's member
+        /// rows (or its compaction rules, or its stream metadata). Idempotent within a command; does nothing in an
+        /// unversioned container, for a value created in this command, or (suspended container) for a value whose
+        /// current version is the <c>null</c> version, which is changed in place. A copy the command turns out not
+        /// to need is dropped when the command ends; a value it changed gets a new version ID then.
+        /// </summary>
+        /// <param name="container">Container.</param>
+        /// <param name="extent">The value's current row.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>Task.</returns>
+        internal async Task PrepareChangeAsync(DataTypeContainer container, Extent extent, CancellationToken token)
+        {
+            if (container == null) throw new ArgumentNullException(nameof(container));
+            if (extent == null) throw new ArgumentNullException(nameof(extent));
+            if (extent.ValueType == ValueTypeEnum.String) return;
+            if (_Prepared.ContainsKey(extent.Id) || _CommandCreated.Contains(extent.Id)) return;
+            Container info = await RequireContainerAsync(container, token).ConfigureAwait(false);
+            if (!PostgresqlVersioning.IsVersioned(info.VersioningState)) return;
+
+            PreparedChange prepared = new PreparedChange(container, extent, info.VersioningState);
+            if (info.VersioningState == ContainerVersioningStateEnum.Enabled || !VersionIdGenerator.IsNullVersion(extent.VersionId))
+            {
+                prepared.Copy = await PostgresqlStructuredVersioning.CopyToNoncurrentAsync(this, container, extent, token).ConfigureAwait(false);
+                AdjustVersionCounters(container.Id, 1, prepared.Copy.SizeBytes, 0);
+            }
+            _Prepared[extent.Id] = prepared;
+        }
+
+        /// <summary>
+        /// Whether <see cref="PrepareChangeAsync"/> would copy a value now: a command calls it to decide whether a
+        /// cheap check that it changes anything is worth making first (a no-op command then copies nothing).
+        /// </summary>
+        /// <param name="container">Container.</param>
+        /// <param name="extent">The value's current row.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>True when a copy would be taken.</returns>
+        internal async Task<bool> WouldCopyAsync(DataTypeContainer container, Extent extent, CancellationToken token)
+        {
+            if (extent.ValueType == ValueTypeEnum.String) return false;
+            if (_Prepared.ContainsKey(extent.Id) || _CommandCreated.Contains(extent.Id)) return false;
+            Container info = await RequireContainerAsync(container, token).ConfigureAwait(false);
+            if (info.VersioningState == ContainerVersioningStateEnum.Enabled) return true;
+            return info.VersioningState == ContainerVersioningStateEnum.Suspended && !VersionIdGenerator.IsNullVersion(extent.VersionId);
+        }
+
+        /// <summary>
+        /// The member count change recorded for a value in this command so far.
+        /// </summary>
+        /// <param name="extent">Row.</param>
+        /// <returns>Delta.</returns>
+        internal long PendingCountDelta(Extent extent)
+        {
+            return Find(extent.Id)?.CountDelta ?? 0;
+        }
+
+        /// <summary>
+        /// The member byte change recorded for a value in this command so far.
+        /// </summary>
+        /// <param name="extent">Row.</param>
+        /// <returns>Delta.</returns>
+        internal long PendingBytesDelta(Extent extent)
+        {
+            return Find(extent.Id)?.BytesDelta ?? 0;
+        }
+
+        /// <summary>
+        /// Note a row that became a new version of its key in this command other than by <see cref="CreateAsync(DataTypeContainer, string, ValueTypeEnum, DateTime?, bool, CancellationToken)"/>
+        /// (the row <c>RENAME</c> and <c>MOVE</c> carry to the destination key): changes to it need no preparation.
+        /// </summary>
+        /// <param name="extent">Row.</param>
+        internal void NoteNewVersion(Extent extent)
+        {
+            _CommandCreated.Add(extent.Id);
+        }
+
+        /// <summary>
+        /// Keep a structured value's current content as a noncurrent version of its key before the row itself leaves
+        /// the key (<c>RENAME</c> and <c>MOVE</c> re-key the row): the copy takes the row's version ID and place in the
+        /// key's version order (D10). Nothing is kept when the container is unversioned, or Suspended with a null
+        /// current version (the key's null marker replaces it).
+        /// </summary>
+        /// <param name="container">The source container.</param>
+        /// <param name="extent">The source row.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>Task.</returns>
+        internal async Task KeepLeavingVersionAsync(DataTypeContainer container, Extent extent, CancellationToken token)
+        {
+            if (container == null) throw new ArgumentNullException(nameof(container));
+            if (extent == null) throw new ArgumentNullException(nameof(extent));
+            if (!await WouldCopyAsync(container, extent, token).ConfigureAwait(false)) return;
+            Extent copy = await PostgresqlStructuredVersioning.CopyToNoncurrentAsync(this, container, extent, token).ConfigureAwait(false);
+            AdjustVersionCounters(container.Id, 1, copy.SizeBytes, 0);
         }
 
         /// <summary>
@@ -449,7 +566,7 @@ namespace PepperX.Core.Database.Postgresql
             record.Extent = extent;
             foreach (byte[] member in purged) record.Pending.Add(member);
 
-            Changed(container, extent, -purged.Count, -bytes, null);
+            ChangedInPlace(container, extent, -purged.Count, -bytes, null);
             ChangeRecord? change = Find(extent.Id);
             if (change != null && change.Command == null) change.Command = String.Empty;
             if (PendingCount(extent) > 0) return extent;
@@ -541,7 +658,7 @@ namespace PepperX.Core.Database.Postgresql
         /// </summary>
         private void NoteSetExpired(DataTypeContainer container, Extent extent)
         {
-            Changed(container, extent, 0, 0, null);
+            ChangedInPlace(container, extent, 0, 0, null);
             ChangeRecord record = Find(extent.Id)!;
             if (String.IsNullOrEmpty(record.Command))
             {
@@ -584,7 +701,7 @@ namespace PepperX.Core.Database.Postgresql
         private async Task<Extent?> ExpiredMembersRemovedAsync(DataTypeContainer container, Extent extent, MemberCountResult purged, string expiredName, CancellationToken token)
         {
             if (purged.Count == 0) return extent;
-            Changed(container, extent, -purged.Count, -purged.Bytes, expiredName);
+            ChangedInPlace(container, extent, -purged.Count, -purged.Bytes, expiredName);
             if (PendingCount(extent) > 0) return extent;
             QueueEvent(ObjectEventTypeEnum.Modified, container, extent, expiredName);
             await DeleteAsync(container, extent, true, "del", token).ConfigureAwait(false);
@@ -686,6 +803,7 @@ namespace PepperX.Core.Database.Postgresql
             await PostgresqlExtentMethods.InsertExtentAsync(Connection, Transaction, extent, token).ConfigureAwait(false);
             AdjustCounters(container.Id, 1, 0);
             if (prior.Count == 0) _CreatedIds.Add(extent.Id);
+            _CommandCreated.Add(extent.Id);
             return extent;
         }
 
@@ -699,6 +817,30 @@ namespace PepperX.Core.Database.Postgresql
         /// <param name="bytesDelta">Change in member bytes (<see cref="PostgresqlMemberBytes"/>).</param>
         /// <param name="command">Lowercase Redis event name for the <c>Modified</c> event, or null for none.</param>
         internal void Changed(DataTypeContainer container, Extent extent, long countDelta, long bytesDelta, string? command)
+        {
+            ChangeRecord record = Record(container, extent, countDelta, bytesDelta, command);
+            PreparedChange? prepared = FindPrepared(extent.Id);
+            if (prepared != null) prepared.ContentChanged = true;
+            else if (!_CommandCreated.Contains(extent.Id)) record.Unprepared = true;
+        }
+
+        /// <summary>
+        /// Record a change that is bookkeeping, not content (D10): field and member expiry (lazy, swept, or set by TTL
+        /// commands), consumer group state, and encoding. It bumps the value's change counter and counters like
+        /// <see cref="Changed"/> but changes the current version in place: no noncurrent version is kept for it, and
+        /// no preparation is needed.
+        /// </summary>
+        /// <param name="container">Container.</param>
+        /// <param name="extent">Row.</param>
+        /// <param name="countDelta">Change in member count.</param>
+        /// <param name="bytesDelta">Change in member bytes (<see cref="PostgresqlMemberBytes"/>).</param>
+        /// <param name="command">Lowercase Redis event name for the <c>Modified</c> event, or null for none.</param>
+        internal void ChangedInPlace(DataTypeContainer container, Extent extent, long countDelta, long bytesDelta, string? command)
+        {
+            Record(container, extent, countDelta, bytesDelta, command);
+        }
+
+        private ChangeRecord Record(DataTypeContainer container, Extent extent, long countDelta, long bytesDelta, string? command)
         {
             ChangeRecord? record = Find(extent.Id);
             if (record == null)
@@ -719,6 +861,7 @@ namespace PepperX.Core.Database.Postgresql
                 record.Command = command;
                 record.Geo = command.StartsWith("geo", StringComparison.Ordinal);
             }
+            return record;
         }
 
         private static bool IsMemberExpiryName(string command)
@@ -778,7 +921,8 @@ namespace PepperX.Core.Database.Postgresql
 
         /// <summary>
         /// Delete a key in this transaction (any type), naming the <c>Deleted</c> event. In a versioned container
-        /// (D2) a string becomes a noncurrent version and a structured value is tombstoned (D1); a delete marker is
+        /// (D2, D10) the current value becomes a noncurrent version (a structured value emptied by the command, or one
+        /// the command already copied with <see cref="PrepareChangeAsync"/>, is tombstoned instead); a delete marker is
         /// added unless <paramref name="marker"/> is false (the key is about to get a new version, as the destination
         /// of <c>RENAME</c> does).
         /// </summary>
@@ -797,8 +941,18 @@ namespace PepperX.Core.Database.Postgresql
             Container info = await RequireContainerAsync(container, token).ConfigureAwait(false);
             if (PostgresqlVersioning.IsVersioned(info.VersioningState))
             {
+                // D10: the current value is kept as a noncurrent version, unless the command emptied it (an empty
+                // collection is no value) or already copied its pre-image (the copy is the version kept).
+                PreparedChange? prepared = FindPrepared(extent.Id);
+                bool copied = prepared != null && prepared.Copy != null;
+                if (prepared != null)
+                {
+                    prepared.ContentChanged = true;
+                    prepared.Deleted = true;
+                }
+                bool keep = !copied && !IsEmptied(extent);
                 VersionRetireOutcome outcome = await PostgresqlVersioning.RetireAsync(
-                    Connection, Transaction, container.Id, extent.Key, info.VersioningState, RetireScopeEnum.All, !marker, false, marker, token).ConfigureAwait(false);
+                    Connection, Transaction, container.Id, extent.Key, info.VersioningState, RetireScopeEnum.All, !marker, false, marker, keep, token).ConfigureAwait(false);
                 if (outcome.ActiveCount == 0) return false;
                 AdjustCounters(container.Id, -outcome.ActiveCount, -outcome.ActiveBytes);
                 foreach (Extent reclaimed in outcome.AllReclaimed()) DeferDestroy(reclaimed);
@@ -1190,6 +1344,85 @@ namespace PepperX.Core.Database.Postgresql
             _Changes.Insert(ib, a);
         }
 
+        private PreparedChange? FindPrepared(string extentId)
+        {
+            PreparedChange? prepared;
+            return _Prepared.TryGetValue(extentId, out prepared) ? prepared : null;
+        }
+
+        /// <summary>
+        /// Whether a collection has no member left after this command's changes (Redis has no empty hash, list, set,
+        /// sorted set, or vector set; such a value is removed, not kept as a version).
+        /// </summary>
+        private bool IsEmptied(Extent extent)
+        {
+            switch (extent.ValueType)
+            {
+                case ValueTypeEnum.Hash:
+                case ValueTypeEnum.List:
+                case ValueTypeEnum.Set:
+                case ValueTypeEnum.SortedSet:
+                case ValueTypeEnum.VectorSet:
+                    return PendingCount(extent) <= 0;
+                default:
+                    return false;
+            }
+        }
+
+        private async Task<StructuredValueCounters> TouchVersionedAsync(Extent extent, long countDelta, long bytesDelta, string versionId, CancellationToken token)
+        {
+            await using (NpgsqlCommand cmd = Command(StructuredVersionQueries.TouchVersioned))
+            {
+                cmd.Parameters.AddWithValue("id", extent.Id);
+                cmd.Parameters.AddWithValue("dc", countDelta);
+                cmd.Parameters.AddWithValue("db", bytesDelta);
+                cmd.Parameters.AddWithValue("vid", versionId);
+                await using (NpgsqlDataReader reader = await cmd.ExecuteReaderAsync(token).ConfigureAwait(false))
+                {
+                    if (!await reader.ReadAsync(token).ConfigureAwait(false)) throw new InvalidOperationException("Extent " + extent.Id + " does not exist.");
+                    extent.VersionId = versionId;
+                    extent.VersionSequence = reader.GetInt64(3);
+                    return new StructuredValueCounters(reader.GetInt64(0), reader.GetInt64(1), reader.GetInt64(2));
+                }
+            }
+        }
+
+        /// <summary>
+        /// Settle the command's noncurrent copies (D10): a copy of a value the command did not change is dropped; a
+        /// value changed in a suspended container became the key's <c>null</c> version, so the key's earlier
+        /// noncurrent <c>null</c> version and <c>null</c> marker are replaced.
+        /// </summary>
+        private async Task SettlePreparedAsync(CancellationToken token)
+        {
+            if (_Prepared.Count == 0) return;
+            foreach (PreparedChange prepared in _Prepared.Values)
+            {
+                if (prepared.Copy == null) continue;
+                if (!prepared.ContentChanged)
+                {
+                    await using (NpgsqlCommand cmd = Command(StructuredVersionQueries.DiscardCopy))
+                    {
+                        cmd.Parameters.AddWithValue("id", prepared.Copy.Id);
+                        await cmd.ExecuteNonQueryAsync(token).ConfigureAwait(false);
+                    }
+                    AdjustVersionCounters(prepared.Container.Id, -1, -prepared.Copy.SizeBytes, 0);
+                    continue;
+                }
+
+                if (prepared.State != ContainerVersioningStateEnum.Suspended || prepared.Deleted) continue;
+                VersionRetireOutcome outcome = new VersionRetireOutcome();
+                await PostgresqlVersioning.ReplaceNullVersionsAsync(Connection, Transaction, prepared.Container.Id, prepared.Copy.Key, outcome, token).ConfigureAwait(false);
+                long bytes = 0;
+                foreach (Extent version in outcome.ReclaimedVersions)
+                {
+                    bytes += version.SizeBytes;
+                    DeferDestroy(version);
+                }
+                AdjustVersionCounters(prepared.Container.Id, -outcome.ReclaimedVersions.Count, -bytes, -outcome.MarkersRemoved);
+            }
+            _Prepared.Clear();
+        }
+
         private ChangeRecord? Find(string extentId)
         {
             foreach (ChangeRecord r in _Changes)
@@ -1208,6 +1441,8 @@ namespace PepperX.Core.Database.Postgresql
             _CommandAfterCommit.Clear();
             _CommandStaged.Clear();
             _CreatedIds.Clear();
+            _Prepared.Clear();
+            _CommandCreated.Clear();
         }
 
         /// <summary>
@@ -1215,14 +1450,32 @@ namespace PepperX.Core.Database.Postgresql
         /// </summary>
         private void AdjustCounters(string containerId, long objectDelta, long byteDelta)
         {
+            long[] delta = CounterDelta(containerId);
+            delta[0] += objectDelta;
+            delta[1] += byteDelta;
+        }
+
+        /// <summary>
+        /// Note a change to a container's versioning counters (noncurrent versions, their bytes, delete markers),
+        /// applied once at the end of the command with the object counters.
+        /// </summary>
+        private void AdjustVersionCounters(string containerId, long noncurrentDelta, long noncurrentBytesDelta, long markerDelta)
+        {
+            long[] delta = CounterDelta(containerId);
+            delta[2] += noncurrentDelta;
+            delta[3] += noncurrentBytesDelta;
+            delta[4] += markerDelta;
+        }
+
+        private long[] CounterDelta(string containerId)
+        {
             long[]? delta;
             if (!_CounterDeltas.TryGetValue(containerId, out delta))
             {
-                delta = new long[2];
+                delta = new long[5];
                 _CounterDeltas[containerId] = delta;
             }
-            delta[0] += objectDelta;
-            delta[1] += byteDelta;
+            return delta;
         }
 
         /// <summary>
@@ -1235,8 +1488,9 @@ namespace PepperX.Core.Database.Postgresql
         {
             foreach (KeyValuePair<string, long[]> kv in _CounterDeltas)
             {
-                if (kv.Value[0] == 0 && kv.Value[1] == 0) continue;
-                await PostgresqlExtentMethods.AdjustCountersAsync(Connection, Transaction, kv.Key, kv.Value[0], kv.Value[1], token).ConfigureAwait(false);
+                if (kv.Value[0] != 0 || kv.Value[1] != 0)
+                    await PostgresqlExtentMethods.AdjustCountersAsync(Connection, Transaction, kv.Key, kv.Value[0], kv.Value[1], token).ConfigureAwait(false);
+                await PostgresqlVersioning.AdjustCountersAsync(Connection, Transaction, kv.Key, kv.Value[2], kv.Value[3], kv.Value[4], token).ConfigureAwait(false);
             }
             _CounterDeltas.Clear();
         }
@@ -1309,8 +1563,8 @@ namespace PepperX.Core.Database.Postgresql
             Container info = await RequireContainerAsync(container, token).ConfigureAwait(false);
             if (PostgresqlVersioning.IsVersioned(info.VersioningState))
             {
-                // Versioned (V1): a current string becomes a noncurrent version; a structured value (D1) and a replaced
-                // null version are tombstoned; an expired current value leaves a delete marker first (lazy expiry, D2).
+                // Versioned (V1, D10): a current value, string or structured, becomes a noncurrent version; a replaced
+                // null version is tombstoned; an expired current value leaves a delete marker first (lazy expiry, D2).
                 VersionRetireOutcome outcome = await PostgresqlVersioning.RetireAsync(
                     Connection, Transaction, container.Id, key, info.VersioningState, RetireScopeEnum.All, true, false, false, token).ConfigureAwait(false);
                 foreach (Extent version in outcome.ReclaimedVersions) DeferDestroy(version);
@@ -1386,6 +1640,32 @@ namespace PepperX.Core.Database.Postgresql
             internal bool Emptied { get; set; }
         }
 
+        /// <summary>
+        /// A structured value prepared for a content change in this command (D10).
+        /// </summary>
+        private sealed class PreparedChange
+        {
+            internal PreparedChange(DataTypeContainer container, Extent extent, ContainerVersioningStateEnum state)
+            {
+                Container = container;
+                Extent = extent;
+                State = state;
+            }
+
+            internal DataTypeContainer Container { get; }
+
+            internal Extent Extent { get; }
+
+            internal ContainerVersioningStateEnum State { get; }
+
+            /// <summary>The noncurrent copy of the pre-image, or null when the value is changed in place.</summary>
+            internal Extent? Copy { get; set; }
+
+            internal bool ContentChanged { get; set; }
+
+            internal bool Deleted { get; set; }
+        }
+
         private sealed class ChangeRecord
         {
             internal DataTypeContainer Container { get; }
@@ -1405,6 +1685,8 @@ namespace PepperX.Core.Database.Postgresql
             internal bool Deleted { get; set; }
 
             internal bool Geo { get; set; }
+
+            internal bool Unprepared { get; set; }
 
             internal ChangeRecord(DataTypeContainer container, Extent extent)
             {

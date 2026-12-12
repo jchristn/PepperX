@@ -5,18 +5,19 @@ namespace PepperX.Core.Database.Postgresql
     using PepperX.Core.Models;
 
     /// <summary>
-    /// What <see cref="PostgresqlVersioning.RetireAsync"/> did to a key in a versioned container. Not thread-safe.
+    /// What <c>PostgresqlVersioning.RetireAsync</c> did to a key in a versioned container. Not thread-safe.
     /// </summary>
     internal sealed class VersionRetireOutcome
     {
         /// <summary>
-        /// Current string rows that became <c>Noncurrent</c>.
+        /// Current rows (strings and structured values, D10) that became <c>Noncurrent</c> with their file or member rows
+        /// intact.
         /// </summary>
         internal List<Extent> Retired { get; } = new List<Extent>();
 
         /// <summary>
-        /// Current rows moved to <c>Deleting</c> (structured values, D1, and a current <c>null</c> version replaced in a
-        /// suspended container).
+        /// Current rows moved to <c>Deleting</c>: a current <c>null</c> version replaced in a suspended container, and a
+        /// structured value the caller asked not to keep (emptied by its command, or already copied by it, D10).
         /// </summary>
         internal List<Extent> ReclaimedCurrent { get; } = new List<Extent>();
 

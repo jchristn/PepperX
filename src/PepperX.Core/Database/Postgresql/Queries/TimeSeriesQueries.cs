@@ -68,12 +68,12 @@ namespace PepperX.Core.Database.Postgresql.Queries
             "ON CONFLICT (source_extent_id, destination_key) DO NOTHING;";
 
         /// <summary>
-        /// Drop rules of the container's series that name <c>@key</c> as their destination (a destination that was
+        /// Drop rules of the container's current series that name <c>@key</c> as their destination (a destination that was
         /// deleted or replaced; RedisTimeSeries removes such rules when the destination goes). Parameters
         /// <c>@cid</c>, <c>@key</c>.
         /// </summary>
         internal const string DropRulesTo =
-            "DELETE FROM ts_rules r USING extents e WHERE r.source_extent_id = e.id AND e.container_id = @cid AND r.destination_key = @key;";
+            "DELETE FROM ts_rules r USING extents e WHERE r.source_extent_id = e.id AND e.container_id = @cid AND e.state = 'Active' AND r.destination_key = @key;";
 
         /// <summary>
         /// Point the rules of the container's live series at a renamed destination. Parameters <c>@cid</c>,
@@ -170,6 +170,15 @@ namespace PepperX.Core.Database.Postgresql.Queries
             "INSERT INTO ts_meta (extent_id, retention_ms, chunk_size_bytes, duplicate_policy, ignore_max_time_diff_ms, ignore_max_val_diff, encoding, total_samples, first_ts, last_ts) " +
             "SELECT @dst, retention_ms, chunk_size_bytes, duplicate_policy, ignore_max_time_diff_ms, ignore_max_val_diff, encoding, total_samples, first_ts, last_ts FROM ts_meta WHERE extent_id = @src; " +
             "INSERT INTO ts_labels (extent_id, container_id, name, value, position) SELECT @dst, @cid, name, value, position FROM ts_labels WHERE extent_id = @src;";
+
+        /// <summary>
+        /// Copy a whole series to a noncurrent version (D10, M4): samples, metadata, labels, and compaction rules with
+        /// their open-bucket state. Rules on a noncurrent row never fire (compaction reads the rules of the live
+        /// series only). Parameters <c>@src</c>, <c>@dst</c>, <c>@cid</c>.
+        /// </summary>
+        internal const string CopySeriesWithRules = CopySeries + " " +
+            "INSERT INTO ts_rules (source_extent_id, destination_key, aggregator, bucket_duration_ms, alignment_ms, state, position) " +
+            "SELECT @dst, destination_key, aggregator, bucket_duration_ms, alignment_ms, state, position FROM ts_rules WHERE source_extent_id = @src;";
 
         /// <summary>
         /// Series with retention whose oldest samples fall outside it (for the sweeper). Columns: extent id,

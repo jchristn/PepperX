@@ -11,7 +11,7 @@ namespace PepperX.Core.Database.Postgresql
     using PepperX.Core.Models;
 
     /// <summary>
-    /// The Durable-mode object versioning primitives (S3_VERSIONING_PLAN.md Model, V1), run inside the caller's
+    /// The Durable-mode object versioning primitives (S3_VERSIONING_PLAN.md Model, V1, D10), run inside the caller's
     /// transaction while it holds the key's lock: retiring a key's current row to <c>Noncurrent</c>, replacing the
     /// <c>null</c> version in a suspended container, adding delete markers, and keeping the versioning counters.
     /// </summary>
@@ -91,9 +91,11 @@ namespace PepperX.Core.Database.Postgresql
         }
 
         /// <summary>
-        /// Supersede a key's current rows in a versioned container (the caller holds the key's lock). A current string
-        /// becomes <c>Noncurrent</c>, unless it is the <c>null</c> version of a suspended container about to be
-        /// replaced, which moves to <c>Deleting</c> like a current structured value (D1). A delete marker is added when
+        /// Supersede a key's current rows in a versioned container (the caller holds the key's lock). A current value
+        /// of any type becomes <c>Noncurrent</c> with its file or member rows intact (D10), unless it is the <c>null</c>
+        /// version of a suspended container about to be replaced, or <c>keepCurrent</c> is false (a
+        /// structured value a command emptied, or one whose pre-image the command already copied), which moves to
+        /// <c>Deleting</c>. A delete marker is added when
         /// <paramref name="alwaysMarker"/> is set, when <paramref name="markerIfFound"/> is set and a current row was
         /// superseded, and when <paramref name="writing"/> supersedes an expired current row in an enabled container
         /// (lazy expiry, D2). In a suspended container, when a new <c>null</c> version (a write or a marker) follows, the
@@ -112,6 +114,37 @@ namespace PepperX.Core.Database.Postgresql
         /// <param name="markerIfFound">Add a delete marker when a current row was superseded.</param>
         /// <param name="token">Cancellation token.</param>
         /// <returns>What was done.</returns>
+        internal static Task<VersionRetireOutcome> RetireAsync(
+            NpgsqlConnection connection,
+            NpgsqlTransaction tx,
+            string containerId,
+            string key,
+            ContainerVersioningStateEnum state,
+            RetireScopeEnum scope,
+            bool writing,
+            bool alwaysMarker,
+            bool markerIfFound,
+            CancellationToken token)
+        {
+            return RetireAsync(connection, tx, containerId, key, state, scope, writing, alwaysMarker, markerIfFound, true, token);
+        }
+
+        /// <summary>
+        /// Supersede a key's current rows in a versioned container, choosing whether a current row is kept as a
+        /// noncurrent version; see the overload without <paramref name="keepCurrent"/>.
+        /// </summary>
+        /// <param name="connection">Open connection.</param>
+        /// <param name="tx">Transaction.</param>
+        /// <param name="containerId">Container identifier.</param>
+        /// <param name="key">Key.</param>
+        /// <param name="state">The container's versioning state; must be versioned.</param>
+        /// <param name="scope">Which current rows to supersede.</param>
+        /// <param name="writing">A new current version of the key is inserted next by the caller.</param>
+        /// <param name="alwaysMarker">Add a delete marker even when nothing was current.</param>
+        /// <param name="markerIfFound">Add a delete marker when a current row was superseded.</param>
+        /// <param name="keepCurrent">Keep a current row as a noncurrent version; false moves it to <c>Deleting</c>.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>What was done.</returns>
         internal static async Task<VersionRetireOutcome> RetireAsync(
             NpgsqlConnection connection,
             NpgsqlTransaction tx,
@@ -122,6 +155,7 @@ namespace PepperX.Core.Database.Postgresql
             bool writing,
             bool alwaysMarker,
             bool markerIfFound,
+            bool keepCurrent,
             CancellationToken token)
         {
             VersionRetireOutcome outcome = new VersionRetireOutcome();
@@ -153,7 +187,7 @@ namespace PepperX.Core.Database.Postgresql
             foreach (Extent row in current)
             {
                 outcome.PriorVersion = Math.Max(outcome.PriorVersion, row.Version);
-                bool keep = row.ValueType == ValueTypeEnum.String && !(replaceNullCurrent && VersionIdGenerator.IsNullVersion(row.VersionId));
+                bool keep = keepCurrent && !(replaceNullCurrent && VersionIdGenerator.IsNullVersion(row.VersionId));
                 if (keep)
                 {
                     await using (NpgsqlCommand retire = new NpgsqlCommand(
@@ -189,25 +223,7 @@ namespace PepperX.Core.Database.Postgresql
 
             if (suspended && (writing || addMarker))
             {
-                await using (NpgsqlCommand nulls = new NpgsqlCommand(
-                    "UPDATE extents SET state = 'Deleting', version = version + 1, last_update_utc = now() WHERE container_id = @cid AND object_key = @key " +
-                    "AND state = 'Noncurrent' AND version_id = 'null' RETURNING " + PostgresqlExtentMethods.Columns + ";", connection, tx))
-                {
-                    nulls.Parameters.AddWithValue("cid", containerId);
-                    nulls.Parameters.Add(PostgresqlKeys.Param("key", key));
-                    await using (NpgsqlDataReader reader = await nulls.ExecuteReaderAsync(token).ConfigureAwait(false))
-                    {
-                        while (await reader.ReadAsync(token).ConfigureAwait(false)) outcome.ReclaimedVersions.Add(Converters.ReadExtent(reader));
-                    }
-                }
-
-                await using (NpgsqlCommand markers = new NpgsqlCommand(
-                    "DELETE FROM extents WHERE container_id = @cid AND object_key = @key AND state = 'DeleteMarker' AND version_id = 'null';", connection, tx))
-                {
-                    markers.Parameters.AddWithValue("cid", containerId);
-                    markers.Parameters.Add(PostgresqlKeys.Param("key", key));
-                    outcome.MarkersRemoved = await markers.ExecuteNonQueryAsync(token).ConfigureAwait(false);
-                }
+                await ReplaceNullVersionsAsync(connection, tx, containerId, key, outcome, token).ConfigureAwait(false);
             }
 
             if (addMarker)
@@ -225,6 +241,43 @@ namespace PepperX.Core.Database.Postgresql
             long markerDelta = (outcome.Marker != null ? 1 : 0) - outcome.MarkersRemoved;
             await AdjustCountersAsync(connection, tx, containerId, noncurrentDelta, noncurrentBytes, markerDelta, token).ConfigureAwait(false);
             return outcome;
+        }
+
+        /// <summary>
+        /// In a suspended container, about to give a key a new <c>null</c> version (a write, a marker, or a structured
+        /// value changed by a command while its current version had a real version ID): move the key's noncurrent
+        /// <c>null</c> version to <c>Deleting</c> (into <see cref="VersionRetireOutcome.ReclaimedVersions"/>) and drop
+        /// its <c>null</c> delete marker (counted in <see cref="VersionRetireOutcome.MarkersRemoved"/>). Counters are
+        /// the caller's.
+        /// </summary>
+        /// <param name="connection">Open connection.</param>
+        /// <param name="tx">Transaction.</param>
+        /// <param name="containerId">Container identifier.</param>
+        /// <param name="key">Key.</param>
+        /// <param name="outcome">Outcome the reclaimed rows and removed markers are added to.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>Task.</returns>
+        internal static async Task ReplaceNullVersionsAsync(NpgsqlConnection connection, NpgsqlTransaction tx, string containerId, string key, VersionRetireOutcome outcome, CancellationToken token)
+        {
+            await using (NpgsqlCommand nulls = new NpgsqlCommand(
+                "UPDATE extents SET state = 'Deleting', version = version + 1, last_update_utc = now() WHERE container_id = @cid AND object_key = @key " +
+                "AND state = 'Noncurrent' AND version_id = 'null' RETURNING " + PostgresqlExtentMethods.Columns + ";", connection, tx))
+            {
+                nulls.Parameters.AddWithValue("cid", containerId);
+                nulls.Parameters.Add(PostgresqlKeys.Param("key", key));
+                await using (NpgsqlDataReader reader = await nulls.ExecuteReaderAsync(token).ConfigureAwait(false))
+                {
+                    while (await reader.ReadAsync(token).ConfigureAwait(false)) outcome.ReclaimedVersions.Add(Converters.ReadExtent(reader));
+                }
+            }
+
+            await using (NpgsqlCommand markers = new NpgsqlCommand(
+                "DELETE FROM extents WHERE container_id = @cid AND object_key = @key AND state = 'DeleteMarker' AND version_id = 'null';", connection, tx))
+            {
+                markers.Parameters.AddWithValue("cid", containerId);
+                markers.Parameters.Add(PostgresqlKeys.Param("key", key));
+                outcome.MarkersRemoved += await markers.ExecuteNonQueryAsync(token).ConfigureAwait(false);
+            }
         }
 
         /// <summary>
