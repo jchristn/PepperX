@@ -137,7 +137,9 @@ default) a presigned URL is accepted like any other request, without being check
 - **Signature Version 2** query signing (`AWSAccessKeyId`, `Expires`, `Signature`; what boto3's
   `generate_presigned_url` makes by default for a custom endpoint) is verified too, since a node
   accepts Signature Version 2 in the `Authorization` header (Warden refuses both forms). `Expires` is a Unix time;
-  a URL past it gets `403 AccessDenied`, with no clock skew allowed.
+  a URL past it gets `403 AccessDenied`, with no clock skew allowed. The sub-resources and
+  [`response-*` overrides](#response--overrides) in the query are signed with their decoded values, as Amazon S3
+  signs them, so a boto3 link that downloads under a chosen file name works.
 - The payload of a presigned `PUT` is not signed (`UNSIGNED-PAYLOAD`), as with Amazon S3.
 
 | Presigned URL | Code | HTTP |

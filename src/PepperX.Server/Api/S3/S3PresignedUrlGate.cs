@@ -10,10 +10,11 @@ namespace PepperX.Server.Api.S3
     using S3ServerLibrary;
 
     /// <summary>
-    /// Verifies Signature Version 4 presigned URLs on a node with <c>S3.AllowAnonymous</c> false (S18). S3Server checks
-    /// only signatures in the <c>Authorization</c> header and SigV2 query signing, so this runs as its pre-request
-    /// handler, before S3Server's own check: a presigned request is verified against the static credential with the
-    /// shared <see cref="SigV4Presign"/> rules, a refused one is answered here, and an accepted one has its presign
+    /// Verifies presigned URLs on a node with <c>S3.AllowAnonymous</c> false (S18). S3Server checks only signatures in
+    /// the <c>Authorization</c> header and SigV2 query signing (and that one signs <c>response-*</c> overrides wrongly),
+    /// so this runs as its pre-request handler, before S3Server's own check: a presigned request is verified against the
+    /// static credential with the shared <see cref="SigV4Presign"/> rules, or <see cref="SigV2Presign"/> for SigV2 query
+    /// signing, a refused one is answered here, and an accepted one has its presign
     /// parameters taken off the parsed request and is marked, so S3Server treats it as an anonymous request that
     /// <see cref="IsVerified"/> allows. Thread-safe.
     /// </summary>
@@ -47,7 +48,7 @@ namespace PepperX.Server.Api.S3
         #region Internal-Methods
 
         /// <summary>
-        /// S3Server pre-request handler. Returns false for a request that is not presigned with Signature Version 4,
+        /// S3Server pre-request handler. Returns false for a request that is not presigned (Signature Version 4 or 2),
         /// and for an accepted presigned request; returns true after answering a refused one.
         /// </summary>
         /// <param name="ctx">Context.</param>
@@ -56,7 +57,9 @@ namespace PepperX.Server.Api.S3
         {
             if (ctx == null || ctx.Http == null || ctx.Request == null) return false;
             string rawQuery = ctx.Http.Request.Query?.Querystring ?? String.Empty;
-            if (!SigV4Presign.IsPresigned(rawQuery)) return false;
+            bool v4 = SigV4Presign.IsPresigned(rawQuery);
+            bool v2 = !v4 && SigV2Presign.IsPresigned(rawQuery);
+            if (!v4 && !v2) return false;
 
             SigV4Request signed = new SigV4Request();
             signed.Method = ctx.Http.Request.Method.ToString().ToUpperInvariant();
@@ -64,18 +67,32 @@ namespace PepperX.Server.Api.S3
             signed.RawQuery = rawQuery;
             signed.Headers = Headers(ctx.Http.Request.Headers);
 
-            SigV4ParseResult result = SigV4Presign.Verify(signed, _SecretFor, _Clock());
-            if (!result.IsValid)
+            if (v4)
             {
-                await SendErrorAsync(ctx, result.StatusCode, result.ErrorCode ?? S3ErrorCodes.AccessDenied, result.Message ?? "Access Denied.").ConfigureAwait(false);
-                return true;
+                SigV4ParseResult result = SigV4Presign.Verify(signed, _SecretFor, _Clock());
+                if (!result.IsValid)
+                {
+                    await SendErrorAsync(ctx, result.StatusCode, result.ErrorCode ?? S3ErrorCodes.AccessDenied, result.Message ?? "Access Denied.").ConfigureAwait(false);
+                    return true;
+                }
+            }
+            else
+            {
+                // SigV2 query signing: S3Server 8.1.2 verifies it, but signs response-* overrides URL-encoded, so a link
+                // with response-content-disposition (S08) was refused. Verified here with the decoded values instead.
+                SigV2PresignResult result = SigV2Presign.Verify(signed, _SecretFor, _Clock());
+                if (!result.IsValid)
+                {
+                    await SendErrorAsync(ctx, result.StatusCode, result.ErrorCode ?? S3ErrorCodes.AccessDenied, result.Message ?? "Access Denied.").ConfigureAwait(false);
+                    return true;
+                }
             }
 
             // Accepted: S3Server would treat the presign parameters as authentication material it cannot verify.
             NameValueCollection? elements = ctx.Http.Request.Query?.Elements;
             if (elements != null)
             {
-                foreach (string name in SigV4Presign.QueryParameters) elements.Remove(name);
+                foreach (string name in v4 ? SigV4Presign.QueryParameters : SigV2Presign.QueryParameters) elements.Remove(name);
             }
 
             ctx.Request.Authorization = null;

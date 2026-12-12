@@ -1436,6 +1436,12 @@ Log:
     Postman: no change (no new fields, operations, or settings). Docs: `docs/S3_API.md` (new Presigned URLs section
     under Authentication; "Presigned URLs are refused" removed), `README.md`, both `DOCKERHUB_README.md` files,
     `S3Settings.AllowAnonymous` XML doc. CHANGELOG `Added`.
+- 2026-12-12 (claude, integration of S03, S05, S08, S15, S16, S18): with S08's `response-*` overrides, boto3's
+  default (SigV2) presigned link with `response-content-disposition` got `403 SignatureDoesNotMatch` on a node with
+  `AllowAnonymous` false: S3Server 8.1.2 signs the override values URL-encoded. The gate now verifies SigV2 query
+  signing too (`SigV2Presign` in PepperX.Core: decoded sub-resource and `response-*` values, `x-amz-*` headers,
+  HMAC-SHA1), with the same errors as before; `S3Protocol.PresignedUrls` gained the override and a changed-override
+  check, and `tests/boto3/s3_conformance.py` passes against an authenticated node (25 of 25).
 
 ### S19. Chunk and trailer signature verification
 

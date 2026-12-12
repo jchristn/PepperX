@@ -121,6 +121,17 @@ namespace Test.Shared.Suites
                     await ExpectErrorAsync(http, HttpMethod.Get, PresignV2(url, bucket, "hello.txt", AccessKey, "not-the-secret", future), 403, "SignatureDoesNotMatch", null, "SigV2 signed with another secret", ct);
                     await ExpectErrorAsync(http, HttpMethod.Get, PresignV2(url, bucket, "hello.txt", "someone-else", SecretKey, future), 403, "AccessDenied", null, "SigV2 unknown access key", ct);
 
+                    // A SigV2 URL with a response-* override (boto3's default presign for a custom endpoint, S08): the
+                    // override's decoded value is what is signed.
+                    string disposition = "attachment; filename=\"q4.csv\"";
+                    using (HttpResponseMessage overridden = await http.GetAsync(PresignV2(url, bucket, "hello.txt", AccessKey, SecretKey, future, disposition), ct).ConfigureAwait(false))
+                    {
+                        Check.Equal(200, (int)overridden.StatusCode, "SigV2 presigned GET with response-content-disposition: " + await overridden.Content.ReadAsStringAsync(ct).ConfigureAwait(false));
+                        Check.Equal(disposition, overridden.Content.Headers.ContentDisposition?.ToString(), "the override applies");
+                    }
+
+                    await ExpectErrorAsync(http, HttpMethod.Get, PresignV2(url, bucket, "hello.txt", AccessKey, SecretKey, future, disposition).Replace("q4.csv", "q5.csv", StringComparison.Ordinal), 403, "SignatureDoesNotMatch", null, "SigV2 with a changed response-content-disposition", ct);
+
                     // An unsigned request is still refused, and a refused presigned PUT stores nothing.
                     await ExpectErrorAsync(http, HttpMethod.Get, url + "/" + bucket + "/hello.txt", 403, "AccessDenied", null, "unsigned GET", ct);
                     string expiredPut = PresignV4(url, "PUT", bucket, "never.bin", SecretKey, now.AddMinutes(-10), 60);
@@ -225,14 +236,16 @@ namespace Test.Shared.Suites
         }
 
         /// <summary>
-        /// A SigV2 query-signed URL for a path-style GET.
+        /// A SigV2 query-signed URL for a path-style GET, optionally with a <c>response-content-disposition</c> override.
         /// </summary>
-        private static string PresignV2(string baseUrl, string bucket, string key, string accessKey, string secretKey, long expires)
+        private static string PresignV2(string baseUrl, string bucket, string key, string accessKey, string secretKey, long expires, string? responseContentDisposition = null)
         {
             string path = "/" + bucket + "/" + key;
-            string toSign = "GET\n\n\n" + expires.ToString(CultureInfo.InvariantCulture) + "\n" + path;
+            string toSign = "GET\n\n\n" + expires.ToString(CultureInfo.InvariantCulture) + "\n" + path
+                + (responseContentDisposition != null ? "?response-content-disposition=" + responseContentDisposition : "");
             string signature = Convert.ToBase64String(HMACSHA1.HashData(Encoding.UTF8.GetBytes(secretKey), Encoding.UTF8.GetBytes(toSign)));
-            return baseUrl + path + "?AWSAccessKeyId=" + Uri.EscapeDataString(accessKey) + "&Expires=" + expires.ToString(CultureInfo.InvariantCulture) + "&Signature=" + Uri.EscapeDataString(signature);
+            return baseUrl + path + "?" + (responseContentDisposition != null ? "response-content-disposition=" + Uri.EscapeDataString(responseContentDisposition) + "&" : "")
+                + "AWSAccessKeyId=" + Uri.EscapeDataString(accessKey) + "&Expires=" + expires.ToString(CultureInfo.InvariantCulture) + "&Signature=" + Uri.EscapeDataString(signature);
         }
 
         private static string Tamper(string url)
