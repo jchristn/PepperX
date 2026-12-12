@@ -26,7 +26,7 @@ namespace Test.Shared.Suites
     /// <summary>
     /// Object versioning (S3_VERSIONING_PLAN.md Model, V1 to V5 and V11) through the service layer and the key engine:
     /// version history, version reads, enumeration, delete markers, permanent deletes with promotion, suspended
-    /// null-version semantics, counters, every delete path (D2), structured values (D1), retention, backups, and
+    /// null-version semantics, counters, every delete path (D2), structured values (D10, Durable; D1 on Memory until V24), retention, backups, and
     /// concurrent writers. Runs on the Durable target and, retargeted, on the Memory target.
     /// </summary>
     public static class VersioningSuite
@@ -34,11 +34,7 @@ namespace Test.Shared.Suites
         /// <summary>
         /// Cases that do not apply to the Memory target, with the reason.
         /// </summary>
-        public static readonly IReadOnlyDictionary<string, string> MemorySkips = new Dictionary<string, string>
-        {
-            { "BackupRoundTrip", "Backups are a Durable-mode feature" },
-            { "RehydrateVersions", "Rehydration is a Durable-mode feature" }
-        };
+        public static readonly IReadOnlyDictionary<string, string> MemorySkips = BuildMemorySkips();
 
         /// <summary>
         /// Build the versioning suite.
@@ -50,7 +46,7 @@ namespace Test.Shared.Suites
             return new TestSuiteDescriptor(
                 suiteId: "Versioning",
                 displayName: "Object versioning",
-                cases: new List<TestCaseDescriptor>
+                cases: WithStructuredCases(new List<TestCaseDescriptor>
                 {
                     DbTest.StackCase("Versioning", "EnabledOverwrite", "Enabled: overwrites keep every version, readable by version ID", async (stack, ct) =>
                     {
@@ -379,40 +375,6 @@ namespace Test.Shared.Suites
                         {
                             DisposeEngine(stack, engine);
                         }
-                    }),
-
-                    DbTest.StackCase("Versioning", "StructuredLatestOnly", "Structured values keep only the latest version and leave a marker on delete (D1, D2)", async (stack, ct) =>
-                    {
-                        string db0 = await NewContainerAsync(stack, ContainerVersioningStateEnum.Enabled, ct);
-                        Container row0 = await RowAsync(stack, db0, ct);
-                        DataTypeContext context = Context(new List<DataTypeContainer> { new DataTypeContainer(row0.Id, row0.Name, 0) }, 0);
-                        IDataTypeEngine engine = Engine(stack);
-                        try
-                        {
-                            await Expect(engine, context, ":1\r\n", ct, "HSET", "h", "f", "1");
-                            await Expect(engine, context, ":1\r\n", ct, "HSET", "h", "g", "2");
-                            ObjectVersionEnumerationResult list = await stack.Db.Extents.EnumerateVersionsAsync(row0.Id, new ObjectVersionEnumerationQuery(), ct);
-                            Check.Equal(1, list.Versions.Count, "a structured value has one version");
-                            await Expect(engine, context, ":1\r\n", ct, "DEL", "h");
-                            list = await stack.Db.Extents.EnumerateVersionsAsync(row0.Id, new ObjectVersionEnumerationQuery(), ct);
-                            Check.Equal(1, list.Versions.Count, "only the marker remains");
-                            Check.True(list.Versions[0].IsDeleteMarker, "marker");
-
-                            // A string overwritten by a structured value stays as a version.
-                            await Expect(engine, context, "+OK\r\n", ct, "SET", "s", "str");
-                            await Expect(engine, context, ":1\r\n", ct, "DEL", "s");
-                            await Expect(engine, context, ":1\r\n", ct, "RPUSH", "s", "a");
-                            await Expect(engine, context, "$1\r\na\r\n", ct, "LPOP", "s");
-                        }
-                        finally
-                        {
-                            DisposeEngine(stack, engine);
-                        }
-
-                        Container row = await RowAsync(stack, db0, ct);
-                        Check.Equal(0L, row.ObjectCount, "nothing current");
-                        Check.Equal(1L, row.NoncurrentVersionCount, "the string version");
-                        Check.Equal(3L, row.DeleteMarkerCount, "markers for h, s, and the emptied list");
                     }),
 
                     DbTest.StackCase("Versioning", "TtlSweeper", "TTL expiry leaves a delete marker (D2)", async (stack, ct) =>
@@ -745,7 +707,27 @@ namespace Test.Shared.Suites
                             Check.Equal(expected, text != null, "version " + i + (expected ? " kept (newest kept)" : " evicted (oldest first)"));
                         }
                     })
-                });
+                }));
+        }
+
+        private static Dictionary<string, string> BuildMemorySkips()
+        {
+            Dictionary<string, string> skips = new Dictionary<string, string>
+            {
+                { "BackupRoundTrip", "Backups are a Durable-mode feature" },
+                { "RehydrateVersions", "Rehydration is a Durable-mode feature" }
+            };
+            foreach (KeyValuePair<string, string> pair in StructuredVersioningCases.MemorySkips) skips[pair.Key] = pair.Value;
+            return skips;
+        }
+
+        /// <summary>
+        /// Add the structured-value cases (D10, V23). They are Durable-only until V24 enables them for Memory.
+        /// </summary>
+        private static List<TestCaseDescriptor> WithStructuredCases(List<TestCaseDescriptor> cases)
+        {
+            StructuredVersioningCases.Add(cases);
+            return cases;
         }
 
         private static List<ObjectEvent> Drain(ObjectEventSubscription sub)
