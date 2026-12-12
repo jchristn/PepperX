@@ -8,6 +8,14 @@ All notable changes to PepperX are documented here. The format follows
 
 ### Fixed
 
+- S3: uploads in every mode current AWS SDKs and the AWS CLI use at their default settings are accepted and stored
+  byte for byte, with `S3.AllowAnonymous` true and false and through Warden (`docs/S3_API.md`, Upload modes). With
+  `S3.AllowAnonymous` false, a `STREAMING-UNSIGNED-PAYLOAD-TRAILER` upload (what `aws s3 cp` sends by default, and
+  every SDK with payload signing off) failed with `403 SignatureDoesNotMatch`; the node now checks its signature
+  itself. A streamed body whose decoded length is not its `x-amz-decoded-content-length` is refused with
+  `400 IncompleteBody` and nothing is stored; the trailer after the last chunk is read and checked for form; Signature
+  Version 4A streaming is refused with `501 NotImplemented` and an unknown `STREAMING-` mode with
+  `400 InvalidArgument`.
 - Durable mode: a noncurrent structured version promoted to current (by deleting the current version) now releases
   the snapshot file it shared with the version it was copied from as soon as its own snapshot is written. The shared
   file was kept until the promoted version was itself removed; it is now reclaimed at once when nothing else (another

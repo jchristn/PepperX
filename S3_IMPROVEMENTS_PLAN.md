@@ -93,7 +93,7 @@ it. An item that does not touch a surface says so in its Log ("Dashboard: no cha
 | S02 | Streaming `GetObject` | L1 | Not started |
 | S03 | Idempotent `DeleteObject` | S01 | Not started |
 | S04 | `ListBuckets` paging and prefix | L2 | Not started |
-| S05 | Current SDK upload modes (trailers, unsigned streaming) | S00 | Not started |
+| S05 | Current SDK upload modes (trailers, unsigned streaming) | S00 | In progress (boto3 and JS v3 runs wait for S01.3 or S26) |
 | S06 | Per-object storage model: user metadata, content headers, checksums, part layout | | Not started |
 | S07 | The new fields over REST, WebSockets, and MCP | S06 | Not started |
 | S08 | S3 user metadata, content headers, and `response-*` overrides | S06 | Not started |
@@ -422,24 +422,102 @@ Log:
 
 ### S05. Current SDK upload modes
 
-Status: Not started · Depends on: S00
+Status: In progress (boto3 and JS v3 runs wait for S01.3 or S26) · Depends on: S00
 
 Current AWS SDKs (boto3 1.36 and later, the JavaScript v3 SDK since early 2025, AWSSDK.S3 v4) send CRC checksums by
 default, as trailers over `aws-chunked` bodies.
 
-- [ ] S05.1 `RequestPayload` treats every `STREAMING-*` value of `x-amz-content-sha256`
+- [x] S05.1 `RequestPayload` treats every `STREAMING-*` value of `x-amz-content-sha256`
       (`STREAMING-AWS4-HMAC-SHA256-PAYLOAD`, `-PAYLOAD-TRAILER`, `STREAMING-UNSIGNED-PAYLOAD-TRAILER`,
       `STREAMING-AWS4-ECDSA-P256-SHA256-PAYLOAD*` refused as SigV4a) as streamed, never as a body S3Server hashed;
-      write the table of modes into the code and docs.
-- [ ] S05.2 Check `x-amz-decoded-content-length` against the decoded byte count (`400 IncompleteBody` on mismatch).
-- [ ] S05.3 Strip `aws-chunked` from the stored `Content-Encoding` (S06, S08), as Amazon S3 does.
+      write the table of modes into the code and docs. (Claude, 2026-12-12)
+- [x] S05.2 Check `x-amz-decoded-content-length` against the decoded byte count (`400 IncompleteBody` on mismatch).
+      (Claude, 2026-12-12)
+- [x] S05.3 Strip `aws-chunked` from the stored `Content-Encoding` (S06, S08), as Amazon S3 does. (Claude, 2026-12-12;
+      nothing stores `Content-Encoding` yet, so this is the shared rule S08 applies, see the Log)
 - [ ] S05.4 Tests with each mode, with `AllowAnonymous` `true` and `false`, over HTTP and through Warden over TLS, with
-      boto3, JS v3, and AWSSDK.S3 at their defaults (S01.3).
+      boto3, JS v3, and AWSSDK.S3 at their defaults (S01.3). AWSSDK.S3 and the AWS CLI done (Claude, 2026-12-12);
+      boto3 and JS v3 wait for the S01.3 or S26 harness.
 
 Acceptance criteria: uploads from the three current SDKs with default settings store byte-identical objects in every
 mode and every authentication setting.
 
 Log:
+
+- 2026-12-12: S05.1 to S05.3 done on `feature/s3` (worktree branch); S05.4 done for AWSSDK.S3 4.1.4 and the AWS CLI
+  2.38.1, not yet for boto3 and the JavaScript v3 SDK (neither is installed here; S01.3 and S26 own those harnesses).
+  The item stays In progress until they run.
+- What each client sends at its defaults, captured on the wire: `aws s3 cp` (the CRT transfer client) sends
+  `STREAMING-UNSIGNED-PAYLOAD-TRAILER` with a CRC64NVME trailer **over plain HTTP too**, single-part and multipart;
+  `aws s3api put-object` sends a SHA-256-signed body with an `x-amz-checksum-crc64nvme` header; AWSSDK.S3 4.1.4 sends
+  `STREAMING-AWS4-HMAC-SHA256-PAYLOAD-TRAILER` with a CRC32 trailer and a trailer signature over HTTP **and over
+  HTTPS** (~~every SDK sends `STREAMING-UNSIGNED-PAYLOAD-TRAILER` over HTTPS~~: AWSSDK.S3 does only with
+  `DisablePayloadSigning`, which it refuses over HTTP). Every trailer ends with an empty line.
+- The pre-existing bug S00 found was worse than the buffered path: S3Server 8.1.2 maps only the two signed streaming
+  values and `UNSIGNED-PAYLOAD` to their literal payload hashes; for `STREAMING-UNSIGNED-PAYLOAD-TRAILER` it hashes
+  the framed body, so with `S3.AllowAnonymous` false every such upload was `403 SignatureDoesNotMatch` before any
+  callback ran (reproduced: `aws s3 cp` of a 9 MiB file failed on `UploadPart`, and the raw-signed case in
+  `S3Protocol.UploadModesAuthenticated` fails with the fix removed). Fix: `S3UnsignedTrailerAuthenticator`
+  (`src/PepperX.Server/Api/S3/`) verifies that one mode from S3Server's `PreRequestHandler`, which runs before its
+  signature check, with the shared `PepperX.Core.S3.SigV4` (D4) and the static credential; on success it clears
+  `S3Request.Authorization`, `AccessKey`, and `Signature` so S3Server treats the request as anonymous, and
+  `Service.IsAnonymousRequestAllowed` admits exactly the contexts it verified (a `ConditionalWeakTable`). Failures
+  answer as S3Server does: `403 AccessDenied` for another access key, `403 SignatureDoesNotMatch` for a wrong
+  signature. D8 (not yet confirmed) prefers library fixes: the S3Server fix is one line (map the value to
+  `V4PayloadHashEnum.IsStreaming`, which AWSSignatureGenerator already has); proposed as an L-item, after which this
+  class can go. S18 will hook the same two places (`PreRequestAsync`, `IsAnonymousRequestAllowed`) for presigned
+  URLs; merge by adding its check next to this one.
+- Shared code in `PepperX.Core.S3`: `S3PayloadModeEnum` and `S3PayloadMode` (the table of modes in its XML docs:
+  `Parse`, `IsStreaming`, `IsSupportedStreaming`, `HasTrailer`, `TryParseDecodedContentLength`, header name
+  constants). Values are matched exactly, as the signature check does, so a lowercase `streaming-...` is now an unknown
+  mode (`400`) where the node used to decode it. `AwsChunkedStream` gains: the trailer read after the terminal chunk
+  (`Trailers`, lowercase names, without `x-amz-trailer-signature`, which is `TrailerSignature`), an optional
+  `expectedDecodedLength` (`AwsChunkedLengthMismatchException`, a subclass of `AwsChunkedFormatException`, mapped to
+  `IncompleteBody`; a long body is refused as soon as it passes the declared length), `DecodedLength`, `IsComplete`,
+  the `Completing` hook, and `WithoutAwsChunked(contentEncoding)`. A failed read stays failed on every later read.
+  Leniency kept from S00: a body that ends right after the terminal chunk, or after its last trailer field, without
+  the final empty line, is accepted.
+- Node (`RequestPayload`): the three supported streaming modes are always read from the request stream (never
+  S3Server's buffered bytes) and decoded with `x-amz-decoded-content-length` checked when sent (not required: raw
+  clients and existing tests omit it); SigV4a streaming is `501 NotImplemented`, another `STREAMING-` value
+  `400 InvalidArgument`, a malformed decoded length `400 InvalidArgument`, a malformed trailer `400 InvalidArgument`
+  (S3Server has no `MalformedTrailerError` code). A missing trailer that `x-amz-trailer` names is not checked here;
+  S10 decides that with the checksum.
+- **Hook for S10.** `RequestPayload(ctx)` returns an `AwsChunkedStream` for every streaming mode. S10 sets its
+  `Completing` (`Func<AwsChunkedStream, CancellationToken, Task>`) before handing the stream to the write: it runs
+  once, after the trailer is parsed and the decoded length checked, before the read that returns 0. S10 hashes the
+  decoded bytes as they pass (a wrapper with `S3ChecksumHasher`), and in `Completing` compares with
+  `decoder.Trailers["x-amz-checksum-<algorithm>"]` (the name `x-amz-trailer` gives) and throws `S3Exception`
+  (`BadDigest`); the exception comes out of the write's read, so the writer never sees the end of the body and
+  commits nothing (`S3ErrorMapper.Map` passes an `S3Exception` through). For a header checksum
+  (`x-amz-checksum-*`, no trailer) S10 needs its own wrapper, since the body is not `aws-chunked`. S19 has
+  `TrailerSignature` and the chunk extensions (parsed and ignored in `ReadChunkSizeAsync`).
+- S05.3: no PepperX surface stores or returns `Content-Encoding` today (S06 adds the field, S08 sets it), so there
+  was nothing to strip. `AwsChunkedStream.WithoutAwsChunked` is the rule (`aws-chunked, gzip` becomes `gzip`, only
+  `aws-chunked` becomes absent); S08 must store `WithoutAwsChunked(Content-Encoding)` for S3 writes.
+- Warden: no code change. Its `SigV4.Parse` already accepts the three streaming values and refuses others with
+  `400 InvalidArgument`, so SigV4a through Warden is `400`, not the node's `501` (documented). The body is forwarded
+  unchanged and the node decodes and checks it.
+- Tests: `S3Core` gains `PayloadModes`, `ChunkedTrailer`, `ChunkedDecodedLength`, `ChunkedCompleting`,
+  `ContentEncodingWithoutAwsChunked` (no server). `S3Protocol` (Durable and Memory) gains `UploadModesAnonymous`
+  (each streaming mode raw, byte for byte with the MD5 ETag; decoded length longer, shorter, and malformed; SigV4a;
+  unknown mode; broken trailer; a refused overwrite changes nothing; AWSSDK.S3 at defaults) and
+  `UploadModesAuthenticated` (`S3.AllowAnonymous` false: a hand-signed `STREAMING-UNSIGNED-PAYLOAD-TRAILER`
+  PutObject and UploadPart, wrong secret, unknown key, a signed header changed after signing, a signed wrong decoded
+  length, unsigned; AWSSDK.S3 at defaults). `ExternalClient` (Durable and Memory) gains T-EXT-62 (the AWS CLI at its
+  default checksum settings: `s3 cp` single and multipart, `put-object`, against a node with `AllowAnonymous` true and
+  one with false) and T-EXT-63 (AWSSDK.S3 at defaults). `WardenS3EndToEnd` gains `UploadModes`: Warden's S3 listener
+  over TLS, AWSSDK.S3 at defaults and with `DisablePayloadSigning` (asserts `STREAMING-UNSIGNED-PAYLOAD-TRAILER` was
+  sent), each streaming mode hand-signed over TLS, a wrong decoded length (`400 IncompleteBody` from the node), and
+  SigV4a (`400`); the node behind Warden runs Memory mode, as every Warden end-to-end case does (Durable is covered by
+  `S3Protocol`). `tests/AwsCliTest.sh` and `.bat` gain the default-mode steps; the `.sh` passed against a local node
+  with `AllowAnonymous` true (67 of 67) and false (66 of 67: the presigned GET, refused on a node until S18).
+- Results: `S3Core`, `S3Protocol`, `S3ProtocolMemory`, `S3Multipart`, `S3MultipartMemory`, `S3Versioning`,
+  `S3VersioningMemory`, `VersionId` (132 of 132); `WardenS3`, `WardenS3EndToEnd`, `WardenSigningVectors`,
+  `WardenVersioning` on SQLite (17 of 17) and on PostgreSQL (17 of 17); `ExternalClient` and `ExternalClientMemory`
+  (RESULT_EXT). The solution builds with 0 warnings apart from the existing NU1903 advisories.
+- Surfaces: REST, WebSockets, MCP, storage, dashboards, SDKs, analytics, Postman: no change (no new field or
+  operation; the S3 folder's requests do not use streaming bodies). CHANGELOG: one `Fixed` entry.
 
 ## Phase 2: Object metadata
 
