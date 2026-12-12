@@ -385,6 +385,7 @@
       "audit": "Auditoría",
       "container": "Contenedor",
       "object": "Objeto",
+      "objectVersion": "Versión de objeto",
       "searchIndex": "Índice de búsqueda",
       "channel": "Canal",
       "backup": "Copia de seguridad",
@@ -499,7 +500,8 @@
       "accountDeleted": "Cuenta eliminada",
       "tenantNuked": "Inquilino eliminado por completo",
       "tenantNukeIncomplete": "Eliminación del inquilino incompleta",
-      "userNuked": "Usuario eliminado por completo"
+      "userNuked": "Usuario eliminado por completo",
+      "objectVersionDeleted": "Versión de objeto eliminada definitivamente"
     }
   },
   "pages": {

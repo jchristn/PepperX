@@ -5,7 +5,7 @@ namespace PepperX.Warden.Server.DataPlane.Websockets
 
     /// <summary>
     /// One client request envelope as Warden reads it (W11.2): the operation by its canonical name and its
-    /// classification, and the fields PepperX reads (<c>Container</c>, <c>Key</c>, <c>KeyBase64</c>, <c>Body</c>), each
+    /// classification, and the fields PepperX reads (<c>Container</c>, <c>Key</c>, <c>KeyBase64</c>, <c>VersionId</c>, <c>Body</c>), each
     /// taken once whatever its spelling, so the node sees exactly what Warden classified. Built by
     /// <see cref="WebsocketEnvelope.ReadRequest"/>. Not thread-safe.
     /// </summary>
@@ -40,6 +40,13 @@ namespace PepperX.Warden.Server.DataPlane.Websockets
         /// The envelope's <c>KeyBase64</c>, detached, or null.
         /// </summary>
         public JsonNode? KeyBase64 { get; set; } = null;
+
+        /// <summary>
+        /// The envelope's <c>VersionId</c> (a specific version of the object, S3_VERSIONING_PLAN.md V10), detached, or
+        /// null. An <c>ObjectDelete</c> with one, here or in <see cref="Body"/>, is classified as
+        /// <c>ObjectVersionDelete</c> (<c>ObjectVersion:Delete</c>).
+        /// </summary>
+        public JsonNode? VersionId { get; set; } = null;
 
         /// <summary>
         /// The envelope's <c>Body</c>, detached, or null.

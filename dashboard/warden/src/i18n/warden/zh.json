@@ -385,6 +385,7 @@
       "audit": "审计",
       "container": "容器",
       "object": "对象",
+      "objectVersion": "对象版本",
       "searchIndex": "搜索索引",
       "channel": "通道",
       "backup": "备份",
@@ -499,7 +500,8 @@
       "accountDeleted": "账户已删除",
       "tenantNuked": "租户已彻底清除",
       "tenantNukeIncomplete": "租户清除未完成",
-      "userNuked": "用户已彻底清除"
+      "userNuked": "用户已彻底清除",
+      "objectVersionDeleted": "对象版本已永久删除"
     }
   },
   "pages": {

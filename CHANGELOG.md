@@ -161,6 +161,13 @@ released yet; `WARDEN_PLAN.md` tracks what is left.
 - **Benchmark.** `Test.Performance --mode warden` and `bench/warden.sh` measure what Warden costs on the Docker stack
   against one node, a vanilla Switchboard, one replica, and the whole stack. The first results are summarized in
   `docs/WARDEN.md`.
+- **Object version permission.** A new `ObjectVersion` resource type: permanently deleting an object version (REST,
+  WebSocket, and MCP deletes with a version ID, S3 `DeleteObject?versionId`, and S3 `DeleteObjects` whose body names
+  a `VersionId`) needs `ObjectVersion:Delete`, which only `TenantAdmin` and `ContainerAdmin` hold. The versioning,
+  retention, lifecycle, version-list, and restore routes, operations, and tools have scope-map rows; Warden reads
+  `DeleteObjects` bodies (bounded by `dataPlane.s3Protocol.deleteObjectsBodyLimitBytes`) and forwards them unchanged;
+  `ListVersionsResult` names the frontend bucket; permanent deletes are audited as `ObjectVersionDeleted` with their
+  version IDs.
 
 #### Dashboards
 

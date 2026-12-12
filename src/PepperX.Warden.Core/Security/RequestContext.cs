@@ -1,6 +1,7 @@
 namespace PepperX.Warden.Core.Security
 {
     using System;
+    using System.Collections.Generic;
     using PepperX.Warden.Core.Enums;
 
     /// <summary>
@@ -163,6 +164,14 @@ namespace PepperX.Warden.Core.Security
                 return _Authentication.User.IsTenantAdmin && String.Equals(_Authentication.User.TenantId, TenantId, StringComparison.Ordinal);
             }
         }
+
+        /// <summary>
+        /// The version IDs a permanent delete names (<c>ObjectVersion:Delete</c>: a delete with a version ID, or the
+        /// versioned entries of an S3 <c>DeleteObjects</c> body), in request order. Audit records built from this context
+        /// name them in their status description (<c>VersionDeleteAudit</c>). Empty for every other
+        /// request. Never null. Not thread-safe.
+        /// </summary>
+        public List<string> VersionIds { get; } = new List<string>();
 
         private UrlContext _Url = new UrlContext();
         private AuthenticationContext _Authentication = new AuthenticationContext();

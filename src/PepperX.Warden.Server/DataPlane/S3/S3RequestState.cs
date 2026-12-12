@@ -49,6 +49,12 @@ namespace PepperX.Warden.Server.DataPlane.S3
         public bool RewritesBody { get; set; } = false;
 
         /// <summary>
+        /// Whether the request permanently deletes versions (<c>ObjectVersion:Delete</c> was authorized), so a successful
+        /// answer is audited as <c>ObjectVersionDeleted</c> with the version IDs of <see cref="Context"/>.
+        /// </summary>
+        public bool VersionDelete { get; set; } = false;
+
+        /// <summary>
         /// Backend name to frontend name for every bucket the request touched. Never null.
         /// </summary>
         public Dictionary<string, string> Names { get; } = new Dictionary<string, string>(StringComparer.Ordinal);

@@ -102,6 +102,9 @@ namespace PepperX.Warden.Server.DataPlane.Mcp
                 if (view.IsMapped && view.Gate == OperationGateEnum.SystemOnly) scope = view;
             }
 
+            // pepperx_object_delete with a versionId (any spelling) removes that version for good (D3).
+            scope = OperationScopeMap.WithVersionId(scope, RestPayload.Get(message.Arguments!, "versionId") != null);
+
             if (scope.Gate == OperationGateEnum.SystemOnly)
             {
                 AuthorizationDecision system = await AuthorizeAsync(context, scope, null, token).ConfigureAwait(false);

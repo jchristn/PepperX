@@ -53,5 +53,12 @@ namespace PepperX.Warden.Core.S3
         /// <c>403 AccessDenied</c>.
         /// </summary>
         public bool Unsupported { get; set; } = false;
+
+        /// <summary>
+        /// The <c>versionId</c> query parameter (matched without regard to case), or null when absent. An empty value is
+        /// the empty string. A <c>DeleteObject</c> with one is classified as <c>ObjectVersionDelete</c>
+        /// (<c>ObjectVersion:Delete</c>).
+        /// </summary>
+        public string? VersionId { get; set; } = null;
     }
 }

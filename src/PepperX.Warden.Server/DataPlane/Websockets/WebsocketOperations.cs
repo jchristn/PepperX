@@ -129,11 +129,21 @@ namespace PepperX.Warden.Server.DataPlane.Websockets
             return WebsocketDispatch.Answer(WebsocketEnvelope.Fail(400, "BadRequest", message), 400);
         }
 
+        private static string? VersionIdOf(WebsocketRequest request)
+        {
+            JsonNode? node = request.VersionId;
+            JsonObject? body = request.Body as JsonObject;
+            if (node == null && body != null) node = RestPayload.Get(body, "VersionId");
+            if (node == null) return null;
+            return WebsocketEnvelope.StringOf(node) ?? node.ToJsonString();
+        }
+
         private async Task<WebsocketDispatch> ContainerOperationAsync(WebsocketRequest request, RestRequestState state, RequestContext context, OperationScope scope, CancellationToken token)
         {
             string? name = request.Container;
             if (String.IsNullOrEmpty(name)) return BadRequest("Container is required.");
             string tenantId = context.TenantId!;
+            if (scope.ResourceType == ResourceTypeEnum.ObjectVersion) VersionDeleteAudit.Add(context, VersionIdOf(request));
 
             List<OperationScope> scopes = new List<OperationScope>();
             if (scope.IsPayloadDependent)
@@ -214,7 +224,8 @@ namespace PepperX.Warden.Server.DataPlane.Websockets
                 if (!decision.IsPermitted) return Answer(state, Surface.Denied(state, context, s, decision), null);
             }
 
-            if (request.Operation == "ObjectList" || request.Operation == "ObjectEnumerate")
+            if (scope.ResourceType == ResourceTypeEnum.ObjectVersion) state.VersionDeleteContext = context;
+            if (request.Operation == "ObjectList" || request.Operation == "ObjectEnumerate" || request.Operation == "ObjectVersionList")
             {
                 JsonObject? body = request.BodyObject();
                 if (body == null) return BadRequest("Body must be an enumeration query object.");

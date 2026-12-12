@@ -116,11 +116,32 @@ namespace PepperX.Warden.Core.S3
             }
         }
 
+        /// <summary>
+        /// Largest <c>DeleteObjects</c> request body Warden reads before deciding, in bytes, to see whether any entry names
+        /// a version ID (which needs <c>ObjectVersion:Delete</c>). A larger body, or one Warden could not read, is treated
+        /// as naming one. Amazon S3 allows 1000 keys of up to 1024 bytes each, so the default fits any valid request.
+        /// Default 4 MiB. Minimum 64 KiB. Maximum 64 MiB.
+        /// </summary>
+        /// <exception cref="ArgumentOutOfRangeException">Out of range.</exception>
+        public long DeleteObjectsBodyLimitBytes
+        {
+            get
+            {
+                return _DeleteObjectsBodyLimitBytes;
+            }
+            set
+            {
+                if (value < 64 * 1024 || value > 64L * 1024 * 1024) throw new ArgumentOutOfRangeException(nameof(DeleteObjectsBodyLimitBytes), "DeleteObjectsBodyLimitBytes must be between 64 KiB and 64 MiB.");
+                _DeleteObjectsBodyLimitBytes = value;
+            }
+        }
+
         private List<string> _Regions = new List<string> { "us-west-1" };
         private string _Service = "s3";
         private int _ClockSkewSeconds = 900;
         private int _MaxPresignedExpirySeconds = 604800;
         private long _ListBufferLimitBytes = 8L * 1024 * 1024;
         private long _ErrorBufferLimitBytes = 64 * 1024;
+        private long _DeleteObjectsBodyLimitBytes = 4L * 1024 * 1024;
     }
 }
