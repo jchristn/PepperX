@@ -56,6 +56,7 @@ namespace PepperX.Server.Api.S3
         private AnalyticsHost? _Analytics = null;
         private readonly S3VersioningHandler _Versioning;
         private readonly S3UnsignedTrailerAuthenticator _UnsignedTrailer;
+        private S3PresignedUrlGate? _Presigned;
         private readonly S3AccessControlHandler _AccessControl;
         private readonly Dictionary<string, Func<S3Context, Task<bool>>> _AccessControlOperations = new Dictionary<string, Func<S3Context, Task<bool>>>(StringComparer.Ordinal);
 
@@ -148,11 +149,15 @@ namespace PepperX.Server.Api.S3
             // S05: S3Server 8.1.2 cannot check a STREAMING-UNSIGNED-PAYLOAD-TRAILER signature, so it is checked first,
             // here, and a request that passes continues as anonymous (S3UnsignedTrailerAuthenticator). The handler also
             // keeps a Transfer-Encoding: chunked request's connection open for its error response (ConnectionBodyStream).
+            // Signature Version 4 presigned URLs (S18): S3Server cannot verify them either, so the gate does, before
+            // S3Server's own check, and lets an accepted one through as an allowed anonymous request. SigV2 query
+            // signing (AWSAccessKeyId, Expires, Signature) is verified by S3Server itself.
+            _Presigned = verify ? new S3PresignedUrlGate(SecretForAccessKey) : null;
             settings.PreRequestHandler = PreRequestAsync;
 
             _Server = new S3Server(settings);
 
-            _Server.Service.IsAnonymousRequestAllowed = ctx => Task.FromResult(_Settings.AllowAnonymous || _UnsignedTrailer.IsVerified(ctx));
+            _Server.Service.IsAnonymousRequestAllowed = ctx => Task.FromResult(_Settings.AllowAnonymous || _UnsignedTrailer.IsVerified(ctx) || (_Presigned != null && _Presigned.IsVerified(ctx)));
             _Server.Service.GetSecretKey = SecretKeyFor;
             _Server.Service.ListBuckets = InstrumentResult("ListBuckets", ListBucketsAsync);
 
@@ -261,9 +266,10 @@ namespace PepperX.Server.Api.S3
         /// <summary>
         /// Runs before S3Server's signature check when authentication is on: verifies a
         /// <c>STREAMING-UNSIGNED-PAYLOAD-TRAILER</c> upload's signature (<see cref="S3UnsignedTrailerAuthenticator"/>).
-        /// Never answers the request itself.
+        /// Before that, a Signature Version 4 presigned URL is verified (<see cref="S3PresignedUrlGate"/>, S18), which
+        /// answers a refused one itself.
         /// </summary>
-        private Task<bool> PreRequestAsync(S3Context ctx)
+        private async Task<bool> PreRequestAsync(S3Context ctx)
         {
             // S3Server disposes Request.Data with the S3Context, before it sends a failed callback's error; for a chunked
             // request that is the connection stream, so the client got no answer. Keep the connection out of reach.
@@ -272,14 +278,19 @@ namespace PepperX.Server.Api.S3
                 ctx.Http.Request.Data = new ConnectionBodyStream(ctx.Http.Request.Data);
             }
 
+            if (_Presigned != null && await _Presigned.PreRequestAsync(ctx).ConfigureAwait(false)) return true;
             if (_UnsignedTrailer.Applies(ctx)) _UnsignedTrailer.Verify(ctx);
-            return Task.FromResult(false);
+            return false;
         }
 
         private string? SecretKeyFor(S3Context ctx)
         {
+            return SecretForAccessKey(ctx?.Request?.AccessKey);
+        }
+
+        private string? SecretForAccessKey(string? accessKey)
+        {
             // Only the configured access key has a secret; any other is unknown (S3Server then answers AccessDenied).
-            string? accessKey = ctx?.Request?.AccessKey;
             if (String.IsNullOrEmpty(_Settings.StaticSecretKey)) return null;
             if (!String.Equals(accessKey, _Settings.StaticAccessKey, StringComparison.Ordinal)) return null;
             return _Settings.StaticSecretKey;

@@ -70,7 +70,8 @@ namespace PepperX.Core.Settings
         /// <summary>
         /// Whether the S3 listener accepts requests without verifying them. Default true: unsigned requests and requests
         /// signed with any access key and secret are accepted, and no signature is checked (D14, unauthenticated
-        /// deployment). With false, every request must be signed (Signature Version 4, or 2) with
+        /// deployment). With false, every request must be signed (Signature Version 4, or 2, in the <c>Authorization</c>
+        /// header or as a presigned URL) with
         /// <see cref="StaticAccessKey"/> and <see cref="StaticSecretKey"/>: an unsigned request gets 403
         /// <c>AccessDenied</c>, another access key 403 <c>AccessDenied</c>, and a signature made with another secret 403
         /// <c>SignatureDoesNotMatch</c>. Leave it true on a node behind Warden, which forwards its clients' signatures.

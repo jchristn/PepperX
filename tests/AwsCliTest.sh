@@ -5,6 +5,7 @@
 # Usage:
 #   AwsCliTest.sh [--endpoint URL] [--access-key KEY] [--secret-key KEY]
 #                 [--region REGION] [--other-access-key KEY --other-secret-key KEY]
+#                 [--strict]
 #
 # Arguments (all optional):
 #   --endpoint URL    S3 endpoint.        Default: http://localhost:8001
@@ -15,6 +16,11 @@
 #                     Through PepperX.Warden: another tenant's credential. Adds
 #                     the Warden checks: a wrong secret, the other tenant's
 #                     credential, and an expired presigned URL are refused.
+#                     Implies --strict.
+#   --strict          The endpoint verifies signatures (a node with
+#                     S3.AllowAnonymous false, or PepperX.Warden). Adds the
+#                     presigned URL checks: a tampered and an expired presigned
+#                     URL are refused.
 #
 # The AWS CLI comes from PEPPERX_CLIENT_AWS, the PATH, or the amazon/aws-cli
 # image pinned in tests/clients.env (see clients-lib.sh). Keys travel in
@@ -32,6 +38,7 @@ REGION="us-west-1"
 
 OTHERKEY=""
 OTHERSECRET=""
+STRICT=0
 
 usage() { sed -n '2,25p' "$0" | sed 's/^# \{0,1\}//'; exit 2; }
 while [ $# -gt 0 ]; do
@@ -42,10 +49,12 @@ while [ $# -gt 0 ]; do
     --region)     REGION="$2"; shift 2 ;;
     --other-access-key) OTHERKEY="$2"; shift 2 ;;
     --other-secret-key) OTHERSECRET="$2"; shift 2 ;;
+    --strict)     STRICT=1; shift ;;
     --help|-h)    usage ;;
     *) echo "Unknown argument: $1" >&2; usage ;;
   esac
 done
+[ -n "$OTHERKEY" ] && STRICT=1
 
 px_require AWS
 
@@ -115,7 +124,19 @@ URL="$(presign 300)"
 OUT="$(curl -s "$URL" 2>&1)"
 px_eq "Presigned GET returns the object" "hello pepperx over s3" "$OUT"
 
-# --- PepperX.Warden: wrong secret, another tenant, expired presign -----------
+# --- An endpoint that verifies signatures: tampered and expired presign -------
+if [ "$STRICT" = "1" ]; then
+  # Change the first hex digit of the signature (0 becomes 1, anything else 0).
+  BAD="$(printf '%s' "$URL" | sed -E 's/(X-Amz-Signature=)0/\1x/; s/(X-Amz-Signature=)[1-9a-f]/\10/; s/(X-Amz-Signature=)x/\11/')"
+  OUT="$(curl -s -o /dev/null -w '%{http_code}' "$BAD" 2>&1)"
+  px_eq "Tampered presigned URL refused" "403" "$OUT"
+  URL="$(presign 1)"
+  sleep 3
+  OUT="$(curl -s -o /dev/null -w '%{http_code}' "$URL" 2>&1)"
+  px_eq "Expired presigned URL refused" "403" "$OUT"
+fi
+
+# --- PepperX.Warden: wrong secret, another tenant -----------------------------
 if [ -n "$OTHERKEY" ]; then
   AWS_SECRET_ACCESS_KEY="${SECRETKEY}x" aws_ s3api list-objects-v2 --bucket "$BUCKET" >/dev/null 2>&1
   if [ $? -ne 0 ]; then px_pass "Wrong secret refused"; else px_fail "Wrong secret refused" "the request succeeded"; fi
@@ -123,10 +144,6 @@ if [ -n "$OTHERKEY" ]; then
   if [ $? -ne 0 ]; then px_pass "Another tenant cannot read the bucket"; else px_fail "Another tenant cannot read the bucket" "the read succeeded"; fi
   OUT="$(AWS_ACCESS_KEY_ID="$OTHERKEY" AWS_SECRET_ACCESS_KEY="$OTHERSECRET" awst s3api list-buckets --query "Buckets[].Name" 2>&1)"
   px_hasnt "Another tenant does not list the bucket" "$BUCKET" "$OUT"
-  URL="$(presign 1)"
-  sleep 3
-  OUT="$(curl -s -o /dev/null -w '%{http_code}' "$URL" 2>&1)"
-  px_eq "Expired presigned URL refused" "403" "$OUT"
 fi
 
 OUT="$(awst s3api list-objects-v2 --bucket "$BUCKET" --query "join(' ', Contents[].Key)" 2>&1)"

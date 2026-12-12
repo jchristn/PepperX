@@ -106,7 +106,7 @@ it. An item that does not touch a surface says so in its Log ("Dashboard: no cha
 | S15 | Header policy: refuse what PepperX cannot honor | S01 | Done |
 | S16 | Compatibility answers: ACLs, ownership, versioning | S01 | Done |
 | S17 | Virtual-hosted-style addressing | S00 | Not started |
-| S18 | Presigned URLs on a node | S00 | Not started |
+| S18 | Presigned URLs on a node | S00 | Done |
 | S19 | Chunk and trailer signature verification | S00, S05 | Not started |
 | S20 | Browser-based POST uploads (presigned POST) | L3, S08, S18 | Not started |
 | S21 | Warden data plane parity | each S item it covers | Not started |
@@ -1329,19 +1329,67 @@ Log:
 
 ### S18. Presigned URLs on a node
 
-Status: Not started · Depends on: S00
+Status: Done · Depends on: S00
 
-- [ ] S18.1 With `AllowAnonymous=false`, verify SigV4 presigned URLs (`X-Amz-Signature` in the query) against the static
+- [x] S18.1 With `AllowAnonymous=false`, verify SigV4 presigned URLs (`X-Amz-Signature` in the query) against the static
       credential with the shared verifier, the same rules Warden applies (skew 15 minutes, expiry at most 7 days,
-      `403 AccessDenied` "Request has expired").
-- [ ] S18.2 Also verify SigV2 query presigning (`AWSAccessKeyId`, `Expires`, `Signature`), since the node accepts SigV2
-      in headers (D7).
-- [ ] S18.3 Tests: `aws s3 presign`, boto3 `generate_presigned_url` for `GET` and `PUT`, expired and tampered URLs.
-- [ ] S18.4 Docs: remove "Presigned URLs are refused" from `docs/S3_API.md` Authentication; CHANGELOG `Added`.
+      `403 AccessDenied` "Request has expired"). (Claude, 2026-12-12)
+- [x] S18.2 Also verify SigV2 query presigning (`AWSAccessKeyId`, `Expires`, `Signature`), since the node accepts SigV2
+      in headers (D7). (Claude, 2026-12-12; already held, see Log)
+- [x] S18.3 Tests: `aws s3 presign`, boto3 `generate_presigned_url` for `GET` and `PUT`, expired and tampered URLs.
+      (Claude, 2026-12-12)
+- [x] S18.4 Docs: remove "Presigned URLs are refused" from `docs/S3_API.md` Authentication; CHANGELOG `Added`.
+      (Claude, 2026-12-12)
 
 Acceptance criteria: presigned URLs work on a node with authentication on, and a tampered or expired one is refused.
 
 Log:
+
+- 2026-12-12: Done on `feature/s3` (worktree branch).
+  - **How.** S3Server 8.1.2 verifies only `Authorization` header signatures and SigV2 query signing; a SigV4 presign
+    has no `Authorization`, so S3Server found "authentication material" it could not check and answered
+    `403 AccessDenied`. New `PepperX.Core.S3.SigV4Presign` (`IsPresigned`, `Verify`, `QueryParameters`,
+    `DefaultClockSkewSeconds` 900, `MaxExpirySeconds` 604800) applies Warden's presign rules on top of the shared
+    `SigV4.Parse`/`Compute`. The node's new `S3PresignedUrlGate` (`src/PepperX.Server/Api/S3/`) runs as S3Server's
+    `PreRequestHandler` only when `AllowAnonymous` is false (so before S3Server's own check): it verifies a SigV4
+    presigned request against the static pair, answers a refused one itself (S3 XML error), and for an accepted one
+    removes the `X-Amz-*` presign parameters from the parsed query, clears the parsed auth fields, and marks the
+    context, which `IsAnonymousRequestAllowed` then allows. Nothing runs for a refused request (a refused presigned
+    `PUT` stores nothing; tested). With `AllowAnonymous` true nothing is wired and nothing changes.
+  - **Error codes on a node** follow the node's header path, not Warden's: a mismatched signature is
+    `403 SignatureDoesNotMatch` (Warden says `AccessDenied`), an unknown access key `403 AccessDenied`. Expired is
+    `403 AccessDenied` "Request has expired.", future-dated beyond the skew "Request is not valid yet.", malformed or
+    over 7 days `400 AuthorizationQueryParametersError`, header plus presign `400 InvalidRequest`. The credential
+    scope's region is not restricted (the node's header path does not restrict it either; the signature covers it).
+    `S3ErrorCodes.SignatureDoesNotMatch` added. Warden's `AuthenticationService` was not refactored onto
+    `SigV4Presign` (kept S18 node-only); it could be, with its own error codes and limiter.
+  - **S18.2 already held** (confirmed by S01's baseline): S3Server verifies SigV2 query signing when
+    `EnableSignatureV2` is on, which the node sets with `AllowAnonymous` false. S18 adds tests (valid, expired,
+    wrong secret, unknown key) and documents it. boto3's default `generate_presigned_url` against a custom endpoint
+    makes SigV2 URLs, which is why boto3 presigning worked before S18.
+  - **Tests.** `S3Protocol` and `S3ProtocolMemory`: `PresignedUrls` (AWSSDK.S3 `GetPreSignedURL` GET, HEAD, PUT;
+    another method, key, tampered signature, added parameter, another algorithm, header plus presign, wrong secret,
+    unknown key; time rules with URLs signed by the shared signer: expired, not yet valid, inside the skew, over and
+    exactly 7 days; SigV2 valid, expired, wrong secret, unknown key; unsigned still refused; refused PUT stores
+    nothing) and `PresignedUrlsAnonymousNode` (default node: nothing verified, as before). S01's
+    `BaselineS18Presigned` flipped: a valid SigV4 presigned GET is `200`, a wrongly signed one `403
+    SignatureDoesNotMatch`; the SigV2 rows are unchanged. `ExternalClient` and `ExternalClientMemory`:
+    `T-EXT-74` (`T-EXT-S18-01` before the merge) runs the AWS CLI (`aws s3 presign`) against a node with `AllowAnonymous` false (valid `200`,
+    tampered `403`, expired `403` "Request has expired"); named outside the numeric T-EXT range to avoid collisions
+    with parallel items. S01's boto3 and JavaScript v3 scripts (`tests/boto3/s3_conformance.py`,
+    `tests/aws-sdk-js/s3_conformance.mjs`): the S18 gap check became a normal check (SigV4 presigned GET `200`, and
+    on an authenticated node a tampered one `403`). `tests/AwsCliTest.sh` and `.bat` gain `--strict` (implied by the
+    Warden options): tampered and expired presigned URL checks, which used to run only through Warden; the `.sh` ran
+    62 of 62 against a Memory node with `AllowAnonymous` false. boto3 1.x `generate_presigned_url` checked by hand
+    against that node: SigV4 PUT and GET `200`, tampered `403 SignatureDoesNotMatch`, expired `403` "Request has
+    expired", SigV2 GET `200`.
+  - **Through Warden:** no new `WardenS3EndToEnd` case. A node behind Warden keeps `AllowAnonymous` true (Warden
+    forwards its clients' signatures, which the node cannot check), so the gate is not wired there, and Warden's own
+    presigned URL verification is already covered by `WardenS3EndToEnd.AwsSdk` and `WardenS3`.
+  - **Surfaces.** Node: as above. Warden: no change. REST, WebSockets, MCP, storage, dashboards, SDKs, analytics,
+    Postman: no change (no new fields, operations, or settings). Docs: `docs/S3_API.md` (new Presigned URLs section
+    under Authentication; "Presigned URLs are refused" removed), `README.md`, both `DOCKERHUB_README.md` files,
+    `S3Settings.AllowAnonymous` XML doc. CHANGELOG `Added`.
 
 ### S19. Chunk and trailer signature verification
 

@@ -4,6 +4,7 @@ namespace Test.Shared.Suites
     using System.Collections.Generic;
     using System.IO;
     using System.Linq;
+    using System.Net.Http;
     using System.Text;
     using System.Text.Json;
     using System.Threading.Tasks;
@@ -337,6 +338,39 @@ namespace Test.Shared.Suites
                 Check.Equal(254, (await AwsAsync(c, "s3api", "head-bucket", "--bucket", open)).ExitCode, "the refused create-bucket created nothing");
                 await AwsDropAsync(c, bucket);
             });
+
+            add("T-EXT-74", "aws: s3 presign URLs work on a node with S3.AllowAnonymous false; tampered and expired ones get 403 (S18)", aws, async c =>
+            {
+                await using (RestTestServer strict = await RestTestServer.StartAsync(c.Target, true, false, false, false, s =>
+                {
+                    s.S3.AllowAnonymous = false;
+                    s.S3.StaticAccessKey = ExternalClientServer.AccessKey;
+                    s.S3.StaticSecretKey = ExternalClientServer.SecretKey;
+                }, c.Token))
+                using (HttpClient http = new HttpClient())
+                {
+                    int port = new Uri(strict.S3ServiceUrl ?? throw new InvalidOperationException("S3 is not enabled")).Port;
+                    string bucket = c.Unique("awsp");
+                    Ok(await AwsAtAsync(c, port, "when_required", "s3", "mb", "s3://" + bucket), "s3 mb on the strict node");
+                    c.WriteFile("p.txt", Encoding.UTF8.GetBytes("presigned through the aws cli\n"));
+                    Ok(await AwsAtAsync(c, port, "when_required", "s3", "cp", "p.txt", "s3://" + bucket + "/p.txt", "--no-progress"), "s3 cp up on the strict node");
+
+                    string url = (await AwsAtAsync(c, port, "when_required", "s3", "presign", "s3://" + bucket + "/p.txt", "--expires-in", "300")).Output.Trim();
+                    Check.True(url.Contains("X-Amz-Signature=", StringComparison.Ordinal), "s3 presign makes a SigV4 URL: " + url);
+                    Same("200 presigned through the aws cli\n", await FetchAsync(http, url, port, c.Token), "presigned GET");
+
+                    int at = url.IndexOf("X-Amz-Signature=", StringComparison.Ordinal) + "X-Amz-Signature=".Length;
+                    string tampered = url.Substring(0, at) + (url[at] == '0' ? '1' : '0') + url.Substring(at + 1);
+                    Check.True((await FetchAsync(http, tampered, port, c.Token)).StartsWith("403 ", StringComparison.Ordinal), "a tampered presigned URL gets 403");
+
+                    string shortLived = (await AwsAtAsync(c, port, "when_required", "s3", "presign", "s3://" + bucket + "/p.txt", "--expires-in", "1")).Output.Trim();
+                    await Task.Delay(TimeSpan.FromSeconds(2.5), c.Token);
+                    string expired = await FetchAsync(http, shortLived, port, c.Token);
+                    Check.True(expired.StartsWith("403 ", StringComparison.Ordinal) && expired.Contains("Request has expired", StringComparison.Ordinal), "an expired presigned URL gets 403 Request has expired: " + expired);
+
+                    Ok(await AwsAtAsync(c, port, "when_required", "s3", "rb", "s3://" + bucket, "--force"), "s3 rb on the strict node");
+                }
+            });
         }
 
         private static void AwsRefused(ExternalRunResult result, string code, string label)
@@ -372,6 +406,27 @@ namespace Test.Shared.Suites
             }
 
             Ok(await AwsAtAsync(c, port, "when_required", "s3", "rb", "s3://" + bucket, "--force"), "s3 rb");
+        }
+
+        /// <summary>
+        /// GET a presigned URL from this machine, at 127.0.0.1 and the given port, with the Host the URL was signed for.
+        /// Returns the status code, a space, and the body.
+        /// </summary>
+        private static async Task<string> FetchAsync(HttpClient http, string url, int port, System.Threading.CancellationToken token)
+        {
+            Uri signed = new Uri(url);
+            UriBuilder local = new UriBuilder(signed);
+            local.Host = "127.0.0.1";
+            local.Port = port;
+            using (HttpRequestMessage request = new HttpRequestMessage(HttpMethod.Get, local.Uri))
+            {
+                request.Headers.Host = signed.Authority;
+                using (HttpResponseMessage response = await http.SendAsync(request, token).ConfigureAwait(false))
+                {
+                    string body = await response.Content.ReadAsStringAsync(token).ConfigureAwait(false);
+                    return ((int)response.StatusCode).ToString(System.Globalization.CultureInfo.InvariantCulture) + " " + body;
+                }
+            }
         }
 
         private static Task<ExternalRunResult> AwsAsync(Ctx c, params string[] args)

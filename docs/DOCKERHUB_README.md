@@ -301,7 +301,7 @@ the port, including container deletion, `FLUSHALL`, and restores.
 
 The S3 static credentials are not a security control: they exist because most S3 clients refuse
 to send an unsigned request. By default signatures are accepted, not verified; with `S3.AllowAnonymous`
-set to `false` the node verifies every request against that one credential pair.
+set to `false` the node verifies every request against that one credential pair, presigned URLs included.
 
 Bind these ports to a private network and put an authenticated service in front: your own, or
 [PepperX.Warden](#pepperxwarden).

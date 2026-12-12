@@ -7,6 +7,7 @@ setlocal enabledelayedexpansion
 :: Usage:
 ::   AwsCliTest.bat [--endpoint URL] [--access-key KEY] [--secret-key KEY]
 ::                  [--region REGION] [--other-access-key KEY --other-secret-key KEY]
+::                  [--strict]
 ::
 :: Arguments (all optional):
 ::   --endpoint URL    S3 endpoint.        Default: http://localhost:8001
@@ -17,6 +18,11 @@ setlocal enabledelayedexpansion
 ::                     Through PepperX.Warden: another tenant's credential. Adds
 ::                     the Warden checks: a wrong secret, the other tenant's
 ::                     credential, and an expired presigned URL are refused.
+::                     Implies --strict.
+::   --strict          The endpoint verifies signatures (a node with
+::                     S3.AllowAnonymous false, or PepperX.Warden). Adds the
+::                     presigned URL checks: a tampered and an expired presigned
+::                     URL are refused.
 ::
 :: The AWS CLI comes from PEPPERX_CLIENT_AWS, the PATH, or the amazon/aws-cli
 :: image pinned in tests\clients.env (see clients-lib.bat). Keys travel in
@@ -34,6 +40,7 @@ if defined PEPPERX_S3_SECRET_KEY set "SECRETKEY=%PEPPERX_S3_SECRET_KEY%"
 set "REGION=us-west-1"
 set "OTHERKEY="
 set "OTHERSECRET="
+set "STRICT="
 
 :parse
 if "%~1"=="" goto parsed
@@ -43,11 +50,13 @@ if /i "%~1"=="--secret-key" ( set "SECRETKEY=%~2" & shift & shift & goto parse )
 if /i "%~1"=="--region"     ( set "REGION=%~2"    & shift & shift & goto parse )
 if /i "%~1"=="--other-access-key" ( set "OTHERKEY=%~2"    & shift & shift & goto parse )
 if /i "%~1"=="--other-secret-key" ( set "OTHERSECRET=%~2" & shift & shift & goto parse )
+if /i "%~1"=="--strict"     ( set "STRICT=1" & shift & goto parse )
 if /i "%~1"=="--help"       ( goto usage )
 echo Unknown argument: %~1
 goto usage
 :parsed
 if "%ENDPOINT:~-1%"=="/" set "ENDPOINT=%ENDPOINT:~0,-1%"
+if defined OTHERKEY set "STRICT=1"
 
 set "AWS_ACCESS_KEY_ID=%ACCESSKEY%"
 set "AWS_SECRET_ACCESS_KEY=%SECRETKEY%"
@@ -145,7 +154,31 @@ call "%PXLIB%" :cap
 set "EXP=hello pepperx over s3"
 call "%PXLIB%" :eq "Presigned GET returns the object"
 
-:: --- PepperX.Warden: wrong secret, another tenant, expired presign -----------
+:: --- An endpoint that verifies signatures: tampered and expired presign -------
+if not defined STRICT goto :nostrict
+:: Change the first hex digit of the signature (0 becomes 1, anything else 0).
+powershell -NoProfile -Command "$u = (Get-Content -LiteralPath 'url.txt' -TotalCount 1); [Text.RegularExpressions.Regex]::Replace($u, 'X-Amz-Signature=(.)', { param($m) 'X-Amz-Signature=' + $(if ($m.Groups[1].Value -eq '0') { '1' } else { '0' }) })" > bad.txt 2>nul
+set "BAD="
+set /p BAD=<bad.txt
+set "BAD=!BAD:%EP%=%ENDPOINT%!"
+curl -s -o nul -w "%%{http_code}" "!BAD!" > status.txt 2>nul
+set "C=type status.txt"
+call "%PXLIB%" :cap
+set "EXP=403"
+call "%PXLIB%" :eq "Tampered presigned URL refused"
+!AWST! s3 presign s3://%BUCKET%/hello.txt --expires-in 1 > url.txt 2>nul
+set "URL="
+set /p URL=<url.txt
+set "URL=!URL:%EP%=%ENDPOINT%!"
+timeout /t 3 /nobreak >nul
+curl -s -o nul -w "%%{http_code}" "!URL!" > status.txt 2>nul
+set "C=type status.txt"
+call "%PXLIB%" :cap
+set "EXP=403"
+call "%PXLIB%" :eq "Expired presigned URL refused"
+:nostrict
+
+:: --- PepperX.Warden: wrong secret, another tenant -----------------------------
 if not defined OTHERKEY goto :nowarden
 set "AWS_SECRET_ACCESS_KEY=%SECRETKEY%x"
 !AWSJ! s3api list-objects-v2 --bucket %BUCKET% >nul 2>&1
@@ -160,16 +193,6 @@ set "EXP=%BUCKET%"
 call "%PXLIB%" :hasnt "Another tenant does not list the bucket"
 set "AWS_ACCESS_KEY_ID=%ACCESSKEY%"
 set "AWS_SECRET_ACCESS_KEY=%SECRETKEY%"
-!AWST! s3 presign s3://%BUCKET%/hello.txt --expires-in 1 > url.txt 2>nul
-set "URL="
-set /p URL=<url.txt
-set "URL=!URL:%EP%=%ENDPOINT%!"
-timeout /t 3 /nobreak >nul
-curl -s -o nul -w "%%{http_code}" "!URL!" > status.txt 2>nul
-set "C=type status.txt"
-call "%PXLIB%" :cap
-set "EXP=403"
-call "%PXLIB%" :eq "Expired presigned URL refused"
 :nowarden
 
 set "C=!AWST! s3api list-objects-v2 --bucket %BUCKET% --query "join(' ', Contents[].Key)" 2>&1"
@@ -524,4 +547,5 @@ echo   --endpoint URL    S3 endpoint   ^(default http://localhost:8001^)
 echo   --access-key KEY  S3 access key ^(default PEPPERX_S3_ACCESS_KEY or pepperx^)
 echo   --secret-key KEY  S3 secret key ^(default PEPPERX_S3_SECRET_KEY or pepperx^)
 echo   --region REGION   S3 region     ^(default us-west-1^)
+echo   --strict          the endpoint verifies signatures: adds tampered and expired presigned URL checks
 exit /b 2

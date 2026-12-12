@@ -544,7 +544,7 @@ namespace Test.Shared.Suites
                 }, ct);
             }));
 
-            cases.Add(new TestCaseDescriptor(Suite, "BaselineS18Presigned", "S01 baseline, S18 flips: on an authenticated node a SigV4 presigned URL is refused with 403 AccessDenied, while SigV2 (header and presigned query, D7) is verified and accepted", async ct =>
+            cases.Add(new TestCaseDescriptor(Suite, "BaselineS18Presigned", "S18 (flipped from the S01 baseline): on an authenticated node a SigV4 presigned URL is verified and served, a wrongly signed one is refused with 403 SignatureDoesNotMatch; SigV2 (header and presigned query, D7) is verified and accepted as before", async ct =>
             {
                 await WithAuthenticatedServerAsync(async (server, http, bucket) =>
                 {
@@ -553,8 +553,13 @@ namespace Test.Shared.Suites
 
                     using (HttpResponseMessage v4 = await SendAsync(http, HttpMethod.Get, S3RawSigner.PresignV4("GET", new Uri(url), AccessKey, SecretKey, Region, DateTime.UtcNow, 300), null, null, ct))
                     {
-                        Check.Equal(403, (int)v4.StatusCode, "a valid SigV4 presigned GET is refused");
-                        Check.True((await v4.Content.ReadAsStringAsync(ct)).Contains("<Code>AccessDenied</Code>", StringComparison.Ordinal), "AccessDenied");
+                        Check.Equal(200, (int)v4.StatusCode, "a valid SigV4 presigned GET is served (S18)");
+                        Check.Equal("presigned", await v4.Content.ReadAsStringAsync(ct), "SigV4 presigned body");
+                    }
+                    using (HttpResponseMessage v4Wrong = await SendAsync(http, HttpMethod.Get, S3RawSigner.PresignV4("GET", new Uri(url), AccessKey, "wrong-secret", Region, DateTime.UtcNow, 300), null, null, ct))
+                    {
+                        Check.Equal(403, (int)v4Wrong.StatusCode, "a SigV4 presigned GET with a wrong signature is refused");
+                        Check.True((await v4Wrong.Content.ReadAsStringAsync(ct)).Contains("<Code>SignatureDoesNotMatch</Code>", StringComparison.Ordinal), "SignatureDoesNotMatch");
                     }
 
                     long expires = DateTimeOffset.UtcNow.ToUnixTimeSeconds() + 300;

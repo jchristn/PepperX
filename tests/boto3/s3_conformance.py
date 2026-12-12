@@ -276,8 +276,12 @@ class Run:
                               aws_secret_access_key=os.environ.get("PEPPERX_S3_SECRET_KEY") or "pepperx",
                               config=Config(region_name=self.args.region, signature_version="s3v4", s3={"addressing_style": "path"}))
             url = v4.generate_presigned_url("get_object", Params={"Bucket": bucket, "Key": "hello.txt"}, ExpiresIn=300)
-            eq("status", self.unsigned_status(url), 403 if self.authenticated else 200)
-        self.gap("S18", "a SigV4 presigned GET is %s" % ("refused with 403 on an authenticated node" if self.authenticated else "served (nothing is verified on an anonymous node)"), presign_v4)
+            eq("status", self.unsigned_status(url), 200)
+            if self.authenticated:
+                i = url.index("X-Amz-Signature=") + len("X-Amz-Signature=")
+                tampered = url[:i] + ("1" if url[i] == "0" else "0") + url[i + 1:]
+                eq("tampered status", self.unsigned_status(tampered), 403)
+        self.check("a SigV4 presigned GET is served%s (S18)" % (", and a tampered one refused with 403" if self.authenticated else ""), presign_v4)
 
         def acl():
             # S16: a bucket with ACLs disabled (Object Ownership BucketOwnerEnforced), as Amazon S3 answers for one.
