@@ -64,7 +64,7 @@ analytics, tests, docs, the CHANGELOG, and Postman, or the item's Log says why a
 | V22 | Build, publish, and update the local stack | V21 | Done |
 | V23 | Structured values: Durable engine (copy per command, replace and delete keep the value) | D10 | Not started |
 | V24 | Structured values: Memory engine | D10 | Done |
-| V25 | Structured values: reads and restore by version ID, protocols, backups | V23, V24 contracts | In progress (V25.1 to V25.3 implemented; the noncurrent cases of VersioningStructuredReadSuite wait on the V23 and V24 merge) |
+| V25 | Structured values: reads and restore by version ID, protocols, backups | V23, V24 contracts | In progress (implemented; Memory cases pass with V24; the Durable noncurrent cases wait on V23) |
 | V26 | Structured values: docs, CHANGELOG, dashboards, SDK tests, Postman | V23 to V25 | Not started |
 | V27 | Structured values: integration, full tests, republish 0.3.0, local stack | V26 | Not started |
 
@@ -1021,7 +1021,7 @@ Log:
 
 ### V25. Reads, restore, protocols, backups
 
-Status: In progress (implemented; the noncurrent cases need V23 and V24 merged)
+Status: In progress (implemented; Memory cases pass with V24; the Durable noncurrent cases need V23)
 
 - [x] V25.1 `IValueEngine.ValueReadVersionAsync` and `ValueRestoreVersionAsync` on both engines; `DataTypeService` and
       `ObjectWriteService.RestoreVersionAsync` accept structured versions.
@@ -1035,6 +1035,7 @@ Log:
 - V25.2: `ObjectVersions.ReadStructuredAsync` resolves the version's metadata first (404 NoSuchVersion, 405 for a marker) and, for a structured version, reads the envelope through the engine without opening a payload handle; REST GET and HEAD, WebSocket `ObjectRead`, and MCP `pepperx_object_read` use it and return the same body, MD5 ETag, content type, member count, and paging as a current read. S3 GetObject and HeadObject read the named version (`ReadStructuredVersionAsync`). S3 CopyObject from a structured version: onto its own key it restores (`ObjectWriteService.RestoreVersionAsync`, REPLACE expiry applied after); onto another key the whole envelope (no render limit), labels, and tags are written as a structured write; the current version to another key keeps the engine `COPY` path. The D1 comments that made a structured version the current value are gone; no 400, 405, or 501 refused structured versions apart from the removed `ArgumentException` in `RestoreVersionAsync`.
 - V25.3: `StructuredSnapshotWriter.BuildSnapshotHeader` records `VersionId` (omitted for `null`, so unversioned files are unchanged). With `IncludeVersions`, `CountLiveStructured` and `LiveStructuredPageWhere` include Noncurrent structured rows (`@versions`); each gets a snapshot file of its own read from its member rows, which `RecordSnapshotAsync` settles as Retained for the backup (a noncurrent source is never current). `RestoreCoreAsync` (replacing) is versioning-aware: in a versioned target it calls `PostgresqlVersioning.RetireAsync` (writing) instead of tombstoning and keeps a valid `VersionId` the caller set (`BackupService.RestoreStructuredAsync` sets it in an enabled target unless the key already has the ID, as for strings), so a history replays in version order. Memory mode has no backups (V5), so there is nothing to change there. Rehydrate: noncurrent structured versions are not rebuilt (documented in `RehydrationService` comments); a versioned key's row-less structured snapshots are weighed together and only the newest (highest change counter) is rebuilt, and only when the key has no current row; the others are reported and kept. Noncurrent structured rows are skipped by the orphan pass (not counted, not re-snapshotted).
 - Tests: `VersioningStructuredReadSuite` (Durable and Memory). Pass now: CurrentVersionReads, NullVersionStructured, MarkerAndUnknown, RestoreCurrentVersion, S3CopyCurrentVersion. Need V23/V24 (fail with 404 NoSuchVersion before them): NoncurrentReads, NoncurrentTypes, NoncurrentRestore, S3CopyNoncurrentVersion, BackupRoundTrip (Durable only). Regression run (Versioning, Backup, Rehydration, ExpiryRehydration, DurableSnapshot, S3Versioning, VersioningProtocol, StructuredValueRest, StructuredValueProtocol, S3Protocol, WebsocketProtocol, McpProtocol; Memory targets included): 443 passed, 0 failed, 2 skipped.
+- After merging V24 (f6be8ce3): Memory restore clones with `MemoryValueCloner.CloneForVersion` (the envelope workaround for sketches and vector sets is gone); the suite's Memory cases run with `MemoryStore.StrictVersionChecks` on. VersioningStructuredReadMemory: 9 passed, 1 skipped (backups). With VersioningStructuredMemory, VersioningProtocol, S3Versioning, StructuredValueRest, StructuredValueProtocol, WebsocketProtocol, and McpProtocol on Memory: every Memory case passes; the only failures are the five Durable noncurrent cases of VersioningStructuredRead, which wait on V23.
 
 ### V26. Surfaces
 

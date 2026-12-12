@@ -188,11 +188,9 @@ namespace PepperX.Core.Memory.Engine
                 }
                 else
                 {
-                    // Sketches and vector sets have no COPY clone; their envelope round trip is a deep copy.
-                    MemoryValue? value = version.Value is MemorySketchValue || version.Value is MemoryVectorSetValue
-                        ? FromEnvelope(ToEnvelope(version.Value) ?? throw new CommandException("ERR a " + version.ValueType + " version cannot be restored"), _Core.Store.Clock.UnixTimeMilliseconds)
-                        : MemoryValueCloner.Clone(version.Value);
-                    if (value == null || (value.MemberCount == 0 && value.ValueType != ValueTypeEnum.Stream)) return result;
+                    // A deep copy of every type, sketches and vector sets included (V24); the version stays as it is.
+                    MemoryValue value = MemoryValueCloner.CloneForVersion(version.Value);
+                    if (value.MemberCount == 0 && value.ValueType != ValueTypeEnum.Stream) return result;
 
                     MemoryEntry? live = _Core.Lookup(container, request.Key);
                     MemoryEntry created = _Core.Replace(container, live, request.Key, value, null, 0, version.Metadata);

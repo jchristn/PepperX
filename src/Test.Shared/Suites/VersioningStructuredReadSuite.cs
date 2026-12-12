@@ -14,6 +14,7 @@ namespace Test.Shared.Suites
     using Amazon.S3;
     using Amazon.S3.Model;
     using PepperX.Core.Helpers;
+    using PepperX.Core.Memory;
     using Touchstone.Core;
 
     /// <summary>
@@ -376,6 +377,10 @@ namespace Test.Shared.Suites
         {
             HttpClient http = await DataTypeApi.ClientAsync(ct);
             string name = await DataTypeApi.NewContainerAsync(ct);
+            // Memory: an unprepared change of a versioned key throws (V24), so a missed version fails the case.
+            bool memory = TestTarget.Current == TestTargetEnum.Memory;
+            bool strict = MemoryStore.StrictVersionChecks;
+            if (memory) MemoryStore.StrictVersionChecks = true;
             try
             {
                 if (versioned)
@@ -387,6 +392,7 @@ namespace Test.Shared.Suites
             }
             finally
             {
+                if (memory) MemoryStore.StrictVersionChecks = strict;
                 await DataTypeApi.DeleteContainerAsync(name, CancellationToken.None);
             }
         }
