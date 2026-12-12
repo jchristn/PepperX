@@ -62,7 +62,7 @@ analytics, tests, docs, the CHANGELOG, and Postman, or the item's Log says why a
 | V20 | README, Docker Hub pages, CHANGELOG | V19 | Done |
 | V21 | Version 0.3.0 | V20 | Done |
 | V22 | Build, publish, and update the local stack | V21 | Done |
-| V23 | Structured values: Durable engine (copy per command, replace and delete keep the value) | D10 | Not started |
+| V23 | Structured values: Durable engine (copy per command, replace and delete keep the value) | D10 | Done |
 | V24 | Structured values: Memory engine | D10 | Not started |
 | V25 | Structured values: reads and restore by version ID, protocols, backups | V23, V24 contracts | Not started |
 | V26 | Structured values: docs, CHANGELOG, dashboards, SDK tests, Postman | V23 to V25 | Not started |
@@ -951,17 +951,63 @@ Noncurrent rows are never indexed by search, never swept for field or member exp
 
 ### V23. Durable engine
 
-Status: Not started
+Status: Done
 
-- [ ] V23.1 `PostgresqlStructuredVersioning.CopyToNoncurrentAsync` (rows, labels, tags; vector sets and time series rules
-      included); `InsertExtentAsync` with an explicit `version_seq`.
-- [ ] V23.2 `PrepareChangeAsync` (idempotent per command; Suspended rules: a `null` live version is changed in place,
+- [x] V23.1 `PostgresqlStructuredVersioning.CopyToNoncurrentAsync` (rows, labels, tags; vector sets and time series rules
+      included); ~~`InsertExtentAsync` with an explicit `version_seq`~~ (the copy is one server-side
+      `INSERT ... SELECT` from the live row, which carries `version_id` and `version_seq` over without a round trip).
+- [x] V23.2 `PrepareChangeAsync` (idempotent per command; Suspended rules: a `null` live version is changed in place,
       a real version ID is copied and the key's other `null` versions are reclaimed); `EndCommandAsync` assigns the new
       version ID, discards an unused copy, and handles a value emptied by the command; counter deltas flushed once per
       command.
-- [ ] V23.3 `RetireAsync` keeps structured values as `Noncurrent` (replace, delete, `FLUSHDB`, expiry); `RENAME` and
+- [x] V23.3 `RetireAsync` keeps structured values as `Noncurrent` (replace, delete, `FLUSHDB`, expiry); `RENAME` and
       `MOVE` keep the source's value.
-- [ ] V23.4 Every content-changing call site prepares; `StrictVersionChecks` test hook makes an unprepared change throw.
+- [x] V23.4 Every content-changing call site prepares; `StrictVersionChecks` test hook makes an unprepared change throw.
+
+Log:
+
+- 2026-12-11: Done.
+  - Copy: `PrepareChangeAsync` locks the live row E and inserts a `Noncurrent` copy N with a new extent id and E's
+    `version`, `version_id`, `version_seq`, then copies the member rows (hash rows keep `expires_utc` and ordinal; time
+    series copy `ts_rules`; vector sets copy `vset_meta` and `vset_elements`), labels, and tags. N's member counters
+    subtract what the command already removed through lazy expiry. N has `snapshot_utc` NULL. At `EndCommandAsync` a
+    changed E gets a new version ID and `nextval('extents_version_seq')`; an unchanged command deletes N. Counter
+    deltas (objects, bytes, noncurrent count and bytes, markers) are flushed once per command.
+  - Bookkeeping (`ChangedInPlace`, no version): field and member TTL (set, persist, lazy and swept expiry), consumer
+    groups, consumers, and pending entries, encoding hints. No-op commands (HDEL, SREM, ZREM, LREM, XDEL, VREM,
+    VSETATTR of a missing member, SADD of members all present, ZADD with unchanged scores, a whole-list LTRIM) copy
+    nothing. HSET of an unchanged value still makes a version (it is a write in Redis).
+  - Suspended: a `null` live version changes in place; a real version is copied, and the key's other noncurrent `null`
+    version and `null` marker are reclaimed when the command ends (`SettlePreparedAsync`), not at prepare time, so a
+    command that changes nothing reclaims nothing.
+  - Replace and delete: `RetireAsync(..., keepCurrent)` keeps a structured E as `Noncurrent` with its member rows
+    (`DEL`, `UNLINK`, overwrites, `FLUSHDB`, `FLUSHALL`, TTL expiry, `*STORE` destinations). A command that empties a
+    value (or deletes one it already copied) keeps the copy and tombstones E; a marker follows. `SINTERSTORE`,
+    `SUNIONSTORE`, and `SDIFFSTORE` add a marker only when the result is empty. `RENAME` and `MOVE` copy the source
+    to a noncurrent version at the source key (with its version ID) before the row moves; the moved row is a new
+    version at the destination.
+  - M7 (the metadata object of a noncurrent structured version): N shares E's current D37 snapshot file through
+    `file_extent_id` (with `storage_location` and `has_metadata_object` set) when E has a metadata object and a
+    `Snapshot` row with `source_extent_id = E` at E's `storage_location` exists; otherwise N has no file
+    (`storage_location` empty, `has_metadata_object` false), which includes legacy pre-0.2.0 self-named snapshots. A
+    value retired whole keeps its own `storage_location` and snapshot. The shared file stays referenced
+    (`ExtentReferenceQueries.Referenced` counts `file_extent_id`, `ExtentReclaimer.OwnsFile` is false for such rows,
+    and reclaiming N releases a retained snapshot). A promoted N keeps `file_extent_id` until it is reclaimed, so that
+    snapshot file is retained a little longer than strictly needed.
+  - Search indexes `Active` rows only; time series rule queries (`LiveSeries`, `LinkedKeys`,
+    `RenameRuleDestination`, `DropRulesTo`) read current series only, so noncurrent copies never fire rules.
+  - `StrictVersionChecks` (internal, on `PostgresqlDataTypeEngine`): a content change on a row neither prepared nor
+    created by the command fails the command at `EndCommandAsync` in a versioned container.
+  - Tests: `DataTypeEngineContractDurableVersioned` runs the whole contract suite with every container Enabled and
+    `StrictVersionChecks` on. `StructuredLatestOnly` is replaced by nine Durable-only cases
+    (`StructuredVersioningCases`: per command, MULTI, replace and delete, Suspended, promotion, compaction and
+    blocking pops, search, retention, atomicity); V24 enables them for Memory by removing their `MemorySkips`.
+  - Contracts for V24 and V25: a noncurrent structured version is an `extents` row with `state = 'Noncurrent'`,
+    the version's own `version_id` and `version_seq`, and its member rows under its own extent id; read it with
+    `PostgresqlStructuredValueMethods.ReadValueAsync(conn, tx, extent)`. Its metadata object, when
+    `has_metadata_object` is true, is the header of the file at its `storage_location` (possibly a file owned by
+    another row, named by `file_extent_id`). Promotion (`DeleteVersionAsync` of the current version) flips N to
+    `Active` and it is mutable again.
 
 ### V24. Memory engine
 
