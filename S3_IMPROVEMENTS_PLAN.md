@@ -723,6 +723,17 @@ Log:
   `put-object-tagging`, `put-bucket-tagging`, `put-bucket-versioning`; the CLI has no `--content-md5` for
   `delete-objects` or the lifecycle PUT). `tests/AwsCliTest.sh` and `.bat` gain a Content-MD5 section; the `.sh` ran
   69 of 69 against a Memory node built from this branch; the `.bat` was not run (no Windows host).
+- Merged `feature/s3` after S01 and S06: S06 added `attributes` to `ObjectWriteService.WriteAsync`, so `expectedMd5`
+  follows it and the S3 handler passes it by name. S01's `BaselineS09ContentMd5` is flipped to Amazon S3's answers:
+  a wrong digest is `400 BadDigest`, and malformed values (not base64, base64 of 15 and of 17 bytes, hexadecimal) are
+  `400 InvalidDigest`, nothing stored, the right digest accepted.
+- Results on the merged tree (PostgreSQL on a private instance, the shared one being at its connection limit):
+  `S3Core`, `S3Protocol`, `S3ProtocolMemory`, `S3Multipart`, `S3MultipartMemory`, `S3Versioning`,
+  `S3VersioningMemory`, `VersionId` 173 passed, 2 skipped (S01's 2 GiB case), 0 failed; `WardenS3`, `WardenS3EndToEnd`,
+  `WardenSigningVectors`, `WardenVersioning`, `S3Core` on SQLite 26 of 26; `WardenS3`, `WardenS3EndToEnd`,
+  `WardenVersioning` with `--provider postgresql` 16 of 16; the AWS CLI external cases (`T-EXT-01` to `09`, `57`,
+  `59`, `60`, `62`, `63`, `68`) 15 of 15 in each mode. The solution builds with 0 warnings apart from NU1903. Not run in
+  full: the rest of `ExternalClient` (`T-EXT-28`, redis-cli `--pipe`, times out on Durable independently of S3).
 - Surfaces: REST, WebSockets, MCP, storage, both dashboards, SDKs, Postman (S29), README, Docker Hub pages: no change.
   `docs/S3_API.md` gains a Content-MD5 section, two Errors rows, a lifecycle note, and a Warden CORS note. CHANGELOG:
   one `Added` entry.
