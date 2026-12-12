@@ -242,6 +242,17 @@ released yet; `WARDEN_PLAN.md` tracks what is left.
   as typed values in any case (C#: the `PepperX.Sdk.Warden` enums, an unknown value reads as null; Python: the
   `Warden*` enums, including the new `WardenAuthScheme`, `WardenAuthenticationResult`, and
   `WardenAuthorizationResult`, an unknown value stays the raw string). Compare with enum members, not strings.
+- **Object versioning in the C#, JavaScript, and Python SDKs.** The REST clients read and set a container's
+  versioning state and retention, list versions one page at a time (`GET .../versions` or `POST .../versions/enumerate`)
+  or across pages with a helper that follows `NextKeyMarker` and `NextVersionIdMarker`, take a version ID on object
+  reads, metadata, `HEAD`, metadata updates, and deletes, restore a version, and return a delete result (version ID,
+  delete marker created or removed) read from `x-pepperx-version-id` and `x-pepperx-delete-marker`. The WebSocket
+  clients add the six versioning operations, `VersionId` on `ObjectRead`, `ObjectReadMetadata`, and `ObjectDelete`, and
+  the full delete result including `PromotedVersionId`. The container, object metadata, write, and read models carry
+  the versioning fields, backups take `IncludeVersions`, `InvalidVersioningTransition`, `NoSuchVersion`, and
+  `MethodNotAllowed` are typed errors (with a version ID, an unknown version raises instead of reading as missing), and
+  the Warden enums add the `ObjectVersion` resource type and the `ObjectVersionDeleted` audit event. Each SDK has a
+  versioning example and unit tests; its live versioning tests run with `PEPPERX_VERSIONING=1`.
 
 #### Docker
 

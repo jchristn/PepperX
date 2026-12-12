@@ -40,6 +40,27 @@ namespace PepperX.Sdk.Models
         /// </summary>
         public long? DefaultTtlSeconds { get; set; } = null;
 
+        /// <summary>Versioning state: <c>Unversioned</c> (the default), <c>Enabled</c>, or <c>Suspended</c>.</summary>
+        public ContainerVersioningStateEnum VersioningState { get; set; } = ContainerVersioningStateEnum.Unversioned;
+
+        /// <summary>Retention: days after a version becomes noncurrent before it is removed, or null.</summary>
+        public int? NoncurrentVersionExpirationDays { get; set; } = null;
+
+        /// <summary>Retention: newest noncurrent versions of each key kept regardless of age, or null.</summary>
+        public int? NewerNoncurrentVersions { get; set; } = null;
+
+        /// <summary>Retention: remove a delete marker that is the only version left of its key.</summary>
+        public bool ExpiredObjectDeleteMarkerCleanup { get; set; } = false;
+
+        /// <summary>Noncurrent versions; not counted in <see cref="ObjectCount"/>.</summary>
+        public long NoncurrentVersionCount { get; set; } = 0;
+
+        /// <summary>Bytes of noncurrent versions; not counted in <see cref="TotalBytes"/>.</summary>
+        public long NoncurrentBytes { get; set; } = 0;
+
+        /// <summary>Delete markers.</summary>
+        public long DeleteMarkerCount { get; set; } = 0;
+
         /// <summary>UTC creation timestamp.</summary>
         public DateTime CreatedUtc { get; set; } = DateTime.UtcNow;
 

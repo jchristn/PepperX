@@ -31,26 +31,33 @@ from .models import (
     BackupRestoreRequest,
     BackupRestoreResult,
     Container,
+    ContainerRetention,
     EnumerationQuery,
     EnumerationResult,
     ExpiryCondition,
     HealthInfo,
     MemoryStatistics,
     MemoryUpdateRequest,
+    ObjectDeleteResult,
     ObjectEventFilter,
     ObjectEventType,
     ObjectExpiryResult,
     ObjectMetadata,
     ObjectNotification,
     ObjectReadResult,
+    ObjectVersion,
+    ObjectVersionPage,
+    ObjectVersionQuery,
     ObjectWriteResult,
     OverflowNotification,
+    RestoreVersionResult,
     ServerMode,
     Statistics,
     Subscription,
     TopKeysResponse,
     UpdateExpiryRequest,
     ValueType,
+    VersioningState,
     _parse_optional_datetime,
     format_expiry,
 )
@@ -75,6 +82,14 @@ _CLOSED = object()
 PushMessage = Union[ObjectNotification, OverflowNotification]
 NotificationCallback = Callable[[ObjectNotification], Any]
 OverflowCallback = Callable[[OverflowNotification], Any]
+
+
+def _absent(response: dict[str, Any]) -> bool:
+    """True for a 404 that means "no such object", not an unknown version (``NoSuchVersion``, which raises)."""
+    if response.get("StatusCode") != 404:
+        return False
+    error = response.get("Error") or {}
+    return error.get("Error") != ApiError.NO_SUCH_VERSION.value
 
 
 async def _connect_with_headers(url: str, headers: dict[str, str]) -> Any:
@@ -270,19 +285,24 @@ class AsyncPepperXWebsocketClient(DataTypeCommands, AnalyticsWebsocketMethods):
         response = await self._send("ObjectWrite", container=container, key=key, body=body)
         return ObjectWriteResult.from_wire(self._require(response))
 
-    async def read_object(self, container: str, key: KeyLike) -> bytes | None:
-        """Read an object's payload, or return None when it does not exist."""
-        response = await self._send("ObjectRead", container=container, key=key)
-        if response.get("StatusCode") == 404:
+    async def read_object(self, container: str, key: KeyLike, version_id: str | None = None) -> bytes | None:
+        """Read an object's payload (or, with ``version_id``, one version's), or return None when it does not
+        exist. An unknown version raises :class:`~pepperx.NoSuchVersionError` and a delete marker's version
+        ID :class:`~pepperx.MethodNotAllowedError`."""
+        response = await self._send("ObjectRead", container=container, key=key, version_id=version_id)
+        if _absent(response):
             return None
         self._raise(response)
         payload = response.get("DataBase64")
         return base64.b64decode(payload) if payload else b""
 
-    async def read_object_result(self, container: str, key: KeyLike) -> ObjectReadResult | None:
-        """Read an object's payload with its identifiers and expiry, or return None when it does not exist."""
-        response = await self._send("ObjectRead", container=container, key=key)
-        if response.get("StatusCode") == 404:
+    async def read_object_result(
+        self, container: str, key: KeyLike, version_id: str | None = None
+    ) -> ObjectReadResult | None:
+        """Read an object's payload with its identifiers, expiry, and version ID, or return None when it does
+        not exist. ``version_id`` reads one version, as in :meth:`read_object`."""
+        response = await self._send("ObjectRead", container=container, key=key, version_id=version_id)
+        if _absent(response):
             return None
         self._raise(response)
         payload = response.get("DataBase64")
@@ -294,12 +314,16 @@ class AsyncPepperXWebsocketClient(DataTypeCommands, AnalyticsWebsocketMethods):
             sha256=result.get("Sha256"),
             has_metadata_object=result.get("HasMetadataObject", False),
             expires_utc=_parse_optional_datetime(result.get("ExpiresUtc")),
+            version_id=result.get("VersionId"),
         )
 
-    async def read_object_metadata(self, container: str, key: KeyLike) -> ObjectMetadata | None:
-        """Read an object's metadata, or return None when it does not exist."""
-        response = await self._send("ObjectReadMetadata", container=container, key=key)
-        if response.get("StatusCode") == 404:
+    async def read_object_metadata(
+        self, container: str, key: KeyLike, version_id: str | None = None
+    ) -> ObjectMetadata | None:
+        """Read an object's metadata (or, with ``version_id``, one version's; a delete marker's has
+        ``is_delete_marker`` True), or return None when it does not exist."""
+        response = await self._send("ObjectReadMetadata", container=container, key=key, version_id=version_id)
+        if _absent(response):
             return None
         return ObjectMetadata.from_wire(self._require(response))
 
@@ -322,13 +346,89 @@ class AsyncPepperXWebsocketClient(DataTypeCommands, AnalyticsWebsocketMethods):
             return None
         return ObjectExpiryResult.from_wire(self._require(response))
 
-    async def delete_object(self, container: str, key: KeyLike) -> bool:
-        """Delete an object. Returns False when it did not exist."""
-        response = await self._send("ObjectDelete", container=container, key=key)
-        if response.get("StatusCode") == 404:
-            return False
+    async def delete_object(self, container: str, key: KeyLike, version_id: str | None = None) -> bool:
+        """Delete an object, or with ``version_id`` one version or delete marker permanently. Returns False
+        when it did not exist."""
+        return (await self.delete_object_with_result(container, key, version_id)).deleted
+
+    async def delete_object_with_result(
+        self, container: str, key: KeyLike, version_id: str | None = None
+    ) -> ObjectDeleteResult:
+        """Delete an object, or one version of it, and describe what the delete did (``Deleted``,
+        ``VersionId``, ``IsDeleteMarker``, ``DeleteMarkerCreated``, ``DeleteMarkerVersionId``,
+        ``PromotedVersionId``). ``deleted`` is False when the object did not exist; an unknown version raises
+        :class:`~pepperx.NoSuchVersionError`."""
+        response = await self._send("ObjectDelete", container=container, key=key, version_id=version_id)
+        if _absent(response):
+            return ObjectDeleteResult(deleted=False)
         self._raise(response)
-        return True
+        result = response.get("Result")
+        if isinstance(result, dict):
+            return ObjectDeleteResult.from_wire(result)
+        return ObjectDeleteResult(deleted=True, version_id=version_id)
+
+    # -------------------------------------------------------------- versioning
+
+    async def read_container_versioning(self, name: str) -> VersioningState:
+        """Read a container's versioning state (``ContainerVersioningRead``)."""
+        response = await self._send("ContainerVersioningRead", container=name)
+        return VersioningState.parse(self._require(response).get("State"))
+
+    async def set_container_versioning(self, name: str, state: VersioningState | str) -> VersioningState:
+        """Enable or suspend versioning (``ContainerVersioningUpdate``) and return the state now in effect.
+        ``UNVERSIONED`` after versioning raises :class:`~pepperx.InvalidVersioningTransitionError`."""
+        value = state.value if isinstance(state, VersioningState) else str(state)
+        response = await self._send("ContainerVersioningUpdate", container=name, body={"State": value})
+        return VersioningState.parse(self._require(response).get("State"))
+
+    async def read_container_retention(self, name: str) -> ContainerRetention:
+        """Read a container's version retention (``ContainerRetentionRead``)."""
+        response = await self._send("ContainerRetentionRead", container=name)
+        return ContainerRetention.from_wire(self._require(response))
+
+    async def set_container_retention(self, name: str, retention: ContainerRetention) -> ContainerRetention:
+        """Replace a container's version retention (``ContainerRetentionUpdate``; all three values) and
+        return the stored values."""
+        response = await self._send("ContainerRetentionUpdate", container=name, body=retention.to_wire())
+        return ContainerRetention.from_wire(self._require(response))
+
+    async def list_versions(
+        self, container: str, query: ObjectVersionQuery | None = None, key: KeyLike | None = None
+    ) -> ObjectVersionPage:
+        """One page of the container's versions and delete markers (``ObjectVersionList``); with ``key``,
+        only that key's."""
+        response = await self._send(
+            "ObjectVersionList", container=container, key=key, body=(query or ObjectVersionQuery()).to_wire()
+        )
+        return ObjectVersionPage.from_wire(self._require(response))
+
+    async def iterate_version_pages(
+        self, container: str, query: ObjectVersionQuery | None = None, key: KeyLike | None = None
+    ) -> AsyncIterator[ObjectVersionPage]:
+        """Yield every page of the version listing, following ``next_key_marker`` and
+        ``next_version_id_marker`` until the listing is not truncated."""
+        current: ObjectVersionQuery | None = query or ObjectVersionQuery()
+        while current is not None:
+            page = await self.list_versions(container, current, key)
+            yield page
+            current = page.next_query(current)
+
+    async def iterate_versions(
+        self, container: str, query: ObjectVersionQuery | None = None, key: KeyLike | None = None
+    ) -> AsyncIterator[ObjectVersion]:
+        """Yield every version and delete marker of the listing, across pages."""
+        async for page in self.iterate_version_pages(container, query, key):
+            for version in page.versions:
+                yield version
+
+    async def list_object_versions(self, container: str, key: KeyLike) -> list[ObjectVersion]:
+        """Every version and delete marker of one key, newest first."""
+        return [v async for v in self.iterate_versions(container, None, key)]
+
+    async def restore_version(self, container: str, key: KeyLike, version_id: str) -> RestoreVersionResult:
+        """Copy version ``version_id`` of the key to a new current version (``ObjectVersionRestore``)."""
+        response = await self._send("ObjectVersionRestore", container=container, key=key, version_id=version_id)
+        return RestoreVersionResult.from_wire(self._require(response))
 
     async def enumerate_objects(
         self, container: str, query: EnumerationQuery | None = None
@@ -661,6 +761,7 @@ class AsyncPepperXWebsocketClient(DataTypeCommands, AnalyticsWebsocketMethods):
         container: str | None = None,
         key: KeyLike | None = None,
         body: Any | None = None,
+        version_id: str | None = None,
     ) -> dict[str, Any]:
         """Send one envelope and await its correlated response."""
         if self._socket is None:
@@ -671,6 +772,8 @@ class AsyncPepperXWebsocketClient(DataTypeCommands, AnalyticsWebsocketMethods):
         if container is not None:
             envelope["Container"] = container
         envelope.update(key_fields(key))
+        if version_id is not None:
+            envelope["VersionId"] = version_id
         if body is not None:
             envelope["Body"] = body
 

@@ -435,6 +435,75 @@ counters; `applicable` is false on a Memory-mode node).
 
 Every one extends `PepperXError`, so existing `catch` blocks keep working.
 
+## Versioning
+
+A container can keep every version of its objects, as an Amazon S3 bucket does. It is `Unversioned` (the default),
+`Enabled` (an overwrite keeps the previous version, now *noncurrent*, and a delete leaves a *delete marker*), or
+`Suspended` (new writes get version `null`). Once versioned it can never return to `Unversioned`. Only string objects
+keep noncurrent versions; structured values always act on their latest value.
+
+```ts
+await client.setVersioning('docs', 'Enabled');                  // getVersioning reads it back
+
+const first = await client.writeObject('docs', 'report.txt', 'draft');
+const second = await client.writeObject('docs', 'report.txt', 'final');
+// first.versionId and second.versionId: 32-character version IDs ("null" in an unversioned container)
+
+// One page, newest first within a key; or follow the markers with versionPages / allVersions.
+const page = await client.listVersions('docs', { prefix: 'report', maxResults: 100 });
+for await (const version of client.allVersions('docs', { prefix: 'report' })) {
+  console.log(version.versionId, version.isLatest, version.isDeleteMarker);
+}
+
+// Read, check, or inspect an old version.
+const old = await client.readObject('docs', 'report.txt', { versionId: first.versionId });
+const meta = await client.readObjectMetadata('docs', 'report.txt', { versionId: first.versionId });
+
+// A delete without versionId leaves a delete marker: the key reads as absent.
+const deleted = await client.deleteObjectResult('docs', 'report.txt');
+// deleted.deleteMarkerCreated === true, deleted.versionId is the marker's
+
+// Undelete by removing the marker, or restore any version as a new current version.
+await client.deleteObject('docs', 'report.txt', { versionId: deleted!.versionId! });
+const restored = await client.restoreVersion('docs', 'report.txt', first.versionId);
+
+// Retention: replaces all three values; an omitted number is cleared.
+await client.setRetention('docs', { noncurrentVersionExpirationDays: 30, newerNoncurrentVersions: 5 });
+```
+
+| Method | Route |
+|---|---|
+| `getVersioning(container)`, `setVersioning(container, state)` | `GET`/`PUT .../versioning` |
+| `getRetention(container)`, `setRetention(container, settings)` | `GET`/`PUT .../retention` |
+| `listVersions(container, query)`, `enumerateVersions(container, query)` | `GET .../versions`, `POST .../versions/enumerate` |
+| `versionPages(container, query)`, `allVersions(container, query)` | Every page or every version, following `nextKeyMarker` and `nextVersionIdMarker` |
+| `readObject`, `openObject`, `readObjectMetadata`, `objectExists`, `deleteObject` with `{ versionId }` | The object routes with `versionId` |
+| `updateObjectMetadata` with `versionId` | Applies only when it names the current version |
+| `deleteObjectResult(container, key, { versionId })` | `DELETE .../object`, reporting `versionId`, `isDeleteMarker`, and `deleteMarkerCreated` |
+| `restoreVersion(container, key, versionId)` | `POST .../object/restore` |
+| `createBackup({ includeVersions: true })` | Backs up noncurrent versions and delete markers too |
+
+Writes report `versionId`; reads report it from `x-pepperx-version-id`; object metadata carries `versionId`,
+`isLatest`, `isDeleteMarker`, `versionSequence`, and `noncurrentSinceUtc`. The container record carries
+`versioningState`, the three retention settings, and `noncurrentVersionCount`, `noncurrentBytes`, and
+`deleteMarkerCount`.
+
+A read of a missing object still resolves `null`; with a `versionId`, an unknown version throws
+`NoSuchVersionError` (404). Reading or restoring a delete marker by its version ID throws `MethodNotAllowedError` (405),
+and `objectExists` resolves false for it. Asking for `Unversioned` after versioning throws
+`InvalidVersioningTransitionError` (400). All three extend `PepperXError`.
+
+The WebSocket client has the same methods (`ContainerVersioningRead`, `ContainerVersioningUpdate`,
+`ContainerRetentionRead`, `ContainerRetentionUpdate`, `ObjectVersionList`, `ObjectVersionRestore`, and `VersionId` on
+`ObjectRead`, `ObjectReadMetadata`, and `ObjectDelete`). Its `listVersions(container, query, key)` takes an optional key
+to list only that key's versions, and its `deleteObjectResult` also reports `promotedVersionId`.
+
+Through PepperX.Warden, permanently deleting a version or a delete marker needs `ObjectVersion:Delete` (resource type
+`objectVersion`); reading and listing versions need `Object:Read`. Warden audits such deletes as
+`objectVersionDeleted`.
+
+See `examples/versioning.mjs` for a narrated walkthrough.
+
 ## WebSockets
 
 Browsers supply a `WebSocket` global; on Node, pass an implementation such as [`ws`](https://www.npmjs.com/package/ws):
@@ -697,11 +766,13 @@ export PEPPERX_WS_URL=ws://127.0.0.1:8002/
 npm test                        # unit tests always; live tests skip when no node is reachable
 node examples/console.mjs       # narrated end-to-end walkthrough
 node examples/datatypes.mjs     # data types walkthrough: leaderboard, session, queue, transaction, ...
+node examples/versioning.mjs    # versioning walkthrough: overwrite, list, read old, delete, undelete, restore
 ```
 
 Run the live tests once against a Durable node and once against a Memory node; tests that only apply
 to one mode skip on the other. The binary-key and empty-key live tests (`test/keys.live.test.ts`) also
-need a server with binary key support and run only with `PEPPERX_M24=1`.
+need a server with binary key support and run only with `PEPPERX_M24=1`. The versioning live tests
+(`test/versioning.live.test.ts`) need a node with the versioning engine and run only with `PEPPERX_VERSIONING=1`.
 
 The Warden suite (`test/warden.live.test.ts`) starts its own Memory-mode PepperX node and Warden on
 free ports on 127.0.0.1 (SQLite, temporary directories) and stops them afterwards. It needs `dotnet`

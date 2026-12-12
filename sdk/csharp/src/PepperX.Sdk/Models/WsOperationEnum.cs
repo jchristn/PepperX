@@ -102,6 +102,24 @@ namespace PepperX.Sdk.Models
         MemoryUpdate,
 
         /// <summary>Read an analytics view (series, breakdown, histogram, gauges, live, slow requests, top keys, or catalog).</summary>
-        Analytics
+        Analytics,
+
+        /// <summary>Read a container's versioning state.</summary>
+        ContainerVersioningRead,
+
+        /// <summary>Enable or suspend a container's versioning.</summary>
+        ContainerVersioningUpdate,
+
+        /// <summary>Read a container's version retention.</summary>
+        ContainerRetentionRead,
+
+        /// <summary>Replace a container's version retention.</summary>
+        ContainerRetentionUpdate,
+
+        /// <summary>One page of a container's object versions and delete markers.</summary>
+        ObjectVersionList,
+
+        /// <summary>Copy a version of an object to a new current version.</summary>
+        ObjectVersionRestore
     }
 }
