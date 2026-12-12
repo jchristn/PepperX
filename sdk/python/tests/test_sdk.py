@@ -1,23 +1,22 @@
 """Tests for the PepperX Python SDK.
 
 These exercise a live node. Point them at one with ``PEPPERX_URL`` and ``PEPPERX_WS_URL``; when no
-node is reachable the tests skip rather than fail.
+node is reachable, or it requires authentication and no ``PEPPERX_TOKEN``/``PEPPERX_EMAIL`` is set (see
+``live.py``), the tests skip rather than fail.
 """
 
 from __future__ import annotations
 
 import asyncio
-import os
 import uuid
 from collections.abc import Iterator
 from datetime import datetime, timedelta, timezone
 
 import pytest
+from live import async_live_client, live_client, live_skip_reason, live_ws
 
 from pepperx import (
     ApiError,
-    AsyncPepperXClient,
-    AsyncPepperXWebsocketClient,
     EnumerationQuery,
     ExpiryCondition,
     ObjectEventType,
@@ -26,20 +25,8 @@ from pepperx import (
     PepperXError,
 )
 
-REST_URL = os.environ.get("PEPPERX_URL", "http://127.0.0.1:8000")
-WS_URL = os.environ.get("PEPPERX_WS_URL", "ws://127.0.0.1:8002/")
-
-
-def _node_available() -> bool:
-    """Return True when a PepperX node answers a health check."""
-    try:
-        with PepperXClient(REST_URL, timeout=3.0) as client:
-            return client.health()
-    except Exception:
-        return False
-
-
-requires_node = pytest.mark.skipif(not _node_available(), reason=f"No PepperX node at {REST_URL}")
+SKIP_REASON = live_skip_reason()
+requires_node = pytest.mark.skipif(SKIP_REASON is not None, reason=SKIP_REASON or "")
 
 
 def _name() -> str:
@@ -50,7 +37,7 @@ def _name() -> str:
 @pytest.fixture
 def client() -> Iterator[PepperXClient]:
     """A synchronous client bound to the node under test."""
-    with PepperXClient(REST_URL) as instance:
+    with live_client() as instance:
         yield instance
 
 
@@ -206,7 +193,7 @@ def test_statistics_and_nodes(client: PepperXClient) -> None:
 @pytest.mark.asyncio
 async def test_async_client() -> None:
     """The async client mirrors the synchronous surface."""
-    async with AsyncPepperXClient(REST_URL) as client:
+    async with async_live_client() as client:
         assert await client.health() is True
 
         name = _name()
@@ -226,7 +213,7 @@ async def test_async_client() -> None:
 @pytest.mark.asyncio
 async def test_websocket_client() -> None:
     """The WebSocket client round-trips objects over one connection."""
-    async with AsyncPepperXWebsocketClient(WS_URL) as client:
+    async with live_ws() as client:
         assert await client.health() is True
 
         name = _name()
@@ -250,7 +237,7 @@ async def test_websocket_concurrency() -> None:
     """Concurrent operations on one WebSocket connection correlate correctly."""
     import asyncio
 
-    async with AsyncPepperXWebsocketClient(WS_URL) as client:
+    async with live_ws() as client:
         results = await asyncio.gather(*[client.health() for _ in range(16)])
         assert all(results)
 
@@ -357,7 +344,7 @@ def test_container_default_ttl(client: PepperXClient) -> None:
 @pytest.mark.asyncio
 async def test_async_expiry() -> None:
     """The async client writes with a TTL and updates expiry."""
-    async with AsyncPepperXClient(REST_URL) as client:
+    async with async_live_client() as client:
         name = _name()
         await client.create_container(name, default_ttl_seconds=600)
         try:
@@ -382,7 +369,7 @@ async def _wait_for(events: list[ObjectNotification], count: int, timeout: float
 async def test_websocket_expiry(client: PepperXClient) -> None:
     """The WebSocket client writes with a TTL, reads the expiry, and updates it."""
     name = _name()
-    async with AsyncPepperXWebsocketClient(WS_URL) as ws:
+    async with live_ws() as ws:
         created = await ws.create_container(name, default_ttl_seconds=600)
         try:
             assert created.default_ttl_seconds == 600
@@ -416,7 +403,7 @@ async def test_websocket_notifications(client: PepperXClient) -> None:
     name = _name()
     client.create_container(name)
     try:
-        async with AsyncPepperXWebsocketClient(WS_URL) as ws:
+        async with live_ws() as ws:
             received: list[ObjectNotification] = []
 
             @ws.on_notification
@@ -464,7 +451,7 @@ async def test_websocket_notifications(client: PepperXClient) -> None:
 @pytest.mark.asyncio
 async def test_websocket_notification_filter() -> None:
     """Event-type filters limit delivery, and unsubscribing without an id ends every subscription."""
-    async with AsyncPepperXWebsocketClient(WS_URL) as ws:
+    async with live_ws() as ws:
         name = _name()
         await ws.create_container(name)
         try:

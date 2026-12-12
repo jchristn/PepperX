@@ -15,14 +15,13 @@ import {
   PepperXWebsocketClient,
 } from '../src/index.js';
 import type { WebSocketLike } from '../src/index.js';
+import { liveClient, liveWs, probeLive } from './live.js';
 
-const REST_URL = process.env.PEPPERX_URL ?? 'http://127.0.0.1:8000';
-const WS_URL = process.env.PEPPERX_WS_URL ?? 'ws://127.0.0.1:8002/';
 const WS_IMPL = WebSocket as unknown as new (url: string) => WebSocketLike;
 const ENABLED = process.env.PEPPERX_VERSIONING === '1';
 const MISSING_VERSION = '0000000000000000000000000000000z';
 
-const client = new PepperXClient(REST_URL, { timeoutMs: 30000 });
+const client = liveClient({ timeoutMs: 30000 });
 const encoder = new TextEncoder();
 const decoder = new TextDecoder();
 const containers: string[] = [];
@@ -43,7 +42,7 @@ async function newContainer(): Promise<string> {
 
 beforeAll(async () => {
   if (!ENABLED) return;
-  available = await client.health();
+  available = (await probeLive(client, 'versioning.live.test.ts')) === null;
 });
 
 afterAll(async () => {
@@ -158,7 +157,7 @@ describe('versioning over WebSockets', () => {
   it('lists a key, reads an old version, deletes, and restores', async (ctx) => {
     need(ctx);
     const c = await newContainer();
-    const ws = new PepperXWebsocketClient(WS_URL, { WebSocketImpl: WS_IMPL, timeoutMs: 30000 });
+    const ws = liveWs({ WebSocketImpl: WS_IMPL, timeoutMs: 30000 });
     await ws.connect();
     try {
       expect(await ws.setVersioning(c, 'Enabled')).toBe('Enabled');

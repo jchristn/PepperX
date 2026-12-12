@@ -32,10 +32,9 @@ import {
 } from '../src/index.js';
 import type { WebSocketLike } from '../src/index.js';
 import { settingsUpdateToWire, toServerSettings } from '../src/mappers.js';
+import { liveClient, liveWs, probeLive } from './live.js';
 
 const FIXTURES = join(dirname(fileURLToPath(import.meta.url)), '..', '..', 'fixtures', 'analytics');
-const REST_URL = process.env.PEPPERX_URL ?? 'http://127.0.0.1:8000';
-const WS_URL = process.env.PEPPERX_WS_URL ?? 'ws://127.0.0.1:8002/';
 
 function fixture(name: string): any {
   return JSON.parse(readFileSync(join(FIXTURES, name), 'utf8'));
@@ -360,13 +359,13 @@ describe('analytics WebSocket operation', () => {
 });
 
 describe('analytics against a node (skips until the server supports M25)', () => {
-  const client = new PepperXClient(REST_URL, { timeoutMs: 30000 });
+  const client = liveClient({ timeoutMs: 30000 });
   let supported = false;
   let mode = '';
 
   beforeAll(async () => {
     try {
-      if (!(await client.health())) return;
+      if ((await probeLive(client, 'analytics live tests')) !== null) return;
       await client.analyticsCatalog();
       mode = await client.mode();
       supported = true;
@@ -452,7 +451,7 @@ describe('analytics against a node (skips until the server supports M25)', () =>
 
   it('the WebSocket Analytics operation answers with the REST body', async (ctx) => {
     if (!supported) ctx.skip();
-    const ws = new PepperXWebsocketClient(WS_URL, { WebSocketImpl: WebSocket as unknown as new (url: string) => WebSocketLike });
+    const ws = liveWs({ WebSocketImpl: WebSocket as unknown as new (url: string) => WebSocketLike });
     await ws.connect();
     try {
       expect((await ws.analyticsSeries('requests', { range: 'hour' })).bucketMinutes).toBe(1);

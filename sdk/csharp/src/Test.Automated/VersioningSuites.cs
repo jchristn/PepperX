@@ -399,7 +399,7 @@ namespace PepperX.Sdk.Test.Automated
             {
                 Live("Unversioned", "An unversioned container: state, retention, null versions, and an ordinary delete", async ct =>
                 {
-                    using (PepperXRestClient client = new PepperXRestClient(SdkSuites.RestUrl))
+                    using (PepperXRestClient client = SdkSuites.Rest())
                     {
                         string container = SdkSuites.NewContainerName();
                         await client.CreateContainerAsync(container, null, ct);
@@ -440,7 +440,7 @@ namespace PepperX.Sdk.Test.Automated
 
                 Live("RestLifecycle", "REST: enable, overwrite, list, read an old version, delete to a marker, undelete, restore", async ct =>
                 {
-                    using (PepperXRestClient client = new PepperXRestClient(SdkSuites.RestUrl))
+                    using (PepperXRestClient client = SdkSuites.Rest())
                     {
                         string container = SdkSuites.NewContainerName();
                         await client.CreateContainerAsync(container, null, ct);
@@ -509,7 +509,7 @@ namespace PepperX.Sdk.Test.Automated
 
                 Live("StructuredVersion", "REST: a hash written twice keeps the first value, read by version ID as its envelope", async ct =>
                 {
-                    using (PepperXRestClient client = new PepperXRestClient(SdkSuites.RestUrl))
+                    using (PepperXRestClient client = SdkSuites.Rest())
                     {
                         string container = SdkSuites.NewContainerName();
                         await client.CreateContainerAsync(container, null, ct);
@@ -554,8 +554,8 @@ namespace PepperX.Sdk.Test.Automated
 
                 Live("WebsocketLifecycle", "WebSockets: enable, overwrite, list a key, read an old version, delete, restore", async ct =>
                 {
-                    using (PepperXRestClient rest = new PepperXRestClient(SdkSuites.RestUrl))
-                    await using (PepperXWebsocketClient ws = new PepperXWebsocketClient(SdkSuites.WebsocketUrl))
+                    using (PepperXRestClient rest = SdkSuites.Rest())
+                    await using (PepperXWebsocketClient ws = SdkSuites.Websocket())
                     {
                         await ws.ConnectAsync(ct);
                         string container = SdkSuites.NewContainerName();

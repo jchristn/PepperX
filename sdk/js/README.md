@@ -764,7 +764,7 @@ npm run typecheck      # type-check the sources and tests, including test/types.
 export PEPPERX_URL=http://127.0.0.1:8000
 export PEPPERX_WS_URL=ws://127.0.0.1:8002/
 
-npm test                        # unit tests always; live tests skip when no node is reachable
+npm test                        # unit tests always; live tests skip when no node is reachable (or it needs auth)
 node examples/console.mjs       # narrated end-to-end walkthrough
 node examples/datatypes.mjs     # data types walkthrough: leaderboard, session, queue, transaction, ...
 node examples/versioning.mjs    # versioning walkthrough: overwrite, list, read old, delete, undelete, restore
@@ -774,6 +774,25 @@ Run the live tests once against a Durable node and once against a Memory node; t
 to one mode skip on the other. The binary-key and empty-key live tests (`test/keys.live.test.ts`) also
 need a server with binary key support and run only with `PEPPERX_M24=1`. The versioning live tests
 (`test/versioning.live.test.ts`) need a node with the versioning engine and run only with `PEPPERX_VERSIONING=1`.
+
+The live tests run only when the node answers and serves data-plane requests: before running them the
+suite (`test/live.ts`) lists containers with the configured credentials (none by default). When the server answers 401 or
+403, as PepperX.Warden does without credentials, the live tests skip with that reason (for example "the
+server at http://127.0.0.1:8000 requires authentication") instead of failing. Point `PEPPERX_URL` and
+`PEPPERX_WS_URL` at a bare node, or set credentials to run them through Warden:
+
+| Variable | Effect |
+|---|---|
+| `PEPPERX_URL`, `PEPPERX_WS_URL` | The node under test. Default `http://127.0.0.1:8000` and `ws://127.0.0.1:8002/`. |
+| `PEPPERX_TOKEN` | Send this bearer token (a Warden session token) on every live request. |
+| `PEPPERX_EMAIL`, `PEPPERX_PASSWORD` | Sign in for a Warden session, refreshed as needed. Used when `PEPPERX_TOKEN` is unset. |
+| `PEPPERX_ACCESS_KEY`, `PEPPERX_SECRET_KEY` | Send a Warden credential's keys directly. Used when neither of the above is set. |
+| `PEPPERX_TENANT` | Tenant GUID sent with the credentials above (`x-tenant-guid`), for example `default`. |
+
+Through Warden, use a tenant administrator (or a user with equivalent roles) in the tenant named by
+`PEPPERX_TENANT`. Node administration calls (statistics, nodes, memory, settings) and the node's own
+health fields are not served to tenant users on Warden's data plane, so the live tests that check them
+fail there; run those against a bare node.
 
 The Warden suite (`test/warden.live.test.ts`) starts its own Memory-mode PepperX node and Warden on
 free ports on 127.0.0.1 (SQLite, temporary directories) and stops them afterwards. It needs `dotnet`

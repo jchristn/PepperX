@@ -30,6 +30,8 @@ namespace PepperX.Sdk.Test.Automated
             Console.WriteLine("PepperX C# SDK tests");
             Console.WriteLine("  REST      : " + SdkSuites.RestUrl);
             Console.WriteLine("  WebSockets: " + SdkSuites.WebsocketUrl);
+            Console.WriteLine("  Auth      : " + (SdkSuites.LiveAuth == null ? "none" : SdkSuites.LiveAuth.Mode.ToString()));
+            if (!SdkSuites.IsAvailable()) Console.WriteLine("  Live suites skip: " + SdkSuites.SkipReason);
             Console.WriteLine();
 
             return await ConsoleRunner.RunAsync(SdkSuites.All, resultsPath: resultsPath).ConfigureAwait(false);

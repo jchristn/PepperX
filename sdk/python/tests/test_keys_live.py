@@ -2,7 +2,8 @@
 
 These exercise a node that implements M24 (binary keys and the empty key on the text protocols).
 They run only when ``PEPPERX_M24=1`` is set and a node answers at ``PEPPERX_URL`` /
-``PEPPERX_WS_URL``; run them once against a Durable node and once against a Memory node.
+``PEPPERX_WS_URL`` (authenticated as ``live.py`` describes, if it needs it);
+run them once against a Durable node and once against a Memory node.
 """
 
 from __future__ import annotations
@@ -13,10 +14,10 @@ import uuid
 from collections.abc import Iterator
 
 import pytest
+from live import REST_URL, live_client, live_skip_reason, live_ws
 
 from pepperx import (
     EMPTY_KEY_MESSAGE,
-    AsyncPepperXWebsocketClient,
     CommandRequest,
     EnumerationOrder,
     EnumerationQuery,
@@ -27,23 +28,13 @@ from pepperx import (
     TransactionWatch,
 )
 
-REST_URL = os.environ.get("PEPPERX_URL", "http://127.0.0.1:8000")
-WS_URL = os.environ.get("PEPPERX_WS_URL", "ws://127.0.0.1:8002/")
 M24_ENABLED = os.environ.get("PEPPERX_M24") == "1"
 
 
-def _node_available() -> bool:
-    if not M24_ENABLED:
-        return False
-    try:
-        with PepperXClient(REST_URL, timeout=3.0) as client:
-            return client.health()
-    except Exception:
-        return False
-
-
 requires_m24 = pytest.mark.skipif(
-    not _node_available(), reason=f"Set PEPPERX_M24=1 with an M24 node at {REST_URL} to run the binary-key tests"
+    not M24_ENABLED or live_skip_reason() is not None,
+    reason=(live_skip_reason() if M24_ENABLED else None)
+    or f"Set PEPPERX_M24=1 with an M24 node at {REST_URL} to run the binary-key tests",
 )
 
 BINARY = b"\xff\x00abc"
@@ -62,7 +53,7 @@ NASTY: list[bytes] = [
 
 @pytest.fixture
 def client() -> Iterator[PepperXClient]:
-    with PepperXClient(REST_URL) as instance:
+    with live_client() as instance:
         yield instance
 
 
@@ -170,7 +161,7 @@ def test_websocket_binary_and_empty_keys_and_events(client: PepperXClient, conta
     """WebSocket object operations take ``KeyBase64``, refuse ``""``, and events carry ``KeyBase64``."""
 
     async def run() -> None:
-        async with AsyncPepperXWebsocketClient(WS_URL) as ws:
+        async with live_ws() as ws:
             received: list[ObjectNotification] = []
             ws.on_notification(received.append)
             await ws.subscribe(containers=[container])

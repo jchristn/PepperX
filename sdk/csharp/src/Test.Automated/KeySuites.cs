@@ -363,7 +363,7 @@ namespace PepperX.Sdk.Test.Automated
             {
                 Live("RestObjects", "REST object routes write, read, list, expire, and delete binary keys", async ct =>
                 {
-                    using (PepperXRestClient client = new PepperXRestClient(SdkSuites.RestUrl))
+                    using (PepperXRestClient client = SdkSuites.Rest())
                     {
                         string container = SdkSuites.NewContainerName();
                         await client.CreateContainerAsync(container, null, ct);
@@ -406,7 +406,7 @@ namespace PepperX.Sdk.Test.Automated
 
                 Live("RestEmptyKey", "REST object routes refuse the empty key; the command interface and listings reach it", async ct =>
                 {
-                    using (PepperXRestClient client = new PepperXRestClient(SdkSuites.RestUrl))
+                    using (PepperXRestClient client = SdkSuites.Rest())
                     {
                         string container = SdkSuites.NewContainerName();
                         await client.CreateContainerAsync(container, null, ct);
@@ -436,7 +436,7 @@ namespace PepperX.Sdk.Test.Automated
 
                 Live("TypedHelpers", "The typed helpers take byte[] keys, including the empty key (clarification 13)", async ct =>
                 {
-                    using (PepperXRestClient client = new PepperXRestClient(SdkSuites.RestUrl))
+                    using (PepperXRestClient client = SdkSuites.Rest())
                     {
                         string container = SdkSuites.NewContainerName();
                         await client.CreateContainerAsync(container, null, ct);
@@ -468,7 +468,7 @@ namespace PepperX.Sdk.Test.Automated
 
                 Live("CommandInterface", "Commands and transactions address binary keys with KeyBase64", async ct =>
                 {
-                    using (PepperXRestClient client = new PepperXRestClient(SdkSuites.RestUrl))
+                    using (PepperXRestClient client = SdkSuites.Rest())
                     {
                         string container = SdkSuites.NewContainerName();
                         await client.CreateContainerAsync(container, null, ct);
@@ -503,7 +503,7 @@ namespace PepperX.Sdk.Test.Automated
 
                 Live("Websocket", "WebSocket object operations, commands, and events carry binary and empty keys", async ct =>
                 {
-                    await using (PepperXWebsocketClient client = new PepperXWebsocketClient(SdkSuites.WebsocketUrl))
+                    await using (PepperXWebsocketClient client = SdkSuites.Websocket())
                     {
                         await client.ConnectAsync(ct);
                         string container = SdkSuites.NewContainerName();

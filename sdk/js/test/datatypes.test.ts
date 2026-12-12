@@ -33,12 +33,11 @@ import {
   VectorSetValue,
 } from '../src/index.js';
 import type { ObjectNotification, ServerMode, WebSocketLike } from '../src/index.js';
+import { liveClient, liveWs, probeLive } from './live.js';
 
-const REST_URL = process.env.PEPPERX_URL ?? 'http://127.0.0.1:8000';
-const WS_URL = process.env.PEPPERX_WS_URL ?? 'ws://127.0.0.1:8002/';
 const WS_IMPL = WebSocket as unknown as new (url: string) => WebSocketLike;
 
-const client = new PepperXClient(REST_URL, { timeoutMs: 30000 });
+const client = liveClient({ timeoutMs: 30000 });
 
 let available = false;
 let mode: ServerMode = 'Durable';
@@ -59,7 +58,7 @@ async function newContainer(): Promise<string> {
 }
 
 async function wsClient(timeoutMs = 30000): Promise<PepperXWebsocketClient> {
-  const ws = new PepperXWebsocketClient(WS_URL, { WebSocketImpl: WS_IMPL, timeoutMs });
+  const ws = liveWs({ WebSocketImpl: WS_IMPL, timeoutMs });
   await ws.connect();
   return ws;
 }
@@ -73,7 +72,7 @@ async function waitFor(condition: () => boolean, timeoutMs = 10000): Promise<voi
 }
 
 beforeAll(async () => {
-  available = await client.health();
+  available = (await probeLive(client, 'datatypes.test.ts')) === null;
   if (!available) return;
   mode = await client.mode();
 });

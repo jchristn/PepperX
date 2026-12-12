@@ -2,7 +2,8 @@
  * Tests for the PepperX JavaScript SDK.
  *
  * These exercise a live node. Point them at one with `PEPPERX_URL` and `PEPPERX_WS_URL`; when no
- * node is reachable the tests skip rather than fail.
+ * node is reachable, or it requires authentication and no `PEPPERX_TOKEN`/`PEPPERX_EMAIL` is set (see `live.ts`),
+ * the tests skip rather than fail.
  */
 
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
@@ -10,11 +11,10 @@ import WebSocket from 'ws';
 
 import { PepperXClient, PepperXError, PepperXWebsocketClient } from '../src/index.js';
 import type { ObjectNotification, WebSocketLike } from '../src/index.js';
+import { liveClient, liveWs, probeLive } from './live.js';
 
-const REST_URL = process.env.PEPPERX_URL ?? 'http://127.0.0.1:8000';
-const WS_URL = process.env.PEPPERX_WS_URL ?? 'ws://127.0.0.1:8002/';
 
-const client = new PepperXClient(REST_URL, { timeoutMs: 30000 });
+const client = liveClient({ timeoutMs: 30000 });
 
 let available = false;
 const containers: string[] = [];
@@ -37,7 +37,7 @@ async function waitFor(condition: () => boolean, timeoutMs = 10000): Promise<voi
 }
 
 beforeAll(async () => {
-  available = await client.health();
+  available = (await probeLive(client, 'sdk.test.ts')) === null;
 });
 
 afterAll(async () => {
@@ -52,13 +52,13 @@ afterAll(async () => {
 });
 
 describe('PepperXClient', () => {
-  it('reports health', async () => {
-    if (!available) return;
+  it('reports health', async (ctx) => {
+    if (!available) ctx.skip();
     expect(await client.health()).toBe(true);
   });
 
-  it('creates, reads, tags, and deletes a container', async () => {
-    if (!available) return;
+  it('creates, reads, tags, and deletes a container', async (ctx) => {
+    if (!available) ctx.skip();
 
     const name = newContainer();
     const created = await client.createContainer(name, { team: 'js' });
@@ -80,8 +80,8 @@ describe('PepperXClient', () => {
     expect(await client.readContainer(name)).toBeNull();
   });
 
-  it('round-trips an object with metadata', async () => {
-    if (!available) return;
+  it('round-trips an object with metadata', async (ctx) => {
+    if (!available) ctx.skip();
 
     const name = newContainer();
     await client.createContainer(name);
@@ -110,8 +110,8 @@ describe('PepperXClient', () => {
     expect(await client.readObject(name, 'a/b/c.txt')).toBeNull();
   });
 
-  it('preserves binary payloads', async () => {
-    if (!available) return;
+  it('preserves binary payloads', async (ctx) => {
+    if (!available) ctx.skip();
 
     const name = newContainer();
     await client.createContainer(name);
@@ -124,8 +124,8 @@ describe('PepperXClient', () => {
     expect(read!.data).toEqual(payload);
   });
 
-  it('streams an object out without buffering', async () => {
-    if (!available) return;
+  it('streams an object out without buffering', async (ctx) => {
+    if (!available) ctx.skip();
 
     const name = newContainer();
     await client.createContainer(name);
@@ -148,8 +148,8 @@ describe('PepperXClient', () => {
     expect(total).toBe(payload.length);
   });
 
-  it('updates metadata while preserving the payload', async () => {
-    if (!available) return;
+  it('updates metadata while preserving the payload', async (ctx) => {
+    if (!available) ctx.skip();
 
     const name = newContainer();
     await client.createContainer(name);
@@ -165,8 +165,8 @@ describe('PepperXClient', () => {
     expect(decoder.decode(read!.data)).toBe('keep-me');
   });
 
-  it('filters by labels and tags with AND semantics', async () => {
-    if (!available) return;
+  it('filters by labels and tags with AND semantics', async (ctx) => {
+    if (!available) ctx.skip();
 
     const name = newContainer();
     await client.createContainer(name);
@@ -189,8 +189,8 @@ describe('PepperXClient', () => {
     expect(found.objects[0].key).toBe('match');
   });
 
-  it('surfaces typed errors', async () => {
-    if (!available) return;
+  it('surfaces typed errors', async (ctx) => {
+    if (!available) ctx.skip();
 
     const name = newContainer();
     await client.createContainer(name);
@@ -214,8 +214,8 @@ describe('PepperXClient', () => {
     }
   });
 
-  it('writes an object with a time-to-live', async () => {
-    if (!available) return;
+  it('writes an object with a time-to-live', async (ctx) => {
+    if (!available) ctx.skip();
 
     const name = newContainer();
     await client.createContainer(name);
@@ -249,8 +249,8 @@ describe('PepperXClient', () => {
     }
   });
 
-  it('reports expiry in object metadata', async () => {
-    if (!available) return;
+  it('reports expiry in object metadata', async (ctx) => {
+    if (!available) ctx.skip();
 
     const name = newContainer();
     await client.createContainer(name);
@@ -266,8 +266,8 @@ describe('PepperXClient', () => {
     expect(updated!.expiresUtc!.getTime()).toBe(metadata!.expiresUtc!.getTime());
   });
 
-  it('updates, conditionally updates, clears, and expires an object', async () => {
-    if (!available) return;
+  it('updates, conditionally updates, clears, and expires an object', async (ctx) => {
+    if (!available) ctx.skip();
 
     const name = newContainer();
     await client.createContainer(name);
@@ -307,8 +307,8 @@ describe('PepperXClient', () => {
     expect(await client.updateExpiry(name, 'missing', { ttlSeconds: 600 })).toBeNull();
   });
 
-  it('applies a container default time-to-live', async () => {
-    if (!available) return;
+  it('applies a container default time-to-live', async (ctx) => {
+    if (!available) ctx.skip();
 
     const name = newContainer();
     const created = await client.createContainer(name, undefined, { defaultTtlSeconds: 3600 });
@@ -332,8 +332,8 @@ describe('PepperXClient', () => {
     expect(plain.expiresUtc).toBeNull();
   });
 
-  it('reads statistics and nodes', async () => {
-    if (!available) return;
+  it('reads statistics and nodes', async (ctx) => {
+    if (!available) ctx.skip();
 
     const stats = await client.statistics();
     expect(stats.containerCount).toBeGreaterThanOrEqual(0);
@@ -342,10 +342,10 @@ describe('PepperXClient', () => {
 });
 
 describe('PepperXWebsocketClient', () => {
-  it('round-trips an object over one connection', async () => {
-    if (!available) return;
+  it('round-trips an object over one connection', async (ctx) => {
+    if (!available) ctx.skip();
 
-    const ws = new PepperXWebsocketClient(WS_URL, {
+    const ws = liveWs({
       WebSocketImpl: WebSocket as unknown as new (url: string) => WebSocketLike,
     });
     await ws.connect();
@@ -374,10 +374,10 @@ describe('PepperXWebsocketClient', () => {
     }
   });
 
-  it('correlates concurrent operations', async () => {
-    if (!available) return;
+  it('correlates concurrent operations', async (ctx) => {
+    if (!available) ctx.skip();
 
-    const ws = new PepperXWebsocketClient(WS_URL, {
+    const ws = liveWs({
       WebSocketImpl: WebSocket as unknown as new (url: string) => WebSocketLike,
     });
     await ws.connect();
@@ -390,10 +390,10 @@ describe('PepperXWebsocketClient', () => {
     }
   });
 
-  it('updates expiry and reports it on reads', async () => {
-    if (!available) return;
+  it('updates expiry and reports it on reads', async (ctx) => {
+    if (!available) ctx.skip();
 
-    const ws = new PepperXWebsocketClient(WS_URL, {
+    const ws = liveWs({
       WebSocketImpl: WebSocket as unknown as new (url: string) => WebSocketLike,
     });
     await ws.connect();
@@ -428,10 +428,10 @@ describe('PepperXWebsocketClient', () => {
     }
   });
 
-  it('delivers change notifications to subscribers', async () => {
-    if (!available) return;
+  it('delivers change notifications to subscribers', async (ctx) => {
+    if (!available) ctx.skip();
 
-    const ws = new PepperXWebsocketClient(WS_URL, {
+    const ws = liveWs({
       WebSocketImpl: WebSocket as unknown as new (url: string) => WebSocketLike,
     });
     await ws.connect();
@@ -486,10 +486,10 @@ describe('PepperXWebsocketClient', () => {
     }
   });
 
-  it('filters notifications and ends every subscription at once', async () => {
-    if (!available) return;
+  it('filters notifications and ends every subscription at once', async (ctx) => {
+    if (!available) ctx.skip();
 
-    const ws = new PepperXWebsocketClient(WS_URL, {
+    const ws = liveWs({
       WebSocketImpl: WebSocket as unknown as new (url: string) => WebSocketLike,
     });
     await ws.connect();

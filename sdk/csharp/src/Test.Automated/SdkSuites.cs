@@ -13,7 +13,9 @@ namespace PepperX.Sdk.Test.Automated
     /// <summary>
     /// Test suites exercising the PepperX C# SDK against a live node. The node URL comes from
     /// <c>PEPPERX_URL</c> (REST) and <c>PEPPERX_WS_URL</c> (WebSockets); suites skip when the node is
-    /// unreachable.
+    /// unreachable, or when it requires authentication (PepperX.Warden) and none is configured. Set
+    /// <c>PEPPERX_TOKEN</c>, <c>PEPPERX_EMAIL</c> and <c>PEPPERX_PASSWORD</c>, or <c>PEPPERX_ACCESS_KEY</c> and
+    /// <c>PEPPERX_SECRET_KEY</c>, each with <c>PEPPERX_TENANT</c>, to run them authenticated (see <see cref="LiveAuth"/>).
     /// </summary>
     public static class SdkSuites
     {
@@ -52,11 +54,38 @@ namespace PepperX.Sdk.Test.Automated
             }
         }
 
+        /// <summary>
+        /// Authentication for the live suites, from the environment, or null when none is set (a bare node).
+        /// <c>PEPPERX_TOKEN</c> sends a fixed bearer token; <c>PEPPERX_EMAIL</c> and <c>PEPPERX_PASSWORD</c> sign in
+        /// for a session; <c>PEPPERX_ACCESS_KEY</c> and <c>PEPPERX_SECRET_KEY</c> send a credential's keys.
+        /// <c>PEPPERX_TENANT</c> is the tenant GUID sent with each. Each call returns a new options instance.
+        /// </summary>
+        public static PepperXAuthOptions? LiveAuth
+        {
+            get
+            {
+                string? tenant = Env("PEPPERX_TENANT");
+                string? token = Env("PEPPERX_TOKEN");
+                string? email = Env("PEPPERX_EMAIL");
+                string? password = Env("PEPPERX_PASSWORD");
+                string? accessKey = Env("PEPPERX_ACCESS_KEY");
+                string? secretKey = Env("PEPPERX_SECRET_KEY");
+
+                PepperXAuthOptions? auth = null;
+                if (token != null) auth = PepperXAuthOptions.FromToken(token, tenant);
+                else if (email != null && password != null) auth = PepperXAuthOptions.FromLogin(email, password, tenant);
+                else if (accessKey != null && secretKey != null) auth = PepperXAuthOptions.FromAccessKey(accessKey, secretKey, tenant);
+                if (auth != null) auth.TokenBaseUrl = RestUrl;
+                return auth;
+            }
+        }
+
         #endregion
 
         #region Private-Members
 
         private static bool? _Available;
+        private static string _SkipReason = "";
 
         #endregion
 
@@ -72,7 +101,7 @@ namespace PepperX.Sdk.Test.Automated
             {
                 Case("SdkRest", "Health", "Health check succeeds", async ct =>
                 {
-                    using (PepperXRestClient client = new PepperXRestClient(RestUrl))
+                    using (PepperXRestClient client = Rest())
                     {
                         Assert(await client.HealthAsync(ct), "health check");
                     }
@@ -80,7 +109,7 @@ namespace PepperX.Sdk.Test.Automated
 
                 Case("SdkRest", "ContainerLifecycle", "Container create, read, enumerate, tags, delete", async ct =>
                 {
-                    using (PepperXRestClient client = new PepperXRestClient(RestUrl))
+                    using (PepperXRestClient client = Rest())
                     {
                         string name = NewContainerName();
                         ContainerResponse created = await client.CreateContainerAsync(name, new Dictionary<string, string> { { "team", "sdk" } }, ct);
@@ -104,7 +133,7 @@ namespace PepperX.Sdk.Test.Automated
 
                 Case("SdkRest", "ObjectLifecycle", "Object write, read, metadata, delete", async ct =>
                 {
-                    using (PepperXRestClient client = new PepperXRestClient(RestUrl))
+                    using (PepperXRestClient client = Rest())
                     {
                         string container = NewContainerName();
                         await client.CreateContainerAsync(container, null, ct);
@@ -146,7 +175,7 @@ namespace PepperX.Sdk.Test.Automated
 
                 Case("SdkRest", "Streaming", "Objects stream without buffering", async ct =>
                 {
-                    using (PepperXRestClient client = new PepperXRestClient(RestUrl))
+                    using (PepperXRestClient client = Rest())
                     {
                         string container = NewContainerName();
                         await client.CreateContainerAsync(container, null, ct);
@@ -184,7 +213,7 @@ namespace PepperX.Sdk.Test.Automated
 
                 Case("SdkRest", "Search", "Label and tag search returns typed results", async ct =>
                 {
-                    using (PepperXRestClient client = new PepperXRestClient(RestUrl))
+                    using (PepperXRestClient client = Rest())
                     {
                         string container = NewContainerName();
                         await client.CreateContainerAsync(container, null, ct);
@@ -210,7 +239,7 @@ namespace PepperX.Sdk.Test.Automated
 
                 Case("SdkRest", "TypedErrors", "Server errors surface as typed exceptions", async ct =>
                 {
-                    using (PepperXRestClient client = new PepperXRestClient(RestUrl))
+                    using (PepperXRestClient client = Rest())
                     {
                         string container = NewContainerName();
                         await client.CreateContainerAsync(container, null, ct);
@@ -239,7 +268,7 @@ namespace PepperX.Sdk.Test.Automated
 
                 Case("SdkRest", "WriteWithExpiry", "Writes carry a TTL, an absolute expiry, or no expiry", async ct =>
                 {
-                    using (PepperXRestClient client = new PepperXRestClient(RestUrl))
+                    using (PepperXRestClient client = Rest())
                     {
                         string container = NewContainerName();
                         await client.CreateContainerAsync(container, null, ct);
@@ -314,7 +343,7 @@ namespace PepperX.Sdk.Test.Automated
 
                 Case("SdkRest", "UpdateExpiry", "Expiry can be set, conditionally skipped, cleared, and forced", async ct =>
                 {
-                    using (PepperXRestClient client = new PepperXRestClient(RestUrl))
+                    using (PepperXRestClient client = Rest())
                     {
                         string container = NewContainerName();
                         await client.CreateContainerAsync(container, null, ct);
@@ -388,7 +417,7 @@ namespace PepperX.Sdk.Test.Automated
 
                 Case("SdkRest", "ContainerDefaultTtl", "Container default TTL applies to writes and can be changed", async ct =>
                 {
-                    using (PepperXRestClient client = new PepperXRestClient(RestUrl))
+                    using (PepperXRestClient client = Rest())
                     {
                         string container = NewContainerName();
                         ContainerResponse created = await client.CreateContainerAsync(container, null, 3600, ct);
@@ -419,7 +448,7 @@ namespace PepperX.Sdk.Test.Automated
                             ObjectWriteResponse plain = await client.WriteObjectAsync(container, "d", Encoding.UTF8.GetBytes("d"), null, ct);
                             Assert(plain.ExpiresUtc == null, "no default TTL after clearing");
 
-                            using (PepperXRestClient other = new PepperXRestClient(RestUrl))
+                            using (PepperXRestClient other = Rest())
                             {
                                 ContainerResponse plainContainer = await other.CreateContainerAsync(container + "x", null, ct);
                                 try
@@ -441,7 +470,7 @@ namespace PepperX.Sdk.Test.Automated
 
                 Case("SdkRest", "Statistics", "Statistics and nodes return typed objects", async ct =>
                 {
-                    using (PepperXRestClient client = new PepperXRestClient(RestUrl))
+                    using (PepperXRestClient client = Rest())
                     {
                         StatisticsResponse stats = await client.StatisticsAsync(ct);
                         Assert(stats.ContainerCount >= 0, "container count present");
@@ -462,7 +491,7 @@ namespace PepperX.Sdk.Test.Automated
             {
                 Case("SdkWebsocket", "Health", "Health check succeeds over WebSockets", async ct =>
                 {
-                    await using (PepperXWebsocketClient client = new PepperXWebsocketClient(WebsocketUrl))
+                    await using (PepperXWebsocketClient client = Websocket())
                     {
                         await client.ConnectAsync(ct);
                         Assert(await client.HealthAsync(ct), "health check");
@@ -471,7 +500,7 @@ namespace PepperX.Sdk.Test.Automated
 
                 Case("SdkWebsocket", "ObjectLifecycle", "Container and object operations over WebSockets", async ct =>
                 {
-                    await using (PepperXWebsocketClient client = new PepperXWebsocketClient(WebsocketUrl))
+                    await using (PepperXWebsocketClient client = Websocket())
                     {
                         await client.ConnectAsync(ct);
                         string container = NewContainerName();
@@ -503,7 +532,7 @@ namespace PepperX.Sdk.Test.Automated
 
                 Case("SdkWebsocket", "Expiry", "Expiry on write, read, and update over WebSockets", async ct =>
                 {
-                    await using (PepperXWebsocketClient client = new PepperXWebsocketClient(WebsocketUrl))
+                    await using (PepperXWebsocketClient client = Websocket())
                     {
                         await client.ConnectAsync(ct);
                         string container = NewContainerName();
@@ -556,7 +585,7 @@ namespace PepperX.Sdk.Test.Automated
                         }
                         finally
                         {
-                            using (PepperXRestClient rest = new PepperXRestClient(RestUrl))
+                            using (PepperXRestClient rest = Rest())
                             {
                                 await rest.DeleteContainerAsync(container, true, ct);
                             }
@@ -566,7 +595,7 @@ namespace PepperX.Sdk.Test.Automated
 
                 Case("SdkWebsocket", "Notifications", "Subscribe, receive events, unsubscribe, receive no more", async ct =>
                 {
-                    await using (PepperXWebsocketClient client = new PepperXWebsocketClient(WebsocketUrl))
+                    await using (PepperXWebsocketClient client = Websocket())
                     {
                         await client.ConnectAsync(ct);
                         string container = NewContainerName();
@@ -637,7 +666,7 @@ namespace PepperX.Sdk.Test.Automated
                         }
                         finally
                         {
-                            using (PepperXRestClient rest = new PepperXRestClient(RestUrl))
+                            using (PepperXRestClient rest = Rest())
                             {
                                 await rest.DeleteContainerAsync(container, true, ct);
                             }
@@ -647,7 +676,7 @@ namespace PepperX.Sdk.Test.Automated
 
                 Case("SdkWebsocket", "Concurrency", "Concurrent operations correlate correctly", async ct =>
                 {
-                    await using (PepperXWebsocketClient client = new PepperXWebsocketClient(WebsocketUrl))
+                    await using (PepperXWebsocketClient client = Websocket())
                     {
                         await client.ConnectAsync(ct);
 
@@ -670,29 +699,87 @@ namespace PepperX.Sdk.Test.Automated
             if (!IsAvailable())
             {
                 return new TestCaseDescriptor(suiteId, caseId, displayName, _ => Task.CompletedTask,
-                    skip: true, skipReason: "PepperX node unavailable at " + RestUrl);
+                    skip: true, skipReason: SkipReason);
             }
 
             return new TestCaseDescriptor(suiteId, caseId, displayName, ct => body(ct));
         }
 
+        /// <summary>
+        /// A REST client for the node under test, with <see cref="LiveAuth"/> applied.
+        /// </summary>
+        /// <param name="timeout">Request timeout. Default 100 seconds.</param>
+        /// <returns>Client.</returns>
+        internal static PepperXRestClient Rest(TimeSpan? timeout = null)
+        {
+            return new PepperXRestClient(RestUrl, LiveAuth, timeout);
+        }
+
+        /// <summary>
+        /// A WebSocket client for the node under test, with <see cref="LiveAuth"/> applied.
+        /// </summary>
+        /// <returns>Client.</returns>
+        internal static PepperXWebsocketClient Websocket()
+        {
+            return new PepperXWebsocketClient(WebsocketUrl, LiveAuth);
+        }
+
+        /// <summary>
+        /// Why the live suites skip, when <see cref="IsAvailable"/> is false.
+        /// </summary>
+        internal static string SkipReason
+        {
+            get
+            {
+                IsAvailable();
+                return _SkipReason;
+            }
+        }
+
+        /// <summary>
+        /// True when the node answers and serves data-plane requests with the configured authentication (on a bare
+        /// node, an unauthenticated container list). A 401 or 403 means the node requires authentication.
+        /// </summary>
+        /// <returns>True when the live suites can run.</returns>
         internal static bool IsAvailable()
         {
             if (_Available.HasValue) return _Available.Value;
 
             try
             {
-                using (PepperXRestClient client = new PepperXRestClient(RestUrl, TimeSpan.FromSeconds(3)))
+                using (PepperXRestClient client = Rest(TimeSpan.FromSeconds(5)))
                 {
-                    _Available = client.HealthAsync(CancellationToken.None).GetAwaiter().GetResult();
+                    if (!client.HealthAsync(CancellationToken.None).GetAwaiter().GetResult())
+                    {
+                        _SkipReason = "PepperX node unavailable at " + RestUrl;
+                        _Available = false;
+                        return false;
+                    }
+
+                    client.EnumerateContainersAsync(new EnumerationQuery { MaxResults = 1 }, CancellationToken.None).GetAwaiter().GetResult();
+                    _Available = true;
                 }
             }
-            catch (Exception)
+            catch (PepperXException ex) when (ex.StatusCode == 401 || ex.StatusCode == 403)
             {
+                _SkipReason = LiveAuth == null
+                    ? "The server at " + RestUrl + " requires authentication (HTTP " + ex.StatusCode + "); set PEPPERX_URL to an unauthenticated node, or PEPPERX_TOKEN, or PEPPERX_EMAIL and PEPPERX_PASSWORD (with PEPPERX_TENANT), to run against it"
+                    : "The server at " + RestUrl + " refused the configured PEPPERX_* credentials (HTTP " + ex.StatusCode + ")";
+                _Available = false;
+            }
+            catch (Exception ex)
+            {
+                _SkipReason = "PepperX node unavailable at " + RestUrl + " (" + ex.GetType().Name + ": " + ex.Message + ")";
                 _Available = false;
             }
 
             return _Available.Value;
+        }
+
+        private static string? Env(string name)
+        {
+            string? value = Environment.GetEnvironmentVariable(name);
+            return String.IsNullOrEmpty(value) ? null : value;
         }
 
         internal static string NewContainerName()

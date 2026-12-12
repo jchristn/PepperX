@@ -393,8 +393,10 @@ namespace PepperX.Sdk.Test.Automated
                         }
                         AnalyticsSeriesResponse month = await client.AnalyticsSeriesAsync(AnalyticsMetricEnum.Requests, new AnalyticsQuery(AnalyticsRangeEnum.Month), ct);
                         SdkSuites.AssertEqual(360, month.BucketMinutes, "month bucket");
-                        AnalyticsSeriesResponse rest = await client.AnalyticsSeriesAsync(AnalyticsMetricEnum.Requests, new AnalyticsQuery(AnalyticsRangeEnum.Hour) { Protocols = new List<AnalyticsProtocolEnum> { AnalyticsProtocolEnum.Rest } }, ct);
-                        SdkSuites.Assert(rest.Totals.Count >= 1, "the REST health call was counted (flushes may lag up to FlushIntervalSeconds; open bucket is read live)");
+                        // A reset discards the whole minute it happens in, so a count right after another suite's reset
+                        // can be 0; check the filter instead (as the JS and Python suites do): only REST groups come back.
+                        AnalyticsSeriesResponse rest = await client.AnalyticsSeriesAsync(AnalyticsMetricEnum.Requests, new AnalyticsQuery(AnalyticsRangeEnum.Hour) { Protocols = new List<AnalyticsProtocolEnum> { AnalyticsProtocolEnum.Rest }, GroupBy = AnalyticsGroupByEnum.Protocol }, ct);
+                        foreach (AnalyticsSeries series in rest.Series) SdkSuites.AssertEqual(AnalyticsProtocolEnum.Rest, series.Protocol, "only REST groups");
                     }
                 }),
 
@@ -490,7 +492,7 @@ namespace PepperX.Sdk.Test.Automated
 
                 Live(S, "Websocket", "The WebSocket Analytics operation answers with the REST body", async ct =>
                 {
-                    await using (PepperXWebsocketClient ws = new PepperXWebsocketClient(SdkSuites.WebsocketUrl))
+                    await using (PepperXWebsocketClient ws = SdkSuites.Websocket())
                     {
                         await ws.ConnectAsync(ct);
                         AnalyticsSeriesResponse series = await ws.AnalyticsSeriesAsync(AnalyticsMetricEnum.Requests, new AnalyticsQuery(AnalyticsRangeEnum.Hour), ct);
@@ -554,7 +556,7 @@ namespace PepperX.Sdk.Test.Automated
             if (!SdkSuites.IsAvailable())
             {
                 return new TestCaseDescriptor(suiteId, caseId, displayName, _ => Task.CompletedTask,
-                    skip: true, skipReason: "PepperX node unavailable at " + SdkSuites.RestUrl);
+                    skip: true, skipReason: SdkSuites.SkipReason);
             }
 
             if (!IsSupported())
@@ -571,7 +573,7 @@ namespace PepperX.Sdk.Test.Automated
             if (_Supported.HasValue) return _Supported.Value;
             try
             {
-                using (PepperXRestClient client = new PepperXRestClient(SdkSuites.RestUrl, TimeSpan.FromSeconds(5)))
+                using (PepperXRestClient client = SdkSuites.Rest(TimeSpan.FromSeconds(5)))
                 {
                     client.AnalyticsCatalogAsync(null, CancellationToken.None).GetAwaiter().GetResult();
                     _Supported = true;
@@ -586,7 +588,7 @@ namespace PepperX.Sdk.Test.Automated
 
         private static PepperXRestClient Rest()
         {
-            return new PepperXRestClient(SdkSuites.RestUrl, TimeSpan.FromSeconds(60));
+            return SdkSuites.Rest(TimeSpan.FromSeconds(60));
         }
 
         private static async Task ExpectStatusAsync(int status, Func<Task> action, string what)
