@@ -104,7 +104,7 @@ it. An item that does not touch a surface says so in its Log ("Dashboard: no cha
 | S13 | Conditional writes | S12 | Not started |
 | S14 | Part-aware reads (`partNumber`) | S06 | Not started |
 | S15 | Header policy: refuse what PepperX cannot honor | S01 | Not started |
-| S16 | Compatibility answers: ACLs, ownership, versioning | S01 | Not started |
+| S16 | Compatibility answers: ACLs, ownership, versioning | S01 | Done |
 | S17 | Virtual-hosted-style addressing | S00 | Not started |
 | S18 | Presigned URLs on a node | S00 | Not started |
 | S19 | Chunk and trailer signature verification | S00, S05 | Not started |
@@ -885,15 +885,16 @@ Log:
 
 ### S16. Compatibility answers: ACLs, ownership, versioning
 
-Status: Not started · Depends on: S01, L4 · Decision: D1
+Status: Done · Depends on: S01, L4 · Decision: D1
 
-- [ ] S16.1 `GetBucketAcl` and `GetObjectAcl` return an `AccessControlPolicy` with the owner and one `FULL_CONTROL`
-      grant to the owner.
-- [ ] S16.2 `PutBucketAcl`, `PutObjectAcl`, and `x-amz-acl` / `x-amz-grant-*` on `PutObject`, `CopyObject`,
+- [x] S16.1 `GetBucketAcl` and `GetObjectAcl` return an `AccessControlPolicy` with the owner and one `FULL_CONTROL`
+      grant to the owner. (Claude, 2026-12-12)
+- [x] S16.2 `PutBucketAcl`, `PutObjectAcl`, and `x-amz-acl` / `x-amz-grant-*` on `PutObject`, `CopyObject`,
       `CreateMultipartUpload`, `CreateBucket`: `private` and `bucket-owner-full-control` (and an ACL body equal to the
       owner-only policy) succeed with no effect; anything else is `400 AccessControlListNotSupported`.
-- [ ] S16.3 `GetBucketOwnershipControls` returns `BucketOwnerEnforced`; `PutBucketOwnershipControls` with
-      `BucketOwnerEnforced` succeeds, anything else `400 InvalidRequest`.
+      (Claude, 2026-12-12)
+- [x] S16.3 `GetBucketOwnershipControls` returns `BucketOwnerEnforced`; `PutBucketOwnershipControls` with
+      `BucketOwnerEnforced` succeeds, anything else `400 InvalidRequest`. (Claude, 2026-12-12)
 - [ ] ~~S16.4 `GetBucketVersioning` returns an empty `VersioningConfiguration`; `PutBucketVersioning` with `Enabled` or
       `Suspended` stays `501 NotImplemented`.~~ Superseded by [`S3_VERSIONING_PLAN.md`](S3_VERSIONING_PLAN.md) (V6):
       PepperX implements versioning, so `PutBucketVersioning` accepts `Enabled` and `Suspended`. A never-versioned
@@ -903,20 +904,104 @@ Status: Not started · Depends on: S01, L4 · Decision: D1
       existing listing code so ordering and the keys-S3-cannot-carry rule match `ListObjects`.~~ Superseded by
       [`S3_VERSIONING_PLAN.md`](S3_VERSIONING_PLAN.md) (V7), which lists every version and delete marker and lists an
       unversioned bucket's objects as version `null`, as planned here.
-- [ ] S16.6 `S3Operations`: allow `?acl` (`GET`, `PUT` on bucket and object), `?ownershipControls` (`GET`, `PUT`),
+- [x] S16.6 `S3Operations`: allow `?acl` (`GET`, `PUT` on bucket and object), `?ownershipControls` (`GET`, `PUT`),
       ~~`?versioning` (`GET` only), `?versions` (`GET`)~~ (done by `S3_VERSIONING_PLAN.md` V6 and V7); update
-      `IsSupported` and its documentation.
-- [ ] S16.7 Warden: scope map (`GetBucketAcl`, `GetBucketOwnershipControls`, `GetBucketVersioning`: `Container:Read`;
-      `PutBucketAcl`, `PutBucketOwnershipControls`: `Container:Update`; `GetObjectAcl`, `ListObjectVersions`:
-      `Object:Read`; `PutObjectAcl`: `Object:Update`), bucket-name rewriting in `ListVersionsResult`, owner rewriting
-      (Q6).
-- [ ] S16.8 Tests: s3cmd `info`, rclone with versions listing, Cyberduck-equivalent probes via the SDK, Terraform's
-      read of `aws_s3_bucket` versioning and ACL (if S01.4 allows a Terraform job; otherwise SDK calls in the same
-      order).
+      `IsSupported` and its documentation. (Claude, 2026-12-12)
+- [x] S16.7 Warden: scope map (`GetBucketAcl`, `GetBucketOwnershipControls`, ~~`GetBucketVersioning`~~:
+      `Container:Read`; `PutBucketAcl`, `PutBucketOwnershipControls`: `Container:Update`; `GetObjectAcl`,
+      ~~`ListObjectVersions`~~: `Object:Read`; `PutObjectAcl`: `Object:Update`), ~~bucket-name rewriting in
+      `ListVersionsResult`~~, owner rewriting (Q6). The struck parts are the versioning half, superseded: the
+      `GetBucketVersioning` and `ListObjectVersions` rows and the `ListVersionsResult` rewrite were done by
+      `S3_VERSIONING_PLAN.md` (V13), with real versioning in place of the stubs D1 planned. (Claude, 2026-12-12)
+- [x] S16.8 Tests: s3cmd `info`, ~~rclone with versions listing~~, Cyberduck-equivalent probes via the SDK,
+      Terraform's read of `aws_s3_bucket` ~~versioning and~~ ACL (if S01.4 allows a Terraform job; otherwise SDK calls
+      in the same order). Versions listing and the versioning probe are the superseded versioning half
+      (`S3_VERSIONING_PLAN.md` tests them); S01.4 is still open, so Terraform's read order is SDK calls. (Claude,
+      2026-12-12)
 
 Acceptance criteria: tools that probe ACLs, ownership, or versioning before working proceed, and every answer is true.
 
 Log:
+
+- 2026-12-12: Done on `feature/s3` (worktree branch). The versioning half of D1 is superseded by
+  `S3_VERSIONING_PLAN.md` / `docs/VERSIONING.md` (real versioning): S16.4 and S16.5 were already struck, and the
+  versioning parts of S16.6, S16.7, and S16.8 are struck above with the reason. What remained, the ACL and ownership
+  half, is done as D1 confirms it.
+  - **Shared code (D4).** `PepperX.Core.S3.S3AccessControl` decides for the node and Warden: `CheckHeaders`
+    (`x-amz-acl` absent, `private`, or `bucket-owner-full-control` accepted; another canned ACL Amazon S3 defines, or
+    any `x-amz-grant-*`, not supported; an undefined canned ACL malformed), `CheckPolicy` (an `AccessControlPolicy`
+    whose grants are all `FULL_CONTROL` to the `CanonicalUser` its `Owner/ID` names; no grant, a group, an email, a
+    lesser permission, or another ID is not supported; no `Owner/ID` or `AccessControlList`, or not XML, or a DTD, is
+    malformed), `CheckOwnershipControls` and `CheckObjectOwnership`, `PolicyXml`, `OwnershipControlsXml`, and
+    `NodeOwnerId` (`pepperx`). `S3AclVerdictEnum` is its answer. `S3ErrorCodes` gains
+    `AccessControlListNotSupported` and `MalformedACLError`.
+  - **Allowlist.** `S3Operations` routes `GET`/`PUT ?acl` on a bucket (`GetBucketAcl`, `PutBucketAcl`) and an object
+    (`GetObjectAcl`, `PutObjectAcl`), and `GET`/`PUT ?ownershipControls` on a bucket; `IsSupported` and its
+    documentation and the `docs/S3_API.md` allowlist table changed together. `TakesVersionId` adds the two object ACL
+    operations (Amazon S3 takes `versionId` there): an unknown version is `404 NoSuchVersion`, a delete marker
+    `405 MethodNotAllowed`. `DELETE ?ownershipControls` and `DELETE`/`HEAD ?acl` stay `501`.
+  - **Node.** `S3AccessControlHandler` (new, `src/PepperX.Server/Api/S3/`). **Library finding (L4):** S3Server 8.1.2
+    has `Bucket.ReadAcl`/`WriteAcl` and `Object.ReadAcl`/`WriteAcl` but no ownership controls callback, and its
+    `ErrorCode` has no `AccessControlListNotSupported`. Nothing was blocked: the six operations are answered from the
+    authenticated request handler, as `PutBucketVersioning` and the lifecycle operations already are, instrumented
+    under their own names. `~/Code/S3Server` was not changed; an ownership controls callback and the error code are
+    candidates for L4. `S3CodedException` (new, internal) carries the code S3Server cannot express, and
+    `AuthenticatedRequestAsync` writes it as S3 XML; the instrumentation records its code as the analytics error kind.
+    `x-amz-acl`/`x-amz-grant-*` on `PutObject`, `CopyObject`, `CreateMultipartUpload`, and `CreateBucket`, and
+    `x-amz-object-ownership` on `CreateBucket`, are checked in the same handler before `Content-MD5` and before the
+    operation, so nothing is stored, no upload starts, and no bucket is created. `PutBucketAcl`, `PutObjectAcl`, and
+    `PutBucketOwnershipControls` are document bodies for `S3ContentMd5` (a wrong digest is `400 BadDigest`).
+  - **Decisions made during the work.**
+    1. A policy body's `Owner/ID` is not compared with `pepperx`: through Warden the owner is the tenant GUID (Q6),
+       which a node does not know, and Warden cannot see a `PutObjectAcl` body (only `POST /{bucket}` bodies are
+       buffered). The policy must grant `FULL_CONTROL` to the owner it names and nobody else. Written into
+       `docs/S3_API.md` as a difference from Amazon S3.
+    2. Any `x-amz-grant-*` is refused, even one naming the owner with full control (the plan's accepted set is the two
+       canned ACLs and an owner-only body).
+    3. `x-amz-object-ownership` on `CreateBucket` (not in the plan): `BucketOwnerEnforced` is accepted, `ObjectWriter`
+       and `BucketOwnerPreferred` are `400 InvalidRequest` like `PutBucketOwnershipControls`, anything else
+       `400 InvalidArgument`. Without it a client could create a bucket believing it had ACLs.
+    4. An undefined canned ACL (`x-amz-acl: everyone`) is `400 InvalidArgument`, Amazon S3's answer, not
+       `AccessControlListNotSupported`. `PutBucketAcl`/`PutObjectAcl` with both a header and a body is
+       `400 UnexpectedContent`, with neither `400 MissingRequestBodyError`. `UploadPart` ignores `x-amz-acl`, as
+       Amazon S3 does.
+  - **Split with S15.** S15's table leaves `x-amz-acl` and `x-amz-grant-*` to S16, so they are refused here
+    (`S3AccessControlHandler.CheckWriteHeaders`, one call in `AuthenticatedRequestAsync`); S15 should not refuse them
+    again. `x-amz-expected-bucket-owner` stays S15's.
+  - **Warden (S16.7).** `OperationScopeMap`: `GetBucketAcl` (`ContainerAclRead`) and `GetBucketOwnershipControls`
+    (`ContainerOwnershipRead`) need `Container:Read`; `PutBucketAcl` (`ContainerAclUpdate`) and
+    `PutBucketOwnershipControls` (`ContainerOwnershipUpdate`) `Container:Update`; `GetObjectAcl` (`ObjectAclRead`)
+    `Object:Read`; `PutObjectAcl` (`ObjectAclUpdate`) `Object:Update`. Classification comes from `S3Operations`
+    unchanged. Q6: `S3OwnerRewriter` (new, `PepperX.Warden.Core.S3`) replaces the node's owner inside `Owner`,
+    `Initiator`, and `Grantee` with the tenant GUID and the tenant name (escaped) in every forwarded body that is
+    rewritten: `ListObjects`, `ListObjectsV2`, `ListObjectVersions`, `ListParts`, `ListMultipartUploads`, and now
+    `GetBucketAcl` and `GetObjectAcl`. Before this, those listings showed `pepperx` through Warden. A lifecycle rule
+    ID or a key named `pepperx` is left alone. `S3RequestState` gains `OwnerName`. A refused `CreateBucket` releases
+    Warden's reservation (the node's `400` finishes the create as failed). Refusals are the node's, forwarded: they
+    are not Warden decisions, so there is no new audit event (a denied write is audited as any denial).
+  - **Tests.** `S3AccessControlCases` (new) in `S3Protocol`, so Durable and Memory: `AclCore`, `AclReads`,
+    `AclWrites`, `AclWriteHeaders`, `AclSdk` (AWSSDK.S3, anonymous and with `S3.AllowAnonymous` false, including
+    Terraform's `aws_s3_bucket` read order as SDK calls). `BaselineS16AclAndOwnership` rewritten to the new behavior.
+    `WardenS3EndToEnd.AccessControl` (new class `WardenS3AccessControlCases`): owners in every ACL and listing are the
+    tenant, no body names `pepperx`, a policy read through Warden writes back, refusals and a refused `CreateBucket`,
+    a viewer reads but cannot write. `WardenS3` classification and owner-rewrite vectors; `WardenAuthorization` scope
+    rows; the end-to-end `501` case moved from `?acl` to `?policy`. External: `T-EXT-69` (new; AWS CLI), `T-EXT-63`
+    and `T-EXT-67` flipped (s3cmd `info` shows the owner's `FULL_CONTROL`, `setacl --acl-private` accepted,
+    `--acl-public` refused), the boto3 and JavaScript scripts' S16 GAP checks became PASS checks, `tests/AwsCliTest.sh`
+    and `.bat` gained an ACL and ownership section, `tests/S3cmdClientTest.sh` and `.bat` flipped `setacl`.
+  - **Results** (SQLite for the node suites, PostgreSQL on a private instance for the provider run):
+    `S3Core`, `S3Protocol`, `S3ProtocolMemory`, `S3Multipart`, `S3MultipartMemory`, `S3Versioning`,
+    `S3VersioningMemory`, `VersionId` 183 passed, 2 skipped (S01's 2 GiB case), 0 failed; `WardenS3`,
+    `WardenS3EndToEnd`, `WardenAuthorization`, `WardenVersioning`, `WardenSigningVectors`, `WardenBreach` on SQLite
+    39 of 39; `WardenS3`, `WardenS3EndToEnd`, `WardenAuthorization`, `WardenVersioning` with `--provider postgresql`
+    32 of 32; the external cases `T-EXT-01` to `09`, `57`, `59`, `60`, `62` to `69` (AWS CLI, boto3, JavaScript v3, rclone, s3cmd) 40 of 40 across `ExternalClient` and `ExternalClientMemory`. `tests/AwsCliTest.sh` against a Memory node with `S3.AllowAnonymous` false: every ACL
+    step passed, 78 of 79 overall (the failure is the SigV4 presigned GET, S18's gap); `tests/S3cmdClientTest.sh`
+    22 of 22. The `.bat` scripts follow the `.sh` step for step and were not run (no Windows host). The solution
+    builds with 0 warnings apart from NU1903.
+  - Surfaces: REST, WebSockets, MCP, storage, both dashboards, SDKs, Grafana (S25), Postman (S29), README, and the
+    Docker Hub pages: no change. `docs/S3_API.md` gains an "ACLs and Object Ownership" section, operation rows,
+    allowlist and refusal table changes, error rows, and the Warden authorization and owner notes;
+    `docs/ANALYTICS.md` names the six operations. CHANGELOG: one `Added` entry that also says which requests now fail.
 
 ## Phase 6: Addressing and authentication
 
