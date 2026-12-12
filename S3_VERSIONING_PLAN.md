@@ -65,7 +65,7 @@ analytics, tests, docs, the CHANGELOG, and Postman, or the item's Log says why a
 | V23 | Structured values: Durable engine (copy per command, replace and delete keep the value) | D10 | Not started |
 | V24 | Structured values: Memory engine | D10 | Done |
 | V25 | Structured values: reads and restore by version ID, protocols, backups | V23, V24 contracts | In progress (implemented; Memory cases pass with V24; the Durable noncurrent cases wait on V23) |
-| V26 | Structured values: docs, CHANGELOG, dashboards, SDK tests, Postman | V23 to V25 | Not started |
+| V26 | Structured values: docs, CHANGELOG, dashboards, SDK tests, Postman | V23 to V25 | Done |
 | V27 | Structured values: integration, full tests, republish 0.3.0, local stack | V26 | Not started |
 
 ## Decisions
@@ -73,7 +73,7 @@ analytics, tests, docs, the CHANGELOG, and Postman, or the item's Log says why a
 | ID | Decision | Source |
 |---|---|---|
 | D1 | ~~**Structured values use the latest version only.**~~ Superseded by D10. Hashes, lists, sets, sorted sets, streams, JSON, the probabilistic types, time series, and vector sets keep no history in a versioned container: every command acts on the current value, and an overwrite or delete of a structured value retains no copy of its content. Only string objects get noncurrent versions. | Maintainer, 2026-12-11 |
-| D2 | **Every delete path leaves a delete marker** in a versioned container: S3 `DeleteObject` and `DeleteObjects` without a version ID, REST `DELETE`, RESP `DEL`, `UNLINK`, `GETDEL`, the source of `RENAME` and `MOVE`, TTL expiry, `FLUSHDB`, `FLUSHALL`, and WebSocket and MCP deletes. Deleting a structured value also leaves a marker (D1: its content is not kept). | Maintainer, 2026-12-11 |
+| D2 | **Every delete path leaves a delete marker** in a versioned container: S3 `DeleteObject` and `DeleteObjects` without a version ID, REST `DELETE`, RESP `DEL`, `UNLINK`, `GETDEL`, the source of `RENAME` and `MOVE`, TTL expiry, `FLUSHDB`, `FLUSHALL`, and WebSocket and MCP deletes. Deleting a structured value also leaves a marker, and the value is kept behind it as a noncurrent version (D10; ~~D1: its content is not kept~~). | Maintainer, 2026-12-11 |
 | D3 | **Permanent deletion is its own permission in Warden.** Deleting a specific version or delete marker needs the new resource type `ObjectVersion` with `Delete` (`ObjectVersion:Delete`). Reading and listing versions need `Object:Read`. Changing a container's versioning, retention, or lifecycle configuration needs `Container:Update`. The built-in administrator roles get `ObjectVersion:Delete`; other built-in roles do not. | Maintainer, 2026-12-11 |
 | D4 | **Retention, two ways.** Per-container settings (`NoncurrentVersionExpirationDays`, `NewerNoncurrentVersions`, `ExpiredObjectDeleteMarkerCleanup`) on REST, WebSockets, MCP, and both dashboards, and the S3 `Put/Get/DeleteBucketLifecycleConfiguration` subset that expresses exactly those rules (`NoncurrentVersionExpiration` with `NoncurrentDays` and `NewerNoncurrentVersions`, `Expiration` with `ExpiredObjectDeleteMarker`, and the existing multipart expiry as `AbortIncompleteMultipartUpload`). Any other lifecycle rule is `501 NotImplemented`. Both views edit the same stored settings. | Maintainer, 2026-12-11 |
 | D5 | **Amazon S3 state machine.** A container is `Unversioned` (the default), `Enabled`, or `Suspended`. Once enabled, a container can be suspended but never returned to `Unversioned`. Objects written while unversioned or suspended have version ID `null`. | Amazon S3 |
@@ -85,7 +85,8 @@ analytics, tests, docs, the CHANGELOG, and Postman, or the item's Log says why a
 
 ## Model
 
-**States.** `ExtentStateEnum` gains `Noncurrent` (a superseded string version, readable only by version ID) and
+**States.** `ExtentStateEnum` gains `Noncurrent` (a superseded version, string or structured (D10), readable only by
+version ID) and
 `DeleteMarker` (a marker row: no file, zero size). The partial unique index "one `Active` extent per key" stays: the
 current version of a key is its `Active` row if any. A key's *latest* version (`IsLatest` in `ListObjectVersions`) is
 its newest row among `Active`, `Noncurrent`, and `DeleteMarker` by version sequence; when the latest is a marker, the
@@ -93,14 +94,18 @@ key has no `Active` row.
 
 **Writes in an `Enabled` container.** A new string version is committed `Active` with a new version ID, and the previous
 `Active` row (if any) becomes `Noncurrent` in the same transaction instead of `Deleting`. A structured value written over
-a string makes the string `Noncurrent`. A structured value replaced or deleted is not retained (D1).
+a string makes the string `Noncurrent`. A structured value replaced or deleted is kept as `Noncurrent` (D10;
+~~not retained, D1~~), and every command that changes a structured value's content keeps a copy of the value as it
+was as a new `Noncurrent` version (one per command; none for a command that does not bump the key's `Version`
+counter, nor for TTL, consumer-group, tag, label, or metadata bookkeeping). See Phase 4.
 
 **Writes in a `Suspended` container.** The new version has version ID `null`. An existing `null` version of the key
 (`Active`, `Noncurrent`, or marker) is reclaimed as an overwrite is today; any other `Active` version becomes
 `Noncurrent`.
 
 **Deletes without a version ID** (every path, D2). `Enabled`: a `DeleteMarker` row with a new version ID; the `Active`
-row becomes `Noncurrent` (strings) or is reclaimed (structured values). `Suspended`: the same with version ID `null`,
+row becomes `Noncurrent`, string or structured (D10; ~~structured values reclaimed, D1~~). A command that empties a
+collection keeps the value as it was before the command, then a marker. `Suspended`: the same with version ID `null`,
 replacing any existing `null` version. `Unversioned`: unchanged from today.
 
 **Deletes with a version ID.** Permanently removes that version or marker: its row becomes `Deleting` (or `Retained`)
@@ -1039,10 +1044,39 @@ Log:
 
 ### V26. Surfaces
 
-Status: Not started
+Status: Done
 
-- [ ] V26.1 `docs/VERSIONING.md`, `RESP_API.md`, `DATA_TYPES.md`, `MEMORY_MODE.md`, `BACKUPS.md`; CHANGELOG `[0.3.0]`.
-- [ ] V26.2 Dashboards show a structured version's envelope; SDK versioning tests and Postman cover a structured version.
+- [x] V26.1 `docs/VERSIONING.md`, `RESP_API.md`, `DATA_TYPES.md`, `MEMORY_MODE.md`, `BACKUPS.md`; CHANGELOG `[0.3.0]`.
+- [x] V26.2 Dashboards show a structured version's envelope; SDK versioning tests and Postman cover a structured version.
+
+Log:
+
+- V26.1: `VERSIONING.md` "Structured values keep no history" became "Structured values keep every version"
+  (`#structured-values-keep-every-version`; every link updated): one version per changing command and per command in
+  `MULTI`, the `WATCH` counter rule with its examples, replace and every delete path, the emptied collection, the
+  bookkeeping that makes no version, consumer groups and rules in a version, rules that never fire and no search
+  indexing, reads by version ID on every protocol, and the cost (O(value size) per command, O(n) `RENAME`/`MOVE`,
+  vector-set clones in Memory). The model table, delete and RESP sections (the counter warning now covers structured
+  keys), Memory accounting and `noeviction` OOM, backups and rehydrate (only the newest row-less snapshot of a key
+  with no current row is rebuilt), dashboards, and limits follow. `RESP_API.md`, `DATA_TYPES.md`, `MEMORY_MODE.md`,
+  `BACKUPS.md`, `REST_API.md`, `S3_API.md` (including CopyObject from a structured version), `WEBSOCKETS_API.md`,
+  `MCP_API.md`, `OPERATIONS.md`, `README.md`, and the three SDK READMEs updated; the REST object GET OpenAPI
+  description and an `ObjectDeleteService` comment too. The Durable engine's metadata-object choice (M7) is not
+  described. The D1 comments in `src/PepperX.Core/Database/Postgresql/` are left to V23. CHANGELOG `[0.3.0]`: the
+  versioning bullet, backups bullet, summary, dashboards, SDKs, and Postman bullets revised; no new version.
+- V26.2: both dashboards' `Versioning.jsx` offer View for a structured version (reads it by version ID through
+  `readObject` and shows the pretty-printed envelope, with Download envelope) and label its download "Download
+  envelope"; `view`, `viewTitle`, `viewHint` in six languages in both dashboards; lint, tests (node 307, Warden 472),
+  build, and `i18n:check` pass. SDKs: a live case in C# (`SdkVersioningLive.StructuredVersion`), JS, and Python writes
+  a hash twice, takes the older version from the listing, and reads its envelope by ID; the Python `read_object`
+  result now fills `value_type`, `version`, and `member_count` from the headers. Unit runs: C# 72 passed, 59 skipped
+  (no node); JS 171 passed; Python 206 passed. Live against a Memory node built from this branch
+  (127.0.0.1:18100): C# 126 passed, 5 skipped; JS versioning live 4 passed; Python versioning 23 passed. Postman: REST
+  > Versioning gains four requests and S3 > Versioning six (338 requests); Newman passes both folders on that node.
+- Found, not fixed (for V27): a structured write in an `Enabled` container answers `VersionId: "null"` and
+  `x-pepperx-version-id: null` (REST envelope `PUT`, so likely every protocol), although the version listing shows a
+  real version ID: `ObjectWriteService.WriteStructuredAsync` builds the response from `ValueReplaceResult`, which
+  carries no version ID. The SDK tests and Postman take the IDs from the listing for that reason.
 
 ### V27. Integration and release
 
