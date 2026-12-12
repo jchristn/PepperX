@@ -194,6 +194,9 @@ namespace PepperX.Core.Settings
             settings.Storage.VersionRetentionSweepIntervalSeconds = OverrideInt("PEPPERX_VERSION_RETENTION_SWEEP_INTERVAL_SECONDS", settings.Storage.VersionRetentionSweepIntervalSeconds);
             settings.Storage.MaxUserMetadataBytes = OverrideInt("PEPPERX_MAX_USER_METADATA_BYTES", settings.Storage.MaxUserMetadataBytes);
 
+            string? attestEncryption = Environment.GetEnvironmentVariable("PEPPERX_S3_ATTEST_ENCRYPTION_AT_REST");
+            if (!String.IsNullOrEmpty(attestEncryption)) settings.S3.AttestEncryptionAtRest = IsTruthy(attestEncryption);
+
             string? notificationsEnabled = Environment.GetEnvironmentVariable("PEPPERX_NOTIFICATIONS_ENABLED");
             if (!String.IsNullOrEmpty(notificationsEnabled)) settings.Notifications.Enabled = IsTruthy(notificationsEnabled);
 

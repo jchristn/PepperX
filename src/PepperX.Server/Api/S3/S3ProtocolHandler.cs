@@ -665,13 +665,16 @@ namespace PepperX.Server.Api.S3
         /// takes none) gets <c>501 NotImplemented</c> from the allowlist Warden uses too (<see cref="S3Operations"/>):
         /// S3Server knows only some subresources and runs the plain operation for the rest, so without this a
         /// <c>DELETE /bucket?cors</c> deletes an empty bucket. <c>PutBucketVersioning</c> and the lifecycle operations,
-        /// which S3Server 8.1.2 cannot route to a callback, are answered here. Then GetBucketTagging on a bucket without tags is
+        /// which S3Server 8.1.2 cannot route to a callback, are answered here. Request headers PepperX cannot honor
+        /// (encryption, object lock, storage classes, an expected bucket owner) are refused before that
+        /// (<see cref="S3HeaderCheck"/>). Then GetBucketTagging on a bucket without tags is
         /// answered with Amazon S3's 404 <c>NoSuchTagSet</c>: S3Server 8.1.2 only offers the code as
         /// <c>NoSuchTagSetError</c>, which SDKs do not recognize. Every other request continues to its callback.
         /// </summary>
         private async Task<bool> AuthenticatedRequestAsync(S3Context ctx)
         {
             string? operation = RefuseUnsupported(ctx);
+            S3HeaderCheck.Enforce(ctx, operation, _Settings, _Owner.ID);
             await VerifyContentMd5Async(ctx, operation).ConfigureAwait(false);
             if (await HandleBucketConfigurationAsync(ctx, operation).ConfigureAwait(false)) return true;
             if (ctx.Request.RequestType != S3RequestType.BucketReadTags) return false;

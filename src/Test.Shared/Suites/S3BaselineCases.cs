@@ -398,57 +398,55 @@ namespace Test.Shared.Suites
                 }, ct);
             }));
 
-            cases.Add(new TestCaseDescriptor(Suite, "BaselineS15IgnoredHeaders", "S01 baseline, S15 flips: SSE, SSE-C, storage class, object lock, website redirect, and expected bucket owner headers are accepted and ignored", async ct =>
+            cases.Add(new TestCaseDescriptor(Suite, "BaselineS15RefusedHeaders", "S15 done (flipped from BaselineS15IgnoredHeaders): SSE, SSE-C, a storage class other than STANDARD, object lock, website redirect, and a wrong expected bucket owner are refused before anything is stored, as D3 asks; STANDARD and the node's own owner ID are accepted", async ct =>
             {
                 await WithBucketAsync(async (url, bucket) =>
                 {
                     using (HttpClient http = new HttpClient())
                     {
-                        Dictionary<string, Dictionary<string, string>> writes = new Dictionary<string, Dictionary<string, string>>
+                        List<KeyValuePair<string, Dictionary<string, string>>> writes = new List<KeyValuePair<string, Dictionary<string, string>>>
                         {
-                            { "sse-kms", Headers("x-amz-server-side-encryption", "aws:kms") },
-                            { "sse-aes", Headers("x-amz-server-side-encryption", "AES256") },
-                            { "sse-c", SseC() },
-                            { "glacier", Headers("x-amz-storage-class", "GLACIER") },
-                            { "lock", Headers("x-amz-object-lock-mode", "COMPLIANCE", "x-amz-object-lock-retain-until-date", "2098-01-01T00:00:00Z") },
-                            { "hold", Headers("x-amz-object-lock-legal-hold", "ON") },
-                            { "redirect", Headers("x-amz-website-redirect-location", "/elsewhere") },
-                            { "owner", Headers("x-amz-expected-bucket-owner", "111122223333") }
+                            new KeyValuePair<string, Dictionary<string, string>>("501 NotImplemented sse-kms", Headers("x-amz-server-side-encryption", "aws:kms")),
+                            new KeyValuePair<string, Dictionary<string, string>>("501 NotImplemented sse-aes", Headers("x-amz-server-side-encryption", "AES256")),
+                            new KeyValuePair<string, Dictionary<string, string>>("501 NotImplemented sse-c", SseC()),
+                            new KeyValuePair<string, Dictionary<string, string>>("400 InvalidStorageClass glacier", Headers("x-amz-storage-class", "GLACIER")),
+                            new KeyValuePair<string, Dictionary<string, string>>("501 NotImplemented lock", Headers("x-amz-object-lock-mode", "COMPLIANCE", "x-amz-object-lock-retain-until-date", "2098-01-01T00:00:00Z")),
+                            new KeyValuePair<string, Dictionary<string, string>>("501 NotImplemented hold", Headers("x-amz-object-lock-legal-hold", "ON")),
+                            new KeyValuePair<string, Dictionary<string, string>>("501 NotImplemented redirect", Headers("x-amz-website-redirect-location", "/elsewhere")),
+                            new KeyValuePair<string, Dictionary<string, string>>("403 AccessDenied owner", Headers("x-amz-expected-bucket-owner", "111122223333"))
                         };
                         foreach (KeyValuePair<string, Dictionary<string, string>> write in writes)
                         {
-                            using (HttpResponseMessage put = await SendAsync(http, HttpMethod.Put, url + "/" + bucket + "/" + write.Key, write.Value, Encoding.UTF8.GetBytes(write.Key), ct))
+                            string[] parts = write.Key.Split(' ');
+                            string key = parts[2];
+                            await ExpectErrorAsync(http, HttpMethod.Put, url + "/" + bucket + "/" + key, write.Value, Encoding.UTF8.GetBytes(key), Int32.Parse(parts[0], CultureInfo.InvariantCulture), parts[1], "PutObject with " + key + " headers", ct);
+                            using (HttpResponseMessage head = await SendAsync(http, HttpMethod.Head, url + "/" + bucket + "/" + key, null, null, ct))
                             {
-                                Check.Equal(200, (int)put.StatusCode, "PutObject with " + write.Key + " headers is accepted");
-                                Check.Equal(null, HeaderOf(put, "x-amz-server-side-encryption"), write.Key + ": no encryption is reported");
+                                Check.Equal(404, (int)head.StatusCode, key + ": nothing was stored");
                             }
                         }
 
-                        using (HttpResponseMessage head = await SendAsync(http, HttpMethod.Head, url + "/" + bucket + "/glacier", Headers("x-amz-expected-bucket-owner", "111122223333"), null, ct))
+                        await PutAsync(http, url + "/" + bucket + "/standard", "standard", Headers("x-amz-storage-class", "STANDARD", "x-amz-expected-bucket-owner", "pepperx"), ct);
+                        using (HttpResponseMessage head = await SendAsync(http, HttpMethod.Head, url + "/" + bucket + "/standard", Headers("x-amz-expected-bucket-owner", "pepperx"), null, ct))
                         {
-                            Check.Equal(200, (int)head.StatusCode, "HeadObject with a wrong expected bucket owner is 200");
+                            Check.Equal(200, (int)head.StatusCode, "HeadObject with the node's own owner ID is 200");
                             Check.Equal("STANDARD", HeaderOf(head, "x-amz-storage-class"), "the storage class reported is STANDARD");
+                            Check.Equal(null, HeaderOf(head, "x-amz-server-side-encryption"), "no encryption is reported (S3.AttestEncryptionAtRest is false)");
                         }
-                        using (HttpResponseMessage get = await SendAsync(http, HttpMethod.Get, url + "/" + bucket + "/sse-c", SseC(), null, ct))
+                        using (HttpResponseMessage head = await SendAsync(http, HttpMethod.Head, url + "/" + bucket + "/standard", Headers("x-amz-expected-bucket-owner", "111122223333"), null, ct))
                         {
-                            Check.Equal(200, (int)get.StatusCode, "GetObject with SSE-C headers is 200");
-                            Check.Equal("sse-c", await get.Content.ReadAsStringAsync(ct), "the stored bytes are plain");
+                            Check.Equal(403, (int)head.StatusCode, "HeadObject with a wrong expected bucket owner is 403");
                         }
-                        using (HttpResponseMessage copy = await SendAsync(http, HttpMethod.Put, url + "/" + bucket + "/copy", Headers("x-amz-copy-source", "/" + bucket + "/sse-kms", "x-amz-server-side-encryption", "aws:kms"), null, ct))
-                        {
-                            Check.Equal(200, (int)copy.StatusCode, "CopyObject with SSE is accepted");
-                        }
-                        using (HttpResponseMessage init = await SendAsync(http, HttpMethod.Post, url + "/" + bucket + "/mp?uploads", Headers("x-amz-server-side-encryption", "aws:kms", "x-amz-storage-class", "DEEP_ARCHIVE"), null, ct))
-                        {
-                            Check.Equal(200, (int)init.StatusCode, "CreateMultipartUpload with SSE and DEEP_ARCHIVE is accepted");
-                        }
+                        await ExpectErrorAsync(http, HttpMethod.Get, url + "/" + bucket + "/standard", SseC(), null, 501, "NotImplemented", "GetObject with SSE-C headers", ct);
+                        await ExpectErrorAsync(http, HttpMethod.Put, url + "/" + bucket + "/copy", Headers("x-amz-copy-source", "/" + bucket + "/standard", "x-amz-server-side-encryption", "aws:kms"), null, 501, "NotImplemented", "CopyObject with SSE", ct);
+                        await ExpectErrorAsync(http, HttpMethod.Post, url + "/" + bucket + "/mp?uploads", Headers("x-amz-storage-class", "DEEP_ARCHIVE"), null, 400, "InvalidStorageClass", "CreateMultipartUpload with DEEP_ARCHIVE", ct);
 
                         string locked = DbTest.NewContainerName();
-                        using (HttpResponseMessage create = await SendAsync(http, HttpMethod.Put, url + "/" + locked, Headers("x-amz-bucket-object-lock-enabled", "true"), null, ct))
+                        await ExpectErrorAsync(http, HttpMethod.Put, url + "/" + locked, Headers("x-amz-bucket-object-lock-enabled", "true"), null, 501, "NotImplemented", "CreateBucket with object lock enabled", ct);
+                        using (HttpResponseMessage headBucket = await SendAsync(http, HttpMethod.Head, url + "/" + locked, null, null, ct))
                         {
-                            Check.Equal(200, (int)create.StatusCode, "CreateBucket with object lock enabled is accepted");
+                            Check.Equal(404, (int)headBucket.StatusCode, "the object-lock bucket was not created");
                         }
-                        await DataTypeApi.DeleteContainerAsync(locked, ct);
                     }
                 }, ct);
             }));

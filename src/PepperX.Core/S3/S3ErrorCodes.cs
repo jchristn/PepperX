@@ -30,6 +30,9 @@ namespace PepperX.Core.S3
         /// authentication mechanisms).</summary>
         public const string InvalidRequest = "InvalidRequest";
 
+        /// <summary>400: <c>x-amz-storage-class</c> names a class other than <c>STANDARD</c> (S15).</summary>
+        public const string InvalidStorageClass = "InvalidStorageClass";
+
         /// <summary>404: the bucket does not exist in the caller's tenant.</summary>
         public const string NoSuchBucket = "NoSuchBucket";
 
