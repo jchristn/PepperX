@@ -61,6 +61,7 @@ namespace Test.Shared.Suites
             new GuardException("PepperX.Core/DataTypes/Search/Engine/SearchSpellChecker.cs", "kv.Key", "a dictionary term, not a Redis key"),
             new GuardException("PepperX.Core/DataTypes/Search/Engine/SearchPipelineRunner.cs", "f.Key", "a hash field name, not a Redis key"),
             new GuardException("PepperX.Server/Analytics/AnalyticsHost.cs", "key", "analytics key attribution of S3 and REST object keys, which are text (S3 keys are UTF-8; REST ?key= is read decoded here, so ?key=%FF is attributed as U+FFFD): open item for the analytics owner, not a storage path"),
+            new GuardException("PepperX.Core/S3/SigV4.cs", "secretKey", "an S3 secret access key for HMAC signing (moved from PepperX.Warden.Core in S00), not a Redis key"),
             new GuardException("PepperX.Core/Database/Postgresql/Converters.cs", "\"object_key\"", "multipart_uploads.object_key is an S3 key (text by the S3 rules; NUL refused); only extents, search_changes, and ts_rules hold codec bytes")
         };
 
