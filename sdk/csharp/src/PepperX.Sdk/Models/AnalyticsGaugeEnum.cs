@@ -102,6 +102,15 @@ namespace PepperX.Sdk.Models
         ExpirySwept,
 
         /// <summary>Keys found expired on read, per bucket.</summary>
-        ExpiredOnRead
+        ExpiredOnRead,
+
+        /// <summary>Noncurrent object versions, per bucket (dimension: container; cluster scope).</summary>
+        ContainerNoncurrentVersions,
+
+        /// <summary>Bytes held by noncurrent object versions, per bucket (dimension: container; cluster scope).</summary>
+        ContainerNoncurrentBytes,
+
+        /// <summary>Delete markers, per bucket (dimension: container; cluster scope).</summary>
+        ContainerDeleteMarkers
     }
 }

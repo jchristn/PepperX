@@ -91,7 +91,10 @@ export type AnalyticsGauge =
   | 'CacheMisses'
   | 'CacheEvictions'
   | 'ExpirySwept'
-  | 'ExpiredOnRead';
+  | 'ExpiredOnRead'
+  | 'ContainerNoncurrentVersions'
+  | 'ContainerNoncurrentBytes'
+  | 'ContainerDeleteMarkers';
 
 const PROTOCOLS: readonly AnalyticsProtocol[] = ['Rest', 'S3', 'Resp', 'Websocket', 'McpHttp', 'McpTcp'];
 const STATUS_CLASSES: readonly AnalyticsStatusClass[] = ['Success', 'ClientError', 'ServerError'];

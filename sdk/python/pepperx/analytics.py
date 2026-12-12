@@ -158,6 +158,9 @@ class AnalyticsGauge(str, Enum):
     CACHE_EVICTIONS = "CacheEvictions"
     EXPIRY_SWEPT = "ExpirySwept"
     EXPIRED_ON_READ = "ExpiredOnRead"
+    CONTAINER_NONCURRENT_VERSIONS = "ContainerNoncurrentVersions"
+    CONTAINER_NONCURRENT_BYTES = "ContainerNoncurrentBytes"
+    CONTAINER_DELETE_MARKERS = "ContainerDeleteMarkers"
 
 
 # ---------------------------------------------------------------------------------- helpers
