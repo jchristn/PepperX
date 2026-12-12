@@ -26,6 +26,9 @@ namespace Test.Shared.Suites
 
         private const string Body = "keep-this-body";
 
+        // A well-formed PepperX version ID no object has (S01.4: a malformed one is 400 InvalidArgument).
+        private const string UnknownVersion = "0000000000zzzzzzzzzzzzzzzzzzzzzz";
+
         #endregion
 
         #region Internal-Methods
@@ -172,12 +175,17 @@ namespace Test.Shared.Suites
                             string versioned = method + " ?versionId=v1";
                             if (method == "PUT" || method == "POST")
                             {
-                                await ExpectNotImplementedAsync(http, method, url + "?versionId=3HL4kqtJlcpXroDTDmJ", "changed", versioned, ct);
+                                await ExpectNotImplementedAsync(http, method, url + "?versionId=" + UnknownVersion, "changed", versioned, ct);
+                            }
+                            else if (method == "DELETE")
+                            {
+                                // DeleteObject of a version the key does not have changes nothing and is 204 (S01.4).
+                                Check.Equal(204, await StatusAsync(http, method, url + "?versionId=" + UnknownVersion, ct), versioned + ": 204");
                             }
                             else
                             {
-                                // GetObject, HeadObject, and DeleteObject take a version ID; this bucket has no such version.
-                                Check.Equal(404, await StatusAsync(http, method, url + "?versionId=3HL4kqtJlcpXroDTDmJ", ct), versioned + ": 404 NoSuchVersion");
+                                // GetObject and HeadObject take a version ID; this bucket has no such version.
+                                Check.Equal(404, await StatusAsync(http, method, url + "?versionId=" + UnknownVersion, ct), versioned + ": 404 NoSuchVersion");
                             }
                             await ExpectUnchangedAsync(http, url, versioned, ct);
                         }
@@ -195,9 +203,14 @@ namespace Test.Shared.Suites
                         }
                         Check.Equal(200, await StatusAsync(http, "HEAD", url + "?versionId=null", ct), "HEAD versionId=null");
                         Check.Equal(400, await StatusAsync(http, "GET", url + "?versionId=", ct), "an empty versionId is 400 InvalidArgument");
-                        using (HttpResponseMessage get = await http.GetAsync(url + "?versionId=3HL4kqtJlcpXroDTDmJ", ct))
+                        using (HttpResponseMessage get = await http.GetAsync(url + "?versionId=" + UnknownVersion, ct))
                         {
                             Check.True((await get.Content.ReadAsStringAsync(ct)).Contains("<Code>NoSuchVersion</Code>", StringComparison.Ordinal), "an unknown version is NoSuchVersion");
+                        }
+                        using (HttpResponseMessage get = await http.GetAsync(url + "?versionId=3HL4kqtJlcpXroDTDmJ", ct))
+                        {
+                            Check.Equal(400, (int)get.StatusCode, "a malformed versionId is 400");
+                            Check.True((await get.Content.ReadAsStringAsync(ct)).Contains("Invalid version id specified", StringComparison.Ordinal), "a malformed versionId is InvalidArgument");
                         }
                         Check.Equal(204, await StatusAsync(http, "DELETE", url + "?versionId=null", ct), "DELETE versionId=null");
                         Check.Equal(404, await StatusAsync(http, "HEAD", url, ct), "deleted by versionId=null");
@@ -209,7 +222,7 @@ namespace Test.Shared.Suites
                 }
             }));
 
-            cases.Add(new TestCaseDescriptor("S3Protocol", "SubresourceSdkRequests", "The AWS SDK's bucket CORS and policy deletes and object retention get NotImplemented; an unknown version is NoSuchVersion and DeleteObjects with it keeps the object", async ct =>
+            cases.Add(new TestCaseDescriptor("S3Protocol", "SubresourceSdkRequests", "The AWS SDK's bucket CORS and policy deletes and object retention get NotImplemented; an unknown version is NoSuchVersion on GetObject, a malformed one InvalidArgument, and DeleteObject and DeleteObjects with an unknown one keep the object", async ct =>
             {
                 string bucket = await DataTypeApi.NewContainerAsync(ct);
                 try
@@ -225,8 +238,10 @@ namespace Test.Shared.Suites
                         Check.True((await s3.ListBucketsAsync(ct)).Buckets.Exists(b => b.BucketName == bucket), "the empty bucket survives");
 
                         await s3.PutObjectAsync(new PutObjectRequest { BucketName = bucket, Key = "k", ContentBody = Body }, ct);
-                        await ExpectSdkErrorAsync(() => s3.GetObjectAsync(new GetObjectRequest { BucketName = bucket, Key = "k", VersionId = "3HL4kqtJlcpXroDTDmJ" }, ct), 404, "NoSuchVersion", "GetObject with an unknown version");
-                        await ExpectSdkErrorAsync(() => s3.DeleteObjectAsync(new DeleteObjectRequest { BucketName = bucket, Key = "k", VersionId = "3HL4kqtJlcpXroDTDmJ" }, ct), 404, "NoSuchVersion", "DeleteObject with an unknown version");
+                        await ExpectSdkErrorAsync(() => s3.GetObjectAsync(new GetObjectRequest { BucketName = bucket, Key = "k", VersionId = UnknownVersion }, ct), 404, "NoSuchVersion", "GetObject with an unknown version");
+                        await ExpectSdkErrorAsync(() => s3.GetObjectAsync(new GetObjectRequest { BucketName = bucket, Key = "k", VersionId = "3HL4kqtJlcpXroDTDmJ" }, ct), 400, "InvalidArgument", "GetObject with a malformed version");
+                        DeleteObjectResponse unknownDelete = await s3.DeleteObjectAsync(new DeleteObjectRequest { BucketName = bucket, Key = "k", VersionId = UnknownVersion }, ct);
+                        Check.Equal(204, (int)unknownDelete.HttpStatusCode, "DeleteObject with an unknown version is 204 (S01.4)");
 
                         // A version the key does not have is reported deleted, as a missing key is, and removes nothing.
                         DeleteObjectsRequest batch = new DeleteObjectsRequest { BucketName = bucket };

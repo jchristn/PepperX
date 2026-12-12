@@ -591,6 +591,14 @@ call "%PXLIB%" :ok "DeleteObject of the same key again succeeds (S03)" !errorlev
 call "%PXLIB%" :ok "s3 rm of a missing key succeeds (S03)" !errorlevel!
 !AWSJ! s3 rm s3://%BUCKET%/never-written.txt >nul 2>&1
 call "%PXLIB%" :ok "s3 rm of a missing key succeeds again (S03)" !errorlevel!
+set "C=!AWST! s3api delete-object --bucket %BUCKET% --key never-written.txt --version-id 0000000000zzzzzzzzzzzzzzzzzzzzzz --query VersionId 2>&1"
+call "%PXLIB%" :cap
+set "EXP=0000000000zzzzzzzzzzzzzzzzzzzzzz"
+call "%PXLIB%" :eq "DeleteObject of an unknown version succeeds and echoes it (S01.4)"
+!AWSJ! s3api delete-object --bucket %BUCKET% --key never-written.txt --version-id not-a-version > badversion.txt 2>&1
+set "HAYFILE=badversion.txt"
+set "EXP=InvalidArgument"
+call "%PXLIB%" :has "DeleteObject of a malformed version is InvalidArgument (S01.4)"
 set "C=!AWST! s3api delete-objects --bucket %BUCKET% --delete "Objects=[{Key=second.txt},{Key=copy.txt},{Key=user:1}]" --query "length(Deleted)" 2>&1"
 call "%PXLIB%" :cap
 set "EXP=3"

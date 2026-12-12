@@ -144,7 +144,7 @@ namespace Test.Shared.Suites
                     }
 
                     await ExpectAsync(http, HttpMethod.Get, url + "/" + bucket + "/missing?acl", null, null, 404, "NoSuchKey", "GetObjectAcl of a missing key", ct).ConfigureAwait(false);
-                    await ExpectAsync(http, HttpMethod.Get, url + "/" + bucket + "/dir/k%20ey?acl&versionId=v-missing", null, null, 404, "NoSuchVersion", "GetObjectAcl of a missing version", ct).ConfigureAwait(false);
+                    await ExpectAsync(http, HttpMethod.Get, url + "/" + bucket + "/dir/k%20ey?acl&versionId=0000000000zzzzzzzzzzzzzzzzzzzzzz", null, null, 404, "NoSuchVersion", "GetObjectAcl of a missing version", ct).ConfigureAwait(false);
                     await ExpectAsync(http, HttpMethod.Get, url + "/" + bucket + "/dir/k%20ey?acl&versionId=", null, null, 400, "InvalidArgument", "GetObjectAcl with an empty versionId", ct).ConfigureAwait(false);
                     string missing = DbTest.NewContainerName();
                     await ExpectAsync(http, HttpMethod.Get, url + "/" + missing + "?acl", null, null, 404, "NoSuchBucket", "GetBucketAcl of a missing bucket", ct).ConfigureAwait(false);
@@ -208,7 +208,7 @@ namespace Test.Shared.Suites
                     }
 
                     await ExpectAsync(http, HttpMethod.Put, url + "/" + bucket + "/missing?acl", null, Headers("x-amz-acl", "private"), 404, "NoSuchKey", "PutObjectAcl of a missing key", ct).ConfigureAwait(false);
-                    await ExpectAsync(http, HttpMethod.Put, url + "/" + bucket + "/k?acl&versionId=v-missing", null, Headers("x-amz-acl", "private"), 404, "NoSuchVersion", "PutObjectAcl of a missing version", ct).ConfigureAwait(false);
+                    await ExpectAsync(http, HttpMethod.Put, url + "/" + bucket + "/k?acl&versionId=0000000000zzzzzzzzzzzzzzzzzzzzzz", null, Headers("x-amz-acl", "private"), 404, "NoSuchVersion", "PutObjectAcl of a missing version", ct).ConfigureAwait(false);
                     await ExpectAsync(http, HttpMethod.Put, url + "/" + DbTest.NewContainerName() + "?acl", null, Headers("x-amz-acl", "private"), 404, "NoSuchBucket", "PutBucketAcl of a missing bucket", ct).ConfigureAwait(false);
 
                     string ownershipUrl = url + "/" + bucket + "?ownershipControls";

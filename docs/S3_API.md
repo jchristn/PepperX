@@ -267,8 +267,11 @@ or `PEPPERX_S3_BASE_DOMAINS=s3.example.com`. Then:
   no dots, so a host two labels under the base domain (`a.b.s3.example.com`) is `404 NoSuchBucket`.
 - With no base domains (the default) nothing changes: every request is path-style, whatever its host.
 
-Answers follow the request's style: the `Location` of `CompleteMultipartUpload` is `/{key}` on a virtual-hosted request
-and `/{bucket}/{key}` on a path-style one, and so is the `Resource` of an error. Presigned URLs work in both styles,
+Answers follow the request's style: the `Location` of `CompleteMultipartUpload` is an absolute URL, as Amazon S3
+returns it, `{scheme}://{host}/{key}` on a virtual-hosted request and `{scheme}://{host}/{bucket}/{key}` on a
+path-style one, where the host is the request's `Host` and the key is percent-encoded (`/` as `%2F`); through Warden
+the scheme and host are the ones the client addressed. The `Resource` of an error is `/{key}` or `/{bucket}/{key}`
+in the same way. Presigned URLs work in both styles,
 with Signature Version 4 and Version 2 (Version 2 signs `/{bucket}/{key}` either way).
 
 What the deployment provides:
@@ -345,6 +348,10 @@ expired answers `204 No Content`, so a retried or repeated delete succeeds. Only
 that was not there. In a bucket whose versioning is `Enabled` or `Suspended`, a delete without a version ID adds a
 delete marker even when the key has no current version (a new marker each time when `Enabled`, the one `null` marker
 when `Suspended`), and replies `x-amz-delete-marker: true` with the marker's version ID, as Amazon S3 does.
+`DeleteObject` with a well-formed `versionId` the key does not have (another key's version, a key that does not
+exist, or `null` when nothing is stored as `null`, in any bucket) is idempotent too: `204` with the version ID
+echoed in `x-amz-version-id`, nothing removed and no marker added, as observed on Amazon S3
+(`S3_IMPROVEMENTS_PLAN.md` S01.4); `DeleteObjects` already reported such an entry as deleted.
 
 `PutObject` and `UploadPart` accept every upload mode current SDKs use at their defaults (see
 [Upload modes](#upload-modes)). The chunk framing is decoded before the payload is stored, so an object uploaded
@@ -861,8 +868,12 @@ of a structured version return its JSON envelope, content type, and ETag, exactl
 does ([how](VERSIONING.md#structured-values-keep-every-version)).
 
 **Version IDs on object operations.** `GetObject`, `HeadObject`, `DeleteObject`, and the three object tagging
-operations take `versionId`; `CopyObject` and `UploadPartCopy` take it in `x-amz-copy-source`. Any version ID PepperX
-does not have is `404 NoSuchVersion`; an empty one is `400 InvalidArgument`. `versionId=null` names the `null` version:
+operations take `versionId`; `CopyObject` and `UploadPartCopy` take it in `x-amz-copy-source`. A read of a version ID
+PepperX does not have is `404 NoSuchVersion` (a `DeleteObject` of one is `204`, see above); an empty one is
+`400 InvalidArgument`, and so is a malformed one, anything other than `null` or a 32-character PepperX version ID
+(lowercase letters and digits), with the message "Invalid version id specified" and `ArgumentName` `versionId`, as
+Amazon S3 answers a malformed version ID (observed, S01.4). A version ID in `x-amz-copy-source` or in a
+`DeleteObjects` entry is not checked for shape: an unknown one is `404 NoSuchVersion` or reported deleted. `versionId=null` names the `null` version:
 the object written while the bucket was unversioned or suspended, which in a never-versioned bucket is simply the
 current object. Other operations (`PutObject`, the multipart operations) take no `versionId` and refuse one with
 `501 NotImplemented` ([how](#how-a-node-answers-them)).
@@ -1161,8 +1172,8 @@ Errors are returned as S3 XML with the conventional codes, so S3 clients handle 
 | `CopyObject` onto itself without `x-amz-metadata-directive: REPLACE` | `InvalidRequest` | 400 |
 | `GetBucketTagging` on a bucket without tags | `NoSuchTagSet` | 404 |
 | `ListObjectsV2` with a malformed `continuation-token` | `InvalidArgument` | 400 |
-| A `versionId` (on an object or in a copy source) that names no version | `NoSuchVersion` | 404 |
-| An empty `versionId` | `InvalidArgument` | 400 |
+| A `versionId` (on an object read or in a copy source) that names no version; `DeleteObject` answers `204` instead | `NoSuchVersion` | 404 |
+| An empty `versionId`, or one that is neither `null` nor a PepperX version ID ("Invalid version id specified") | `InvalidArgument` | 400 |
 | `GetObject`, `HeadObject`, object tagging, or an object ACL with a delete marker's version ID | `MethodNotAllowed` | 405 |
 | `CopyObject` or `UploadPartCopy` from a delete marker's version ID | `InvalidRequest` | 400 |
 | `PutBucketVersioning` back to unversioned, or without `Enabled` or `Suspended` | `IllegalVersioningConfigurationException` | 400 |

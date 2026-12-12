@@ -25428,6 +25428,44 @@
               "id": "6e4536e1-e44b-4128-8825-850a8b0624d7"
             },
             {
+              "name": "Delete a version the key does not have (204)",
+              "request": {
+                "method": "DELETE",
+                "header": [],
+                "url": {
+                  "raw": "{{s3BaseUrl}}/{{container}}/{{objectKey}}?versionId=0000000000zzzzzzzzzzzzzzzzzzzzzz",
+                  "host": [
+                    "{{s3BaseUrl}}"
+                  ],
+                  "path": [
+                    "{{container}}",
+                    "{{objectKey}}"
+                  ],
+                  "query": [
+                    {
+                      "key": "versionId",
+                      "value": "0000000000zzzzzzzzzzzzzzzzzzzzzz"
+                    }
+                  ]
+                },
+                "description": "DeleteObject with a well-formed version ID the key does not have. As observed on Amazon S3 (S3_IMPROVEMENTS_PLAN.md S01.4), this is 204 with the version ID echoed in x-amz-version-id, and nothing is removed. A malformed version ID (neither null nor 32 lowercase letters and digits) is 400 InvalidArgument."
+              },
+              "response": [],
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test(\"Status is 204\", function () { pm.expect(pm.response.code).to.eql(204); });",
+                      "pm.test(\"The version ID is echoed\", function () { pm.expect(pm.response.headers.get(\"x-amz-version-id\")).to.eql(\"0000000000zzzzzzzzzzzzzzzzzzzzzz\"); });"
+                    ]
+                  }
+                }
+              ],
+              "id": "9ec35064-1868-4b4e-b19f-cdfa9fe02289"
+            },
+            {
               "name": "Delete objects (batch)",
               "request": {
                 "method": "POST",

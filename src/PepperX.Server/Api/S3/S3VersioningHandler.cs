@@ -10,6 +10,7 @@ namespace PepperX.Server.Api.S3
     using System.Xml;
     using System.Xml.Linq;
     using PepperX.Core.Enums;
+    using PepperX.Core.Helpers;
     using PepperX.Core.Models;
     using PepperX.Core.Responses;
     using PepperX.Core.S3;
@@ -562,7 +563,12 @@ namespace PepperX.Server.Api.S3
         #region Internal-Methods-Objects
 
         /// <summary>
-        /// The <c>versionId</c> query parameter: null when absent; refused when present but empty, as Amazon S3 does.
+        /// The <c>versionId</c> query parameter: null when absent; refused when present but empty, as Amazon S3 does;
+        /// refused with <c>400 InvalidArgument</c> "Invalid version id specified" when it is neither <c>null</c> nor
+        /// the shape of a PepperX version ID (<see cref="VersionIdGenerator.IsValid"/>), as Amazon S3 answers a
+        /// malformed version ID on <c>GetObject</c> and <c>DeleteObject</c> (observed, S3_IMPROVEMENTS_PLAN.md S01.4).
+        /// A well-formed ID the key does not have is the operation's own answer (<c>404 NoSuchVersion</c> on a read,
+        /// <c>204</c> on a delete).
         /// </summary>
         internal static string? RequestedVersionId(S3Context ctx)
         {
@@ -580,6 +586,14 @@ namespace PepperX.Server.Api.S3
                     error.ArgumentName = "versionId";
                     error.ArgumentValue = String.Empty;
                     throw new S3Exception(error);
+                }
+                if (!VersionIdGenerator.IsNullVersion(pair.Value) && !VersionIdGenerator.IsValid(pair.Value))
+                {
+                    Error malformed = new Error(ErrorCode.InvalidArgument);
+                    malformed.Message = "Invalid version id specified";
+                    malformed.ArgumentName = "versionId";
+                    malformed.ArgumentValue = S3KeyRules.XmlSafe(pair.Value);
+                    throw new S3Exception(malformed);
                 }
                 return pair.Value;
             }

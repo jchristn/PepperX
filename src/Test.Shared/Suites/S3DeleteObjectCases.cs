@@ -39,7 +39,8 @@ namespace Test.Shared.Suites
             return new List<TestCaseDescriptor>
             {
                 new TestCaseDescriptor(SuiteId, "DeleteObjectIdempotent", "S03: DeleteObject of a never-written, already deleted, or expired key is 204 with no version or marker header, twice in a row; a missing bucket is 404 NoSuchBucket; only the key that existed publishes Deleted", ct => UnversionedAsync(ct)),
-                new TestCaseDescriptor(SuiteId, "DeleteObjectIdempotentVersioned", "S03: DeleteObject of a missing key in a versioned bucket is 204 and adds a delete marker, as in Amazon S3: a new marker each time when Enabled, the one null marker when Suspended", ct => VersionedAsync(ct))
+                new TestCaseDescriptor(SuiteId, "DeleteObjectIdempotentVersioned", "S03: DeleteObject of a missing key in a versioned bucket is 204 and adds a delete marker, as in Amazon S3: a new marker each time when Enabled, the one null marker when Suspended", ct => VersionedAsync(ct)),
+                new TestCaseDescriptor(SuiteId, "DeleteObjectUnknownVersion", "S01.4: DeleteObject with a well-formed versionId the key does not have (another key's version, a missing key, null with no null version, unversioned or versioned) is 204 echoing the version ID and changes nothing; a malformed versionId is 400 InvalidArgument on DeleteObject, GetObject, and HeadObject, as observed on Amazon S3; GetObject of an unknown well-formed version stays 404 NoSuchVersion", ct => UnknownVersionAsync(ct))
             };
         }
 
@@ -179,6 +180,97 @@ namespace Test.Shared.Suites
             {
                 await DataTypeApi.DeleteContainerAsync(enabled, CancellationToken.None).ConfigureAwait(false);
                 await DataTypeApi.DeleteContainerAsync(suspended, CancellationToken.None).ConfigureAwait(false);
+            }
+        }
+
+        private static async Task UnknownVersionAsync(CancellationToken ct)
+        {
+            RestTestServer server = await SharedServer.GetAsync(ct).ConfigureAwait(false);
+            string url = server.S3ServiceUrl!;
+            string plain = await DataTypeApi.NewContainerAsync(ct).ConfigureAwait(false);
+            string versioned = await DataTypeApi.NewContainerAsync(ct).ConfigureAwait(false);
+            try
+            {
+                using (AmazonS3Client s3 = await S3ProtocolSuite.NewClientAsync(ct).ConfigureAwait(false))
+                using (HttpClient http = new HttpClient())
+                {
+                    await s3.PutBucketVersioningAsync(new PutBucketVersioningRequest { BucketName = versioned, VersioningConfig = new S3BucketVersioningConfig { Status = VersionStatus.Enabled } }, ct).ConfigureAwait(false);
+                    PutObjectResponse foreign = await s3.PutObjectAsync(new PutObjectRequest { BucketName = versioned, Key = "foreign", ContentBody = "f" }, ct).ConfigureAwait(false);
+                    string other = foreign.VersionId;
+                    Check.True(PepperX.Core.Helpers.VersionIdGenerator.IsValid(other), "a generated version ID: " + other);
+                    PutObjectResponse kept = await s3.PutObjectAsync(new PutObjectRequest { BucketName = versioned, Key = "kept", ContentBody = "k" }, ct).ConfigureAwait(false);
+                    await s3.PutObjectAsync(new PutObjectRequest { BucketName = plain, Key = "kept", ContentBody = "k" }, ct).ConfigureAwait(false);
+
+                    // Unversioned: null of a missing key, and another key's version of an existing one.
+                    for (int i = 1; i <= 2; i++)
+                    {
+                        await ExpectVersionEchoAsync(http, url + "/" + plain + "/missing?versionId=null", "null", "unversioned, missing key, null, attempt " + i, ct).ConfigureAwait(false);
+                        await ExpectVersionEchoAsync(http, url + "/" + plain + "/kept?versionId=" + other, other, "unversioned, another key's version, attempt " + i, ct).ConfigureAwait(false);
+                    }
+                    GetObjectResponse stillThere = await s3.GetObjectAsync(new GetObjectRequest { BucketName = plain, Key = "kept" }, ct).ConfigureAwait(false);
+                    Check.Equal(200, (int)stillThere.HttpStatusCode, "unversioned: the object is untouched");
+                    stillThere.Dispose();
+
+                    // Versioned: another key's version of an existing key and of a missing one, and null with no null version.
+                    for (int i = 1; i <= 2; i++)
+                    {
+                        await ExpectVersionEchoAsync(http, url + "/" + versioned + "/kept?versionId=" + other, other, "versioned, another key's version, attempt " + i, ct).ConfigureAwait(false);
+                        await ExpectVersionEchoAsync(http, url + "/" + versioned + "/missing?versionId=" + other, other, "versioned, missing key, attempt " + i, ct).ConfigureAwait(false);
+                        await ExpectVersionEchoAsync(http, url + "/" + versioned + "/kept?versionId=null", "null", "versioned, no null version, attempt " + i, ct).ConfigureAwait(false);
+                    }
+                    ListVersionsResponse listed = await s3.ListVersionsAsync(new ListVersionsRequest { BucketName = versioned }, ct).ConfigureAwait(false);
+                    Check.Equal("foreign=" + other + ",kept=" + kept.VersionId, String.Join(",", listed.Versions.OrderBy(v => v.Key, StringComparer.Ordinal).Select(v => v.Key + "=" + v.VersionId)), "versioned: every version kept, no delete marker");
+
+                    // AWSSDK.S3 sees a success.
+                    DeleteObjectResponse sdk = await s3.DeleteObjectAsync(new DeleteObjectRequest { BucketName = versioned, Key = "kept", VersionId = other }, ct).ConfigureAwait(false);
+                    Check.Equal(204, (int)sdk.HttpStatusCode, "AWSSDK.S3 DeleteObject of an unknown version");
+                    Check.Equal(other, sdk.VersionId, "AWSSDK.S3 VersionId echoed");
+
+                    // A malformed version ID is refused before anything happens, on every operation that takes one.
+                    foreach (string bucket in new[] { plain, versioned })
+                    {
+                        foreach (HttpMethod method in new[] { HttpMethod.Delete, HttpMethod.Get })
+                        {
+                            using (HttpResponseMessage bad = await SendAsync(http, method, url + "/" + bucket + "/kept?versionId=not-a-version-id", null, null, null, ct).ConfigureAwait(false))
+                            {
+                                string text = await bad.Content.ReadAsStringAsync(ct).ConfigureAwait(false);
+                                Check.Equal(400, (int)bad.StatusCode, bucket + " " + method + " malformed versionId: " + text);
+                                Check.True(text.Contains("<Code>InvalidArgument</Code>", StringComparison.Ordinal) && text.Contains("Invalid version id specified", StringComparison.Ordinal) && text.Contains("<ArgumentName>versionId</ArgumentName>", StringComparison.Ordinal), "InvalidArgument naming versionId: " + text);
+                            }
+                        }
+                        using (HttpResponseMessage head = await SendAsync(http, HttpMethod.Head, url + "/" + bucket + "/kept?versionId=3HL4kqtJlcpXroDTDmJ", null, null, null, ct).ConfigureAwait(false))
+                        {
+                            Check.Equal(400, (int)head.StatusCode, bucket + " HEAD with an AWS-shaped version ID");
+                        }
+                    }
+                    GetObjectResponse survived = await s3.GetObjectAsync(new GetObjectRequest { BucketName = versioned, Key = "kept" }, ct).ConfigureAwait(false);
+                    Check.Equal(kept.VersionId, survived.VersionId, "versioned: the current version is untouched");
+                    survived.Dispose();
+
+                    // A read of a well-formed version the key does not have is still 404 NoSuchVersion.
+                    using (HttpResponseMessage unknown = await SendAsync(http, HttpMethod.Get, url + "/" + versioned + "/kept?versionId=" + other, null, null, null, ct).ConfigureAwait(false))
+                    {
+                        Check.Equal(404, (int)unknown.StatusCode, "GetObject of another key's version");
+                        Check.True((await unknown.Content.ReadAsStringAsync(ct).ConfigureAwait(false)).Contains("<Code>NoSuchVersion</Code>", StringComparison.Ordinal), "NoSuchVersion");
+                    }
+                }
+            }
+            finally
+            {
+                await DataTypeApi.DeleteContainerAsync(plain, CancellationToken.None).ConfigureAwait(false);
+                await DataTypeApi.DeleteContainerAsync(versioned, CancellationToken.None).ConfigureAwait(false);
+            }
+        }
+
+        private static async Task ExpectVersionEchoAsync(HttpClient http, string url, string versionId, string label, CancellationToken ct)
+        {
+            using (HttpResponseMessage response = await SendAsync(http, HttpMethod.Delete, url, null, null, null, ct).ConfigureAwait(false))
+            {
+                string text = await response.Content.ReadAsStringAsync(ct).ConfigureAwait(false);
+                Check.Equal(204, (int)response.StatusCode, label + ": status (" + text + ")");
+                Check.Equal(String.Empty, text, label + ": no body");
+                Check.Equal(versionId, Header(response, "x-amz-version-id"), label + ": x-amz-version-id echoed");
+                Check.True(Header(response, "x-amz-delete-marker") == null, label + ": no x-amz-delete-marker");
             }
         }
 

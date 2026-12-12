@@ -242,7 +242,7 @@ namespace Test.Shared.Suites
                     Check.Equal("a=1", String.Join(",", tags.Tagging.Select(t => t.Key + "=" + t.Value)), "tagging by versionId=null");
                     await s3.DeleteObjectTaggingAsync(new DeleteObjectTaggingRequest { BucketName = bucket, Key = "k", VersionId = "null" }, ct);
                     Check.Equal(0, (await s3.GetObjectTaggingAsync(new GetObjectTaggingRequest { BucketName = bucket, Key = "k" }, ct)).Tagging?.Count ?? 0, "tags deleted");
-                    await ExpectSdkErrorAsync(() => s3.GetObjectTaggingAsync(new GetObjectTaggingRequest { BucketName = bucket, Key = "k", VersionId = "3HL4kqtJlcpXroDTDmJ" }, ct), 404, "NoSuchVersion", "tagging of an unknown version");
+                    await ExpectSdkErrorAsync(() => s3.GetObjectTaggingAsync(new GetObjectTaggingRequest { BucketName = bucket, Key = "k", VersionId = "0000000000zzzzzzzzzzzzzzzzzzzzzz" }, ct), 404, "NoSuchVersion", "tagging of an unknown version");
 
                     CopyObjectResponse copy = await s3.CopyObjectAsync(new CopyObjectRequest { SourceBucket = bucket, SourceKey = "k", SourceVersionId = "null", DestinationBucket = bucket, DestinationKey = "c" }, ct);
                     Check.Equal("null", copy.SourceVersionId, "x-amz-copy-source-version-id");

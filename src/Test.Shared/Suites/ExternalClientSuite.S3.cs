@@ -644,6 +644,31 @@ namespace Test.Shared.Suites
                     Ok(await AwsAtAsync(c, port, "when_required", "s3", "rb", "s3://" + bucket, "--force"), "s3 rb");
                 }
             });
+
+            add("T-EXT-101", "aws: answers confirmed against Amazon S3 (S01.4): delete-object with a version ID the key does not have succeeds twice and echoes it, a malformed version ID is InvalidArgument, and complete-multipart-upload returns an absolute Location", aws, async c =>
+            {
+                string bucket = await AwsBucketAsync(c);
+                const string Unknown = "0000000000zzzzzzzzzzzzzzzzzzzzzz";
+                c.WriteFile("x.txt", Encoding.ASCII.GetBytes("x"));
+                Ok(await AwsAsync(c, "s3api", "put-object", "--bucket", bucket, "--key", "kept", "--body", "x.txt"), "put kept");
+                for (int i = 1; i <= 2; i++)
+                {
+                    JsonElement nullMissing = Json((await AwsOkAsync(c, "s3api", "delete-object", "--bucket", bucket, "--key", "never", "--version-id", "null")).Output, "delete-object null");
+                    Same("null", Str(nullMissing, "VersionId"), "versionId null of a missing key echoed, attempt " + i);
+                    JsonElement unknown = Json((await AwsOkAsync(c, "s3api", "delete-object", "--bucket", bucket, "--key", "kept", "--version-id", Unknown)).Output, "delete-object unknown");
+                    Same(Unknown, Str(unknown, "VersionId"), "an unknown version ID echoed, attempt " + i);
+                }
+                Ok(await AwsAsync(c, "s3api", "head-object", "--bucket", bucket, "--key", "kept"), "kept is untouched");
+                ExternalRunResult malformed = await AwsAsync(c, "s3api", "delete-object", "--bucket", bucket, "--key", "kept", "--version-id", "not-a-version");
+                Check.True(malformed.ExitCode != 0 && malformed.Error.Contains("InvalidArgument", StringComparison.Ordinal), "a malformed version ID is InvalidArgument: " + malformed.Describe());
+
+                string uploadId = Str(Json((await AwsOkAsync(c, "s3api", "create-multipart-upload", "--bucket", bucket, "--key", "dir/mp.bin")).Output, "create-multipart-upload"), "UploadId");
+                string etag = Str(Json((await AwsOkAsync(c, "s3api", "upload-part", "--bucket", bucket, "--key", "dir/mp.bin", "--upload-id", uploadId, "--part-number", "1", "--body", "x.txt")).Output, "upload-part"), "ETag");
+                JsonElement done = Json((await AwsOkAsync(c, "s3api", "complete-multipart-upload", "--bucket", bucket, "--key", "dir/mp.bin", "--upload-id", uploadId, "--multipart-upload", "{\"Parts\":[{\"PartNumber\":1,\"ETag\":" + JsonSerializer.Serialize(etag) + "}]}")).Output, "complete-multipart-upload");
+                string location = Str(done, "Location");
+                Check.True(location.StartsWith("http://", StringComparison.Ordinal) && location.EndsWith("/" + bucket + "/dir%2Fmp.bin", StringComparison.Ordinal), "an absolute path-style Location: " + location);
+                await AwsDropAsync(c, bucket);
+            });
         }
 
         /// <summary>
