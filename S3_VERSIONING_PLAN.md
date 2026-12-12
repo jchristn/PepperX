@@ -493,3 +493,53 @@ Acceptance criteria: `main` carries 0.3.0, the images are published, and the loc
 working end to end.
 
 Log:
+
+## Appendix: REST contract
+
+Fixed here so the REST item (V9), the dashboards (V14, V15), the SDKs (V16), Warden (V13), and Postman (V18) build
+against the same shapes. JSON property names are PascalCase, as on every PepperX REST route. A change to this contract
+is made here first.
+
+**Container record** (every route that returns a container) gains `VersioningState` (`"Unversioned"`, `"Enabled"`,
+`"Suspended"`), `NoncurrentVersionExpirationDays` (number or null), `NewerNoncurrentVersions` (number or null),
+`ExpiredObjectDeleteMarkerCleanup` (bool), `NoncurrentVersionCount`, `NoncurrentBytes`, `DeleteMarkerCount` (numbers).
+
+| Method and path | Body | Answer |
+|---|---|---|
+| `GET /v1.0/containers/{container}/versioning` | | `200 { "State": "Enabled" }` |
+| `PUT /v1.0/containers/{container}/versioning` | `{ "State": "Enabled" }` or `"Suspended"` | `200 { "State": ... }`; `400` for `"Unversioned"` after enabling (`InvalidVersioningTransition`) |
+| `GET /v1.0/containers/{container}/retention` | | `200 { "NoncurrentVersionExpirationDays": 30, "NewerNoncurrentVersions": 5, "ExpiredObjectDeleteMarkerCleanup": true }` |
+| `PUT /v1.0/containers/{container}/retention` | the same shape; null clears a value | `200` with the stored values; `400` out of range |
+| `GET /v1.0/containers/{container}/versions?prefix=&delimiter=&keyMarker=&versionIdMarker=&maxResults=` | | `200` version page (below) |
+| `POST /v1.0/containers/{container}/versions/enumerate` | `{ "Prefix", "Delimiter", "KeyMarker", "VersionIdMarker", "MaxResults" }` | `200` version page |
+| `GET`, `HEAD /v1.0/containers/{container}/object?key=K&versionId=V` | | the version's bytes and headers; `404` unknown version (`NoSuchVersion`); `405` when `V` is a delete marker, with `x-pepperx-delete-marker: true` |
+| `GET /v1.0/containers/{container}/object/metadata?key=K&versionId=V` | | `200` object metadata of that version |
+| `DELETE /v1.0/containers/{container}/object?key=K` | | `204`; versioned: `x-pepperx-version-id` (the marker's) and `x-pepperx-delete-marker: true` |
+| `DELETE /v1.0/containers/{container}/object?key=K&versionId=V` | | `204`, permanent; `x-pepperx-version-id: V`, and `x-pepperx-delete-marker: true` when `V` was a marker (deleting the latest marker undeletes the key) |
+| `POST /v1.0/containers/{container}/object/restore?key=K&versionId=V` | | `200 { "Key": "K", "SourceVersionId": "V", "VersionId": "<new current version>" }`; copies version `V` to a new current version |
+| `POST /v1.0/backups` | existing body plus `"IncludeVersions": true` | as today |
+
+Every write (`PUT` object, JSON `PUT`, multipart complete) and every read of an object returns `x-pepperx-version-id`
+(`null` for a null version). Object metadata responses gain `VersionId`, `IsDeleteMarker`, `IsLatest`.
+
+**Version page:**
+
+```json
+{
+  "Prefix": "logs/", "Delimiter": "/", "KeyMarker": null, "VersionIdMarker": null,
+  "NextKeyMarker": "logs/b.txt", "NextVersionIdMarker": "0f1x...", "MaxResults": 1000, "IsTruncated": true,
+  "CommonPrefixes": ["logs/2026/"],
+  "Versions": [
+    { "Key": "logs/a.txt", "VersionId": "0f1y...", "IsLatest": true, "IsDeleteMarker": false, "SizeBytes": 12,
+      "Etag": "9e107d9d372bb6826bd81d3542a419d6", "ContentType": "text/plain", "ValueType": "String",
+      "CreatedUtc": "2026-12-11T18:00:00Z", "NoncurrentSinceUtc": null }
+  ]
+}
+```
+
+Versions are in key order (byte order of the UTF-8 key), newest first within a key; `Versions` is the last member.
+
+**WebSockets** (V10) use the same shapes in their response `Data`, with the operations named in V10 and request fields
+`Container`, `Key`, `VersionId`, `State`, and the query fields above. **MCP** tools (V10) take the same arguments in
+camelCase (`container`, `key`, `versionId`, `state`, `prefix`, `delimiter`, `keyMarker`, `versionIdMarker`,
+`maxResults`) and return the same JSON.
