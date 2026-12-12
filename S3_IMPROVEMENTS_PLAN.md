@@ -98,9 +98,9 @@ it. An item that does not touch a surface says so in its Log ("Dashboard: no cha
 | S07 | The new fields over REST, WebSockets, and MCP | S06 | Done |
 | S08 | S3 user metadata, content headers, and `response-*` overrides | S06 | Done |
 | S09 | `Content-MD5` verification | S00 | Done |
-| S10 | Flexible checksums on single-request uploads | S00, S05, S06 | Blocked (S10.6 [HUMAN]: whether a REST write computes CRC64NVME; all S3 work done) |
+| S10 | Flexible checksums on single-request uploads | S00, S05, S06 | Done |
 | S11 | Multipart checksums | S10, S14 | Not started |
-| S12 | Conditional reads | S01 | Blocked (S12.5 [HUMAN]: confirm REST parity for reads; everything else is done) |
+| S12 | Conditional reads | S01 | Done |
 | S13 | Conditional writes | S12 | Not started |
 | S14 | Part-aware reads (`partNumber`) | S06 | Not started |
 | S15 | Header policy: refuse what PepperX cannot honor | S01 | Done |
@@ -163,8 +163,8 @@ confirmation in this table's last column.
 | D5 | **One namespace.** Every per-object field S3 gains is readable and writable over REST, WebSockets, and MCP too (S07), and conditional writes work over REST too (S13). | An object written over S3 is the same object over REST. A field only S3 can see would break that. || Maintainer, 2026-12-12 |
 | D6 | When an S3 upload carries no checksum, the node computes and stores **CRC64NVME**, as Amazon S3 has done since December 2024. `S3.DefaultChecksumAlgorithm` (`Crc64Nvme` or `None`) turns it off. | Current SDKs validate a returned checksum when present. A default full-object checksum also gives REST and backups a cheap integrity value for every S3 object. Cost is measured in S27. || Maintainer, 2026-12-12 |
 | D7 | SigV2 keeps its current split (a node accepts it, Warden refuses it). This plan documents it and does not change it. | Removing SigV2 from the node would break old clients for no consumer benefit on an unauthenticated node. || Maintainer, 2026-12-12 |
-| D8 | S3Server library changes (L1 to L4) are made, tested, and released from `~/Code/S3Server` first, then the PepperX package reference is bumped, the same gate pattern as Switchboard in `WARDEN_PLAN.md` W0. | PepperX does not patch around the library. | |
-| D9 | Structured values (hash, list, and the other non-string types) do **not** take S3 user metadata, content headers, or checksums; a structured `PutObject` that carries them fails with `400 InvalidArgument` naming the header. Pending Q2. | Their bytes over S3 are a rendered envelope, not stored bytes, so a stored checksum or `Content-Encoding` would describe something that does not exist. Amended 2026-12-12: the `Cache-Control` and `Expires` request headers, which HTTP clients send on their own, are ignored (not refused, not stored) on a structured REST write (maintainer) and, for the same reason, a structured S3 write (claude, to be confirmed); see the S07 Log. || Maintainer, 2026-12-12 (Q2: refuse) |
+| D8 | S3Server library changes (L1 to L4) are made, tested, and released from `~/Code/S3Server` first, then the PepperX package reference is bumped, the same gate pattern as Switchboard in `WARDEN_PLAN.md` W0. | PepperX does not patch around the library. | Maintainer, 2026-12-12: confirmed. The S3Server and Switchboard library fixes are implemented and published by Claude (in progress separately, in `~/Code/S3Server` and `~/Code/Switchboard`); PepperX bumps its references once each is released |
+| D9 | Structured values (hash, list, and the other non-string types) do **not** take S3 user metadata, content headers, or checksums; a structured `PutObject` that carries them fails with `400 InvalidArgument` naming the header. Pending Q2. | Their bytes over S3 are a rendered envelope, not stored bytes, so a stored checksum or `Content-Encoding` would describe something that does not exist. Amended 2026-12-12: the `Cache-Control` and `Expires` request headers, which HTTP clients send on their own, are ignored (not refused, not stored) on a structured REST write (maintainer) and, for the same reason, a structured S3 write; see the S07 Log. Amended 2026-12-12 (S10): an S3 checksum sent with a structured write is verified against the envelope bytes and not stored, since every current SDK sends one; see the S10 Log. || Maintainer, 2026-12-12 (Q2: refuse). Maintainer, 2026-12-12: both exceptions confirmed: structured writes ignore the `Cache-Control` and `Expires` request headers on REST and S3, and S3 checksums on structured writes are verified but not stored |
 
 ## Open questions
 
@@ -1102,7 +1102,7 @@ Log:
 
 ### S10. Flexible checksums on single-request uploads
 
-Status: Blocked (S10.6 [HUMAN]: whether a REST write computes CRC64NVME; all S3 work done) · Depends on: S00, S05, S06 · Decision: D6
+Status: Done · Depends on: S00, S05, S06 · Decision: D6
 
 - [x] S10.1 Read the checksum from `x-amz-checksum-<algorithm>` or from the trailer named by `x-amz-trailer`
       (decoded by the chunk decoder), and the algorithm from `x-amz-sdk-checksum-algorithm`. Compute it while
@@ -1115,9 +1115,10 @@ Status: Blocked (S10.6 [HUMAN]: whether a REST write computes CRC64NVME; all S3 
       read; a ranged read returns none, as Amazon S3 does. (Claude, 2026-12-12)
 - [x] S10.5 `CopyObject` with `x-amz-checksum-algorithm` computes a new checksum of that algorithm; without it, copies the
       source's checksum. (Claude, 2026-12-12)
-- [ ] S10.6 REST (S07): the checksum appears in object metadata (done, tested); a REST write computes CRC64NVME too, so
-      every object has one regardless of protocol. [HUMAN] confirm the REST default. Not done: D6 covers S3 uploads
-      only, and this task is marked [HUMAN], so a REST write still stores no checksum (see the Log).
+- [x] S10.6 REST (S07): the checksum appears in object metadata (done, tested); a REST write computes CRC64NVME too, so
+      every object has one regardless of protocol. [HUMAN] confirm the REST default. ~~Not done: D6 covers S3 uploads
+      only, and this task is marked [HUMAN], so a REST write still stores no checksum (see the Log).~~ Maintainer chose
+      REST parity on 2026-12-12; done, with WebSockets and MCP too (see the Log). (Claude, 2026-12-12)
 - [x] S10.7 Warden: trailers are not covered by the seed signature but by the trailer signature (S19); confirm the
       `x-amz-trailer` header is signed. (Claude, 2026-12-12)
 - [x] S10.8 Tests: each of the five algorithms in header and trailer form, wrong values, the three SDKs' defaults with
@@ -1208,6 +1209,32 @@ Log:
     schema change (S06's columns); dashboards, SDKs, Grafana, Postman: no change (S23, S24, S25, S29). Docs:
     `docs/S3_API.md` (a Flexible checksums section, the setting, Upload modes, Content-MD5, Errors, Through Warden),
     `docs/OPERATIONS.md` (the environment variable). CHANGELOG: `Added` and `Changed`.
+- 2026-12-12: S10.6 done; S10 Done. The maintainer chose REST parity: a REST write computes and stores CRC64NVME
+  like an S3 `PutObject`. The maintainer also confirmed D9's checksum exception (verified, not stored, on a structured
+  S3 write).
+  - **Setting: one, not a new protocol-neutral one.** D6 names `S3.DefaultChecksumAlgorithm` as the switch for "the
+    node computes and stores CRC64NVME", and S10.6's aim is that "every object has one regardless of protocol", which
+    one switch guarantees and two could break. So `S3.DefaultChecksumAlgorithm` (and
+    `PEPPERX_S3_DEFAULT_CHECKSUM_ALGORITHM`) governs every protocol; `None` turns the default off everywhere. Its
+    documentation (settings class, `docs/S3_API.md`, `docs/OPERATIONS.md`) says so.
+  - **Code.** `ObjectWriteService.DefaultChecksum()` returns `S3PayloadChecksum.Compute(Crc64Nvme)` (a new one per
+    write) or null for `None`. The REST raw `PUT` (streamed and chunked) and JSON `POST` string paths pass it to
+    `WriteAsync`, the same single-pass hashing S3 uses, so the value reaches the extent header, versions, backups, and
+    rehydration with no second read.
+  - **WebSockets and MCP: done too.** `ObjectWrite` and `pepperx_object_write` share `ObjectWriteService.WriteAsync`
+    with REST, so for protocol parity (D5) their string writes pass `DefaultChecksum()` as well. RESP (`SET` and the
+    other string commands) and the command interface do not go through that write path and are unchanged: a RESP
+    string still has no stored checksum (S3 `CopyObject` of one computes it, as before). Multipart completion (REST and
+    S3) stays S11's.
+  - **Structured values (D9).** No checksum on any protocol: structured writes go through `DataTypeService`, not
+    `WriteAsync`, and S3's structured `PutObject` already passes `None`.
+  - **Docs.** `docs/REST_API.md` (metadata fields, the object attributes table), `docs/S3_API.md` (setting row,
+    Flexible checksums), `docs/WEBSOCKETS_API.md`, `docs/MCP_API.md`, `docs/OPERATIONS.md`; OpenAPI descriptions of the
+    two write routes; Postman "Read object attributes in metadata" checks the CRC64NVME. CHANGELOG: `Changed`.
+  - Tests: `ObjectAttributesProtocol` (both modes) `DefaultChecksum` (new: REST raw, REST JSON, empty, WebSocket, MCP
+    writes store the CRC64NVME S3 `HeadObject` returns with checksum mode; a structured REST write has none; a node
+    with `None` stores none); `RestRawWrite` flipped (the metadata now carries the checksum). Results are in the S12
+    Log entry of the same date (one run covered both).
 
 ### S11. Multipart checksums
 
@@ -1231,7 +1258,7 @@ Log:
 
 ### S12. Conditional reads
 
-Status: Blocked (S12.5 [HUMAN]: confirm REST parity for reads; everything else is done) · Depends on: S01, L4
+Status: Done · Depends on: S01, L4
 
 - [x] S12.1 `GetObject` (whole and ranged) and `HeadObject` evaluate `If-Match`, `If-Unmodified-Since`,
       `If-None-Match`, and `If-Modified-Since` in RFC 9110 order with Amazon S3's precedence (a true `If-Match`
@@ -1244,7 +1271,8 @@ Status: Blocked (S12.5 [HUMAN]: confirm REST parity for reads; everything else i
       confirm `CreatedUtc` is that time after an overwrite and after a metadata-only update (which must not change it,
       as tag changes do not change `Last-Modified` in Amazon S3). (2026-12-12; two fixes, see the Log)
 - [x] S12.4 Structured values: the ETag compared is the rendered envelope's (what `HeadObject` reports). (2026-12-12)
-- [ ] S12.5 REST parity (D5): REST `GET` and `HEAD` honor the same headers. [HUMAN] confirm.
+- [x] S12.5 REST parity (D5): REST `GET` and `HEAD` honor the same headers. [HUMAN] confirm. Maintainer chose REST
+      parity on 2026-12-12. (Claude, 2026-12-12)
 - [x] S12.6 Analytics: `304` is a success, `412` is a client error with its own error kind (S25). (2026-12-12)
 - [x] S12.7 Warden: forward the headers; `If-*` are not `x-amz-*`, so no signing rule changes; add them to CORS (S21).
       (2026-12-12)
@@ -1320,6 +1348,57 @@ Log:
     unquoted ETag and a `W/`-prefixed one match in `If-Match` as well as in `If-None-Match` (lenient, as the copy-source
     conditions already were); the `412` body carries `<Condition>` naming the header; a `304` keeps
     `x-amz-version-id`; a tag change leaves `Last-Modified`.
+- 2026-12-12: S12.5 done; S12 Done. The maintainer chose REST parity for conditional reads.
+  - **Evaluator: kept, not moved.** `PepperX.Core.S3.S3Preconditions` is already in `PepperX.Core`, which REST
+    references, so REST uses it as it is. It gains `FromHeaders(NameValueCollection)`, `ParseEntityTags` (a comma
+    inside quotes stays in the tag), and `ParseHttpDate` (IMF-fixdate, RFC 850, asctime; an invalid date is null), so
+    REST parses the headers as S3Server does. Renaming or moving it would only churn the S13 work that builds on it;
+    its summary now says it serves REST too. S3 behavior is unchanged (S3 still builds it from S3Server's parsed
+    fields).
+  - **REST (`RestConditionalRead`, new).** REST `GET` (current and `versionId`, whole and `Range`, strings and
+    structured values) and `HEAD` now send `ETag` (the S3 rule: stored S3 ETag, else MD5, else SHA-256 for a legacy
+    object, via `S3ProtocolHandler.ResolveEtag`; for a structured value the MD5 of the JSON body, S12.4) and
+    `Last-Modified` (`CreatedUtc`, an HTTP date), and evaluate the four headers before any body byte and before a
+    `Range`. `304` carries `ETag`, `Last-Modified`, and `x-pepperx-version-id`, no body and no `Content-Type`; `412`
+    is the REST JSON error with the new `ApiErrorEnum.PreconditionFailed` and a message naming the header; `HEAD` gets
+    a headers-only `412`. A missing key stays `404` and a delete marker's version `405` whatever the conditions.
+    `ObjectVersions.ReadStructuredWithMetadataAsync` (new) gives a structured version's `CreatedUtc` with its
+    envelope. With `offset`/`count`, a structured value's ETag is that of the page sent (the body it describes).
+  - **Analytics.** A REST `304` is a success by status. REST had no error-kind breakdown; `RouteHelpers` now marks the
+    `Error` of every typed REST error (thrown or returned, and the headers-only `HEAD` `412`) on the Watson context
+    (`RestAnalyticsMark`, one shared instance per kind) and `AnalyticsHost.RecordRest` records it as the error kind, so
+    a REST `412` is a client error of kind `PreconditionFailed`, as on S3. `docs/ANALYTICS.md` updated (REST errors now
+    appear under `groupBy=errorKind`).
+  - **SDKs.** None exposes request headers or GET options beyond `versionId`, so conditional-read options were not
+    added (a `304` result shape is an S24 design question); instead each REST read result exposes the validators (C#
+    `ObjectReadResult.ETag` and `LastModifiedUtc`, JavaScript `etag` and `lastModifiedUtc`, Python `etag` and
+    `last_modified_utc`; null over WebSockets) and each SDK knows `PreconditionFailed` (enum member, 412 status
+    mapping). READMEs say so.
+  - **Surfaces.** OpenAPI: the four headers as parameters and `304`/`412` responses on `GET` and `HEAD`. Docs:
+    `docs/REST_API.md` (response headers, a Conditional reads section, `HEAD`, the error table), `docs/S3_API.md` (the
+    REST note in Conditional reads). Postman: "Read object" checks `ETag` and `Last-Modified`, plus "Read object if
+    none match (304)" and "Read object if match a stale ETag (412)". Dashboard: no change (object details come from the
+    metadata route, which already carries `CreatedUtc`, `Md5`, and `Etag`). Warden: no change (the REST data plane
+    forwards the headers and its CORS preflight echoes requested headers). CHANGELOG: `Added`.
+  - **Tests.** `S3Core.PreconditionsFromHeaders` (new). `S3Protocol` (both modes) `RestConditionalReadCases` (new):
+    `RestConditionalReadValidators` (REST `ETag`/`Last-Modified` equal S3 `HeadObject`'s), `EachHeader`, `Precedence`,
+    `Ranged`, `Structured`, `Versioned` (string and structured versions), `Analytics`. SDK live tests read `ETag` and
+    `Last-Modified` (C# `SdkSuites`, `sdk/js/test/sdk.test.ts`, `sdk/python/tests/test_sdk.py`).
+- **Results (S12.5 and S10.6; private PostgreSQL 17 on 5499).** Final run of `S3Core`, `S3Protocol`,
+    `S3ProtocolMemory`, `RestApi`, `RestApiMemory`, `ObjectAttributes`, `ObjectAttributesMemory`,
+    `ObjectAttributesProtocol`, `ObjectAttributesProtocolMemory`, `AnalyticsHistogram`, `AnalyticsRecorder`,
+    `AnalyticsRollup` (both modes), `AnalyticsProtocol` (both modes), `AnalyticsCluster`, `AnalyticsApi` (both modes),
+    `WebsocketProtocol`, `McpProtocol`, `VersioningProtocol`: 551 run, 524 passed, 15 skipped, 12 failed, none of them
+    from this work: 8 are `S3Protocol` `ChecksumHeader`, `ChecksumTrailer`, `ChecksumDefault`, and `ChecksumCopy` in
+    both modes ("no checksum for a range": a ranged `GetObject` with `x-amz-checksum-mode` returns the checksum), which
+    fail identically on `28317442` before this work (the S02 streaming `GetObject` merge looks to have dropped S10.4's
+    "none for a range"; for the S02/S10 owner); `AnalyticsApiMemory` `T-ANL-91` (RESP key sampling) fails identically
+    on `28317442`; `AnalyticsProtocol` `T-ANL-72` (both modes), `T-ANL-71`, and `AnalyticsProtocolMemory` `T-ANL-56`
+    are timing-sensitive (a request recorded after its response is read) and fail on `28317442` too or pass on rerun.
+    Every new case passes in both modes. `ExternalClient` and `ExternalClientMemory` `T-EXT-54` (Newman, the whole
+    collection): 2 of 2. SDKs against a Memory node (ports 18380 to 18385): JavaScript vitest 205 passed, 8 skipped;
+    Python pytest 258 passed, 8 skipped; C# `Test.Automated` 111 passed, 20 skipped (Warden cases off), 0 failed. The
+    solution builds with 0 warnings other than NU1903. No new T-EXT IDs were needed.
 
 ### S13. Conditional writes
 
