@@ -46,7 +46,8 @@ namespace Test.Shared.Suites.Warden
                     new TestCaseDescriptor("WardenS3EndToEnd", "AwsSdk", "AWS SDK through Warden to PepperX: tenants, RBAC, rewrites, presigned URLs", ct => AwsSdkAsync(false, ct)),
                     new TestCaseDescriptor("WardenS3EndToEnd", "AwsSdkNamespace", "The same through Warden's own container namespace (W7): buckets are frontend containers", ct => AwsSdkAsync(true, ct)),
                     new TestCaseDescriptor("WardenS3EndToEnd", "ForwardedContentType", "A body-less request whose signed Content-Type an edge dropped authenticates from X-Forwarded-Content-Type, only from a trusted proxy", ct => ForwardedContentTypeAsync(ct)),
-                    new TestCaseDescriptor("WardenS3EndToEnd", "BodylessContentLength", "A body-less ranged GET signed with content-length:0 (the AWS CRT client) authenticates when the edge forwarded no Content-Length", ct => BodylessContentLengthAsync(ct))
+                    new TestCaseDescriptor("WardenS3EndToEnd", "BodylessContentLength", "A body-less ranged GET signed with content-length:0 (the AWS CRT client) authenticates when the edge forwarded no Content-Length", ct => BodylessContentLengthAsync(ct)),
+                    new TestCaseDescriptor("WardenS3EndToEnd", "ContentMd5", "Content-MD5 reaches the node unchanged through Warden: PutObject, UploadPart, DeleteObjects, tagging, versioning, and lifecycle refuse a wrong digest with 400 BadDigest and a malformed one with 400 InvalidDigest, and the preflight allows the header (S09)", ct => WardenS3ContentMd5Cases.RunAsync(ct))
                 });
         }
 

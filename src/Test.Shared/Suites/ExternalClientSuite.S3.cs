@@ -182,6 +182,44 @@ namespace Test.Shared.Suites
                 Same("{\"Type\":\"SortedSet\",\"Encoding\":\"Utf8\",\"Count\":2,\"Value\":[{\"Member\":\"grace\",\"Score\":99.5},{\"Member\":\"ada\",\"Score\":120}]}", (await AwsOkAsync(c, "s3", "cp", "s3://" + bucket + "/board", "-")).Output, "the sorted set's envelope, by score");
                 await AwsDropAsync(c, bucket);
             });
+
+            add("T-EXT-62", "aws: --content-md5 on put-object, upload-part, put-object-tagging, put-bucket-tagging, and put-bucket-versioning: right is accepted, wrong is BadDigest, malformed is InvalidDigest, and a refused request changes nothing (S09)", aws, async c =>
+            {
+                string bucket = await AwsBucketAsync(c);
+                byte[] data = Pattern(70000, 62);
+                byte[] other = Pattern(1000, 63);
+                c.WriteFile("d.bin", data);
+                c.WriteFile("o.bin", other);
+                string right = Convert.ToBase64String(System.Security.Cryptography.MD5.HashData(data));
+                string wrong = Convert.ToBase64String(System.Security.Cryptography.MD5.HashData(other));
+
+                Same("\"" + Md5Hex(data) + "\"", Str(Json((await AwsOkAsync(c, "s3api", "put-object", "--bucket", bucket, "--key", "d.bin", "--body", "d.bin", "--content-md5", right)).Output, "put-object"), "ETag"), "put-object with the right digest");
+                AwsRefused(await AwsAsync(c, "s3api", "put-object", "--bucket", bucket, "--key", "d.bin", "--body", "o.bin", "--content-md5", right), "BadDigest", "put-object with a wrong digest");
+                AwsRefused(await AwsAsync(c, "s3api", "put-object", "--bucket", bucket, "--key", "never.bin", "--body", "o.bin", "--content-md5", "not-a-digest"), "InvalidDigest", "put-object with a malformed digest");
+                Same(data.Length.ToString(), Str(Json((await AwsOkAsync(c, "s3api", "head-object", "--bucket", bucket, "--key", "d.bin")).Output, "head-object"), "ContentLength"), "the refused overwrite changed nothing");
+                Check.Equal(254, (await AwsAsync(c, "s3api", "head-object", "--bucket", bucket, "--key", "never.bin")).ExitCode, "the refused put-object created nothing");
+
+                string uploadId = Str(Json((await AwsOkAsync(c, "s3api", "create-multipart-upload", "--bucket", bucket, "--key", "mp.bin")).Output, "create-multipart-upload"), "UploadId");
+                Ok(await AwsAsync(c, "s3api", "upload-part", "--bucket", bucket, "--key", "mp.bin", "--upload-id", uploadId, "--part-number", "1", "--body", "d.bin", "--content-md5", right), "upload-part with the right digest");
+                AwsRefused(await AwsAsync(c, "s3api", "upload-part", "--bucket", bucket, "--key", "mp.bin", "--upload-id", uploadId, "--part-number", "1", "--body", "o.bin", "--content-md5", right), "BadDigest", "upload-part with a wrong digest");
+                Same("\"" + Md5Hex(data) + "\"\n", (await AwsOkAsync(c, "s3api", "list-parts", "--bucket", bucket, "--key", "mp.bin", "--upload-id", uploadId, "--query", "Parts[].ETag", "--output", "text")).Output, "the staged part is the one that matched");
+                Ok(await AwsAsync(c, "s3api", "abort-multipart-upload", "--bucket", bucket, "--key", "mp.bin", "--upload-id", uploadId), "abort-multipart-upload");
+
+                AwsRefused(await AwsAsync(c, "s3api", "put-object-tagging", "--bucket", bucket, "--key", "d.bin", "--tagging", "TagSet=[{Key=env,Value=prod}]", "--content-md5", wrong), "BadDigest", "put-object-tagging with a wrong digest");
+                Same("{\"TagSet\":[]}", Compact((await AwsOkAsync(c, "s3api", "get-object-tagging", "--bucket", bucket, "--key", "d.bin")).Output), "the refused put-object-tagging set no tag");
+                AwsRefused(await AwsAsync(c, "s3api", "put-bucket-tagging", "--bucket", bucket, "--tagging", "TagSet=[{Key=cost,Value=42}]", "--content-md5", wrong), "BadDigest", "put-bucket-tagging with a wrong digest");
+                AwsRefused(await AwsAsync(c, "s3api", "put-bucket-versioning", "--bucket", bucket, "--versioning-configuration", "Status=Enabled", "--content-md5", wrong), "BadDigest", "put-bucket-versioning with a wrong digest");
+                AwsRefused(await AwsAsync(c, "s3api", "put-bucket-versioning", "--bucket", bucket, "--versioning-configuration", "Status=Enabled", "--content-md5", "AAAA"), "InvalidDigest", "put-bucket-versioning with a malformed digest");
+                Same("None\n", (await AwsOkAsync(c, "s3api", "get-bucket-versioning", "--bucket", bucket, "--query", "Status", "--output", "text")).Output, "the refused put-bucket-versioning left versioning off");
+
+                await AwsDropAsync(c, bucket);
+            });
+        }
+
+        private static void AwsRefused(ExternalRunResult result, string code, string label)
+        {
+            Check.True(result.ExitCode != 0, label + ": refused: " + result.Describe());
+            Check.True(result.Error.Contains("(" + code + ")", StringComparison.Ordinal), label + ": " + code + ": " + result.Error);
         }
 
         private static async Task<ExternalRunResult> AwsAsync(Ctx c, params string[] args)
