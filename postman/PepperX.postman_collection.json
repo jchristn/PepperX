@@ -23372,6 +23372,100 @@
               "id": "988b86dc-b260-57ba-88b6-57d3f15645cc"
             },
             {
+              "name": "Get object if none match (304)",
+              "request": {
+                "method": "GET",
+                "header": [
+                  {
+                    "key": "If-None-Match",
+                    "value": "{{s3ObjectEtag}}"
+                  }
+                ],
+                "url": {
+                  "raw": "{{s3BaseUrl}}/{{container}}/{{objectKey}}",
+                  "host": [
+                    "{{s3BaseUrl}}"
+                  ],
+                  "path": [
+                    "{{container}}",
+                    "{{objectKey}}"
+                  ]
+                },
+                "description": "GetObject with If-None-Match set to the object's ETag: 304 Not Modified with ETag and Last-Modified and no body, as a cache revalidation gets. See docs/S3_API.md, Conditional reads."
+              },
+              "response": [],
+              "event": [
+                {
+                  "listen": "prerequest",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.variables.set(\"s3ObjectEtag\", '\"' + require('crypto-js').MD5(\"hello from PepperX over S3\").toString() + '\"');"
+                    ]
+                  }
+                },
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test(\"Status is 304\", function () { pm.expect(pm.response.code).to.eql(304); });",
+                      "pm.test(\"ETag is the object's\", function () { pm.expect(pm.response.headers.get(\"ETag\")).to.eql(pm.variables.get(\"s3ObjectEtag\")); });",
+                      "pm.test(\"Last-Modified is present\", function () { pm.expect(pm.response.headers.get(\"Last-Modified\")).to.be.a(\"string\"); });",
+                      "pm.test(\"No body\", function () { pm.expect(pm.response.text()).to.eql(\"\"); });"
+                    ]
+                  }
+                }
+              ],
+              "id": "9569bb10-b8fb-5a58-b647-c2a0d6ebac46"
+            },
+            {
+              "name": "Get object if match a stale ETag (412)",
+              "request": {
+                "method": "GET",
+                "header": [
+                  {
+                    "key": "If-Match",
+                    "value": "\"0123456789abcdef0123456789abcdef\""
+                  }
+                ],
+                "url": {
+                  "raw": "{{s3BaseUrl}}/{{container}}/{{objectKey}}",
+                  "host": [
+                    "{{s3BaseUrl}}"
+                  ],
+                  "path": [
+                    "{{container}}",
+                    "{{objectKey}}"
+                  ]
+                },
+                "description": "GetObject with If-Match set to an ETag the object does not have: 412 PreconditionFailed naming the condition. A true If-Match with the object's ETag returns the object."
+              },
+              "response": [],
+              "event": [
+                {
+                  "listen": "prerequest",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.variables.set(\"s3ObjectEtag\", '\"' + require('crypto-js').MD5(\"hello from PepperX over S3\").toString() + '\"');"
+                    ]
+                  }
+                },
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test(\"Status is 412\", function () { pm.expect(pm.response.code).to.eql(412); });",
+                      "pm.test(\"PreconditionFailed on If-Match\", function () { pm.expect(pm.response.text()).to.include(\"<Code>PreconditionFailed</Code>\"); pm.expect(pm.response.text()).to.include(\"<Condition>If-Match</Condition>\"); });"
+                    ]
+                  }
+                }
+              ],
+              "id": "1b3b0dc6-694d-5ee5-8436-bb48ab993616"
+            },
+            {
               "name": "Copy object",
               "request": {
                 "method": "PUT",

@@ -450,6 +450,10 @@ namespace PepperX.Core.Services
                     ExtentHeader header = BuildHeader(container, key, existing.ContentType, labels, tags, metadataObject, existing.Etag, existing.ExpiresUtc, existing.Attributes);
                     if (container.IsVersioned) header.VersionId = existing.VersionId;
 
+                    // S12.3: the bytes are not written again, so the time of the last write (S3 Last-Modified, the
+                    // conditional-read validator) stays, as a tag change does not change Last-Modified in Amazon S3.
+                    header.CreatedUtc = existing.CreatedUtc;
+
                     long ceiling = container.Cache.MaxCacheableObjectBytes;
                     bool tryCapture = container.Cache.Enabled && ceiling > 0;
                     BoundedCaptureStream? capture = tryCapture ? new BoundedCaptureStream(handle.Payload, ceiling) : null;

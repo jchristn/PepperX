@@ -100,7 +100,7 @@ it. An item that does not touch a surface says so in its Log ("Dashboard: no cha
 | S09 | `Content-MD5` verification | S00 | Done |
 | S10 | Flexible checksums on single-request uploads | S00, S05, S06 | Not started |
 | S11 | Multipart checksums | S10, S14 | Not started |
-| S12 | Conditional reads | S01 | Not started |
+| S12 | Conditional reads | S01 | Blocked (S12.5 [HUMAN]: confirm REST parity for reads; everything else is done) |
 | S13 | Conditional writes | S12 | Not started |
 | S14 | Part-aware reads (`partNumber`) | S06 | Not started |
 | S15 | Header policy: refuse what PepperX cannot honor | S01 | Done |
@@ -1054,28 +1054,95 @@ Log:
 
 ### S12. Conditional reads
 
-Status: Not started · Depends on: S01, L4
+Status: Blocked (S12.5 [HUMAN]: confirm REST parity for reads; everything else is done) · Depends on: S01, L4
 
-- [ ] S12.1 `GetObject` (whole and ranged) and `HeadObject` evaluate `If-Match`, `If-Unmodified-Since`,
+- [x] S12.1 `GetObject` (whole and ranged) and `HeadObject` evaluate `If-Match`, `If-Unmodified-Since`,
       `If-None-Match`, and `If-Modified-Since` in RFC 9110 order with Amazon S3's precedence (a true `If-Match`
       overrides a false `If-Unmodified-Since`; a false `If-None-Match` with a true `If-Modified-Since` is `304`).
       Reuse the logic `UploadPartCopy` already has for copy-source conditions; one implementation for both.
-- [ ] S12.2 `304 Not Modified` carries `ETag` and `Last-Modified` and no body; `412 PreconditionFailed` carries the XML
-      error. `HEAD` gets `412` without a body.
-- [ ] S12.3 `Last-Modified` is the time of the last write of the current object, at second precision for comparison;
+      (2026-12-12)
+- [x] S12.2 `304 Not Modified` carries `ETag` and `Last-Modified` and no body; `412 PreconditionFailed` carries the XML
+      error. `HEAD` gets `412` without a body. (2026-12-12)
+- [x] S12.3 `Last-Modified` is the time of the last write of the current object, at second precision for comparison;
       confirm `CreatedUtc` is that time after an overwrite and after a metadata-only update (which must not change it,
-      as tag changes do not change `Last-Modified` in Amazon S3).
-- [ ] S12.4 Structured values: the ETag compared is the rendered envelope's (what `HeadObject` reports).
+      as tag changes do not change `Last-Modified` in Amazon S3). (2026-12-12; two fixes, see the Log)
+- [x] S12.4 Structured values: the ETag compared is the rendered envelope's (what `HeadObject` reports). (2026-12-12)
 - [ ] S12.5 REST parity (D5): REST `GET` and `HEAD` honor the same headers. [HUMAN] confirm.
-- [ ] S12.6 Analytics: `304` is a success, `412` is a client error with its own error kind (S25).
-- [ ] S12.7 Warden: forward the headers; `If-*` are not `x-amz-*`, so no signing rule changes; add them to CORS (S21).
-- [ ] S12.8 Tests: every header alone and in the precedence pairs, with SDK `IfNoneMatch` and `aws s3 sync` (second
-      run transfers nothing), rclone `--checksum`.
+- [x] S12.6 Analytics: `304` is a success, `412` is a client error with its own error kind (S25). (2026-12-12)
+- [x] S12.7 Warden: forward the headers; `If-*` are not `x-amz-*`, so no signing rule changes; add them to CORS (S21).
+      (2026-12-12)
+- [x] S12.8 Tests: every header alone and in the precedence pairs, with SDK `IfNoneMatch` and `aws s3 sync` (second
+      run transfers nothing), rclone `--checksum`. (2026-12-12)
 
 Acceptance criteria: a cache revalidation returns `304`, and the precedence table in `docs/S3_API.md` is covered by
 tests.
 
 Log:
+
+- 2026-12-12: Done except S12.5, which waits for the maintainer (status Blocked).
+  - **One evaluator (S12.1, for S13 too).** `PepperX.Core.S3.S3Preconditions` holds the four conditions and
+    `Evaluate(etag, lastModifiedUtc)` returns an `S3PreconditionResult` (`Pass`, `NotModified`, or
+    `PreconditionFailed`, and the header that decided it, for the `Condition` element). RFC 9110 order: `If-Match`, else
+    `If-Unmodified-Since` (412); `If-None-Match`, else `If-Modified-Since` (304). Times compare at whole seconds.
+    `EvaluateAbsent()` answers for a key with no object (`If-Match` fails, even `*`; `If-None-Match: *` holds), and
+    `Matches` and `TruncateToSecond` are public, so S13's compare-and-write can reuse it under the key lock and map
+    `NotModified` to `412` for a write. The node's copy-source conditions (`CopyObject`, `UploadPartCopy`) now call it
+    too (`S3ConditionalRead.CopySource`), and their private copy of the logic is gone. S3Server 8.1.2 already parses
+    the headers (`S3Request.IfMatch` and the rest) and sends `ErrorCode.NotModified` as a headers-only `304`, so L4 needed
+    nothing new.
+  - **Node (S12.1, S12.2).** `S3ConditionalRead.Require` runs in `ObjectReadAsync`, `ObjectReadRangeAsync`,
+    `ReadVersionObjectAsync`, and `ObjectExistsAsync` after the key (or version) is resolved and before any body is read
+    or the range is checked, so `412` beats `416` and a `304` costs no payload read. A `304` sets `ETag` and
+    `Last-Modified` (and keeps `x-amz-version-id`) and is sent by S3Server with no body or `Content-Type`; a `412` is the
+    XML error with `<Condition>`. A missing key stays `404 NoSuchKey` and a delete marker's version `405` whatever the
+    conditions. A legacy object with no stored MD5 or ETag evaluates after hashing its body, as its ETag needs.
+  - **Last-Modified (S12.3), two fixes.** (1) `GetObject` never set `S3Object.LastModified`, so S3Server sent the time of
+    the request; it now sends the extent's `CreatedUtc` (whole, ranged, versioned, and structured reads), equal to
+    `HeadObject`'s and `ListObjects`'. (2) `ObjectWriteService.UpdateMetadataAsync` (S3 tagging and REST metadata updates)
+    rewrites the extent with a new header whose `CreatedUtc` was now; it keeps the existing `CreatedUtc`, so a tag change
+    no longer moves `Last-Modified` (`LastUpdateUtc` still moves). An overwrite, `CopyObject`, and a version restore write
+    new bytes and do move it (tested for the overwrite). CHANGELOG `Fixed` for both.
+  - **Structured values (S12.4).** The ETag compared is the MD5 of the rendered envelope (`StructuredValueRead.Md5`),
+    for the current value and for a named version; `Last-Modified` is the extent's `CreatedUtc`. An `HSET` changes the
+    envelope and so the ETag (tested).
+  - **S12.5 not done.** REST `GET` of a string does not send `ETag` or `Last-Modified` today, so REST parity is more than
+    evaluating the headers; the evaluator is in Core and ready for it. Waiting for the maintainer's confirmation, as the
+    task's [HUMAN] marker asks.
+  - **Analytics (S12.6).** The S3 instrumentation treats an `S3Exception` with `NotModified` as success: no error kind,
+    telemetry `pepperx.status=ok`, no exception on the span. A `412` is a client error with error kind
+    `PreconditionFailed` (tested: `ConditionalReadAnalytics`). `docs/ANALYTICS.md` says so. Grafana: no change (S25).
+  - **Warden (S12.7).** Nothing to forward differently: the `If-*` headers and the `304` pass through as they are
+    (tested with AWSSDK.S3 and a presigned URL from a browser origin). The S3 preflight's default allowed headers gain
+    `If-Match`, `If-None-Match`, `If-Modified-Since`, and `If-Unmodified-Since`. `Last-Modified` needs no exposing (it is
+    CORS-safelisted). No signing rule changes.
+  - **Tests (S12.8).** `S3Core`: `S3PreconditionsCoreCases` (each header, the precedence table, matching, absent key).
+    `S3Protocol` (both modes): `S3ConditionalReadCases` (each header on GET and HEAD, the precedence pairs, ranged,
+    Last-Modified after a tag update and an overwrite, structured, versioned, AWSSDK.S3, analytics), and
+    `BaselineS12ConditionalReads` flipped to `304`/`412`. `WardenS3EndToEnd.ConditionalReads`. External clients: T-EXT-63
+    flipped (a matching `--if-none-match` is `304`), new T-EXT-75 (AWS CLI: each header, the pairs, a range, a version,
+    and a second `aws s3 sync` up and down transfers nothing), boto3 and JavaScript v3 turn their S12 GAP checks into
+    PASS checks (`304` and `412` on GetObject and HeadObject). `tests/AwsCliTest` and `tests/RcloneClientTest` (`.sh`
+    and `.bat`) gain an S12 section (`rclone copy`/`sync --checksum --dry-run` would transfer nothing, and would copy a
+    changed file). Postman: "Get object if none match (304)" and "Get object if match a stale ETag (412)" after "Head
+    object" (the Warden collection is S29's).
+  - **Results, PostgreSQL (private container).** S3Protocol 86/86 run (85 passed, 1 skipped) and S3ProtocolMemory the
+    same; S3Core 17/17; WardenS3EndToEnd 12/12 (ConditionalReads new); final run of S3Core, S3Protocol,
+    S3ProtocolMemory, WardenS3, and WardenS3EndToEnd: 206 run, 204 passed, 0 failed, 2 skipped; S3Multipart,
+    S3Versioning (both
+    modes), RestApi, ObjectLifecycle, ObjectAttributes, Versioning, VersioningProtocol, Rehydration,
+    ObjectNotifications, Backup, AnalyticsProtocol (both modes where they exist): 359 run, 337 passed, 0 failed, 22
+    skipped. T-EXT-63, T-EXT-64, T-EXT-65, T-EXT-75 passed. `tests/AwsCliTest.sh` 118/118 and `tests/RcloneClientTest.sh`
+    22/22 against a Memory node; Newman S3 folder: the two new requests pass. Build: 0 warnings apart from NU1903.
+  - **Found, not fixed (outside S12).** Newman sends `Cache-Control: no-cache` on every request, so the Postman S3
+    Versioning folder's structured `PutObject` requests now get `400 InvalidArgument` (D9 refuses content headers on a
+    structured write, since S08). Those requests (and the ones after them that depend on them) fail; a fix is to disable
+    the header on them in the collection or to have D9 ignore a request-directive `Cache-Control`. For S29 or the
+    maintainer.
+  - **To confirm under S01.4** (AWS documentation followed; not checked against live Amazon S3): an `If-Modified-Since`
+    later than the server's clock is applied (`304`), as RFC 9110 reads, rather than ignored as RFC 2616 said; an
+    unquoted ETag and a `W/`-prefixed one match in `If-Match` as well as in `If-None-Match` (lenient, as the copy-source
+    conditions already were); the `412` body carries `<Condition>` naming the header; a `304` keeps
+    `x-amz-version-id`; a tag change leaves `Last-Modified`.
 
 ### S13. Conditional writes
 

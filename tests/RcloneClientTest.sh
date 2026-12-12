@@ -101,6 +101,13 @@ px_eq "lsf -R lists every key" "a/b/three.txt a/two.txt one.txt" "$OUT"
 rc check tree "PX:$BUCKET/tree" >/dev/null 2>&1;                     px_ok "check (sizes and MD5 match)" $?
 rc sync "PX:$BUCKET/tree" back >/dev/null 2>&1;                      px_ok "sync back down" $?
 diff -r "$PX_WORK/tree" "$PX_WORK/back" >/dev/null 2>&1;             px_ok "sync back is identical" $?
+OUT="$(rc copy --checksum --dry-run tree "PX:$BUCKET/tree" 2>&1)"
+px_hasnt "a second copy --checksum up would transfer nothing (S12)" "Skipped copy" "$OUT"
+OUT="$(rc sync --checksum --dry-run "PX:$BUCKET/tree" back 2>&1)"
+px_hasnt "a second sync --checksum down would transfer nothing (S12)" "Skipped copy" "$OUT"
+printf 'changed\n' > "$PX_WORK/tree/one.txt"
+OUT="$(rc copy --checksum --dry-run tree "PX:$BUCKET/tree" 2>&1)"
+px_has "a changed file would be copied by copy --checksum" "Skipped copy" "$OUT"
 rc copyto big.bin "PX:$BUCKET/big.bin" >/dev/null 2>&1;              px_ok "copyto 20 MiB (multipart)" $?
 rc copyto "PX:$BUCKET/big.bin" big.out >/dev/null 2>&1;              px_ok "copyto 20 MiB down" $?
 cmp -s "$PX_WORK/big.bin" "$PX_WORK/big.out";                        px_ok "20 MiB round trip byte-identical" $?

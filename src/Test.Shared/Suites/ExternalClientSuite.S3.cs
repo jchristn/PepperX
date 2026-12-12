@@ -381,6 +381,48 @@ namespace Test.Shared.Suites
                     Ok(await AwsAtAsync(c, port, "when_required", "s3", "rb", "s3://" + bucket, "--force"), "s3 rb on the strict node");
                 }
             });
+
+            add("T-EXT-75", "aws: get-object and head-object with --if-none-match, --if-match, --if-modified-since, and --if-unmodified-since get 304 and 412 (also on a range and a version), and a second s3 sync in either direction transfers nothing (S12)", aws, async c =>
+            {
+                string bucket = await AwsBucketAsync(c);
+                c.WriteFile("c.txt", Encoding.ASCII.GetBytes("conditional reads over the aws cli\n"));
+                string etag = Str(Json((await AwsOkAsync(c, "s3api", "put-object", "--bucket", bucket, "--key", "c.txt", "--body", "c.txt")).Output, "put-object"), "ETag");
+                JsonElement head = Json((await AwsOkAsync(c, "s3api", "head-object", "--bucket", bucket, "--key", "c.txt")).Output, "head-object");
+                string lastModified = Str(head, "LastModified");
+                string other = "\"0123456789abcdef0123456789abcdef\"";
+
+                AwsRefused(await AwsAsync(c, "s3api", "get-object", "--bucket", bucket, "--key", "c.txt", "--if-none-match", etag, "c.out"), "304", "get-object --if-none-match the ETag");
+                AwsRefused(await AwsAsync(c, "s3api", "head-object", "--bucket", bucket, "--key", "c.txt", "--if-none-match", etag), "304", "head-object --if-none-match the ETag");
+                AwsRefused(await AwsAsync(c, "s3api", "get-object", "--bucket", bucket, "--key", "c.txt", "--if-modified-since", lastModified, "c.out"), "304", "get-object --if-modified-since Last-Modified");
+                AwsRefused(await AwsAsync(c, "s3api", "get-object", "--bucket", bucket, "--key", "c.txt", "--if-match", other, "c.out"), "PreconditionFailed", "get-object --if-match another ETag");
+                AwsRefused(await AwsAsync(c, "s3api", "head-object", "--bucket", bucket, "--key", "c.txt", "--if-match", other), "412", "head-object --if-match another ETag");
+                AwsRefused(await AwsAsync(c, "s3api", "get-object", "--bucket", bucket, "--key", "c.txt", "--if-unmodified-since", "2000-01-01T00:00:00Z", "c.out"), "PreconditionFailed", "get-object --if-unmodified-since 2000");
+                AwsRefused(await AwsAsync(c, "s3api", "get-object", "--bucket", bucket, "--key", "c.txt", "--range", "bytes=0-3", "--if-none-match", etag, "c.out"), "304", "a ranged get-object --if-none-match the ETag");
+                Ok(await AwsAsync(c, "s3api", "get-object", "--bucket", bucket, "--key", "c.txt", "--if-match", etag, "--if-unmodified-since", "2000-01-01T00:00:00Z", "c.out"), "get-object: a true --if-match overrides a false --if-unmodified-since");
+                Same("conditional reads over the aws cli\n", Encoding.ASCII.GetString(c.ReadFile("c.out")), "the body of the read whose conditions hold");
+                Ok(await AwsAsync(c, "s3api", "get-object", "--bucket", bucket, "--key", "c.txt", "--if-none-match", other, "--if-modified-since", "2098-01-01T00:00:00Z", "c.out"), "get-object: a true --if-none-match overrides a false --if-modified-since");
+
+                // A version: its own ETag decides.
+                Ok(await AwsAsync(c, "s3api", "put-bucket-versioning", "--bucket", bucket, "--versioning-configuration", "Status=Enabled"), "put-bucket-versioning Enabled");
+                JsonElement v1 = Json((await AwsOkAsync(c, "s3api", "put-object", "--bucket", bucket, "--key", "v.txt", "--body", "c.txt")).Output, "put-object v1");
+                c.WriteFile("v2.txt", Encoding.ASCII.GetBytes("version two\n"));
+                Ok(await AwsAsync(c, "s3api", "put-object", "--bucket", bucket, "--key", "v.txt", "--body", "v2.txt"), "put-object v2");
+                AwsRefused(await AwsAsync(c, "s3api", "get-object", "--bucket", bucket, "--key", "v.txt", "--version-id", Str(v1, "VersionId"), "--if-none-match", Str(v1, "ETag"), "v.out"), "304", "get-object --version-id v1 --if-none-match v1's ETag");
+                Ok(await AwsAsync(c, "s3api", "get-object", "--bucket", bucket, "--key", "v.txt", "--version-id", Str(v1, "VersionId"), "--if-match", Str(v1, "ETag"), "v.out"), "get-object --version-id v1 --if-match v1's ETag");
+
+                // s3 sync: a second run in either direction finds nothing to transfer.
+                c.WriteFile(Path.Combine("up", "a.txt"), Encoding.ASCII.GetBytes("a\n"));
+                c.WriteFile(Path.Combine("up", "sub", "b.txt"), Encoding.ASCII.GetBytes("bb\n"));
+                string up = Path.Combine(c.Work, "up");
+                string down = Path.Combine(c.Work, "down");
+                Check.True((await AwsOkAsync(c, "s3", "sync", up, "s3://" + bucket + "/tree/", "--no-progress")).Output.Contains("upload:", StringComparison.Ordinal), "the first sync up uploads");
+                Same(String.Empty, (await AwsOkAsync(c, "s3", "sync", up, "s3://" + bucket + "/tree/", "--no-progress")).Output, "a second sync up transfers nothing");
+                Check.True((await AwsOkAsync(c, "s3", "sync", "s3://" + bucket + "/tree/", down, "--no-progress")).Output.Contains("download:", StringComparison.Ordinal), "the first sync down downloads");
+                Same(String.Empty, (await AwsOkAsync(c, "s3", "sync", "s3://" + bucket + "/tree/", down, "--no-progress")).Output, "a second sync down transfers nothing");
+                Same("bb\n", Encoding.ASCII.GetString(c.ReadFile(Path.Combine("down", "sub", "b.txt"))), "sync down round trip");
+
+                await DropVersionedAsync(c, bucket);
+            });
         }
 
         private static void AwsRefused(ExternalRunResult result, string code, string label)
@@ -692,14 +734,14 @@ namespace Test.Shared.Suites
                 await AwsDropAsync(c, bucket);
             });
 
-            add("T-EXT-63", "aws: today's answers for the S3_IMPROVEMENTS_PLAN.md gaps (S10, S12, S13, S14), and the S08, S15, and S16 checks those items flipped", aws, async c =>
+            add("T-EXT-63", "aws: today's answers for the S3_IMPROVEMENTS_PLAN.md gaps (S10, S13, S14), and the S08, S12, S15, and S16 checks those items flipped", aws, async c =>
             {
                 string bucket = await AwsBucketAsync(c);
                 c.WriteFile("x.txt", Encoding.ASCII.GetBytes("x"));
 
-                // S12 and S13: conditions are ignored.
+                // S12 (flipped): a matching --if-none-match is 304 (T-EXT-75 covers the rest). S13: write conditions are ignored.
                 string etag = Str(Json((await AwsOkAsync(c, "s3api", "put-object", "--bucket", bucket, "--key", "k", "--body", "x.txt")).Output, "put-object"), "ETag");
-                Ok(await AwsAsync(c, "s3api", "get-object", "--bucket", bucket, "--key", "k", "--if-none-match", etag, "k.out"), "S12: get-object with a matching --if-none-match succeeds");
+                AwsRefused(await AwsAsync(c, "s3api", "get-object", "--bucket", bucket, "--key", "k", "--if-none-match", etag, "k.out"), "304", "S12: get-object with a matching --if-none-match");
                 Ok(await AwsAsync(c, "s3api", "put-object", "--bucket", bucket, "--key", "k", "--body", "x.txt", "--if-none-match", "*"), "S13: put-object --if-none-match * over an existing key succeeds");
 
                 // S08 (flipped): user metadata and content headers are stored and returned.

@@ -404,8 +404,8 @@ namespace PepperX.Server.Api.S3
                 }
                 catch (Exception ex)
                 {
-                    ok = false;
-                    PepperXTelemetry.RecordException(activity, ex);
+                    ok = IsNotModified(ex);
+                    if (!ok) PepperXTelemetry.RecordException(activity, ex);
                     if (series != null) ctx.Metadata = new S3AnalyticsMark(series, ErrorCodeOf(ex));
                     throw;
                 }
@@ -434,8 +434,8 @@ namespace PepperX.Server.Api.S3
                 }
                 catch (Exception ex)
                 {
-                    ok = false;
-                    PepperXTelemetry.RecordException(activity, ex);
+                    ok = IsNotModified(ex);
+                    if (!ok) PepperXTelemetry.RecordException(activity, ex);
                     if (series != null) ctx.Metadata = new S3AnalyticsMark(series, ErrorCodeOf(ex));
                     throw;
                 }
@@ -464,8 +464,8 @@ namespace PepperX.Server.Api.S3
                 }
                 catch (Exception ex)
                 {
-                    ok = false;
-                    PepperXTelemetry.RecordException(activity, ex);
+                    ok = IsNotModified(ex);
+                    if (!ok) PepperXTelemetry.RecordException(activity, ex);
                     if (series != null) ctx.Metadata = new S3AnalyticsMark(series, ErrorCodeOf(ex));
                     throw;
                 }
@@ -494,8 +494,8 @@ namespace PepperX.Server.Api.S3
                 }
                 catch (Exception ex)
                 {
-                    ok = false;
-                    PepperXTelemetry.RecordException(activity, ex);
+                    ok = IsNotModified(ex);
+                    if (!ok) PepperXTelemetry.RecordException(activity, ex);
                     if (series != null) ctx.Metadata = new S3AnalyticsMark(series, ErrorCodeOf(ex));
                     throw;
                 }
@@ -826,9 +826,16 @@ namespace PepperX.Server.Api.S3
 
         private static string? ErrorCodeOf(Exception ex)
         {
+            // S12.6: a 304 Not Modified is a successful conditional read, not an error kind.
+            if (IsNotModified(ex)) return null;
             if (ex is S3Exception s3e && s3e.Error != null) return s3e.Error.Code.ToString();
             if (ex is S3CodedException coded) return coded.Code;
             return null;
+        }
+
+        private static bool IsNotModified(Exception ex)
+        {
+            return ex is S3Exception s3e && s3e.Error != null && s3e.Error.Code == ErrorCode.NotModified;
         }
 
         private static async Task VerifyContentMd5Async(S3Context ctx, string? operation)
@@ -964,20 +971,29 @@ namespace PepperX.Server.Api.S3
                 {
                     if (handle == null) throw await _Versioning.NotFoundAsync(ctx, ctx.Request.Bucket, ctx.Request.Key).ConfigureAwait(false);
                     S3VersioningHandler.AddVersionHeader(ctx, handle.Extent.VersionId, false);
+                    S3Preconditions conditions = S3ConditionalRead.FromRequest(ctx);
+                    DateTime lastModified = handle.Extent.CreatedUtc;
                     if (handle.Extent.ValueType != ValueTypeEnum.String)
                     {
+                        // S12.4: a structured value's conditions compare the ETag of its rendered envelope.
                         StructuredValueRead value = await ReadStructuredAsync(ctx).ConfigureAwait(false);
-                        return EnvelopeObject(ctx, value, null, null, null);
+                        S3ConditionalRead.Require(ctx, conditions, value.Md5 ?? String.Empty, lastModified);
+                        return EnvelopeObject(ctx, value, null, null, null, lastModified);
                     }
+
+                    // Prefer the stored S3 ETag (multipart) or content MD5; only compute MD5 for a legacy
+                    // object that predates MD5 recording. S12: the conditions are evaluated before the body is read.
+                    string? etag = handle.Extent.Etag ?? handle.Extent.Md5;
+                    if (etag != null) S3ConditionalRead.Require(ctx, conditions, etag, lastModified);
 
                     AddValueTypeHeader(ctx, ValueTypeEnum.String);
                     MemoryStream buffer = new MemoryStream();
                     await handle.Payload.CopyToAsync(buffer, ctx.Http.Token).ConfigureAwait(false);
-
-                    // Prefer the stored S3 ETag (multipart) or content MD5; only compute MD5 for a legacy
-                    // object that predates MD5 recording.
-                    string etag = handle.Extent.Etag ?? handle.Extent.Md5
-                        ?? Convert.ToHexString(System.Security.Cryptography.MD5.HashData(buffer.GetBuffer().AsSpan(0, (int)buffer.Length))).ToLowerInvariant();
+                    if (etag == null)
+                    {
+                        etag = Convert.ToHexString(System.Security.Cryptography.MD5.HashData(buffer.GetBuffer().AsSpan(0, (int)buffer.Length))).ToLowerInvariant();
+                        S3ConditionalRead.Require(ctx, conditions, etag, lastModified);
+                    }
                     buffer.Position = 0;
                     AddExpiryHeader(ctx, handle.Extent.ExpiresUtc);
                     S3ObjectHeaders.AddToResponse(ctx.Response.Headers, handle.Extent.Attributes);
@@ -987,6 +1003,7 @@ namespace PepperX.Server.Api.S3
                         Key = ctx.Request.Key,
                         ContentType = handle.Extent.ContentType ?? "application/octet-stream",
                         ETag = "\"" + etag + "\"",
+                        LastModified = lastModified,
                         Size = buffer.Length,
                         Data = buffer
                     };
@@ -1013,12 +1030,17 @@ namespace PepperX.Server.Api.S3
                 PepperX.Core.Models.ObjectMetadata? meta = await _Reads.ReadMetadataAsync(ctx.Request.Bucket, ctx.Request.Key, ctx.Http.Token).ConfigureAwait(false);
                 if (meta == null) throw await _Versioning.NotFoundAsync(ctx, ctx.Request.Bucket, ctx.Request.Key).ConfigureAwait(false);
                 S3VersioningHandler.AddVersionHeader(ctx, meta.VersionId, false);
+                S3Preconditions conditions = S3ConditionalRead.FromRequest(ctx);
                 if (meta.ValueType != ValueTypeEnum.String)
                 {
-                    // Range requests apply to the envelope's JSON body (5.1).
+                    // Range requests apply to the envelope's JSON body (5.1). S12: the conditions come first.
                     StructuredValueRead value = await ReadStructuredAsync(ctx).ConfigureAwait(false);
-                    return EnvelopeObject(ctx, value, ctx.Request.RangeStart, ctx.Request.RangeEnd, suffix);
+                    S3ConditionalRead.Require(ctx, conditions, value.Md5 ?? String.Empty, meta.CreatedUtc);
+                    return EnvelopeObject(ctx, value, ctx.Request.RangeStart, ctx.Request.RangeEnd, suffix, meta.CreatedUtc);
                 }
+
+                // S12: the conditions are evaluated before the range is checked (RFC 9110 section 13.2.2).
+                S3ConditionalRead.Require(ctx, conditions, ResolveEtag(meta.Etag, meta.Md5, meta.Sha256), meta.CreatedUtc);
                 AddValueTypeHeader(ctx, ValueTypeEnum.String);
 
                 long total = meta.SizeBytes;
@@ -1053,13 +1075,17 @@ namespace PepperX.Server.Api.S3
 
             PepperX.Core.Models.ObjectMetadata meta = await _Versioning.RequireVersionAsync(ctx, bucket, key, versionId).ConfigureAwait(false);
             S3VersioningHandler.AddVersionHeader(ctx, meta.VersionId, true);
+            S3Preconditions conditions = S3ConditionalRead.FromRequest(ctx);
 
             if (meta.ValueType != ValueTypeEnum.String)
             {
-                // A structured version (D10, V25): its envelope, exactly as a read of the current value returns it.
+                // A structured version (D10, V25): its envelope, exactly as a read of the current value returns it. S12:
+                // the conditions compare the version's envelope ETag and its own write time.
                 StructuredValueRead value = await ReadStructuredVersionAsync(ctx, bucket, key, versionId).ConfigureAwait(false);
-                return EnvelopeObject(ctx, value, rangeStart, ranged ? ctx.Request.RangeEnd : null, suffix);
+                S3ConditionalRead.Require(ctx, conditions, value.Md5 ?? String.Empty, meta.CreatedUtc);
+                return EnvelopeObject(ctx, value, rangeStart, ranged ? ctx.Request.RangeEnd : null, suffix, meta.CreatedUtc);
             }
+            S3ConditionalRead.Require(ctx, conditions, ResolveEtag(meta.Etag, meta.Md5, meta.Sha256), meta.CreatedUtc);
             AddValueTypeHeader(ctx, ValueTypeEnum.String);
 
             long total = meta.SizeBytes;
@@ -1090,6 +1116,7 @@ namespace PepperX.Server.Api.S3
                     Key = key,
                     ContentType = handle.Extent.ContentType ?? "application/octet-stream",
                     ETag = "\"" + ResolveEtag(handle.Extent.Etag, handle.Extent.Md5, handle.Extent.Sha256) + "\"",
+                    LastModified = handle.Extent.CreatedUtc,
                     Size = buffer.Length,
                     Data = buffer
                 };
@@ -1113,6 +1140,7 @@ namespace PepperX.Server.Api.S3
                 Key = ctx.Request.Key,
                 ContentType = handle.Extent.ContentType ?? "application/octet-stream",
                 ETag = "\"" + etag + "\"",
+                LastModified = handle.Extent.CreatedUtc,
                 Size = buffer.Length,
                 TotalSize = total,
                 Data = buffer
@@ -1137,16 +1165,27 @@ namespace PepperX.Server.Api.S3
                     S3VersioningHandler.AddVersionHeader(ctx, meta.VersionId, false);
                 }
 
+                // HeadObject reports the same length and ETag GetObject returns: for a structured value, those of the JSON
+                // envelope (of the named version, D10). S12: the conditions compare that ETag, before any other header.
+                S3Preconditions conditions = S3ConditionalRead.FromRequest(ctx);
+                StructuredValueRead? value = null;
+                if (meta.ValueType != ValueTypeEnum.String)
+                {
+                    value = versionId != null
+                        ? await ReadStructuredVersionAsync(ctx, ctx.Request.Bucket, ctx.Request.Key, versionId).ConfigureAwait(false)
+                        : await ReadStructuredAsync(ctx).ConfigureAwait(false);
+                    S3ConditionalRead.Require(ctx, conditions, value.Md5 ?? String.Empty, meta.CreatedUtc);
+                }
+                else
+                {
+                    S3ConditionalRead.Require(ctx, conditions, ResolveEtag(meta.Etag, meta.Md5, meta.Sha256), meta.CreatedUtc);
+                }
+
                 AddExpiryHeader(ctx, meta.ExpiresUtc);
                 AddValueTypeHeader(ctx, meta.ValueType);
                 S3ObjectHeaders.AddToResponse(ctx.Response.Headers, meta.Attributes);
-                if (meta.ValueType != ValueTypeEnum.String)
+                if (value != null)
                 {
-                    // HeadObject reports the same length and ETag GetObject returns: those of the JSON envelope (of the
-                    // named version, D10).
-                    StructuredValueRead value = versionId != null
-                        ? await ReadStructuredVersionAsync(ctx, ctx.Request.Bucket, ctx.Request.Key, versionId).ConfigureAwait(false)
-                        : await ReadStructuredAsync(ctx).ConfigureAwait(false);
                     S3ServerLibrary.S3Objects.ObjectMetadata head = new S3ServerLibrary.S3Objects.ObjectMetadata(meta.Key, meta.CreatedUtc, "\"" + value.Md5 + "\"", value.Body!.LongLength, _Owner);
                     head.ContentType = PepperX.Core.Constants.ValueEnvelopeContentType;
                     return head;
@@ -1659,46 +1698,9 @@ namespace PepperX.Server.Api.S3
 
         private static bool CopySourceConditionsPass(S3Context ctx, string sourceEtag, DateTime lastModifiedUtc)
         {
-            // Amazon S3 rules for the copy-source conditions: a passing If-Match overrides a failing
-            // If-Unmodified-Since, and a passing If-None-Match overrides a failing If-Modified-Since.
-            // HTTP dates have one-second resolution, so compare at whole seconds.
-            DateTime modified = new DateTime(lastModifiedUtc.Ticks - (lastModifiedUtc.Ticks % TimeSpan.TicksPerSecond), DateTimeKind.Utc);
-
-            List<string>? ifMatch = ctx.Request.CopySourceIfMatch;
-            if (ifMatch != null && ifMatch.Count > 0)
-            {
-                if (!EtagListMatches(ifMatch, sourceEtag)) return false;
-            }
-            else if (ctx.Request.CopySourceIfUnmodifiedSince.HasValue && modified > ctx.Request.CopySourceIfUnmodifiedSince.Value.ToUniversalTime())
-            {
-                return false;
-            }
-
-            List<string>? ifNoneMatch = ctx.Request.CopySourceIfNoneMatch;
-            if (ifNoneMatch != null && ifNoneMatch.Count > 0)
-            {
-                if (EtagListMatches(ifNoneMatch, sourceEtag)) return false;
-            }
-            else if (ctx.Request.CopySourceIfModifiedSince.HasValue && modified <= ctx.Request.CopySourceIfModifiedSince.Value.ToUniversalTime())
-            {
-                return false;
-            }
-
-            return true;
-        }
-
-        private static bool EtagListMatches(List<string> tags, string etag)
-        {
-            foreach (string raw in tags)
-            {
-                if (raw == null) continue;
-                string candidate = raw.Trim();
-                if (candidate == "*") return true;
-                if (candidate.StartsWith("W/", StringComparison.Ordinal)) candidate = candidate.Substring(2);
-                candidate = candidate.Trim('"');
-                if (String.Equals(candidate, etag, StringComparison.OrdinalIgnoreCase)) return true;
-            }
-            return false;
+            // The x-amz-copy-source-if-* conditions follow the same rules as GetObject's (S12: one implementation); a
+            // condition that would be 304 on a read fails the copy with 412.
+            return S3ConditionalRead.CopySource(ctx).Evaluate(sourceEtag, lastModifiedUtc).Passes;
         }
 
         private async Task<CompleteMultipartUploadResult> CompleteMultipartUploadAsync(S3Context ctx, CompleteMultipartUpload upload)
@@ -1917,7 +1919,7 @@ namespace PepperX.Server.Api.S3
             return value;
         }
 
-        private static S3Object EnvelopeObject(S3Context ctx, StructuredValueRead value, long? rangeStart, long? rangeEnd, long? suffixLength)
+        private static S3Object EnvelopeObject(S3Context ctx, StructuredValueRead value, long? rangeStart, long? rangeEnd, long? suffixLength, DateTime lastModifiedUtc)
         {
             byte[] body = value.Body!;
             AddExpiryHeader(ctx, value.ExpiresUtc);
@@ -1926,7 +1928,8 @@ namespace PepperX.Server.Api.S3
             {
                 Key = ctx.Request.Key,
                 ContentType = PepperX.Core.Constants.ValueEnvelopeContentType,
-                ETag = "\"" + value.Md5 + "\""
+                ETag = "\"" + value.Md5 + "\"",
+                LastModified = lastModifiedUtc
             };
 
             if (rangeStart.HasValue || suffixLength.HasValue)

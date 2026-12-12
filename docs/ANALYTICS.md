@@ -75,6 +75,12 @@ second, smaller accumulator per container and protocol holds counts, errors, byt
 
 A `404` on an object read is a client error, as in HTTP. The Errors tab can hide `404`s.
 
+**Conditional reads.** An S3 `GetObject` or `HeadObject` answered `304 Not Modified` (a matching `If-None-Match` or
+an unmodified `If-Modified-Since`, see [`S3_API.md`](S3_API.md#conditional-reads)) is a success with no error kind,
+and counts with `pepperx.status=ok` in the `pepperx.s3.operations` telemetry metric. One answered
+`412 PreconditionFailed` is a client error with the error kind `PreconditionFailed`. Both appear in the status code
+distribution as `304` and `412`.
+
 **Versioning operations.** Object versioning (see [`S3_API.md`](S3_API.md) and [`REST_API.md`](REST_API.md))
 adds these operation names. Version-aware reads, writes, and deletes (a `versionId` on an object route, an S3
 `?versionId=`) keep the name of the operation they modify (`ObjectRead`, `GET /v1.0/containers/{container}/object`).

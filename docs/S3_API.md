@@ -272,8 +272,8 @@ await client.PutBucketAsync("telemetry");
 |---|---|
 | `PutObject` | Streams the body; supports AWS chunked/streaming signatures; replies with the `ETag`. With the envelope content type, writes a [structured value](#structured-values) |
 | `CopyObject` | Server-side copy within or across buckets; see [CopyObject](#copyobject) |
-| `GetObject` | Supports `Range`, `versionId`, and the [`response-*` overrides](#response--overrides); returns the [user metadata and content headers](#user-metadata-and-content-headers). A structured value returns its JSON envelope |
-| `HeadObject` | Metadata without the payload (length, `ETag`, `Content-Type`, the [user metadata and content headers](#user-metadata-and-content-headers), expiry); supports `versionId` and the [`response-*` overrides](#response--overrides) |
+| `GetObject` | Supports `Range`, `versionId`, the [conditional headers](#conditional-reads), and the [`response-*` overrides](#response--overrides); returns the [user metadata and content headers](#user-metadata-and-content-headers) and `Last-Modified`. A structured value returns its JSON envelope |
+| `HeadObject` | Metadata without the payload (length, `ETag`, `Last-Modified`, `Content-Type`, the [user metadata and content headers](#user-metadata-and-content-headers), expiry); supports `versionId`, the [conditional headers](#conditional-reads), and the [`response-*` overrides](#response--overrides) |
 | `DeleteObject` | Any type. `204` whether or not the key exists, as in Amazon S3 (see below). In a versioned bucket, adds a delete marker, or with `versionId` removes that version |
 | `DeleteObjects` | Batch delete, with or without a `VersionId` per entry |
 | `GetObjectTagging` / `PutObjectTagging` / `DeleteObjectTagging` | Object tags; support `versionId` |
@@ -365,8 +365,9 @@ reports).
   metadata, storage class, website redirect location or encryption attributes."). With it, the bytes (or the
   structured value) stay and the new metadata and expiry apply.
 - **Conditions.** `x-amz-copy-source-if-match`, `-if-none-match`, `-if-modified-since`, and
-  `-if-unmodified-since` follow the same Amazon S3 rules as [UploadPartCopy](#multipart-upload)
-  (`412 PreconditionFailed`); the ETag compared is the one `HeadObject` reports for the source.
+  `-if-unmodified-since` follow the same rules as [conditional reads](#conditional-reads), evaluated by the same code,
+  except that every failure is `412 PreconditionFailed`; the ETag compared is the one `HeadObject` reports for the
+  source.
 - **Versions.** `x-amz-copy-source: {bucket}/{key}?versionId={id}` copies that version, and the reply carries
   `x-amz-copy-source-version-id`. Copying an older version onto its own key restores it as a new current version
   (no `REPLACE` needed when a version is named). An unknown version is `404 NoSuchVersion`; a delete marker cannot
@@ -422,8 +423,9 @@ Semantics:
 - **UploadPartCopy.** `x-amz-copy-source` is URL-decoded (`bucket/key`, leading slash optional). The
   range `bytes=first-last` must lie inside the source object (`InvalidRange` otherwise, never clamped).
   The `x-amz-copy-source-if-match`, `-if-none-match`, `-if-modified-since`, and `-if-unmodified-since`
-  conditions follow Amazon S3: a passing `if-match` overrides a failing `if-unmodified-since`, and a
-  passing `if-none-match` overrides a failing `if-modified-since`; a failure replies `PreconditionFailed`.
+  conditions follow Amazon S3 ([conditional reads](#conditional-reads), the same code): a passing `if-match`
+  overrides a failing `if-unmodified-since`, and a present `if-none-match` decides alone (a passing one overrides a
+  failing `if-modified-since`); every failure replies `412 PreconditionFailed`.
   A `versionId` in the copy source copies from that version (`404 NoSuchVersion` when unknown,
   `400 InvalidRequest` for a delete marker), and the reply carries `x-amz-copy-source-version-id`. The source
   must hold a string (bytes); a structured value is refused with `InvalidArgument`. The copied part's
@@ -451,6 +453,48 @@ An object's S3 ETag is derived from its MD5: a plain MD5 hex for a single-`PutOb
 `…-N` multipart form for a completed multipart object. PepperX also records each object's SHA-256 (its
 native content hash), surfaced over REST as the `md5` and `sha256` fields on object metadata. `GetObject`,
 `HeadObject`, and `ListObjects` all report the same MD5-based ETag for a given object.
+
+### Conditional reads
+
+`GetObject` (whole or with `Range`, of the current object or of a `versionId`) and `HeadObject` evaluate `If-Match`,
+`If-None-Match`, `If-Modified-Since`, and `If-Unmodified-Since` as Amazon S3 does, in the order of RFC 9110 section
+13.2.2, before any byte of the object is read and before a `Range` is checked:
+
+| Step | Header | Fails when | Answer |
+|---|---|---|---|
+| 1 | `If-Match` | no listed ETag equals the object's (`*` matches any object) | `412 PreconditionFailed` |
+| 2 | `If-Unmodified-Since`, only when `If-Match` is absent | the object was written after the date | `412 PreconditionFailed` |
+| 3 | `If-None-Match` | a listed ETag equals the object's (`*` matches any object) | `304 Not Modified` |
+| 4 | `If-Modified-Since`, only when `If-None-Match` is absent | the object was not written after the date | `304 Not Modified` |
+
+So the pairs Amazon S3 documents hold: a true `If-Match` with a false `If-Unmodified-Since` is `200` (or `206`), and
+an `If-None-Match` that matches (the condition is false) with a true `If-Modified-Since` is `304`. Both `412`
+conditions are checked before either `304` one.
+
+- **`304 Not Modified`** carries `ETag` and `Last-Modified` (and `x-amz-version-id` in a versioned bucket) and no body
+  or `Content-Type`.
+- **`412 PreconditionFailed`** is the S3 XML error with a `Condition` element naming the header that failed
+  (`If-Match` or `If-Unmodified-Since`). A `HEAD` gets the status without a body, as every `HEAD` error does.
+- **Comparison.** ETags compare with or without quotes, a `W/` prefix is ignored, and a comma-separated list matches
+  when any entry does. Dates compare at whole seconds, the resolution of an HTTP date; `If-Modified-Since` equal to
+  `Last-Modified` is `304`. A date that is not a valid HTTP date is ignored (RFC 9110), so the read proceeds.
+- **`Last-Modified`** is the time the object's bytes were last written: by `PutObject`, `CompleteMultipartUpload`,
+  `CopyObject` (onto the destination), or a restore of a version. Changing its tags (`PutObjectTagging`,
+  `DeleteObjectTagging`) or its metadata over REST does not change it, as a tag change does not in Amazon S3.
+  `GetObject`, `HeadObject`, and `ListObjects` report the same value, and a named version reports its own.
+- **A structured value** compares the ETag of its rendered JSON envelope, the one `HeadObject` and `GetObject`
+  report; any change to the value changes it. Its `Last-Modified` is the time of its last write.
+- **A missing key** is `404 NoSuchKey` (and a delete marker's version ID `405 MethodNotAllowed`) whatever the
+  conditions, as in Amazon S3.
+
+```bash
+# Revalidate a cached copy: 304 with no body while the object is unchanged.
+aws --endpoint-url http://127.0.0.1:8001 s3api get-object --bucket my-bucket --key report.pdf \
+  --if-none-match '"5d41402abc4b2a76b9719d911017c592"' report.pdf
+```
+
+Conditional writes (`If-None-Match: *` and `If-Match` on `PutObject`) are not implemented yet: the headers are
+ignored on writes and the write always happens.
 
 ### Content-MD5
 
@@ -988,6 +1032,8 @@ Errors are returned as S3 XML with the conventional codes, so S3 clients handle 
 | Non-final part below the minimum size | `EntityTooSmall` | 400 |
 | `UploadPartCopy` source missing | `NoSuchKey` | 404 |
 | `UploadPartCopy` range outside the source object | `InvalidRange` | 416 |
+| `GetObject` or `HeadObject`: `If-Match` or `If-Unmodified-Since` failed (see [Conditional reads](#conditional-reads)) | `PreconditionFailed` | 412 |
+| `GetObject` or `HeadObject`: `If-None-Match` or `If-Modified-Since` failed (no body; not an error to clients) | `NotModified` | 304 |
 | `UploadPartCopy` copy-source condition failed | `PreconditionFailed` | 412 |
 | `UploadPartCopy` from a structured-value source | `InvalidArgument` | 400 |
 | `CopyObject` source missing | `NoSuchKey` | 404 |
@@ -1101,7 +1147,10 @@ a browser sees one set. `ETag`, `x-amz-request-id`, `x-amz-version-id`, `x-amz-d
 `Content-Disposition`, `Content-Encoding`, `Content-Language`, and `Expires` are exposed to scripts, and so is every
 `x-amz-meta-*` header a response carries (CORS has no wildcard for a prefix, so Warden names each one). A preflight
 that names no headers allows the content headers along with the signing headers. The preflight allows `Content-MD5`,
-and Warden forwards it unchanged, so the node [checks it](#content-md5) through Warden as it does directly.
+and Warden forwards it unchanged, so the node [checks it](#content-md5) through Warden as it does directly. It also
+allows `If-Match`, `If-None-Match`, `If-Modified-Since`, and `If-Unmodified-Since`, which Warden forwards unchanged
+(they are not `x-amz-*` headers, so they need not be signed), so [conditional reads](#conditional-reads) answer `304`
+and `412` through Warden as they do on a node; `Last-Modified` is readable by scripts as a CORS-safelisted header.
 
 User metadata and content headers pass through Warden unchanged. `x-amz-meta-*` headers must be signed like every
 `x-amz-*` header (`403 AccessDenied` otherwise), which the SDKs do. The `response-*` overrides on a presigned URL are

@@ -57,6 +57,14 @@ All notable changes to PepperX are documented here. The format follows
   `response-*` override (for example `response-content-disposition`) is now accepted (it was
   `403 SignatureDoesNotMatch`). With `S3.AllowAnonymous`
   true (the default) nothing changes. See `docs/S3_API.md`.
+- S3: conditional reads. `GetObject` (whole, ranged, or of a `versionId`) and `HeadObject` evaluate `If-Match`,
+  `If-None-Match`, `If-Modified-Since`, and `If-Unmodified-Since` in RFC 9110 order with Amazon S3's precedence, before
+  reading the object or checking the range: a matching `If-None-Match` or an unmodified `If-Modified-Since` is
+  `304 Not Modified` with `ETag` and `Last-Modified` and no body, and a failed `If-Match` or `If-Unmodified-Since` is
+  `412 PreconditionFailed` naming the condition. A structured value compares the ETag of its rendered envelope. So a
+  cache or an SDK revalidating an object gets `304` instead of the whole body again. The headers pass through Warden,
+  whose CORS preflight now allows them. In analytics a `304` is a success and a `412` a client error with the error
+  kind `PreconditionFailed`. Previously the headers were ignored. See `docs/S3_API.md`, Conditional reads.
 
 ### Changed
 
@@ -86,6 +94,11 @@ All notable changes to PepperX are documented here. The format follows
 
 ### Fixed
 
+- S3: `GetObject` reported the time of the request as `Last-Modified` instead of the time the object was written
+  (`HeadObject` and `ListObjects` were right). It now reports the write time, of the version read.
+- A tag or metadata update (S3 `PutObjectTagging` and `DeleteObjectTagging`, REST metadata updates) moved the object's
+  `Last-Modified` and `CreatedUtc` to the time of the update. The bytes are not written again, so both now keep the
+  time of the last write, as a tag change does in Amazon S3.
 - Memory mode: a RESP `SET`, `MSET`, or `BITOP` over a string the engine wrote in place (for example after `APPEND`)
   kept the old value's user metadata and content headers. It now starts with none, as in Durable mode.
 - S3: uploads in every mode current AWS SDKs and the AWS CLI use at their default settings are accepted and stored

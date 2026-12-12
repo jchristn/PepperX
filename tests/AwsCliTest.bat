@@ -433,6 +433,43 @@ call "%PXLIB%" :has "PutBucketAcl public-read is AccessControlListNotSupported"
 set "EXP=InvalidRequest"
 call "%PXLIB%" :has "PutBucketOwnershipControls ObjectWriter is InvalidRequest"
 
+:: --- conditional reads (S12) ----------------------------------------------------
+:: The ETag is passed unquoted (PepperX, like Amazon S3, accepts it), which keeps cmd quoting simple.
+set "C=!AWST! s3api head-object --bucket %BUCKET% --key hello.txt --query LastModified 2>&1"
+call "%PXLIB%" :cap
+set "LASTMOD=!OUT!"
+!AWSJ! s3api get-object --bucket %BUCKET% --key hello.txt --if-none-match !PAYLOAD_MD5! cond.out > condout.txt 2>&1
+set "HAYFILE=condout.txt"
+set "EXP=(304)"
+call "%PXLIB%" :has "GetObject with a matching --if-none-match is 304"
+!AWSJ! s3api head-object --bucket %BUCKET% --key hello.txt --if-none-match !PAYLOAD_MD5! > condout.txt 2>&1
+call "%PXLIB%" :has "HeadObject with a matching --if-none-match is 304"
+!AWSJ! s3api get-object --bucket %BUCKET% --key hello.txt --if-modified-since !LASTMOD! cond.out > condout.txt 2>&1
+call "%PXLIB%" :has "GetObject --if-modified-since Last-Modified is 304"
+!AWSJ! s3api get-object --bucket %BUCKET% --key hello.txt --if-match 0123456789abcdef0123456789abcdef cond.out > condout.txt 2>&1
+set "EXP=PreconditionFailed"
+call "%PXLIB%" :has "GetObject with a stale --if-match is PreconditionFailed"
+!AWSJ! s3api get-object --bucket %BUCKET% --key hello.txt --if-unmodified-since 2000-01-01T00:00:00Z cond.out > condout.txt 2>&1
+call "%PXLIB%" :has "GetObject --if-unmodified-since 2000 is PreconditionFailed"
+!AWSJ! s3api get-object --bucket %BUCKET% --key hello.txt --if-match !PAYLOAD_MD5! --if-unmodified-since 2000-01-01T00:00:00Z cond.out >nul 2>&1
+call "%PXLIB%" :ok "GetObject: a true --if-match overrides a false --if-unmodified-since" !errorlevel!
+if not exist sync mkdir sync
+> sync\s.txt echo sync me
+!AWSJ! s3 sync sync s3://%BUCKET%/sync/ --no-progress >nul 2>&1
+call "%PXLIB%" :ok "s3 sync up" !errorlevel!
+set "C=!AWSJ! s3 sync sync s3://%BUCKET%/sync/ --no-progress 2>&1"
+call "%PXLIB%" :cap
+set "EXP="
+call "%PXLIB%" :eq "A second s3 sync up transfers nothing"
+!AWSJ! s3 sync s3://%BUCKET%/sync/ syncdown --no-progress >nul 2>&1
+call "%PXLIB%" :ok "s3 sync down" !errorlevel!
+set "C=!AWSJ! s3 sync s3://%BUCKET%/sync/ syncdown --no-progress 2>&1"
+call "%PXLIB%" :cap
+set "EXP="
+call "%PXLIB%" :eq "A second s3 sync down transfers nothing"
+!AWSJ! s3 rm s3://%BUCKET%/sync/ --recursive >nul 2>&1
+call "%PXLIB%" :ok "s3 rm the synced objects" !errorlevel!
+
 :: --- deletes ----------------------------------------------------------------
 !AWSJ! s3api delete-object --bucket %BUCKET% --key hello.txt >nul 2>&1
 call "%PXLIB%" :ok "DeleteObject" !errorlevel!

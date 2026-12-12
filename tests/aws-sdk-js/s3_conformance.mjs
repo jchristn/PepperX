@@ -248,9 +248,14 @@ async function run() {
     }
   });
 
-  await gap("S12", "GetObject with a matching If-None-Match returns 200 and the body, not 304", async () => {
-    const got = await s3.send(new GetObjectCommand({ Bucket: bucket, Key: "hello.txt", IfNoneMatch: md5 }));
-    eq("body despite a matching If-None-Match", (await bytes(got.Body)).equals(body), true);
+  await check("S12: GetObject and HeadObject with a matching IfNoneMatch are 304, with a stale IfMatch 412 PreconditionFailed", async () => {
+    const stale = '"0123456789abcdef0123456789abcdef"';
+    eq("GetObject IfNoneMatch", (await errorOf(() => s3.send(new GetObjectCommand({ Bucket: bucket, Key: "hello.txt", IfNoneMatch: md5 }))))?.[0], 304);
+    eq("HeadObject IfNoneMatch", (await errorOf(() => s3.send(new HeadObjectCommand({ Bucket: bucket, Key: "hello.txt", IfNoneMatch: md5 }))))?.[0], 304);
+    eq("GetObject IfMatch stale", (await errorOf(() => s3.send(new GetObjectCommand({ Bucket: bucket, Key: "hello.txt", IfMatch: stale }))))?.join(" "), "412 PreconditionFailed");
+    eq("HeadObject IfMatch stale", (await errorOf(() => s3.send(new HeadObjectCommand({ Bucket: bucket, Key: "hello.txt", IfMatch: stale }))))?.[0], 412);
+    const got = await s3.send(new GetObjectCommand({ Bucket: bucket, Key: "hello.txt", IfMatch: md5 }));
+    eq("body when IfMatch holds", (await bytes(got.Body)).equals(body), true);
   });
 
   await gap("S13", "PutObject with If-None-Match: * overwrites an existing key", async () => {

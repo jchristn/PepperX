@@ -32,6 +32,7 @@ namespace Test.Shared.Suites
         {
             List<TestCaseDescriptor> cases = Cases();
             cases.AddRange(S3UploadModeCoreCases.Build());
+            cases.AddRange(S3PreconditionsCoreCases.Build());
             return new TestSuiteDescriptor(
                 suiteId: SuiteId,
                 displayName: "S3 core (shared by the node and Warden)",
