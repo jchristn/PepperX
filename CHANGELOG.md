@@ -20,8 +20,9 @@ All notable changes to PepperX are documented here. The format follows
   by `aws s3 presign` and the AWS SDKs work instead of getting `403`. Signature Version 4 presigned URLs follow
   Warden's rules (valid from `X-Amz-Date`, less 15 minutes of clock skew, for `X-Amz-Expires` seconds, at most 7
   days); an expired one gets `403 AccessDenied` ("Request has expired."), a tampered one or one signed with another
-  secret `403 SignatureDoesNotMatch`. Signature Version 2 query signing (`AWSAccessKeyId`, `Expires`, `Signature`)
-  is verified too. With `S3.AllowAnonymous` true (the default) nothing changes. See `docs/S3_API.md`.
+  secret `403 SignatureDoesNotMatch`. Signature Version 2 query signing (`AWSAccessKeyId`, `Expires`, `Signature`,
+  what boto3 makes by default for a custom endpoint) was already verified and still is. With `S3.AllowAnonymous`
+  true (the default) nothing changes. See `docs/S3_API.md`.
 
 ### Upgrade notes
 

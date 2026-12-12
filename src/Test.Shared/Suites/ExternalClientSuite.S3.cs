@@ -249,10 +249,15 @@ namespace Test.Shared.Suites
         // (S3_IMPROVEMENTS_PLAN.md S01, S05, S10).
         private static async Task<ExternalRunResult> AwsRunAsync(Ctx c, bool checksumDefaults, string[] args)
         {
-            return await AwsAtAsync(c, c.S3Port, args).ConfigureAwait(false);
+            return await AwsAtAsync(c, c.S3Port, checksumDefaults, args).ConfigureAwait(false);
         }
 
         private static async Task<ExternalRunResult> AwsAtAsync(Ctx c, int port, params string[] args)
+        {
+            return await AwsAtAsync(c, port, false, args).ConfigureAwait(false);
+        }
+
+        private static async Task<ExternalRunResult> AwsAtAsync(Ctx c, int port, bool checksumDefaults, string[] args)
         {
             ExternalTool aws = Tool(ExternalToolEnum.Aws);
             ExternalRunRequest request = new ExternalRunRequest("--endpoint-url", "http://" + aws.ServerHost + ":" + port, "--no-cli-pager", "--output", "json");

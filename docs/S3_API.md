@@ -127,7 +127,8 @@ default) a presigned URL is accepted like any other request, without being check
   its `X-Amz-Date`, less 15 minutes of clock skew, until `X-Amz-Expires` seconds later, and `X-Amz-Expires` may be
   at most 604800 (7 days). The credential scope must end in `s3/aws4_request` on the signing date; its region is
   not restricted (it is covered by the signature), as for a signed header.
-- **Signature Version 2** query signing (`AWSAccessKeyId`, `Expires`, `Signature`) is verified too, since a node
+- **Signature Version 2** query signing (`AWSAccessKeyId`, `Expires`, `Signature`; what boto3's
+  `generate_presigned_url` makes by default for a custom endpoint) is verified too, since a node
   accepts Signature Version 2 in the `Authorization` header (Warden refuses both forms). `Expires` is a Unix time;
   a URL past it gets `403 AccessDenied`, with no clock skew allowed.
 - The payload of a presigned `PUT` is not signed (`UNSIGNED-PAYLOAD`), as with Amazon S3.

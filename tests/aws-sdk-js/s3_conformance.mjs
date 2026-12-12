@@ -276,9 +276,14 @@ async function run() {
     eq("ChecksumCRC32 on HeadObject", head.ChecksumCRC32 ?? null, null);
   });
 
-  await gap("S18", "a presigned GET (SigV4) is " + (authenticated ? "refused with 403 on an authenticated node" : "served (nothing is verified on an anonymous node)"), async () => {
+  await check("a presigned GET (SigV4) is served" + (authenticated ? ", and a tampered one refused with 403" : "") + " (S18)", async () => {
     const url = await presigner.getSignedUrl(s3, new GetObjectCommand({ Bucket: bucket, Key: "hello.txt" }), { expiresIn: 300 });
-    eq("status", await unsignedStatus(url), authenticated ? 403 : 200);
+    eq("status", await unsignedStatus(url), 200);
+    if (authenticated) {
+      const at = url.indexOf("X-Amz-Signature=") + "X-Amz-Signature=".length;
+      const tampered = url.slice(0, at) + (url[at] === "0" ? "1" : "0") + url.slice(at + 1);
+      eq("tampered status", await unsignedStatus(tampered), 403);
+    }
   });
 
   await gap("S16", "GetBucketAcl is 501 NotImplemented", async () => {
