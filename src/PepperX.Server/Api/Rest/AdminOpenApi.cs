@@ -111,11 +111,33 @@ namespace PepperX.Server.Api.Rest
             Add(s, typeof(NodeResponse), "A cluster node and its liveness.", null);
             Add(s, typeof(ContainerCacheResponse), "A container's cache settings and statistics. Applicable is false in Memory mode, where values already live in memory (D21).", null);
             Add(s, typeof(Backup), "A backup (D37).", new { Id = "bkp_01JEXAMPLE", Name = "nightly", ContainerName = "orders", State = "Completed", ObjectCount = 1520, TotalBytes = 48230400L, ExtentCount = 1520 });
-            Add(s, typeof(BackupCreateRequest), "A backup request: a container (Container) or the whole node.", new { Name = "nightly", Container = "orders", RetentionDays = 7 });
+            Add(s, typeof(BackupCreateRequest), "A backup request: a container (Container) or the whole node. IncludeVersions true keeps every version and delete marker of a versioned container (default false: current objects only).", new { Name = "nightly", Container = "orders", RetentionDays = 7, IncludeVersions = false });
             Add(s, typeof(BackupRestoreRequest), "A restore request: into the original containers or TargetContainer.", new { TargetContainer = "orders-restored", ClearTarget = false });
             Add(s, typeof(BackupRestoreResult), "The result of a restore.", null);
             Add(s, typeof(BackupListRequest), "A backup list query: a page of backups, optionally only those of some containers.", new { MaxResults = 100, Containers = new string[] { "orders", "users" } });
             Add(s, typeof(EnumerationResult<Backup>), "A page of backups, newest first.", null, "BackupList");
+
+            // Object versioning (S3_VERSIONING_PLAN.md V9).
+            Add(s, typeof(VersioningStateBody), "A container's versioning state (GET and PUT /v1.0/containers/{container}/versioning): Unversioned, Enabled, or Suspended. A container that has been versioned can be suspended but never returned to Unversioned (400 InvalidVersioningTransition).", new { State = "Enabled" }, "VersioningState");
+            Add(s, typeof(RetentionBody), "A container's version retention (GET and PUT /v1.0/containers/{container}/retention). A PUT replaces all three values; null clears a number. NoncurrentVersionExpirationDays 1 to 36500, NewerNoncurrentVersions 1 to 100; out of range is 400.", new { NoncurrentVersionExpirationDays = 30, NewerNoncurrentVersions = 5, ExpiredObjectDeleteMarkerCleanup = true }, "Retention");
+            Add(s, typeof(VersionListRequest), "A version listing query (POST /v1.0/containers/{container}/versions/enumerate). Every field is optional; MaxResults is 1 to 1000 (default 1000), and VersionIdMarker needs KeyMarker.", new { Prefix = "logs/", Delimiter = "/", MaxResults = 100 });
+            Add(s, typeof(VersionPage), "A page of object versions and delete markers in key order (byte order of the UTF-8 key), newest first within a key. Versions and CommonPrefixes together count toward MaxResults. Page with NextKeyMarker and NextVersionIdMarker.", new
+            {
+                Prefix = "logs/",
+                Delimiter = "/",
+                KeyMarker = (string?)null,
+                VersionIdMarker = (string?)null,
+                NextKeyMarker = "logs/b.txt",
+                NextVersionIdMarker = "0mj2b6z5k0a1b2c3d4e5f6g7h8i9j0k1",
+                MaxResults = 2,
+                IsTruncated = true,
+                CommonPrefixes = new string[] { "logs/2026/" },
+                Versions = new object[]
+                {
+                    new { Key = "logs/a.txt", VersionId = "0mj2b6z5k1a1b2c3d4e5f6g7h8i9j0k1", IsLatest = true, IsDeleteMarker = false, SizeBytes = 12, Etag = "9e107d9d372bb6826bd81d3542a419d6", ContentType = "text/plain", ValueType = "String", CreatedUtc = "2026-12-11T18:00:00Z", NoncurrentSinceUtc = (string?)null }
+                }
+            });
+            Add(s, typeof(RestoreVersionResult), "The result of a restore (POST /v1.0/containers/{container}/object/restore): version SourceVersionId was copied to the new current version VersionId.", new { Key = "logs/a.txt", SourceVersionId = "0mj2b6z5k0a1b2c3d4e5f6g7h8i9j0k1", VersionId = "0mj2b6z5k2a1b2c3d4e5f6g7h8i9j0k1" });
         }
 
         /// <summary>

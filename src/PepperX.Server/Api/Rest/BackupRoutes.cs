@@ -52,7 +52,7 @@ namespace PepperX.Server.Api.Rest
             server.Post<BackupCreateRequest>("/v1.0/backups", CreateAsync, openApi => openApi
                 .WithTag("Backups").WithDescription("Take a backup of one container (Container) or of the whole node. No payload is copied: the backup references the extents of every object at one point in time. With ?async=true it returns 202 at once with the record (state Creating); read it to follow progress.")
                 .WithParameter(OpenApiParameterMetadata.Query("async", "Return at once (202) instead of waiting for completion", false))
-                .WithRequestBody(AdminOpenApi.Body("BackupCreateRequest", "Backup request: Name, Container, RetentionDays (all optional)"))
+                .WithRequestBody(AdminOpenApi.Body("BackupCreateRequest", "Backup request: Name, Container, RetentionDays, IncludeVersions (all optional). IncludeVersions true keeps every version and delete marker of a versioned container, not only its current objects"))
                 .WithResponse(201, DataTypeOpenApi.Json("Completed backup", "Backup"))
                 .WithResponse(202, DataTypeOpenApi.Json("Backup started (state Creating)", "Backup"))
                 .WithResponse(404, DataTypeOpenApi.Error("Container not found (NotFound)"))

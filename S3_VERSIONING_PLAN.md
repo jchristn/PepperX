@@ -48,8 +48,8 @@ analytics, tests, docs, the CHANGELOG, and Postman, or the item's Log says why a
 | V6 | S3: versioning configuration and version-aware object operations | V0 | Not started |
 | V7 | S3: `ListObjectVersions` | V0 | Not started |
 | V8 | S3: lifecycle configuration subset | V4 | Not started |
-| V9 | REST API and OpenAPI | V0 | Not started |
-| V10 | WebSockets and MCP | V0 | Not started |
+| V9 | REST API and OpenAPI | V0 | Done (versioned behavior answers 501 until V1 to V3) |
+| V10 | WebSockets and MCP | V0 | Done (versioned behavior answers 501 until V1 to V3) |
 | V11 | RESP | V3 | Not started |
 | V12 | Analytics, telemetry, Grafana | V6, V9 | Not started |
 | V13 | Warden: data plane and RBAC | V6, V9 | In progress (V13.1 to V13.5 done in Warden; waits on the node, see Log) |
@@ -362,36 +362,64 @@ Log:
 
 ### V9. REST API and OpenAPI
 
-Status: Not started · Depends on: V0
+Status: Done · Depends on: V0
 
-- [ ] V9.1 `GET`/`PUT /v1.0/containers/{container}/versioning` (`{ "State": "Enabled" }`) and
+- [x] V9.1 `GET`/`PUT /v1.0/containers/{container}/versioning` (`{ "State": "Enabled" }`) and
       `GET`/`PUT /v1.0/containers/{container}/retention`; container responses include the new fields.
-- [ ] V9.2 Object routes take `versionId` (`GET`, `HEAD`, `DELETE`, metadata, tags); writes and deletes return
+- [x] V9.2 Object routes take `versionId` (`GET`, `HEAD`, `DELETE`, metadata, tags); writes and deletes return
       `x-pepperx-version-id` and, for a delete, `x-pepperx-delete-marker`.
-- [ ] V9.3 `GET /v1.0/containers/{container}/versions` and `POST .../versions/enumerate` (`EnumerationQuery` with
+- [x] V9.3 `GET /v1.0/containers/{container}/versions` and `POST .../versions/enumerate` (`EnumerationQuery` with
       `Prefix`, `Delimiter`, `KeyMarker`, `VersionIdMarker`, `MaxResults`).
-- [ ] V9.4 `POST /v1.0/containers/{container}/object/restore?key=&versionId=`: copy a noncurrent version to a new current
+- [x] V9.4 `POST /v1.0/containers/{container}/object/restore?key=&versionId=`: copy a noncurrent version to a new current
       version (the "undo" every dashboard needs), and `DELETE` of a marker by version ID to undelete.
-- [ ] V9.5 OpenAPI descriptions and parameters for every change; the command interface (`/command`) gains nothing.
+- [x] V9.5 OpenAPI descriptions and parameters for every change; the command interface (`/command`) gains nothing.
 
 Acceptance criteria: every S3 versioning capability is available over REST and documented in OpenAPI.
 
 Log:
 
+- 2026-12-11: Routes in `ContainerRoutes.cs` and `ObjectRoutes.cs`; shared shapes and parsing in
+  `src/PepperX.Server/Api/ObjectVersions.cs` (`VersionPage`, `VersionEntry`, `RetentionBody`, `VersioningStateBody`,
+  `VersionListRequest`, `RestoreVersionResult`, `VersionNotReadableException`). The page entry is a server DTO,
+  `VersionEntry`, because the Appendix names the write time `CreatedUtc` and `ObjectVersion` has `LastModifiedUtc`;
+  it also carries `KeyBase64` (non-UTF-8 keys), `Sha256`, `VersionSequence`, and `ExpiresUtc` (absent when none). A
+  null version is listed as the string `"null"`. New `ApiErrorEnum` values `InvalidVersioningTransition` (400),
+  `NoSuchVersion` (404), and `MethodNotAllowed` (405); the SDKs must add them (V16). Metadata of a marker by version
+  ID answers 200 with `IsDeleteMarker: true` and `x-pepperx-delete-marker: true`; `GET`/`HEAD` of a marker are 405.
+  `PUT .../object/metadata?versionId=` must name the current version (a noncurrent one is 501). A
+  `NotSupportedException` from a service now maps to 501 NotImplemented on REST, WebSockets, and MCP, so a versioned
+  container answers 501 until the engine lands. `ObjectReadService.EnumerateVersionsAsync` added;
+  `ObjectWriteService.RestoreVersionAsync` is a stub throwing `NotSupportedException("V1")`, to be replaced by the
+  engine (V1). `BackupCreateRequest.IncludeVersions` is accepted and passed through; `BackupService` must honor it
+  (V5). `ContainerStatistics` gained the three counters, read by both providers' `ReadAllStatisticsAsync`. Warden
+  `OperationScopeMap` has interim rows for the new routes (versioning and retention: Container Read/Update; versions
+  listing: Object Read; restore: Object Update), to be refined in V13. Tests: `VersioningProtocolSuite` (Durable and
+  Memory); the 16 cases that do not need the engine pass, the 3 `Versioned...` lifecycle cases fail until V1 to V3.
+
 ### V10. WebSockets and MCP
 
-Status: Not started · Depends on: V0
+Status: Done · Depends on: V0
 
-- [ ] V10.1 WebSocket operations: `ContainerVersioningRead`, `ContainerVersioningUpdate`, `ContainerRetentionRead`,
+- [x] V10.1 WebSocket operations: `ContainerVersioningRead`, `ContainerVersioningUpdate`, `ContainerRetentionRead`,
       `ContainerRetentionUpdate`, `ObjectVersionList`, `ObjectVersionRestore`; `VersionId` on object read, metadata,
       and delete operations.
-- [ ] V10.2 MCP tools: `pepperx_container_set_versioning`, `pepperx_container_set_retention`, `pepperx_object_versions`,
+- [x] V10.2 MCP tools: `pepperx_container_set_versioning`, `pepperx_container_set_retention`, `pepperx_object_versions`,
       `pepperx_object_restore_version`; `versionId` on `pepperx_object_read`, `pepperx_object_read_metadata`,
       `pepperx_object_delete`.
 
 Acceptance criteria: an MCP client can list a key's versions and restore one.
 
 Log:
+
+- 2026-12-11: WebSockets: the envelope gains `VersionId`; the six operations take `Body` `{ State }`, the retention
+  shape, or the listing query (`Prefix`, `Delimiter`, `KeyMarker`, `VersionIdMarker`, `MaxResults`), and answer in
+  `Result` (the existing envelope field; the Appendix's "Data"). `ObjectVersionList` with an envelope `Key` or
+  `KeyBase64` lists only that key. `ObjectDelete` now returns the `ObjectDeleteResult` (`Deleted`, `VersionId`,
+  `IsDeleteMarker`, `DeleteMarkerCreated`, `DeleteMarkerVersionId`, `PromotedVersionId`) and `ObjectRead` adds
+  `VersionId` to its result. MCP: 33 tools; `pepperx_object_delete` returns the delete result, `pepperx_backup_create`
+  takes `includeVersions`, `pepperx_container_read` documents the versioning fields. Interim Warden scope rows for
+  the operations and tools (V13 refines). Docs: "Versioning" sections in `docs/REST_API.md`,
+  `docs/WEBSOCKETS_API.md`, `docs/MCP_API.md`.
 
 ### V11. RESP
 

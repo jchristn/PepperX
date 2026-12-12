@@ -251,7 +251,7 @@ namespace PepperX.Server.Api.Mcp
                 return Ok(await _Containers.CreateAsync(req, ct).ConfigureAwait(false));
             });
 
-            Reg("pepperx_container_read", "Read a container by name.", SchemaContainer(), async (a, ct) =>
+            Reg("pepperx_container_read", "Read a container by name: its tags, counters, default TTL, and object versioning: VersioningState (Unversioned, Enabled, or Suspended), the version retention (NoncurrentVersionExpirationDays, NewerNoncurrentVersions, ExpiredObjectDeleteMarkerCleanup), and NoncurrentVersionCount, NoncurrentBytes, and DeleteMarkerCount.", SchemaContainer(), async (a, ct) =>
             {
                 object? c = await _Containers.ReadAsync(a.Container ?? string.Empty, ct).ConfigureAwait(false);
                 return c == null ? Err("Container not found.") : Ok(c);
@@ -268,6 +268,15 @@ namespace PepperX.Server.Api.Mcp
 
             Reg("pepperx_container_set_default_ttl", "Set or clear a container's default object time-to-live, in seconds. Applies to writes made after the change that give no expiry of their own.", SchemaContainerDefaultTtl(), async (a, ct) =>
                 Ok(await _Containers.SetDefaultTtlAsync(a.Container ?? string.Empty, a.DefaultTtlSeconds, ct).ConfigureAwait(false)));
+
+            Reg("pepperx_container_set_versioning", "Enable or suspend object versioning on a container. Enabled: every overwrite and delete keeps the previous version (a delete leaves a delete marker), readable and restorable by version ID. Suspended: new writes replace the null version; versions already kept stay. A container that has been versioned can never return to Unversioned. Returns {\"State\"}.", SchemaContainerVersioning(), async (a, ct) =>
+                Ok(VersioningStateBody.From(await _Containers.SetVersioningAsync(a.Container ?? string.Empty, ObjectVersions.ParseState(a.State), ct).ConfigureAwait(false))));
+
+            Reg("pepperx_container_set_retention", "Replace a container's version retention: noncurrentVersionExpirationDays (remove noncurrent versions this many days after they became noncurrent, 1 to 36500), newerNoncurrentVersions (always keep this many newest noncurrent versions of each key, 1 to 100), and expiredObjectDeleteMarkerCleanup (remove a delete marker that is the only version left of its key). All three are replaced: an omitted or null number is cleared. Returns the stored values.", SchemaContainerRetention(), async (a, ct) =>
+            {
+                RetentionBody body = new RetentionBody { NoncurrentVersionExpirationDays = a.NoncurrentVersionExpirationDays, NewerNoncurrentVersions = a.NewerNoncurrentVersions, ExpiredObjectDeleteMarkerCleanup = a.ExpiredObjectDeleteMarkerCleanup };
+                return Ok(RetentionBody.From(await _Containers.SetRetentionAsync(a.Container ?? string.Empty, body.ToSettings(), ct).ConfigureAwait(false)));
+            });
 
             Reg("pepperx_container_delete", "Delete a container.", SchemaContainerDelete(), async (a, ct) =>
             {
@@ -304,11 +313,15 @@ namespace PepperX.Server.Api.Mcp
                 return Ok(await _Expiry.UpdateAsync(a.Container ?? string.Empty, ObjectKey(a), req, ct).ConfigureAwait(false));
             });
 
-            Reg("pepperx_object_read", "Read an object. A string returns its bytes as dataBase64 (size-capped) with valueType String. A structured value (hash, list, set, sorted set, stream) returns valueType and value, its JSON envelope: {\"Type\",\"Encoding\",\"Count\",\"Value\",...}, members in a stable order, Count the total even when paged. Page a large value with offset and count. Encoding Base64 means every string in Value is base64. Send the same envelope back with pepperx_object_write to replace the value.", SchemaObjectRead(), async (a, ct) =>
+            Reg("pepperx_object_read", "Read an object, or with versionId one version of it (from pepperx_object_versions; a delete marker has no content and is an error). A string returns its bytes as dataBase64 (size-capped) with valueType String and its VersionId. A structured value (hash, list, set, sorted set, stream) returns valueType and value, its JSON envelope: {\"Type\",\"Encoding\",\"Count\",\"Value\",...}, members in a stable order, Count the total even when paged. Page a large value with offset and count. Encoding Base64 means every string in Value is base64. Send the same envelope back with pepperx_object_write to replace the value.", SchemaObjectRead(), async (a, ct) =>
             {
                 string container = a.Container ?? string.Empty;
                 string key = ObjectKey(a);
-                await using (ObjectReadHandle? handle = await _Reads.ReadAsync(container, key, null, null, ct).ConfigureAwait(false))
+                string? versionId = ObjectVersions.Parse(a.VersionId);
+                ObjectReadHandle? opened = versionId != null
+                    ? await ObjectVersions.OpenAsync(_Reads, container, key, versionId, null, null, ct).ConfigureAwait(false)
+                    : await _Reads.ReadAsync(container, key, null, null, ct).ConfigureAwait(false);
+                await using (ObjectReadHandle? handle = opened)
                 {
                     if (handle == null) return Err("Object not found.");
                     if (handle.Extent.ValueType != ValueTypeEnum.String)
@@ -324,6 +337,7 @@ namespace PepperX.Server.Api.Mcp
                         {
                             Key = KeyJson.Text(key),
                             value.ExtentId,
+                            handle.Extent.VersionId,
                             ValueType = value.ValueType.ToString(),
                             value.Version,
                             value.MemberCount,
@@ -337,24 +351,58 @@ namespace PepperX.Server.Api.Mcp
                     using (MemoryStream ms = new MemoryStream())
                     {
                         await handle.Payload.CopyToAsync(ms, ct).ConfigureAwait(false);
-                        return Ok(KeyJson.WithKey(new { Key = KeyJson.Text(handle.Extent.Key), ExtentId = handle.Extent.Id, handle.Extent.SizeBytes, handle.Extent.Sha256, handle.Extent.ContentType, ValueType = ValueTypeEnum.String.ToString(), handle.Extent.Version, DataBase64 = Convert.ToBase64String(ms.ToArray()) }, handle.Extent.Key));
+                        return Ok(KeyJson.WithKey(new { Key = KeyJson.Text(handle.Extent.Key), ExtentId = handle.Extent.Id, handle.Extent.SizeBytes, handle.Extent.Sha256, handle.Extent.ContentType, ValueType = ValueTypeEnum.String.ToString(), handle.Extent.Version, handle.Extent.VersionId, DataBase64 = Convert.ToBase64String(ms.ToArray()) }, handle.Extent.Key));
                     }
                 }
             });
 
-            Reg("pepperx_object_read_metadata", "Read an object's metadata.", SchemaObject(), async (a, ct) =>
+            Reg("pepperx_object_read_metadata", "Read an object's metadata (labels, tags, content type, size, expiry, VersionId, IsLatest, IsDeleteMarker), or with versionId the metadata of that version or delete marker.", SchemaObjectVersioned("Version to describe, from pepperx_object_versions, or null for the null version. Omit for the current version."), async (a, ct) =>
             {
-                ObjectMetadata? meta = await _Reads.ReadMetadataAsync(a.Container ?? string.Empty, ObjectKey(a), ct).ConfigureAwait(false);
+                string? versionId = ObjectVersions.Parse(a.VersionId);
+                ObjectMetadata? meta = versionId != null
+                    ? await ObjectVersions.MetadataAsync(_Reads, a.Container ?? string.Empty, ObjectKey(a), versionId, ct).ConfigureAwait(false)
+                    : await _Reads.ReadMetadataAsync(a.Container ?? string.Empty, ObjectKey(a), ct).ConfigureAwait(false);
                 return meta == null ? Err("Object not found.") : Ok(meta);
             });
 
             Reg("pepperx_object_update_metadata", "Update an object's metadata.", SchemaObjectMetadata(), async (a, ct) =>
                 Ok(await _Writes.UpdateMetadataAsync(a.Container ?? string.Empty, ObjectKey(a), new UpdateMetadataRequest { Labels = a.Labels, Tags = a.Tags, Object = a.Object }, ct).ConfigureAwait(false)));
 
-            Reg("pepperx_object_delete", "Delete an object.", SchemaObject(), async (a, ct) =>
+            Reg("pepperx_object_delete", "Delete an object. In a versioned container this leaves a delete marker and keeps the previous version (restore it with pepperx_object_restore_version). With versionId it permanently removes that version or delete marker; removing the latest delete marker undeletes the key. Returns Deleted, VersionId (the marker created or the version removed), IsDeleteMarker, DeleteMarkerCreated, DeleteMarkerVersionId, and PromotedVersionId.", SchemaObjectVersioned("Version or delete marker to remove permanently, from pepperx_object_versions, or null for the null version. Omit to delete the current version."), async (a, ct) =>
             {
-                bool deleted = await _Deletes.DeleteAsync(a.Container ?? string.Empty, ObjectKey(a), ct).ConfigureAwait(false);
-                return deleted ? Ok(new { Deleted = true }) : Err("Object not found.");
+                string key = ObjectKey(a);
+                string? versionId = ObjectVersions.Parse(a.VersionId);
+                ObjectDeleteResult result = versionId != null
+                    ? await _Deletes.DeleteVersionAsync(a.Container ?? string.Empty, key, versionId, ct).ConfigureAwait(false)
+                    : await _Deletes.DeleteWithResultAsync(a.Container ?? string.Empty, key, ct).ConfigureAwait(false);
+                if (result.Deleted) return Ok(result);
+                return versionId != null ? Err("NoSuchVersion: " + VersionNotReadableException.Unknown(key, versionId).Message) : Err("Object not found.");
+            });
+
+            Reg("pepperx_object_versions", "List object versions and delete markers in a container (S3 ListObjectVersions), in key order and newest first within a key, with VersionId, IsLatest, IsDeleteMarker, SizeBytes, Etag, CreatedUtc, and NoncurrentSinceUtc. Give key for one key's history, or prefix and delimiter for a folder. An unversioned container lists each current object as its only version, null. When IsTruncated is true, call again with keyMarker and versionIdMarker set to NextKeyMarker and NextVersionIdMarker.", SchemaObjectVersions(), async (a, ct) =>
+            {
+                string? onlyKey = RequestKeys.Resolve(a.Key, a.KeyBase64);
+                VersionListRequest list = new VersionListRequest { Prefix = a.Prefix, Delimiter = a.Delimiter, KeyMarker = a.KeyMarker, VersionIdMarker = a.VersionIdMarker, MaxResults = a.MaxResults };
+                if (onlyKey != null)
+                {
+                    if (onlyKey.Length == 0) throw new ArgumentException(ObjectWriteService.EmptyKeyMessage);
+                    list.Prefix = onlyKey;
+                    list.Delimiter = null;
+                }
+                ObjectVersionEnumerationResult page = await _Reads.EnumerateVersionsAsync(a.Container ?? string.Empty, list.ToQuery(), ct).ConfigureAwait(false);
+                return Ok(ObjectVersions.ToPage(page, onlyKey));
+            });
+
+            Reg("pepperx_object_restore_version", "Restore an older version of an object: copy version versionId (from pepperx_object_versions) to a new current version, undoing an overwrite or a delete. The older version stays. Returns Key, SourceVersionId, and VersionId (the new current version).", SchemaObjectRestoreVersion(), async (a, ct) =>
+            {
+                string container = a.Container ?? string.Empty;
+                string key = ObjectKey(a);
+                string? versionId = ObjectVersions.Parse(a.VersionId);
+                if (versionId == null) return Err("versionId is required: the version to restore, or null for the null version.");
+                ObjectMetadata source = await ObjectVersions.MetadataAsync(_Reads, container, key, versionId, ct).ConfigureAwait(false);
+                if (source.IsDeleteMarker) throw VersionNotReadableException.Marker(key, versionId);
+                string restored = await _Writes.RestoreVersionAsync(container, key, versionId, ct).ConfigureAwait(false);
+                return Ok(RestoreVersionResult.Create(key, versionId, restored));
             });
 
             Reg("pepperx_object_exists", "Check object existence.", SchemaObject(), async (a, ct) =>
@@ -512,9 +560,10 @@ namespace PepperX.Server.Api.Mcp
             {
                 name = Prop("string", "Backup name. Defaults to the backup identifier."),
                 container = Prop("string", "Container to back up. Omit for the whole node."),
-                retentionDays = Prop("integer", "Days to keep the backup; 0 keeps it until deleted. Defaults to the node's Backups.RetentionDays.")
+                retentionDays = Prop("integer", "Days to keep the backup; 0 keeps it until deleted. Defaults to the node's Backups.RetentionDays."),
+                includeVersions = Prop("boolean", "Keep every version and delete marker of a versioned container, not only its current objects. Defaults to false.")
             }), async (a, ct) =>
-                Ok(await RequireBackups().CreateAsync(new BackupCreateRequest { Name = a.Name, Container = a.Container, RetentionDays = a.RetentionDays }, ct).ConfigureAwait(false)));
+                Ok(await RequireBackups().CreateAsync(new BackupCreateRequest { Name = a.Name, Container = a.Container, RetentionDays = a.RetentionDays, IncludeVersions = a.IncludeVersions }, ct).ConfigureAwait(false)));
 
             Reg("pepperx_backup_list", "List backups, newest first.", Schema(new
             {
@@ -685,6 +734,73 @@ namespace PepperX.Server.Api.Mcp
                 "container");
         }
 
+        private static object SchemaObjectVersioned(string versionIdDescription)
+        {
+            return Schema(
+                new
+                {
+                    container = Prop("string", "Container name."),
+                    key = KeyProp("Object key (or keyBase64). May contain slashes and any other character. The empty key is refused; use pepperx_command for it."),
+                    keyBase64 = KeyBase64Prop(),
+                    versionId = new { type = new[] { "string", "null" }, description = versionIdDescription }
+                },
+                "container");
+        }
+
+        private static object SchemaContainerVersioning()
+        {
+            return Schema(
+                new
+                {
+                    container = Prop("string", "Container name."),
+                    state = new { type = "string", @enum = new[] { "Enabled", "Suspended" }, description = "Enabled to keep every version; Suspended to stop keeping new ones (existing versions stay)." }
+                },
+                "container", "state");
+        }
+
+        private static object SchemaContainerRetention()
+        {
+            return Schema(
+                new
+                {
+                    container = Prop("string", "Container name."),
+                    noncurrentVersionExpirationDays = new { type = new[] { "integer", "null" }, minimum = 1, maximum = 36500, description = "Remove a noncurrent version this many days after it became noncurrent (1 to 36500). Omit or null to keep noncurrent versions." },
+                    newerNoncurrentVersions = new { type = new[] { "integer", "null" }, minimum = 1, maximum = 100, description = "Always keep this many newest noncurrent versions of each key (1 to 100). Omit or null for none." },
+                    expiredObjectDeleteMarkerCleanup = Prop("boolean", "Remove a delete marker that is the only version left of its key. Defaults to false.")
+                },
+                "container");
+        }
+
+        private static object SchemaObjectVersions()
+        {
+            return Schema(
+                new
+                {
+                    container = Prop("string", "Container name."),
+                    key = KeyProp("Only this key's versions (or keyBase64). Replaces prefix and delimiter."),
+                    keyBase64 = KeyBase64Prop(),
+                    prefix = Prop("string", "Only keys that start with this prefix."),
+                    delimiter = Prop("string", "Roll keys up to the first delimiter after the prefix into CommonPrefixes, for example /."),
+                    keyMarker = Prop("string", "Start after this key: NextKeyMarker of the previous page."),
+                    versionIdMarker = Prop("string", "With keyMarker, start after this version: NextVersionIdMarker of the previous page."),
+                    maxResults = new { type = "integer", minimum = 1, maximum = 1000, description = "Versions and common prefixes per page, 1 to 1000. Defaults to 1000." }
+                },
+                "container");
+        }
+
+        private static object SchemaObjectRestoreVersion()
+        {
+            return Schema(
+                new
+                {
+                    container = Prop("string", "Container name."),
+                    key = KeyProp("Object key (or keyBase64)."),
+                    keyBase64 = KeyBase64Prop(),
+                    versionId = Prop("string", "The version to restore, from pepperx_object_versions, or null for the null version.")
+                },
+                "container", "versionId");
+        }
+
         private static object SchemaObjectWrite()
         {
             return Schema(
@@ -717,7 +833,8 @@ namespace PepperX.Server.Api.Mcp
                     key = KeyProp("Object key (or keyBase64). May contain slashes and any other character. The empty key is refused; use pepperx_command for it."),
                     keyBase64 = KeyBase64Prop(),
                     offset = new { type = "integer", minimum = 0, description = "Structured values: members to skip. Ignored for strings." },
-                    count = new { type = "integer", minimum = 0, description = "Structured values: members to return. Ignored for strings." }
+                    count = new { type = "integer", minimum = 0, description = "Structured values: members to return. Ignored for strings." },
+                    versionId = new { type = new[] { "string", "null" }, description = "Version to read, from pepperx_object_versions, or null for the null version. Omit for the current version. A delete marker has no content (an error)." }
                 },
                 "container");
         }
@@ -914,8 +1031,9 @@ namespace PepperX.Server.Api.Mcp
                 catch (Exception ex)
                 {
                     ok = false;
-                    status = ex is PepperXException failed ? failed.StatusCode : ex is ArgumentException || ex is JsonException ? 400 : 500;
+                    status = ex is PepperXException failed ? failed.StatusCode : ex is ArgumentException || ex is JsonException ? 400 : ex is NotSupportedException ? 501 : 500;
                     PepperXTelemetry.RecordException(activity, ex);
+                    if (ex is NotSupportedException) return Err(ApiErrorEnum.NotImplemented + ": " + ex.Message);
                     return Err(ex is PepperXException typed ? typed.ErrorType + ": " + typed.Message : ClientErrorText.Of(ex));
                 }
                 finally

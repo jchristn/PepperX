@@ -313,12 +313,16 @@ namespace PepperX.Core.Database.Memory.Implementations
             List<ContainerStatistics> results = new List<ContainerStatistics>();
             foreach (MemoryContainer container in _Store.GetContainers())
             {
+                Container model = container.ToContainer();
                 results.Add(new ContainerStatistics
                 {
-                    Id = container.Id,
-                    Name = container.GetName(),
-                    ObjectCount = container.ObjectCount,
-                    TotalBytes = container.TotalBytes
+                    Id = model.Id,
+                    Name = model.Name,
+                    ObjectCount = model.ObjectCount,
+                    TotalBytes = model.TotalBytes,
+                    NoncurrentVersionCount = model.NoncurrentVersionCount,
+                    NoncurrentBytes = model.NoncurrentBytes,
+                    DeleteMarkerCount = model.DeleteMarkerCount
                 });
             }
 
