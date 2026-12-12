@@ -515,5 +515,19 @@ namespace PepperX.Core.Database.Interfaces
         {
             return Task.FromResult<Extent?>(null);
         }
+
+        /// <summary>
+        /// Record the content MD5 of an extent written before MD5 was recorded (S02.3). Only an extent whose MD5 is
+        /// still unset changes; an extent's bytes never change under its ID, so the value cannot go stale. The default
+        /// implementation records nothing, which is correct for a driver whose extents always carry an MD5.
+        /// </summary>
+        /// <param name="id">Extent identifier.</param>
+        /// <param name="md5">Lowercase hex MD5 of the extent's payload.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>True when the MD5 was recorded; false when the extent is gone or already has one.</returns>
+        Task<bool> RecordMd5Async(string id, string md5, CancellationToken token = default)
+        {
+            return Task.FromResult(false);
+        }
     }
 }

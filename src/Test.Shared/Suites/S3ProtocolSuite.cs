@@ -21,6 +21,11 @@ namespace Test.Shared.Suites
     {
 
         /// <summary>
+        /// Cases skipped when the suite is retargeted to Memory mode, with the reason.
+        /// </summary>
+        public static IReadOnlyDictionary<string, string> MemorySkips => S3StreamingGetCases.MemorySkips;
+
+        /// <summary>
         /// Build the S3 protocol suite.
         /// </summary>
         /// <returns>Suite descriptor.</returns>
@@ -94,6 +99,7 @@ namespace Test.Shared.Suites
             cases.AddRange(S3UploadModeCases.Build());
             cases.AddRange(S3ObjectHeadersCases.Build());
             cases.AddRange(S3BaselineCases.Build());
+            cases.AddRange(S3StreamingGetCases.Build());
             cases.AddRange(S3ContentMd5Cases.Build());
             cases.AddRange(S3HeaderPolicyCases.Build());
             cases.AddRange(S3AccessControlCases.Build());

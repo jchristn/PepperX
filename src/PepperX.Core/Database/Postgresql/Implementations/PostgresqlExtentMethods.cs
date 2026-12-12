@@ -710,6 +710,20 @@ namespace PepperX.Core.Database.Postgresql.Implementations
         }
 
         /// <inheritdoc />
+        public async Task<bool> RecordMd5Async(string id, string md5, CancellationToken token = default)
+        {
+            if (String.IsNullOrEmpty(id)) throw new ArgumentNullException(nameof(id));
+            if (String.IsNullOrEmpty(md5)) throw new ArgumentNullException(nameof(md5));
+
+            await using (NpgsqlCommand cmd = _DataSource.CreateCommand("UPDATE extents SET md5 = @md5 WHERE id = @id AND md5 IS NULL;"))
+            {
+                cmd.Parameters.AddWithValue("id", id);
+                cmd.Parameters.AddWithValue("md5", md5);
+                return await cmd.ExecuteNonQueryAsync(token).ConfigureAwait(false) > 0;
+            }
+        }
+
+        /// <inheritdoc />
         public async Task PurgeAsync(string id, CancellationToken token = default)
         {
             if (String.IsNullOrEmpty(id)) throw new ArgumentNullException(nameof(id));

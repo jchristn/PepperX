@@ -146,7 +146,7 @@ namespace PepperX.Server.Api.S3
             settings.EnableSignatures = verify;
             settings.EnableSignatureV2 = verify;
 
-            // S05: S3Server 8.1.2 cannot check a STREAMING-UNSIGNED-PAYLOAD-TRAILER signature, so it is checked first,
+            // S05: S3Server 8.1.5 cannot check a STREAMING-UNSIGNED-PAYLOAD-TRAILER signature, so it is checked first,
             // here, and a request that passes continues as anonymous (S3UnsignedTrailerAuthenticator). The handler also
             // keeps a Transfer-Encoding: chunked request's connection open for its error response (ConnectionBodyStream).
             // Signature Version 4 presigned URLs (S18): S3Server cannot verify them either, so the gate does, before
@@ -236,7 +236,7 @@ namespace PepperX.Server.Api.S3
             server.Bucket.ReadVersioning = InstrumentResult("GetBucketVersioning", _Versioning.GetBucketVersioningAsync);
             server.Bucket.ReadVersions = InstrumentResult("ListObjectVersions", _Versioning.ListObjectVersionsAsync);
 
-            // S3Server 8.1.2 has no lifecycle callbacks, and it answers a PutBucketVersioning body it cannot parse (a
+            // S3Server 8.1.5 has no lifecycle callbacks, and it answers a PutBucketVersioning body it cannot parse (a
             // Status other than Enabled or Suspended) with MalformedXML before any callback runs. These are answered
             // from the authenticated request handler instead, instrumented like every callback.
             _PutVersioning = InstrumentResult("PutBucketVersioning", _Versioning.PutBucketVersioningAsync);
@@ -247,7 +247,7 @@ namespace PepperX.Server.Api.S3
 
         private void WireAccessControl()
         {
-            // S16: S3Server 8.1.2 has ACL callbacks but no ownership controls callback and no AccessControlListNotSupported
+            // S16: S3Server 8.1.5 has ACL callbacks but no ownership controls callback and no AccessControlListNotSupported
             // code, so all six operations are answered from the authenticated request handler, instrumented like every
             // callback.
             _AccessControlOperations.Clear();
@@ -801,8 +801,8 @@ namespace PepperX.Server.Api.S3
         /// lock, storage classes, an expected bucket owner; <see cref="S3HeaderCheck"/>, S15) and ACL headers a write
         /// cannot honor (S16) are refused first, then <c>Content-MD5</c> is checked (S09), and the ACL and ownership
         /// controls operations are answered here. <c>PutBucketVersioning</c> and the lifecycle operations,
-        /// which S3Server 8.1.2 cannot route to a callback, are answered here. Then GetBucketTagging on a bucket without tags is
-        /// answered with Amazon S3's 404 <c>NoSuchTagSet</c>: S3Server 8.1.2 only offers the code as
+        /// which S3Server 8.1.5 cannot route to a callback, are answered here. Then GetBucketTagging on a bucket without tags is
+        /// answered with Amazon S3's 404 <c>NoSuchTagSet</c>: S3Server 8.1.5 only offers the code as
         /// <c>NoSuchTagSetError</c>, which SDKs do not recognize. Every other request continues to its callback.
         /// </summary>
         private async Task<bool> AuthenticatedRequestAsync(S3Context ctx)
@@ -1016,9 +1016,12 @@ namespace PepperX.Server.Api.S3
                 string? versionId = S3VersioningHandler.RequestedVersionId(ctx);
                 if (versionId != null) return await ReadVersionObjectAsync(ctx, versionId, false).ConfigureAwait(false);
 
-                await using (ObjectReadHandle? handle = await _Reads.ReadAsync(ctx.Request.Bucket, ctx.Request.Key, null, null, ctx.Http.Token).ConfigureAwait(false))
+                ObjectReadHandle? handle = await _Reads.ReadAsync(ctx.Request.Bucket, ctx.Request.Key, null, null, ctx.Http.Token).ConfigureAwait(false);
+                if (handle == null) throw await _Versioning.NotFoundAsync(ctx, ctx.Request.Bucket, ctx.Request.Key).ConfigureAwait(false);
+
+                bool handedOff = false;
+                try
                 {
-                    if (handle == null) throw await _Versioning.NotFoundAsync(ctx, ctx.Request.Bucket, ctx.Request.Key).ConfigureAwait(false);
                     S3VersioningHandler.AddVersionHeader(ctx, handle.Extent.VersionId, false);
                     S3Preconditions conditions = S3ConditionalRead.FromRequest(ctx);
                     DateTime lastModified = handle.Extent.CreatedUtc;
@@ -1030,33 +1033,21 @@ namespace PepperX.Server.Api.S3
                         return EnvelopeObject(ctx, value, null, null, null, lastModified);
                     }
 
-                    // Prefer the stored S3 ETag (multipart) or content MD5; only compute MD5 for a legacy
-                    // object that predates MD5 recording. S12: the conditions are evaluated before the body is read.
+                    // Prefer the stored S3 ETag (multipart) or content MD5; a legacy object answers with its SHA-256
+                    // (S02). S12: the conditions are evaluated before the body is read.
                     string? etag = handle.Extent.Etag ?? handle.Extent.Md5;
                     if (etag != null) S3ConditionalRead.Require(ctx, conditions, etag, lastModified);
 
                     AddValueTypeHeader(ctx, ValueTypeEnum.String);
-                    MemoryStream buffer = new MemoryStream();
-                    await handle.Payload.CopyToAsync(buffer, ctx.Http.Token).ConfigureAwait(false);
-                    if (etag == null)
-                    {
-                        etag = Convert.ToHexString(System.Security.Cryptography.MD5.HashData(buffer.GetBuffer().AsSpan(0, (int)buffer.Length))).ToLowerInvariant();
-                        S3ConditionalRead.Require(ctx, conditions, etag, lastModified);
-                    }
-                    buffer.Position = 0;
-                    AddExpiryHeader(ctx, handle.Extent.ExpiresUtc);
-                    S3ObjectHeaders.AddToResponse(ctx.Response.Headers, handle.Extent.Attributes);
-                    S3FlexibleChecksum.AddIfRequested(ctx, handle.Extent.Attributes);
-
-                    return new S3Object
-                    {
-                        Key = ctx.Request.Key,
-                        ContentType = handle.Extent.ContentType ?? "application/octet-stream",
-                        ETag = "\"" + etag + "\"",
-                        LastModified = lastModified,
-                        Size = buffer.Length,
-                        Data = buffer
-                    };
+                    // S02: a legacy object (no stored ETag or MD5) answers with its SHA-256, which its conditions compare.
+                    if (etag == null) S3ConditionalRead.Require(ctx, conditions, ResolveEtag(handle.Extent.Etag, handle.Extent.Md5, handle.Extent.Sha256), lastModified);
+                    S3Object result = StreamedObject(ctx, handle, ctx.Request.Key, null);
+                    handedOff = true;
+                    return result;
+                }
+                finally
+                {
+                    if (!handedOff) await handle.DisposeAsync().ConfigureAwait(false);
                 }
             }
             catch (Exception ex)
@@ -1101,11 +1092,9 @@ namespace PepperX.Server.Api.S3
 
                 long count = end - start + 1;
 
-                await using (ObjectReadHandle? handle = await _Reads.ReadAsync(ctx.Request.Bucket, ctx.Request.Key, start, count, ctx.Http.Token).ConfigureAwait(false))
-                {
-                    if (handle == null) throw new PepperX.Core.Exceptions.ObjectNotFoundException(ctx.Request.Bucket, ctx.Request.Key);
-                    return await RangeObjectAsync(ctx, handle, total).ConfigureAwait(false);
-                }
+                ObjectReadHandle? handle = await _Reads.ReadAsync(ctx.Request.Bucket, ctx.Request.Key, start, count, ctx.Http.Token).ConfigureAwait(false);
+                if (handle == null) throw new PepperX.Core.Exceptions.ObjectNotFoundException(ctx.Request.Bucket, ctx.Request.Key);
+                return StreamedObject(ctx, handle, ctx.Request.Key, total);
             }
             catch (Exception ex)
             {
@@ -1151,51 +1140,55 @@ namespace PepperX.Server.Api.S3
                 count = end - start + 1;
             }
 
-            await using (ObjectReadHandle? handle = await _Reads.ReadVersionAsync(bucket, key, versionId, offset, count, ctx.Http.Token).ConfigureAwait(false))
-            {
-                if (handle == null) throw new S3Exception(new Error(ErrorCode.NoSuchVersion, S3KeyRules.XmlSafe(key), versionId));
-                if (offset.HasValue) return await RangeObjectAsync(ctx, handle, total).ConfigureAwait(false);
+            ObjectReadHandle? handle = await _Reads.ReadVersionAsync(bucket, key, versionId, offset, count, ctx.Http.Token).ConfigureAwait(false);
+            if (handle == null) throw new S3Exception(new Error(ErrorCode.NoSuchVersion, S3KeyRules.XmlSafe(key), versionId));
+            return StreamedObject(ctx, handle, key, offset.HasValue ? total : null);
+        }
 
-                MemoryStream buffer = new MemoryStream();
-                await handle.Payload.CopyToAsync(buffer, ctx.Http.Token).ConfigureAwait(false);
-                buffer.Position = 0;
-                AddExpiryHeader(ctx, handle.Extent.ExpiresUtc);
-                S3ObjectHeaders.AddToResponse(ctx.Response.Headers, handle.Extent.Attributes);
-                S3FlexibleChecksum.AddIfRequested(ctx, handle.Extent.Attributes);
+        /// <summary>
+        /// The S3 answer for an open string read, whole or a range (S02): the body is the handle's payload, sent from
+        /// storage as S3Server reads it, and S3Server disposes it (and so the handle, releasing the read lease or lock)
+        /// however the send ends, a client disconnect included. Nothing here may throw once the stream exists; on an
+        /// exception before that, the handle is disposed here.
+        /// </summary>
+        /// <param name="ctx">Request context.</param>
+        /// <param name="handle">Open read handle of a string value; owned by the returned object.</param>
+        /// <param name="key">Object key.</param>
+        /// <param name="total">The whole object's size for a range (S3Server emits <c>Content-Range</c> from it), or null for a whole object.</param>
+        /// <returns>The object to send.</returns>
+        private S3Object StreamedObject(S3Context ctx, ObjectReadHandle handle, string key, long? total)
+        {
+            try
+            {
+                // The ETag identifies the whole object, so it is the stored S3 ETag (multipart) or content MD5, never a
+                // hash of the bytes sent. An object written before MD5 was recorded answers with its SHA-256 (as HEAD and
+                // listings do) and has its MD5 recorded in the background for later reads (S02.3).
+                Extent extent = handle.Extent;
+                if (String.IsNullOrEmpty(extent.Etag) && String.IsNullOrEmpty(extent.Md5))
+                {
+                    _ = _Reads.RecordMissingMd5InBackground(ctx.Request.Bucket, key, extent.VersionId, extent.Id);
+                }
+
+                AddExpiryHeader(ctx, extent.ExpiresUtc);
+                S3ObjectHeaders.AddToResponse(ctx.Response.Headers, extent.Attributes);
+                S3FlexibleChecksum.AddIfRequested(ctx, extent.Attributes);
+
                 return new S3Object
                 {
                     Key = key,
-                    ContentType = handle.Extent.ContentType ?? "application/octet-stream",
-                    ETag = "\"" + ResolveEtag(handle.Extent.Etag, handle.Extent.Md5, handle.Extent.Sha256) + "\"",
-                    LastModified = handle.Extent.CreatedUtc,
-                    Size = buffer.Length,
-                    Data = buffer
+                    ContentType = extent.ContentType ?? "application/octet-stream",
+                    ETag = "\"" + ResolveEtag(extent.Etag, extent.Md5, extent.Sha256) + "\"",
+                    LastModified = extent.CreatedUtc,
+                    Size = handle.Payload.Length,
+                    TotalSize = total,
+                    Data = new ObjectReadStream(handle)
                 };
             }
-        }
-
-        private async Task<S3Object> RangeObjectAsync(S3Context ctx, ObjectReadHandle handle, long total)
-        {
-            MemoryStream buffer = new MemoryStream();
-            await handle.Payload.CopyToAsync(buffer, ctx.Http.Token).ConfigureAwait(false);
-            buffer.Position = 0;
-
-            // The ETag identifies the whole object, so use the stored object ETag/MD5, never a hash of
-            // the partial range. TotalSize lets S3Server emit Content-Range: bytes start-end/total.
-            string etag = ResolveEtag(handle.Extent.Etag, handle.Extent.Md5, handle.Extent.Sha256);
-            AddExpiryHeader(ctx, handle.Extent.ExpiresUtc);
-            S3ObjectHeaders.AddToResponse(ctx.Response.Headers, handle.Extent.Attributes);
-
-            return new S3Object
+            catch (Exception)
             {
-                Key = ctx.Request.Key,
-                ContentType = handle.Extent.ContentType ?? "application/octet-stream",
-                ETag = "\"" + etag + "\"",
-                LastModified = handle.Extent.CreatedUtc,
-                Size = buffer.Length,
-                TotalSize = total,
-                Data = buffer
-            };
+                handle.DisposeAsync().AsTask().GetAwaiter().GetResult();
+                throw;
+            }
         }
 
         private async Task<S3ServerLibrary.S3Objects.ObjectMetadata> ObjectExistsAsync(S3Context ctx)

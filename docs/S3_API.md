@@ -385,7 +385,7 @@ Nothing refused is stored. The signatures on individual chunks and on the traile
 A body may also be sent with HTTP `Transfer-Encoding: chunked` and no `Content-Length`, in any of these modes: the
 AWS SDK for JavaScript v3 sends a stream `Body` as `aws-chunked` with a CRC32 trailer inside HTTP chunking. The node
 removes the HTTP chunking first, then decodes the `aws-chunked` body, and stores only the payload. An HTTP chunked
-body that ends before its zero-length chunk is `400 IncompleteBody`. (S3Server 8.1.2 closes the connection of a
+body that ends before its zero-length chunk is `400 IncompleteBody`. (S3Server 8.1.5 closes the connection of a
 chunked request before it sends an error; the S3 listener works around it, so such a request gets its error.)
 
 `PutObject` replies with an `ETag` header: the quoted MD5 hex of the stored bytes, the same value
@@ -504,15 +504,22 @@ Semantics:
 
 **Downloading large objects.** `GetObject` returns the whole object, and a `Range` request returns the
 requested bytes with `206 Partial Content` and a `Content-Range: bytes start-end/total` header that
-carries the full object size. Large-object downloads that use ranged or multipart transfer (`aws s3 cp`,
-the AWS SDKs, and `mc cp`) work byte for byte.
+carries the full object size. The body is streamed from storage as it is sent, whole, as a range, and by
+`versionId`, in Durable and Memory mode, so any object up to `Storage.MaxObjectBytes` is readable with one
+`GetObject` and the node's memory use does not grow with the object's size (a 3 GiB and a 6 GiB `GetObject` add
+a few MiB to the node's working set). The object's read lease (or read lock) is held while the body is being sent
+and released when the send ends, including when the client disconnects partway. Large-object downloads that use
+ranged or multipart transfer (`aws s3 cp`, the AWS SDKs, and `mc cp`) work byte for byte too.
 
 ### A note on ETags
 
 An object's S3 ETag is derived from its MD5: a plain MD5 hex for a single-`PutObject` object, and the
 `…-N` multipart form for a completed multipart object. PepperX also records each object's SHA-256 (its
 native content hash), surfaced over REST as the `md5` and `sha256` fields on object metadata. `GetObject`,
-`HeadObject`, and `ListObjects` all report the same MD5-based ETag for a given object.
+`HeadObject`, and `ListObjects` all report the same MD5-based ETag for a given object. An object written by a
+version of PepperX that did not record MD5 reports its SHA-256 as its ETag until its MD5 is known: the first
+`GetObject` of such an object records its MD5 in the background (never while answering), and later requests
+report the MD5.
 
 ### Conditional reads
 

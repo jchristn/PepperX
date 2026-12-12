@@ -15,7 +15,7 @@ namespace PepperX.Server.Api.S3
     /// ACLs and Object Ownership on a node (S3_IMPROVEMENTS_PLAN.md S16, D1): <c>GetBucketAcl</c>, <c>PutBucketAcl</c>,
     /// <c>GetObjectAcl</c>, <c>PutObjectAcl</c>, <c>GetBucketOwnershipControls</c>, <c>PutBucketOwnershipControls</c>,
     /// and the ACL headers of the writes that take them. Every bucket answers as an Amazon S3 bucket with Object
-    /// Ownership <c>BucketOwnerEnforced</c>; <see cref="S3AccessControl"/> decides. S3Server 8.1.2 has no ownership
+    /// Ownership <c>BucketOwnerEnforced</c>; <see cref="S3AccessControl"/> decides. S3Server 8.1.5 has no ownership
     /// controls callback, so <see cref="S3ProtocolHandler"/> answers all six operations before S3Server routes the
     /// request, as it does the lifecycle operations.
     /// </summary>

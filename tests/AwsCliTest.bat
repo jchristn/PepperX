@@ -331,6 +331,33 @@ call "%PXLIB%" :ok "put-object (checksum header) stored byte-identical" !errorle
 !AWSJ! s3api delete-objects --bucket %BUCKET% --delete "Objects=[{Key=modes-small.txt},{Key=modes.bin},{Key=modes-put.txt}]" >nul 2>&1
 call "%PXLIB%" :ok "DeleteObjects (upload modes)" !errorlevel!
 
+:: --- streaming GetObject (S02) ------------------------------------------------
+:: s3api get-object reads an object with one GET (s3 cp splits a large download into ranges), so this exercises the
+:: node streaming a whole object from storage. 64 MiB keeps the script quick; the Touchstone suites read 3 and 6 GiB
+:: objects in one request (S3Protocol.BaselineS02LargeGetObject, S02GetObject6GiB, T-EXT-90, T-EXT-91).
+fsutil file createnew stream.bin 67108867 >nul 2>&1
+!AWSJ! s3api put-object --bucket %BUCKET% --key stream.bin --body stream.bin >nul 2>&1
+call "%PXLIB%" :ok "put-object of 64 MiB (S02)" !errorlevel!
+del /q stream.out stream-range.out >nul 2>&1
+set "C=!AWST! s3api get-object --bucket %BUCKET% --key stream.bin stream.out --query "to_string(ContentLength)" 2>&1"
+call "%PXLIB%" :cap
+set "EXP=67108867"
+call "%PXLIB%" :eq "get-object of 64 MiB in one request (S02)"
+fc /b stream.bin stream.out >nul 2>&1
+call "%PXLIB%" :ok "get-object of 64 MiB returns the bytes stored (S02)" !errorlevel!
+set "C=!AWST! s3api get-object --bucket %BUCKET% --key stream.bin --range bytes=33554000-33554999 stream-range.out --query ContentRange 2>&1"
+call "%PXLIB%" :cap
+set "EXP=bytes 33554000-33554999/67108867"
+call "%PXLIB%" :eq "get-object --range inside a large object (S02)"
+set "RANGESIZE=0"
+for %%A in (stream-range.out) do set "RANGESIZE=%%~zA"
+set "C=echo !RANGESIZE!"
+call "%PXLIB%" :cap
+set "EXP=1000"
+call "%PXLIB%" :eq "get-object --range returns the range's 1000 bytes (S02)"
+!AWSJ! s3api delete-object --bucket %BUCKET% --key stream.bin >nul 2>&1
+call "%PXLIB%" :ok "DeleteObject (streaming GetObject)" !errorlevel!
+
 :: --- structured value -------------------------------------------------------
 > hash.json echo {"Type":"Hash","Value":{"a":"1","b":"2"}}
 !AWSJ! s3api put-object --bucket %BUCKET% --key user:1 --body hash.json --content-type application/vnd.pepperx.value+json >nul 2>&1

@@ -573,6 +573,77 @@ namespace Test.Shared.Suites
                     Check.True(LastLine(result.Output).EndsWith(" passed, 0 failed", StringComparison.Ordinal), "s3_conformance.mjs summary: " + result.Output);
                 }
             });
+
+            add("T-EXT-90", "AWSSDK.S3: at its defaults, a 2.25 GiB object (over the 2 GiB a buffered GetObject could hold) is stored from a stream and read back whole with one GetObject, and a range across the 2 GiB mark returns its bytes (S02)", Tools(), async c =>
+            {
+                await using (RestTestServer node = await LargeObjectNodeAsync(c))
+                {
+                    Amazon.S3.AmazonS3Config config = new Amazon.S3.AmazonS3Config
+                    {
+                        ServiceURL = node.S3ServiceUrl,
+                        ForcePathStyle = true,
+                        UseHttp = true,
+                        AuthenticationRegion = "us-west-1",
+                        MaxErrorRetry = 0,
+                        Timeout = TimeSpan.FromMinutes(10)
+                    };
+                    using (Amazon.S3.AmazonS3Client s3 = new Amazon.S3.AmazonS3Client(new Amazon.Runtime.BasicAWSCredentials(ExternalClientServer.AccessKey, ExternalClientServer.SecretKey), config))
+                    {
+                        string bucket = c.Unique("large");
+                        await s3.PutBucketAsync(bucket, c.Token);
+                        Amazon.S3.Model.PutObjectRequest put = new Amazon.S3.Model.PutObjectRequest { BucketName = bucket, Key = "big", InputStream = new GeneratedStream(LargeObjectBytes) };
+                        put.Headers.ContentLength = LargeObjectBytes;
+                        await s3.PutObjectAsync(put, c.Token);
+
+                        using (Amazon.S3.Model.GetObjectResponse get = await s3.GetObjectAsync(bucket, "big", c.Token))
+                        {
+                            Check.Equal(LargeObjectBytes, get.ContentLength, "GetObject ContentLength");
+                            Check.Equal(LargeObjectBytes, await S3StreamingGetCases.VerifyPatternAsync(get.ResponseStream, 0, LargeObjectBytes, c.Token), "GetObject returns every byte, in order");
+                        }
+
+                        long first = 2L * 1024 * 1024 * 1024 - 4096;
+                        long last = first + 8191;
+                        using (Amazon.S3.Model.GetObjectResponse range = await s3.GetObjectAsync(new Amazon.S3.Model.GetObjectRequest { BucketName = bucket, Key = "big", ByteRange = new Amazon.S3.Model.ByteRange(first, last) }, c.Token))
+                        {
+                            Check.Equal("bytes " + first + "-" + last + "/" + LargeObjectBytes, range.ContentRange, "ranged GetObject Content-Range");
+                            Check.Equal(8192L, await S3StreamingGetCases.VerifyPatternAsync(range.ResponseStream, first, 8192, c.Token), "ranged GetObject returns the range's bytes");
+                        }
+
+                        await s3.DeleteObjectAsync(bucket, "big", c.Token);
+                        await s3.DeleteBucketAsync(bucket, c.Token);
+                    }
+                }
+            });
+
+            add("T-EXT-91", "aws: s3api get-object downloads a 2.25 GiB object with one GetObject (s3 cp would split it into ranges), byte for byte (S02)", aws, async c =>
+            {
+                await using (RestTestServer node = await LargeObjectNodeAsync(c))
+                {
+                    int port = new Uri(node.S3ServiceUrl!).Port;
+                    string bucket = c.Unique("large");
+                    string source = Path.Combine(c.Work, "big.bin");
+                    using (FileStream file = new FileStream(source, FileMode.Create, FileAccess.Write, FileShare.None, 1024 * 1024))
+                    {
+                        await new GeneratedStream(LargeObjectBytes).CopyToAsync(file, 1024 * 1024, c.Token);
+                    }
+
+                    Ok(await AwsAtAsync(c, port, "when_required", "s3", "mb", "s3://" + bucket), "s3 mb");
+                    Ok(await AwsAtAsync(c, port, "when_required", "s3", "cp", "big.bin", "s3://" + bucket + "/big.bin", "--no-progress"), "s3 cp up (multipart)");
+                    File.Delete(source);
+
+                    ExternalRunResult get = await AwsAtAsync(c, port, "when_required", "s3api", "get-object", "--bucket", bucket, "--key", "big.bin", "big.out");
+                    Ok(get, "s3api get-object of 2.25 GiB");
+                    Same(LargeObjectBytes.ToString(System.Globalization.CultureInfo.InvariantCulture), Json(get.Output, "get-object").GetProperty("ContentLength").GetRawText(), "get-object ContentLength");
+                    string downloaded = Path.Combine(c.Work, "big.out");
+                    using (FileStream file = new FileStream(downloaded, FileMode.Open, FileAccess.Read, FileShare.Read, 1024 * 1024))
+                    {
+                        Check.Equal(LargeObjectBytes, await S3StreamingGetCases.VerifyPatternAsync(file, 0, LargeObjectBytes + 1, c.Token), "the downloaded file is the object, byte for byte");
+                    }
+                    File.Delete(downloaded);
+
+                    Ok(await AwsAtAsync(c, port, "when_required", "s3", "rb", "s3://" + bucket, "--force"), "s3 rb");
+                }
+            });
         }
 
         /// <summary>
@@ -612,6 +683,27 @@ namespace Test.Shared.Suites
             request.Environment["AWS_CONFIG_FILE"] = config;
             request.Environment["AWS_SHARED_CREDENTIALS_FILE"] = Path.Combine(c.Work, "aws-credentials-none");
             return await aws.RunAsync(request, c.Token).ConfigureAwait(false);
+        }
+
+        /// <summary>
+        /// S02: 2.25 GiB, over the 2 GiB a buffered <c>GetObject</c> could hold.
+        /// </summary>
+        private const long LargeObjectBytes = 2304L * 1024 * 1024;
+
+        /// <summary>
+        /// S02: a node of the case's target that takes a <see cref="LargeObjectBytes"/> object (in Memory mode, with room
+        /// for it in memory).
+        /// </summary>
+        private static Task<RestTestServer> LargeObjectNodeAsync(Ctx c)
+        {
+            return RestTestServer.StartAsync(c.Target, true, false, false, false, s =>
+            {
+                if (c.Target == TestTargetEnum.Memory)
+                {
+                    s.Storage.Memory.MaxMemoryBytes = 6L * 1024 * 1024 * 1024;
+                    s.Storage.Memory.MaxObjectBytes = 3L * 1024 * 1024 * 1024;
+                }
+            }, c.Token);
         }
 
         private static void AwsRefused(ExternalRunResult result, string code, string label)

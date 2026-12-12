@@ -152,7 +152,7 @@ namespace Test.Shared.Suites
                 using (HttpClient http = new HttpClient())
                 {
                     // aws s3 cp at its defaults: STREAMING-UNSIGNED-PAYLOAD-TRAILER with a CRC64NVME trailer, signed in the
-                    // Authorization header. S3Server 8.1.2 alone answered 403 SignatureDoesNotMatch.
+                    // Authorization header. S3Server 8.1.5 alone answered 403 SignatureDoesNotMatch.
                     using (HttpResponseMessage put = await SignedUnsignedTrailerAsync(http, port, "/" + bucket + "/cp.bin", "", framed, payload.Length, AccessKey, SecretKey, null, ct).ConfigureAwait(false))
                     {
                         string body = await put.Content.ReadAsStringAsync(ct).ConfigureAwait(false);

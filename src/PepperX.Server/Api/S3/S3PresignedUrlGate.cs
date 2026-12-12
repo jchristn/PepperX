@@ -86,7 +86,7 @@ namespace PepperX.Server.Api.S3
                     signed.RawPath = "/" + ctx.Request.Bucket + (path.StartsWith("/", StringComparison.Ordinal) ? path : "/" + path);
                 }
 
-                // SigV2 query signing: S3Server 8.1.2 verifies it, but signs response-* overrides URL-encoded, so a link
+                // SigV2 query signing: S3Server 8.1.5 verifies it, but signs response-* overrides URL-encoded, so a link
                 // with response-content-disposition (S08) was refused. Verified here with the decoded values instead.
                 SigV2PresignResult result = SigV2Presign.Verify(signed, _SecretFor, _Clock());
                 if (!result.IsValid)

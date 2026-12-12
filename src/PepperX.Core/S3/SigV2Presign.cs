@@ -12,7 +12,7 @@ namespace PepperX.Core.S3
     /// <c>Expires</c>, and <c>Signature</c>), what boto3 makes by default for a custom endpoint. The string to sign is
     /// the method, <c>Content-MD5</c>, <c>Content-Type</c>, <c>Expires</c>, the <c>x-amz-*</c> headers, and the
     /// canonicalized resource: the path as sent plus the sub-resources and <c>response-*</c> overrides in the query,
-    /// sorted, with their values decoded. S3Server 8.1.2 signs the <c>response-*</c> values still URL-encoded, so a
+    /// sorted, with their values decoded. S3Server 8.1.5 signs the <c>response-*</c> values still URL-encoded, so a
     /// presigned link with <c>response-content-disposition</c> failed with <c>403 SignatureDoesNotMatch</c>; the node
     /// therefore verifies these URLs itself. Stateless and thread-safe.
     /// </summary>
