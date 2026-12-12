@@ -6,6 +6,15 @@ All notable changes to PepperX are documented here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- S3: a node with `S3.AllowAnonymous` false verifies presigned URLs against its static credential pair, so URLs made
+  by `aws s3 presign` and the AWS SDKs work instead of getting `403`. Signature Version 4 presigned URLs follow
+  Warden's rules (valid from `X-Amz-Date`, less 15 minutes of clock skew, for `X-Amz-Expires` seconds, at most 7
+  days); an expired one gets `403 AccessDenied` ("Request has expired."), a tampered one or one signed with another
+  secret `403 SignatureDoesNotMatch`. Signature Version 2 query signing (`AWSAccessKeyId`, `Expires`, `Signature`)
+  is verified too. With `S3.AllowAnonymous` true (the default) nothing changes. See `docs/S3_API.md`.
+
 ### Fixed
 
 - Durable mode: a noncurrent structured version promoted to current (by deleting the current version) now releases

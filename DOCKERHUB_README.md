@@ -117,7 +117,7 @@ behind the load balancer to add capacity. The repository's Docker stack puts two
 
 S3 is open by default too: unsigned requests and requests signed with any key are accepted. Set
 `S3.AllowAnonymous` to false in the settings file to require AWS Signature Version 4 with the node's one static key
-pair. RESP behaves like Redis's `default` user with no password.
+pair, in the `Authorization` header or as a presigned URL. RESP behaves like Redis's `default` user with no password.
 
 Run a node on a private network behind your own application, which authenticates its users and decides what each
 may do. For a platform that clients connect to directly with their own credentials, use PepperX.Warden.

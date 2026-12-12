@@ -724,7 +724,8 @@ private network behind a service that does its own access control.
 - **S3 is open by default.** With `S3.AllowAnonymous` true (the default), unsigned requests and requests signed with
   any key are accepted and no signature is checked; the static keys exist only because most S3 clients refuse to send
   an unsigned request. Set `S3.AllowAnonymous` to false to require Signature Version 4 (or 2) with the node's one
-  static access key and secret: anything else gets `403`. Presigned URLs are refused in that mode.
+  static access key and secret: anything else gets `403`. Presigned URLs signed with that pair work in that mode;
+  expired or tampered ones get `403`.
 - **RESP has no password.** It behaves like Redis's `default` user with `nopass`: `AUTH default <anything>` succeeds,
   `AUTH <password>` alone gets Redis's "no password configured" error, and any other user gets `WRONGPASS`.
 - **TLS** is available on the REST and S3 listeners (`Ssl`); the WebSocket, MCP and RESP listeners are plain text.

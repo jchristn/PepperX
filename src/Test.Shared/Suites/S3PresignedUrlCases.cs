@@ -81,6 +81,17 @@ namespace Test.Shared.Suites
                     await ExpectErrorAsync(http, HttpMethod.Get, get + "&versionId=null", 403, "SignatureDoesNotMatch", null, "an added parameter", ct);
                     await ExpectErrorAsync(http, HttpMethod.Get, get.Replace("X-Amz-Algorithm=AWS4-HMAC-SHA256", "X-Amz-Algorithm=AWS4-HMAC-SHA1", StringComparison.Ordinal), 400, "AuthorizationQueryParametersError", null, "another algorithm", ct);
 
+                    using (HttpRequestMessage both = new HttpRequestMessage(HttpMethod.Get, get))
+                    {
+                        both.Headers.TryAddWithoutValidation("Authorization", "AWS4-HMAC-SHA256 Credential=" + AccessKey + "/20260101/us-west-1/s3/aws4_request, SignedHeaders=host, Signature=00");
+                        using (HttpResponseMessage response = await http.SendAsync(both, ct))
+                        {
+                            string text = await response.Content.ReadAsStringAsync(ct);
+                            Check.Equal(400, (int)response.StatusCode, "an Authorization header and presign parameters together: " + text);
+                            Check.True(text.Contains("<Code>InvalidRequest</Code>", StringComparison.Ordinal), "InvalidRequest: " + text);
+                        }
+                    }
+
                     using (AmazonS3Client wrongSecret = Client(url, AccessKey, "not-the-secret"))
                     {
                         string forged = await wrongSecret.GetPreSignedURLAsync(new GetPreSignedUrlRequest { BucketName = bucket, Key = "hello.txt", Verb = HttpVerb.GET, Expires = DateTime.UtcNow.AddMinutes(5), Protocol = Protocol.HTTP });

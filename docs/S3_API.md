@@ -107,10 +107,6 @@ What `false` does not do:
   the node.
 - **It applies to S3 only.** REST, RESP, WebSockets, and MCP stay unauthenticated, so the same data is reachable
   there unless the network keeps clients away from those ports.
-- **Presigned URLs are refused.** The node verifies signatures carried in the `Authorization` header (Signature
-  Version 4, including the streaming upload form the SDKs use, and Version 2). It cannot verify a Signature
-  Version 4 presigned URL (`X-Amz-Signature` in the query string, what `aws s3 presign` makes), so it answers one
-  `403 AccessDenied` rather than accept it unverified. Through Warden, presigned URLs work.
 - **Leave it `true` on a node behind Warden.** Warden checks its clients' signatures with their own credentials
   and forwards the request unchanged, so the node would see signatures made with secrets it does not have.
 
@@ -118,6 +114,33 @@ A Signature Version 4 request whose payload is signed (rather than streamed or `
 memory whole before the node checks its signature, so a very large single `PutObject` signed that way needs that
 much memory. The SDKs send large uploads in the streaming form (`STREAMING-AWS4-HMAC-SHA256-PAYLOAD`), which is
 not held in memory: its seed signature in the `Authorization` header is checked, its per-chunk signatures are not.
+
+### Presigned URLs
+
+With `S3.AllowAnonymous` false, a node verifies presigned URLs against its static credential pair, so a URL made
+by `aws s3 presign`, an AWS SDK (`GetPreSignedURL`, boto3 `generate_presigned_url`), or any other S3 signer works
+for the operation, bucket, and key it was signed for, `GET`, `HEAD`, `PUT`, and the rest alike. With `true` (the
+default) a presigned URL is accepted like any other request, without being checked.
+
+- **Signature Version 4** (`X-Amz-Algorithm`, `X-Amz-Credential`, `X-Amz-Date`, `X-Amz-Expires`,
+  `X-Amz-SignedHeaders`, `X-Amz-Signature` in the query) follows the rules Warden applies: the URL is valid from
+  its `X-Amz-Date`, less 15 minutes of clock skew, until `X-Amz-Expires` seconds later, and `X-Amz-Expires` may be
+  at most 604800 (7 days). The credential scope must end in `s3/aws4_request` on the signing date; its region is
+  not restricted (it is covered by the signature), as for a signed header.
+- **Signature Version 2** query signing (`AWSAccessKeyId`, `Expires`, `Signature`) is verified too, since a node
+  accepts Signature Version 2 in the `Authorization` header (Warden refuses both forms). `Expires` is a Unix time;
+  a URL past it gets `403 AccessDenied`, with no clock skew allowed.
+- The payload of a presigned `PUT` is not signed (`UNSIGNED-PAYLOAD`), as with Amazon S3.
+
+| Presigned URL | Code | HTTP |
+|---|---|---|
+| Expired (`Request has expired.`), or signed more than 15 minutes in the future (`Request is not valid yet.`) | `AccessDenied` | 403 |
+| An access key other than `S3.StaticAccessKey` | `AccessDenied` | 403 |
+| Signed with another secret, or changed after signing (another method, key, signature, or an added query parameter) | `SignatureDoesNotMatch` | 403 |
+| Malformed presign parameters, an algorithm other than `AWS4-HMAC-SHA256`, another service, a scope date that is not the signing date, or `X-Amz-Expires` over 604800 | `AuthorizationQueryParametersError` | 400 |
+| An `Authorization` header and presign parameters together | `InvalidRequest` | 400 |
+
+A refused presigned request runs nothing: a refused presigned `PUT` stores nothing.
 
 ---
 
