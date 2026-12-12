@@ -77,6 +77,81 @@ namespace Test.Shared.ExternalClients
         }
 
         /// <summary>
+        /// A Python with boto3 installed (the <c>BOTO3_VERSION</c> of <c>tests/clients.env</c>), for
+        /// <c>tests/boto3/s3_conformance.py</c> (S3_IMPROVEMENTS_PLAN.md S01.3).
+        /// </summary>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>A local tool for the environment's Python.</returns>
+        public static async Task<ExternalTool> Boto3Async(CancellationToken token)
+        {
+            ExternalTool python = ExternalToolResolver.Resolve(ExternalToolEnum.Python);
+            if (!python.IsAvailable) throw new InvalidOperationException(python.SkipReason);
+            string version = ClientPins.Get("BOTO3_VERSION") ?? throw new InvalidOperationException("BOTO3_VERSION missing from tests/clients.env");
+            string dir = Path.Combine(CacheRoot, "boto3-" + version);
+            string venvPython = RuntimeInformation.IsOSPlatform(OSPlatform.Windows) ? Path.Combine(dir, "Scripts", "python.exe") : Path.Combine(dir, "bin", "python");
+            ExternalTool tool = new ExternalTool(ExternalToolEnum.Python, ExternalToolModeEnum.Local, venvPython, null, null, null);
+
+            await _Gate.WaitAsync(token).ConfigureAwait(false);
+            try
+            {
+                if (File.Exists(venvPython))
+                {
+                    ExternalRunResult probe = await tool.RunAsync(new ExternalRunRequest("-c", "import boto3; print(boto3.__version__)"), token).ConfigureAwait(false);
+                    if (probe.ExitCode == 0 && probe.Output.Trim() == version) return tool;
+                    Directory.Delete(dir, true);
+                }
+
+                Directory.CreateDirectory(CacheRoot);
+                ExternalRunResult venv = await python.RunAsync(new ExternalRunRequest("-m", "venv", dir) { Timeout = TimeSpan.FromMinutes(3) }, token).ConfigureAwait(false);
+                if (venv.ExitCode != 0) throw new InvalidOperationException("boto3: could not create a virtual environment: " + venv.Describe());
+                ExternalRunRequest install = new ExternalRunRequest("-m", "pip", "install", "--quiet", "--disable-pip-version-check", "boto3==" + version) { Timeout = TimeSpan.FromMinutes(5) };
+                ExternalRunResult pip = await tool.RunAsync(install, token).ConfigureAwait(false);
+                if (pip.ExitCode != 0) throw new InvalidOperationException("boto3: pip install boto3==" + version + " failed: " + pip.Describe());
+                return tool;
+            }
+            finally
+            {
+                _Gate.Release();
+            }
+        }
+
+        /// <summary>
+        /// A directory holding <c>s3_conformance.mjs</c> with the AWS SDK for JavaScript v3 installed beside it, from
+        /// <c>tests/aws-sdk-js/package-lock.json</c> (S3_IMPROVEMENTS_PLAN.md S01.3).
+        /// </summary>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>Directory.</returns>
+        public static async Task<string> AwsSdkJsAsync(CancellationToken token)
+        {
+            string source = ClientPins.RepositoryPath("tests", "aws-sdk-js") ?? throw new InvalidOperationException("tests/aws-sdk-js not found");
+            string lockFile = Path.Combine(source, "package-lock.json");
+            string hash = Convert.ToHexString(SHA256.HashData(File.ReadAllBytes(lockFile))).Substring(0, 12).ToLowerInvariant();
+            string dir = Path.Combine(CacheRoot, "aws-sdk-js-" + hash);
+
+            await _Gate.WaitAsync(token).ConfigureAwait(false);
+            try
+            {
+                Directory.CreateDirectory(dir);
+                File.Copy(Path.Combine(source, "package.json"), Path.Combine(dir, "package.json"), true);
+                File.Copy(lockFile, Path.Combine(dir, "package-lock.json"), true);
+                File.Copy(Path.Combine(source, "s3_conformance.mjs"), Path.Combine(dir, "s3_conformance.mjs"), true);
+                if (!Directory.Exists(Path.Combine(dir, "node_modules", "@aws-sdk", "client-s3")))
+                {
+                    ExternalTool npm = ExternalToolResolver.Resolve(ExternalToolEnum.Npm);
+                    if (!npm.IsAvailable) throw new InvalidOperationException(npm.SkipReason);
+                    ExternalRunRequest ci = new ExternalRunRequest("ci", "--no-audit", "--no-fund", "--loglevel=error") { WorkDirectory = dir, Timeout = TimeSpan.FromMinutes(5) };
+                    ExternalRunResult result = await npm.RunAsync(ci, token).ConfigureAwait(false);
+                    if (result.ExitCode != 0) throw new InvalidOperationException("aws-sdk-js: npm ci failed: " + result.Describe());
+                }
+                return dir;
+            }
+            finally
+            {
+                _Gate.Release();
+            }
+        }
+
+        /// <summary>
         /// A directory holding <c>interop.mjs</c> with ioredis installed beside it.
         /// </summary>
         /// <param name="token">Cancellation token.</param>
