@@ -156,27 +156,31 @@ confirmation in this table's last column.
 
 | ID | Decision | Why | Confirmed |
 |---|---|---|---|
-| D1 | A PepperX bucket presents itself as an Amazon S3 bucket that has **never had versioning** and uses **Object Ownership `BucketOwnerEnforced`** (ACLs disabled). Probes get the answers such a bucket gets: `GetBucketVersioning` returns an empty configuration, `ListObjectVersions` lists each current object as version `null`, ACL reads return the owner with `FULL_CONTROL`, and ACL writes other than the defaults fail with `400 AccessControlListNotSupported`. | These are true statements about PepperX, in a form every S3 tool already understands. Amazon S3 itself answers this way for new buckets since 2023, so tools handle it. It is not faking a feature (`docs/S3_API.md`: "an ACL that cannot be enforced is worse than an absent one"); it is reporting that the feature is off. | |
-| D2 | New per-object fields (user metadata, content headers, checksum, part layout) are **dedicated fields** in the model, the database, the extent header, and backups, not entries in the freeform metadata object. | The metadata object belongs to the user over REST; S3 user metadata has its own rules (2 KB limit, lowercase keys, `x-amz-meta-` names). Mixing them would make one silently overwrite the other. | |
-| D3 | **Refuse, never ignore**, a request header that asks for a guarantee PepperX does not give (encryption, object lock, a non-default ACL, a non-standard storage class, website redirect). Harmless headers (`x-amz-request-payer`, `x-amz-sdk-*`, `x-amz-user-agent`) stay ignored. | A silent ignore of SSE-C or object lock tells the client its data is protected when it is not. | |
-| D4 | SigV4 verification (header, presigned, chunk, trailer), the chunk decoder, checksum algorithms, and `S3Operations` live in **`PepperX.Core.S3`**, shared by the node and Warden. | The node and Warden must agree byte for byte; `S3Operations` already set the precedent. `src/PepperX.Warden.Core/S3/SigV4*.cs` moves, with no behavior change (S00). | |
-| D5 | **One namespace.** Every per-object field S3 gains is readable and writable over REST, WebSockets, and MCP too (S07), and conditional writes work over REST too (S13). | An object written over S3 is the same object over REST. A field only S3 can see would break that. | |
-| D6 | When an S3 upload carries no checksum, the node computes and stores **CRC64NVME**, as Amazon S3 has done since December 2024. `S3.DefaultChecksumAlgorithm` (`Crc64Nvme` or `None`) turns it off. | Current SDKs validate a returned checksum when present. A default full-object checksum also gives REST and backups a cheap integrity value for every S3 object. Cost is measured in S27. | |
-| D7 | SigV2 keeps its current split (a node accepts it, Warden refuses it). This plan documents it and does not change it. | Removing SigV2 from the node would break old clients for no consumer benefit on an unauthenticated node. | |
+| D1 | A PepperX bucket presents itself as an Amazon S3 bucket that has **never had versioning** and uses **Object Ownership `BucketOwnerEnforced`** (ACLs disabled). Probes get the answers such a bucket gets: `GetBucketVersioning` returns an empty configuration, `ListObjectVersions` lists each current object as version `null`, ACL reads return the owner with `FULL_CONTROL`, and ACL writes other than the defaults fail with `400 AccessControlListNotSupported`. | These are true statements about PepperX, in a form every S3 tool already understands. Amazon S3 itself answers this way for new buckets since 2023, so tools handle it. It is not faking a feature (`docs/S3_API.md`: "an ACL that cannot be enforced is worse than an absent one"); it is reporting that the feature is off. || Maintainer, 2026-12-12 (ACL and ownership half; the versioning half is superseded by `S3_VERSIONING_PLAN.md`, which implements real versioning) |
+| D2 | New per-object fields (user metadata, content headers, checksum, part layout) are **dedicated fields** in the model, the database, the extent header, and backups, not entries in the freeform metadata object. | The metadata object belongs to the user over REST; S3 user metadata has its own rules (2 KB limit, lowercase keys, `x-amz-meta-` names). Mixing them would make one silently overwrite the other. || Maintainer, 2026-12-12 |
+| D3 | **Refuse, never ignore**, a request header that asks for a guarantee PepperX does not give (encryption, object lock, a non-default ACL, a non-standard storage class, website redirect). Harmless headers (`x-amz-request-payer`, `x-amz-sdk-*`, `x-amz-user-agent`) stay ignored. | A silent ignore of SSE-C or object lock tells the client its data is protected when it is not. || Maintainer, 2026-12-12 |
+| D4 | SigV4 verification (header, presigned, chunk, trailer), the chunk decoder, checksum algorithms, and `S3Operations` live in **`PepperX.Core.S3`**, shared by the node and Warden. | The node and Warden must agree byte for byte; `S3Operations` already set the precedent. `src/PepperX.Warden.Core/S3/SigV4*.cs` moves, with no behavior change (S00). || Maintainer, 2026-12-12 |
+| D5 | **One namespace.** Every per-object field S3 gains is readable and writable over REST, WebSockets, and MCP too (S07), and conditional writes work over REST too (S13). | An object written over S3 is the same object over REST. A field only S3 can see would break that. || Maintainer, 2026-12-12 |
+| D6 | When an S3 upload carries no checksum, the node computes and stores **CRC64NVME**, as Amazon S3 has done since December 2024. `S3.DefaultChecksumAlgorithm` (`Crc64Nvme` or `None`) turns it off. | Current SDKs validate a returned checksum when present. A default full-object checksum also gives REST and backups a cheap integrity value for every S3 object. Cost is measured in S27. || Maintainer, 2026-12-12 |
+| D7 | SigV2 keeps its current split (a node accepts it, Warden refuses it). This plan documents it and does not change it. | Removing SigV2 from the node would break old clients for no consumer benefit on an unauthenticated node. || Maintainer, 2026-12-12 |
 | D8 | S3Server library changes (L1 to L4) are made, tested, and released from `~/Code/S3Server` first, then the PepperX package reference is bumped, the same gate pattern as Switchboard in `WARDEN_PLAN.md` W0. | PepperX does not patch around the library. | |
-| D9 | Structured values (hash, list, and the other non-string types) do **not** take S3 user metadata, content headers, or checksums; a structured `PutObject` that carries them fails with `400 InvalidArgument` naming the header. Pending Q2. | Their bytes over S3 are a rendered envelope, not stored bytes, so a stored checksum or `Content-Encoding` would describe something that does not exist. | |
+| D9 | Structured values (hash, list, and the other non-string types) do **not** take S3 user metadata, content headers, or checksums; a structured `PutObject` that carries them fails with `400 InvalidArgument` naming the header. Pending Q2. | Their bytes over S3 are a rendered envelope, not stored bytes, so a stored checksum or `Content-Encoding` would describe something that does not exist. || Maintainer, 2026-12-12 (Q2: refuse) |
 
 ## Open questions
 
-- **Q1 [HUMAN]. Branch.** Recommended: `feature/s3` branched from `feature/warden`, because S21 and S22 change Warden,
-  which is not on `main` yet. Alternative: wait for Warden to merge and branch from `main`.
+- **Q1. Branch.** Resolved 2026-12-12: `feature/s3` from `main`, which now includes Warden.
+  ~~**Q1 [HUMAN]. Branch.** Recommended: `feature/s3` branched from `feature/warden`, because S21 and S22 change Warden,
+  which is not on `main` yet. Alternative: wait for Warden to merge and branch from `main`.~~
 - **Q2 [HUMAN]. Structured values and the new fields.** D9 refuses them. The alternative is to store user metadata and
   content headers on structured values too (they would apply to the envelope) and skip only checksums.
+  Resolved 2026-12-12: refuse (D9).
 - **Q3 [HUMAN]. `x-amz-server-side-encryption: AES256`.** Recommended: refused by default with `501 NotImplemented`;
   a setting `S3.AttestEncryptionAtRest` (default `false`) lets an operator who encrypts the volume accept `AES256` and
   echo it back. SSE-C and `aws:kms` are always refused. Alternative: always refuse.
+  Resolved 2026-12-12: refused by default, `S3.AttestEncryptionAtRest` opt-in, as recommended.
 - **Q4 [HUMAN]. Presigned POST in this plan.** S20 is the largest item and the only one that needs a new request type in
   S3Server (L3) and a trusted-header contract between Warden and the node. Recommended: keep it in, last.
+  Resolved 2026-12-12: in scope, last.
 - **Q5 [HUMAN]. Chunk-signature verification in Warden.** Verifying while forwarding needs a request-body pass-through
   hook in Switchboard; `~/Code/Switchboard/docs/EMBEDDING.md` must be checked for one. If there is none, either add a
   Switchboard item or verify only at the node behind Warden (which then needs the credential secret, which it does not
@@ -184,6 +188,7 @@ confirmation in this table's last column.
 - **Q6 [HUMAN]. Bucket owner identity under Warden.** A node reports owner `pepperx`. Recommended: Warden rewrites
   `Owner/ID` to the tenant GUID and `DisplayName` to the tenant name in every response that carries an owner, and
   checks `x-amz-expected-bucket-owner` against the tenant GUID.
+  Resolved 2026-12-12: as recommended.
 - **Q7 [HUMAN]. CRC32C and CRC64NVME implementation.** `System.IO.Hashing` has CRC32 (IEEE) but not CRC32C or
   CRC64NVME. Recommended: implement both in `PepperX.Core.S3` with the AWS SDK test vectors, rather than add a
   dependency.
@@ -193,6 +198,7 @@ confirmation in this table's last column.
 `WARDEN_PLAN.md` [Conventions for every item](WARDEN_PLAN.md#conventions-for-every-item) apply in full (code style,
 persistence, telemetry, tests, documentation, no em-dashes, `127.0.0.1`, 0 warnings). In addition:
 
+  Resolved 2026-12-12: implement in-house, as recommended.
 - **Amazon S3 is the specification.** Every status code, error code, header, and XML element matches the Amazon S3 API
   Reference. When the item cannot match it, the difference is written into `docs/S3_API.md` in the same commit.
 - **One allowlist.** Any operation added or changed goes through `PepperX.Core.S3.S3Operations`, so the node and
