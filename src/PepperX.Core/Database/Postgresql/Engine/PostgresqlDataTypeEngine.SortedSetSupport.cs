@@ -106,6 +106,7 @@ namespace PepperX.Core.Database.Postgresql
         private static async Task<List<SortedSetEntry>> ZPopAsync(PostgresqlEngineSession s, DataTypeContainer container, Extent extent, long count, SortedSetEndEnum end, CancellationToken token)
         {
             bool highest = end == SortedSetEndEnum.Max;
+            if (s.PendingCount(extent) > 0) await s.PrepareChangeAsync(container, extent, token).ConfigureAwait(false);
             List<SortedSetEntry> popped = await s.Pg.SortedSets.PopAsync(s.Connection, s.Transaction, extent.Id, count, highest, token).ConfigureAwait(false);
             if (popped.Count == 0) return popped;
             long bytes = 0;
@@ -127,6 +128,7 @@ namespace PepperX.Core.Database.Postgresql
         private static async Task ZAddEntriesAsync(PostgresqlEngineSession s, DataTypeContainer container, string key, Extent? destination, List<SortedSetEntry> entries, CancellationToken token)
         {
             Extent target = destination ?? await s.CreateAsync(container, key, ValueTypeEnum.SortedSet, null, true, token).ConfigureAwait(false);
+            if (entries.Count > 0) await s.PrepareChangeAsync(container, target, token).ConfigureAwait(false);
             long added = 0;
             long bytes = 0;
             foreach (SortedSetEntry e in entries)

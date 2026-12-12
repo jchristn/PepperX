@@ -36,6 +36,7 @@ namespace PepperX.Core.Database.Postgresql
         {
             int n = run.Count;
             if (n == 0) return;
+            await s.PrepareChangeAsync(container, extent, token).ConfigureAwait(false);
             long gap = Pg.Lists.PositionGap;
             long span = gap * n;
 

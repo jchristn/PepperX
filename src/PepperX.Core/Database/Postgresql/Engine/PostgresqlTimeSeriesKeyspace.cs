@@ -64,7 +64,7 @@ namespace PepperX.Core.Database.Postgresql.Engine
                     TimeSeriesMeta meta = await PostgresqlTimeSeriesMethods.ReadMetaAsync(_Session.Connection, _Session.Transaction, extent.Id, _Container.Id, key, _Session.Now, token).ConfigureAwait(false);
                     h.Status = TimeSeriesKeyStatusEnum.Series;
                     h.Meta = meta;
-                    h.Store = new PostgresqlTimeSeriesStore(_Session, extent.Id);
+                    h.Store = new PostgresqlTimeSeriesStore(_Session, _Container, extent);
                     h.EngineState = new SeriesState(extent, extent.MemberCount, extent.MemberBytes);
                 }
                 else
@@ -91,7 +91,7 @@ namespace PepperX.Core.Database.Postgresql.Engine
                 Key = key,
                 Status = TimeSeriesKeyStatusEnum.Series,
                 Meta = meta,
-                Store = new PostgresqlTimeSeriesStore(_Session, extent.Id),
+                Store = new PostgresqlTimeSeriesStore(_Session, _Container, extent),
                 EngineState = state
             };
             _Handles[key] = h;
@@ -171,6 +171,7 @@ namespace PepperX.Core.Database.Postgresql.Engine
                 SeriesState? state = pair.Value.EngineState as SeriesState;
                 if (state == null || !state.Dirty || pair.Value.Meta == null) continue;
                 TimeSeriesMeta meta = pair.Value.Meta;
+                await _Session.PrepareChangeAsync(_Container, state.Extent, token).ConfigureAwait(false);
                 await PostgresqlTimeSeriesMethods.WriteMetaAsync(_Session.Connection, _Session.Transaction, state.Extent.Id, _Container.Id, meta, state.Labels, token).ConfigureAwait(false);
                 long bytes = PostgresqlTimeSeriesMethods.AccountedBytes(meta);
                 _Session.Changed(_Container, state.Extent, meta.TotalSamples - state.InitialCount, bytes - state.InitialBytes, state.EventName);

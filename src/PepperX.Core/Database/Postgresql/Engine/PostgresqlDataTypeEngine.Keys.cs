@@ -507,6 +507,8 @@ namespace PepperX.Core.Database.Postgresql
                 await s.DeleteAsync(to, destination, false, token).ConfigureAwait(false);
             }
             s.QueueEvent(ObjectEventTypeEnum.Deleted, from, source, fromCommand);
+            // A versioned source key keeps the value it held as a noncurrent version (D10); the row itself moves.
+            if (fromVersioned) await s.KeepLeavingVersionAsync(from, source, token).ConfigureAwait(false);
 
             await using (NpgsqlCommand cmd = s.Command(EngineQueries.MoveRow))
             {
@@ -559,6 +561,7 @@ namespace PepperX.Core.Database.Postgresql
             }
             source.ContainerId = to.Id;
             source.Key = destinationKey;
+            s.NoteNewVersion(source);
             s.Changed(to, source, 0, 0, toCommand);
         }
 
@@ -601,7 +604,7 @@ namespace PepperX.Core.Database.Postgresql
 
         /// <summary>
         /// Flush a versioned container (D2): every current key is deleted without a version ID, in batches of keys, so
-        /// each string becomes a noncurrent version, each structured value is tombstoned (D1), and each key gets a
+        /// each value, string or structured, becomes a noncurrent version (D10), and each key gets a
         /// delete marker. Expired keys publish <c>Expired</c>; the rest publish <c>Deleted</c>.
         /// </summary>
         private async Task FlushVersionedAsync(PostgresqlEngineSession s, DataTypeContainer container, CancellationToken token)

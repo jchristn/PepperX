@@ -58,6 +58,7 @@ namespace PepperX.Core.Database.Postgresql
                         if ((request.OnlyIfLess && score >= current.Value) || (request.OnlyIfGreater && score <= current.Value)) continue;
                         if (score != current.Value)
                         {
+                            await s.PrepareChangeAsync(container, extent, token).ConfigureAwait(false);
                             await rows.UpsertAsync(s.Connection, s.Transaction, extent.Id, entry.Member, score, token).ConfigureAwait(false);
                             updated++;
                         }
@@ -66,6 +67,7 @@ namespace PepperX.Core.Database.Postgresql
                     else
                     {
                         if (request.OnlyIfExists) continue;
+                        await s.PrepareChangeAsync(container, extent, token).ConfigureAwait(false);
                         await rows.UpsertAsync(s.Connection, s.Transaction, extent.Id, entry.Member, score, token).ConfigureAwait(false);
                         added++;
                         bytes += PostgresqlMemberBytes.SortedSetMember(entry.Member);
@@ -92,6 +94,12 @@ namespace PepperX.Core.Database.Postgresql
                 long bytes = 0;
                 foreach (byte[] member in request.Members)
                 {
+                    // ZREM of a member the set does not hold changes nothing and keeps no version (D10).
+                    if (await s.WouldCopyAsync(container, extent, token).ConfigureAwait(false))
+                    {
+                        if (!(await s.Pg.SortedSets.GetScoreAsync(s.Connection, s.Transaction, extent.Id, member, token).ConfigureAwait(false)).HasValue) continue;
+                        await s.PrepareChangeAsync(container, extent, token).ConfigureAwait(false);
+                    }
                     double? prior = await s.Pg.SortedSets.RemoveAsync(s.Connection, s.Transaction, extent.Id, member, token).ConfigureAwait(false);
                     if (!prior.HasValue) continue;
                     removed++;
@@ -232,6 +240,7 @@ namespace PepperX.Core.Database.Postgresql
                         command = "zremrangebyscore";
                         if (!ScoreBound.IsEmptyRange(query.MinScore, query.MaxScore))
                         {
+                            await s.PrepareChangeAsync(container, extent, token).ConfigureAwait(false);
                             removed = await rows.RemoveByScoreAsync(s.Connection, s.Transaction, extent.Id, query.MinScore, query.MaxScore, token).ConfigureAwait(false);
                         }
                         break;
@@ -241,6 +250,7 @@ namespace PepperX.Core.Database.Postgresql
                         LexBound max = query.MaxLex ?? throw new ArgumentException("The upper lex bound is required.", nameof(request));
                         if (!LexBound.IsEmptyRange(min, max))
                         {
+                            await s.PrepareChangeAsync(container, extent, token).ConfigureAwait(false);
                             removed = await rows.RemoveByLexAsync(s.Connection, s.Transaction, extent.Id, min, max, token).ConfigureAwait(false);
                         }
                         break;
@@ -250,6 +260,7 @@ namespace PepperX.Core.Database.Postgresql
                         long stop;
                         if (ZNormalizeRanks(query.Start, query.Stop, s.PendingCount(extent), out start, out stop))
                         {
+                            await s.PrepareChangeAsync(container, extent, token).ConfigureAwait(false);
                             removed = await rows.RemoveByRankAsync(s.Connection, s.Transaction, extent.Id, start, stop - start + 1, token).ConfigureAwait(false);
                         }
                         break;
@@ -458,6 +469,7 @@ namespace PepperX.Core.Database.Postgresql
                 // Moving a sorted set onto itself moves nothing, and Redis replies nil as for an empty selection.
                 if (selected.Count == 0 || sameKey) return result;
 
+                await s.PrepareChangeAsync(container, source, token).ConfigureAwait(false);
                 long bytes = 0;
                 foreach (SortedSetEntry e in selected)
                 {
@@ -501,6 +513,7 @@ namespace PepperX.Core.Database.Postgresql
                 // Moving a sorted set onto itself moves nothing, and Redis replies nil as for an empty selection.
                 if (selected.Count == 0 || sameKey) return result;
 
+                await s.PrepareChangeAsync(container, source, token).ConfigureAwait(false);
                 long bytes = 0;
                 foreach (SortedSetEntry e in selected)
                 {

@@ -267,6 +267,7 @@ namespace PepperX.Core.Database.Postgresql
                 long nodes = change.Root.NodeCount();
                 if (row != null)
                 {
+                    await s.PrepareChangeAsync(context.Container, row, token).ConfigureAwait(false);
                     await Pg.Json.WriteAsync(s.Connection, s.Transaction, row.Id, document, token).ConfigureAwait(false);
                     s.Changed(context.Container, row, nodes - row.MemberCount, length - row.MemberBytes, change.Event);
                     continue;
@@ -292,6 +293,7 @@ namespace PepperX.Core.Database.Postgresql
                 long length;
                 byte[] document = JsonDocumentCodec.EncodeStored(pair.Value, out length);
                 if (document.AsSpan().SequenceEqual(original)) continue;
+                await s.PrepareChangeAsync(context.Container, row, token).ConfigureAwait(false);
                 await Pg.Json.WriteAsync(s.Connection, s.Transaction, row.Id, document, token).ConfigureAwait(false);
                 s.Changed(context.Container, row, pair.Value.NodeCount() - row.MemberCount, length - row.MemberBytes, null);
             }

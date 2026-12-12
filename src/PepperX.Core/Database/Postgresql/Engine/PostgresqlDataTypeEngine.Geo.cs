@@ -55,12 +55,14 @@ namespace PepperX.Core.Database.Postgresql
                     if (current.HasValue)
                     {
                         if (request.OnlyIfNew || current.Value == score) continue;
+                        await s.PrepareChangeAsync(container, extent, token).ConfigureAwait(false);
                         await rows.UpsertAsync(s.Connection, s.Transaction, extent.Id, point.Member, score, token).ConfigureAwait(false);
                         updated++;
                     }
                     else
                     {
                         if (request.OnlyIfExists) continue;
+                        await s.PrepareChangeAsync(container, extent, token).ConfigureAwait(false);
                         await rows.UpsertAsync(s.Connection, s.Transaction, extent.Id, point.Member, score, token).ConfigureAwait(false);
                         added++;
                         bytes += PostgresqlMemberBytes.SortedSetMember(point.Member);

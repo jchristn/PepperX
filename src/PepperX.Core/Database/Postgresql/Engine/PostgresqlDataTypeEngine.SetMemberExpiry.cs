@@ -53,6 +53,7 @@ namespace PepperX.Core.Database.Postgresql
                 if (setsExpire && target <= s.NowMs)
                 {
                     if (extent == null || rows.Count == 0) return result;
+                    await s.PrepareChangeAsync(context.Container, extent, token).ConfigureAwait(false);
                     MemberCountResult removed = await Pg.Sets.RemoveManyAsync(s.Connection, s.Transaction, extent.Id, new List<byte[]>(rows.Keys), token).ConfigureAwait(false);
                     if (removed.Count == 0) return result;
                     s.Changed(context.Container, extent, -removed.Count, -removed.Bytes, "srem");
@@ -88,9 +89,12 @@ namespace PepperX.Core.Database.Postgresql
 
                 if (absent.Count == 0 && retime.Count == 0) return result;
                 result.Value = true;
+                // Adding a member changes the content (D10); only re-timing members changes the version in place.
+                if (absent.Count > 0) await s.PrepareChangeAsync(context.Container, extent, token).ConfigureAwait(false);
                 MemberCountResult added = await Pg.Sets.AddManyWithExpiryAsync(s.Connection, s.Transaction, extent.Id, absent, expires, token).ConfigureAwait(false);
                 await Pg.Sets.SetExpiryManyAsync(s.Connection, s.Transaction, extent.Id, retime, expires, token).ConfigureAwait(false);
-                s.Changed(context.Container, extent, added.Count, added.Bytes, setsExpire ? "sexpire" : "sadd");
+                if (absent.Count > 0) s.Changed(context.Container, extent, added.Count, added.Bytes, setsExpire ? "sexpire" : "sadd");
+                else s.ChangedInPlace(context.Container, extent, added.Count, added.Bytes, setsExpire ? "sexpire" : "sadd");
                 return result;
             }, token);
         }
@@ -149,13 +153,14 @@ namespace PepperX.Core.Database.Postgresql
                 if (chosen.Count == 0) return result;
                 if (deleting)
                 {
+                    await s.PrepareChangeAsync(context.Container, extent, token).ConfigureAwait(false);
                     MemberCountResult removed = await Pg.Sets.RemoveManyAsync(s.Connection, s.Transaction, extent.Id, chosen, token).ConfigureAwait(false);
                     s.Changed(context.Container, extent, -removed.Count, -removed.Bytes, "srem");
                 }
                 else
                 {
                     await Pg.Sets.SetExpiryManyAsync(s.Connection, s.Transaction, extent.Id, chosen, SetFromUnixMs(target), token).ConfigureAwait(false);
-                    s.Changed(context.Container, extent, 0, 0, "sexpire");
+                    s.ChangedInPlace(context.Container, extent, 0, 0, "sexpire");
                 }
                 return result;
             }, token);
@@ -192,7 +197,7 @@ namespace PepperX.Core.Database.Postgresql
 
                 if (persist.Count == 0) return result;
                 await Pg.Sets.SetExpiryManyAsync(s.Connection, s.Transaction, extent.Id, persist, null, token).ConfigureAwait(false);
-                s.Changed(context.Container, extent, 0, 0, "spersist");
+                s.ChangedInPlace(context.Container, extent, 0, 0, "spersist");
                 return result;
             }, token);
         }

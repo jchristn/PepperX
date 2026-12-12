@@ -53,7 +53,7 @@ namespace PepperX.Core.Database.Postgresql
                 if (request.StartKind == StreamReadStartKindEnum.NewEntries) start = createMeta.LastId;
                 long? entriesRead = ClampEntriesRead(request.EntriesRead, createMeta.EntriesAdded);
                 if (!await InsertStreamGroupAsync(s, extent, request.Group, start, entriesRead, token).ConfigureAwait(false)) throw new CommandException(RedisErrors.BusyGroup);
-                s.Changed(context.Container, extent, 0, 0, "xgroup-create");
+                s.ChangedInPlace(context.Container, extent, 0, 0, "xgroup-create");
                 return new OkResult();
             }, token);
         }
@@ -71,7 +71,7 @@ namespace PepperX.Core.Database.Postgresql
                 group.LastDeliveredId = request.StartKind == StreamReadStartKindEnum.NewEntries ? setMeta.LastId : request.StartId;
                 group.EntriesRead = ClampEntriesRead(request.EntriesRead, setMeta.EntriesAdded);
                 await UpdateStreamGroupAsync(s, extent, group, token).ConfigureAwait(false);
-                s.Changed(context.Container, extent, 0, 0, "xgroup-setid");
+                s.ChangedInPlace(context.Container, extent, 0, 0, "xgroup-setid");
                 return new OkResult();
             }, token);
         }
@@ -84,7 +84,7 @@ namespace PepperX.Core.Database.Postgresql
             {
                 Extent extent = await RequireGroupStreamAsync(s, context, request.Key, token).ConfigureAwait(false);
                 bool deleted = await Pg.Streams.DeleteGroupAsync(s.Connection, s.Transaction, extent.Id, request.Group, token).ConfigureAwait(false);
-                if (deleted) s.Changed(context.Container, extent, 0, 0, "xgroup-destroy");
+                if (deleted) s.ChangedInPlace(context.Container, extent, 0, 0, "xgroup-destroy");
                 return new CountResult { Count = deleted ? 1 : 0 };
             }, token);
         }
@@ -99,7 +99,7 @@ namespace PepperX.Core.Database.Postgresql
                 StreamGroupSnapshot? group = await GetStreamGroupAsync(s, extent, request.Group, token).ConfigureAwait(false);
                 if (group == null) throw new CommandException(RedisErrors.NoGroupForKey(request.Key, StreamText(request.Group)));
                 bool created = await InsertStreamConsumerAsync(s, extent, request.Group, request.Consumer, token).ConfigureAwait(false);
-                if (created) s.Changed(context.Container, extent, 0, 0, "xgroup-createconsumer");
+                if (created) s.ChangedInPlace(context.Container, extent, 0, 0, "xgroup-createconsumer");
                 return new CountResult { Count = created ? 1 : 0 };
             }, token);
         }
@@ -115,7 +115,7 @@ namespace PepperX.Core.Database.Postgresql
                 if (group == null) throw new CommandException(RedisErrors.NoGroupForKey(request.Key, StreamText(request.Group)));
                 long pending = await CountStreamConsumerPendingAsync(s, extent, request.Group, request.Consumer, token).ConfigureAwait(false);
                 bool deleted = await Pg.Streams.DeleteConsumerAsync(s.Connection, s.Transaction, extent.Id, request.Group, request.Consumer, token).ConfigureAwait(false);
-                if (deleted) s.Changed(context.Container, extent, 0, 0, "xgroup-delconsumer");
+                if (deleted) s.ChangedInPlace(context.Container, extent, 0, 0, "xgroup-delconsumer");
                 return new CountResult { Count = deleted ? pending : 0 };
             }, token);
         }
@@ -161,7 +161,7 @@ namespace PepperX.Core.Database.Postgresql
                         delivered = false;
                     }
                     if (delivered) await TouchStreamConsumerAsync(s, context.Container, extent, request.Group, request.Consumer, true, token).ConfigureAwait(false);
-                    s.Changed(context.Container, extent, 0, 0, null);
+                    s.ChangedInPlace(context.Container, extent, 0, 0, null);
                 }
                 return result;
             }, token);
@@ -182,7 +182,7 @@ namespace PepperX.Core.Database.Postgresql
                 {
                     if (await DeleteStreamPendingAsync(s, extent, request.Group, id, token).ConfigureAwait(false)) acked++;
                 }
-                if (acked > 0) s.Changed(context.Container, extent, 0, 0, null);
+                if (acked > 0) s.ChangedInPlace(context.Container, extent, 0, 0, null);
                 return new CountResult { Count = acked };
             }, token);
         }
@@ -218,7 +218,7 @@ namespace PepperX.Core.Database.Postgresql
                 if (changed)
                 {
                     await WriteStreamMetaAsync(s, extent, meta, token).ConfigureAwait(false);
-                    s.Changed(context.Container, extent, 0, 0, null);
+                    s.ChangedInPlace(context.Container, extent, 0, 0, null);
                 }
                 return result;
             }, token);
@@ -269,7 +269,7 @@ namespace PepperX.Core.Database.Postgresql
                     await UpsertStreamPendingAsync(s, extent, request.Group, new StreamPendingEntry { Id = id, Consumer = _NackOwner, DeliveredUnixMs = 0, DeliveryCount = count }, token).ConfigureAwait(false);
                     released++;
                 }
-                if (released > 0) s.Changed(context.Container, extent, 0, 0, null);
+                if (released > 0) s.ChangedInPlace(context.Container, extent, 0, 0, null);
                 return new CountResult { Count = released };
             }, token);
         }

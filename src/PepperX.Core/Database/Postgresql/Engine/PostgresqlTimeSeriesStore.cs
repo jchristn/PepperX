@@ -8,7 +8,9 @@ namespace PepperX.Core.Database.Postgresql.Engine
     using NpgsqlTypes;
     using PepperX.Core.Database.Postgresql.Implementations;
     using PepperX.Core.Database.Postgresql.Queries;
+    using PepperX.Core.DataTypes.Engine;
     using PepperX.Core.DataTypes.TimeSeries;
+    using PepperX.Core.Models;
 
     /// <summary>
     /// The samples of one Durable series: rows of <c>ts_samples</c>, read and written in the command's
@@ -21,16 +23,20 @@ namespace PepperX.Core.Database.Postgresql.Engine
         #region Private-Members
 
         private readonly PostgresqlEngineSession _Session;
+        private readonly DataTypeContainer _Container;
+        private readonly Extent _Extent;
         private readonly string _ExtentId;
 
         #endregion
 
         #region Constructors-and-Factories
 
-        internal PostgresqlTimeSeriesStore(PostgresqlEngineSession session, string extentId)
+        internal PostgresqlTimeSeriesStore(PostgresqlEngineSession session, DataTypeContainer container, Extent extent)
         {
             _Session = session ?? throw new ArgumentNullException(nameof(session));
-            _ExtentId = extentId ?? throw new ArgumentNullException(nameof(extentId));
+            _Container = container ?? throw new ArgumentNullException(nameof(container));
+            _Extent = extent ?? throw new ArgumentNullException(nameof(extent));
+            _ExtentId = extent.Id;
         }
 
         #endregion
@@ -49,6 +55,7 @@ namespace PepperX.Core.Database.Postgresql.Engine
             long perChunk = Math.Max(1, meta.ChunkSizeBytes / TimeSeriesAccounting.BytesPerSample);
             if (meta.RetentionMs > 0 && meta.TotalSamples > 0 && sample.Timestamp > meta.RetentionMs && meta.TotalSamples % perChunk == 0)
             {
+                await PrepareAsync(token).ConfigureAwait(false);
                 await using (NpgsqlCommand cmd = _Session.Command(TimeSeriesQueries.TrimBefore))
                 {
                     cmd.Parameters.AddWithValue("id", _ExtentId);
@@ -56,6 +63,7 @@ namespace PepperX.Core.Database.Postgresql.Engine
                     trimmed = await cmd.ExecuteNonQueryAsync(token).ConfigureAwait(false);
                 }
             }
+            await PrepareAsync(token).ConfigureAwait(false);
             await using (NpgsqlCommand cmd = _Session.Command(TimeSeriesQueries.InsertSample))
             {
                 cmd.Parameters.AddWithValue("id", _ExtentId);
@@ -86,6 +94,7 @@ namespace PepperX.Core.Database.Postgresql.Engine
                     result.Rejected = true;
                     return result;
                 }
+                await PrepareAsync(token).ConfigureAwait(false);
                 await using (NpgsqlCommand cmd = _Session.Command(TimeSeriesQueries.UpdateSample))
                 {
                     cmd.Parameters.AddWithValue("id", _ExtentId);
@@ -97,6 +106,7 @@ namespace PepperX.Core.Database.Postgresql.Engine
                 return result;
             }
 
+            await PrepareAsync(token).ConfigureAwait(false);
             await using (NpgsqlCommand cmd = _Session.Command(TimeSeriesQueries.InsertSample))
             {
                 cmd.Parameters.AddWithValue("id", _ExtentId);
@@ -113,6 +123,7 @@ namespace PepperX.Core.Database.Postgresql.Engine
         public async Task<long> DeleteRangeAsync(TimeSeriesMeta meta, long from, long to, CancellationToken token = default)
         {
             if (from > to) return 0;
+            await PrepareAsync(token).ConfigureAwait(false);
             await using (NpgsqlCommand cmd = _Session.Command(TimeSeriesQueries.DeleteRange))
             {
                 cmd.Parameters.AddWithValue("id", _ExtentId);
@@ -161,6 +172,19 @@ namespace PepperX.Core.Database.Postgresql.Engine
             List<TimeSeriesSample> all = await PostgresqlTimeSeriesMethods.ReadAllSamplesAsync(_Session.Connection, _Session.Transaction, _ExtentId, token).ConfigureAwait(false);
             TimeSeriesMemoryStore simulated = TimeSeriesMemoryStore.FromSamples(meta, all);
             return await simulated.GetChunksAsync(meta, token).ConfigureAwait(false);
+        }
+
+        #endregion
+
+        #region Private-Methods
+
+        /// <summary>
+        /// Keep the series' prior content as a noncurrent version before its first sample change of the command
+        /// (D10); a no-op once the series is prepared or when the container is unversioned.
+        /// </summary>
+        private Task PrepareAsync(CancellationToken token)
+        {
+            return _Session.PrepareChangeAsync(_Container, _Extent, token);
         }
 
         #endregion

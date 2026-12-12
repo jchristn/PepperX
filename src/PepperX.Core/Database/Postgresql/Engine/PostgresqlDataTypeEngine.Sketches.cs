@@ -475,6 +475,7 @@ namespace PepperX.Core.Database.Postgresql
             {
                 target = e;
                 oldBytes = e.MemberBytes;
+                await s.PrepareChangeAsync(context.Container, target, token).ConfigureAwait(false);
                 if (state.Replaced) await PostgresqlSketchMethods.WriteAllAsync(s.Connection, s.Transaction, target.Id, sketch, token).ConfigureAwait(false);
                 else await PostgresqlSketchMethods.WriteChangedAsync(s.Connection, s.Transaction, target.Id, sketch, previousLength, token).ConfigureAwait(false);
             }

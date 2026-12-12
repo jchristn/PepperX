@@ -208,7 +208,7 @@ namespace PepperX.Core.Database.Postgresql
         {
             bool created = await Pg.Streams.UpsertConsumerAsync(s.Connection, s.Transaction, extent.Id, group, consumer, s.Now, active ? s.Now : (DateTime?)null, token).ConfigureAwait(false);
             // A consumer created by XREADGROUP, XCLAIM, or XAUTOCLAIM notifies as XGROUP CREATECONSUMER does.
-            if (created) s.Changed(container, extent, 0, 0, "xgroup-createconsumer");
+            if (created) s.ChangedInPlace(container, extent, 0, 0, "xgroup-createconsumer");
         }
 
         private async Task<StreamPendingEntry?> GetStreamPendingAsync(PostgresqlEngineSession s, Extent extent, byte[] group, StreamId id, CancellationToken token)
@@ -348,6 +348,12 @@ namespace PepperX.Core.Database.Postgresql
         /// </summary>
         private async Task<bool> DeleteStreamEntryAsync(PostgresqlEngineSession s, DataTypeContainer container, Extent extent, StreamMeta meta, StreamId id, string command, CancellationToken token)
         {
+            // XDEL of an entry the stream does not hold changes nothing and keeps no version (D10).
+            if (await s.WouldCopyAsync(container, extent, token).ConfigureAwait(false))
+            {
+                if (await Pg.Streams.GetEntryAsync(s.Connection, s.Transaction, extent.Id, id, token).ConfigureAwait(false) == null) return false;
+                await s.PrepareChangeAsync(container, extent, token).ConfigureAwait(false);
+            }
             long? bytes = await Pg.Streams.DeleteEntryAsync(s.Connection, s.Transaction, extent.Id, id, token).ConfigureAwait(false);
             if (!bytes.HasValue) return false;
             if (id > meta.MaxDeletedId) meta.MaxDeletedId = id;
@@ -442,6 +448,7 @@ namespace PepperX.Core.Database.Postgresql
 
             List<StreamId> removed = new List<StreamId>();
             long bytes = 0;
+            await s.PrepareChangeAsync(container, extent, token).ConfigureAwait(false);
             await using (NpgsqlCommand cmd = s.Command(StreamQueries.TrimEntries))
             {
                 cmd.Parameters.AddWithValue("eid", extent.Id);

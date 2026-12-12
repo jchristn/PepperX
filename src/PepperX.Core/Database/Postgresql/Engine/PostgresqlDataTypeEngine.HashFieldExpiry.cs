@@ -58,7 +58,7 @@ namespace PepperX.Core.Database.Postgresql
                     }
                     if (persist.Count == 0) return result;
                     await s.Pg.Hashes.SetExpiryManyAsync(s.Connection, s.Transaction, extent.Id, persist, null, token).ConfigureAwait(false);
-                    s.Changed(context.Container, extent, 0, 0, "hpersist");
+                    s.ChangedInPlace(context.Container, extent, 0, 0, "hpersist");
                 }
                 else if (deleting)
                 {
@@ -67,7 +67,7 @@ namespace PepperX.Core.Database.Postgresql
                 else if (ms.HasValue)
                 {
                     await s.Pg.Hashes.SetExpiryManyAsync(s.Connection, s.Transaction, extent.Id, HashFieldsOf(live), HashFromUnixMs(ms.Value), token).ConfigureAwait(false);
-                    s.Changed(context.Container, extent, 0, 0, "hexpire");
+                    s.ChangedInPlace(context.Container, extent, 0, 0, "hexpire");
                 }
                 return result;
             }, token);
@@ -180,7 +180,7 @@ namespace PepperX.Core.Database.Postgresql
                 if (setFields.Count > 0)
                 {
                     await s.Pg.Hashes.SetExpiryManyAsync(s.Connection, s.Transaction, extent.Id, new List<byte[]>(setFields), at, token).ConfigureAwait(false);
-                    s.Changed(context.Container, extent, 0, 0, "hexpire");
+                    s.ChangedInPlace(context.Container, extent, 0, 0, "hexpire");
                 }
                 return result;
             }, token);
@@ -217,7 +217,7 @@ namespace PepperX.Core.Database.Postgresql
                 if (persisted.Count > 0)
                 {
                     await s.Pg.Hashes.SetExpiryManyAsync(s.Connection, s.Transaction, extent.Id, new List<byte[]>(persisted), null, token).ConfigureAwait(false);
-                    s.Changed(context.Container, extent, 0, 0, "hpersist");
+                    s.ChangedInPlace(context.Container, extent, 0, 0, "hpersist");
                 }
                 return result;
             }, token);

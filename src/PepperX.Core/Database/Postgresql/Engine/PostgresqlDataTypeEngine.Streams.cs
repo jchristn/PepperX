@@ -52,6 +52,7 @@ namespace PepperX.Core.Database.Postgresql
                 if (meta.LastId == StreamId.Max) throw new CommandException(_XAddExhausted);
                 StreamId id = NextStreamId(meta.LastId, request, s.NowMs);
 
+                await s.PrepareChangeAsync(context.Container, extent, token).ConfigureAwait(false);
                 long bytes = await Pg.Streams.AddEntryAsync(s.Connection, s.Transaction, extent.Id, new StreamEntry(id, request.Fields.ToArray()), token).ConfigureAwait(false);
                 meta.LastId = id;
                 meta.EntriesAdded++;
@@ -171,6 +172,8 @@ namespace PepperX.Core.Database.Postgresql
                 meta.LastId = request.LastId;
                 if (request.EntriesAdded.HasValue) meta.EntriesAdded = request.EntriesAdded.Value;
                 if (request.MaxDeletedId.HasValue && request.MaxDeletedId.Value != StreamId.Min) meta.MaxDeletedId = request.MaxDeletedId.Value;
+                // XSETID changes the stream's metadata, which is content (D10).
+                await s.PrepareChangeAsync(context.Container, extent, token).ConfigureAwait(false);
                 await WriteStreamMetaAsync(s, extent, meta, token).ConfigureAwait(false);
                 s.Changed(context.Container, extent, 0, 0, "xsetid");
                 return new OkResult();

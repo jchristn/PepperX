@@ -406,7 +406,7 @@ namespace PepperX.Core.Database.Postgresql
                 rows.Remove(field);
                 int gone = await s.Pg.Hashes.DeleteManyAsync(s.Connection, s.Transaction, extent.Id, new List<byte[]> { row.Field }, token).ConfigureAwait(false);
                 if (gone == 0) continue;
-                s.Changed(container, extent, -gone, -PostgresqlMemberBytes.HashField(row.Field, row.Value), null);
+                s.ChangedInPlace(container, extent, -gone, -PostgresqlMemberBytes.HashField(row.Field, row.Value), null);
                 if (s.PendingCount(extent) <= 0)
                 {
                     if (expiredNoted) s.QueueEvent(ObjectEventTypeEnum.Modified, container, extent, "hexpired");
@@ -416,7 +416,7 @@ namespace PepperX.Core.Database.Postgresql
 
                 if (!expiredNoted)
                 {
-                    s.Changed(container, extent, 0, 0, "hexpired");
+                    s.ChangedInPlace(container, extent, 0, 0, "hexpired");
                     expiredNoted = true;
                 }
             }
@@ -445,7 +445,7 @@ namespace PepperX.Core.Database.Postgresql
 
             if (expired.Count == 0) return extent;
             int gone = await s.Pg.Hashes.DeleteManyAsync(s.Connection, s.Transaction, extent.Id, expired, token).ConfigureAwait(false);
-            s.Changed(container, extent, -gone, -bytes, "hexpired");
+            s.ChangedInPlace(container, extent, -gone, -bytes, "hexpired");
             if (s.PendingCount(extent) > 0) return extent;
             s.QueueEvent(ObjectEventTypeEnum.Modified, container, extent, "hexpired");
             await s.DeleteAsync(container, extent, true, "del", token).ConfigureAwait(false);
@@ -474,6 +474,7 @@ namespace PepperX.Core.Database.Postgresql
                 bytesDelta += PostgresqlMemberBytes.HashField(e.Field, e.Value);
                 if (stored) bytesDelta -= PostgresqlMemberBytes.HashField(row!.Field, row.Value);
             }
+            await s.PrepareChangeAsync(container, extent, token).ConfigureAwait(false);
             await s.Pg.Hashes.UpsertManyAsync(s.Connection, s.Transaction, extent.Id, entries, token).ConfigureAwait(false);
             s.Changed(container, extent, countDelta, bytesDelta, command);
             await HashMarkHashtableAsync(s, extent, entries, token).ConfigureAwait(false);
@@ -497,6 +498,7 @@ namespace PepperX.Core.Database.Postgresql
                 bytes += PostgresqlMemberBytes.HashField(row.Field, row.Value);
                 fields.Add(row.Field);
             }
+            await s.PrepareChangeAsync(container, extent, token).ConfigureAwait(false);
             int gone = await s.Pg.Hashes.DeleteManyAsync(s.Connection, s.Transaction, extent.Id, fields, token).ConfigureAwait(false);
             s.Changed(container, extent, -gone, -bytes, live > 0 ? command : null);
             return live;
@@ -509,6 +511,7 @@ namespace PepperX.Core.Database.Postgresql
             HashFieldEntry entry = new HashFieldEntry(field, text, keep);
             long countDelta = row == null ? 1 : 0;
             long bytesDelta = PostgresqlMemberBytes.HashField(field, text) - (row == null ? 0 : PostgresqlMemberBytes.HashField(row.Field, row.Value));
+            await s.PrepareChangeAsync(context.Container, extent, token).ConfigureAwait(false);
             await s.Pg.Hashes.UpsertManyAsync(s.Connection, s.Transaction, extent.Id, new List<HashFieldEntry> { entry }, token).ConfigureAwait(false);
             s.Changed(context.Container, extent, countDelta, bytesDelta, command);
             await HashMarkHashtableAsync(s, extent, new List<HashFieldEntry> { entry }, token).ConfigureAwait(false);

@@ -105,6 +105,7 @@ namespace PepperX.Core.Database.Postgresql
                 }
 
                 VectorSetElementRow updated = ElementRow(set, request.Element);
+                await s.PrepareChangeAsync(context.Container, e, token).ConfigureAwait(false);
                 await Pg.VectorSets.UpsertElementAsync(s.Connection, s.Transaction, e.Id, updated, token).ConfigureAwait(false);
                 s.Changed(context.Container, e, result.Value ? 1 : 0, VectorSetRowCodec.RowBytes(updated) - before, "vadd");
                 CacheAfterCommit(s, e, set);
@@ -159,6 +160,13 @@ namespace PepperX.Core.Database.Postgresql
                     }
                 }
 
+                // VREM of an element the set does not hold changes nothing and keeps no version (D10).
+                if (cached == null && await s.WouldCopyAsync(context.Container, e, token).ConfigureAwait(false)
+                    && !await Pg.VectorSets.ContainsAsync(s.Connection, s.Transaction, e.Id, request.Element, token).ConfigureAwait(false))
+                {
+                    return new BooleanResult { Value = false };
+                }
+                await s.PrepareChangeAsync(context.Container, e, token).ConfigureAwait(false);
                 long? bytes = await Pg.VectorSets.DeleteElementAsync(s.Connection, s.Transaction, e.Id, request.Element, token).ConfigureAwait(false);
                 if (!bytes.HasValue) return new BooleanResult { Value = false };
                 s.Changed(context.Container, e, -1, -bytes.Value, "vrem");
@@ -259,6 +267,12 @@ namespace PepperX.Core.Database.Postgresql
                 }
 
                 byte[]? attributes = request.Attributes.Length == 0 ? null : request.Attributes;
+                if (cached == null && await s.WouldCopyAsync(context.Container, e, token).ConfigureAwait(false)
+                    && !await Pg.VectorSets.ContainsAsync(s.Connection, s.Transaction, e.Id, request.Element, token).ConfigureAwait(false))
+                {
+                    return new BooleanResult { Value = false };
+                }
+                await s.PrepareChangeAsync(context.Container, e, token).ConfigureAwait(false);
                 long? old = await Pg.VectorSets.SetAttributesAsync(s.Connection, s.Transaction, e.Id, request.Element, attributes, token).ConfigureAwait(false);
                 if (!old.HasValue) return new BooleanResult { Value = false };
                 s.Changed(context.Container, e, 0, (attributes != null ? attributes.LongLength : 0) - old.Value, "vsetattr");

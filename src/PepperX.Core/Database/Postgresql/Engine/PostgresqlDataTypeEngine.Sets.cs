@@ -35,6 +35,12 @@ namespace PepperX.Core.Database.Postgresql
                 Extent? existing = await s.GetTypedAsync(context.Container, request.Key, ValueTypeEnum.Set, token).ConfigureAwait(false);
                 s.NotifySetExpiryAll(context.Container, request.Key);
                 Extent extent = existing ?? await s.CreateAsync(context.Container, request.Key, ValueTypeEnum.Set, null, true, token).ConfigureAwait(false);
+                // SADD of members already present changes nothing and keeps no version (D10).
+                if (await s.WouldCopyAsync(context.Container, extent, token).ConfigureAwait(false)
+                    && (await Pg.Sets.ContainsManyAsync(s.Connection, s.Transaction, extent.Id, request.Members, token).ConfigureAwait(false)).Count < SetDistinctCount(request.Members))
+                {
+                    await s.PrepareChangeAsync(context.Container, extent, token).ConfigureAwait(false);
+                }
                 MemberCountResult added = await Pg.Sets.AddManyAsync(s.Connection, s.Transaction, extent.Id, request.Members, token).ConfigureAwait(false);
                 if (added.Count > 0) s.Changed(context.Container, extent, added.Count, added.Bytes, "sadd");
                 return new CountResult { Count = added.Count };
@@ -52,8 +58,15 @@ namespace PepperX.Core.Database.Postgresql
                 // members: counted and notified as srem (then del when that empties the set).
                 int expired = s.SetExpiryRemoved(context.Container, request.Key, request.Members);
                 if (extent == null) return new CountResult { Count = expired };
+                if (!await s.WouldCopyAsync(context.Container, extent, token).ConfigureAwait(false)
+                    || (await Pg.Sets.ContainsManyAsync(s.Connection, s.Transaction, extent.Id, request.Members, token).ConfigureAwait(false)).Count > 0)
+                {
+                    await s.PrepareChangeAsync(context.Container, extent, token).ConfigureAwait(false);
+                }
                 MemberCountResult removed = await Pg.Sets.RemoveManyAsync(s.Connection, s.Transaction, extent.Id, request.Members, token).ConfigureAwait(false);
-                if (removed.Count + expired > 0) s.Changed(context.Container, extent, -removed.Count, -removed.Bytes, "srem");
+                // Expired members named here were already removed by lazy expiry, which changes the version in place.
+                if (removed.Count > 0) s.Changed(context.Container, extent, -removed.Count, -removed.Bytes, "srem");
+                else if (expired > 0) s.ChangedInPlace(context.Container, extent, 0, 0, "srem");
                 return new CountResult { Count = removed.Count + expired };
             }, token);
         }
@@ -115,6 +128,7 @@ namespace PepperX.Core.Database.Postgresql
                 long count = request.Count ?? 1;
                 if (extent == null || count <= 0) return result;
                 long size = s.PendingCount(extent);
+                if (size > 0) await s.PrepareChangeAsync(context.Container, extent, token).ConfigureAwait(false);
                 result.Members = await Pg.Sets.PopRandomAsync(s.Connection, s.Transaction, extent.Id, count, token).ConfigureAwait(false);
                 long bytes = 0;
                 foreach (byte[] m in result.Members) bytes += PostgresqlMemberBytes.SetMember(m);
@@ -201,6 +215,7 @@ namespace PepperX.Core.Database.Postgresql
                 Dictionary<byte[], DateTime?> sourceRow = await Pg.Sets.ReadExpiriesAsync(s.Connection, s.Transaction, source.Id, one, token).ConfigureAwait(false);
                 DateTime? sourceExpiry;
                 if (!sourceRow.TryGetValue(request.Member, out sourceExpiry)) return new BooleanResult { Value = false };
+                await s.PrepareChangeAsync(context.Container, source, token).ConfigureAwait(false);
                 bool removed = await Pg.Sets.RemoveAsync(s.Connection, s.Transaction, source.Id, request.Member, token).ConfigureAwait(false);
                 if (!removed) return new BooleanResult { Value = false };
                 long bytes = PostgresqlMemberBytes.SetMember(request.Member);
@@ -212,18 +227,19 @@ namespace PepperX.Core.Database.Postgresql
                 bool present = destinationRow.TryGetValue(request.Member, out destinationExpiry);
                 if (!present)
                 {
+                    await s.PrepareChangeAsync(context.Container, destination, token).ConfigureAwait(false);
                     await Pg.Sets.AddManyWithExpiryAsync(s.Connection, s.Transaction, destination.Id, one, sourceExpiry, token).ConfigureAwait(false);
                     s.Changed(context.Container, destination, 1, bytes, sourceExpiry.HasValue ? "sexpire" : "sadd");
                 }
                 else if (sourceExpiry.HasValue)
                 {
                     await Pg.Sets.SetExpiryManyAsync(s.Connection, s.Transaction, destination.Id, one, sourceExpiry, token).ConfigureAwait(false);
-                    s.Changed(context.Container, destination, 0, 0, "sexpire");
+                    s.ChangedInPlace(context.Container, destination, 0, 0, "sexpire");
                 }
                 else if (destinationExpiry.HasValue)
                 {
                     await Pg.Sets.SetExpiryManyAsync(s.Connection, s.Transaction, destination.Id, one, null, token).ConfigureAwait(false);
-                    s.Changed(context.Container, destination, 0, 0, "spersist");
+                    s.ChangedInPlace(context.Container, destination, 0, 0, "spersist");
                 }
                 return new BooleanResult { Value = true };
             }, token);
@@ -252,7 +268,8 @@ namespace PepperX.Core.Database.Postgresql
                 foreach (string key in request.Keys) s.NotifySetExpiryAll(context.Container, key);
 
                 Extent? prior = await s.GetAsync(context.Container, request.Destination, token).ConfigureAwait(false);
-                if (prior != null) await s.DeleteAsync(context.Container, prior, combined.Count == 0, token).ConfigureAwait(false);
+                // A versioned destination keeps its value as a noncurrent version; a marker follows only when nothing is stored.
+                if (prior != null) await s.DeleteAsync(context.Container, prior, combined.Count == 0, null, combined.Count == 0, token).ConfigureAwait(false);
                 if (combined.Count == 0) return new CountResult { Count = 0 };
 
                 Extent extent = await s.CreateAsync(context.Container, request.Destination, ValueTypeEnum.Set, null, true, token).ConfigureAwait(false);
@@ -369,6 +386,11 @@ namespace PepperX.Core.Database.Postgresql
                 : new Dictionary<byte[], DateTime?>(ByteOrder.Instance);
             loaded[key] = members;
             return members;
+        }
+
+        private static int SetDistinctCount(List<byte[]> members)
+        {
+            return new HashSet<byte[]>(members, ByteOrder.Instance).Count;
         }
 
         private static string StoreEventName(SetOperationEnum operation)

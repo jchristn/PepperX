@@ -134,6 +134,7 @@ namespace PepperX.Core.Database.Postgresql
                 if (extent == null) throw new CommandException(RedisErrors.NoSuchKey);
                 ListItem? item = await ListGetByIndexAsync(s, extent, request.Index, token).ConfigureAwait(false);
                 if (item == null) throw new CommandException(RedisErrors.IndexOutOfRange);
+                await s.PrepareChangeAsync(context.Container, extent, token).ConfigureAwait(false);
                 long? prior = await Pg.Lists.SetValueAsync(s.Connection, s.Transaction, extent.Id, item.Position, request.Element, token).ConfigureAwait(false);
                 long priorBytes = prior ?? PostgresqlMemberBytes.ListElement(item.Value);
                 s.Changed(context.Container, extent, 0, PostgresqlMemberBytes.ListElement(request.Element) - priorBytes, "lset");
@@ -151,6 +152,7 @@ namespace PepperX.Core.Database.Postgresql
                 if (extent == null) return new CountResult { Count = 0 };
                 long? position = await ListAllocateBesideAsync(s, extent, request.Pivot, request.Before, token).ConfigureAwait(false);
                 if (!position.HasValue) return new CountResult { Count = -1 };
+                await s.PrepareChangeAsync(context.Container, extent, token).ConfigureAwait(false);
                 await Pg.Lists.InsertAsync(s.Connection, s.Transaction, extent.Id, position.Value, request.Element, token).ConfigureAwait(false);
                 s.Changed(context.Container, extent, 1, PostgresqlMemberBytes.ListElement(request.Element), "linsert");
                 return new CountResult { Count = s.PendingCount(extent) };
@@ -169,6 +171,12 @@ namespace PepperX.Core.Database.Postgresql
                 long? limit = null;
                 if (request.Count > 0) limit = request.Count;
                 else if (request.Count < 0 && request.Count != Int64.MinValue) limit = -request.Count;
+                // LREM of an element the list does not hold changes nothing and keeps no version (D10).
+                if (!await s.WouldCopyAsync(context.Container, extent, token).ConfigureAwait(false)
+                    || (await Pg.Lists.FirstPositionOfAsync(s.Connection, s.Transaction, extent.Id, request.Element, token).ConfigureAwait(false)).HasValue)
+                {
+                    await s.PrepareChangeAsync(context.Container, extent, token).ConfigureAwait(false);
+                }
                 MemberCountResult removed = await Pg.Lists.RemoveMatchesAsync(s.Connection, s.Transaction, extent.Id, request.Element, limit, fromTail, token).ConfigureAwait(false);
                 if (removed.Count > 0) s.Changed(context.Container, extent, -removed.Count, -removed.Bytes, "lrem");
                 return new CountResult { Count = removed.Count };
@@ -191,9 +199,11 @@ namespace PepperX.Core.Database.Postgresql
 
                 long low = 1;
                 long high = 0;
+                long kept = 0;
                 if (start <= stop && start < length)
                 {
                     if (stop >= length) stop = length - 1;
+                    kept = stop - start + 1;
                     ListItem? first = await Pg.Lists.GetAtAsync(s.Connection, s.Transaction, extent.Id, start, false, token).ConfigureAwait(false);
                     ListItem? last = await Pg.Lists.GetAtAsync(s.Connection, s.Transaction, extent.Id, length - 1 - stop, true, token).ConfigureAwait(false);
                     if (first != null && last != null)
@@ -203,6 +213,7 @@ namespace PepperX.Core.Database.Postgresql
                     }
                 }
 
+                if (kept < length) await s.PrepareChangeAsync(context.Container, extent, token).ConfigureAwait(false);
                 MemberCountResult removed = await Pg.Lists.DeleteOutsideAsync(s.Connection, s.Transaction, extent.Id, low, high, token).ConfigureAwait(false);
                 if (removed.Count > 0) s.Changed(context.Container, extent, -removed.Count, -removed.Bytes, "ltrim");
                 return new OkResult();
@@ -302,6 +313,7 @@ namespace PepperX.Core.Database.Postgresql
         {
             List<byte[]> elements = new List<byte[]>();
             if (count <= 0) return elements;
+            if (s.PendingCount(extent) > 0) await s.PrepareChangeAsync(container, extent, token).ConfigureAwait(false);
             List<ListItem> items = await Pg.Lists.PopAsync(s.Connection, s.Transaction, extent.Id, count, fromTail, token).ConfigureAwait(false);
             long bytes = 0;
             foreach (ListItem item in items)
