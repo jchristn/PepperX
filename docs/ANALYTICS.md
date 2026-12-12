@@ -92,6 +92,12 @@ return to unversioned). REST, WebSockets, and MCP answer the same cases with `No
 `MethodNotAllowed` (405), and `InvalidVersioningTransition` (400); those protocols have no error-kind breakdown, so
 they appear only as client errors and in the status code distribution.
 
+**ACL and ownership operations.** S3 also records `GetBucketAcl`, `PutBucketAcl`, `GetObjectAcl`, `PutObjectAcl`,
+`GetBucketOwnershipControls`, and `PutBucketOwnershipControls` ([`S3_API.md`](S3_API.md#acls-and-object-ownership)),
+with the error kind `AccessControlListNotSupported` for an ACL a bucket refuses. The same refusal on `PutObject`,
+`CopyObject`, `CreateMultipartUpload`, or `CreateBucket` happens before the operation runs, so it is recorded by
+request type, without an error kind, as an unsupported subresource is.
+
 **Not recorded:**
 
 - Request and response bodies and headers. Analytics never stores either.

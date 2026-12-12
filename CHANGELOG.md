@@ -22,6 +22,14 @@ All notable changes to PepperX are documented here. The format follows
   `400 InvalidDigest` and a digest that does not match the body is `400 BadDigest`; either way nothing is stored or
   changed. Uploads are hashed as they stream, so a large `PutObject` is checked without buffering. The header stays
   optional. See `docs/S3_API.md`.
+- S3: `GetBucketAcl`, `PutBucketAcl`, `GetObjectAcl`, `PutObjectAcl`, `GetBucketOwnershipControls`, and
+  `PutBucketOwnershipControls`, which used to answer `501 NotImplemented`. Every bucket reports what it is: Object
+  Ownership `BucketOwnerEnforced`, ACLs disabled, the owner with `FULL_CONTROL`. An ACL that says the same (`private`,
+  `bucket-owner-full-control`, or an owner-only policy) is accepted and changes nothing. Anything else is now refused
+  with `400 AccessControlListNotSupported`, including `x-amz-acl` and `x-amz-grant-*` on `PutObject`, `CopyObject`,
+  `CreateMultipartUpload`, and `CreateBucket`, which used to be accepted and ignored; a refused write stores nothing.
+  Through Warden, every owner in a response (ACLs, `ListObjects`, `ListObjectVersions`, and the multipart listings) is
+  the tenant GUID and tenant name instead of `pepperx`. See `docs/S3_API.md`.
 
 ### Upgrade notes
 
