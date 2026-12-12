@@ -52,7 +52,7 @@ analytics, tests, docs, the CHANGELOG, and Postman, or the item's Log says why a
 | V10 | WebSockets and MCP | V0 | Not started |
 | V11 | RESP | V3 | Not started |
 | V12 | Analytics, telemetry, Grafana | V6, V9 | Not started |
-| V13 | Warden: data plane and RBAC | V6, V9 | Not started |
+| V13 | Warden: data plane and RBAC | V6, V9 | In progress (V13.1 to V13.5 done in Warden; waits on the node, see Log) |
 | V14 | Node dashboard | V9 | Done (built against the Appendix contract; live check waits on V9) |
 | V15 | Warden dashboard | V13, V14 | In progress (V15.1, V15.3 done; V15.2 open) |
 | V16 | SDKs | V9, V10, V13 | Not started |
@@ -423,21 +423,48 @@ Log:
 
 ### V13. Warden: data plane and RBAC
 
-Status: Not started · Depends on: V6, V9 · Decision: D3
+Status: In progress · Depends on: V6, V9 · Decision: D3
 
-- [ ] V13.1 `ResourceTypeEnum.ObjectVersion`; permission catalog, seeded roles (administrator roles get
+- [x] V13.1 `ResourceTypeEnum.ObjectVersion`; permission catalog, seeded roles (administrator roles get
       `ObjectVersion:Delete`), migrations in all four providers, effective-permission evaluation.
-- [ ] V13.2 Scope map: S3 (`DeleteObject`/`DeleteObjects` entries with a version ID: `ObjectVersion:Delete`;
+- [x] V13.2 Scope map: S3 (`DeleteObject`/`DeleteObjects` entries with a version ID: `ObjectVersion:Delete`;
       `ListObjectVersions`, versioned reads: `Object:Read`; versioning and lifecycle configuration: `Container:Read` to
       read and `Container:Update` to write), REST, WebSockets, MCP, the same mapping. A `DeleteObjects` body is
       inspected: any entry with a version ID requires `ObjectVersion:Delete`.
-- [ ] V13.3 Response rewriting for `ListVersionsResult` and lifecycle XML (bucket names), and REST version listings.
-- [ ] V13.4 Audit records name the version ID for permanent deletes.
-- [ ] V13.5 Warden management API and OpenAPI document the new resource type; the breach suite gains cross-tenant
+- [x] V13.3 Response rewriting for `ListVersionsResult` and lifecycle XML (bucket names), and REST version listings.
+- [x] V13.4 Audit records name the version ID for permanent deletes.
+- [x] V13.5 Warden management API and OpenAPI document the new resource type; the breach suite gains cross-tenant
       version reads and deletes.
 
 Acceptance criteria: a tenant user without `ObjectVersion:Delete` can overwrite and delete (leaving markers) but
 cannot permanently remove a version.
+
+Log:
+
+- 2026-12-11, commit 3ca3f2e on branch worktree-agent-ac05c052c570bf87a (Warden only; no node code touched).
+  `ObjectVersion` appended to `ResourceTypeEnum` and `ObjectVersionDeleted` to `AuditEventTypeEnum`. Built-in roles
+  are seeded in code and refreshed in place at startup, and resource types are stored as strings, so no migration was
+  needed in any provider. `ContainerAdmin` gains `ObjectVersion` and `TenantAdmin` has it through `All`; no other
+  built-in role has it. A grant on `Object` does not imply `ObjectVersion`. Scope-map rows were added for REST, WebSockets, MCP, and S3 as
+  in the Appendix. `OperationScopeMap.WithVersionId` turns a delete with a version ID (any spelling, any value,
+  including `null`) into `ObjectVersionDelete` (`ObjectVersion:Delete`). S3 `DeleteObjects` bodies are buffered up to
+  `dataPlane.s3Protocol.deleteObjectsBodyLimitBytes` (4 MiB, 64 KiB to 64 MiB), aws-chunked bodies are decoded, and
+  the body is forwarded unchanged. A body that is unreadable or too large counts as naming a version. When the body is
+  over budget the request gets a 503 `SlowDown`. `ListVersionsResult` `<Name>` is rewritten. Lifecycle XML carries no
+  bucket names, and REST version pages carry no container names, so they need no rewriting. Denials carry the version
+  IDs in `statusDescription`. Accepted permanent deletes are audited as `ObjectVersionDeleted`: at response time for
+  REST, S3, and WebSockets, and at forward time for MCP. The dashboard knows the new type and event. The tests are the
+  new `WardenVersioning` suite and the new breach rows, and they pass on all four providers. Still to do once V6 to
+  V10 land:
+  (1) remove the `_AwaitingNode` entries from `WardenCoverageSuite`, which keep the rows written ahead of the node
+  from being reported as stale;
+  (2) the S3 operation names in `S3Operations` must match the map (`ListObjectVersions`, `GetBucketVersioning`,
+  `PutBucketVersioning`, `Get/PutBucketLifecycleConfiguration`, `DeleteBucketLifecycle`), and `WardenS3Suite`'s
+  `versionId` expectations will change;
+  (3) the WebSocket `VersionId` envelope field and the MCP `versionId` argument must be what V10 ships;
+  (4) add a breach row for S3 `ListObjectVersions` on a foreign bucket, which was left out because today's node
+  answers 501;
+  (5) run the acceptance check end to end against a versioned container.
 
 Log:
 
