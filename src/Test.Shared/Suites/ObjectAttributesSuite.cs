@@ -430,6 +430,16 @@ namespace Test.Shared.Suites
                     // SET replaces the value: nothing carries.
                     await EngineScript.ExpectAsync(engine, context, "+OK\r\n", ct, "SET", "src", "fresh");
                     Check.True((await stack.Reads.ReadMetadataAsync(db0, "src", ct))!.Attributes == null, "SET starts with none");
+
+                    // S07: SET over an engine-written string that kept user metadata through APPEND starts with none
+                    // too. Memory mode swaps such a string in place in an unversioned container; Durable writes a new row.
+                    await EngineScript.ExpectAsync(engine, context1, "+OK\r\n", ct, "SET", "src2", "fresh");
+                    Check.True((await stack.Reads.ReadMetadataAsync(db1, "src2", ct))!.Attributes == null, "SET over an engine-written string starts with none");
+                    await EngineScript.ExpectAsync(engine, context1, ":1\r\n", ct, "COPY", "renamed", "src3");
+                    await EngineScript.ExpectAsync(engine, context1, ":" + (size + 3) + "\r\n", ct, "APPEND", "src3", "abc");
+                    Check.Equal("v", (await stack.Reads.ReadMetadataAsync(db1, "src3", ct))!.UserMetadata!["k"], "APPEND keeps user metadata");
+                    await EngineScript.ExpectAsync(engine, context1, "+OK\r\n", ct, "MSET", "src3", "fresh");
+                    Check.True((await stack.Reads.ReadMetadataAsync(db1, "src3", ct))!.Attributes == null, "MSET over an engine-written string starts with none");
                 }
                 finally
                 {

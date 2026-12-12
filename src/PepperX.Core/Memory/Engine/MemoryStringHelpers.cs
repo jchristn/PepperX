@@ -37,8 +37,11 @@ namespace PepperX.Core.Memory.Engine
         /// <param name="expiresUtc">Expiry the key has after the write, or null.</param>
         /// <param name="raw">True when the write leaves the string raw-encoded (APPEND, SETRANGE, SETBIT, BITFIELD, BITOP).</param>
         /// <param name="encodingHint">Encoding hint to record instead (<c>hyperloglog</c>), or null.</param>
+        /// <param name="newValue">True when the write is a new value (<c>SET</c>, <c>MSET</c>, <c>BITOP</c>), not an
+        /// in-place change: an in-place swap then drops the user metadata and content headers too, as the Durable engine
+        /// starts such a write with none (S3_IMPROVEMENTS_PLAN.md S07 Log).</param>
         /// <returns>The entry.</returns>
-        internal static MemoryEntry Store(MemoryEngineCore core, MemoryContainer container, MemoryEntry? existing, string key, byte[] owned, DateTime? expiresUtc, bool raw = false, string? encodingHint = null)
+        internal static MemoryEntry Store(MemoryEngineCore core, MemoryContainer container, MemoryEntry? existing, string key, byte[] owned, DateTime? expiresUtc, bool raw = false, string? encodingHint = null, bool newValue = false)
         {
             MemoryStringValue value = MemoryEngineCore.StringValue(owned);
             MemoryEntry entry;
@@ -46,6 +49,9 @@ namespace PepperX.Core.Memory.Engine
             if (existing != null && !existing.Removed && existing.ValueType == ValueTypeEnum.String && MemoryEngineCore.CanSwap(existing) && !container.IsVersioned())
             {
                 core.SwapValue(container, existing, value);
+                // SwapValue keeps the user metadata and content headers, as an in-place change (APPEND, INCR) should;
+                // a new value starts with none, as it does in Durable mode.
+                if (newValue && existing.Metadata.Attributes != null) existing.Metadata.Attributes = null;
                 if (existing.ExpiresUtc != expiresUtc) core.SetExpiry(existing, expiresUtc);
                 entry = existing;
             }

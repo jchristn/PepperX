@@ -164,6 +164,13 @@ namespace PepperX.Core
         public const string NoExpiryHeader = "x-pepperx-no-expiry";
 
         /// <summary>
+        /// Prefix of the REST request and response headers carrying an object's user metadata (S3_IMPROVEMENTS_PLAN.md
+        /// S07): <c>x-pepperx-user-color: blue</c> is the user metadata entry <c>color</c>, the entry S3 names
+        /// <c>x-amz-meta-color</c>. Names are lowercase.
+        /// </summary>
+        public const string UserMetadataHeaderPrefix = "x-pepperx-user-";
+
+        /// <summary>
         /// S3 user-metadata name (sent as <c>x-amz-meta-pepperx-ttl-seconds</c>) carrying a time-to-live in
         /// whole seconds on PutObject and CreateMultipartUpload.
         /// </summary>

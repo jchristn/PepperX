@@ -197,7 +197,13 @@ namespace PepperX.Server.Api.Rest
                 P("NoOverwrite", Bool("Fail if the key exists")),
                 P("TtlSeconds", Int("Time to live in seconds")),
                 P("ExpiresUtc", Str("Absolute expiry")),
-                P("NoExpiry", Bool("Never expire")));
+                P("NoExpiry", Bool("Never expire")),
+                P("UserMetadata", Map(Str("Value"), "User metadata (S3 x-amz-meta-*): names stored lowercase, the pepperx- prefix reserved, at most Storage.MaxUserMetadataBytes bytes. Strings only")),
+                P("ContentDisposition", Str("Content-Disposition returned on reads. Strings only")),
+                P("ContentEncoding", Str("Content-Encoding returned on reads; the bytes are stored as sent. Strings only")),
+                P("ContentLanguage", Str("Content-Language returned on reads. Strings only")),
+                P("CacheControl", Str("Cache-Control returned on reads. Strings only")),
+                P("ExpiresHeader", Str("The Expires header returned on reads, stored verbatim; does not expire the object. Strings only")));
             s["WriteObjectRequest"].Example = new { ValueType = "Hash", Value = new { name = "Ada", visits = "42" }, Labels = new string[] { "people" } };
         }
 
@@ -253,6 +259,12 @@ namespace PepperX.Server.Api.Rest
             response.Headers[Constants.VersionHeader] = Header("The value's version, for a transaction's Watch");
             response.Headers[Constants.MemberCountHeader] = Header("Total member count of a structured value");
             response.Headers["ETag"] = Header("MD5 of the JSON body of a structured value");
+            response.Headers["Content-Disposition"] = Header("A string's stored Content-Disposition, when set");
+            response.Headers["Content-Encoding"] = Header("A string's stored Content-Encoding, when set (the bytes are sent as stored)");
+            response.Headers["Content-Language"] = Header("A string's stored Content-Language, when set");
+            response.Headers["Cache-Control"] = Header("A string's stored Cache-Control, when set");
+            response.Headers["Expires"] = Header("A string's stored Expires header, verbatim, when set (the object's own expiry is x-pepperx-expires-utc)");
+            response.Headers[Constants.UserMetadataHeaderPrefix + "{name}"] = Header("A string's user metadata entry {name}, one header per entry");
             return response;
         }
 

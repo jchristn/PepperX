@@ -172,7 +172,7 @@ namespace PepperX.Core.Memory.Engine
                 if (output.Length > 0)
                 {
                     MemoryStringHelpers.CheckLength(_Core, output.Length);
-                    MemoryEntry written = MemoryStringHelpers.Store(_Core, container, destination, request.Destination, output, _Core.DefaultExpiry(container), true);
+                    MemoryEntry written = MemoryStringHelpers.Store(_Core, container, destination, request.Destination, output, _Core.DefaultExpiry(container), true, null, true);
                     _Core.PublishWritten(container, written, "set");
                 }
                 else if (destination != null)

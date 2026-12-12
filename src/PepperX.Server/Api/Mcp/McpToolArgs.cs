@@ -179,6 +179,37 @@ namespace PepperX.Server.Api.Mcp
         /// </summary>
         public bool IncludeVersions { get; set; } = false;
 
+        /// <summary>
+        /// pepperx_object_write: user metadata of a string (S3 <c>x-amz-meta-*</c>), or null.
+        /// </summary>
+        public Dictionary<string, string>? UserMetadata { get; set; } = null;
+
+        /// <summary>
+        /// pepperx_object_write: <c>Content-Disposition</c> of a string, or null.
+        /// </summary>
+        public string? ContentDisposition { get; set; } = null;
+
+        /// <summary>
+        /// pepperx_object_write: <c>Content-Encoding</c> of a string, or null.
+        /// </summary>
+        public string? ContentEncoding { get; set; } = null;
+
+        /// <summary>
+        /// pepperx_object_write: <c>Content-Language</c> of a string, or null.
+        /// </summary>
+        public string? ContentLanguage { get; set; } = null;
+
+        /// <summary>
+        /// pepperx_object_write: <c>Cache-Control</c> of a string, or null.
+        /// </summary>
+        public string? CacheControl { get; set; } = null;
+
+        /// <summary>
+        /// pepperx_object_write: the <c>Expires</c> header of a string, stored verbatim (not the object's expiry), or
+        /// null.
+        /// </summary>
+        public string? ExpiresHeader { get; set; } = null;
+
         #endregion
 
         #region Constructors-and-Factories

@@ -647,6 +647,27 @@ At most one of the three expiry headers may be sent; more than one, a malformed 
 Writing a key replaces its expiry along with its value: an overwrite without expiry headers gets the
 container default, not the previous object's expiry.
 
+A string also stores the standard content headers and user metadata, the per-object fields S3 calls
+`Content-Disposition` and `x-amz-meta-*` ([one namespace](#object-attributes-user-metadata-and-content-headers)):
+
+| Header | Notes |
+|---|---|
+| `Content-Disposition`, `Content-Encoding`, `Content-Language`, `Cache-Control` | Stored as sent and returned on `GET` and `HEAD`. The bytes are stored as sent: `Content-Encoding: gzip` labels a gzip body, it does not make PepperX decode it |
+| `Expires` | Stored verbatim and returned on reads. It does not expire the object; that is `x-pepperx-ttl-seconds` or `x-pepperx-expires-utc` |
+| `x-pepperx-user-<name>` | One user metadata entry, `<name>` to the header value: the entry S3 returns as `x-amz-meta-<name>` |
+
+```bash
+curl -X PUT 'http://127.0.0.1:8000/v1.0/containers/reports/object?key=2026/q4.pdf' \
+  -H 'Content-Type: application/pdf' \
+  -H 'Content-Disposition: attachment; filename="q4.pdf"' \
+  -H 'Cache-Control: max-age=3600' \
+  -H 'x-pepperx-user-mtime: 1765530000' \
+  --data-binary @q4.pdf
+```
+
+A structured value takes none of them: an envelope write that carries any is `400 BadRequest`
+naming the header, and nothing is written.
+
 | Parameter | Type | Default | Notes |
 |---|---|---|---|
 | `key` | string | (none) | Required, URL-encoded |
@@ -688,8 +709,9 @@ Headers were chosen over a multipart body so a string payload stays a plain byte
 
 Other outcomes: `400 InvalidValueEnvelope` for a malformed envelope (the message names the problem
 and the JSON path), `404` if the container does not exist, `409` with `nooverwrite` when the key
-exists, `413 TooLarge` for a string over the size limit or an envelope over
-`Storage.MaxStructuredWriteBytes` (default 64 MiB), and, in Memory mode, `507 InsufficientStorage`
+exists, `413 TooLarge` for a string over the size limit, an envelope over
+`Storage.MaxStructuredWriteBytes` (default 64 MiB), or user metadata over `Storage.MaxUserMetadataBytes`
+(default 2048 bytes), `400 BadRequest` for a reserved or malformed user metadata name or value, and, in Memory mode, `507 InsufficientStorage`
 when the write needs more memory than the limit allows and nothing can be evicted.
 
 ### `POST /v1.0/containers/{container}/object?key={key}`
@@ -719,6 +741,12 @@ document.
 | `Labels`, `Tags`, `Object` | | As the headers above |
 | `NoOverwrite` | bool | As `nooverwrite` above |
 | `TtlSeconds`, `ExpiresUtc`, `NoExpiry` | | The expiry: at most one; none means the container default |
+| `UserMetadata` | object | Strings only: user metadata, name to value (S3 `x-amz-meta-*`) |
+| `ContentDisposition`, `ContentEncoding`, `ContentLanguage`, `CacheControl` | string | Strings only: the content headers returned on reads |
+| `ExpiresHeader` | string | Strings only: the `Expires` header returned on reads, stored verbatim. Not the object's expiry (`ExpiresUtc`) |
+
+The JSON form is the one to use for a user metadata value that is not US-ASCII: it travels as JSON
+text, where a header value does not reliably survive every HTTP client.
 
 Writing a hash with only its inner value:
 
@@ -759,6 +787,8 @@ Response headers for a string:
 | `x-pepperx-version` | The key's version |
 | `x-pepperx-object-available` | `true` when the object has a metadata object |
 | `x-pepperx-expires-utc` | The object's expiry (ISO 8601 UTC, millisecond precision); absent when it never expires |
+| `Content-Disposition`, `Content-Encoding`, `Content-Language`, `Cache-Control`, `Expires` | As stored by the write (or by S3), when set |
+| `x-pepperx-user-<name>` | One per user metadata entry, names lowercase |
 
 Labels, tags, and the metadata object are read with
 [`GET .../object/metadata`](#get-v10containerscontainerobjectmetadatakeykey).
@@ -780,7 +810,8 @@ buffer the reader keeps until it finishes, so no lease is needed.
 Existence and metadata headers without the body. The cheapest way to check whether a key exists, what
 type it holds, and how large it is. Every response carries `x-pepperx-extent-id`,
 `x-pepperx-value-type`, `x-pepperx-version`, and `x-pepperx-expires-utc` when the value has an expiry.
-A string adds `x-pepperx-sha256`, `x-pepperx-md5`, and its `Content-Type`. A structured value adds
+A string adds `x-pepperx-sha256`, `x-pepperx-md5`, its `Content-Type`, and its stored content headers
+and `x-pepperx-user-<name>` headers, as `GET` sends them. A structured value adds
 `x-pepperx-member-count` and `Content-Type: application/vnd.pepperx.value+json`. `Content-Length` is
 what a `GET` would send: the size of a string, or the length of a structured value's JSON envelope (a
 structured value also gets the envelope's `ETag`, so a `HEAD` renders the envelope).
@@ -886,6 +917,12 @@ For a structured value, `ValueType` names the type, `MemberCount` and `MemberByt
 own measure: payload bytes in Durable mode, accounted bytes in Memory mode. `Version` is the value a
 transaction's `Watch` compares.
 
+A string that has them also carries `UserMetadata`, `ContentDisposition`, `ContentEncoding`,
+`ContentLanguage`, `CacheControl`, `ExpiresHeader`, and, for an object uploaded over S3 with a
+checksum or in parts, `ChecksumAlgorithm`, `ChecksumValue`, `ChecksumType` (`FullObject` or
+`Composite`), and `PartCount`. Each is omitted when unset. See
+[Object attributes](#object-attributes-user-metadata-and-content-headers).
+
 ### `PUT /v1.0/containers/{container}/object/metadata?key={key}`
 
 Update labels, tags, and the metadata object, preserving the value. Works on every type and never
@@ -910,7 +947,48 @@ changes the value itself.
 String extents are immutable, so for a string this is implemented as a rewrite: a new extent is
 written carrying the same payload and the new metadata, then the key is repointed. The extent ID
 therefore changes: if you store an extent ID, remember that it identifies a version, not a key. A
-metadata update keeps the object's expiry.
+metadata update keeps the object's expiry, user metadata, and content headers; it cannot change
+them (as in Amazon S3, they change only with a new write).
+
+### Object attributes: user metadata and content headers
+
+S3 clients attach user metadata (`x-amz-meta-*`) and content headers (`Content-Disposition`,
+`Content-Encoding`, `Content-Language`, `Cache-Control`, `Expires`) to an object, and S3 uploads may
+store a checksum and a part layout. These are separate from labels, tags, and the metadata object, and
+they belong to the object, not to a protocol: the S3 surface reads and writes the same fields as
+`x-amz-meta-<name>` and the content headers ([`S3_API.md`](S3_API.md)), and S3 `CopyObject` carries
+them.
+
+| Field | Raw `PUT` header | JSON field | Read back |
+|---|---|---|---|
+| User metadata | `x-pepperx-user-<name>` | `UserMetadata` | `x-pepperx-user-<name>` headers; `UserMetadata` in metadata |
+| `Content-Disposition` and the other content headers | The header itself | `ContentDisposition`, `ContentEncoding`, `ContentLanguage`, `CacheControl` | The header; the field in metadata |
+| `Expires` | `Expires` | `ExpiresHeader` | `Expires`; `ExpiresHeader` in metadata |
+| Checksum | (S3 only) | (S3 only) | `ChecksumAlgorithm`, `ChecksumValue`, `ChecksumType` in metadata |
+| Part layout | (S3 only) | (S3 only) | `PartCount` in metadata |
+
+Rules:
+
+- **Strings only.** A structured value refuses them with `400 BadRequest`.
+- **Names.** User metadata names are stored lowercase and must be HTTP token characters; two names
+  that differ only by case are `400`. Names starting `pepperx-` are reserved (PepperX's own S3 headers
+  use them) and are `400`.
+- **Size.** User metadata is at most `Storage.MaxUserMetadataBytes` (default 2048, Amazon S3's 2 KB)
+  UTF-8 bytes of names and values together; over it is `413 TooLarge`. Each content header is at
+  most 8 KB. An empty content header is the same as none. Values may not hold control characters
+  other than tab.
+- **Per version.** Each version keeps its own fields: a read, `HEAD`, or metadata read with
+  `versionId` returns that version's, and a [restore](#post-v10containerscontainerobjectrestorekeykeyversionidversionid)
+  carries them to the new current version.
+- **A write replaces them.** Every write of a key sets them from that write alone, as S3 `PutObject`
+  does; an overwrite without them leaves none. Metadata and expiry updates keep them. Over RESP,
+  `SET` is a new value and starts with none; in-place changes (`APPEND`, `SETRANGE`, `INCR`, ...)
+  keep the user metadata and content headers and drop the checksum and part layout; `RENAME`,
+  `MOVE`, and `COPY` keep every field.
+- **Header values** are sent as stored. Keep values in headers US-ASCII, or write and read non-ASCII
+  values through the JSON form and the metadata route.
+- **Browsers.** A read lists the `x-pepperx-user-*`, `Content-Disposition`, and `Content-Encoding`
+  headers it sends in `Access-Control-Expose-Headers`, so browser code can read them.
 
 ---
 
