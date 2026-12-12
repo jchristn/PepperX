@@ -75,6 +75,8 @@ namespace Test.Shared.ExternalClients
                 case ExternalToolEnum.Node: return "PEPPERX_CLIENT_NODE";
                 case ExternalToolEnum.Npm: return "PEPPERX_CLIENT_NPM";
                 case ExternalToolEnum.Newman: return "PEPPERX_CLIENT_NEWMAN";
+                case ExternalToolEnum.Rclone: return "PEPPERX_CLIENT_RCLONE";
+                case ExternalToolEnum.S3cmd: return "PEPPERX_CLIENT_S3CMD";
                 default: throw new ArgumentOutOfRangeException(nameof(tool));
             }
         }
@@ -99,6 +101,8 @@ namespace Test.Shared.ExternalClients
                 case ExternalToolEnum.Node: return "node (for ioredis)";
                 case ExternalToolEnum.Npm: return "npm (installs ioredis)";
                 case ExternalToolEnum.Newman: return "newman (or npx)";
+                case ExternalToolEnum.Rclone: return "rclone";
+                case ExternalToolEnum.S3cmd: return "s3cmd";
                 default: throw new ArgumentOutOfRangeException(nameof(tool));
             }
         }
@@ -213,6 +217,8 @@ namespace Test.Shared.ExternalClients
                 case ExternalToolEnum.Curl: return "CURL_IMAGE";
                 case ExternalToolEnum.Jq: return "JQ_IMAGE";
                 case ExternalToolEnum.Websocat: return "WEBSOCAT_IMAGE";
+                case ExternalToolEnum.Rclone: return "RCLONE_IMAGE";
+                case ExternalToolEnum.S3cmd: return "S3CMD_IMAGE";
                 default: return null;
             }
         }
@@ -248,6 +254,8 @@ namespace Test.Shared.ExternalClients
                 case ExternalToolEnum.Node: return new string[] { "node" };
                 case ExternalToolEnum.Npm: return new string[] { "npm" };
                 case ExternalToolEnum.Newman: return new string[] { "newman", "npx" };
+                case ExternalToolEnum.Rclone: return new string[] { "rclone" };
+                case ExternalToolEnum.S3cmd: return new string[] { "s3cmd" };
                 default: throw new ArgumentOutOfRangeException(nameof(tool));
             }
         }

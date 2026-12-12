@@ -89,7 +89,7 @@ it. An item that does not touch a surface says so in its Log ("Dashboard: no cha
 | L3 | S3Server: browser-based POST uploads | | Not started |
 | L4 | S3Server: verification sweep for callbacks this plan uses | | Not started |
 | S00 | Shared S3 core in PepperX.Core | | Not started |
-| S01 | Conformance baseline and client matrix | | Not started |
+| S01 | Conformance baseline and client matrix | | Blocked (S01.4 needs the maintainer's choice of reference) |
 | S02 | Streaming `GetObject` | L1 | Not started |
 | S03 | Idempotent `DeleteObject` | S01 | Not started |
 | S04 | `ListBuckets` paging and prefix | L2 | Not started |
@@ -304,22 +304,107 @@ Log:
 
 ### S01. Conformance baseline and client matrix
 
-Status: Not started · Depends on: none
+Status: Blocked (S01.4 needs the maintainer's choice of reference; S01.1 to S01.3 are done) · Depends on: none
 
-- [ ] S01.1 Add one failing (skipped with a reason) Touchstone case per gap in [Gap traceability](#gap-traceability) to
-      `S3ProtocolSuite.cs` and `ExternalClientSuite.S3.cs`, each named for the item that will turn it on.
-- [ ] S01.2 Pin and add rclone and s3cmd images to `tests/clients.env`, with `tests/RcloneClientTest.sh`/`.bat` and
+- [x] S01.1 Add one ~~failing (skipped with a reason)~~ Touchstone case per gap in [Gap traceability](#gap-traceability) to
+      `S3ProtocolSuite.cs` and `ExternalClientSuite.S3.cs`, each named for the item that will turn it on. (2026-12-12;
+      the cases assert today's behavior and pass, see the Log)
+- [x] S01.2 Pin and add rclone and s3cmd images to `tests/clients.env`, with `tests/RcloneClientTest.sh`/`.bat` and
       `tests/S3cmdClientTest.sh`/`.bat` following the `AwsCliTest` conventions (keys in the environment, exit codes 0,
-      1, 2, 3, the `--other-access-key` Warden mode). They start with today's passing subset.
-- [ ] S01.3 Add boto3 and `@aws-sdk/client-s3` scripts at their current releases with default settings (which send
-      CRC checksums and trailers), so S05 and S10 are tested against what consumers actually run.
+      1, 2, 3, the `--other-access-key` Warden mode). They start with today's passing subset. (2026-12-12)
+- [x] S01.3 Add boto3 and `@aws-sdk/client-s3` scripts at their current releases with default settings (which send
+      CRC checksums and trailers), so S05 and S10 are tested against what consumers actually run. (2026-12-12)
 - [ ] S01.4 [HUMAN] Agree how ambiguous Amazon S3 behavior is confirmed (a maintainer-owned AWS test bucket, or the
       published reference only). Record observed responses in `tests/s3-reference/` as the expected outputs.
 
-Acceptance criteria: the baseline runs in CI, every gap has a named skipped case, and the new client scripts pass on the
-current build for what PepperX already supports.
+Acceptance criteria: the baseline runs in CI, every gap has a named ~~skipped~~ case, and the new client scripts pass on
+the current build for what PepperX already supports.
 
 Log:
+
+- 2026-12-12: S01.1 to S01.3 done; S01.4 waits for the maintainer (nothing was guessed: there is no
+  `tests/s3-reference/` yet).
+  - **Deviation, S01.1.** A skipped case runs nothing, so it cannot notice that a gap is not what the plan assumes (four
+    rows below were not). Each baseline case instead asserts today's behavior and passes, and its display name says
+    which item flips it and what Amazon S3 does. When an item changes the behavior, its case fails, and the item
+    rewrites the case to assert the new behavior (S26.1 then means "no baseline case left asserting a gap"). The one
+    exception is `BaselineS02LargeGetObject`, skipped because it needs a 3 GiB object (S02.6 adds it).
+  - **Touchstone cases.** `src/Test.Shared/Suites/S3BaselineCases.cs`, added to `S3ProtocolSuite` so they run on
+    Durable and Memory: `BaselineS02LargeGetObject` (skipped), `BaselineS03DeleteMissingKey`, `BaselineS04ListBucketsCap`,
+    `BaselineS05UnsignedPayloadTrailer`, `BaselineS05ChunkedTransferEncoding`, `BaselineS08UserMetadata`,
+    `BaselineS08ContentHeaders`, `BaselineS09ContentMd5`, `BaselineS10FlexibleChecksums` (also S11),
+    `BaselineS12ConditionalReads`, `BaselineS13ConditionalWrites`, `BaselineS14PartNumber`, `BaselineS15IgnoredHeaders`
+    (also `x-amz-expected-bucket-owner`), `BaselineS16AclAndOwnership`, `BaselineVersioningProbes` (already done by
+    `S3_VERSIONING_PLAN.md`), `BaselineS17PathStyleOnly`, `BaselineS18Presigned` (also the SigV2 row, D7),
+    `BaselineS19ChunkSignatures`, `BaselineS20PostUpload`, `BaselineS29PostmanWording`. The deferred row has no case.
+    `src/Test.Shared/S3RawSigner.cs` is a small independent signer (SigV4 header and query, signed and unsigned
+    `aws-chunked` bodies with a trailer, SigV2 header and query) so a case can send exactly what a client sends, or a
+    forged chunk; it does not use the Warden signer S00 is moving.
+  - **External clients.** `ExternalClientSuite.S3.cs` gains T-EXT-62 (the AWS CLI at its default checksum settings),
+    T-EXT-63 (the AWS CLI against the S03, S08, S10, S12 to S16 gaps), T-EXT-64 (boto3), T-EXT-65 (JavaScript v3),
+    T-EXT-66 (rclone), and T-EXT-67 (s3cmd), on both targets. `ExternalToolEnum` gains `Rclone` and `S3cmd`;
+    `InteropPackages` installs boto3 and the JavaScript SDK into the temp cache like redis-py and ioredis. All of this
+    runs in the existing CI console-runner step (Docker, Python, and Node are on the runner); nothing is added to
+    `.github/workflows/tests.yaml` (S26.3 owns the stack matrix).
+  - **Pins.** `tests/clients.env`: `RCLONE_IMAGE=rclone/rclone:1.76.1`; `S3CMD_IMAGE` is `d3fk/s3cmd` pinned by digest
+    (s3cmd 2.4.0; no versioned s3cmd image is published); `BOTO3_VERSION=1.44.23`.
+    `tests/aws-sdk-js/package.json` and `package-lock.json` pin `@aws-sdk/client-s3`, `lib-storage`, and
+    `s3-request-presigner` 3.1189.0. `clients-lib.sh`/`.bat` know `RCLONE` and `S3CMD`; `clients.sh`/`.bat` run the two
+    new scripts.
+  - **Scripts.** `tests/boto3/s3_conformance.py` and `tests/aws-sdk-js/s3_conformance.mjs` run at the SDKs' default
+    settings with PASS checks (supported today) and GAP checks (today's behavior, labeled with the item that flips
+    them; a GAP check that stops holding fails with "behavior changed"). rclone and s3cmd mark their baseline steps
+    "(S01 baseline, Sxx flips)". On the machine used here: the AWS CLI 2.38.1 is installed; mc, rclone, s3cmd, and boto3
+    are not, so mc, rclone, and s3cmd ran from their pinned images, boto3 from a uv virtual environment, and the
+    JavaScript SDK from `npm ci`.
+  - **Results** (a Memory node built from this branch on 127.0.0.1:18100 to 18104 with `AllowAnonymous=true`, and one on
+    18110 to 18114 with `AllowAnonymous=false`): boto3 25/25 and JavaScript 22/22 on both nodes; `RcloneClientTest.sh`
+    18/18 and `S3cmdClientTest.sh` 20/20 on both; `tests/clients.sh` against the anonymous node passes AwsCliTest,
+    MinioClientTest, RcloneClientTest, S3cmdClientTest, RestClientTest, and WebsocketClientTest (RedisClientTest's TTL
+    step, 99 for 100, and McpClientTest's tool count, 33 for 29, fail the same way without this change). Touchstone:
+    see the next entry. The `--other-access-key` Warden mode of the new scripts is written but was not run: no Warden
+    tenant credentials were provisioned in this session (S21 runs the through-Warden versions). The `.bat` scripts
+    follow `AwsCliTest.bat` step for step but were not run (no Windows host).
+  - **Baseline findings: where today's behavior differs from the gap table.**
+    1. `STREAMING-UNSIGNED-PAYLOAD-TRAILER` with `AllowAnonymous=false` is not "may be misread": it is refused with
+       `403 SignatureDoesNotMatch`. `aws s3 cp` at the AWS CLI's defaults therefore fails against an authenticated
+       node (`aws s3api put-object` works, because it signs the payload and sends the CRC64NVME in a header). On an
+       anonymous node the same request stores the right bytes. (S05)
+    2. **Not in the gap table:** a request body sent with HTTP `Transfer-Encoding: chunked` is not decoded. The node
+       never answers (the client times out), and when the client gives up the object is stored with the chunk framing
+       as its bytes. `AwsChunkedStream` peels the HTTP chunk layer instead of the `aws-chunked` one. The AWS SDK for
+       JavaScript v3 sends a stream `Body` this way (`aws-chunked` with a CRC32 trailer inside HTTP chunking), so on an
+       anonymous node it silently stores `3\r\nabc\r\n0\r\nx-amz-checksum-crc32:...` instead of `abc`, and an
+       authenticated node drops the connection. Proposed: add to S05 (it probably needs an S3Server change, an L4
+       finding), with `BaselineS05ChunkedTransferEncoding` and the JavaScript script's S05 check as its cases.
+    3. Presigned URLs on an authenticated node: only Signature Version 4 ones are refused (`403 AccessDenied`).
+       Signature Version 2 query presigning is already verified and accepted (a wrong signature is `403`), so S18.2 is
+       already true. boto3's `generate_presigned_url` against a custom endpoint makes SigV2 URLs by default, so boto3
+       presigned links already work; the AWS CLI's `s3 presign` and the JavaScript presigner make SigV4 and are refused.
+    4. The S29 row is out of date: `postman/PepperX.postman_collection.json` already says a node "verifies each
+       signature" with `S3.AllowAnonymous` false; nothing says "accepted rather than verified".
+    5. Versioning probes work, as `S3_VERSIONING_PLAN.md` says: a never-versioned bucket answers `GetBucketVersioning`
+       with an empty configuration and lists objects as version `null`. Only the ACL and ownership halves of S16
+       remain (`?acl` and `?ownershipControls` are `501`).
+  - **Smaller observations** for the items that pick them up: a malformed `Content-MD5` is accepted, not only a wrong
+    one (S09); `ListBuckets` ignores `prefix` as well as `max-buckets` (S04); `partNumber` on `GetObject` answers `200`
+    with the whole object, even `partNumber=2` of a single-part object (S14); SSE-C headers are accepted on `GetObject`
+    too, and `CreateBucket` accepts `x-amz-bucket-object-lock-enabled: true` and `x-amz-acl: public-read-write` (S15,
+    S16); a virtual-hosted request is not refused but read path-style, so `GET /key` with `Host: bucket.domain` is
+    `404 NoSuchBucket` naming the key and `GET /` is `ListBuckets` (S17); a browser form `POST` is
+    `400 InvalidRequest`, not `501` (S20); boto3 1.44 and the JavaScript SDK over plain HTTP sign each payload and send
+    the checksum in a header, so their multipart uploaders work on an authenticated node, and trailers only appear
+    with a stream body or over HTTPS, so S05.4 needs the HTTPS (Warden) leg to exercise boto3's trailers;
+    `rclone deletefile` of a missing object fails in rclone itself (it looks the object up first), whatever
+    `DeleteObject` returns, so S03.4 should use `rclone delete` or the API for its "twice in a row" check; `s3cmd info`
+    on a bucket already tolerates the `501` ACL and versioning answers (prints `none`).
+  - Node, Warden, REST, storage, dashboards, SDKs, analytics, docs, Postman: no change (test-only item). CHANGELOG: no
+    entry, since nothing a consumer sees changed.
+- 2026-12-12: Touchstone, `--suite S3Protocol,S3ProtocolMemory,S3Multipart,S3MultipartMemory,S3Versioning,
+  S3VersioningMemory,ExternalClient,ExternalClientMemory`: 280 cases, 277 passed, 2 skipped (`BaselineS02LargeGetObject`
+  on each target), 1 failed: T-EXT-28 (Durable, `redis-cli --pipe` of 10,000 SETs timed out in Docker), a RESP case
+  this item does not touch; its Memory run passed. Every S01 case passed on both targets. The solution builds with 0
+  warnings other than the existing NU1903.
 
 ## Phase 1: Correct behavior for the operations PepperX already has
 

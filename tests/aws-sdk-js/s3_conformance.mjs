@@ -1,0 +1,315 @@
+#!/usr/bin/env node
+// AWS SDK for JavaScript v3 S3 conformance check for PepperX (S3_IMPROVEMENTS_PLAN.md S01.3).
+//
+// Drives the S3 listener with @aws-sdk/client-s3 and @aws-sdk/lib-storage at their default settings, which is what
+// consumers run: since early 2025 the client sends a CRC32 checksum with every upload (in a header, or as a trailer
+// over an aws-chunked body) and validates a checksum on download when the server returns one. Nothing here turns
+// those defaults off.
+//
+// Two kinds of check:
+//   PASS checks are behavior PepperX supports today. A failure is a regression.
+//   GAP checks record today's behavior for a gap in S3_IMPROVEMENTS_PLAN.md (the item ID is printed). They pass
+//   while today's behavior holds. When an item changes the behavior, its check fails with "behavior changed", and
+//   the item flips the check into a PASS check for the new behavior.
+//
+// Usage (versions are pinned by package-lock.json):
+//   cd tests/aws-sdk-js && npm ci
+//   node tests/aws-sdk-js/s3_conformance.mjs --endpoint http://127.0.0.1:8001
+//
+// Keys come from the environment, never the command line: PEPPERX_S3_ACCESS_KEY and PEPPERX_S3_SECRET_KEY (default
+// pepperx and pepperx). Every bucket starts with a random prefix and is deleted at the end. Exits 0 when every check
+// passes, 1 on a failure, 2 on bad arguments, and 3 when the SDK is not installed.
+
+import { createHash, randomBytes, randomUUID } from "node:crypto";
+import process from "node:process";
+import { Readable } from "node:stream";
+
+let sdk;
+let storage;
+let presigner;
+try {
+  sdk = await import("@aws-sdk/client-s3");
+  storage = await import("@aws-sdk/lib-storage");
+  presigner = await import("@aws-sdk/s3-request-presigner");
+} catch (e) {
+  console.error("SKIP: @aws-sdk/client-s3 is not installed: cd tests/aws-sdk-js && npm ci (" + e.message + ")");
+  process.exit(3);
+}
+
+const {
+  S3Client, CreateBucketCommand, DeleteBucketCommand, HeadBucketCommand, ListBucketsCommand, PutObjectCommand,
+  GetObjectCommand, HeadObjectCommand, CopyObjectCommand, ListObjectsV2Command, DeleteObjectCommand,
+  DeleteObjectsCommand, PutObjectTaggingCommand, GetObjectTaggingCommand, GetBucketVersioningCommand,
+  ListObjectVersionsCommand, ListMultipartUploadsCommand, AbortMultipartUploadCommand, GetBucketAclCommand,
+} = sdk;
+
+function usage(code) {
+  console.log("Usage: node s3_conformance.mjs [--endpoint URL] [--region REGION] [--verbose]");
+  console.log("  --endpoint URL   S3 endpoint (default http://127.0.0.1:8001)");
+  console.log("  --region REGION  Region (default us-west-1)");
+  process.exit(code);
+}
+
+const args = { endpoint: "http://127.0.0.1:8001", region: "us-west-1", verbose: false };
+const argv = process.argv.slice(2);
+for (let i = 0; i < argv.length; i++) {
+  if (argv[i] === "--endpoint" && i + 1 < argv.length) args.endpoint = argv[++i].replace(/\/+$/, "");
+  else if (argv[i] === "--region" && i + 1 < argv.length) args.region = argv[++i];
+  else if (argv[i] === "--verbose") args.verbose = true;
+  else if (argv[i] === "--help" || argv[i] === "-h") usage(0);
+  else { console.error("Unknown argument: " + argv[i]); usage(2); }
+}
+
+const credentials = {
+  accessKeyId: process.env.PEPPERX_S3_ACCESS_KEY || "pepperx",
+  secretAccessKey: process.env.PEPPERX_S3_SECRET_KEY || "pepperx",
+};
+const s3 = new S3Client({ endpoint: args.endpoint, region: args.region, forcePathStyle: true, credentials, maxAttempts: 1 });
+
+class Mismatch extends Error {}
+
+function eq(label, actual, expected) {
+  const a = JSON.stringify(actual);
+  const e = JSON.stringify(expected);
+  if (a !== e) throw new Mismatch(label + ": expected " + e + ", got " + a);
+}
+
+function truthy(label, value) {
+  if (!value) throw new Mismatch(label + ": expected a true value, got " + JSON.stringify(value));
+}
+
+async function errorOf(fn) {
+  try {
+    await fn();
+  } catch (e) {
+    return [e.$metadata?.httpStatusCode ?? null, e.name ?? e.Code ?? null];
+  }
+  return null;
+}
+
+async function bytes(stream) {
+  return Buffer.from(await stream.transformToByteArray());
+}
+
+async function unsignedStatus(url) {
+  const response = await fetch(url);
+  await response.arrayBuffer();
+  return response.status;
+}
+
+let passed = 0;
+let failed = 0;
+const failures = [];
+const buckets = [];
+
+async function check(label, fn) {
+  try {
+    await fn();
+    passed++;
+    console.log("[PASS] " + label);
+  } catch (e) {
+    failed++;
+    failures.push(label);
+    console.log("[FAIL] " + label);
+    console.log("       " + (e.message || e.name || String(e)).split("\n")[0]);
+    if (args.verbose) console.log(e);
+  }
+}
+
+async function gap(item, label, fn) {
+  try {
+    await fn();
+    passed++;
+    console.log("[PASS] [GAP " + item + "] " + label);
+  } catch (e) {
+    failed++;
+    failures.push(label + " (" + item + ")");
+    console.log("[FAIL] [GAP " + item + "] " + label + ": behavior changed; " + item + " should flip this check");
+    console.log("       " + (e.message || e.name || String(e)).split("\n")[0]);
+  }
+}
+
+async function newBucket() {
+  const name = "jsv3" + randomUUID().replaceAll("-", "").slice(0, 12);
+  await s3.send(new CreateBucketCommand({ Bucket: name }));
+  buckets.push(name);
+  return name;
+}
+
+async function cleanup() {
+  for (const bucket of buckets) {
+    try {
+      const versions = await s3.send(new ListObjectVersionsCommand({ Bucket: bucket }));
+      for (const v of [...(versions.Versions ?? []), ...(versions.DeleteMarkers ?? [])]) {
+        await s3.send(new DeleteObjectCommand({ Bucket: bucket, Key: v.Key, VersionId: v.VersionId }));
+      }
+      const uploads = await s3.send(new ListMultipartUploadsCommand({ Bucket: bucket }));
+      for (const u of uploads.Uploads ?? []) {
+        await s3.send(new AbortMultipartUploadCommand({ Bucket: bucket, Key: u.Key, UploadId: u.UploadId }));
+      }
+      await s3.send(new DeleteBucketCommand({ Bucket: bucket }));
+    } catch {
+      // cleanup is best effort
+    }
+  }
+}
+
+async function run() {
+  const authenticated = (await unsignedStatus(args.endpoint + "/")) === 403;
+  console.log("@aws-sdk/client-s3 against " + args.endpoint + " (" + (authenticated ? "authenticated" : "anonymous") + ")");
+  const bucket = await newBucket();
+  const body = Buffer.from("hello pepperx over the JavaScript SDK\n");
+  const md5 = '"' + createHash("md5").update(body).digest("hex") + '"';
+  const big = randomBytes(20 * 1024 * 1024);
+
+  await check("ListBuckets lists the bucket", async () => {
+    const out = await s3.send(new ListBucketsCommand({}));
+    truthy("listed", out.Buckets.some((b) => b.Name === bucket));
+  });
+  await check("HeadBucket", async () => { await s3.send(new HeadBucketCommand({ Bucket: bucket })); });
+
+  await check("PutObject at default checksum settings returns the MD5 ETag", async () => {
+    const put = await s3.send(new PutObjectCommand({ Bucket: bucket, Key: "hello.txt", Body: body, ContentType: "text/x-pepperx" }));
+    eq("ETag", put.ETag, md5);
+  });
+
+  await check("GetObject at default checksum validation returns the bytes", async () => {
+    const got = await s3.send(new GetObjectCommand({ Bucket: bucket, Key: "hello.txt" }));
+    eq("body", (await bytes(got.Body)).equals(body), true);
+    eq("ContentType", got.ContentType, "text/x-pepperx");
+  });
+
+  await check("HeadObject ETag and length", async () => {
+    const head = await s3.send(new HeadObjectCommand({ Bucket: bucket, Key: "hello.txt" }));
+    eq("head", [head.ETag, head.ContentLength], [md5, body.length]);
+  });
+
+  await check("GetObject with Range", async () => {
+    const got = await s3.send(new GetObjectCommand({ Bucket: bucket, Key: "hello.txt", Range: "bytes=0-4" }));
+    eq("ranged body", (await bytes(got.Body)).toString(), "hello");
+    eq("ContentRange", got.ContentRange, "bytes 0-4/" + body.length);
+  });
+
+  await check("CopyObject", async () => {
+    await s3.send(new CopyObjectCommand({ Bucket: bucket, Key: "copy.txt", CopySource: bucket + "/hello.txt" }));
+    const got = await s3.send(new GetObjectCommand({ Bucket: bucket, Key: "copy.txt" }));
+    eq("copy body", (await bytes(got.Body)).equals(body), true);
+  });
+
+  await check("ListObjectsV2 with prefix and delimiter", async () => {
+    await s3.send(new PutObjectCommand({ Bucket: bucket, Key: "dir/a.txt", Body: "a" }));
+    await s3.send(new PutObjectCommand({ Bucket: bucket, Key: "dir/sub/b.txt", Body: "b" }));
+    const page = await s3.send(new ListObjectsV2Command({ Bucket: bucket, Prefix: "dir/", Delimiter: "/" }));
+    eq("keys", (page.Contents ?? []).map((o) => o.Key), ["dir/a.txt"]);
+    eq("prefixes", (page.CommonPrefixes ?? []).map((p) => p.Prefix), ["dir/sub/"]);
+  });
+
+  await check("PutObjectTagging and GetObjectTagging", async () => {
+    await s3.send(new PutObjectTaggingCommand({ Bucket: bucket, Key: "hello.txt", Tagging: { TagSet: [{ Key: "env", Value: "prod" }] } }));
+    const tags = await s3.send(new GetObjectTaggingCommand({ Bucket: bucket, Key: "hello.txt" }));
+    eq("tags", tags.TagSet, [{ Key: "env", Value: "prod" }]);
+  });
+
+  await check("DeleteObjects", async () => {
+    const out = await s3.send(new DeleteObjectsCommand({ Bucket: bucket, Delete: { Objects: [{ Key: "dir/a.txt" }, { Key: "dir/sub/b.txt" }] } }));
+    eq("deleted", (out.Deleted ?? []).map((d) => d.Key).sort(), ["dir/a.txt", "dir/sub/b.txt"]);
+  });
+
+  await check("GetBucketVersioning and ListObjectVersions on an unversioned bucket", async () => {
+    const v = await s3.send(new GetBucketVersioningCommand({ Bucket: bucket }));
+    eq("unversioned status", v.Status ?? null, null);
+    const versions = await s3.send(new ListObjectVersionsCommand({ Bucket: bucket, Prefix: "hello.txt" }));
+    eq("null version", versions.Versions.map((x) => x.VersionId), ["null"]);
+  });
+
+  // lib-storage Upload: 5 MiB Buffer parts, each signed with its payload hash and a CRC32 header over plain HTTP.
+  await check("lib-storage Upload at defaults (20 MiB, multipart with CRC32 per part) round trip", async () => {
+    const done = await new storage.Upload({ client: s3, params: { Bucket: bucket, Key: "big.bin", Body: big } }).done();
+    truthy("multipart ETag ends -4", done.ETag.endsWith('-4"'));
+    const got = await s3.send(new GetObjectCommand({ Bucket: bucket, Key: "big.bin" }));
+    eq("bytes", (await bytes(got.Body)).equals(big), true);
+  });
+
+  // A stream Body is sent as aws-chunked with a trailing CRC32 (x-amz-content-sha256
+  // STREAMING-UNSIGNED-PAYLOAD-TRAILER) inside an HTTP Transfer-Encoding: chunked body. The node peels one layer of
+  // chunk framing only, so an anonymous node stores the aws-chunked framing as the object's bytes, and an
+  // authenticated node drops the connection.
+  await gap("S05", "PutObject with a stream Body " + (authenticated ? "fails on an authenticated node" : "stores the aws-chunked framing as the object's bytes"), async () => {
+    const send = () => s3.send(new PutObjectCommand({ Bucket: bucket, Key: "stream.txt", Body: Readable.from([Buffer.from("abc")]), ContentLength: 3 }));
+    if (authenticated) {
+      truthy("the upload fails", (await errorOf(send)) !== null);
+    } else {
+      await send();
+      const got = await s3.send(new GetObjectCommand({ Bucket: bucket, Key: "stream.txt" }));
+      const stored = (await bytes(got.Body)).toString();
+      truthy("framing stored: " + JSON.stringify(stored), stored.startsWith("3\r\nabc\r\n0\r\nx-amz-checksum-crc32:"));
+    }
+  });
+
+  await gap("S03", "DeleteObject of a missing key is 404 NoSuchKey", async () => {
+    eq("error", await errorOf(() => s3.send(new DeleteObjectCommand({ Bucket: bucket, Key: "missing" }))), [404, "NoSuchKey"]);
+  });
+
+  await gap("S12", "GetObject with a matching If-None-Match returns 200 and the body, not 304", async () => {
+    const got = await s3.send(new GetObjectCommand({ Bucket: bucket, Key: "hello.txt", IfNoneMatch: md5 }));
+    eq("body despite a matching If-None-Match", (await bytes(got.Body)).equals(body), true);
+  });
+
+  await gap("S13", "PutObject with If-None-Match: * overwrites an existing key", async () => {
+    await s3.send(new PutObjectCommand({ Bucket: bucket, Key: "hello.txt", Body: "overwritten", IfNoneMatch: "*" }));
+    const got = await s3.send(new GetObjectCommand({ Bucket: bucket, Key: "hello.txt" }));
+    eq("overwritten", (await bytes(got.Body)).toString(), "overwritten");
+    await s3.send(new PutObjectCommand({ Bucket: bucket, Key: "hello.txt", Body: body }));
+  });
+
+  await gap("S08", "x-amz-meta-* and Content-Disposition are dropped", async () => {
+    await s3.send(new PutObjectCommand({ Bucket: bucket, Key: "meta.txt", Body: "m", Metadata: { color: "blue" }, ContentDisposition: "attachment" }));
+    const head = await s3.send(new HeadObjectCommand({ Bucket: bucket, Key: "meta.txt" }));
+    eq("metadata", head.Metadata, { "pepperx-value-type": "String" });
+    eq("ContentDisposition", head.ContentDisposition ?? null, null);
+  });
+
+  await gap("S10", "the default CRC32 checksum is neither stored nor returned", async () => {
+    const put = await s3.send(new PutObjectCommand({ Bucket: bucket, Key: "ck.txt", Body: "checksum me" }));
+    eq("ChecksumCRC32 in the PutObject response", put.ChecksumCRC32 ?? null, null);
+    const head = await s3.send(new HeadObjectCommand({ Bucket: bucket, Key: "ck.txt", ChecksumMode: "ENABLED" }));
+    eq("ChecksumCRC32 on HeadObject", head.ChecksumCRC32 ?? null, null);
+  });
+
+  await gap("S18", "a presigned GET (SigV4) is " + (authenticated ? "refused with 403 on an authenticated node" : "served (nothing is verified on an anonymous node)"), async () => {
+    const url = await presigner.getSignedUrl(s3, new GetObjectCommand({ Bucket: bucket, Key: "hello.txt" }), { expiresIn: 300 });
+    eq("status", await unsignedStatus(url), authenticated ? 403 : 200);
+  });
+
+  await gap("S16", "GetBucketAcl is 501 NotImplemented", async () => {
+    eq("error", await errorOf(() => s3.send(new GetBucketAclCommand({ Bucket: bucket }))), [501, "NotImplemented"]);
+  });
+
+  await gap("S04", "ListBuckets ignores MaxBuckets", async () => {
+    await newBucket();
+    const out = await s3.send(new ListBucketsCommand({ MaxBuckets: 1 }));
+    truthy("more than one bucket despite MaxBuckets=1", out.Buckets.length > 1);
+    eq("ContinuationToken", out.ContinuationToken ?? null, null);
+  });
+
+  await gap("S15", "aws:kms encryption and GLACIER storage class are accepted and ignored", async () => {
+    const put = await s3.send(new PutObjectCommand({ Bucket: bucket, Key: "sse.txt", Body: "x", ServerSideEncryption: "aws:kms", StorageClass: "GLACIER" }));
+    eq("ServerSideEncryption echoed", put.ServerSideEncryption ?? null, null);
+    const head = await s3.send(new HeadObjectCommand({ Bucket: bucket, Key: "sse.txt" }));
+    eq("StorageClass reported", head.StorageClass, "STANDARD");
+  });
+}
+
+try {
+  await run();
+} catch (e) {
+  failed++;
+  failures.push("unexpected error: " + (e.message || String(e)));
+  console.log("[FAIL] unexpected error: " + (e.message || String(e)));
+} finally {
+  await cleanup();
+}
+console.log();
+console.log(passed + " passed, " + failed + " failed");
+for (const f of failures) console.log("  - " + f);
+process.exit(failed === 0 ? 0 : 1);
