@@ -16,6 +16,12 @@ All notable changes to PepperX are documented here. The format follows
   `CopyObject` or a version restore keeps the user metadata, content headers, and a full-object checksum, but not the
   part layout. User metadata is limited to `Storage.MaxUserMetadataBytes` (default 2048, maximum 8192;
   `PEPPERX_MAX_USER_METADATA_BYTES`), counted as Amazon S3 counts it. Names starting with `pepperx-` are reserved.
+- S3: `Content-MD5` is verified on every operation that carries a body (`PutObject`, `UploadPart`,
+  `CompleteMultipartUpload`, `DeleteObjects`, object and bucket tagging, `PutBucketVersioning`,
+  `PutBucketLifecycleConfiguration`, and `CreateBucket`), directly and through Warden. A malformed value is
+  `400 InvalidDigest` and a digest that does not match the body is `400 BadDigest`; either way nothing is stored or
+  changed. Uploads are hashed as they stream, so a large `PutObject` is checked without buffering. The header stays
+  optional. See `docs/S3_API.md`.
 
 ### Upgrade notes
 

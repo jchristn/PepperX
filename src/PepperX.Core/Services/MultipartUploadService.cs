@@ -12,6 +12,7 @@ namespace PepperX.Core.Services
     using PepperX.Core.Models;
     using PepperX.Core.Requests;
     using PepperX.Core.Responses;
+    using PepperX.Core.S3;
     using PepperX.Core.Settings;
     using PepperX.Core.Storage;
     using PepperX.Core.Telemetry;
@@ -184,10 +185,15 @@ namespace PepperX.Core.Services
         /// <param name="partNumber">Part number (1 to the configured maximum).</param>
         /// <param name="payload">Part payload stream.</param>
         /// <param name="token">Cancellation token.</param>
+        /// <param name="expectedMd5">The 16-byte MD5 the part must have (S3 <c>Content-MD5</c>, from
+        /// <see cref="ContentMd5.Parse"/>), or null for no check. The part is hashed as it streams and a mismatch is
+        /// refused before the staged file is published or recorded, so it leaves no staged part and a part already
+        /// staged under the same number is kept.</param>
         /// <returns>The staged part.</returns>
         /// <exception cref="ContainerNotFoundException">The container does not exist.</exception>
         /// <exception cref="NoSuchUploadException">The upload does not exist or belongs to another container.</exception>
-        public async Task<MultipartPart> UploadPartAsync(string containerName, string uploadId, int partNumber, Stream payload, CancellationToken token = default)
+        /// <exception cref="ContentDigestMismatchException">The part's MD5 differs from <paramref name="expectedMd5"/>.</exception>
+        public async Task<MultipartPart> UploadPartAsync(string containerName, string uploadId, int partNumber, Stream payload, CancellationToken token = default, byte[]? expectedMd5 = null)
         {
             long __ts = Stopwatch.GetTimestamp();
             using Activity? __act = PepperXTelemetry.StartActivity("multipart.upload_part", ActivityKind.Internal);
@@ -198,7 +204,24 @@ namespace PepperX.Core.Services
                 MultipartUpload upload = await RequireUploadAsync(containerName, uploadId, token).ConfigureAwait(false);
                 ValidatePartNumber(partNumber);
 
-                MultipartStageResult stage = await _Storage.WritePartAsync(uploadId, partNumber, payload, token).ConfigureAwait(false);
+                // S09: the driver reads the part to its end into a private temporary before publishing it under the part's
+                // location, so a mismatch thrown by that last read publishes nothing and the staged part (if any) stays.
+                MultipartStageResult stage;
+                if (expectedMd5 != null)
+                {
+                    using (ContentMd5Stream verifying = new ContentMd5Stream(payload, expectedMd5))
+                    {
+                        stage = await _Storage.WritePartAsync(uploadId, partNumber, verifying, token).ConfigureAwait(false);
+                    }
+
+                    // The commit point is the part row; the digest the driver recorded must be the one the client named.
+                    ContentMd5.VerifyHex(expectedMd5, stage.Md5);
+                }
+                else
+                {
+                    stage = await _Storage.WritePartAsync(uploadId, partNumber, payload, token).ConfigureAwait(false);
+                }
+
                 MultipartPart __part = await UpsertStagedPartAsync(upload.Id, partNumber, stage, token).ConfigureAwait(false);
                 PepperXTelemetry.AddMultipartBytes(__part.SizeBytes);
                 return __part;

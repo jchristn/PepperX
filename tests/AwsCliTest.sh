@@ -180,6 +180,33 @@ px_eq "GetObject returns the envelope" '{"Type":"Hash","Encoding":"Utf8","Count"
 OUT="$(awst s3api head-object --bucket "$BUCKET" --key user:1 --query 'Metadata."pepperx-value-type"' 2>&1)"
 px_eq "HeadObject reports the value type" "Hash" "$OUT"
 
+# --- Content-MD5 ----------------------------------------------------------------
+# The base64 MD5 of a file, from its hex MD5.
+md5b64() { printf "$(px_md5 "$1" | sed 's/../\\x&/g')" | base64; }
+printf 'a different body\n' > "$PX_WORK/other.txt"
+RIGHTMD5="$(md5b64 "$PX_WORK/payload.txt")"
+WRONGMD5="$(md5b64 "$PX_WORK/other.txt")"
+OUT="$(awst s3api put-object --bucket "$BUCKET" --key md5.txt --body payload.txt --content-md5 "$RIGHTMD5" --query ETag 2>&1)"
+px_eq "PutObject with the right Content-MD5" "\"$PAYLOAD_MD5\"" "$OUT"
+OUT="$(aws_ s3api put-object --bucket "$BUCKET" --key md5.txt --body other.txt --content-md5 "$RIGHTMD5" 2>&1)"
+px_has "PutObject with a wrong Content-MD5 is BadDigest" "BadDigest" "$OUT"
+OUT="$(aws_ s3api put-object --bucket "$BUCKET" --key md5.txt --body other.txt --content-md5 not-a-digest 2>&1)"
+px_has "PutObject with a malformed Content-MD5 is InvalidDigest" "InvalidDigest" "$OUT"
+OUT="$(awst s3api head-object --bucket "$BUCKET" --key md5.txt --query ETag 2>&1)"
+px_eq "A refused PutObject changes nothing" "\"$PAYLOAD_MD5\"" "$OUT"
+UPLOADID="$(awst s3api create-multipart-upload --bucket "$BUCKET" --key md5.bin --query UploadId 2>/dev/null)"
+OUT="$(aws_ s3api upload-part --bucket "$BUCKET" --key md5.bin --upload-id "$UPLOADID" --part-number 1 --body other.txt --content-md5 "$RIGHTMD5" 2>&1)"
+px_has "UploadPart with a wrong Content-MD5 is BadDigest" "BadDigest" "$OUT"
+OUT="$(awst s3api list-parts --bucket "$BUCKET" --key md5.bin --upload-id "$UPLOADID" --query 'length(Parts || `[]`)' 2>&1)"
+px_eq "A refused UploadPart stages nothing" "0" "$OUT"
+aws_ s3api abort-multipart-upload --bucket "$BUCKET" --key md5.bin --upload-id "$UPLOADID" >/dev/null 2>&1
+OUT="$(aws_ s3api put-object-tagging --bucket "$BUCKET" --key md5.txt --tagging 'TagSet=[{Key=env,Value=prod}]' --content-md5 "$WRONGMD5" 2>&1)"
+px_has "PutObjectTagging with a wrong Content-MD5 is BadDigest" "BadDigest" "$OUT"
+OUT="$(aws_ s3api put-bucket-tagging --bucket "$BUCKET" --tagging 'TagSet=[{Key=team,Value=platform}]' --content-md5 "$WRONGMD5" 2>&1)"
+px_has "PutBucketTagging with a wrong Content-MD5 is BadDigest" "BadDigest" "$OUT"
+aws_ s3api delete-object --bucket "$BUCKET" --key md5.txt >/dev/null 2>&1
+px_ok "DeleteObject (Content-MD5 object)" $?
+
 # --- deletes ------------------------------------------------------------------
 aws_ s3api delete-object --bucket "$BUCKET" --key hello.txt >/dev/null 2>&1
 px_ok "DeleteObject" $?

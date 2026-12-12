@@ -245,6 +245,45 @@ call "%PXLIB%" :cap
 set "EXP=Hash"
 call "%PXLIB%" :eq "HeadObject reports the value type"
 
+:: --- Content-MD5 ------------------------------------------------------------
+> other.txt echo a different body
+for /f "usebackq delims=" %%h in (`powershell -NoProfile -Command "[Convert]::ToBase64String([Security.Cryptography.MD5]::Create().ComputeHash([IO.File]::ReadAllBytes((Resolve-Path 'payload.txt'))))"`) do set "RIGHTMD5=%%h"
+for /f "usebackq delims=" %%h in (`powershell -NoProfile -Command "[Convert]::ToBase64String([Security.Cryptography.MD5]::Create().ComputeHash([IO.File]::ReadAllBytes((Resolve-Path 'other.txt'))))"`) do set "WRONGMD5=%%h"
+set "C=!AWST! s3api put-object --bucket %BUCKET% --key md5.txt --body payload.txt --content-md5 !RIGHTMD5! --query ETag 2>&1"
+call "%PXLIB%" :cap
+set "EXP="!PAYLOAD_MD5!""
+call "%PXLIB%" :eq "PutObject with the right Content-MD5"
+!AWSJ! s3api put-object --bucket %BUCKET% --key md5.txt --body other.txt --content-md5 !RIGHTMD5! > md5out.txt 2>&1
+set "HAYFILE=md5out.txt"
+set "EXP=BadDigest"
+call "%PXLIB%" :has "PutObject with a wrong Content-MD5 is BadDigest"
+!AWSJ! s3api put-object --bucket %BUCKET% --key md5.txt --body other.txt --content-md5 not-a-digest > md5out.txt 2>&1
+set "EXP=InvalidDigest"
+call "%PXLIB%" :has "PutObject with a malformed Content-MD5 is InvalidDigest"
+set "C=!AWST! s3api head-object --bucket %BUCKET% --key md5.txt --query ETag 2>&1"
+call "%PXLIB%" :cap
+set "EXP="!PAYLOAD_MD5!""
+call "%PXLIB%" :eq "A refused PutObject changes nothing"
+set "C=!AWST! s3api create-multipart-upload --bucket %BUCKET% --key md5.bin --query UploadId 2>nul"
+call "%PXLIB%" :cap
+set "UPLOADID=!OUT!"
+!AWSJ! s3api upload-part --bucket %BUCKET% --key md5.bin --upload-id "!UPLOADID!" --part-number 1 --body other.txt --content-md5 !RIGHTMD5! > md5out.txt 2>&1
+set "EXP=BadDigest"
+call "%PXLIB%" :has "UploadPart with a wrong Content-MD5 is BadDigest"
+set "C=!AWST! s3api list-parts --bucket %BUCKET% --key md5.bin --upload-id "!UPLOADID!" --query "Parts[].PartNumber" 2>&1"
+call "%PXLIB%" :cap
+set "EXP=None"
+call "%PXLIB%" :eq "A refused UploadPart stages nothing"
+!AWSJ! s3api abort-multipart-upload --bucket %BUCKET% --key md5.bin --upload-id "!UPLOADID!" >nul 2>&1
+!AWSJ! s3api put-object-tagging --bucket %BUCKET% --key md5.txt --tagging "TagSet=[{Key=env,Value=prod}]" --content-md5 !WRONGMD5! > md5out.txt 2>&1
+set "EXP=BadDigest"
+call "%PXLIB%" :has "PutObjectTagging with a wrong Content-MD5 is BadDigest"
+!AWSJ! s3api put-bucket-tagging --bucket %BUCKET% --tagging "TagSet=[{Key=team,Value=platform}]" --content-md5 !WRONGMD5! > md5out.txt 2>&1
+set "EXP=BadDigest"
+call "%PXLIB%" :has "PutBucketTagging with a wrong Content-MD5 is BadDigest"
+!AWSJ! s3api delete-object --bucket %BUCKET% --key md5.txt >nul 2>&1
+call "%PXLIB%" :ok "DeleteObject (Content-MD5 object)" !errorlevel!
+
 :: --- deletes ----------------------------------------------------------------
 !AWSJ! s3api delete-object --bucket %BUCKET% --key hello.txt >nul 2>&1
 call "%PXLIB%" :ok "DeleteObject" !errorlevel!

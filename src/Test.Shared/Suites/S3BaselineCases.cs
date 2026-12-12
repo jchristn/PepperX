@@ -183,17 +183,33 @@ namespace Test.Shared.Suites
                 }, ct);
             }));
 
-            cases.Add(new TestCaseDescriptor(Suite, "BaselineS09ContentMd5", "S01 baseline, S09 flips: a wrong or malformed Content-MD5 is accepted and the object stored (Amazon S3: 400 BadDigest and 400 InvalidDigest)", async ct =>
+            cases.Add(new TestCaseDescriptor(Suite, "BaselineS09ContentMd5", "S01 baseline, flipped by S09: a Content-MD5 that does not match the body is 400 BadDigest and one that is not base64 of 16 bytes 400 InvalidDigest, as in Amazon S3; nothing is stored, and the right digest is accepted", async ct =>
             {
                 await WithBucketAsync(async (url, bucket) =>
                 {
                     using (HttpClient http = new HttpClient())
                     {
+                        byte[] payload = Encoding.UTF8.GetBytes("payload");
                         string md5Of = Convert.ToBase64String(MD5.HashData(Encoding.UTF8.GetBytes("something else")));
-                        await PutAsync(http, url + "/" + bucket + "/wrong", "payload", Headers("Content-MD5", md5Of), ct);
-                        Check.Equal("payload", await GetTextAsync(http, url + "/" + bucket + "/wrong", ct), "stored despite a wrong Content-MD5");
-                        await PutAsync(http, url + "/" + bucket + "/malformed", "payload", Headers("Content-MD5", "not-base64!"), ct);
-                        Check.Equal("payload", await GetTextAsync(http, url + "/" + bucket + "/malformed", ct), "stored despite a malformed Content-MD5");
+                        await ExpectErrorAsync(http, HttpMethod.Put, url + "/" + bucket + "/wrong", Headers("Content-MD5", md5Of), payload, 400, "BadDigest", "a wrong Content-MD5", ct);
+                        await ExpectMissingAsync(await SharedServer.GetAsync(ct), bucket, "wrong", ct);
+
+                        // Malformed: not base64, base64 of the wrong length (15 and 17 bytes), and hexadecimal instead of base64.
+                        string[] malformed = new string[]
+                        {
+                            "not-base64!",
+                            Convert.ToBase64String(new byte[15]),
+                            Convert.ToBase64String(new byte[17]),
+                            Convert.ToHexString(MD5.HashData(payload))
+                        };
+                        foreach (string value in malformed)
+                        {
+                            await ExpectErrorAsync(http, HttpMethod.Put, url + "/" + bucket + "/malformed", Headers("Content-MD5", value), payload, 400, "InvalidDigest", "a malformed Content-MD5 '" + value + "'", ct);
+                        }
+
+                        await ExpectMissingAsync(await SharedServer.GetAsync(ct), bucket, "malformed", ct);
+                        await PutAsync(http, url + "/" + bucket + "/right", "payload", Headers("Content-MD5", Convert.ToBase64String(MD5.HashData(payload))), ct);
+                        Check.Equal("payload", await GetTextAsync(http, url + "/" + bucket + "/right", ct), "stored with the right Content-MD5");
                     }
                 }, ct);
             }));

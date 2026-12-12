@@ -17,6 +17,7 @@ namespace PepperX.Core.Services
     using PepperX.Core.Models;
     using PepperX.Core.Requests;
     using PepperX.Core.Responses;
+    using PepperX.Core.S3;
     using PepperX.Core.Serialization;
     using PepperX.Core.Settings;
     using PepperX.Core.Storage;
@@ -114,12 +115,16 @@ namespace PepperX.Core.Services
         /// <param name="attributes">User metadata, content headers, checksum, and part layout to store with the object
         /// (S06), or null for none. Checked and normalized by <see cref="ObjectAttributesRules.Normalize"/> before the
         /// payload is read; a part layout must sum to the payload's size, checked before the write commits.</param>
+        /// <param name="expectedMd5">The 16-byte MD5 the payload must have (S3 <c>Content-MD5</c>, from
+        /// <see cref="ContentMd5.Parse"/>), or null for no check. The payload is hashed as it streams and the digest is
+        /// compared before the object is committed, so a mismatch leaves no extent, no changed metadata, and no event.</param>
         /// <returns>The write result.</returns>
         /// <exception cref="ArgumentException">The expiry is not in the future, or the attributes are malformed.</exception>
         /// <exception cref="UserMetadataTooLargeException">The user metadata exceeds <c>Storage.MaxUserMetadataBytes</c>.</exception>
         /// <exception cref="ContainerNotFoundException">The container does not exist.</exception>
         /// <exception cref="ObjectAlreadyExistsException">The key exists and no-overwrite was requested.</exception>
         /// <exception cref="ObjectTooLargeException">The payload or a metadata field exceeds a limit.</exception>
+        /// <exception cref="ContentDigestMismatchException">The payload's MD5 differs from <paramref name="expectedMd5"/>.</exception>
         public async Task<ObjectWriteResponse> WriteAsync(
             string containerName,
             string key,
@@ -132,7 +137,8 @@ namespace PepperX.Core.Services
             CancellationToken token = default,
             string? etagOverride = null,
             ObjectExpiry? expiry = null,
-            ObjectAttributes? attributes = null)
+            ObjectAttributes? attributes = null,
+            byte[]? expectedMd5 = null)
         {
             long __ts = Stopwatch.GetTimestamp();
             using Activity? __act = PepperXTelemetry.StartActivity("object.write", ActivityKind.Internal);
@@ -157,7 +163,12 @@ namespace PepperX.Core.Services
                 // are cached lazily on first read instead.
                 long ceiling = container.Cache.MaxCacheableObjectBytes;
                 bool tryCapture = container.Cache.Enabled && ceiling > 0;
-                BoundedCaptureStream? capture = tryCapture ? new BoundedCaptureStream(payload, ceiling) : null;
+
+                // S09: with an expected MD5 the payload is verified as it streams; the driver's read that reaches the end
+                // throws on a mismatch, before the file is published.
+                ContentMd5Stream? verifying = expectedMd5 != null ? new ContentMd5Stream(payload, expectedMd5) : null;
+                Stream source = verifying ?? payload;
+                BoundedCaptureStream? capture = tryCapture ? new BoundedCaptureStream(source, ceiling) : null;
 
                 Extent extent;
                 bool replaced;
@@ -169,8 +180,11 @@ namespace PepperX.Core.Services
                 string? writtenLocation = intentLocation;
                 try
                 {
-                    ExtentWriteResult result = await _Storage.WriteAsync(header, capture ?? payload, token).ConfigureAwait(false);
+                    ExtentWriteResult result = await _Storage.WriteAsync(header, capture ?? source, token).ConfigureAwait(false);
                     writtenLocation = result.Location;
+
+                    // The commit point: the digest the driver recorded must be the one the client named.
+                    if (expectedMd5 != null) ContentMd5.VerifyHex(expectedMd5, result.Md5);
 
                     if (result.SizeBytes > _StorageSettings.MaxObjectBytes)
                     {
@@ -215,6 +229,7 @@ namespace PepperX.Core.Services
                 finally
                 {
                     capture?.Dispose();
+                    verifying?.Dispose();
                 }
 
                 PopulateCacheOnWrite(container, key, extent, capturedPayload, metadataObject);

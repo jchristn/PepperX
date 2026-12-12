@@ -249,7 +249,7 @@ namespace PepperX.Server.Api.S3
         private Stream RequestPayload(S3Context ctx)
         {
             string? contentSha = ctx.Http.Request.Headers["x-amz-content-sha256"];
-            bool hashedByS3Server = !_Settings.AllowAnonymous
+            bool hashedByS3Server = S3ContentMd5.IsBodyBuffered(ctx) || !_Settings.AllowAnonymous
                 && ctx.Request.SignatureVersion == S3SignatureVersion.Version4
                 && !String.Equals(contentSha, "STREAMING-AWS4-HMAC-SHA256-PAYLOAD", StringComparison.Ordinal)
                 && !String.Equals(contentSha, "STREAMING-AWS4-HMAC-SHA256-PAYLOAD-TRAILER", StringComparison.Ordinal)
@@ -672,6 +672,7 @@ namespace PepperX.Server.Api.S3
         private async Task<bool> AuthenticatedRequestAsync(S3Context ctx)
         {
             string? operation = RefuseUnsupported(ctx);
+            await VerifyContentMd5Async(ctx, operation).ConfigureAwait(false);
             if (await HandleBucketConfigurationAsync(ctx, operation).ConfigureAwait(false)) return true;
             if (ctx.Request.RequestType != S3RequestType.BucketReadTags) return false;
 
@@ -696,6 +697,18 @@ namespace PepperX.Server.Api.S3
             ctx.Response.ContentType = "application/xml";
             await ctx.Response.Send(xml).ConfigureAwait(false);
             return true;
+        }
+
+        private static async Task VerifyContentMd5Async(S3Context ctx, string? operation)
+        {
+            try
+            {
+                await S3ContentMd5.VerifyBeforeOperationAsync(ctx, operation).ConfigureAwait(false);
+            }
+            catch (Exception ex)
+            {
+                throw S3ErrorMapper.Map(ex, ctx.Request.Key);
+            }
         }
 
         private static string? RefuseUnsupported(S3Context ctx)
@@ -771,6 +784,7 @@ namespace PepperX.Server.Api.S3
             {
                 S3KeyRules.RequireWritable(ctx.Request.Key);
                 Dictionary<string, string>? tags = ParseAmzTagging(ctx);
+                byte[]? expectedMd5 = S3ContentMd5.Expected(ctx);
                 Stream payload = RequestPayload(ctx);
                 PepperX.Core.Models.ObjectExpiry expiry = ParseExpiry(ctx);
                 if (_DataTypes != null && DataTypeService.IsEnvelopeContentType(ctx.Request.ContentType))
@@ -779,6 +793,7 @@ namespace PepperX.Server.Api.S3
                     // is the MD5 of the bytes the client sent (what SDKs check against their own MD5), hashed as the
                     // write reads them.
                     ObjectWriteResponse structured;
+                    if (expectedMd5 != null) payload = new ContentMd5Stream(payload, expectedMd5);
                     using (MD5 md5 = MD5.Create())
                     using (CryptoStream hashing = new CryptoStream(payload, md5, CryptoStreamMode.Read, true))
                     {
@@ -790,7 +805,7 @@ namespace PepperX.Server.Api.S3
                     if (!structured.Deleted) S3VersioningHandler.AddVersionHeader(ctx, structured.VersionId, false);
                     return;
                 }
-                ObjectWriteResponse written = await _Writes.WriteAsync(ctx.Request.Bucket, ctx.Request.Key, payload, ctx.Request.ContentType, null, tags, null, false, ctx.Http.Token, null, expiry).ConfigureAwait(false);
+                ObjectWriteResponse written = await _Writes.WriteAsync(ctx.Request.Bucket, ctx.Request.Key, payload, ctx.Request.ContentType, null, tags, null, false, ctx.Http.Token, null, expiry, expectedMd5: expectedMd5).ConfigureAwait(false);
                 AddEtagHeader(ctx, ResolveEtag(null, written.Md5, written.Sha256));
                 S3VersioningHandler.AddVersionHeader(ctx, written.VersionId, false);
             }
@@ -1438,8 +1453,9 @@ namespace PepperX.Server.Api.S3
         {
             try
             {
+                byte[]? expectedMd5 = S3ContentMd5.Expected(ctx);
                 Stream payload = RequestPayload(ctx);
-                PepperX.Core.Models.MultipartPart part = await _Multipart.UploadPartAsync(ctx.Request.Bucket, ctx.Request.UploadId, ctx.Request.PartNumber, payload, ctx.Http.Token).ConfigureAwait(false);
+                PepperX.Core.Models.MultipartPart part = await _Multipart.UploadPartAsync(ctx.Request.Bucket, ctx.Request.UploadId, ctx.Request.PartNumber, payload, ctx.Http.Token, expectedMd5).ConfigureAwait(false);
                 ctx.Response.Headers.Add("ETag", "\"" + part.Md5 + "\"");
             }
             catch (Exception ex)
