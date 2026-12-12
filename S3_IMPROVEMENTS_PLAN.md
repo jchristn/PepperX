@@ -101,7 +101,7 @@ it. An item that does not touch a surface says so in its Log ("Dashboard: no cha
 | S10 | Flexible checksums on single-request uploads | S00, S05, S06 | Blocked (S10.6 [HUMAN]: whether a REST write computes CRC64NVME; all S3 work done) |
 | S11 | Multipart checksums | S10, S14 | Not started |
 | S12 | Conditional reads | S01 | Blocked (S12.5 [HUMAN]: confirm REST parity for reads; everything else is done) |
-| S13 | Conditional writes | S12 | Not started |
+| S13 | Conditional writes | S12 | Done |
 | S14 | Part-aware reads (`partNumber`) | S06 | Not started |
 | S15 | Header policy: refuse what PepperX cannot honor | S01 | Done |
 | S16 | Compatibility answers: ACLs, ownership, versioning | S01 | Done |
@@ -1323,26 +1323,117 @@ Log:
 
 ### S13. Conditional writes
 
-Status: Not started · Depends on: S12
+Status: Done · Depends on: S12
 
-- [ ] S13.1 Engine: a compare-and-write primitive in `ObjectWriteService` under the key lock (inside the commit
+- [x] S13.1 Engine: a compare-and-write primitive in `ObjectWriteService` under the key lock (inside the commit
       transaction in Durable mode, under the lock in Memory mode): write only if the key is absent (`NoOverwrite`, which
-      exists), or only if the current ETag equals a given ETag.
-- [ ] S13.2 `PutObject` and `CompleteMultipartUpload`: `If-None-Match: *` fails with `412 PreconditionFailed` when the key
+      exists), or only if the current ETag equals a given ETag. (2026-12-12)
+- [x] S13.2 `PutObject` and `CompleteMultipartUpload`: `If-None-Match: *` fails with `412 PreconditionFailed` when the key
       exists; `If-Match: "<etag>"` fails with `412` on a mismatch and `404 NoSuchKey` when the key does not exist; a
       write that loses a race fails with `409 ConditionalRequestConflict`. For a multipart upload the condition is
-      evaluated at completion.
-- [ ] S13.3 `CopyObject` destination and `DeleteObject`: implement `If-Match` / `If-None-Match` where Amazon S3 supports
+      evaluated at completion. (2026-12-12)
+- [x] S13.3 `CopyObject` destination and `DeleteObject`: implement `If-Match` / `If-None-Match` where Amazon S3 supports
       them on general purpose buckets as of the work date (confirm in the reference, S01.4); otherwise record why not.
-- [ ] S13.4 REST parity (D5): REST `PUT` accepts `If-Match` and `If-None-Match` with the same results; the JSON body's
-      `NoOverwrite` stays.
-- [ ] S13.5 Tests: 32 concurrent `If-None-Match: *` writers to one key in a 3-node Durable cluster, exactly one wins;
-      the same in Memory mode; `If-Match` compare-and-swap loop with AWSSDK.S3 and boto3.
+      (2026-12-12)
+- [x] S13.4 REST parity (D5): REST `PUT` accepts `If-Match` and `If-None-Match` with the same results; the JSON body's
+      `NoOverwrite` stays. (2026-12-12)
+- [x] S13.5 Tests: 32 concurrent `If-None-Match: *` writers to one key in a 3-node Durable cluster, exactly one wins;
+      the same in Memory mode; `If-Match` compare-and-swap loop with AWSSDK.S3 and boto3. (2026-12-12)
 
 Acceptance criteria: S3 can be used as a lock and a compare-and-swap store, across nodes, with exactly-one-winner
 semantics.
 
 Log:
+
+- 2026-12-12: Done.
+  - **Primitive (S13.1).** `ObjectWriteCondition` (Core, Models) is either `Absent()` or `Current(extentId, version)`:
+    the identity of the current row the condition was evaluated against, not its ETag. The S12 evaluator decides the
+    condition once, before the write (`ObjectWriteService.ResolveConditionAsync`: `S3Preconditions` with the entity
+    tag headers only, `EvaluateAbsent` for a key with no live current object); the commit then checks, under the key
+    lock, that the key's live current row is still that row (same extent ID and change counter) or that there is
+    still none, and throws `ConditionalWriteConflictException` (409) otherwise. Comparing identity rather than the
+    ETag at commit means a structured value (whose ETag is its rendered envelope's MD5, not stored) is checked
+    exactly, and any change in between (an overwrite, a member change, a tag or expiry change, a delete) is a
+    conflict. Durable: `IExtentMethods.ReplaceWithResultAsync(extent, condition, token)` and
+    `DeleteCurrentAsync(..., condition, token)` take the condition; PostgreSQL checks it after
+    `pg_advisory_xact_lock` with `SELECT ... FOR UPDATE` in the commit transaction (the data-type engine takes a
+    different advisory lock, so the row lock orders the two). Memory: the same overloads check it under the key's
+    stripe lock, the lock the Memory engine uses. A structured write passes the condition in `ValueReplaceRequest`
+    and both engines check it in `ValueReplaceAsync`. A conflict after the payload was stored deletes the file and the
+    write intent, as any failed write does. A replace retried after a transient database conflict checks the
+    condition again, so a lost race is still a conflict.
+  - **S3 (S13.2, S13.3).** `PutObject` (string and structured), `CompleteMultipartUpload`, `CopyObject` (destination;
+    the source keeps its `x-amz-copy-source-if-*`), and `DeleteObject` (`If-Match`). Results: `412 PreconditionFailed`
+    with `<Condition>` (`If-None-Match` or `If-Match`); `404 NoSuchKey` for `If-Match` on a key with no current object
+    (also when the latest version is a delete marker); `409 ConditionalRequestConflict` when the commit-time check
+    fails. A multipart upload is checked at completion before the upload is claimed, so a `412` leaves it open; a
+    `409` deletes its parts, as Amazon S3 requires a new upload after one. `If-None-Match` with an ETag on a write is
+    `501 NotImplemented`, as in Amazon S3. Date conditions are not write conditions and are ignored on writes.
+  - **S3Server 8.1.5 workaround (L4).** S3Server's `ErrorCode` has no `ConditionalRequestConflict`, and its
+    callbacks cannot send their own response (S3Server sends the success response after the callback returns).
+    So the node answers the four operations itself when they carry `If-Match` or `If-None-Match`:
+    `S3ProtocolHandler.HandleConditionalWriteAsync`, from the authenticated-request hook, calls the same instrumented
+    callbacks and sends the response S3Server would (`200` with the ETag and headers, the `CopyObjectResult` and
+    `CompleteMultipartUploadResult` XML, or `204`), and a `409` through the existing coded-error path. It checks
+    `MaxPutObjectSize` and parses the completion XML as S3Server does (`MalformedXML` otherwise). Requests without
+    the headers go through S3Server unchanged. When S3Server gains `ConditionalRequestConflict` (an `ErrorCode` the
+    callbacks can throw), `HandleConditionalWriteAsync` and `S3ConditionalWrite.Applies` can go and the callbacks
+    can throw it directly.
+  - **REST (S13.4).** `PUT` and `POST` on `/object` take `If-None-Match: *` and `If-Match` with the S3 results:
+    `201`, `412 PreconditionFailed` (a new `ApiErrorEnum` value, documented in the REST error table), `404 NotFound`,
+    `409 Conflict`, `501` for `If-None-Match` with an ETag. `nooverwrite` stays and, when set, the headers are not
+    evaluated. The OpenAPI for `PUT` lists the headers and the `404`, `409`, and `412` responses. REST `DELETE` was
+    not given `If-Match` (S13.4 names `PUT` only); the Core primitive supports it.
+  - **Other surfaces.** WebSockets and MCP writes take no conditions (not asked for); `NoOverwrite` remains their
+    create-only form. Warden: no change; `If-Match` and `If-None-Match` were already forwarded and allowed in the S3
+    preflight (S12.7), and the `412`/`409` are the node's answers (not audited as failures; tested).
+    Analytics: a refused conditional write is a client error with error kind `PreconditionFailed` (tested), and a
+    conflict has error kind `ConditionalRequestConflict` (from the existing coded-error mapping). Dashboard: no
+    change. S24 (SDKs) needs `PreconditionFailed` (412) in the SDK error enums.
+  - **S3 `NotImplemented` messages.** `S3ErrorMapper` now carries a `NotSupportedException`'s message into the
+    `NotImplemented` error (previously the generic text), so the `501`s above say what is not supported.
+  - **Tests (S13.5).** `S3Core.ConditionalWriteCore` (header parsing, `ObjectWriteCondition`). `S3Protocol` and
+    `S3ProtocolMemory`: `S3ConditionalWriteCases` (PutObject `If-None-Match`/`If-Match`, structured values, versioned
+    buckets, multipart, CopyObject, DeleteObject, REST, AWSSDK.S3 with a compare-and-swap loop, analytics, 32
+    concurrent `If-None-Match: *` writers with exactly one winner plus 32 compare-and-swap workers that lose no
+    increment, and the same across a three-node Durable cluster on one database, Memory-skipped as a Memory node is
+    one node); `BaselineS13ConditionalWrites` flipped to `412`/`404`. `WardenS3EndToEnd.ConditionalWrites`. External
+    clients: T-EXT-63 flipped (`put-object --if-none-match *` over an existing key is `PreconditionFailed`), new T-EXT-92
+    (AWS CLI: `put-object`, `copy-object`, `complete-multipart-upload`, `delete-object` with the conditions, signed)
+    and T-EXT-93 (AWSSDK.S3, signed: 32 racing creators and a 16-worker compare-and-swap); T-EXT-94 unused. boto3 and
+    JavaScript v3 turn their S13 GAP checks into PASS checks (412, 404, and an `IfMatch` counter loop).
+    `tests/AwsCliTest.sh` gains an S13 section (all four operations) and `.bat` the `PutObject`/`DeleteObject` part.
+- **Memory read fix (found by S13.5).** In Memory mode a replace removes the old entry and then adds the new one
+    under the key's stripe, but `MemoryStore.GetLiveEntryAsync` looked without the stripe, so a read between the two
+    found nothing: an S3 or REST `GET` of a key being overwritten could answer `404`, and an `If-Match` swap racing
+    another saw the key as missing (`404 NoSuchKey`). A miss now looks again under the stripe, which costs a lock only
+    on the not-found path. No caller holds the stripe when it reads. CHANGELOG `Fixed`.
+  - **Results, PostgreSQL (private container).** S3Core, S3Protocol, S3ProtocolMemory, WardenS3, and
+    WardenS3EndToEnd: 262 run, 251 passed, 3 skipped, 8 failed. The 8 failures are the checksum-on-range cases below,
+    which fail the same way at the base commit 28317442; every S13 case passes in both modes. S3Multipart,
+    S3Versioning, RestApi, Versioning, VersioningProtocol, VersioningStructuredMemory, StructuredValueRest,
+    MemoryAccounting, MemoryEviction, MemoryExpiry, MemorySharedRead, MemoryHotKeyWrite, MemoryMetadataDriver,
+    DurableEngine, ObjectAttributes, ObjectAttributesProtocol, ObjectExpiry (both modes), ObjectNotifications,
+    ExpiryProtocols (both modes), and Rehydration: 459 run, 455 passed, 0 failed, 4 skipped. T-EXT-63, T-EXT-92, and
+    T-EXT-93 passed. T-EXT-64 and T-EXT-65 pass their S13 checks but fail on "GetObject with Range" (the same
+    pre-existing checksum issue). `tests/AwsCliTest.sh` ran 148/148 against a Memory node on ports 18300-18305. The
+    cluster and race cases passed 8 out of 8 in a final loop. Build: 0 warnings apart from NU1903.
+  - **Found, not fixed (outside S13).** (1) A ranged `GetObject` now returns the whole object's
+    `x-amz-checksum-*` header, so SDKs that validate it (boto3, JavaScript v3) reject ranged reads, and S3Protocol's
+    four checksum cases fail on "no checksum for a range" in both modes. It reproduces at the base commit 28317442,
+    so it is probably the S02 streaming GET merged over S10; it is for S02's or S10's owner. (2) The three-node
+    cluster case failed twice early in this session: a cross-node `GetObject` of the race winner got `500`, with the
+    winner's committed extent file missing (`FileNotFoundException` after the read retries). No delete of a committed
+    file was ever seen while it was traced, and it did not recur in more than 45 later runs, including full suite
+    runs. The root cause is not found. If it shows up again, trace `DiskExtentStorageDriver.DeleteAsync` and the
+    janitor for that extent.
+  - **To confirm under S01.4** (AWS documentation followed; not checked against live Amazon S3): `If-None-Match` with
+    an ETag on a write is `501`; date conditions are ignored on writes; `DeleteObject` with `If-None-Match`, or with
+    `If-Match` and a `versionId`, is `501`; a conditional `DeleteObject` or `PutObject` `If-Match` when the latest
+    version is a delete marker is `404` (the documentation says `404` for a missing key and is not explicit for a
+    marker); a `412` at `CompleteMultipartUpload` leaves the upload open and a `409` consumes it; `CopyObject` of a
+    structured value with destination conditions is `501` (PepperX-only); `DeleteObjects` takes no per-object ETag
+    conditions (Amazon S3 added `ETag` per object for directory buckets).
 
 ### S14. Part-aware reads (`partNumber`)
 
