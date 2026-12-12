@@ -300,7 +300,8 @@ There is no authentication anywhere in PepperX. Every endpoint is reachable by a
 the port, including container deletion, `FLUSHALL`, and restores.
 
 The S3 static credentials are not a security control: they exist because most S3 clients refuse
-to send an unsigned request. Signatures are accepted, not verified.
+to send an unsigned request. By default signatures are accepted, not verified; with `S3.AllowAnonymous`
+set to `false` the node verifies every request against that one credential pair.
 
 Bind these ports to a private network and put an authenticated service in front: your own, or
 [PepperX.Warden](#pepperxwarden).

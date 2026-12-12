@@ -663,8 +663,6 @@ What a Redis user is most likely to meet in Memory mode:
 - **Not supported:** Lua scripting and functions, `WAIT` and `WAITAOF`, `MEMORY STATS` (only
   `MEMORY USAGE`), the `lrm` eviction policies, `MONITOR`, `ACL`, `MODULE`, and the other commands
   listed in [`RESP_API.md`](RESP_API.md).
-- **Inline commands** (plain-text commands typed without RESP framing, such as over `telnet`) are not
-  accepted in v0.2.0; every client library and `redis-cli` send RESP and are unaffected.
 - **Memory is accounted, not measured.** `used_memory` is the formula above, not allocator bytes, so
   the point at which eviction starts differs from Redis for the same data: PepperX holds more keys
   under the same limit. See [Compared with Redis's accounting](#compared-with-rediss-accounting).

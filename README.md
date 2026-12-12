@@ -394,7 +394,7 @@ curl http://127.0.0.1:8000/v1.0/api/health
 | | |
 |---|---|
 | REST | http://127.0.0.1:8000, Swagger UI at `/swagger` |
-| S3 | http://127.0.0.1:8001 (access key `pepperx`, secret key `pepperx`, region `us-west-1`; signatures are accepted, not verified) |
+| S3 | http://127.0.0.1:8001 (access key `pepperx`, secret key `pepperx`, region `us-west-1`; signatures are accepted, not verified unless `S3.AllowAnonymous` is `false`) |
 | WebSockets | ws://127.0.0.1:8002 |
 | MCP | http://127.0.0.1:8003/mcp, or TCP `127.0.0.1:8004` |
 | RESP | `redis-cli -h 127.0.0.1 -p 6379` |
