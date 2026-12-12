@@ -34,11 +34,13 @@ from .datatypes import DataTypeCommands
 from .errors import classify_error, create_error, error_type_for_status
 from .keys import KeyLike, key_query, key_text, key_to_bytes
 from .models import (
+    ApiError,
     Backup,
     BackupCreateRequest,
     BackupRestoreRequest,
     BackupRestoreResult,
     Container,
+    ContainerRetention,
     EnumerationQuery,
     EnumerationResult,
     ExpiryCondition,
@@ -46,10 +48,15 @@ from .models import (
     MemoryStatistics,
     MemoryUpdateRequest,
     Node,
+    ObjectDeleteResult,
     ObjectExpiryResult,
     ObjectMetadata,
     ObjectReadResult,
+    ObjectVersion,
+    ObjectVersionPage,
+    ObjectVersionQuery,
     ObjectWriteResult,
+    RestoreVersionResult,
     ServerMode,
     ServerSettings,
     SettingsUpdateRequest,
@@ -57,6 +64,7 @@ from .models import (
     TopKeysResponse,
     UpdateExpiryRequest,
     ValueType,
+    VersioningState,
     _parse_optional_datetime,
     format_expiry,
 )
@@ -78,15 +86,60 @@ R = TypeVar("R")
 _DEFAULT_TIMEOUT = 100.0
 
 
-def _object_path(container: str, key: KeyLike) -> str:
+def _version_query(version_id: str | None) -> str:
+    """The ``&versionId=`` suffix that addresses one version, or nothing for the current version."""
+    return "" if version_id is None else "&versionId=" + quote(version_id, safe="")
+
+
+def _object_path(container: str, key: KeyLike, version_id: str | None = None) -> str:
     """Build the single-object path, addressing the key with ``?key=`` (text, percent-encoded) or
-    ``?keyBase64=`` (a key that is not valid UTF-8)."""
-    return f"/v1.0/containers/{quote(container, safe='')}/object?{key_query(key)}"
+    ``?keyBase64=`` (a key that is not valid UTF-8), and a version with ``&versionId=``."""
+    return f"/v1.0/containers/{quote(container, safe='')}/object?{key_query(key)}{_version_query(version_id)}"
 
 
-def _object_metadata_path(container: str, key: KeyLike) -> str:
+def _object_metadata_path(container: str, key: KeyLike, version_id: str | None = None) -> str:
     """Build the object-metadata path."""
-    return f"/v1.0/containers/{quote(container, safe='')}/object/metadata?{key_query(key)}"
+    return (
+        f"/v1.0/containers/{quote(container, safe='')}/object/metadata?{key_query(key)}{_version_query(version_id)}"
+    )
+
+
+def _restore_path(container: str, key: KeyLike, version_id: str) -> str:
+    """Build the version-restore path."""
+    return f"/v1.0/containers/{quote(container, safe='')}/object/restore?{key_query(key)}{_version_query(version_id)}"
+
+
+def _container_path(name: str, suffix: str = "") -> str:
+    """Build a container path, optionally with a sub-resource such as ``/versioning``."""
+    return f"/v1.0/containers/{quote(name, safe='')}{suffix}"
+
+
+def _versioning_body(state: VersioningState | str) -> dict[str, Any]:
+    """The body of ``PUT .../versioning``."""
+    return {"State": state.value if isinstance(state, VersioningState) else str(state)}
+
+
+def _version_matches(version: ObjectVersion, key: KeyLike) -> bool:
+    """True when a listed version belongs to exactly this key."""
+    return version.key_bytes == key_to_bytes(key)
+
+
+def _key_versions_query(key: KeyLike) -> ObjectVersionQuery:
+    """The listing query that finds one key's versions: the key as prefix (text keys), filtered exactly after."""
+    return ObjectVersionQuery(prefix=key_text(key))
+
+
+def _absent(response: httpx.Response) -> bool:
+    """True for a 404 that means "no such object" (``NotFound``), not an unknown version (``NoSuchVersion``,
+    which raises :class:`~pepperx.NoSuchVersionError`)."""
+    if response.status_code != 404:
+        return False
+    try:
+        payload = response.json()
+    except ValueError:
+        return True
+    code = payload.get("Error") if isinstance(payload, dict) else None
+    return code != ApiError.NO_SUCH_VERSION.value
 
 
 def _object_expiry_path(container: str, key: KeyLike) -> str:
@@ -170,6 +223,7 @@ def _read_result(response: httpx.Response, data: bytes) -> ObjectReadResult:
         sha256=response.headers.get("x-pepperx-sha256"),
         has_metadata_object=response.headers.get("x-pepperx-object-available") == "true",
         expires_utc=_parse_optional_datetime(response.headers.get("x-pepperx-expires-utc")),
+        version_id=response.headers.get("x-pepperx-version-id"),
     )
 
 
@@ -466,6 +520,35 @@ class PepperXClient(DataTypeCommands, AnalyticsRestMethods):
             path += "?force=true"
         _raise_for_status(self._http.delete(path))
 
+    def read_container_versioning(self, name: str) -> VersioningState:
+        """Read a container's versioning state (``GET .../versioning``)."""
+        response = self._http.get(_container_path(name, "/versioning"))
+        _raise_for_status(response)
+        return VersioningState.parse(response.json().get("State"))
+
+    def set_container_versioning(self, name: str, state: VersioningState | str) -> VersioningState:
+        """Enable or suspend versioning (``PUT .../versioning``) and return the state now in effect.
+
+        A container that has been versioned cannot return to ``UNVERSIONED``: that raises
+        :class:`~pepperx.InvalidVersioningTransitionError`.
+        """
+        response = self._http.put(_container_path(name, "/versioning"), json=_versioning_body(state))
+        _raise_for_status(response)
+        return VersioningState.parse(response.json().get("State"))
+
+    def read_container_retention(self, name: str) -> ContainerRetention:
+        """Read a container's version retention (``GET .../retention``)."""
+        response = self._http.get(_container_path(name, "/retention"))
+        _raise_for_status(response)
+        return ContainerRetention.from_wire(response.json())
+
+    def set_container_retention(self, name: str, retention: ContainerRetention) -> ContainerRetention:
+        """Replace a container's version retention (``PUT .../retention``; all three values) and return
+        the stored values. A value out of range raises :class:`~pepperx.PepperXError` (400)."""
+        response = self._http.put(_container_path(name, "/retention"), json=retention.to_wire())
+        _raise_for_status(response)
+        return ContainerRetention.from_wire(response.json())
+
     # ----------------------------------------------------------------- objects
 
     def write_object(
@@ -534,18 +617,31 @@ class PepperXClient(DataTypeCommands, AnalyticsRestMethods):
         _raise_for_status(response)
         return ObjectWriteResult.from_wire(response.json())
 
-    def read_object(self, container: str, key: KeyLike) -> ObjectReadResult | None:
-        """Read an object into memory, or return None when it does not exist."""
-        response = self._http.get(_object_path(container, key))
-        if response.status_code == 404:
+    def read_object(
+        self, container: str, key: KeyLike, version_id: str | None = None
+    ) -> ObjectReadResult | None:
+        """Read an object into memory, or return None when it does not exist.
+
+        With ``version_id`` (from a listing or a write, or ``"null"``) read that version, current or
+        noncurrent. An unknown version raises :class:`~pepperx.NoSuchVersionError`; a delete marker's
+        version ID raises :class:`~pepperx.MethodNotAllowedError`.
+        """
+        response = self._http.get(_object_path(container, key, version_id))
+        if _absent(response):
             return None
         _raise_for_status(response)
         return _read_result(response, response.content)
 
-    def read_object_metadata(self, container: str, key: KeyLike) -> ObjectMetadata | None:
-        """Read an object's metadata, or return None when it does not exist."""
-        response = self._http.get(_object_metadata_path(container, key))
-        if response.status_code == 404:
+    def read_object_metadata(
+        self, container: str, key: KeyLike, version_id: str | None = None
+    ) -> ObjectMetadata | None:
+        """Read an object's metadata, or return None when it does not exist.
+
+        With ``version_id``, the metadata of that version; a delete marker's answers with
+        ``is_delete_marker`` True. An unknown version raises :class:`~pepperx.NoSuchVersionError`.
+        """
+        response = self._http.get(_object_metadata_path(container, key, version_id))
+        if _absent(response):
             return None
         _raise_for_status(response)
         return ObjectMetadata.from_wire(response.json())
@@ -558,8 +654,13 @@ class PepperXClient(DataTypeCommands, AnalyticsRestMethods):
         tags: dict[str, str] | None = None,
         metadata_object: Any | None = None,
         clear_object: bool = False,
+        version_id: str | None = None,
     ) -> ObjectWriteResult:
-        """Update an object's metadata, preserving its payload."""
+        """Update an object's metadata (labels, tags, and the metadata object), preserving its payload.
+
+        Updates apply to the current version. ``version_id`` makes the update conditional on it being the
+        current version; a noncurrent version's metadata cannot be changed (the server answers 501).
+        """
         body: dict[str, Any] = {"ClearObject": clear_object}
         if labels is not None:
             body["Labels"] = labels
@@ -567,7 +668,7 @@ class PepperXClient(DataTypeCommands, AnalyticsRestMethods):
             body["Tags"] = tags
         if metadata_object is not None:
             body["Object"] = metadata_object
-        response = self._http.put(_object_metadata_path(container, key), json=body)
+        response = self._http.put(_object_metadata_path(container, key, version_id), json=body)
         _raise_for_status(response)
         return ObjectWriteResult.from_wire(response.json())
 
@@ -593,17 +694,81 @@ class PepperXClient(DataTypeCommands, AnalyticsRestMethods):
         _raise_for_status(response)
         return ObjectExpiryResult.from_wire(response.json())
 
-    def object_exists(self, container: str, key: KeyLike) -> bool:
-        """Return True when the object exists."""
-        return self._http.head(_object_path(container, key)).status_code != 404
+    def object_exists(self, container: str, key: KeyLike, version_id: str | None = None) -> bool:
+        """Return True when the object (or, with ``version_id``, that version) exists and has content.
+        A delete marker's version ID is False."""
+        return self._http.head(_object_path(container, key, version_id)).status_code not in (404, 405)
 
-    def delete_object(self, container: str, key: KeyLike) -> bool:
-        """Delete an object. Returns False when it did not exist."""
-        response = self._http.delete(_object_path(container, key))
-        if response.status_code == 404:
-            return False
+    def delete_object(self, container: str, key: KeyLike, version_id: str | None = None) -> bool:
+        """Delete an object. Returns False when it did not exist.
+
+        In a versioned container a delete without ``version_id`` leaves a delete marker; with it, that
+        version or marker is removed permanently. Use :meth:`delete_object_with_result` to learn which.
+        """
+        return self.delete_object_with_result(container, key, version_id).deleted
+
+    def delete_object_with_result(
+        self, container: str, key: KeyLike, version_id: str | None = None
+    ) -> ObjectDeleteResult:
+        """Delete an object, or one version of it, and describe what the delete did.
+
+        Without ``version_id`` in a versioned container the delete leaves a delete marker
+        (``delete_marker_created`` True, ``version_id`` the marker's). With ``version_id`` that version or
+        marker is removed permanently (``is_delete_marker`` True when it was a marker; removing the latest
+        marker undeletes the key). ``deleted`` is False when the object did not exist; an unknown version
+        raises :class:`~pepperx.NoSuchVersionError`.
+        """
+        response = self._http.delete(_object_path(container, key, version_id))
+        if _absent(response):
+            return ObjectDeleteResult(deleted=False)
         _raise_for_status(response)
-        return True
+        return ObjectDeleteResult.from_headers(response.headers, version_id)
+
+    def restore_version(self, container: str, key: KeyLike, version_id: str) -> RestoreVersionResult:
+        """Copy version ``version_id`` of the key to a new current version: the undo of an overwrite or a
+        delete. The source version stays. A delete marker raises :class:`~pepperx.MethodNotAllowedError` and
+        an unknown version :class:`~pepperx.NoSuchVersionError`."""
+        response = self._http.post(_restore_path(container, key, version_id))
+        _raise_for_status(response)
+        return RestoreVersionResult.from_wire(response.json())
+
+    def list_versions(self, container: str, query: ObjectVersionQuery | None = None) -> ObjectVersionPage:
+        """One page of the container's versions and delete markers (``GET .../versions``, S3
+        ``ListObjectVersions``), in key order and newest first within a key."""
+        response = self._http.get(
+            _container_path(container, "/versions"), params=(query or ObjectVersionQuery()).to_params()
+        )
+        _raise_for_status(response)
+        return ObjectVersionPage.from_wire(response.json())
+
+    def enumerate_versions(self, container: str, query: ObjectVersionQuery | None = None) -> ObjectVersionPage:
+        """The same listing with the query in a JSON body (``POST .../versions/enumerate``), for prefixes
+        and markers too long for a URL."""
+        response = self._http.post(
+            _container_path(container, "/versions/enumerate"), json=(query or ObjectVersionQuery()).to_wire()
+        )
+        _raise_for_status(response)
+        return ObjectVersionPage.from_wire(response.json())
+
+    def iterate_version_pages(
+        self, container: str, query: ObjectVersionQuery | None = None
+    ) -> Iterator[ObjectVersionPage]:
+        """Yield every page of the version listing, following ``next_key_marker`` and
+        ``next_version_id_marker`` until the listing is not truncated."""
+        current: ObjectVersionQuery | None = query or ObjectVersionQuery()
+        while current is not None:
+            page = self.enumerate_versions(container, current)
+            yield page
+            current = page.next_query(current)
+
+    def iterate_versions(self, container: str, query: ObjectVersionQuery | None = None) -> Iterator[ObjectVersion]:
+        """Yield every version and delete marker of the listing, across pages."""
+        for page in self.iterate_version_pages(container, query):
+            yield from page.versions
+
+    def list_object_versions(self, container: str, key: KeyLike) -> list[ObjectVersion]:
+        """Every version and delete marker of one key, newest first."""
+        return [v for v in self.iterate_versions(container, _key_versions_query(key)) if _version_matches(v, key)]
 
     def enumerate_objects(
         self, container: str, query: EnumerationQuery | None = None
@@ -981,6 +1146,35 @@ class AsyncPepperXClient(DataTypeCommands, AsyncAnalyticsRestMethods):
             path += "?force=true"
         _raise_for_status(await self._http.delete(path))
 
+    async def read_container_versioning(self, name: str) -> VersioningState:
+        """Read a container's versioning state (``GET .../versioning``)."""
+        response = await self._http.get(_container_path(name, "/versioning"))
+        _raise_for_status(response)
+        return VersioningState.parse(response.json().get("State"))
+
+    async def set_container_versioning(self, name: str, state: VersioningState | str) -> VersioningState:
+        """Enable or suspend versioning (``PUT .../versioning``) and return the state now in effect.
+
+        A container that has been versioned cannot return to ``UNVERSIONED``: that raises
+        :class:`~pepperx.InvalidVersioningTransitionError`.
+        """
+        response = await self._http.put(_container_path(name, "/versioning"), json=_versioning_body(state))
+        _raise_for_status(response)
+        return VersioningState.parse(response.json().get("State"))
+
+    async def read_container_retention(self, name: str) -> ContainerRetention:
+        """Read a container's version retention (``GET .../retention``)."""
+        response = await self._http.get(_container_path(name, "/retention"))
+        _raise_for_status(response)
+        return ContainerRetention.from_wire(response.json())
+
+    async def set_container_retention(self, name: str, retention: ContainerRetention) -> ContainerRetention:
+        """Replace a container's version retention (``PUT .../retention``; all three values) and return
+        the stored values. A value out of range raises :class:`~pepperx.PepperXError` (400)."""
+        response = await self._http.put(_container_path(name, "/retention"), json=retention.to_wire())
+        _raise_for_status(response)
+        return ContainerRetention.from_wire(response.json())
+
     async def write_object(
         self,
         container: str,
@@ -1009,21 +1203,50 @@ class AsyncPepperXClient(DataTypeCommands, AsyncAnalyticsRestMethods):
         _raise_for_status(response)
         return ObjectWriteResult.from_wire(response.json())
 
-    async def read_object(self, container: str, key: KeyLike) -> ObjectReadResult | None:
-        """Read an object into memory, or return None when it does not exist."""
-        response = await self._http.get(_object_path(container, key))
-        if response.status_code == 404:
+    async def read_object(
+        self, container: str, key: KeyLike, version_id: str | None = None
+    ) -> ObjectReadResult | None:
+        """Read an object (or, with ``version_id``, one version) into memory, or return None when it does
+        not exist. Behaves as :meth:`PepperXClient.read_object`."""
+        response = await self._http.get(_object_path(container, key, version_id))
+        if _absent(response):
             return None
         _raise_for_status(response)
         return _read_result(response, response.content)
 
-    async def read_object_metadata(self, container: str, key: KeyLike) -> ObjectMetadata | None:
-        """Read an object's metadata, or return None when it does not exist."""
-        response = await self._http.get(_object_metadata_path(container, key))
-        if response.status_code == 404:
+    async def read_object_metadata(
+        self, container: str, key: KeyLike, version_id: str | None = None
+    ) -> ObjectMetadata | None:
+        """Read an object's metadata (or, with ``version_id``, one version's), or return None when it does
+        not exist. Behaves as :meth:`PepperXClient.read_object_metadata`."""
+        response = await self._http.get(_object_metadata_path(container, key, version_id))
+        if _absent(response):
             return None
         _raise_for_status(response)
         return ObjectMetadata.from_wire(response.json())
+
+    async def update_object_metadata(
+        self,
+        container: str,
+        key: KeyLike,
+        labels: list[str] | None = None,
+        tags: dict[str, str] | None = None,
+        metadata_object: Any | None = None,
+        clear_object: bool = False,
+        version_id: str | None = None,
+    ) -> ObjectWriteResult:
+        """Update an object's metadata, preserving its payload. Behaves as
+        :meth:`PepperXClient.update_object_metadata`."""
+        body: dict[str, Any] = {"ClearObject": clear_object}
+        if labels is not None:
+            body["Labels"] = labels
+        if tags is not None:
+            body["Tags"] = tags
+        if metadata_object is not None:
+            body["Object"] = metadata_object
+        response = await self._http.put(_object_metadata_path(container, key, version_id), json=body)
+        _raise_for_status(response)
+        return ObjectWriteResult.from_wire(response.json())
 
     async def update_expiry(
         self,
@@ -1044,13 +1267,81 @@ class AsyncPepperXClient(DataTypeCommands, AsyncAnalyticsRestMethods):
         _raise_for_status(response)
         return ObjectExpiryResult.from_wire(response.json())
 
-    async def delete_object(self, container: str, key: KeyLike) -> bool:
-        """Delete an object. Returns False when it did not exist."""
-        response = await self._http.delete(_object_path(container, key))
-        if response.status_code == 404:
-            return False
+    async def object_exists(self, container: str, key: KeyLike, version_id: str | None = None) -> bool:
+        """Return True when the object (or, with ``version_id``, that version) exists and has content."""
+        response = await self._http.head(_object_path(container, key, version_id))
+        return response.status_code not in (404, 405)
+
+    async def delete_object(self, container: str, key: KeyLike, version_id: str | None = None) -> bool:
+        """Delete an object, or with ``version_id`` one version of it. Returns False when it did not exist."""
+        return (await self.delete_object_with_result(container, key, version_id)).deleted
+
+    async def delete_object_with_result(
+        self, container: str, key: KeyLike, version_id: str | None = None
+    ) -> ObjectDeleteResult:
+        """Delete an object, or one version of it, and describe what the delete did.
+
+        Without ``version_id`` in a versioned container the delete leaves a delete marker
+        (``delete_marker_created`` True, ``version_id`` the marker's). With ``version_id`` that version or
+        marker is removed permanently (``is_delete_marker`` True when it was a marker; removing the latest
+        marker undeletes the key). ``deleted`` is False when the object did not exist; an unknown version
+        raises :class:`~pepperx.NoSuchVersionError`.
+        """
+        response = await self._http.delete(_object_path(container, key, version_id))
+        if _absent(response):
+            return ObjectDeleteResult(deleted=False)
         _raise_for_status(response)
-        return True
+        return ObjectDeleteResult.from_headers(response.headers, version_id)
+
+    async def restore_version(self, container: str, key: KeyLike, version_id: str) -> RestoreVersionResult:
+        """Copy version ``version_id`` of the key to a new current version: the undo of an overwrite or a
+        delete. The source version stays. A delete marker raises :class:`~pepperx.MethodNotAllowedError` and
+        an unknown version :class:`~pepperx.NoSuchVersionError`."""
+        response = await self._http.post(_restore_path(container, key, version_id))
+        _raise_for_status(response)
+        return RestoreVersionResult.from_wire(response.json())
+
+    async def list_versions(self, container: str, query: ObjectVersionQuery | None = None) -> ObjectVersionPage:
+        """One page of the container's versions and delete markers (``GET .../versions``, S3
+        ``ListObjectVersions``), in key order and newest first within a key."""
+        response = await self._http.get(
+            _container_path(container, "/versions"), params=(query or ObjectVersionQuery()).to_params()
+        )
+        _raise_for_status(response)
+        return ObjectVersionPage.from_wire(response.json())
+
+    async def enumerate_versions(self, container: str, query: ObjectVersionQuery | None = None) -> ObjectVersionPage:
+        """The same listing with the query in a JSON body (``POST .../versions/enumerate``), for prefixes
+        and markers too long for a URL."""
+        response = await self._http.post(
+            _container_path(container, "/versions/enumerate"), json=(query or ObjectVersionQuery()).to_wire()
+        )
+        _raise_for_status(response)
+        return ObjectVersionPage.from_wire(response.json())
+
+    async def iterate_version_pages(
+        self, container: str, query: ObjectVersionQuery | None = None
+    ) -> AsyncIterator[ObjectVersionPage]:
+        """Yield every page of the version listing, following ``next_key_marker`` and
+        ``next_version_id_marker`` until the listing is not truncated."""
+        current: ObjectVersionQuery | None = query or ObjectVersionQuery()
+        while current is not None:
+            page = await self.enumerate_versions(container, current)
+            yield page
+            current = page.next_query(current)
+
+    async def iterate_versions(
+        self, container: str, query: ObjectVersionQuery | None = None
+    ) -> AsyncIterator[ObjectVersion]:
+        """Yield every version and delete marker of the listing, across pages."""
+        async for page in self.iterate_version_pages(container, query):
+            for version in page.versions:
+                yield version
+
+    async def list_object_versions(self, container: str, key: KeyLike) -> list[ObjectVersion]:
+        """Every version and delete marker of one key, newest first."""
+        versions = self.iterate_versions(container, _key_versions_query(key))
+        return [v async for v in versions if _version_matches(v, key)]
 
     async def enumerate_objects(
         self, container: str, query: EnumerationQuery | None = None

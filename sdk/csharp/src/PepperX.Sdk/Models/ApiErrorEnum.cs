@@ -55,6 +55,15 @@ namespace PepperX.Sdk.Models
         TooManyRequests,
 
         /// <summary>The principal is authenticated but not permitted; returned by PepperX.Warden (403).</summary>
-        Forbidden
+        Forbidden,
+
+        /// <summary>A versioned container cannot return to <c>Unversioned</c>; it can only be suspended (400).</summary>
+        InvalidVersioningTransition,
+
+        /// <summary>The key has no version with the requested version ID (404).</summary>
+        NoSuchVersion,
+
+        /// <summary>The version ID names a delete marker, which has no content to read or restore (405).</summary>
+        MethodNotAllowed
     }
 }

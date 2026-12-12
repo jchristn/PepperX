@@ -52,10 +52,20 @@ import {
   type AnalyticsTopKeysResponse,
 } from './analytics.js';
 import { PepperXDataTypeClient } from './datatypes.js';
+import { createPepperXError } from './errors.js';
 import { keyToBytes, keyToQuery, type ObjectKey } from './keys.js';
 import {
+  deleteResultFromHeaders,
+  pageVersions,
+  retentionToWire,
   toBackup,
   toContainer,
+  toObjectVersionPage,
+  toRetention,
+  toVersionRestoreResult,
+  toVersioningState,
+  versionQueryToString,
+  versionQueryToWire,
   toExpiryResult,
   memoryUpdateToWire,
   settingsUpdateToWire,
@@ -85,10 +95,16 @@ import type {
   MemoryStatistics,
   MemoryUpdateRequest,
   Node,
+  ObjectDeleteResult,
   ObjectExpiryResult,
   ObjectMetadata,
   ObjectReadResult,
+  ObjectVersion,
+  ObjectVersionOptions,
+  ObjectVersionPage,
+  ObjectVersionRestoreResult,
   ObjectWriteResult,
+  RetentionSettings,
   ServerMode,
   ServerSettings,
   SettingsUpdateRequest,
@@ -96,6 +112,8 @@ import type {
   TopKeysResponse,
   UpdateExpiryOptions,
   UpdateMetadataOptions,
+  VersionListQuery,
+  VersioningState,
   WriteObjectOptions,
 } from './types.js';
 import {
@@ -162,6 +180,10 @@ function writeHeaders(contentType: string, options: WriteValueOptions): Record<s
   return headers;
 }
 
+function versionQuery(versionId?: string | null): string {
+  return versionId == null ? '' : `&versionId=${encodeURIComponent(versionId)}`;
+}
+
 /** Whether a value is a typed envelope rather than plain envelope JSON. */
 export function isEnvelope(value: unknown): value is ValueEnvelope {
   return value !== null && typeof value === 'object' && typeof (value as ValueEnvelope).toWire === 'function';
@@ -173,6 +195,7 @@ export function backupCreateToWire(request: BackupCreateRequest): Record<string,
   if (request.name != null) body.Name = request.name;
   if (request.container != null) body.Container = request.container;
   if (request.retentionDays != null) body.RetentionDays = request.retentionDays;
+  if (request.includeVersions) body.IncludeVersions = true;
   return body;
 }
 
@@ -399,11 +422,14 @@ export class PepperXClient extends PepperXDataTypeClient {
 
   /**
    * Read an object into memory, or resolve null when it does not exist. A structured value reads as
-   * its JSON envelope bytes; use {@link readValue} to get it typed.
+   * its JSON envelope bytes; use {@link readValue} to get it typed. With `versionId`, read that version (a
+   * noncurrent one too).
+   * @throws {NoSuchVersionError} When the key has no version with `versionId`.
+   * @throws {MethodNotAllowedError} When `versionId` names a delete marker.
    */
-  async readObject(container: string, key: ObjectKey): Promise<ObjectReadResult | null> {
-    const response = await this.send('GET', this.objectPath(container, key));
-    if (response.status === 404) return null;
+  async readObject(container: string, key: ObjectKey, options: ObjectVersionOptions = {}): Promise<ObjectReadResult | null> {
+    const response = await this.send('GET', this.objectPath(container, key, options.versionId));
+    if (await this.isMissing(response, options.versionId)) return null;
     await this.throwIfError(response);
 
     return {
@@ -416,6 +442,7 @@ export class PepperXClient extends PepperXDataTypeClient {
       valueType: (response.headers.get('x-pepperx-value-type') ?? 'String') as ValueType,
       version: Number(response.headers.get('x-pepperx-version') ?? 0),
       memberCount: Number(response.headers.get('x-pepperx-member-count') ?? 0),
+      versionId: response.headers.get('x-pepperx-version-id'),
     };
   }
 
@@ -423,17 +450,29 @@ export class PepperXClient extends PepperXDataTypeClient {
    * Open an object as a stream, without buffering it in memory. Resolves null when the object does
    * not exist.
    */
-  async openObject(container: string, key: ObjectKey): Promise<ReadableStream<Uint8Array> | null> {
-    const response = await this.send('GET', this.objectPath(container, key));
-    if (response.status === 404) return null;
+  async openObject(
+    container: string,
+    key: ObjectKey,
+    options: ObjectVersionOptions = {},
+  ): Promise<ReadableStream<Uint8Array> | null> {
+    const response = await this.send('GET', this.objectPath(container, key, options.versionId));
+    if (await this.isMissing(response, options.versionId)) return null;
     await this.throwIfError(response);
     return response.body;
   }
 
-  /** Read an object's metadata, or resolve null when it does not exist. */
-  async readObjectMetadata(container: string, key: ObjectKey): Promise<ObjectMetadata | null> {
-    const response = await this.send('GET', this.objectMetadataPath(container, key));
-    if (response.status === 404) return null;
+  /**
+   * Read an object's metadata, or resolve null when it does not exist. With `versionId`, that version's metadata;
+   * a delete marker's too (`isDeleteMarker` true).
+   * @throws {NoSuchVersionError} When the key has no version with `versionId`.
+   */
+  async readObjectMetadata(
+    container: string,
+    key: ObjectKey,
+    options: ObjectVersionOptions = {},
+  ): Promise<ObjectMetadata | null> {
+    const response = await this.send('GET', this.objectMetadataPath(container, key, options.versionId));
+    if (await this.isMissing(response, options.versionId)) return null;
     await this.throwIfError(response);
     return toObjectMetadata(await response.json());
   }
@@ -449,7 +488,7 @@ export class PepperXClient extends PepperXDataTypeClient {
     if (options.tags !== undefined) body.Tags = options.tags;
     if (options.metadataObject !== undefined) body.Object = options.metadataObject;
 
-    const response = await this.send('PUT', this.objectMetadataPath(container, key), { json: body });
+    const response = await this.send('PUT', this.objectMetadataPath(container, key, options.versionId), { json: body });
     await this.throwIfError(response);
     return toWriteResult(await response.json());
   }
@@ -477,18 +516,121 @@ export class PepperXClient extends PepperXDataTypeClient {
     return toExpiryResult(await response.json());
   }
 
-  /** Resolve true when the object exists. */
-  async objectExists(container: string, key: ObjectKey): Promise<boolean> {
-    const response = await this.send('HEAD', this.objectPath(container, key));
-    return response.status !== 404;
+  /**
+   * Resolve true when the object exists. With `versionId`, true when that version exists and has content (a delete
+   * marker's version ID resolves false).
+   */
+  async objectExists(container: string, key: ObjectKey, options: ObjectVersionOptions = {}): Promise<boolean> {
+    const response = await this.send('HEAD', this.objectPath(container, key, options.versionId));
+    return response.status !== 404 && response.status !== 405;
   }
 
-  /** Delete an object. Resolves false when it did not exist. */
-  async deleteObject(container: string, key: ObjectKey): Promise<boolean> {
-    const response = await this.send('DELETE', this.objectPath(container, key));
-    if (response.status === 404) return false;
+  /**
+   * Delete an object. Resolves false when it (or the version) did not exist. In a versioned container a delete
+   * without `versionId` leaves a delete marker; with `versionId` that version or marker is removed for good. Use
+   * {@link deleteObjectResult} to see which.
+   */
+  async deleteObject(container: string, key: ObjectKey, options: ObjectVersionOptions = {}): Promise<boolean> {
+    return (await this.deleteObjectResult(container, key, options)) !== null;
+  }
+
+  /**
+   * Delete an object and report the version the delete created or removed, from `x-pepperx-version-id` and
+   * `x-pepperx-delete-marker`. Resolves null when the object (or the version) did not exist. `promotedVersionId` is
+   * always null over REST.
+   */
+  async deleteObjectResult(
+    container: string,
+    key: ObjectKey,
+    options: ObjectVersionOptions = {},
+  ): Promise<ObjectDeleteResult | null> {
+    const response = await this.send('DELETE', this.objectPath(container, key, options.versionId));
+    if (response.status === 404) return null;
     await this.throwIfError(response);
-    return true;
+    return deleteResultFromHeaders(response.headers, options.versionId);
+  }
+
+  // ----------------------------------------------------------------- versioning
+
+  /** Read a container's versioning state (`GET /v1.0/containers/{container}/versioning`). */
+  async getVersioning(container: string): Promise<VersioningState> {
+    const response = await this.send('GET', `/v1.0/containers/${encodeURIComponent(container)}/versioning`);
+    await this.throwIfError(response);
+    return toVersioningState(await response.json());
+  }
+
+  /**
+   * Set a container's versioning state to `Enabled` or `Suspended` and resolve the state now in effect.
+   * @throws {InvalidVersioningTransitionError} For `Unversioned` after the container has been versioned.
+   */
+  async setVersioning(container: string, state: VersioningState): Promise<VersioningState> {
+    const response = await this.send('PUT', `/v1.0/containers/${encodeURIComponent(container)}/versioning`, {
+      json: { State: state },
+    });
+    await this.throwIfError(response);
+    return toVersioningState(await response.json());
+  }
+
+  /** Read a container's version retention (`GET /v1.0/containers/{container}/retention`). */
+  async getRetention(container: string): Promise<RetentionSettings> {
+    const response = await this.send('GET', `/v1.0/containers/${encodeURIComponent(container)}/retention`);
+    await this.throwIfError(response);
+    return toRetention(await response.json());
+  }
+
+  /**
+   * Replace a container's version retention: all three values are sent, so an omitted number is cleared and an
+   * omitted `expiredObjectDeleteMarkerCleanup` is false. Resolves the stored values.
+   */
+  async setRetention(container: string, settings: Partial<RetentionSettings>): Promise<RetentionSettings> {
+    const response = await this.send('PUT', `/v1.0/containers/${encodeURIComponent(container)}/retention`, {
+      json: retentionToWire(settings),
+    });
+    await this.throwIfError(response);
+    return toRetention(await response.json());
+  }
+
+  /** One page of a container's versions and delete markers (`GET /v1.0/containers/{container}/versions`). */
+  async listVersions(container: string, query: VersionListQuery = {}): Promise<ObjectVersionPage> {
+    const qs = versionQueryToString(query);
+    const path = `/v1.0/containers/${encodeURIComponent(container)}/versions` + (qs ? `?${qs}` : '');
+    const response = await this.send('GET', path);
+    await this.throwIfError(response);
+    return toObjectVersionPage(await response.json());
+  }
+
+  /** One page of versions with the query in a JSON body (`POST /v1.0/containers/{container}/versions/enumerate`). */
+  async enumerateVersions(container: string, query: VersionListQuery = {}): Promise<ObjectVersionPage> {
+    const response = await this.send('POST', `/v1.0/containers/${encodeURIComponent(container)}/versions/enumerate`, {
+      json: versionQueryToWire(query),
+    });
+    await this.throwIfError(response);
+    return toObjectVersionPage(await response.json());
+  }
+
+  /** Every page of a version listing, following `nextKeyMarker` and `nextVersionIdMarker`. */
+  versionPages(container: string, query: VersionListQuery = {}): AsyncGenerator<ObjectVersionPage, void, undefined> {
+    return pageVersions((q) => this.enumerateVersions(container, q), query);
+  }
+
+  /** Every version and delete marker matching the query, across pages. */
+  async *allVersions(container: string, query: VersionListQuery = {}): AsyncGenerator<ObjectVersion, void, undefined> {
+    for await (const page of this.versionPages(container, query)) yield* page.versions;
+  }
+
+  /**
+   * Copy version `versionId` of a key to a new current version (`POST .../object/restore`): the undo of an
+   * overwrite or a delete. The source version stays.
+   * @throws {NoSuchVersionError} When the key has no such version.
+   * @throws {MethodNotAllowedError} When `versionId` names a delete marker.
+   */
+  async restoreVersion(container: string, key: ObjectKey, versionId: string): Promise<ObjectVersionRestoreResult> {
+    const path =
+      `/v1.0/containers/${encodeURIComponent(container)}/object/restore?${keyToQuery(key)}` +
+      `&versionId=${encodeURIComponent(versionId)}`;
+    const response = await this.send('POST', path);
+    await this.throwIfError(response);
+    return toVersionRestoreResult(await response.json());
   }
 
   /** Enumerate or search objects within a container. */
@@ -810,12 +952,33 @@ export class PepperXClient extends PepperXDataTypeClient {
    * The object route for a key: `?key=` for text, `?keyBase64=` for bytes. The empty key is sent as
    * `?key=`, which the server refuses with a 400 naming the command interface.
    */
-  private objectPath(container: string, key: ObjectKey): string {
-    return `/v1.0/containers/${encodeURIComponent(container)}/object?${keyToQuery(key)}`;
+  private objectPath(container: string, key: ObjectKey, versionId?: string | null): string {
+    return `/v1.0/containers/${encodeURIComponent(container)}/object?${keyToQuery(key)}` + versionQuery(versionId);
   }
 
-  private objectMetadataPath(container: string, key: ObjectKey): string {
-    return `/v1.0/containers/${encodeURIComponent(container)}/object/metadata?${keyToQuery(key)}`;
+  private objectMetadataPath(container: string, key: ObjectKey, versionId?: string | null): string {
+    return `/v1.0/containers/${encodeURIComponent(container)}/object/metadata?${keyToQuery(key)}` + versionQuery(versionId);
+  }
+
+  /**
+   * Whether a response means the object is absent (resolve null). With a version ID, a 404 `NoSuchVersion` is thrown
+   * instead, so a missing version is not mistaken for a missing object.
+   */
+  private async isMissing(response: Response, versionId?: string | null): Promise<boolean> {
+    if (response.status !== 404) return false;
+    if (versionId == null) return true;
+    const body = await response.text().catch(() => '');
+    let code: string | null = null;
+    let message = `Version '${versionId}' not found.`;
+    try {
+      const parsed = JSON.parse(body);
+      code = parsed?.Error ?? parsed?.error ?? null;
+      message = parsed?.Message ?? parsed?.message ?? message;
+    } catch {
+      // No typed body (HEAD); treat as absent.
+    }
+    if (code === 'NoSuchVersion') throw createPepperXError(code, 404, String(message), body || null);
+    return true;
   }
 
   private async send(

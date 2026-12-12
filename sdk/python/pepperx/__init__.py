@@ -82,6 +82,9 @@ from .errors import (
     DataLossConfirmationRequiredError,
     InsufficientStorageError,
     InvalidValueEnvelopeError,
+    InvalidVersioningTransitionError,
+    MethodNotAllowedError,
+    NoSuchVersionError,
     NotSupportedInModeError,
     PepperXError,
     WardenError,
@@ -99,6 +102,7 @@ from .keys import (
     key_to_bytes,
 )
 from .models import (
+    NULL_VERSION_ID,
     ApiError,
     Backup,
     BackupCreateRequest,
@@ -107,6 +111,7 @@ from .models import (
     BackupState,
     BackupStatistics,
     Container,
+    ContainerRetention,
     ContainerStatistics,
     EnumerationOrder,
     EnumerationQuery,
@@ -118,6 +123,7 @@ from .models import (
     MemoryStatistics,
     MemoryUpdateRequest,
     Node,
+    ObjectDeleteResult,
     ObjectEvent,
     ObjectEventFilter,
     ObjectEventType,
@@ -125,10 +131,14 @@ from .models import (
     ObjectMetadata,
     ObjectNotification,
     ObjectReadResult,
+    ObjectVersion,
+    ObjectVersionPage,
+    ObjectVersionQuery,
     ObjectWriteResult,
     OverflowNotification,
     ProtocolSettings,
     RespDataTypeSettings,
+    RestoreVersionResult,
     ServerMode,
     ServerSettings,
     SettingsUpdateRequest,
@@ -140,6 +150,7 @@ from .models import (
     TopKeysResponse,
     UpdateExpiryRequest,
     ValueType,
+    VersioningState,
 )
 from .rest import AsyncPepperXClient, PepperXClient
 from .values import (
@@ -521,4 +532,18 @@ __all__ += [
     "WardenUserRoleMapRequest",
     "error_type_for_status",
     "format_utc",
+]
+
+__all__ += [
+    "NULL_VERSION_ID",
+    "ContainerRetention",
+    "InvalidVersioningTransitionError",
+    "MethodNotAllowedError",
+    "NoSuchVersionError",
+    "ObjectDeleteResult",
+    "ObjectVersion",
+    "ObjectVersionPage",
+    "ObjectVersionQuery",
+    "RestoreVersionResult",
+    "VersioningState",
 ]

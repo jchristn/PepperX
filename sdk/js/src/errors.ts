@@ -18,6 +18,9 @@ const KNOWN_ERRORS: readonly string[] = [
   'NotAuthorized',
   'Forbidden',
   'TooManyRequests',
+  'InvalidVersioningTransition',
+  'NoSuchVersion',
+  'MethodNotAllowed',
 ];
 
 /**
@@ -66,6 +69,8 @@ export function errorTypeForStatus(statusCode: number): ApiError {
       return 'Forbidden';
     case 404:
       return 'NotFound';
+    case 405:
+      return 'MethodNotAllowed';
     case 409:
       return 'Conflict';
     case 413:
@@ -184,6 +189,33 @@ export class CommandNotAllowedError extends PepperXError {
   }
 }
 
+/** A versioned container cannot return to `Unversioned`; it can only be `Enabled` or `Suspended` (400). */
+export class InvalidVersioningTransitionError extends PepperXError {
+  constructor(statusCode: number, message: string, body: string | null = null) {
+    super('InvalidVersioningTransition', statusCode, message, body);
+    this.name = 'InvalidVersioningTransitionError';
+  }
+}
+
+/** The key has no version with the requested version ID (404). */
+export class NoSuchVersionError extends PepperXError {
+  constructor(statusCode: number, message: string, body: string | null = null) {
+    super('NoSuchVersion', statusCode, message, body);
+    this.name = 'NoSuchVersionError';
+  }
+}
+
+/**
+ * The version ID names a delete marker, which has no content to read or restore (405). Over REST the response also
+ * carries `x-pepperx-delete-marker: true`.
+ */
+export class MethodNotAllowedError extends PepperXError {
+  constructor(statusCode: number, message: string, body: string | null = null) {
+    super('MethodNotAllowed', statusCode, message, body);
+    this.name = 'MethodNotAllowedError';
+  }
+}
+
 /** Extract the JSON path from a message ending in `(at $.x.y)`, or null. */
 export function parseJsonPath(message: string): string | null {
   const match = /\(at (\$[^)]*)\)\s*$/.exec(message ?? '');
@@ -215,6 +247,12 @@ export function createPepperXError(
       return new CommandError(statusCode, message, body);
     case 'CommandNotAllowed':
       return new CommandNotAllowedError(statusCode, message, body);
+    case 'InvalidVersioningTransition':
+      return new InvalidVersioningTransitionError(statusCode, message, body);
+    case 'NoSuchVersion':
+      return new NoSuchVersionError(statusCode, message, body);
+    case 'MethodNotAllowed':
+      return new MethodNotAllowedError(statusCode, message, body);
     default:
       return new PepperXError(type, statusCode, message, body);
   }

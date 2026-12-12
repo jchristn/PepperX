@@ -398,6 +398,79 @@ read them with `as_bytes`. A Python `str` holding lone surrogates U+DC80..U+DCFF
 internally. Helpers: `key_to_bytes`, `key_to_base64`, `key_from_base64`, `is_text_key`, and
 `format_key` (redis-cli quoted form for display).
 
+## Versioning
+
+A container can keep every version of its objects, as an Amazon S3 bucket does. A container is
+`VersioningState.UNVERSIONED` (the default: an overwrite or a delete replaces the object, and every
+object is version `"null"`), `ENABLED` (an overwrite keeps the previous version as *noncurrent*, and a
+delete without a version ID leaves a *delete marker*, so the key reads as absent but its versions
+remain), or `SUSPENDED` (new writes get version `"null"`; kept versions stay). Once versioned, a
+container can be suspended but never returned to `UNVERSIONED`. Only string objects keep noncurrent
+versions; a structured value acts on its latest value.
+
+```python
+from pepperx import ContainerRetention, ObjectVersionQuery, PepperXClient, VersioningState
+
+with PepperXClient("http://127.0.0.1:8000") as client:
+    client.create_container("docs")
+    client.set_container_versioning("docs", VersioningState.ENABLED)
+
+    first = client.write_object("docs", "report.txt", b"draft", content_type="text/plain")
+    second = client.write_object("docs", "report.txt", b"final", content_type="text/plain")
+    print(first.version_id, second.version_id)              # each write answers its version ID
+
+    for version in client.list_object_versions("docs", "report.txt"):     # newest first
+        print(version.version_id, version.is_latest, version.is_delete_marker, version.size_bytes)
+
+    old = client.read_object("docs", "report.txt", version_id=first.version_id)   # b"draft"
+    meta = client.read_object_metadata("docs", "report.txt", version_id=first.version_id)
+
+    marker = client.delete_object_with_result("docs", "report.txt")     # leaves a delete marker
+    print(marker.delete_marker_created, marker.version_id)
+    client.read_object("docs", "report.txt")                            # None: the key reads as absent
+
+    client.delete_object("docs", "report.txt", version_id=marker.version_id)   # undelete: remove the marker
+    restored = client.restore_version("docs", "report.txt", first.version_id)  # copy "draft" to a new current version
+    print(restored.source_version_id, restored.version_id)
+
+    client.delete_object("docs", "report.txt", version_id=first.version_id)    # remove one version for good
+
+    # Keep 30 days of history, at least the 5 newest noncurrent versions, and drop lone delete markers.
+    client.set_container_retention("docs", ContainerRetention(30, 5, True))
+```
+
+| Method | What it does |
+|---|---|
+| `read_container_versioning(name)`, `set_container_versioning(name, state)` | Read or change the state (`GET`/`PUT .../versioning`); `UNVERSIONED` after versioning raises `InvalidVersioningTransitionError` |
+| `read_container_retention(name)`, `set_container_retention(name, ContainerRetention)` | Read or replace all three retention values (`GET`/`PUT .../retention`); `None` clears a number |
+| `list_versions(container, ObjectVersionQuery)` | One `ObjectVersionPage` (`GET .../versions`): `versions`, `common_prefixes`, `is_truncated`, `next_key_marker`, `next_version_id_marker` |
+| `enumerate_versions(container, ObjectVersionQuery)` | The same page with the query in a body (`POST .../versions/enumerate`) |
+| `iterate_version_pages(...)`, `iterate_versions(...)` | Every page, or every version, following `next_key_marker` and `next_version_id_marker` |
+| `list_object_versions(container, key)` | Every version and delete marker of one key, newest first |
+| `read_object`, `read_object_metadata`, `object_exists`, `delete_object`, `update_object_metadata` | Take `version_id` (a version ID from a listing or a write, or `"null"`) |
+| `delete_object_with_result(container, key, version_id=None)` | An `ObjectDeleteResult`: `version_id`, `delete_marker_created`, `is_delete_marker` (from `x-pepperx-version-id` and `x-pepperx-delete-marker`) |
+| `restore_version(container, key, version_id)` | Copy a version to a new current version: the undo of an overwrite or a delete |
+
+`Container` carries `versioning_state`, the three retention values, and `noncurrent_version_count`,
+`noncurrent_bytes`, and `delete_marker_count` (`object_count` and `total_bytes` count current objects
+only). `ObjectMetadata` carries `version_id`, `is_latest`, `is_delete_marker`, `version_sequence`, and
+`noncurrent_since_utc`; `ObjectWriteResult` and `ObjectReadResult` carry `version_id`. An unknown
+version raises `NoSuchVersionError` (404); a delete marker's version ID on a read or a restore raises
+`MethodNotAllowedError` (405), while its metadata reads with `is_delete_marker` True. Reading an object
+that does not exist still returns `None`. `BackupCreateRequest(include_versions=True)` also backs up
+noncurrent versions and delete markers.
+
+The WebSocket client has the same calls (`ContainerVersioningRead`, `ContainerVersioningUpdate`,
+`ContainerRetentionRead`, `ContainerRetentionUpdate`, `ObjectVersionList`, `ObjectVersionRestore`, and
+`VersionId` on `ObjectRead`, `ObjectReadMetadata`, and `ObjectDelete`); its `list_versions` and
+`iterate_versions` also take `key=` to list one key's versions on the server. Its
+`delete_object_with_result` also reports `promoted_version_id`, the version that became current. Through
+Warden, permanently deleting a version or a delete marker needs `ObjectVersion:Delete`
+(`WardenResourceType.OBJECT_VERSION`), and each one is audited as
+`WardenAuditEventType.OBJECT_VERSION_DELETED`.
+
+See [examples/versioning.py](examples/versioning.py).
+
 ## Backups
 
 A backup references the extents of every object at one point in time, so taking one copies no
@@ -482,6 +555,9 @@ classifications raise a subclass, so you can catch exactly what you handle:
 | `DataLossConfirmationRequiredError` | `DATA_LOSS_CONFIRMATION_REQUIRED` | 409 | Restarting a Memory-mode node without confirmation |
 | `InvalidValueEnvelopeError` | `INVALID_VALUE_ENVELOPE` | 400 | A malformed envelope; `json_path` names the spot, for example `$.Value[0].Score` |
 | `CommandError` | `COMMAND_ERROR` | 400 | A Redis error from a command; `redis_message` is the Redis text, for example `WRONGTYPE ...` |
+| `InvalidVersioningTransitionError` | `INVALID_VERSIONING_TRANSITION` | 400 | Returning a versioned container to `Unversioned` |
+| `NoSuchVersionError` | `NO_SUCH_VERSION` | 404 | The key has no version with that version ID |
+| `MethodNotAllowedError` | `METHOD_NOT_ALLOWED` | 405 | Reading or restoring a delete marker's version ID |
 | `CommandNotAllowedError` | `COMMAND_NOT_ALLOWED` | 400 | Blocking, pub/sub, connection, server, scripting, or transaction-control commands; scripting is not supported, and the rest run only over RESP |
 
 ```python
@@ -713,8 +789,10 @@ export PEPPERX_WS_URL=ws://127.0.0.1:8002/
 
 pytest                        # unit tests always; live tests skip when no node is reachable
 PEPPERX_M24=1 pytest tests/test_keys_live.py   # binary and empty keys; needs a node with M24
+PEPPERX_VERSIONING=1 pytest tests/test_versioning.py   # versioned containers; needs the versioning engine
 python examples/console.py    # narrated end-to-end walkthrough
 python examples/datatypes.py  # data types, commands, transactions, and backups (either mode)
+python examples/versioning.py # versioning: overwrite, list, read an old version, delete, undelete, restore
 ruff check . && mypy pepperx
 ```
 

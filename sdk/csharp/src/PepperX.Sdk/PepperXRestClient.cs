@@ -410,7 +410,7 @@ namespace PepperX.Sdk
         public Task<ObjectReadResult?> ReadObjectAsync(string container, string key, CancellationToken token = default)
         {
             if (key == null) throw new ArgumentNullException(nameof(key));
-            return ReadObjectCoreAsync(container, PepperXKey.QueryParameter(key), token);
+            return ReadObjectCoreAsync(container, PepperXKey.QueryParameter(key), null, token);
         }
 
         /// <summary>
@@ -423,15 +423,15 @@ namespace PepperX.Sdk
         public Task<ObjectReadResult?> ReadObjectAsync(string container, byte[] key, CancellationToken token = default)
         {
             if (key == null) throw new ArgumentNullException(nameof(key));
-            return ReadObjectCoreAsync(container, PepperXKey.QueryParameter(key), token);
+            return ReadObjectCoreAsync(container, PepperXKey.QueryParameter(key), null, token);
         }
 
-        private async Task<ObjectReadResult?> ReadObjectCoreAsync(string container, string keyQuery, CancellationToken token)
+        private async Task<ObjectReadResult?> ReadObjectCoreAsync(string container, string keyQuery, string? versionId, CancellationToken token)
         {
-            using (HttpRequestMessage request = new HttpRequestMessage(HttpMethod.Get, ObjectPath(container, keyQuery)))
+            using (HttpRequestMessage request = new HttpRequestMessage(HttpMethod.Get, ObjectPath(container, keyQuery) + VersionQuery(versionId)))
             using (HttpResponseMessage response = await SendRawAsync(request, HttpCompletionOption.ResponseContentRead, token).ConfigureAwait(false))
             {
-                if (response.StatusCode == HttpStatusCode.NotFound) return null;
+                if (response.StatusCode == HttpStatusCode.NotFound && !await IsNoSuchVersionAsync(response, token).ConfigureAwait(false)) return null;
                 await EnsureSuccessAsync(response, token).ConfigureAwait(false);
 
                 return new ObjectReadResult
@@ -444,7 +444,8 @@ namespace PepperX.Sdk
                     ExpiresUtc = TimestampHelper.Parse(Header(response, "x-pepperx-expires-utc")),
                     ValueType = ValueTypeHeader(response),
                     Version = LongHeader(response, "x-pepperx-version"),
-                    MemberCount = LongHeader(response, "x-pepperx-member-count")
+                    MemberCount = LongHeader(response, "x-pepperx-member-count"),
+                    VersionId = Header(response, VersionIdHeader)
                 };
             }
         }
@@ -460,7 +461,7 @@ namespace PepperX.Sdk
         public Task<Stream?> OpenObjectAsync(string container, string key, CancellationToken token = default)
         {
             if (key == null) throw new ArgumentNullException(nameof(key));
-            return OpenObjectCoreAsync(container, PepperXKey.QueryParameter(key), token);
+            return OpenObjectCoreAsync(container, PepperXKey.QueryParameter(key), null, token);
         }
 
         /// <summary>
@@ -474,15 +475,15 @@ namespace PepperX.Sdk
         public Task<Stream?> OpenObjectAsync(string container, byte[] key, CancellationToken token = default)
         {
             if (key == null) throw new ArgumentNullException(nameof(key));
-            return OpenObjectCoreAsync(container, PepperXKey.QueryParameter(key), token);
+            return OpenObjectCoreAsync(container, PepperXKey.QueryParameter(key), null, token);
         }
 
-        private async Task<Stream?> OpenObjectCoreAsync(string container, string keyQuery, CancellationToken token)
+        private async Task<Stream?> OpenObjectCoreAsync(string container, string keyQuery, string? versionId, CancellationToken token)
         {
-            HttpRequestMessage request = new HttpRequestMessage(HttpMethod.Get, ObjectPath(container, keyQuery));
+            HttpRequestMessage request = new HttpRequestMessage(HttpMethod.Get, ObjectPath(container, keyQuery) + VersionQuery(versionId));
             HttpResponseMessage response = await SendRawAsync(request, HttpCompletionOption.ResponseHeadersRead, token).ConfigureAwait(false);
 
-            if (response.StatusCode == HttpStatusCode.NotFound)
+            if (response.StatusCode == HttpStatusCode.NotFound && (versionId == null || !await IsNoSuchVersionAsync(response, token).ConfigureAwait(false)))
             {
                 response.Dispose();
                 request.Dispose();
@@ -512,7 +513,7 @@ namespace PepperX.Sdk
         public Task<ObjectMetadata?> ReadObjectMetadataAsync(string container, string key, CancellationToken token = default)
         {
             if (key == null) throw new ArgumentNullException(nameof(key));
-            return ReadObjectMetadataCoreAsync(container, PepperXKey.QueryParameter(key), token);
+            return ReadObjectMetadataCoreAsync(container, PepperXKey.QueryParameter(key), null, token);
         }
 
         /// <summary>
@@ -525,12 +526,12 @@ namespace PepperX.Sdk
         public Task<ObjectMetadata?> ReadObjectMetadataAsync(string container, byte[] key, CancellationToken token = default)
         {
             if (key == null) throw new ArgumentNullException(nameof(key));
-            return ReadObjectMetadataCoreAsync(container, PepperXKey.QueryParameter(key), token);
+            return ReadObjectMetadataCoreAsync(container, PepperXKey.QueryParameter(key), null, token);
         }
 
-        private async Task<ObjectMetadata?> ReadObjectMetadataCoreAsync(string container, string keyQuery, CancellationToken token)
+        private async Task<ObjectMetadata?> ReadObjectMetadataCoreAsync(string container, string keyQuery, string? versionId, CancellationToken token)
         {
-            using (HttpRequestMessage request = new HttpRequestMessage(HttpMethod.Get, ObjectMetadataPath(container, keyQuery)))
+            using (HttpRequestMessage request = new HttpRequestMessage(HttpMethod.Get, ObjectMetadataPath(container, keyQuery) + VersionQuery(versionId)))
             {
                 return await SendOrNullAsync<ObjectMetadata>(request, token).ConfigureAwait(false);
             }
@@ -548,7 +549,7 @@ namespace PepperX.Sdk
         public Task<ObjectWriteResponse> UpdateObjectMetadataAsync(string container, string key, UpdateMetadataRequest update, CancellationToken token = default)
         {
             if (key == null) throw new ArgumentNullException(nameof(key));
-            return UpdateObjectMetadataCoreAsync(container, PepperXKey.QueryParameter(key), update, token);
+            return UpdateObjectMetadataCoreAsync(container, PepperXKey.QueryParameter(key), update, null, token);
         }
 
         /// <summary>
@@ -563,12 +564,12 @@ namespace PepperX.Sdk
         public Task<ObjectWriteResponse> UpdateObjectMetadataAsync(string container, byte[] key, UpdateMetadataRequest update, CancellationToken token = default)
         {
             if (key == null) throw new ArgumentNullException(nameof(key));
-            return UpdateObjectMetadataCoreAsync(container, PepperXKey.QueryParameter(key), update, token);
+            return UpdateObjectMetadataCoreAsync(container, PepperXKey.QueryParameter(key), update, null, token);
         }
 
-        private async Task<ObjectWriteResponse> UpdateObjectMetadataCoreAsync(string container, string keyQuery, UpdateMetadataRequest update, CancellationToken token)
+        private async Task<ObjectWriteResponse> UpdateObjectMetadataCoreAsync(string container, string keyQuery, UpdateMetadataRequest update, string? versionId, CancellationToken token)
         {
-            using (HttpRequestMessage request = new HttpRequestMessage(HttpMethod.Put, ObjectMetadataPath(container, keyQuery)) { Content = JsonBody(update ?? new UpdateMetadataRequest()) })
+            using (HttpRequestMessage request = new HttpRequestMessage(HttpMethod.Put, ObjectMetadataPath(container, keyQuery) + VersionQuery(versionId)) { Content = JsonBody(update ?? new UpdateMetadataRequest()) })
             {
                 return await SendAsync<ObjectWriteResponse>(request, token).ConfigureAwait(false);
             }
@@ -625,7 +626,7 @@ namespace PepperX.Sdk
         public Task<bool> ObjectExistsAsync(string container, string key, CancellationToken token = default)
         {
             if (key == null) throw new ArgumentNullException(nameof(key));
-            return ObjectExistsCoreAsync(container, PepperXKey.QueryParameter(key), token);
+            return ObjectExistsCoreAsync(container, PepperXKey.QueryParameter(key), null, token);
         }
 
         /// <summary>
@@ -638,14 +639,16 @@ namespace PepperX.Sdk
         public Task<bool> ObjectExistsAsync(string container, byte[] key, CancellationToken token = default)
         {
             if (key == null) throw new ArgumentNullException(nameof(key));
-            return ObjectExistsCoreAsync(container, PepperXKey.QueryParameter(key), token);
+            return ObjectExistsCoreAsync(container, PepperXKey.QueryParameter(key), null, token);
         }
 
-        private async Task<bool> ObjectExistsCoreAsync(string container, string keyQuery, CancellationToken token)
+        private async Task<bool> ObjectExistsCoreAsync(string container, string keyQuery, string? versionId, CancellationToken token)
         {
-            using (HttpRequestMessage request = new HttpRequestMessage(HttpMethod.Head, ObjectPath(container, keyQuery)))
+            using (HttpRequestMessage request = new HttpRequestMessage(HttpMethod.Head, ObjectPath(container, keyQuery) + VersionQuery(versionId)))
             using (HttpResponseMessage response = await SendRawAsync(request, HttpCompletionOption.ResponseContentRead, token).ConfigureAwait(false))
             {
+                // A delete marker's version ID answers 405: it is a version, but there is no object to read.
+                if (versionId != null && (int)response.StatusCode == 405) return false;
                 return response.StatusCode != HttpStatusCode.NotFound;
             }
         }
@@ -660,7 +663,7 @@ namespace PepperX.Sdk
         public Task<bool> DeleteObjectAsync(string container, string key, CancellationToken token = default)
         {
             if (key == null) throw new ArgumentNullException(nameof(key));
-            return DeleteObjectCoreAsync(container, PepperXKey.QueryParameter(key), token);
+            return DeleteObjectBoolAsync(container, PepperXKey.QueryParameter(key), token);
         }
 
         /// <summary>
@@ -673,17 +676,23 @@ namespace PepperX.Sdk
         public Task<bool> DeleteObjectAsync(string container, byte[] key, CancellationToken token = default)
         {
             if (key == null) throw new ArgumentNullException(nameof(key));
-            return DeleteObjectCoreAsync(container, PepperXKey.QueryParameter(key), token);
+            return DeleteObjectBoolAsync(container, PepperXKey.QueryParameter(key), token);
         }
 
-        private async Task<bool> DeleteObjectCoreAsync(string container, string keyQuery, CancellationToken token)
+        private async Task<bool> DeleteObjectBoolAsync(string container, string keyQuery, CancellationToken token)
         {
-            using (HttpRequestMessage request = new HttpRequestMessage(HttpMethod.Delete, ObjectPath(container, keyQuery)))
+            ObjectDeleteResult result = await DeleteObjectCoreAsync(container, keyQuery, null, token).ConfigureAwait(false);
+            return result.Deleted;
+        }
+
+        private async Task<ObjectDeleteResult> DeleteObjectCoreAsync(string container, string keyQuery, string? versionId, CancellationToken token)
+        {
+            using (HttpRequestMessage request = new HttpRequestMessage(HttpMethod.Delete, ObjectPath(container, keyQuery) + VersionQuery(versionId)))
             using (HttpResponseMessage response = await SendRawAsync(request, HttpCompletionOption.ResponseContentRead, token).ConfigureAwait(false))
             {
-                if (response.StatusCode == HttpStatusCode.NotFound) return false;
+                if (response.StatusCode == HttpStatusCode.NotFound && !await IsNoSuchVersionAsync(response, token).ConfigureAwait(false)) return new ObjectDeleteResult();
                 await EnsureSuccessAsync(response, token).ConfigureAwait(false);
-                return true;
+                return DeleteResultFromHeaders(Header(response, VersionIdHeader), Header(response, DeleteMarkerHeader), versionId);
             }
         }
 
@@ -1284,7 +1293,7 @@ namespace PepperX.Sdk
         {
             using (HttpResponseMessage response = await SendRawAsync(request, HttpCompletionOption.ResponseContentRead, token).ConfigureAwait(false))
             {
-                if (response.StatusCode == HttpStatusCode.NotFound) return null;
+                if (response.StatusCode == HttpStatusCode.NotFound && !await IsNoSuchVersionAsync(response, token).ConfigureAwait(false)) return null;
                 await EnsureSuccessAsync(response, token).ConfigureAwait(false);
                 string body = await response.Content.ReadAsStringAsync(token).ConfigureAwait(false);
                 if (String.IsNullOrEmpty(body)) return null;
@@ -1318,7 +1327,14 @@ namespace PepperX.Sdk
                 }
             }
 
-            throw PepperXException.Create(errorType, status, message, body);
+            PepperXException exception = PepperXException.Create(errorType, status, message, body);
+            if (exception is MethodNotAllowedException notAllowed)
+            {
+                notAllowed.IsDeleteMarker = String.Equals(Header(response, DeleteMarkerHeader), "true", StringComparison.OrdinalIgnoreCase);
+                notAllowed.VersionId = Header(response, VersionIdHeader);
+            }
+
+            throw exception;
         }
 
         #endregion

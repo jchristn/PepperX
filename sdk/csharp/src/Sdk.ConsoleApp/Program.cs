@@ -42,6 +42,11 @@ namespace PepperX.Sdk.ConsoleApp
                 return await BinaryKeys.RunAsync(restUrl).ConfigureAwait(false);
             }
 
+            if (args.Length > 0 && String.Equals(args[0], "versioning", StringComparison.OrdinalIgnoreCase))
+            {
+                return await Versioning.RunAsync(restUrl).ConfigureAwait(false);
+            }
+
             Console.WriteLine("PepperX C# SDK walkthrough");
             Console.WriteLine("  REST      : " + restUrl);
             Console.WriteLine("  WebSockets: " + wsUrl);

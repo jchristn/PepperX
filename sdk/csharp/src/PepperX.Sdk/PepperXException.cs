@@ -49,7 +49,8 @@ namespace PepperX.Sdk
         /// Create the exception type that matches an error classification: <see cref="InsufficientStorageException"/>,
         /// <see cref="NotSupportedInModeException"/>, <see cref="DataLossConfirmationRequiredException"/>,
         /// <see cref="InvalidValueEnvelopeException"/>, <see cref="CommandErrorException"/>,
-        /// <see cref="CommandNotAllowedException"/>, or this base type for the rest.
+        /// <see cref="CommandNotAllowedException"/>, <see cref="InvalidVersioningTransitionException"/>,
+        /// <see cref="NoSuchVersionException"/>, <see cref="MethodNotAllowedException"/>, or this base type for the rest.
         /// </summary>
         /// <param name="errorType">Error classification.</param>
         /// <param name="statusCode">HTTP status code.</param>
@@ -66,6 +67,9 @@ namespace PepperX.Sdk
                 case ApiErrorEnum.InvalidValueEnvelope: return new InvalidValueEnvelopeException(statusCode, message, body);
                 case ApiErrorEnum.CommandError: return new CommandErrorException(statusCode, message, body);
                 case ApiErrorEnum.CommandNotAllowed: return new CommandNotAllowedException(statusCode, message, body);
+                case ApiErrorEnum.InvalidVersioningTransition: return new InvalidVersioningTransitionException(statusCode, message, body);
+                case ApiErrorEnum.NoSuchVersion: return new NoSuchVersionException(statusCode, message, body);
+                case ApiErrorEnum.MethodNotAllowed: return new MethodNotAllowedException(statusCode, message, body);
                 default: return new PepperXException(errorType, statusCode, message, body);
             }
         }

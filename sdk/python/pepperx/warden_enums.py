@@ -62,7 +62,11 @@ class WardenResourceScope(_CaseInsensitiveEnum):
 
 
 class WardenResourceType(_CaseInsensitiveEnum):
-    """A resource type a permission or scope covers."""
+    """A resource type a permission or scope covers.
+
+    ``OBJECT_VERSION`` with ``DELETE`` permits permanently deleting an object version or delete marker in a
+    versioned container; reading and listing versions need ``OBJECT`` with ``READ``.
+    """
 
     ALL = "all"
     ACCOUNT = "account"
@@ -85,6 +89,7 @@ class WardenResourceType(_CaseInsensitiveEnum):
     NODE = "node"
     PROXY = "proxy"
     SETTINGS = "settings"
+    OBJECT_VERSION = "objectVersion"
 
 
 class WardenOperationType(_CaseInsensitiveEnum):
@@ -199,6 +204,7 @@ class WardenAuditEventType(_CaseInsensitiveEnum):
     TENANT_NUKED = "tenantNuked"
     TENANT_NUKE_INCOMPLETE = "tenantNukeIncomplete"
     USER_NUKED = "userNuked"
+    OBJECT_VERSION_DELETED = "objectVersionDeleted"
 
 
 class WardenAuthScheme(_CaseInsensitiveEnum):

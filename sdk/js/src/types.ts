@@ -23,7 +23,10 @@ export type ApiError =
   | 'CommandNotAllowed'
   | 'NotAuthorized'
   | 'Forbidden'
-  | 'TooManyRequests';
+  | 'TooManyRequests'
+  | 'InvalidVersioningTransition'
+  | 'NoSuchVersion'
+  | 'MethodNotAllowed';
 
 /** The node's mode: `Durable` (PostgreSQL and extent files) or `Memory` (in memory, not persisted). */
 export type ServerMode = 'Durable' | 'Memory';
@@ -91,6 +94,154 @@ export interface Container {
    * in the container never expire by default.
    */
   defaultTtlSeconds: number | null;
+  /** Versioning state: `Unversioned` (the default), `Enabled`, or `Suspended`. */
+  versioningState: VersioningState;
+  /** Retention: days after a version becomes noncurrent before it is removed, or null. */
+  noncurrentVersionExpirationDays: number | null;
+  /** Retention: newest noncurrent versions of each key kept regardless of age, or null. */
+  newerNoncurrentVersions: number | null;
+  /** Retention: remove a delete marker that is the only version left of its key. */
+  expiredObjectDeleteMarkerCleanup: boolean;
+  /** Noncurrent versions (not counted in `objectCount`). */
+  noncurrentVersionCount: number;
+  /** Bytes of noncurrent versions (not counted in `totalBytes`). */
+  noncurrentBytes: number;
+  /** Delete markers. */
+  deleteMarkerCount: number;
+}
+
+/**
+ * A container's versioning state. Once `Enabled`, a container can be `Suspended` but never returned to
+ * `Unversioned`.
+ */
+export type VersioningState = 'Unversioned' | 'Enabled' | 'Suspended';
+
+/**
+ * A container's version retention. A null number is not set; `expiredObjectDeleteMarkerCleanup` removes a delete
+ * marker that is the only version left of its key.
+ */
+export interface RetentionSettings {
+  /** Days after a version becomes noncurrent before it is removed (1 to 36500), or null. */
+  noncurrentVersionExpirationDays: number | null;
+  /** Newest noncurrent versions of each key kept regardless of age (1 to 100), or null. */
+  newerNoncurrentVersions: number | null;
+  /** Remove a delete marker that is the only version left of its key. */
+  expiredObjectDeleteMarkerCleanup: boolean;
+}
+
+/**
+ * A version listing query. Page with the previous page's `nextKeyMarker` and `nextVersionIdMarker`, or use the
+ * clients' `versionPages` and `allVersions` helpers.
+ */
+export interface VersionListQuery {
+  /** Keep only keys starting with this prefix. */
+  prefix?: string;
+  /** Roll keys up to the first delimiter after the prefix into `commonPrefixes`. */
+  delimiter?: string;
+  /** Start after this key (the previous page's `nextKeyMarker`). */
+  keyMarker?: string | null;
+  /** With `keyMarker`, start after this version of that key (the previous page's `nextVersionIdMarker`). */
+  versionIdMarker?: string | null;
+  /** Versions and common prefixes per page, 1 to 1000. The server's default is 1000. */
+  maxResults?: number;
+}
+
+/** One version or delete marker of a key, from a version listing. */
+export interface ObjectVersion {
+  /** Object key, or null when it is not valid UTF-8 (its bytes are then in `keyBytes`). */
+  key: string | null;
+  /** The key's bytes. */
+  keyBytes: Uint8Array | null;
+  /** The version ID, or `"null"` for the null version. */
+  versionId: string;
+  /** Whether this is the newest version of its key (a delete marker can be the latest). */
+  isLatest: boolean;
+  /** Whether this is a delete marker: no content, `sizeBytes` 0. */
+  isDeleteMarker: boolean;
+  /** Payload size in bytes. */
+  sizeBytes: number;
+  /** The payload's MD5, or `hex-N` for a multipart object; null for a delete marker. */
+  etag: string | null;
+  /** Lowercase hex SHA-256 of the payload; null for a delete marker. */
+  sha256: string | null;
+  /** Content type; null for a delete marker. */
+  contentType: string | null;
+  /** Value type. */
+  valueType: ValueType;
+  /** Write sequence of the version (newer is larger). */
+  versionSequence: number;
+  /** When the version was written. */
+  createdUtc: Date;
+  /** When it stopped being current, or null. */
+  noncurrentSinceUtc: Date | null;
+  /** The current version's expiry, or null. */
+  expiresUtc: Date | null;
+}
+
+/** One page of a version listing, in key order and newest first within a key. */
+export interface ObjectVersionPage {
+  /** The prefix asked for. */
+  prefix: string | null;
+  /** The delimiter asked for. */
+  delimiter: string | null;
+  /** The key marker asked for. */
+  keyMarker: string | null;
+  /** The version ID marker asked for. */
+  versionIdMarker: string | null;
+  /** The `keyMarker` of the next page, when truncated. */
+  nextKeyMarker: string | null;
+  /** The `versionIdMarker` of the next page, when truncated. */
+  nextVersionIdMarker: string | null;
+  /** The page size used. */
+  maxResults: number;
+  /** Whether more versions remain. */
+  isTruncated: boolean;
+  /** Keys rolled up by the delimiter. */
+  commonPrefixes: string[];
+  /** Versions and delete markers on this page. */
+  versions: ObjectVersion[];
+}
+
+/**
+ * The outcome of a delete. In a versioned container a delete without a version ID creates a delete marker
+ * (`deleteMarkerCreated`, with `versionId` the marker's); a delete with one removes that version or marker for good
+ * (`isDeleteMarker` when it was a marker). Over REST, `promotedVersionId` is always null (the route reports headers
+ * only).
+ */
+export interface ObjectDeleteResult {
+  /** Whether something was deleted. */
+  deleted: boolean;
+  /** The version the delete created (a marker) or removed; `"null"` in an unversioned container. */
+  versionId: string | null;
+  /** Whether that version is a delete marker. */
+  isDeleteMarker: boolean;
+  /** Whether the delete created a delete marker. */
+  deleteMarkerCreated: boolean;
+  /** The created delete marker's version ID, or null. */
+  deleteMarkerVersionId: string | null;
+  /** The version promoted to current by removing the latest version, or null. */
+  promotedVersionId: string | null;
+}
+
+/** The outcome of restoring a version: version `sourceVersionId` was copied to the new current version `versionId`. */
+export interface ObjectVersionRestoreResult {
+  /** Object key, or null when it is not valid UTF-8. */
+  key: string | null;
+  /** The key's bytes. */
+  keyBytes: Uint8Array | null;
+  /** The version that was copied. */
+  sourceVersionId: string;
+  /** The new current version. */
+  versionId: string;
+}
+
+/** Version selection for object reads, metadata, existence checks, and deletes. */
+export interface ObjectVersionOptions {
+  /**
+   * A version ID from a listing or a write, or `"null"` for the null version. Omit for the current version (or, on a
+   * delete, to leave a delete marker in a versioned container).
+   */
+  versionId?: string;
 }
 
 /** Options accepted when creating a container. */
@@ -152,6 +303,16 @@ export interface ObjectMetadata {
   md5: string | null;
   /** ETag, when reported. */
   etag: string | null;
+  /** Version ID, or `"null"` for the null version. */
+  versionId: string;
+  /** Whether this is a delete marker (only when read by version ID). */
+  isDeleteMarker: boolean;
+  /** Whether this is the newest version of its key. */
+  isLatest: boolean;
+  /** Write sequence of the version (newer is larger). */
+  versionSequence: number;
+  /** When the version stopped being current, or null. */
+  noncurrentSinceUtc: Date | null;
 }
 
 /** The result of writing (creating or replacing) an object. */
@@ -184,6 +345,8 @@ export interface ObjectWriteResult {
   deleted: boolean;
   /** Lowercase hex MD5 of the payload, when computed. */
   md5: string | null;
+  /** The version the write created, or `"null"` for a null version (an unversioned or suspended container). */
+  versionId: string;
 }
 
 /** An object's payload plus the identifying headers the server returned. */
@@ -206,6 +369,8 @@ export interface ObjectReadResult {
   version: number;
   /** Member count, from `x-pepperx-member-count` (0 for strings). */
   memberCount: number;
+  /** Version ID of the version read, from `x-pepperx-version-id`, or null when not reported. */
+  versionId: string | null;
 }
 
 /** Metadata to attach when writing an object. */
@@ -241,6 +406,8 @@ export interface UpdateMetadataOptions {
   metadataObject?: unknown;
   /** Remove the metadata object. Default false. */
   clearObject?: boolean;
+  /** Apply only when this is the current version's ID; a noncurrent version's metadata cannot be changed. */
+  versionId?: string;
 }
 
 /** A page of enumeration results. */
@@ -271,6 +438,12 @@ export interface ContainerStatistics {
   objectCount: number;
   /** Total bytes across active objects. */
   totalBytes: number;
+  /** Noncurrent versions. */
+  noncurrentVersionCount: number;
+  /** Bytes of noncurrent versions. */
+  noncurrentBytes: number;
+  /** Delete markers. */
+  deleteMarkerCount: number;
 }
 
 /** A cluster node and its liveness. */
@@ -544,6 +717,8 @@ export interface BackupCreateRequest {
   container?: string;
   /** Days to keep the backup. */
   retentionDays?: number;
+  /** Include noncurrent versions and delete markers of versioned containers. Default false. */
+  includeVersions?: boolean;
 }
 
 /** Options for restoring a backup. */

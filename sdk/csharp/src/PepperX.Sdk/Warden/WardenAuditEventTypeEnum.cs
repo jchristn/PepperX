@@ -288,6 +288,12 @@ namespace PepperX.Sdk.Warden
         /// <summary>
         /// User nuked.
         /// </summary>
-        UserNuked
+        UserNuked,
+
+        /// <summary>
+        /// A permanent delete of object versions or delete markers (<c>ObjectVersion:Delete</c>) succeeded on the data
+        /// plane. The record's status description names the version IDs.
+        /// </summary>
+        ObjectVersionDeleted
     }
 }

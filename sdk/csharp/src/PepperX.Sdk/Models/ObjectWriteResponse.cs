@@ -55,6 +55,9 @@ namespace PepperX.Sdk.Models
         /// <summary>Type of the value written.</summary>
         public ValueTypeEnum ValueType { get; set; } = ValueTypeEnum.String;
 
+        /// <summary>The version ID the write created, or <c>"null"</c> in an unversioned or suspended container.</summary>
+        public string VersionId { get; set; } = "null";
+
         /// <summary>Version of the value after the write; zero when the key was deleted.</summary>
         public long Version { get; set; } = 0;
 

@@ -33,6 +33,9 @@ class ApiError(str, Enum):
     NOT_AUTHORIZED = "NotAuthorized"
     FORBIDDEN = "Forbidden"
     TOO_MANY_REQUESTS = "TooManyRequests"
+    INVALID_VERSIONING_TRANSITION = "InvalidVersioningTransition"
+    NO_SUCH_VERSION = "NoSuchVersion"
+    METHOD_NOT_ALLOWED = "MethodNotAllowed"
 
     @staticmethod
     def parse(value: str | None) -> ApiError:
@@ -106,6 +109,30 @@ class ExpiryCondition(str, Enum):
     IF_HAS_EXPIRY = "IfHasExpiry"
     IF_GREATER = "IfGreater"
     IF_LESS = "IfLess"
+
+
+class VersioningState(str, Enum):
+    """A container's versioning state.
+
+    ``UNVERSIONED`` is the default. Once ``ENABLED``, a container can be ``SUSPENDED`` but never returned
+    to ``UNVERSIONED``.
+    """
+
+    UNVERSIONED = "Unversioned"
+    ENABLED = "Enabled"
+    SUSPENDED = "Suspended"
+
+    @staticmethod
+    def parse(value: str | None) -> VersioningState:
+        """Parse a state name case-insensitively, returning ``UNVERSIONED`` when absent or unknown."""
+        for state in VersioningState:
+            if value and state.value.lower() == value.lower():
+                return state
+        return VersioningState.UNVERSIONED
+
+
+NULL_VERSION_ID = "null"
+"""The version ID of a null version: an object written while its container was unversioned or suspended."""
 
 
 class ObjectEventType(str, Enum):
@@ -224,6 +251,13 @@ class Container:
     created_utc: datetime = field(default_factory=lambda: datetime.min)
     last_update_utc: datetime = field(default_factory=lambda: datetime.min)
     default_ttl_seconds: int | None = None
+    versioning_state: VersioningState = VersioningState.UNVERSIONED
+    noncurrent_version_expiration_days: int | None = None
+    newer_noncurrent_versions: int | None = None
+    expired_object_delete_marker_cleanup: bool = False
+    noncurrent_version_count: int = 0
+    noncurrent_bytes: int = 0
+    delete_marker_count: int = 0
 
     @staticmethod
     def from_wire(data: dict[str, Any]) -> Container:
@@ -237,6 +271,13 @@ class Container:
             created_utc=_parse_datetime(data.get("CreatedUtc")),
             last_update_utc=_parse_datetime(data.get("LastUpdateUtc")),
             default_ttl_seconds=data.get("DefaultTtlSeconds"),
+            versioning_state=VersioningState.parse(data.get("VersioningState")),
+            noncurrent_version_expiration_days=data.get("NoncurrentVersionExpirationDays"),
+            newer_noncurrent_versions=data.get("NewerNoncurrentVersions"),
+            expired_object_delete_marker_cleanup=data.get("ExpiredObjectDeleteMarkerCleanup", False),
+            noncurrent_version_count=data.get("NoncurrentVersionCount", 0),
+            noncurrent_bytes=data.get("NoncurrentBytes", 0),
+            delete_marker_count=data.get("DeleteMarkerCount", 0),
         )
 
 
@@ -250,6 +291,10 @@ class ObjectMetadata:
     ``metadata_object`` holds the freeform JSON attached to the object. Listings omit it for
     performance; read an object's metadata directly to retrieve it. ``expires_utc`` is None when the
     object never expires.
+
+    ``version_id`` is the version's ID (``"null"`` for a null version); ``is_latest`` and
+    ``is_delete_marker`` describe it within its key's versions, and ``noncurrent_since_utc`` is when it
+    stopped being current (None for the current version).
     """
 
     key: str | None = ""
@@ -273,6 +318,11 @@ class ObjectMetadata:
     encoding_hint: str | None = None
     md5: str | None = None
     etag: str | None = None
+    version_id: str = NULL_VERSION_ID
+    is_delete_marker: bool = False
+    is_latest: bool = False
+    version_sequence: int = 0
+    noncurrent_since_utc: datetime | None = None
 
     @staticmethod
     def from_wire(data: dict[str, Any]) -> ObjectMetadata:
@@ -300,12 +350,18 @@ class ObjectMetadata:
             encoding_hint=data.get("EncodingHint"),
             md5=data.get("Md5"),
             etag=data.get("Etag"),
+            version_id=data.get("VersionId") or NULL_VERSION_ID,
+            is_delete_marker=data.get("IsDeleteMarker", False),
+            is_latest=data.get("IsLatest", False),
+            version_sequence=data.get("VersionSequence", 0),
+            noncurrent_since_utc=_parse_optional_datetime(data.get("NoncurrentSinceUtc")),
         )
 
 
 @dataclass
 class ObjectWriteResult:
-    """The result of writing (creating or replacing) an object."""
+    """The result of writing (creating or replacing) an object. ``version_id`` is the version the write
+    created (``"null"`` in an unversioned or suspended container)."""
 
     extent_id: str = ""
     key: str | None = ""
@@ -321,6 +377,7 @@ class ObjectWriteResult:
     member_count: int = 0
     deleted: bool = False
     md5: str | None = None
+    version_id: str = NULL_VERSION_ID
 
     @staticmethod
     def from_wire(data: dict[str, Any]) -> ObjectWriteResult:
@@ -341,12 +398,14 @@ class ObjectWriteResult:
             member_count=data.get("MemberCount", 0),
             deleted=data.get("Deleted", False),
             md5=data.get("Md5"),
+            version_id=data.get("VersionId") or NULL_VERSION_ID,
         )
 
 
 @dataclass
 class ObjectReadResult:
-    """An object's payload plus the identifying headers the server returned."""
+    """An object's payload plus the identifying headers the server returned. ``version_id`` is the
+    version read (``x-pepperx-version-id``), or None when the server did not name one."""
 
     data: bytes = b""
     content_type: str | None = None
@@ -357,6 +416,7 @@ class ObjectReadResult:
     value_type: ValueType = ValueType.STRING
     version: int = 0
     member_count: int = 0
+    version_id: str | None = None
 
 
 @dataclass
@@ -570,6 +630,9 @@ class ContainerStatistics:
     name: str = ""
     object_count: int = 0
     total_bytes: int = 0
+    noncurrent_version_count: int = 0
+    noncurrent_bytes: int = 0
+    delete_marker_count: int = 0
 
 
 @dataclass
@@ -623,6 +686,9 @@ class Statistics:
                     name=c.get("Name", ""),
                     object_count=c.get("ObjectCount", 0),
                     total_bytes=c.get("TotalBytes", 0),
+                    noncurrent_version_count=c.get("NoncurrentVersionCount", 0),
+                    noncurrent_bytes=c.get("NoncurrentBytes", 0),
+                    delete_marker_count=c.get("DeleteMarkerCount", 0),
                 )
                 for c in (data.get("Containers") or [])
             ],
@@ -906,6 +972,8 @@ class BackupCreateRequest:
     name: str | None = None
     container: str | None = None
     retention_days: int | None = None
+    include_versions: bool = False
+    """Also back up noncurrent versions and delete markers of versioned containers."""
 
     def to_wire(self) -> dict[str, Any]:
         """Serialize to the JSON shape the server expects."""
@@ -916,6 +984,8 @@ class BackupCreateRequest:
             body["Container"] = self.container
         if self.retention_days is not None:
             body["RetentionDays"] = self.retention_days
+        if self.include_versions:
+            body["IncludeVersions"] = True
         return body
 
 
@@ -1307,3 +1377,248 @@ class MemoryUpdateRequest:
         if self.active_expiry_sample_size is not None:
             body["ActiveExpirySampleSize"] = self.active_expiry_sample_size
         return body
+
+
+# ------------------------------------------------------------------------------------------- versioning
+
+
+@dataclass
+class ContainerRetention:
+    """A container's version retention: how long noncurrent versions and lone delete markers are kept.
+
+    ``noncurrent_version_expiration_days`` (1 to 36500) removes a version that many days after it became
+    noncurrent; ``newer_noncurrent_versions`` (1 to 100) keeps that many newest noncurrent versions of each
+    key regardless of age; ``expired_object_delete_marker_cleanup`` removes a delete marker that is the only
+    version left of its key. None clears a number. Setting retention replaces all three values.
+    """
+
+    noncurrent_version_expiration_days: int | None = None
+    newer_noncurrent_versions: int | None = None
+    expired_object_delete_marker_cleanup: bool = False
+
+    def to_wire(self) -> dict[str, Any]:
+        """Serialize to the JSON shape the server expects (every field, null clearing a number)."""
+        return {
+            "NoncurrentVersionExpirationDays": self.noncurrent_version_expiration_days,
+            "NewerNoncurrentVersions": self.newer_noncurrent_versions,
+            "ExpiredObjectDeleteMarkerCleanup": self.expired_object_delete_marker_cleanup,
+        }
+
+    @staticmethod
+    def from_wire(data: dict[str, Any]) -> ContainerRetention:
+        """Build from the server's JSON representation."""
+        return ContainerRetention(
+            noncurrent_version_expiration_days=data.get("NoncurrentVersionExpirationDays"),
+            newer_noncurrent_versions=data.get("NewerNoncurrentVersions"),
+            expired_object_delete_marker_cleanup=data.get("ExpiredObjectDeleteMarkerCleanup", False),
+        )
+
+
+@dataclass
+class ObjectVersionQuery:
+    """A version listing query: S3 ``ListObjectVersions``.
+
+    ``key_marker`` and ``version_id_marker`` are the previous page's ``next_key_marker`` and
+    ``next_version_id_marker``; ``version_id_marker`` needs ``key_marker``. ``max_results`` is 1 to 1000
+    (the server's default is 1000); versions and common prefixes together count toward it.
+    """
+
+    prefix: str | None = None
+    delimiter: str | None = None
+    key_marker: str | None = None
+    version_id_marker: str | None = None
+    max_results: int | None = None
+
+    def to_wire(self) -> dict[str, Any]:
+        """Serialize the set fields to the JSON body of ``versions/enumerate`` and ``ObjectVersionList``."""
+        body: dict[str, Any] = {}
+        if self.prefix is not None:
+            body["Prefix"] = self.prefix
+        if self.delimiter is not None:
+            body["Delimiter"] = self.delimiter
+        if self.key_marker is not None:
+            body["KeyMarker"] = self.key_marker
+        if self.version_id_marker is not None:
+            body["VersionIdMarker"] = self.version_id_marker
+        if self.max_results is not None:
+            body["MaxResults"] = self.max_results
+        return body
+
+    def to_params(self) -> dict[str, Any]:
+        """The query-string form of the listing (``GET .../versions``)."""
+        params: dict[str, Any] = {}
+        if self.prefix is not None:
+            params["prefix"] = self.prefix
+        if self.delimiter is not None:
+            params["delimiter"] = self.delimiter
+        if self.key_marker is not None:
+            params["keyMarker"] = self.key_marker
+        if self.version_id_marker is not None:
+            params["versionIdMarker"] = self.version_id_marker
+        if self.max_results is not None:
+            params["maxResults"] = self.max_results
+        return params
+
+
+@dataclass
+class ObjectVersion:
+    """One version or delete marker in a version listing.
+
+    ``key`` is None and ``key_bytes`` holds the bytes for a key that is not valid UTF-8. A delete marker
+    has ``size_bytes`` 0 and no ``etag``, ``sha256``, or ``content_type``. ``expires_utc`` is the current
+    version's expiry, None when none.
+    """
+
+    key: str | None = ""
+    key_bytes: bytes | None = None
+    version_id: str = NULL_VERSION_ID
+    is_latest: bool = False
+    is_delete_marker: bool = False
+    size_bytes: int = 0
+    etag: str | None = None
+    sha256: str | None = None
+    content_type: str | None = None
+    value_type: ValueType = ValueType.STRING
+    version_sequence: int = 0
+    created_utc: datetime = field(default_factory=lambda: datetime.min)
+    noncurrent_since_utc: datetime | None = None
+    expires_utc: datetime | None = None
+
+    @staticmethod
+    def from_wire(data: dict[str, Any]) -> ObjectVersion:
+        """Build from the server's JSON representation."""
+        key, key_bytes = key_from_wire(data)
+        return ObjectVersion(
+            key=key,
+            key_bytes=key_bytes,
+            version_id=data.get("VersionId") or NULL_VERSION_ID,
+            is_latest=data.get("IsLatest", False),
+            is_delete_marker=data.get("IsDeleteMarker", False),
+            size_bytes=data.get("SizeBytes", 0),
+            etag=data.get("Etag"),
+            sha256=data.get("Sha256"),
+            content_type=data.get("ContentType"),
+            value_type=ValueType.parse(data.get("ValueType")),
+            version_sequence=data.get("VersionSequence", 0),
+            created_utc=_parse_datetime(data.get("CreatedUtc")),
+            noncurrent_since_utc=_parse_optional_datetime(data.get("NoncurrentSinceUtc")),
+            expires_utc=_parse_optional_datetime(data.get("ExpiresUtc")),
+        )
+
+
+@dataclass
+class ObjectVersionPage:
+    """One page of a version listing, in key order and newest first within a key.
+
+    When ``is_truncated``, pass ``next_key_marker`` and ``next_version_id_marker`` as the next query's
+    ``key_marker`` and ``version_id_marker`` (or use the clients' ``iterate_versions``).
+    """
+
+    prefix: str | None = None
+    delimiter: str | None = None
+    key_marker: str | None = None
+    version_id_marker: str | None = None
+    next_key_marker: str | None = None
+    next_version_id_marker: str | None = None
+    max_results: int = 1000
+    is_truncated: bool = False
+    common_prefixes: list[str] = field(default_factory=list)
+    versions: list[ObjectVersion] = field(default_factory=list)
+
+    @staticmethod
+    def from_wire(data: dict[str, Any]) -> ObjectVersionPage:
+        """Build from the server's JSON representation."""
+        return ObjectVersionPage(
+            prefix=data.get("Prefix"),
+            delimiter=data.get("Delimiter"),
+            key_marker=data.get("KeyMarker"),
+            version_id_marker=data.get("VersionIdMarker"),
+            next_key_marker=data.get("NextKeyMarker"),
+            next_version_id_marker=data.get("NextVersionIdMarker"),
+            max_results=data.get("MaxResults", 1000),
+            is_truncated=data.get("IsTruncated", False),
+            common_prefixes=list(data.get("CommonPrefixes") or []),
+            versions=[ObjectVersion.from_wire(v) for v in (data.get("Versions") or [])],
+        )
+
+    def next_query(self, query: ObjectVersionQuery | None = None) -> ObjectVersionQuery | None:
+        """The query for the page after this one (keeping ``query``'s other fields), or None when this is
+        the last page."""
+        if not self.is_truncated or self.next_key_marker is None:
+            return None
+        base = query or ObjectVersionQuery()
+        return ObjectVersionQuery(
+            prefix=base.prefix,
+            delimiter=base.delimiter,
+            key_marker=self.next_key_marker,
+            version_id_marker=self.next_version_id_marker,
+            max_results=base.max_results,
+        )
+
+
+@dataclass
+class ObjectDeleteResult:
+    """The result of deleting an object or one of its versions.
+
+    ``version_id`` is the version the delete created (a delete marker, ``delete_marker_created`` True) or
+    removed. ``is_delete_marker`` is True when the version created or removed is a delete marker (removing
+    the latest marker undeletes the key). ``promoted_version_id`` is the version that became current when
+    the latest version was removed, when the server reports it (WebSockets; REST does not). ``deleted`` is
+    False when there was nothing to delete.
+    """
+
+    deleted: bool = False
+    version_id: str | None = None
+    is_delete_marker: bool = False
+    delete_marker_created: bool = False
+    delete_marker_version_id: str | None = None
+    promoted_version_id: str | None = None
+
+    @staticmethod
+    def from_wire(data: dict[str, Any]) -> ObjectDeleteResult:
+        """Build from the server's JSON representation (the WebSocket ``ObjectDelete`` result)."""
+        return ObjectDeleteResult(
+            deleted=data.get("Deleted", False),
+            version_id=data.get("VersionId"),
+            is_delete_marker=data.get("IsDeleteMarker", False),
+            delete_marker_created=data.get("DeleteMarkerCreated", False),
+            delete_marker_version_id=data.get("DeleteMarkerVersionId"),
+            promoted_version_id=data.get("PromotedVersionId"),
+        )
+
+    @staticmethod
+    def from_headers(headers: Any, version_id: str | None) -> ObjectDeleteResult:
+        """Build from a REST ``DELETE`` answer's ``x-pepperx-version-id`` and ``x-pepperx-delete-marker``
+        headers; ``version_id`` is the version the request named, or None."""
+        answered = headers.get("x-pepperx-version-id") or version_id
+        marker = str(headers.get("x-pepperx-delete-marker") or "").lower() == "true"
+        created = marker and version_id is None
+        return ObjectDeleteResult(
+            deleted=True,
+            version_id=answered,
+            is_delete_marker=marker,
+            delete_marker_created=created,
+            delete_marker_version_id=answered if created else None,
+        )
+
+
+@dataclass
+class RestoreVersionResult:
+    """The result of restoring a version: ``source_version_id`` was copied to the new current version
+    ``version_id``."""
+
+    key: str | None = ""
+    key_bytes: bytes | None = None
+    source_version_id: str = NULL_VERSION_ID
+    version_id: str = NULL_VERSION_ID
+
+    @staticmethod
+    def from_wire(data: dict[str, Any]) -> RestoreVersionResult:
+        """Build from the server's JSON representation."""
+        key, key_bytes = key_from_wire(data)
+        return RestoreVersionResult(
+            key=key,
+            key_bytes=key_bytes,
+            source_version_id=data.get("SourceVersionId") or NULL_VERSION_ID,
+            version_id=data.get("VersionId") or NULL_VERSION_ID,
+        )

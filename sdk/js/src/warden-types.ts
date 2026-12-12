@@ -47,6 +47,7 @@ export type WardenResourceType =
   | 'node'
   | 'proxy'
   | 'settings'
+  | 'objectVersion'
   | (string & {});
 
 /** Operation types a permission names. */
@@ -127,6 +128,7 @@ export type WardenAuditEventType =
   | 'tenantNuked'
   | 'tenantNukeIncomplete'
   | 'userNuked'
+  | 'objectVersionDeleted'
   | (string & {});
 
 // ------------------------------------------------------------------------------------- paging
