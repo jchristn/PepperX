@@ -138,7 +138,7 @@ namespace PepperX.Core.Services
         /// Open one version of an object for reading by version ID. In an unversioned container the only version is
         /// the current object, <c>"null"</c>: reading it is <see cref="ReadAsync"/>, and any other version ID returns
         /// null. In a versioned container any <c>Active</c> or <c>Noncurrent</c> version is readable under a read
-        /// lease; that path lands with V1 and V2 and is not supported before them.
+        /// lease (or the local read lock); a delete marker reads as null.
         /// </summary>
         /// <param name="containerName">Container name.</param>
         /// <param name="key">Object key.</param>
@@ -149,7 +149,6 @@ namespace PepperX.Core.Services
         /// <returns>A read handle, or null when the key has no readable version with that ID.</returns>
         /// <exception cref="ArgumentNullException"><paramref name="versionId"/> is null or empty.</exception>
         /// <exception cref="ContainerNotFoundException">The container does not exist.</exception>
-        /// <exception cref="NotSupportedException">The container is versioned (until V1 and V2).</exception>
         public async Task<ObjectReadHandle?> ReadVersionAsync(string containerName, string key, string versionId, long? offset, long? count, CancellationToken token = default)
         {
             if (String.IsNullOrEmpty(versionId)) throw new ArgumentNullException(nameof(versionId));
@@ -161,9 +160,15 @@ namespace PepperX.Core.Services
             {
                 Container container = await RequireContainerAsync(containerName, token).ConfigureAwait(false);
 
-                // V1/V2: resolve the version through IExtentMethods.ReadVersionAsync and lease the Noncurrent row exactly
-                // like an Active one; a delete marker is answered by the protocol (S3 405 with x-amz-delete-marker).
-                if (container.IsVersioned) throw new NotSupportedException("Reading a version from a versioned container is not supported yet (S3_VERSIONING_PLAN.md V1, V2).");
+                // Versioned (V1, V2): the version is resolved by ID and leased (or read-locked) exactly like the current
+                // object; a delete marker has no payload and reads as null (the protocol answers it from
+                // ReadVersionMetadataAsync, S3 405 with x-amz-delete-marker).
+                if (container.IsVersioned)
+                {
+                    ObjectReadHandle? versioned = await ReadVersionedAsync(container.Id, key, versionId, offset, count, token).ConfigureAwait(false);
+                    if (versioned != null) PepperXTelemetry.AddObjectBytesRead(count ?? versioned.Extent.SizeBytes);
+                    return versioned;
+                }
 
                 if (!String.Equals(versionId, Constants.NullVersionId, StringComparison.Ordinal)) return null;
                 return await ReadCurrentAsync(container, key, offset, count, token).ConfigureAwait(false);
@@ -184,8 +189,7 @@ namespace PepperX.Core.Services
         /// Read one version's metadata by version ID, without the payload. In an unversioned container the only
         /// version is the current object, <c>"null"</c>: reading it is <see cref="ReadMetadataAsync"/>, and any other
         /// version ID returns null. In a versioned container any version, including a delete marker
-        /// (<see cref="ObjectMetadata.IsDeleteMarker"/>), is described; that path lands with V1 and V2 and is not
-        /// supported before them.
+        /// (<see cref="ObjectMetadata.IsDeleteMarker"/>), is described, with <see cref="ObjectMetadata.IsLatest"/> set.
         /// </summary>
         /// <param name="containerName">Container name.</param>
         /// <param name="key">Object key.</param>
@@ -194,7 +198,6 @@ namespace PepperX.Core.Services
         /// <returns>The version's metadata, or null when the key has no version with that ID.</returns>
         /// <exception cref="ArgumentNullException"><paramref name="versionId"/> is null or empty.</exception>
         /// <exception cref="ContainerNotFoundException">The container does not exist.</exception>
-        /// <exception cref="NotSupportedException">The container is versioned (until V1 and V2).</exception>
         public async Task<ObjectMetadata?> ReadVersionMetadataAsync(string containerName, string key, string versionId, CancellationToken token = default)
         {
             if (String.IsNullOrEmpty(versionId)) throw new ArgumentNullException(nameof(versionId));
@@ -206,8 +209,32 @@ namespace PepperX.Core.Services
             {
                 Container container = await RequireContainerAsync(containerName, token).ConfigureAwait(false);
 
-                // V1/V2: describe the version through IExtentMethods.ReadVersionAsync (markers included).
-                if (container.IsVersioned) throw new NotSupportedException("Reading a version from a versioned container is not supported yet (S3_VERSIONING_PLAN.md V1, V2).");
+                // Versioned (V1, V2): describe the version, delete markers included.
+                if (container.IsVersioned)
+                {
+                    Extent? version = await _Db.Extents.ReadVersionAsync(container.Id, key, versionId, token).ConfigureAwait(false);
+                    if (version == null) return null;
+                    ObjectMetadata described = ToMetadata(version, container.Name);
+                    described.IsLatest = version.IsLatest;
+                    if (version.HasMetadataObject && !version.IsDeleteMarker && !String.IsNullOrEmpty(version.StorageLocation))
+                    {
+                        try
+                        {
+                            ExtentHeader header = await _Storage.ReadHeaderAsync(version.StorageLocation, token).ConfigureAwait(false);
+                            described.Object = header.Object;
+                        }
+                        catch (ExtentCorruptException)
+                        {
+                            return null;
+                        }
+                        catch (System.IO.FileNotFoundException)
+                        {
+                            return null;
+                        }
+                    }
+
+                    return described;
+                }
 
                 if (!String.Equals(versionId, Constants.NullVersionId, StringComparison.Ordinal)) return null;
                 return await ReadCurrentMetadataAsync(container, key, token).ConfigureAwait(false);
@@ -495,6 +522,66 @@ namespace PepperX.Core.Services
                 VersionSequence = source.VersionSequence,
                 NoncurrentSinceUtc = source.NoncurrentSinceUtc
             };
+        }
+
+        private async Task<ObjectReadHandle?> ReadVersionedAsync(string containerId, string key, string versionId, long? offset, long? count, CancellationToken token)
+        {
+            for (int attempt = 0; ; attempt++)
+            {
+                try
+                {
+                    if (_Cluster.DeleteCoordinationMode == DeleteCoordinationModeEnum.Local)
+                    {
+                        string lockKey = containerId + "\n" + key;
+                        _LocalLocks.EnterRead(lockKey);
+                        try
+                        {
+                            Extent? extent = await _Db.Extents.ReadVersionAsync(containerId, key, versionId, token).ConfigureAwait(false);
+                            if (extent == null || extent.IsDeleteMarker || extent.State == ExtentStateEnum.DeleteMarker)
+                            {
+                                _LocalLocks.ExitRead(lockKey);
+                                return null;
+                            }
+
+                            ExtentPayloadStream payload = await OpenPayloadAsync(extent, offset, count, token).ConfigureAwait(false);
+                            return new ObjectReadHandle(extent, payload, () =>
+                            {
+                                _LocalLocks.ExitRead(lockKey);
+                                return ValueTask.CompletedTask;
+                            });
+                        }
+                        catch (Exception)
+                        {
+                            _LocalLocks.ExitRead(lockKey);
+                            throw;
+                        }
+                    }
+
+                    LeaseAcquisition? acquisition = await _Db.ReadLeases.AcquireForVersionAsync(containerId, key, versionId, _NodeId, _Cluster.ReadLeaseTtlSeconds, token).ConfigureAwait(false);
+                    if (acquisition == null) return null;
+                    string leaseId = acquisition.LeaseId;
+                    try
+                    {
+                        ExtentPayloadStream payload = await OpenPayloadAsync(acquisition.Extent, offset, count, token).ConfigureAwait(false);
+                        int renewMs = Math.Max(1, _Cluster.ReadLeaseTtlSeconds / 2) * 1000;
+                        Timer timer = new Timer(_ => RenewSafe(leaseId), null, renewMs, renewMs);
+                        return new ObjectReadHandle(acquisition.Extent, payload, async () =>
+                        {
+                            await timer.DisposeAsync().ConfigureAwait(false);
+                            await _Db.ReadLeases.ReleaseAsync(leaseId, CancellationToken.None).ConfigureAwait(false);
+                        });
+                    }
+                    catch (Exception)
+                    {
+                        await _Db.ReadLeases.ReleaseAsync(leaseId, CancellationToken.None).ConfigureAwait(false);
+                        throw;
+                    }
+                }
+                catch (Exception ex) when ((ex is IOException || ex is ExtentCorruptException) && attempt < _ReadRaceRetryCount)
+                {
+                    await Task.Delay(_ReadRaceRetryDelayMs, token).ConfigureAwait(false);
+                }
+            }
         }
 
         private async Task<ObjectReadHandle?> ReadClusterAsync(string containerId, string key, long? offset, long? count, CancellationToken token)

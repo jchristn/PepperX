@@ -1,0 +1,84 @@
+namespace PepperX.Core.Database.Postgresql
+{
+    using System;
+    using System.Collections.Generic;
+    using PepperX.Core.Models;
+
+    /// <summary>
+    /// What <see cref="PostgresqlVersioning.RetireAsync"/> did to a key in a versioned container. Not thread-safe.
+    /// </summary>
+    internal sealed class VersionRetireOutcome
+    {
+        /// <summary>
+        /// Current string rows that became <c>Noncurrent</c>.
+        /// </summary>
+        internal List<Extent> Retired { get; } = new List<Extent>();
+
+        /// <summary>
+        /// Current rows moved to <c>Deleting</c> (structured values, D1, and a current <c>null</c> version replaced in a
+        /// suspended container).
+        /// </summary>
+        internal List<Extent> ReclaimedCurrent { get; } = new List<Extent>();
+
+        /// <summary>
+        /// Noncurrent <c>null</c> versions moved to <c>Deleting</c> in a suspended container.
+        /// </summary>
+        internal List<Extent> ReclaimedVersions { get; } = new List<Extent>();
+
+        /// <summary>
+        /// <c>null</c> delete markers removed in a suspended container.
+        /// </summary>
+        internal int MarkersRemoved { get; set; } = 0;
+
+        /// <summary>
+        /// True when a superseded current row had expired.
+        /// </summary>
+        internal bool ExpiredFound { get; set; } = false;
+
+        /// <summary>
+        /// The delete marker added, or null.
+        /// </summary>
+        internal Extent? Marker { get; set; } = null;
+
+        /// <summary>
+        /// The largest change counter (<see cref="Extent.Version"/>) of the prior current rows, or -1.
+        /// </summary>
+        internal long PriorVersion { get; set; } = -1;
+
+        /// <summary>
+        /// Current rows taken off the object counters.
+        /// </summary>
+        internal long ActiveCount
+        {
+            get
+            {
+                return Retired.Count + ReclaimedCurrent.Count;
+            }
+        }
+
+        /// <summary>
+        /// Bytes of the current rows taken off the object counters.
+        /// </summary>
+        internal long ActiveBytes
+        {
+            get
+            {
+                long bytes = 0;
+                foreach (Extent e in Retired) bytes += e.SizeBytes;
+                foreach (Extent e in ReclaimedCurrent) bytes += e.SizeBytes;
+                return bytes;
+            }
+        }
+
+        /// <summary>
+        /// Every row moved to <c>Deleting</c>, for the caller to reclaim.
+        /// </summary>
+        /// <returns>Rows.</returns>
+        internal List<Extent> AllReclaimed()
+        {
+            List<Extent> all = new List<Extent>(ReclaimedCurrent);
+            all.AddRange(ReclaimedVersions);
+            return all;
+        }
+    }
+}

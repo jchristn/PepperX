@@ -38,6 +38,47 @@ namespace PepperX.Core.Database.Postgresql.Implementations
         #region Public-Methods
 
         /// <inheritdoc />
+        public async Task<LeaseAcquisition?> AcquireForVersionAsync(string containerId, string key, string versionId, string nodeId, int ttlSeconds, CancellationToken token = default)
+        {
+            if (String.IsNullOrEmpty(containerId)) throw new ArgumentNullException(nameof(containerId));
+            if (key == null) throw new ArgumentNullException(nameof(key));
+            if (String.IsNullOrEmpty(versionId)) throw new ArgumentNullException(nameof(versionId));
+            if (String.IsNullOrEmpty(nodeId)) throw new ArgumentNullException(nameof(nodeId));
+            if (ttlSeconds < 1) ttlSeconds = 1;
+
+            string leaseId = IdGenerator.GenerateLeaseId();
+
+            // The row is share-locked while the lease goes in, so a concurrent permanent delete (which locks the row
+            // for update) either sees the lease and drains it or has already moved the row out of these states.
+            string sql =
+                "WITH target AS (" +
+                "  SELECT id FROM extents WHERE container_id = @cid AND object_key = @key AND version_id = @vid " +
+                "  AND ((state = 'Active' AND (expires_utc IS NULL OR expires_utc > now())) OR state = 'Noncurrent') " +
+                "  ORDER BY version_seq DESC LIMIT 1 FOR SHARE" +
+                "), ins AS (" +
+                "  INSERT INTO extent_read_leases (id, extent_id, node_id, acquired_utc, expires_utc) " +
+                "  SELECT @lid, id, @nid, now(), now() + make_interval(secs => @ttl) FROM target RETURNING extent_id" +
+                ") SELECT " + _ExtentColumns + " FROM extents e JOIN ins ON e.id = ins.extent_id;";
+
+            await using (NpgsqlCommand cmd = _DataSource.CreateCommand(sql))
+            {
+                cmd.Parameters.AddWithValue("cid", containerId);
+                cmd.Parameters.Add(PostgresqlKeys.Param("key", key));
+                cmd.Parameters.AddWithValue("vid", versionId);
+                cmd.Parameters.AddWithValue("lid", leaseId);
+                cmd.Parameters.AddWithValue("nid", nodeId);
+                cmd.Parameters.AddWithValue("ttl", ttlSeconds);
+
+                await using (NpgsqlDataReader reader = await cmd.ExecuteReaderAsync(token).ConfigureAwait(false))
+                {
+                    if (!await reader.ReadAsync(token).ConfigureAwait(false)) return null;
+                    Extent extent = Converters.ReadExtent(reader);
+                    return new LeaseAcquisition(extent, leaseId);
+                }
+            }
+        }
+
+        /// <inheritdoc />
         public async Task<LeaseAcquisition?> AcquireForActiveExtentAsync(string containerId, string key, string nodeId, int ttlSeconds, CancellationToken token = default)
         {
             if (String.IsNullOrEmpty(containerId)) throw new ArgumentNullException(nameof(containerId));

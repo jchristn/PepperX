@@ -561,13 +561,15 @@ namespace PepperX.Core.Services
             {
                 Container container = await RequireAsync(name, token).ConfigureAwait(false);
 
-                if (container.ObjectCount > 0)
+                long versions = container.NoncurrentVersionCount + container.DeleteMarkerCount;
+                if (container.ObjectCount > 0 || versions > 0)
                 {
                     // The counters still include expired objects the sweeper has not reached yet. Those are
                     // already gone as far as every client can tell, so only live objects make the container
-                    // "not empty"; the bulk delete below removes the expired ones along with the rest.
+                    // "not empty"; the bulk delete below removes the expired ones along with the rest. Noncurrent
+                    // versions and delete markers also make it not empty, as S3 BucketNotEmpty does.
                     long live = await _Db.Extents.CountActiveAsync(container.Id, token).ConfigureAwait(false);
-                    if (live > 0 && !force) throw new ContainerNotEmptyException(name, live);
+                    if (live + versions > 0 && !force) throw new ContainerNotEmptyException(name, live + versions);
                     await _DeleteService.BulkDeleteContainerAsync(container.Id, token).ConfigureAwait(false);
                 }
 

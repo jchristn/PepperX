@@ -169,7 +169,7 @@ namespace PepperX.Core.Services
                     extent.ExpiresUtc = expiresUtc;
                     if (intentLocation != null) extent.State = ExtentStateEnum.Pending;
 
-                    string? oldId = null;
+                    ExtentReplaceResult? replaceResult = null;
                     if (noOverwrite)
                     {
                         await _Db.Extents.CreateAsync(extent, token).ConfigureAwait(false);
@@ -177,12 +177,17 @@ namespace PepperX.Core.Services
                     }
                     else
                     {
-                        oldId = await ReplaceWithRetryAsync(extent, token).ConfigureAwait(false);
-                        replaced = oldId != null;
+                        replaceResult = await ReplaceWithRetryAsync(extent, token).ConfigureAwait(false);
+                        replaced = replaceResult.Replaced;
                     }
                     committed = true;
                     extent.State = ExtentStateEnum.Active;
-                    if (oldId != null) FinishOldExtent(oldId);
+                    if (replaceResult != null)
+                    {
+                        // In a versioned container the prior current object became a noncurrent version and keeps its
+                        // file; only rows the write replaced outright are reclaimed.
+                        foreach (string oldId in replaceResult.ReclaimedIds) FinishOldExtent(oldId);
+                    }
 
                     if (capture != null && !capture.TryGetCapturedPayload(out capturedPayload)) capturedPayload = null;
                 }
@@ -396,11 +401,11 @@ namespace PepperX.Core.Services
 
                         await handle.DisposeAsync().ConfigureAwait(false);
 
-                        string? oldId = await ReplaceWithRetryAsync(newExtent, token).ConfigureAwait(false);
+                        ExtentReplaceResult replaceResult = await ReplaceWithRetryAsync(newExtent, token).ConfigureAwait(false);
                         committed = true;
                         newExtent.State = ExtentStateEnum.Active;
 
-                        if (oldId != null) FinishOldExtent(oldId);
+                        foreach (string oldId in replaceResult.ReclaimedIds) FinishOldExtent(oldId);
                         if (capture != null && !capture.TryGetCapturedPayload(out capturedPayload)) capturedPayload = null;
                     }
                     catch (Exception) when (!committed)
@@ -558,6 +563,48 @@ namespace PepperX.Core.Services
             return AbandonWriteAsync(staged.Extent.State == ExtentStateEnum.Pending, staged.Extent.Id, staged.Extent.StorageLocation);
         }
 
+        /// <summary>
+        /// Restore an older version of an object as its current version (S3 "copy a version onto itself"): the
+        /// version's payload, content type, labels, tags, and metadata object are written as a new current version
+        /// of the key. The restored version itself is left in place, and the version that was current becomes
+        /// noncurrent, as for any write in a versioned container. The new version has no expiry.
+        /// </summary>
+        /// <param name="containerName">Container name.</param>
+        /// <param name="key">Object key.</param>
+        /// <param name="versionId">Version ID to restore (a noncurrent or the current version; not a delete marker).</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>The version ID of the new current version.</returns>
+        /// <exception cref="ArgumentNullException"><paramref name="versionId"/> is null or empty.</exception>
+        /// <exception cref="ContainerNotFoundException">The container does not exist.</exception>
+        /// <exception cref="ObjectNotFoundException">The key has no readable version with that ID (or it is a delete marker).</exception>
+        /// <exception cref="ArgumentException">The version is a structured value (only strings keep versions, D1).</exception>
+        public async Task<string> RestoreVersionAsync(string containerName, string key, string versionId, CancellationToken token = default)
+        {
+            if (String.IsNullOrEmpty(versionId)) throw new ArgumentNullException(nameof(versionId));
+
+            ObjectMetadata? metadata = await _ReadService.ReadVersionMetadataAsync(containerName, key, versionId, token).ConfigureAwait(false);
+            if (metadata == null || metadata.IsDeleteMarker) throw new ObjectNotFoundException(containerName, key);
+            if (metadata.ValueType != ValueTypeEnum.String) throw new ArgumentException("Only string versions can be restored.", nameof(versionId));
+
+            await using (ObjectReadHandle? handle = await _ReadService.ReadVersionAsync(containerName, key, versionId, null, null, token).ConfigureAwait(false))
+            {
+                if (handle == null) throw new ObjectNotFoundException(containerName, key);
+                ObjectWriteResponse written = await WriteAsync(
+                    containerName,
+                    key,
+                    handle.Payload,
+                    metadata.ContentType,
+                    metadata.Labels,
+                    metadata.Tags,
+                    metadata.Object,
+                    false,
+                    token,
+                    null,
+                    ObjectExpiry.Never).ConfigureAwait(false);
+                return written.VersionId;
+            }
+        }
+
         #endregion
 
         #region Private-Methods
@@ -655,14 +702,14 @@ namespace PepperX.Core.Services
             }
         }
 
-        private async Task<string?> ReplaceWithRetryAsync(Extent extent, CancellationToken token)
+        private async Task<ExtentReplaceResult> ReplaceWithRetryAsync(Extent extent, CancellationToken token)
         {
             int attempts = _StorageSettings.ReplaceRetryCount + 1;
             for (int i = 0; i < attempts; i++)
             {
                 try
                 {
-                    return await _Db.Extents.ReplaceAsync(extent, token).ConfigureAwait(false);
+                    return await _Db.Extents.ReplaceWithResultAsync(extent, token).ConfigureAwait(false);
                 }
                 catch (ConcurrentModificationException) when (i < attempts - 1)
                 {
@@ -670,7 +717,7 @@ namespace PepperX.Core.Services
                 }
             }
 
-            return await _Db.Extents.ReplaceAsync(extent, token).ConfigureAwait(false);
+            return await _Db.Extents.ReplaceWithResultAsync(extent, token).ConfigureAwait(false);
         }
 
         private void FinishOldExtent(string oldExtentId)

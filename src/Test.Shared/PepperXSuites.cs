@@ -24,6 +24,7 @@ namespace Test.Shared
                 {
                     IdentifierSuite.Build(),
                     VersionIdSuite.Build(),
+                    VersioningSuite.Build(),
                     ModelValidationSuite.Build(),
                     EnumerationQuerySuite.Build(),
                     SerializationSuite.Build(),

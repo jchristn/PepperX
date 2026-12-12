@@ -109,7 +109,8 @@ namespace PepperX.Core.Database.Postgresql.Implementations
                 }
 
                 // Gone (another node reclaimed it), or live or a current snapshot: nothing to reclaim.
-                if (row == null || row.State == ExtentStateEnum.Active || row.State == ExtentStateEnum.Snapshot)
+                if (row == null || row.State == ExtentStateEnum.Active || row.State == ExtentStateEnum.Snapshot
+                    || row.State == ExtentStateEnum.Noncurrent || row.State == ExtentStateEnum.DeleteMarker)
                 {
                     await tx.RollbackAsync(token).ConfigureAwait(false);
                     result.Extent = row;

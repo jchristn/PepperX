@@ -664,7 +664,7 @@ namespace PepperX.Core.Database.Postgresql
                 priorVersion = Math.Max(priorVersion, p.Version);
                 ChangeRecord? record = Find(p.Id);
                 if (record != null) record.Deleted = true;
-                DeferDestroy(p);
+                if (p.State != ExtentStateEnum.Noncurrent) DeferDestroy(p);
             }
 
             Extent extent = new Extent
@@ -682,6 +682,7 @@ namespace PepperX.Core.Database.Postgresql
             if (labels != null) extent.Labels = new List<string>(labels);
             if (tags != null) extent.Tags = new Dictionary<string, string>(tags);
             extent.Version = PostgresqlExtentMethods.NextVersion(0, priorVersion);
+            extent.VersionId = PostgresqlVersioning.NewVersionId(info.VersioningState);
             await PostgresqlExtentMethods.InsertExtentAsync(Connection, Transaction, extent, token).ConfigureAwait(false);
             AdjustCounters(container.Id, 1, 0);
             if (prior.Count == 0) _CreatedIds.Add(extent.Id);
@@ -770,10 +771,42 @@ namespace PepperX.Core.Database.Postgresql
         /// <param name="command">Lowercase Redis event name for the <c>Deleted</c> event, or null for none.</param>
         /// <param name="token">Cancellation token.</param>
         /// <returns>True when the row was active and is now tombstoned.</returns>
-        internal async Task<bool> DeleteAsync(DataTypeContainer container, Extent extent, bool publish, string? command, CancellationToken token)
+        internal Task<bool> DeleteAsync(DataTypeContainer container, Extent extent, bool publish, string? command, CancellationToken token)
+        {
+            return DeleteAsync(container, extent, publish, command, true, token);
+        }
+
+        /// <summary>
+        /// Delete a key in this transaction (any type), naming the <c>Deleted</c> event. In a versioned container
+        /// (D2) a string becomes a noncurrent version and a structured value is tombstoned (D1); a delete marker is
+        /// added unless <paramref name="marker"/> is false (the key is about to get a new version, as the destination
+        /// of <c>RENAME</c> does).
+        /// </summary>
+        /// <param name="container">Container.</param>
+        /// <param name="extent">Row.</param>
+        /// <param name="publish">Publish a <c>Deleted</c> event.</param>
+        /// <param name="command">Lowercase Redis event name for the <c>Deleted</c> event, or null for none.</param>
+        /// <param name="marker">Versioned containers: add a delete marker.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>True when the row was active and is now tombstoned or noncurrent.</returns>
+        internal async Task<bool> DeleteAsync(DataTypeContainer container, Extent extent, bool publish, string? command, bool marker, CancellationToken token)
         {
             ChangeRecord? record = Find(extent.Id);
             if (record != null) record.Deleted = true;
+
+            Container info = await RequireContainerAsync(container, token).ConfigureAwait(false);
+            if (PostgresqlVersioning.IsVersioned(info.VersioningState))
+            {
+                VersionRetireOutcome outcome = await PostgresqlVersioning.RetireAsync(
+                    Connection, Transaction, container.Id, extent.Key, info.VersioningState, RetireScopeEnum.All, !marker, false, marker, token).ConfigureAwait(false);
+                if (outcome.ActiveCount == 0) return false;
+                AdjustCounters(container.Id, -outcome.ActiveCount, -outcome.ActiveBytes);
+                foreach (Extent reclaimed in outcome.AllReclaimed()) DeferDestroy(reclaimed);
+                Engine.Cache.Get(container.Id)?.Remove(extent.Key);
+                Extent removed = outcome.Retired.Count > 0 ? outcome.Retired[0] : outcome.ReclaimedCurrent[0];
+                if (publish) QueueEvent(ObjectEventTypeEnum.Deleted, container, removed, command);
+                return true;
+            }
 
             Extent? tomb = null;
             await using (NpgsqlCommand cmd = Command(EngineQueries.TombstoneByIdReturning + PostgresqlExtentMethods.Columns + ";"))
@@ -1112,6 +1145,7 @@ namespace PepperX.Core.Database.Postgresql
 
             Extent extent = staged.Extent;
             extent.Version = PostgresqlExtentMethods.NextVersion(0, priorVersion);
+            extent.VersionId = PostgresqlVersioning.NewVersionId(info.VersioningState);
             extent.EncodingHint = encodingHint;
             await PostgresqlExtentMethods.InsertExtentAsync(Connection, Transaction, extent, token).ConfigureAwait(false);
             // TombstoneKeyAsync already took the prior rows off the counters.
@@ -1120,6 +1154,8 @@ namespace PepperX.Core.Database.Postgresql
             List<Extent> replaced = new List<Extent>();
             foreach (Extent p in prior2)
             {
+                // A string that became a noncurrent version (versioned containers) keeps its file.
+                if (p.State == ExtentStateEnum.Noncurrent) continue;
                 if (p.ValueType == ValueTypeEnum.String) replaced.Add(p);
                 else DeferDestroy(p);
             }
@@ -1205,8 +1241,90 @@ namespace PepperX.Core.Database.Postgresql
             _CounterDeltas.Clear();
         }
 
+        /// <summary>
+        /// Supersede a key's current value ahead of a new value (versioned containers keep a string as a noncurrent
+        /// version; everything else is tombstoned and destroyed after commit). Returns the superseded rows.
+        /// </summary>
+        /// <param name="container">Container.</param>
+        /// <param name="key">Key.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>Superseded rows (state <c>Noncurrent</c> or <c>Deleting</c>).</returns>
+        internal async Task<List<Extent>> SupersedeKeyAsync(DataTypeContainer container, string key, CancellationToken token)
+        {
+            List<Extent> prior = await TombstoneKeyAsync(container, key, token).ConfigureAwait(false);
+            foreach (Extent p in prior)
+            {
+                ChangeRecord? record = Find(p.Id);
+                if (record != null) record.Deleted = true;
+                if (p.State != ExtentStateEnum.Noncurrent) DeferDestroy(p);
+            }
+
+            return prior;
+        }
+
+        /// <summary>
+        /// Add a delete marker for a key that no longer has a current value (the source of a structured
+        /// <c>RENAME</c> or <c>MOVE</c> in a versioned container). Does nothing in an unversioned container.
+        /// </summary>
+        /// <param name="container">Container.</param>
+        /// <param name="key">Key.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>Task.</returns>
+        internal async Task AddDeleteMarkerAsync(DataTypeContainer container, string key, CancellationToken token)
+        {
+            Container info = await RequireContainerAsync(container, token).ConfigureAwait(false);
+            if (!PostgresqlVersioning.IsVersioned(info.VersioningState)) return;
+            VersionRetireOutcome outcome = await PostgresqlVersioning.RetireAsync(
+                Connection, Transaction, container.Id, key, info.VersioningState, RetireScopeEnum.All, false, true, false, token).ConfigureAwait(false);
+            if (outcome.ActiveCount > 0) AdjustCounters(container.Id, -outcome.ActiveCount, -outcome.ActiveBytes);
+            foreach (Extent reclaimed in outcome.AllReclaimed()) DeferDestroy(reclaimed);
+        }
+
+        /// <summary>
+        /// Whether a container keeps versions (enabled or suspended).
+        /// </summary>
+        /// <param name="container">Container.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>True when versioned.</returns>
+        internal async Task<bool> IsVersionedAsync(DataTypeContainer container, CancellationToken token)
+        {
+            Container info = await RequireContainerAsync(container, token).ConfigureAwait(false);
+            return PostgresqlVersioning.IsVersioned(info.VersioningState);
+        }
+
+        /// <summary>
+        /// The version ID a new version written in a container now gets.
+        /// </summary>
+        /// <param name="container">Container.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>Version ID.</returns>
+        internal async Task<string> NewVersionIdAsync(DataTypeContainer container, CancellationToken token)
+        {
+            Container info = await RequireContainerAsync(container, token).ConfigureAwait(false);
+            return PostgresqlVersioning.NewVersionId(info.VersioningState);
+        }
+
         private async Task<List<Extent>> TombstoneKeyAsync(DataTypeContainer container, string key, CancellationToken token)
         {
+            Container info = await RequireContainerAsync(container, token).ConfigureAwait(false);
+            if (PostgresqlVersioning.IsVersioned(info.VersioningState))
+            {
+                // Versioned (V1): a current string becomes a noncurrent version; a structured value (D1) and a replaced
+                // null version are tombstoned; an expired current value leaves a delete marker first (lazy expiry, D2).
+                VersionRetireOutcome outcome = await PostgresqlVersioning.RetireAsync(
+                    Connection, Transaction, container.Id, key, info.VersioningState, RetireScopeEnum.All, true, false, false, token).ConfigureAwait(false);
+                foreach (Extent version in outcome.ReclaimedVersions) DeferDestroy(version);
+                List<Extent> superseded = new List<Extent>(outcome.Retired);
+                superseded.AddRange(outcome.ReclaimedCurrent);
+                foreach (Extent p in superseded)
+                {
+                    if (p.ExpiresUtc.HasValue && p.ExpiresUtc.Value <= Now) QueueEvent(ObjectEventTypeEnum.Expired, container, p, null);
+                    if (outcome.Marker != null) p.Version = Math.Max(p.Version, outcome.Marker.Version);
+                }
+                if (outcome.ActiveCount > 0) AdjustCounters(container.Id, -outcome.ActiveCount, -outcome.ActiveBytes);
+                return superseded;
+            }
+
             List<Extent> prior = new List<Extent>();
             await using (NpgsqlCommand cmd = Command(EngineQueries.TombstoneKeyReturning + PostgresqlExtentMethods.Columns + ";"))
             {

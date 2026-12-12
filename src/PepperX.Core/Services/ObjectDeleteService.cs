@@ -120,14 +120,16 @@ namespace PepperX.Core.Services
         /// Delete an object by container name and key (a delete without a version ID) and report what S3 reports for
         /// it. In an unversioned container this is <see cref="DeleteAsync(string, string, CancellationToken)"/>: the
         /// current object is removed and the result names version <c>"null"</c>. In a versioned container (D2) the
-        /// delete leaves a delete marker; that path lands with V3 and is not supported before it.
+        /// delete always adds a delete marker, as S3 <c>DeleteObject</c> does (even when the key has no current
+        /// object): a current string becomes a noncurrent version, a current structured value is removed (D1), and
+        /// the result names the marker (<see cref="ObjectDeleteResult.DeleteMarkerCreated"/>,
+        /// <see cref="ObjectDeleteResult.DeleteMarkerVersionId"/>).
         /// </summary>
         /// <param name="containerName">Container name.</param>
         /// <param name="key">Object key.</param>
         /// <param name="token">Cancellation token.</param>
         /// <returns>The delete result. Never null.</returns>
         /// <exception cref="ContainerNotFoundException">The container does not exist.</exception>
-        /// <exception cref="NotSupportedException">The container is versioned (until V3).</exception>
         public async Task<ObjectDeleteResult> DeleteWithResultAsync(string containerName, string key, CancellationToken token = default)
         {
             long __ts = Stopwatch.GetTimestamp();
@@ -138,9 +140,27 @@ namespace PepperX.Core.Services
                 Container? container = await _Db.Containers.ReadByNameAsync(containerName, token).ConfigureAwait(false);
                 if (container == null) throw new ContainerNotFoundException(containerName);
 
-                // V3: in a versioned container a delete without a version ID creates a delete marker (D2) and the
-                // current string version becomes noncurrent.
-                if (container.IsVersioned) throw new NotSupportedException("Deleting from a versioned container is not supported yet (S3_VERSIONING_PLAN.md V3).");
+                // Versioned (D2): a delete without a version ID creates a delete marker and the current string
+                // version becomes noncurrent.
+                if (container.IsVersioned)
+                {
+                    ExtentCurrentDeleteResult current = await DeleteCurrentCoreAsync(container.Id, container.Name, key, true, true, token).ConfigureAwait(false);
+                    ObjectDeleteResult versioned = new ObjectDeleteResult();
+                    if (current.Marker != null)
+                    {
+                        versioned.Deleted = true;
+                        versioned.VersionId = current.Marker.VersionId;
+                        versioned.IsDeleteMarker = true;
+                        versioned.DeleteMarkerCreated = true;
+                        versioned.DeleteMarkerVersionId = current.Marker.VersionId;
+                    }
+                    else if (current.Found)
+                    {
+                        versioned.Deleted = true;
+                        versioned.VersionId = Constants.NullVersionId;
+                    }
+                    return versioned;
+                }
 
                 bool deleted = await DeleteCoreAsync(container.Id, container.Name, key, true, token).ConfigureAwait(false);
                 return ObjectDeleteResult.Unversioned(deleted);
@@ -161,8 +181,10 @@ namespace PepperX.Core.Services
         /// Permanently delete one version or delete marker of a key by version ID. In an unversioned container the
         /// only version is the current object, <c>"null"</c>: deleting it is
         /// <see cref="DeleteAsync(string, string, CancellationToken)"/>, and any other version ID finds nothing. In a
-        /// versioned container the version's row is removed and, when it was the latest, the next newest version is
-        /// promoted; that path lands with V3 and is not supported before it.
+        /// versioned container the version's row is removed for good (its file is reclaimed after in-flight reads of it
+        /// drain; a backup that references it keeps it retained) and, when it was the latest version or the latest
+        /// delete marker, the next newest version becomes current again
+        /// (<see cref="ObjectDeleteResult.PromotedVersionId"/>; a marker stays a marker).
         /// </summary>
         /// <param name="containerName">Container name.</param>
         /// <param name="key">Object key.</param>
@@ -172,7 +194,6 @@ namespace PepperX.Core.Services
         /// with that ID. Never null.</returns>
         /// <exception cref="ArgumentNullException"><paramref name="versionId"/> is null or empty.</exception>
         /// <exception cref="ContainerNotFoundException">The container does not exist.</exception>
-        /// <exception cref="NotSupportedException">The container is versioned (until V3).</exception>
         public async Task<ObjectDeleteResult> DeleteVersionAsync(string containerName, string key, string versionId, CancellationToken token = default)
         {
             if (String.IsNullOrEmpty(versionId)) throw new ArgumentNullException(nameof(versionId));
@@ -185,10 +206,9 @@ namespace PepperX.Core.Services
                 Container? container = await _Db.Containers.ReadByNameAsync(containerName, token).ConfigureAwait(false);
                 if (container == null) throw new ContainerNotFoundException(containerName);
 
-                // V3: permanent deletion through IExtentMethods.DeleteVersionAsync, reclaiming the removed row's file
-                // (drain, then ExtentReclaimer) unless it is a delete marker, and evicting the key from the cache
-                // when the current version changed.
-                if (container.IsVersioned) throw new NotSupportedException("Deleting a version from a versioned container is not supported yet (S3_VERSIONING_PLAN.md V3).");
+                // Versioned: permanent deletion, reclaiming the removed row's file (drain, then ExtentReclaimer) unless it
+                // is a delete marker, and evicting the key from the cache when the current version changed.
+                if (container.IsVersioned) return await DeleteVersionCoreAsync(container, key, versionId, token).ConfigureAwait(false);
 
                 if (!String.Equals(versionId, Constants.NullVersionId, StringComparison.Ordinal)) return new ObjectDeleteResult();
 
@@ -318,6 +338,8 @@ namespace PepperX.Core.Services
                     }
                 }
 
+                // A versioned container's deletes above left noncurrent versions and delete markers; they go too.
+                await PurgeVersionsAsync(containerId, token).ConfigureAwait(false);
                 return deleted;
             }
             catch (Exception __ex)
@@ -338,35 +360,46 @@ namespace PepperX.Core.Services
 
         private async Task<bool> DeleteCoreAsync(string containerId, string? containerName, string key, bool liveOnly, CancellationToken token)
         {
-            bool deleted = await DeleteTombstoneAsync(containerId, key, liveOnly, token).ConfigureAwait(false);
-            if (deleted && _Events != null && _Events.Active)
+            ExtentCurrentDeleteResult result = await DeleteCurrentCoreAsync(containerId, containerName, key, liveOnly, false, token).ConfigureAwait(false);
+            return result.Found;
+        }
+
+        private async Task<ExtentCurrentDeleteResult> DeleteCurrentCoreAsync(string containerId, string? containerName, string key, bool liveOnly, bool alwaysMarker, CancellationToken token)
+        {
+            ExtentCurrentDeleteResult result = await DeleteTombstoneAsync(containerId, key, liveOnly, alwaysMarker, token).ConfigureAwait(false);
+            if ((result.Found || result.Marker != null) && _Events != null && _Events.Active)
             {
                 string name = containerName ?? (await _Db.Containers.ReadByIdAsync(containerId, token).ConfigureAwait(false))?.Name ?? String.Empty;
                 _Events.Publish(ObjectEventTypeEnum.Deleted, containerId, name, key, null, null, null);
             }
-            return deleted;
+            return result;
         }
 
-        private async Task<bool> DeleteTombstoneAsync(string containerId, string key, bool liveOnly, CancellationToken token)
+        private async Task<ExtentCurrentDeleteResult> DeleteTombstoneAsync(string containerId, string key, bool liveOnly, bool alwaysMarker, CancellationToken token)
         {
             // Delete from cache first (D-goal): drop the entry before tombstoning so a same-node read cannot
             // serve a soon-to-be-destroyed payload. Other nodes self-heal via the D1 coherence check.
             _Cache.Get(containerId)?.Remove(key);
 
+            // Tombstone first so a read that starts now finds nothing, then wait for the reads already in flight
+            // before destroying the payload. In a versioned container (D2) a current string becomes a noncurrent
+            // version instead and keeps its file; only rows the delete replaced outright are reclaimed here.
+            ExtentCurrentDeleteResult result = await _Db.Extents.DeleteCurrentAsync(containerId, key, liveOnly, alwaysMarker, token).ConfigureAwait(false);
+            foreach (Extent tomb in result.Reclaimed) await ReclaimTombstoneAsync(tomb, token).ConfigureAwait(false);
+            return result;
+        }
+
+        private async Task ReclaimTombstoneAsync(Extent tomb, CancellationToken token)
+        {
             if (_Cluster.DeleteCoordinationMode == DeleteCoordinationModeEnum.Local)
             {
-                // Tombstone first so a read that starts now finds nothing, then wait for the reads already in flight
-                // (they hold the key's read lock) before destroying the payload. This is the Cluster-mode order with
-                // the local lock standing in for read leases.
-                Extent? tomb = await _Db.Extents.MarkDeletingAsync(containerId, key, liveOnly, token).ConfigureAwait(false);
-                if (tomb == null) return false;
-
-                string lockKey = LockKey(containerId, key);
+                // The local lock stands in for read leases: in-flight reads hold the key's read lock.
+                string lockKey = LockKey(tomb.ContainerId, tomb.Key);
                 _LocalLocks.EnterWrite(lockKey);
                 try
                 {
                     await DestroyAndPurgeAsync(tomb, token).ConfigureAwait(false);
-                    return true;
+                    return;
                 }
                 finally
                 {
@@ -374,13 +407,76 @@ namespace PepperX.Core.Services
                 }
             }
 
-            Extent? tombstoned = await _Db.Extents.MarkDeletingAsync(containerId, key, liveOnly, token).ConfigureAwait(false);
-            if (tombstoned == null) return false;
+            bool drained = await DrainAsync(tomb.Id, token).ConfigureAwait(false);
+            if (drained) await DestroyAndPurgeAsync(tomb, token).ConfigureAwait(false);
+            else _Logging?.Warn(_Header + "extent " + tomb.Id + " did not drain within the timeout; the janitor will finish it");
+        }
 
-            bool drained = await DrainAsync(tombstoned.Id, token).ConfigureAwait(false);
-            if (drained) await DestroyAndPurgeAsync(tombstoned, token).ConfigureAwait(false);
-            else _Logging?.Warn(_Header + "extent " + tombstoned.Id + " did not drain within the timeout; the janitor will finish it");
-            return true;
+        private async Task<ObjectDeleteResult> DeleteVersionCoreAsync(Container container, string key, string versionId, CancellationToken token)
+        {
+            _Cache.Get(container.Id)?.Remove(key);
+            ExtentVersionDeleteResult removed = await _Db.Extents.DeleteVersionAsync(container.Id, key, versionId, token).ConfigureAwait(false);
+            ObjectDeleteResult result = new ObjectDeleteResult();
+            if (!removed.Found || removed.Removed == null) return result;
+
+            Extent row = removed.Removed;
+            result.Deleted = true;
+            result.VersionId = row.VersionId;
+            result.IsDeleteMarker = row.IsDeleteMarker;
+            result.PromotedVersionId = removed.Promoted?.VersionId;
+            if (!row.IsDeleteMarker && row.State == ExtentStateEnum.Deleting) await ReclaimTombstoneAsync(row, token).ConfigureAwait(false);
+
+            if (_Events != null && _Events.Active)
+            {
+                // Keyspace notifications (V3): removing the current version publishes del; promoting an older version
+                // publishes set; removing a noncurrent version or a marker that was not latest publishes nothing.
+                if (removed.WasLatest && !row.IsDeleteMarker && removed.Promoted == null)
+                    _Events.Publish(ObjectEventTypeEnum.Deleted, container.Id, container.Name, key, row.Id, row.SizeBytes, null);
+                if (removed.Promoted != null)
+                {
+                    _Events.Publish(new ObjectEvent
+                    {
+                        EventType = ObjectEventTypeEnum.Written,
+                        ContainerId = container.Id,
+                        ContainerName = container.Name,
+                        Key = key,
+                        ExtentId = removed.Promoted.Id,
+                        SizeBytes = removed.Promoted.SizeBytes,
+                        ExpiresUtc = removed.Promoted.ExpiresUtc,
+                        Version = removed.Promoted.Version,
+                        Command = "set",
+                        Created = true,
+                        TimestampUtc = DateTime.UtcNow
+                    });
+                }
+            }
+
+            return result;
+        }
+
+        /// <summary>
+        /// Remove every noncurrent version and delete marker of a container (container deletion), reclaiming their
+        /// files in batches.
+        /// </summary>
+        /// <param name="containerId">Container identifier.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>The number of versions and markers removed.</returns>
+        internal async Task<int> PurgeVersionsAsync(string containerId, CancellationToken token)
+        {
+            int removed = 0;
+            while (true)
+            {
+                token.ThrowIfCancellationRequested();
+                IReadOnlyList<Extent> batch = await _Db.Extents.PurgeVersionsAsync(containerId, 500, token).ConfigureAwait(false);
+                if (batch.Count == 0) break;
+                foreach (Extent row in batch)
+                {
+                    removed++;
+                    if (row.State == ExtentStateEnum.Deleting) await ReclaimTombstoneAsync(row, token).ConfigureAwait(false);
+                }
+            }
+
+            return removed;
         }
 
         private async Task<bool> DrainAsync(string extentId, CancellationToken token)

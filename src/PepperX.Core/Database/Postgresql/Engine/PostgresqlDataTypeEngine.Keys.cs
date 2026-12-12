@@ -132,7 +132,8 @@ namespace PepperX.Core.Database.Postgresql
                 if (source == null) return new BooleanResult { Value = false };
                 Extent? destination = await s.GetAsync(target, request.Destination, token).ConfigureAwait(false);
                 if (destination != null && !request.Replace) return new BooleanResult { Value = false };
-                if (destination != null) await s.DeleteAsync(target, destination, false, token).ConfigureAwait(false);
+                // A versioned destination keeps its value as a noncurrent version; the copy is its next version (V11).
+                if (destination != null) await s.DeleteAsync(target, destination, false, null, false, token).ConfigureAwait(false);
 
                 await CopyValueAsync(s, context.Container, source, target, request.Destination, "copy_to", token).ConfigureAwait(false);
                 return new BooleanResult { Value = true };
@@ -491,7 +492,16 @@ namespace PepperX.Core.Database.Postgresql
             }
 
             long version = source.Version + 1;
-            if (destination != null)
+            bool fromVersioned = await s.IsVersionedAsync(from, token).ConfigureAwait(false);
+            bool toVersioned = await s.IsVersionedAsync(to, token).ConfigureAwait(false);
+            if (toVersioned)
+            {
+                // A versioned destination keeps its current string as a noncurrent version (V11); the moved row becomes
+                // the key's new version.
+                List<Extent> superseded = await s.SupersedeKeyAsync(to, destinationKey, token).ConfigureAwait(false);
+                foreach (Extent p in superseded) version = Math.Max(version, p.Version + 1);
+            }
+            else if (destination != null)
             {
                 version = Math.Max(version, destination.Version + 1);
                 await s.DeleteAsync(to, destination, false, token).ConfigureAwait(false);
@@ -506,6 +516,25 @@ namespace PepperX.Core.Database.Postgresql
                 cmd.Parameters.AddWithValue("ver", version);
                 object? v = await cmd.ExecuteScalarAsync(token).ConfigureAwait(false);
                 if (v is long nv) source.Version = nv;
+            }
+            if (toVersioned || fromVersioned)
+            {
+                // The moved row is a new version at the destination: a new version ID and the next place in the key's
+                // version order.
+                string versionId = await s.NewVersionIdAsync(to, token).ConfigureAwait(false);
+                await using (NpgsqlCommand cmd = s.Command("UPDATE extents SET version_id = @vid, version_seq = nextval('extents_version_seq') WHERE id = @id RETURNING version_seq;"))
+                {
+                    cmd.Parameters.AddWithValue("vid", versionId);
+                    cmd.Parameters.AddWithValue("id", source.Id);
+                    object? seq = await cmd.ExecuteScalarAsync(token).ConfigureAwait(false);
+                    if (seq is long ns) source.VersionSequence = ns;
+                }
+                source.VersionId = versionId;
+            }
+            if (fromVersioned)
+            {
+                // The source key is deleted without a version ID: it gets a delete marker (D2).
+                await s.AddDeleteMarkerAsync(from, source.Key, token).ConfigureAwait(false);
             }
             if (!String.Equals(from.Id, to.Id, StringComparison.Ordinal))
             {
@@ -540,6 +569,12 @@ namespace PepperX.Core.Database.Postgresql
         private async Task FlushContainerAsync(PostgresqlEngineSession s, DataTypeContainer container, CancellationToken token)
         {
             await PostgresqlSearchOperations.FlushAsync(s.Connection, s.Transaction, container.Id, token).ConfigureAwait(false);
+            if (await s.IsVersionedAsync(container, token).ConfigureAwait(false))
+            {
+                await FlushVersionedAsync(s, container, token).ConfigureAwait(false);
+                return;
+            }
+
             List<Extent> tombs = new List<Extent>();
             await using (NpgsqlCommand cmd = s.Command(EngineQueries.TombstoneContainerReturning + PostgresqlExtentMethods.Columns + ";"))
             {
@@ -561,6 +596,45 @@ namespace PepperX.Core.Database.Postgresql
                 s.QueueEvent(expired ? ObjectEventTypeEnum.Expired : ObjectEventTypeEnum.Deleted, container, t, "flushdb");
                 Extent tomb = t;
                 s.AfterCommit(() => DestroyAsync(tomb));
+            }
+        }
+
+        /// <summary>
+        /// Flush a versioned container (D2): every current key is deleted without a version ID, in batches of keys, so
+        /// each string becomes a noncurrent version, each structured value is tombstoned (D1), and each key gets a
+        /// delete marker. Expired keys publish <c>Expired</c>; the rest publish <c>Deleted</c>.
+        /// </summary>
+        private async Task FlushVersionedAsync(PostgresqlEngineSession s, DataTypeContainer container, CancellationToken token)
+        {
+            const int batchSize = 500;
+            string? after = null;
+            Cache.Get(container.Id)?.Clear();
+            while (true)
+            {
+                token.ThrowIfCancellationRequested();
+                List<Extent> batch = new List<Extent>();
+                string sql = "SELECT " + PostgresqlExtentMethods.Columns + " FROM extents WHERE container_id = @cid AND state = 'Active'" +
+                    (after != null ? " AND object_key > @after" : "") + " ORDER BY object_key ASC LIMIT @limit;";
+                await using (NpgsqlCommand cmd = s.Command(sql))
+                {
+                    cmd.Parameters.AddWithValue("cid", container.Id);
+                    cmd.Parameters.AddWithValue("limit", batchSize);
+                    if (after != null) cmd.Parameters.Add(PostgresqlKeys.Param("after", after));
+                    await using (NpgsqlDataReader reader = await cmd.ExecuteReaderAsync(token).ConfigureAwait(false))
+                    {
+                        while (await reader.ReadAsync(token).ConfigureAwait(false)) batch.Add(Converters.ReadExtent(reader));
+                    }
+                }
+
+                foreach (Extent row in batch)
+                {
+                    after = row.Key;
+                    bool expired = row.ExpiresUtc.HasValue && row.ExpiresUtc.Value <= s.Now;
+                    bool removed = await s.DeleteAsync(container, row, false, null, token).ConfigureAwait(false);
+                    if (removed) s.QueueEvent(expired ? ObjectEventTypeEnum.Expired : ObjectEventTypeEnum.Deleted, container, row, "flushdb");
+                }
+
+                if (batch.Count < batchSize) break;
             }
         }
 

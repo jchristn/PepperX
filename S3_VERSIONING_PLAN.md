@@ -40,7 +40,7 @@ analytics, tests, docs, the CHANGELOG, and Postman, or the item's Log says why a
 | ID | Item | Depends on | Status |
 |---|---|---|---|
 | V0 | Contracts: models, enums, interfaces, settings | | Done |
-| V1 | Durable engine (PostgreSQL) | V0 | Not started |
+| V1 | Durable engine (PostgreSQL) | V0 | Done |
 | V2 | Memory engine | V0 | Not started |
 | V3 | Delete paths: markers everywhere | V1, V2 | Not started |
 | V4 | Retention: noncurrent expiry and marker cleanup | V1, V2 | Not started |
@@ -210,29 +210,77 @@ Log:
 
 ### V1. Durable engine (PostgreSQL)
 
-Status: Not started · Depends on: V0
+Status: Done · Depends on: V0
 
-- [ ] V1.1 (Landed in V0; see V0's Log.) Migration 8 in `PostgresqlMigrations.cs`: `containers.versioning_state`, the retention columns, the
+- [x] V1.1 (Landed in V0; see V0's Log.) Migration 8 in `PostgresqlMigrations.cs`: `containers.versioning_state`, the retention columns, the
       noncurrent counters; `extents.version_id`, `extents.version_seq` (a sequence), `extents.is_delete_marker`; index
       `(container_id, object_key, version_seq DESC)` for version lookups and listing; backfill existing rows with
       version ID `null`.
-- [ ] V1.2 Write commit: in an `Enabled` or `Suspended` container, `ReplaceAsync` moves the previous `Active` string row
+- [x] V1.2 Write commit: in an `Enabled` or `Suspended` container, `ReplaceAsync` moves the previous `Active` string row
       to `Noncurrent` (or reclaims a `null` version per the model) in the same transaction, maintaining the counters.
-- [ ] V1.3 Version reads, `ReadVersionAsync`, `HeadVersionAsync`, with read leases on noncurrent extents exactly like
+- [x] V1.3 Version reads, `ReadVersionAsync`, `HeadVersionAsync`, with read leases on noncurrent extents exactly like
       active ones.
-- [ ] V1.4 Version enumeration in SQL: key order (byte order of UTF-8, as `ListObjects`), newest version first within a
+- [x] V1.4 Version enumeration in SQL: key order (byte order of UTF-8, as `ListObjects`), newest version first within a
       key, prefix, delimiter, key marker and version ID marker, at most 1000 per page.
-- [ ] V1.5 Permanent version delete with promotion of the next newest version, in one transaction.
-- [ ] V1.6 Every query that means "current objects" (reads, listing, search, `SCAN`, counts, expiry claims, cache fills,
+- [x] V1.5 Permanent version delete with promotion of the next newest version, in one transaction.
+- [x] V1.6 Every query that means "current objects" (reads, listing, search, `SCAN`, counts, expiry claims, cache fills,
       statistics) is audited to exclude `Noncurrent` and `DeleteMarker`; the audit list goes in the Log.
-- [ ] V1.7 Janitor and `ExtentReclaimer`: `Noncurrent` rows are live files, never reclaimed by the pending or deleting
+- [x] V1.7 Janitor and `ExtentReclaimer`: `Noncurrent` rows are live files, never reclaimed by the pending or deleting
       sweeps; backups referencing a noncurrent extent keep it `Retained` after a permanent delete, as today.
-- [ ] V1.8 Multi-node: concurrent writers to one key in a 3-node cluster produce a total version order with no lost
+- [x] V1.8 Multi-node: concurrent writers to one key in a 3-node cluster produce a total version order with no lost
       version.
 
 Acceptance criteria: the Durable engine implements the [Model](#model) and passes V17's engine suite.
 
 Log:
+
+- 2026-12-11: Done.
+  - `PostgresqlVersioning` (internal) runs inside the caller's key-locked transaction: `RetireAsync` supersedes a key's
+    `Active` rows (a string becomes `Noncurrent` with `noncurrent_since_utc = now()`; a structured value, D1, and a
+    `null` version replaced in a suspended container move to `Deleting`), replaces the noncurrent `null` version and
+    the `null` marker in a suspended container, inserts delete markers, and keeps `noncurrent_version_count`,
+    `noncurrent_bytes`, and `delete_marker_count` in the same transaction. `PromoteAsync` makes the newest remaining
+    noncurrent row `Active` after the current row or the latest marker is permanently deleted (a marker stays a marker).
+  - `IExtentMethods` gained `ReplaceWithResultAsync` (`ExtentReplaceResult`: `Replaced`, `ReclaimedIds`, `Noncurrent`),
+    `DeleteCurrentAsync(containerId, key, liveOnly, alwaysMarker)` (`ExtentCurrentDeleteResult`: `Found`, `Noncurrent`,
+    `Reclaimed`, `Marker`), and `PurgeVersionsAsync`, all with unversioned default implementations. `ReplaceAsync`
+    wraps `ReplaceWithResultAsync` and returns only a row to reclaim, never a noncurrent one. Postgres implements
+    `ReadVersionAsync`, `EnumerateVersionsAsync` (one SQL page per seek: key bytes ascending, `version_seq` descending,
+    `IsLatest` from a `NOT EXISTS` newer row, delimiter roll-up by seeking past each common prefix, an unknown version
+    ID marker starting after the whole key), `DeleteVersionAsync`, `ClaimNoncurrentForRetentionAsync`,
+    `ClaimOrphanDeleteMarkersAsync`, and `PurgeVersionsAsync`.
+  - Version ID: when enabled, a pre-generated valid ID on the new extent is kept (so a file header can carry it),
+    otherwise one is generated; suspended and unversioned writes are `null`. `version_seq` comes from the sequence at
+    insert; writers to a key serialize on the `hashtext` advisory lock (service) or the engine key lock plus the
+    `Active` row lock and the partial unique index, so the order is total (the `ConcurrentWriters` case: 8 writers x 10
+    writes, 80 distinct versions, strictly ordered).
+  - `IReadLeaseMethods.AcquireForVersionAsync` leases a live `Active` or a `Noncurrent` row by version ID, share-locking
+    it like `AcquireForActiveExtentAsync`; `ObjectReadService.ReadVersionAsync` and `ReadVersionMetadataAsync` serve
+    versioned containers (a marker reads as null; its metadata says `IsDeleteMarker`).
+  - Audit of "current object" queries (all filter `state = 'Active'`, so `Noncurrent` and `DeleteMarker` rows are
+    excluded): `PostgresqlExtentMethods` `ReadActiveAsync`, `ExistsActiveAsync`, `EnumerateAsync`, `CountActiveAsync`,
+    `CountExpiredAsync`, `UpdateExpiryAsync`, `MarkDeletingAsync`, `ClaimExpiredAsync`, `TombstoneExpiredAsync`;
+    `EngineQueries` `ReadLiveWhere`, `ListKeys`, `ScanKeys`, `CountKeys`, `TombstoneKeyReturning`,
+    `TombstoneByIdReturning`, `TombstoneContainerReturning`; `HashQueries.TombstoneEmptyReturning`;
+    `ExtentReferenceQueries.TombstoneKeyReturning`; `PostgresqlReadLeaseMethods.AcquireForActiveExtentAsync`;
+    `StructuredValueQueries` stale-snapshot queries (`value_type <> 0`, `Active`); search indexing and
+    `SearchQueries` (`Active`); `ix_extents_scan` (`WHERE state = 'Active'`); the container counters (`object_count`,
+    `total_bytes`) count current objects only and statistics read them. No query uses `state <> ...` against extents.
+  - Reclamation: `PostgresqlBackupMethods.ReclaimAsync` bails on `Noncurrent` and `DeleteMarker` rows as it does on
+    `Active` and `Snapshot`; the janitor only finishes `Deleting` and stale `Pending` rows; a permanent delete moves the
+    row to `Deleting` and goes through `ExtentReclaimer`, which keeps it `Retained` when a backup references it.
+  - Expiry: `ClaimExpiredAsync` leaves versioned containers out of its bulk statement and handles their expired keys one
+    key per transaction under the key lock (noncurrent plus marker, D2); claimed rows come back with state
+    `Noncurrent` and `ExpirySweeperService` publishes `expired` for them without reclaiming the file. A write over an
+    expired key in an enabled container adds a marker between the expired version and the new one (lazy expiry, D2).
+  - Statistics: `ContainerStatistics` carries `NoncurrentVersionCount`, `NoncurrentBytes`, `DeleteMarkerCount`, filled by
+    `ReadAllStatisticsAsync`.
+  - `ObjectWriteService.RestoreVersionAsync(container, key, versionId, token)` copies a version to a new current
+    version and returns its version ID. `UpdateMetadataAsync` in a versioned container writes a new version.
+  - Container delete: noncurrent versions and markers make a container non-empty (`ContainerNotEmptyException`, as S3
+    `BucketNotEmpty`); a forced delete purges them in batches (`ObjectDeleteService.BulkDeleteContainerAsync`).
+  - Tests: `VersioningSuite` (Durable and Memory targets).
+
 
 ### V2. Memory engine
 

@@ -29,6 +29,21 @@ namespace PepperX.Core.Responses
         /// </summary>
         public long TotalBytes { get; set; } = 0;
 
+        /// <summary>
+        /// Number of noncurrent object versions kept by versioning (not counted in <see cref="ObjectCount"/>).
+        /// </summary>
+        public long NoncurrentVersionCount { get; set; } = 0;
+
+        /// <summary>
+        /// Total bytes across noncurrent object versions (not counted in <see cref="TotalBytes"/>).
+        /// </summary>
+        public long NoncurrentBytes { get; set; } = 0;
+
+        /// <summary>
+        /// Number of delete markers.
+        /// </summary>
+        public long DeleteMarkerCount { get; set; } = 0;
+
         #endregion
 
         #region Constructors-and-Factories

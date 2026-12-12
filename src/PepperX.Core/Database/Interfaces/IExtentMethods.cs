@@ -85,6 +85,75 @@ namespace PepperX.Core.Database.Interfaces
         Task<string?> ReplaceAsync(Extent newExtent, CancellationToken token = default);
 
         /// <summary>
+        /// Create a new current extent for a key and supersede the key's prior rows in one transaction, honoring the
+        /// container's versioning state (S3_VERSIONING_PLAN.md Model): unversioned, the prior current row is
+        /// tombstoned exactly as <see cref="ReplaceAsync"/> does; enabled, a prior current string becomes
+        /// <c>Noncurrent</c> and the new row gets a generated version ID; suspended, the new row is the <c>null</c>
+        /// version and any existing <c>null</c> version of the key (current, noncurrent, or marker) is replaced. The
+        /// new extent's <see cref="Extent.VersionId"/> and <see cref="Extent.VersionSequence"/> are set on return. The
+        /// default implementation wraps <see cref="ReplaceAsync"/>, which is correct for a driver without versioning.
+        /// </summary>
+        /// <param name="newExtent">New extent, with labels and tags populated.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>What happened to the prior rows. Never null.</returns>
+        /// <exception cref="ArgumentNullException"><paramref name="newExtent"/> is null.</exception>
+        async Task<ExtentReplaceResult> ReplaceWithResultAsync(Extent newExtent, CancellationToken token = default)
+        {
+            if (newExtent == null) throw new ArgumentNullException(nameof(newExtent));
+            string? oldId = await ReplaceAsync(newExtent, token).ConfigureAwait(false);
+            ExtentReplaceResult result = new ExtentReplaceResult { Replaced = oldId != null };
+            if (oldId != null) result.ReclaimedIds.Add(oldId);
+            return result;
+        }
+
+        /// <summary>
+        /// Delete a key without a version ID, honoring the container's versioning state (D2): unversioned, the current
+        /// row is tombstoned exactly as <see cref="MarkDeletingAsync(string, string, bool, CancellationToken)"/>
+        /// does; versioned, a current string becomes <c>Noncurrent</c>, a current structured value is tombstoned, and
+        /// a delete marker is added (version ID generated when enabled, <c>null</c> replacing any existing <c>null</c>
+        /// version when suspended). The default implementation wraps <c>MarkDeletingAsync</c>, which is correct for a
+        /// driver without versioning.
+        /// </summary>
+        /// <param name="containerId">Container identifier.</param>
+        /// <param name="key">Object key.</param>
+        /// <param name="liveOnly">When true, an expired-but-unswept current row is left for the sweeper and does not count
+        /// as found.</param>
+        /// <param name="alwaysMarker">Versioned containers only: add a delete marker even when the key has no current
+        /// object (Amazon S3 <c>DeleteObject</c>); otherwise a marker is added only when a current object was
+        /// removed (RESP <c>DEL</c>).</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>What the delete did. Never null.</returns>
+        /// <exception cref="ArgumentNullException"><paramref name="containerId"/> or <paramref name="key"/> is null.</exception>
+        async Task<ExtentCurrentDeleteResult> DeleteCurrentAsync(string containerId, string key, bool liveOnly, bool alwaysMarker, CancellationToken token = default)
+        {
+            if (String.IsNullOrEmpty(containerId)) throw new ArgumentNullException(nameof(containerId));
+            if (key == null) throw new ArgumentNullException(nameof(key));
+            ExtentCurrentDeleteResult result = new ExtentCurrentDeleteResult();
+            Extent? tomb = await MarkDeletingAsync(containerId, key, liveOnly, token).ConfigureAwait(false);
+            if (tomb == null) return result;
+            result.Found = true;
+            result.Reclaimed.Add(tomb);
+            return result;
+        }
+
+        /// <summary>
+        /// Remove up to <paramref name="limit"/> noncurrent versions and delete markers of a container (container
+        /// deletion): noncurrent rows move to <c>Deleting</c> and are returned for the caller to reclaim; markers are
+        /// removed outright; the versioning counters are released. The default implementation removes nothing, which is
+        /// correct for a driver without versioning.
+        /// </summary>
+        /// <param name="containerId">Container identifier.</param>
+        /// <param name="limit">Maximum rows to remove. At least 1.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>Rows removed (noncurrent rows in <c>Deleting</c> state, markers in <c>DeleteMarker</c> state). Never
+        /// null; empty when nothing is left.</returns>
+        Task<IReadOnlyList<Extent>> PurgeVersionsAsync(string containerId, int limit, CancellationToken token = default)
+        {
+            IReadOnlyList<Extent> none = Array.Empty<Extent>();
+            return Task.FromResult(none);
+        }
+
+        /// <summary>
         /// Physically remove an extent row and its labels, tags, and leases. Container counters are not
         /// changed (they were already adjusted at tombstone time).
         /// </summary>

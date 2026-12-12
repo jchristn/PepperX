@@ -22,6 +22,29 @@ namespace PepperX.Core.Database.Interfaces
         Task<LeaseAcquisition?> AcquireForActiveExtentAsync(string containerId, string key, string nodeId, int ttlSeconds, CancellationToken token = default);
 
         /// <summary>
+        /// Atomically resolve one readable version of a key (its live <c>Active</c> row or a <c>Noncurrent</c> row) by
+        /// version ID and, if found, insert a read lease protecting it, exactly as
+        /// <see cref="AcquireForActiveExtentAsync"/> does for the current version (object versioning, V1). Returns null
+        /// when the key has no readable version with that ID. The default implementation leases the current version when
+        /// its version ID matches, which is correct for a driver without versioning.
+        /// </summary>
+        /// <param name="containerId">Container identifier.</param>
+        /// <param name="key">Object key.</param>
+        /// <param name="versionId">Version ID, or <c>"null"</c>.</param>
+        /// <param name="nodeId">Identifier of the acquiring node.</param>
+        /// <param name="ttlSeconds">Lease time-to-live in seconds.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>The extent and lease identifier, or null.</returns>
+        async Task<LeaseAcquisition?> AcquireForVersionAsync(string containerId, string key, string versionId, string nodeId, int ttlSeconds, CancellationToken token = default)
+        {
+            LeaseAcquisition? acquisition = await AcquireForActiveExtentAsync(containerId, key, nodeId, ttlSeconds, token).ConfigureAwait(false);
+            if (acquisition == null) return null;
+            if (System.String.Equals(acquisition.Extent.VersionId, versionId, System.StringComparison.Ordinal)) return acquisition;
+            await ReleaseAsync(acquisition.LeaseId, token).ConfigureAwait(false);
+            return null;
+        }
+
+        /// <summary>
         /// Extend a lease's expiry.
         /// </summary>
         /// <param name="leaseId">Lease identifier.</param>

@@ -120,14 +120,19 @@ namespace PepperX.Core.Services
 
                     foreach (Extent extent in claimed)
                     {
-                        try
+                        // In a versioned container an expired string becomes a noncurrent version (with a delete
+                        // marker, D2) and keeps its file; only a tombstoned row is reclaimed.
+                        if (extent.State != ExtentStateEnum.Noncurrent)
                         {
-                            await _DeleteService.TryFinishTombstonedAsync(extent, token).ConfigureAwait(false);
-                        }
-                        catch (Exception ex) when (!(ex is OperationCanceledException))
-                        {
-                            // The row is already Deleting; the janitor retries destruction.
-                            _Logging?.Debug(_Header + "deferred extent " + extent.Id + " to the janitor: " + ex.Message);
+                            try
+                            {
+                                await _DeleteService.TryFinishTombstonedAsync(extent, token).ConfigureAwait(false);
+                            }
+                            catch (Exception ex) when (!(ex is OperationCanceledException))
+                            {
+                                // The row is already Deleting; the janitor retries destruction.
+                                _Logging?.Debug(_Header + "deferred extent " + extent.Id + " to the janitor: " + ex.Message);
+                            }
                         }
 
                         if (_Events != null && _Events.Active)
@@ -361,7 +366,14 @@ namespace PepperX.Core.Services
                     if (counters.MemberCount <= 0)
                     {
                         tomb = await pg.Hashes.TombstoneEmptyAsync(connection, tx, candidate.Id, token).ConfigureAwait(false);
-                        if (tomb != null) await PostgresqlExtentMethods.AdjustCountersAsync(connection, tx, candidate.ContainerId, -1, -tomb.SizeBytes, token).ConfigureAwait(false);
+                        if (tomb != null)
+                        {
+                            await PostgresqlExtentMethods.AdjustCountersAsync(connection, tx, candidate.ContainerId, -1, -tomb.SizeBytes, token).ConfigureAwait(false);
+                            // A structured value emptied in a versioned container leaves a delete marker (D2).
+                            ContainerVersioningStateEnum versioning = await PostgresqlVersioning.ReadStateAsync(connection, tx, candidate.ContainerId, token).ConfigureAwait(false);
+                            if (PostgresqlVersioning.IsVersioned(versioning))
+                                await PostgresqlVersioning.RetireAsync(connection, tx, candidate.ContainerId, tomb.Key, versioning, RetireScopeEnum.All, false, true, false, token).ConfigureAwait(false);
+                        }
                     }
                     await tx.CommitAsync(token).ConfigureAwait(false);
                 }
