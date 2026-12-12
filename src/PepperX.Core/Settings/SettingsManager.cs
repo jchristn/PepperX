@@ -197,6 +197,16 @@ namespace PepperX.Core.Settings
             string? attestEncryption = Environment.GetEnvironmentVariable("PEPPERX_S3_ATTEST_ENCRYPTION_AT_REST");
             if (!String.IsNullOrEmpty(attestEncryption)) settings.S3.AttestEncryptionAtRest = IsTruthy(attestEncryption);
 
+            string? defaultChecksum = Environment.GetEnvironmentVariable("PEPPERX_S3_DEFAULT_CHECKSUM_ALGORITHM");
+            if (!String.IsNullOrWhiteSpace(defaultChecksum))
+            {
+                PepperX.Core.S3.S3ChecksumAlgorithmEnum parsedChecksum;
+                if (String.Equals(defaultChecksum.Trim(), "None", StringComparison.OrdinalIgnoreCase)) parsedChecksum = PepperX.Core.S3.S3ChecksumAlgorithmEnum.None;
+                else if (!PepperX.Core.S3.S3ChecksumAlgorithm.TryParse(defaultChecksum, out parsedChecksum) || parsedChecksum != PepperX.Core.S3.S3ChecksumAlgorithmEnum.Crc64Nvme)
+                    throw new ArgumentException("PEPPERX_S3_DEFAULT_CHECKSUM_ALGORITHM '" + defaultChecksum + "' is not valid: use CRC64NVME or None.");
+                settings.S3.DefaultChecksumAlgorithm = parsedChecksum;
+            }
+
             string? notificationsEnabled = Environment.GetEnvironmentVariable("PEPPERX_NOTIFICATIONS_ENABLED");
             if (!String.IsNullOrEmpty(notificationsEnabled)) settings.Notifications.Enabled = IsTruthy(notificationsEnabled);
 

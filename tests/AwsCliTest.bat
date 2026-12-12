@@ -334,6 +334,42 @@ call "%PXLIB%" :has "PutBucketTagging with a wrong Content-MD5 is BadDigest"
 !AWSJ! s3api delete-object --bucket %BUCKET% --key md5.txt >nul 2>&1
 call "%PXLIB%" :ok "DeleteObject (Content-MD5 object)" !errorlevel!
 
+:: --- flexible checksums (S10) -------------------------------------------------
+:: A checksum the CLI sends is verified and stored; head-object and get-object return it with --checksum-mode ENABLED;
+:: a wrong one is BadDigest and changes nothing; an upload without one gets CRC64NVME, as Amazon S3 does.
+for %%a in (CRC32 CRC32C CRC64NVME SHA1 SHA256) do (
+  set "C=!AWST! s3api put-object --bucket %BUCKET% --key ck-%%a.txt --body payload.txt --checksum-algorithm %%a --query Checksum%%a 2>&1"
+  call "%PXLIB%" :cap
+  set "EXP=!OUT!"
+  set "C=!AWST! s3api head-object --bucket %BUCKET% --key ck-%%a.txt --checksum-mode ENABLED --query Checksum%%a 2>&1"
+  call "%PXLIB%" :cap
+  call "%PXLIB%" :eq "put-object --checksum-algorithm %%a is stored and returned"
+)
+set "HEADSUM=!OUT!"
+for /f "usebackq delims=" %%h in (`powershell -NoProfile -Command "[Convert]::ToBase64String([Security.Cryptography.SHA256]::Create().ComputeHash([IO.File]::ReadAllBytes((Resolve-Path 'payload.txt'))))"`) do set "EXP=%%h"
+call "%PXLIB%" :eq "the stored SHA256 is the payload's"
+set "C=!AWST! s3api get-object --bucket %BUCKET% --key ck-SHA256.txt --checksum-mode ENABLED ck.out --query ChecksumSHA256 2>&1"
+call "%PXLIB%" :cap
+set "EXP=!HEADSUM!"
+call "%PXLIB%" :eq "get-object --checksum-mode returns the SHA256"
+!AWSJ! s3api put-object --bucket %BUCKET% --key ck-SHA256.txt --body other.txt --checksum-sha256 !HEADSUM! > ckout.txt 2>&1
+set "HAYFILE=ckout.txt"
+set "EXP=BadDigest"
+call "%PXLIB%" :has "put-object with a wrong --checksum-sha256 is BadDigest"
+set "C=!AWST! s3api head-object --bucket %BUCKET% --key ck-SHA256.txt --checksum-mode ENABLED --query ChecksumSHA256 2>&1"
+call "%PXLIB%" :cap
+set "EXP=!HEADSUM!"
+call "%PXLIB%" :eq "a refused put-object changes nothing"
+!AWSJ! s3api put-object --bucket %BUCKET% --key ck-default.txt --body payload.txt > ckout.txt 2>&1
+set "EXP=ChecksumCRC64NVME"
+call "%PXLIB%" :has "put-object without a checksum gets CRC64NVME"
+set "C=!AWST! s3api copy-object --bucket %BUCKET% --key ck-copy.txt --copy-source %BUCKET%/ck-SHA1.txt --checksum-algorithm SHA256 --query CopyObjectResult.ChecksumSHA256 2>&1"
+call "%PXLIB%" :cap
+set "EXP=!HEADSUM!"
+call "%PXLIB%" :eq "copy-object --checksum-algorithm SHA256 computes a new checksum"
+!AWSJ! s3api delete-objects --bucket %BUCKET% --delete "Objects=[{Key=ck-CRC32.txt},{Key=ck-CRC32C.txt},{Key=ck-CRC64NVME.txt},{Key=ck-SHA1.txt},{Key=ck-SHA256.txt},{Key=ck-default.txt},{Key=ck-copy.txt}]" >nul 2>&1
+call "%PXLIB%" :ok "DeleteObjects (checksum objects)" !errorlevel!
+
 :: --- user metadata and content headers (S08) ---------------------------------
 !AWSJ! s3 cp payload.txt s3://%BUCKET%/meta.txt --metadata mtime=1700000000,owner=ada --content-encoding gzip --cache-control max-age=60 --content-disposition inline >nul 2>&1
 call "%PXLIB%" :ok "s3 cp --metadata --content-encoding --cache-control" !errorlevel!

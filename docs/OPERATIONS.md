@@ -87,6 +87,7 @@ Each overrides the matching setting at startup.
 | `PEPPERX_RESP_PROXY_PROTOCOL`, `PEPPERX_RESP_TRUSTED_PROXIES` | `Resp.ProxyProtocol` ([HIGH_AVAILABILITY.md](HIGH_AVAILABILITY.md#proxy-protocol)) |
 | `PEPPERX_MCP_TCP_PROXY_PROTOCOL`, `PEPPERX_MCP_TCP_TRUSTED_PROXIES` | `Mcp.ProxyProtocol` |
 | `PEPPERX_S3_ATTEST_ENCRYPTION_AT_REST` | `S3.AttestEncryptionAtRest` (`true` only when the volume is encrypted; [S3_API.md](S3_API.md#headers-pepperx-refuses)) |
+| `PEPPERX_S3_DEFAULT_CHECKSUM_ALGORITHM` | `S3.DefaultChecksumAlgorithm` (`CRC64NVME`, the default, or `None`; [S3_API.md](S3_API.md#flexible-checksums)) |
 | `PEPPERX_REST_TRUSTED_PROXIES`, `PEPPERX_S3_TRUSTED_PROXIES`, `PEPPERX_WS_TRUSTED_PROXIES`, `PEPPERX_MCP_HTTP_TRUSTED_PROXIES` | `Rest.TrustedProxies`, `S3.TrustedProxies`, `Websocket.TrustedProxies`, `Mcp.HttpTrustedProxies` ([HIGH_AVAILABILITY.md](HIGH_AVAILABILITY.md#forwarded-client-addresses-on-http)) |
 | `PEPPERX_TELEMETRY_ENABLED`, `PEPPERX_TELEMETRY_OTLP_ENDPOINT`, `PEPPERX_TELEMETRY_OTLP_PROTOCOL` | `Telemetry.*` ([TELEMETRY.md](TELEMETRY.md)) |
 | `PEPPERX_ANALYTICS_ENABLED` | `Analytics.Enabled` ([ANALYTICS.md](ANALYTICS.md)) |

@@ -243,6 +243,33 @@ OUT="$(aws_ s3api put-bucket-tagging --bucket "$BUCKET" --tagging 'TagSet=[{Key=
 px_has "PutBucketTagging with a wrong Content-MD5 is BadDigest" "BadDigest" "$OUT"
 aws_ s3api delete-object --bucket "$BUCKET" --key md5.txt >/dev/null 2>&1
 px_ok "DeleteObject (Content-MD5 object)" $?
+# --- flexible checksums (S10) ---------------------------------------------------
+# A checksum the CLI sends is verified and stored; head-object and get-object return it with --checksum-mode ENABLED;
+# a wrong one is BadDigest and changes nothing; an upload without one gets CRC64NVME, as Amazon S3 does.
+for ALG in CRC32 CRC32C CRC64NVME SHA1 SHA256; do
+  PUTSUM="$(awst s3api put-object --bucket "$BUCKET" --key "ck-$ALG.txt" --body payload.txt --checksum-algorithm "$ALG" --query "Checksum$ALG" 2>&1)"
+  HEADSUM="$(awst s3api head-object --bucket "$BUCKET" --key "ck-$ALG.txt" --checksum-mode ENABLED --query "Checksum$ALG" 2>&1)"
+  if [ -n "$PUTSUM" ] && [ "$PUTSUM" != "None" ] && [ "$PUTSUM" = "$HEADSUM" ]; then
+    px_pass "put-object --checksum-algorithm $ALG is stored and returned"
+  else
+    px_fail "put-object --checksum-algorithm $ALG is stored and returned" "put '$PUTSUM', head '$HEADSUM'"
+  fi
+done
+if command -v openssl >/dev/null 2>&1; then
+  px_eq "the stored SHA256 is the payload's" "$(openssl dgst -sha256 -binary "$PX_WORK/payload.txt" | base64)" "$HEADSUM"
+fi
+OUT="$(awst s3api get-object --bucket "$BUCKET" --key ck-SHA256.txt --checksum-mode ENABLED ck.out --query ChecksumSHA256 2>&1)"
+px_eq "get-object --checksum-mode returns the SHA256" "$HEADSUM" "$OUT"
+OUT="$(aws_ s3api put-object --bucket "$BUCKET" --key ck-SHA256.txt --body other.txt --checksum-sha256 "$HEADSUM" 2>&1)"
+px_has "put-object with a wrong --checksum-sha256 is BadDigest" "BadDigest" "$OUT"
+OUT="$(awst s3api head-object --bucket "$BUCKET" --key ck-SHA256.txt --checksum-mode ENABLED --query ChecksumSHA256 2>&1)"
+px_eq "a refused put-object changes nothing" "$HEADSUM" "$OUT"
+OUT="$(awst s3api put-object --bucket "$BUCKET" --key ck-default.txt --body payload.txt --query ChecksumCRC64NVME 2>&1)"
+px_hasnt "put-object without a checksum gets CRC64NVME" "None" "$OUT"
+OUT="$(awst s3api copy-object --bucket "$BUCKET" --key ck-copy.txt --copy-source "$BUCKET/ck-SHA1.txt" --checksum-algorithm SHA256 --query CopyObjectResult.ChecksumSHA256 2>&1)"
+px_eq "copy-object --checksum-algorithm SHA256 computes a new checksum" "$HEADSUM" "$OUT"
+aws_ s3api delete-objects --bucket "$BUCKET" --delete 'Objects=[{Key=ck-CRC32.txt},{Key=ck-CRC32C.txt},{Key=ck-CRC64NVME.txt},{Key=ck-SHA1.txt},{Key=ck-SHA256.txt},{Key=ck-default.txt},{Key=ck-copy.txt}]' >/dev/null 2>&1
+px_ok "DeleteObjects (checksum objects)" $?
 # --- user metadata and content headers (S08) -----------------------------------
 aws_ s3 cp payload.txt "s3://$BUCKET/meta.txt" --metadata mtime=1700000000,owner=ada --content-encoding gzip --cache-control max-age=60 --content-disposition inline >/dev/null 2>&1
 px_ok "s3 cp --metadata --content-encoding --cache-control" $?

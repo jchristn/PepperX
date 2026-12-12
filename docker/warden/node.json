@@ -61,6 +61,7 @@
     "Region": "us-west-1",
     "AllowAnonymous": true,
     "AttestEncryptionAtRest": false,
+    "DefaultChecksumAlgorithm": "Crc64Nvme",
     "StaticAccessKey": "pepperx",
     "StaticSecretKey": "pepperx",
     "MultipartUploadExpiryDays": 7,

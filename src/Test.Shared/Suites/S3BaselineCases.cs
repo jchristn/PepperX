@@ -223,7 +223,7 @@ namespace Test.Shared.Suites
                 }, ct);
             }));
 
-            cases.Add(new TestCaseDescriptor(Suite, "BaselineS10FlexibleChecksums", "S01 baseline, S10 and S11 flip: x-amz-checksum-* is not verified, stored, or returned (Amazon S3: 400 BadDigest on a mismatch, and the checksum back with x-amz-checksum-mode)", async ct =>
+            cases.Add(new TestCaseDescriptor(Suite, "BaselineS10FlexibleChecksums", "S01 baseline, flipped by S10: a wrong x-amz-checksum-* is 400 BadDigest with Amazon S3's message and stores nothing; a right one is stored and returned by PutObject and, with x-amz-checksum-mode, HeadObject and GetObject (AWSSDK.S3 validates it)", async ct =>
             {
                 await WithBucketAsync(async (url, bucket) =>
                 {
@@ -233,26 +233,40 @@ namespace Test.Shared.Suites
                         wrong["x-amz-sdk-checksum-algorithm"] = "CRC32";
                         using (HttpResponseMessage put = await SendAsync(http, HttpMethod.Put, url + "/" + bucket + "/c", wrong, Encoding.UTF8.GetBytes("checksum"), ct))
                         {
-                            Check.Equal(200, (int)put.StatusCode, "a wrong CRC32 is accepted");
-                            Check.Equal(null, HeaderOf(put, "x-amz-checksum-crc32"), "PutObject returns no checksum");
+                            string xml = await put.Content.ReadAsStringAsync(ct);
+                            Check.Equal(400, (int)put.StatusCode, "a wrong CRC32 is refused: " + xml);
+                            Check.True(xml.Contains("<Code>BadDigest</Code>", StringComparison.Ordinal), "BadDigest: " + xml);
+                            Check.True(xml.Contains("The CRC32 you specified did not match the calculated checksum.", StringComparison.Ordinal), "Amazon S3's message: " + xml);
+                        }
+                        await ExpectMissingAsync(await SharedServer.GetAsync(ct), bucket, "c", ct);
+
+                        string right = PepperX.Core.S3.S3ChecksumAlgorithm.ComputeBase64(PepperX.Core.S3.S3ChecksumAlgorithmEnum.Crc32, Encoding.UTF8.GetBytes("checksum"));
+                        Dictionary<string, string> good = Headers("x-amz-checksum-crc32", right);
+                        good["x-amz-sdk-checksum-algorithm"] = "CRC32";
+                        using (HttpResponseMessage put = await SendAsync(http, HttpMethod.Put, url + "/" + bucket + "/c", good, Encoding.UTF8.GetBytes("checksum"), ct))
+                        {
+                            Check.Equal(200, (int)put.StatusCode, "the right CRC32 is accepted");
+                            Check.Equal(right, HeaderOf(put, "x-amz-checksum-crc32"), "PutObject returns the checksum");
+                            Check.Equal("FULL_OBJECT", HeaderOf(put, "x-amz-checksum-type"), "PutObject returns the type");
                         }
                         using (HttpResponseMessage head = await SendAsync(http, HttpMethod.Head, url + "/" + bucket + "/c", Headers("x-amz-checksum-mode", "ENABLED"), null, ct))
                         {
                             Check.Equal(200, (int)head.StatusCode, "HeadObject with checksum mode");
-                            Check.False(head.Headers.Any(h => h.Key.StartsWith("x-amz-checksum-", StringComparison.OrdinalIgnoreCase)), "HeadObject returns no checksum");
+                            Check.Equal(right, HeaderOf(head, "x-amz-checksum-crc32"), "HeadObject returns the checksum");
                         }
                     }
 
-                    // AWSSDK.S3 at its default checksum settings (WHEN_SUPPORTED) sends a CRC32 and validates a returned one.
+                    // AWSSDK.S3 at its default checksum settings (WHEN_SUPPORTED) sends the checksum and validates a returned one.
                     using (AmazonS3Client s3 = DefaultChecksumClient((await SharedServer.GetAsync(ct)).S3ServiceUrl!, "pepperx", "pepperx"))
                     {
                         PutObjectResponse put = await s3.PutObjectAsync(new PutObjectRequest { BucketName = bucket, Key = "sdk", ContentBody = "sdk default checksum", ChecksumAlgorithm = ChecksumAlgorithm.SHA256 }, ct);
-                        Check.Equal(null, put.ChecksumSHA256, "no SHA256 in the PutObject response");
+                        string sha = Convert.ToBase64String(SHA256.HashData(Encoding.UTF8.GetBytes("sdk default checksum")));
+                        Check.Equal(sha, put.ChecksumSHA256, "the SHA256 in the PutObject response");
                         using (GetObjectResponse get = await s3.GetObjectAsync(new GetObjectRequest { BucketName = bucket, Key = "sdk", ChecksumMode = ChecksumMode.ENABLED }, ct))
                         using (StreamReader reader = new StreamReader(get.ResponseStream))
                         {
                             Check.Equal("sdk default checksum", await reader.ReadToEndAsync(ct), "bytes");
-                            Check.Equal(null, get.ChecksumSHA256, "no SHA256 on GetObject");
+                            Check.Equal(sha, get.ChecksumSHA256, "the SHA256 on GetObject");
                         }
                     }
                 }, ct);
@@ -261,7 +275,7 @@ namespace Test.Shared.Suites
             cases.Add(new TestCaseDescriptor(Suite, "BaselineS05UnsignedPayloadTrailer", "S05: STREAMING-UNSIGNED-PAYLOAD-TRAILER (the AWS CLI's s3 cp at its defaults) is stored correctly on an anonymous node and on an authenticated one (S01 found 403 SignatureDoesNotMatch there)", async ct =>
             {
                 byte[] data = Encoding.UTF8.GetBytes("unsigned payload with a trailer");
-                byte[] body = S3RawSigner.UnsignedTrailerBody(new List<byte[]> { data }, "x-amz-checksum-crc32", "AAAAAA==");
+                byte[] body = S3RawSigner.UnsignedTrailerBody(new List<byte[]> { data }, "x-amz-checksum-crc32", PepperX.Core.S3.S3ChecksumAlgorithm.ComputeBase64(PepperX.Core.S3.S3ChecksumAlgorithmEnum.Crc32, data));
                 Dictionary<string, string> extra = new Dictionary<string, string>
                 {
                     { "x-amz-decoded-content-length", data.Length.ToString(CultureInfo.InvariantCulture) },

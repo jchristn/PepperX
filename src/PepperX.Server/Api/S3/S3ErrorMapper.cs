@@ -21,6 +21,15 @@ namespace PepperX.Server.Api.S3
         {
             if (ex is S3Exception s3) return s3;
 
+            // S10: flexible checksums carry Amazon S3's own message ("The CRC32 you specified did not match the
+            // calculated checksum.", "Value for x-amz-checksum-crc32 header is invalid.").
+            if (ex is ChecksumMismatchException || ex is InvalidChecksumException)
+            {
+                Error checksum = new Error(ex is ChecksumMismatchException ? ErrorCode.BadDigest : ErrorCode.InvalidRequest, S3KeyRules.XmlSafe(key));
+                checksum.Message = ex.Message;
+                return new S3Exception(checksum);
+            }
+
             ErrorCode code = ErrorCode.InternalError;
 
             if (ex is ContainerNotFoundException) code = ErrorCode.NoSuchBucket;

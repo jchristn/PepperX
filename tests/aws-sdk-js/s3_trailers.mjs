@@ -77,10 +77,17 @@ async function check(label, fn) {
   }
 }
 
-async function readBack(bucket, key, expected) {
-  const got = await s3.send(new GetObjectCommand({ Bucket: bucket, Key: key }));
+async function readBack(bucket, key, expected, put) {
+  const got = await s3.send(new GetObjectCommand({ Bucket: bucket, Key: key, ChecksumMode: "ENABLED" }));
   const bytes = Buffer.from(await got.Body.transformToByteArray());
   if (!bytes.equals(expected)) throw new Error("bytes differ: " + bytes.length + " read, " + expected.length + " sent");
+  if (put) {
+    // S10: the checksum the SDK sent (header or trailer) comes back from PutObject, and GetObject returns the same one,
+    // which the SDK validated while reading the body.
+    const name = ["ChecksumCRC32", "ChecksumCRC32C", "ChecksumCRC64NVME", "ChecksumSHA1", "ChecksumSHA256"].find((k) => put[k]);
+    if (!name) throw new Error("no checksum in the PutObject response (S10)");
+    if (got[name] !== put[name]) throw new Error(name + " on GetObject " + got[name] + " differs from PutObject's " + put[name]);
+  }
 }
 
 const bucket = "jstr" + randomUUID().replaceAll("-", "").slice(0, 12);
@@ -90,13 +97,13 @@ const big = randomBytes(12 * 1024 * 1024 + 5);
 
 try {
   await s3.send(new CreateBucketCommand({ Bucket: bucket }));
-  await check("PutObject with a Buffer at defaults round trip", async () => {
-    await s3.send(new PutObjectCommand({ Bucket: bucket, Key: "small.bin", Body: small }));
-    await readBack(bucket, "small.bin", small);
+  await check("PutObject with a Buffer at defaults round trip, its checksum returned and validated (S10)", async () => {
+    const put = await s3.send(new PutObjectCommand({ Bucket: bucket, Key: "small.bin", Body: small }));
+    await readBack(bucket, "small.bin", small, put);
   });
-  await check("PutObject with a stream Body at defaults round trip", async () => {
-    await s3.send(new PutObjectCommand({ Bucket: bucket, Key: "stream.bin", Body: Readable.from([streamed.subarray(0, 7), streamed.subarray(7)]), ContentLength: streamed.length }));
-    await readBack(bucket, "stream.bin", streamed);
+  await check("PutObject with a stream Body at defaults round trip, its checksum returned and validated (S10)", async () => {
+    const put = await s3.send(new PutObjectCommand({ Bucket: bucket, Key: "stream.bin", Body: Readable.from([streamed.subarray(0, 7), streamed.subarray(7)]), ContentLength: streamed.length }));
+    await readBack(bucket, "stream.bin", streamed, put);
   });
   await check("lib-storage Upload at defaults (12 MiB, multipart) round trip", async () => {
     await new storage.Upload({ client: s3, params: { Bucket: bucket, Key: "big.bin", Body: big } }).done();

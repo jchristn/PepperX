@@ -312,8 +312,9 @@ namespace PepperX.Server.Api.S3
         /// whole body to hash it and left the stream at its end, so the bytes it kept are used instead.</item>
         /// </list>
         /// S10 reads a trailing checksum from the returned stream: when it is an <see cref="AwsChunkedStream"/>, its
-        /// <see cref="AwsChunkedStream.Trailers"/> are filled, and its <see cref="AwsChunkedStream.Completing"/> hook
-        /// runs, before the read that returns 0, so a mismatch thrown there commits nothing.
+        /// <see cref="AwsChunkedStream.Trailers"/> are filled before the read that returns 0, where
+        /// <see cref="S3PayloadChecksum"/> (wrapped around it, <see cref="S3FlexibleChecksum.FromRequest"/>) compares the
+        /// checksum, so a mismatch thrown there commits nothing.
         /// </summary>
         private Stream RequestPayload(S3Context ctx)
         {
@@ -932,6 +933,10 @@ namespace PepperX.Server.Api.S3
                 PepperX.Core.Models.ObjectAttributes? attributes = structuredWrite ? null : RequestAttributes(ctx);
                 byte[]? expectedMd5 = S3ContentMd5.Expected(ctx);
                 Stream payload = RequestPayload(ctx);
+
+                // S10: the flexible checksum the upload carries (header or trailer), or the node's default (D6), checked
+                // for form before the body is read and compared when it ends.
+                S3PayloadChecksum? checksum = S3FlexibleChecksum.FromRequest(ctx.Http.Request.Headers, payload, structuredWrite ? S3ChecksumAlgorithmEnum.None : _Settings.DefaultChecksumAlgorithm);
                 if (structuredWrite && _DataTypes != null)
                 {
                     // D12: PutObject with the envelope content type creates or replaces a structured value. Its ETag
@@ -939,6 +944,10 @@ namespace PepperX.Server.Api.S3
                     // write reads them.
                     ObjectWriteResponse structured;
                     if (expectedMd5 != null) payload = new ContentMd5Stream(payload, expectedMd5);
+
+                    // A checksum the client sent is verified against the envelope bytes, but not stored: a structured
+                    // value keeps no checksum (D9), so GetObject reports none.
+                    if (checksum != null) payload = checksum.Wrap(payload);
                     using (MD5 md5 = MD5.Create())
                     using (CryptoStream hashing = new CryptoStream(payload, md5, CryptoStreamMode.Read, true))
                     {
@@ -950,9 +959,14 @@ namespace PepperX.Server.Api.S3
                     if (!structured.Deleted) S3VersioningHandler.AddVersionHeader(ctx, structured.VersionId, false);
                     return;
                 }
-                ObjectWriteResponse written = await _Writes.WriteAsync(ctx.Request.Bucket, ctx.Request.Key, payload, ctx.Request.ContentType, null, tags, null, false, ctx.Http.Token, null, expiry, attributes, expectedMd5).ConfigureAwait(false);
+                ObjectWriteResponse written = await _Writes.WriteAsync(ctx.Request.Bucket, ctx.Request.Key, payload, ctx.Request.ContentType, null, tags, null, false, ctx.Http.Token, null, expiry, attributes, expectedMd5, checksum).ConfigureAwait(false);
                 AddEtagHeader(ctx, ResolveEtag(null, written.Md5, written.Sha256));
                 S3VersioningHandler.AddVersionHeader(ctx, written.VersionId, false);
+                if (checksum != null && checksum.Value != null)
+                {
+                    ctx.Response.Headers.Set(S3ChecksumAlgorithm.HeaderName(checksum.Algorithm), checksum.Value);
+                    ctx.Response.Headers.Set(S3FlexibleChecksum.TypeHeader, S3FlexibleChecksum.TypeName(ChecksumTypeEnum.FullObject));
+                }
             }
             catch (Exception ex)
             {
@@ -997,6 +1011,7 @@ namespace PepperX.Server.Api.S3
                     buffer.Position = 0;
                     AddExpiryHeader(ctx, handle.Extent.ExpiresUtc);
                     S3ObjectHeaders.AddToResponse(ctx.Response.Headers, handle.Extent.Attributes);
+                    S3FlexibleChecksum.AddIfRequested(ctx, handle.Extent.Attributes);
 
                     return new S3Object
                     {
@@ -1111,6 +1126,7 @@ namespace PepperX.Server.Api.S3
                 buffer.Position = 0;
                 AddExpiryHeader(ctx, handle.Extent.ExpiresUtc);
                 S3ObjectHeaders.AddToResponse(ctx.Response.Headers, handle.Extent.Attributes);
+                S3FlexibleChecksum.AddIfRequested(ctx, handle.Extent.Attributes);
                 return new S3Object
                 {
                     Key = key,
@@ -1190,6 +1206,7 @@ namespace PepperX.Server.Api.S3
                     head.ContentType = PepperX.Core.Constants.ValueEnvelopeContentType;
                     return head;
                 }
+                S3FlexibleChecksum.AddIfRequested(ctx, meta.Attributes);
                 S3ServerLibrary.S3Objects.ObjectMetadata stringHead = new S3ServerLibrary.S3Objects.ObjectMetadata(meta.Key, meta.CreatedUtc, "\"" + ResolveEtag(meta.Etag, meta.Md5, meta.Sha256) + "\"", meta.SizeBytes, _Owner);
                 stringHead.ContentType = meta.ContentType ?? "application/octet-stream";
                 return stringHead;
@@ -1363,6 +1380,7 @@ namespace PepperX.Server.Api.S3
                 // malformed) before anything is written.
                 PepperX.Core.Models.ObjectExpiry? replacedExpiry = replaceMetadata ? ParseExpiry(ctx) : null;
                 PepperX.Core.Models.ObjectAttributes? replacedAttributes = replaceMetadata ? RequestAttributes(ctx) : null;
+                S3ChecksumAlgorithmEnum copyAlgorithm = S3FlexibleChecksum.CopyAlgorithm(ctx.Http.Request.Headers);
                 Dictionary<string, string>? replacedTags = replaceTags ? (ParseAmzTagging(ctx) ?? new Dictionary<string, string>()) : null;
 
                 PepperX.Core.Models.ObjectMetadata? source = versionId != null
@@ -1411,9 +1429,23 @@ namespace PepperX.Server.Api.S3
                         ? WithRequestAttributes(PepperX.Core.Models.ObjectAttributes.ForMetadataReplace(from.Attributes), replacedAttributes)
                         : PepperX.Core.Models.ObjectAttributes.ForSinglePartCopy(from.Attributes);
 
-                    ObjectWriteResponse written = await _Writes.WriteAsync(bucket, key, handle.Payload, contentType, new List<string>(from.Labels), tags, metadataObject, false, ctx.Http.Token, null, expiry, attributes).ConfigureAwait(false);
+                    // S10: x-amz-checksum-algorithm computes a new checksum of that algorithm over the copied bytes;
+                    // without it the source's full-object checksum is kept, and a source with none (or with a composite
+                    // one, which describes parts the copy does not have) gets the composite's algorithm or the node's
+                    // default (D6).
+                    S3PayloadChecksum? checksum = CopyChecksum(copyAlgorithm, from.Attributes, attributes);
+
+                    ObjectWriteResponse written = await _Writes.WriteAsync(bucket, key, handle.Payload, contentType, new List<string>(from.Labels), tags, metadataObject, false, ctx.Http.Token, null, expiry, attributes, null, checksum).ConfigureAwait(false);
                     S3VersioningHandler.AddVersionHeader(ctx, written.VersionId, false);
-                    return await CopyResultAsync(ctx, ResolveEtag(null, written.Md5, written.Sha256)).ConfigureAwait(false);
+                    CopyObjectResult copied = await CopyResultAsync(ctx, ResolveEtag(null, written.Md5, written.Sha256)).ConfigureAwait(false);
+                    PepperX.Core.Models.ObjectAttributes? stored = attributes;
+                    if (checksum != null && checksum.Value != null)
+                    {
+                        stored = new PepperX.Core.Models.ObjectAttributes { ChecksumAlgorithm = checksum.StoredAlgorithm(), ChecksumValue = checksum.Value, ChecksumType = ChecksumTypeEnum.FullObject };
+                    }
+
+                    S3FlexibleChecksum.AddToCopyResult(copied, stored);
+                    return copied;
                 }
             }
             catch (Exception ex)
@@ -1582,6 +1614,33 @@ namespace PepperX.Server.Api.S3
                 command.Arguments = new List<object?>();
             }
             await _DataTypes!.ExecuteAsync(bucket, command, CommandSourceEnum.S3, token).ConfigureAwait(false);
+        }
+
+        /// <summary>
+        /// S10: the checksum a <c>CopyObject</c> computes, or null when it keeps the source's full-object checksum (or
+        /// computes none). Clears the kept checksum from <paramref name="attributes"/> when a new one is computed.
+        /// </summary>
+        private S3PayloadChecksum? CopyChecksum(S3ChecksumAlgorithmEnum requested, PepperX.Core.Models.ObjectAttributes? source, PepperX.Core.Models.ObjectAttributes? attributes)
+        {
+            bool keeps = attributes != null && attributes.ChecksumAlgorithm.HasValue && !String.IsNullOrEmpty(attributes.ChecksumValue);
+            S3ChecksumAlgorithmEnum algorithm = requested;
+            if (algorithm == S3ChecksumAlgorithmEnum.None && !keeps)
+            {
+                algorithm = source != null && source.ChecksumAlgorithm.HasValue
+                    ? S3ChecksumAlgorithm.FromStored(source.ChecksumAlgorithm.Value)
+                    : _Settings.DefaultChecksumAlgorithm;
+            }
+
+            if (algorithm == S3ChecksumAlgorithmEnum.None) return null;
+            if (keeps && requested == S3ChecksumAlgorithmEnum.None) return null;
+            if (attributes != null)
+            {
+                attributes.ChecksumAlgorithm = null;
+                attributes.ChecksumValue = null;
+                attributes.ChecksumType = null;
+            }
+
+            return S3PayloadChecksum.Compute(algorithm);
         }
 
         private async Task<CopyObjectResult> CopyResultAsync(S3Context ctx, string etag)

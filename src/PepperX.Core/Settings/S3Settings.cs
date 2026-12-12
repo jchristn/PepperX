@@ -2,6 +2,7 @@ namespace PepperX.Core.Settings
 {
     using System;
     using System.Collections.Generic;
+    using PepperX.Core.S3;
 
     /// <summary>
     /// S3 listener configuration.
@@ -120,6 +121,28 @@ namespace PepperX.Core.Settings
         public bool AttestEncryptionAtRest { get; set; } = false;
 
         /// <summary>
+        /// The flexible checksum a node computes and stores for an S3 upload (<c>PutObject</c>, <c>CopyObject</c>) that
+        /// carries none, as Amazon S3 has done since December 2024 (D6 in <c>S3_IMPROVEMENTS_PLAN.md</c>):
+        /// <see cref="S3ChecksumAlgorithmEnum.Crc64Nvme"/> (the default) or <see cref="S3ChecksumAlgorithmEnum.None"/>
+        /// to compute nothing. A checksum the client sends is verified and stored either way.
+        /// <c>PEPPERX_S3_DEFAULT_CHECKSUM_ALGORITHM</c> (<c>CRC64NVME</c> or <c>None</c>) overrides it.
+        /// </summary>
+        /// <exception cref="ArgumentOutOfRangeException">The value is neither <c>Crc64Nvme</c> nor <c>None</c>.</exception>
+        public S3ChecksumAlgorithmEnum DefaultChecksumAlgorithm
+        {
+            get
+            {
+                return _DefaultChecksumAlgorithm;
+            }
+            set
+            {
+                if (value != S3ChecksumAlgorithmEnum.None && value != S3ChecksumAlgorithmEnum.Crc64Nvme)
+                    throw new ArgumentOutOfRangeException(nameof(DefaultChecksumAlgorithm), "S3.DefaultChecksumAlgorithm must be Crc64Nvme or None.");
+                _DefaultChecksumAlgorithm = value;
+            }
+        }
+
+        /// <summary>
         /// Whether S3 multipart upload operations are enabled. When false the multipart callbacks are not
         /// wired and the library returns NotImplemented. Default true.
         /// </summary>
@@ -206,6 +229,7 @@ namespace PepperX.Core.Settings
         private int _MultipartUploadExpiryDays = 7;
         private long _MultipartMinPartBytes = 5 * 1024 * 1024;
         private int _MultipartMaxParts = 10000;
+        private S3ChecksumAlgorithmEnum _DefaultChecksumAlgorithm = S3ChecksumAlgorithmEnum.Crc64Nvme;
         private List<string> _TrustedProxies = new List<string>();
 
         #endregion
