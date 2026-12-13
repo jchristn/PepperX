@@ -368,7 +368,9 @@ namespace PepperX.Server.Api.Rest
                         Key = upload.Key,
                         ContentType = upload.ContentType,
                         InitiatedUtc = upload.InitiatedUtc,
-                        ExpiresUtc = upload.ExpiresUtc
+                        ExpiresUtc = upload.ExpiresUtc,
+                        ChecksumAlgorithm = upload.Attributes?.ChecksumAlgorithm,
+                        ChecksumType = upload.Attributes?.ChecksumAlgorithm != null ? upload.Attributes.ChecksumType : null
                     });
                 }
 
@@ -531,7 +533,8 @@ namespace PepperX.Server.Api.Rest
                 Md5 = p.Md5,
                 Sha256 = p.Sha256,
                 SizeBytes = p.SizeBytes,
-                CreatedUtc = p.CreatedUtc
+                CreatedUtc = p.CreatedUtc,
+                Checksum = String.IsNullOrEmpty(p.Checksum) ? null : p.Checksum
             };
         }
 
