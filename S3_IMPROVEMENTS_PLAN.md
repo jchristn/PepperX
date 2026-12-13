@@ -440,6 +440,13 @@ Log:
   `S3ProtocolMemory.PostObjectPolicy`, 40 runs of both, 80 of 80 passed. Not changed: a `PutObject` refused before its
   body is read (headers, S15) has the same exposure for a large body; no case shows it, so it is left as a follow-up.
   A library fix (S3Server or Watson draining a bounded remainder before closing) would make this unnecessary.
+- 2026-12-12 (loose ends after 8.3.3, item 2): T-EXT-118 ("CRC64NVME: part 2 reports its own checksum: null") was a
+  stale expectation, not a product defect. CRC64NVME is always `FULL_OBJECT`, and Amazon S3 returns no checksum and no
+  `x-amz-checksum-type` for a part read of a `FULL_OBJECT` upload (S01.4 probe MPC-6); only a `COMPOSITE` part read
+  returns the part's checksum. The node already answers that way (`S3ProtocolHandler.PartRead.cs`, `AddPartChecksum`).
+  S26 (2472579f) corrected `tests/aws-sdk-js/s3_multipart_checksums.mjs` to branch on the object's `ChecksumType`, so no
+  further change was needed. Verified on feature/s3 at 156fd5f9: `ExternalClient.T-EXT-118` and
+  `ExternalClientMemory.T-EXT-118` pass.
 
 ### S00. Shared S3 core in PepperX.Core
 
