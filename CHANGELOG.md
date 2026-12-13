@@ -273,7 +273,10 @@ All notable changes to PepperX are documented here. The format follows
   it; `MinioClientTest` gains the Warden mode (`--other-access-key`). CI runs the gate and then the matrix on the
   Durable, Memory, and Warden stacks. See `docs/S3_API.md`, Client conformance. Known: `mc cp --checksum` is refused
   with `400 InvalidArgument` (minio-go ends its trailer lines with LF, not CRLF), and mc through Warden needs
-  `us-east-1` in `dataPlane.s3Protocol.regions` (mc always signs some requests for `us-east-1`).
+  `us-east-1` in `dataPlane.s3Protocol.regions` (mc always signs some requests for `us-east-1`). The matrix row
+  `newman-warden` (asked for by name, not part of `all`) runs the Postman Warden collection with
+  `tests/newman.sh --warden` against the Warden stack it starts (with every surface enabled), and the CI Warden job
+  runs it after the clients.
 - Postman: the S3 behavior of this release in both collections, each request with test scripts. The node
   collection's S3 folder (now 142 requests) adds user metadata and content headers, `response-*` overrides,
   conditional writes, `Content-MD5` and flexible checksums, a two-part upload read back by part, `ListBuckets` paging
@@ -417,6 +420,21 @@ All notable changes to PepperX are documented here. The format follows
   (probe POST-4), an unknown policy condition operator in a signed form (POST-10; an anonymous node, where S3Server
   decodes the policy before any PepperX code runs, sends S3Server's "Invalid Simple-Condition"), and the
   `content-length-range` messages (POST-9). No configuration changes.
+- Dependencies: S3Server 8.3.3 to 8.5.1 on the node, and `SwitchboardApplicationProxy` 7.3.0 to 7.3.1 on Warden. The
+  node drops the workarounds these releases make unnecessary: `CompleteMultipartUpload`, `ListParts`, `GetBucketAcl`,
+  `GetObjectAcl`, and `PutBucketVersioning` are ordinary S3Server callbacks again (S3Server's models now carry
+  CRC64NVME, `ChecksumType`, and the `xsi:type` grantee); a POST upload's credential and policy signature messages,
+  its `content-length-range` refusal (`EntityTooLarge` now with `ProposedSize`), and the drain of an unread body
+  after a refusal are S3Server's; and S3Server's own log lines go to the node's log (a 5xx other than `501` and `503`,
+  with its exception, as a warning; the rest at debug). Answers that change, each to Amazon S3's: a lifecycle rule
+  with both or neither of `Filter` and `Prefix` is `MalformedXML` with Amazon S3's message (no closing period; probes
+  LC-2 and LC-3), and a POST file over `content-length-range` reports its `ProposedSize` (POST-9); those three
+  accepted differences are gone. `PutBucketVersioning` checks in S3Server's order: a body without `Status` is
+  `IllegalVersioningConfigurationException` even when it also asks for MFA delete (was `501`), and a `Status` with
+  surrounding whitespace is `MalformedXML`. In `ListParts` the checksum elements of a `Part` now come before `ETag`
+  (element order is not significant in S3 XML). Warden's chunk signature filter reserves its buffer when the upload
+  starts, as Switchboard 7.3.1 allows, so an upload over `DataPlane.HookBufferBudgetBytes` is refused with
+  `503 SlowDown` before any byte is forwarded. No configuration changes.
 - S3 performance: the CRC64NVME and CRC32C checksums now use System.IO.Hashing 11's CRC parameter sets, which
   fold the data with carry-less multiplication (PMULL on ARM64, PCLMULQDQ on x64). On the S27 benchmark host
   CRC64NVME runs at about 30 GB/s instead of 2 GB/s, and CRC32C about three times faster than before. Every value is
@@ -535,12 +553,13 @@ All notable changes to PepperX are documented here. The format follows
   `tests/MinioClientTest.sh` and `.bat` now expect the upload to succeed and its CRC32 to be stored.
 - S3: on a node with `S3.AllowAnonymous` false, a `PutObject` over about 2 GiB whose payload hash is signed
   (`x-amz-content-sha256` a hex digest, as boto3 sends a `put_object` over plain HTTP) answered `500 InternalError` and
-  logged nothing: S3Server reads such a body into one array to verify its hash, and no array holds that much. The node
-  now refuses it before reading with `400 EntityTooLarge` (`ProposedSize`, `MaxSizeAllowed` 2,147,483,591, and a
-  message naming the alternatives), logs the refusal, and drains the body so the client gets the answer. The same
-  object sent with `UNSIGNED-PAYLOAD`, a streaming signature, or as a multipart upload is stored (a 3 GiB single
-  `PutObject` to a Memory node was checked). Any exception S3Server answers with `500` is now logged, and every `5xx`
-  other than `503` gets a log line with its request ID.
+  logged nothing: S3Server read such a body into one array to verify its hash, and no array holds that much. With
+  S3Server 8.5.1 the hash is verified as the body streams, so such an upload is stored at any size the node allows; a
+  body that does not match its hash is `400 XAmzContentSHA256Mismatch` and stores nothing (the node reads the body to
+  its end, and checks it, before it commits). Only a header-signed request that sends no `x-amz-content-sha256` at
+  all, which S3Server still reads whole, is refused over 2,147,483,591 bytes, before reading, with
+  `400 EntityTooLarge` (`ProposedSize`, `MaxSizeAllowed`). Any exception S3Server answers with `500` is logged with
+  its request ID.
 - S3: `PutBucketVersioning` with a `Status` other than `Enabled` or `Suspended` (`Unversioned` included) now answers
   `400 MalformedXML`, and one without a `Status` `400 IllegalVersioningConfigurationException` "The Versioning element
   must be specified", as Amazon S3 answers them (confirmed live, probes VER-1 and VER-2); both were
@@ -548,6 +567,15 @@ All notable changes to PepperX are documented here. The format follows
   adopted with S3Server 8.3.3 (`MissingSecurityHeader`, canned ACL with grant headers `InvalidRequest`, the `xsi:type`
   grantee, lifecycle `Filter`/`Prefix` and repeated-ID checks, `x-amz-transition-default-minimum-object-size`) were
   confirmed against Amazon S3 and recorded in `tests/s3-reference/aws-observed.json` (15 new probes).
+- Warden: an upload whose payload hash is signed (`x-amz-content-sha256` a hex digest) and whose body is larger
+  than Warden holds in memory for the decision (1 MiB) was forwarded without its hash being checked, and the node
+  behind Warden, which verifies no signatures, stored it even when the body did not match. Warden now hashes such a
+  body as it forwards it, holding back the last block until the hash is known: a mismatch is
+  `400 XAmzContentSHA256Mismatch` and stores nothing, as on a node and on Amazon S3. The buffer counts against
+  `DataPlane.HookBufferBudgetBytes` (`503 SlowDown` when it is full).
+- S3: `GetBucketLocation` of a bucket that does not exist answered `200` with the node's region. It is now
+  `404 NoSuchBucket`, as on Amazon S3, on a node and through Warden (where a bucket of another tenant is also
+  `NoSuchBucket`).
 
 ## [0.3.0] - 2026-12-11
 

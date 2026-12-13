@@ -536,6 +536,111 @@ Log:
   probes, 0 failing, 4 accepted (LC-2, LC-3, POST-6, POST-9). Matrix `--clients mc`: Memory 56 of 56, Warden 59 of 59.
   Amazon S3: no `pepperx-s01-*` bucket left, both probe prefixes in the reference bucket empty. Build: 0 warnings
   apart from NU1903.
+- 2026-12-12 (S3Server 8.5.1 and SwitchboardApplicationProxy 7.3.1, both from nuget.org; no version bump): the node
+  and Warden move to the releases that fix what this item and S26 found, and drop the workarounds they make
+  unnecessary.
+  - **Removed.**
+    - **S11.** `CompleteMultipartUpload` and `ListParts` are S3Server callbacks again
+      (`S3ProtocolHandler.Multipart.cs`), with the parsed model, CRC64NVME, `ChecksumType`, and
+      `ListPartsResult.ChecksumAlgorithm`. S3Server answers an empty Complete body (`400 InvalidRequest`, "You must
+      specify at least one part") and malformed XML (`MalformedXML`). The node still refuses a part with two checksums,
+      with Amazon S3's `InvalidRequest` message, and still applies the header checksums and `x-amz-checksum-type`.
+    - **S16, ACLs.** `GetBucketAcl` and `GetObjectAcl` are `Bucket.ReadAcl` and `Object.ReadAcl` callbacks returning an
+      `AccessControlPolicy`. 8.5's `Grantee` writes `xmlns:xsi` and `xsi:type` itself (ACL-9 and ACL-10 match).
+    - **S16, versioning.** `PutBucketVersioning` is the `Bucket.WriteVersioning` callback. S3Server checks first that
+      `Status` is present (`IllegalVersioningConfigurationException`), then that there is a body
+      (`MissingRequestBodyError`), then the enum (`MalformedXML`). The node keeps its unknown-element check, its
+      size limit, and MFA (`501`), working on the verified body.
+    - **S20 and S26, POST.** `CheckPostCredential` and `CheckSignedPostPolicy` are removed: S3Server 8.4.0 gives Amazon
+      S3's messages. So are the `content-length-range` message rewrite and PepperX's own drain of a refused POST body:
+      S3Server's `Send` drains any unread HTTP/1.1 body, at most 64 MiB or 5 seconds, the same bounds as before.
+      PepperX had only constants, not settings, so nothing is mapped to `OperationLimitsSettings`.
+    - **S26, the 2 GiB guard.** `CheckSignedPayloadSizeAsync` (`SignedPayloadOverArrayLimit`) is removed.
+      `S3Request.Data` is S3Server's hashing stream, and the read that reaches `Content-Length` throws
+      `XAmzContentSHA256Mismatch` on a mismatch. `RequestPayload` streams it, and `S3DeclaredLengthStream` turns a
+      body cut short into `IncompleteBody`, so nothing commits before the body has been read to its end and checked.
+      Bodies read whole (`S3ContentMd5`, the configuration documents) use `ctx.Request.DataAsBytes`, which S3Server
+      verifies.
+    - **Logging.** `S3ServerSettings.Logger` now goes to PepperX's log (`S3ServerLog`). A 5xx other than `501` and `503`
+      (with the exception), webserver exceptions, send failures, and misconfigurations are warnings; everything else
+      is debug. The node's own 5xx line in `PostRequestAsync` is removed, because S3Server now logs it.
+    - **S19.3, Warden.** `S3ChunkSignatureFilter` reserves its two read buffers in `Create`, as Switchboard 7.3.1
+      allows (a rejection there is answered with its own status). An upload over the budget is `503 SlowDown` before
+      any byte is forwarded.
+    - **Accepted differences.** LC-2 and LC-3 are removed: 8.5's `MalformedXML` message has no period. POST-9 is also
+      removed: the node's `EntityTooLarge` now carries `ProposedSize`.
+  - **Kept, with reasons.**
+    - **Bodies without a hash header.** A header-signed request without `x-amz-content-sha256` is still read whole by
+      S3Server (`DataAsBytes`). So the guard stays, narrowed to that case: over `Array.MaxLength` it is
+      `400 EntityTooLarge` before anything is read (`CheckUnhashedPayloadSize`). The SDKs and the CLI always send the
+      header.
+    - **`aws-chunked` documents.** The node still decodes these itself in `S3ContentMd5`, because S3Server's
+      `DataAsBytes` does not decode them.
+    - **S19's drain after a signature failure.** `DrainOnSignatureFailure` answers PepperX's own 403 from the
+      authenticated handler. Its bounds equal S3Server's, so it could go, but it was left unchanged in this pass.
+    - **Others.** POST-6 (kept on purpose), PepperX's POST policy parser (shared with Warden), and plain
+      `Transfer-Encoding: chunked` uploads (accepted on purpose).
+  - **Changed answers (S3Server's order, which matches the documented Amazon S3 behavior).**
+    - `PutBucketVersioning` without `Status`, but with `MfaDelete` `Enabled` or `x-amz-mfa`, is now
+      `IllegalVersioningConfigurationException`. It was `501`. To confirm under S01.4: whether Amazon S3 checks
+      `Status` before MFA.
+    - A `Status` with surrounding whitespace is now `MalformedXML`. It was accepted after trimming. To confirm under
+      S01.4.
+    - In `ListParts`, a `Part`'s checksum elements now come before `ETag`. The library serializes alphabetically;
+      element order is not significant, and the probes compare element sets.
+  - **New: payload hash through Warden.** The node behind Warden verifies nothing, and Warden hashed only bodies it
+    had buffered (up to 1 MiB). So a larger upload with a hex `x-amz-content-sha256` that did not match was stored.
+    `S3PayloadHashFilter` (dispatched with the chunk filter by `S3RequestBodyFilter`) now hashes a streamed body as it
+    forwards it, holding back the last block. A mismatch is `400 XAmzContentSHA256Mismatch`; Switchboard aborts the
+    upstream request, and the node's declared-length check commits nothing. The buffer is two blocks of up to 64 KiB
+    (smaller for a smaller `Content-Length`), reserved from `DataPlane.HookBufferBudgetBytes`.
+  - **New: `GetBucketLocation`.** A bucket that does not exist is now `404 NoSuchBucket`, on the node and through
+    Warden. It was `200` with the region; this was found in the 8.3.3 entry above. There is no recorded probe; this
+    follows the AWS documentation. To confirm under S01.4.
+  - **Tests.**
+    - New `S3SignedPayloadCases` (in `S3Protocol`, Durable and Memory):
+      - `SignedPayloadHashMismatch`: a 3 MiB body matching its hash is stored. A mismatch stores nothing, for a new
+        key (10 bytes and 3 MiB), an overwrite (the old object stays), an `UploadPart` (`ListParts` shows no part),
+        and a `PutObjectTagging` with `Content-MD5` (the tags stay). A body cut short of its `Content-Length` stores
+        nothing.
+      - `UnhashedPayloadOverArrayLimit` replaces `SignedPayloadOverArrayLimit`: with no header and 3 GiB declared it is
+        `EntityTooLarge`; with a hex hash the size is not refused, and the forged signature is `403`.
+      - `SignedPayloadOver2GiB`: 2 GiB + 1 MiB is stored and its SHA-256 read back, and a wrong hash stores nothing.
+        Long, so it runs only with `PEPPERX_TEST_LARGE=1`.
+    - `S3Protocol.GetBucketLocationMissingBucket`.
+    - `WardenS3EndToEnd.SignedPayloadHash`: the same cases through Warden, plus `UNSIGNED-PAYLOAD`. With the streamed
+      check switched off, the 3 MiB mismatch was stored, so the case catches the defect.
+    - `WardenS3EndToEnd.BucketLocation`: a missing bucket and another tenant's bucket are both `NoSuchBucket`.
+  - **Results.** Private PostgreSQL 17 on 55871, `--provider postgresql`:
+- Node suites (530 cases, 523 passed, 7 skipped, 0 failed, in one run on the final code):
+      - S3Core 35 of 35.
+      - S3Protocol 152 passed, 1 skipped (`SignedPayloadOver2GiB` without `PEPPERX_TEST_LARGE`).
+      - S3ProtocolMemory 149 passed, 4 skipped (the same, plus `S02GetObject6GiB`, `S02LegacyObjectEtag`, and
+        `ConditionalWriteCluster`, as before).
+      - S3Multipart and S3MultipartMemory 10 and 10; S3Versioning and S3VersioningMemory 13 and 13.
+      - ObjectAttributesProtocol and ObjectAttributesProtocolMemory 11 and 11.
+      - RestApi 26 of 26; AnalyticsProtocol 27 passed, 2 skipped (T-ANL-64 and 66, as before).
+    - Warden suites: WardenS3 6, WardenS3EndToEnd 29, WardenAuthorization 15, WardenBreach 6, WardenSettings 10. All
+      passed.
+    - The 7 `S3Protocol` failures seen right after the bump all pass now. They were the old payload path reading
+      `ctx.Http.Request.DataAsBytes`, which 8.5 no longer fills.
+    - With `PEPPERX_TEST_LARGE=1`, `S3Protocol.SignedPayloadOver2GiB` passed (2 GiB + 1 MiB stored and read back, 11 s).
+      The Memory variant is skipped, since Memory mode holds objects in RAM.
+    - ExternalClient S3 cases (`ExternalClientSuite.S3.cs`, 50 IDs): 50 of 50.
+    - Against a Memory node on 127.0.0.1 (`AllowAnonymous` false, `BaseDomains` `s3.localhost`, a CORS origin):
+      - `tests/AwsCliTest.sh --strict`: 178 passed, 0 failed.
+      - Offline probe check: 96 probes, 0 failing, 1 accepted (POST-6). It was 4 accepted; LC-2, LC-3, and POST-9
+        now match.
+      - `tests/newman.sh` (node collection): 416 requests, 1,063 assertions, 0 failed.
+    - Matrix row `newman-warden` (`tests/newman.sh --warden` against a fresh S26 Warden stack, SQLite Warden in front
+      of a Durable node): 249 requests, 402 assertions, 0 failed.
+    - Build: 0 warnings apart from NU1903.
+  - **Library observations, not defects that block anything.**
+    - S3Server's `Part` (in `ListPartsResult`) serializes its elements alphabetically. Amazon S3 puts `PartNumber`,
+      `LastModified`, `ETag`, and `Size` first, so the order differs from Amazon S3's, but the content is the same.
+    - S3Server still reads a header-signed body without `x-amz-content-sha256` whole (`DataAsBytes`), which keeps
+      the narrowed guard.
+    - `DataAsBytes` does not decode `aws-chunked`, which keeps the node's own decoding of document bodies.
 
 ### S00. Shared S3 core in PepperX.Core
 
@@ -705,7 +810,7 @@ a value changed here.
 | POST-6 | Signed form without a policy | `500 InternalError` | `403 AccessDenied` | S20, accepted |
 | POST-7 | `success_action_status` 200, 201, 204, 404 | `200` empty, `201` `PostResponse`, `204`, `404` gives `204`; `ETag` and `Location` on all | same | S20 |
 | POST-8 | `success_action_redirect` | `303`, `Location` with `bucket`, `key`, `etag`, empty body | same | S20 |
-| POST-9 | File over and under `content-length-range` | `400 EntityTooLarge` "Your proposed upload exceeds the maximum allowed size" with `MaxSizeAllowed`, `ProposedSize`; `400 EntityTooSmall` "Your proposed upload is smaller than the minimum allowed size" with `MinSizeAllowed`, `ProposedSize` | code and message; the size elements only through Warden | S20, accepted (L: S3Server) |
+| POST-9 | File over and under `content-length-range` | `400 EntityTooLarge` "Your proposed upload exceeds the maximum allowed size" with `MaxSizeAllowed`, `ProposedSize`; `400 EntityTooSmall` "Your proposed upload is smaller than the minimum allowed size" with `MinSizeAllowed`, `ProposedSize` | code and message; the size elements only through Warden (node `ProposedSize` from S3Server 8.5.1) | S20, match (L4, S3Server 8.5.1) |
 | POST-10 | Unknown operator `sounds-like` | `400 InvalidPolicyDocument` "Invalid Policy: Invalid Condition: unknown operation 'sounds-like'." | same (was "unknown operator") | S20, fixed |
 | POST-11 | Object condition with two properties | `400 InvalidPolicyDocument` "Invalid Policy: Invalid Simple-Condition: Simple-Conditions must have exactly one property specified." | same (was `403 AccessDenied`) | S20, fixed |
 
@@ -1875,6 +1980,12 @@ Log:
     - Docs: `docs/S3_API.md` (a new Multipart checksums section, plus the Multipart table, Reading by part, Errors,
       and Through Warden), and `docs/REST_API.md` (the REST completion default).
     - CHANGELOG: `Added`.
+- 2026-12-12 (L4, S3Server 8.5.1): `CompleteMultipartUpload` and `ListParts` are S3Server callbacks again. The
+  hook-based XML (`HandleMultipartAsync`, `ParseCompleteRequest`, `Render`) is removed, because 8.5's models carry
+  CRC64NVME, `ChecksumType`, and `ChecksumAlgorithm`. Answers are unchanged, except that a `Part`'s checksum elements
+  now come before `ETag` (the library's order; not significant). S3Server now answers an empty Complete body with
+  `400 InvalidRequest` "You must specify at least one part". S3Multipart(+Memory) 20 of 20, and the MPC probes match;
+  see the L4 Log.
 
 ## Phase 4: Conditional requests
 
@@ -2538,6 +2649,11 @@ Log:
   callbacks; `GetBucketAcl` and `GetObjectAcl` stay pre-routing (S3Server writes the grantee type as `p4:type`). With
   neither an ACL header nor a body the answer is now `400 MissingSecurityHeader` (S3Server, Amazon S3's code; to confirm
   under S01.4); `AclWrites` updated. ACL-1 to ACL-4 still match.
+- 2026-12-12 (L4, S3Server 8.5.1): `GetBucketAcl`, `GetObjectAcl` (`ReadAcl`), and `PutBucketVersioning`
+  (`WriteVersioning`) are S3Server callbacks. ACL-9, ACL-10, VER-1, and VER-2 still match. Two edge cases now follow
+  S3Server's order: no `Status` together with MFA is `Illegal...` (was `501`), and a padded `Status` is
+  `MalformedXML`. Both are to confirm under S01.4. LC-2 and LC-3 match (no period) and are removed from
+  `accepted-differences.json`. See the L4 Log.
 
 ## Phase 6: Addressing and authentication
 
@@ -2869,6 +2985,11 @@ Log:
     row, counters, settings row and sample, environment table; `WARDEN_REST_API.md` settings; `TELEMETRY.md`),
     CHANGELOG (`Added`, `Changed`). Core: the constant `S3ErrorCodes.IncompleteBody`; no node behavior
     change. REST, WebSockets, MCP, storage, node dashboard, SDKs, analytics, Postman: no change.
+- 2026-12-12 (L4, Switchboard 7.3.1): `S3ChunkSignatureFilter` reserves its buffers in `Create`, as SB-12's
+  follow-up allows. Over `DataPlane.HookBufferBudgetBytes` the upload is `503 SlowDown`, with nothing forwarded
+  (`ChunkSignaturesBudget` passes). New beside it: `S3PayloadHashFilter`, for a body larger than 1 MiB with a hex
+  `x-amz-content-sha256` (before, its hash was not checked through Warden). Both are created by
+  `S3RequestBodyFilter.Create`. The node's `DrainOnSignatureFailure` is unchanged. See the L4 Log.
 
 ### S20. Browser-based POST uploads (presigned POST)
 
@@ -3017,6 +3138,11 @@ Log:
   the pre-request handler keeps Amazon S3's messages for POST-4 and, on a node that verifies signatures, POST-10, where
   S3Server 8.3.3 words them differently (L4 Log). `PostObjectAwsAnswers` asserts S3Server's POST-10 wording on an
   anonymous node and Amazon S3's on a signed one.
+- 2026-12-12 (L4, S3Server 8.5.1): the node's POST credential and signed-policy pre-checks, the
+  `content-length-range` message rewrite, and its drain of an unread refused body are removed. S3Server 8.4.0 and
+  later give Amazon S3's messages, and its `Send` drains with the same bounds. POST-9 matches (the node's
+  `EntityTooLarge` carries `ProposedSize`) and is removed from `accepted-differences.json`; POST-6 stays. Probes
+  POST-1 to POST-11 match except POST-6 (accepted), and `PostObjectPolicy` passes in both modes. See the L4 Log.
 
 ## Phase 7: Warden
 
@@ -3589,6 +3715,16 @@ Log:
     - `WardenS3EndToEnd` 22/22;
     - `ExternalClient` and `ExternalClientMemory` T-EXT-62 to 67, 87, 88, 117, 118, 120, and 121: 24/24.
     Build: 0 warnings apart from NU1903.
+- 2026-12-12 (L4 follow-up): the matrix has a client row `newman-warden`, which runs `tests/newman.sh --warden`
+  against the Warden stack it starts.
+  - It passes the management URL, data ports, bootstrap administrator, and admin API key, and enables every surface
+    on the node and Warden, because the collection expects six.
+  - It is not part of `all`.
+  - `.github/workflows/tests.yaml` runs it in the `warden` job after the client matrix ("Postman Warden collection
+    (newman.sh --warden)"); actionlint reports nothing.
+  - Locally: 249 requests, 402 assertions, 0 failed.
+  - The S26 finding of a 2 GiB limit on signed payloads is gone with S3Server 8.5.1, and a payload over 2 GiB is stored
+    (L4 Log).
 
 ### S27. Benchmarks
 
@@ -3791,6 +3927,10 @@ Log:
     `tests/newman.sh --warden` against the S26 Warden stack) would keep the "S3 through Warden" folder green; for the
     maintainer. Newman's awsv4 auth signs a custom `Host` header, so the virtual-hosted requests run through Warden
     without manual signing.
+- 2026-12-12 (L4 follow-up): the open finding above is closed. CI now runs the Warden collection: the S26 matrix row
+  `newman-warden` (`tests/newman.sh --warden` against a fresh Warden stack, every surface on) runs in the `warden` job.
+  Results: Warden collection 249 requests, 402 assertions, 0 failed. Node collection against a Memory node
+  (`AllowAnonymous` false, `BaseDomains` `s3.localhost`, a CORS origin): 416 requests, 1,063 assertions, 0 failed.
 
 ### S30. Release and upgrade notes
 

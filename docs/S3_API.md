@@ -378,7 +378,7 @@ Warden answers CORS itself ([Through Warden](#through-warden)). The rules are Wa
 | `CreateBucket` | Subject to container naming rules |
 | `HeadBucket` | Existence check |
 | `ListObjects` / `ListObjectsV2` | `prefix`, `delimiter` with `CommonPrefixes`, `max-keys` (at most 1000), `encoding-type=url`; v2 `continuation-token` and `start-after`, v1 `marker` and `NextMarker`. Lists keys of every type, except keys S3 [cannot carry](#keys-s3-cannot-address). See [Listing](#listing) |
-| `GetBucketLocation` | Returns the configured `S3.Region` |
+| `GetBucketLocation` | Returns the configured `S3.Region`; a bucket that does not exist is `404 NoSuchBucket` |
 | `DeleteBucket` | Fails if the bucket is not empty, matching S3 |
 | `GetBucketTagging` / `PutBucketTagging` / `DeleteBucketTagging` | Container tags. `GetBucketTagging` on a bucket without tags fails with `404 NoSuchTagSet`, as in Amazon S3 |
 | `GetBucketVersioning` / `PutBucketVersioning` | `Enabled` and `Suspended`; see [Versioning](#versioning) |
@@ -424,7 +424,8 @@ the AWS SDK for JavaScript v3, the AWS CLI v2) add a CRC checksum to every uploa
 
 | `x-amz-content-sha256` | Body | Sent by (defaults) | What the node does |
 |---|---|---|---|
-| absent, or a SHA-256 hex digest | As is; its hash is in the signature | `aws s3api put-object` | Stores it. With `S3.AllowAnonymous` false, S3Server reads it whole to check the hash |
+| a SHA-256 hex digest | As is; its hash is in the signature | `aws s3api put-object`, boto3 over HTTP | Streams and stores it. With `S3.AllowAnonymous` false, the hash is checked as the body streams: a mismatch is `400 XAmzContentSHA256Mismatch` and stores nothing |
+| absent | As is; its hash is in the signature | Hand-signed Signature Version 4 requests | Stores it. With `S3.AllowAnonymous` false, S3Server reads it whole to check the hash (at most 2,147,483,591 bytes) |
 | `UNSIGNED-PAYLOAD` | As is, not signed | Presigned URLs | Streams and stores it |
 | `STREAMING-AWS4-HMAC-SHA256-PAYLOAD` | `aws-chunked`, signed chunks | AWSSDK.S3 with checksums off | Decodes while streaming; with `S3.AllowAnonymous` false, verifies each chunk signature |
 | `STREAMING-AWS4-HMAC-SHA256-PAYLOAD-TRAILER` | `aws-chunked`, signed chunks, signed trailer | AWSSDK.S3 v4 (HTTP and HTTPS) | Decodes while streaming; reads the trailer; with `S3.AllowAnonymous` false, verifies each chunk signature and the trailer signature |
@@ -568,11 +569,13 @@ aws --endpoint-url http://127.0.0.1:8001 s3 cp ./4gb.bin s3://telemetry/4gb.bin
 
 A single `PutObject` may be as large as any object, `Storage.MaxObjectBytes` (5 GiB by default);
 larger requests fail with `EntityTooLarge`. (PepperX v0.2.0 capped a single `PutObject` at 128 MiB,
-S3Server's default.) One more limit applies on a node with `S3.AllowAnonymous` false: a request whose payload hash is
-signed (`x-amz-content-sha256` a SHA-256 hex digest, as boto3 sends a `put_object` over plain HTTP) can carry at most
-2,147,483,591 bytes, because S3Server reads such a body into one array to verify its hash. A larger one is
-`400 EntityTooLarge` with that `MaxSizeAllowed`, before anything is stored. `UNSIGNED-PAYLOAD` (what the SDKs send over
-HTTPS), the streaming modes, and multipart uploads are not limited this way.
+S3Server's default.) A body whose payload hash is signed (`x-amz-content-sha256` a SHA-256 hex digest, as boto3 sends
+a `put_object` over plain HTTP) streams too: with `S3.AllowAnonymous` false S3Server hashes it as it is read, and the
+node reads it to its end, so the hash is checked, before it commits anything (a body that does not match is
+`400 XAmzContentSHA256Mismatch`; one shorter than its `Content-Length` is `400 IncompleteBody`). One limit remains on a
+node with `S3.AllowAnonymous` false: a header-signed request that sends no `x-amz-content-sha256` at all (the AWS SDKs
+and CLI always send one) is read into one array to check its hash, so it can carry at most 2,147,483,591 bytes; a
+larger one is `400 EntityTooLarge` with that `MaxSizeAllowed`, before anything is read or stored.
 
 Semantics:
 
@@ -1163,7 +1166,8 @@ a configuration without a `Status` is `400 IllegalVersioningConfigurationExcepti
 specified"), and any `Status` other than `Enabled` or `Suspended` (`Unversioned` included) is `400 MalformedXML`, as
 Amazon S3 answers them (probes VER-1, VER-2).
 `MfaDelete` is not implemented: `MfaDelete` `Enabled`, or an `x-amz-mfa` header, is `501 NotImplemented`
-(`Disabled` is accepted, since it is already so). `GetBucketVersioning` returns an empty `VersioningConfiguration`
+(`Disabled` is accepted, since it is already so), checked after the `Status` (a body without one is
+`IllegalVersioningConfigurationException` either way). `GetBucketVersioning` returns an empty `VersioningConfiguration`
 for a bucket that was never versioned. The same state is the container's `VersioningState` over REST.
 
 ```bash
@@ -1468,7 +1472,8 @@ Errors are returned as S3 XML with the conventional codes, so S3 clients handle 
 | Bucket already exists | `BucketAlreadyExists` | 409 |
 | Bucket not empty | `BucketNotEmpty` | 409 |
 | Payload over `Storage.MaxObjectBytes`, or envelope over `Storage.MaxStructuredWriteBytes` | `EntityTooLarge` | 400 |
-| `S3.AllowAnonymous` false: a body over 2,147,483,591 bytes whose payload hash is signed (`x-amz-content-sha256` a hex digest) | `EntityTooLarge` | 400 |
+| `S3.AllowAnonymous` false: a header-signed body over 2,147,483,591 bytes without `x-amz-content-sha256` | `EntityTooLarge` | 400 |
+| `S3.AllowAnonymous` false: a body that does not match its `x-amz-content-sha256` hex digest (nothing stored) | `XAmzContentSHA256Mismatch` | 400 |
 | A key containing NUL on `PutObject`, `CopyObject`, or `CreateMultipartUpload` | `InvalidArgument` | 400 |
 | Malformed request (a bad expiry or directive value, a malformed `x-amz-copy-source`, a bad `max-keys`), malformed envelope (`InvalidValueEnvelope`), or invalid expiry metadata | `InvalidArgument` | 400 |
 | User metadata over `Storage.MaxUserMetadataBytes` (2 KB by default) on `PutObject`, `CopyObject` `REPLACE`, or `CreateMultipartUpload` | `MetadataTooLarge` | 400 |
@@ -1600,7 +1605,11 @@ listeners can also terminate TLS ([`WARDEN.md`](WARDEN.md#listener-tls)), which 
   (`STREAMING-AWS4-ECDSA-P256-SHA256-PAYLOAD`) or any other unknown value at authentication with
   `400 InvalidArgument`, where a node without Warden answers `501 NotImplemented`. Every `x-amz-*` header must be
   signed (`403 AccessDenied` otherwise), and `x-amz-content-sha256` is required on a header-signed request
-  (`400 InvalidRequest` when missing, `400 XAmzContentSHA256Mismatch` when it does not match the body).
+  (`400 InvalidRequest` when missing, `400 XAmzContentSHA256Mismatch` when it does not match the body). A body up to
+  1 MiB is hashed before the decision; a larger one is hashed as Warden forwards it, holding back the last 64 KiB it
+  read until the hash is known, so a mismatch is refused (`400 XAmzContentSHA256Mismatch`) before the node has the
+  whole body, and nothing is stored. That buffer counts against `DataPlane.HookBufferBudgetBytes` (`503 SlowDown` when
+  it is full).
 - **A `Content-Type` a proxy dropped.** Switchboard before 7.2.2 forwards a request without a body without the
   client's content headers. The Docker stack's edge runs 7.2.2, which keeps them; its request header rule in
   `docker/warden/edge/sb.json` also copies the client's `Content-Type` into `X-Forwarded-Content-Type`, for a proxy
