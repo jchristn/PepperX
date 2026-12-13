@@ -2,6 +2,7 @@ namespace Test.Shared.Suites
 {
     using System;
     using System.Collections.Generic;
+    using System.Linq;
     using System.Net;
     using System.Net.Http;
     using System.Text;
@@ -491,6 +492,125 @@ namespace Test.Shared.Suites
                         Check.True(afterBody.Contains("\"RequestHistoryRetentionDays\":99", StringComparison.Ordinal), "change is durable across reads");
                     }),
 
+                    new TestCaseDescriptor("RestApi", "SettingsS3", "S23.4: settings carry an S3 block (region, anonymous, base domains, CORS origins, default checksum, chunk signatures, encryption attestation, user metadata limit) with no credentials; the five editable fields update, apply live except base domains (at the next start), and invalid values are 400 with nothing changed", async ct =>
+                    {
+                        HttpClient client = await ClientAsync(ct);
+                        JsonElement s3 = await S3SettingsAsync(client, ct);
+                        foreach (string field in new[] { "Region", "AllowAnonymous", "BaseDomains", "CorsOrigins", "DefaultChecksumAlgorithm", "VerifyChunkSignatures", "AttestEncryptionAtRest", "MaxUserMetadataBytes" })
+                        {
+                            Check.True(s3.TryGetProperty(field, out _), "S3." + field + " present");
+                        }
+                        Check.False(s3.GetRawText().Contains("Key", StringComparison.Ordinal), "no credentials in the S3 block");
+
+                        string originalChecksum = s3.GetProperty("DefaultChecksumAlgorithm").GetString() ?? "Crc64Nvme";
+                        bool originalVerify = s3.GetProperty("VerifyChunkSignatures").GetBoolean();
+                        bool originalAttest = s3.GetProperty("AttestEncryptionAtRest").GetBoolean();
+                        int originalLimit = s3.GetProperty("MaxUserMetadataBytes").GetInt32();
+                        string originalDomains = s3.GetProperty("BaseDomains").GetRawText();
+                        try
+                        {
+                            HttpResponseMessage put = await client.PutAsync("/v1.0/admin/settings", Json("{\"S3BaseDomains\":[\"*.S3.Example.com.\"],\"S3DefaultChecksumAlgorithm\":\"None\",\"S3VerifyChunkSignatures\":" + Bool(!originalVerify) + ",\"S3AttestEncryptionAtRest\":" + Bool(!originalAttest) + ",\"MaxUserMetadataBytes\":4096}"), ct);
+                            string body = await put.Content.ReadAsStringAsync(ct);
+                            Check.True(put.IsSuccessStatusCode, "update accepted: " + body);
+                            using (JsonDocument doc = JsonDocument.Parse(body))
+                            {
+                                JsonElement updated = doc.RootElement.GetProperty("S3");
+                                Check.Equal("[\"s3.example.com\"]", updated.GetProperty("BaseDomains").GetRawText(), "base domain normalized");
+                                Check.Equal("None", updated.GetProperty("DefaultChecksumAlgorithm").GetString(), "default checksum changed");
+                                Check.Equal(!originalVerify, updated.GetProperty("VerifyChunkSignatures").GetBoolean(), "chunk signatures changed");
+                                Check.Equal(!originalAttest, updated.GetProperty("AttestEncryptionAtRest").GetBoolean(), "attestation changed");
+                                Check.Equal(4096, updated.GetProperty("MaxUserMetadataBytes").GetInt32(), "user metadata limit changed");
+                                string live = doc.RootElement.GetProperty("AppliedLive").GetRawText();
+                                string restart = doc.RootElement.GetProperty("RestartRequired").GetRawText();
+                                foreach (string name in new[] { "S3.DefaultChecksumAlgorithm", "S3.VerifyChunkSignatures", "S3.AttestEncryptionAtRest", "Storage.MaxUserMetadataBytes" })
+                                {
+                                    Check.True(live.Contains("\"" + name + "\"", StringComparison.Ordinal), name + " applies live: " + live);
+                                }
+                                Check.True(restart.Contains("\"S3.BaseDomains\"", StringComparison.Ordinal), "S3.BaseDomains waits for a restart: " + restart);
+                            }
+
+                            // Live: a string written over REST now gets no default checksum.
+                            string container = DbTest.NewContainerName();
+                            Check.Equal(HttpStatusCode.Created, (await client.PutAsync("/v1.0/containers", Json("{\"Name\":\"" + container + "\"}"), ct)).StatusCode, "container created");
+                            try
+                            {
+                                Check.True((await client.PutAsync("/v1.0/containers/" + container + "/object?key=plain", new StringContent("abc"), ct)).IsSuccessStatusCode, "string written");
+                                string meta = await (await client.GetAsync("/v1.0/containers/" + container + "/object/metadata?key=plain", ct)).Content.ReadAsStringAsync(ct);
+                                Check.False(meta.Contains("\"ChecksumAlgorithm\"", StringComparison.Ordinal), "S3.DefaultChecksumAlgorithm None is live: " + meta);
+                            }
+                            finally
+                            {
+                                await client.DeleteAsync("/v1.0/containers/" + container, CancellationToken.None);
+                            }
+
+                            foreach (string bad in new[] { "{\"S3DefaultChecksumAlgorithm\":\"Sha256\"}", "{\"MaxUserMetadataBytes\":9000}", "{\"MaxUserMetadataBytes\":-1}", "{\"S3BaseDomains\":[\"http://s3.example.com\"]}", "{\"S3BaseDomains\":[\"10.0.0.1\"]}" })
+                            {
+                                HttpResponseMessage refused = await client.PutAsync("/v1.0/admin/settings", Json(bad), ct);
+                                Check.Equal(400, (int)refused.StatusCode, "refused: " + bad);
+                            }
+                            JsonElement after = await S3SettingsAsync(client, ct);
+                            Check.Equal("None", after.GetProperty("DefaultChecksumAlgorithm").GetString(), "a refused update changes nothing");
+                            Check.Equal(4096, after.GetProperty("MaxUserMetadataBytes").GetInt32(), "a refused update changes nothing (limit)");
+                        }
+                        finally
+                        {
+                            await client.PutAsync("/v1.0/admin/settings", Json("{\"S3BaseDomains\":" + originalDomains + ",\"S3DefaultChecksumAlgorithm\":\"" + originalChecksum + "\",\"S3VerifyChunkSignatures\":" + Bool(originalVerify) + ",\"S3AttestEncryptionAtRest\":" + Bool(originalAttest) + ",\"MaxUserMetadataBytes\":" + originalLimit + "}"), CancellationToken.None);
+                        }
+                    }),
+
+                    new TestCaseDescriptor("RestApi", "MultipartChecksumFields", "S23.3: the REST upload list reports an upload's ChecksumAlgorithm and ChecksumType and the parts list each part's Checksum, for an upload started over S3 with x-amz-checksum-algorithm; an upload without one omits them", async ct =>
+                    {
+                        RestTestServer server = await SharedServer.GetAsync(ct);
+                        Check.True(server.S3ServiceUrl != null, "the shared server has an S3 listener");
+                        string name = DbTest.NewContainerName();
+                        HttpClient client = server.Client;
+                        Check.Equal(HttpStatusCode.Created, (await client.PutAsync("/v1.0/containers", Json("{\"Name\":\"" + name + "\"}"), ct)).StatusCode, "container created");
+                        try
+                        {
+                            using (HttpClient s3 = new HttpClient())
+                            {
+                                HttpRequestMessage create = new HttpRequestMessage(HttpMethod.Post, server.S3ServiceUrl + "/" + name + "/with-crc?uploads");
+                                create.Headers.TryAddWithoutValidation("x-amz-checksum-algorithm", "CRC32");
+                                HttpResponseMessage created = await s3.SendAsync(create, ct);
+                                string xml = await created.Content.ReadAsStringAsync(ct);
+                                Check.Equal(200, (int)created.StatusCode, "CreateMultipartUpload: " + xml);
+                                string uploadId = System.Xml.Linq.XDocument.Parse(xml).Root!.Elements().First(e => e.Name.LocalName == "UploadId").Value;
+
+                                byte[] part = Encoding.UTF8.GetBytes("part-one-bytes");
+                                HttpResponseMessage up = await s3.PutAsync(server.S3ServiceUrl + "/" + name + "/with-crc?partNumber=1&uploadId=" + uploadId, new ByteArrayContent(part), ct);
+                                Check.Equal(200, (int)up.StatusCode, "UploadPart");
+                                string expected = up.Headers.TryGetValues("x-amz-checksum-crc32", out IEnumerable<string>? values) ? values.First() : String.Empty;
+                                Check.True(expected.Length > 0, "UploadPart returned the part's CRC32");
+
+                                Check.True((await client.PostAsync("/v1.0/containers/" + name + "/multipart-uploads?key=plain", Json("{}"), ct)).IsSuccessStatusCode, "REST upload without an algorithm");
+
+                                string listed = await (await client.GetAsync("/v1.0/containers/" + name + "/multipart-uploads", ct)).Content.ReadAsStringAsync(ct);
+                                using (JsonDocument doc = JsonDocument.Parse(listed))
+                                {
+                                    JsonElement uploads = doc.RootElement.GetProperty("Uploads");
+                                    JsonElement withCrc = uploads.EnumerateArray().First(u => u.GetProperty("Key").GetString() == "with-crc");
+                                    JsonElement plain = uploads.EnumerateArray().First(u => u.GetProperty("Key").GetString() == "plain");
+                                    Check.Equal("Crc32", withCrc.GetProperty("ChecksumAlgorithm").GetString(), "upload ChecksumAlgorithm: " + listed);
+                                    Check.Equal("Composite", withCrc.GetProperty("ChecksumType").GetString(), "upload ChecksumType: " + listed);
+                                    Check.False(plain.TryGetProperty("ChecksumAlgorithm", out _), "no ChecksumAlgorithm without one: " + listed);
+                                    Check.False(plain.TryGetProperty("ChecksumType", out _), "no ChecksumType without one: " + listed);
+                                }
+
+                                string parts = await (await client.GetAsync("/v1.0/containers/" + name + "/multipart-uploads/" + uploadId + "/parts", ct)).Content.ReadAsStringAsync(ct);
+                                using (JsonDocument doc = JsonDocument.Parse(parts))
+                                {
+                                    Check.Equal(expected, doc.RootElement.GetProperty("Parts")[0].GetProperty("Checksum").GetString(), "part Checksum: " + parts);
+                                }
+                                string one = await (await client.GetAsync("/v1.0/containers/" + name + "/multipart-uploads/" + uploadId + "/parts/1", ct)).Content.ReadAsStringAsync(ct);
+                                Check.True(one.Contains("\"Checksum\":\"" + expected + "\"", StringComparison.Ordinal), "single part Checksum: " + one);
+                            }
+                        }
+                        finally
+                        {
+                            await client.DeleteAsync("/v1.0/containers/" + name, CancellationToken.None);
+                        }
+                    }),
+
                     new TestCaseDescriptor("RestApi", "RawSettingsRoundTrip", "The full settings document round-trips", async ct =>
                     {
                         // The raw endpoint is the whole file so every field is editable. Read it, change
@@ -551,6 +671,20 @@ namespace Test.Shared.Suites
         {
             RestTestServer server = await SharedServer.GetAsync(ct).ConfigureAwait(false);
             return server.Client;
+        }
+
+        private static string Bool(bool value)
+        {
+            return value ? "true" : "false";
+        }
+
+        private static async Task<JsonElement> S3SettingsAsync(HttpClient client, CancellationToken ct)
+        {
+            string body = await (await client.GetAsync("/v1.0/admin/settings", ct).ConfigureAwait(false)).Content.ReadAsStringAsync(ct).ConfigureAwait(false);
+            using (JsonDocument doc = JsonDocument.Parse(body))
+            {
+                return doc.RootElement.GetProperty("S3").Clone();
+            }
         }
 
         private static StringContent Json(string json)

@@ -1,6 +1,7 @@
 namespace PepperX.Core.Responses
 {
     using System;
+    using System.Text.Json.Serialization;
 
     /// <summary>
     /// A REST-facing summary of a single staged multipart part. Excludes internal fields such as the
@@ -39,6 +40,13 @@ namespace PepperX.Core.Responses
         /// UTC time the part was staged.
         /// </summary>
         public DateTime CreatedUtc { get; set; } = DateTime.UtcNow;
+
+        /// <summary>
+        /// The part's flexible checksum (base64, in the upload's <see cref="MultipartUploadInfo.ChecksumAlgorithm"/>), or
+        /// null when the part was uploaded without one. Omitted from JSON when null.
+        /// </summary>
+        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+        public string? Checksum { get; set; } = null;
 
         #endregion
 

@@ -18,6 +18,7 @@ import { ChipInput, Field, TagEditor, cleanTags } from './FilterBar.jsx';
 import { DownloadIcon } from './Icons.jsx';
 import { Badge } from './Badges.jsx';
 import KeyLabel from './KeyLabel.jsx';
+import { ObjectAttributesDetail } from './ObjectAttributes.jsx';
 import { emptyKeyGate, formatKeyRef, keyId, objectKeyOf } from '@utils/keys.js';
 import { expiryStatus } from '../i18n/formatters.js';
 import { EXPIRY_CONDITIONS, buildExpiryRequest, toDateTimeLocal } from '@utils/expiry.js';
@@ -244,6 +245,8 @@ export function ObjectDetailBody({ detail, container, onExpiryChanged = null }) 
         </dd>
       </dl>
 
+      <ObjectAttributesDetail detail={detail} />
+
       <h3 className="detail-heading">{t('expiry.section')}</h3>
       <ObjectExpiryEditor
         // Remount per object so the form never carries one object's draft over to another.
@@ -386,6 +389,8 @@ export function EditMetadataModal({ target, container, onClose, onSaved }) {
           }}
         />
       </Field>
+
+      <p className="field-hint">{t('objectAttributes.editNote')}</p>
     </Modal>
   );
 }

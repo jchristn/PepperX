@@ -1,6 +1,8 @@
 namespace PepperX.Core.Responses
 {
     using System;
+    using System.Text.Json.Serialization;
+    using PepperX.Core.Enums;
 
     /// <summary>
     /// A REST-facing summary of a single in-progress multipart upload. Excludes internal identifiers such
@@ -34,6 +36,20 @@ namespace PepperX.Core.Responses
         /// UTC time after which the upload is eligible for reclamation.
         /// </summary>
         public DateTime ExpiresUtc { get; set; } = DateTime.UtcNow;
+
+        /// <summary>
+        /// The flexible checksum algorithm the upload was started with (S3 <c>x-amz-checksum-algorithm</c>), or null when
+        /// it has none. Omitted from JSON when null.
+        /// </summary>
+        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+        public ChecksumAlgorithmEnum? ChecksumAlgorithm { get; set; } = null;
+
+        /// <summary>
+        /// The checksum type the upload was started with (<c>FullObject</c> or <c>Composite</c>), or null when it has no
+        /// checksum. Omitted from JSON when null.
+        /// </summary>
+        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+        public ChecksumTypeEnum? ChecksumType { get; set; } = null;
 
         #endregion
 

@@ -28,6 +28,8 @@ const ROUTES = [
   ['capacity', '/node/capacity'],
   ['observability', '/analytics/protocols#observability'],
   ['backups', '/data/backups'],
+  ['uploads-selected', '/data/uploads?container=telemetry'],
+  ['clients', '/node/clients'],
   ['settings', '/node/settings'],
   ...ANALYTICS_TABS.map((tab) => [`analytics-${tab}`, `/analytics/${tab}?range=day`]),
 ];

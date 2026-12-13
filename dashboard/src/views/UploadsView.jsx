@@ -23,6 +23,8 @@ import PageHeader, { Card, Metric } from '@components/PageHeader.jsx';
 import EmptyState, { ErrorBanner } from '@components/EmptyState.jsx';
 import { Field } from '@components/FilterBar.jsx';
 import { ContainerIcon, RefreshIcon } from '@components/Icons.jsx';
+import { UploadChecksum } from '@components/ObjectAttributes.jsx';
+import { CHECKSUM_ALGORITHM_NAMES } from '@utils/objectAttributes.js';
 
 export default function UploadsView() {
   const { t } = useTranslation();
@@ -108,6 +110,11 @@ export default function UploadsView() {
       key: 'uploadId',
       label: t('multipart.uploadId'),
       render: (item) => <CopyableId value={item.UploadId} />,
+    },
+    {
+      key: 'checksum',
+      label: t('multipart.checksum'),
+      render: (item) => <UploadChecksum upload={item} />,
     },
     {
       key: 'initiatedUtc',
@@ -265,6 +272,7 @@ function MultipartPartsModal({ upload, container, onClose }) {
   const [deleteTarget, setDeleteTarget] = useState(null);
 
   const uploadId = upload?.UploadId;
+  const uploadAlgorithm = CHECKSUM_ALGORITHM_NAMES[upload?.ChecksumAlgorithm] ?? null;
 
   const load = useCallback(async () => {
     if (!client || !container || !uploadId) return;
@@ -336,6 +344,16 @@ function MultipartPartsModal({ upload, container, onClose }) {
       label: t('multipart.partSha256'),
       render: (item) => <CopyableId value={item.Sha256} truncate={12} />,
     },
+    // S23.3: the part's flexible checksum, in the upload's algorithm, when the upload has one.
+    ...(uploadAlgorithm
+      ? [
+          {
+            key: 'Checksum',
+            label: t('multipart.partChecksum', { algorithm: uploadAlgorithm }),
+            render: (item) => <CopyableId value={item.Checksum} truncate={12} />,
+          },
+        ]
+      : []),
     {
       key: 'CreatedUtc',
       label: t('multipart.partCreated'),
@@ -375,6 +393,10 @@ function MultipartPartsModal({ upload, container, onClose }) {
               <dt>{t('multipart.uploadId')}</dt>
               <dd>
                 <CopyableId value={upload.UploadId} />
+              </dd>
+              <dt>{t('multipart.checksum')}</dt>
+              <dd>
+                <UploadChecksum upload={upload} />
               </dd>
               <dt>{t('multipart.initiated')}</dt>
               <dd title={formatters.dateTime(upload.InitiatedUtc)}>{formatters.relative(upload.InitiatedUtc)}</dd>

@@ -33,7 +33,11 @@ export const MOCK_OPERATIONS = {
     'POST /v1.0/containers/{container}/enumerate',
     'GET /v1.0/admin/stats',
   ],
-  S3: ['ObjectRead', 'ObjectWrite', 'UploadPart', 'CompleteMultipartUpload', 'ListObjectsV2', 'ListObjectVersions', 'GetBucketVersioning'],
+  // The operations S3_IMPROVEMENTS_PLAN.md added (S16, S20, S25.1) follow the older ones with the smallest weight.
+  S3: [
+    'ObjectRead', 'ObjectWrite', 'UploadPart', 'CompleteMultipartUpload', 'ListObjectsV2', 'ListObjectVersions', 'GetBucketVersioning',
+    'PostObject', 'GetObjectAcl', 'GetBucketAcl', 'PutObjectAcl', 'GetBucketOwnershipControls',
+  ],
   Resp: ['GET', 'SET', 'HGET', 'HSET', 'LPUSH', 'XADD', 'ZADD', 'EXPIRE', 'CONFIG|GET'],
   Websocket: ['ReadObject', 'WriteObject', 'Subscribe'],
   McpHttp: ['pepperx_read_object', 'pepperx_write_object'],
@@ -72,8 +76,17 @@ const NOT_FOUND_SHARE = 0.63;
 /** Error kinds (`groupBy=errorKind`): RESP error prefixes and S3 error codes, with their share. */
 const ERROR_KINDS = {
   Resp: [['WRONGTYPE', 0.52], ['ERR', 0.31], ['NOSCRIPT', 0.09], ['OOM', 0.05], ['BUSYGROUP', 0.03]],
-  S3: [['NoSuchKey', 0.52], ['AccessDenied', 0.15], ['NoSuchUpload', 0.1], ['NoSuchVersion', 0.08], ['InvalidRange', 0.06], ['SlowDown', 0.04], ['MethodNotAllowed', 0.03], ['IllegalVersioningConfigurationException', 0.02]],
+  // With the S3 plan's codes (S23.6): conditional, integrity, metadata, compatibility, and signature failures.
+  S3: [
+    ['NoSuchKey', 0.4], ['AccessDenied', 0.11], ['PreconditionFailed', 0.08], ['NoSuchUpload', 0.07], ['NoSuchVersion', 0.05],
+    ['InvalidRange', 0.04], ['BadDigest', 0.04], ['SignatureDoesNotMatch', 0.04], ['ConditionalRequestConflict', 0.03],
+    ['InvalidDigest', 0.02], ['MetadataTooLarge', 0.02], ['AccessControlListNotSupported', 0.02], ['InvalidStorageClass', 0.02],
+    ['SlowDown', 0.02], ['MethodNotAllowed', 0.02], ['IllegalVersioningConfigurationException', 0.02],
+  ],
 };
+
+/** Status codes (`groupBy=statusCode`) with their share of requests; `304` is a conditional read that held. */
+const STATUS_CODES = [['200', 0.8], ['201', 0.06], ['204', 0.04], ['304', 0.02], ['404', 0.045], ['409', 0.012], ['400', 0.01], ['412', 0.004], ['500', 0.002], ['503', 0.001]];
 
 /** A stable pseudo-random number in [0, 1) for a string seed. */
 export function noise(seed) {
@@ -441,7 +454,7 @@ function breakdownResponse(params, mode, scenario, now) {
   if (params.groupBy === 'statusCode' || params.groupBy === 'client') {
     const values = params.groupBy === 'client'
       ? [['redis-py', 0.41], ['go-redis', 0.27], ['Jedis', 0.12], ['curl', 0.08], ['PepperX.Sdk', 0.07], ['unknown', 0.05]]
-      : [['200', 0.82], ['201', 0.06], ['204', 0.04], ['404', 0.045], ['409', 0.012], ['400', 0.01], ['412', 0.004], ['500', 0.002], ['503', 0.001]];
+      : STATUS_CODES;
     const groups = accumulate({ ...params, groupBy: 'none' }, mode, window, scenario, now);
     const total = [...(groups.get('')?.values() ?? [])].reduce((sum, entry) => sum + entry.count, 0);
     return {

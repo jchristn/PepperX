@@ -533,7 +533,9 @@ List an upload's staged parts, paginated ascending by part number.
 }
 ```
 
-Each part carries both its `Md5` (also surfaced as `ETag`) and its `Sha256`.
+Each part carries both its `Md5` (also surfaced as `ETag`) and its `Sha256`. A part uploaded over S3 to an upload
+started with `x-amz-checksum-algorithm` also carries `Checksum`, its flexible checksum (base64, in the upload's
+`ChecksumAlgorithm`); it is omitted when the part has none.
 
 #### `GET /v1.0/containers/{container}/multipart-uploads/{uploadId}/parts/{partNumber}`
 
@@ -571,6 +573,10 @@ List the container's in-progress uploads, paginated.
   "NextUploadIdMarker": null
 }
 ```
+
+An upload started over S3 with `x-amz-checksum-algorithm` also carries `ChecksumAlgorithm` (`Crc32`, `Crc32c`,
+`Crc64Nvme`, `Sha1`, `Sha256`) and `ChecksumType` (`FullObject` or `Composite`); both are omitted for an upload
+without one.
 
 `200` with the page; `404` if the container does not exist.
 
@@ -1751,6 +1757,16 @@ database location, node identity, mode, request-history retention, and the 0.2.0
     "StreamNodeMaxEntries": 100,
     "StreamNodeMaxBytes": 4096
   },
+  "S3": {
+    "Region": "us-west-1",
+    "AllowAnonymous": true,
+    "BaseDomains": [],
+    "CorsOrigins": [],
+    "DefaultChecksumAlgorithm": "Crc64Nvme",
+    "VerifyChunkSignatures": true,
+    "AttestEncryptionAtRest": false,
+    "MaxUserMetadataBytes": 2048
+  },
   "RequestHistoryMemoryMaxEntries": 10000,
   "AppliedLive": [],
   "RestartRequired": [],
@@ -1762,6 +1778,10 @@ database location, node identity, mode, request-history retention, and the 0.2.0
 Object writes check it in both modes; in Durable mode every command that creates or renames a key
 checks it too, and a longer key fails with `ERR key exceeds Storage.MaxKeyBytes (1024 bytes) in
 Durable mode`. It is set in the settings file and applies after a restart.
+
+`S3` carries the S3 settings the dashboard shows and its Connect snippets read: `S3.Region`, `S3.AllowAnonymous`,
+`S3.BaseDomains` (normalized), `S3.CorsOrigins`, `S3.DefaultChecksumAlgorithm`, `S3.VerifyChunkSignatures`,
+`S3.AttestEncryptionAtRest`, and the user metadata limit `Storage.MaxUserMetadataBytes`.
 
 The example omits the fields that predate 0.2.0. The database password and the S3 static keys are
 deliberately absent. This endpoint is unauthenticated like everything else, and serving credentials
@@ -1807,6 +1827,11 @@ curl -X PUT http://127.0.0.1:8000/v1.0/admin/settings \
 | `RespPubSubOutputBufferBytes` | `Resp.PubSubOutputBufferBytes` | 1 MiB to 1 GiB | Restart |
 | `RespStreamNodeMaxEntries` | `Resp.StreamNodeMaxEntries` | 0 to 1,000,000 (0: no entry limit per node) | Live |
 | `RespStreamNodeMaxBytes` | `Resp.StreamNodeMaxBytes` | 0 or more (0: no byte limit per node); `stream-node-max-bytes` | Live |
+| `S3BaseDomains` | `S3.BaseDomains` | List of domain names (no scheme, port, path, or IP address), replacing the current list; `[]` turns virtual-hosted-style addressing off | Restart |
+| `S3DefaultChecksumAlgorithm` | `S3.DefaultChecksumAlgorithm` | `Crc64Nvme` or `None` | Live |
+| `S3VerifyChunkSignatures` | `S3.VerifyChunkSignatures` | bool | Live |
+| `S3AttestEncryptionAtRest` | `S3.AttestEncryptionAtRest` | bool; set it only when the volume is encrypted | Live |
+| `MaxUserMetadataBytes` | `Storage.MaxUserMetadataBytes` | 0 to 8,192 | Live |
 
 A value out of range is refused with `400` naming the field, for example
 `MemoryEvictionSampleSize: 99 is out of range; use 1 to 64.` An invalid keyspace-event flag gets the

@@ -297,7 +297,10 @@
     "abortSelected": "Abort selected",
     "bulkAbortConfirm": "Abort the selected uploads ({{count}})? Any parts already uploaded are discarded.",
     "bulkAborted": "Uploads aborted: {{count}}.",
-    "bulkPartsConfirm": "Delete the selected parts ({{count}})? Completing the upload will fail until they are re-uploaded."
+    "bulkPartsConfirm": "Delete the selected parts ({{count}})? Completing the upload will fail until they are re-uploaded.",
+    "checksum": "Checksum",
+    "noChecksum": "Started without a checksum algorithm",
+    "partChecksum": "Checksum ({{algorithm}})"
   },
   "objects": {
     "title": "Objects in {{container}}",
@@ -710,6 +713,39 @@
       "max": "Must be at most {{max}}.",
       "policy": "Choose an eviction policy from the list.",
       "flags": "Use only the listed flag characters."
+    },
+    "s3Section": "S3",
+    "s3SectionHint": "Addressing, integrity, and metadata settings of the S3 listener.",
+    "s3Saved": "S3 settings saved",
+    "s3Region": "Region",
+    "s3Anonymous": "Authentication",
+    "s3AnonymousOn": "Unsigned requests accepted",
+    "s3AnonymousOff": "Signatures required",
+    "s3CorsOrigins": "CORS origins",
+    "s3VirtualHostExample": "Clients reach a bucket as {{host}}; DNS for the wildcard must point at this node.",
+    "s3ChunkAnonymous": "This node accepts unsigned requests, so chunk signatures are not checked until S3.AllowAnonymous is false.",
+    "s3AttestWarning": "Turn this on only if the volume under PepperX is encrypted: clients will be told their data is encrypted at rest.",
+    "s3Field": {
+      "BaseDomains": "Base domains",
+      "DefaultChecksumAlgorithm": "Default checksum",
+      "VerifyChunkSignatures": "Verify chunk signatures",
+      "AttestEncryptionAtRest": "Attest encryption at rest",
+      "MaxUserMetadataBytes": "User metadata limit (bytes)"
+    },
+    "s3Hint": {
+      "BaseDomains": "One per line. A request to <bucket>.<base domain> addresses that bucket (virtual-hosted style); path-style keeps working.",
+      "DefaultChecksumAlgorithm": "The checksum stored for an upload that sends none, as Amazon S3 does.",
+      "VerifyChunkSignatures": "Check each chunk and trailer signature of a signed streaming upload.",
+      "AttestEncryptionAtRest": "Accept x-amz-server-side-encryption: AES256 and report it on every object.",
+      "MaxUserMetadataBytes": "The most bytes of user metadata names and values one object may carry, 0 to 8192. Amazon S3 allows 2048."
+    },
+    "s3Checksum": {
+      "Crc64Nvme": "CRC64NVME",
+      "None": "None"
+    },
+    "s3Errors": {
+      "domain": "\"{{domain}}\" is not a domain name (for example s3.example.com, with no scheme, port, or path).",
+      "checksum": "Choose CRC64NVME or None."
     }
   },
   "setup": {
@@ -1113,6 +1149,30 @@
       "pubsub": "Pub/Sub",
       "command": "Command",
       "transaction": "Transaction"
+    },
+    "s3Snippets": "S3 client snippets",
+    "s3Endpoint": "Endpoint",
+    "s3Addressing": "Addressing",
+    "s3VirtualHosted": "Virtual-hosted style, for example {{host}}",
+    "s3PathStyle": "Path style (set S3.BaseDomains for virtual-hosted style)",
+    "s3Region": "Region",
+    "s3Checksum": "Checksums",
+    "s3ChecksumDefault": "Uploads without a checksum get CRC64NVME; a checksum a client sends is verified and stored",
+    "s3ChecksumNone": "Uploads without a checksum get none; a checksum a client sends is verified and stored",
+    "s3Signing": "Signing",
+    "s3Anonymous": "Unsigned requests accepted; any key pair works",
+    "s3Signed": "Requests must be signed with the node's static credentials",
+    "s3Language": {
+      "awsCli": "AWS CLI",
+      "boto3": "Python (boto3)",
+      "jsV3": "JavaScript v3",
+      "dotnet": "C# (AWSSDK.S3)"
+    },
+    "s3Topic": {
+      "configure": "Configure",
+      "upload": "Upload with metadata and a checksum",
+      "download": "Download with checksum validation",
+      "presign": "Presigned download"
     }
   },
   "restart": {
@@ -1313,7 +1373,8 @@
       "disk": "Disk used and free",
       "allNodes": "All nodes",
       "diskAllHelp": "The sum of used and free over every node. Nodes that share one volume count it once each, so the sum can exceed the real disk.",
-      "diskNodeHelp": "This node’s extent volume. The Node filter in the toolbar and this selector are the same setting."
+      "diskNodeHelp": "This node’s extent volume. The Node filter in the toolbar and this selector are the same setting.",
+      "statusCodesHelp": "304 Not Modified is a conditional read that held and counts as a success; 412 and 409 are client errors."
     },
     "columns": {
       "protocol": "Protocol",
@@ -1553,5 +1614,54 @@
     "backupHint": "Also back up the noncurrent versions and delete markers of versioned containers. Otherwise only current objects are backed up.",
     "capacityLine": "Noncurrent versions: {{versions}} ({{bytes}}) · delete markers: {{markers}}",
     "capacityNote": "Plus {{bytes}} in noncurrent versions"
+  },
+  "objectAttributes": {
+    "section": "S3 attributes",
+    "none": "No user metadata, content headers, or checksum.",
+    "checksum": "Checksum (S3)",
+    "checksumTypeHint": "FULL_OBJECT covers the whole object; COMPOSITE is a checksum of the part checksums, with the part count after the dash.",
+    "noChecksum": "None",
+    "parts": "Parts",
+    "partCount_one": "{{formatted}} part (multipart upload)",
+    "partCount_other": "{{formatted}} parts (multipart upload)",
+    "singlePart": "Single part",
+    "userMetadata": "User metadata",
+    "s3Name": "S3 header",
+    "restName": "REST header",
+    "value": "Value",
+    "encodedHint": "Stored RFC 2047 encoded, as S3 clients send a value that is not US-ASCII",
+    "metadataName": "Name",
+    "metadataValue": "Value",
+    "addMetadata": "Add user metadata",
+    "uploadSection": "S3 attributes (content headers, user metadata)",
+    "uploadHint": "Stored with the object and returned on every read, over S3 and REST. They are set when an object is written; to change them, upload again.",
+    "metadataHint": "{{bytes}} of {{max}} bytes. Names are stored lowercase; S3 clients read them as x-amz-meta-<name>.",
+    "errorCount_one": "{{count}} problem",
+    "errorCount_other": "{{count}} problems",
+    "editNote": "User metadata, content headers, and the checksum are set when the object is written and are kept by this update. To change them, upload the object again.",
+    "hints": {
+      "contentDisposition": "How a browser saves the download, for example attachment; filename=\"report.pdf\".",
+      "cacheControl": "Caching directives returned on reads, for example max-age=3600.",
+      "contentEncoding": "The encoding the stored bytes already have, for example gzip. The bytes are stored as sent.",
+      "contentLanguage": "The language of the content, for example en-US.",
+      "expiresHeader": "The HTTP Expires header returned on reads. This is not the object's expiry."
+    },
+    "placeholders": {
+      "contentDisposition": "attachment; filename=\"report.pdf\"",
+      "cacheControl": "max-age=3600",
+      "contentEncoding": "gzip",
+      "contentLanguage": "en-US",
+      "expiresHeader": "Wed, 21 Oct 2026 07:28:00 GMT"
+    },
+    "errors": {
+      "nameEmpty": "Enter a name for this value.",
+      "nameInvalid": "\"{{name}}\" has a character not allowed in a header name.",
+      "nameReserved": "Names beginning \"{{prefix}}\" are reserved for PepperX.",
+      "nameDuplicate": "\"{{name}}\" is already used (names are not case sensitive).",
+      "control": "Control characters are not allowed.",
+      "tooLarge": "User metadata is {{bytes}} bytes; this node allows {{max}}.",
+      "ascii": "Use US-ASCII only. For a file name with other characters, use filename*=UTF-8''<percent-encoded name>.",
+      "headerTooLong": "At most {{max}} bytes."
+    }
   }
 }

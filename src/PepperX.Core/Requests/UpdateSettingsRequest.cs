@@ -255,6 +255,32 @@ namespace PepperX.Core.Requests
         public bool? AnalyticsCaptureClients { get; set; } = null;
 
         /// <summary>
+        /// <c>S3.BaseDomains</c> (S17): the whole list, replacing the current one; an empty list turns
+        /// virtual-hosted-style addressing off. Applies at the next start.
+        /// </summary>
+        public List<string>? S3BaseDomains { get; set; } = null;
+
+        /// <summary>
+        /// <c>S3.DefaultChecksumAlgorithm</c> (S10, D6): <c>Crc64Nvme</c> or <c>None</c>. Live.
+        /// </summary>
+        public string? S3DefaultChecksumAlgorithm { get; set; } = null;
+
+        /// <summary>
+        /// <c>S3.VerifyChunkSignatures</c> (S19). Live.
+        /// </summary>
+        public bool? S3VerifyChunkSignatures { get; set; } = null;
+
+        /// <summary>
+        /// <c>S3.AttestEncryptionAtRest</c> (S15, Q3). Live.
+        /// </summary>
+        public bool? S3AttestEncryptionAtRest { get; set; } = null;
+
+        /// <summary>
+        /// <c>Storage.MaxUserMetadataBytes</c> (S06.5), 0 to 8192. Live.
+        /// </summary>
+        public int? MaxUserMetadataBytes { get; set; } = null;
+
+        /// <summary>
         /// Whether the request changes any analytics setting.
         /// </summary>
         /// <returns>True when an Analytics field is supplied.</returns>
@@ -355,6 +381,33 @@ namespace PepperX.Core.Requests
             if (AnalyticsKeySampleRate.HasValue) settings.Analytics.KeySampleRate = AnalyticsKeySampleRate.Value;
             if (AnalyticsTopKeysPerContainer.HasValue) settings.Analytics.TopKeysPerContainer = AnalyticsTopKeysPerContainer.Value;
             if (AnalyticsCaptureClients.HasValue) settings.Analytics.CaptureClients = AnalyticsCaptureClients.Value;
+
+            if (S3BaseDomains != null) settings.S3.BaseDomains = S3.S3VirtualHost.NormalizeAll(S3BaseDomains);
+            if (S3DefaultChecksumAlgorithm != null) settings.S3.DefaultChecksumAlgorithm = ParseDefaultChecksumAlgorithm(S3DefaultChecksumAlgorithm);
+            if (S3VerifyChunkSignatures.HasValue) settings.S3.VerifyChunkSignatures = S3VerifyChunkSignatures.Value;
+            if (S3AttestEncryptionAtRest.HasValue) settings.S3.AttestEncryptionAtRest = S3AttestEncryptionAtRest.Value;
+            if (MaxUserMetadataBytes.HasValue) settings.Storage.MaxUserMetadataBytes = MaxUserMetadataBytes.Value;
+        }
+
+        /// <summary>
+        /// Parse an <see cref="S3DefaultChecksumAlgorithm"/> value: <c>Crc64Nvme</c> (or the S3 name <c>CRC64NVME</c>)
+        /// or <c>None</c>, without regard to case.
+        /// </summary>
+        /// <param name="value">Value.</param>
+        /// <param name="algorithm">The algorithm when the result is true.</param>
+        /// <returns>True when the value is one of the two.</returns>
+        public static bool TryParseDefaultChecksumAlgorithm(string? value, out S3.S3ChecksumAlgorithmEnum algorithm)
+        {
+            algorithm = S3.S3ChecksumAlgorithmEnum.None;
+            if (String.IsNullOrWhiteSpace(value)) return false;
+            string trimmed = value.Trim();
+            if (String.Equals(trimmed, "None", StringComparison.OrdinalIgnoreCase)) return true;
+            if (String.Equals(trimmed, "Crc64Nvme", StringComparison.OrdinalIgnoreCase))
+            {
+                algorithm = S3.S3ChecksumAlgorithmEnum.Crc64Nvme;
+                return true;
+            }
+            return false;
         }
 
         /// <summary>
@@ -369,6 +422,18 @@ namespace PepperX.Core.Requests
                 || MemoryActiveExpiryIntervalMs.HasValue
                 || MemoryActiveExpirySampleSize.HasValue
                 || MemoryMaxObjectBytes.HasValue;
+        }
+
+        #endregion
+
+        #region Private-Methods
+
+        private static S3.S3ChecksumAlgorithmEnum ParseDefaultChecksumAlgorithm(string value)
+        {
+            S3.S3ChecksumAlgorithmEnum algorithm;
+            if (!TryParseDefaultChecksumAlgorithm(value, out algorithm))
+                throw new ArgumentOutOfRangeException(nameof(S3DefaultChecksumAlgorithm), "S3DefaultChecksumAlgorithm must be Crc64Nvme or None.");
+            return algorithm;
         }
 
         #endregion

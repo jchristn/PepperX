@@ -152,6 +152,21 @@ namespace PepperX.Core.Responses
         }
 
         /// <summary>
+        /// The S3 settings and the user metadata limit (S3_IMPROVEMENTS_PLAN.md S23.4). No credentials.
+        /// </summary>
+        public S3SettingsView S3
+        {
+            get
+            {
+                return _S3;
+            }
+            set
+            {
+                _S3 = value ?? new S3SettingsView();
+            }
+        }
+
+        /// <summary>
         /// The RESP data-type settings (section 4): keyspace notifications, transactions, pub/sub, and streams.
         /// </summary>
         public RespDataTypeSettingsView RespDataTypes
@@ -242,6 +257,7 @@ namespace PepperX.Core.Responses
         private MemoryStorageSettings _Memory = new MemoryStorageSettings();
         private StructuredValueSettingsView _StructuredValues = new StructuredValueSettingsView();
         private RespDataTypeSettingsView _RespDataTypes = new RespDataTypeSettingsView();
+        private S3SettingsView _S3 = new S3SettingsView();
         private AnalyticsSettingsView _Analytics = new AnalyticsSettingsView();
 
         #endregion
@@ -289,6 +305,7 @@ namespace PepperX.Core.Responses
                 Memory = settings.Storage.Memory.Clone(),
                 StructuredValues = StructuredValueSettingsView.FromSettings(settings.Storage),
                 RespDataTypes = RespDataTypeSettingsView.FromSettings(settings.Resp),
+                S3 = S3SettingsView.FromSettings(settings),
                 RequestHistoryMemoryMaxEntries = settings.RequestHistory.MemoryMaxEntries,
                 Analytics = AnalyticsSettingsView.FromSettings(settings.Analytics)
             };

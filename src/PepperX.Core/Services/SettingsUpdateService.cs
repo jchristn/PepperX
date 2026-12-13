@@ -215,6 +215,14 @@ namespace PepperX.Core.Services
                 }
             }
 
+            if (u.MaxUserMetadataBytes.HasValue) Range("MaxUserMetadataBytes", u.MaxUserMetadataBytes.Value, 0, 8192);
+            PepperX.Core.S3.S3ChecksumAlgorithmEnum algorithm;
+            if (u.S3DefaultChecksumAlgorithm != null && !UpdateSettingsRequest.TryParseDefaultChecksumAlgorithm(u.S3DefaultChecksumAlgorithm, out algorithm))
+                Fail("S3DefaultChecksumAlgorithm", "'" + u.S3DefaultChecksumAlgorithm + "' is not valid; use Crc64Nvme or None");
+            string? domainError;
+            if (u.S3BaseDomains != null && !PepperX.Core.S3.S3VirtualHost.Validate("S3BaseDomains", u.S3BaseDomains, out domainError))
+                throw new PepperXException(ApiErrorEnum.BadRequest, 400, domainError ?? "S3BaseDomains: an entry is not a domain name.");
+
             KeyspaceEventClassEnum flags;
             if (u.RespNotifyKeyspaceEvents != null && !KeyspaceEventFlags.TryParse(u.RespNotifyKeyspaceEvents, out flags))
                 Fail("RespNotifyKeyspaceEvents", KeyspaceEventFlags.InvalidCharacterMessage);
@@ -286,6 +294,14 @@ namespace PepperX.Core.Services
             Add(u.AnalyticsKeySampleRate.HasValue, "Analytics.KeySampleRate", true, live, restart);
             Add(u.AnalyticsTopKeysPerContainer.HasValue, "Analytics.TopKeysPerContainer", true, live, restart);
             Add(u.AnalyticsCaptureClients.HasValue, "Analytics.CaptureClients", true, live, restart);
+
+            // S23.4: the S3 handler and the write path read these from the shared settings on every request; base
+            // domains are read once, when the S3 listener is wired.
+            Add(u.S3BaseDomains != null, "S3.BaseDomains", false, live, restart);
+            Add(u.S3DefaultChecksumAlgorithm != null, "S3.DefaultChecksumAlgorithm", true, live, restart);
+            Add(u.S3VerifyChunkSignatures.HasValue, "S3.VerifyChunkSignatures", true, live, restart);
+            Add(u.S3AttestEncryptionAtRest.HasValue, "S3.AttestEncryptionAtRest", true, live, restart);
+            Add(u.MaxUserMetadataBytes.HasValue, "Storage.MaxUserMetadataBytes", true, live, restart);
         }
 
         private static void Add(bool present, string name, bool isLive, List<string> live, List<string> restart)

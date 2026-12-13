@@ -17,6 +17,7 @@ import AutoRefresh from '@components/AutoRefresh.jsx';
 import RestartModal from '@components/RestartModal.jsx';
 import StorageSettings from '@components/StorageSettings.jsx';
 import AnalyticsSettings from '@components/AnalyticsSettings.jsx';
+import S3Settings from '@components/S3Settings.jsx';
 import DataTable from '@components/DataTable.jsx';
 import PageHeader, { Card } from '@components/PageHeader.jsx';
 import CopyButton, { CopyableId } from '@components/CopyButton.jsx';
@@ -193,6 +194,13 @@ export default function SettingsView() {
       </Card>
 
       <StorageSettings
+        settings={settings}
+        onSaved={(updated) => {
+          if (updated) setSettings(updated);
+        }}
+      />
+
+      <S3Settings
         settings={settings}
         onSaved={(updated) => {
           if (updated) setSettings(updated);

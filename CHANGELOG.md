@@ -174,6 +174,22 @@ All notable changes to PepperX are documented here. The format follows
   `false`, Warden refuses browser form uploads with `403 AccessDenied` and an audit record, before anything is
   forwarded. See `docs/WARDEN.md`.
 
+- Node dashboard: the S3 fields of an object. The object details show its checksum (algorithm, value, and
+  `FULL_OBJECT` or `COMPOSITE`), part count, content headers, and user metadata under the `x-amz-meta-` names S3
+  clients see (an RFC 2047 value is shown decoded). The upload dialog sets `Content-Disposition`, `Cache-Control`,
+  `Content-Encoding`, `Content-Language`, `Expires`, and user metadata rows, checked as the node checks them
+  (header-name characters, the reserved `pepperx-` prefix, duplicates, `Storage.MaxUserMetadataBytes`). The Uploads
+  view shows each upload's checksum algorithm and type and each part's checksum. Settings has an S3 card for
+  `S3.BaseDomains`, `S3.DefaultChecksumAlgorithm`, `S3.VerifyChunkSignatures`, `S3.AttestEncryptionAtRest`, and
+  `Storage.MaxUserMetadataBytes`. The Connect page has S3 snippets (AWS CLI, boto3, JavaScript v3, AWSSDK.S3) that use
+  virtual-hosted addressing when base domains are set and cover checksums and presigned downloads. Analytics shows
+  `304` as a success.
+- REST: `GET /v1.0/settings` returns an `S3` block (region, anonymous access, base domains, CORS origins, default
+  checksum, chunk signature verification, encryption attestation, user metadata limit), and `PUT /v1.0/settings`
+  accepts `S3BaseDomains` (restart), `S3DefaultChecksumAlgorithm`, `S3VerifyChunkSignatures`,
+  `S3AttestEncryptionAtRest`, and `MaxUserMetadataBytes` (live). The multipart upload listing returns each upload's
+  `ChecksumAlgorithm` and `ChecksumType`, and the part listing each part's `Checksum`.
+
 ### Changed
 
 - Warden: an S3 CORS preflight is now decided by the same rules as a node's `S3.CorsOrigins`. An allowed preflight is
