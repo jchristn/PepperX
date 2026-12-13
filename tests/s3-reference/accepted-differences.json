@@ -1,6 +1,20 @@
 {
   "_comment": "Known differences between PepperX and the Amazon S3 answers in aws-observed.json, each owned by a plan item that is not done or kept on purpose (S3_IMPROVEMENTS_PLAN.md, S01.4 table). The item that fixes one removes its entry; a probe listed here that starts to match is reported MATCH. Only the listed fields may differ.",
   "differences": {
+    "LC-2": {
+      "item": "L4 (S3Server)",
+      "fields": [
+        "Message"
+      ],
+      "reason": "S3Server 8.3.3 answers a lifecycle rule with both Filter and Prefix itself, before any callback, with MalformedXML and its default message, which ends in a period; Amazon S3's has none. The status and code match; no hook lets the node change S3Server's message (an S3Server defect)"
+    },
+    "LC-3": {
+      "item": "L4 (S3Server)",
+      "fields": [
+        "Message"
+      ],
+      "reason": "S3Server 8.3.3 answers a lifecycle rule with neither Filter nor Prefix itself, before any callback, with MalformedXML and its default message, which ends in a period; Amazon S3's has none. The status and code match; no hook lets the node change S3Server's message (an S3Server defect)"
+    },
     "POST-6": {
       "item": "S20 (kept)",
       "fields": [

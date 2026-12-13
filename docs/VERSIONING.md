@@ -82,7 +82,8 @@ Unversioned ──enable──> Enabled <──enable / suspend──> Suspended
 
 Once a container has been enabled it can be suspended and enabled again, but it can never go back to
 `Unversioned`. A request for that is refused (`400 InvalidVersioningTransition` on REST, WebSockets,
-and MCP; `400 IllegalVersioningConfigurationException` on S3). Setting the state a container already
+and MCP; on S3, `400 MalformedXML` for a `Status` other than `Enabled` or `Suspended` and
+`400 IllegalVersioningConfigurationException` for a configuration without a `Status`, as on Amazon S3). Setting the state a container already
 has changes nothing.
 
 Suspending stops new history without throwing away the old. Versions kept while the container was

@@ -122,19 +122,25 @@ namespace PepperX.Server.Api.S3
                             if (String.Equals(child.Value.Trim(), "Disabled", StringComparison.Ordinal)) break;
                             throw NotImplemented("MfaDelete");
                         default:
-                            throw new S3Exception(new Error(ErrorCode.MalformedXML));
+                            throw MalformedXml();
                     }
                 }
 
                 ContainerVersioningStateEnum state;
                 if (String.Equals(status, "Enabled", StringComparison.Ordinal)) state = ContainerVersioningStateEnum.Enabled;
                 else if (String.Equals(status, "Suspended", StringComparison.Ordinal)) state = ContainerVersioningStateEnum.Suspended;
+                else if (status == null)
+                {
+                    // No Status (probe VER-2): Amazon S3's IllegalVersioningConfigurationException.
+                    Error illegal = new Error(ErrorCode.IllegalVersioningConfigurationException);
+                    illegal.Message = "The Versioning element must be specified";
+                    throw new S3Exception(illegal);
+                }
                 else
                 {
-                    // Amazon S3 has no way back to unversioned: anything but Enabled or Suspended is refused.
-                    Error illegal = new Error(ErrorCode.IllegalVersioningConfigurationException);
-                    illegal.Message = "The versioning configuration specified in the request is invalid: Status must be Enabled or Suspended.";
-                    throw new S3Exception(illegal);
+                    // Any other Status, "Unversioned" included (there is no way back), is not schema-valid: MalformedXML
+                    // (probe VER-1).
+                    throw MalformedXml();
                 }
 
                 await _Containers.SetVersioningAsync(ctx.Request.Bucket, state, ctx.Http.Token).ConfigureAwait(false);
@@ -449,6 +455,17 @@ namespace PepperX.Server.Api.S3
         {
             Error error = new Error(ErrorCode.InvalidRequest);
             error.Message = message;
+            return new S3Exception(error);
+        }
+
+        /// <summary>
+        /// <c>MalformedXML</c> with Amazon S3's message, which has no closing period (probes VER-1, LC-2, LC-3); S3Server's
+        /// default message has one.
+        /// </summary>
+        internal static S3Exception MalformedXml()
+        {
+            Error error = new Error(ErrorCode.MalformedXML);
+            error.Message = "The XML you provided was not well-formed or did not validate against our published schema";
             return new S3Exception(error);
         }
 

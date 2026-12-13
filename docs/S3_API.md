@@ -1159,7 +1159,9 @@ default, use `PUT /v1.0/containers/{bucket}/default-ttl`. See [`REST_API.md`](RE
 A bucket starts unversioned. `PutBucketVersioning` with `Enabled` makes every write a new version with its own
 version ID and every delete without a version ID a delete marker; `Suspended` stops making new versions (a write
 replaces the `null` version) and keeps the ones there are. As in Amazon S3, a bucket never returns to unversioned:
-a configuration without `Enabled` or `Suspended` as its `Status` is `400 IllegalVersioningConfigurationException`.
+a configuration without a `Status` is `400 IllegalVersioningConfigurationException` ("The Versioning element must be
+specified"), and any `Status` other than `Enabled` or `Suspended` (`Unversioned` included) is `400 MalformedXML`, as
+Amazon S3 answers them (probes VER-1, VER-2).
 `MfaDelete` is not implemented: `MfaDelete` `Enabled`, or an `x-amz-mfa` header, is `501 NotImplemented`
 (`Disabled` is accepted, since it is already so). `GetBucketVersioning` returns an empty `VersioningConfiguration`
 for a bucket that was never versioned. The same state is the container's `VersioningState` over REST.
@@ -1514,7 +1516,8 @@ Errors are returned as S3 XML with the conventional codes, so S3 clients handle 
 | An empty `versionId`, or one that is neither `null` nor a PepperX version ID ("Invalid version id specified") | `InvalidArgument` | 400 |
 | `GetObject`, `HeadObject`, object tagging, or an object ACL with a delete marker's version ID | `MethodNotAllowed` | 405 |
 | `CopyObject` or `UploadPartCopy` from a delete marker's version ID | `InvalidRequest` | 400 |
-| `PutBucketVersioning` back to unversioned, or without `Enabled` or `Suspended` | `IllegalVersioningConfigurationException` | 400 |
+| `PutBucketVersioning` without a `Status` | `IllegalVersioningConfigurationException` | 400 |
+| `PutBucketVersioning` with a `Status` other than `Enabled` or `Suspended` (`Unversioned` included) | `MalformedXML` | 400 |
 | `PutBucketVersioning` with `MfaDelete` `Enabled` or `x-amz-mfa` | `NotImplemented` | 501 |
 | `ListObjectVersions` with `version-id-marker` but no `key-marker` | `InvalidArgument` | 400 |
 | `GetBucketLifecycleConfiguration` with none set | `NoSuchLifecycleConfiguration` | 404 |

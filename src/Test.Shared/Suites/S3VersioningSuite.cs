@@ -81,8 +81,8 @@ namespace Test.Shared.Suites
                     await s3.PutBucketVersioningAsync(new PutBucketVersioningRequest { BucketName = bucket, VersioningConfig = new S3BucketVersioningConfig { Status = VersionStatus.Suspended } }, ct);
                     Check.Equal(VersionStatus.Suspended, (await s3.GetBucketVersioningAsync(new GetBucketVersioningRequest { BucketName = bucket }, ct)).VersioningConfig.Status, "Suspended");
 
-                    await ExpectRawAsync(http, HttpMethod.Put, url + "/" + bucket + "?versioning", "<VersioningConfiguration " + Ns + "><Status>Unversioned</Status></VersioningConfiguration>", 400, "IllegalVersioningConfigurationException", "back to unversioned", ct);
-                    await ExpectRawAsync(http, HttpMethod.Put, url + "/" + bucket + "?versioning", "<VersioningConfiguration " + Ns + "></VersioningConfiguration>", 400, "IllegalVersioningConfigurationException", "no Status", ct);
+                    await ExpectRawAsync(http, HttpMethod.Put, url + "/" + bucket + "?versioning", "<VersioningConfiguration " + Ns + "><Status>Unversioned</Status></VersioningConfiguration>", 400, "MalformedXML", "back to unversioned (an unknown Status is MalformedXML on Amazon S3, probe VER-1)", ct);
+                    await ExpectRawAsync(http, HttpMethod.Put, url + "/" + bucket + "?versioning", "<VersioningConfiguration " + Ns + "></VersioningConfiguration>", 400, "IllegalVersioningConfigurationException", "no Status (probe VER-2)", ct);
                     await ExpectRawAsync(http, HttpMethod.Put, url + "/" + bucket + "?versioning", "<VersioningConfiguration " + Ns + "><Status>Enabled</Status><MfaDelete>Enabled</MfaDelete></VersioningConfiguration>", 501, "NotImplemented", "MfaDelete", ct);
                     await ExpectRawAsync(http, HttpMethod.Put, url + "/" + bucket + "?versioning", "<VersioningConfiguration", 400, "MalformedXML", "malformed", ct);
                     Check.Equal("Suspended", await RestVersioningStateAsync(bucket, ct), "refused configurations change nothing");

@@ -495,6 +495,13 @@ All notable changes to PepperX are documented here. The format follows
   object sent with `UNSIGNED-PAYLOAD`, a streaming signature, or as a multipart upload is stored (a 3 GiB single
   `PutObject` to a Memory node was checked). Any exception S3Server answers with `500` is now logged, and every `5xx`
   other than `503` gets a log line with its request ID.
+- S3: `PutBucketVersioning` with a `Status` other than `Enabled` or `Suspended` (`Unversioned` included) now answers
+  `400 MalformedXML`, and one without a `Status` `400 IllegalVersioningConfigurationException` "The Versioning element
+  must be specified", as Amazon S3 answers them (confirmed live, probes VER-1 and VER-2); both were
+  `IllegalVersioningConfigurationException` with PepperX's own message. The ACL, ownership, and lifecycle answers
+  adopted with S3Server 8.3.3 (`MissingSecurityHeader`, canned ACL with grant headers `InvalidRequest`, the `xsi:type`
+  grantee, lifecycle `Filter`/`Prefix` and repeated-ID checks, `x-amz-transition-default-minimum-object-size`) were
+  confirmed against Amazon S3 and recorded in `tests/s3-reference/aws-observed.json` (15 new probes).
 
 ## [0.3.0] - 2026-12-11
 

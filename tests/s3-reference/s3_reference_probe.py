@@ -781,6 +781,154 @@ def _(p, n):
                    extra_headers=("x-amz-delete-marker",))
 
 
+def _owner_id(p, bucket):
+    """The bucket owner's canonical ID (aliased to <owner-id> in what the probe records)."""
+    r = must(p.t.request("GET", bucket, query=[("acl", "")]), 200, "GetBucketAcl")
+    owner = ET.fromstring(r.body).findtext("{*}Owner/{*}ID")
+    p.alias(owner, "<owner-id>")
+    return owner
+
+
+def _grantee_tag(p, resp):
+    """The opening tag of the first Grantee element, as sent (namespace declarations and the type attribute)."""
+    m = re.search(rb"<Grantee\b[^>]*>", resp.body or b"")
+    return m.group(0).decode() if m else None  # no names or IDs in it; norm would rewrite "http://" on a node
+
+
+@probe("ACL-5", "S16", "PutBucketAcl with no x-amz-acl, no grant header, and no body (ACLs disabled)")
+def _(p, n):
+    return summary(p, p.t.request("PUT", n.own, query=[("acl", "")]), error_fields=("Message",))
+
+
+@probe("ACL-6", "S16", "PutObjectAcl with no x-amz-acl, no grant header, and no body (ACLs disabled)")
+def _(p, n):
+    key = n.k("acl6")
+    must(put(p.t, n.own, key, b"x"), 200, "put")
+    return summary(p, p.t.request("PUT", n.own, key, query=[("acl", "")]), error_fields=("Message",))
+
+
+@probe("ACL-7", "S16", "PutBucketAcl with x-amz-acl private and an x-amz-grant-full-control header for the owner "
+                       "(ACLs disabled)")
+def _(p, n):
+    owner = _owner_id(p, n.own)
+    headers = {"x-amz-acl": "private", "x-amz-grant-full-control": 'id="%s"' % owner}
+    return summary(p, p.t.request("PUT", n.own, query=[("acl", "")], headers=headers), error_fields=("Message",))
+
+
+@probe("ACL-8", "S16", "PutObjectAcl with x-amz-acl private and an x-amz-grant-full-control header for the owner "
+                       "(ACLs disabled)")
+def _(p, n):
+    owner = _owner_id(p, n.own)
+    key = n.k("acl8")
+    must(put(p.t, n.own, key, b"x"), 200, "put")
+    headers = {"x-amz-acl": "private", "x-amz-grant-full-control": 'id="%s"' % owner}
+    return summary(p, p.t.request("PUT", n.own, key, query=[("acl", "")], headers=headers), error_fields=("Message",))
+
+
+@probe("ACL-9", "S16", "GetBucketAcl (ACLs disabled): how the owner's grantee is written")
+def _(p, n):
+    _owner_id(p, n.own)
+    r = p.t.request("GET", n.own, query=[("acl", "")])
+    out = summary(p, r)
+    out["grantee_tag"] = _grantee_tag(p, r)
+    out["grants"] = len(ET.fromstring(r.body).findall("{*}AccessControlList/{*}Grant")) if r.status == 200 else None
+    return out
+
+
+@probe("ACL-10", "S16", "GetObjectAcl (ACLs disabled): how the owner's grantee is written")
+def _(p, n):
+    _owner_id(p, n.own)
+    key = n.k("acl10")
+    must(put(p.t, n.own, key, b"x"), 200, "put")
+    r = p.t.request("GET", n.own, key, query=[("acl", "")])
+    out = summary(p, r)
+    out["grantee_tag"] = _grantee_tag(p, r)
+    return out
+
+
+_ABORT_ACTION = "<AbortIncompleteMultipartUpload><DaysAfterInitiation>7</DaysAfterInitiation></AbortIncompleteMultipartUpload>"
+_NONCURRENT_ACTION = "<NoncurrentVersionExpiration><NoncurrentDays>30</NoncurrentDays></NoncurrentVersionExpiration>"
+
+
+def _put_lifecycle(p, bucket, rules):
+    doc = ("<LifecycleConfiguration>%s</LifecycleConfiguration>" % rules).encode()
+    return p.t.request("PUT", bucket, query=[("lifecycle", "")], body=doc, headers={"content-md5": md5_b64(doc)})
+
+
+@probe("LC-1", "S16", "PutBucketLifecycleConfiguration with one whole-bucket AbortIncompleteMultipartUpload rule: "
+                      "status and x-amz-transition-default-minimum-object-size")
+def _(p, n):
+    rule = "<Rule><ID>abort</ID><Filter><Prefix></Prefix></Filter><Status>Enabled</Status>%s</Rule>" % _ABORT_ACTION
+    r = _put_lifecycle(p, n.own, rule)
+    out = summary(p, r, extra_headers=("x-amz-transition-default-minimum-object-size",), error_fields=("Message",))
+    p.t.request("DELETE", n.own, query=[("lifecycle", "")])
+    return out
+
+
+@probe("LC-2", "S16", "PutBucketLifecycleConfiguration with a rule that has both Filter and Prefix")
+def _(p, n):
+    rule = ("<Rule><ID>both</ID><Prefix></Prefix><Filter><Prefix></Prefix></Filter><Status>Enabled</Status>%s</Rule>"
+            % _ABORT_ACTION)
+    return summary(p, _put_lifecycle(p, n.own, rule), error_fields=("Message",))
+
+
+@probe("LC-3", "S16", "PutBucketLifecycleConfiguration with a rule that has neither Filter nor Prefix")
+def _(p, n):
+    rule = "<Rule><ID>neither</ID><Status>Enabled</Status>%s</Rule>" % _ABORT_ACTION
+    return summary(p, _put_lifecycle(p, n.own, rule), error_fields=("Message",))
+
+
+@probe("LC-4", "S16", "PutBucketLifecycleConfiguration with two rules sharing an ID")
+def _(p, n):
+    rules = ("<Rule><ID>dup</ID><Filter><Prefix></Prefix></Filter><Status>Enabled</Status>%s</Rule>"
+             "<Rule><ID>dup</ID><Filter><Prefix></Prefix></Filter><Status>Enabled</Status>%s</Rule>"
+             % (_ABORT_ACTION, _NONCURRENT_ACTION))
+    return summary(p, _put_lifecycle(p, n.own, rules), error_fields=("Message",))
+
+
+@probe("LC-5", "S16", "PutBucketLifecycleConfiguration with two rules sharing an ID, one of them a Transition: which "
+                      "check answers first")
+def _(p, n):
+    rules = ("<Rule><ID>dup</ID><Filter><Prefix></Prefix></Filter><Status>Enabled</Status>%s</Rule>"
+             "<Rule><ID>dup</ID><Filter><Prefix></Prefix></Filter><Status>Enabled</Status>"
+             "<Transition><Days>30</Days><StorageClass>STANDARD_IA</StorageClass></Transition></Rule>" % _ABORT_ACTION)
+    return summary(p, _put_lifecycle(p, n.own, rules), error_fields=("Message",))
+
+
+@probe("VER-1", "S16", "PutBucketVersioning with an unknown Status value")
+def _(p, n):
+    doc = b"<VersioningConfiguration><Status>Bogus</Status></VersioningConfiguration>"
+    r = p.t.request("PUT", n.ver, query=[("versioning", "")], body=doc, headers={"content-md5": md5_b64(doc)})
+    return summary(p, r, error_fields=("Message",))
+
+
+@probe("VER-2", "S16", "PutBucketVersioning with an empty VersioningConfiguration (no Status) on a versioned bucket")
+def _(p, n):
+    doc = b"<VersioningConfiguration></VersioningConfiguration>"
+    r = p.t.request("PUT", n.ver, query=[("versioning", "")], body=doc, headers={"content-md5": md5_b64(doc)})
+    out = summary(p, r, error_fields=("Message",))
+    after = p.t.request("GET", n.ver, query=[("versioning", "")])
+    out["after_status"] = ET.fromstring(after.body).findtext("{*}Status") if after.status == 200 else None
+    return out
+
+
+@probe("LF-1", "S10", "aws-chunked STREAMING-UNSIGNED-PAYLOAD-TRAILER whose trailer line ends in a bare LF, as mc cp "
+                      "--checksum sends it")
+def _(p, n):
+    key = n.k("lf1")
+    data = b"hello world"
+    body = (("%x\r\n" % len(data)).encode() + data + b"\r\n0\r\nx-amz-checksum-crc32:" + crc32_b64(data).encode()
+            + b"\n\r\n\r\n")
+    r = p.t.request("PUT", n.ref, key, body=body, payload_hash="STREAMING-UNSIGNED-PAYLOAD-TRAILER",
+                    headers={"content-encoding": "aws-chunked", "x-amz-decoded-content-length": str(len(data)),
+                             "x-amz-trailer": "x-amz-checksum-crc32"})
+    out = summary(p, r, error_fields=("Message",))
+    head = p.t.request("HEAD", n.ref, key, headers={"x-amz-checksum-mode": "ENABLED"})
+    out["after_head_status"] = head.status
+    out["after_crc32_matches"] = head.header("x-amz-checksum-crc32") == crc32_b64(data) if head.status == 200 else None
+    return out
+
+
 def list_buckets(t, query):
     """ListBuckets with the given query; returns (Response, parsed dict or None)."""
     r = t.request("GET", "", query=query)

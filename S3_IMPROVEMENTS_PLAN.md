@@ -391,8 +391,10 @@ Log:
     the tagging and `DeleteObjects` bodies S3Server already parsed before this change still skip that check.
   - **Kept, with the reason:** `GetBucketAcl` and `GetObjectAcl` stay pre-routing (S3Server 8.3.3 writes a
     `CanonicalUser` grantee as `p4:type="CanonicalUser" xmlns:p4="..."` and a plain `Grantee` with no type; Amazon S3
-    writes `xsi:type`). `PutBucketVersioning` stays pre-routing (S3Server answers an unknown `Status` with
-    `MalformedXML` before the callback; PepperX answers `IllegalVersioningConfigurationException`).
+    writes `xsi:type`). `PutBucketVersioning` stays pre-routing ~~(S3Server answers an unknown `Status` with
+    `MalformedXML` before the callback; PepperX answers `IllegalVersioningConfigurationException`)~~ (wrong reason:
+    probe VER-1, 2026-12-12, shows Amazon S3 answers an unknown `Status` with `MalformedXML` too, so S3Server's code was
+    right; it stays for the missing-`Status` answer and the message, see the loose-ends item 4 entry below).
     `CompleteMultipartUpload` and `ListParts` stay (S11: no CRC64NVME or `ChecksumType` in S3Server's models). PepperX's
     POST policy parser (`S3PostPolicy`, `S3PostForm`) stays: Warden evaluates the same forms and cannot use S3Server
     (the reason is in a comment on `S3ProtocolHandler.PostObject.cs`). `S3.RejectChunkedTransferEncoding` is not
@@ -412,7 +414,8 @@ Log:
     (4) That streaming `EntityTooLarge` has no `ProposedSize` (Amazon S3 sends the file size); no hook can supply it,
     so POST-9 stays an accepted difference, narrowed to `large_ProposedSize`.
     (5) The `AccessControlPolicy` grantee serialization above.
-  - **Answers that change, each to Amazon S3's (per S3Server's sources; to confirm under S01.4):** `PutBucketAcl` or
+  - **Answers that change, each to Amazon S3's (per S3Server's sources; ~~to confirm under S01.4~~ confirmed against
+    Amazon S3 2026-12-12 by probes ACL-5 to ACL-10 and LC-1 to LC-5, apart from the `MalformedXML` message's period):** `PutBucketAcl` or
     `PutObjectAcl` with neither header nor body is `400 MissingSecurityHeader` (was `MissingRequestBodyError`), with
     `x-amz-acl` and a grant header `400 InvalidRequest`; a lifecycle rule with both or neither of `Filter` and `Prefix`
     is `MalformedXML` and a repeated rule `ID` `InvalidArgument`; the lifecycle `PUT` response carries
@@ -485,6 +488,41 @@ Log:
   case `S3Protocol.SignedPayloadOverArrayLimit` (raw socket, 3 GiB declared, both modes). The real fix belongs in
   S3Server (hash a signed payload while it streams, then compare before the callback commits); when it ships, the
   check can go. `s3_fixtures.py`'s `--single-put` comment now says why.
+- 2026-12-12 (loose ends after 8.3.3, item 4): the answers the 8.3.3 adoption took from S3Server's sources, checked
+  against Amazon S3 (us-west-1) with 15 new probes in `s3_reference_probe.py`, recorded in `aws-observed.json`
+  (`--aws --record --only ...`; bucket-level probes on the script's temporary buckets `pepperx-s01-<random>-o` (ACLs
+  disabled, the default Object Ownership `BucketOwnerEnforced`, which is what a PepperX bucket presents, D1) and `-v`;
+  object-level probes under a fresh `pepperx-s01-<random>/` prefix in the reference bucket; no Object Ownership change
+  was needed; every temporary bucket and the prefix were deleted and checked gone):
+
+  | Probe | Question | Amazon S3 | PepperX before | Now |
+  |---|---|---|---|---|
+  | ACL-5 | `PutBucketAcl`, no header, no body | `400 MissingSecurityHeader` "Your request was missing a required header" | same | match |
+  | ACL-6 | `PutObjectAcl`, no header, no body | same as ACL-5 | same | match |
+  | ACL-7 | `PutBucketAcl`, `x-amz-acl` and a grant header | `400 InvalidRequest` "Specifying both Canned ACLs and Header Grants is not allowed" | same | match |
+  | ACL-8 | `PutObjectAcl`, the same | same as ACL-7 | same | match |
+  | ACL-9 | `GetBucketAcl` grantee | `<Grantee xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:type="CanonicalUser">`, one grant | same | match |
+  | ACL-10 | `GetObjectAcl` grantee | same tag | same | match |
+  | LC-1 | lifecycle `PUT` | `200`, `x-amz-transition-default-minimum-object-size: all_storage_classes_128K` | same | match |
+  | LC-2 | rule with `Filter` and `Prefix` | `400 MalformedXML`, message without a closing period | message with a period (S3Server) | accepted (L4, S3Server) |
+  | LC-3 | rule with neither | same as LC-2 | same as LC-2 | accepted (L4, S3Server) |
+  | LC-4 | repeated rule `ID` | `400 InvalidArgument` "Rule ID must be unique. Found same ID for more than one rule" | same | match |
+  | LC-5 | repeated `ID`, one rule a `Transition` | the same `InvalidArgument` (the ID check answers before anything about the action) | same (S3Server's check runs before PepperX's 501) | match |
+  | VER-1 | `PutBucketVersioning` `Status` `Bogus` | `400 MalformedXML` (no period) | `400 IllegalVersioningConfigurationException` | fixed: match |
+  | VER-2 | `PutBucketVersioning` with no `Status` | `400 IllegalVersioningConfigurationException` "The Versioning element must be specified", state unchanged | same code, PepperX's message | fixed: match |
+  | LF-1 | `STREAMING-UNSIGNED-PAYLOAD-TRAILER` trailer line ending in a bare LF (item 5) | `200`, the CRC32 stored | `400 InvalidArgument` before item 5 | match |
+
+  So the ACL, ownership, and lifecycle answers 8.3.3 brought are Amazon S3's; the one premise that was wrong is
+  `PutBucketVersioning`: an unknown `Status` (`Unversioned` included) is now `MalformedXML` with Amazon S3's message, a
+  missing `Status` `IllegalVersioningConfigurationException` "The Versioning element must be specified"
+  (`S3VersioningHandler.PutBucketVersioningAsync`, `S3VersioningSuite` updated, `docs/S3_API.md` and
+  `docs/VERSIONING.md` updated). An Amazon S3 bucket answers a bare-LF trailer as item 5 now does, so that leniency is
+  Amazon S3's behavior, not only a PepperX one. New S3Server defect: its `MalformedXML` default message ends in a
+  period (Amazon S3's does not); answers PepperX writes itself use Amazon S3's text, the ones S3Server sends before
+  any callback (LC-2, LC-3) are accepted differences. Offline probe check against a Memory node: 96 probes,
+  0 failing, 4 accepted (LC-2, LC-3, POST-6, POST-9). Found, not changed: `GetBucketLocation` of a bucket that does
+  not exist answers `200` with the node's region (Amazon S3: `404 NoSuchBucket`); not probed here, left for S28 or a
+  follow-up.
 
 ### S00. Shared S3 core in PepperX.Core
 

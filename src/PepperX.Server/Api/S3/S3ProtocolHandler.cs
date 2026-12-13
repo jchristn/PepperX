@@ -264,10 +264,11 @@ namespace PepperX.Server.Api.S3
             server.Bucket.WriteLifecycle = InstrumentVoid<LifecycleConfiguration>("PutBucketLifecycleConfiguration", _Versioning.PutBucketLifecycleAsync);
             server.Bucket.DeleteLifecycle = InstrumentVoid("DeleteBucketLifecycle", _Versioning.DeleteBucketLifecycleAsync);
 
-            // S3Server (through 8.3.3) answers a PutBucketVersioning body it cannot parse (a Status other than Enabled or
-            // Suspended) with MalformedXML before any callback runs, where PepperX answers
-            // IllegalVersioningConfigurationException, so it is answered from the authenticated request handler,
-            // instrumented like every callback.
+            // PutBucketVersioning is answered from the authenticated request handler, instrumented like every callback.
+            // S3Server (through 8.3.3) answers an unknown Status with MalformedXML before any callback, which is Amazon
+            // S3's code (probe VER-1, confirmed 2026-12-12) but with a closing period Amazon S3 leaves out; and it has no
+            // answer of its own for a missing Status (Amazon S3: IllegalVersioningConfigurationException "The Versioning
+            // element must be specified", probe VER-2) or MfaDelete (501 here).
             _PutVersioning = InstrumentResult("PutBucketVersioning", _Versioning.PutBucketVersioningAsync);
         }
 

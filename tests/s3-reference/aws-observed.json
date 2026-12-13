@@ -6,6 +6,12 @@
       "question": "PutObject x-amz-acl with an undefined canned ACL (ACLs disabled)",
       "status": 400
     },
+    "ACL-10": {
+      "grantee_tag": "<Grantee xmlns:xsi=\"http://www.w3.org/2001/XMLSchema-instance\" xsi:type=\"CanonicalUser\">",
+      "item": "S16",
+      "question": "GetObjectAcl (ACLs disabled): how the owner's grantee is written",
+      "status": 200
+    },
     "ACL-2": {
       "code": "AccessControlListNotSupported",
       "item": "S16",
@@ -24,6 +30,41 @@
       "question": "GetObjectAcl of a delete marker version",
       "status": 405,
       "x-amz-delete-marker": "true"
+    },
+    "ACL-5": {
+      "Message": "Your request was missing a required header",
+      "code": "MissingSecurityHeader",
+      "item": "S16",
+      "question": "PutBucketAcl with no x-amz-acl, no grant header, and no body (ACLs disabled)",
+      "status": 400
+    },
+    "ACL-6": {
+      "Message": "Your request was missing a required header",
+      "code": "MissingSecurityHeader",
+      "item": "S16",
+      "question": "PutObjectAcl with no x-amz-acl, no grant header, and no body (ACLs disabled)",
+      "status": 400
+    },
+    "ACL-7": {
+      "Message": "Specifying both Canned ACLs and Header Grants is not allowed",
+      "code": "InvalidRequest",
+      "item": "S16",
+      "question": "PutBucketAcl with x-amz-acl private and an x-amz-grant-full-control header for the owner (ACLs disabled)",
+      "status": 400
+    },
+    "ACL-8": {
+      "Message": "Specifying both Canned ACLs and Header Grants is not allowed",
+      "code": "InvalidRequest",
+      "item": "S16",
+      "question": "PutObjectAcl with x-amz-acl private and an x-amz-grant-full-control header for the owner (ACLs disabled)",
+      "status": 400
+    },
+    "ACL-9": {
+      "grantee_tag": "<Grantee xmlns:xsi=\"http://www.w3.org/2001/XMLSchema-instance\" xsi:type=\"CanonicalUser\">",
+      "grants": 1,
+      "item": "S16",
+      "question": "GetBucketAcl (ACLs disabled): how the owner's grantee is written",
+      "status": 200
     },
     "CHK-1": {
       "item": "S10",
@@ -347,6 +388,49 @@
       "question": "ListBuckets with a garbage continuation-token",
       "status": 400
     },
+    "LC-1": {
+      "Message": null,
+      "item": "S16",
+      "question": "PutBucketLifecycleConfiguration with one whole-bucket AbortIncompleteMultipartUpload rule: status and x-amz-transition-default-minimum-object-size",
+      "status": 200,
+      "x-amz-transition-default-minimum-object-size": "all_storage_classes_128K"
+    },
+    "LC-2": {
+      "Message": "The XML you provided was not well-formed or did not validate against our published schema",
+      "code": "MalformedXML",
+      "item": "S16",
+      "question": "PutBucketLifecycleConfiguration with a rule that has both Filter and Prefix",
+      "status": 400
+    },
+    "LC-3": {
+      "Message": "The XML you provided was not well-formed or did not validate against our published schema",
+      "code": "MalformedXML",
+      "item": "S16",
+      "question": "PutBucketLifecycleConfiguration with a rule that has neither Filter nor Prefix",
+      "status": 400
+    },
+    "LC-4": {
+      "Message": "Rule ID must be unique. Found same ID for more than one rule",
+      "code": "InvalidArgument",
+      "item": "S16",
+      "question": "PutBucketLifecycleConfiguration with two rules sharing an ID",
+      "status": 400
+    },
+    "LC-5": {
+      "Message": "Rule ID must be unique. Found same ID for more than one rule",
+      "code": "InvalidArgument",
+      "item": "S16",
+      "question": "PutBucketLifecycleConfiguration with two rules sharing an ID, one of them a Transition: which check answers first",
+      "status": 400
+    },
+    "LF-1": {
+      "Message": null,
+      "after_crc32_matches": true,
+      "after_head_status": 200,
+      "item": "S10",
+      "question": "aws-chunked STREAMING-UNSIGNED-PAYLOAD-TRAILER whose trailer line ends in a bare LF, as mc cp --checksum sends it",
+      "status": 200
+    },
     "MD5-1": {
       "code": "InvalidDigest",
       "item": "S09",
@@ -621,6 +705,21 @@
       "question": "SigV4 presigned GetObject that expired (signed two hours ago for 60 seconds), reference",
       "status": 403
     },
+    "VER-1": {
+      "Message": "The XML you provided was not well-formed or did not validate against our published schema",
+      "code": "MalformedXML",
+      "item": "S16",
+      "question": "PutBucketVersioning with an unknown Status value",
+      "status": 400
+    },
+    "VER-2": {
+      "Message": "The Versioning element must be specified",
+      "after_status": "Enabled",
+      "code": "IllegalVersioningConfigurationException",
+      "item": "S16",
+      "question": "PutBucketVersioning with an empty VersioningConfiguration (no Status) on a versioned bucket",
+      "status": 400
+    },
     "VH-1": {
       "Location": "<scheme>://<s3-host>/<bucket>/<tag>%2Fvh1",
       "item": "S17",
@@ -655,6 +754,6 @@
       "status": 404
     }
   },
-  "recorded_utc": "2026-12-13T01:24:15Z",
+  "recorded_utc": "2026-12-13T03:35:01Z",
   "region": "us-west-1"
 }
