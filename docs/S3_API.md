@@ -471,6 +471,11 @@ recorded):
 - any trailer on `STREAMING-AWS4-HMAC-SHA256-PAYLOAD`, which signs none;
 - a signed streaming mode on a request not signed with `AWS4-HMAC-SHA256` in the `Authorization` header.
 
+The same chain is verified on every request whose body is an XML document sent signed streaming: `PutObjectTagging`,
+`PutBucketTagging`, `DeleteObjects`, `CompleteMultipartUpload`, `CreateBucket`, `PutBucketAcl`, `PutObjectAcl`,
+`PutBucketOwnershipControls`, `PutBucketLifecycleConfiguration`, and `PutBucketVersioning`. A tampered document is
+`403 SignatureDoesNotMatch` before the operation runs, so nothing changes.
+
 A body cut short is `400 IncompleteBody`, as above. After a failed signature the node reads and discards up to 64 MiB
 of the rest of the body, so a client still sending gets the `403`; past that the connection is closed without an
 answer. `STREAMING-UNSIGNED-PAYLOAD-TRAILER` has no chunk signatures (its trailing checksum is verified, not signed),

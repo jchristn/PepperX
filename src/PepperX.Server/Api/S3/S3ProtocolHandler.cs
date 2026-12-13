@@ -313,6 +313,37 @@ namespace PepperX.Server.Api.S3
         }
 
         /// <summary>
+        /// S19: verify the chunk signatures of a signed streaming (<c>aws-chunked</c>) document body before anything uses
+        /// it, for every operation whose body is a document read whole (<see cref="S3ContentMd5.IsDocumentBody"/>:
+        /// tagging, <c>DeleteObjects</c>, <c>CompleteMultipartUpload</c>, <c>CreateBucket</c>, ACLs, ownership controls,
+        /// lifecycle). S3Server decodes those bodies itself (<c>S3Request.DataAsBytes</c>) without checking chunk
+        /// signatures, and parses the tagging, <c>DeleteObjects</c>, and <c>CreateBucket</c> bodies before any PepperX
+        /// callback, so the check runs here, before routing: a tampered chunk is <c>403 SignatureDoesNotMatch</c> and the
+        /// operation does not run. <c>PutBucketVersioning</c> reads its body through <see cref="RequestPayload"/>, which
+        /// verifies as it decodes, so it is left to that. Nothing happens when no verifier applies
+        /// (<see cref="ChunkVerifierFor"/>).
+        /// </summary>
+        private void VerifyDocumentChunkSignatures(S3Context ctx, string? operation)
+        {
+            operation = S3ContentMd5.OperationOf(ctx, operation);
+            if (!S3ContentMd5.IsDocumentBody(operation) || operation == "PutBucketVersioning") return;
+            S3PayloadModeEnum mode = S3PayloadMode.Parse(ctx.Http.Request.Headers[S3PayloadMode.ContentSha256Header]);
+            if (ChunkVerifierFor(ctx, mode) == null) return;
+            try
+            {
+                DocumentBody(ctx);
+            }
+            catch (S3Exception)
+            {
+                throw;
+            }
+            catch (Exception ex)
+            {
+                throw S3ErrorMapper.Map(ex, ctx.Request.Key);
+            }
+        }
+
+        /// <summary>
         /// S13: the compare-and-write condition of a conditional write or delete of a key, from its <c>If-Match</c> and
         /// <c>If-None-Match</c>, or null when it has neither.
         /// </summary>
@@ -902,6 +933,7 @@ namespace PepperX.Server.Api.S3
                 CheckWriteHeaders(ctx, operation);
                 if (ctx.Request.RequestType == S3RequestType.ObjectPost) CheckPostForm(ctx);
                 await VerifyContentMd5Async(ctx, operation).ConfigureAwait(false);
+                VerifyDocumentChunkSignatures(ctx, operation);
                 if (await HandleBucketConfigurationAsync(ctx, operation).ConfigureAwait(false)) return true;
                 if (await HandleMultipartAsync(ctx).ConfigureAwait(false)) return true;
             }

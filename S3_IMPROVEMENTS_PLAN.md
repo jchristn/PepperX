@@ -447,6 +447,18 @@ Log:
   S26 (2472579f) corrected `tests/aws-sdk-js/s3_multipart_checksums.mjs` to branch on the object's `ChecksumType`, so no
   further change was needed. Verified on feature/s3 at 156fd5f9: `ExternalClient.T-EXT-118` and
   `ExternalClientMemory.T-EXT-118` pass.
+- 2026-12-12 (loose ends after 8.3.3, item 3): the follow-up above is closed. `VerifyDocumentChunkSignatures` runs in
+  the authenticated request handler, before routing, for every operation `S3ContentMd5.IsDocumentBody` names
+  (`PutObjectTagging`, `PutBucketTagging`, `DeleteObjects`, `CompleteMultipartUpload`, `CreateBucket`, `PutBucketAcl`,
+  `PutObjectAcl`, `PutBucketOwnershipControls`, `PutBucketLifecycleConfiguration`): when a chunk verifier applies, it
+  calls `DocumentBody`, which verifies the chunk signatures over the raw body before S3Server parses it (S3Server
+  parses the tagging, `DeleteObjects`, and `CreateBucket` bodies before any callback, and `CompleteMultipartUpload`
+  read `DataAsString` unverified). `PutBucketVersioning` is left to `RequestPayload`, which already verifies as it
+  decodes (a test now covers it). `S3ContentMd5.OperationOf` resolves `CreateBucket`, which has no query string. Warden
+  needed nothing: its Switchboard body filter covers every forwarded signed streaming request. New case
+  `S3Protocol.ChunkSignaturesDocuments` (Durable and Memory): each of the ten operations with a flipped byte in its
+  second chunk is `403 SignatureDoesNotMatch` and changes nothing; signed correctly, each runs. It fails without the
+  change.
 
 ### S00. Shared S3 core in PepperX.Core
 

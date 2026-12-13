@@ -67,6 +67,7 @@ namespace Test.Shared.Suites
             {
                 new TestCaseDescriptor(SuiteId, "ChunkSignaturesAuthenticated", "S19: with S3.AllowAnonymous false, signed streaming PutObject and UploadPart have every chunk and the trailer verified; a flipped data byte, a forged chunk or terminal chunk signature, a missing chunk signature, a changed trailer value, and a changed or missing trailer signature are 403 SignatureDoesNotMatch, a truncated body 400 IncompleteBody, and none stores anything or changes an existing object", ct => AuthenticatedAsync(ct)),
                 new TestCaseDescriptor(SuiteId, "ChunkSignaturesSdk", "S19: with S3.AllowAnonymous false, AWSSDK.S3 at its defaults (STREAMING-AWS4-HMAC-SHA256-PAYLOAD-TRAILER) and with checksums off (STREAMING-AWS4-HMAC-SHA256-PAYLOAD) has PutObject and UploadPart verified chunk by chunk and stores byte-identical objects", ct => SdkAsync(ct)),
+                new TestCaseDescriptor(SuiteId, "ChunkSignaturesDocuments", "S19: with S3.AllowAnonymous false, the chunk signatures of a signed streaming document body are verified before the operation runs, for every document-body operation: PutObjectTagging, PutBucketTagging, DeleteObjects, PutBucketAcl, PutObjectAcl, PutBucketOwnershipControls, PutBucketLifecycleConfiguration, PutBucketVersioning, CompleteMultipartUpload, and CreateBucket with a flipped byte in a chunk are 403 SignatureDoesNotMatch and change nothing, and signed correctly they run", ct => DocumentsAsync(ct)),
                 new TestCaseDescriptor(SuiteId, "ChunkSignaturesSettingOff", "S19: with S3.VerifyChunkSignatures false only the seed signature is checked, so a forged chunk signature is stored as before", ct => SettingOffAsync(ct))
             };
         }
@@ -416,6 +417,118 @@ namespace Test.Shared.Suites
             }
         }
 
+        private static async Task DocumentsAsync(CancellationToken ct)
+        {
+            await using (RestTestServer server = await StartAsync(true, ct).ConfigureAwait(false))
+            using (HttpClient http = new HttpClient())
+            using (AmazonS3Client s3 = S3UploadModeCases.DefaultClient(server.S3ServiceUrl!, AccessKey, SecretKey))
+            {
+                string url = server.S3ServiceUrl!;
+                string bucket = DbTest.NewContainerName();
+                string newBucket = DbTest.NewContainerName();
+                await s3.PutBucketAsync(new PutBucketRequest { BucketName = bucket }, ct).ConfigureAwait(false);
+                await s3.PutObjectAsync(new PutObjectRequest { BucketName = bucket, Key = "doc.txt", ContentBody = "document" }, ct).ConfigureAwait(false);
+                await s3.PutObjectAsync(new PutObjectRequest { BucketName = bucket, Key = "keep.txt", ContentBody = "keep" }, ct).ConfigureAwait(false);
+
+                string ownerAcl = "<AccessControlPolicy xmlns=\"http://s3.amazonaws.com/doc/2006-03-01/\"><Owner><ID>pepperx</ID></Owner><AccessControlList><Grant><Grantee xmlns:xsi=\"http://www.w3.org/2001/XMLSchema-instance\" xsi:type=\"CanonicalUser\"><ID>pepperx</ID></Grantee><Permission>FULL_CONTROL</Permission></Grant></AccessControlList></AccessControlPolicy>";
+                string tagging = "<Tagging><TagSet><Tag><Key>signed</Key><Value>yes</Value></Tag></TagSet></Tagging>";
+                string lifecycle = "<LifecycleConfiguration><Rule><ID>signed</ID><Filter><Prefix></Prefix></Filter><Status>Enabled</Status><NoncurrentVersionExpiration><NoncurrentDays>30</NoncurrentDays></NoncurrentVersionExpiration></Rule></LifecycleConfiguration>";
+                string versioning = "<VersioningConfiguration xmlns=\"http://s3.amazonaws.com/doc/2006-03-01/\"><Status>Enabled</Status></VersioningConfiguration>";
+                string ownership = "<OwnershipControls xmlns=\"http://s3.amazonaws.com/doc/2006-03-01/\"><Rule><ObjectOwnership>BucketOwnerEnforced</ObjectOwnership></Rule></OwnershipControls>";
+                string delete = "<Delete><Object><Key>keep.txt</Key></Object><Quiet>true</Quiet></Delete>";
+                string createBucket = "<CreateBucketConfiguration xmlns=\"http://s3.amazonaws.com/doc/2006-03-01/\"><LocationConstraint>" + Region + "</LocationConstraint></CreateBucketConfiguration>";
+
+                // Each document with a flipped byte in its second chunk is refused before its operation runs.
+                List<(string Label, HttpMethod Method, string Path, string? Query, string Body)> documents = new List<(string, HttpMethod, string, string?, string)>
+                {
+                    ("PutObjectTagging", HttpMethod.Put, bucket + "/doc.txt", "tagging", tagging),
+                    ("PutBucketTagging", HttpMethod.Put, bucket, "tagging", tagging),
+                    ("DeleteObjects", HttpMethod.Post, bucket, "delete", delete),
+                    ("PutBucketAcl", HttpMethod.Put, bucket, "acl", ownerAcl),
+                    ("PutObjectAcl", HttpMethod.Put, bucket + "/doc.txt", "acl", ownerAcl),
+                    ("PutBucketOwnershipControls", HttpMethod.Put, bucket, "ownershipControls", ownership),
+                    ("PutBucketLifecycleConfiguration", HttpMethod.Put, bucket, "lifecycle", lifecycle),
+                    ("PutBucketVersioning", HttpMethod.Put, bucket, "versioning", versioning),
+                    ("CreateBucket", HttpMethod.Put, newBucket, null, createBucket)
+                };
+
+                foreach ((string label, HttpMethod method, string path, string? query, string body) in documents)
+                {
+                    using (HttpResponseMessage response = await SendSignedAsync(http, method, url, path, query, Encoding.UTF8.GetBytes(body), 64, false, b => FlipDataByte(b, 1), ct).ConfigureAwait(false))
+                    {
+                        await S3UploadModeCases.ExpectErrorAsync(response, 403, "SignatureDoesNotMatch", label + " with a flipped byte in chunk 2", ct).ConfigureAwait(false);
+                    }
+                }
+
+                GetObjectTaggingResponse objectTags = await s3.GetObjectTaggingAsync(new GetObjectTaggingRequest { BucketName = bucket, Key = "doc.txt" }, ct).ConfigureAwait(false);
+                Check.Equal(0, objectTags.Tagging?.Count ?? 0, "a refused PutObjectTagging set no tags");
+                AmazonS3Exception? noTags = await CatchAsync(() => s3.GetBucketTaggingAsync(new GetBucketTaggingRequest { BucketName = bucket }, ct)).ConfigureAwait(false) as AmazonS3Exception;
+                Check.Equal("NoSuchTagSet", noTags?.ErrorCode, "a refused PutBucketTagging set no tags");
+                ListObjectsV2Response kept = await s3.ListObjectsV2Async(new ListObjectsV2Request { BucketName = bucket, Prefix = "keep.txt" }, ct).ConfigureAwait(false);
+                Check.Equal(1, kept.S3Objects?.Count ?? 0, "a refused DeleteObjects deleted nothing");
+                GetBucketVersioningResponse unversioned = await s3.GetBucketVersioningAsync(new GetBucketVersioningRequest { BucketName = bucket }, ct).ConfigureAwait(false);
+                Check.True(unversioned.VersioningConfig?.Status == null || unversioned.VersioningConfig.Status == VersionStatus.Off, "a refused PutBucketVersioning left versioning off, got " + unversioned.VersioningConfig?.Status);
+                int rules = -1;
+                Exception? noLifecycle = await CatchAsync(async () => rules = (await s3.GetLifecycleConfigurationAsync(new GetLifecycleConfigurationRequest { BucketName = bucket }, ct).ConfigureAwait(false)).Configuration?.Rules?.Count ?? 0).ConfigureAwait(false);
+                Check.True(rules == 0 || (noLifecycle as AmazonS3Exception)?.ErrorCode == "NoSuchLifecycleConfiguration", "a refused lifecycle PUT stored no rule (rules " + rules + ", " + noLifecycle?.Message + ")");
+                Check.False(await BucketExistsAsync(s3, newBucket, ct).ConfigureAwait(false), "a refused CreateBucket created nothing");
+
+                // CompleteMultipartUpload: a tampered body is refused and the upload stays open.
+                byte[] part = RandomNumberGenerator.GetBytes(4096);
+                InitiateMultipartUploadResponse init = await s3.InitiateMultipartUploadAsync(new InitiateMultipartUploadRequest { BucketName = bucket, Key = "mp.bin" }, ct).ConfigureAwait(false);
+                UploadPartResponse uploaded = await s3.UploadPartAsync(new UploadPartRequest { BucketName = bucket, Key = "mp.bin", UploadId = init.UploadId, PartNumber = 1, InputStream = new MemoryStream(part) }, ct).ConfigureAwait(false);
+                string complete = "<CompleteMultipartUpload><Part><PartNumber>1</PartNumber><ETag>" + uploaded.ETag + "</ETag></Part></CompleteMultipartUpload>";
+                string completeQuery = "uploadId=" + Uri.EscapeDataString(init.UploadId);
+                using (HttpResponseMessage response = await SendSignedAsync(http, HttpMethod.Post, url, bucket + "/mp.bin", completeQuery, Encoding.UTF8.GetBytes(complete), 64, true, b => FlipDataByte(b, 1), ct).ConfigureAwait(false))
+                {
+                    await S3UploadModeCases.ExpectErrorAsync(response, 403, "SignatureDoesNotMatch", "CompleteMultipartUpload with a flipped byte (trailer mode)", ct).ConfigureAwait(false);
+                }
+
+                await ExpectMissingAsync(s3, bucket, "mp.bin", ct).ConfigureAwait(false);
+
+                // Signed correctly, each operation runs.
+                List<(string Label, HttpMethod Method, string Path, string? Query, string Body, bool Trailer)> signed = new List<(string, HttpMethod, string, string?, string, bool)>
+                {
+                    ("PutObjectTagging", HttpMethod.Put, bucket + "/doc.txt", "tagging", tagging, false),
+                    ("PutBucketTagging", HttpMethod.Put, bucket, "tagging", tagging, true),
+                    ("PutBucketAcl", HttpMethod.Put, bucket, "acl", ownerAcl, false),
+                    ("PutObjectAcl", HttpMethod.Put, bucket + "/doc.txt", "acl", ownerAcl, false),
+                    ("PutBucketOwnershipControls", HttpMethod.Put, bucket, "ownershipControls", ownership, false),
+                    ("CompleteMultipartUpload", HttpMethod.Post, bucket + "/mp.bin", completeQuery, complete, true),
+                    ("DeleteObjects", HttpMethod.Post, bucket, "delete", delete, false),
+                    ("CreateBucket", HttpMethod.Put, newBucket, null, createBucket, false)
+                };
+
+                foreach ((string label, HttpMethod method, string path, string? query, string body, bool trailer) in signed)
+                {
+                    using (HttpResponseMessage response = await SendSignedAsync(http, method, url, path, query, Encoding.UTF8.GetBytes(body), 64, trailer, null, ct).ConfigureAwait(false))
+                    {
+                        string text = await response.Content.ReadAsStringAsync(ct).ConfigureAwait(false);
+                        Check.True((int)response.StatusCode >= 200 && (int)response.StatusCode < 300, label + " signed correctly: status " + (int)response.StatusCode + ", body " + text);
+                    }
+                }
+
+                objectTags = await s3.GetObjectTaggingAsync(new GetObjectTaggingRequest { BucketName = bucket, Key = "doc.txt" }, ct).ConfigureAwait(false);
+                Check.True(objectTags.Tagging?.Count == 1 && objectTags.Tagging[0].Key == "signed", "PutObjectTagging stored the signed tag");
+                GetBucketTaggingResponse bucketTags = await s3.GetBucketTaggingAsync(new GetBucketTaggingRequest { BucketName = bucket }, ct).ConfigureAwait(false);
+                Check.True(bucketTags.TagSet?.Count == 1 && bucketTags.TagSet[0].Key == "signed", "PutBucketTagging stored the signed tag");
+                kept = await s3.ListObjectsV2Async(new ListObjectsV2Request { BucketName = bucket, Prefix = "keep.txt" }, ct).ConfigureAwait(false);
+                Check.Equal(0, kept.S3Objects?.Count ?? 0, "DeleteObjects deleted keep.txt");
+                await S3UploadModeCases.ExpectSdkBodyAsync(s3, bucket, "mp.bin", part, ct).ConfigureAwait(false);
+                Check.True(await BucketExistsAsync(s3, newBucket, ct).ConfigureAwait(false), "CreateBucket created the bucket");
+
+                await s3.DeleteBucketAsync(newBucket, ct).ConfigureAwait(false);
+                foreach (string key in new string[] { "doc.txt", "mp.bin" }) await s3.DeleteObjectAsync(bucket, key, ct).ConfigureAwait(false);
+                await s3.DeleteBucketAsync(bucket, ct).ConfigureAwait(false);
+            }
+        }
+
+        private static async Task<bool> BucketExistsAsync(AmazonS3Client s3, string bucket, CancellationToken ct)
+        {
+            ListBucketsResponse buckets = await s3.ListBucketsAsync(new ListBucketsRequest(), ct).ConfigureAwait(false);
+            return buckets.Buckets?.Any(b => b.BucketName == bucket) == true;
+        }
+
         private static async Task SdkAsync(CancellationToken ct)
         {
             await using (RestTestServer server = await StartAsync(true, ct).ConfigureAwait(false))
@@ -467,14 +580,19 @@ namespace Test.Shared.Suites
             }, ct).ConfigureAwait(false);
         }
 
-        private static async Task<HttpResponseMessage> PutSignedAsync(HttpClient http, string url, string bucket, string key, string? query, byte[] payload, int chunkSize, bool trailer, Func<byte[], byte[]>? tamper, CancellationToken ct, string? signingSecret = null)
+        private static Task<HttpResponseMessage> PutSignedAsync(HttpClient http, string url, string bucket, string key, string? query, byte[] payload, int chunkSize, bool trailer, Func<byte[], byte[]>? tamper, CancellationToken ct, string? signingSecret = null)
         {
-            Uri target = new Uri(url + "/" + bucket + "/" + key + (query != null ? "?" + query : ""));
+            return SendSignedAsync(http, HttpMethod.Put, url, bucket + "/" + key, query, payload, chunkSize, trailer, tamper, ct, signingSecret);
+        }
+
+        private static async Task<HttpResponseMessage> SendSignedAsync(HttpClient http, HttpMethod method, string url, string path, string? query, byte[] payload, int chunkSize, bool trailer, Func<byte[], byte[]>? tamper, CancellationToken ct, string? signingSecret = null)
+        {
+            Uri target = new Uri(url + "/" + path + (query != null ? "?" + query : ""));
             DateTime now = DateTime.UtcNow;
             Dictionary<string, string> extra = new Dictionary<string, string> { { "x-amz-decoded-content-length", payload.Length.ToString(CultureInfo.InvariantCulture) } };
             if (trailer) extra["x-amz-trailer"] = "x-amz-checksum-crc32";
             string secret = signingSecret ?? SecretKey;
-            Dictionary<string, string> headers = S3RawSigner.SignHeaders("PUT", target, trailer ? SigV4.StreamingPayloadTrailer : SigV4.StreamingPayload, extra, AccessKey, secret, Region, now);
+            Dictionary<string, string> headers = S3RawSigner.SignHeaders(method.Method, target, trailer ? SigV4.StreamingPayloadTrailer : SigV4.StreamingPayload, extra, AccessKey, secret, Region, now);
             string seed = S3RawSigner.SignatureOf(headers["Authorization"]);
             List<byte[]> chunks = new List<byte[]>();
             for (int offset = 0; offset < payload.Length; offset += chunkSize)
@@ -487,7 +605,7 @@ namespace Test.Shared.Suites
                 : S3RawSigner.SignedChunkedBody(chunks, seed, secret, Region, now, -1);
             if (tamper != null) body = tamper(body);
 
-            using (HttpRequestMessage request = new HttpRequestMessage(HttpMethod.Put, target))
+            using (HttpRequestMessage request = new HttpRequestMessage(method, target))
             {
                 request.Content = new ByteArrayContent(body);
                 request.Content.Headers.TryAddWithoutValidation("Content-Encoding", "aws-chunked");

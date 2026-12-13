@@ -478,6 +478,11 @@ All notable changes to PepperX are documented here. The format follows
   and the operating system reset it. The node now reads and discards up to 64 MiB or 5 seconds of the remaining body
   before it answers, as Warden (Switchboard 7.3.0) does, so clients that send the whole form before reading get the
   error.
+- S3: with `S3.AllowAnonymous` false, a signed streaming (`aws-chunked`) `PutObjectTagging`, `PutBucketTagging`,
+  `DeleteObjects`, `CompleteMultipartUpload`, or `CreateBucket` body was decoded without checking its chunk signatures,
+  so a tampered document was applied. Every document-body request now has its chunk signatures verified before the
+  operation runs (as the ACL, ownership, lifecycle, and versioning writes already did), and a tampered chunk is
+  `403 SignatureDoesNotMatch` with nothing changed. Warden already verified these bodies as it forwarded them.
 
 ## [0.3.0] - 2026-12-11
 

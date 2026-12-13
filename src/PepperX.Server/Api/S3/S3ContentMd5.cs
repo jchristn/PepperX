@@ -135,6 +135,19 @@ namespace PepperX.Server.Api.S3
 
         #region Private-Methods
 
+        /// <summary>
+        /// The operation a request names: <paramref name="operation"/> when given, otherwise the one its method, path, and
+        /// <c>x-amz-copy-source</c> select when it has no query string (<c>CreateBucket</c>, <c>PutObject</c>, ...).
+        /// </summary>
+        /// <param name="ctx">The request.</param>
+        /// <param name="operation">Operation name, as <see cref="S3Operations.Match"/> returns it, or null.</param>
+        /// <returns>The operation, or null.</returns>
+        public static string? OperationOf(S3Context ctx, string? operation)
+        {
+            if (ctx == null) throw new ArgumentNullException(nameof(ctx));
+            return operation ?? WithoutQuery(ctx);
+        }
+
         private static string? WithoutQuery(S3Context ctx)
         {
             string? raw = ctx.Http.Request.Url?.RawWithQuery;
