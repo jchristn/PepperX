@@ -274,6 +274,18 @@ All notable changes to PepperX are documented here. The format follows
   Durable, Memory, and Warden stacks. See `docs/S3_API.md`, Client conformance. Known: `mc cp --checksum` is refused
   with `400 InvalidArgument` (minio-go ends its trailer lines with LF, not CRLF), and mc through Warden needs
   `us-east-1` in `dataPlane.s3Protocol.regions` (mc always signs some requests for `us-east-1`).
+- Postman: the S3 behavior of this release in both collections, each request with test scripts. The node
+  collection's S3 folder (now 142 requests) adds user metadata and content headers, `response-*` overrides,
+  conditional writes, `Content-MD5` and flexible checksums, a two-part upload read back by part, `ListBuckets` paging
+  with a continuation token, the ACL and ownership probes, refused headers, presigned URLs and a signed POST upload
+  (Signature Version 4 in pre-request scripts), virtual-hosted addressing, and CORS. A first request reads the node's
+  S3 settings, so the run is green with `S3.AllowAnonymous` true or false, and the virtual-hosted and CORS requests
+  skip themselves on a node without `S3.BaseDomains` or `S3.CorsOrigins`. The Warden collection gains the
+  `dataPlane.s3Protocol` settings requests and an "S3 through Warden" folder (83 requests) signed with a tenant
+  credential it creates: the same flows, a two-part upload with CRC32 part checksums, `postObjectEnabled`, a `Viewer`
+  credential refused a write, a second tenant that cannot see the bucket and owns its own of the same name, and the
+  S3 audit filters (`protocol`, `requestType`, `statusCode`). `tests/newman.sh` and `.bat` take `--warden URL` to run
+  the Warden collection too. See `postman/README.md`.
 
 ### Changed
 

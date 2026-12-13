@@ -252,6 +252,66 @@
       "key": "checksumPartEtag",
       "value": "",
       "description": "Captured automatically by the multipart checksums upload part request (S11)."
+    },
+    {
+      "key": "s3BaseDomain",
+      "value": "",
+      "type": "string",
+      "description": "Captured by S3 > Buckets > Read the node's S3 settings: the first S3.BaseDomains entry, empty when the node has none (the virtual-hosted requests are then skipped)"
+    },
+    {
+      "key": "s3CorsOrigin",
+      "value": "",
+      "type": "string",
+      "description": "Captured with s3BaseDomain: an origin S3.CorsOrigins allows, empty when CORS is off (the preflight requests are then skipped)"
+    },
+    {
+      "key": "s3AllowAnonymous",
+      "value": "",
+      "type": "string",
+      "description": "Captured with s3BaseDomain: true or false, the node's S3.AllowAnonymous; requests whose answer depends on it read it"
+    },
+    {
+      "key": "s3ChecksumSha256",
+      "value": "nq7VgMlbqDw97I9fnG4CHFEysvC3JxqDZ3tOrAYJg/g=",
+      "type": "string",
+      "description": "The base64 SHA-256 of the body S3 > Objects > Put object with x-amz-checksum-sha256 sends"
+    },
+    {
+      "key": "s3ContentMd5",
+      "value": "gnLDyMxdEDc9IdiroGMhrQ==",
+      "type": "string",
+      "description": "The base64 MD5 of the body S3 > Objects > Put object with Content-MD5 sends"
+    },
+    {
+      "key": "s3CasEtag",
+      "value": "",
+      "type": "string",
+      "description": "The ETag of the conditional-write object, captured from each write"
+    },
+    {
+      "key": "s3BucketsToken",
+      "value": "",
+      "type": "string",
+      "description": "The ListBuckets ContinuationToken captured from the first page"
+    },
+    {
+      "key": "partsUploadId",
+      "value": "",
+      "type": "string",
+      "description": "The two-part upload in S3 > Multipart"
+    },
+    {
+      "key": "partsPart1Etag",
+      "value": "",
+      "type": "string",
+      "description": "Its part 1 ETag"
+    },
+    {
+      "key": "partsPart2Etag",
+      "value": "",
+      "type": "string",
+      "description": "Its part 2 ETag"
     }
   ],
   "item": [
@@ -23029,7 +23089,7 @@
     },
     {
       "name": "S3",
-      "description": "The S3-compatible surface (port 8001). Buckets map one-to-one onto PepperX containers, so a bucket here is the same container you see under REST. Requests are signed with AWS Signature v4 using the s3AccessKey / s3SecretKey / s3Region variables. With S3.AllowAnonymous true (the default) a node accepts unsigned requests and any signature; with S3.AllowAnonymous false it verifies every signature against its S3.StaticAccessKey and S3.StaticSecretKey (403 otherwise), so the variables must match them. Bucket versioning and the lifecycle subset for version retention are supported (the Versioning folder). Not implemented: MFA delete, ACLs and bucket policies, object lock, and lifecycle rules outside that subset.",
+      "description": "The S3-compatible surface (port 8001). Buckets map one-to-one onto PepperX containers, so a bucket here is the same container you see under REST. Requests are signed with AWS Signature v4 using the s3AccessKey / s3SecretKey / s3Region variables. With S3.AllowAnonymous true (the default) a node accepts unsigned requests and any signature; with S3.AllowAnonymous false it verifies every signature against its S3.StaticAccessKey and S3.StaticSecretKey (403 otherwise), so the variables must match them. Header signatures, presigned URLs (Signature Version 4 and 2), the chunk and trailer signatures of streaming uploads, and POST policy signatures are all verified then.\n\nImplemented and shown here: buckets, ListBuckets paging, objects with user metadata and content headers, the response-* overrides, conditional reads and writes, Content-MD5 and flexible checksums (single-request and multipart), part-aware reads, presigned URLs, browser POST uploads, virtual-hosted-style addressing (S3.BaseDomains), CORS (S3.CorsOrigins), tagging, multipart upload, versioning, and the lifecycle subset for version retention. ACLs are reported as disabled (BucketOwnerEnforced). Not implemented: MFA delete, ACLs other than the owner's full control, bucket policies, object lock, server-side encryption (AES256 is accepted only when S3.AttestEncryptionAtRest says the volume is encrypted), per-bucket CORS configuration, and lifecycle rules outside the retention subset; a request for one is refused (501 or 400), never ignored.\n\nBuckets > Read the node's S3 settings runs first and records the settings the later requests depend on: the virtual-hosted requests skip themselves when the node has no S3.BaseDomains and the preflights when it has no S3.CorsOrigins.",
       "auth": {
         "type": "awsv4",
         "awsv4": [
@@ -23060,6 +23120,47 @@
           "name": "Buckets",
           "description": "Bucket-scoped S3 operations. A bucket is the same object as a PepperX container (one-to-one), so {{container}} names the bucket here.",
           "item": [
+            {
+              "name": "Read the node's S3 settings",
+              "request": {
+                "method": "GET",
+                "header": [],
+                "url": {
+                  "raw": "{{baseUrl}}/v1.0/admin/settings",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "v1.0",
+                    "admin",
+                    "settings"
+                  ]
+                },
+                "description": "REST GET /v1.0/admin/settings, read for its S3 block (docs/REST_API.md). The test records S3.AllowAnonymous in s3AllowAnonymous, the first S3.BaseDomains entry in s3BaseDomain, and an origin S3.CorsOrigins allows in s3CorsOrigin, so the requests below that depend on them pick their expectations or skip themselves. Start the node with PEPPERX_S3_BASE_DOMAINS=s3.localhost and PEPPERX_S3_CORS_ORIGINS=https://app.example.com to run them all.",
+                "auth": {
+                  "type": "noauth"
+                }
+              },
+              "response": [],
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test(\"Status is 200\", function () { pm.expect(pm.response.code).to.eql(200); });",
+                      "const s3 = pm.response.json().S3 || {};",
+                      "pm.test(\"S3 block\", function () { pm.expect(s3.Region).to.be.a('string'); });",
+                      "pm.collectionVariables.set('s3AllowAnonymous', String(s3.AllowAnonymous !== false));",
+                      "pm.collectionVariables.set('s3BaseDomain', (s3.BaseDomains || [])[0] || '');",
+                      "const origins = s3.CorsOrigins || [];",
+                      "pm.collectionVariables.set('s3CorsOrigin', origins.length === 0 ? '' : (origins[0] === '*' ? 'https://app.example.com' : origins[0]));"
+                    ]
+                  }
+                }
+              ],
+              "id": "dd8fb9fa-dc8b-53eb-8cb0-fb0311209391"
+            },
             {
               "name": "Create bucket",
               "request": {
@@ -23162,6 +23263,171 @@
                 }
               ],
               "id": "8b499e08-30a1-5770-bbdf-09c1d0d1f4c4"
+            },
+            {
+              "name": "Create a second bucket (for paging)",
+              "request": {
+                "method": "PUT",
+                "header": [],
+                "url": {
+                  "raw": "{{s3BaseUrl}}/{{container}}-page",
+                  "host": [
+                    "{{s3BaseUrl}}"
+                  ],
+                  "path": [
+                    "{{container}}-page"
+                  ]
+                },
+                "description": "CreateBucket {{container}}-page, so two buckets share the prefix {{container}} and ListBuckets with max-buckets=1 takes two pages. S3 > Cleanup deletes it."
+              },
+              "response": [],
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test(\"Status is 200\", function () { pm.expect(pm.response.code).to.eql(200); });"
+                    ]
+                  }
+                }
+              ],
+              "id": "e6be0e17-0624-5e4f-a2c8-c9c4249c6bba"
+            },
+            {
+              "name": "List buckets first page (continuation token)",
+              "request": {
+                "method": "GET",
+                "header": [],
+                "url": {
+                  "raw": "{{s3BaseUrl}}/?max-buckets=1&prefix={{container}}",
+                  "host": [
+                    "{{s3BaseUrl}}"
+                  ],
+                  "path": [
+                    ""
+                  ],
+                  "query": [
+                    {
+                      "key": "max-buckets",
+                      "value": "1"
+                    },
+                    {
+                      "key": "prefix",
+                      "value": "{{container}}"
+                    }
+                  ]
+                },
+                "description": "The first of two pages: one bucket and a ContinuationToken, captured into s3BucketsToken."
+              },
+              "response": [],
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test(\"Status is 200\", function () { pm.expect(pm.response.code).to.eql(200); });",
+                      "const m = pm.response.text().match(/<ContinuationToken>([^<]+)<\\/ContinuationToken>/);",
+                      "pm.test(\"A continuation token\", function () { pm.expect(m).to.not.eql(null); });",
+                      "if (m) { pm.collectionVariables.set('s3BucketsToken', m[1]); }",
+                      "pm.test(\"One bucket\", function () { pm.expect(pm.response.text().split('<Bucket>').length - 1).to.eql(1); });"
+                    ]
+                  }
+                }
+              ],
+              "id": "67a0fe01-7efb-5f42-99f2-d6d4e1a67889"
+            },
+            {
+              "name": "List buckets next page (continuation-token)",
+              "request": {
+                "method": "GET",
+                "header": [],
+                "url": {
+                  "raw": "{{s3BaseUrl}}/?max-buckets=1&prefix={{container}}&continuation-token={{s3BucketsTokenQuery}}",
+                  "host": [
+                    "{{s3BaseUrl}}"
+                  ],
+                  "path": [
+                    ""
+                  ],
+                  "query": [
+                    {
+                      "key": "max-buckets",
+                      "value": "1"
+                    },
+                    {
+                      "key": "prefix",
+                      "value": "{{container}}"
+                    },
+                    {
+                      "key": "continuation-token",
+                      "value": "{{s3BucketsTokenQuery}}"
+                    }
+                  ]
+                },
+                "description": "The second page: the token sent back as continuation-token returns the other bucket and no further token."
+              },
+              "response": [],
+              "event": [
+                {
+                  "listen": "prerequest",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.variables.set('s3BucketsTokenQuery', encodeURIComponent(pm.variables.get('s3BucketsToken') || ''));"
+                    ]
+                  }
+                },
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test(\"Status is 200\", function () { pm.expect(pm.response.code).to.eql(200); });",
+                      "pm.test(\"One bucket, the last\", function () { const t = pm.response.text(); pm.expect(t.split('<Bucket>').length - 1).to.eql(1); pm.expect(t).to.not.include('<ContinuationToken>'); });"
+                    ]
+                  }
+                }
+              ],
+              "id": "c27552b7-e990-5fe0-8a85-7c3ee9d5bada"
+            },
+            {
+              "name": "List buckets with a token the node did not issue (400)",
+              "request": {
+                "method": "GET",
+                "header": [],
+                "url": {
+                  "raw": "{{s3BaseUrl}}/?continuation-token=bm90LWEtdG9rZW4",
+                  "host": [
+                    "{{s3BaseUrl}}"
+                  ],
+                  "path": [
+                    ""
+                  ],
+                  "query": [
+                    {
+                      "key": "continuation-token",
+                      "value": "bm90LWEtdG9rZW4"
+                    }
+                  ]
+                },
+                "description": "A continuation token the node did not issue is 400 InvalidArgument."
+              },
+              "response": [],
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test(\"Status is 400\", function () { pm.expect(pm.response.code).to.eql(400); });",
+                      "pm.test(\"Code is InvalidArgument\", function () { pm.expect(pm.response.text()).to.include(\"<Code>InvalidArgument</Code>\"); });"
+                    ]
+                  }
+                }
+              ],
+              "id": "f868d871-ceba-5cf6-8091-43d01fef8386"
             },
             {
               "name": "Head bucket",
@@ -23387,6 +23653,289 @@
                 }
               ],
               "id": "1e392236-ced6-5ba9-82ab-f01d2c66d2d6"
+            },
+            {
+              "name": "Get bucket ACL",
+              "request": {
+                "method": "GET",
+                "header": [],
+                "url": {
+                  "raw": "{{s3BaseUrl}}/{{container}}?acl",
+                  "host": [
+                    "{{s3BaseUrl}}"
+                  ],
+                  "path": [
+                    "{{container}}"
+                  ],
+                  "query": [
+                    {
+                      "key": "acl",
+                      "value": null
+                    }
+                  ]
+                },
+                "description": "GetBucketAcl. A PepperX bucket has ACLs disabled (Object Ownership BucketOwnerEnforced), so the policy names the owner with one grant, FULL_CONTROL to the owner. A node's owner is pepperx. See docs/S3_API.md, ACLs and Object Ownership."
+              },
+              "response": [],
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test(\"Status is 200\", function () { pm.expect(pm.response.code).to.eql(200); });",
+                      "pm.test(\"FULL_CONTROL to the owner\", function () { const t = pm.response.text(); pm.expect(t).to.include('<ID>pepperx</ID>'); pm.expect(t).to.include('<Permission>FULL_CONTROL</Permission>'); });"
+                    ]
+                  }
+                }
+              ],
+              "id": "c341b887-dc73-58b6-9e09-a2ab60202f1f"
+            },
+            {
+              "name": "Put bucket ACL (private)",
+              "request": {
+                "method": "PUT",
+                "header": [
+                  {
+                    "key": "x-amz-acl",
+                    "value": "private"
+                  }
+                ],
+                "url": {
+                  "raw": "{{s3BaseUrl}}/{{container}}?acl",
+                  "host": [
+                    "{{s3BaseUrl}}"
+                  ],
+                  "path": [
+                    "{{container}}"
+                  ],
+                  "query": [
+                    {
+                      "key": "acl",
+                      "value": null
+                    }
+                  ]
+                },
+                "description": "PutBucketAcl with the canned ACL private: accepted, and nothing changes (it is already the bucket's state)."
+              },
+              "response": [],
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test(\"Status is 200\", function () { pm.expect(pm.response.code).to.eql(200); });"
+                    ]
+                  }
+                }
+              ],
+              "id": "ecaf41fd-2e49-5b09-84a6-5f87ef5fb685"
+            },
+            {
+              "name": "Put bucket ACL public-read (400)",
+              "request": {
+                "method": "PUT",
+                "header": [
+                  {
+                    "key": "x-amz-acl",
+                    "value": "public-read"
+                  }
+                ],
+                "url": {
+                  "raw": "{{s3BaseUrl}}/{{container}}?acl",
+                  "host": [
+                    "{{s3BaseUrl}}"
+                  ],
+                  "path": [
+                    "{{container}}"
+                  ],
+                  "query": [
+                    {
+                      "key": "acl",
+                      "value": null
+                    }
+                  ]
+                },
+                "description": "Any other canned ACL is 400 AccessControlListNotSupported, as Amazon S3 answers for a bucket with ACLs disabled."
+              },
+              "response": [],
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test(\"Status is 400\", function () { pm.expect(pm.response.code).to.eql(400); });",
+                      "pm.test(\"Code is AccessControlListNotSupported\", function () { pm.expect(pm.response.text()).to.include(\"<Code>AccessControlListNotSupported</Code>\"); });"
+                    ]
+                  }
+                }
+              ],
+              "id": "801a1a10-0b67-5611-b0c6-d7e9ef33262b"
+            },
+            {
+              "name": "Get bucket ownership controls",
+              "request": {
+                "method": "GET",
+                "header": [],
+                "url": {
+                  "raw": "{{s3BaseUrl}}/{{container}}?ownershipControls",
+                  "host": [
+                    "{{s3BaseUrl}}"
+                  ],
+                  "path": [
+                    "{{container}}"
+                  ],
+                  "query": [
+                    {
+                      "key": "ownershipControls",
+                      "value": null
+                    }
+                  ]
+                },
+                "description": "GetBucketOwnershipControls: one rule, BucketOwnerEnforced."
+              },
+              "response": [],
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test(\"Status is 200\", function () { pm.expect(pm.response.code).to.eql(200); });",
+                      "pm.test(\"BucketOwnerEnforced\", function () { pm.expect(pm.response.text()).to.include('<ObjectOwnership>BucketOwnerEnforced</ObjectOwnership>'); });"
+                    ]
+                  }
+                }
+              ],
+              "id": "2b57e45a-fc5e-50a5-9a5d-9b53af84355f"
+            },
+            {
+              "name": "Put bucket ownership controls ObjectWriter (400)",
+              "request": {
+                "method": "PUT",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/xml"
+                  }
+                ],
+                "url": {
+                  "raw": "{{s3BaseUrl}}/{{container}}?ownershipControls",
+                  "host": [
+                    "{{s3BaseUrl}}"
+                  ],
+                  "path": [
+                    "{{container}}"
+                  ],
+                  "query": [
+                    {
+                      "key": "ownershipControls",
+                      "value": null
+                    }
+                  ]
+                },
+                "description": "PutBucketOwnershipControls accepts BucketOwnerEnforced only; ObjectWriter and BucketOwnerPreferred are 400 InvalidRequest.",
+                "body": {
+                  "mode": "raw",
+                  "raw": "<OwnershipControls xmlns=\"http://s3.amazonaws.com/doc/2006-03-01/\"><Rule><ObjectOwnership>ObjectWriter</ObjectOwnership></Rule></OwnershipControls>",
+                  "options": {
+                    "raw": {
+                      "language": "xml"
+                    }
+                  }
+                }
+              },
+              "response": [],
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test(\"Status is 400\", function () { pm.expect(pm.response.code).to.eql(400); });",
+                      "pm.test(\"Code is InvalidRequest\", function () { pm.expect(pm.response.text()).to.include(\"<Code>InvalidRequest</Code>\"); });"
+                    ]
+                  }
+                }
+              ],
+              "id": "f13f6283-dad4-598d-be38-336332d89e7b"
+            },
+            {
+              "name": "Delete bucket ownership controls (501)",
+              "request": {
+                "method": "DELETE",
+                "header": [],
+                "url": {
+                  "raw": "{{s3BaseUrl}}/{{container}}?ownershipControls",
+                  "host": [
+                    "{{s3BaseUrl}}"
+                  ],
+                  "path": [
+                    "{{container}}"
+                  ],
+                  "query": [
+                    {
+                      "key": "ownershipControls",
+                      "value": null
+                    }
+                  ]
+                },
+                "description": "DeleteBucketOwnershipControls is 501 NotImplemented: a PepperX bucket cannot be without them."
+              },
+              "response": [],
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test(\"Status is 501\", function () { pm.expect(pm.response.code).to.eql(501); });",
+                      "pm.test(\"Code is NotImplemented\", function () { pm.expect(pm.response.text()).to.include(\"<Code>NotImplemented</Code>\"); });"
+                    ]
+                  }
+                }
+              ],
+              "id": "095628b9-eccd-5992-b17b-e2c48b503417"
+            },
+            {
+              "name": "Get bucket CORS configuration (501)",
+              "request": {
+                "method": "GET",
+                "header": [],
+                "url": {
+                  "raw": "{{s3BaseUrl}}/{{container}}?cors",
+                  "host": [
+                    "{{s3BaseUrl}}"
+                  ],
+                  "path": [
+                    "{{container}}"
+                  ],
+                  "query": [
+                    {
+                      "key": "cors",
+                      "value": null
+                    }
+                  ]
+                },
+                "description": "A subresource PepperX does not implement is 501 NotImplemented, and nothing runs. Per-bucket CORS is one of them; the node-wide policy is S3.CorsOrigins (the CORS requests in S3 > Objects)."
+              },
+              "response": [],
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test(\"Status is 501\", function () { pm.expect(pm.response.code).to.eql(501); });",
+                      "pm.test(\"Code is NotImplemented\", function () { pm.expect(pm.response.text()).to.include(\"<Code>NotImplemented</Code>\"); });",
+                      "pm.test(\"Names the subresource\", function () { pm.expect(pm.response.text()).to.include(\"'cors'\"); });"
+                    ]
+                  }
+                }
+              ],
+              "id": "a6d419a1-f17b-5792-89f6-53b064b1e235"
             }
           ]
         },
@@ -23823,7 +24372,7 @@
                       "const policy = { expiration: new Date(Date.now() + 10 * 60 * 1000).toISOString(), conditions: [",
                       "  { bucket: pm.variables.replaceIn('{{container}}') }, ['eq', '$key', key], { 'Content-Type': 'text/plain' },",
                       "  { success_action_status: '201' }, ['content-length-range', 1, 1048576] ] };",
-                      "pm.variables.set('s3PostPolicy', CryptoJS.enc.Base64.stringify(CryptoJS.enc.Utf8.parse(JSON.stringify(policy))));"
+                      "pm.variables.set('s3PostPolicy', require('crypto-js').enc.Base64.stringify(require('crypto-js').enc.Utf8.parse(JSON.stringify(policy))));"
                     ]
                   }
                 },
@@ -23832,9 +24381,14 @@
                   "script": {
                     "type": "text/javascript",
                     "exec": [
-                      "pm.test(\"Status is 201\", function () { pm.expect(pm.response.code).to.eql(201); });",
-                      "pm.test(\"PostResponse names the key\", function () { pm.expect(pm.response.text()).to.include('<Key>' + pm.variables.replaceIn('{{objectKey}}-form') + '</Key>'); });",
-                      "pm.test(\"ETag is the quoted MD5 of the file\", function () { pm.expect(pm.response.headers.get(\"ETag\")).to.eql('\"' + require('crypto-js').MD5(\"uploaded with a browser form\").toString() + '\"'); });"
+                      "const anonymous = pm.variables.get('s3AllowAnonymous') !== 'false';",
+                      "if (!anonymous) {",
+                      "  pm.test(\"Status is 403\", function () { pm.expect(pm.response.code).to.eql(403); });",
+                      "} else {",
+                      "  pm.test(\"Status is 201\", function () { pm.expect(pm.response.code).to.eql(201); });",
+                      "  pm.test(\"PostResponse names the key\", function () { pm.expect(pm.response.text()).to.include('<Key>' + pm.variables.replaceIn('{{objectKey}}-form') + '</Key>'); });",
+                      "  pm.test(\"ETag is the quoted MD5 of the file\", function () { pm.expect(pm.response.headers.get(\"ETag\")).to.eql('\"' + require('crypto-js').MD5(\"uploaded with a browser form\").toString() + '\"'); });",
+                      "}"
                     ]
                   }
                 }
@@ -23859,7 +24413,7 @@
                     "{{container}}"
                   ]
                 },
-                "description": "PostObject (browser-based POST upload, see docs/S3_API.md#browser-based-post-uploads). What an HTML form with enctype multipart/form-data sends: the fields first, the file last. The pre-request script builds the policy: the bucket, the exact key, the Content-Type, success_action_status 201, and a size range. Answers 201 with a PostResponse (Location, Bucket, Key, ETag); without success_action_status, 204; with success_action_redirect, 303 to that URL. A field the policy does not cover, a failed condition, or an expired policy is 403 AccessDenied; a file outside content-length-range 400 EntityTooLarge or EntityTooSmall.",
+                "description": "PostObject (browser-based POST upload, see docs/S3_API.md#browser-based-post-uploads). What an HTML form with enctype multipart/form-data sends: the fields first, the file last. The pre-request script builds the policy: the bucket, the exact key, the Content-Type, success_action_status 201, and a size range. This form is unsigned, so a node with S3.AllowAnonymous false refuses it with 403 AccessDenied (Post object with a signed policy is the signed form). This form is unsigned, so a node with S3.AllowAnonymous false refuses it with 403 AccessDenied (Post object with a signed policy is the signed form). This form is unsigned, so a node with S3.AllowAnonymous false refuses it with 403 AccessDenied (Post object with a signed policy is the signed form). This form is unsigned, so a node with S3.AllowAnonymous false refuses it with 403 AccessDenied (Post object with a signed policy is the signed form). Answers 201 with a PostResponse (Location, Bucket, Key, ETag); without success_action_status, 204; with success_action_redirect, 303 to that URL. A field the policy does not cover, a failed condition, or an expired policy is 403 AccessDenied; a file outside content-length-range 400 EntityTooLarge or EntityTooSmall.",
                 "body": {
                   "mode": "raw",
                   "raw": "--PepperXFormBoundary7MA4YWxkTrZu0gW\r\nContent-Disposition: form-data; name=\"key\"\r\n\r\n{{objectKey}}-form\r\n--PepperXFormBoundary7MA4YWxkTrZu0gW\r\nContent-Disposition: form-data; name=\"Content-Type\"\r\n\r\ntext/plain\r\n--PepperXFormBoundary7MA4YWxkTrZu0gW\r\nContent-Disposition: form-data; name=\"success_action_status\"\r\n\r\n201\r\n--PepperXFormBoundary7MA4YWxkTrZu0gW\r\nContent-Disposition: form-data; name=\"policy\"\r\n\r\n{{s3PostPolicy}}\r\n--PepperXFormBoundary7MA4YWxkTrZu0gW\r\nContent-Disposition: form-data; name=\"file\"; filename=\"form.txt\"\r\nContent-Type: text/plain\r\n\r\nuploaded with a browser form\r\n--PepperXFormBoundary7MA4YWxkTrZu0gW--\r\n"
@@ -23993,6 +24547,2442 @@
                 }
               ],
               "id": "842bd646-bf51-5d87-9c0e-02bf1786a3a5"
+            },
+            {
+              "name": "Put object with user metadata and content headers",
+              "request": {
+                "method": "PUT",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "text/csv"
+                  },
+                  {
+                    "key": "x-amz-meta-mtime",
+                    "value": "1700000000"
+                  },
+                  {
+                    "key": "x-amz-meta-Department",
+                    "value": "Finance"
+                  },
+                  {
+                    "key": "Cache-Control",
+                    "value": "max-age=60"
+                  },
+                  {
+                    "key": "Content-Disposition",
+                    "value": "attachment; filename=\"report.csv\""
+                  },
+                  {
+                    "key": "Content-Language",
+                    "value": "en-US"
+                  },
+                  {
+                    "key": "Content-Encoding",
+                    "value": "identity"
+                  },
+                  {
+                    "key": "Expires",
+                    "value": "Thu, 01 Dec 2033 16:00:00 GMT"
+                  }
+                ],
+                "url": {
+                  "raw": "{{s3BaseUrl}}/{{container}}/{{objectKey}}-meta",
+                  "host": [
+                    "{{s3BaseUrl}}"
+                  ],
+                  "path": [
+                    "{{container}}",
+                    "{{objectKey}}-meta"
+                  ]
+                },
+                "description": "PutObject with user metadata (x-amz-meta-*) and the five content headers, which the node stores with the object and returns on GetObject and HeadObject (docs/S3_API.md, User metadata and content headers). Metadata names are stored lowercase, as Amazon S3 stores them. PepperX never compresses: Content-Encoding is returned as sent.",
+                "body": {
+                  "mode": "raw",
+                  "raw": "id,total\n1,42\n",
+                  "options": {
+                    "raw": {
+                      "language": "text"
+                    }
+                  }
+                }
+              },
+              "response": [],
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test(\"Status is 200\", function () { pm.expect(pm.response.code).to.eql(200); });",
+                      "pm.test(\"ETag is the quoted MD5 of the body\", function () { pm.expect(pm.response.headers.get(\"ETag\")).to.eql('\"' + require('crypto-js').MD5(\"id,total\\n1,42\\n\").toString() + '\"'); });"
+                    ]
+                  }
+                }
+              ],
+              "id": "f24dbd83-6959-594b-82c0-c1d174b913d7"
+            },
+            {
+              "name": "Head object (user metadata and content headers)",
+              "request": {
+                "method": "HEAD",
+                "header": [],
+                "url": {
+                  "raw": "{{s3BaseUrl}}/{{container}}/{{objectKey}}-meta",
+                  "host": [
+                    "{{s3BaseUrl}}"
+                  ],
+                  "path": [
+                    "{{container}}",
+                    "{{objectKey}}-meta"
+                  ]
+                },
+                "description": "HeadObject returns the user metadata as lowercase x-amz-meta-* headers and the content headers as stored."
+              },
+              "response": [],
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test(\"Status is 200\", function () { pm.expect(pm.response.code).to.eql(200); });",
+                      "pm.test(\"x-amz-meta-mtime is 1700000000\", function () { pm.expect(pm.response.headers.get(\"x-amz-meta-mtime\")).to.eql(\"1700000000\"); });",
+                      "pm.test(\"x-amz-meta-department is Finance (name lowercased)\", function () { pm.expect(pm.response.headers.get(\"x-amz-meta-department\")).to.eql(\"Finance\"); });",
+                      "pm.test(\"Content-Type is text/csv\", function () { pm.expect(pm.response.headers.get(\"Content-Type\")).to.eql(\"text/csv\"); });",
+                      "pm.test(\"Content-Disposition is attachment; filename=\\\"report.csv\\\"\", function () { pm.expect(pm.response.headers.get(\"Content-Disposition\")).to.eql(\"attachment; filename=\\\"report.csv\\\"\"); });",
+                      "pm.test(\"Content-Language is en-US\", function () { pm.expect(pm.response.headers.get(\"Content-Language\")).to.eql(\"en-US\"); });",
+                      "pm.test(\"Content-Encoding is identity\", function () { pm.expect(pm.response.headers.get(\"Content-Encoding\")).to.eql(\"identity\"); });",
+                      "pm.test(\"Cache-Control is max-age=60\", function () { pm.expect(pm.response.headers.get(\"Cache-Control\")).to.eql(\"max-age=60\"); });",
+                      "pm.test(\"Expires is Thu, 01 Dec 2033 16:00:00 GMT\", function () { pm.expect(pm.response.headers.get(\"Expires\")).to.eql(\"Thu, 01 Dec 2033 16:00:00 GMT\"); });"
+                    ]
+                  }
+                }
+              ],
+              "id": "7fbe44d1-85c8-5289-a006-d13279742fc3"
+            },
+            {
+              "name": "Get object with response-content-disposition",
+              "request": {
+                "method": "GET",
+                "header": [],
+                "url": {
+                  "raw": "{{s3BaseUrl}}/{{container}}/{{objectKey}}-meta?response-content-disposition=attachment%3B%20filename%3D%22q4.csv%22&response-content-type=application%2Foctet-stream",
+                  "host": [
+                    "{{s3BaseUrl}}"
+                  ],
+                  "path": [
+                    "{{container}}",
+                    "{{objectKey}}-meta"
+                  ],
+                  "query": [
+                    {
+                      "key": "response-content-disposition",
+                      "value": "attachment%3B%20filename%3D%22q4.csv%22"
+                    },
+                    {
+                      "key": "response-content-type",
+                      "value": "application%2Foctet-stream"
+                    }
+                  ]
+                },
+                "description": "The response-* query parameters replace the response header of the same name for this response only, whatever the object stores: the common use is a presigned link that downloads under a chosen file name. A node honors them on every request while S3.AllowAnonymous is true; Amazon S3 and Warden only on signed ones."
+              },
+              "response": [],
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test(\"Status is 200\", function () { pm.expect(pm.response.code).to.eql(200); });",
+                      "pm.test(\"Content-Disposition is attachment; filename=\\\"q4.csv\\\"\", function () { pm.expect(pm.response.headers.get(\"Content-Disposition\")).to.eql(\"attachment; filename=\\\"q4.csv\\\"\"); });",
+                      "pm.test(\"Content-Type is application/octet-stream\", function () { pm.expect(pm.response.headers.get(\"Content-Type\")).to.eql(\"application/octet-stream\"); });",
+                      "pm.test(\"Body unchanged\", function () { pm.expect(pm.response.text()).to.eql(\"id,total\\n1,42\\n\"); });"
+                    ]
+                  }
+                }
+              ],
+              "id": "5590992d-72a1-598b-b626-075c6e03aaa8"
+            },
+            {
+              "name": "Copy object replacing its metadata (REPLACE)",
+              "request": {
+                "method": "PUT",
+                "header": [
+                  {
+                    "key": "x-amz-copy-source",
+                    "value": "/{{container}}/{{objectKey}}-meta"
+                  },
+                  {
+                    "key": "x-amz-metadata-directive",
+                    "value": "REPLACE"
+                  },
+                  {
+                    "key": "x-amz-meta-mtime",
+                    "value": "1800000000"
+                  },
+                  {
+                    "key": "Content-Type",
+                    "value": "text/csv"
+                  }
+                ],
+                "url": {
+                  "raw": "{{s3BaseUrl}}/{{container}}/{{objectKey}}-meta-copy",
+                  "host": [
+                    "{{s3BaseUrl}}"
+                  ],
+                  "path": [
+                    "{{container}}",
+                    "{{objectKey}}-meta-copy"
+                  ]
+                },
+                "description": "CopyObject with x-amz-metadata-directive REPLACE takes the request's user metadata and content headers instead of the source's; COPY (the default) keeps the source's. A self-copy with REPLACE changes them in place."
+              },
+              "response": [],
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test(\"Status is 200\", function () { pm.expect(pm.response.code).to.eql(200); });",
+                      "pm.test(\"CopyObjectResult\", function () { pm.expect(pm.response.text()).to.include('CopyObjectResult'); });"
+                    ]
+                  }
+                }
+              ],
+              "id": "da60d3f3-c876-523e-bca2-18fc0e6ea979"
+            },
+            {
+              "name": "Head the copy (metadata replaced)",
+              "request": {
+                "method": "HEAD",
+                "header": [],
+                "url": {
+                  "raw": "{{s3BaseUrl}}/{{container}}/{{objectKey}}-meta-copy",
+                  "host": [
+                    "{{s3BaseUrl}}"
+                  ],
+                  "path": [
+                    "{{container}}",
+                    "{{objectKey}}-meta-copy"
+                  ]
+                },
+                "description": "The copy carries the new mtime and none of the source's other fields."
+              },
+              "response": [],
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test(\"Status is 200\", function () { pm.expect(pm.response.code).to.eql(200); });",
+                      "pm.test(\"x-amz-meta-mtime is 1800000000\", function () { pm.expect(pm.response.headers.get(\"x-amz-meta-mtime\")).to.eql(\"1800000000\"); });",
+                      "pm.test(\"No x-amz-meta-department\", function () { pm.expect(pm.response.headers.has(\"x-amz-meta-department\")).to.eql(false); });",
+                      "pm.test(\"No Content-Disposition\", function () { pm.expect(pm.response.headers.has(\"Content-Disposition\")).to.eql(false); });"
+                    ]
+                  }
+                }
+              ],
+              "id": "ca374a2d-e546-593e-af42-8ee2d8b1834f"
+            },
+            {
+              "name": "Put object with a reserved metadata name (400)",
+              "request": {
+                "method": "PUT",
+                "header": [
+                  {
+                    "key": "x-amz-meta-pepperx-owner",
+                    "value": "me"
+                  }
+                ],
+                "url": {
+                  "raw": "{{s3BaseUrl}}/{{container}}/{{objectKey}}-reserved",
+                  "host": [
+                    "{{s3BaseUrl}}"
+                  ],
+                  "path": [
+                    "{{container}}",
+                    "{{objectKey}}-reserved"
+                  ]
+                },
+                "description": "Metadata names beginning pepperx- are PepperX's own: pepperx-ttl-seconds, pepperx-expires-utc, and pepperx-no-expiry set the object's expiry, pepperx-value-type is ignored on a write, and any other is 400 InvalidArgument.",
+                "body": {
+                  "mode": "raw",
+                  "raw": "refused",
+                  "options": {
+                    "raw": {
+                      "language": "text"
+                    }
+                  }
+                }
+              },
+              "response": [],
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test(\"Status is 400\", function () { pm.expect(pm.response.code).to.eql(400); });",
+                      "pm.test(\"Code is InvalidArgument\", function () { pm.expect(pm.response.text()).to.include(\"<Code>InvalidArgument</Code>\"); });"
+                    ]
+                  }
+                }
+              ],
+              "id": "6461461e-951d-58b3-b938-2d27d6eeb400"
+            },
+            {
+              "name": "Put object with too much user metadata (400)",
+              "request": {
+                "method": "PUT",
+                "header": [
+                  {
+                    "key": "x-amz-meta-notes",
+                    "value": "{{s3BigMetadata}}"
+                  }
+                ],
+                "url": {
+                  "raw": "{{s3BaseUrl}}/{{container}}/{{objectKey}}-big-metadata",
+                  "host": [
+                    "{{s3BaseUrl}}"
+                  ],
+                  "path": [
+                    "{{container}}",
+                    "{{objectKey}}-big-metadata"
+                  ]
+                },
+                "description": "User metadata is at most Storage.MaxUserMetadataBytes (2048 by default, the Amazon S3 limit), counting the UTF-8 bytes of every name and value. More is 400 MetadataTooLarge, and nothing is written.",
+                "body": {
+                  "mode": "raw",
+                  "raw": "refused",
+                  "options": {
+                    "raw": {
+                      "language": "text"
+                    }
+                  }
+                }
+              },
+              "response": [],
+              "event": [
+                {
+                  "listen": "prerequest",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.variables.set('s3BigMetadata', 'x'.repeat(2100));"
+                    ]
+                  }
+                },
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test(\"Status is 400\", function () { pm.expect(pm.response.code).to.eql(400); });",
+                      "pm.test(\"Code is MetadataTooLarge\", function () { pm.expect(pm.response.text()).to.include(\"<Code>MetadataTooLarge</Code>\"); });"
+                    ]
+                  }
+                }
+              ],
+              "id": "09d7b437-33ba-59e5-98b5-883198efb83b"
+            },
+            {
+              "name": "Put object if none match * (creates the key)",
+              "request": {
+                "method": "PUT",
+                "header": [
+                  {
+                    "key": "If-None-Match",
+                    "value": "*"
+                  },
+                  {
+                    "key": "Content-Type",
+                    "value": "text/plain"
+                  }
+                ],
+                "url": {
+                  "raw": "{{s3BaseUrl}}/{{container}}/{{objectKey}}-cas",
+                  "host": [
+                    "{{s3BaseUrl}}"
+                  ],
+                  "path": [
+                    "{{container}}",
+                    "{{objectKey}}-cas"
+                  ]
+                },
+                "description": "PutObject with If-None-Match: * writes only when the key has no current object: a create-once lock. The ETag is captured into s3CasEtag. See docs/S3_API.md, Conditional writes.",
+                "body": {
+                  "mode": "raw",
+                  "raw": "version 1",
+                  "options": {
+                    "raw": {
+                      "language": "text"
+                    }
+                  }
+                }
+              },
+              "response": [],
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test(\"Status is 200\", function () { pm.expect(pm.response.code).to.eql(200); });",
+                      "pm.collectionVariables.set('s3CasEtag', pm.response.headers.get('ETag'));"
+                    ]
+                  }
+                }
+              ],
+              "id": "c17665ce-bc9d-5db9-b63d-d4ce4e6f0c37"
+            },
+            {
+              "name": "Put object if none match * again (412)",
+              "request": {
+                "method": "PUT",
+                "header": [
+                  {
+                    "key": "If-None-Match",
+                    "value": "*"
+                  },
+                  {
+                    "key": "Content-Type",
+                    "value": "text/plain"
+                  }
+                ],
+                "url": {
+                  "raw": "{{s3BaseUrl}}/{{container}}/{{objectKey}}-cas",
+                  "host": [
+                    "{{s3BaseUrl}}"
+                  ],
+                  "path": [
+                    "{{container}}",
+                    "{{objectKey}}-cas"
+                  ]
+                },
+                "description": "The same write again: the key exists now, so 412 PreconditionFailed naming If-None-Match, and nothing is written.",
+                "body": {
+                  "mode": "raw",
+                  "raw": "version 1 again",
+                  "options": {
+                    "raw": {
+                      "language": "text"
+                    }
+                  }
+                }
+              },
+              "response": [],
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test(\"Status is 412\", function () { pm.expect(pm.response.code).to.eql(412); });",
+                      "pm.test(\"Code is PreconditionFailed\", function () { pm.expect(pm.response.text()).to.include(\"<Code>PreconditionFailed</Code>\"); });",
+                      "pm.test(\"Names the condition\", function () { pm.expect(pm.response.text()).to.include('<Condition>If-None-Match</Condition>'); });"
+                    ]
+                  }
+                }
+              ],
+              "id": "e73adbe4-efa5-5b4b-a1f0-192339e2be52"
+            },
+            {
+              "name": "Put object if match a stale ETag (412)",
+              "request": {
+                "method": "PUT",
+                "header": [
+                  {
+                    "key": "If-Match",
+                    "value": "\"0123456789abcdef0123456789abcdef\""
+                  },
+                  {
+                    "key": "Content-Type",
+                    "value": "text/plain"
+                  }
+                ],
+                "url": {
+                  "raw": "{{s3BaseUrl}}/{{container}}/{{objectKey}}-cas",
+                  "host": [
+                    "{{s3BaseUrl}}"
+                  ],
+                  "path": [
+                    "{{container}}",
+                    "{{objectKey}}-cas"
+                  ]
+                },
+                "description": "Compare and swap with an ETag the object no longer has: 412 PreconditionFailed naming If-Match.",
+                "body": {
+                  "mode": "raw",
+                  "raw": "lost update",
+                  "options": {
+                    "raw": {
+                      "language": "text"
+                    }
+                  }
+                }
+              },
+              "response": [],
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test(\"Status is 412\", function () { pm.expect(pm.response.code).to.eql(412); });",
+                      "pm.test(\"Code is PreconditionFailed\", function () { pm.expect(pm.response.text()).to.include(\"<Code>PreconditionFailed</Code>\"); });",
+                      "pm.test(\"Names the condition\", function () { pm.expect(pm.response.text()).to.include('<Condition>If-Match</Condition>'); });"
+                    ]
+                  }
+                }
+              ],
+              "id": "c0c3c71b-b8bf-553a-bd41-905e20a1fd04"
+            },
+            {
+              "name": "Put object if match the current ETag (200)",
+              "request": {
+                "method": "PUT",
+                "header": [
+                  {
+                    "key": "If-Match",
+                    "value": "{{s3CasEtag}}"
+                  },
+                  {
+                    "key": "Content-Type",
+                    "value": "text/plain"
+                  }
+                ],
+                "url": {
+                  "raw": "{{s3BaseUrl}}/{{container}}/{{objectKey}}-cas",
+                  "host": [
+                    "{{s3BaseUrl}}"
+                  ],
+                  "path": [
+                    "{{container}}",
+                    "{{objectKey}}-cas"
+                  ]
+                },
+                "description": "Compare and swap with the ETag captured from the last write: it holds, so the write succeeds, and the new ETag is captured.",
+                "body": {
+                  "mode": "raw",
+                  "raw": "version 2",
+                  "options": {
+                    "raw": {
+                      "language": "text"
+                    }
+                  }
+                }
+              },
+              "response": [],
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test(\"Status is 200\", function () { pm.expect(pm.response.code).to.eql(200); });",
+                      "pm.collectionVariables.set('s3CasEtag', pm.response.headers.get('ETag'));",
+                      "pm.test(\"A new ETag\", function () { pm.expect(pm.response.headers.get(\"ETag\")).to.eql('\"' + require('crypto-js').MD5(\"version 2\").toString() + '\"'); });"
+                    ]
+                  }
+                }
+              ],
+              "id": "f6adb807-0d70-5efb-b0ab-dcd32d9ada78"
+            },
+            {
+              "name": "Put object if none match an ETag (501)",
+              "request": {
+                "method": "PUT",
+                "header": [
+                  {
+                    "key": "If-None-Match",
+                    "value": "\"0123456789abcdef0123456789abcdef\""
+                  }
+                ],
+                "url": {
+                  "raw": "{{s3BaseUrl}}/{{container}}/{{objectKey}}-cas",
+                  "host": [
+                    "{{s3BaseUrl}}"
+                  ],
+                  "path": [
+                    "{{container}}",
+                    "{{objectKey}}-cas"
+                  ]
+                },
+                "description": "If-None-Match with an ETag rather than * is not a write condition: 501 NotImplemented, as in Amazon S3.",
+                "body": {
+                  "mode": "raw",
+                  "raw": "refused",
+                  "options": {
+                    "raw": {
+                      "language": "text"
+                    }
+                  }
+                }
+              },
+              "response": [],
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test(\"Status is 501\", function () { pm.expect(pm.response.code).to.eql(501); });",
+                      "pm.test(\"Code is NotImplemented\", function () { pm.expect(pm.response.text()).to.include(\"<Code>NotImplemented</Code>\"); });"
+                    ]
+                  }
+                }
+              ],
+              "id": "380f60a0-3b8e-5442-ae52-1a373c7e462c"
+            },
+            {
+              "name": "Delete object if match a stale ETag (412)",
+              "request": {
+                "method": "DELETE",
+                "header": [
+                  {
+                    "key": "If-Match",
+                    "value": "\"0123456789abcdef0123456789abcdef\""
+                  }
+                ],
+                "url": {
+                  "raw": "{{s3BaseUrl}}/{{container}}/{{objectKey}}-cas",
+                  "host": [
+                    "{{s3BaseUrl}}"
+                  ],
+                  "path": [
+                    "{{container}}",
+                    "{{objectKey}}-cas"
+                  ]
+                },
+                "description": "DeleteObject with If-Match deletes only when the current object matches: 412 here, and the object stays."
+              },
+              "response": [],
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test(\"Status is 412\", function () { pm.expect(pm.response.code).to.eql(412); });",
+                      "pm.test(\"Code is PreconditionFailed\", function () { pm.expect(pm.response.text()).to.include(\"<Code>PreconditionFailed</Code>\"); });"
+                    ]
+                  }
+                }
+              ],
+              "id": "dce33dad-d87e-5080-aeb4-d4458bd867fe"
+            },
+            {
+              "name": "Delete object if match the current ETag (204)",
+              "request": {
+                "method": "DELETE",
+                "header": [
+                  {
+                    "key": "If-Match",
+                    "value": "{{s3CasEtag}}"
+                  }
+                ],
+                "url": {
+                  "raw": "{{s3BaseUrl}}/{{container}}/{{objectKey}}-cas",
+                  "host": [
+                    "{{s3BaseUrl}}"
+                  ],
+                  "path": [
+                    "{{container}}",
+                    "{{objectKey}}-cas"
+                  ]
+                },
+                "description": "The same delete with the current ETag: 204."
+              },
+              "response": [],
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test(\"Status is 204\", function () { pm.expect(pm.response.code).to.eql(204); });"
+                    ]
+                  }
+                }
+              ],
+              "id": "52c2d95f-ceb4-50c1-a87d-c154356b5a3f"
+            },
+            {
+              "name": "Delete object if match a missing key (404)",
+              "request": {
+                "method": "DELETE",
+                "header": [
+                  {
+                    "key": "If-Match",
+                    "value": "*"
+                  }
+                ],
+                "url": {
+                  "raw": "{{s3BaseUrl}}/{{container}}/{{objectKey}}-cas",
+                  "host": [
+                    "{{s3BaseUrl}}"
+                  ],
+                  "path": [
+                    "{{container}}",
+                    "{{objectKey}}-cas"
+                  ]
+                },
+                "description": "With If-Match, a key with no current object is 404 NoSuchKey, where an unconditional delete is 204."
+              },
+              "response": [],
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test(\"Status is 404\", function () { pm.expect(pm.response.code).to.eql(404); });",
+                      "pm.test(\"Code is NoSuchKey\", function () { pm.expect(pm.response.text()).to.include(\"<Code>NoSuchKey</Code>\"); });"
+                    ]
+                  }
+                }
+              ],
+              "id": "2682031e-c44c-5e90-abca-f039b8a4c88d"
+            },
+            {
+              "name": "Put object with Content-MD5",
+              "request": {
+                "method": "PUT",
+                "header": [
+                  {
+                    "key": "Content-MD5",
+                    "value": "{{s3ContentMd5}}"
+                  },
+                  {
+                    "key": "Content-Type",
+                    "value": "text/plain"
+                  }
+                ],
+                "url": {
+                  "raw": "{{s3BaseUrl}}/{{container}}/{{objectKey}}-md5",
+                  "host": [
+                    "{{s3BaseUrl}}"
+                  ],
+                  "path": [
+                    "{{container}}",
+                    "{{objectKey}}-md5"
+                  ]
+                },
+                "description": "A request that sends Content-MD5 (the base64 MD5 of its body, here s3ContentMd5) has it checked as the body streams, before the object is committed. See docs/S3_API.md, Content-MD5.",
+                "body": {
+                  "mode": "raw",
+                  "raw": "sent with Content-MD5",
+                  "options": {
+                    "raw": {
+                      "language": "text"
+                    }
+                  }
+                }
+              },
+              "response": [],
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test(\"Status is 200\", function () { pm.expect(pm.response.code).to.eql(200); });"
+                    ]
+                  }
+                }
+              ],
+              "id": "6f5aa4c4-e8df-50ba-a024-5f647aa0163d"
+            },
+            {
+              "name": "Put object with a wrong Content-MD5 (400 BadDigest)",
+              "request": {
+                "method": "PUT",
+                "header": [
+                  {
+                    "key": "Content-MD5",
+                    "value": "tcxoAIY0yFOhwqkKOQ3JUg=="
+                  },
+                  {
+                    "key": "Content-Type",
+                    "value": "text/plain"
+                  }
+                ],
+                "url": {
+                  "raw": "{{s3BaseUrl}}/{{container}}/{{objectKey}}-md5-wrong",
+                  "host": [
+                    "{{s3BaseUrl}}"
+                  ],
+                  "path": [
+                    "{{container}}",
+                    "{{objectKey}}-md5-wrong"
+                  ]
+                },
+                "description": "A digest that does not match the body is 400 BadDigest, and nothing is stored.",
+                "body": {
+                  "mode": "raw",
+                  "raw": "sent with Content-MD5",
+                  "options": {
+                    "raw": {
+                      "language": "text"
+                    }
+                  }
+                }
+              },
+              "response": [],
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test(\"Status is 400\", function () { pm.expect(pm.response.code).to.eql(400); });",
+                      "pm.test(\"Code is BadDigest\", function () { pm.expect(pm.response.text()).to.include(\"<Code>BadDigest</Code>\"); });"
+                    ]
+                  }
+                }
+              ],
+              "id": "736a0c27-04c3-518f-b91e-a26a485db8d5"
+            },
+            {
+              "name": "Head the refused key (404)",
+              "request": {
+                "method": "HEAD",
+                "header": [],
+                "url": {
+                  "raw": "{{s3BaseUrl}}/{{container}}/{{objectKey}}-md5-wrong",
+                  "host": [
+                    "{{s3BaseUrl}}"
+                  ],
+                  "path": [
+                    "{{container}}",
+                    "{{objectKey}}-md5-wrong"
+                  ]
+                },
+                "description": "Nothing was stored under the key the BadDigest write named."
+              },
+              "response": [],
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test(\"Status is 404\", function () { pm.expect(pm.response.code).to.eql(404); });"
+                    ]
+                  }
+                }
+              ],
+              "id": "8c1f293f-df63-521d-bc0d-e59e1635d2e4"
+            },
+            {
+              "name": "Put object with a malformed Content-MD5 (400 InvalidDigest)",
+              "request": {
+                "method": "PUT",
+                "header": [
+                  {
+                    "key": "Content-MD5",
+                    "value": "not-a-digest"
+                  },
+                  {
+                    "key": "Content-Type",
+                    "value": "text/plain"
+                  }
+                ],
+                "url": {
+                  "raw": "{{s3BaseUrl}}/{{container}}/{{objectKey}}-md5-wrong",
+                  "host": [
+                    "{{s3BaseUrl}}"
+                  ],
+                  "path": [
+                    "{{container}}",
+                    "{{objectKey}}-md5-wrong"
+                  ]
+                },
+                "description": "A value that is not the base64 encoding of 16 bytes is 400 InvalidDigest, refused before the body is read.",
+                "body": {
+                  "mode": "raw",
+                  "raw": "sent with Content-MD5",
+                  "options": {
+                    "raw": {
+                      "language": "text"
+                    }
+                  }
+                }
+              },
+              "response": [],
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test(\"Status is 400\", function () { pm.expect(pm.response.code).to.eql(400); });",
+                      "pm.test(\"Code is InvalidDigest\", function () { pm.expect(pm.response.text()).to.include(\"<Code>InvalidDigest</Code>\"); });"
+                    ]
+                  }
+                }
+              ],
+              "id": "2032760d-08eb-511d-8dc6-92d369d60cea"
+            },
+            {
+              "name": "Head object with checksum mode (default CRC64NVME)",
+              "request": {
+                "method": "HEAD",
+                "header": [
+                  {
+                    "key": "x-amz-checksum-mode",
+                    "value": "ENABLED"
+                  }
+                ],
+                "url": {
+                  "raw": "{{s3BaseUrl}}/{{container}}/{{objectKey}}",
+                  "host": [
+                    "{{s3BaseUrl}}"
+                  ],
+                  "path": [
+                    "{{container}}",
+                    "{{objectKey}}"
+                  ]
+                },
+                "description": "Put object sent no checksum, so the node computed and stored CRC64NVME, as Amazon S3 does (S3.DefaultChecksumAlgorithm). x-amz-checksum-mode: ENABLED returns it with its type."
+              },
+              "response": [],
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test(\"Status is 200\", function () { pm.expect(pm.response.code).to.eql(200); });",
+                      "pm.test(\"A CRC64NVME\", function () { pm.expect(pm.response.headers.get('x-amz-checksum-crc64nvme')).to.match(/^[A-Za-z0-9+\\/]{11}=$/); });",
+                      "pm.test(\"x-amz-checksum-type is FULL_OBJECT\", function () { pm.expect(pm.response.headers.get(\"x-amz-checksum-type\")).to.eql(\"FULL_OBJECT\"); });"
+                    ]
+                  }
+                }
+              ],
+              "id": "fccf6f38-199b-54c1-a50b-7f422288d10d"
+            },
+            {
+              "name": "Put object with x-amz-checksum-sha256",
+              "request": {
+                "method": "PUT",
+                "header": [
+                  {
+                    "key": "x-amz-checksum-sha256",
+                    "value": "{{s3ChecksumSha256}}"
+                  },
+                  {
+                    "key": "x-amz-sdk-checksum-algorithm",
+                    "value": "SHA256"
+                  },
+                  {
+                    "key": "Content-Type",
+                    "value": "text/plain"
+                  }
+                ],
+                "url": {
+                  "raw": "{{s3BaseUrl}}/{{container}}/{{objectKey}}-sha256",
+                  "host": [
+                    "{{s3BaseUrl}}"
+                  ],
+                  "path": [
+                    "{{container}}",
+                    "{{objectKey}}-sha256"
+                  ]
+                },
+                "description": "PutObject with a flexible checksum (x-amz-checksum-sha256, the base64 SHA-256 in s3ChecksumSha256). The node computes the checksum as the body streams, compares it before committing, stores it, and returns it with x-amz-checksum-type FULL_OBJECT. See docs/S3_API.md, Flexible checksums.",
+                "body": {
+                  "mode": "raw",
+                  "raw": "checksummed by the client",
+                  "options": {
+                    "raw": {
+                      "language": "text"
+                    }
+                  }
+                }
+              },
+              "response": [],
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test(\"Status is 200\", function () { pm.expect(pm.response.code).to.eql(200); });",
+                      "pm.test(\"x-amz-checksum-sha256 is nq7VgMlbqDw97I9fnG4CHFEysvC3JxqDZ3tOrAYJg/g=\", function () { pm.expect(pm.response.headers.get(\"x-amz-checksum-sha256\")).to.eql(\"nq7VgMlbqDw97I9fnG4CHFEysvC3JxqDZ3tOrAYJg/g=\"); });",
+                      "pm.test(\"x-amz-checksum-type is FULL_OBJECT\", function () { pm.expect(pm.response.headers.get(\"x-amz-checksum-type\")).to.eql(\"FULL_OBJECT\"); });"
+                    ]
+                  }
+                }
+              ],
+              "id": "c9bf9aeb-f6a0-5c56-b168-dbddd8c00ab6"
+            },
+            {
+              "name": "Head object with checksum mode (SHA256)",
+              "request": {
+                "method": "HEAD",
+                "header": [
+                  {
+                    "key": "x-amz-checksum-mode",
+                    "value": "ENABLED"
+                  }
+                ],
+                "url": {
+                  "raw": "{{s3BaseUrl}}/{{container}}/{{objectKey}}-sha256",
+                  "host": [
+                    "{{s3BaseUrl}}"
+                  ],
+                  "path": [
+                    "{{container}}",
+                    "{{objectKey}}-sha256"
+                  ]
+                },
+                "description": "HeadObject with x-amz-checksum-mode: ENABLED returns the stored SHA-256 and its type."
+              },
+              "response": [],
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test(\"Status is 200\", function () { pm.expect(pm.response.code).to.eql(200); });",
+                      "pm.test(\"x-amz-checksum-sha256 is nq7VgMlbqDw97I9fnG4CHFEysvC3JxqDZ3tOrAYJg/g=\", function () { pm.expect(pm.response.headers.get(\"x-amz-checksum-sha256\")).to.eql(\"nq7VgMlbqDw97I9fnG4CHFEysvC3JxqDZ3tOrAYJg/g=\"); });",
+                      "pm.test(\"x-amz-checksum-type is FULL_OBJECT\", function () { pm.expect(pm.response.headers.get(\"x-amz-checksum-type\")).to.eql(\"FULL_OBJECT\"); });"
+                    ]
+                  }
+                }
+              ],
+              "id": "1e337f9b-6dc9-5219-8af8-0e0ded745997"
+            },
+            {
+              "name": "Head object without checksum mode (no checksum)",
+              "request": {
+                "method": "HEAD",
+                "header": [],
+                "url": {
+                  "raw": "{{s3BaseUrl}}/{{container}}/{{objectKey}}-sha256",
+                  "host": [
+                    "{{s3BaseUrl}}"
+                  ],
+                  "path": [
+                    "{{container}}",
+                    "{{objectKey}}-sha256"
+                  ]
+                },
+                "description": "Without x-amz-checksum-mode nothing is returned."
+              },
+              "response": [],
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test(\"Status is 200\", function () { pm.expect(pm.response.code).to.eql(200); });",
+                      "pm.test(\"No x-amz-checksum-sha256\", function () { pm.expect(pm.response.headers.has(\"x-amz-checksum-sha256\")).to.eql(false); });",
+                      "pm.test(\"No x-amz-checksum-type\", function () { pm.expect(pm.response.headers.has(\"x-amz-checksum-type\")).to.eql(false); });"
+                    ]
+                  }
+                }
+              ],
+              "id": "d09d806f-e613-52f8-ad4e-5dbf47237092"
+            },
+            {
+              "name": "Put object with a wrong CRC32 (400 BadDigest)",
+              "request": {
+                "method": "PUT",
+                "header": [
+                  {
+                    "key": "x-amz-checksum-crc32",
+                    "value": "AAAAAA=="
+                  },
+                  {
+                    "key": "Content-Type",
+                    "value": "text/plain"
+                  }
+                ],
+                "url": {
+                  "raw": "{{s3BaseUrl}}/{{container}}/{{objectKey}}-crc-wrong",
+                  "host": [
+                    "{{s3BaseUrl}}"
+                  ],
+                  "path": [
+                    "{{container}}",
+                    "{{objectKey}}-crc-wrong"
+                  ]
+                },
+                "description": "A checksum that does not match the body is 400 BadDigest with Amazon S3's message, and nothing is stored.",
+                "body": {
+                  "mode": "raw",
+                  "raw": "checksummed by the client",
+                  "options": {
+                    "raw": {
+                      "language": "text"
+                    }
+                  }
+                }
+              },
+              "response": [],
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test(\"Status is 400\", function () { pm.expect(pm.response.code).to.eql(400); });",
+                      "pm.test(\"Code is BadDigest\", function () { pm.expect(pm.response.text()).to.include(\"<Code>BadDigest</Code>\"); });",
+                      "pm.test(\"Amazon S3's message\", function () { pm.expect(pm.response.text()).to.include('The CRC32 you specified did not match the calculated checksum.'); });"
+                    ]
+                  }
+                }
+              ],
+              "id": "06e40ca0-6240-55e4-b113-a18c76f04c6a"
+            },
+            {
+              "name": "Put object with a malformed checksum (400)",
+              "request": {
+                "method": "PUT",
+                "header": [
+                  {
+                    "key": "x-amz-checksum-crc32",
+                    "value": "not-base64"
+                  },
+                  {
+                    "key": "Content-Type",
+                    "value": "text/plain"
+                  }
+                ],
+                "url": {
+                  "raw": "{{s3BaseUrl}}/{{container}}/{{objectKey}}-crc-wrong",
+                  "host": [
+                    "{{s3BaseUrl}}"
+                  ],
+                  "path": [
+                    "{{container}}",
+                    "{{objectKey}}-crc-wrong"
+                  ]
+                },
+                "description": "A value that is not base64 of the algorithm's digest length is 400 InvalidRequest, before the body is read.",
+                "body": {
+                  "mode": "raw",
+                  "raw": "checksummed by the client",
+                  "options": {
+                    "raw": {
+                      "language": "text"
+                    }
+                  }
+                }
+              },
+              "response": [],
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test(\"Status is 400\", function () { pm.expect(pm.response.code).to.eql(400); });",
+                      "pm.test(\"Code is InvalidRequest\", function () { pm.expect(pm.response.text()).to.include(\"<Code>InvalidRequest</Code>\"); });"
+                    ]
+                  }
+                }
+              ],
+              "id": "1452fec1-e100-54cf-811e-7802ed470907"
+            },
+            {
+              "name": "Put object with SSE-C (501)",
+              "request": {
+                "method": "PUT",
+                "header": [
+                  {
+                    "key": "x-amz-server-side-encryption-customer-algorithm",
+                    "value": "AES256"
+                  },
+                  {
+                    "key": "x-amz-server-side-encryption-customer-key",
+                    "value": "MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY="
+                  },
+                  {
+                    "key": "x-amz-server-side-encryption-customer-key-MD5",
+                    "value": "zNYL3Ll+ssCdLWMFEaZjWw=="
+                  }
+                ],
+                "url": {
+                  "raw": "{{s3BaseUrl}}/{{container}}/{{objectKey}}-refused",
+                  "host": [
+                    "{{s3BaseUrl}}"
+                  ],
+                  "path": [
+                    "{{container}}",
+                    "{{objectKey}}-refused"
+                  ]
+                },
+                "description": "A header asking for a guarantee PepperX does not give is refused, never ignored (docs/S3_API.md, Headers PepperX refuses). SSE-C (customer-provided keys) is 501 NotImplemented, and nothing is stored.",
+                "body": {
+                  "mode": "raw",
+                  "raw": "refused",
+                  "options": {
+                    "raw": {
+                      "language": "text"
+                    }
+                  }
+                }
+              },
+              "response": [],
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test(\"Status is 501\", function () { pm.expect(pm.response.code).to.eql(501); });",
+                      "pm.test(\"Code is NotImplemented\", function () { pm.expect(pm.response.text()).to.include(\"<Code>NotImplemented</Code>\"); });"
+                    ]
+                  }
+                }
+              ],
+              "id": "60b39c55-c4ee-5988-bc53-d6a4a7f4a9c5"
+            },
+            {
+              "name": "Get object with SSE-C (501)",
+              "request": {
+                "method": "GET",
+                "header": [
+                  {
+                    "key": "x-amz-server-side-encryption-customer-algorithm",
+                    "value": "AES256"
+                  },
+                  {
+                    "key": "x-amz-server-side-encryption-customer-key",
+                    "value": "MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY="
+                  },
+                  {
+                    "key": "x-amz-server-side-encryption-customer-key-MD5",
+                    "value": "zNYL3Ll+ssCdLWMFEaZjWw=="
+                  }
+                ],
+                "url": {
+                  "raw": "{{s3BaseUrl}}/{{container}}/{{objectKey}}",
+                  "host": [
+                    "{{s3BaseUrl}}"
+                  ],
+                  "path": [
+                    "{{container}}",
+                    "{{objectKey}}"
+                  ]
+                },
+                "description": "SSE-C on GetObject is refused the same way."
+              },
+              "response": [],
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test(\"Status is 501\", function () { pm.expect(pm.response.code).to.eql(501); });",
+                      "pm.test(\"Code is NotImplemented\", function () { pm.expect(pm.response.text()).to.include(\"<Code>NotImplemented</Code>\"); });"
+                    ]
+                  }
+                }
+              ],
+              "id": "646ed784-5791-590b-a9a3-fdb520164b19"
+            },
+            {
+              "name": "Put object with storage class GLACIER (400)",
+              "request": {
+                "method": "PUT",
+                "header": [
+                  {
+                    "key": "x-amz-storage-class",
+                    "value": "GLACIER"
+                  }
+                ],
+                "url": {
+                  "raw": "{{s3BaseUrl}}/{{container}}/{{objectKey}}-refused",
+                  "host": [
+                    "{{s3BaseUrl}}"
+                  ],
+                  "path": [
+                    "{{container}}",
+                    "{{objectKey}}-refused"
+                  ]
+                },
+                "description": "x-amz-storage-class STANDARD is accepted (every object is STANDARD); any other value is 400 InvalidStorageClass.",
+                "body": {
+                  "mode": "raw",
+                  "raw": "refused",
+                  "options": {
+                    "raw": {
+                      "language": "text"
+                    }
+                  }
+                }
+              },
+              "response": [],
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test(\"Status is 400\", function () { pm.expect(pm.response.code).to.eql(400); });",
+                      "pm.test(\"Code is InvalidStorageClass\", function () { pm.expect(pm.response.text()).to.include(\"<Code>InvalidStorageClass</Code>\"); });"
+                    ]
+                  }
+                }
+              ],
+              "id": "e33be478-5700-53bd-a81c-29ed177b83e9"
+            },
+            {
+              "name": "Put object with SSE-KMS (501)",
+              "request": {
+                "method": "PUT",
+                "header": [
+                  {
+                    "key": "x-amz-server-side-encryption",
+                    "value": "aws:kms"
+                  }
+                ],
+                "url": {
+                  "raw": "{{s3BaseUrl}}/{{container}}/{{objectKey}}-refused",
+                  "host": [
+                    "{{s3BaseUrl}}"
+                  ],
+                  "path": [
+                    "{{container}}",
+                    "{{objectKey}}-refused"
+                  ]
+                },
+                "description": "x-amz-server-side-encryption: aws:kms is 501 NotImplemented, and the message names the header.",
+                "body": {
+                  "mode": "raw",
+                  "raw": "refused",
+                  "options": {
+                    "raw": {
+                      "language": "text"
+                    }
+                  }
+                }
+              },
+              "response": [],
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test(\"Status is 501\", function () { pm.expect(pm.response.code).to.eql(501); });",
+                      "pm.test(\"Code is NotImplemented\", function () { pm.expect(pm.response.text()).to.include(\"<Code>NotImplemented</Code>\"); });",
+                      "pm.test(\"Names the header\", function () { pm.expect(pm.response.text()).to.include('x-amz-server-side-encryption'); });"
+                    ]
+                  }
+                }
+              ],
+              "id": "1ae77884-5d4c-5b62-8209-2a8594a9e824"
+            },
+            {
+              "name": "Put object with a public-read ACL (400)",
+              "request": {
+                "method": "PUT",
+                "header": [
+                  {
+                    "key": "x-amz-acl",
+                    "value": "public-read"
+                  }
+                ],
+                "url": {
+                  "raw": "{{s3BaseUrl}}/{{container}}/{{objectKey}}-refused",
+                  "host": [
+                    "{{s3BaseUrl}}"
+                  ],
+                  "path": [
+                    "{{container}}",
+                    "{{objectKey}}-refused"
+                  ]
+                },
+                "description": "PutObject takes x-amz-acl under the bucket's rule: private and bucket-owner-full-control are accepted, anything else is 400 AccessControlListNotSupported, and nothing is stored.",
+                "body": {
+                  "mode": "raw",
+                  "raw": "refused",
+                  "options": {
+                    "raw": {
+                      "language": "text"
+                    }
+                  }
+                }
+              },
+              "response": [],
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test(\"Status is 400\", function () { pm.expect(pm.response.code).to.eql(400); });",
+                      "pm.test(\"Code is AccessControlListNotSupported\", function () { pm.expect(pm.response.text()).to.include(\"<Code>AccessControlListNotSupported</Code>\"); });"
+                    ]
+                  }
+                }
+              ],
+              "id": "7fd739e0-91fa-572b-b67f-55916a43d220"
+            },
+            {
+              "name": "Head the refused key (404, nothing stored)",
+              "request": {
+                "method": "HEAD",
+                "header": [],
+                "url": {
+                  "raw": "{{s3BaseUrl}}/{{container}}/{{objectKey}}-refused",
+                  "host": [
+                    "{{s3BaseUrl}}"
+                  ],
+                  "path": [
+                    "{{container}}",
+                    "{{objectKey}}-refused"
+                  ]
+                },
+                "description": "None of the refused writes stored anything."
+              },
+              "response": [],
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test(\"Status is 404\", function () { pm.expect(pm.response.code).to.eql(404); });"
+                    ]
+                  }
+                }
+              ],
+              "id": "4d90babb-623a-5be0-8266-5b8551323530"
+            },
+            {
+              "name": "Get object ACL",
+              "request": {
+                "method": "GET",
+                "header": [],
+                "url": {
+                  "raw": "{{s3BaseUrl}}/{{container}}/{{objectKey}}?acl",
+                  "host": [
+                    "{{s3BaseUrl}}"
+                  ],
+                  "path": [
+                    "{{container}}",
+                    "{{objectKey}}"
+                  ],
+                  "query": [
+                    {
+                      "key": "acl",
+                      "value": null
+                    }
+                  ]
+                },
+                "description": "GetObjectAcl: the owner's FULL_CONTROL, like the bucket's."
+              },
+              "response": [],
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test(\"Status is 200\", function () { pm.expect(pm.response.code).to.eql(200); });",
+                      "pm.test(\"FULL_CONTROL\", function () { pm.expect(pm.response.text()).to.include('<Permission>FULL_CONTROL</Permission>'); });"
+                    ]
+                  }
+                }
+              ],
+              "id": "571f36d2-6771-52e4-881e-91469e07bbb1"
+            },
+            {
+              "name": "Head object with another expected bucket owner (403)",
+              "request": {
+                "method": "HEAD",
+                "header": [
+                  {
+                    "key": "x-amz-expected-bucket-owner",
+                    "value": "111122223333"
+                  }
+                ],
+                "url": {
+                  "raw": "{{s3BaseUrl}}/{{container}}/{{objectKey}}",
+                  "host": [
+                    "{{s3BaseUrl}}"
+                  ],
+                  "path": [
+                    "{{container}}",
+                    "{{objectKey}}"
+                  ]
+                },
+                "description": "x-amz-expected-bucket-owner is compared with the owner ID, pepperx on a node (the tenant GUID through Warden). A different value is 403 AccessDenied."
+              },
+              "response": [],
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test(\"Status is 403\", function () { pm.expect(pm.response.code).to.eql(403); });"
+                    ]
+                  }
+                }
+              ],
+              "id": "c5d86f16-156d-50b2-92a8-fbbac5410ff6"
+            },
+            {
+              "name": "Get object with a presigned URL",
+              "request": {
+                "method": "GET",
+                "header": [],
+                "url": {
+                  "raw": "{{s3BaseUrl}}/{{container}}/{{objectKey}}",
+                  "host": [
+                    "{{s3BaseUrl}}"
+                  ],
+                  "path": [
+                    "{{container}}",
+                    "{{objectKey}}"
+                  ]
+                },
+                "description": "A Signature Version 4 presigned URL, built by the pre-request script the way an SDK's presigner builds one (X-Amz-Algorithm, -Credential, -Date, -Expires, -SignedHeaders, -Signature in the query), sent with no Authorization header. With S3.AllowAnonymous false the node verifies it against S3.StaticAccessKey and S3.StaticSecretKey; with true it is accepted unchecked. See docs/S3_API.md, Presigned URLs.",
+                "auth": {
+                  "type": "noauth"
+                }
+              },
+              "response": [],
+              "event": [
+                {
+                  "listen": "prerequest",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "const cj = require('crypto-js');",
+                      "// Signature Version 4, as an SDK computes it (docs/S3_API.md, Presigned URLs and Browser-based POST uploads).",
+                      "const sig = {",
+                      "  enc: function (s) { return encodeURIComponent(s).replace(/[!'()*]/g, function (c) { return '%' + c.charCodeAt(0).toString(16).toUpperCase(); }); },",
+                      "  now: function () { return new Date().toISOString().replace(/[-:]/g, '').replace(/\\.\\d{3}/, ''); },",
+                      "  key: function (secret, day, region) { let k = cj.HmacSHA256(day, 'AWS4' + secret); k = cj.HmacSHA256(region, k); k = cj.HmacSHA256('s3', k); return cj.HmacSHA256('aws4_request', k); },",
+                      "  // Query parameters for a presigned URL: o = { method, host, path, access, secret, region, expires, extra }.",
+                      "  presign: function (o) {",
+                      "    const now = sig.now(), day = now.substring(0, 8), scope = day + '/' + o.region + '/s3/aws4_request';",
+                      "    const q = Object.assign({ 'X-Amz-Algorithm': 'AWS4-HMAC-SHA256', 'X-Amz-Credential': o.access + '/' + scope, 'X-Amz-Date': now,",
+                      "      'X-Amz-Expires': String(o.expires), 'X-Amz-SignedHeaders': 'host' }, o.extra || {});",
+                      "    const pairs = Object.keys(q).sort().map(function (k) { return { key: sig.enc(k), value: sig.enc(q[k]) }; });",
+                      "    const path = o.path.split('/').map(sig.enc).join('/');",
+                      "    const creq = [o.method, path, pairs.map(function (p) { return p.key + '=' + p.value; }).join('&'), 'host:' + o.host, '', 'host', 'UNSIGNED-PAYLOAD'].join('\\n');",
+                      "    const sts = ['AWS4-HMAC-SHA256', now, scope, cj.SHA256(creq).toString()].join('\\n');",
+                      "    pairs.push({ key: 'X-Amz-Signature', value: cj.HmacSHA256(sts, sig.key(o.secret, day, o.region)).toString() });",
+                      "    return pairs;",
+                      "  },",
+                      "  // A signed POST policy: the form fields x-amz-algorithm, x-amz-credential, x-amz-date, policy, x-amz-signature.",
+                      "  post: function (o, conditions) {",
+                      "    const now = sig.now(), day = now.substring(0, 8), credential = o.access + '/' + day + '/' + o.region + '/s3/aws4_request';",
+                      "    const all = conditions.concat([{ 'x-amz-algorithm': 'AWS4-HMAC-SHA256' }, { 'x-amz-credential': credential }, { 'x-amz-date': now }]);",
+                      "    const policy = cj.enc.Base64.stringify(cj.enc.Utf8.parse(JSON.stringify({ expiration: new Date(Date.now() + 600000).toISOString(), conditions: all })));",
+                      "    return { algorithm: 'AWS4-HMAC-SHA256', credential: credential, date: now, policy: policy,",
+                      "      signature: cj.HmacSHA256(policy, sig.key(o.secret, day, o.region)).toString() };",
+                      "  }",
+                      "};",
+                      "function useQuery(pairs) { pm.request.url.query.clear(); pairs.forEach(function (p) { pm.request.url.query.add(p); }); }",
+                      "const host = pm.variables.replaceIn('{{s3BaseUrl}}').replace(/^https?:\\/\\//, '').split('/')[0];",
+                      "const pairs = sig.presign({ method: \"GET\", host: host, path: pm.variables.replaceIn(\"/{{container}}/{{objectKey}}\"), access: pm.variables.get('s3AccessKey'),",
+                      "  secret: pm.variables.get('s3SecretKey'), region: pm.variables.get('s3Region'), expires: 300, extra: {} });",
+                      "useQuery(pairs);"
+                    ]
+                  }
+                },
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test(\"Status is 200\", function () { pm.expect(pm.response.code).to.eql(200); });",
+                      "pm.test(\"Body\", function () { pm.expect(pm.response.text()).to.eql(\"hello from PepperX over S3\"); });"
+                    ]
+                  }
+                }
+              ],
+              "id": "d9d76cb4-b6c3-5c27-9a71-51fdb68eb726"
+            },
+            {
+              "name": "Get object with a presigned URL and response-content-disposition",
+              "request": {
+                "method": "GET",
+                "header": [],
+                "url": {
+                  "raw": "{{s3BaseUrl}}/{{container}}/{{objectKey}}",
+                  "host": [
+                    "{{s3BaseUrl}}"
+                  ],
+                  "path": [
+                    "{{container}}",
+                    "{{objectKey}}"
+                  ]
+                },
+                "description": "The response-* overrides are part of what is signed, so a link can download under a chosen file name.",
+                "auth": {
+                  "type": "noauth"
+                }
+              },
+              "response": [],
+              "event": [
+                {
+                  "listen": "prerequest",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "const cj = require('crypto-js');",
+                      "// Signature Version 4, as an SDK computes it (docs/S3_API.md, Presigned URLs and Browser-based POST uploads).",
+                      "const sig = {",
+                      "  enc: function (s) { return encodeURIComponent(s).replace(/[!'()*]/g, function (c) { return '%' + c.charCodeAt(0).toString(16).toUpperCase(); }); },",
+                      "  now: function () { return new Date().toISOString().replace(/[-:]/g, '').replace(/\\.\\d{3}/, ''); },",
+                      "  key: function (secret, day, region) { let k = cj.HmacSHA256(day, 'AWS4' + secret); k = cj.HmacSHA256(region, k); k = cj.HmacSHA256('s3', k); return cj.HmacSHA256('aws4_request', k); },",
+                      "  // Query parameters for a presigned URL: o = { method, host, path, access, secret, region, expires, extra }.",
+                      "  presign: function (o) {",
+                      "    const now = sig.now(), day = now.substring(0, 8), scope = day + '/' + o.region + '/s3/aws4_request';",
+                      "    const q = Object.assign({ 'X-Amz-Algorithm': 'AWS4-HMAC-SHA256', 'X-Amz-Credential': o.access + '/' + scope, 'X-Amz-Date': now,",
+                      "      'X-Amz-Expires': String(o.expires), 'X-Amz-SignedHeaders': 'host' }, o.extra || {});",
+                      "    const pairs = Object.keys(q).sort().map(function (k) { return { key: sig.enc(k), value: sig.enc(q[k]) }; });",
+                      "    const path = o.path.split('/').map(sig.enc).join('/');",
+                      "    const creq = [o.method, path, pairs.map(function (p) { return p.key + '=' + p.value; }).join('&'), 'host:' + o.host, '', 'host', 'UNSIGNED-PAYLOAD'].join('\\n');",
+                      "    const sts = ['AWS4-HMAC-SHA256', now, scope, cj.SHA256(creq).toString()].join('\\n');",
+                      "    pairs.push({ key: 'X-Amz-Signature', value: cj.HmacSHA256(sts, sig.key(o.secret, day, o.region)).toString() });",
+                      "    return pairs;",
+                      "  },",
+                      "  // A signed POST policy: the form fields x-amz-algorithm, x-amz-credential, x-amz-date, policy, x-amz-signature.",
+                      "  post: function (o, conditions) {",
+                      "    const now = sig.now(), day = now.substring(0, 8), credential = o.access + '/' + day + '/' + o.region + '/s3/aws4_request';",
+                      "    const all = conditions.concat([{ 'x-amz-algorithm': 'AWS4-HMAC-SHA256' }, { 'x-amz-credential': credential }, { 'x-amz-date': now }]);",
+                      "    const policy = cj.enc.Base64.stringify(cj.enc.Utf8.parse(JSON.stringify({ expiration: new Date(Date.now() + 600000).toISOString(), conditions: all })));",
+                      "    return { algorithm: 'AWS4-HMAC-SHA256', credential: credential, date: now, policy: policy,",
+                      "      signature: cj.HmacSHA256(policy, sig.key(o.secret, day, o.region)).toString() };",
+                      "  }",
+                      "};",
+                      "function useQuery(pairs) { pm.request.url.query.clear(); pairs.forEach(function (p) { pm.request.url.query.add(p); }); }",
+                      "const host = pm.variables.replaceIn('{{s3BaseUrl}}').replace(/^https?:\\/\\//, '').split('/')[0];",
+                      "const pairs = sig.presign({ method: \"GET\", host: host, path: pm.variables.replaceIn(\"/{{container}}/{{objectKey}}\"), access: pm.variables.get('s3AccessKey'),",
+                      "  secret: pm.variables.get('s3SecretKey'), region: pm.variables.get('s3Region'), expires: 300, extra: { 'response-content-disposition': 'attachment; filename=\"cpu.json\"' } });",
+                      "useQuery(pairs);"
+                    ]
+                  }
+                },
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test(\"Status is 200\", function () { pm.expect(pm.response.code).to.eql(200); });",
+                      "pm.test(\"Content-Disposition is attachment; filename=\\\"cpu.json\\\"\", function () { pm.expect(pm.response.headers.get(\"Content-Disposition\")).to.eql(\"attachment; filename=\\\"cpu.json\\\"\"); });"
+                    ]
+                  }
+                }
+              ],
+              "id": "f9e1bf40-a6a9-5f48-8e6f-a3083cb35c82"
+            },
+            {
+              "name": "Put object with a presigned URL",
+              "request": {
+                "method": "PUT",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "text/plain"
+                  }
+                ],
+                "url": {
+                  "raw": "{{s3BaseUrl}}/{{container}}/{{objectKey}}-presigned",
+                  "host": [
+                    "{{s3BaseUrl}}"
+                  ],
+                  "path": [
+                    "{{container}}",
+                    "{{objectKey}}-presigned"
+                  ]
+                },
+                "description": "A presigned PUT: the payload is not signed (UNSIGNED-PAYLOAD), as with Amazon S3.",
+                "auth": {
+                  "type": "noauth"
+                },
+                "body": {
+                  "mode": "raw",
+                  "raw": "uploaded with a presigned URL",
+                  "options": {
+                    "raw": {
+                      "language": "text"
+                    }
+                  }
+                }
+              },
+              "response": [],
+              "event": [
+                {
+                  "listen": "prerequest",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "const cj = require('crypto-js');",
+                      "// Signature Version 4, as an SDK computes it (docs/S3_API.md, Presigned URLs and Browser-based POST uploads).",
+                      "const sig = {",
+                      "  enc: function (s) { return encodeURIComponent(s).replace(/[!'()*]/g, function (c) { return '%' + c.charCodeAt(0).toString(16).toUpperCase(); }); },",
+                      "  now: function () { return new Date().toISOString().replace(/[-:]/g, '').replace(/\\.\\d{3}/, ''); },",
+                      "  key: function (secret, day, region) { let k = cj.HmacSHA256(day, 'AWS4' + secret); k = cj.HmacSHA256(region, k); k = cj.HmacSHA256('s3', k); return cj.HmacSHA256('aws4_request', k); },",
+                      "  // Query parameters for a presigned URL: o = { method, host, path, access, secret, region, expires, extra }.",
+                      "  presign: function (o) {",
+                      "    const now = sig.now(), day = now.substring(0, 8), scope = day + '/' + o.region + '/s3/aws4_request';",
+                      "    const q = Object.assign({ 'X-Amz-Algorithm': 'AWS4-HMAC-SHA256', 'X-Amz-Credential': o.access + '/' + scope, 'X-Amz-Date': now,",
+                      "      'X-Amz-Expires': String(o.expires), 'X-Amz-SignedHeaders': 'host' }, o.extra || {});",
+                      "    const pairs = Object.keys(q).sort().map(function (k) { return { key: sig.enc(k), value: sig.enc(q[k]) }; });",
+                      "    const path = o.path.split('/').map(sig.enc).join('/');",
+                      "    const creq = [o.method, path, pairs.map(function (p) { return p.key + '=' + p.value; }).join('&'), 'host:' + o.host, '', 'host', 'UNSIGNED-PAYLOAD'].join('\\n');",
+                      "    const sts = ['AWS4-HMAC-SHA256', now, scope, cj.SHA256(creq).toString()].join('\\n');",
+                      "    pairs.push({ key: 'X-Amz-Signature', value: cj.HmacSHA256(sts, sig.key(o.secret, day, o.region)).toString() });",
+                      "    return pairs;",
+                      "  },",
+                      "  // A signed POST policy: the form fields x-amz-algorithm, x-amz-credential, x-amz-date, policy, x-amz-signature.",
+                      "  post: function (o, conditions) {",
+                      "    const now = sig.now(), day = now.substring(0, 8), credential = o.access + '/' + day + '/' + o.region + '/s3/aws4_request';",
+                      "    const all = conditions.concat([{ 'x-amz-algorithm': 'AWS4-HMAC-SHA256' }, { 'x-amz-credential': credential }, { 'x-amz-date': now }]);",
+                      "    const policy = cj.enc.Base64.stringify(cj.enc.Utf8.parse(JSON.stringify({ expiration: new Date(Date.now() + 600000).toISOString(), conditions: all })));",
+                      "    return { algorithm: 'AWS4-HMAC-SHA256', credential: credential, date: now, policy: policy,",
+                      "      signature: cj.HmacSHA256(policy, sig.key(o.secret, day, o.region)).toString() };",
+                      "  }",
+                      "};",
+                      "function useQuery(pairs) { pm.request.url.query.clear(); pairs.forEach(function (p) { pm.request.url.query.add(p); }); }",
+                      "const host = pm.variables.replaceIn('{{s3BaseUrl}}').replace(/^https?:\\/\\//, '').split('/')[0];",
+                      "const pairs = sig.presign({ method: \"PUT\", host: host, path: pm.variables.replaceIn(\"/{{container}}/{{objectKey}}-presigned\"), access: pm.variables.get('s3AccessKey'),",
+                      "  secret: pm.variables.get('s3SecretKey'), region: pm.variables.get('s3Region'), expires: 300, extra: {} });",
+                      "useQuery(pairs);"
+                    ]
+                  }
+                },
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test(\"Status is 200\", function () { pm.expect(pm.response.code).to.eql(200); });",
+                      "pm.test(\"ETag is the quoted MD5 of the body\", function () { pm.expect(pm.response.headers.get(\"ETag\")).to.eql('\"' + require('crypto-js').MD5(\"uploaded with a presigned URL\").toString() + '\"'); });"
+                    ]
+                  }
+                }
+              ],
+              "id": "80f48997-b157-50a1-8d15-ca99910b12ce"
+            },
+            {
+              "name": "Presigned URL with a wrong signature",
+              "request": {
+                "method": "GET",
+                "header": [],
+                "url": {
+                  "raw": "{{s3BaseUrl}}/{{container}}/{{objectKey}}",
+                  "host": [
+                    "{{s3BaseUrl}}"
+                  ],
+                  "path": [
+                    "{{container}}",
+                    "{{objectKey}}"
+                  ]
+                },
+                "description": "The same URL with one character of X-Amz-Signature changed: 403 SignatureDoesNotMatch when the node verifies signatures (S3.AllowAnonymous false); 200 when it does not.",
+                "auth": {
+                  "type": "noauth"
+                }
+              },
+              "response": [],
+              "event": [
+                {
+                  "listen": "prerequest",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "const cj = require('crypto-js');",
+                      "// Signature Version 4, as an SDK computes it (docs/S3_API.md, Presigned URLs and Browser-based POST uploads).",
+                      "const sig = {",
+                      "  enc: function (s) { return encodeURIComponent(s).replace(/[!'()*]/g, function (c) { return '%' + c.charCodeAt(0).toString(16).toUpperCase(); }); },",
+                      "  now: function () { return new Date().toISOString().replace(/[-:]/g, '').replace(/\\.\\d{3}/, ''); },",
+                      "  key: function (secret, day, region) { let k = cj.HmacSHA256(day, 'AWS4' + secret); k = cj.HmacSHA256(region, k); k = cj.HmacSHA256('s3', k); return cj.HmacSHA256('aws4_request', k); },",
+                      "  // Query parameters for a presigned URL: o = { method, host, path, access, secret, region, expires, extra }.",
+                      "  presign: function (o) {",
+                      "    const now = sig.now(), day = now.substring(0, 8), scope = day + '/' + o.region + '/s3/aws4_request';",
+                      "    const q = Object.assign({ 'X-Amz-Algorithm': 'AWS4-HMAC-SHA256', 'X-Amz-Credential': o.access + '/' + scope, 'X-Amz-Date': now,",
+                      "      'X-Amz-Expires': String(o.expires), 'X-Amz-SignedHeaders': 'host' }, o.extra || {});",
+                      "    const pairs = Object.keys(q).sort().map(function (k) { return { key: sig.enc(k), value: sig.enc(q[k]) }; });",
+                      "    const path = o.path.split('/').map(sig.enc).join('/');",
+                      "    const creq = [o.method, path, pairs.map(function (p) { return p.key + '=' + p.value; }).join('&'), 'host:' + o.host, '', 'host', 'UNSIGNED-PAYLOAD'].join('\\n');",
+                      "    const sts = ['AWS4-HMAC-SHA256', now, scope, cj.SHA256(creq).toString()].join('\\n');",
+                      "    pairs.push({ key: 'X-Amz-Signature', value: cj.HmacSHA256(sts, sig.key(o.secret, day, o.region)).toString() });",
+                      "    return pairs;",
+                      "  },",
+                      "  // A signed POST policy: the form fields x-amz-algorithm, x-amz-credential, x-amz-date, policy, x-amz-signature.",
+                      "  post: function (o, conditions) {",
+                      "    const now = sig.now(), day = now.substring(0, 8), credential = o.access + '/' + day + '/' + o.region + '/s3/aws4_request';",
+                      "    const all = conditions.concat([{ 'x-amz-algorithm': 'AWS4-HMAC-SHA256' }, { 'x-amz-credential': credential }, { 'x-amz-date': now }]);",
+                      "    const policy = cj.enc.Base64.stringify(cj.enc.Utf8.parse(JSON.stringify({ expiration: new Date(Date.now() + 600000).toISOString(), conditions: all })));",
+                      "    return { algorithm: 'AWS4-HMAC-SHA256', credential: credential, date: now, policy: policy,",
+                      "      signature: cj.HmacSHA256(policy, sig.key(o.secret, day, o.region)).toString() };",
+                      "  }",
+                      "};",
+                      "function useQuery(pairs) { pm.request.url.query.clear(); pairs.forEach(function (p) { pm.request.url.query.add(p); }); }",
+                      "const host = pm.variables.replaceIn('{{s3BaseUrl}}').replace(/^https?:\\/\\//, '').split('/')[0];",
+                      "const pairs = sig.presign({ method: \"GET\", host: host, path: pm.variables.replaceIn(\"/{{container}}/{{objectKey}}\"), access: pm.variables.get('s3AccessKey'),",
+                      "  secret: pm.variables.get('s3SecretKey'), region: pm.variables.get('s3Region'), expires: 300, extra: {} });",
+                      "pairs[pairs.length - 1].value = pairs[pairs.length - 1].value.replace(/.$/, function (c) { return c === '0' ? '1' : '0'; });",
+                      "useQuery(pairs);"
+                    ]
+                  }
+                },
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "const anonymous = pm.variables.get('s3AllowAnonymous') !== 'false';",
+                      "if (anonymous) { pm.test(\"Status is 200\", function () { pm.expect(pm.response.code).to.eql(200); }); } else { pm.test(\"Status is 403\", function () { pm.expect(pm.response.code).to.eql(403); }); pm.test(\"Code is SignatureDoesNotMatch\", function () { pm.expect(pm.response.text()).to.include(\"<Code>SignatureDoesNotMatch</Code>\"); }); }"
+                    ]
+                  }
+                }
+              ],
+              "id": "77bd01e7-5268-5d7c-be6e-ebd5ecbdc418"
+            },
+            {
+              "name": "Presigned URL that has expired",
+              "request": {
+                "method": "GET",
+                "header": [],
+                "url": {
+                  "raw": "{{s3BaseUrl}}/{{container}}/{{objectKey}}",
+                  "host": [
+                    "{{s3BaseUrl}}"
+                  ],
+                  "path": [
+                    "{{container}}",
+                    "{{objectKey}}"
+                  ]
+                },
+                "description": "X-Amz-Expires=0 is an expired URL, as Amazon S3 answers it: 403 AccessDenied (\"Request has expired\") when the node verifies signatures; 200 when it does not.",
+                "auth": {
+                  "type": "noauth"
+                }
+              },
+              "response": [],
+              "event": [
+                {
+                  "listen": "prerequest",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "const cj = require('crypto-js');",
+                      "// Signature Version 4, as an SDK computes it (docs/S3_API.md, Presigned URLs and Browser-based POST uploads).",
+                      "const sig = {",
+                      "  enc: function (s) { return encodeURIComponent(s).replace(/[!'()*]/g, function (c) { return '%' + c.charCodeAt(0).toString(16).toUpperCase(); }); },",
+                      "  now: function () { return new Date().toISOString().replace(/[-:]/g, '').replace(/\\.\\d{3}/, ''); },",
+                      "  key: function (secret, day, region) { let k = cj.HmacSHA256(day, 'AWS4' + secret); k = cj.HmacSHA256(region, k); k = cj.HmacSHA256('s3', k); return cj.HmacSHA256('aws4_request', k); },",
+                      "  // Query parameters for a presigned URL: o = { method, host, path, access, secret, region, expires, extra }.",
+                      "  presign: function (o) {",
+                      "    const now = sig.now(), day = now.substring(0, 8), scope = day + '/' + o.region + '/s3/aws4_request';",
+                      "    const q = Object.assign({ 'X-Amz-Algorithm': 'AWS4-HMAC-SHA256', 'X-Amz-Credential': o.access + '/' + scope, 'X-Amz-Date': now,",
+                      "      'X-Amz-Expires': String(o.expires), 'X-Amz-SignedHeaders': 'host' }, o.extra || {});",
+                      "    const pairs = Object.keys(q).sort().map(function (k) { return { key: sig.enc(k), value: sig.enc(q[k]) }; });",
+                      "    const path = o.path.split('/').map(sig.enc).join('/');",
+                      "    const creq = [o.method, path, pairs.map(function (p) { return p.key + '=' + p.value; }).join('&'), 'host:' + o.host, '', 'host', 'UNSIGNED-PAYLOAD'].join('\\n');",
+                      "    const sts = ['AWS4-HMAC-SHA256', now, scope, cj.SHA256(creq).toString()].join('\\n');",
+                      "    pairs.push({ key: 'X-Amz-Signature', value: cj.HmacSHA256(sts, sig.key(o.secret, day, o.region)).toString() });",
+                      "    return pairs;",
+                      "  },",
+                      "  // A signed POST policy: the form fields x-amz-algorithm, x-amz-credential, x-amz-date, policy, x-amz-signature.",
+                      "  post: function (o, conditions) {",
+                      "    const now = sig.now(), day = now.substring(0, 8), credential = o.access + '/' + day + '/' + o.region + '/s3/aws4_request';",
+                      "    const all = conditions.concat([{ 'x-amz-algorithm': 'AWS4-HMAC-SHA256' }, { 'x-amz-credential': credential }, { 'x-amz-date': now }]);",
+                      "    const policy = cj.enc.Base64.stringify(cj.enc.Utf8.parse(JSON.stringify({ expiration: new Date(Date.now() + 600000).toISOString(), conditions: all })));",
+                      "    return { algorithm: 'AWS4-HMAC-SHA256', credential: credential, date: now, policy: policy,",
+                      "      signature: cj.HmacSHA256(policy, sig.key(o.secret, day, o.region)).toString() };",
+                      "  }",
+                      "};",
+                      "function useQuery(pairs) { pm.request.url.query.clear(); pairs.forEach(function (p) { pm.request.url.query.add(p); }); }",
+                      "const host = pm.variables.replaceIn('{{s3BaseUrl}}').replace(/^https?:\\/\\//, '').split('/')[0];",
+                      "const pairs = sig.presign({ method: \"GET\", host: host, path: pm.variables.replaceIn(\"/{{container}}/{{objectKey}}\"), access: pm.variables.get('s3AccessKey'),",
+                      "  secret: pm.variables.get('s3SecretKey'), region: pm.variables.get('s3Region'), expires: 0, extra: {} });",
+                      "useQuery(pairs);"
+                    ]
+                  }
+                },
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "const anonymous = pm.variables.get('s3AllowAnonymous') !== 'false';",
+                      "if (anonymous) { pm.test(\"Status is 200\", function () { pm.expect(pm.response.code).to.eql(200); }); } else { pm.test(\"Status is 403\", function () { pm.expect(pm.response.code).to.eql(403); }); pm.test(\"Code is AccessDenied\", function () { pm.expect(pm.response.text()).to.include(\"<Code>AccessDenied</Code>\"); }); }"
+                    ]
+                  }
+                }
+              ],
+              "id": "f44ef448-2246-5a7a-a52d-a6bc4365c17d"
+            },
+            {
+              "name": "Put object (virtual-hosted)",
+              "request": {
+                "method": "PUT",
+                "header": [
+                  {
+                    "key": "Host",
+                    "value": "{{s3VirtualHost}}"
+                  },
+                  {
+                    "key": "Content-Type",
+                    "value": "text/plain"
+                  }
+                ],
+                "url": {
+                  "raw": "{{s3BaseUrl}}/{{objectKey}}-vhost",
+                  "host": [
+                    "{{s3BaseUrl}}"
+                  ],
+                  "path": [
+                    "{{objectKey}}-vhost"
+                  ]
+                },
+                "description": "Virtual-hosted-style addressing: the bucket is the first label of the Host header ({{container}}.{{s3BaseDomain}}) and the path is the key. The node answers both styles on one listener once S3.BaseDomains lists the domain (PEPPERX_S3_BASE_DOMAINS=s3.localhost); skipped when it lists none. See docs/S3_API.md, Virtual-hosted-style addressing.",
+                "body": {
+                  "mode": "raw",
+                  "raw": "addressed by host name",
+                  "options": {
+                    "raw": {
+                      "language": "text"
+                    }
+                  }
+                }
+              },
+              "response": [],
+              "event": [
+                {
+                  "listen": "prerequest",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "// Virtual-hosted style: the bucket is in the Host header, {{container}}.{{s3BaseDomain}}, and the path is the key.",
+                      "const domain = pm.variables.get('s3BaseDomain');",
+                      "if (!domain) { pm.execution.skipRequest(); }",
+                      "const port = (pm.variables.replaceIn('{{s3BaseUrl}}').match(/:(\\d+)\\/?$/) || [])[1];",
+                      "pm.variables.set('s3VirtualHost', pm.variables.get('container') + '.' + domain + (port ? ':' + port : ''));"
+                    ]
+                  }
+                },
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test(\"Status is 200\", function () { pm.expect(pm.response.code).to.eql(200); });",
+                      "pm.test(\"ETag is the quoted MD5 of the body\", function () { pm.expect(pm.response.headers.get(\"ETag\")).to.eql('\"' + require('crypto-js').MD5(\"addressed by host name\").toString() + '\"'); });"
+                    ]
+                  }
+                }
+              ],
+              "id": "d22a5e6f-30c6-5373-b097-dd7cc1a07078"
+            },
+            {
+              "name": "Get object (virtual-hosted)",
+              "request": {
+                "method": "GET",
+                "header": [
+                  {
+                    "key": "Host",
+                    "value": "{{s3VirtualHost}}"
+                  }
+                ],
+                "url": {
+                  "raw": "{{s3BaseUrl}}/{{objectKey}}-vhost",
+                  "host": [
+                    "{{s3BaseUrl}}"
+                  ],
+                  "path": [
+                    "{{objectKey}}-vhost"
+                  ]
+                },
+                "description": "The same object read back by host name."
+              },
+              "response": [],
+              "event": [
+                {
+                  "listen": "prerequest",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "// Virtual-hosted style: the bucket is in the Host header, {{container}}.{{s3BaseDomain}}, and the path is the key.",
+                      "const domain = pm.variables.get('s3BaseDomain');",
+                      "if (!domain) { pm.execution.skipRequest(); }",
+                      "const port = (pm.variables.replaceIn('{{s3BaseUrl}}').match(/:(\\d+)\\/?$/) || [])[1];",
+                      "pm.variables.set('s3VirtualHost', pm.variables.get('container') + '.' + domain + (port ? ':' + port : ''));"
+                    ]
+                  }
+                },
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test(\"Status is 200\", function () { pm.expect(pm.response.code).to.eql(200); });",
+                      "pm.test(\"Body\", function () { pm.expect(pm.response.text()).to.eql(\"addressed by host name\"); });"
+                    ]
+                  }
+                }
+              ],
+              "id": "aa8cc287-331f-55b3-8c95-26deaf05996b"
+            },
+            {
+              "name": "Get object path-style after a virtual-hosted write",
+              "request": {
+                "method": "GET",
+                "header": [],
+                "url": {
+                  "raw": "{{s3BaseUrl}}/{{container}}/{{objectKey}}-vhost",
+                  "host": [
+                    "{{s3BaseUrl}}"
+                  ],
+                  "path": [
+                    "{{container}}",
+                    "{{objectKey}}-vhost"
+                  ]
+                },
+                "description": "The object is the same one path-style: the two styles name the same bucket."
+              },
+              "response": [],
+              "event": [
+                {
+                  "listen": "prerequest",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "if (!pm.variables.get('s3BaseDomain')) { pm.execution.skipRequest(); }"
+                    ]
+                  }
+                },
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test(\"Status is 200\", function () { pm.expect(pm.response.code).to.eql(200); });",
+                      "pm.test(\"Body\", function () { pm.expect(pm.response.text()).to.eql(\"addressed by host name\"); });"
+                    ]
+                  }
+                }
+              ],
+              "id": "eb4dd688-939b-56e0-a944-d94bb9aa23fc"
+            },
+            {
+              "name": "List objects (virtual-hosted)",
+              "request": {
+                "method": "GET",
+                "header": [
+                  {
+                    "key": "Host",
+                    "value": "{{s3VirtualHost}}"
+                  }
+                ],
+                "url": {
+                  "raw": "{{s3BaseUrl}}/?list-type=2&prefix={{objectKey}}-vhost",
+                  "host": [
+                    "{{s3BaseUrl}}"
+                  ],
+                  "path": [
+                    ""
+                  ],
+                  "query": [
+                    {
+                      "key": "list-type",
+                      "value": "2"
+                    },
+                    {
+                      "key": "prefix",
+                      "value": "{{objectKey}}-vhost"
+                    }
+                  ]
+                },
+                "description": "ListObjectsV2 on the bucket's host name: GET / on {{container}}.{{s3BaseDomain}}."
+              },
+              "response": [],
+              "event": [
+                {
+                  "listen": "prerequest",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "// Virtual-hosted style: the bucket is in the Host header, {{container}}.{{s3BaseDomain}}, and the path is the key.",
+                      "const domain = pm.variables.get('s3BaseDomain');",
+                      "if (!domain) { pm.execution.skipRequest(); }",
+                      "const port = (pm.variables.replaceIn('{{s3BaseUrl}}').match(/:(\\d+)\\/?$/) || [])[1];",
+                      "pm.variables.set('s3VirtualHost', pm.variables.get('container') + '.' + domain + (port ? ':' + port : ''));"
+                    ]
+                  }
+                },
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test(\"Status is 200\", function () { pm.expect(pm.response.code).to.eql(200); });",
+                      "pm.test(\"Lists the key in the bucket\", function () { const t = pm.response.text(); pm.expect(t).to.include('<Name>' + pm.variables.get('container') + '</Name>'); pm.expect(t).to.include('<Key>' + pm.variables.get('objectKey') + '-vhost</Key>'); });"
+                    ]
+                  }
+                }
+              ],
+              "id": "9c61b912-8d86-57fb-a4fc-953aad5443e9"
+            },
+            {
+              "name": "CORS preflight from an allowed origin",
+              "request": {
+                "method": "OPTIONS",
+                "header": [
+                  {
+                    "key": "Origin",
+                    "value": "{{s3CorsOrigin}}"
+                  },
+                  {
+                    "key": "Access-Control-Request-Method",
+                    "value": "PUT"
+                  },
+                  {
+                    "key": "Access-Control-Request-Headers",
+                    "value": "content-type,x-amz-meta-mtime,x-amz-checksum-sha256,if-match"
+                  }
+                ],
+                "url": {
+                  "raw": "{{s3BaseUrl}}/{{container}}/{{objectKey}}-meta",
+                  "host": [
+                    "{{s3BaseUrl}}"
+                  ],
+                  "path": [
+                    "{{container}}",
+                    "{{objectKey}}-meta"
+                  ]
+                },
+                "description": "A browser's preflight: OPTIONS with Origin and Access-Control-Request-Method, answered before any authentication. With the origin in S3.CorsOrigins, the method one S3 has, and every requested header an S3 request header, the answer is 200 with the CORS headers and the requested headers echoed. Skipped when S3.CorsOrigins is empty (the default: no CORS headers at all). See docs/S3_API.md, Browser access (CORS).",
+                "auth": {
+                  "type": "noauth"
+                }
+              },
+              "response": [],
+              "event": [
+                {
+                  "listen": "prerequest",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "if (!pm.variables.get('s3CorsOrigin')) { pm.execution.skipRequest(); }"
+                    ]
+                  }
+                },
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test(\"Status is 200\", function () { pm.expect(pm.response.code).to.eql(200); });",
+                      "pm.test(\"Allows the origin\", function () { pm.expect(pm.response.headers.get('Access-Control-Allow-Origin')).to.be.oneOf([pm.variables.get('s3CorsOrigin'), '*']); });",
+                      "pm.test(\"Allows PUT\", function () { pm.expect(pm.response.headers.get('Access-Control-Allow-Methods')).to.include('PUT'); });",
+                      "pm.test(\"Echoes the requested headers\", function () { pm.expect(pm.response.headers.get('Access-Control-Allow-Headers').toLowerCase()).to.include('x-amz-meta-mtime'); });",
+                      "pm.test(\"Access-Control-Max-Age is 600\", function () { pm.expect(pm.response.headers.get(\"Access-Control-Max-Age\")).to.eql(\"600\"); });"
+                    ]
+                  }
+                }
+              ],
+              "id": "0c94d1df-7e96-5bab-aa9c-39e2cd2cd0fd"
+            },
+            {
+              "name": "CORS preflight for PATCH (403)",
+              "request": {
+                "method": "OPTIONS",
+                "header": [
+                  {
+                    "key": "Origin",
+                    "value": "{{s3CorsOrigin}}"
+                  },
+                  {
+                    "key": "Access-Control-Request-Method",
+                    "value": "PATCH"
+                  }
+                ],
+                "url": {
+                  "raw": "{{s3BaseUrl}}/{{container}}/{{objectKey}}-meta",
+                  "host": [
+                    "{{s3BaseUrl}}"
+                  ],
+                  "path": [
+                    "{{container}}",
+                    "{{objectKey}}-meta"
+                  ]
+                },
+                "description": "A method S3 does not have is refused: 403 AccessForbidden with Amazon S3's message and no CORS headers.",
+                "auth": {
+                  "type": "noauth"
+                }
+              },
+              "response": [],
+              "event": [
+                {
+                  "listen": "prerequest",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "if (!pm.variables.get('s3CorsOrigin')) { pm.execution.skipRequest(); }"
+                    ]
+                  }
+                },
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test(\"Status is 403\", function () { pm.expect(pm.response.code).to.eql(403); });",
+                      "pm.test(\"Code is AccessForbidden\", function () { pm.expect(pm.response.text()).to.include(\"<Code>AccessForbidden</Code>\"); });",
+                      "pm.test(\"No Access-Control-Allow-Origin\", function () { pm.expect(pm.response.headers.has(\"Access-Control-Allow-Origin\")).to.eql(false); });"
+                    ]
+                  }
+                }
+              ],
+              "id": "09635f1b-a37a-5cb0-92e1-2e1f19ace678"
+            },
+            {
+              "name": "Get object from a browser origin",
+              "request": {
+                "method": "GET",
+                "header": [
+                  {
+                    "key": "Origin",
+                    "value": "{{s3RequestOrigin}}"
+                  }
+                ],
+                "url": {
+                  "raw": "{{s3BaseUrl}}/{{container}}/{{objectKey}}-meta",
+                  "host": [
+                    "{{s3BaseUrl}}"
+                  ],
+                  "path": [
+                    "{{container}}",
+                    "{{objectKey}}-meta"
+                  ]
+                },
+                "description": "A GetObject carrying Origin. With CORS on, the answer carries Access-Control-Allow-Origin and Access-Control-Expose-Headers, which names ETag and the object's own x-amz-meta-* headers (CORS has no wildcard for a prefix). With S3.CorsOrigins empty the same request is served with no CORS headers."
+              },
+              "response": [],
+              "event": [
+                {
+                  "listen": "prerequest",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.variables.set('s3RequestOrigin', pm.variables.get('s3CorsOrigin') || 'https://app.example.com');"
+                    ]
+                  }
+                },
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "const cors = !!pm.variables.get('s3CorsOrigin');",
+                      "pm.test(\"Status is 200\", function () { pm.expect(pm.response.code).to.eql(200); });",
+                      "if (cors) {",
+                      "  pm.test(\"Allows the origin\", function () { pm.expect(pm.response.headers.get('Access-Control-Allow-Origin')).to.be.oneOf([pm.variables.get('s3CorsOrigin'), '*']); });",
+                      "  pm.test(\"Exposes ETag and the user metadata\", function () { const e = pm.response.headers.get('Access-Control-Expose-Headers').toLowerCase(); pm.expect(e).to.include('etag'); pm.expect(e).to.include('x-amz-meta-mtime'); });",
+                      "} else {",
+                      "  pm.test(\"No CORS headers while S3.CorsOrigins is empty\", function () { pm.expect(pm.response.headers.has(\"Access-Control-Allow-Origin\")).to.eql(false); });",
+                      "}"
+                    ]
+                  }
+                }
+              ],
+              "id": "fb26c42d-e7ed-53a3-b6c1-cfedda5889d0"
+            },
+            {
+              "name": "Post object with a signed policy",
+              "request": {
+                "method": "POST",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "multipart/form-data; boundary=PepperXFormBoundarySigned7MA4YWxk"
+                  }
+                ],
+                "url": {
+                  "raw": "{{s3BaseUrl}}/{{container}}",
+                  "host": [
+                    "{{s3BaseUrl}}"
+                  ],
+                  "path": [
+                    "{{container}}"
+                  ]
+                },
+                "description": "A browser POST upload signed with Signature Version 4, as boto3 generate_presigned_post or @aws-sdk/s3-presigned-post makes it: the pre-request script builds the policy, adds the x-amz-algorithm, x-amz-credential, and x-amz-date conditions, and signs the base64 policy with the s3SecretKey signing key. A node with S3.AllowAnonymous false verifies the signature; the policy's conditions are enforced either way. See docs/S3_API.md, Browser-based POST uploads.",
+                "auth": {
+                  "type": "noauth"
+                },
+                "body": {
+                  "mode": "raw",
+                  "raw": "--PepperXFormBoundarySigned7MA4YWxk\r\nContent-Disposition: form-data; name=\"key\"\r\n\r\n{{objectKey}}-form-signed\r\n--PepperXFormBoundarySigned7MA4YWxk\r\nContent-Disposition: form-data; name=\"Content-Type\"\r\n\r\ntext/plain\r\n--PepperXFormBoundarySigned7MA4YWxk\r\nContent-Disposition: form-data; name=\"success_action_status\"\r\n\r\n201\r\n--PepperXFormBoundarySigned7MA4YWxk\r\nContent-Disposition: form-data; name=\"x-amz-algorithm\"\r\n\r\nAWS4-HMAC-SHA256\r\n--PepperXFormBoundarySigned7MA4YWxk\r\nContent-Disposition: form-data; name=\"x-amz-credential\"\r\n\r\n{{s3PostCredential}}\r\n--PepperXFormBoundarySigned7MA4YWxk\r\nContent-Disposition: form-data; name=\"x-amz-date\"\r\n\r\n{{s3PostDate}}\r\n--PepperXFormBoundarySigned7MA4YWxk\r\nContent-Disposition: form-data; name=\"policy\"\r\n\r\n{{s3PostPolicy}}\r\n--PepperXFormBoundarySigned7MA4YWxk\r\nContent-Disposition: form-data; name=\"x-amz-signature\"\r\n\r\n{{s3PostSignature}}\r\n--PepperXFormBoundarySigned7MA4YWxk\r\nContent-Disposition: form-data; name=\"file\"; filename=\"signed.txt\"\r\nContent-Type: text/plain\r\n\r\nuploaded with a signed form\r\n--PepperXFormBoundarySigned7MA4YWxk--\r\n",
+                  "options": {
+                    "raw": {
+                      "language": "text"
+                    }
+                  }
+                }
+              },
+              "response": [],
+              "event": [
+                {
+                  "listen": "prerequest",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "const cj = require('crypto-js');",
+                      "// Signature Version 4, as an SDK computes it (docs/S3_API.md, Presigned URLs and Browser-based POST uploads).",
+                      "const sig = {",
+                      "  enc: function (s) { return encodeURIComponent(s).replace(/[!'()*]/g, function (c) { return '%' + c.charCodeAt(0).toString(16).toUpperCase(); }); },",
+                      "  now: function () { return new Date().toISOString().replace(/[-:]/g, '').replace(/\\.\\d{3}/, ''); },",
+                      "  key: function (secret, day, region) { let k = cj.HmacSHA256(day, 'AWS4' + secret); k = cj.HmacSHA256(region, k); k = cj.HmacSHA256('s3', k); return cj.HmacSHA256('aws4_request', k); },",
+                      "  // Query parameters for a presigned URL: o = { method, host, path, access, secret, region, expires, extra }.",
+                      "  presign: function (o) {",
+                      "    const now = sig.now(), day = now.substring(0, 8), scope = day + '/' + o.region + '/s3/aws4_request';",
+                      "    const q = Object.assign({ 'X-Amz-Algorithm': 'AWS4-HMAC-SHA256', 'X-Amz-Credential': o.access + '/' + scope, 'X-Amz-Date': now,",
+                      "      'X-Amz-Expires': String(o.expires), 'X-Amz-SignedHeaders': 'host' }, o.extra || {});",
+                      "    const pairs = Object.keys(q).sort().map(function (k) { return { key: sig.enc(k), value: sig.enc(q[k]) }; });",
+                      "    const path = o.path.split('/').map(sig.enc).join('/');",
+                      "    const creq = [o.method, path, pairs.map(function (p) { return p.key + '=' + p.value; }).join('&'), 'host:' + o.host, '', 'host', 'UNSIGNED-PAYLOAD'].join('\\n');",
+                      "    const sts = ['AWS4-HMAC-SHA256', now, scope, cj.SHA256(creq).toString()].join('\\n');",
+                      "    pairs.push({ key: 'X-Amz-Signature', value: cj.HmacSHA256(sts, sig.key(o.secret, day, o.region)).toString() });",
+                      "    return pairs;",
+                      "  },",
+                      "  // A signed POST policy: the form fields x-amz-algorithm, x-amz-credential, x-amz-date, policy, x-amz-signature.",
+                      "  post: function (o, conditions) {",
+                      "    const now = sig.now(), day = now.substring(0, 8), credential = o.access + '/' + day + '/' + o.region + '/s3/aws4_request';",
+                      "    const all = conditions.concat([{ 'x-amz-algorithm': 'AWS4-HMAC-SHA256' }, { 'x-amz-credential': credential }, { 'x-amz-date': now }]);",
+                      "    const policy = cj.enc.Base64.stringify(cj.enc.Utf8.parse(JSON.stringify({ expiration: new Date(Date.now() + 600000).toISOString(), conditions: all })));",
+                      "    return { algorithm: 'AWS4-HMAC-SHA256', credential: credential, date: now, policy: policy,",
+                      "      signature: cj.HmacSHA256(policy, sig.key(o.secret, day, o.region)).toString() };",
+                      "  }",
+                      "};",
+                      "function useQuery(pairs) { pm.request.url.query.clear(); pairs.forEach(function (p) { pm.request.url.query.add(p); }); }",
+                      "const key = pm.variables.replaceIn('{{objectKey}}-form-signed');",
+                      "const f = sig.post({ access: pm.variables.get('s3AccessKey'), secret: pm.variables.get('s3SecretKey'), region: pm.variables.get('s3Region') }, [",
+                      "  { bucket: pm.variables.get('container') }, ['eq', '$key', key], ['starts-with', '$Content-Type', 'text/'],",
+                      "  { success_action_status: '201' }, ['content-length-range', 1, 1048576] ]);",
+                      "pm.variables.set('s3PostCredential', f.credential); pm.variables.set('s3PostDate', f.date);",
+                      "pm.variables.set('s3PostPolicy', f.policy); pm.variables.set('s3PostSignature', f.signature);"
+                    ]
+                  }
+                },
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test(\"Status is 201\", function () { pm.expect(pm.response.code).to.eql(201); });",
+                      "pm.test(\"PostResponse names the key\", function () { pm.expect(pm.response.text()).to.include('<Key>' + pm.variables.replaceIn('{{objectKey}}-form-signed') + '</Key>'); });",
+                      "pm.test(\"ETag is the quoted MD5 of the file\", function () { pm.expect(pm.response.headers.get(\"ETag\")).to.eql('\"' + require('crypto-js').MD5(\"uploaded with a signed form\").toString() + '\"'); });"
+                    ]
+                  }
+                }
+              ],
+              "id": "9dfb76c9-f299-5caf-92d1-058587888974"
+            },
+            {
+              "name": "Post object outside its policy (403)",
+              "request": {
+                "method": "POST",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "multipart/form-data; boundary=PepperXFormBoundarySigned7MA4YWxk"
+                  }
+                ],
+                "url": {
+                  "raw": "{{s3BaseUrl}}/{{container}}",
+                  "host": [
+                    "{{s3BaseUrl}}"
+                  ],
+                  "path": [
+                    "{{container}}"
+                  ]
+                },
+                "description": "The same signed policy with another key in the form: the key fails the policy's eq condition, so 403 AccessDenied, and nothing is stored.",
+                "auth": {
+                  "type": "noauth"
+                },
+                "body": {
+                  "mode": "raw",
+                  "raw": "--PepperXFormBoundarySigned7MA4YWxk\r\nContent-Disposition: form-data; name=\"key\"\r\n\r\n{{objectKey}}-elsewhere\r\n--PepperXFormBoundarySigned7MA4YWxk\r\nContent-Disposition: form-data; name=\"Content-Type\"\r\n\r\ntext/plain\r\n--PepperXFormBoundarySigned7MA4YWxk\r\nContent-Disposition: form-data; name=\"success_action_status\"\r\n\r\n201\r\n--PepperXFormBoundarySigned7MA4YWxk\r\nContent-Disposition: form-data; name=\"x-amz-algorithm\"\r\n\r\nAWS4-HMAC-SHA256\r\n--PepperXFormBoundarySigned7MA4YWxk\r\nContent-Disposition: form-data; name=\"x-amz-credential\"\r\n\r\n{{s3PostCredential}}\r\n--PepperXFormBoundarySigned7MA4YWxk\r\nContent-Disposition: form-data; name=\"x-amz-date\"\r\n\r\n{{s3PostDate}}\r\n--PepperXFormBoundarySigned7MA4YWxk\r\nContent-Disposition: form-data; name=\"policy\"\r\n\r\n{{s3PostPolicy}}\r\n--PepperXFormBoundarySigned7MA4YWxk\r\nContent-Disposition: form-data; name=\"x-amz-signature\"\r\n\r\n{{s3PostSignature}}\r\n--PepperXFormBoundarySigned7MA4YWxk\r\nContent-Disposition: form-data; name=\"file\"; filename=\"signed.txt\"\r\nContent-Type: text/plain\r\n\r\nuploaded with a signed form\r\n--PepperXFormBoundarySigned7MA4YWxk--\r\n",
+                  "options": {
+                    "raw": {
+                      "language": "text"
+                    }
+                  }
+                }
+              },
+              "response": [],
+              "event": [
+                {
+                  "listen": "prerequest",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "const cj = require('crypto-js');",
+                      "// Signature Version 4, as an SDK computes it (docs/S3_API.md, Presigned URLs and Browser-based POST uploads).",
+                      "const sig = {",
+                      "  enc: function (s) { return encodeURIComponent(s).replace(/[!'()*]/g, function (c) { return '%' + c.charCodeAt(0).toString(16).toUpperCase(); }); },",
+                      "  now: function () { return new Date().toISOString().replace(/[-:]/g, '').replace(/\\.\\d{3}/, ''); },",
+                      "  key: function (secret, day, region) { let k = cj.HmacSHA256(day, 'AWS4' + secret); k = cj.HmacSHA256(region, k); k = cj.HmacSHA256('s3', k); return cj.HmacSHA256('aws4_request', k); },",
+                      "  // Query parameters for a presigned URL: o = { method, host, path, access, secret, region, expires, extra }.",
+                      "  presign: function (o) {",
+                      "    const now = sig.now(), day = now.substring(0, 8), scope = day + '/' + o.region + '/s3/aws4_request';",
+                      "    const q = Object.assign({ 'X-Amz-Algorithm': 'AWS4-HMAC-SHA256', 'X-Amz-Credential': o.access + '/' + scope, 'X-Amz-Date': now,",
+                      "      'X-Amz-Expires': String(o.expires), 'X-Amz-SignedHeaders': 'host' }, o.extra || {});",
+                      "    const pairs = Object.keys(q).sort().map(function (k) { return { key: sig.enc(k), value: sig.enc(q[k]) }; });",
+                      "    const path = o.path.split('/').map(sig.enc).join('/');",
+                      "    const creq = [o.method, path, pairs.map(function (p) { return p.key + '=' + p.value; }).join('&'), 'host:' + o.host, '', 'host', 'UNSIGNED-PAYLOAD'].join('\\n');",
+                      "    const sts = ['AWS4-HMAC-SHA256', now, scope, cj.SHA256(creq).toString()].join('\\n');",
+                      "    pairs.push({ key: 'X-Amz-Signature', value: cj.HmacSHA256(sts, sig.key(o.secret, day, o.region)).toString() });",
+                      "    return pairs;",
+                      "  },",
+                      "  // A signed POST policy: the form fields x-amz-algorithm, x-amz-credential, x-amz-date, policy, x-amz-signature.",
+                      "  post: function (o, conditions) {",
+                      "    const now = sig.now(), day = now.substring(0, 8), credential = o.access + '/' + day + '/' + o.region + '/s3/aws4_request';",
+                      "    const all = conditions.concat([{ 'x-amz-algorithm': 'AWS4-HMAC-SHA256' }, { 'x-amz-credential': credential }, { 'x-amz-date': now }]);",
+                      "    const policy = cj.enc.Base64.stringify(cj.enc.Utf8.parse(JSON.stringify({ expiration: new Date(Date.now() + 600000).toISOString(), conditions: all })));",
+                      "    return { algorithm: 'AWS4-HMAC-SHA256', credential: credential, date: now, policy: policy,",
+                      "      signature: cj.HmacSHA256(policy, sig.key(o.secret, day, o.region)).toString() };",
+                      "  }",
+                      "};",
+                      "function useQuery(pairs) { pm.request.url.query.clear(); pairs.forEach(function (p) { pm.request.url.query.add(p); }); }",
+                      "const key = pm.variables.replaceIn('{{objectKey}}-form-signed');",
+                      "const f = sig.post({ access: pm.variables.get('s3AccessKey'), secret: pm.variables.get('s3SecretKey'), region: pm.variables.get('s3Region') }, [",
+                      "  { bucket: pm.variables.get('container') }, ['eq', '$key', key], ['starts-with', '$Content-Type', 'text/'],",
+                      "  { success_action_status: '201' }, ['content-length-range', 1, 1048576] ]);",
+                      "pm.variables.set('s3PostCredential', f.credential); pm.variables.set('s3PostDate', f.date);",
+                      "pm.variables.set('s3PostPolicy', f.policy); pm.variables.set('s3PostSignature', f.signature);"
+                    ]
+                  }
+                },
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test(\"Status is 403\", function () { pm.expect(pm.response.code).to.eql(403); });",
+                      "pm.test(\"Code is AccessDenied\", function () { pm.expect(pm.response.text()).to.include(\"<Code>AccessDenied</Code>\"); });"
+                    ]
+                  }
+                }
+              ],
+              "id": "cf2935b7-4808-5b68-bad1-368613e3b44c"
             }
           ]
         },
@@ -24620,6 +27610,425 @@
                 }
               ],
               "id": "61bc4eb9-e1fe-5d96-ae1a-dec609f83be9"
+            },
+            {
+              "name": "Create multipart upload (two parts, with metadata)",
+              "request": {
+                "method": "POST",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "text/plain"
+                  },
+                  {
+                    "key": "x-amz-meta-source",
+                    "value": "postman"
+                  },
+                  {
+                    "key": "Content-Disposition",
+                    "value": "inline"
+                  }
+                ],
+                "url": {
+                  "raw": "{{s3BaseUrl}}/{{container}}/{{objectKey}}.parts?uploads",
+                  "host": [
+                    "{{s3BaseUrl}}"
+                  ],
+                  "path": [
+                    "{{container}}",
+                    "{{objectKey}}.parts"
+                  ],
+                  "query": [
+                    {
+                      "key": "uploads",
+                      "value": null
+                    }
+                  ]
+                },
+                "description": "A two-part upload for the part-aware reads below. CreateMultipartUpload stores the user metadata and content headers it carries, as PutObject does. The UploadId is captured into partsUploadId."
+              },
+              "response": [],
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "const m = pm.response.text().match(/<UploadId>([^<]+)<\\/UploadId>/);",
+                      "if (m) { pm.collectionVariables.set('partsUploadId', m[1]); }",
+                      "pm.test(\"Status is 200\", function () { pm.expect(pm.response.code).to.eql(200); });"
+                    ]
+                  }
+                }
+              ],
+              "id": "c6e64632-f3a7-5803-933e-b0baff9cb439"
+            },
+            {
+              "name": "Upload part 1 of 2 (5 MiB)",
+              "request": {
+                "method": "PUT",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/octet-stream"
+                  }
+                ],
+                "url": {
+                  "raw": "{{s3BaseUrl}}/{{container}}/{{objectKey}}.parts?partNumber=1&uploadId={{partsUploadId}}",
+                  "host": [
+                    "{{s3BaseUrl}}"
+                  ],
+                  "path": [
+                    "{{container}}",
+                    "{{objectKey}}.parts"
+                  ],
+                  "query": [
+                    {
+                      "key": "partNumber",
+                      "value": "1"
+                    },
+                    {
+                      "key": "uploadId",
+                      "value": "{{partsUploadId}}"
+                    }
+                  ]
+                },
+                "description": "Every part but the last must be at least 5 MiB (S3.MultipartMinPartBytes), so the pre-request script makes a 5 MiB body.",
+                "body": {
+                  "mode": "raw",
+                  "raw": "{{s3FiveMiB}}",
+                  "options": {
+                    "raw": {
+                      "language": "text"
+                    }
+                  }
+                }
+              },
+              "response": [],
+              "event": [
+                {
+                  "listen": "prerequest",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.variables.set('s3FiveMiB', 'a'.repeat(5242880));"
+                    ]
+                  }
+                },
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test(\"Status is 200\", function () { pm.expect(pm.response.code).to.eql(200); });",
+                      "pm.collectionVariables.set('partsPart1Etag', pm.response.headers.get('ETag'));"
+                    ]
+                  }
+                }
+              ],
+              "id": "b400a114-0f50-5a41-9191-23cbf2beb036"
+            },
+            {
+              "name": "Upload part 2 of 2",
+              "request": {
+                "method": "PUT",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/octet-stream"
+                  }
+                ],
+                "url": {
+                  "raw": "{{s3BaseUrl}}/{{container}}/{{objectKey}}.parts?partNumber=2&uploadId={{partsUploadId}}",
+                  "host": [
+                    "{{s3BaseUrl}}"
+                  ],
+                  "path": [
+                    "{{container}}",
+                    "{{objectKey}}.parts"
+                  ],
+                  "query": [
+                    {
+                      "key": "partNumber",
+                      "value": "2"
+                    },
+                    {
+                      "key": "uploadId",
+                      "value": "{{partsUploadId}}"
+                    }
+                  ]
+                },
+                "description": "The last part, which may be any size.",
+                "body": {
+                  "mode": "raw",
+                  "raw": "the last part",
+                  "options": {
+                    "raw": {
+                      "language": "text"
+                    }
+                  }
+                }
+              },
+              "response": [],
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test(\"Status is 200\", function () { pm.expect(pm.response.code).to.eql(200); });",
+                      "pm.collectionVariables.set('partsPart2Etag', pm.response.headers.get('ETag'));"
+                    ]
+                  }
+                }
+              ],
+              "id": "1ee9bf14-39e2-512b-8f73-a81181db7b1d"
+            },
+            {
+              "name": "Complete the two-part upload",
+              "request": {
+                "method": "POST",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/xml"
+                  }
+                ],
+                "url": {
+                  "raw": "{{s3BaseUrl}}/{{container}}/{{objectKey}}.parts?uploadId={{partsUploadId}}",
+                  "host": [
+                    "{{s3BaseUrl}}"
+                  ],
+                  "path": [
+                    "{{container}}",
+                    "{{objectKey}}.parts"
+                  ],
+                  "query": [
+                    {
+                      "key": "uploadId",
+                      "value": "{{partsUploadId}}"
+                    }
+                  ]
+                },
+                "description": "Completion records the part layout, which GetObject and HeadObject with partNumber read. The ETag has the multipart form, ending -2.",
+                "body": {
+                  "mode": "raw",
+                  "raw": "<CompleteMultipartUpload>\n  <Part><PartNumber>1</PartNumber><ETag>{{partsPart1Etag}}</ETag></Part>\n  <Part><PartNumber>2</PartNumber><ETag>{{partsPart2Etag}}</ETag></Part>\n</CompleteMultipartUpload>",
+                  "options": {
+                    "raw": {
+                      "language": "xml"
+                    }
+                  }
+                }
+              },
+              "response": [],
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test(\"Status is 200\", function () { pm.expect(pm.response.code).to.eql(200); });",
+                      "pm.test(\"Multipart ETag\", function () { pm.expect(pm.response.text()).to.match(/-2(&quot;|\")<\\/ETag>/); });"
+                    ]
+                  }
+                }
+              ],
+              "id": "cc4085e3-d4fc-572c-a2f9-c9d6727586b7"
+            },
+            {
+              "name": "Head object part 1 (parts count)",
+              "request": {
+                "method": "HEAD",
+                "header": [],
+                "url": {
+                  "raw": "{{s3BaseUrl}}/{{container}}/{{objectKey}}.parts?partNumber=1",
+                  "host": [
+                    "{{s3BaseUrl}}"
+                  ],
+                  "path": [
+                    "{{container}}",
+                    "{{objectKey}}.parts"
+                  ],
+                  "query": [
+                    {
+                      "key": "partNumber",
+                      "value": "1"
+                    }
+                  ]
+                },
+                "description": "HeadObject with partNumber=1: 206 with x-amz-mp-parts-count (how many parts to fetch), the part's Content-Length, and a Content-Range over the whole object. See docs/S3_API.md, Reading by part."
+              },
+              "response": [],
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test(\"Status is 206\", function () { pm.expect(pm.response.code).to.eql(206); });",
+                      "pm.test(\"x-amz-mp-parts-count is 2\", function () { pm.expect(pm.response.headers.get(\"x-amz-mp-parts-count\")).to.eql(\"2\"); });",
+                      "pm.test(\"Content-Length is 5242880\", function () { pm.expect(pm.response.headers.get(\"Content-Length\")).to.eql(\"5242880\"); });",
+                      "pm.test(\"Content-Range is bytes 0-5242879/5242893\", function () { pm.expect(pm.response.headers.get(\"Content-Range\")).to.eql(\"bytes 0-5242879/5242893\"); });"
+                    ]
+                  }
+                }
+              ],
+              "id": "f1f96d72-614b-5ea5-a2b5-fa28e9409fd2"
+            },
+            {
+              "name": "Get object part 2",
+              "request": {
+                "method": "GET",
+                "header": [],
+                "url": {
+                  "raw": "{{s3BaseUrl}}/{{container}}/{{objectKey}}.parts?partNumber=2",
+                  "host": [
+                    "{{s3BaseUrl}}"
+                  ],
+                  "path": [
+                    "{{container}}",
+                    "{{objectKey}}.parts"
+                  ],
+                  "query": [
+                    {
+                      "key": "partNumber",
+                      "value": "2"
+                    }
+                  ]
+                },
+                "description": "GetObject with partNumber=2: that part's bytes, with the object's user metadata as on a whole read."
+              },
+              "response": [],
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test(\"Status is 206\", function () { pm.expect(pm.response.code).to.eql(206); });",
+                      "pm.test(\"Content-Range is bytes 5242880-5242892/5242893\", function () { pm.expect(pm.response.headers.get(\"Content-Range\")).to.eql(\"bytes 5242880-5242892/5242893\"); });",
+                      "pm.test(\"x-amz-mp-parts-count is 2\", function () { pm.expect(pm.response.headers.get(\"x-amz-mp-parts-count\")).to.eql(\"2\"); });",
+                      "pm.test(\"x-amz-meta-source is postman\", function () { pm.expect(pm.response.headers.get(\"x-amz-meta-source\")).to.eql(\"postman\"); });",
+                      "pm.test(\"The last part\", function () { pm.expect(pm.response.text()).to.eql(\"the last part\"); });"
+                    ]
+                  }
+                }
+              ],
+              "id": "ae54b816-36a3-50ce-9c3d-36db88855d23"
+            },
+            {
+              "name": "Get object part 3 (416 InvalidPartNumber)",
+              "request": {
+                "method": "GET",
+                "header": [],
+                "url": {
+                  "raw": "{{s3BaseUrl}}/{{container}}/{{objectKey}}.parts?partNumber=3",
+                  "host": [
+                    "{{s3BaseUrl}}"
+                  ],
+                  "path": [
+                    "{{container}}",
+                    "{{objectKey}}.parts"
+                  ],
+                  "query": [
+                    {
+                      "key": "partNumber",
+                      "value": "3"
+                    }
+                  ]
+                },
+                "description": "A part past the last is 416 InvalidPartNumber, with the parts the object has."
+              },
+              "response": [],
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test(\"Status is 416\", function () { pm.expect(pm.response.code).to.eql(416); });",
+                      "pm.test(\"Code is InvalidPartNumber\", function () { pm.expect(pm.response.text()).to.include(\"<Code>InvalidPartNumber</Code>\"); });",
+                      "pm.test(\"ActualPartCount\", function () { pm.expect(pm.response.text()).to.include('<ActualPartCount>2</ActualPartCount>'); });"
+                    ]
+                  }
+                }
+              ],
+              "id": "bbbe60a4-1404-5891-81ad-6fd1be7cf971"
+            },
+            {
+              "name": "Get object with partNumber and Range (400)",
+              "request": {
+                "method": "GET",
+                "header": [
+                  {
+                    "key": "Range",
+                    "value": "bytes=0-9"
+                  }
+                ],
+                "url": {
+                  "raw": "{{s3BaseUrl}}/{{container}}/{{objectKey}}.parts?partNumber=1",
+                  "host": [
+                    "{{s3BaseUrl}}"
+                  ],
+                  "path": [
+                    "{{container}}",
+                    "{{objectKey}}.parts"
+                  ],
+                  "query": [
+                    {
+                      "key": "partNumber",
+                      "value": "1"
+                    }
+                  ]
+                },
+                "description": "partNumber together with a Range header is 400 InvalidRequest, checked before the object is looked up."
+              },
+              "response": [],
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test(\"Status is 400\", function () { pm.expect(pm.response.code).to.eql(400); });",
+                      "pm.test(\"Code is InvalidRequest\", function () { pm.expect(pm.response.text()).to.include(\"<Code>InvalidRequest</Code>\"); });"
+                    ]
+                  }
+                }
+              ],
+              "id": "9db700b8-c631-5671-941f-740d99bbc636"
+            },
+            {
+              "name": "Delete the two-part object",
+              "request": {
+                "method": "DELETE",
+                "header": [],
+                "url": {
+                  "raw": "{{s3BaseUrl}}/{{container}}/{{objectKey}}.parts",
+                  "host": [
+                    "{{s3BaseUrl}}"
+                  ],
+                  "path": [
+                    "{{container}}",
+                    "{{objectKey}}.parts"
+                  ]
+                },
+                "description": "Removes the two-part object."
+              },
+              "response": [],
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test(\"Status is 204\", function () { pm.expect(pm.response.code).to.eql(204); });"
+                    ]
+                  }
+                }
+              ],
+              "id": "82e7f146-f599-5495-8c38-9e3855a81b24"
             }
           ]
         },
@@ -26079,6 +29488,57 @@
               "id": "6ad36e78-43ea-5983-9346-17dadc25dfdd"
             },
             {
+              "name": "Delete the other test objects (batch)",
+              "request": {
+                "method": "POST",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/xml"
+                  }
+                ],
+                "url": {
+                  "raw": "{{s3BaseUrl}}/{{container}}?delete",
+                  "host": [
+                    "{{s3BaseUrl}}"
+                  ],
+                  "path": [
+                    "{{container}}"
+                  ],
+                  "query": [
+                    {
+                      "key": "delete",
+                      "value": null
+                    }
+                  ]
+                },
+                "description": "DeleteObjects for the keys the metadata, checksum, Content-MD5, presigned, virtual-hosted, and signed POST requests wrote, so the bucket is empty for Delete bucket. Keys that were never written (a skipped request) are reported deleted too, as Amazon S3 does.",
+                "body": {
+                  "mode": "raw",
+                  "raw": "<Delete>\n  <Object><Key>{{objectKey}}-meta</Key></Object>\n  <Object><Key>{{objectKey}}-meta-copy</Key></Object>\n  <Object><Key>{{objectKey}}-md5</Key></Object>\n  <Object><Key>{{objectKey}}-sha256</Key></Object>\n  <Object><Key>{{objectKey}}-presigned</Key></Object>\n  <Object><Key>{{objectKey}}-vhost</Key></Object>\n  <Object><Key>{{objectKey}}-form-signed</Key></Object>\n</Delete>",
+                  "options": {
+                    "raw": {
+                      "language": "xml"
+                    }
+                  }
+                }
+              },
+              "response": [],
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test(\"Status is 200\", function () { pm.expect(pm.response.code).to.eql(200); });",
+                      "pm.test(\"Reports the keys deleted\", function () { pm.expect(pm.response.text().split('<Deleted>').length - 1).to.eql(7); });"
+                    ]
+                  }
+                }
+              ],
+              "id": "383b662a-3b6c-5a3b-9758-9b95e65868fc"
+            },
+            {
               "name": "Delete bucket",
               "request": {
                 "method": "DELETE",
@@ -26107,6 +29567,36 @@
                 }
               ],
               "id": "1d33d60c-31ce-598e-ad18-3b9d6e0e60ed"
+            },
+            {
+              "name": "Delete the paging bucket",
+              "request": {
+                "method": "DELETE",
+                "header": [],
+                "url": {
+                  "raw": "{{s3BaseUrl}}/{{container}}-page",
+                  "host": [
+                    "{{s3BaseUrl}}"
+                  ],
+                  "path": [
+                    "{{container}}-page"
+                  ]
+                },
+                "description": "Deletes {{container}}-page, created for the ListBuckets pages."
+              },
+              "response": [],
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test(\"Status is 204\", function () { pm.expect(pm.response.code).to.eql(204); });"
+                    ]
+                  }
+                }
+              ],
+              "id": "b8247412-89fc-5d0d-8be5-dd166a77680c"
             }
           ]
         }
