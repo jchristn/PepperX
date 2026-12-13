@@ -26,7 +26,7 @@
 # S26 (S3_IMPROVEMENTS_PLAN.md) steps: user metadata round trip (--attr),
 # conditional GET and PUT (-H carries the If-* headers), the stored checksum
 # returned by stat, and mc cp --checksum, whose trailer lines end in LF rather
-# than CRLF (a node refuses that today; see the S26 Log). mc looks an object up
+# than CRLF (accepted; see the S26 Log and the L4 Log). mc looks an object up
 # before it removes it, so it never sends DeleteObject for a missing key: the
 # idempotent delete (S03) is covered by the other clients.
 #
@@ -169,11 +169,15 @@ mc_ cp -H "If-None-Match: *" other.txt "$B/cas.txt" >/dev/null 2>&1
 px_ok "cp with If-None-Match: * on a new key (S13)" $?
 OUT="$(mc_ cp -H "If-Match: \"$PAYLOAD_MD5\"" payload.txt "$B/cas.txt" 2>&1)"
 px_has "cp with a stale If-Match is refused (412, S13)" "pre-conditions you specified did not hold" "$OUT"
-# mc cp --checksum sends STREAMING-UNSIGNED-PAYLOAD-TRAILER with trailer lines that end in LF, not CRLF. The node's
-# aws-chunked decoder requires CRLF and answers 400 InvalidArgument (S26 finding; flips when it accepts LF).
-OUT="$(mc_ cp --checksum CRC32 payload.txt "$B/ck.txt" 2>&1)"
-px_has "cp --checksum CRC32 (LF-terminated trailer) is refused today (S26 finding)" "Invalid Argument" "$OUT"
-mc_ rm "$B/meta.txt" "$B/cas.txt" >/dev/null 2>&1
+# mc cp --checksum sends STREAMING-UNSIGNED-PAYLOAD-TRAILER with trailer lines that end in LF, not CRLF; the node's
+# aws-chunked decoder accepts a bare LF on trailer lines (S26 finding, fixed after S3Server 8.3.3).
+mc_ cp --checksum CRC32 payload.txt "$B/ck.txt" >/dev/null 2>&1
+px_ok "cp --checksum CRC32 (LF-terminated trailer)" $?
+OUT="$(mc_ cat "$B/ck.txt" 2>&1)"
+px_eq "cp --checksum CRC32 stored the bytes" "hello pepperx over mc" "$OUT"
+OUT="$(mc_ stat --json "$B/ck.txt" 2>/dev/null | jqr '.checksum.CRC32 // empty')"
+if [ -n "$OUT" ]; then px_pass "stat returns the CRC32 mc sent in the trailer (S10)"; else px_fail "stat returns the CRC32 mc sent in the trailer (S10)" "no checksum"; fi
+mc_ rm "$B/meta.txt" "$B/cas.txt" "$B/ck.txt" >/dev/null 2>&1
 px_ok "rm (S26 objects)" $?
 
 if [ -n "$PX_BUCKET_FIXTURE" ]; then

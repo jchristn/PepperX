@@ -27,8 +27,8 @@ setlocal enabledelayedexpansion
 ::                     Fixture buckets (S26): mc ls lists every one of them.
 ::
 :: S26 steps as in MinioClientTest.sh: user metadata (--attr), conditional GET
-:: and PUT (-H), the stored checksum from stat, and mc cp --checksum (refused
-:: today: its trailer lines end in LF, see the S26 Log).
+:: and PUT (-H), the stored checksum from stat, and mc cp --checksum (its
+:: trailer lines end in LF, which the node accepts; see the S26 and L4 Logs).
 ::
 :: mc refuses a secret key shorter than 8 characters, and the node's default
 :: (pepperx) is 7, so give the node a longer S3.StaticSecretKey and pass it here.
@@ -240,11 +240,18 @@ call "%PXLIB%" :ok "cp with If-None-Match: * on a new key (S13)" !errorlevel!
 !MC! cp -H "If-Match: \"!PAYLOAD_MD5!\"" payload.txt %B%/cas.txt > cond.txt 2>&1
 set "EXP=pre-conditions you specified did not hold"
 call "%PXLIB%" :has "cp with a stale If-Match is refused (412, S13)"
-rem mc cp --checksum sends trailer lines that end in LF, not CRLF; the node refuses them today (S26 finding).
-!MC! cp --checksum CRC32 payload.txt %B%/ck.txt > cond.txt 2>&1
-set "EXP=Invalid Argument"
-call "%PXLIB%" :has "cp --checksum CRC32 (LF-terminated trailer) is refused today (S26 finding)"
-!MC! rm %B%/meta.txt %B%/cas.txt >nul 2>&1
+rem mc cp --checksum sends trailer lines that end in LF, not CRLF; the node accepts a bare LF on trailer lines.
+!MC! cp --checksum CRC32 payload.txt %B%/ck.txt >nul 2>&1
+call "%PXLIB%" :ok "cp --checksum CRC32 (LF-terminated trailer)" !errorlevel!
+set "C=!MC! cat %B%/ck.txt 2>nul"
+call "%PXLIB%" :cap
+set "EXP=hello pepperx over mc"
+call "%PXLIB%" :eq "cp --checksum CRC32 stored the bytes"
+> f11.jq echo .checksum.CRC32 // empty
+set "C=!MC! stat --json %B%/ck.txt 2>nul | !JQ! -f f11.jq"
+call "%PXLIB%" :cap
+if defined OUT ( call "%PXLIB%" :pass "stat returns the CRC32 mc sent in the trailer (S10)" ) else ( call "%PXLIB%" :fail "stat returns the CRC32 mc sent in the trailer (S10)" "no checksum" )
+!MC! rm %B%/meta.txt %B%/cas.txt %B%/ck.txt >nul 2>&1
 call "%PXLIB%" :ok "rm (S26 objects)" !errorlevel!
 
 if not defined PX_BUCKET_FIXTURE goto :nobucketfixture

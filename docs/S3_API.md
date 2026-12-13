@@ -440,10 +440,10 @@ Warden. A streaming body:
   non-negative integer with `400 InvalidArgument`;
 - may end with a trailer (`name:value` lines after the zero-length chunk, named by `x-amz-trailer`). PepperX reads it
   and verifies the checksum it carries ([Flexible checksums](#flexible-checksums)); a trailer line that is not a
-  `name:value` field, a repeated field, or more than 16 fields is `400 InvalidArgument`. Each trailer line must end
-  with CRLF. The MinIO client's `mc cp --checksum` (minio-go 7.4) ends them with a bare LF, so a node and Warden
-  refuse that upload with `400 InvalidArgument`; `mc cp` without `--checksum` is unaffected. The AWS SDKs and the
-  AWS CLI send CRLF;
+  `name:value` field, a repeated field, or more than 16 fields is `400 InvalidArgument`. A trailer line may end with
+  CRLF or with a bare LF: the AWS SDKs and the AWS CLI send CRLF, and the MinIO client's `mc cp --checksum`
+  (minio-go 7.4) a bare LF, which a node and Warden accept. Chunk headers and the line end after each chunk's data
+  must be CRLF;
 - is stored decoded: `aws-chunked` is a transfer framing, not a property of the object, and Amazon S3 removes it from
   the stored `Content-Encoding`. PepperX removes it too: `Content-Encoding: aws-chunked, gzip` is stored as `gzip`,
   and `aws-chunked` alone stores no `Content-Encoding` (see

@@ -459,6 +459,14 @@ Log:
   `S3Protocol.ChunkSignaturesDocuments` (Durable and Memory): each of the ten operations with a flipped byte in its
   second chunk is `403 SignatureDoesNotMatch` and changes nothing; signed correctly, each runs. It fails without the
   change.
+- 2026-12-12 (loose ends after 8.3.3, item 5, from S26): `mc cp --checksum` sends `STREAMING-UNSIGNED-PAYLOAD-TRAILER`
+  with trailer lines ending in a bare LF (`x-amz-checksum-crc32:...\n\r\n\r\n`), which `AwsChunkedStream` refused
+  (`400 InvalidArgument`). `ReadLineOrEndAsync` now reads a trailer line ending in LF or CRLF, and a bare LF at the
+  start of a line ends the trailer; chunk headers and the CRLF after chunk data stay strict. Warden's
+  `S3ChunkSignatureFilter` reuses the decoder, so it accepts the same bodies. New case `S3Core.ChunkedTrailerBareLf`;
+  the bare-LF empty-trailer body left the `ChunkedTrailer` broken list. `tests/MinioClientTest.sh` and `.bat` now
+  expect the upload, its bytes, and the stored CRC32 (`mc stat`). Matrix with `--clients mc`: Memory node 56 passed,
+  Warden (Memory node) 59 passed, 0 failed. Amazon S3's own answer to a bare-LF trailer: see the item 4 entry below.
 
 ### S00. Shared S3 core in PepperX.Core
 
@@ -3457,6 +3465,8 @@ Log:
       `400 InvalidArgument`.
     - Proposed fix (node code, outside S26's scope): accept a bare LF on trailer lines.
     - `MinioClientTest` asserts today's refusal as a GAP step, so the fix will flip it.
+    - **Fixed 2026-12-12** (L4 Log, loose ends item 5): trailer lines may end in a bare LF; `MinioClientTest` expects
+      success.
   - **Finding: mc through Warden.** mc has no region setting and signs `ListBuckets`, `GetBucketLocation`, and
     `CreateBucket` for `us-east-1`. Warden checks the scope region against `dataPlane.s3Protocol.regions` (default
     `us-west-1`), so every mc request failed with `400 InvalidArgument` until the matrix's Warden listed both regions.

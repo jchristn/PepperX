@@ -31,6 +31,7 @@ namespace Test.Shared.Suites
             {
                 new TestCaseDescriptor(SuiteId, "PayloadModes", "S3PayloadMode classifies every x-amz-content-sha256 value and parses x-amz-decoded-content-length", _ => PayloadModesAsync()),
                 new TestCaseDescriptor(SuiteId, "ChunkedTrailer", "The trailer after the terminal chunk is read and exposed, signed or not, whole or trickled; a broken trailer is refused", ct => ChunkedTrailerAsync(ct)),
+                new TestCaseDescriptor(SuiteId, "ChunkedTrailerBareLf", "Trailer lines that end in a bare LF (MinIO mc cp --checksum) are read like CRLF ones, with or without the final empty line, mixed with CRLF, and with a trailer signature; chunk headers and the CRLF after chunk data stay strict", ct => ChunkedTrailerBareLfAsync(ct)),
                 new TestCaseDescriptor(SuiteId, "ChunkedDecodedLength", "A decoded length other than x-amz-decoded-content-length throws AwsChunkedLengthMismatchException, short or long", ct => ChunkedDecodedLengthAsync(ct)),
                 new TestCaseDescriptor(SuiteId, "ChunkedCompleting", "The Completing hook runs once after the trailer and before the end, and its exception refuses the body", ct => ChunkedCompletingAsync(ct)),
                 new TestCaseDescriptor(SuiteId, "ContentEncodingWithoutAwsChunked", "WithoutAwsChunked removes aws-chunked from Content-Encoding and keeps the other codings", _ => ContentEncodingAsync())
@@ -132,7 +133,6 @@ namespace Test.Shared.Suites
                 "3\r\nabc\r\n0\r\n:value\r\n\r\n",
                 "3\r\nabc\r\n0\r\nbad name:value\r\n\r\n",
                 "3\r\nabc\r\n0\r\nx-amz-checksum-crc32:a\nx\r\n\r\n",
-                "3\r\nabc\r\n0\r\n\n",
                 "3\r\nabc\r\n0\r\nx-amz-checksum-crc32:a\r\nx-amz-checksum-crc32:b\r\n\r\n",
                 "3\r\nabc\r\n0\r\nx-amz-trailer-signature:a\r\nx-amz-trailer-signature:b\r\n\r\n",
                 "3\r\nabc\r\n0\r\nx-amz-checksum-crc32:" + new string('a', 5000) + "\r\n\r\n",
@@ -152,6 +152,47 @@ namespace Test.Shared.Suites
                 await ReadAllAsync(decoder, ct).ConfigureAwait(false);
                 Check.Equal(AwsChunkedStream.MaxTrailerFields, decoder.Trailers.Count, "the most fields accepted");
             }
+        }
+
+        private static async Task ChunkedTrailerBareLfAsync(CancellationToken ct)
+        {
+            byte[] payload = Encoding.ASCII.GetBytes("abc");
+            string crc = S3ChecksumAlgorithm.ComputeBase64(S3ChecksumAlgorithmEnum.Crc32, payload);
+            string[] accepted = new string[]
+            {
+                "3\r\nabc\r\n0\r\nx-amz-checksum-crc32:" + crc + "\n\n",
+                "3\r\nabc\r\n0\r\nx-amz-checksum-crc32:" + crc + "\n",
+                "3\r\nabc\r\n0\r\nx-amz-checksum-crc32:" + crc + "\n\r\n",
+                "3\r\nabc\r\n0\r\nx-amz-checksum-crc32:" + crc + "\r\n\n"
+            };
+
+            foreach (string body in accepted)
+            {
+                using (AwsChunkedStream decoder = Decoder(Encoding.ASCII.GetBytes(body), 0, 3))
+                {
+                    Check.Equal("abc", Encoding.ASCII.GetString(await ReadAllAsync(decoder, ct).ConfigureAwait(false)), Label(body) + ": payload");
+                    Check.Equal(crc, decoder.Trailers["x-amz-checksum-crc32"], Label(body) + ": checksum field");
+                    Check.True(decoder.IsComplete, Label(body) + ": complete");
+                }
+            }
+
+            using (AwsChunkedStream decoder = Decoder(Encoding.ASCII.GetBytes("3\r\nabc\r\n0\r\n\n"), 0, 3))
+            {
+                await ReadAllAsync(decoder, ct).ConfigureAwait(false);
+                Check.Equal(0, decoder.Trailers.Count, "a bare LF after the terminal chunk ends an empty trailer");
+            }
+
+            using (AwsChunkedStream decoder = Decoder(Encoding.ASCII.GetBytes("3\r\nabc\r\n0\r\nx-amz-checksum-crc32:" + crc + "\nx-amz-trailer-signature:" + new string('d', 64) + "\n\n"), 0, 3))
+            {
+                await ReadAllAsync(decoder, ct).ConfigureAwait(false);
+                Check.Equal(crc, decoder.Trailers["x-amz-checksum-crc32"], "LF lines with a trailer signature: checksum");
+                Check.Equal(new string('d', 64), decoder.TrailerSignature, "LF lines with a trailer signature: signature");
+            }
+
+            // The leniency is for trailer lines only.
+            await ExpectAsync<AwsChunkedFormatException>(Encoding.ASCII.GetBytes("3\nabc\r\n0\r\n\r\n"), null, "a chunk header ending in LF", ct).ConfigureAwait(false);
+            await ExpectAsync<AwsChunkedFormatException>(Encoding.ASCII.GetBytes("3\r\nabc\n0\r\n\r\n"), null, "chunk data followed by LF", ct).ConfigureAwait(false);
+            await ExpectAsync<AwsChunkedFormatException>(Encoding.ASCII.GetBytes("3\r\nabc\r\n0\n\r\n"), null, "a terminal chunk header ending in LF", ct).ConfigureAwait(false);
         }
 
         private static async Task ChunkedDecodedLengthAsync(CancellationToken ct)

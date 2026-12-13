@@ -483,6 +483,10 @@ All notable changes to PepperX are documented here. The format follows
   so a tampered document was applied. Every document-body request now has its chunk signatures verified before the
   operation runs (as the ACL, ownership, lifecycle, and versioning writes already did), and a tampered chunk is
   `403 SignatureDoesNotMatch` with nothing changed. Warden already verified these bodies as it forwarded them.
+- S3: `mc cp --checksum` (the MinIO client) was refused with `400 InvalidArgument`, on a node and through Warden,
+  because minio-go ends its `aws-chunked` trailer lines with a bare LF and the decoder required CRLF. Trailer lines
+  may now end with either; chunk headers and the line end after each chunk's data still must be CRLF.
+  `tests/MinioClientTest.sh` and `.bat` now expect the upload to succeed and its CRC32 to be stored.
 
 ## [0.3.0] - 2026-12-11
 

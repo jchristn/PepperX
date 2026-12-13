@@ -421,10 +421,12 @@ namespace PepperX.Core.S3
         {
             int read = await _Source.ReadAsync(_One.AsMemory(0, 1), token).ConfigureAwait(false);
             if (read == 0) return null;
+            // Trailer lines may end in a bare LF as well as CRLF: MinIO's mc (minio-go) ends them with LF. Chunk headers and
+            // the CRLF after each chunk's data stay strict.
+            if (_One[0] == (byte)'\n') return String.Empty;
             StringBuilder sb = new StringBuilder();
-            if (_One[0] == (byte)'\n') throw new AwsChunkedFormatException("An aws-chunked trailer line does not end with CRLF.");
             sb.Append((char)_One[0]);
-            return await ReadLineAsync(sb, token).ConfigureAwait(false);
+            return await ReadLineAsync(sb, token, true).ConfigureAwait(false);
         }
 
         private async Task<long> ReadChunkSizeAsync(CancellationToken token)
@@ -464,15 +466,16 @@ namespace PepperX.Core.S3
             if (cr != (byte)'\r' || lf != (byte)'\n') throw new AwsChunkedFormatException("An aws-chunked chunk is not followed by CRLF.");
         }
 
-        private async Task<string> ReadLineAsync(StringBuilder sb, CancellationToken token)
+        private async Task<string> ReadLineAsync(StringBuilder sb, CancellationToken token, bool allowBareLf = false)
         {
             while (true)
             {
                 byte b = await ReadByteStrictAsync(token).ConfigureAwait(false);
                 if (b == (byte)'\n')
                 {
-                    if (sb.Length == 0 || sb[sb.Length - 1] != '\r') throw new AwsChunkedFormatException("An aws-chunked chunk header does not end with CRLF.");
-                    sb.Length -= 1;
+                    bool crlf = sb.Length > 0 && sb[sb.Length - 1] == '\r';
+                    if (!crlf && !allowBareLf) throw new AwsChunkedFormatException("An aws-chunked chunk header does not end with CRLF.");
+                    if (crlf) sb.Length -= 1;
                     return sb.ToString();
                 }
 
