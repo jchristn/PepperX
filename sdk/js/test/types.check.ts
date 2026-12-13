@@ -8,6 +8,10 @@ import {
   CommandError,
   CommandNotAllowedError,
   CommandReply,
+  ConditionalWriteConflictError,
+  PreconditionFailedError,
+  WardenError,
+  WardenManagementClient,
   CountMinSketchValue,
   CuckooFilterValue,
   DataLossConfirmationRequiredError,
@@ -45,6 +49,8 @@ import type {
   BackupRestoreResult,
   BackupState,
   BackupStatistics,
+  ChecksumAlgorithm,
+  ChecksumType,
   CommandArgument,
   CommandRequest,
   EnumerationQuery,
@@ -55,7 +61,9 @@ import type {
   ObjectEvent,
   ObjectEventFilter,
   ObjectEventType,
+  ObjectAttributes,
   ObjectMetadata,
+  ObjectReadOptions,
   ObjectReadResult,
   ObjectWriteResult,
   ServerMode,
@@ -78,7 +86,14 @@ import type {
   ValueTypeMap,
   VectorElement,
   VectorMatch,
+  WriteObjectOptions,
   WriteValueOptions,
+  WardenAuditListQuery,
+  WardenAuditQuery,
+  WardenFieldError,
+  WardenS3ProtocolSettings,
+  WardenS3ProtocolSettingsUpdate,
+  WardenSettingsUpdateResult,
 } from '../src/index.js';
 
 type Equal<A, B> = (<T>() => T extends A ? 1 : 2) extends <T>() => T extends B ? 1 : 2 ? true : false;
@@ -202,5 +217,36 @@ async function surface(rest: PepperXClient, ws: PepperXWebsocketClient): Promise
   void [metadata?.valueType, metadata?.version, objectRead?.memberCount, event];
 }
 
+// S24: object attributes, conditions, typed errors, and the Warden S3 settings.
+assertType<Equal<ObjectMetadata['userMetadata'], Record<string, string>>>();
+assertType<Equal<ObjectMetadata['partCount'], number | null>>();
+assertType<Equal<ObjectReadResult['notModified'], boolean>>();
+assertType<Equal<ObjectReadResult['expiresHeader'], string | null>>();
+assertType<Equal<Extract<keyof WriteValueOptions, keyof ObjectAttributes>, never>>();
+const algorithm: ChecksumAlgorithm = 'Crc64Nvme';
+const futureAlgorithm: ChecksumAlgorithm = 'Xxh3';
+const checksumType: ChecksumType = 'Composite';
+const attributes: ObjectAttributes = { userMetadata: { a: 'b' }, contentDisposition: 'inline', expiresHeader: 'x' };
+const conditionalWrite: WriteObjectOptions = { ...attributes, ifMatch: '"e"', ifNoneMatch: '*' };
+const conditionalValue: WriteValueOptions = { ifNoneMatch: '*', labels: ['l'] };
+const conditionalRead: ObjectReadOptions = { versionId: 'null', ifNoneMatch: '"e"', ifModifiedSince: new Date(), ifUnmodifiedSince: 'x', ifMatch: '*' };
+const s24Errors: PepperXError[] = [new PreconditionFailedError(412, 'm'), new ConditionalWriteConflictError(409, 'm')];
+const fieldErrors: WardenFieldError[] = new WardenError(400, 'InvalidSettings', 'm').fieldErrors;
+const auditList: WardenAuditListQuery = { protocol: 'S3', requestType: 'ObjectWrite', statusCode: 200, sessionId: 's' };
+const auditQuery: WardenAuditQuery = { protocol: 's3', requestType: 'ContainerCreate', statusCode: 403 };
+const s3Update: WardenS3ProtocolSettingsUpdate = { postObjectEnabled: false };
+
+async function s24Surface(rest: PepperXClient, ws: PepperXWebsocketClient, warden: WardenManagementClient): Promise<void> {
+  const read: ObjectReadResult | null = await rest.readObject('c', 'k', conditionalRead);
+  const written: ObjectWriteResult = await rest.writeObject('c', 'k', 'x', conditionalWrite);
+  const value: ObjectWriteResult = await rest.writeValue('c', 'k', new HashValue(), conditionalValue);
+  const wsWritten: ObjectWriteResult = await ws.writeObject('c', 'k', new Uint8Array(), attributes);
+  const s3: WardenS3ProtocolSettings = await warden.getS3ProtocolSettings();
+  const updated: WardenSettingsUpdateResult = await warden.updateS3ProtocolSettings(s3Update);
+  const overridden: string[] = await warden.getOverriddenFields();
+  void [read?.notModified, written, value, wsWritten, s3.baseDomains, updated, overridden];
+}
+
 void [apiErrors, eventType, errors, jsonPath, redisMessage, envelopes, sketches, sketchNumbers];
+void [algorithm, futureAlgorithm, checksumType, s24Errors, fieldErrors, auditList, auditQuery, s24Surface];
 void [entry, group, rule, sample, element, json, filter, query, tsCreate, surface];

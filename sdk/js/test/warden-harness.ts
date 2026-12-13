@@ -1,6 +1,8 @@
 /**
  * Test harness for the Warden suites (W18.3): starts a Memory-mode PepperX node and a PepperX.Warden in front of it,
- * on free ports on 127.0.0.1, with SQLite and temporary directories, and stops both afterwards.
+ * on free ports on 127.0.0.1, with SQLite and temporary directories, and stops both afterwards. REST, WebSockets, and
+ * S3 are enabled on both; Warden's S3 base domain is `s3.localhost`, so `http://s3.localhost:<port>` takes
+ * virtual-hosted requests (`*.localhost` resolves to 127.0.0.1).
  *
  * Binaries come from `PEPPERX_NODE_DLL` and `PEPPERX_WARDEN_DLL` when set; otherwise the harness builds
  * `src/PepperX.Server` and `src/PepperX.Warden.Server` with `dotnet build -c Debug` (skipped when
@@ -42,6 +44,12 @@ export interface WardenStack {
   restUrl: string;
   /** Warden's WebSocket data port. */
   websocketUrl: string;
+  /** Warden's S3 data port, for path-style requests, for example `http://127.0.0.1:51236`. */
+  s3Url: string;
+  /** Warden's S3 data port under its base domain, for virtual-hosted requests: `http://s3.localhost:<port>`. */
+  s3VirtualUrl: string;
+  /** Warden's S3 base domain (`dataPlane.s3Protocol.baseDomains`). */
+  s3BaseDomain: string;
   /** The node's REST port (behind Warden). */
   nodeUrl: string;
   /** An administrator API key configured in Warden's settings. */
@@ -142,14 +150,15 @@ export async function startWardenStack(): Promise<WardenStack> {
   mkdirSync(nodeDir);
   mkdirSync(wardenDir);
   const apiKey = 'harness-admin-key-' + randomBytes(8).toString('hex');
-  const [nodeRest, nodeWs, mgmt, rest, ws] = await freePorts(5);
+  const [nodeRest, nodeWs, nodeS3, mgmt, rest, ws, s3] = await freePorts(7);
+  const s3BaseDomain = 's3.localhost';
 
   writeFileSync(
     join(nodeDir, 'pepperx.json'),
     JSON.stringify({
       Logging: { ConsoleLogging: false, FileLogging: false },
       Rest: { Enabled: true, Hostname: '127.0.0.1', Port: nodeRest },
-      S3: { Enabled: false },
+      S3: { Enabled: true, Hostname: '127.0.0.1', Port: nodeS3 },
       Resp: { Enabled: false },
       Websocket: { Enabled: true, Hostname: '127.0.0.1', Port: nodeWs },
       Mcp: { Enabled: false },
@@ -163,12 +172,20 @@ export async function startWardenStack(): Promise<WardenStack> {
       dataPlane: {
         rest: { enabled: true, hostname: '127.0.0.1', port: rest },
         websockets: { enabled: true, hostname: '127.0.0.1', port: ws },
-        s3: { enabled: false },
+        s3: { enabled: true, hostname: '127.0.0.1', port: s3 },
         mcpHttp: { enabled: false },
         mcpTcp: { enabled: false },
         resp: { enabled: false },
+        s3Protocol: { baseDomains: [s3BaseDomain] },
       },
-      backend: { nodeHostname: '127.0.0.1', restPort: nodeRest, websocketsPort: nodeWs, proxyProtocol: false, healthCheckIntervalMs: 1000 },
+      backend: {
+        nodeHostname: '127.0.0.1',
+        restPort: nodeRest,
+        s3Port: nodeS3,
+        websocketsPort: nodeWs,
+        proxyProtocol: false,
+        healthCheckIntervalMs: 1000,
+      },
       database: { type: 'sqlite', filename: join(wardenDir, 'warden.db') },
       auth: {
         tokenEncryptionKey: randomBytes(32).toString('base64'),
@@ -245,6 +262,9 @@ export async function startWardenStack(): Promise<WardenStack> {
     managementUrl,
     restUrl: `http://127.0.0.1:${rest}`,
     websocketUrl: `ws://127.0.0.1:${ws}/`,
+    s3Url: `http://127.0.0.1:${s3}`,
+    s3VirtualUrl: `http://${s3BaseDomain}:${s3}`,
+    s3BaseDomain,
     nodeUrl: `http://127.0.0.1:${nodeRest}`,
     apiKey,
     adminEmail: ADMIN_EMAIL,

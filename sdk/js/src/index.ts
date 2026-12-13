@@ -33,13 +33,14 @@ export {
   signatureHeaders,
 } from './auth.js';
 export type { PepperXAuthMode, PepperXAuthOptions, SignatureInput, TokenDetails, TokenPermission, TokenResult } from './auth.js';
-export { PepperXClient, isEnvelope } from './client.js';
+export { PepperXClient, isEnvelope, readConditionHeaders, writeConditionHeaders, writeObjectToWire } from './client.js';
 export type { ObjectPayload, PepperXClientOptions, WriteValueOptions } from './client.js';
 export { PepperXDataTypeClient } from './datatypes.js';
 export type { TimeSeriesCreateOptions, TimeSeriesRangeOptions, VectorMatch } from './datatypes.js';
 export {
   CommandError,
   CommandNotAllowedError,
+  ConditionalWriteConflictError,
   DataLossConfirmationRequiredError,
   InsufficientStorageError,
   InvalidValueEnvelopeError,
@@ -48,6 +49,7 @@ export {
   NoSuchVersionError,
   NotSupportedInModeError,
   PepperXError,
+  PreconditionFailedError,
   WARDEN_ERROR_TYPES,
   classifyError,
   createPepperXError,
@@ -73,10 +75,19 @@ export type { KeyFields, ObjectKey } from './keys.js';
 export { PepperXWebsocketClient } from './websocket.js';
 export {
   NULL_VERSION_ID,
+  USER_METADATA_HEADER_PREFIX,
+  attributesAreHeaderSafe,
+  attributesFromHeaders,
+  attributesToHeaders,
+  attributesToWire,
   deleteResultFromHeaders,
+  isHeaderSafe,
   pageVersions,
   retentionToWire,
   toDeleteResult,
+  toAttributeFields,
+  toHttpDate,
+  toObjectMetadata,
   toObjectVersion,
   toObjectVersionPage,
   toRetention,
@@ -148,6 +159,8 @@ export type {
   BackupRestoreResult,
   BackupState,
   BackupStatistics,
+  ChecksumAlgorithm,
+  ChecksumType,
   Container,
   ContainerStatistics,
   CreateContainerOptions,
@@ -164,10 +177,12 @@ export type {
   ObjectEvent,
   ObjectEventFilter,
   ObjectEventType,
+  ObjectAttributes,
   ObjectDeleteResult,
   ObjectExpiryResult,
   ObjectMetadata,
   ObjectNotification,
+  ObjectReadOptions,
   ObjectReadResult,
   ObjectVersion,
   ObjectVersionOptions,
@@ -273,6 +288,7 @@ export {
   WardenTenantScope,
   WardenUserCollection,
   reviveDates,
+  toS3ProtocolSettings,
   wardenErrorType,
   wardenPages,
   wardenQueryString,
@@ -300,6 +316,7 @@ export type {
   WardenEnumerationOrder,
   WardenEnumerationQuery,
   WardenEnumerationResult,
+  WardenFieldError,
   WardenHealth,
   WardenListQuery,
   WardenNukeRemainingContainer,
@@ -326,6 +343,8 @@ export type {
   WardenRolePermissionMap,
   WardenRolePermissionMapRequest,
   WardenRoleRequest,
+  WardenS3ProtocolSettings,
+  WardenS3ProtocolSettingsUpdate,
   WardenSession,
   WardenSettingsUpdateResult,
   WardenTenant,

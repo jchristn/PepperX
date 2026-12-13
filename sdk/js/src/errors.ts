@@ -219,6 +219,29 @@ export class MethodNotAllowedError extends PepperXError {
   }
 }
 
+/**
+ * A condition did not hold (412 `PreconditionFailed`): a conditional write's `ifMatch` or `ifNoneMatch`, or a
+ * conditional read's `ifMatch` or `ifUnmodifiedSince`. Nothing was written.
+ */
+export class PreconditionFailedError extends PepperXError {
+  constructor(statusCode: number, message: string, body: string | null = null) {
+    super('PreconditionFailed', statusCode, message, body);
+    this.name = 'PreconditionFailedError';
+  }
+}
+
+/**
+ * A conditional write (`ifMatch` or `ifNoneMatch`) lost a race (409 `Conflict`): its condition held when checked, but
+ * another write or delete of the key committed before it did, so nothing was written. Read the key again and retry.
+ * A 409 on an unconditional or `noOverwrite` write stays a plain `Conflict` {@link PepperXError}.
+ */
+export class ConditionalWriteConflictError extends PepperXError {
+  constructor(statusCode: number, message: string, body: string | null = null) {
+    super('Conflict', statusCode, message, body);
+    this.name = 'ConditionalWriteConflictError';
+  }
+}
+
 /** Extract the JSON path from a message ending in `(at $.x.y)`, or null. */
 export function parseJsonPath(message: string): string | null {
   const match = /\(at (\$[^)]*)\)\s*$/.exec(message ?? '');
@@ -256,6 +279,8 @@ export function createPepperXError(
       return new NoSuchVersionError(statusCode, message, body);
     case 'MethodNotAllowed':
       return new MethodNotAllowedError(statusCode, message, body);
+    case 'PreconditionFailed':
+      return new PreconditionFailedError(statusCode, message, body);
     default:
       return new PepperXError(type, statusCode, message, body);
   }

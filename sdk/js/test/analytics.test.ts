@@ -221,6 +221,13 @@ describe('analytics models', () => {
     expect([breakdown.rows[1].protocol, breakdown.rows[1].totalMeasured, breakdown.rows[1].bytesMeasured]).toEqual(['McpHttp', false, false]);
     const codes = toAnalyticsBreakdown(fixture('breakdown-status-code.json'));
     expect([codes.rows[0].value, codes.rows[0].count, codes.rows[0].ttfb]).toEqual(['404', 42, null]);
+    expect(codes.rows.map((r) => r.value)).toEqual(['404', '409', '412', '304']);
+
+    // S3 error kinds (S24.5): rows carry SuccessCount and ContainerId, the response BucketSeconds.
+    const kinds = toAnalyticsBreakdown(fixture('breakdown-error-kind.json'));
+    expect(kinds.rows.map((r) => r.value)).toEqual(['PreconditionFailed', 'AccessControlListNotSupported', 'InvalidPartNumber']);
+    expect([kinds.rows[0].count, kinds.rows[0].clientErrorCount, kinds.rows[0].successCount, kinds.rows[0].containerId]).toEqual([3, 3, 0, null]);
+    expect([kinds.bucketMinutes, kinds.mode]).toEqual([15, 'Memory']);
 
     const histogram = toAnalyticsHistogram(fixture('histogram.json'));
     expect([histogram.measure, histogram.unit, histogram.bins.length, histogram.bins[1].lowerBound, histogram.bins[1].count]).toEqual([
@@ -280,6 +287,22 @@ describe('analytics models', () => {
     const catalog = toAnalyticsCatalog(fixture('catalog.json'));
     expect([catalog.mode, catalog.enabled, catalog.protocols.length]).toEqual(['Memory', true, 6]);
     expect([catalog.operations[0].protocol, catalog.operations[0].operation]).toEqual(['Resp', 'GET']);
+    const s3Operations = catalog.operations.filter((o) => o.protocol === 'S3').map((o) => o.operation);
+    expect(s3Operations).toEqual(
+      expect.arrayContaining([
+        'ObjectRead',
+        'ObjectReadPart',
+        'ObjectExists',
+        'ObjectExistsPart',
+        'ObjectWrite',
+        'PostObject',
+        'CreateMultipartUpload',
+        'UploadPart',
+        'GetBucketAcl',
+        'GetObjectAcl',
+        'GetBucketOwnershipControls',
+      ]),
+    );
     expect(catalog.containers).toEqual(['cache', 'media']);
     expect(catalog.tiers.map((t) => t.bucketMinutes)).toEqual([1, 15, 60, 360]);
     expect([catalog.tiers[0].retentionHours, catalog.tiers[2].oldestBucketUtc]).toEqual([26, null]);

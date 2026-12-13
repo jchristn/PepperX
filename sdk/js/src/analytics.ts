@@ -324,12 +324,16 @@ export interface AnalyticsBreakdownRow {
   value: string | null;
   protocol: AnalyticsProtocol | null;
   operation: string | null;
+  /** The container's ID, when grouped by container (null otherwise, and from older servers). */
+  containerId: string | null;
   containerName: string | null;
   nodeId: string | null;
   statusClass: AnalyticsStatusClass | null;
   count: number;
   /** Share of all requests in the selection, 0 to 100. */
   sharePercent: number;
+  /** Successful requests (0 from older servers, which do not send it). */
+  successCount: number;
   clientErrorCount: number;
   serverErrorCount: number;
   errorRate: number;
@@ -672,11 +676,13 @@ export function toAnalyticsBreakdown(d: Wire): AnalyticsBreakdownResponse {
       value: r.Value == null ? null : String(r.Value),
       protocol: oneOf(PROTOCOLS, r.Protocol),
       operation: r.Operation ?? null,
+      containerId: r.ContainerId ?? null,
       containerName: r.ContainerName ?? null,
       nodeId: r.NodeId ?? null,
       statusClass: oneOf(STATUS_CLASSES, r.StatusClass),
       count: num(r.Count),
       sharePercent: num(r.SharePercent),
+      successCount: num(r.SuccessCount),
       clientErrorCount: num(r.ClientErrorCount),
       serverErrorCount: num(r.ServerErrorCount),
       errorRate: num(r.ErrorRate),

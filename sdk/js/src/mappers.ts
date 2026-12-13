@@ -15,6 +15,7 @@ import type {
   MemoryStatistics,
   MemoryUpdateRequest,
   Node,
+  ObjectAttributes,
   ObjectEvent,
   ObjectExpiryResult,
   ObjectDeleteResult,
@@ -49,6 +50,104 @@ export function toOptionalDate(value: unknown): Date | null {
 /** Format a time for the wire. */
 export function toWireTime(value: Date | string): string {
   return value instanceof Date ? value.toISOString() : value;
+}
+
+function optionalString(value: unknown): string | null {
+  return typeof value === 'string' && value !== '' ? value : null;
+}
+
+/** The user metadata and content header fields of an object, from PascalCase wire JSON (metadata or a WebSocket read). */
+export function toAttributeFields(data: Record<string, any>): {
+  userMetadata: Record<string, string>;
+  contentDisposition: string | null;
+  contentEncoding: string | null;
+  contentLanguage: string | null;
+  cacheControl: string | null;
+  expiresHeader: string | null;
+} {
+  const userMetadata: Record<string, string> = {};
+  if (data.UserMetadata && typeof data.UserMetadata === 'object') {
+    for (const [name, value] of Object.entries(data.UserMetadata)) userMetadata[name] = String(value);
+  }
+  return {
+    userMetadata,
+    contentDisposition: optionalString(data.ContentDisposition),
+    contentEncoding: optionalString(data.ContentEncoding),
+    contentLanguage: optionalString(data.ContentLanguage),
+    cacheControl: optionalString(data.CacheControl),
+    expiresHeader: optionalString(data.ExpiresHeader),
+  };
+}
+
+/** The prefix of a user metadata header on REST (`x-pepperx-user-<name>`). */
+export const USER_METADATA_HEADER_PREFIX = 'x-pepperx-user-';
+
+/** The user metadata and content header fields of a REST read, from its response headers. */
+export function attributesFromHeaders(headers: Headers): ReturnType<typeof toAttributeFields> {
+  const userMetadata: Record<string, string> = {};
+  headers.forEach((value, name) => {
+    const lower = name.toLowerCase();
+    if (lower.startsWith(USER_METADATA_HEADER_PREFIX) && lower.length > USER_METADATA_HEADER_PREFIX.length) {
+      userMetadata[lower.slice(USER_METADATA_HEADER_PREFIX.length)] = value;
+    }
+  });
+  return {
+    userMetadata,
+    contentDisposition: optionalString(headers.get('content-disposition')),
+    contentEncoding: optionalString(headers.get('content-encoding')),
+    contentLanguage: optionalString(headers.get('content-language')),
+    cacheControl: optionalString(headers.get('cache-control')),
+    expiresHeader: optionalString(headers.get('expires')),
+  };
+}
+
+/** Whether a value can travel as an HTTP header value: printable US-ASCII (0x20 to 0x7E) and tab. */
+export function isHeaderSafe(value: string): boolean {
+  return /^[\t\x20-\x7e]*$/.test(value);
+}
+
+/** Whether every user metadata value and content header in the attributes can travel as a header. */
+export function attributesAreHeaderSafe(attributes: ObjectAttributes): boolean {
+  const values: (string | undefined)[] = [
+    attributes.contentDisposition,
+    attributes.contentEncoding,
+    attributes.contentLanguage,
+    attributes.cacheControl,
+    attributes.expiresHeader,
+  ];
+  for (const [name, value] of Object.entries(attributes.userMetadata ?? {})) values.push(name, value);
+  return values.every((v) => v == null || isHeaderSafe(v));
+}
+
+/** The raw `PUT` headers for the attributes: the content headers and one `x-pepperx-user-<name>` per entry. */
+export function attributesToHeaders(attributes: ObjectAttributes): Record<string, string> {
+  const headers: Record<string, string> = {};
+  if (attributes.contentDisposition) headers['Content-Disposition'] = attributes.contentDisposition;
+  if (attributes.contentEncoding) headers['Content-Encoding'] = attributes.contentEncoding;
+  if (attributes.contentLanguage) headers['Content-Language'] = attributes.contentLanguage;
+  if (attributes.cacheControl) headers['Cache-Control'] = attributes.cacheControl;
+  if (attributes.expiresHeader) headers['Expires'] = attributes.expiresHeader;
+  for (const [name, value] of Object.entries(attributes.userMetadata ?? {})) {
+    headers[USER_METADATA_HEADER_PREFIX + name.toLowerCase()] = value;
+  }
+  return headers;
+}
+
+/** The JSON body fields for the attributes (JSON `POST /object` and the WebSocket `ObjectWrite` body). */
+export function attributesToWire(attributes: ObjectAttributes): Record<string, unknown> {
+  const body: Record<string, unknown> = {};
+  if (attributes.userMetadata && Object.keys(attributes.userMetadata).length > 0) body.UserMetadata = attributes.userMetadata;
+  if (attributes.contentDisposition) body.ContentDisposition = attributes.contentDisposition;
+  if (attributes.contentEncoding) body.ContentEncoding = attributes.contentEncoding;
+  if (attributes.contentLanguage) body.ContentLanguage = attributes.contentLanguage;
+  if (attributes.cacheControl) body.CacheControl = attributes.cacheControl;
+  if (attributes.expiresHeader) body.ExpiresHeader = attributes.expiresHeader;
+  return body;
+}
+
+/** Format a time as an RFC 1123 HTTP date (UTC), for `If-Modified-Since` and `If-Unmodified-Since`. */
+export function toHttpDate(value: Date | string): string {
+  return (value instanceof Date ? value : new Date(value)).toUTCString();
 }
 
 /** Map a container. */
@@ -240,6 +339,11 @@ export function toObjectMetadata(data: Record<string, any>): ObjectMetadata {
     isLatest: data.IsLatest ?? false,
     versionSequence: data.VersionSequence ?? 0,
     noncurrentSinceUtc: toOptionalDate(data.NoncurrentSinceUtc),
+    ...toAttributeFields(data),
+    checksumAlgorithm: optionalString(data.ChecksumAlgorithm),
+    checksumValue: optionalString(data.ChecksumValue),
+    checksumType: optionalString(data.ChecksumType),
+    partCount: typeof data.PartCount === 'number' ? data.PartCount : null,
   };
 }
 

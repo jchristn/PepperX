@@ -245,6 +245,54 @@ export interface ObjectVersionOptions {
   versionId?: string;
 }
 
+/**
+ * Options for a REST object read: the version, and the conditional request headers the node evaluates as S3
+ * `GetObject` does (`docs/REST_API.md`, Conditional reads). WebSocket reads take no conditions.
+ */
+export interface ObjectReadOptions extends ObjectVersionOptions {
+  /** Read only when the object's ETag is one of these (comma-separated; `*` matches any object); otherwise 412. */
+  ifMatch?: string;
+  /** Read only when the object's ETag is none of these (`*` matches any object); otherwise `notModified`. */
+  ifNoneMatch?: string;
+  /** Read only when the object was written after this time (whole seconds); otherwise `notModified`. */
+  ifModifiedSince?: Date | string;
+  /** Read only when the object was not written after this time; otherwise 412. */
+  ifUnmodifiedSince?: Date | string;
+}
+
+/**
+ * The algorithm of an object's stored checksum. Any other string is accepted so a newer server never breaks parsing.
+ */
+export type ChecksumAlgorithm = 'Crc32' | 'Crc32c' | 'Crc64Nvme' | 'Sha1' | 'Sha256' | (string & {});
+
+/**
+ * Whether a stored checksum covers the whole object (`FullObject`) or is a checksum of part checksums (`Composite`,
+ * its value ends `-N`). Any other string is accepted.
+ */
+export type ChecksumType = 'FullObject' | 'Composite' | (string & {});
+
+/**
+ * The per-object fields S3 calls `x-amz-meta-*` and the content headers. Strings only: a structured value refuses
+ * them (`400`). Each write replaces them; every version keeps its own.
+ */
+export interface ObjectAttributes {
+  /** User metadata, name to value (S3 `x-amz-meta-<name>`). Names are stored lowercase. */
+  userMetadata?: Record<string, string>;
+  /** The `Content-Disposition` returned on reads. */
+  contentDisposition?: string;
+  /**
+   * The `Content-Encoding` returned on reads. It labels the bytes; PepperX stores them as sent and does not decode
+   * them. Note that `fetch` decodes `gzip`, `deflate`, and `br` on REST reads (see the README).
+   */
+  contentEncoding?: string;
+  /** The `Content-Language` returned on reads. */
+  contentLanguage?: string;
+  /** The `Cache-Control` returned on reads. */
+  cacheControl?: string;
+  /** The `Expires` header text returned on reads, stored verbatim. Not the object's expiry (`expiresUtc`). */
+  expiresHeader?: string;
+}
+
 /** Options accepted when creating a container. */
 export interface CreateContainerOptions {
   /**
@@ -314,6 +362,26 @@ export interface ObjectMetadata {
   versionSequence: number;
   /** When the version stopped being current, or null. */
   noncurrentSinceUtc: Date | null;
+  /** User metadata, name (lowercase) to value; empty when none. Carried exactly, non-ASCII values too. */
+  userMetadata: Record<string, string>;
+  /** Stored `Content-Disposition`, or null. */
+  contentDisposition: string | null;
+  /** Stored `Content-Encoding`, or null. */
+  contentEncoding: string | null;
+  /** Stored `Content-Language`, or null. */
+  contentLanguage: string | null;
+  /** Stored `Cache-Control`, or null. */
+  cacheControl: string | null;
+  /** Stored `Expires` header text, or null. Not the object's expiry (`expiresUtc`). */
+  expiresHeader: string | null;
+  /** Algorithm of the stored checksum, or null when the object has none (a structured value). */
+  checksumAlgorithm: ChecksumAlgorithm | null;
+  /** The stored checksum, base64; a composite one ends `-N`. */
+  checksumValue: string | null;
+  /** Whether the checksum covers the whole object or its parts. */
+  checksumType: ChecksumType | null;
+  /** Number of parts of an S3 multipart object, or null for anything else. */
+  partCount: number | null;
 }
 
 /** The result of writing (creating or replacing) an object. */
@@ -379,10 +447,30 @@ export interface ObjectReadResult {
   etag?: string | null;
   /** The time of the object's last write, from REST's `Last-Modified` (whole seconds), or null when not reported. */
   lastModifiedUtc?: Date | null;
+  /**
+   * True when a conditional REST read answered `304 Not Modified`: `data` is empty and only `etag`,
+   * `lastModifiedUtc`, and `versionId` are filled. False for every other read.
+   */
+  notModified: boolean;
+  /**
+   * User metadata, name (lowercase) to value; empty when none. Over REST it comes from the `x-pepperx-user-*` headers,
+   * where the server sends a non-ASCII value as `?`; the metadata read and WebSockets carry it exactly.
+   */
+  userMetadata: Record<string, string>;
+  /** Stored `Content-Disposition`, or null. */
+  contentDisposition: string | null;
+  /** Stored `Content-Encoding`, or null. */
+  contentEncoding: string | null;
+  /** Stored `Content-Language`, or null. */
+  contentLanguage: string | null;
+  /** Stored `Cache-Control`, or null. */
+  cacheControl: string | null;
+  /** Stored `Expires` header text, kept as the raw string, or null. Not the object's expiry (`expiresUtc`). */
+  expiresHeader: string | null;
 }
 
 /** Metadata to attach when writing an object. */
-export interface WriteObjectOptions {
+export interface WriteObjectOptions extends ObjectAttributes {
   /** Content type of the payload. */
   contentType?: string;
   /** Labels to attach. */
@@ -402,6 +490,19 @@ export interface WriteObjectOptions {
   expiresUtc?: Date | string;
   /** Never expire the object, overriding the container's default time-to-live. */
   noExpiry?: boolean;
+  /**
+   * REST only. Write only when the key's current value has one of these ETags (comma-separated, quoted or not; `*`
+   * matches any current value): compare and swap. A mismatch throws {@link PreconditionFailedError} (412), a key with
+   * no current value a `NotFound` {@link PepperXError} (404), and a lost race {@link ConditionalWriteConflictError}
+   * (409). Not with `noOverwrite`.
+   */
+  ifMatch?: string;
+  /**
+   * REST only. `*` writes only when the key has no current value (create only; otherwise
+   * {@link PreconditionFailedError}). Any other value is refused locally, since the server accepts only `*`. Not with
+   * `noOverwrite`.
+   */
+  ifNoneMatch?: string;
 }
 
 /** Metadata changes to apply to an existing object; the payload is preserved. */

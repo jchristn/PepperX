@@ -625,9 +625,16 @@ export interface WardenAuditListQuery extends WardenListQuery {
   principalId?: string;
   userId?: string;
   credentialId?: string;
+  sessionId?: string;
   resourceId?: string;
   requestId?: string;
   correlationId?: string;
+  /** The protocol the request arrived on, for example `s3` (Warden also accepts `S3`). */
+  protocol?: WardenProtocol;
+  /** The record's request type, matched exactly: for example `ObjectWrite` (an S3 `PutObject`) or `ContainerCreate`. */
+  requestType?: string;
+  /** The HTTP status code recorded. */
+  statusCode?: number;
   fromUtc?: Date | string;
   toUtc?: Date | string;
 }
@@ -644,6 +651,10 @@ export interface WardenAuditQuery extends WardenEnumerationQuery {
   requestId?: string;
   correlationId?: string;
   protocol?: WardenProtocol;
+  /** The record's request type, matched exactly: for example `ObjectWrite` (an S3 `PutObject`) or `ContainerCreate`. */
+  requestType?: string;
+  /** The HTTP status code recorded. */
+  statusCode?: number;
   fromUtc?: Date | string;
   toUtc?: Date | string;
 }
@@ -735,4 +746,42 @@ export interface WardenSettingsUpdateResult {
   restartRequired: string[];
   warnings: string[];
   persisted: boolean;
+}
+
+/**
+ * The S3 data plane's settings (`dataPlane.s3Protocol` in `GET /v1.0/settings` and `warden.json`). The whole section
+ * applies live.
+ */
+export interface WardenS3ProtocolSettings {
+  /** Regions accepted in the SigV4 credential scope. Default `["us-west-1"]`. */
+  regions: string[];
+  /** Service accepted in the credential scope. Default `s3`. */
+  service: string;
+  /** Allowed clock difference, 1 to 3600 seconds. Default 900. */
+  clockSkewSeconds: number;
+  /** Longest `X-Amz-Expires` of a presigned URL, 1 to 604800 seconds. Default 604800. */
+  maxPresignedExpirySeconds: number;
+  /** Response buffer limit for listings. Default 8 MiB. */
+  listBufferLimitBytes: number;
+  /** Response buffer limit for error bodies. Default 64 KiB. */
+  errorBufferLimitBytes: number;
+  /** Request body limit for `DeleteObjects`. Default 4 MiB. */
+  deleteObjectsBodyLimitBytes: number;
+  /**
+   * Shared base domains for virtual-hosted requests (`{bucket}.{domain}`), normalized by Warden. An entry that is not
+   * a domain name is refused with `400 InvalidSettings`, field `DataPlane.S3Protocol.BaseDomains`.
+   */
+  baseDomains: string[];
+  /** Accept browser-based POST uploads; false refuses them with `403 AccessDenied`. Default true. */
+  postObjectEnabled: boolean;
+}
+
+/** A change to the S3 data plane's settings: only the fields set are sent. */
+export type WardenS3ProtocolSettingsUpdate = Partial<WardenS3ProtocolSettings>;
+
+/** One refused field of a `400 InvalidSettings` answer (`details[]`). */
+export interface WardenFieldError {
+  /** The settings path, for example `DataPlane.S3Protocol.BaseDomains`. */
+  field: string;
+  message: string;
 }

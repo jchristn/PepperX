@@ -51,11 +51,17 @@ import {
   type AnalyticsSlowRequestPage,
   type AnalyticsTopKeysResponse,
 } from './analytics.js';
+import { bytesToBase64 } from './base64.js';
 import { PepperXDataTypeClient } from './datatypes.js';
-import { createPepperXError } from './errors.js';
+import { ConditionalWriteConflictError, PepperXError, createPepperXError } from './errors.js';
 import { keyToBytes, keyToQuery, type ObjectKey } from './keys.js';
 import {
+  attributesAreHeaderSafe,
+  attributesFromHeaders,
+  attributesToHeaders,
+  attributesToWire,
   deleteResultFromHeaders,
+  toHttpDate,
   pageVersions,
   retentionToWire,
   toBackup,
@@ -97,7 +103,9 @@ import type {
   Node,
   ObjectDeleteResult,
   ObjectExpiryResult,
+  ObjectAttributes,
   ObjectMetadata,
+  ObjectReadOptions,
   ObjectReadResult,
   ObjectVersion,
   ObjectVersionOptions,
@@ -149,8 +157,11 @@ export interface PepperXClientOptions {
   auth?: PepperXAuthOptions | PepperXAuthenticator;
 }
 
-/** Write options for a structured value (the content type is always the envelope type). */
-export type WriteValueOptions = Omit<WriteObjectOptions, 'contentType'>;
+/**
+ * Write options for a structured value: the content type is always the envelope type, and a structured value takes no
+ * user metadata or content headers (the server refuses them with `400`).
+ */
+export type WriteValueOptions = Omit<WriteObjectOptions, 'contentType' | keyof ObjectAttributes>;
 
 function encodeTags(tags: Record<string, string>): string {
   return Object.entries(tags)
@@ -178,6 +189,59 @@ function writeHeaders(contentType: string, options: WriteValueOptions): Record<s
   if (options.expiresUtc != null) headers['x-pepperx-expires-utc'] = toWireTime(options.expiresUtc);
   if (options.noExpiry) headers['x-pepperx-no-expiry'] = 'true';
   return headers;
+}
+
+/**
+ * The `If-Match` and `If-None-Match` headers of a write, after the local checks: `ifNoneMatch` must be `*` (the server
+ * answers 501 for an ETag), and neither goes with `noOverwrite` (the server would ignore them).
+ * @throws {TypeError} When a check fails.
+ */
+export function writeConditionHeaders(options: Pick<WriteObjectOptions, 'ifMatch' | 'ifNoneMatch' | 'noOverwrite'>): Record<string, string> {
+  const headers: Record<string, string> = {};
+  if (options.ifNoneMatch != null) {
+    if (options.ifNoneMatch !== '*') {
+      throw new TypeError(`ifNoneMatch on a write accepts only '*' (create only), not '${options.ifNoneMatch}'.`);
+    }
+    headers['If-None-Match'] = '*';
+  }
+  if (options.ifMatch != null) {
+    if (options.ifMatch === '') throw new TypeError('ifMatch must name an ETag, or * for any current value.');
+    headers['If-Match'] = options.ifMatch;
+  }
+  if (options.noOverwrite && Object.keys(headers).length > 0) {
+    throw new TypeError('Set noOverwrite or ifMatch/ifNoneMatch, not both: with noOverwrite the server ignores the conditions.');
+  }
+  return headers;
+}
+
+/** The conditional request headers of a REST read (dates as RFC 1123 HTTP dates, UTC). */
+export function readConditionHeaders(options: ObjectReadOptions): Record<string, string> {
+  const headers: Record<string, string> = {};
+  if (options.ifMatch != null) headers['If-Match'] = options.ifMatch;
+  if (options.ifNoneMatch != null) headers['If-None-Match'] = options.ifNoneMatch;
+  if (options.ifModifiedSince != null) headers['If-Modified-Since'] = toHttpDate(options.ifModifiedSince);
+  if (options.ifUnmodifiedSince != null) headers['If-Unmodified-Since'] = toHttpDate(options.ifUnmodifiedSince);
+  return headers;
+}
+
+/** The JSON `POST /object` body of a string write (everything but the conditions, which travel as headers). */
+export function writeObjectToWire(contentType: string, data: Uint8Array, options: WriteObjectOptions): Record<string, unknown> {
+  const body: Record<string, unknown> = { ContentType: contentType, DataBase64: bytesToBase64(data) };
+  if (options.labels?.length) body.Labels = options.labels;
+  if (options.tags && Object.keys(options.tags).length > 0) body.Tags = options.tags;
+  if (options.metadataObject !== undefined) body.Object = options.metadataObject;
+  if (options.noOverwrite) body.NoOverwrite = true;
+  if (options.ttlSeconds != null) body.TtlSeconds = options.ttlSeconds;
+  if (options.expiresUtc != null) body.ExpiresUtc = toWireTime(options.expiresUtc);
+  if (options.noExpiry) body.NoExpiry = true;
+  return { ...body, ...attributesToWire(options) };
+}
+
+async function payloadBytes(payload: ObjectPayload): Promise<Uint8Array> {
+  if (typeof payload === 'string') return new TextEncoder().encode(payload);
+  if (payload instanceof Uint8Array) return payload;
+  if (payload instanceof ArrayBuffer) return new Uint8Array(payload);
+  return new Uint8Array(await new Response(payload as BodyInit).arrayBuffer());
 }
 
 function versionQuery(versionId?: string | null): string {
@@ -404,6 +468,16 @@ export class PepperXClient extends PepperXDataTypeClient {
    *
    * A `ReadableStream` payload is sent with chunked transfer-encoding, which the server materializes
    * before storing; the other payload types declare a length and stream straight through.
+   *
+   * User metadata and content headers travel as headers on the raw `PUT`. A header value must be US-ASCII, so when any
+   * of them holds anything else the write is sent as JSON `POST /object` instead, with the payload in base64: the
+   * payload (a stream too) is then buffered in memory, and the value survives exactly.
+   *
+   * @throws {PreconditionFailedError} When `ifMatch` or `ifNoneMatch` does not hold (412).
+   * @throws {ConditionalWriteConflictError} When a conditional write lost a race (409); read again and retry.
+   * @throws {PepperXError} `NotFound` (404) for `ifMatch` when the key has no current value (nothing was written);
+   * `Conflict` (409) with `noOverwrite` when the key exists.
+   * @throws {TypeError} For `ifNoneMatch` other than `*`, or a condition together with `noOverwrite`.
    */
   async writeObject(
     container: string,
@@ -411,12 +485,20 @@ export class PepperXClient extends PepperXDataTypeClient {
     payload: ObjectPayload,
     options: WriteObjectOptions = {},
   ): Promise<ObjectWriteResult> {
+    const conditions = writeConditionHeaders(options);
     let path = this.objectPath(container, key);
     if (options.noOverwrite) path += '&nooverwrite=true';
+    const contentType = options.contentType ?? 'application/octet-stream';
 
-    const headers = writeHeaders(options.contentType ?? 'application/octet-stream', options);
-    const response = await this.send('PUT', path, { body: payload as BodyInit, headers });
-    await this.throwIfError(response);
+    let response: Response;
+    if (attributesAreHeaderSafe(options)) {
+      const headers = { ...writeHeaders(contentType, options), ...attributesToHeaders(options), ...conditions };
+      response = await this.send('PUT', path, { body: payload as BodyInit, headers });
+    } else {
+      const json = writeObjectToWire(contentType, await payloadBytes(payload), options);
+      response = await this.send('POST', path, { json, headers: conditions });
+    }
+    await this.throwForWrite(response, conditions);
     return toWriteResult(await response.json());
   }
 
@@ -424,12 +506,46 @@ export class PepperXClient extends PepperXDataTypeClient {
    * Read an object into memory, or resolve null when it does not exist. A structured value reads as
    * its JSON envelope bytes; use {@link readValue} to get it typed. With `versionId`, read that version (a
    * noncurrent one too).
+   *
+   * The conditional options are sent as `If-Match`, `If-None-Match`, `If-Modified-Since`, and `If-Unmodified-Since`.
+   * A `304 Not Modified` resolves a result with `notModified` true, empty `data`, and `etag`, `lastModifiedUtc`, and
+   * `versionId` filled; it never resolves null or throws. A missing key still resolves null whatever the conditions.
+   *
+   * `fetch` decodes a body whose stored `Content-Encoding` is `gzip`, `deflate`, or `br`, so such an object reads back
+   * decoded (and one whose bytes do not match the label fails); the WebSocket client returns the bytes as stored.
    * @throws {NoSuchVersionError} When the key has no version with `versionId`.
    * @throws {MethodNotAllowedError} When `versionId` names a delete marker.
+   * @throws {PreconditionFailedError} When `ifMatch` or `ifUnmodifiedSince` does not hold (412).
    */
-  async readObject(container: string, key: ObjectKey, options: ObjectVersionOptions = {}): Promise<ObjectReadResult | null> {
-    const response = await this.send('GET', this.objectPath(container, key, options.versionId));
+  async readObject(container: string, key: ObjectKey, options: ObjectReadOptions = {}): Promise<ObjectReadResult | null> {
+    const response = await this.send('GET', this.objectPath(container, key, options.versionId), {
+      headers: readConditionHeaders(options),
+    });
     if (await this.isMissing(response, options.versionId)) return null;
+    if (response.status === 304) {
+      await response.arrayBuffer().catch(() => undefined);
+      return {
+        data: new Uint8Array(),
+        contentType: null,
+        extentId: null,
+        sha256: null,
+        hasMetadataObject: false,
+        expiresUtc: null,
+        valueType: (response.headers.get('x-pepperx-value-type') ?? 'String') as ValueType,
+        version: Number(response.headers.get('x-pepperx-version') ?? 0),
+        memberCount: 0,
+        versionId: response.headers.get('x-pepperx-version-id'),
+        etag: response.headers.get('etag'),
+        lastModifiedUtc: toOptionalDate(response.headers.get('last-modified')),
+        notModified: true,
+        userMetadata: {},
+        contentDisposition: null,
+        contentEncoding: null,
+        contentLanguage: null,
+        cacheControl: null,
+        expiresHeader: null,
+      };
+    }
     await this.throwIfError(response);
 
     return {
@@ -445,6 +561,8 @@ export class PepperXClient extends PepperXDataTypeClient {
       versionId: response.headers.get('x-pepperx-version-id'),
       etag: response.headers.get('etag'),
       lastModifiedUtc: toOptionalDate(response.headers.get('last-modified')),
+      notModified: false,
+      ...attributesFromHeaders(response.headers),
     };
   }
 
@@ -691,7 +809,10 @@ export class PepperXClient extends PepperXDataTypeClient {
   /**
    * Create or replace a structured value from an envelope; a value of any type at the key is
    * replaced. An envelope with no members deletes the key, and the result has `deleted` true.
+   * `ifMatch` and `ifNoneMatch` work as on {@link writeObject}; a structured value's ETag is that of its JSON envelope.
    * @throws {InvalidValueEnvelopeError} When the server rejects the envelope.
+   * @throws {PreconditionFailedError} When `ifMatch` or `ifNoneMatch` does not hold (412).
+   * @throws {ConditionalWriteConflictError} When a conditional write lost a race (409).
    */
   async writeValue(
     container: string,
@@ -699,11 +820,13 @@ export class PepperXClient extends PepperXDataTypeClient {
     value: ValueEnvelope | Record<string, unknown>,
     options: WriteValueOptions = {},
   ): Promise<ObjectWriteResult> {
+    const conditions = writeConditionHeaders(options);
     let path = this.objectPath(container, key);
     if (options.noOverwrite) path += '&nooverwrite=true';
     const body = JSON.stringify(isEnvelope(value) ? value.toWire() : value);
-    const response = await this.send('PUT', path, { body, headers: writeHeaders(VALUE_ENVELOPE_CONTENT_TYPE, options) });
-    await this.throwIfError(response);
+    const headers = { ...writeHeaders(VALUE_ENVELOPE_CONTENT_TYPE, options), ...conditions };
+    const response = await this.send('PUT', path, { body, headers });
+    await this.throwForWrite(response, conditions);
     return toWriteResult(await response.json());
   }
 
@@ -1027,5 +1150,18 @@ export class PepperXClient extends PepperXDataTypeClient {
 
   private async throwIfError(response: Response): Promise<void> {
     await throwForResponse(response);
+  }
+
+  /** Throw for a failed write; a 409 on a write that carried a condition is a {@link ConditionalWriteConflictError}. */
+  private async throwForWrite(response: Response, conditions: Record<string, string>): Promise<void> {
+    if (response.ok) return;
+    try {
+      await throwForResponse(response);
+    } catch (error) {
+      if (error instanceof PepperXError && error.statusCode === 409 && Object.keys(conditions).length > 0) {
+        throw new ConditionalWriteConflictError(error.statusCode, error.message, error.body);
+      }
+      throw error;
+    }
   }
 }
