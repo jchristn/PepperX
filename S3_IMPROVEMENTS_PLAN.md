@@ -117,7 +117,7 @@ it. An item that does not touch a surface says so in its Log ("Dashboard: no cha
 | S26 | Client conformance suite and CI | S01, all behavior items | Done except S26.4 (no coverage gate exists; maintainer decision) |
 | S27 | Benchmarks | S02, S10, S13 | Done (round 2 after S31: every hypothesis met, `If-Match` at the limit) |
 | S28 | Documentation, README, and Docker Hub pages | all behavior items | Not started |
-| S29 | Postman | all behavior items | Not started |
+| S29 | Postman | all behavior items | Done |
 | S30 | Release and upgrade notes | all | Not started |
 | S31 | Performance follow-ups from S27 | S27 | Done |
 
@@ -147,7 +147,7 @@ Every gap from the 2026-12-11 evaluation maps to an item, or to [Deferred](#defe
 | ~~No browser form uploads (presigned POST)~~ (closed: `PostObject` on a node and through Warden; node CORS with `S3.CorsOrigins`, S20.3) | S20 (L3) |
 | SigV2 accepted by a node, refused by Warden | S18 (documented, not changed; D7) |
 | `x-amz-expected-bucket-owner` ignored | S15 |
-| Postman S3 folder says signatures are "accepted rather than verified", which is false with `AllowAnonymous=false` | S29 |
+| ~~Postman S3 folder says signatures are "accepted rather than verified", which is false with `AllowAnonymous=false`~~ (closed: the wording was already gone, S01; the folder description now lists what is verified and what is implemented) | S29 |
 | Lifecycle (beyond the version retention subset in [`S3_VERSIONING_PLAN.md`](S3_VERSIONING_PLAN.md)), policies, real ACLs, replication, SSE, object lock, Select, website, per-bucket CORS, SigV4a, native TLS | [Deferred](#deferred-and-out-of-scope) |
 
 ## Decisions
@@ -3690,26 +3690,107 @@ Log:
 
 ### S29. Postman
 
-Status: Not started · Depends on: every behavior item
+Status: Done · Depends on: every behavior item
 
-- [ ] S29.1 `postman/PepperX.postman_collection.json` S3 folder: correct the folder description (signatures are
-      verified when `S3.AllowAnonymous` is `false`; list what is and is not implemented after this plan).
-- [ ] S29.2 New requests with test scripts: user metadata and content headers round trip; `response-content-disposition`;
+- [x] S29.1 `postman/PepperX.postman_collection.json` S3 folder: correct the folder description (signatures are
+      verified when `S3.AllowAnonymous` is `false`; list what is and is not implemented after this plan). (Claude, 2026-12-12)
+- [x] S29.2 New requests with test scripts: user metadata and content headers round trip; `response-content-disposition`;
       conditional `GET` (`304`, `412`); conditional `PUT` (`If-None-Match: *` twice, `If-Match` stale); `Content-MD5`
       wrong (`BadDigest`); `PutObject` with `x-amz-checksum-sha256` and `HeadObject` with checksum mode; `GetObject`
       with `partNumber` after the multipart sequence; `ListBuckets` with `max-buckets`; ACL, ownership, and versioning
       probes; `ListObjectVersions`; idempotent `DeleteObject`; refused headers (SSE-C, `GLACIER`); a POST upload on an
-      anonymous node (form-data).
-- [ ] S29.3 Variables for every new value (`s3BaseDomain`, checksum values, ETags captured from responses) in the
-      collection and `PepperX.postman_environment.json`.
-- [ ] S29.4 `postman/PepperX.Warden.postman_collection.json`: the new settings requests in Settings, and a new
+      anonymous node (form-data). (Claude, 2026-12-12)
+- [x] S29.3 Variables for every new value (`s3BaseDomain`, checksum values, ETags captured from responses) in the
+      collection and `PepperX.postman_environment.json`. (Claude, 2026-12-12)
+- [x] S29.4 `postman/PepperX.Warden.postman_collection.json`: the new settings requests in Settings, and a new
       "S3 through Warden" folder signed with a tenant credential (`awsv4` auth from environment variables) covering
-      the same flows, plus a cross-tenant refusal.
-- [ ] S29.5 `tests/newman.sh` and `.bat` run both collections green against fresh stacks.
+      the same flows, plus a cross-tenant refusal. (Claude, 2026-12-12)
+- [x] S29.5 `tests/newman.sh` and `.bat` run both collections green against fresh stacks. (Claude, 2026-12-12; the
+      `.bat` was edited to match but not run, as no Windows host was available)
 
 Acceptance criteria: every Postman request runs green with Newman against a fresh node stack and a fresh Warden stack.
 
 Log:
+
+- 2026-12-12: Done. Commit `9bd849a8` (collections, environments, `postman/README.md`, `tests/newman.sh` and `.bat`,
+  CHANGELOG `Added`, one line of `README.md`). Postman and its docs only; no product code changed.
+  - **S29.1.** The S3 folder description never said "accepted rather than verified" (S01 found the wording already
+    gone, and `BaselineS29PostmanWording` checks it). It now says that with `S3.AllowAnonymous` false header
+    signatures, presigned URLs, chunk and trailer signatures, and POST policy signatures are verified, and lists what
+    is implemented and what is refused. The collection description keeps the sentence the baseline case looks for.
+  - **S29.2, node collection** (S3 folder 58 to 142 requests, collection 338 to 427). Earlier items had already added
+    conditional `GET` (`304`, `412`), `partNumber` on a single-part object, the multipart checksum sequence, the
+    unsigned POST upload, `ListBuckets` one page, `ListObjectVersions` and the versioning probes, and the idempotent
+    deletes. New: **Buckets** starts with "Read the node's S3 settings" (REST `GET /v1.0/admin/settings`), which
+    captures `S3.AllowAnonymous`, the first `S3.BaseDomains` entry, and a `S3.CorsOrigins` origin, so the run is green
+    on an anonymous and an authenticated node, and the virtual-hosted and preflight requests skip themselves on a node
+    without a base domain or CORS origin (as `T-EXT-54`'s default server has); `ListBuckets` paged over two buckets
+    with the continuation token and a foreign token (`400`); `GetBucketAcl`, `PutBucketAcl` `private` and
+    `public-read` (`400 AccessControlListNotSupported`), ownership controls read, `ObjectWriter` (`400`), delete
+    (`501`), `?cors` (`501`). **Objects**: user metadata and the five content headers round trip; `response-content-
+    disposition` and `-type`; `CopyObject` `REPLACE`; a reserved `pepperx-` name and `MetadataTooLarge`; conditional
+    `PUT` (`If-None-Match: *` twice, `If-Match` stale and current, `If-None-Match` with an ETag `501`) and conditional
+    `DeleteObject` (`412`, `204`, `404`); `Content-MD5` right, wrong (`BadDigest`, nothing stored), malformed
+    (`InvalidDigest`); default CRC64NVME with checksum mode, `x-amz-checksum-sha256` on `PutObject` and `HeadObject`
+    with and without checksum mode, a wrong and a malformed CRC32; SSE-C on `PutObject` and `GetObject`, SSE-KMS
+    (`501`), `GLACIER`, a `public-read` ACL (`400`), nothing stored; `GetObjectAcl`; a foreign expected bucket owner
+    (`403`); presigned `GET`, `GET` with `response-content-disposition`, `PUT`, a tampered and an expired URL (`403`
+    when verified, `200` on an anonymous node), Signature Version 4 computed in the pre-request script; virtual-hosted
+    `PutObject`, `GetObject`, `ListObjectsV2` (`Host` header override); CORS preflight allowed, `PATCH` (`403
+    AccessForbidden`), and a `GetObject` with `Origin` (exposed `x-amz-meta-*`, or no CORS headers when CORS is off);
+    a signed POST policy upload (`201`) and a key outside it (`403`); the existing unsigned POST now expects `403` on
+    an authenticated node. **Multipart**: a two-part upload (5 MiB plus a short last part, with user metadata),
+    `HeadObject` part 1 (`x-amz-mp-parts-count: 2`), part 2's bytes and metadata, part 3 (`416`), `partNumber` with
+    `Range` (`400`). **Cleanup**: a batch delete of the new keys and the paging bucket.
+  - **S29.3.** Collection variables `s3BaseDomain`, `s3CorsOrigin`, `s3AllowAnonymous` (captured), `s3ChecksumSha256`
+    and `s3ContentMd5` (the checksum values), `s3CasEtag`, `s3BucketsToken`, `partsUploadId`, `partsPart1Etag`,
+    `partsPart2Etag` (captured from responses). `PepperX.postman_environment.json` gains the inputs `s3AccessKey`,
+    `s3SecretKey`, `s3Region`; the captured values are deliberately not in the environment, since an environment
+    value hides the collection value a request captures (README says so).
+  - **S29.4, Warden collection** (162 to 249 requests, 22 folders). Settings: read `dataPlane.s3Protocol`, change
+    `baseDomains`, `postObjectEnabled`, `verifyChunkSignatures` live, a base domain that is not a domain name (`400`
+    naming `DataPlane.S3Protocol.BaseDomains`), restore. New folder "S3 through Warden" (83 requests, awsv4 auth from
+    `s3AccessKey`/`s3SecretKey`, a SignedRequest credential owned by a new `TenantAdmin` user with a `TenantAdmin`
+    grant): Setup adds `s3TestBaseDomain` and `s3TestOrigin` to the live settings; Buckets (unsigned `403`,
+    `CreateBucket`, `BucketAlreadyOwnedByYou`, `ListBuckets` paged with the tenant as owner and `BucketRegion`, ACL
+    with the tenant GUID, `public-read` `400`, ownership, versioning probe, `?cors` `501`); Objects (metadata and
+    content headers, `response-content-disposition`, `304`, `412`, conditional `PUT`s, wrong `Content-MD5`,
+    `x-amz-checksum-sha256` with checksum mode, SSE-C `501`, `GLACIER` `400`, `ListObjectVersions` `null`, idempotent
+    `DeleteObject`); Multipart (two parts with CRC32 part checksums, the composite `...-2`, part 1 with checksum mode
+    `COMPOSITE`, part 2, part 3 `416`); presigned `GET`, `GET` with an override, `PUT`, tampered and expired (`403`), a
+    signed POST (`201`, frontend bucket name), outside the policy (`403`), `postObjectEnabled` off (`403`) and back on;
+    virtual-hosted `PutObject`, `GetObject`, `ListObjectsV2` (frontend name), CORS preflight, `PATCH` `403`,
+    `GetObject` with `Origin`; a Viewer credential reads (`200`) and is refused a write (`403`); a second tenant whose
+    credential gets `404 NoSuchBucket` for the bucket, creates its own of the same name, lists only that one, and an
+    `x-tenant-guid` naming it (`400 InvalidRequest`), then is nuked; Audit (`protocol=S3&requestType=ObjectWrite&
+    statusCode=403` finds the Viewer's `authorizationDenied`, every record matching; `statusCode=501` finds the
+    refused SSE-C and `?cors`; `POST .../audit/enumerate` with the same filters; unknown protocol and non-numeric
+    status `400`; request history by `protocol=S3`); Cleanup restores the settings and removes the buckets,
+    credential, and user, so "Nuke tenant" still counts one container. `PepperX.Warden.postman_environment.json`
+    gains `s3Url`, `s3Region`, `s3TestBaseDomain`, `s3TestOrigin`.
+  - **S29.5.** `tests/newman.sh` and `.bat` keep their node usage and take `--warden URL` (with
+    `--warden-rest-endpoint`, `--warden-s3-endpoint`, `--warden-password`, `--warden-api-key`) to run the Warden
+    collection with its environment, alone or after the node run; data ports default to the management port less
+    1000 and 999. The `.bat` was edited to match and not run (no Windows host).
+  - **Results** (fresh stacks on private ports 18930 to 18975, private PostgreSQL 17 on 15929; Newman 6.2.3):
+    - Memory node with `S3.BaseDomains` `s3.localhost` and `S3.CorsOrigins` `https://app.example.com`: 416 requests,
+      1,063 assertions, 0 failed (Durable-only requests skipped as before).
+    - Durable node with base domain and `*` CORS, Memory mode folder against the Memory node: 428 requests, 1,088
+      assertions, 0 failed.
+    - Memory node with `S3.AllowAnonymous` false (presigned URLs, signed POST, and the tampered and expired URLs
+      verified): 416 requests, 1,063 assertions, 0 failed.
+    - Durable node with no base domain and no CORS (the virtual-hosted and preflight requests skipped): 422 requests,
+      1,071 assertions, 0 failed.
+    - Warden (SQLite) in front of a Memory node with `S3.TrustedProxies` 127.0.0.1, through `tests/newman.sh --warden`:
+      249 requests, 402 assertions, 0 failed, twice in a row on the same Warden; its settings were back to their
+      starting values afterwards.
+    - `T-EXT-54` (the Newman run of the node collection) in `ExternalClient` and `ExternalClientMemory`: 2 of 2;
+      `S3Protocol.BaselineS29PostmanWording`: 1 of 1.
+  - **Found, not changed (outside S29).** `T-EXT-54` runs only the node collection; there is no automated case for
+    the Warden collection, which needs a running Warden. A Warden case (or a CI step running
+    `tests/newman.sh --warden` against the S26 Warden stack) would keep the "S3 through Warden" folder green; for the
+    maintainer. Newman's awsv4 auth signs a custom `Host` header, so the virtual-hosted requests run through Warden
+    without manual signing.
 
 ### S30. Release and upgrade notes
 
