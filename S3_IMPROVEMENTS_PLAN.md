@@ -114,7 +114,7 @@ it. An item that does not touch a surface says so in its Log ("Dashboard: no cha
 | S23 | Node dashboard | S07, S08, S10, S14, S17 | Not started |
 | S24 | SDKs | S07, S13, S22 | Not started |
 | S25 | Analytics, telemetry, and Grafana | S12, S13, S10, S16 | Not started |
-| S26 | Client conformance suite and CI | S01, all behavior items | Not started |
+| S26 | Client conformance suite and CI | S01, all behavior items | Done except S26.4 (no coverage gate exists; maintainer decision) |
 | S27 | Benchmarks | S02, S10, S13 | Not started |
 | S28 | Documentation, README, and Docker Hub pages | all behavior items | Not started |
 | S29 | Postman | all behavior items | Not started |
@@ -2949,19 +2949,101 @@ Log:
 
 ### S26. Client conformance suite and CI
 
-Status: Not started · Depends on: S01 and every behavior item
+Status: Done except S26.4 · Depends on: S01 and every behavior item
 
-- [ ] S26.1 Every skipped S01 case is enabled by its item; none remain skipped at the end of the plan.
-- [ ] S26.2 `tests/AwsCliTest`, `MinioClientTest`, `RcloneClientTest`, `S3cmdClientTest`, the boto3 and JS v3 scripts:
+- [x] S26.1 Every skipped S01 case is enabled by its item; none remain skipped at the end of the plan. (Claude,
+      2026-12-12; audited, see the Log)
+- [x] S26.2 `tests/AwsCliTest`, `MinioClientTest`, `RcloneClientTest`, `S3cmdClientTest`, the boto3 and JS v3 scripts:
       each covers metadata round trip, conditional `GET`, conditional `PUT`, checksum upload and validated download,
-      idempotent delete, `ListBuckets` paging, and a 3 GiB download; each in node mode and Warden mode.
-- [ ] S26.3 `.github/workflows/tests.yaml`: run the client matrix against the Durable stack, the Memory stack, and the
-      Warden stack.
-- [ ] S26.4 Coverage: the new code in `PepperX.Core.S3` and `Api/S3` meets the repository's coverage gate.
+      idempotent delete, `ListBuckets` paging, and a 3 GiB download; each in node mode and Warden mode. (Claude,
+      2026-12-12; where the client can express the request, see the Log for the four "n/a" cells)
+- [x] S26.3 `.github/workflows/tests.yaml`: run the client matrix against the Durable stack, the Memory stack, and the
+      Warden stack. (Claude, 2026-12-12; `s3-reference-gate`, then `s3-clients` per stack)
+- [ ] S26.4 Coverage: the new code in `PepperX.Core.S3` and `Api/S3` meets the repository's coverage gate. (Open: the
+      repository has no coverage gate to meet; see the Log. Maintainer decision.)
 
 Acceptance criteria: CI is green with no skipped S3 conformance case, on all three stacks.
 
 Log:
+
+- 2026-12-12: S26.1 to S26.3 done on `feature/s3` (worktree branch); S26.4 open for a maintainer decision.
+  - **Entry point.** `tests/S3ConformanceMatrix.sh` (`.bat`) runs `tests/s3-conformance/s3_conformance_matrix.py`.
+    It starts each stack from the Release build on free `127.0.0.1` ports with generated keys:
+    - `memory`;
+    - `durable`, on `PEPPERX_TEST_DB_*`;
+    - `warden`: Warden on SQLite in front of a Durable node, two tenants provisioned through the management API.
+    Then, per stack:
+    1. the reference-probe gate (`s3_reference_probe.py` offline, node stacks);
+    2. the fixtures (`s3_fixtures.py`: a 3 GiB object written by boto3 multipart from a generated stream, and 1,005
+       buckets);
+    3. every client row: `aws-cli`, `mc`, `rclone`, `s3cmd`, and the boto3 and JavaScript `s3_conformance`,
+       `s3_multipart_checksums`, `s3_post_upload`, and `s3_trailers` scripts;
+    4. one table (and `--results` JSON, `$GITHUB_STEP_SUMMARY`).
+    A SKIP fails the run unless `--allow-skip` is given. It stops only the processes it started, by handle. It clears
+    every `AWS_*` variable for the clients and the probe, and never passes `--aws`. `node` and `external-warden` stacks
+    point it at running servers.
+  - **S26.1 (audited).** No S3 case in `S3Protocol`, `S3ProtocolMemory`, `WardenS3`, `WardenS3EndToEnd`, or the S3
+    `ExternalClient` cases carries a fixed skip. `BaselineS02LargeGetObject`, the one S01 skip, runs (S02.6; 768 MiB
+    on Memory). The three Memory skips left are mode-specific S02 and S13 cases, not S01 cases:
+    - `S02GetObject6GiB`;
+    - `S02LegacyObjectEtag`;
+    - the S13.5 three-node cluster case.
+    The tool-dependent skips (`ExternalToolResolver`) do not fire in CI, where every tool is present.
+  - **S26.2.** The four shell scripts (`.sh` and `.bat`) and the boto3 and JS conformance scripts take
+    `--large-object/--large-size/--large-sha256` and `--bucket-fixture/--bucket-fixture-count`. Each checks its
+    features (table in `docs/S3_API.md`, Client conformance). `MinioClientTest` gains the Warden mode
+    (`--other-access-key`). `s3_conformance.py` and `s3_post_upload.py` take `--warden`: Signature Version 2 is
+    expected to be refused (D7).
+    The "n/a" cells:
+    - s3cmd has no conditional `GET` option;
+    - mc sends a `HEAD` before every `rm`, so it never sends `DeleteObject` for a missing key;
+    - mc, rclone, and s3cmd do not page `ListBuckets`; they rely on one answer holding all 1,005 buckets, which is
+      checked;
+    - mc's checksum upload is recorded as refused (below).
+    `s3_multipart_checksums.mjs` had a stale expectation: a `FULL_OBJECT` upload's parts carry no checksum (MPC-6).
+    Fixed. It now passes for CRC64NVME.
+    The `.bat` scripts mirror the `.sh` changes but were not run (no Windows host here).
+  - **S26.3.** `tests.yaml` gains two jobs:
+    - `s3-reference-gate`: build, then `--stacks memory --probe-only`;
+    - `s3-clients`: needs the gate; a matrix over `durable`, `memory`, and `warden`, with a `postgres:17` service on
+      5433, the pinned client images pulled, the matrix run, and the results uploaded.
+    No secrets and no AWS. actionlint is clean.
+  - **S26.4 (open).** The repository has no coverage gate. Nothing in CI measures line coverage: `coverlet.collector`
+    is referenced by `Test.Xunit` but never collected, and `WardenCoverage` checks route coverage, not lines. There is
+    no threshold to meet. A maintainer should choose either to adopt a gate (tool, threshold, scope) or to drop the
+    item.
+  - **Finding: `mc cp --checksum` (to confirm under S01.4).** minio-go sends `STREAMING-UNSIGNED-PAYLOAD-TRAILER` with
+    trailer lines ending in a bare LF (`x-amz-checksum-crc32:...\n\r\n\r\n`).
+    - `AwsChunkedStream.ReadLineAsync` and `ReadLineOrEndAsync` require CRLF, so the node answers
+      `400 InvalidArgument`.
+    - Proposed fix (node code, outside S26's scope): accept a bare LF on trailer lines.
+    - `MinioClientTest` asserts today's refusal as a GAP step, so the fix will flip it.
+  - **Finding: mc through Warden.** mc has no region setting and signs `ListBuckets`, `GetBucketLocation`, and
+    `CreateBucket` for `us-east-1`. Warden checks the scope region against `dataPlane.s3Protocol.regions` (default
+    `us-west-1`), so every mc request failed with `400 InvalidArgument` until the matrix's Warden listed both regions.
+    Documented in `docs/S3_API.md`.
+  - **Finding: TrustedProxies.** POST uploads through Warden need the node to list Warden in `S3.TrustedProxies`
+    (already documented in `WARDEN.md`). Without it, the node re-evaluates the policy against the backend bucket name.
+    The matrix sets it.
+  - **Finding: 3 GiB `PutObject` on Memory (to confirm).** On a Memory node, one 3 GiB `PutObject` answered
+    `500 InternalError` and logged nothing. The matrix writes the fixture with multipart instead, which needs
+    `MaxMemoryBytes` of at least twice the object (the parts and the assembled object coexist during Complete, and a
+    smaller limit answers `503 SlowDown`). `s3_fixtures.py large --single-put` reproduces the failure.
+  - **Results (macOS, Release, PostgreSQL 17 on 55426).** The matrix with a 3 GiB object and 1,005 buckets:
+    | Stack | Rows | Checks |
+    |---|---|---|
+    | durable | 13/13 rows, probe gate 82/82 | aws-cli 182, mc 56, rclone 38, s3cmd 35, boto3 27, boto3-multipart-checksums 35, boto3-post 6, boto3-trailers 2, js 25, js-multipart-checksums 47, js-post 5, js-trailers 3 |
+    | warden (durable node) | 12/12 rows | aws-cli 185, mc 59, rclone 41, s3cmd 38, the rest as durable |
+    | memory | 13/13 rows, gate 82/82 | as durable, 516 s |
+    The durable and warden rows come from a full run of every stack. The memory rows come from a rerun after the
+    multipart fix; that full run had failed only the memory fixture. 0 failed, 0 skipped.
+    Touchstone, all 0 failed and 0 skipped except the three Memory skips above:
+    - `S3Protocol` 148/148;
+    - `S3ProtocolMemory` 145/148 (3 skipped);
+    - `WardenS3` 6/6;
+    - `WardenS3EndToEnd` 22/22;
+    - `ExternalClient` and `ExternalClientMemory` T-EXT-62 to 67, 87, 88, 117, 118, 120, and 121: 24/24.
+    Build: 0 warnings apart from NU1903.
 
 ### S27. Benchmarks
 

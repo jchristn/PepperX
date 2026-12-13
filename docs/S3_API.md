@@ -438,7 +438,10 @@ Warden. A streaming body:
   non-negative integer with `400 InvalidArgument`;
 - may end with a trailer (`name:value` lines after the zero-length chunk, named by `x-amz-trailer`). PepperX reads it
   and verifies the checksum it carries ([Flexible checksums](#flexible-checksums)); a trailer line that is not a
-  `name:value` field, a repeated field, or more than 16 fields is `400 InvalidArgument`;
+  `name:value` field, a repeated field, or more than 16 fields is `400 InvalidArgument`. Each trailer line must end
+  with CRLF. The MinIO client's `mc cp --checksum` (minio-go 7.4) ends them with a bare LF, so a node and Warden
+  refuse that upload with `400 InvalidArgument`; `mc cp` without `--checksum` is unaffected. The AWS SDKs and the
+  AWS CLI send CRLF;
 - is stored decoded: `aws-chunked` is a transfer framing, not a property of the object, and Amazon S3 removes it from
   the stored `Content-Encoding`. PepperX removes it too: `Content-Encoding: aws-chunked, gzip` is stored as `gzip`,
   and `aws-chunked` alone stores no `Content-Encoding` (see
@@ -1693,6 +1696,55 @@ aws --endpoint-url http://127.0.0.1:8001 s3 cp s3://example/hello.txt -
 
 S3 has no sign-in of its own: the bootstrap administrator (`admin@pepperx`, password `password` until you change
 it) signs in on the management API and creates the credential there.
+
+---
+
+## Client conformance
+
+`tests/S3ConformanceMatrix.sh` (`.bat` on Windows) runs every real S3 client PepperX is tested with against a node
+and through Warden, and prints one table. With no arguments it builds the node and Warden (Release), then for each
+stack (a Memory node, a Durable node when PostgreSQL answers on `PEPPERX_TEST_DB_*`, and a Warden with two
+provisioned tenants in front of a node):
+
+1. on a node, the reference-probe gate: `tests/s3-reference/s3_reference_probe.py` sends the recorded Amazon S3
+   probes to the node and compares the answers with `aws-observed.json`, allowing only what
+   `accepted-differences.json` lists. It does not contact AWS;
+2. builds two shared fixtures: a 3 GiB object and 1,005 buckets under one prefix;
+3. runs the AWS CLI (`AwsCliTest`), the MinIO client (`MinioClientTest`), rclone (`RcloneClientTest`), s3cmd
+   (`S3cmdClientTest`), boto3, and the AWS SDK for JavaScript v3 (`tests/boto3`, `tests/aws-sdk-js`: the
+   conformance, multipart checksum, POST upload, and upload mode scripts);
+4. removes the fixtures and stops what it started.
+
+```bash
+tests/S3ConformanceMatrix.sh                                   # every stack, every client
+tests/S3ConformanceMatrix.sh --stacks memory --large-gib 0     # quick: no 3 GiB object
+tests/S3ConformanceMatrix.sh --stacks node --node-endpoint http://127.0.0.1:8001
+tests/S3ConformanceMatrix.sh --help
+```
+
+Each node it starts verifies signatures (`S3.AllowAnonymous` false) on free ports on `127.0.0.1`. mc, rclone, and
+s3cmd come from the PATH or their images pinned in `tests/clients.env`; boto3 and the JavaScript SDK are installed
+at their pinned versions into `~/.cache/pepperx-clients` (`PEPPERX_CLIENT_CACHE`). A client whose tool is missing
+fails the run unless `--allow-skip` is given. The CI workflow runs the gate, then the matrix on the Durable, Memory,
+and Warden stacks, with generated keys only and no AWS access.
+
+What each client covers (the conformance script of each; "n/a" where the client cannot express the request):
+
+| Feature | AWS CLI | mc | rclone | s3cmd | boto3 | JS v3 |
+|---|---|---|---|---|---|---|
+| User metadata round trip | `--metadata`, `head-object` | `--attr`, `stat` | `--metadata-set`, `lsjson --metadata` | `--add-header`, `info` | yes | yes |
+| Conditional `GET` | `--if-match`, `--if-none-match` | `-H` | `--header-download` | n/a: no option for it | yes | yes |
+| Conditional `PUT` | `--if-match`, `--if-none-match` | `-H` | `--header-upload` | `--add-header` | yes | yes |
+| Checksum upload, validated download | every algorithm, `--checksum-mode` | the stored CRC64NVME from `stat` (`cp --checksum` is refused, see [Upload modes](#upload-modes)) | `Content-MD5`, `md5sum`, `check --download` | signed SHA-256, a wrong `Content-MD5` refused, MD5 checked on `get` | SHA256 and the default CRC, validated | the default CRC32, validated |
+| `DeleteObject` of a missing key, twice | yes | n/a: mc looks the key up first and never sends it | `delete --no-traverse --s3-no-head-object` | `del` | yes | yes |
+| `ListBuckets` past 1,000 buckets | in one call and paged (`--page-size`) | `ls` | `lsd` | `ls` | in one call and paged | in one call and paged |
+| 3 GiB `GetObject` in one request | `s3api get-object` | `cat` | `cat` | `get -` | `get_object` | `GetObject` |
+
+Through Warden, boto3's default Signature Version 2 presigned URLs and POST forms are refused (Warden accepts only
+Signature Version 4), and the boto3 scripts check that refusal instead. The MinIO client has no region setting: it
+signs `ListBuckets`, `GetBucketLocation`, and `CreateBucket` for `us-east-1`, so a Warden that mc talks to must list
+`us-east-1` in `dataPlane.s3Protocol.regions` (the matrix's Warden accepts `us-west-1` and `us-east-1`). A node
+needs no setting for it.
 
 ---
 
