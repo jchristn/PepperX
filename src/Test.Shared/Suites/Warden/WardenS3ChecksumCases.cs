@@ -148,7 +148,7 @@ namespace Test.Shared.Suites.Warden
                     preflight.Headers.TryAddWithoutValidation("Access-Control-Request-Method", "PUT");
                     using (HttpResponseMessage reply = await h.Http.SendAsync(preflight, ct).ConfigureAwait(false))
                     {
-                        Check.Equal(204, (int)reply.StatusCode, "preflight");
+                        Check.Equal(200, (int)reply.StatusCode, "preflight");
                         string allowed = reply.Headers.TryGetValues("Access-Control-Allow-Headers", out IEnumerable<string>? values) ? String.Join(",", values) : String.Empty;
                         foreach (string name in new string[] { "x-amz-checksum-crc32", "x-amz-checksum-crc64nvme", "x-amz-sdk-checksum-algorithm", "x-amz-trailer", "x-amz-checksum-mode" })
                         {

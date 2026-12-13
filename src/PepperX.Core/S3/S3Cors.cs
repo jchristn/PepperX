@@ -4,6 +4,7 @@ namespace PepperX.Core.S3
     using System.Collections.Generic;
     using System.Collections.Specialized;
     using System.Globalization;
+    using System.Security;
 
     /// <summary>
     /// CORS for S3 listeners, shared by the node (<c>S3.CorsOrigins</c>, S20.3) and Warden (its S3 data plane and, for the
@@ -179,9 +180,12 @@ namespace PepperX.Core.S3
         /// <param name="origin">The request's <c>Origin</c> header.</param>
         /// <param name="requestMethod">The request's <c>Access-Control-Request-Method</c>.</param>
         /// <param name="requestedHeaders">The request's <c>Access-Control-Request-Headers</c>, or null.</param>
+        /// <param name="exposedHeaders">The <c>Access-Control-Expose-Headers</c> value, or null for <see cref="ExposedHeaders"/>
+        /// (Warden adds its own, such as <c>Retry-After</c>, S21.1).</param>
         /// <returns>The headers, or null.</returns>
-        public static NameValueCollection? EvaluatePreflight(IReadOnlyCollection<string>? allowed, string? origin, string? requestMethod, string? requestedHeaders)
+        public static NameValueCollection? EvaluatePreflight(IReadOnlyCollection<string>? allowed, string? origin, string? requestMethod, string? requestedHeaders, string? exposedHeaders = null)
         {
+            exposedHeaders ??= ExposedHeaders;
             if (AllowOrigin(allowed, origin) == null) return null;
             if (String.IsNullOrEmpty(requestMethod) || !_Methods.Contains(requestMethod.Trim())) return null;
             if (!String.IsNullOrWhiteSpace(requestedHeaders))
@@ -194,10 +198,25 @@ namespace PepperX.Core.S3
                 }
             }
 
-            NameValueCollection? headers = PreflightHeaders(allowed, origin, requestedHeaders, AllowedMethods, DefaultAllowedHeaders, ExposedHeaders);
+            NameValueCollection? headers = PreflightHeaders(allowed, origin, requestedHeaders, AllowedMethods, DefaultAllowedHeaders, exposedHeaders);
             if (headers == null) return null;
             headers.Set("Vary", MergeTokens(headers.Get("Vary"), "Origin, Access-Control-Request-Headers, Access-Control-Request-Method"));
             return headers;
+        }
+
+        /// <summary>
+        /// The body of a refused preflight, as Amazon S3 writes it: <c>AccessForbidden</c>, <see cref="ForbiddenMessage"/>,
+        /// the requested method, and the request ID.
+        /// </summary>
+        /// <param name="requestMethod">The request's <c>Access-Control-Request-Method</c>, or null.</param>
+        /// <param name="requestId">The request ID, or null.</param>
+        /// <returns>The XML document. Never null.</returns>
+        public static string ForbiddenXml(string? requestMethod, string? requestId)
+        {
+            return "<?xml version=\"1.0\" encoding=\"UTF-8\"?>"
+                + "<Error><Code>" + ForbiddenCode + "</Code><Message>" + SecurityElement.Escape(ForbiddenMessage) + "</Message>"
+                + "<Method>" + (SecurityElement.Escape(requestMethod?.Trim() ?? String.Empty) ?? String.Empty) + "</Method>"
+                + "<RequestId>" + (SecurityElement.Escape(requestId ?? String.Empty) ?? String.Empty) + "</RequestId></Error>";
         }
 
         /// <summary>

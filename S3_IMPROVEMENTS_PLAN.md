@@ -109,7 +109,7 @@ it. An item that does not touch a surface says so in its Log ("Dashboard: no cha
 | S18 | Presigned URLs on a node | S00 | Done |
 | S19 | Chunk and trailer signature verification | S00, S05 | Blocked (S19.3, the Warden half: Q5 open and Switchboard SB-12 unpublished; the node half is done) |
 | S20 | Browser-based POST uploads (presigned POST) | L3, S08, S18 | Done |
-| S21 | Warden data plane parity | each S item it covers | Not started |
+| S21 | Warden data plane parity | each S item it covers | Done (`VerifyChunkSignatures` stays with S19.3) |
 | S22 | Warden dashboard and management API | S21 | Not started |
 | S23 | Node dashboard | S07, S08, S10, S14, S17 | Not started |
 | S24 | SDKs | S07, S13, S22 | Not started |
@@ -2755,30 +2755,108 @@ Log:
 
 ### S21. Warden data plane parity
 
-Status: Not started · Depends on: each S item it covers
+Status: Done (the `VerifyChunkSignatures` setting stays with S19.3) · Depends on: each S item it covers
 
 Each behavior item carries its own Warden task. This item holds what cuts across them.
 
-- [ ] S21.1 CORS preflight: replace the fixed `_PreflightHeaders` list in `S3DecisionHandler.cs` with an echo of
+- [x] S21.1 CORS preflight: replace the fixed `_PreflightHeaders` list in `S3DecisionHandler.cs` with an echo of
       `Access-Control-Request-Headers`, validated as header tokens, so `If-Match`, `If-None-Match`, `Content-MD5`,
       `Content-Disposition`, `Cache-Control`, `x-amz-meta-*`, `x-amz-checksum-*`, `x-amz-sdk-checksum-algorithm`,
-      `x-amz-trailer`, and `x-amz-decoded-content-length` are allowed.
-- [ ] S21.2 CORS exposed headers: add `x-amz-checksum-crc32`, `-crc32c`, `-crc64nvme`, `-sha1`, `-sha256`,
+      `x-amz-trailer`, and `x-amz-decoded-content-length` are allowed. (Claude, 2026-12-12)
+- [x] S21.2 CORS exposed headers: add `x-amz-checksum-crc32`, `-crc32c`, `-crc64nvme`, `-sha1`, `-sha256`,
       `x-amz-checksum-type`, `x-amz-mp-parts-count`, `Content-Disposition`, `Content-Encoding`, `Content-Language`,
       `Cache-Control`, `Expires`, `Last-Modified`, and on each forwarded response the response's own `x-amz-meta-*`
-      names.
-- [ ] S21.3 Scope map, response rewriting, and audit operation names for every operation added in S14, S16, S20.
-- [ ] S21.4 Settings: `DataPlane.S3Protocol.BaseDomains`, `VerifyChunkSignatures`, `PostObjectEnabled`, with validation,
-      environment overrides, and the management API settings routes (S22).
-- [ ] S21.5 The tenant breach suite (`WARDEN_PLAN.md` W21.3) gains rows for virtual-hosted requests naming another
+      names. (Claude, 2026-12-12; already done by S08, S10, S11, S14, and S20.3, now tested as one list)
+- [x] S21.3 Scope map, response rewriting, and audit operation names for every operation added in S14, S16, S20.
+      (Claude, 2026-12-12; already done by S14.4, S16.7, S20.4, and S20.5, audited, see the Log)
+- [x] S21.4 Settings: `DataPlane.S3Protocol.BaseDomains`, ~~`VerifyChunkSignatures`~~, `PostObjectEnabled`, with
+      validation, environment overrides, and the management API settings routes (S22). `VerifyChunkSignatures` is
+      S19.3's (it switches a check that does not exist until Switchboard SB-12 ships). (Claude, 2026-12-12)
+- [x] S21.5 The tenant breach suite (`WARDEN_PLAN.md` W21.3) gains rows for virtual-hosted requests naming another
       tenant's bucket, `ListBuckets` tokens from another tenant, a POST policy for another tenant's bucket, and
-      `ListObjectVersions` across tenants.
-- [ ] S21.6 Through-Warden versions of every S01 case pass.
+      `ListObjectVersions` across tenants. (Claude, 2026-12-12)
+- [x] S21.6 Through-Warden versions of every S01 case pass. (Claude, 2026-12-12; S19's chunk-signature case waits on
+      S19.3)
 
 Acceptance criteria: every S3 behavior added by this plan works through Warden with tenant isolation intact, and the
 breach suite stays green.
 
 Log:
+
+- 2026-12-12: Done on `feature/s3` (worktree branch). Audit first: S21.2 and S21.3 were already done by the behavior
+  items; S21.1, S21.4, and S21.5 needed work; S21.6 needed one case and a through-Warden script run.
+  - **S21.1 (done here).** Warden's S3 preflight was S20.3's `CorsPolicy.PreflightHeaders`: any requested headers
+    echoed unchecked, `OPTIONS` allowed, `204`. It now calls `S3Cors.EvaluatePreflight`, the rule a node's
+    `S3.CorsOrigins` uses (D4), with a new optional `exposedHeaders` argument so Warden keeps exposing `Retry-After`:
+    `200` (Amazon S3's status; the node already answered `200`) with the requested headers echoed when the origin is
+    listed, the method is `GET`/`PUT`/`POST`/`DELETE`/`HEAD`, and every requested name is an HTTP token S3 takes
+    (`Authorization`, `Range`, `Cache-Control`, `Expires`, `Accept`, `Accept-Language`, `X-Requested-With`, `Content-*`,
+    `x-amz-*`, `If-*`, `amz-sdk-*`); otherwise `403 AccessForbidden` with Amazon S3's message, `<Method>`, and no CORS
+    headers. `S3Cors.ForbiddenXml` (new) writes that body for both; the node's inline copy now calls it. The
+    `_PreflightHeaders` and `_PreflightMethods` constants are gone. The REST, MCP, and management preflights keep
+    `204`; they are not S3.
+  - **S21.2 (already done).** `S3Cors.ExposedHeaders` (S20.3), merged with `CorsPolicy.ExposedHeaders`, already
+    carried every listed header, and `S3Cors.ExposedWithUserMetadata` adds each forwarded response's `x-amz-meta-*`
+    names (S08). Now asserted as one list in `WardenS3EndToEnd.DataPlaneParity`.
+  - **S21.3 (already done).** Every operation name `S3Operations.Match` returns has a row in
+    `OperationScopeMap.BuildS3` (checked by diffing the two). S14 adds no operation (`partNumber` is `GetObject` and
+    `HeadObject`, `Object:Read`, S14.4); S16's six ACL and ownership operations have their own request types
+    (`ContainerAclRead`, `ContainerAclUpdate`, `ContainerOwnershipRead`, `ContainerOwnershipUpdate`, `ObjectAclRead`,
+    `ObjectAclUpdate`; S16.7) and owner rewriting in their bodies (Q6); `PostObject` maps to `ObjectWrite`
+    (`Object:Update`), so an audit record's request type is the logical operation shared with REST and MCP, and the
+    S3 name is in the request history tag `s3.operation` (S20.4, S20.5). Its `PostResponse` and `Location` are
+    rewritten (S20.4). No change.
+  - **S21.4 (done here).** `BaseDomains` already had validation (`S3VirtualHost.Validate`) and
+    `PEPPERX_WARDEN_S3_BASE_DOMAINS` (S17). New: `DataPlane.S3Protocol.PostObjectEnabled` (default `true`;
+    `PEPPERX_WARDEN_S3_POST_OBJECT_ENABLED`, `true`/`false`/`1`/`0`); `false` refuses a form upload with
+    `403 AccessDenied` "Browser-based POST uploads are turned off on this endpoint.", audited, after authentication and
+    before the bucket is resolved. **Finding:** `PUT /v1.0/settings` reported `dataPlane.s3Protocol` changes in
+    `appliedLive` (they are not listener settings), but `S3DecisionHandler` held the startup `S3Options` instance and
+    the running settings were never updated, so nothing changed until a restart. The handler now reads its options
+    through a `Func<S3Options>` (`() => _Settings.DataPlane.S3Protocol`; the `S3Options` constructor stays for
+    tests), and `SettingsRoutes` copies `DataPlane.S3Protocol` into the running settings once the data plane accepted
+    the change. Readable and writable through the existing routes (camelCase `dataPlane.s3Protocol.*`); an invalid
+    base domain is `400 InvalidSettings` naming the field. S22.1 still owns the OpenAPI schema and the dashboard.
+  - **S21.5 (done here).** `WardenBreach.S3` gains, for tenant B's bucket by frontend and backend name: virtual-hosted
+    `GetObject`, `PutObject`, `ListObjectsV2`, `ListObjectVersions`, and `DeleteBucket` on a shared base domain and on
+    tenant B's own `S3BaseDomain` (AWSSDK.S3 virtual-hosted through the loopback resolver); `ListBuckets` with tenant
+    B's real continuation token and with one forged for B; and POST uploads whose policy names B's bucket, posted to
+    B's frontend name, to B's backend name, and to A's own bucket. `ListObjectVersions` path-style across tenants was
+    already there (V13). Every attempt must fail, leak nothing, and leave an audit failure. **Finding:** a refused
+    `ListBuckets` token was not audited, so the token rows failed; Warden now audits it (`400`, "not issued to the
+    caller's tenant"). The answer is unchanged.
+  - **S21.6.** The S01 baseline cases (`S3BaselineCases`) each have a through-Warden counterpart: S02
+    `WardenS3EndToEnd.LargeGetObject`; S03 `DeleteObjectIdempotent`; S04 `ListBucketsPaging`; S05 `UploadModes`,
+    `UploadModesSdks`; S08 `ObjectHeaders`; S09 `ContentMd5`; S10 `Checksums`; S11 `MultipartChecksums`; S12
+    `ConditionalReads`; S13 `ConditionalWrites`; S14 `PartReads`; S15 `HeaderPolicy`; S16 `AccessControl`; the
+    versioning probes `WardenVersioning`; S17 `VirtualHosted`, `VirtualHostedSdks`; S18 the presigned URLs in
+    `AwsSdk`; S20 `PostUploads`. S19's chunk-signature case waits on S19.3 (out of scope here); S29's wording case has
+    no Warden form. The S01 client scripts' Warden mode was run for the first time (S01.2 had written it): a private
+    Memory node behind a private Warden (SQLite, ports 18620 to 18636, base domain `s3.localhost`), two tenants
+    provisioned through the management API (each user and credential needs a `TenantAdmin` grant; `isTenantAdmin`
+    alone gives no data permission).
+  - **Tests.** `WardenS3EndToEnd.DataPlaneParity` (new, `WardenS3ParityCases.cs`): the S21.1 preflight (echo, `Vary`,
+    Max-Age, defaults) and refusals (a non-S3 header, a name that is not a token, `PATCH`, `OPTIONS`, another
+    origin, a look-alike origin), the S21.2 exposed list with two `x-amz-meta-*` names and no CORS for another
+    origin, and S21.4 through `PUT /v1.0/settings` (POST upload `204`, turned off live: `403` audited and nothing
+    stored, back on: `204`; an invalid base domain refused; a base domain set live makes a virtual-hosted request
+    work, then cleared). `WardenSettings.EnvironmentOverrides` covers the new variable. Seven existing S3 preflight
+    assertions moved from `204` to `200`.
+- **Results** (PostgreSQL 17 in a private container on 5497, `--provider postgresql`): `WardenS3`,
+    `WardenS3EndToEnd` (including the 3 GiB `LargeGetObject`), `WardenAuthorization`, `WardenDataPlane`,
+    `WardenManagement`, `WardenVersioning`, `WardenBreach`, `WardenSettings`, `WardenRestEndToEnd`,
+    `WardenMcpEndToEnd`: 90 of 90. `S3Protocol`, `S3Core`, `Settings`: 180 of 180. Through the private Warden
+    (tenant A's credential, tenant B's as `--other-access-key`): `tests/AwsCliTest.sh` path-style 181 of 181, and
+    `--virtual-host` against `http://s3.localhost:18632` 188 of 188. The rclone, s3cmd, and MinIO scripts were not run
+    through Warden (their clients run in Docker, which cannot reach a Warden bound to 127.0.0.1). The solution builds
+    with 0 warnings apart from the NU1903 advisories.
+  - **Assumptions (to confirm under S01.4).** Amazon S3 sends `Access-Control-Allow-Credentials: true` for an echoed
+    origin and `Access-Control-Allow-Methods` on actual responses; Warden, like the node, sends neither (S20.3).
+  - **Surfaces.** Warden S3 (CORS, settings, audit), docs (`S3_API.md` Through Warden: preflight rules, the
+    `postObjectEnabled` refusal row, live settings; `WARDEN.md` config sample, `s3Protocol` row, environment table;
+    `WARDEN_REST_API.md` live fields), CHANGELOG (`Added` the setting; `Changed` the preflight, live settings, audited
+    tokens). Node: `S3ProtocolHandler.Cors.cs` uses the shared `ForbiddenXml`, no behavior change. REST, WebSockets,
+    MCP, storage, node dashboard, SDKs, analytics, Postman: no change. The Warden dashboard settings view is S22.2.
 
 ### S22. Warden dashboard and management API
 

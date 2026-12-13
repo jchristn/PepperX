@@ -124,7 +124,7 @@ namespace Test.Shared.Suites.Warden
                     preflight.Headers.TryAddWithoutValidation("Access-Control-Request-Headers", "content-md5");
                     using (HttpResponseMessage reply = await h.Http.SendAsync(preflight, ct).ConfigureAwait(false))
                     {
-                        Check.Equal(204, (int)reply.StatusCode, "preflight");
+                        Check.Equal(200, (int)reply.StatusCode, "preflight");
                         string allowed = reply.Headers.TryGetValues("Access-Control-Allow-Headers", out IEnumerable<string>? values) ? String.Join(",", values) : String.Empty;
                         Check.True(allowed.Contains("Content-MD5", StringComparison.OrdinalIgnoreCase), "the preflight allows Content-MD5: " + allowed);
                     }

@@ -103,7 +103,7 @@ namespace Test.Shared.Suites.Warden
                         preflight.Headers.Add("Access-Control-Request-Method", "GET");
                         using (HttpResponseMessage response = await h.Http.SendAsync(preflight, ct).ConfigureAwait(false))
                         {
-                            Check.Equal(204, (int)response.StatusCode, "preflight");
+                            Check.Equal(200, (int)response.StatusCode, "preflight");
                             string allowed = HeaderOf(response, "Access-Control-Allow-Headers") ?? String.Empty;
                             foreach (string header in new[] { "If-Match", "If-None-Match", "If-Modified-Since", "If-Unmodified-Since" })
                             {

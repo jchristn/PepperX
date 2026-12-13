@@ -3,7 +3,6 @@ namespace PepperX.Server.Api.S3
     using System;
     using System.Collections.Generic;
     using System.Collections.Specialized;
-    using System.Security;
     using System.Threading.Tasks;
     using PepperX.Core.S3;
     using S3ServerLibrary;
@@ -54,10 +53,7 @@ namespace PepperX.Server.Api.S3
                 NameValueCollection? headers = S3Cors.EvaluatePreflight(allowed, origin, requestMethod, ctx.Request.Headers.Get("Access-Control-Request-Headers"));
                 if (headers == null)
                 {
-                    string xml = "<?xml version=\"1.0\" encoding=\"UTF-8\"?>"
-                        + "<Error><Code>" + S3Cors.ForbiddenCode + "</Code><Message>" + SecurityElement.Escape(S3Cors.ForbiddenMessage) + "</Message>"
-                        + "<Method>" + (SecurityElement.Escape(requestMethod.Trim()) ?? String.Empty) + "</Method>"
-                        + "<RequestId>" + requestId + "</RequestId></Error>";
+                    string xml = S3Cors.ForbiddenXml(requestMethod, requestId);
                     ctx.Response.StatusCode = 403;
                     ctx.Response.ContentType = "application/xml";
                     await ctx.Response.Send(xml).ConfigureAwait(false);

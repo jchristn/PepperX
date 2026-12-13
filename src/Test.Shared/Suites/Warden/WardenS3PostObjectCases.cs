@@ -186,7 +186,7 @@ namespace Test.Shared.Suites.Warden
                     preflight.Headers.TryAddWithoutValidation("Access-Control-Request-Headers", "content-type");
                     using (HttpResponseMessage answer = await http.SendAsync(preflight, ct).ConfigureAwait(false))
                     {
-                        Check.Equal(204, (int)answer.StatusCode, "the preflight for a POST upload");
+                        Check.Equal(200, (int)answer.StatusCode, "the preflight for a POST upload");
                         Check.Equal(Origin, Single(answer, "Access-Control-Allow-Origin"), "the preflight allows the page");
                     }
                 }

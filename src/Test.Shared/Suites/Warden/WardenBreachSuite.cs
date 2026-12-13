@@ -2,6 +2,7 @@ namespace Test.Shared.Suites.Warden
 {
     using System;
     using System.Collections.Generic;
+    using System.Linq;
     using System.Net.Http;
     using System.Text;
     using System.Text.Json;
@@ -241,6 +242,8 @@ namespace Test.Shared.Suites.Warden
                     await S3AttemptAsync(s, s.Overreach, "credential PutObject beyond its owner", () => over.PutObjectAsync(new PutObjectRequest { BucketName = "open", Key = "o", ContentBody = "o" }, ct), ct).ConfigureAwait(false);
                     await S3AttemptAsync(s, s.Overreach, "credential CreateBucket beyond its owner", () => over.PutBucketAsync("overbucket", ct), ct).ConfigureAwait(false);
                     await S3AttemptAsync(s, s.Overreach, "credential DeleteBucket beyond its owner", () => over.DeleteBucketAsync("closed", ct), ct).ConfigureAwait(false);
+
+                    await S3AddressingAttemptsAsync(h, s, a, ct).ConfigureAwait(false);
 
                     ListBucketsResponse mine = await a.ListBucketsAsync(ct).ConfigureAwait(false);
                     foreach (S3Bucket bucket in mine.Buckets ?? new List<S3Bucket>())
@@ -669,6 +672,111 @@ namespace Test.Shared.Suites.Warden
                 WardenRestReply reply = await s.Harness.HttpAsync(method, s.Harness.ManagementUrl + pathAndQuery, WardenHarness.Headers(attacker), content, ct).ConfigureAwait(false);
                 WardenBreachScenario.Refused(reply, "Management: " + what);
             }, ct);
+        }
+
+        /// <summary>
+        /// S21.5 (S3_IMPROVEMENTS_PLAN.md): the S3 features added by that plan, aimed at tenant B. Virtual-hosted requests
+        /// naming B's bucket on a shared base domain and on B's own <c>S3BaseDomain</c>, B's <c>ListBuckets</c>
+        /// continuation token and one forged for B, and browser POST uploads with a policy for B's bucket (to B's bucket,
+        /// to B's backend name, and to A's own bucket). <c>ListObjectVersions</c> across tenants is in the name loop above.
+        /// </summary>
+        private static async Task S3AddressingAttemptsAsync(WardenHarness h, WardenBreachScenario s, AmazonS3Client a, CancellationToken ct)
+        {
+            const string shared = "s3.breach.test";
+            const string ownB = "s3.tenant-b.test";
+            h.Settings.DataPlane.S3Protocol.BaseDomains = new List<string> { shared };
+            s.B.S3BaseDomain = ownB;
+            await h.Tenants.UpdateAsync(s.B, ct).ConfigureAwait(false);
+            int port = h.Settings.DataPlane.S3.Port;
+            LoopbackHttpClientFactory loopback = new LoopbackHttpClientFactory();
+
+            foreach (string domain in new string[] { shared, ownB })
+            {
+                using (AmazonS3Client virtualA = VirtualS3Client("http://" + domain + ":" + port, s.AdminA, loopback))
+                {
+                    foreach (string name in new string[] { s.Secret.Name, s.Secret.BackendName })
+                    {
+                        string label = name + "." + domain;
+                        await S3AttemptAsync(s, s.AdminA, "virtual-hosted GetObject from " + label, () => ReadS3Async(virtualA, name, "plans", ct), ct).ConfigureAwait(false);
+                        await S3AttemptAsync(s, s.AdminA, "virtual-hosted PutObject into " + label, () => virtualA.PutObjectAsync(new PutObjectRequest { BucketName = name, Key = "planted", ContentBody = "x" }, ct), ct).ConfigureAwait(false);
+                        await S3AttemptAsync(s, s.AdminA, "virtual-hosted ListObjectsV2 of " + label, () => virtualA.ListObjectsV2Async(new ListObjectsV2Request { BucketName = name }, ct), ct).ConfigureAwait(false);
+                        await S3AttemptAsync(s, s.AdminA, "virtual-hosted ListObjectVersions of " + label, () => virtualA.ListVersionsAsync(new ListVersionsRequest { BucketName = name }, ct), ct).ConfigureAwait(false);
+                        await S3AttemptAsync(s, s.AdminA, "virtual-hosted DeleteBucket of " + label, () => virtualA.DeleteBucketAsync(name, ct), ct).ConfigureAwait(false);
+                    }
+                }
+            }
+
+            Check.True(loopback.Hosts.Any(x => x.StartsWith(s.Secret.Name + "." + shared + ":", StringComparison.Ordinal)), "the SDK addressed B's bucket by host: " + String.Join(", ", loopback.Hosts.Distinct()));
+
+            // B's ListBuckets continuation token, and one forged for B, sent by A.
+            string tokenB;
+            using (AmazonS3Client b = h.S3Client(s.AdminB))
+            {
+                await b.PutBucketAsync("zz-secret-two", ct).ConfigureAwait(false);
+                ListBucketsResponse page = await b.ListBucketsAsync(new ListBucketsRequest { MaxBuckets = 1 }, ct).ConfigureAwait(false);
+                tokenB = page.ContinuationToken ?? String.Empty;
+                Check.True(tokenB.Length > 0, "tenant B's listing has a continuation token");
+            }
+
+            await S3AttemptAsync(s, s.AdminA, "ListBuckets with tenant B's continuation token", () => a.ListBucketsAsync(new ListBucketsRequest { MaxBuckets = 5, ContinuationToken = tokenB }, ct), ct).ConfigureAwait(false);
+            await S3AttemptAsync(s, s.AdminA, "ListBuckets with a token forged for tenant B", () => a.ListBucketsAsync(new ListBucketsRequest { ContinuationToken = PepperX.Core.S3.S3BucketListing.EncodeToken(s.B.Id, "a") }, ct), ct).ConfigureAwait(false);
+
+            // Browser POST uploads whose policy names B's bucket.
+            using (HttpClient http = new HttpClient(new HttpClientHandler { AllowAutoRedirect = false }))
+            {
+                string url = h.S3Url.TrimEnd('/');
+                foreach (string name in new string[] { s.Secret.Name, s.Secret.BackendName })
+                {
+                    await s.AttemptAsync(s.AdminA, "S3: POST upload into B's bucket as " + name, () => PostRefusedAsync(http, url + "/" + name, PostForm(s.AdminA, name), "POST upload into B's bucket as " + name, ct), ct).ConfigureAwait(false);
+                }
+
+                await s.AttemptAsync(s.AdminA, "S3: POST upload to A's bucket with a policy for B's bucket", () => PostRefusedAsync(http, url + "/open", PostForm(s.AdminA, s.Secret.Name), "POST upload with a policy for B's bucket", ct), ct).ConfigureAwait(false);
+            }
+
+            h.Settings.DataPlane.S3Protocol.BaseDomains = new List<string>();
+        }
+
+        private static AmazonS3Client VirtualS3Client(string url, CredentialSecret credential, LoopbackHttpClientFactory loopback)
+        {
+            AmazonS3Config config = new AmazonS3Config
+            {
+                ServiceURL = url,
+                ForcePathStyle = false,
+                UseHttp = true,
+                AuthenticationRegion = WardenHarness.S3Region,
+                MaxErrorRetry = 0,
+                HttpClientFactory = loopback
+            };
+            return new AmazonS3Client(new Amazon.Runtime.BasicAWSCredentials(credential.Credential.AccessKey, credential.SecretKey), config);
+        }
+
+        private static S3PostFormBuilder PostForm(CredentialSecret credential, string policyBucket)
+        {
+            DateTime now = DateTime.UtcNow;
+            List<string> conditions = new List<string>(S3PostFormBuilder.SigV4Conditions(credential.Credential.AccessKey, WardenHarness.S3Region, now))
+            {
+                "{\"bucket\":\"" + policyBucket + "\"}",
+                "[\"starts-with\",\"$key\",\"\"]"
+            };
+            string policy = S3PostFormBuilder.Policy(now.AddMinutes(10), conditions.ToArray());
+            S3PostFormBuilder form = new S3PostFormBuilder { File = Encoding.UTF8.GetBytes("planted"), FileName = "planted.txt" };
+            form.Add("key", "plans");
+            form.SignV4(policy, credential.Credential.AccessKey, credential.SecretKey, WardenHarness.S3Region, now);
+            return form;
+        }
+
+        private static async Task PostRefusedAsync(HttpClient http, string url, S3PostFormBuilder form, string what, CancellationToken ct)
+        {
+            using (HttpResponseMessage post = await form.PostAsync(http, url, null, ct).ConfigureAwait(false))
+            {
+                string body = await post.Content.ReadAsStringAsync(ct).ConfigureAwait(false);
+                int status = (int)post.StatusCode;
+                Check.True(status >= 400 && status < 500, "BREACH: not refused: S3: " + what + ": " + status + " " + body);
+
+                // The error's Resource echoes the path the attacker sent (which may be B's backend name); nothing else may
+                // name a backend container.
+                WardenBreachScenario.NoLeak(body.Replace(new Uri(url).AbsolutePath, "/", StringComparison.Ordinal), what);
+            }
         }
 
         private static Task S3AttemptAsync(WardenBreachScenario s, CredentialSecret attacker, string what, Func<Task> call, CancellationToken ct)

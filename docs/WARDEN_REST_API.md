@@ -1310,7 +1310,8 @@ curl -X PUT http://127.0.0.1:9000/v1.0/settings -H "Authorization: Bearer $TOKEN
 
 `appliedLive` lists the fields in effect now: `management.corsOrigins`, `requestHistory.retentionDays`,
 `audit.retentionDays`, the `shutdown` section, and data-plane fields the embedded Switchboard accepts without
-reopening a listener. Everything else is in `restartRequired`: it is saved to `warden.json` (`persisted: true`) and
+reopening a listener, which include the whole `dataPlane.s3Protocol` section (`baseDomains`, `postObjectEnabled`,
+`regions`, and the rest), read by the S3 data plane on every request. Everything else is in `restartRequired`: it is saved to `warden.json` (`persisted: true`) and
 takes effect at the next start, and `GET` keeps showing the running value until then. A field that an environment
 variable overrides gets a warning, because the saved value is used only once the variable is removed.
 

@@ -65,6 +65,7 @@ namespace Test.Shared.Suites.Warden
                     new TestCaseDescriptor("WardenS3EndToEnd", "VirtualHosted", "S17: AWSSDK.S3 at its default virtual-hosted addressing through Warden, on a tenant S3BaseDomain and on a shared DataPlane.S3Protocol.BaseDomains entry: verified against the signed Host, resolved in the credential's tenant, forwarded path-style; Location and Resource in the request's style; another tenant's credential on a tenant domain is a conflict; path-style still works on both domains", ct => WardenS3VirtualHostCases.RunAsync(ct)),
                     new TestCaseDescriptor("WardenS3EndToEnd", "VirtualHostedSdks", "S17: over TLS with a wildcard certificate, boto3 (tests/boto3/s3_trailers.py) and the AWS SDK for JavaScript v3 (tests/aws-sdk-js/s3_trailers.mjs) with virtual-hosted addressing through Warden on a shared base domain store byte-identical objects, single-part and multipart", ct => WardenS3VirtualHostCases.RunSdksAsync(ct), skipReason: ExternalToolResolver.SkipReason(ExternalToolEnum.Python, ExternalToolEnum.Node, ExternalToolEnum.Npm)),
                     new TestCaseDescriptor("WardenS3EndToEnd", "PostUploads", "S20: browser-based POST uploads through Warden: a SigV4 form from a page on another origin and AWSSDK.S3 CreatePresignedPost are verified with the credential's secret, authorized as Object:Update in its tenant, checked against the policy with the frontend bucket name, and forwarded to a node that trusts Warden; answers name the frontend bucket and Warden's origin; a wrong signature, an expired policy, a policy for another bucket, a key or size outside it, a viewer, another tenant, SigV2, a refused field, and a form over the body limit are refused and store nothing", ct => WardenS3PostObjectCases.RunAsync(ct)),
+                    new TestCaseDescriptor("WardenS3EndToEnd", "DataPlaneParity", "S21: an S3 preflight is answered by the rules of a node's S3.CorsOrigins (200 with the requested S3 headers echoed; a header S3 does not take, a name that is not a token, another method, or another origin is 403 AccessForbidden with no CORS headers), a forwarded answer exposes the checksum, part-count, and content headers and its own x-amz-meta-* names, and DataPlane.S3Protocol.PostObjectEnabled and BaseDomains change through PUT /v1.0/settings and apply at once (a POST upload refused and audited while turned off; an invalid base domain refused)", ct => WardenS3ParityCases.RunAsync(ct)),
                     new TestCaseDescriptor("WardenS3EndToEnd", "LargeGetObject", "A 3 GiB object is uploaded and read back whole through Warden, Switchboard streaming the node's body through with the process under 256 MiB above its baseline working set; a range across the 2 GiB mark returns its bytes (S02)", ct => WardenS3StreamingCases.RunAsync(ct))
                 });
         }
@@ -134,7 +135,7 @@ namespace Test.Shared.Suites.Warden
                         preflight.Headers.Add("Access-Control-Request-Method", "PUT");
                         using (HttpResponseMessage response = await h.Http.SendAsync(preflight, ct).ConfigureAwait(false))
                         {
-                            Check.Equal(204, (int)response.StatusCode, "preflight");
+                            Check.Equal(200, (int)response.StatusCode, "preflight");
                             string allowed = HeaderOf(response, "Access-Control-Allow-Headers") ?? String.Empty;
                             Check.True(allowed.Contains("Content-Disposition", StringComparison.OrdinalIgnoreCase), "a page may send Content-Disposition: " + allowed);
                         }
@@ -678,7 +679,7 @@ namespace Test.Shared.Suites.Warden
                             preflight.Headers.Add("Access-Control-Request-Method", "PUT");
                             using (HttpResponseMessage response = await http.SendAsync(preflight, ct).ConfigureAwait(false))
                             {
-                                Check.Equal(expected == null ? 403 : 204, (int)response.StatusCode, "S3 preflight from " + origin);
+                                Check.Equal(expected == null ? 403 : 200, (int)response.StatusCode, "S3 preflight from " + origin);
                                 Check.Equal(expected, HeaderOf(response, "Access-Control-Allow-Origin"), "S3 preflight CORS for " + origin);
                             }
                         }

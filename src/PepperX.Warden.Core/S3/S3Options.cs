@@ -160,6 +160,14 @@ namespace PepperX.Warden.Core.S3
             }
         }
 
+        /// <summary>
+        /// Whether Warden accepts browser-based POST uploads (<c>PostObject</c>, S20): a <c>multipart/form-data</c>
+        /// <c>POST</c> to a bucket signed with a policy. False refuses them with <c>403 AccessDenied</c>, audited, before the
+        /// bucket is resolved or anything is forwarded. Default true. <c>PEPPERX_WARDEN_S3_POST_OBJECT_ENABLED</c> overrides
+        /// it.
+        /// </summary>
+        public bool PostObjectEnabled { get; set; } = true;
+
         private List<string> _Regions = new List<string> { "us-west-1" };
         private List<string> _BaseDomains = new List<string>();
         private string _Service = "s3";

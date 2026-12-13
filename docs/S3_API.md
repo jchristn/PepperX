@@ -1610,7 +1610,12 @@ operation at all gets `403 AccessDenied` first).
 CORS follows Warden's management port policy (`management.corsOrigins`, read live), not per-bucket CORS
 configuration, with the origin rules and S3 header lists a node uses for [`S3.CorsOrigins`](#browser-access-cors): Warden answers a preflight (`OPTIONS` with `Origin` and `Access-Control-Request-Method`) itself,
 applies the policy to every answer it builds, and replaces the node's own CORS headers on forwarded responses, so
-a browser sees one set. `ETag`, `x-amz-request-id`, `x-amz-version-id`, `x-amz-delete-marker`, `Cache-Control`,
+a browser sees one set. Warden decides a preflight by the same rules as a node: `200` when the origin is listed, the
+method is `GET`, `PUT`, `POST`, `DELETE`, or `HEAD`, and every header in `Access-Control-Request-Headers` is an S3
+request header (`Authorization`, `Range`, `Cache-Control`, `Expires`, `Accept`, `Accept-Language`,
+`X-Requested-With`, and any `Content-*`, `x-amz-*`, `If-*`, or `amz-sdk-*` name), with the requested headers echoed;
+otherwise `403 AccessForbidden` with Amazon S3's message and no CORS headers (see [Browser access (CORS)](#browser-access-cors)).
+`Retry-After` is exposed as well. `ETag`, `x-amz-request-id`, `x-amz-version-id`, `x-amz-delete-marker`, `Cache-Control`,
 `Content-Disposition`, `Content-Encoding`, `Content-Language`, `Expires`, the `x-amz-checksum-*` headers,
 `x-amz-checksum-type`, and the [part read](#reading-by-part) headers `Content-Range` and `x-amz-mp-parts-count` are
 exposed to scripts, and so is every
@@ -1651,6 +1656,7 @@ answer the same requests with `501 NotImplemented`:
 | `x-amz-expected-bucket-owner` or `x-amz-source-expected-bucket-owner` other than the tenant GUID | `AccessDenied` | 403 |
 | A `CopyObject` or `UploadPartCopy` whose `x-amz-copy-source` does not parse, or names an access point | `AccessDenied` | 403 |
 | A request on a tenant's `s3BaseDomain` (path-style or virtual-hosted) signed with another tenant's credential | `InvalidRequest` | 400 |
+| A [browser POST upload](#browser-based-post-uploads) while `dataPlane.s3Protocol.postObjectEnabled` is false: audited, never forwarded | `AccessDenied` | 403 |
 | `CreateBucket` with a name that breaks the bucket naming rules | `InvalidBucketName` | 400 |
 | `CreateBucket` with a name the tenant already uses | `BucketAlreadyOwnedByYou` | 409 |
 | A key with a `.` or `..` path segment (refused on purpose: a node that resolved such a segment could reach outside the tenant's bucket) | `InvalidArgument` | 400 |
@@ -1663,6 +1669,11 @@ for the `s3BaseDomain` of the credential's tenant. Warden checks the signature a
 then forwards the request path-style with the bucket's backend name, so the nodes need no base domains of their own.
 On a tenant's `s3BaseDomain`, a credential of another tenant is a tenant conflict (`400 InvalidRequest`). Warden's S3
 listener can terminate TLS with a wildcard certificate ([`WARDEN.md`](WARDEN.md#listener-tls)).
+
+`dataPlane.s3Protocol.baseDomains` and `dataPlane.s3Protocol.postObjectEnabled` (default `true`;
+`PEPPERX_WARDEN_S3_POST_OBJECT_ENABLED`) can be changed through the management API's `PUT /v1.0/settings`
+([`WARDEN_REST_API.md`](WARDEN_REST_API.md#settings-and-restart)) and apply at once, with no restart. Per-chunk
+signatures on streamed uploads are not verified by Warden yet (S19.3), so there is no setting for it.
 
 Point a client at Warden's S3 port with the tenant credential:
 
