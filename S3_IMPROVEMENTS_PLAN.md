@@ -108,7 +108,7 @@ it. An item that does not touch a surface says so in its Log ("Dashboard: no cha
 | S17 | Virtual-hosted-style addressing | S00 | Done |
 | S18 | Presigned URLs on a node | S00 | Done |
 | S19 | Chunk and trailer signature verification | S00, S05 | Blocked (S19.3, the Warden half: Q5 open and Switchboard SB-12 unpublished; the node half is done) |
-| S20 | Browser-based POST uploads (presigned POST) | L3, S08, S18 | Not started |
+| S20 | Browser-based POST uploads (presigned POST) | L3, S08, S18 | Blocked (S20.3 [HUMAN]: node CORS; POST uploads work on a node and through Warden, which answers CORS) |
 | S21 | Warden data plane parity | each S item it covers | Not started |
 | S22 | Warden dashboard and management API | S21 | Not started |
 | S23 | Node dashboard | S07, S08, S10, S14, S17 | Not started |
@@ -143,7 +143,7 @@ Every gap from the 2026-12-11 evaluation maps to an item, or to [Deferred](#defe
 | ~~Path-style only~~ (closed: virtual-hosted with `S3.BaseDomains` / Warden base domains) | S17 |
 | Presigned URLs refused on a node with `AllowAnonymous=false` | S18 |
 | Chunk signatures not verified (node and Warden) | S19 (node closed: verified with `S3.AllowAnonymous` false; Warden waits on Q5 / SB-12) |
-| No browser form uploads (presigned POST) | S20 (L3) |
+| ~~No browser form uploads (presigned POST)~~ (closed: `PostObject` on a node and through Warden; node CORS waits on S20.3) | S20 (L3) |
 | SigV2 accepted by a node, refused by Warden | S18 (documented, not changed; D7) |
 | `x-amz-expected-bucket-owner` ignored | S15 |
 | Postman S3 folder says signatures are "accepted rather than verified", which is false with `AllowAnonymous=false` | S29 |
@@ -284,8 +284,8 @@ Log:
 - 2026-12-12: shipped as S3Server 8.2.0 (PX-6): `S3RequestType.ObjectPost`, the `Object.Post` callback with
   `PostFields`, a streamed `PostFile`, the policy signature verified (SigV4, and SigV2 with `EnableSignatureV2`), and
   `PostPolicy.Evaluate`; `success_action_redirect` and `success_action_status` answered as Amazon S3 does. S20 uses it
-  (not started). Until then a node registers no `Object.Post`: a `multipart/form-data` `POST /{bucket}` is
-  `501 NotImplemented` and any other body S3Server's (Amazon S3's) `412 PreconditionFailed`.
+  (done 2026-12-12; see its Log). Until then a node registered no `Object.Post`: a `multipart/form-data`
+  `POST /{bucket}` was `501 NotImplemented` and any other body S3Server's (Amazon S3's) `412 PreconditionFailed`.
 
 ### L4. S3Server: verification sweep for callbacks this plan uses
 
@@ -2352,28 +2352,83 @@ Log:
 
 ### S20. Browser-based POST uploads (presigned POST)
 
-Status: Not started · Depends on: L3, S08, S18 · Pending Q4
+Status: Blocked (S20.3 [HUMAN]: node CORS; POST uploads work on a node and through Warden, which answers CORS) · Depends on: L3, S08, S18 · Q4 answered
 
-- [ ] S20.1 Node: `Object.Post` callback. Evaluate the policy (expiration; `eq`, `starts-with`, `content-length-range`
+- [x] S20.1 Node: `Object.Post` callback. Evaluate the policy (expiration; `eq`, `starts-with`, `content-length-range`
       conditions on `bucket`, `key`, `Content-Type`, `x-amz-meta-*`, `success_action_*`, and the rest); substitute
       `${filename}` in `key`; store with content headers, user metadata, tags (`tagging` XML), checksum (S10); answer per
-      `success_action_status` / `success_action_redirect`.
-- [ ] S20.2 Node signature: verified when `AllowAnonymous=false`, skipped otherwise; policy conditions are always
-      enforced.
+      `success_action_status` / `success_action_redirect`. (Claude, 2026-12-12)
+- [x] S20.2 Node signature: verified when `AllowAnonymous=false`, skipped otherwise; policy conditions are always
+      enforced. (Claude, 2026-12-12)
 - [ ] S20.3 Node CORS: a browser posting directly to a node needs CORS on the S3 listener. [HUMAN] decide whether the
       node gains an `S3.CorsOrigins` setting or POST uploads are supported only through Warden.
-- [ ] S20.4 Warden: verify the policy signature with the credential named in `x-amz-credential`, authorize
+- [x] S20.4 Warden: verify the policy signature with the credential named in `x-amz-credential`, authorize
       `Object:Update` on the bucket, evaluate the full policy against the frontend bucket name, then forward with a
       header (`x-pepperx-post-policy-verified`) the node honors only from `S3.TrustedProxies`, telling it to skip policy
-      evaluation (it would compare against the backend bucket name). Audit as `PostObject`.
-- [ ] S20.5 `S3Operations` and the scope map gain `PostObject`.
-- [ ] S20.6 Tests: boto3 `generate_presigned_post` with a size range and a key prefix, a browser-shaped form from a
+      evaluation (it would compare against the backend bucket name). Audit as `PostObject`. (Claude, 2026-12-12)
+- [x] S20.5 `S3Operations` and the scope map gain `PostObject`. (Claude, 2026-12-12)
+- [x] S20.6 Tests: boto3 `generate_presigned_post` with a size range and a key prefix, a browser-shaped form from a
       page served on another origin through Warden, a policy violation for each condition type, an expired policy.
+      (Claude, 2026-12-12)
 
 Acceptance criteria: a web page can upload directly to PepperX with a server-issued policy, and every policy condition
 is enforced.
 
 Log:
+
+- 2026-12-12: S20.1, S20.2, S20.4, S20.5, S20.6 done; S20.3 [HUMAN] open (status Blocked).
+  - **Shared code (D4).** `PepperX.Core.S3.S3PostPolicy` (parse, evaluate, `CheckLength`), `S3PostForm` (multipart
+    parse for Warden, `${filename}`, SigV4 signing key), `S3PostPolicyCondition`, `S3PostException`; new S3 codes
+    `EntityTooLarge`, `EntityTooSmall`, `InvalidPolicyDocument`, `MalformedPOSTRequest`,
+    `MaxPostPreDataLengthExceeded`, `PreconditionFailed`. The node evaluates with PepperX's parser rather than
+    S3Server's `PostPolicy` (bugs below), so Warden and the node give the same answer.
+  - **Node.** `Object.Post` registered (`S3ProtocolHandler.PostObject.cs`): policy evaluated in the authenticated
+    request handler (before the callback reads the file) unless `x-pepperx-post-policy-verified: true` arrives from
+    an `S3.TrustedProxies` peer; `${filename}` (base name) substituted in every field; the `S15` header table, the
+    `acl` field (S16/S18), and the D9 envelope refusal applied to the fields; content headers, user metadata, expiry
+    fields, `tagging` XML, `Content-MD5`, and checksums (S10, default CRC64NVME) stored; `content-length-range`
+    enforced while streaming (`S3PostLengthStream`). S3Server 8.2.1 verifies the signature when
+    `AllowAnonymous=false` and answers `success_action_*`.
+  - **Warden.** A `multipart/form-data` `POST /{bucket}` is read (Switchboard already buffers `POST /{bucket}` within
+    `DeleteObjectsBodyLimitBytes`; a larger form is `400 EntityTooLarge`), authenticated by
+    `AuthenticationService.AuthenticateS3PostAsync` (SigV4 from the form; SigV2 `400 InvalidRequest`; malformed
+    credential or `x-amz-date` not matching the scope date `400 InvalidArgument`; no policy or a wrong signature
+    `403 AccessDenied`; same rate limiting, hints, and audit as header auth), authorized as `PostObject`
+    (`Object:Update`), the policy evaluated against the frontend bucket and the form's file length, the header table
+    applied with the tenant as owner, and forwarded with the verified header (a client's copy removed). Answers:
+    `PostResponse` and `Location` rewritten to the frontend name and Warden's origin, a `303`'s `bucket=` parameter
+    rewritten. No new setting (S21.4 owns enable switches).
+  - **To confirm under S01.4:** conditions are evaluated on the fields as sent, before `${filename}` substitution
+    (AWS documents the variable but not the order); Warden's error codes for a malformed form credential or date
+    (`400 InvalidArgument`); the default stored `Content-Type` when the form has none (PepperX stores none and reports
+    `application/octet-stream`; AWS documents `binary/octet-stream`); a signed form without a policy (`403` here).
+  - **S3Server 8.2.1 `PostPolicy` / POST findings** (reported for 8.3.0; PepperX does not depend on them): (1)
+    `${filename}` is replaced with the raw file name, not the base name after the last `/` or `\` as AWS documents;
+    (2) the `Content-Disposition` parameter parser treats `\` as an escape inside a quoted `filename`, so a browser's
+    `C:\fakepath\a.txt` arrives as `C:fakepatha.txt`; (3) `${filename}` is substituted only in `key`, AWS
+    substitutes it in every field (`Content-Disposition`, `success_action_redirect`, metadata); (4)
+    `PostPolicy.ParseCondition` takes only the first property of an object condition (`{"acl":"x","bucket":"y"}`
+    checks `acl` only), silently dropping the rest; (5) SigV4 POST validation does not check that `x-amz-date` is
+    present and matches the credential scope date, nor the scope's service (`s3`), terminator (`aws4_request`), or
+    region; (6) an unknown condition operator is `AccessDenied` at evaluation rather than `InvalidPolicyDocument` at
+    parse; (7) `PostPolicyCondition.ToString` does not escape quotes in values; (8) `content-length-range` is checked
+    only when the caller passes the file length.
+  - **Tests.** `S3Core` gains `PostPolicyParse`, `PostPolicyEvaluate`, `PostFormParse`; `S3Protocol` gains
+    `PostObjectForm`, `PostObjectRefusals`, `PostObjectPolicy`, `PostObjectAuthenticated` (SigV4 and SigV2, AWSSDK.S3
+    `CreatePresignedPostAsync`), `PostObjectTrustedProxy`, and `BaselineS20PostUpload` is flipped; `WardenS3` gains
+    the `PostObject` classification row and `WardenAuthorization` the scope-map entry; `WardenS3EndToEnd` gains
+    `PostUploads` (a browser-shaped form with `Origin` from another origin, the SDK's presigned POST, `201`/`204`/`303`
+    rewritten, preflight, and refusals: wrong signature, expired, another bucket in the policy, key prefix, size,
+    viewer, another tenant, SigV2, `GLACIER`, body limit). `ExternalClient` gains T-EXT-120 (`tests/boto3/s3_post_upload.py`,
+    `generate_presigned_post` default and `s3v4`, size range and key prefix) and T-EXT-121
+    (`tests/aws-sdk-js/s3_post_upload.mjs`, `@aws-sdk/s3-presigned-post` 3.1189.0 added to the lock file), each against
+    an anonymous and an authenticated node. Postman: "Post object (browser form upload)" in S3/Objects.
+  - **Results.** `S3Core` 27 of 27; `S3Protocol` 135 of 135; `S3ProtocolMemory` 132 of 135 (3 skipped, Durable-only
+    as before); `WardenS3` 5 of 5, `WardenS3EndToEnd` 19 of 19, `WardenAuthorization` 15 of 15 (PostgreSQL);
+    `ExternalClient` and `ExternalClientMemory`, every S3 case (T-EXT-01 to 16, 62 to 75, 80, 85 to 101, 120, 121) and the Newman run T-EXT-54: 47 of 47 each; `tests/AwsCliTest.sh --strict` against a Memory node with `S3.AllowAnonymous` false (ports 18360 to
+    18367): 163 of 163. The solution builds with 0 warnings apart from the NU1903 advisories.
+  - **Surfaces.** S3 (node, Warden), docs (`S3_API.md` Browser-based POST uploads, Through Warden; `WARDEN.md`
+    `s3Protocol` row), Postman. REST, WebSockets, MCP, dashboards, SDKs, analytics: no change (S20 adds none).
 
 ## Phase 7: Warden
 

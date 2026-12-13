@@ -138,6 +138,36 @@ namespace PepperX.Warden.Core.S3
         }
 
         /// <summary>
+        /// Rewrite the <c>bucket</c> query parameter of a POST upload's <c>success_action_redirect</c> (S20), which the node
+        /// fills with the backend name, to the frontend name. The rest of the URL (the page's own) is not changed.
+        /// </summary>
+        /// <param name="value">The redirect URL.</param>
+        /// <param name="backendToFrontend">Backend name to frontend name.</param>
+        /// <returns>The rewritten value, or the same instance when nothing matched.</returns>
+        /// <exception cref="ArgumentNullException"><paramref name="backendToFrontend"/> is null.</exception>
+        public static string RewriteRedirectBucket(string value, IReadOnlyDictionary<string, string> backendToFrontend)
+        {
+            ArgumentNullException.ThrowIfNull(backendToFrontend);
+            if (String.IsNullOrEmpty(value)) return value;
+            int query = value.IndexOf('?');
+            if (query < 0) return value;
+            string[] pairs = value.Substring(query + 1).Split('&');
+            bool changed = false;
+            for (int i = 0; i < pairs.Length; i++)
+            {
+                if (!pairs[i].StartsWith("bucket=", StringComparison.Ordinal)) continue;
+                string? frontend;
+                if (backendToFrontend.TryGetValue(Uri.UnescapeDataString(pairs[i].Substring(7)), out frontend))
+                {
+                    pairs[i] = "bucket=" + Uri.EscapeDataString(frontend);
+                    changed = true;
+                }
+            }
+
+            return changed ? value.Substring(0, query + 1) + String.Join("&", pairs) : value;
+        }
+
+        /// <summary>
         /// Replace the scheme and authority of an absolute URL (<c>http://127.0.0.1:8001/photos/key</c>) with
         /// <paramref name="origin"/> (<c>https://warden.example.com</c>). A relative path, or a null or empty origin,
         /// is returned unchanged.

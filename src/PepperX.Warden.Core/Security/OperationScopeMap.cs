@@ -605,6 +605,7 @@ namespace PepperX.Warden.Core.Security
             d["ListObjects"] = Authorized("ObjectList", ResourceTypeEnum.Object, OperationTypeEnum.Read, "bucket");
             d["ListObjectsV2"] = Authorized("ObjectList", ResourceTypeEnum.Object, OperationTypeEnum.Read, "bucket");
             d["PutObject"] = Authorized("ObjectWrite", ResourceTypeEnum.Object, OperationTypeEnum.Update, "bucket");
+            d["PostObject"] = Authorized("ObjectWrite", ResourceTypeEnum.Object, OperationTypeEnum.Update, "bucket");
             d["CopyObject"] = Authorized("ObjectCopy", ResourceTypeEnum.Object, OperationTypeEnum.Update, "bucket");
             d["GetObject"] = Authorized("ObjectRead", ResourceTypeEnum.Object, OperationTypeEnum.Read, "bucket");
             d["HeadObject"] = Authorized("ObjectExists", ResourceTypeEnum.Object, OperationTypeEnum.Read, "bucket");

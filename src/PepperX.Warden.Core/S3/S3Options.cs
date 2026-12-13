@@ -121,7 +121,8 @@ namespace PepperX.Warden.Core.S3
         /// Largest <c>DeleteObjects</c> request body Warden reads before deciding, in bytes, to see whether any entry names
         /// a version ID (which needs <c>ObjectVersion:Delete</c>). A larger body, or one Warden could not read, is treated
         /// as naming one. Amazon S3 allows 1000 keys of up to 1024 bytes each, so the default fits any valid request.
-        /// Default 4 MiB. Minimum 64 KiB. Maximum 64 MiB.
+        /// Browser-based POST uploads (<c>PostObject</c>) are read whole within the same limit, to verify the form's policy
+        /// signature; a larger form is refused with <c>400 EntityTooLarge</c>. Default 4 MiB. Minimum 64 KiB. Maximum 64 MiB.
         /// </summary>
         /// <exception cref="ArgumentOutOfRangeException">Out of range.</exception>
         public long DeleteObjectsBodyLimitBytes

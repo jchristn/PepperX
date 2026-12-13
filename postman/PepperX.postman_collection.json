@@ -23757,6 +23757,66 @@
               "id": "98f66db9-4036-5c53-84fa-500510d5c3e3"
             },
             {
+              "name": "Post object (browser form upload)",
+              "event": [
+                {
+                  "listen": "prerequest",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "// The policy a server would sign. On a node with S3.AllowAnonymous true the signature is not checked, so this form is",
+                      "// unsigned; the policy is still enforced. With AllowAnonymous false (or through Warden) add x-amz-algorithm,",
+                      "// x-amz-credential, x-amz-date, and x-amz-signature fields (boto3 generate_presigned_post makes them).",
+                      "const key = pm.variables.replaceIn('{{objectKey}}-form');",
+                      "const policy = { expiration: new Date(Date.now() + 10 * 60 * 1000).toISOString(), conditions: [",
+                      "  { bucket: pm.variables.replaceIn('{{container}}') }, ['eq', '$key', key], { 'Content-Type': 'text/plain' },",
+                      "  { success_action_status: '201' }, ['content-length-range', 1, 1048576] ] };",
+                      "pm.variables.set('s3PostPolicy', CryptoJS.enc.Base64.stringify(CryptoJS.enc.Utf8.parse(JSON.stringify(policy))));"
+                    ]
+                  }
+                },
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test(\"Status is 201\", function () { pm.expect(pm.response.code).to.eql(201); });",
+                      "pm.test(\"PostResponse names the key\", function () { pm.expect(pm.response.text()).to.include('<Key>' + pm.variables.replaceIn('{{objectKey}}-form') + '</Key>'); });",
+                      "pm.test(\"ETag is the quoted MD5 of the file\", function () { pm.expect(pm.response.headers.get(\"ETag\")).to.eql('\"' + require('crypto-js').MD5(\"uploaded with a browser form\").toString() + '\"'); });"
+                    ]
+                  }
+                }
+              ],
+              "request": {
+                "auth": {
+                  "type": "noauth"
+                },
+                "method": "POST",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "multipart/form-data; boundary=PepperXFormBoundary7MA4YWxkTrZu0gW"
+                  }
+                ],
+                "url": {
+                  "raw": "{{s3BaseUrl}}/{{container}}",
+                  "host": [
+                    "{{s3BaseUrl}}"
+                  ],
+                  "path": [
+                    "{{container}}"
+                  ]
+                },
+                "description": "PostObject (browser-based POST upload, see docs/S3_API.md#browser-based-post-uploads). What an HTML form with enctype multipart/form-data sends: the fields first, the file last. The pre-request script builds the policy: the bucket, the exact key, the Content-Type, success_action_status 201, and a size range. Answers 201 with a PostResponse (Location, Bucket, Key, ETag); without success_action_status, 204; with success_action_redirect, 303 to that URL. A field the policy does not cover, a failed condition, or an expired policy is 403 AccessDenied; a file outside content-length-range 400 EntityTooLarge or EntityTooSmall.",
+                "body": {
+                  "mode": "raw",
+                  "raw": "--PepperXFormBoundary7MA4YWxkTrZu0gW\r\nContent-Disposition: form-data; name=\"key\"\r\n\r\n{{objectKey}}-form\r\n--PepperXFormBoundary7MA4YWxkTrZu0gW\r\nContent-Disposition: form-data; name=\"Content-Type\"\r\n\r\ntext/plain\r\n--PepperXFormBoundary7MA4YWxkTrZu0gW\r\nContent-Disposition: form-data; name=\"success_action_status\"\r\n\r\n201\r\n--PepperXFormBoundary7MA4YWxkTrZu0gW\r\nContent-Disposition: form-data; name=\"policy\"\r\n\r\n{{s3PostPolicy}}\r\n--PepperXFormBoundary7MA4YWxkTrZu0gW\r\nContent-Disposition: form-data; name=\"file\"; filename=\"form.txt\"\r\nContent-Type: text/plain\r\n\r\nuploaded with a browser form\r\n--PepperXFormBoundary7MA4YWxkTrZu0gW--\r\n"
+                }
+              },
+              "response": [],
+              "id": "6ae8d508-cb32-5090-a8e6-fb7586f7b425"
+            },
+            {
               "name": "Put object tagging",
               "request": {
                 "method": "PUT",
@@ -25672,7 +25732,7 @@
                 "description": "DeleteObjects. DESTRUCTIVE. Batch delete; the body lists the keys to remove.",
                 "body": {
                   "mode": "raw",
-                  "raw": "<Delete>\n  <Object><Key>{{objectKey}}</Key></Object>\n  <Object><Key>{{objectKey}}-copy</Key></Object>\n</Delete>",
+                  "raw": "<Delete>\n  <Object><Key>{{objectKey}}</Key></Object>\n  <Object><Key>{{objectKey}}-copy</Key></Object>\n  <Object><Key>{{objectKey}}-form</Key></Object>\n</Delete>",
                   "options": {
                     "raw": {
                       "language": "xml"

@@ -7,13 +7,13 @@ namespace PepperX.Core.S3
     /// The request headers PepperX refuses because it cannot honor them (S15 in <c>S3_IMPROVEMENTS_PLAN.md</c>,
     /// decision D3: refuse, never ignore). A node and Warden decide from this one table, before any work:
     /// <list type="bullet">
-    /// <item><c>x-amz-server-side-encryption</c> on <c>PutObject</c>, <c>CopyObject</c>, and
-    /// <c>CreateMultipartUpload</c>: <c>aws:kms</c> and <c>aws:kms:dsse</c> are <c>501 NotImplemented</c>;
+    /// <item><c>x-amz-server-side-encryption</c> on <c>PutObject</c>, <c>PostObject</c> (as a form field, S20),
+    /// <c>CopyObject</c>, and <c>CreateMultipartUpload</c>: <c>aws:kms</c> and <c>aws:kms:dsse</c> are <c>501 NotImplemented</c>;
     /// <c>AES256</c> is <c>501</c> unless the caller accepts it (a node with <c>S3.AttestEncryptionAtRest</c>); any
     /// other value is <c>400 InvalidArgument</c>. <c>x-amz-server-side-encryption-aws-kms-key-id</c>,
     /// <c>-context</c>, and <c>-bucket-key-enabled: true</c> are <c>501</c>.</item>
     /// <item>SSE-C (<c>x-amz-server-side-encryption-customer-*</c>) on every operation that takes it in Amazon S3
-    /// (<c>PutObject</c>, <c>CopyObject</c>, <c>CreateMultipartUpload</c>, <c>UploadPart</c>, <c>UploadPartCopy</c>,
+    /// (<c>PutObject</c>, <c>PostObject</c>, <c>CopyObject</c>, <c>CreateMultipartUpload</c>, <c>UploadPart</c>, <c>UploadPartCopy</c>,
     /// <c>CompleteMultipartUpload</c>, <c>GetObject</c>, <c>HeadObject</c>), and its
     /// <c>x-amz-copy-source-server-side-encryption-customer-*</c> form on the two copies: <c>501</c>.</item>
     /// <item><c>x-amz-storage-class</c> on the three writes: <c>STANDARD</c> is accepted, anything else is
@@ -90,12 +90,12 @@ namespace PepperX.Core.S3
 
         private static readonly HashSet<string> _Writes = new HashSet<string>(StringComparer.Ordinal)
         {
-            "PutObject", "CopyObject", "CreateMultipartUpload"
+            "PutObject", "CopyObject", "CreateMultipartUpload", "PostObject"
         };
 
         private static readonly HashSet<string> _SseCOperations = new HashSet<string>(StringComparer.Ordinal)
         {
-            "PutObject", "CopyObject", "CreateMultipartUpload", "UploadPart", "UploadPartCopy", "CompleteMultipartUpload", "GetObject", "HeadObject"
+            "PutObject", "CopyObject", "CreateMultipartUpload", "UploadPart", "UploadPartCopy", "CompleteMultipartUpload", "GetObject", "HeadObject", "PostObject"
         };
 
         private static readonly HashSet<string> _Copies = new HashSet<string>(StringComparer.Ordinal)

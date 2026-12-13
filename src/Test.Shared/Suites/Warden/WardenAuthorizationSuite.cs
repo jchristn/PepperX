@@ -302,7 +302,7 @@ namespace Test.Shared.Suites.Warden
             }
 
             // S3 (docs/S3_API.md).
-            foreach (string op in new string[] { "ListBuckets", "CreateBucket", "HeadBucket", "ListObjects", "ListObjectsV2", "GetBucketLocation", "DeleteBucket", "GetBucketTagging", "PutBucketTagging", "DeleteBucketTagging", "PutObject", "CopyObject", "GetObject", "HeadObject", "DeleteObject", "DeleteObjects", "GetObjectTagging", "PutObjectTagging", "DeleteObjectTagging", "CreateMultipartUpload", "UploadPart", "UploadPartCopy", "CompleteMultipartUpload", "AbortMultipartUpload", "ListParts", "ListMultipartUploads", "GetBucketAcl", "PutBucketAcl", "GetObjectAcl", "PutObjectAcl", "GetBucketOwnershipControls", "PutBucketOwnershipControls" })
+            foreach (string op in new string[] { "ListBuckets", "CreateBucket", "HeadBucket", "ListObjects", "ListObjectsV2", "GetBucketLocation", "DeleteBucket", "GetBucketTagging", "PutBucketTagging", "DeleteBucketTagging", "PutObject", "PostObject", "CopyObject", "GetObject", "HeadObject", "DeleteObject", "DeleteObjects", "GetObjectTagging", "PutObjectTagging", "DeleteObjectTagging", "CreateMultipartUpload", "UploadPart", "UploadPartCopy", "CompleteMultipartUpload", "AbortMultipartUpload", "ListParts", "ListMultipartUploads", "GetBucketAcl", "PutBucketAcl", "GetObjectAcl", "PutObjectAcl", "GetBucketOwnershipControls", "PutBucketOwnershipControls" })
             {
                 Check.True(OperationScopeMap.ClassifyS3(op).IsMapped, "S3 " + op);
             }

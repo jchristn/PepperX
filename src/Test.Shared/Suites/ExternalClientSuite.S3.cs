@@ -345,6 +345,54 @@ namespace Test.Shared.Suites
                 }
             });
 
+            add("T-EXT-120", "boto3: tests/boto3/s3_post_upload.py, generate_presigned_post at boto3's default signature version and with s3v4, posted as a browser posts a form, against the anonymous node and a node with S3.AllowAnonymous false (S20)", Tools(ExternalToolEnum.Python), async c =>
+            {
+                ExternalTool python = await InteropPackages.Boto3Async(c.Token);
+                string script = ClientPins.RepositoryPath("tests", "boto3", "s3_post_upload.py") ?? throw new InvalidOperationException("tests/boto3/s3_post_upload.py not found");
+                await using (RestTestServer strict = await RestTestServer.StartAsync(c.Target, true, false, false, false, s =>
+                {
+                    s.S3.AllowAnonymous = false;
+                    s.S3.StaticAccessKey = ExternalClientServer.AccessKey;
+                    s.S3.StaticSecretKey = ExternalClientServer.SecretKey;
+                }, c.Token).ConfigureAwait(false))
+                {
+                    foreach (string endpoint in new string[] { "http://127.0.0.1:" + c.S3Port, strict.S3ServiceUrl!.TrimEnd('/') })
+                    {
+                        ExternalRunRequest request = new ExternalRunRequest("-I", script, "--endpoint", endpoint);
+                        request.Environment["PEPPERX_S3_ACCESS_KEY"] = ExternalClientServer.AccessKey;
+                        request.Environment["PEPPERX_S3_SECRET_KEY"] = ExternalClientServer.SecretKey;
+                        request.Timeout = TimeSpan.FromMinutes(5);
+                        ExternalRunResult result = await python.RunAsync(request, c.Token);
+                        Ok(result, "s3_post_upload.py against " + endpoint);
+                        Check.True(LastLine(result.Output).EndsWith(" passed, 0 failed", StringComparison.Ordinal), "s3_post_upload.py summary: " + result.Output);
+                    }
+                }
+            });
+
+            add("T-EXT-121", "AWS SDK for JavaScript v3: tests/aws-sdk-js/s3_post_upload.mjs, @aws-sdk/s3-presigned-post createPresignedPost posted with fetch and FormData, against the anonymous node and a node with S3.AllowAnonymous false (S20)", Tools(ExternalToolEnum.Node, ExternalToolEnum.Npm), async c =>
+            {
+                string dir = await InteropPackages.AwsSdkJsAsync(c.Token);
+                await using (RestTestServer strict = await RestTestServer.StartAsync(c.Target, true, false, false, false, s =>
+                {
+                    s.S3.AllowAnonymous = false;
+                    s.S3.StaticAccessKey = ExternalClientServer.AccessKey;
+                    s.S3.StaticSecretKey = ExternalClientServer.SecretKey;
+                }, c.Token).ConfigureAwait(false))
+                {
+                    foreach (string endpoint in new string[] { "http://127.0.0.1:" + c.S3Port, strict.S3ServiceUrl!.TrimEnd('/') })
+                    {
+                        ExternalRunRequest request = new ExternalRunRequest(Path.Combine(dir, "s3_post_upload.mjs"), "--endpoint", endpoint);
+                        request.WorkDirectory = dir;
+                        request.Environment["PEPPERX_S3_ACCESS_KEY"] = ExternalClientServer.AccessKey;
+                        request.Environment["PEPPERX_S3_SECRET_KEY"] = ExternalClientServer.SecretKey;
+                        request.Timeout = TimeSpan.FromMinutes(5);
+                        ExternalRunResult result = await Tool(ExternalToolEnum.Node).RunAsync(request, c.Token);
+                        Ok(result, "s3_post_upload.mjs against " + endpoint);
+                        Check.True(LastLine(result.Output).EndsWith(" passed, 0 failed", StringComparison.Ordinal), "s3_post_upload.mjs summary: " + result.Output);
+                    }
+                }
+            });
+
             add("T-EXT-71","aws: s3 cp --metadata --content-encoding --cache-control, get-object --response-content-disposition, copy-object REPLACE metadata, and MetadataTooLarge", aws, async c =>
             {
                 string bucket = await AwsBucketAsync(c);

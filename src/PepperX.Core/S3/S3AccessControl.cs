@@ -37,6 +37,11 @@ namespace PepperX.Core.S3
         public const string CannedAclHeader = "x-amz-acl";
 
         /// <summary>
+        /// The canned ACL field of a browser-based POST upload's form (S20).
+        /// </summary>
+        public const string FormAclField = "acl";
+
+        /// <summary>
         /// The Object Ownership request header of <c>CreateBucket</c>.
         /// </summary>
         public const string ObjectOwnershipHeader = "x-amz-object-ownership";

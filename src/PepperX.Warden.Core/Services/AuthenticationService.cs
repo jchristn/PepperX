@@ -258,6 +258,122 @@ namespace PepperX.Warden.Core.Services
             return outcome;
         }
 
+        /// <summary>
+        /// Authenticate a browser-based POST upload (S20, Amazon S3 <c>PostObject</c>) from its form fields: a Signature
+        /// Version 4 signature over the base64 <c>policy</c> (<c>x-amz-algorithm</c>, <c>x-amz-credential</c>,
+        /// <c>x-amz-date</c>, <c>x-amz-signature</c>). The credential is found by access key as for a header signature
+        /// (the tenant comes from it), and the scope must name an accepted region and service and the date of
+        /// <c>x-amz-date</c>. The signing time is not held to <see cref="S3Options.ClockSkewSeconds"/>: a form is used until
+        /// its policy expires, which the caller checks. A form without signature fields continues with
+        /// <see cref="AuthenticationResultEnum.None"/>; Signature Version 2 forms are refused, as SigV2 is everywhere in
+        /// Warden (D7). Failures are audited and rate limited like any S3 signature failure.
+        /// </summary>
+        /// <param name="fields">The form fields before the file part.</param>
+        /// <param name="request">The request for hints, rate limits, and audit (host, source address).</param>
+        /// <param name="options">S3 options.</param>
+        /// <param name="context">Context to fill.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>The outcome. Never null.</returns>
+        /// <exception cref="ArgumentNullException">An argument is null.</exception>
+        public async Task<AuthenticationOutcome> AuthenticateS3PostAsync(System.Collections.Specialized.NameValueCollection fields, AuthenticationRequest request, S3Options options, RequestContext context, CancellationToken token = default)
+        {
+            ArgumentNullException.ThrowIfNull(fields);
+            ArgumentNullException.ThrowIfNull(request);
+            ArgumentNullException.ThrowIfNull(options);
+            ArgumentNullException.ThrowIfNull(context);
+            AuthenticationOutcome outcome = await AuthenticateS3PostCoreAsync(fields, request, options, context, token).ConfigureAwait(false);
+            AuthenticationContext auth = context.Authentication;
+            if (auth.Scheme != null || outcome.Result != AuthenticationResultEnum.None) WardenTelemetry.RecordAuthentication(auth.Scheme, outcome.Result);
+            if (!outcome.Continue)
+            {
+                AuditEventTypeEnum kind = outcome.ErrorCode == S3ErrorCodes.SlowDown ? AuditEventTypeEnum.RateLimited : outcome.Result == AuthenticationResultEnum.Conflict ? AuditEventTypeEnum.TenantConflict : AuditEventTypeEnum.AuthFailure;
+                Audit(kind, context, FailureDescription(auth), outcome.StatusCode);
+            }
+            else
+            {
+                AuditCredentialUse(context);
+            }
+
+            return outcome;
+        }
+
+        private async Task<AuthenticationOutcome> AuthenticateS3PostCoreAsync(System.Collections.Specialized.NameValueCollection fields, AuthenticationRequest request, S3Options options, RequestContext context, CancellationToken token)
+        {
+            context.SourceIp ??= request.SourceIp;
+            context.UserAgent ??= request.UserAgent;
+            AuthenticationContext auth = context.Authentication;
+
+            string? algorithm = fields["x-amz-algorithm"];
+            string? credential = fields["x-amz-credential"];
+            string? signature = fields["x-amz-signature"];
+            bool v2 = !String.IsNullOrEmpty(fields["AWSAccessKeyId"]) || !String.IsNullOrEmpty(fields["signature"]);
+            bool v4 = !String.IsNullOrEmpty(algorithm) || !String.IsNullOrEmpty(credential) || !String.IsNullOrEmpty(signature);
+            if (!v2 && !v4) return new AuthenticationOutcome { Result = AuthenticationResultEnum.None };
+            auth.Scheme = AuthSchemeEnum.AccessKeySignature;
+            if (!v4) return S3Fail(auth, 400, AuthenticationResultEnum.Invalid, S3ErrorCodes.InvalidRequest, "Signature Version 2 is not supported; sign POST policies with AWS4-HMAC-SHA256.", "post sigv2");
+
+            string[] scope = (credential ?? String.Empty).Split('/');
+            if (!String.Equals(algorithm, S3PostForm.Algorithm, StringComparison.Ordinal) || scope.Length != 5 || String.IsNullOrEmpty(scope[0]) || String.IsNullOrEmpty(signature))
+            {
+                return S3Fail(auth, 400, AuthenticationResultEnum.Invalid, S3ErrorCodes.InvalidArgument, "A signed POST upload needs x-amz-algorithm AWS4-HMAC-SHA256, an x-amz-credential of the form access-key/date/region/service/aws4_request, and x-amz-signature.", "post sigv4 malformed");
+            }
+
+            string accessKey = scope[0];
+            auth.AttemptedIdentity = Attempted("access key", accessKey);
+            List<string> limitKeys = new List<string>();
+            if (!String.IsNullOrEmpty(request.SourceIp)) limitKeys.Add("ip:" + request.SourceIp);
+            limitKeys.Add("key:" + accessKey);
+            foreach (string key in limitKeys)
+            {
+                TimeSpan? retry = await _Limiter.CheckAsync(key, token).ConfigureAwait(false);
+                if (retry != null)
+                {
+                    AuthenticationOutcome limited = S3Fail(auth, 503, AuthenticationResultEnum.Invalid, S3ErrorCodes.SlowDown, "Too many failed attempts; reduce your request rate.", "rate limited");
+                    limited.RetryAfterSeconds = Math.Max(1, (int)Math.Ceiling(retry.Value.TotalSeconds));
+                    return limited;
+                }
+            }
+
+            if (!options.Regions.Contains(scope[2]))
+            {
+                return S3Fail(auth, 400, AuthenticationResultEnum.Invalid, S3ErrorCodes.InvalidArgument, "The x-amz-credential is malformed; the region '" + scope[2] + "' is wrong; expecting '" + options.Regions[0] + "'.", "post sigv4 region");
+            }
+
+            if (!String.Equals(scope[3], options.Service, StringComparison.Ordinal) || !String.Equals(scope[4], SigV4.Terminator, StringComparison.Ordinal))
+            {
+                return S3Fail(auth, 400, AuthenticationResultEnum.Invalid, S3ErrorCodes.InvalidArgument, "The x-amz-credential is malformed; the credential scope must end with '" + options.Service + "/" + SigV4.Terminator + "'.", "post sigv4 service");
+            }
+
+            DateTime signedUtc;
+            if (!SigV4.TryParseAmzDate(fields["x-amz-date"], out signedUtc) || !String.Equals(scope[1], signedUtc.ToString("yyyyMMdd", CultureInfo.InvariantCulture), StringComparison.Ordinal))
+            {
+                return S3Fail(auth, 400, AuthenticationResultEnum.Invalid, S3ErrorCodes.InvalidArgument, "Invalid credential date. Date is not the same as x-amz-date.", "post sigv4 scope date");
+            }
+
+            string? policy = fields["policy"];
+            if (String.IsNullOrEmpty(policy))
+            {
+                return S3Fail(auth, 403, AuthenticationResultEnum.Invalid, S3ErrorCodes.AccessDenied, "A signed POST upload must carry a policy.", "post without policy");
+            }
+
+            AuthenticationOutcome verified = await VerifyKeySignatureAsync(accessKey, signature!, secret => S3PostForm.SignV4(policy, secret, scope[1], scope[2], scope[3]), auth, token).ConfigureAwait(false);
+            if (!verified.Continue)
+            {
+                if (verified.ErrorCode == S3ErrorCodes.AccessDenied)
+                {
+                    foreach (string key in limitKeys) await _Limiter.RecordFailureAsync(key, token).ConfigureAwait(false);
+                }
+
+                return verified;
+            }
+
+            TenantHints hints = await CollectHintsAsync(request, auth.Tenant?.Id, token).ConfigureAwait(false);
+            if (hints.Conflict) return S3Fail(auth, 400, AuthenticationResultEnum.Conflict, S3ErrorCodes.InvalidRequest, "The request names a tenant other than the caller's.", "tenant hints conflict");
+            context.TenantId = hints.TenantId;
+            auth.Result = AuthenticationResultEnum.Success;
+            return new AuthenticationOutcome { Result = AuthenticationResultEnum.Success };
+        }
+
         private async Task<AuthenticationOutcome> AuthenticateS3CoreAsync(SigV4Request signed, AuthenticationRequest request, S3Options options, RequestContext context, CancellationToken token)
         {
             context.SourceIp ??= request.SourceIp;
@@ -341,13 +457,22 @@ namespace PepperX.Warden.Core.Services
             return new AuthenticationOutcome { Result = AuthenticationResultEnum.Success };
         }
 
-        private async Task<AuthenticationOutcome> VerifySigV4Async(SigV4Request signed, SigV4Signature sig, AuthenticationContext auth, CancellationToken token)
+        private Task<AuthenticationOutcome> VerifySigV4Async(SigV4Request signed, SigV4Signature sig, AuthenticationContext auth, CancellationToken token)
         {
-            CachedAccessKey? cached = _KeyCache?.Get(sig.AccessKey);
-            Credential? credential = cached != null ? cached.Credential : await _Database.Credentials.ReadByAccessKeyAsync(sig.AccessKey, token).ConfigureAwait(false);
+            return VerifyKeySignatureAsync(sig.AccessKey, sig.Signature, secret => SigV4.Compute(signed, sig, secret), auth, token);
+        }
+
+        /// <summary>
+        /// Find a credential by access key, decrypt its secret, and compare the signature it computes (with
+        /// <paramref name="compute"/>) with the one presented, in constant time; then resolve its principal.
+        /// </summary>
+        private async Task<AuthenticationOutcome> VerifyKeySignatureAsync(string accessKey, string presented, Func<string, string> compute, AuthenticationContext auth, CancellationToken token)
+        {
+            CachedAccessKey? cached = _KeyCache?.Get(accessKey);
+            Credential? credential = cached != null ? cached.Credential : await _Database.Credentials.ReadByAccessKeyAsync(accessKey, token).ConfigureAwait(false);
             if (credential == null)
             {
-                SigV4.Matches(SigV4.Compute(signed, sig, DecoySecret), sig.Signature);
+                SigV4.Matches(compute(DecoySecret), presented);
                 return S3Fail(auth, 403, AuthenticationResultEnum.NotFound, S3ErrorCodes.AccessDenied, _Unauthorized, "unknown access key");
             }
 
@@ -360,7 +485,7 @@ namespace PepperX.Warden.Core.Services
 
             string? secret = _Credentials.RevealSecret(credential);
             if (secret == null) return S3Fail(auth, 403, AuthenticationResultEnum.Invalid, S3ErrorCodes.AccessDenied, _Unauthorized, "secret does not decrypt");
-            if (!SigV4.Matches(SigV4.Compute(signed, sig, secret), sig.Signature)) return S3Fail(auth, 403, AuthenticationResultEnum.Invalid, S3ErrorCodes.AccessDenied, _Unauthorized, "signature mismatch");
+            if (!SigV4.Matches(compute(secret), presented)) return S3Fail(auth, 403, AuthenticationResultEnum.Invalid, S3ErrorCodes.AccessDenied, _Unauthorized, "signature mismatch");
 
             AuthenticationOutcome principal = await KeyPrincipalAsync(cached, credential, auth, token).ConfigureAwait(false);
             if (!principal.Continue)

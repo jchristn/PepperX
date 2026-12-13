@@ -187,7 +187,21 @@ namespace PepperX.Warden.Server.DataPlane.S3
                     string? location = response.Headers.Get("Location");
                     if (location != null)
                     {
-                        string rewritten = S3ResponseRewriter.RewritePath(location, state.Names, virtualBackend);
+                        string rewritten;
+                        if (state.Operation == "PostObject" && response.StatusCode == 303)
+                        {
+                            // S20: success_action_redirect is the page's own URL; only its bucket parameter names the bucket.
+                            rewritten = S3ResponseRewriter.RewriteRedirectBucket(location, state.Names);
+                        }
+                        else if (state.Operation == "PostObject")
+                        {
+                            rewritten = S3ResponseRewriter.ReplaceOrigin(S3ResponseRewriter.RewritePath(location, state.Names, virtualBackend), state.PublicOrigin);
+                        }
+                        else
+                        {
+                            rewritten = S3ResponseRewriter.RewritePath(location, state.Names, virtualBackend);
+                        }
+
                         if (!ReferenceEquals(rewritten, location)) response.Headers.Set("Location", rewritten);
                     }
 
@@ -235,11 +249,20 @@ namespace PepperX.Warden.Server.DataPlane.S3
             // Content-Length for a request without a body, so the signed value is put back.
             S3BodylessContentLength.Restore(signed.Headers, gateway.BodyState == GatewayBodyStateEnum.None && gateway.ContentLength <= 0);
 
+            // S20: a browser form upload is authenticated from its form fields (the policy signature), not a header.
+            S3PostForm? postForm = null;
+            if (IsFormPost(gateway))
+            {
+                GatewayDecision? unreadable = ReadPostForm(gateway, context, state, resource, out postForm);
+                if (unreadable != null) return unreadable;
+            }
+
             AuthenticationOutcome authenticated;
             Stopwatch watch = Stopwatch.StartNew();
             using (Activity? span = WardenTelemetry.StartStage(StageSpanEnum.Authenticate))
             {
-                authenticated = await _Authentication.AuthenticateS3Async(signed, authRequest, _Options, context, token).ConfigureAwait(false);
+                if (postForm != null) authenticated = await _Authentication.AuthenticateS3PostAsync(postForm.Fields, authRequest, _Options, context, token).ConfigureAwait(false);
+                else authenticated = await _Authentication.AuthenticateS3Async(signed, authRequest, _Options, context, token).ConfigureAwait(false);
             }
 
             WardenTelemetry.RecordStage(ProtocolEnum.S3, RequestStageEnum.Authenticate, watch.Elapsed.TotalSeconds);
@@ -329,6 +352,12 @@ namespace PepperX.Warden.Server.DataPlane.S3
                 if (refusal != null) return refusal;
             }
 
+            if (classified.Operation == "PostObject" && postForm != null)
+            {
+                GatewayDecision? refusal = CheckPostForm(postForm, context, classified, state, resource, tenantId);
+                if (refusal != null) return refusal;
+            }
+
             if (classified.Operation == "DeleteBucket")
             {
                 if (!await _Containers.BeginDeleteAsync(bucket, token).ConfigureAwait(false))
@@ -341,7 +370,97 @@ namespace PepperX.Warden.Server.DataPlane.S3
 
             GatewayDecision forward = Forward(context, classified, bucket, source, state);
             StripExpectedOwner(gateway, forward);
+
+            // S20: the node skips its own policy evaluation (which would see the backend bucket name) only for a form
+            // Warden verified, and only from a peer in its S3.TrustedProxies; a client's own header never passes.
+            if (gateway.Headers.Get(S3PostForm.PolicyVerifiedHeader) != null) forward.RemoveHeader(S3PostForm.PolicyVerifiedHeader);
+            if (classified.Operation == "PostObject" && postForm != null) forward.SetHeader(S3PostForm.PolicyVerifiedHeader, "true");
             return forward;
+        }
+
+        /// <summary>
+        /// S20: whether a request is a browser form upload: a <c>POST</c> with a <c>multipart/form-data</c> body and no
+        /// query string (path-style <c>POST /{bucket}</c>, or <c>POST /</c> on a virtual-hosted bucket).
+        /// </summary>
+        private static bool IsFormPost(GatewayDecisionContext gateway)
+        {
+            return String.Equals(gateway.Method, "POST", StringComparison.OrdinalIgnoreCase)
+                && String.IsNullOrEmpty(gateway.QueryString)
+                && S3PostForm.IsForm(gateway.Headers.Get("Content-Type"));
+        }
+
+        /// <summary>
+        /// S20: parse a form upload's buffered body (Switchboard buffers <c>POST /</c> and <c>POST /{bucket}</c> up to
+        /// <c>DataPlane.S3Protocol.DeleteObjectsBodyLimitBytes</c>, <see cref="S3BodyRoutes"/>). A form over that limit
+        /// cannot have its policy checked, so it is refused with <c>400 EntityTooLarge</c>. Returns the refusal, or null
+        /// with the form.
+        /// </summary>
+        private GatewayDecision? ReadPostForm(GatewayDecisionContext gateway, RequestContext context, S3RequestState state, string resource, out S3PostForm? form)
+        {
+            form = null;
+            switch (gateway.BodyState)
+            {
+                case GatewayBodyStateEnum.Buffered:
+                    break;
+                case GatewayBodyStateEnum.OverBudget:
+                    return Error(503, S3ErrorCodes.SlowDown, "Please reduce your request rate.", resource, context, state, false, 1);
+                case GatewayBodyStateEnum.TooLarge:
+                    return Error(400, S3ErrorCodes.EntityTooLarge, "Your proposed upload exceeds the maximum allowed size: a POST upload through Warden may be at most " + _Options.DeleteObjectsBodyLimitBytes.ToString(CultureInfo.InvariantCulture) + " bytes (DataPlane.S3Protocol.DeleteObjectsBodyLimitBytes); use PutObject or a multipart upload for larger objects.", resource, context, state, false, null);
+                default:
+                    return Error(400, S3ErrorCodes.MalformedPOSTRequest, "The body of your POST request is not well-formed multipart/form-data.", resource, context, state, false, null);
+            }
+
+            try
+            {
+                form = S3PostForm.Parse(gateway.Body, gateway.Headers.Get("Content-Type"));
+                return null;
+            }
+            catch (S3PostException ex)
+            {
+                return Error(ex.StatusCode, ex.Code, ex.Message, resource, context, state, false, null);
+            }
+        }
+
+        /// <summary>
+        /// S20: a verified form's policy, evaluated against the bucket name the client used (the node would see the
+        /// backend name), its file size against <c>content-length-range</c>, and its fields against the header rules of
+        /// <c>PutObject</c> (<see cref="S3HeaderPolicy"/>, the expected bucket owner being the tenant GUID). Refusals are
+        /// audited. Returns the refusal, or null.
+        /// </summary>
+        private GatewayDecision? CheckPostForm(S3PostForm form, RequestContext context, S3ClassifiedRequest classified, S3RequestState state, string resource, string tenantId)
+        {
+            try
+            {
+                string? policy = form.Fields["policy"];
+                if (!String.IsNullOrEmpty(policy))
+                {
+                    S3PostPolicy parsed = S3PostPolicy.Parse(policy);
+                    parsed.Evaluate(form.Fields, classified.Bucket ?? String.Empty, DateTime.UtcNow);
+                    parsed.CheckLength(form.FileLength, true);
+                }
+            }
+            catch (S3PostException ex)
+            {
+                AuditRefusal(context, classified, "Refused S3 POST upload: " + ex.Message, ex.StatusCode);
+                return Error(ex.StatusCode, ex.Code, ex.Message, resource, context, state, false, null);
+            }
+
+            S3HeaderRefusal? refusal = S3HeaderPolicy.Evaluate("PostObject", name => form.Fields[name], true, tenantId);
+            if (refusal == null) return null;
+            AuditRefusal(context, classified, "Refused S3 POST upload field " + refusal.Header + ": " + refusal.Message, refusal.StatusCode);
+            return Error(refusal.StatusCode, refusal.Code, refusal.Message, resource, context, state, false, null);
+        }
+
+        private void AuditRefusal(RequestContext context, S3ClassifiedRequest classified, string description, int status)
+        {
+            try
+            {
+                _Authorization.AuditSink?.NotFound(context, classified.Scope, description, status);
+            }
+            catch (Exception ex)
+            {
+                _Logging?.Warn(_Header + "audit sink failed: " + ex.Message);
+            }
         }
 
         /// <summary>

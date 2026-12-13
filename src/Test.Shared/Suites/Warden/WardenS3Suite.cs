@@ -259,6 +259,8 @@ namespace Test.Shared.Suites.Warden
             Op("DELETE", "/photos", "tagging", null, "DeleteBucketTagging");
             Op("GET", "/photos", "uploads", null, "ListMultipartUploads");
             Op("POST", "/photos", "delete", null, "DeleteObjects");
+            Op("POST", "/photos", "", null, "PostObject");
+            Op("POST", "/photos", "restore", null, null);
             Op("GET", "/photos", "acl", null, "GetBucketAcl");
             Op("PUT", "/photos", "acl", null, "PutBucketAcl");
             Op("GET", "/photos", "ownershipControls", null, "GetBucketOwnershipControls");
