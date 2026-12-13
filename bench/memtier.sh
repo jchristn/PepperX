@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 #
-# Cross-check with memtier_benchmark (REDIS_PERFORMANCE_COMPARISON.md section 5): the same load from an
+# Cross-check with memtier_benchmark (docs/REDIS_PERFORMANCE_COMPARISON.md section 5): the same load from an
 # independent C client against PepperX and Redis, so a weakness in the .NET harness cannot pass for a server
 # result. Uses the bench/ stack's cpusets (see run.sh); the stack is started fresh and removed afterwards, so
 # run one bench script at a time.

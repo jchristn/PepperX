@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 #
-# Run one scenario of REDIS_PERFORMANCE_COMPARISON.md on the bench/ stack and write the JSON results to
+# Run one scenario of docs/REDIS_PERFORMANCE_COMPARISON.md on the bench/ stack and write the JSON results to
 # bench/results/.
 #
 #   bench/run.sh s1                                   # Memory vs Redis (no persistence), 4 cores each, every workload

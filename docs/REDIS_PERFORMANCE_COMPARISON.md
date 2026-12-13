@@ -38,7 +38,7 @@ parity scripts and `docker/compose.test.yaml` pin.
   - **Memory mode** against Redis with persistence off.
   - **Durable mode** against Redis with AOF, and against Redis with replication and Sentinel.
 - Cover the capabilities people use PepperX for (section 2), not only `GET`/`SET`.
-- Find out where PepperX stands against the [Appendix B targets](archive/V020_PLAN.md#appendix-b-performance-targets)
+- Find out where PepperX stands against the [Appendix B targets](../archive/V020_PLAN.md#appendix-b-performance-targets)
   under fair conditions, and turn every miss into a tracked item in the
   [gap plan](#plan-to-resolve-and-close-gaps).
 - Make the comparison repeatable: one command per scenario, results as JSON in the repository, and a
@@ -48,7 +48,7 @@ parity scripts and `docker/compose.test.yaml` pin.
 
 - Beating Redis on raw single-key throughput. Appendix B targets a fraction of Redis on purpose.
 - Benchmarking commands PepperX does not implement (Lua, `FUNCTION`, Redis Cluster, `WAIT`, and the
-  rest of the [not supported list](docs/RESP_API.md)). These go in the capability table in
+  rest of the [not supported list](RESP_API.md)). These go in the capability table in
   section 3.3, with no performance numbers.
 - Comparing with Valkey, Dragonfly, KeyDB, or Garnet. The harness should make that easy to add later.
 
@@ -56,7 +56,7 @@ parity scripts and `docker/compose.test.yaml` pin.
 
 ## 2. What people use PepperX for
 
-These are the use cases the README and [MEMORY_MODE.md](docs/MEMORY_MODE.md) promote. Each one maps
+These are the use cases the README and [MEMORY_MODE.md](MEMORY_MODE.md) promote. Each one maps
 to workloads in section 6. A use case counts as covered only when it has at least one throughput
 workload and one correctness check.
 
@@ -108,7 +108,7 @@ S1 and S2 are in scope for this round. S3 to S6 (Durable mode) are deferred.
 
 ### 3.3 Capability comparison (no benchmark)
 
-This table is filled from [RESP_API.md](docs/RESP_API.md) and the parity scripts. It is part of the
+This table is filled from [RESP_API.md](RESP_API.md) and the parity scripts. It is part of the
 comparison because people choose a store on capability first.
 
 | Capability | Redis 8.12.1 | PepperX Memory | PepperX Durable | Notes |

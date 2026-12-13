@@ -275,7 +275,7 @@ This is deliberate: the formula is exact and repeatable, so tests can assert it 
 means the same thing on every machine. PepperX does not inflate it to imitate Redis.
 
 The effect is measurable. In the `cache-eviction` workload of
-[`REDIS_PERFORMANCE_COMPARISON.md`](../REDIS_PERFORMANCE_COMPARISON.md) (64 MiB limit, `allkeys-lru`,
+[`REDIS_PERFORMANCE_COMPARISON.md`](REDIS_PERFORMANCE_COMPARISON.md) (64 MiB limit, `allkeys-lru`,
 200,000 keys of 1 KiB, skewed reads, set on miss), PepperX's hit rate was 52.5% and Redis's 49.2%,
 because PepperX kept more of the keys resident.
 

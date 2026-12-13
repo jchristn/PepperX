@@ -1,4 +1,4 @@
-# Benchmark stack for REDIS_PERFORMANCE_COMPARISON.md. Not a deployment: use bench/run.sh.
+# Benchmark stack for docs/REDIS_PERFORMANCE_COMPARISON.md. Not a deployment: use bench/run.sh.
 #
 # Every server and the load generator run as containers on one bridge network, so PepperX and Redis are
 # reached over the same network path. Each container gets its own cpuset: the servers never share cores

@@ -10,7 +10,7 @@ namespace Test.Performance
     using System.Threading.Tasks;
 
     /// <summary>
-    /// Records the environment of a run (REDIS_PERFORMANCE_COMPARISON.md rule 8) and checks that the reference
+    /// Records the environment of a run (docs/REDIS_PERFORMANCE_COMPARISON.md rule 8) and checks that the reference
     /// Redis is configured as the scenario says (section 9.1 item 6), so a mislabelled run cannot happen.
     /// </summary>
     public static class BenchEnvironment

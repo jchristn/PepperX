@@ -17,7 +17,7 @@ namespace Test.Shared.Suites
     /// <summary>
     /// The RESP request parsers and listener: PepperX's stateless parser (shared with Warden's RESP proxy),
     /// RedisRespServer's incremental reader with the framing PepperX configures its listener with, and the listener
-    /// itself over the wire (REDIS_PERFORMANCE_COMPARISON.md P1, PF17.3): multibulk and inline parsing, partial and
+    /// itself over the wire (docs/REDIS_PERFORMANCE_COMPARISON.md P1, PF17.3): multibulk and inline parsing, partial and
     /// split frames, protocol errors, deep pipelines, and large values arriving over many reads.
     /// </summary>
     public static class RespWireSuite

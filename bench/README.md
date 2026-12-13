@@ -4,7 +4,7 @@ Benchmark scripts. Results, with the commit, images, and host they ran on, go to
 
 | Script | What it measures |
 |---|---|
-| `run.sh` | `REDIS_PERFORMANCE_COMPARISON.md`: PepperX against Redis on the `pepperx-bench` stack (`compose.yaml`) |
+| `run.sh` | `docs/REDIS_PERFORMANCE_COMPARISON.md`: PepperX against Redis on the `pepperx-bench` stack (`compose.yaml`) |
 | `memtier.sh` | The same comparison with `memtier_benchmark` as an independent client |
 | `warden.sh` | `WARDEN_PLAN.md` W19: what Warden costs, on the running Warden stack (`docker/compose.warden.yaml`) |
 | `s3.sh` | `S3_IMPROVEMENTS_PLAN.md` S27: the S3 endpoint before and after the S3 plan, direct to a node and through Warden |

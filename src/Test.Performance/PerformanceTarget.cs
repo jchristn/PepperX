@@ -105,7 +105,7 @@ namespace Test.Performance
             d["ft-search-text"] = T(0.3, null, 25);
             d["ft-search-hybrid"] = T(0.3, null, 25);
             d["ft-aggregate"] = T(0.3, null, 25);
-            // REDIS_PERFORMANCE_COMPARISON.md section 6.2 additions.
+            // docs/REDIS_PERFORMANCE_COMPARISON.md section 6.2 additions.
             d["rate-limit-window"] = T(0.5, null, 2);
             d["cache-aside-realistic"] = T(0.5, null, 2);
             d["value-size-1k"] = T(0.5, null, 2);

@@ -1580,7 +1580,7 @@ Log:
 
 ## Phase 8: PepperX performance (Redis parity)
 
-These items come from the gap plan in `REDIS_PERFORMANCE_COMPARISON.md` ("Plan to resolve and close gaps"), which
+These items come from the gap plan in `docs/REDIS_PERFORMANCE_COMPARISON.md` ("Plan to resolve and close gaps"), which
 now points here. That document stays the evidence base: methods, fairness rules, workloads, and results (R0 to R6)
 and analysis (A1 to A5). This plan tracks the work. The comparison's IDs are kept in each heading so its tables
 still trace. Every item follows the fairness rules in section 4.2 of that document, records runs under
