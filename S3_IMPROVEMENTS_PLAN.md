@@ -110,7 +110,7 @@ it. An item that does not touch a surface says so in its Log ("Dashboard: no cha
 | S19 | Chunk and trailer signature verification | S00, S05 | Blocked (S19.3, the Warden half: Q5 open and Switchboard SB-12 unpublished; the node half is done) |
 | S20 | Browser-based POST uploads (presigned POST) | L3, S08, S18 | Done |
 | S21 | Warden data plane parity | each S item it covers | Done (`VerifyChunkSignatures` stays with S19.3) |
-| S22 | Warden dashboard and management API | S21 | Not started |
+| S22 | Warden dashboard and management API | S21 | Done (the chunk-signature switch is shown as not yet available until S19.3) |
 | S23 | Node dashboard | S07, S08, S10, S14, S17 | Not started |
 | S24 | SDKs | S07, S13, S22 | Not started |
 | S25 | Analytics, telemetry, and Grafana | S12, S13, S10, S16 | Not started |
@@ -2371,6 +2371,7 @@ Status: Done (S17.6 moves to S22 and S23) · Depends on: S00, L4
       stacks stay path-style by default.
 - [x] S17.5 Tests: AWSSDK.S3, boto3, JS v3 with path-style off, against a node and Warden, using a test resolver.
 - [ ] S17.6 Dashboards' Connect views show the virtual-hosted configuration when base domains are set (S22, S23).
+      (Warden half done in S22.4, Claude, 2026-12-12; the node dashboard half waits on S23)
       Deferred to S22 and S23, which build the Connect views; the settings they read (`S3.BaseDomains`,
       `DataPlane.S3Protocol.BaseDomains`, a tenant's `s3BaseDomain`) exist.
 
@@ -2860,23 +2861,101 @@ Log:
 
 ### S22. Warden dashboard and management API
 
-Status: Not started · Depends on: S21
+Status: Done (the chunk-signature switch is shown as not yet available until S19.3) · Depends on: S21
 
-- [ ] S22.1 Management API: the new data-plane settings readable and writable through the existing settings routes,
-      documented in `docs/WARDEN_REST_API.md` and the OpenAPI document.
-- [ ] S22.2 Warden dashboard (`dashboard/warden/src`) Settings: an S3 section for base domains, chunk-signature
-      verification, and POST uploads, with help text linking to `docs/S3_API.md`.
-- [ ] S22.3 Tenant pages: the tenant's S3 base domain shown with the resulting virtual-hosted endpoint.
-- [ ] S22.4 Connect view and credential detail: copy-paste snippets for the AWS CLI, boto3, JS v3, and AWSSDK.S3 in
-      path-style and virtual-hosted form, presigned URL and presigned POST examples.
-- [ ] S22.5 Audit and request-history filters list the new S3 operation names and error codes.
-- [ ] S22.6 i18n: every new string in all six languages (`en`, `de`, `es`, `fr`, `ja`, `zh`); `dashboard/warden/PARITY.md`
-      and `ROUTES.md` updated; dashboard tests and QA scripts.
+- [x] S22.1 Management API: the new data-plane settings readable and writable through the existing settings routes,
+      documented in `docs/WARDEN_REST_API.md` and the OpenAPI document. (Claude, 2026-12-12)
+- [x] S22.2 Warden dashboard (`dashboard/warden/src`) Settings: an S3 section for base domains, chunk-signature
+      verification, and POST uploads, with help text linking to `docs/S3_API.md`. (Claude, 2026-12-12; chunk-signature
+      verification has no setting until S19.3, so the card shows it disabled as "Not available yet" with the reason)
+- [x] S22.3 Tenant pages: the tenant's S3 base domain shown with the resulting virtual-hosted endpoint.
+      (Claude, 2026-12-12)
+- [x] S22.4 Connect view and credential detail: copy-paste snippets for the AWS CLI, boto3, JS v3, and AWSSDK.S3 in
+      path-style and virtual-hosted form, presigned URL and presigned POST examples. (Claude, 2026-12-12)
+- [x] S22.5 Audit and request-history filters list the new S3 operation names and error codes. (Claude, 2026-12-12;
+      request history records no operation name or error code, see the Log)
+- [x] S22.6 i18n: every new string in all six languages (`en`, `de`, `es`, `fr`, `ja`, `zh`); `dashboard/warden/PARITY.md`
+      and `ROUTES.md` updated; dashboard tests and QA scripts. (Claude, 2026-12-12)
 
 Acceptance criteria: an administrator can configure and find everything this plan adds to Warden without editing
 `warden.json`.
 
 Log:
+
+- 2026-12-12: Done on `feature/s3` (worktree branch), on top of S21 (`30fc5a8a`).
+  - **S22.1 (management API).** The settings routes already read and wrote `dataPlane.s3Protocol` (S21.4); the
+    OpenAPI document described both as an untyped `object`. Now `GET /v1.0/settings` answers and `PUT` takes the
+    `WardenSettings` schema, built by reflection like the model schemas (every section, plus `overriddenFields`, GET
+    only), and `dataPlane.s3Protocol` is `S3Options` with a description on every field (`SettingsRoutes.AddSchemas`,
+    called from `WardenServer.AddSchemas`). **Finding:** a refused field inside a nested section was named
+    `DataPlane.BaseDomains` (top section plus the exception's parameter); it is now located in the patch and named in
+    full, `DataPlane.S3Protocol.BaseDomains`. `docs/WARDEN_REST_API.md` gains "S3 data plane settings" (fields,
+    defaults, environment variables, an example, live application, the OpenAPI schemas).
+  - **S22.2 (Settings).** System > Settings shows an S3 card first for `dataPlane.s3Protocol`; the generic sections
+    leave those paths out. Shared base domains are a textarea, one per line (commas accepted), with an error naming
+    entries the server will refuse and a hint showing how others are normalized; POST uploads and regions keep the
+    generic controls; every field has help text and a link to the matching `docs/S3_API.md` section. The
+    chunk-signature switch does not exist until S19.3 (Q5, Switchboard SB-12), so the card shows it disabled with
+    "Not available yet" and why; if the setting appears in a later server, the card renders it as a checkbox.
+    Environment-overridden fields are read-only, as elsewhere.
+  - **S22.3 (Tenants).** The Tenants table gains an S3 endpoint column (`http://{bucket}.{s3BaseDomain}:8001`, on the
+    S3 port from `config.json`), and the tenant form's help text now says `<bucket>.<domain>` (it said
+    `<tenant>.<domain>`, which was wrong) and that a wildcard DNS name is needed.
+  - **S22.4 (Connect and credential detail).** Warden had no Connect view (the copied PepperX one is unrouted), so a
+    new Data tab, Connect (`/dashboard/data/connect`, anyone signed in), shows the active tenant's endpoints:
+    path-style, and virtual-hosted for the tenant's `s3BaseDomain` (from `GET /v1.0/tenants/{t}`) and each shared base
+    domain (from `GET /v1.0/settings`, system administrators only; anyone else is told shared domains come from the
+    administrator). Inputs for access key, region (the first of `regions`), bucket, key, addressing style, and base
+    domain drive snippets for the AWS CLI, boto3, JavaScript v3, and AWSSDK.S3, each with everyday calls, a presigned
+    URL (the CLI's `s3 presign`, `generate_presigned_url`, `getSignedUrl`, `GetPreSignedURLAsync`), and a presigned
+    POST (`generate_presigned_post`, `createPresignedPost`, `CreatePresignedPostAsync`; the CLI has none and says so).
+    The secret never appears: snippets read `AWS_SECRET_ACCESS_KEY`. With POST uploads off the page warns. The same
+    panel opens in a dialog from a new "S3 connection" row action on a tenant (its base domain) and on a credential
+    (its access key, and the tenant's domain). Warden's S3 port as clients reach it is a new `config.json` field,
+    `s3Url` (default `http://127.0.0.1:8001`; `WARDEN_S3_URL` in the dashboard image and compose).
+  - **S22.5 (filters).** The audit lists took no request type or status filter, and `GET` ignored `protocol` (only the
+    `AuditQuery` body had it). Now both the tenant and system lists take `protocol`, `requestType` (exact match), and
+    `statusCode`, and `AuditQuery` has `requestType` and `statusCode` (`AuditFilter`, `AuditFilterSql`, shared by the
+    three providers). S3 operations are audited under their logical request type (`ObjectWrite` for `PutObject` and
+    `PostObject`, `ContainerAclRead` for `GetBucketAcl`, S21.3), so the Audit page's request type filter lists every
+    S3 request type labelled with its S3 operation names (`src/warden/s3.js`, `S3_REQUEST_TYPES`, from
+    `OperationScopeMap.BuildS3`), the status filter lists the S3 statuses labelled with the S3 error codes that
+    produce them (`S3_STATUS_CODES`, from `docs/S3_API.md`), and Protocol, Request type, and Status code are
+    available as columns. **Not done, by design:** request history entries for the data plane come from Switchboard's
+    request summary and carry no operation name or error code (the `s3.operation` history tag stays in Switchboard),
+    so its filter cannot list operations; the status field there suggests the S3 statuses with their error codes
+    instead. Recording the S3 operation in request history needs a column and a migration in three providers: a
+    follow-up, not taken here.
+  - **S22.6.** 45 new or changed keys in all six Warden catalogs (`warden.s3.*`, `warden.settings.s3.*`,
+    `warden.pages.connect.*`, `nav.connect`, `actions.s3Connect`, two fields, the corrected `help.s3BaseDomain`).
+    `ROUTES.md` (Connect row and tab, the tenant, credential, audit, request history, and settings rows), `README.md`
+    (`s3Url`, S3 overview), `PARITY.md` (Warden's own `ConnectView` is not the copied one; no copied file changed).
+    `qa/warden-smoke.mjs` and `qa/warden-live.mjs` visit `data/connect`, and the smoke mock answers
+    `GET /v1.0/settings` so the S3 card renders. `.form-grid` no longer adds the stacked-form margin to every field
+    after the first (Warden's own CSS), which had pushed fields in a grid row out of line.
+  - **Tests.** Dashboard: new `src/warden/__tests__/s3.test.jsx` (15 cases: domain normalization and validation,
+    endpoints in both styles, every client and topic in both styles with the secret read from the environment, the
+    request type and status lists, labels in every locale; the S3 card's controls, links, single rendering, hints,
+    and the exact `PUT` body; an overridden field locked; Connect for a system administrator and a viewer, style,
+    domain, and client switching, the POST-off warning; the tenant column and dialog; the credential dialog; the audit
+    filters' query parameters; the request history suggestions); `navigation.test.jsx` counts 31 pages and the
+    viewer's Data tabs include Connect. C#: `WardenManagement.S3Settings` (read, write both fields, saved normalized,
+    a bad domain refused naming the nested field with the file unchanged, a tenant administrator refused, the
+    OpenAPI schemas and descriptions) and `WardenManagement.AuditFilters` (request type, status, protocol, combined,
+    system and tenant routes, `tenantId`, enumerate, `400` for a bad status or protocol, documented parameters). The
+    live application of `dataPlane.s3Protocol` stays covered by `WardenS3EndToEnd.DataPlaneParity` (S21); the
+    management fixture runs no data plane, so there the fields are reported as restart-required.
+  - **Results** (PostgreSQL 17 in a private container on 55422, `--provider postgresql`): `WardenManagement` 15 of 15,
+    `WardenSettings` 10 of 10, `WardenAuthorization` 15 of 15, `WardenS3` 6 of 6, `WardenS3EndToEnd` 22 of 22
+    (including the 3 GiB `LargeGetObject`), and as regression checks `S3Protocol` 148 of 148 and `WardenDataPlane` 4 of 4. Dashboard: `npm run lint` clean, `npm test` 487 of 487 (32
+    files), `npm run i18n:check` 2197 keys clean, `npm run build` passes, `qa/warden-smoke.mjs` 16 pages in light and
+    dark at 1280 px. The solution builds with 0 warnings apart from the NU1903 advisories.
+  - **Surfaces.** Warden management API (settings OpenAPI, nested field names, audit filters), Warden dashboard, docs
+    (`WARDEN_REST_API.md`, `S3_API.md` Through Warden, `docs/DOCKERHUB_README.md` for `WARDEN_S3_URL`), Docker
+    (`docker/warden/dashboard/`, `compose.warden.yaml`), CHANGELOG (`Added` the dashboard, the audit filters, the
+    settings schema; `Fixed` the nested field name and the ignored `protocol` filter). Node, Warden data plane, REST,
+    WebSockets, MCP, storage, node dashboard, SDKs, analytics, Postman: no change. S24 (SDKs) can take the audit
+    filters and the settings schema from the OpenAPI document.
 
 ## Phase 8: Product surfaces
 
