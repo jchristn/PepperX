@@ -417,7 +417,8 @@ namespace Test.Shared.Suites
                     }
                 }
 
-                // A part of a multipart object reports no checksum until part checksums are recorded (S11.4).
+                // A part of an upload created without a checksum algorithm has no part checksum stored (S11.4), so a
+                // part read reports none (the object itself has the CRC64NVME default).
                 await UploadMultipartAsync(s3, bucket, "m", Parts(), ct).ConfigureAwait(false);
                 using (HttpResponseMessage get = await SendAsync(http, HttpMethod.Get, baseUrl + "/m?partNumber=1", Headers("x-amz-checksum-mode", "ENABLED"), ct).ConfigureAwait(false))
                 {

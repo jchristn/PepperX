@@ -445,6 +445,37 @@ px_has "get-object --part-number 2 of a single-part object is InvalidPartNumber 
 aws_ s3api delete-object --bucket "$BUCKET" --key parts.bin >/dev/null 2>&1
 px_ok "DeleteObject (part-aware reads)" $?
 
+# --- multipart checksums (S11) --------------------------------------------------
+# create-multipart-upload records the algorithm and type; upload-part returns each part's checksum and list-parts reports
+# it; complete-multipart-upload checks the listed part checksums (a wrong one is InvalidPart) and stores a composite
+# checksum with -N, which a part read reports per part; s3 cp at the CLI's defaults stores CRC64NVME FULL_OBJECT (the
+# part CRCs combined), which the CLI validates on download.
+OUT="$(awst s3api create-multipart-upload --bucket "$BUCKET" --key mpck.bin --checksum-algorithm CRC32 --query "join(' ', [ChecksumAlgorithm,ChecksumType])" 2>&1)"
+px_eq "create-multipart-upload --checksum-algorithm CRC32 is COMPOSITE (S11)" "CRC32 COMPOSITE" "$OUT"
+MPCKID="$(awst s3api list-multipart-uploads --bucket "$BUCKET" --prefix mpck.bin --query 'Uploads[0].UploadId' 2>/dev/null)"
+PARTSUM="$(awst s3api upload-part --bucket "$BUCKET" --key mpck.bin --upload-id "$MPCKID" --part-number 1 --body payload.txt --checksum-algorithm CRC32 --query ChecksumCRC32 2>&1)"
+case "$PARTSUM" in ????????) px_pass "upload-part returns the part's CRC32 (S11)" ;; *) px_fail "upload-part returns the part's CRC32 (S11)" "got $PARTSUM" ;; esac
+OUT="$(awst s3api list-parts --bucket "$BUCKET" --key mpck.bin --upload-id "$MPCKID" --query "join(' ', [ChecksumAlgorithm,ChecksumType,Parts[0].ChecksumCRC32])" 2>&1)"
+px_eq "list-parts reports the algorithm, type, and part checksum (S11)" "CRC32 COMPOSITE $PARTSUM" "$OUT"
+OUT="$(aws_ s3api complete-multipart-upload --bucket "$BUCKET" --key mpck.bin --upload-id "$MPCKID" --multipart-upload "{\"Parts\":[{\"PartNumber\":1,\"ETag\":\"\\\"$PAYLOAD_MD5\\\"\",\"ChecksumCRC32\":\"AAAAAA==\"}]}" 2>&1)"
+px_has "complete-multipart-upload with a wrong part checksum is InvalidPart (S11)" "InvalidPart" "$OUT"
+OUT="$(awst s3api complete-multipart-upload --bucket "$BUCKET" --key mpck.bin --upload-id "$MPCKID" --multipart-upload "{\"Parts\":[{\"PartNumber\":1,\"ETag\":\"\\\"$PAYLOAD_MD5\\\"\",\"ChecksumCRC32\":\"$PARTSUM\"}]}" --query "join(' ', [ChecksumCRC32,ChecksumType])" 2>&1)"
+case "$OUT" in ????????-1\ COMPOSITE) px_pass "complete-multipart-upload stores a composite CRC32 (S11)" ;; *) px_fail "complete-multipart-upload stores a composite CRC32 (S11)" "got $OUT" ;; esac
+OUT="$(awst s3api get-object --bucket "$BUCKET" --key mpck.bin --part-number 1 --checksum-mode ENABLED mpck.out --query ChecksumCRC32 2>&1)"
+px_eq "get-object --part-number 1 reports the part's CRC32 (S11)" "$PARTSUM" "$OUT"
+OUT="$(aws_ s3api create-multipart-upload --bucket "$BUCKET" --key mpck2.bin --checksum-algorithm SHA256 --checksum-type FULL_OBJECT 2>&1)"
+px_has "create-multipart-upload with SHA256 FULL_OBJECT is InvalidRequest (S11)" "InvalidRequest" "$OUT"
+AWS_REQUEST_CHECKSUM_CALCULATION=when_supported aws_ s3 cp big.bin "s3://$BUCKET/mpck-default.bin" --no-progress >/dev/null 2>&1
+px_ok "s3 cp of 20 MiB at default checksum settings (S11)" $?
+OUT="$(awst s3api head-object --bucket "$BUCKET" --key mpck-default.bin --checksum-mode ENABLED --query ChecksumType 2>&1)"
+px_eq "s3 cp at defaults stores a FULL_OBJECT checksum (S11)" "FULL_OBJECT" "$OUT"
+rm -f "$PX_WORK/mpck-default.out"
+AWS_RESPONSE_CHECKSUM_VALIDATION=when_supported aws_ s3 cp "s3://$BUCKET/mpck-default.bin" mpck-default.out --no-progress >/dev/null 2>&1
+px_ok "s3 cp down validates the combined CRC64NVME (S11)" $?
+cmp -s "$PX_WORK/big.bin" "$PX_WORK/mpck-default.out"; px_ok "the FULL_OBJECT round trip is byte-identical (S11)" $?
+aws_ s3api delete-objects --bucket "$BUCKET" --delete 'Objects=[{Key=mpck.bin},{Key=mpck-default.bin}]' >/dev/null 2>&1
+px_ok "DeleteObjects (multipart checksums)" $?
+
 # --- conditional writes (S13) ---------------------------------------------------
 printf 'first\n' > "$PX_WORK/cw1.txt"
 printf 'second\n' > "$PX_WORK/cw2.txt"

@@ -168,11 +168,24 @@ namespace PepperX.Server.Api.S3
         /// <summary>
         /// The stored checksum for a part read with <c>x-amz-checksum-mode: ENABLED</c>: a single-part object's
         /// <c>partNumber=1</c> is the whole object, so it reports the object's checksum. A part of a multipart object
-        /// reports none until S11 records part checksums (S11.4).
+        /// reports that part's own checksum (S11.4: <see cref="ObjectAttributes.PartChecksums"/>, in the object's
+        /// algorithm) with the object's checksum type; a part of an upload that had no checksum algorithm has none.
         /// </summary>
         private static void AddPartChecksum(S3Context ctx, ObjectAttributes? attributes, S3PartRange part)
         {
-            if (part.PartsCount == 0) S3FlexibleChecksum.AddIfRequested(ctx, attributes);
+            if (part.PartsCount == 0)
+            {
+                S3FlexibleChecksum.AddIfRequested(ctx, attributes);
+                return;
+            }
+
+            if (!S3FlexibleChecksum.ModeEnabled(ctx.Http.Request.Headers)) return;
+            if (attributes == null || !attributes.ChecksumAlgorithm.HasValue || attributes.PartChecksums == null) return;
+            int index = part.PartNumber - 1;
+            if (index < 0 || index >= attributes.PartChecksums.Count) return;
+            S3ChecksumAlgorithmEnum algorithm = S3ChecksumAlgorithm.FromStored(attributes.ChecksumAlgorithm.Value);
+            ctx.Response.Headers.Set(S3ChecksumAlgorithm.HeaderName(algorithm), attributes.PartChecksums[index]);
+            ctx.Response.Headers.Set(S3FlexibleChecksum.TypeHeader, S3FlexibleChecksum.TypeName(attributes.ChecksumType ?? ChecksumTypeEnum.FullObject));
         }
 
         #endregion

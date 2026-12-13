@@ -242,6 +242,16 @@
       "value": "",
       "type": "string",
       "description": "Set by S3 > Versioning > List the hash versions: the current version of the hash."
+    },
+    {
+      "key": "checksumUploadId",
+      "value": "",
+      "description": "Captured automatically by the multipart checksums initiate request (S11)."
+    },
+    {
+      "key": "checksumPartEtag",
+      "value": "",
+      "description": "Captured automatically by the multipart checksums upload part request (S11)."
     }
   ],
   "item": [
@@ -24339,6 +24349,277 @@
                 }
               ],
               "id": "c82df809-ed20-517b-b00d-8a37f8c55afd"
+            },
+            {
+              "name": "Create multipart upload (CRC32 checksums)",
+              "request": {
+                "method": "POST",
+                "header": [
+                  {
+                    "key": "x-amz-checksum-algorithm",
+                    "value": "CRC32"
+                  }
+                ],
+                "url": {
+                  "raw": "{{s3BaseUrl}}/{{container}}/{{objectKey}}.checksums?uploads",
+                  "host": [
+                    "{{s3BaseUrl}}"
+                  ],
+                  "path": [
+                    "{{container}}",
+                    "{{objectKey}}.checksums"
+                  ],
+                  "query": [
+                    {
+                      "key": "uploads",
+                      "value": null
+                    }
+                  ]
+                },
+                "description": "CreateMultipartUpload with x-amz-checksum-algorithm CRC32 (S11). The upload records the algorithm and its type (COMPOSITE, the default for CRC32; x-amz-checksum-type FULL_OBJECT asks for the part CRCs combined instead; CRC64NVME is always FULL_OBJECT, SHA1 and SHA256 always COMPOSITE) and returns both as headers. Captures checksumUploadId."
+              },
+              "response": [],
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "const m = pm.response.text().match(/<UploadId>([^<]+)<\\/UploadId>/);",
+                      "if (m) { pm.collectionVariables.set('checksumUploadId', m[1]); }",
+                      "pm.test(\"Status is 200\", function () { pm.expect(pm.response.code).to.eql(200); });",
+                      "pm.test(\"Returns the algorithm and type\", function () { pm.expect(pm.response.headers.get('x-amz-checksum-algorithm')).to.eql('CRC32'); pm.expect(pm.response.headers.get('x-amz-checksum-type')).to.eql('COMPOSITE'); });"
+                    ]
+                  }
+                }
+              ],
+              "id": "b188c32e-0056-563b-bc41-7ad62ee95488"
+            },
+            {
+              "name": "Upload part (CRC32 checksum)",
+              "request": {
+                "method": "PUT",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/octet-stream"
+                  },
+                  {
+                    "key": "x-amz-checksum-crc32",
+                    "value": "F84IYg=="
+                  }
+                ],
+                "url": {
+                  "raw": "{{s3BaseUrl}}/{{container}}/{{objectKey}}.checksums?partNumber=1&uploadId={{checksumUploadId}}",
+                  "host": [
+                    "{{s3BaseUrl}}"
+                  ],
+                  "path": [
+                    "{{container}}",
+                    "{{objectKey}}.checksums"
+                  ],
+                  "query": [
+                    {
+                      "key": "partNumber",
+                      "value": "1"
+                    },
+                    {
+                      "key": "uploadId",
+                      "value": "{{checksumUploadId}}"
+                    }
+                  ]
+                },
+                "description": "UploadPart with the part's CRC32 (S11). The node verifies it (a wrong value is 400 BadDigest, another algorithm 400 InvalidRequest), stores it, and returns it; a part sent without one gets the upload's algorithm computed. Captures checksumPartEtag.",
+                "body": {
+                  "mode": "raw",
+                  "raw": "hello pepperx multipart checksums",
+                  "options": {
+                    "raw": {
+                      "language": "text"
+                    }
+                  }
+                }
+              },
+              "response": [],
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test(\"Status is 200\", function () { pm.expect(pm.response.code).to.eql(200); });",
+                      "pm.collectionVariables.set('checksumPartEtag', pm.response.headers.get('ETag'));",
+                      "pm.test(\"Returns the part's CRC32\", function () { pm.expect(pm.response.headers.get('x-amz-checksum-crc32')).to.eql('F84IYg=='); });"
+                    ]
+                  }
+                }
+              ],
+              "id": "bce6f8e3-a17e-594e-ac48-c757269b1276"
+            },
+            {
+              "name": "List parts (checksums)",
+              "request": {
+                "method": "GET",
+                "header": [],
+                "url": {
+                  "raw": "{{s3BaseUrl}}/{{container}}/{{objectKey}}.checksums?uploadId={{checksumUploadId}}",
+                  "host": [
+                    "{{s3BaseUrl}}"
+                  ],
+                  "path": [
+                    "{{container}}",
+                    "{{objectKey}}.checksums"
+                  ],
+                  "query": [
+                    {
+                      "key": "uploadId",
+                      "value": "{{checksumUploadId}}"
+                    }
+                  ]
+                },
+                "description": "ListParts reports the upload's ChecksumAlgorithm and ChecksumType and each part's ChecksumCRC32 (S11)."
+              },
+              "response": [],
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test(\"Status is 200\", function () { pm.expect(pm.response.code).to.eql(200); });",
+                      "pm.test(\"Reports the part checksum, algorithm, and type\", function () { const t = pm.response.text(); pm.expect(t).to.include('<ChecksumCRC32>F84IYg==</ChecksumCRC32>'); pm.expect(t).to.include('<ChecksumAlgorithm>CRC32</ChecksumAlgorithm>'); pm.expect(t).to.include('<ChecksumType>COMPOSITE</ChecksumType>'); });"
+                    ]
+                  }
+                }
+              ],
+              "id": "fdb1751c-5f05-52d5-a4e9-d9d13f1ec393"
+            },
+            {
+              "name": "Complete multipart upload (part checksums)",
+              "request": {
+                "method": "POST",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/xml"
+                  }
+                ],
+                "url": {
+                  "raw": "{{s3BaseUrl}}/{{container}}/{{objectKey}}.checksums?uploadId={{checksumUploadId}}",
+                  "host": [
+                    "{{s3BaseUrl}}"
+                  ],
+                  "path": [
+                    "{{container}}",
+                    "{{objectKey}}.checksums"
+                  ],
+                  "query": [
+                    {
+                      "key": "uploadId",
+                      "value": "{{checksumUploadId}}"
+                    }
+                  ]
+                },
+                "description": "CompleteMultipartUpload listing each part's checksum (S11). A wrong one is 400 InvalidPart and a missing one (a COMPOSITE upload) 400 InvalidRequest, and the upload stays open. The object gets the composite checksum: the CRC32 of the part checksums with -N; a FULL_OBJECT upload gets the part CRCs combined into the whole object's.",
+                "body": {
+                  "mode": "raw",
+                  "raw": "<CompleteMultipartUpload xmlns=\"http://s3.amazonaws.com/doc/2006-03-01/\">\n  <Part>\n    <PartNumber>1</PartNumber>\n    <ETag>{{checksumPartEtag}}</ETag>\n    <ChecksumCRC32>F84IYg==</ChecksumCRC32>\n  </Part>\n</CompleteMultipartUpload>",
+                  "options": {
+                    "raw": {
+                      "language": "xml"
+                    }
+                  }
+                }
+              },
+              "response": [],
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test(\"Status is 200\", function () { pm.expect(pm.response.code).to.eql(200); });",
+                      "pm.test(\"Returns the composite checksum\", function () { const t = pm.response.text(); pm.expect(t).to.include('<ChecksumCRC32>HN6BDA==-1</ChecksumCRC32>'); pm.expect(t).to.include('<ChecksumType>COMPOSITE</ChecksumType>'); });"
+                    ]
+                  }
+                }
+              ],
+              "id": "92ae4b25-9255-5f73-a03e-24e27ff8ee84"
+            },
+            {
+              "name": "Get part 1 with checksum mode",
+              "request": {
+                "method": "GET",
+                "header": [
+                  {
+                    "key": "x-amz-checksum-mode",
+                    "value": "ENABLED"
+                  }
+                ],
+                "url": {
+                  "raw": "{{s3BaseUrl}}/{{container}}/{{objectKey}}.checksums?partNumber=1",
+                  "host": [
+                    "{{s3BaseUrl}}"
+                  ],
+                  "path": [
+                    "{{container}}",
+                    "{{objectKey}}.checksums"
+                  ],
+                  "query": [
+                    {
+                      "key": "partNumber",
+                      "value": "1"
+                    }
+                  ]
+                },
+                "description": "GetObject with partNumber and x-amz-checksum-mode ENABLED reports the part's own checksum and the object's checksum type (S11, S14); HeadObject without partNumber reports the composite checksum."
+              },
+              "response": [],
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test(\"Status is 206\", function () { pm.expect(pm.response.code).to.eql(206); });",
+                      "pm.test(\"Reports the part's CRC32\", function () { pm.expect(pm.response.headers.get('x-amz-checksum-crc32')).to.eql('F84IYg=='); });"
+                    ]
+                  }
+                }
+              ],
+              "id": "dacfadb2-9722-5ce1-9ade-fd8e3b282f7b"
+            },
+            {
+              "name": "Delete object (multipart checksums)",
+              "request": {
+                "method": "DELETE",
+                "header": [],
+                "url": {
+                  "raw": "{{s3BaseUrl}}/{{container}}/{{objectKey}}.checksums",
+                  "host": [
+                    "{{s3BaseUrl}}"
+                  ],
+                  "path": [
+                    "{{container}}",
+                    "{{objectKey}}.checksums"
+                  ],
+                  "query": []
+                },
+                "description": "Deletes the object the multipart checksum requests made."
+              },
+              "response": [],
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test(\"Status is 204\", function () { pm.expect(pm.response.code).to.eql(204); });"
+                    ]
+                  }
+                }
+              ],
+              "id": "61bc4eb9-e1fe-5d96-ae1a-dec609f83be9"
             }
           ]
         },

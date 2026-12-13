@@ -72,7 +72,11 @@ namespace PepperX.Server.Api.S3
         private Func<S3Context, Task>? _ObjectWrite;
         private Func<S3Context, Task<CopyObjectResult>>? _ObjectCopy;
         private Func<S3Context, Task>? _ObjectDelete;
-        private Func<S3Context, CompleteMultipartUpload, Task<CompleteMultipartUploadResult>>? _CompleteMultipartUpload;
+
+        // S11: CompleteMultipartUpload and ListParts are answered from the authenticated request handler with these
+        // instrumented handlers (S3ProtocolHandler.Multipart.cs), so their XML can carry CRC64NVME and ChecksumType.
+        private Func<S3Context, Task<string>>? _CompleteMultipartUploadXml;
+        private Func<S3Context, Task<string>>? _ReadPartsXml;
 
         #endregion
 
@@ -209,10 +213,12 @@ namespace PepperX.Server.Api.S3
                 _Server.Object.CreateMultipartUpload = InstrumentResult("CreateMultipartUpload", CreateMultipartUploadAsync);
                 _Server.Object.UploadPart = InstrumentVoid("UploadPart", UploadPartAsync);
                 _Server.Object.UploadPartCopy = InstrumentResult("UploadPartCopy", UploadPartCopyAsync);
-                _CompleteMultipartUpload = InstrumentResult<CompleteMultipartUpload, CompleteMultipartUploadResult>("CompleteMultipartUpload", CompleteMultipartUploadAsync);
-                _Server.Object.CompleteMultipartUpload = _CompleteMultipartUpload;
+                // S11: S3Server's CompleteMultipartUpload and ListParts models have no CRC64NVME or ChecksumType, so both
+                // are answered from the authenticated request handler (HandleMultipartAsync) and their S3Server
+                // callbacks are left unset.
+                _CompleteMultipartUploadXml = InstrumentResult("CompleteMultipartUpload", CompleteMultipartUploadXmlAsync);
                 _Server.Object.AbortMultipartUpload = InstrumentVoid("AbortMultipartUpload", AbortMultipartUploadAsync);
-                _Server.Object.ReadParts = InstrumentResult("ReadParts", ReadPartsAsync);
+                _ReadPartsXml = InstrumentResult("ReadParts", ReadPartsXmlAsync);
                 _Server.Bucket.ReadMultipartUploads = InstrumentResult("ReadMultipartUploads", ReadMultipartUploadsAsync);
             }
 
@@ -311,22 +317,7 @@ namespace PepperX.Server.Api.S3
                     await ctx.Response.Send(SerializationHelper.SerializeXml(copied)).ConfigureAwait(false);
                     return true;
 
-                case S3RequestType.ObjectCompleteMultipartUpload:
-                    if (_CompleteMultipartUpload == null) return false;
-                    CompleteMultipartUpload upload;
-                    try
-                    {
-                        upload = SerializationHelper.DeserializeXml<CompleteMultipartUpload>(ctx.Request.DataAsString);
-                    }
-                    catch (InvalidOperationException)
-                    {
-                        throw new S3Exception(new Error(ErrorCode.MalformedXML));
-                    }
-                    CompleteMultipartUploadResult completed = await _CompleteMultipartUpload(ctx, upload).ConfigureAwait(false);
-                    ctx.Response.StatusCode = 200;
-                    ctx.Response.ContentType = "application/xml";
-                    await ctx.Response.Send(SerializationHelper.SerializeXml(completed)).ConfigureAwait(false);
-                    return true;
+                // CompleteMultipartUpload, conditional or not, is answered by HandleMultipartAsync (S11).
 
                 case S3RequestType.ObjectDelete:
                     if (_ObjectDelete == null) return false;
@@ -904,6 +895,7 @@ namespace PepperX.Server.Api.S3
                 if (ctx.Request.RequestType == S3RequestType.ObjectPost) CheckPostForm(ctx);
                 await VerifyContentMd5Async(ctx, operation).ConfigureAwait(false);
                 if (await HandleBucketConfigurationAsync(ctx, operation).ConfigureAwait(false)) return true;
+                if (await HandleMultipartAsync(ctx).ConfigureAwait(false)) return true;
                 if (await HandleConditionalWriteAsync(ctx).ConfigureAwait(false)) return true;
             }
             catch (S3CodedException coded)
@@ -1846,8 +1838,10 @@ namespace PepperX.Server.Api.S3
                 DateTime? expiresUtc = parsed.Mode == PepperX.Core.Enums.ExpiryModeEnum.At ? parsed.ExpiresUtc : null;
                 bool noExpiry = parsed.Mode == PepperX.Core.Enums.ExpiryModeEnum.None;
                 PepperX.Core.Models.ObjectAttributes? attributes = RequestAttributes(ctx);
+                attributes = WithUploadChecksum(ctx, attributes);
 
                 PepperX.Core.Models.MultipartUpload upload = await _Multipart.InitiateAsync(ctx.Request.Bucket, ctx.Request.Key, ctx.Request.ContentType, tags, ctx.Http.Token, ttl, expiresUtc, noExpiry, attributes).ConfigureAwait(false);
+                AddUploadChecksumHeaders(ctx, upload.Attributes);
                 return new InitiateMultipartUploadResult(ctx.Request.Bucket, ctx.Request.Key, upload.Id);
             }
             catch (Exception ex)
@@ -1862,8 +1856,14 @@ namespace PepperX.Server.Api.S3
             {
                 byte[]? expectedMd5 = S3ContentMd5.Expected(ctx);
                 Stream payload = RequestPayload(ctx);
-                PepperX.Core.Models.MultipartPart part = await _Multipart.UploadPartAsync(ctx.Request.Bucket, ctx.Request.UploadId, ctx.Request.PartNumber, payload, ctx.Http.Token, expectedMd5).ConfigureAwait(false);
+
+                // S11: the part's checksum (a header or a trailer) is verified as it streams; an upload with a checksum
+                // algorithm computes the part's own when it carries none, and the service refuses another algorithm.
+                S3ChecksumAlgorithmEnum uploadAlgorithm = await UploadChecksumAlgorithmAsync(ctx).ConfigureAwait(false);
+                S3PayloadChecksum? checksum = S3FlexibleChecksum.FromRequest(ctx.Http.Request.Headers, payload, uploadAlgorithm);
+                PepperX.Core.Models.MultipartPart part = await _Multipart.UploadPartAsync(ctx.Request.Bucket, ctx.Request.UploadId, ctx.Request.PartNumber, payload, ctx.Http.Token, expectedMd5, checksum).ConfigureAwait(false);
                 ctx.Response.Headers.Add("ETag", "\"" + part.Md5 + "\"");
+                if (checksum != null && checksum.Value != null) ctx.Response.Headers.Set(S3ChecksumAlgorithm.HeaderName(checksum.Algorithm), checksum.Value);
             }
             catch (Exception ex)
             {
@@ -1908,7 +1908,11 @@ namespace PepperX.Server.Api.S3
                 }
 
                 PepperX.Core.Models.MultipartPart part = await _Multipart.UploadPartCopyAsync(ctx.Request.Bucket, ctx.Request.UploadId, ctx.Request.PartNumber, sourceBucket, sourceKey, versionId, rangeStart, rangeCount, ctx.Http.Token).ConfigureAwait(false);
-                return new CopyPartResult("\"" + part.Md5 + "\"", part.CreatedUtc);
+                CopyPartResult copied = new CopyPartResult("\"" + part.Md5 + "\"", part.CreatedUtc);
+
+                // S11: a copied part of an upload with a checksum algorithm has that algorithm's checksum of the bytes.
+                if (part.Checksum != null) AddPartChecksumToCopyResult(copied, await UploadChecksumAlgorithmAsync(ctx).ConfigureAwait(false), part.Checksum);
+                return copied;
             }
             catch (Exception ex)
             {
@@ -1943,36 +1947,6 @@ namespace PepperX.Server.Api.S3
             return scheme.ToLowerInvariant() + "://" + host + path;
         }
 
-        private async Task<CompleteMultipartUploadResult> CompleteMultipartUploadAsync(S3Context ctx, CompleteMultipartUpload upload)
-        {
-            try
-            {
-                CompleteMultipartUploadRequest request = new CompleteMultipartUploadRequest();
-                if (upload?.Parts != null)
-                {
-                    foreach (Part part in upload.Parts) request.Parts.Add(new CompletedPart(part.PartNumber, part.ETag ?? String.Empty));
-                }
-
-                // S13.2: the conditions are evaluated at completion, before the upload is claimed (so a failed one leaves
-                // the upload open), and held to the commit of the assembled object.
-                ObjectWriteCondition? condition = await ResolveWriteConditionAsync(ctx, ctx.Request.Bucket, ctx.Request.Key).ConfigureAwait(false);
-                CompleteMultipartUploadResponse result = await _Multipart.CompleteAsync(ctx.Request.Bucket, ctx.Request.UploadId, request, ctx.Http.Token, condition).ConfigureAwait(false);
-                await AddCompletedVersionHeaderAsync(ctx, result).ConfigureAwait(false);
-
-                return new CompleteMultipartUploadResult
-                {
-                    Bucket = result.ContainerName,
-                    Key = result.Key,
-                    Location = LocationOf(ctx, result.ContainerName, result.Key),
-                    ETag = "\"" + result.ETag + "\""
-                };
-            }
-            catch (Exception ex)
-            {
-                throw S3ConditionalWrite.Map(ex, ctx.Request.Key);
-            }
-        }
-
         private async Task AddCompletedVersionHeaderAsync(S3Context ctx, CompleteMultipartUploadResponse result)
         {
             // The completion result names the extent, not the version: read the version ID back from the key's current
@@ -1993,47 +1967,6 @@ namespace PepperX.Server.Api.S3
             try
             {
                 await _Multipart.AbortAsync(ctx.Request.Bucket, ctx.Request.UploadId, ctx.Http.Token).ConfigureAwait(false);
-            }
-            catch (Exception ex)
-            {
-                throw S3ErrorMapper.Map(ex, ctx.Request.Key);
-            }
-        }
-
-        private async Task<ListPartsResult> ReadPartsAsync(S3Context ctx)
-        {
-            try
-            {
-                int maxParts = ctx.Request.MaxParts > 0 ? ctx.Request.MaxParts : 1000;
-                int marker = ctx.Request.PartNumberMarker > 0 ? ctx.Request.PartNumberMarker : 0;
-
-                PepperX.Core.Responses.MultipartPartListResult page = await _Multipart.ListPartsAsync(ctx.Request.Bucket, ctx.Request.UploadId, marker, maxParts, ctx.Http.Token).ConfigureAwait(false);
-
-                ListPartsResult result = new ListPartsResult
-                {
-                    Bucket = ctx.Request.Bucket,
-                    Key = ctx.Request.Key,
-                    UploadId = ctx.Request.UploadId,
-                    MaxParts = maxParts,
-                    PartNumberMarker = marker,
-                    IsTruncated = page.IsTruncated,
-                    NextPartNumberMarker = page.NextPartNumberMarker ?? 0,
-                    Owner = _Owner,
-                    Initiator = _Owner
-                };
-
-                foreach (PepperX.Core.Models.MultipartPart part in page.Parts)
-                {
-                    result.Parts.Add(new Part
-                    {
-                        PartNumber = part.PartNumber,
-                        ETag = "\"" + part.Md5 + "\"",
-                        Size = part.SizeBytes > Int32.MaxValue ? Int32.MaxValue : (int)part.SizeBytes,
-                        LastModified = part.CreatedUtc
-                    });
-                }
-
-                return result;
             }
             catch (Exception ex)
             {

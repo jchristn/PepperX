@@ -3,6 +3,7 @@ namespace Test.Shared.Suites
     using System;
     using System.Collections.Generic;
     using System.IO;
+    using System.Linq;
     using System.Security.Cryptography;
     using System.Text;
     using System.Threading;
@@ -15,6 +16,7 @@ namespace Test.Shared.Suites
     using PepperX.Core.Helpers;
     using PepperX.Core.Models;
     using PepperX.Core.Requests;
+    using PepperX.Core.S3;
     using PepperX.Core.Responses;
     using PepperX.Core.Serialization;
     using PepperX.Core.Services;
@@ -498,12 +500,11 @@ namespace Test.Shared.Suites
                     {
                         part = await stack.Multipart.UploadPartAsync(container, upload.Id, i + 1, ms, ct);
                     }
-                    // S11 verifies and sets each part's checksum; the storage model keeps it.
-                    part.Checksum = "ck" + (i + 1);
-                    await stack.Db.MultipartUploads.UpsertPartAsync(part, ct);
-                    parts.Add(new CompletedPart(i + 1, part.Md5));
+                    // S11 computes each part's checksum in the upload's algorithm; the storage model keeps it.
+                    Check.Equal(S3ChecksumAlgorithm.ComputeBase64(S3ChecksumAlgorithmEnum.Crc32, Encoding.UTF8.GetBytes(texts[i])), part.Checksum, "part " + (i + 1) + " checksum computed");
+                    parts.Add(new CompletedPart(i + 1, part.Md5) { ChecksumAlgorithm = S3ChecksumAlgorithmEnum.Crc32, Checksum = part.Checksum });
                 }
-                Check.Equal("ck2", (await stack.Db.MultipartUploads.ReadPartAsync(upload.Id, 2, ct))!.Checksum, "part checksum stored");
+                Check.Equal(parts[1].Checksum, (await stack.Db.MultipartUploads.ReadPartAsync(upload.Id, 2, ct))!.Checksum, "part checksum stored");
 
                 CompleteMultipartUploadRequest request = new CompleteMultipartUploadRequest();
                 foreach (CompletedPart p in parts) request.Parts.Add(p);
@@ -516,8 +517,9 @@ namespace Test.Shared.Suites
                 Check.Equal(6L, m.PartSizes![0], "part 1 size");
                 Check.Equal(7L, m.PartSizes[1], "part 2 size");
                 Check.Equal(1L, m.PartSizes[2], "part 3 size");
-                Check.Equal("ck3", m.PartChecksums![2], "part checksums");
-                Check.True(m.ChecksumValue == null, "no object checksum until S11 computes one");
+                Check.Equal(parts[2].Checksum, m.PartChecksums![2], "part checksums");
+                Check.Equal(S3MultipartChecksum.Composite(S3ChecksumAlgorithmEnum.Crc32, parts.Select(x => x.Checksum!).ToList()), m.ChecksumValue, "the composite object checksum (S11)");
+                Check.True(m.ChecksumType == ChecksumTypeEnum.Composite, "composite type");
             });
         }
 
@@ -690,8 +692,8 @@ namespace Test.Shared.Suites
             ObjectMetadata? written = await stack.Reads.ReadMetadataAsync(container, key, ct).ConfigureAwait(false);
             if (attributes.ChecksumValue == null) return written!.VersionId;
 
-            // Computing a multipart checksum is S11's job. Until then, give the test object one by writing the same
-            // bytes again with the completed layout, the multipart ETag, and the requested checksum.
+            // S11 computes a multipart checksum from the parts; these cases want a chosen value (often not a real
+            // checksum), so write the same bytes again with the completed layout, the multipart ETag, and that value.
             ObjectAttributes withChecksum = written!.Attributes!.Clone();
             withChecksum.ChecksumAlgorithm = attributes.ChecksumAlgorithm;
             withChecksum.ChecksumValue = attributes.ChecksumValue;

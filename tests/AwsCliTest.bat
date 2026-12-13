@@ -635,6 +635,64 @@ call "%PXLIB%" :has "get-object --part-number 2 of a single-part object is Inval
 !AWSJ! s3api delete-object --bucket %BUCKET% --key parts.bin >nul 2>&1
 call "%PXLIB%" :ok "DeleteObject (part-aware reads)" !errorlevel!
 
+:: --- multipart checksums (S11) --------------------------------------------------
+:: create-multipart-upload records the algorithm and type; upload-part returns each part's checksum and list-parts reports
+:: it; complete-multipart-upload checks the listed part checksums (a wrong one is InvalidPart) and stores a composite
+:: checksum with -N, which a part read reports per part; s3 cp at the CLI's defaults stores CRC64NVME FULL_OBJECT (the
+:: part CRCs combined), which the CLI validates on download.
+set "C=!AWST! s3api create-multipart-upload --bucket %BUCKET% --key mpck.bin --checksum-algorithm CRC32 --query "join(' ', [ChecksumAlgorithm,ChecksumType])" 2>&1"
+call "%PXLIB%" :cap
+set "EXP=CRC32 COMPOSITE"
+call "%PXLIB%" :eq "create-multipart-upload --checksum-algorithm CRC32 is COMPOSITE (S11)"
+set "C=!AWST! s3api list-multipart-uploads --bucket %BUCKET% --prefix mpck.bin --query "Uploads[0].UploadId" 2>nul"
+call "%PXLIB%" :cap
+set "MPCKID=!OUT!"
+set "C=!AWST! s3api upload-part --bucket %BUCKET% --key mpck.bin --upload-id "!MPCKID!" --part-number 1 --body payload.txt --checksum-algorithm CRC32 --query ChecksumCRC32 2>&1"
+call "%PXLIB%" :cap
+set "PARTSUM=!OUT!"
+set "OUT=!PARTSUM:~6,2!"
+set "EXP==="
+call "%PXLIB%" :eq "upload-part returns the part's CRC32 (S11)"
+set "C=!AWST! s3api list-parts --bucket %BUCKET% --key mpck.bin --upload-id "!MPCKID!" --query "join(' ', [ChecksumAlgorithm,ChecksumType,Parts[0].ChecksumCRC32])" 2>&1"
+call "%PXLIB%" :cap
+set "EXP=CRC32 COMPOSITE !PARTSUM!"
+call "%PXLIB%" :eq "list-parts reports the algorithm, type, and part checksum (S11)"
+> mpck-wrong.json echo {"Parts":[{"PartNumber":1,"ETag":"\"!PAYLOAD_MD5!\"","ChecksumCRC32":"AAAAAA=="}]}
+> mpck-right.json echo {"Parts":[{"PartNumber":1,"ETag":"\"!PAYLOAD_MD5!\"","ChecksumCRC32":"!PARTSUM!"}]}
+!AWSJ! s3api complete-multipart-upload --bucket %BUCKET% --key mpck.bin --upload-id "!MPCKID!" --multipart-upload file://mpck-wrong.json > mpckout.txt 2>&1
+set "HAYFILE=mpckout.txt"
+set "EXP=InvalidPart"
+call "%PXLIB%" :has "complete-multipart-upload with a wrong part checksum is InvalidPart (S11)"
+set "C=!AWST! s3api complete-multipart-upload --bucket %BUCKET% --key mpck.bin --upload-id "!MPCKID!" --multipart-upload file://mpck-right.json --query "join(' ', [ChecksumCRC32,ChecksumType])" 2>&1"
+call "%PXLIB%" :cap
+set "OUT=!OUT:~8!"
+set "EXP=-1 COMPOSITE"
+call "%PXLIB%" :eq "complete-multipart-upload stores a composite CRC32 (S11)"
+set "C=!AWST! s3api get-object --bucket %BUCKET% --key mpck.bin --part-number 1 --checksum-mode ENABLED mpck.out --query ChecksumCRC32 2>&1"
+call "%PXLIB%" :cap
+set "EXP=!PARTSUM!"
+call "%PXLIB%" :eq "get-object --part-number 1 reports the part's CRC32 (S11)"
+!AWSJ! s3api create-multipart-upload --bucket %BUCKET% --key mpck2.bin --checksum-algorithm SHA256 --checksum-type FULL_OBJECT > mpckout.txt 2>&1
+set "EXP=InvalidRequest"
+call "%PXLIB%" :has "create-multipart-upload with SHA256 FULL_OBJECT is InvalidRequest (S11)"
+set "AWS_REQUEST_CHECKSUM_CALCULATION=when_supported"
+!AWSJ! s3 cp big.bin s3://%BUCKET%/mpck-default.bin --no-progress >nul 2>&1
+call "%PXLIB%" :ok "s3 cp of 20 MiB at default checksum settings (S11)" !errorlevel!
+set "AWS_REQUEST_CHECKSUM_CALCULATION=when_required"
+set "C=!AWST! s3api head-object --bucket %BUCKET% --key mpck-default.bin --checksum-mode ENABLED --query ChecksumType 2>&1"
+call "%PXLIB%" :cap
+set "EXP=FULL_OBJECT"
+call "%PXLIB%" :eq "s3 cp at defaults stores a FULL_OBJECT checksum (S11)"
+del /q mpck-default.out >nul 2>&1
+set "AWS_RESPONSE_CHECKSUM_VALIDATION=when_supported"
+!AWSJ! s3 cp s3://%BUCKET%/mpck-default.bin mpck-default.out --no-progress >nul 2>&1
+call "%PXLIB%" :ok "s3 cp down validates the combined CRC64NVME (S11)" !errorlevel!
+set "AWS_RESPONSE_CHECKSUM_VALIDATION=when_required"
+fc /b big.bin mpck-default.out >nul 2>&1
+call "%PXLIB%" :ok "the FULL_OBJECT round trip is byte-identical (S11)" !errorlevel!
+!AWSJ! s3api delete-objects --bucket %BUCKET% --delete "Objects=[{Key=mpck.bin},{Key=mpck-default.bin}]" >nul 2>&1
+call "%PXLIB%" :ok "DeleteObjects (multipart checksums)" !errorlevel!
+
 :: --- conditional writes (S13) -------------------------------------------------
 :: ETags are passed unquoted, as above. The multipart and CopyObject cases are in AwsCliTest.sh and T-EXT-92.
 > cw1.txt echo first

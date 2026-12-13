@@ -33,6 +33,18 @@ All notable changes to PepperX are documented here. The format follows
   one `x-amz-checksum-algorithm` names, and reports it in `CopyObjectResult`. A structured value's checksum is
   verified but not stored. Through Warden the checksum headers must be signed, and the CORS preflight allows and
   exposes them. Multipart checksums follow separately. See `docs/S3_API.md`.
+- S3: multipart checksums. `CreateMultipartUpload` records `x-amz-checksum-algorithm` and `x-amz-checksum-type`
+  (`COMPOSITE`, or `FULL_OBJECT` for CRC32, CRC32C, and CRC64NVME; CRC64NVME is always `FULL_OBJECT`) and returns
+  them. `UploadPart` verifies each part's checksum (`400 BadDigest` on a mismatch), computes one when none is sent,
+  stores it, and returns it; `UploadPartCopy` computes it into `CopyPartResult`, and `ListParts` reports it.
+  `CompleteMultipartUpload` checks the part checksums the request lists (`400 InvalidPart` on a mismatch, and the
+  upload stays open) and stores the object's checksum: for `COMPOSITE` the checksum of the part checksums with `-N`,
+  for `FULL_OBJECT` the part CRCs combined into the CRC of the whole object, which SDKs validate on download.
+  `HeadObject` and `GetObject` return it, and with `partNumber` they return the part's own checksum. An upload without
+  an algorithm gets the default CRC64NVME, as does a multipart upload completed over REST (previously neither got a
+  checksum). `aws s3 cp`, AWSSDK.S3 `TransferUtility`, boto3 `upload_file`, and the JavaScript v3 `Upload` helper
+  upload and validate at their defaults and with an algorithm forced. Through Warden the headers pass through, and the
+  CORS preflight allows `x-amz-checksum-type` and exposes `x-amz-checksum-algorithm`. See `docs/S3_API.md`.
 - REST, WebSockets, and MCP read and write the user metadata and content headers of a string. A raw REST `PUT` stores
   `Content-Disposition`, `Content-Encoding`, `Content-Language`, `Cache-Control`, and `Expires`, and user metadata from
   `x-pepperx-user-<name>` headers; `GET` and `HEAD` return them. The JSON write (`POST /object`, WebSocket
