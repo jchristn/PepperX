@@ -58,10 +58,17 @@ function usage(code) {
   console.log("                         endpoint's host, and DNS for *.<that host>)");
   console.log("  --resolve-loopback     Resolve the endpoint's host and every name under it to 127.0.0.1 (a test");
   console.log("                         resolver for --addressing virtual without DNS)");
+  console.log("  --large-object BUCKET/KEY --large-size BYTES --large-sha256 HEX");
+  console.log("                         S26: read this fixture with one GetObject, streaming, and check its length and");
+  console.log("                         SHA-256 (3 GiB in tests/s3-conformance/s3_conformance_matrix.py, S02)");
+  console.log("  --bucket-fixture PREFIX --bucket-fixture-count N");
+  console.log("                         S26: ListBuckets without MaxBuckets returns all N buckets under PREFIX, and");
+  console.log("                         paginateListBuckets with MaxBuckets 100 returns them too, in order (S04)");
   process.exit(code);
 }
 
-const args = { endpoint: "http://127.0.0.1:8001", region: "us-west-1", verbose: false, addressing: "path", resolveLoopback: false };
+const args = { endpoint: "http://127.0.0.1:8001", region: "us-west-1", verbose: false, addressing: "path", resolveLoopback: false,
+  largeObject: null, largeSize: 0, largeSha256: null, bucketFixture: null, bucketFixtureCount: 0 };
 const argv = process.argv.slice(2);
 for (let i = 0; i < argv.length; i++) {
   if (argv[i] === "--endpoint" && i + 1 < argv.length) args.endpoint = argv[++i].replace(/\/+$/, "");
@@ -69,8 +76,21 @@ for (let i = 0; i < argv.length; i++) {
   else if (argv[i] === "--verbose") args.verbose = true;
   else if (argv[i] === "--addressing" && i + 1 < argv.length && ["path", "virtual"].includes(argv[i + 1])) args.addressing = argv[++i];
   else if (argv[i] === "--resolve-loopback") args.resolveLoopback = true;
+  else if (argv[i] === "--large-object" && i + 1 < argv.length) args.largeObject = argv[++i];
+  else if (argv[i] === "--large-size" && i + 1 < argv.length) args.largeSize = Number(argv[++i]);
+  else if (argv[i] === "--large-sha256" && i + 1 < argv.length) args.largeSha256 = argv[++i];
+  else if (argv[i] === "--bucket-fixture" && i + 1 < argv.length) args.bucketFixture = argv[++i];
+  else if (argv[i] === "--bucket-fixture-count" && i + 1 < argv.length) args.bucketFixtureCount = Number(argv[++i]);
   else if (argv[i] === "--help" || argv[i] === "-h") usage(0);
   else { console.error("Unknown argument: " + argv[i]); usage(2); }
+}
+if (args.largeObject && (!args.largeObject.includes("/") || !(args.largeSize > 0) || !args.largeSha256)) {
+  console.error("--large-object needs BUCKET/KEY, --large-size, and --large-sha256");
+  usage(2);
+}
+if (args.bucketFixture && !(args.bucketFixtureCount > 0)) {
+  console.error("--bucket-fixture needs --bucket-fixture-count");
+  usage(2);
 }
 
 const credentials = {
@@ -408,6 +428,40 @@ async function run() {
     const head = await s3.send(new HeadObjectCommand({ Bucket: bucket, Key: "sse.txt" }));
     eq("StorageClass reported", head.StorageClass, "STANDARD");
   });
+
+  if (args.bucketFixture) {
+    await check("S26/S04: ListBuckets returns all " + args.bucketFixtureCount + " fixture buckets in one call, and paginateListBuckets (MaxBuckets 100) pages through them", async () => {
+      const prefix = args.bucketFixture;
+      const expected = Array.from({ length: args.bucketFixtureCount }, (_, i) => prefix + String(i).padStart(4, "0"));
+      const everything = await s3.send(new ListBucketsCommand({}));
+      eq("no ContinuationToken without MaxBuckets", everything.ContinuationToken ?? null, null);
+      eq("ListBuckets without MaxBuckets", (everything.Buckets ?? []).map((b) => b.Name).filter((n) => n.startsWith(prefix)).sort(), expected);
+      const paged = [];
+      let pages = 0;
+      for await (const page of sdk.paginateListBuckets({ client: s3, pageSize: 100 }, { Prefix: prefix })) {
+        pages++;
+        for (const b of page.Buckets ?? []) paged.push(b.Name);
+      }
+      eq("paginateListBuckets with MaxBuckets 100", paged, expected);
+      eq("pages", pages, Math.ceil(args.bucketFixtureCount / 100));
+    });
+  }
+
+  if (args.largeObject) {
+    await check("S26/S02: GetObject of the " + (args.largeSize / 1073741824).toFixed(1) + " GiB fixture streams it in one request with the right SHA-256", async () => {
+      const slash = args.largeObject.indexOf("/");
+      const got = await s3.send(new GetObjectCommand({ Bucket: args.largeObject.slice(0, slash), Key: args.largeObject.slice(slash + 1) }));
+      eq("ContentLength", got.ContentLength, args.largeSize);
+      const digest = createHash("sha256");
+      let total = 0;
+      for await (const chunk of got.Body) {
+        digest.update(chunk);
+        total += chunk.length;
+      }
+      eq("bytes read", total, args.largeSize);
+      eq("SHA-256", digest.digest("hex"), args.largeSha256);
+    });
+  }
 }
 
 try {

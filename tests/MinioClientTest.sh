@@ -4,11 +4,31 @@
 #
 # Usage:
 #   MinioClientTest.sh [--endpoint URL] [--access-key KEY] [--secret-key KEY]
+#                      [--other-access-key KEY --other-secret-key KEY]
+#                      [--large-object BUCKET/KEY --large-size N --large-sha256 HEX]
+#                      [--bucket-fixture PREFIX --bucket-fixture-count N]
 #
 # Arguments (all optional):
 #   --endpoint URL    S3 endpoint.        Default: http://localhost:8001
 #   --access-key KEY  S3 access key.      Default: $PEPPERX_S3_ACCESS_KEY or pepperx
 #   --secret-key KEY  S3 secret key.      Default: $PEPPERX_S3_SECRET_KEY
+#   --other-access-key, --other-secret-key
+#                     Through PepperX.Warden: another tenant's credential. Adds
+#                     the Warden checks: a wrong secret and the other tenant's
+#                     credential are refused, and the other tenant does not
+#                     list the bucket.
+#   --large-object, --large-size, --large-sha256
+#                     A fixture object (S26): mc cat reads it with one
+#                     GetObject and its SHA-256 must match.
+#   --bucket-fixture, --bucket-fixture-count
+#                     Fixture buckets (S26): mc ls lists every one of them.
+#
+# S26 (S3_IMPROVEMENTS_PLAN.md) steps: user metadata round trip (--attr),
+# conditional GET and PUT (-H carries the If-* headers), the stored checksum
+# returned by stat, and mc cp --checksum, whose trailer lines end in LF rather
+# than CRLF (a node refuses that today; see the S26 Log). mc looks an object up
+# before it removes it, so it never sends DeleteObject for a missing key: the
+# idempotent delete (S03) is covered by the other clients.
 #
 # mc refuses a secret key shorter than 8 characters, and the node's default
 # (pepperx) is 7, so give the node a longer S3.StaticSecretKey and pass it here.
@@ -24,17 +44,24 @@ set -u
 ENDPOINT="http://localhost:8001"
 ACCESSKEY="${PEPPERX_S3_ACCESS_KEY:-pepperx}"
 SECRETKEY="${PEPPERX_S3_SECRET_KEY:-}"
+OTHERKEY=""
+OTHERSECRET=""
 
-usage() { sed -n '2,21p' "$0" | sed 's/^# \{0,1\}//'; exit 2; }
+usage() { sed -n '2,41p' "$0" | sed 's/^# \{0,1\}//'; exit 2; }
 while [ $# -gt 0 ]; do
   case "$1" in
     --endpoint)   ENDPOINT="${2%/}"; shift 2 ;;
     --access-key) ACCESSKEY="$2"; shift 2 ;;
     --secret-key) SECRETKEY="$2"; shift 2 ;;
+    --other-access-key) OTHERKEY="$2"; shift 2 ;;
+    --other-secret-key) OTHERSECRET="$2"; shift 2 ;;
+    --large-object|--large-size|--large-sha256|--bucket-fixture|--bucket-fixture-count)
+                  px_fixture_opt "$1" "$2"; shift 2 ;;
     --help|-h)    usage ;;
     *) echo "Unknown argument: $1" >&2; usage ;;
   esac
 done
+px_fixture_check
 if [ ${#SECRETKEY} -lt 8 ]; then
   echo "mc needs a secret key of at least 8 characters: pass --secret-key (or PEPPERX_S3_SECRET_KEY) matching the node's S3.StaticSecretKey." >&2
   exit 2
@@ -48,6 +75,11 @@ if [[ ! "$EP" =~ ^(https?)://(.*)$ ]]; then echo "Bad endpoint: $ENDPOINT" >&2; 
 ALIAS="pxtest$(px_rand)"
 export "MC_HOST_$ALIAS=${BASH_REMATCH[1]}://$ACCESSKEY:$SECRETKEY@${BASH_REMATCH[2]}"
 PX_DOCKER_ENV=("MC_HOST_$ALIAS")
+if [ -n "$OTHERKEY" ]; then
+  export "MC_HOST_${ALIAS}other=${BASH_REMATCH[1]}://$OTHERKEY:$OTHERSECRET@${BASH_REMATCH[2]}"
+  export "MC_HOST_${ALIAS}bad=${BASH_REMATCH[1]}://$ACCESSKEY:${SECRETKEY}x@${BASH_REMATCH[2]}"
+  PX_DOCKER_ENV+=("MC_HOST_${ALIAS}other" "MC_HOST_${ALIAS}bad")
+fi
 
 mc_() { px_run MC --no-color "$@"; }
 jqr() { px_exec JQ -r "$@"; }
@@ -114,6 +146,54 @@ mc_ tag set "$B/hello.txt" "env=prod" >/dev/null 2>&1; px_ok "tag set (object)" 
 OUT="$(mc_ tag list --json "$B/hello.txt" 2>/dev/null | jqr '.tagset.env')"
 px_eq "tag list (object)" "prod" "$OUT"
 mc_ tag remove "$B/hello.txt" >/dev/null 2>&1; px_ok "tag remove (object)" $?
+
+# --- S26: the conformance features ---------------------------------------------
+printf 'replacement\n' > "$PX_WORK/other.txt"
+mc_ cp --attr "color=blue;Content-Disposition=inline" payload.txt "$B/meta.txt" >/dev/null 2>&1
+px_ok "cp --attr (x-amz-meta-color, Content-Disposition)" $?
+OUT="$(mc_ stat --json "$B/meta.txt" 2>/dev/null | jqr '"\(.metadata["X-Amz-Meta-Color"]) \(.metadata["Content-Disposition"])"')"
+px_eq "stat returns the user metadata and Content-Disposition (S08)" "blue inline" "$OUT"
+OUT="$(mc_ stat --json "$B/meta.txt" 2>/dev/null | jqr '.checksum.CRC64NVME // empty')"
+if [ -n "$OUT" ]; then px_pass "stat returns the stored CRC64NVME (D6, S10)"; else px_fail "stat returns the stored CRC64NVME (D6, S10)" "no checksum"; fi
+OUT="$(mc_ cat -H "If-None-Match: \"$PAYLOAD_MD5\"" "$B/meta.txt" 2>&1)"
+px_has "cat with a matching If-None-Match is 304 (S12)" "304 Not Modified" "$OUT"
+OUT="$(mc_ cat -H "If-Match: \"00000000000000000000000000000000\"" "$B/meta.txt" 2>&1)"
+px_has "cat with a stale If-Match is refused (412, S12)" "pre-conditions you specified did not hold" "$OUT"
+OUT="$(mc_ cat -H "If-Match: \"$PAYLOAD_MD5\"" "$B/meta.txt" 2>&1)"
+px_eq "cat with a matching If-Match returns the object (S12)" "hello pepperx over mc" "$OUT"
+OUT="$(mc_ cp -H "If-None-Match: *" other.txt "$B/meta.txt" 2>&1)"
+px_has "cp with If-None-Match: * on an existing key is refused (412, S13)" "pre-conditions you specified did not hold" "$OUT"
+OUT="$(mc_ cat "$B/meta.txt" 2>&1)"
+px_eq "the refused upload changed nothing (S13)" "hello pepperx over mc" "$OUT"
+mc_ cp -H "If-None-Match: *" other.txt "$B/cas.txt" >/dev/null 2>&1
+px_ok "cp with If-None-Match: * on a new key (S13)" $?
+OUT="$(mc_ cp -H "If-Match: \"$PAYLOAD_MD5\"" payload.txt "$B/cas.txt" 2>&1)"
+px_has "cp with a stale If-Match is refused (412, S13)" "pre-conditions you specified did not hold" "$OUT"
+# mc cp --checksum sends STREAMING-UNSIGNED-PAYLOAD-TRAILER with trailer lines that end in LF, not CRLF. The node's
+# aws-chunked decoder requires CRLF and answers 400 InvalidArgument (S26 finding; flips when it accepts LF).
+OUT="$(mc_ cp --checksum CRC32 payload.txt "$B/ck.txt" 2>&1)"
+px_has "cp --checksum CRC32 (LF-terminated trailer) is refused today (S26 finding)" "Invalid Argument" "$OUT"
+mc_ rm "$B/meta.txt" "$B/cas.txt" >/dev/null 2>&1
+px_ok "rm (S26 objects)" $?
+
+if [ -n "$PX_BUCKET_FIXTURE" ]; then
+  OUT="$(mc_ ls --json "$ALIAS" 2>/dev/null | jqr '.key' | sed 's|/$||')"
+  px_fixture_eq "ls lists all $PX_BUCKET_FIXTURE_COUNT fixture buckets (S04)" "$OUT"
+fi
+if [ -n "$PX_LARGE_OBJECT" ]; then
+  OUT="$(mc_ cat "$ALIAS/$PX_LARGE_OBJECT" 2>/dev/null | px_sha256)"
+  px_large_eq "cat streams the $(px_large_gib) GiB fixture in one GetObject, SHA-256 intact (S02)" "$OUT"
+fi
+
+# --- PepperX.Warden: wrong secret, another tenant -----------------------------
+if [ -n "$OTHERKEY" ]; then
+  mc_ ls "${ALIAS}bad/$BUCKET" >/dev/null 2>&1
+  if [ $? -ne 0 ]; then px_pass "Wrong secret refused"; else px_fail "Wrong secret refused" "the listing succeeded"; fi
+  mc_ cat "${ALIAS}other/$BUCKET/hello.txt" >/dev/null 2>&1
+  if [ $? -ne 0 ]; then px_pass "Another tenant cannot read the bucket"; else px_fail "Another tenant cannot read the bucket" "the read succeeded"; fi
+  OUT="$(mc_ ls --json "${ALIAS}other" 2>/dev/null)"
+  px_hasnt "Another tenant does not list the bucket" "\"$BUCKET/\"" "$OUT"
+fi
 
 # --- cleanup ------------------------------------------------------------------
 OUT="$(mc_ rm --recursive --force --json "$B" 2>/dev/null | jqr -s '[.[] | select(.status == "success")] | length')"

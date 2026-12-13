@@ -7,6 +7,8 @@ setlocal enabledelayedexpansion
 :: Usage:
 ::   S3cmdClientTest.bat [--endpoint URL] [--access-key KEY] [--secret-key KEY]
 ::                       [--region REGION] [--other-access-key KEY --other-secret-key KEY]
+::                       [--large-object BUCKET/KEY --large-size N --large-sha256 HEX]
+::                       [--bucket-fixture PREFIX --bucket-fixture-count N]
 ::
 :: Arguments (all optional):
 ::   --endpoint URL    S3 endpoint.        Default: http://127.0.0.1:8001
@@ -18,6 +20,16 @@ setlocal enabledelayedexpansion
 ::                     the Warden checks: a wrong secret and the other tenant's
 ::                     credential are refused, and the other tenant does not
 ::                     list the bucket.
+::   --large-object, --large-size, --large-sha256
+::                     A fixture object (S26): s3cmd get reads it with one
+::                     GetObject (into the work directory) and its SHA-256
+::                     must match.
+::   --bucket-fixture, --bucket-fixture-count
+::                     Fixture buckets (S26): ls lists every one of them.
+::
+:: S26 steps as in S3cmdClientTest.sh: user metadata and conditional PUT
+:: (--add-header), a wrong Content-MD5 refused, and the MD5 s3cmd checks on
+:: download. s3cmd has no conditional GET.
 ::
 :: s3cmd comes from PEPPERX_CLIENT_S3CMD, the PATH, or the s3cmd image pinned in
 :: tests\clients.env (see clients-lib.bat). Keys travel in AWS_ACCESS_KEY_ID and
@@ -37,6 +49,8 @@ if defined PEPPERX_S3_SECRET_KEY set "SECRETKEY=%PEPPERX_S3_SECRET_KEY%"
 set "REGION=us-west-1"
 set "OTHERKEY="
 set "OTHERSECRET="
+set "PX_LARGE_OBJECT="
+set "PX_BUCKET_FIXTURE="
 
 :parse
 if "%~1"=="" goto parsed
@@ -46,6 +60,11 @@ if /i "%~1"=="--secret-key" ( set "SECRETKEY=%~2" & shift & shift & goto parse )
 if /i "%~1"=="--region"     ( set "REGION=%~2"    & shift & shift & goto parse )
 if /i "%~1"=="--other-access-key" ( set "OTHERKEY=%~2"    & shift & shift & goto parse )
 if /i "%~1"=="--other-secret-key" ( set "OTHERSECRET=%~2" & shift & shift & goto parse )
+if /i "%~1"=="--large-object"     ( set "PX_LARGE_OBJECT=%~2" & shift & shift & goto parse )
+if /i "%~1"=="--large-size"       ( set "PX_LARGE_SIZE=%~2" & shift & shift & goto parse )
+if /i "%~1"=="--large-sha256"     ( set "PX_LARGE_SHA256=%~2" & shift & shift & goto parse )
+if /i "%~1"=="--bucket-fixture"   ( set "PX_BUCKET_FIXTURE=%~2" & shift & shift & goto parse )
+if /i "%~1"=="--bucket-fixture-count" ( set "PX_BUCKET_FIXTURE_COUNT=%~2" & shift & shift & goto parse )
 if /i "%~1"=="--help"       ( goto usage )
 echo Unknown argument: %~1
 goto usage
@@ -137,6 +156,55 @@ set "HAYFILE=setacl.txt"
 set "EXP=AccessControlListNotSupported"
 call "%PXLIB%" :has "setacl --acl-public is AccessControlListNotSupported (S16)"
 
+:: --- S26: the conformance features ---------------------------------------------
+> other.txt echo replacement
+!S3! put --add-header=x-amz-meta-color:blue payload.txt s3://%BUCKET%/meta.txt >nul 2>&1
+call "%PXLIB%" :ok "put --add-header x-amz-meta-color" !errorlevel!
+!S3! info s3://%BUCKET%/meta.txt > info.txt 2>&1
+set "HAYFILE=info.txt"
+set "EXP=x-amz-meta-color: blue"
+call "%PXLIB%" :has "info returns the user metadata (S08)"
+!S3! put "--add-header=If-None-Match:*" other.txt s3://%BUCKET%/meta.txt > cond.txt 2>&1
+set "HAYFILE=cond.txt"
+set "EXP=412 (PreconditionFailed)"
+call "%PXLIB%" :has "put with If-None-Match: * on an existing key is 412 (S13)"
+!S3! info s3://%BUCKET%/meta.txt > info.txt 2>&1
+set "HAYFILE=info.txt"
+set "EXP=MD5 sum:   !PAYLOAD_MD5!"
+call "%PXLIB%" :has "the refused upload changed nothing (S13)"
+!S3! put "--add-header=If-None-Match:*" other.txt s3://%BUCKET%/cas.txt >nul 2>&1
+call "%PXLIB%" :ok "put with If-None-Match: * on a new key (S13)" !errorlevel!
+!S3! put "--add-header=If-Match:\"!PAYLOAD_MD5!\"" payload.txt s3://%BUCKET%/cas.txt > cond.txt 2>&1
+set "HAYFILE=cond.txt"
+set "EXP=412 (PreconditionFailed)"
+call "%PXLIB%" :has "put with a stale If-Match is 412 (S13)"
+set "OTHERMD5="
+for /f "usebackq delims=" %%h in (`powershell -NoProfile -Command "[Convert]::ToBase64String([Security.Cryptography.MD5]::Create().ComputeHash([IO.File]::ReadAllBytes('other.txt')))"`) do set "OTHERMD5=%%h"
+!S3! put "--add-header=Content-MD5:!OTHERMD5!" payload.txt s3://%BUCKET%/md5.txt > cond.txt 2>&1
+set "EXP=BadDigest"
+call "%PXLIB%" :has "put with a wrong Content-MD5 is BadDigest (S09)"
+!S3! get --force s3://%BUCKET%/md5.txt md5.out > cond.txt 2>&1
+set "EXP=does not exist"
+call "%PXLIB%" :has "the refused upload stored nothing (S09)"
+rem s3cmd signs the SHA-256 of every body (verified by the node) and checks the MD5 of what it downloads.
+!S3! get --force s3://%BUCKET%/cas.txt cas.out > cond.txt 2>&1
+set "EXP=MD5 signatures do not match"
+call "%PXLIB%" :hasnt "get verifies the MD5 of the download"
+fc /b other.txt cas.out >nul 2>&1
+call "%PXLIB%" :ok "get is byte-identical" !errorlevel!
+!S3! del s3://%BUCKET%/cas.txt s3://%BUCKET%/meta.txt >nul 2>&1
+call "%PXLIB%" :ok "del (S26 objects)" !errorlevel!
+
+if not defined PX_BUCKET_FIXTURE goto :nobucketfixture
+!S3! ls > fixture.txt 2>nul
+call "%PXLIB%" :fixtureeq "ls lists all %PX_BUCKET_FIXTURE_COUNT% fixture buckets (S04)" fixture.txt
+:nobucketfixture
+if not defined PX_LARGE_OBJECT goto :nolargeobject
+call "%PXLIB%" :largegib LARGEGIB
+!S3! get s3://%PX_LARGE_OBJECT% - > large.out 2>nul
+call "%PXLIB%" :largeeq "get to stdout streams the !LARGEGIB! GiB fixture in one GetObject, SHA-256 intact (S02)" large.out
+:nolargeobject
+
 :: --- PepperX.Warden: wrong secret, another tenant -----------------------------
 if not defined OTHERKEY goto :nowarden
 set "AWS_SECRET_ACCESS_KEY=%SECRETKEY%x"
@@ -171,6 +239,8 @@ exit /b !errorlevel!
 :usage
 echo Usage: S3cmdClientTest.bat [--endpoint URL] [--access-key KEY] [--secret-key KEY] [--region REGION]
 echo                            [--other-access-key KEY --other-secret-key KEY]
+echo                            [--large-object BUCKET/KEY --large-size N --large-sha256 HEX]
+echo                            [--bucket-fixture PREFIX --bucket-fixture-count N]
 echo   --endpoint URL    S3 endpoint   ^(default http://127.0.0.1:8001^)
 echo   --access-key KEY  S3 access key ^(default PEPPERX_S3_ACCESS_KEY or pepperx^)
 echo   --secret-key KEY  S3 secret key ^(default PEPPERX_S3_SECRET_KEY or pepperx^)

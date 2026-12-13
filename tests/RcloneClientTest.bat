@@ -7,6 +7,8 @@ setlocal enabledelayedexpansion
 :: Usage:
 ::   RcloneClientTest.bat [--endpoint URL] [--access-key KEY] [--secret-key KEY]
 ::                        [--region REGION] [--other-access-key KEY --other-secret-key KEY]
+::                        [--large-object BUCKET/KEY --large-size N --large-sha256 HEX]
+::                        [--bucket-fixture PREFIX --bucket-fixture-count N]
 ::
 :: Arguments (all optional):
 ::   --endpoint URL    S3 endpoint.        Default: http://127.0.0.1:8001
@@ -18,6 +20,15 @@ setlocal enabledelayedexpansion
 ::                     the Warden checks: a wrong secret and the other tenant's
 ::                     credential are refused, and the other tenant does not
 ::                     list the bucket.
+::   --large-object, --large-size, --large-sha256
+::                     A fixture object (S26): rclone cat reads it with one
+::                     GetObject (into the work directory) and its SHA-256
+::                     must match.
+::   --bucket-fixture, --bucket-fixture-count
+::                     Fixture buckets (S26): lsd lists every one of them.
+::
+:: S26 steps as in RcloneClientTest.sh: user metadata, conditional GET and PUT,
+:: MD5 upload and verified download, and DeleteObject of a missing key, twice.
 ::
 :: rclone comes from PEPPERX_CLIENT_RCLONE, the PATH, or the rclone/rclone image
 :: pinned in tests\clients.env (see clients-lib.bat). The remote is configured
@@ -37,6 +48,8 @@ if defined PEPPERX_S3_SECRET_KEY set "SECRETKEY=%PEPPERX_S3_SECRET_KEY%"
 set "REGION=us-west-1"
 set "OTHERKEY="
 set "OTHERSECRET="
+set "PX_LARGE_OBJECT="
+set "PX_BUCKET_FIXTURE="
 
 :parse
 if "%~1"=="" goto parsed
@@ -46,6 +59,11 @@ if /i "%~1"=="--secret-key" ( set "SECRETKEY=%~2" & shift & shift & goto parse )
 if /i "%~1"=="--region"     ( set "REGION=%~2"    & shift & shift & goto parse )
 if /i "%~1"=="--other-access-key" ( set "OTHERKEY=%~2"    & shift & shift & goto parse )
 if /i "%~1"=="--other-secret-key" ( set "OTHERSECRET=%~2" & shift & shift & goto parse )
+if /i "%~1"=="--large-object"     ( set "PX_LARGE_OBJECT=%~2" & shift & shift & goto parse )
+if /i "%~1"=="--large-size"       ( set "PX_LARGE_SIZE=%~2" & shift & shift & goto parse )
+if /i "%~1"=="--large-sha256"     ( set "PX_LARGE_SHA256=%~2" & shift & shift & goto parse )
+if /i "%~1"=="--bucket-fixture"   ( set "PX_BUCKET_FIXTURE=%~2" & shift & shift & goto parse )
+if /i "%~1"=="--bucket-fixture-count" ( set "PX_BUCKET_FIXTURE_COUNT=%~2" & shift & shift & goto parse )
 if /i "%~1"=="--help"       ( goto usage )
 echo Unknown argument: %~1
 goto usage
@@ -140,6 +158,66 @@ set "HAYFILE=lsjson.txt"
 set "EXP=2001-02-03T04:05:06"
 call "%PXLIB%" :has "mtime is kept (S08)"
 
+:: --- S26: the conformance features ---------------------------------------------
+call "%PXLIB%" :md5 payload.txt PAYLOAD_MD5
+> other.txt echo replacement
+!RC! copyto --metadata --metadata-set color=blue --metadata-set content-disposition=inline payload.txt PX:%BUCKET%/meta.txt >nul 2>&1
+call "%PXLIB%" :ok "copyto --metadata-set (x-amz-meta-color, Content-Disposition)" !errorlevel!
+!RC! lsjson --metadata PX:%BUCKET%/meta.txt > meta.txt 2>nul
+set "HAYFILE=meta.txt"
+set "EXP=blue"
+call "%PXLIB%" :has "lsjson --metadata returns the user metadata (S08)"
+set "EXP=inline"
+call "%PXLIB%" :has "lsjson --metadata returns Content-Disposition (S08)"
+!RC! cat --header-download "If-None-Match: \"!PAYLOAD_MD5!\"" PX:%BUCKET%/payload.txt > cond.txt 2>&1
+set "HAYFILE=cond.txt"
+set "EXP=StatusCode: 304"
+call "%PXLIB%" :has "cat with a matching If-None-Match is 304 (S12)"
+!RC! cat --header-download "If-Match: \"00000000000000000000000000000000\"" PX:%BUCKET%/payload.txt > cond.txt 2>&1
+set "EXP=PreconditionFailed"
+call "%PXLIB%" :has "cat with a stale If-Match is 412 PreconditionFailed (S12)"
+set "C=!RC! cat --header-download "If-Match: \"!PAYLOAD_MD5!\"" PX:%BUCKET%/payload.txt 2>nul"
+call "%PXLIB%" :cap
+set "EXP=hello pepperx over rclone"
+call "%PXLIB%" :eq "cat with a matching If-Match returns the object (S12)"
+rem --no-check-dest makes rclone upload without comparing first, so the header decides.
+!RC! copyto --no-check-dest --header-upload "If-None-Match: *" other.txt PX:%BUCKET%/payload.txt > cond.txt 2>&1
+set "EXP=PreconditionFailed"
+call "%PXLIB%" :has "copyto with If-None-Match: * on an existing key is 412 (S13)"
+set "C=!RC! cat PX:%BUCKET%/payload.txt 2>nul"
+call "%PXLIB%" :cap
+set "EXP=hello pepperx over rclone"
+call "%PXLIB%" :eq "the refused upload changed nothing (S13)"
+!RC! copyto --no-check-dest --header-upload "If-None-Match: *" other.txt PX:%BUCKET%/cas.txt >nul 2>&1
+call "%PXLIB%" :ok "copyto with If-None-Match: * on a new key (S13)" !errorlevel!
+!RC! copyto --no-check-dest --header-upload "If-Match: \"!PAYLOAD_MD5!\"" payload.txt PX:%BUCKET%/cas.txt > cond.txt 2>&1
+set "EXP=PreconditionFailed"
+call "%PXLIB%" :has "copyto with a stale If-Match is 412 (S13)"
+set "OUT="
+for /f "tokens=1" %%h in ('!RC! md5sum PX:%BUCKET%/payload.txt 2^>nul') do set "OUT=%%h"
+set "EXP=!PAYLOAD_MD5!"
+call "%PXLIB%" :eq "md5sum reports the stored MD5 (S09)"
+!RC! check --download back PX:%BUCKET%/tree >nul 2>&1
+call "%PXLIB%" :ok "check --download (every byte read back and compared)" !errorlevel!
+> delete.txt echo cas.txt
+!RC! delete -v --no-traverse --files-from delete.txt --s3-no-head-object PX:%BUCKET% > del.txt 2>&1
+set "HAYFILE=del.txt"
+set "EXP=cas.txt: Deleted"
+call "%PXLIB%" :has "delete --no-traverse sends DeleteObject (S03)"
+!RC! delete -v --no-traverse --files-from delete.txt --s3-no-head-object PX:%BUCKET% > del.txt 2>&1
+call "%PXLIB%" :has "DeleteObject of the same, now missing, key succeeds again (S03)"
+!RC! deletefile PX:%BUCKET%/meta.txt >nul 2>&1
+
+if not defined PX_BUCKET_FIXTURE goto :nobucketfixture
+!RC! lsd PX: > fixture.txt 2>nul
+call "%PXLIB%" :fixtureeq "lsd lists all %PX_BUCKET_FIXTURE_COUNT% fixture buckets (S04)" fixture.txt
+:nobucketfixture
+if not defined PX_LARGE_OBJECT goto :nolargeobject
+call "%PXLIB%" :largegib LARGEGIB
+!RC! cat PX:%PX_LARGE_OBJECT% > large.out 2>nul
+call "%PXLIB%" :largeeq "cat streams the !LARGEGIB! GiB fixture in one GetObject, SHA-256 intact (S02)" large.out
+:nolargeobject
+
 :: --- PepperX.Warden: wrong secret, another tenant -----------------------------
 if not defined OTHERKEY goto :nowarden
 !RC! lsf BAD:%BUCKET% >nul 2>&1
@@ -181,6 +259,8 @@ exit /b 0
 :usage
 echo Usage: RcloneClientTest.bat [--endpoint URL] [--access-key KEY] [--secret-key KEY] [--region REGION]
 echo                             [--other-access-key KEY --other-secret-key KEY]
+echo                             [--large-object BUCKET/KEY --large-size N --large-sha256 HEX]
+echo                             [--bucket-fixture PREFIX --bucket-fixture-count N]
 echo   --endpoint URL    S3 endpoint   ^(default http://127.0.0.1:8001^)
 echo   --access-key KEY  S3 access key ^(default PEPPERX_S3_ACCESS_KEY or pepperx^)
 echo   --secret-key KEY  S3 secret key ^(default PEPPERX_S3_SECRET_KEY or pepperx^)

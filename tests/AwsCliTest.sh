@@ -6,6 +6,8 @@
 #   AwsCliTest.sh [--endpoint URL] [--access-key KEY] [--secret-key KEY]
 #                 [--region REGION] [--other-access-key KEY --other-secret-key KEY]
 #                 [--strict] [--virtual-host]
+#                 [--large-object BUCKET/KEY --large-size N --large-sha256 HEX]
+#                 [--bucket-fixture PREFIX --bucket-fixture-count N]
 #
 # Arguments (all optional):
 #   --endpoint URL    S3 endpoint.        Default: http://localhost:8001
@@ -27,6 +29,14 @@
 #                     virtual-hosted-style checks (S17); path-style is checked
 #                     throughout as before. Needs the AWS CLI installed
 #                     locally (the docker image cannot resolve those names).
+#   --large-object, --large-size, --large-sha256
+#                     A fixture object (S26): s3api get-object reads it with
+#                     one GetObject into the work directory (the file needs
+#                     that much free disk) and its SHA-256 must match.
+#   --bucket-fixture, --bucket-fixture-count
+#                     Fixture buckets (S26): list-buckets returns every one of
+#                     them in one call (--no-paginate) and paged
+#                     (--page-size 100, max-buckets with a continuation token).
 #
 # The AWS CLI comes from PEPPERX_CLIENT_AWS, the PATH, or the amazon/aws-cli
 # image pinned in tests/clients.env (see clients-lib.sh). Keys travel in
@@ -47,7 +57,7 @@ OTHERSECRET=""
 STRICT=0
 VIRTUAL=0
 
-usage() { sed -n '2,30p' "$0" | sed 's/^# \{0,1\}//'; exit 2; }
+usage() { sed -n '2,41p' "$0" | sed 's/^# \{0,1\}//'; exit 2; }
 while [ $# -gt 0 ]; do
   case "$1" in
     --endpoint)   ENDPOINT="${2%/}"; shift 2 ;;
@@ -58,10 +68,13 @@ while [ $# -gt 0 ]; do
     --other-secret-key) OTHERSECRET="$2"; shift 2 ;;
     --strict)     STRICT=1; shift ;;
     --virtual-host) VIRTUAL=1; shift ;;
+    --large-object|--large-size|--large-sha256|--bucket-fixture|--bucket-fixture-count)
+                  px_fixture_opt "$1" "$2"; shift 2 ;;
     --help|-h)    usage ;;
     *) echo "Unknown argument: $1" >&2; usage ;;
   esac
 done
+px_fixture_check
 [ -n "$OTHERKEY" ] && STRICT=1
 
 px_require AWS
@@ -262,6 +275,23 @@ px_eq "get-object --range inside a large object (S02)" "bytes 33554000-33554999/
 tail -c +33554001 "$PX_WORK/stream.bin" | head -c 1000 | cmp -s - "$PX_WORK/stream-range.out"; px_ok "get-object --range returns the range's bytes (S02)" $?
 aws_ s3api delete-object --bucket "$BUCKET" --key stream.bin >/dev/null 2>&1
 px_ok "DeleteObject (streaming GetObject)" $?
+rm -f "$PX_WORK/stream.bin" "$PX_WORK/stream.out" "$PX_WORK/stream-range.out"
+
+# --- S26 fixtures: every bucket, and a large object in one GetObject ------------
+if [ -n "$PX_BUCKET_FIXTURE" ]; then
+  OUT="$(awst s3api list-buckets --no-paginate --query "Buckets[].Name" 2>&1 | tr -s '\t' '\n')"
+  px_fixture_eq "list-buckets --no-paginate returns all $PX_BUCKET_FIXTURE_COUNT fixture buckets (S04)" "$OUT"
+  OUT="$(awst s3api list-buckets --prefix "$PX_BUCKET_FIXTURE" --page-size 100 --query "Buckets[].Name" 2>&1 | tr -s '\t' '\n')"
+  px_fixture_eq "list-buckets --page-size 100 pages through them with continuation tokens (S04)" "$OUT"
+fi
+if [ -n "$PX_LARGE_OBJECT" ]; then
+  rm -f "$PX_WORK/large.out"
+  OUT="$(awst s3api get-object --bucket "$(px_large_bucket)" --key "$(px_large_key)" large.out --query 'to_string(ContentLength)' 2>&1)"
+  px_eq "get-object of the $(px_large_gib) GiB fixture in one request (S02)" "$PX_LARGE_SIZE" "$OUT"
+  OUT="$(px_sha256 < "$PX_WORK/large.out" 2>/dev/null)"
+  px_large_eq "the $(px_large_gib) GiB fixture's SHA-256 is intact (S02)" "$OUT"
+  rm -f "$PX_WORK/large.out"
+fi
 
 # --- structured value ---------------------------------------------------------
 printf '{"Type":"Hash","Value":{"a":"1","b":"2"}}' > "$PX_WORK/hash.json"

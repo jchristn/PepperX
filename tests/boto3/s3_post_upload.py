@@ -10,6 +10,12 @@ is read back byte for byte.
 Usage:
   python3 -I tests/boto3/s3_post_upload.py --endpoint http://127.0.0.1:8001
 
+Through PepperX.Warden (S26):
+  python3 -I tests/boto3/s3_post_upload.py --endpoint http://127.0.0.1:8001 --warden
+
+Warden refuses Signature Version 2 (D7), which boto3 uses for a form by default with a custom endpoint, so with
+--warden that form must be refused with 400 InvalidRequest and store nothing; the SigV4 forms are unchanged.
+
 Keys come from PEPPERX_S3_ACCESS_KEY and PEPPERX_S3_SECRET_KEY (default pepperx and pepperx). Exits 0 when every check
 passes, 1 on a failure, 2 on bad arguments, and 3 when boto3 is not installed.
 """
@@ -40,6 +46,7 @@ def main():
     parser = argparse.ArgumentParser(description="boto3 browser-based POST upload check for PepperX (S20)")
     parser.add_argument("--endpoint", default="http://127.0.0.1:8001")
     parser.add_argument("--region", default="us-west-1")
+    parser.add_argument("--warden", action="store_true", help="the endpoint is PepperX.Warden, which refuses SigV2 forms (D7)")
     args = parser.parse_args()
 
     access = os.environ.get("PEPPERX_S3_ACCESS_KEY", "pepperx")
@@ -85,6 +92,10 @@ def main():
             name = (signature_version or "default") + ".txt"
             data = ("posted with boto3 " + (signature_version or "default")).encode()
             status, text, _ = post(http, form["url"], form["fields"], name, data)
+            if args.warden and signature_version is None:
+                if status != 400 or "<Code>InvalidRequest</Code>" not in text or "Signature Version 2" not in text:
+                    raise AssertionError("expected 400 InvalidRequest (SigV2 refused by Warden), got " + str(status) + ": " + text)
+                return
             if status != 204:
                 raise AssertionError("expected 204, got " + str(status) + ": " + text)
             got = s3.get_object(Bucket=bucket, Key="uploads/" + name)
@@ -126,7 +137,10 @@ def main():
 
     try:
         s3.create_bucket(Bucket=bucket)
-        check("generate_presigned_post at boto3's default signature version: 204 and the file stored with its Content-Type", upload(None))
+        if args.warden:
+            check("generate_presigned_post at boto3's default signature version (SigV2): 400 InvalidRequest through Warden (D7)", upload(None))
+        else:
+            check("generate_presigned_post at boto3's default signature version: 204 and the file stored with its Content-Type", upload(None))
         check("generate_presigned_post with signature_version s3v4: a SigV4 form, 204 and the file stored", upload("s3v4"))
         check("success_action_status 201 answers with a PostResponse naming the key", created)
         check("a file over content-length-range is 400 EntityTooLarge", too_large)

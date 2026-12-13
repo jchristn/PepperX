@@ -8,6 +8,8 @@ setlocal enabledelayedexpansion
 ::   AwsCliTest.bat [--endpoint URL] [--access-key KEY] [--secret-key KEY]
 ::                  [--region REGION] [--other-access-key KEY --other-secret-key KEY]
 ::                  [--strict] [--virtual-host]
+::                  [--large-object BUCKET/KEY --large-size N --large-sha256 HEX]
+::                  [--bucket-fixture PREFIX --bucket-fixture-count N]
 ::
 :: Arguments (all optional):
 ::   --endpoint URL    S3 endpoint.        Default: http://localhost:8001
@@ -29,6 +31,14 @@ setlocal enabledelayedexpansion
 ::                     virtual-hosted-style checks (S17); path-style is checked
 ::                     throughout as before. Needs the AWS CLI installed
 ::                     locally (the docker image cannot resolve those names).
+::   --large-object, --large-size, --large-sha256
+::                     A fixture object (S26): s3api get-object reads it with
+::                     one GetObject into the work directory (the file needs
+::                     that much free disk) and its SHA-256 must match.
+::   --bucket-fixture, --bucket-fixture-count
+::                     Fixture buckets (S26): list-buckets returns every one of
+::                     them in one call (--no-paginate) and paged
+::                     (--page-size 100).
 ::
 :: The AWS CLI comes from PEPPERX_CLIENT_AWS, the PATH, or the amazon/aws-cli
 :: image pinned in tests\clients.env (see clients-lib.bat). Keys travel in
@@ -48,6 +58,8 @@ set "OTHERKEY="
 set "OTHERSECRET="
 set "STRICT="
 set "VIRTUAL="
+set "PX_LARGE_OBJECT="
+set "PX_BUCKET_FIXTURE="
 
 :parse
 if "%~1"=="" goto parsed
@@ -59,6 +71,11 @@ if /i "%~1"=="--other-access-key" ( set "OTHERKEY=%~2"    & shift & shift & goto
 if /i "%~1"=="--other-secret-key" ( set "OTHERSECRET=%~2" & shift & shift & goto parse )
 if /i "%~1"=="--strict"     ( set "STRICT=1" & shift & goto parse )
 if /i "%~1"=="--virtual-host" ( set "VIRTUAL=1" & shift & goto parse )
+if /i "%~1"=="--large-object"     ( set "PX_LARGE_OBJECT=%~2" & shift & shift & goto parse )
+if /i "%~1"=="--large-size"       ( set "PX_LARGE_SIZE=%~2" & shift & shift & goto parse )
+if /i "%~1"=="--large-sha256"     ( set "PX_LARGE_SHA256=%~2" & shift & shift & goto parse )
+if /i "%~1"=="--bucket-fixture"   ( set "PX_BUCKET_FIXTURE=%~2" & shift & shift & goto parse )
+if /i "%~1"=="--bucket-fixture-count" ( set "PX_BUCKET_FIXTURE_COUNT=%~2" & shift & shift & goto parse )
 if /i "%~1"=="--help"       ( goto usage )
 echo Unknown argument: %~1
 goto usage
@@ -366,6 +383,25 @@ set "EXP=1000"
 call "%PXLIB%" :eq "get-object --range returns the range's 1000 bytes (S02)"
 !AWSJ! s3api delete-object --bucket %BUCKET% --key stream.bin >nul 2>&1
 call "%PXLIB%" :ok "DeleteObject (streaming GetObject)" !errorlevel!
+del /q stream.bin stream.out stream-range.out >nul 2>&1
+
+:: --- S26 fixtures: every bucket, and a large object in one GetObject ----------
+if not defined PX_BUCKET_FIXTURE goto :nobucketfixture
+!AWST! s3api list-buckets --no-paginate --query "Buckets[].Name" > fixture.txt 2>&1
+call "%PXLIB%" :fixtureeq "list-buckets --no-paginate returns all %PX_BUCKET_FIXTURE_COUNT% fixture buckets (S04)" fixture.txt
+!AWST! s3api list-buckets --prefix %PX_BUCKET_FIXTURE% --page-size 100 --query "Buckets[].Name" > fixture.txt 2>&1
+call "%PXLIB%" :fixtureeq "list-buckets --page-size 100 pages through them with continuation tokens (S04)" fixture.txt
+:nobucketfixture
+if not defined PX_LARGE_OBJECT goto :nolargeobject
+call "%PXLIB%" :largegib LARGEGIB
+for /f "tokens=1,* delims=/" %%a in ("%PX_LARGE_OBJECT%") do ( set "LARGEBUCKET=%%a" & set "LARGEKEY=%%b" )
+del /q large.out >nul 2>&1
+set "C=!AWST! s3api get-object --bucket !LARGEBUCKET! --key !LARGEKEY! large.out --query "to_string(ContentLength)" 2>&1"
+call "%PXLIB%" :cap
+set "EXP=%PX_LARGE_SIZE%"
+call "%PXLIB%" :eq "get-object of the !LARGEGIB! GiB fixture in one request (S02)"
+call "%PXLIB%" :largeeq "the !LARGEGIB! GiB fixture's SHA-256 is intact (S02)" large.out
+:nolargeobject
 
 :: --- structured value -------------------------------------------------------
 > hash.json echo {"Type":"Hash","Value":{"a":"1","b":"2"}}
@@ -851,4 +887,6 @@ echo   --secret-key KEY  S3 secret key ^(default PEPPERX_S3_SECRET_KEY or pepper
 echo   --region REGION   S3 region     ^(default us-west-1^)
 echo   --strict          the endpoint verifies signatures: adds tampered and expired presigned URL checks
 echo   --virtual-host    the endpoint's host is a base domain and *.host resolves to it: adds virtual-hosted checks ^(S17^)
+echo   --large-object BUCKET/KEY --large-size N --large-sha256 HEX    a fixture object to read in one GetObject ^(S26^)
+echo   --bucket-fixture PREFIX --bucket-fixture-count N                fixture buckets to list ^(S26^)
 exit /b 2

@@ -162,6 +162,41 @@ exit /b 0
 set "%~2=%~z1"
 exit /b 0
 
+:sha256
+:: %1 = file, %2 = variable to set to its lowercase SHA-256 hex.
+set "%~2="
+for /f "usebackq delims=" %%h in (`powershell -NoProfile -Command "(Get-FileHash -Algorithm SHA256 -LiteralPath '%~1').Hash.ToLower()"`) do set "%~2=%%h"
+exit /b 0
+
+:: --- shared fixtures (S3_IMPROVEMENTS_PLAN.md S26) ---------------------------
+:: tests\s3-conformance\s3_conformance_matrix.py passes --large-object BUCKET/KEY,
+:: --large-size, --large-sha256, --bucket-fixture PREFIX, and
+:: --bucket-fixture-count to the S3 scripts, which keep them in PX_LARGE_OBJECT,
+:: PX_LARGE_SIZE, PX_LARGE_SHA256, PX_BUCKET_FIXTURE, and PX_BUCKET_FIXTURE_COUNT.
+
+:largegib
+:: %1 = variable to set to the large object's size in GiB, one decimal.
+set "%~1="
+for /f "usebackq delims=" %%g in (`powershell -NoProfile -Command "[string]::Format([Globalization.CultureInfo]::InvariantCulture, '{0:0.0}', %PX_LARGE_SIZE% / 1073741824)"`) do set "%~1=%%g"
+exit /b 0
+
+:largeeq
+:: %1 = name, %2 = the downloaded file. Passes when its SHA-256 is PX_LARGE_SHA256.
+call :sha256 "%~2" PXL_SHA
+set "OUT=!PXL_SHA!"
+set "EXP=%PX_LARGE_SHA256%"
+call :eq "%~1"
+del /q "%~2" 2>nul
+exit /b 0
+
+:fixtureeq
+:: %1 = name, %2 = a file listing bucket names (any layout: every whitespace
+:: separated token counts, an s3:// prefix and a trailing / are dropped). Passes
+:: when the names with the PX_BUCKET_FIXTURE prefix are exactly the fixture's.
+powershell -NoProfile -Command "$p='%PX_BUCKET_FIXTURE%'; $n=%PX_BUCKET_FIXTURE_COUNT%; $got=@(Get-Content -LiteralPath '%~2' | ForEach-Object { $_ -split '\s+' } | ForEach-Object { $_ -replace '^s3://','' -replace '/$','' } | Where-Object { $_.StartsWith($p) } | Sort-Object); $exp=@(0..($n-1) | ForEach-Object { $p + $_.ToString('0000') }); if (($got -join ',') -ceq ($exp -join ',')) { exit 0 } else { exit 1 }" >nul 2>&1
+if errorlevel 1 ( call :fail "%~1" "expected %PX_BUCKET_FIXTURE_COUNT% buckets named %PX_BUCKET_FIXTURE%NNNN" ) else ( call :pass "%~1" )
+exit /b 0
+
 :pass
 set /a PX_PASS+=1
 echo [PASS] %~1
