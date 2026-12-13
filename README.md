@@ -404,7 +404,7 @@ curl http://127.0.0.1:8000/v1.0/api/health
 | | |
 |---|---|
 | REST | http://127.0.0.1:8000, Swagger UI at `/swagger` |
-| S3 | http://127.0.0.1:8001 (access key `pepperx`, secret key `pepperx`, region `us-west-1`, path-style). The stack's nodes run with `S3.AllowAnonymous` true, so no signature is checked; set it to false in `config/node.json` and every request, presigned URL, chunk signature, and POST policy is verified against this key pair |
+| S3 | http://127.0.0.1:8001 (access key `pepperx`, secret key `pepperx`, region `us-west-1`, path-style). The stack's nodes run with `S3.AllowAnonymous` true, so no signature is checked; set it to false in `config/node.json` and every request, presigned URL, chunk signature, and POST policy is verified against this key pair. Signed requests also need Switchboard to pass the client's `Host` through: set `"PreserveHost": true` on `pepperx-s3` in `switchboard/sb.json` first ([HIGH_AVAILABILITY.md](docs/HIGH_AVAILABILITY.md#virtual-hosted-style-s3-behind-a-load-balancer)) |
 | WebSockets | ws://127.0.0.1:8002 |
 | MCP | http://127.0.0.1:8003/mcp, or TCP `127.0.0.1:8004` |
 | RESP | `redis-cli -h 127.0.0.1 -p 6379` |
@@ -741,7 +741,7 @@ private network behind a service that does its own access control.
   upload are checked as it arrives.
 - **RESP has no password.** It behaves like Redis's `default` user with `nopass`: `AUTH default <anything>` succeeds,
   `AUTH <password>` alone gets Redis's "no password configured" error, and any other user gets `WRONGPASS`.
-- **TLS** is available on the REST and S3 listeners (`Ssl`); the WebSocket, MCP and RESP listeners are plain text.
+- **TLS** is not terminated by a node: every listener is plain text, and a node has no certificate setting (setting `Ssl` true stops it at startup). Terminate TLS at a load balancer or at Warden's edge.
 - **Do not publish a node's ports to the internet** or to any network you do not trust. Bind them to a private
   network and put your own authenticated application in front of the node.
 

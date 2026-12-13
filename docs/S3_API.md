@@ -177,6 +177,28 @@ using AmazonS3Client client = new AmazonS3Client("pepperx", "pepperx", config);
 await client.PutBucketAsync("telemetry");
 ```
 
+### rclone
+
+```ini
+# ~/.config/rclone/rclone.conf
+[pepperx]
+type = s3
+provider = Other
+access_key_id = pepperx
+secret_access_key = pepperx
+region = us-west-1
+endpoint = http://127.0.0.1:8001
+force_path_style = true
+```
+
+```bash
+rclone sync ./backups pepperx:backups/host-01
+rclone check ./backups pepperx:backups/host-01
+```
+
+rclone keeps a file's modification time in `x-amz-meta-mtime` on its own, and PepperX stores it, so a re-run uploads
+only what changed and a restore gets the original times back. No `--metadata` flag is needed for that.
+
 ---
 
 ## Supported operations
@@ -951,10 +973,6 @@ name, and it is what the examples in this document use. The SDKs default to virt
 some tools cannot be switched, so a node answers that style too once it knows its base domains.
 
 ### Virtual-hosted-style addressing
-
-```json
-"S3": { "BaseDomains": [ "s3.example.com" ] }
-```
 
 ```json
 "S3": { "BaseDomains": [ "s3.example.com" ] }

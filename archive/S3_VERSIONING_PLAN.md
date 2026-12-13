@@ -19,7 +19,7 @@ The groundwork exists: every string write already creates a new immutable extent
 keeps an extent's file alive after its object is gone. Versioning keeps superseded extents as `Noncurrent` instead of
 reclaiming them, and gives each one an ID.
 
-Governing documents: this plan; `WARDEN_PLAN.md` [Conventions for every item](WARDEN_PLAN.md#conventions-for-every-item),
+Governing documents: this plan; `WARDEN_PLAN.md` [Conventions for every item](../WARDEN_PLAN.md#conventions-for-every-item),
 which apply unchanged; the Amazon S3 API Reference ("Using versioning in S3 buckets", `PutBucketVersioning`,
 `ListObjectVersions`, `DeleteObject`, `PutBucketLifecycleConfiguration`) as the behavioral specification.
 

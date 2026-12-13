@@ -36,7 +36,7 @@ PepperX bucket, expressed the way Amazon S3 expresses that same state (D1).
 Governing documents:
 
 - this plan;
-- `WARDEN_PLAN.md`, whose [Conventions for every item](WARDEN_PLAN.md#conventions-for-every-item) apply here unchanged;
+- `WARDEN_PLAN.md`, whose [Conventions for every item](../WARDEN_PLAN.md#conventions-for-every-item) apply here unchanged;
 - `docs/S3_API.md`, which every item updates;
 - the Amazon S3 API Reference, which is the behavioral specification for every item. Where the reference is ambiguous,
   the item records the behavior observed against real Amazon S3 (task `S01.4`).
@@ -201,7 +201,7 @@ confirmation in this table's last column.
 
 ## Conventions for every item
 
-`WARDEN_PLAN.md` [Conventions for every item](WARDEN_PLAN.md#conventions-for-every-item) apply in full (code style,
+`WARDEN_PLAN.md` [Conventions for every item](../WARDEN_PLAN.md#conventions-for-every-item) apply in full (code style,
 persistence, telemetry, tests, documentation, no em-dashes, `127.0.0.1`, 0 warnings). In addition:
 
   Resolved 2026-12-12: implement in-house, as recommended.
@@ -3970,12 +3970,22 @@ Status: Done · Depends on: all
 - [x] S30.2 Behavior changes listed for client owners: `DeleteObject` `204` (S03), refused headers (S15), default
       CRC64NVME (D6), `AccessControlListNotSupported` (S16).
 - [x] S30.3 [HUMAN] Version numbers and release timing (not changed by any item).
-- [ ] S30.4 Simulated user test (`user-testing/`): an S3 user migrating an rclone backup job and a web app's presigned
+- [x] S30.4 Simulated user test (`user-testing/`): an S3 user migrating an rclone backup job and a web app's presigned
       upload flow onto PepperX, start to finish, from the documentation alone; findings filed as follow-ups.
 
 Acceptance criteria: the release notes let an operator upgrade a cluster and let a client owner know what changed.
 
 Log:
+
+- 2026-12-13: the maintainer chose to ship this work as 0.3.0 and republish the 0.3.0 images (S30.3); no version
+  number changes. `CHANGELOG.md` folds `[Unreleased]` into `[0.3.0] - 2026-12-13`, with the client-visible changes
+  (S03, S15, D6, S16) in the lead paragraph and under Changed, and upgrade notes for migrations 8 and 9 and for
+  anyone who ran the 0.3.0 images published 2026-12-11 (S30.1, S30.2); `docs/OPERATIONS.md` and `docker/README.md`
+  carry the same notes. S30.4: `user-testing/2026-12-13-s3.md`. Both journeys (an rclone backup job, and a web app's
+  presigned PUT, GET, and POST flow from Chromium) work from the documentation with S3 authentication on. 12
+  findings, none S1. The documentation ones (UT-02, UT-03, UT-05, UT-06 in part, UT-09) are fixed; the rest are
+  follow-ups for the maintainer, the main one UT-01 (a presigned URL's checksum, metadata, tagging, ACL, and storage
+  class query parameters, as the AWS SDK for JavaScript v3 sends them, are ignored).
 
 ### S31. Performance follow-ups from S27
 
