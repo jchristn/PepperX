@@ -223,6 +223,24 @@ All notable changes to PepperX are documented here. The format follows
 - Warden: the management OpenAPI document describes the settings: `GET /v1.0/settings` answers, and `PUT` takes, the
   `WardenSettings` schema, whose `dataPlane.s3Protocol` is `S3Options` with each field described (base domains, POST
   uploads, regions, limits).
+- SDKs (C#, JavaScript, Python): object metadata and read results carry user metadata, `Content-Disposition`,
+  `Content-Encoding`, `Content-Language`, `Cache-Control`, `Expires` (`ExpiresHeader`), the checksum (algorithm,
+  value, type), and the part count, over REST and WebSockets; writes take the user metadata and content headers
+  (REST sends them as headers, or as the JSON write when a value is not US-ASCII) and REST writes take `If-None-Match:
+  *` and `If-Match` for create-only writes and compare and swap. REST reads take `If-None-Match`,
+  `If-Modified-Since`, `If-Match`, and `If-Unmodified-Since`, and a `304` is a read result marked not modified. New
+  typed errors for `412 PreconditionFailed` and for a `409` on a conditional write (C# `PreconditionFailedException`
+  and `ConditionalWriteConflictException`; `PreconditionFailedError` and `ConditionalWriteConflictError` in JavaScript
+  and Python). A condition on a WebSocket write, `If-None-Match` other than `*`, or a condition with no-overwrite is
+  refused before anything is sent. The Python REST client now returns an object's bytes as stored when its
+  `Content-Encoding` is `gzip` or another encoding httpx would decode. The Warden management clients read and update
+  `dataPlane.s3Protocol` as a typed object, list the environment-overridden settings, expose a refused field's name,
+  and filter audit records by `protocol`, `requestType`, and `statusCode` (the C# audit list no longer refuses
+  `Protocol` and `SessionId`). Each SDK has a "Using S3" README section and an S3 example with its language's AWS
+  SDK (`dotnet run --project src/Sdk.ConsoleApp -- s3`, `node examples/s3.mjs`, `python examples/s3.py`), run by
+  its tests against a node and through Warden, path-style and virtual-hosted; the AWS SDKs are test and example
+  dependencies only. The shared fixtures add object, Warden, and S3 analytics samples (`ObjectReadPart`,
+  `ObjectExistsPart`, the names of refused requests). No package version changed. See `sdk/README.md`.
 
 ### Changed
 
