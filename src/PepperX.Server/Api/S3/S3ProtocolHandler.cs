@@ -1139,9 +1139,19 @@ namespace PepperX.Server.Api.S3
             }
         }
 
-        private Task<LocationConstraint> BucketReadLocationAsync(S3Context ctx)
+        private async Task<LocationConstraint> BucketReadLocationAsync(S3Context ctx)
         {
-            return Task.FromResult(new LocationConstraint(_Settings.Region));
+            try
+            {
+                // A bucket that does not exist is 404 NoSuchBucket, as Amazon S3 answers; before, every name got the region.
+                if (!await _Containers.ExistsAsync(ctx.Request.Bucket, ctx.Http.Token).ConfigureAwait(false))
+                    throw new PepperX.Core.Exceptions.ContainerNotFoundException(ctx.Request.Bucket);
+                return new LocationConstraint(_Settings.Region);
+            }
+            catch (Exception ex)
+            {
+                throw S3ErrorMapper.Map(ex);
+            }
         }
 
         #endregion

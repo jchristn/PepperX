@@ -295,6 +295,36 @@ namespace Test.Shared.Suites
                 }
             }));
 
+            cases.Add(new TestCaseDescriptor("S3Protocol", "GetBucketLocationMissingBucket", "GetBucketLocation answers an existing bucket with the node's region, and a bucket that does not exist with 404 NoSuchBucket naming it, as Amazon S3 does (it answered 200 with the region for any name)", async ct =>
+            {
+                string bucket = await DataTypeApi.NewContainerAsync(ct);
+                try
+                {
+                    using (AmazonS3Client s3 = await S3ProtocolSuite.NewClientAsync(ct))
+                    using (HttpClient http = new HttpClient())
+                    {
+                        GetBucketLocationResponse location = await s3.GetBucketLocationAsync(new GetBucketLocationRequest { BucketName = bucket }, ct);
+                        Check.Equal(200, (int)location.HttpStatusCode, "an existing bucket");
+                        string missing = bucket + "-missing";
+                        await ExpectSdkErrorAsync(() => s3.GetBucketLocationAsync(new GetBucketLocationRequest { BucketName = missing }, ct), 404, "NoSuchBucket", "GetBucketLocation of a missing bucket");
+
+                        string url = (await SharedServer.GetAsync(ct)).S3ServiceUrl!.TrimEnd('/') + "/" + missing + "?location";
+                        using (HttpResponseMessage raw = await http.GetAsync(url, ct))
+                        {
+                            string xml = await raw.Content.ReadAsStringAsync(ct);
+                            Check.Equal(404, (int)raw.StatusCode, "a missing bucket: " + xml);
+                            Check.True(xml.Contains("<Code>NoSuchBucket</Code>", StringComparison.Ordinal), "NoSuchBucket: " + xml);
+                            Check.True(xml.Contains(missing, StringComparison.Ordinal), "the error names the bucket: " + xml);
+                            Check.False(xml.Contains("LocationConstraint", StringComparison.Ordinal), "no LocationConstraint: " + xml);
+                        }
+                    }
+                }
+                finally
+                {
+                    await DataTypeApi.DeleteContainerAsync(bucket, CancellationToken.None);
+                }
+            }));
+
             return cases;
         }
 
