@@ -1,6 +1,7 @@
 namespace PepperX.Sdk.Models
 {
     using System;
+    using System.Collections.Generic;
 
     /// <summary>
     /// The result of reading an object into memory: its payload plus the identifying headers the server
@@ -64,11 +65,58 @@ namespace PepperX.Sdk.Models
         /// </summary>
         public DateTime? LastModifiedUtc { get; set; } = null;
 
+        /// <summary>
+        /// True when a conditional REST read (<see cref="ObjectReadOptions.IfNoneMatch"/> or
+        /// <see cref="ObjectReadOptions.IfModifiedSince"/>) answered <c>304 Not Modified</c>: the copy the caller holds is
+        /// current. <see cref="Data"/> is then empty, and only <see cref="ETag"/>, <see cref="LastModifiedUtc"/>, and
+        /// <see cref="VersionId"/> are filled. False for every other read.
+        /// </summary>
+        public bool NotModified { get; set; } = false;
+
+        /// <summary>
+        /// User metadata, name to value (the entries S3 calls <c>x-amz-meta-*</c>), names lowercase. Empty when the object
+        /// has none. Never null. Over REST a value that is not US-ASCII arrives as <c>?</c> (the server sends header values
+        /// as stored, and HTTP headers carry ASCII); <c>ReadObjectMetadataAsync</c> and WebSocket reads carry it exactly.
+        /// </summary>
+        public Dictionary<string, string> UserMetadata
+        {
+            get
+            {
+                return _UserMetadata;
+            }
+            set
+            {
+                _UserMetadata = value ?? new Dictionary<string, string>();
+            }
+        }
+
+        /// <summary>The stored <c>Content-Disposition</c>, or null.</summary>
+        public string? ContentDisposition { get; set; } = null;
+
+        /// <summary>
+        /// The stored <c>Content-Encoding</c>, or null. It labels the bytes; <see cref="Data"/> holds them as stored and is
+        /// never decoded by the SDK (unless a caller-supplied <c>HttpClient</c> enables automatic decompression).
+        /// </summary>
+        public string? ContentEncoding { get; set; } = null;
+
+        /// <summary>The stored <c>Content-Language</c>, or null.</summary>
+        public string? ContentLanguage { get; set; } = null;
+
+        /// <summary>The stored <c>Cache-Control</c>, or null.</summary>
+        public string? CacheControl { get; set; } = null;
+
+        /// <summary>
+        /// The stored <c>Expires</c> header text, verbatim, or null. Not the object's expiry, which is
+        /// <see cref="ExpiresUtc"/>.
+        /// </summary>
+        public string? ExpiresHeader { get; set; } = null;
+
         #endregion
 
         #region Private-Members
 
         private byte[] _Data = Array.Empty<byte>();
+        private Dictionary<string, string> _UserMetadata = new Dictionary<string, string>();
 
         #endregion
 

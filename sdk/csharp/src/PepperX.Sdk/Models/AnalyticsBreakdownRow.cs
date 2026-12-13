@@ -11,8 +11,15 @@ namespace PepperX.Sdk.Models
     {
         #region Public-Members
 
-        /// <summary>The status code, RESP error kind, or client name, for <c>statusCode</c> and <c>client</c> breakdowns.</summary>
+        /// <summary>The status code, error kind (for example <c>PreconditionFailed</c>), or client name, for <c>statusCode</c>,
+        /// <c>errorKind</c>, and <c>client</c> breakdowns.</summary>
         public string? Value { get; set; } = null;
+
+        /// <summary>Container identifier, when grouped by container; otherwise null.</summary>
+        public string? ContainerId { get; set; } = null;
+
+        /// <summary>Successful requests (status below 400).</summary>
+        public long SuccessCount { get; set; } = 0;
 
         /// <summary>Protocol, when grouped by protocol or operation.</summary>
         [JsonConverter(typeof(AnalyticsEnumConverter<AnalyticsProtocolEnum>))]

@@ -47,6 +47,11 @@ namespace PepperX.Sdk.ConsoleApp
                 return await Versioning.RunAsync(restUrl).ConfigureAwait(false);
             }
 
+            if (args.Length > 0 && String.Equals(args[0], "s3", StringComparison.OrdinalIgnoreCase))
+            {
+                return await RunS3ExampleAsync(restUrl).ConfigureAwait(false);
+            }
+
             Console.WriteLine("PepperX C# SDK walkthrough");
             Console.WriteLine("  REST      : " + restUrl);
             Console.WriteLine("  WebSockets: " + wsUrl);
@@ -79,6 +84,46 @@ namespace PepperX.Sdk.ConsoleApp
         #endregion
 
         #region Private-Methods
+
+        private static async Task<int> RunS3ExampleAsync(string restUrl)
+        {
+            // PEPPERX_S3_* configure the S3 client; PEPPERX_URL (with PEPPERX_ACCESS_KEY, PEPPERX_SECRET_KEY, and
+            // PEPPERX_TENANT through Warden) the optional PepperX REST step.
+            string endpoint = Env("PEPPERX_S3_URL") ?? "http://127.0.0.1:8001";
+            string accessKey = Env("PEPPERX_S3_ACCESS_KEY") ?? Env("PEPPERX_ACCESS_KEY") ?? "pepperx";
+            string secretKey = Env("PEPPERX_S3_SECRET_KEY") ?? Env("PEPPERX_SECRET_KEY") ?? "pepperx-secret";
+            string region = Env("PEPPERX_S3_REGION") ?? "us-west-1";
+            bool virtualHosted = String.Equals(Env("PEPPERX_S3_ADDRESSING"), "virtual", StringComparison.OrdinalIgnoreCase);
+
+            string? restAccessKey = Env("PEPPERX_ACCESS_KEY");
+            string? restSecretKey = Env("PEPPERX_SECRET_KEY");
+            PepperXAuthOptions? auth = restAccessKey != null && restSecretKey != null
+                ? PepperXAuthOptions.FromAccessKey(restAccessKey, restSecretKey, Env("PEPPERX_TENANT"))
+                : null;
+
+            using (PepperXRestClient rest = new PepperXRestClient(restUrl, auth, TimeSpan.FromSeconds(30)))
+            {
+                bool restAvailable = await rest.HealthAsync().ConfigureAwait(false);
+                try
+                {
+                    await S3Example.RunAsync(endpoint, accessKey, secretKey, region, virtualHosted, Console.Out, restAvailable ? rest : null).ConfigureAwait(false);
+                    Console.WriteLine("S3 example complete.");
+                    return 0;
+                }
+                catch (Exception ex)
+                {
+                    Console.WriteLine("S3 example failed: " + ex.GetType().Name + ": " + ex.Message);
+                    Console.WriteLine("Is PepperX S3 listening at " + endpoint + "? Set PEPPERX_S3_URL to point at it.");
+                    return 1;
+                }
+            }
+        }
+
+        private static string? Env(string name)
+        {
+            string? value = Environment.GetEnvironmentVariable(name);
+            return String.IsNullOrEmpty(value) ? null : value;
+        }
 
         private static async Task RestWalkthroughAsync(string restUrl, string container)
         {

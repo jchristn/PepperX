@@ -263,9 +263,13 @@ namespace PepperX.Sdk
         /// <param name="container">Container name.</param>
         /// <param name="key">Object key.</param>
         /// <param name="data">Payload bytes.</param>
-        /// <param name="metadata">Optional content type, labels, tags, metadata object, overwrite behavior, and expiry.</param>
+        /// <param name="metadata">Optional content type, labels, tags, metadata object, overwrite behavior, expiry, user
+        /// metadata, and content headers (any value, including non-ASCII, travels exactly in the JSON body). Write
+        /// conditions are REST only.</param>
         /// <param name="token">Cancellation token.</param>
         /// <returns>The write result.</returns>
+        /// <exception cref="NotSupportedException"><see cref="WriteObjectRequest.IfMatch"/> or
+        /// <see cref="WriteObjectRequest.IfNoneMatch"/> is set: WebSocket writes take no conditions.</exception>
         /// <exception cref="PepperXException">The server rejected the write.</exception>
         public Task<ObjectWriteResponse> WriteObjectAsync(string container, string key, byte[] data, WriteObjectRequest? metadata = null, CancellationToken token = default)
         {
@@ -279,9 +283,13 @@ namespace PepperX.Sdk
         /// <param name="container">Container name.</param>
         /// <param name="key">Key bytes; bytes that are not valid UTF-8 travel as the envelope <c>KeyBase64</c>. The empty array is the empty key, which the server refuses on object operations.</param>
         /// <param name="data">Payload bytes.</param>
-        /// <param name="metadata">Optional content type, labels, tags, metadata object, overwrite behavior, and expiry.</param>
+        /// <param name="metadata">Optional content type, labels, tags, metadata object, overwrite behavior, expiry, user
+        /// metadata, and content headers (any value, including non-ASCII, travels exactly in the JSON body). Write
+        /// conditions are REST only.</param>
         /// <param name="token">Cancellation token.</param>
         /// <returns>The write result.</returns>
+        /// <exception cref="NotSupportedException"><see cref="WriteObjectRequest.IfMatch"/> or
+        /// <see cref="WriteObjectRequest.IfNoneMatch"/> is set: WebSocket writes take no conditions.</exception>
         /// <exception cref="PepperXException">The server rejected the write.</exception>
         public Task<ObjectWriteResponse> WriteObjectAsync(string container, byte[] key, byte[] data, WriteObjectRequest? metadata = null, CancellationToken token = default)
         {
@@ -293,6 +301,7 @@ namespace PepperX.Sdk
         private async Task<ObjectWriteResponse> WriteObjectCoreAsync(string container, string? keyText, string? keyBase64, byte[] data, WriteObjectRequest? metadata, CancellationToken token)
         {
             if (data == null) throw new ArgumentNullException(nameof(data));
+            ObjectWriteRules.RefuseConditionsOverWebsocket(metadata);
 
             WriteObjectRequest request = metadata ?? new WriteObjectRequest();
             object body = new
@@ -305,6 +314,12 @@ namespace PepperX.Sdk
                 request.TtlSeconds,
                 ExpiresUtc = TimestampHelper.Format(request.ExpiresUtc),
                 NoExpiry = request.NoExpiry ? (bool?)true : null,
+                UserMetadata = ObjectWriteRules.NullIfEmpty(request.UserMetadata),
+                ContentDisposition = ObjectWriteRules.NullIfEmpty(request.ContentDisposition),
+                ContentEncoding = ObjectWriteRules.NullIfEmpty(request.ContentEncoding),
+                ContentLanguage = ObjectWriteRules.NullIfEmpty(request.ContentLanguage),
+                CacheControl = ObjectWriteRules.NullIfEmpty(request.CacheControl),
+                ExpiresHeader = ObjectWriteRules.NullIfEmpty(request.ExpiresHeader),
                 DataBase64 = Convert.ToBase64String(data)
             };
 
@@ -348,7 +363,7 @@ namespace PepperX.Sdk
         }
 
         /// <summary>
-        /// Read an object's payload together with its extent identifier, checksum, and expiry.
+        /// Read an object's payload together with its extent identifier, checksum, expiry, user metadata, and content headers.
         /// </summary>
         /// <param name="container">Container name.</param>
         /// <param name="key">Object key.</param>
@@ -361,7 +376,7 @@ namespace PepperX.Sdk
         }
 
         /// <summary>
-        /// Read an object's payload together with its extent identifier, checksum, and expiry.
+        /// Read an object's payload together with its extent identifier, checksum, expiry, user metadata, and content headers.
         /// </summary>
         /// <param name="container">Container name.</param>
         /// <param name="key">Key bytes; bytes that are not valid UTF-8 travel as the envelope <c>KeyBase64</c>. The empty array is the empty key, which the server refuses on object operations.</param>
@@ -698,6 +713,8 @@ namespace PepperX.Sdk
         private async Task<ObjectWriteResponse> WriteValueCoreAsync(string container, string? keyText, string? keyBase64, ValueEnvelope value, WriteObjectRequest? options, CancellationToken token)
         {
             if (value == null) throw new ArgumentNullException(nameof(value));
+            ObjectWriteRules.RefuseAttributesForValue(options);
+            ObjectWriteRules.RefuseConditionsOverWebsocket(options);
 
             WriteObjectRequest request = options ?? new WriteObjectRequest();
             object body = new

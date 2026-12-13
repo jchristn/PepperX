@@ -15,7 +15,8 @@ namespace PepperX.Sdk.Test.Automated
 
     /// <summary>
     /// Starts a Memory-mode PepperX node and a PepperX.Warden in front of it for the W18.3 suites: free ports on
-    /// 127.0.0.1, a temporary directory, SQLite, partial settings files, and a bootstrap administrator. The binaries come
+    /// 127.0.0.1 (REST, WebSockets, and S3 on both; Warden's S3 with the base domain <see cref="S3BaseDomain"/>), a temporary
+    /// directory, SQLite, partial settings files, and a bootstrap administrator. The binaries come
     /// from <c>PEPPERX_NODE_DLL</c> and <c>PEPPERX_WARDEN_DLL</c> when set; otherwise the harness builds
     /// <c>src/PepperX.Server</c> and <c>src/PepperX.Warden.Server</c> (skipped with <c>PEPPERX_WARDEN_SKIP_BUILD=1</c>)
     /// and runs their Debug output with <c>dotnet</c>. <c>PEPPERX_WARDEN_TESTS=0</c> skips the suites.
@@ -64,6 +65,27 @@ namespace PepperX.Sdk.Test.Automated
         /// Warden WebSocket data-plane URL.
         /// </summary>
         public string WebsocketUrl { get; private set; } = String.Empty;
+
+        /// <summary>
+        /// Warden S3 data-plane URL for path-style addressing, for example <c>http://127.0.0.1:PORT</c>.
+        /// </summary>
+        public string S3Url { get; private set; } = String.Empty;
+
+        /// <summary>
+        /// Warden S3 data-plane URL for virtual-hosted addressing: the base domain <see cref="S3BaseDomain"/> on the S3
+        /// port (<c>*.localhost</c> resolves to loopback).
+        /// </summary>
+        public string S3VirtualUrl { get; private set; } = String.Empty;
+
+        /// <summary>
+        /// The base domain configured in Warden's <c>dataPlane.s3Protocol.baseDomains</c>.
+        /// </summary>
+        public const string S3BaseDomain = "s3.localhost";
+
+        /// <summary>
+        /// The S3 signing region.
+        /// </summary>
+        public const string S3Region = "us-west-1";
 
         /// <summary>
         /// Admin API key configured in Warden's settings.
@@ -166,11 +188,12 @@ namespace PepperX.Sdk.Test.Automated
 
             int nodeRest = FreePort();
             int nodeWs = FreePort();
+            int nodeS3 = FreePort();
             Dictionary<string, object> node = new Dictionary<string, object>
             {
                 { "Logging", new Dictionary<string, object> { { "ConsoleLogging", true }, { "FileLogging", false } } },
                 { "Rest", new Dictionary<string, object> { { "Enabled", true }, { "Hostname", "127.0.0.1" }, { "Port", nodeRest } } },
-                { "S3", new Dictionary<string, object> { { "Enabled", false } } },
+                { "S3", new Dictionary<string, object> { { "Enabled", true }, { "Hostname", "127.0.0.1" }, { "Port", nodeS3 } } },
                 { "Resp", new Dictionary<string, object> { { "Enabled", false } } },
                 { "Websocket", new Dictionary<string, object> { { "Enabled", true }, { "Hostname", "127.0.0.1" }, { "Port", nodeWs } } },
                 { "Mcp", new Dictionary<string, object> { { "Enabled", false } } },
@@ -181,6 +204,7 @@ namespace PepperX.Sdk.Test.Automated
             int management = FreePort();
             int rest = FreePort();
             int websockets = FreePort();
+            int s3 = FreePort();
             Dictionary<string, object> warden = new Dictionary<string, object>
             {
                 { "management", new Dictionary<string, object> { { "hostname", "127.0.0.1" }, { "port", management } } },
@@ -189,13 +213,14 @@ namespace PepperX.Sdk.Test.Automated
                     {
                         { "rest", new Dictionary<string, object> { { "enabled", true }, { "hostname", "127.0.0.1" }, { "port", rest } } },
                         { "websockets", new Dictionary<string, object> { { "enabled", true }, { "hostname", "127.0.0.1" }, { "port", websockets } } },
-                        { "s3", new Dictionary<string, object> { { "enabled", false } } },
+                        { "s3", new Dictionary<string, object> { { "enabled", true }, { "hostname", "127.0.0.1" }, { "port", s3 } } },
+                        { "s3Protocol", new Dictionary<string, object> { { "baseDomains", new List<string> { S3BaseDomain } } } },
                         { "mcpHttp", new Dictionary<string, object> { { "enabled", false } } },
                         { "mcpTcp", new Dictionary<string, object> { { "enabled", false } } },
                         { "resp", new Dictionary<string, object> { { "enabled", false } } }
                     }
                 },
-                { "backend", new Dictionary<string, object> { { "nodeHostname", "127.0.0.1" }, { "restPort", nodeRest }, { "websocketsPort", nodeWs }, { "proxyProtocol", false }, { "healthCheckIntervalMs", 1000 } } },
+                { "backend", new Dictionary<string, object> { { "nodeHostname", "127.0.0.1" }, { "restPort", nodeRest }, { "websocketsPort", nodeWs }, { "s3Port", nodeS3 }, { "proxyProtocol", false }, { "healthCheckIntervalMs", 1000 } } },
                 { "database", new Dictionary<string, object> { { "type", "sqlite" }, { "filename", Path.Combine(wardenDir, "warden.db") } } },
                 {
                     "auth", new Dictionary<string, object>
@@ -224,6 +249,8 @@ namespace PepperX.Sdk.Test.Automated
             ManagementUrl = "http://127.0.0.1:" + management;
             RestUrl = "http://127.0.0.1:" + rest;
             WebsocketUrl = "ws://127.0.0.1:" + websockets + "/";
+            S3Url = "http://127.0.0.1:" + s3;
+            S3VirtualUrl = "http://" + S3BaseDomain + ":" + s3;
             await WaitReadyAsync(token).ConfigureAwait(false);
         }
 

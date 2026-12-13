@@ -28,7 +28,7 @@ namespace PepperX.Sdk.Test.Automated
         {
             get
             {
-                return new List<TestSuiteDescriptor> { DataTypeSuites.UnitSuite(), KeySuites.UnitSuite(), AuthSuites.UnitSuite(), ErrorSuites.UnitSuite(), RestSuite(), WebsocketSuite(), DataTypeSuites.RestDataTypeSuite(), DataTypeSuites.WebsocketDataTypeSuite(), KeySuites.LiveSuite(), AnalyticsSuites.UnitSuite(), AnalyticsSuites.LiveSuite(), VersioningSuites.UnitSuite(), VersioningSuites.LiveSuite(), WardenSuites.Suite() };
+                return new List<TestSuiteDescriptor> { DataTypeSuites.UnitSuite(), KeySuites.UnitSuite(), AuthSuites.UnitSuite(), ErrorSuites.UnitSuite(), RestSuite(), WebsocketSuite(), DataTypeSuites.RestDataTypeSuite(), DataTypeSuites.WebsocketDataTypeSuite(), KeySuites.LiveSuite(), AnalyticsSuites.UnitSuite(), AnalyticsSuites.LiveSuite(), VersioningSuites.UnitSuite(), VersioningSuites.LiveSuite(), ObjectAttributeSuites.UnitSuite(), ObjectAttributeSuites.LiveSuite(), S3Suites.LiveSuite(), WardenSuites.Suite() };
             }
         }
 

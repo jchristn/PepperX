@@ -221,6 +221,17 @@ namespace PepperX.Sdk.Test.Automated
                     SdkSuites.AssertEqual("404", codes.Rows[0].Value, "status code value");
                     SdkSuites.AssertEqual(42L, codes.Rows[0].Count, "status code count");
                     SdkSuites.Assert(codes.Rows[0].Ttfb == null && codes.Rows[0].Protocol == null, "value rows carry only Value and Count");
+                    SdkSuites.Assert(codes.Rows.Exists(r => r.Value == "412") && codes.Rows.Exists(r => r.Value == "304"), "conditional request status codes 412 and 304");
+
+                    AnalyticsBreakdownResponse kinds = Fixture<AnalyticsBreakdownResponse>("breakdown-error-kind.json");
+                    SdkSuites.AssertEqual(3, kinds.Rows.Count, "error kind rows");
+                    SdkSuites.AssertEqual("PreconditionFailed", kinds.Rows[0].Value, "PreconditionFailed error kind");
+                    SdkSuites.AssertEqual(3L, kinds.Rows[0].ClientErrorCount, "client errors");
+                    SdkSuites.AssertEqual(0L, kinds.Rows[0].SuccessCount, "success count");
+                    SdkSuites.Assert(kinds.Rows[0].ContainerId == null, "no container");
+                    SdkSuites.AssertEqual("AccessControlListNotSupported", kinds.Rows[1].Value, "ACL error kind");
+                    SdkSuites.AssertEqual("InvalidPartNumber", kinds.Rows[2].Value, "part number error kind");
+                    SdkSuites.AssertEqual(900, kinds.BucketSeconds, "bucket seconds");
 
                     AnalyticsHistogramResponse histogram = Fixture<AnalyticsHistogramResponse>("histogram.json");
                     SdkSuites.AssertEqual(AnalyticsHistogramMeasureEnum.Total, histogram.Measure, "measure");
@@ -297,6 +308,10 @@ namespace PepperX.Sdk.Test.Automated
                     SdkSuites.AssertEqual(6, catalog.Protocols.Count, "protocols");
                     SdkSuites.AssertEqual("GET", catalog.Operations[0].Operation, "operation");
                     SdkSuites.AssertEqual(AnalyticsProtocolEnum.Resp, catalog.Operations[0].Protocol, "operation protocol");
+                    foreach (string s3Operation in new[] { "ObjectRead", "ObjectReadPart", "ObjectExists", "ObjectExistsPart", "ObjectWrite", "PostObject", "CreateMultipartUpload", "UploadPart", "GetBucketAcl", "GetObjectAcl", "GetBucketOwnershipControls" })
+                    {
+                        SdkSuites.Assert(catalog.Operations.Exists(o => o.Protocol == AnalyticsProtocolEnum.S3 && o.Operation == s3Operation), "the catalog lists the S3 operation " + s3Operation);
+                    }
                     SdkSuites.AssertEqual("media", catalog.Containers[1], "containers");
                     SdkSuites.AssertEqual(4, catalog.Tiers.Count, "tiers");
                     SdkSuites.AssertEqual(26, catalog.Tiers[0].RetentionHours, "minute retention");

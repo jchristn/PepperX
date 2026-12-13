@@ -10,6 +10,11 @@
 
   <ItemGroup>
     <PackageReference Include="Touchstone.Cli" Version="0.2.0" />
+    <PackageReference Include="AWSSDK.S3" Version="4.1.4" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <Compile Include="..\Sdk.ConsoleApp\S3Example.cs" Link="S3Example.cs" />
   </ItemGroup>
 
   <ItemGroup>
