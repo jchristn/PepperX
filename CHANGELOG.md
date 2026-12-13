@@ -173,6 +173,25 @@ All notable changes to PepperX are documented here. The format follows
 - Warden: `dataPlane.s3Protocol.postObjectEnabled` (default `true`; `PEPPERX_WARDEN_S3_POST_OBJECT_ENABLED`). Set to
   `false`, Warden refuses browser form uploads with `403 AccessDenied` and an audit record, before anything is
   forwarded. See `docs/WARDEN.md`.
+- Telemetry: S3 outcome counters, so an operator can see from Grafana whether clients hit conditional failures,
+  integrity failures, or refused headers. On a node: `pepperx.s3.requests` (by operation, status class, with `304` as
+  its own `not_modified` class, and how the request authenticated: `signed`, `presigned`, `post_policy`,
+  `anonymous`), `pepperx.s3.conditional_requests` (`passed`, `not_modified`, `precondition_failed`, `conflict`,
+  `error`), `pepperx.s3.checksums` (flexible checksums and `Content-MD5` by algorithm: `verified`, `computed`,
+  `mismatch`, `invalid`), `pepperx.s3.chunk_signatures` (`verified`, `failed`), `pepperx.s3.refused_headers` (by
+  header family: `sse_c`, `sse_kms`, `encryption`, `storage_class`, `object_lock`, `website_redirect`,
+  `expected_bucket_owner`, `acl`, `object_ownership`), and `pepperx.s3.bytes.sent` / `pepperx.s3.bytes.received`
+  by operation. They count every answered request, refusals made before an operation runs included, and carry no
+  bucket, key, or client label. `s3 <Operation>` spans gain `pepperx.s3.condition`, `pepperx.s3.checksum.algorithm`,
+  `pepperx.s3.checksum.outcome`, `pepperx.s3.part_number`, and `pepperx.s3.error_code`. Warden counts the same from
+  the proxy as `warden_s3_requests_total`, `warden_s3_conditional_requests_total`, `warden_s3_checksums_total` (the
+  node's verdict, read from its answer), and `warden_s3_refused_headers_total` (with `refused_by` `warden` or
+  `node`). `PepperX - S3` gains an "Integrity and Conditional Requests" row (conditional failure rate and outcomes,
+  checksum algorithms in use, integrity failures, bytes streamed by `GetObject`, refused headers, status classes, and
+  authentication), and `PepperX.Warden - Protocols` an "S3 outcomes" row. Analytics now record the error kind of a
+  refusal made before the operation runs (`InvalidStorageClass`, `NotImplemented`, `AccessControlListNotSupported`,
+  `BadDigest`, `InvalidDigest`), which used to be recorded without one. See `docs/TELEMETRY.md` and
+  `docs/ANALYTICS.md`.
 
 - Node dashboard: the S3 fields of an object. The object details show its checksum (algorithm, value, and
   `FULL_OBJECT` or `COMPOSITE`), part count, content headers, and user metadata under the `x-amz-meta-` names S3
@@ -204,6 +223,13 @@ All notable changes to PepperX are documented here. The format follows
   the old values until a restart.
 - Warden: a `ListBuckets` continuation token that Warden did not issue to the caller's tenant is now audited as a
   refused request, as other cross-tenant attempts are. The answer is unchanged (`400 InvalidArgument`).
+- Analytics and telemetry: an S3 `GetObject` or `HeadObject` with `partNumber` is now recorded as `ObjectReadPart` or
+  `ObjectExistsPart` (analytics operation, `pepperx.s3.operations`, and the `s3 <Operation>` span name) instead of
+  `ObjectRead` or `ObjectExists`, so part reads can be told from whole-object reads. A dashboard or alert that
+  filters on `ObjectRead` to count every read should add `ObjectReadPart`. An S3 request refused before its operation
+  runs is recorded under the operation's name (`CreateMultipartUpload`, `UploadPart`, `ObjectWriteTagging`,
+  `PostObject`) instead of S3Server's request type (`ObjectCreateMultipartUpload`, `ObjectUploadPart`,
+  `ObjectWriteTags`, `ObjectPost`), so it lands in the same analytics series as the accepted requests.
 - S3: three answers now match what real Amazon S3 returned to the same requests (S01.4, checked against a real bucket;
   `tests/s3-reference/` repeats the check on demand). `DeleteObject` with a well-formed `versionId` the key does not
   have (another key's version, a missing key, or `null` when nothing is stored as `null`) answers `204` with the

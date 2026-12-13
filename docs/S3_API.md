@@ -32,6 +32,7 @@ Default port: **8001**. The S3 surface works the same in Durable and Memory mode
 - [What is not implemented](#what-is-not-implemented)
 - [Headers PepperX refuses](#headers-pepperx-refuses)
 - [Errors](#errors)
+- [Monitoring](#monitoring)
 - [Through Warden](#through-warden)
 
 ---
@@ -1514,6 +1515,20 @@ Errors are returned as S3 XML with the conventional codes, so S3 clients handle 
 `SlowDown` is what S3 clients already treat as retryable back-pressure: the AWS SDKs retry it with
 backoff, which gives eviction or expiry time to free memory. Under the `noeviction` policy memory is
 only freed by deletes and expiry, so retries succeed only once something else removes data.
+
+---
+
+## Monitoring
+
+Every S3 request is recorded in analytics under its operation name (see [`ANALYTICS.md`](ANALYTICS.md)) and in the
+`pepperx_s3_*` telemetry. Beyond operation rates, errors, and latency, the telemetry counts what clients run into:
+conditional outcomes (`304`, `412`, `409`), checksum and `Content-MD5` verdicts by algorithm (including the default
+CRC64NVME the node computes), chunk signature failures, headers refused by family, `304` as its own status class, how
+each request authenticated (header, presigned URL, POST upload, anonymous), and the bytes `GetObject` streamed. The
+`PepperX - S3` Grafana dashboard shows them in its "Integrity and Conditional Requests" row, and Warden counts the
+same as `warden_s3_*`. See S3 outcomes in [`TELEMETRY.md`](TELEMETRY.md).
+
+A `GetObject` or `HeadObject` with `partNumber` is the operation `ObjectReadPart` or `ObjectExistsPart`.
 
 ---
 

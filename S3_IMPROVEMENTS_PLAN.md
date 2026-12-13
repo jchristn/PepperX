@@ -113,7 +113,7 @@ it. An item that does not touch a surface says so in its Log ("Dashboard: no cha
 | S22 | Warden dashboard and management API | S21 | Not started |
 | S23 | Node dashboard | S07, S08, S10, S14, S17 | Done |
 | S24 | SDKs | S07, S13, S22 | Not started |
-| S25 | Analytics, telemetry, and Grafana | S12, S13, S10, S16 | Not started |
+| S25 | Analytics, telemetry, and Grafana | S12, S13, S10, S16 | Done |
 | S26 | Client conformance suite and CI | S01, all behavior items | Not started |
 | S27 | Benchmarks | S02, S10, S13 | Not started |
 | S28 | Documentation, README, and Docker Hub pages | all behavior items | Not started |
@@ -2948,23 +2948,96 @@ Log:
 
 ### S25. Analytics, telemetry, and Grafana
 
-Status: Not started · Depends on: S10, S12, S13, S16
+Status: Done · Depends on: S10, S12, S13, S16
 
-- [ ] S25.1 Analytics operation catalog: `GetBucketAcl`, `PutBucketAcl`, `GetObjectAcl`, `PutObjectAcl`,
+- [x] S25.1 Analytics operation catalog: `GetBucketAcl`, `PutBucketAcl`, `GetObjectAcl`, `PutObjectAcl`,
       `GetBucketOwnershipControls`, `PutBucketOwnershipControls`, `GetBucketVersioning`, `ListObjectVersions`,
-      `PostObject`, and `GetObject`/`HeadObject` by part, instrumented like the existing callbacks.
-- [ ] S25.2 `304` counted as a success with its own status class; `412` and `409` as client errors.
-- [ ] S25.3 Counters (bounded labels: operation, algorithm, outcome): checksum verifications and mismatches by algorithm,
-      conditional request outcomes, chunk-signature failures, refused headers by header family.
-- [ ] S25.4 Warden: the same counters under `warden_s3_*`.
-- [ ] S25.5 Grafana `pepperx-s3.json`: panels for conditional outcomes, checksum algorithms in use, integrity failures,
+      `PostObject`, and `GetObject`/`HeadObject` by part, instrumented like the existing callbacks. (Claude, 2026-12-12)
+- [x] S25.2 `304` counted as a success with its own status class; `412` and `409` as client errors. (Claude,
+      2026-12-12; the `not_modified` class is in telemetry, analytics keeps its three stored classes: see the Log)
+- [x] S25.3 Counters (bounded labels: operation, algorithm, outcome): checksum verifications and mismatches by algorithm,
+      conditional request outcomes, chunk-signature failures, refused headers by header family. (Claude, 2026-12-12)
+- [x] S25.4 Warden: the same counters under `warden_s3_*`. (Claude, 2026-12-12; no chunk signature counter until
+      S19.3)
+- [x] S25.5 Grafana `pepperx-s3.json`: panels for conditional outcomes, checksum algorithms in use, integrity failures,
       bytes streamed by `GetObject`, refused headers; the Warden S3 dashboard gains the Warden counters.
-- [ ] S25.6 `docs/ANALYTICS.md` and `docs/TELEMETRY.md` list the new operations and metrics.
+      (Claude, 2026-12-12)
+- [x] S25.6 `docs/ANALYTICS.md` and `docs/TELEMETRY.md` list the new operations and metrics. (Claude, 2026-12-12)
 
 Acceptance criteria: an operator can see from Grafana whether clients are hitting conditional failures, integrity
 failures, or refused headers.
 
 Log:
+
+- 2026-12-12: Done on `feature/s3` (worktree branch, rebased on `30fc5a8a`).
+  - **S25.1.** The ACL and ownership operations (S16), the versioning operations (`S3_VERSIONING_PLAN.md`), and
+    `PostObject` (S20) were already instrumented under those names. Part reads are now their own operations,
+    `ObjectReadPart` and `ObjectExistsPart` (two instrumented handlers behind one S3Server callback, chosen by
+    `RequestedPartNumber`), in analytics, `pepperx.s3.operations`, and the span name; S14's `PartReadAnalytics` case
+    flipped. A request refused before any callback is now recorded under the name its callback has
+    (`S3RequestTelemetry.OperationName`: `CreateMultipartUpload`, `UploadPart`, `PostObject`, ...) instead of
+    S3Server's request type, and with its error kind (it used to have none): the authenticated request handler keeps
+    the code of an `S3Exception` or `S3CodedException` it raises.
+  - **S25.2, deviation.** Analytics status classes are stored values (`status_class` column, "never change once
+    assigned"), and the query service, the dashboard, and older nodes in a cluster sum exactly three; a fourth class
+    would be read as a server error by `AnalyticsQueryService` and by S23's dashboard. So analytics keep `304` in
+    `Success` (no error kind, as S12 did), told apart by `groupBy=statusCode`, and the new telemetry counter
+    `pepperx.s3.requests` carries `pepperx.status_class` with `not_modified` as its own class. `412` and `409` are client
+    errors with error kinds `PreconditionFailed` and `ConditionalRequestConflict`. Maintainer: a stored fourth class is
+    possible later but needs a query and dashboard change in one release.
+  - **S25.3, node.** `PepperX.Core.Telemetry.S3Telemetry` on the `PepperX` meter: `pepperx.s3.requests`
+    (`pepperx.operation`, `pepperx.status_class`, `pepperx.s3.auth` = `signed`/`presigned`/`post_policy`/`anonymous`),
+    `pepperx.s3.conditional_requests` (`pepperx.operation`, `pepperx.outcome` = `passed`/`not_modified`/
+    `precondition_failed`/`conflict`/`error`), `pepperx.s3.checksums` (`pepperx.operation`, `pepperx.s3.algorithm` =
+    `crc32`/`crc32c`/`crc64nvme`/`sha1`/`sha256`/`md5`, `pepperx.outcome` = `verified`/`computed`/`mismatch`/`invalid`),
+    `pepperx.s3.chunk_signatures` (`pepperx.operation`, `pepperx.outcome` = `verified`/`failed`),
+    `pepperx.s3.refused_headers` (`pepperx.operation`, `pepperx.s3.header_family` = `sse_c`/`sse_kms`/`encryption`/
+    `storage_class`/`object_lock`/`website_redirect`/`expected_bucket_owner`/`acl`/`object_ownership`/`other`), and
+    `pepperx.s3.bytes.sent` / `pepperx.s3.bytes.received` (`pepperx.operation`; HEAD sends none). The label vocabulary is
+    shared with Warden in `PepperX.Core.S3.S3TelemetryLabels`. Recording: a per-request carrier
+    (`S3RequestTelemetry`, on `ctx.Http.Metadata`, which S3Server leaves alone) gathers the operation, error code, the
+    upload's `S3PayloadChecksum` (which now exposes `Outcome`, set where it verifies), a refused checksum request, a
+    chunk verifier attached, and a refused header family (set in `S3HeaderCheck` and around
+    `S3AccessControlHandler.CheckWriteHeaders`); the post-request handler, now always installed, records analytics (when
+    attached) and the counters after the response. `Content-MD5` outcomes come from the answer (`BadDigest` not
+    already explained by a flexible checksum mismatch, `InvalidDigest`). Spans: `s3 <Operation>` gains
+    `pepperx.s3.condition`, `pepperx.s3.checksum.algorithm`, `pepperx.s3.checksum.outcome`, `pepperx.s3.part_number`,
+    `pepperx.s3.error_code`.
+  - **S25.4, Warden.** `warden_s3_requests_total` (`operation`, `status_class`, `auth`),
+    `warden_s3_conditional_requests_total` (`operation`, `outcome`), `warden_s3_checksums_total` (`operation`,
+    `algorithm`, `outcome`: the node's verdict read from its answer, PutObject and UploadPart only), and
+    `warden_s3_refused_headers_total` (`operation`, `header_family`, `refused_by` = `warden`/`node`), from
+    `S3OutcomeTelemetry` (new, `DataPlane/S3`), noted at classification (`S3RequestState.Outcomes`) and recorded in
+    Warden's own answers (`Error`, `InvalidArgument`, `ListBuckets`) and in the response transform, which reads the
+    error code from the buffered error body (`S3TelemetryLabels.ErrorCodeOf`). The forwarded span gets
+    `warden.s3.condition` and `warden.s3.checksum.*`. **Deferred:** no Warden chunk signature counter, since Warden
+    verifies none until S19.3 (Q5, SB-12); no Warden byte counters (Switchboard reports bytes).
+  - **S25.5.** `PepperX - S3`: an "Integrity and Conditional Requests" row (stats: conditional failure rate, integrity
+    failures/s, refused headers/s, 304/s; time series: conditional outcomes, conditional failures by operation,
+    checksum algorithms in use, integrity failures with chunk signature failures, bytes streamed by `GetObject`,
+    refused headers by family, requests by status class, requests by authentication), in the dashboard's existing
+    panel style, `$instance` filter, and CRLF format. `PepperX.Warden - Protocols` (there is no separate Warden S3
+    dashboard): an "S3 outcomes" row with the four `warden_s3_*` counters. Both files parse, have unique panel IDs, no
+    overlapping grid cells, and balanced queries (checked with a script; not loaded into a live Grafana).
+  - **S25.6.** `docs/TELEMETRY.md` (S3 outcomes section, span attributes, dashboard rows), `docs/ANALYTICS.md` (part
+    read names, 409, integrity and refusal error kinds, the names of refused requests), `docs/WARDEN.md` (the
+    `warden_s3_*` counters), `docs/S3_API.md` (new Monitoring section). CHANGELOG: `Added` (the counters, spans,
+    dashboards, error kinds) and `Changed` (part read and refused request operation names).
+  - **Tests.** `AnalyticsProtocol` (both modes) gains `AnalyticsS3OutcomeCases`: `T-ANL-99` (label vectors),
+    `T-ANL-100` (the counters on a live node with a `MeterListener`: SHA256 verified and mismatched, a malformed CRC32,
+    the default CRC64NVME, `Content-MD5` right and wrong, 304, 412, a passing `If-Match`, `If-None-Match: *` on an
+    existing key, a presigned-style GET, GLACIER, `public-read`, SSE-C, bytes, no bucket or key in a label),
+    `T-ANL-101` (error kinds and status codes in analytics), `T-ANL-102` (span tags, the part read span). T-ANL-98 was
+    left free (named for a performance arm in `archive/V020_PLAN.md`). `WardenS3EndToEnd.Telemetry` (new,
+    `WardenS3TelemetryCases`). Not covered live: `409 ConditionalRequestConflict` (a lost race; covered by the label
+    vectors) and a chunk signature failure (S19's cases exercise the path; the counter reads the same carrier flag).
+  - **Results** (private PostgreSQL 17 on port 55425): `AnalyticsProtocol,AnalyticsProtocolMemory,Telemetry,
+    LibraryTelemetry` 98 cases, 94 passed, 4 skipped (mode-only cases), 0 failed (the known-flaky T-ANL-56, 71, 72
+    passed); `S3Protocol,S3ProtocolMemory,S3Baseline` 296 cases, 293 passed, 3 skipped (the large-object and cluster
+    cases), 0 failed; `WardenS3,WardenS3EndToEnd --provider postgresql` 29 of 29. Build: 0 warnings apart from NU1903.
+  - Surfaces: REST, WebSockets, MCP, storage, SDKs, Postman: no change. Node dashboard: no change here (S23.6 owns the
+    analytics filters; the new names are `ObjectReadPart`, `ObjectExistsPart`, and the operation names of refused
+    requests). `sdk/fixtures` analytics catalog: S24.5. No S3 behavior changed, so nothing to confirm under S01.4.
 
 ### S26. Client conformance suite and CI
 

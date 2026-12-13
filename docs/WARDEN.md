@@ -738,7 +738,15 @@ only its own tenant, and only system administrators may name another tenant with
 (`auth_requests_total`, `session_events_total`, `rbac_mutations_total`, `authz_requests_total`, `authz_denials_total`)
 and its own `warden_*` instruments (requests, stage durations, rewrite errors, backend and shared-state calls, cache
 events, connections, containers, and reconcile findings), from a meter and an activity source both named
-`PepperX.Warden`. Labels never include tenant IDs, principal IDs, container names, keys, or addresses. Export is over
+`PepperX.Warden`. The S3 data plane adds the S3 outcome counters a node keeps (see S3 outcomes in
+[TELEMETRY.md](TELEMETRY.md)), seen from the proxy: `warden_s3_requests_total` (`operation`, `status_class` with
+`not_modified` for a `304`, `auth`), `warden_s3_conditional_requests_total` (`operation`, `outcome`),
+`warden_s3_checksums_total` (`operation`, `algorithm`, `outcome`: the node's verdict on a checksum the client sent,
+read from its answer), and `warden_s3_refused_headers_total` (`operation`, `header_family`, `refused_by`: `warden`
+before forwarding, or `node` for an ACL header or `AES256` the node refused). Warden does not verify chunk signatures
+yet, so it has no chunk signature counter. The span of a forwarded conditional or checksummed request carries
+`warden.s3.condition`, `warden.s3.checksum.algorithm`, and `warden.s3.checksum.outcome`. Labels never include tenant
+IDs, principal IDs, container names, keys, or addresses. Export is over
 OTLP to `Telemetry.OtlpEndpoint`, with `service=warden` on every signal, and is off until an endpoint is set and
 `EnableMetrics`, `EnableTracing`, or `EnableLogs` is true. With `EnableLogs`, every line Warden logs at or above
 `Logging.MinimumSeverity` is also exported as an OTLP log record: the body is the line, the record carries the trace

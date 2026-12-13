@@ -53,7 +53,7 @@ namespace Test.Shared.Suites
                 new TestCaseDescriptor(SuiteId, "PartReadConditional", "S12 with S14: the conditions compare the whole object's ETag and Last-Modified before the part is resolved: 206 when they hold, 304 and 412 (before 416) when not, on GetObject and HeadObject", ct => ConditionalAsync(ct)),
                 new TestCaseDescriptor(SuiteId, "PartReadHeaders", "S14 with S08 and S10: a part read carries the object's user metadata and content headers, honors response-* overrides, reports the stored checksum for partNumber=1 of a single-part object, and none for a part of a multipart object", ct => HeadersAsync(ct)),
                 new TestCaseDescriptor(SuiteId, "PartReadSdk", "S14.6: AWSSDK.S3 GetObject and GetObjectMetadata with PartNumber report PartsCount and ContentRange; TransferUtility's part-based download (MultipartDownloadType.PART) and a part-by-part loop reassemble a 3-part object byte for byte; PartNumber past the last part is 416", ct => SdkAsync(ct)),
-                new TestCaseDescriptor(SuiteId, "PartReadAnalytics", "S14: part reads are recorded as GetObject and HeadObject; 206 is a success and 416 a client error with error kind InvalidPartNumber", ct => AnalyticsAsync(ct),
+                new TestCaseDescriptor(SuiteId, "PartReadAnalytics", "S14, S25.1: part reads are recorded as ObjectReadPart and ObjectExistsPart; 206 is a success and 416 a client error with error kind InvalidPartNumber", ct => AnalyticsAsync(ct),
                     skipReason: PostgresTestFixture.IsAvailable() ? null : "PostgreSQL test database unavailable")
             };
         }
@@ -539,8 +539,10 @@ namespace Test.Shared.Suites
                 JsonElement kinds = await AnalyticsTestApi.ViewAsync(server, "breakdown?range=hour&protocol=s3&groupBy=errorKind", ct).ConfigureAwait(false);
                 Check.Equal(3L, AnalyticsTestApi.RowCount(kinds, "InvalidPartNumber"), "InvalidPartNumber is an error kind");
                 JsonElement operations = await AnalyticsTestApi.ViewAsync(server, "breakdown?range=hour&protocol=s3&groupBy=operation", ct).ConfigureAwait(false);
-                Check.Equal(5L, AnalyticsTestApi.RowCount(operations, "ObjectRead"), "the GETs are ObjectRead");
-                Check.Equal(1L, AnalyticsTestApi.RowCount(operations, "ObjectExists"), "the HEAD is ObjectExists");
+                // S25.1: part reads are recorded under their own names.
+                Check.Equal(5L, AnalyticsTestApi.RowCount(operations, "ObjectReadPart"), "the GETs are ObjectReadPart");
+                Check.Equal(1L, AnalyticsTestApi.RowCount(operations, "ObjectExistsPart"), "the HEAD is ObjectExistsPart");
+                Check.Equal(0L, AnalyticsTestApi.RowCount(operations, "ObjectRead"), "no part read is counted as ObjectRead");
             }
         }
 

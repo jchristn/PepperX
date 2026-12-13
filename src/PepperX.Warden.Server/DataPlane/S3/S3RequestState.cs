@@ -73,6 +73,11 @@ namespace PepperX.Warden.Server.DataPlane.S3
         public string? PublicOrigin { get; set; } = null;
 
         /// <summary>
+        /// What the request asked for, for the S25 outcome counters (<c>warden_s3_*</c>), or null before it is classified.
+        /// </summary>
+        public S3OutcomeTelemetry? Outcomes { get; set; } = null;
+
+        /// <summary>
         /// Backend name to frontend name for every bucket the request touched. Never null.
         /// </summary>
         public Dictionary<string, string> Names { get; } = new Dictionary<string, string>(StringComparer.Ordinal);

@@ -78,15 +78,28 @@ A `404` on an object read is a client error, as in HTTP. The Errors tab can hide
 **Conditional reads.** An S3 `GetObject` or `HeadObject` answered `304 Not Modified` (a matching `If-None-Match` or
 an unmodified `If-Modified-Since`, see [`S3_API.md`](S3_API.md#conditional-reads)) is a success with no error kind,
 and counts with `pepperx.status=ok` in the `pepperx.s3.operations` telemetry metric. One answered
-`412 PreconditionFailed` is a client error with the error kind `PreconditionFailed`. Both appear in the status code
-distribution as `304` and `412`. REST `GET` and `HEAD` of an object answer the same conditions
+`412 PreconditionFailed` is a client error with the error kind `PreconditionFailed`, and a conditional write that lost
+a race, `409 ConditionalRequestConflict`, a client error with that error kind. All three appear in the status code
+distribution (`groupBy=statusCode`) as `304`, `412`, and `409`, which is where a `304` is told apart from other
+successes: the stored status classes stay `Success`, `ClientError`, and `ServerError`. The telemetry counter
+`pepperx.s3.requests` gives `304` its own class, `not_modified`, and `pepperx.s3.conditional_requests` counts every
+conditional outcome (see S3 outcomes in [`TELEMETRY.md`](TELEMETRY.md)). REST `GET` and `HEAD` of an object answer
+the same conditions
 ([`REST_API.md`](REST_API.md#conditional-reads)) and are recorded the same way: a `304` is a success, a `412` a
 client error with the error kind `PreconditionFailed`.
 
 **Part reads.** An S3 `GetObject` or `HeadObject` with `partNumber` (see
-[`S3_API.md`](S3_API.md#reading-by-part)) keeps the operation name `ObjectRead` or `ObjectExists`. A part answered
+[`S3_API.md`](S3_API.md#reading-by-part)) is recorded as `ObjectReadPart` or `ObjectExistsPart`. A part answered
 `206` is a success; a part number past the object's last part is `416`, a client error with the error kind
 `InvalidPartNumber`.
+
+**Integrity and refusals.** A checksum or `Content-MD5` that does not match the body is a client error with the error
+kind `BadDigest`; a malformed one is `InvalidRequest` (a flexible checksum) or `InvalidDigest` (`Content-MD5`). A
+request refused for a header PepperX cannot honor is a client error (or `501`, a server error by status) with its
+error kind: `InvalidStorageClass`, `NotImplemented` (encryption, object lock, website redirect),
+`AccessControlListNotSupported` (an ACL header), or `AccessDenied` (an expected bucket owner). Analytics do not say
+which checksum algorithm or header family was involved; the `pepperx.s3.checksums` and `pepperx.s3.refused_headers`
+telemetry counters do.
 
 **Versioning operations.** Object versioning (see [`S3_API.md`](S3_API.md) and [`REST_API.md`](REST_API.md))
 adds these operation names. Version-aware reads, writes, and deletes (a `versionId` on an object route, an S3
@@ -109,8 +122,11 @@ breakdown, so they appear only as client errors and in the status code distribut
 **ACL and ownership operations.** S3 also records `GetBucketAcl`, `PutBucketAcl`, `GetObjectAcl`, `PutObjectAcl`,
 `GetBucketOwnershipControls`, and `PutBucketOwnershipControls` ([`S3_API.md`](S3_API.md#acls-and-object-ownership)),
 with the error kind `AccessControlListNotSupported` for an ACL a bucket refuses. The same refusal on `PutObject`,
-`CopyObject`, `CreateMultipartUpload`, or `CreateBucket` happens before the operation runs, so it is recorded by
-request type, without an error kind, as an unsupported subresource is.
+`CopyObject`, `CreateMultipartUpload`, or `CreateBucket` happens before the operation runs; it is recorded under the
+operation's own name (`ObjectWrite`, `ObjectCopy`, `CreateMultipartUpload`, `BucketWrite`) with the error kind
+`AccessControlListNotSupported`. Any request refused before its operation runs is recorded under the name the
+operation would have had, and an operation PepperX does not implement under S3Server's request type
+(`BucketDeleteAcl`). `PostObject` (browser POST uploads) is recorded under that name.
 
 **Not recorded:**
 
