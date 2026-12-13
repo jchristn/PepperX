@@ -96,8 +96,14 @@ CLIENTS = [
     ("js-multipart-checksums", "node", "s3_multipart_checksums.mjs", False, False),
     ("js-post", "node", "s3_post_upload.mjs", False, False),
     ("js-trailers", "node", "s3_trailers.mjs", False, False),
+    # The Postman Warden collection (S29) through tests/newman.sh --warden, on a Warden stack started here only (it
+    # signs in with the bootstrap administrator and changes live settings, then restores them). Not in "all": ask for
+    # it by name (--clients newman-warden, or all,newman-warden); it runs last, so its settings changes overlap no
+    # other client.
+    ("newman-warden", "newman", "newman.sh", False, False),
 ]
 CLIENT_NAMES = [c[0] for c in CLIENTS]
+DEFAULT_CLIENTS = [c for c in CLIENT_NAMES if c != "newman-warden"]
 CLIENT_GROUPS = {"boto3-all": [c for c in CLIENT_NAMES if c.startswith("boto3")],
                  "js-all": [c for c in CLIENT_NAMES if c.startswith("js")]}
 STACKS = ["memory", "durable", "warden", "node", "external-warden"]
@@ -310,6 +316,11 @@ class Target:
         self.other_secret = other_secret
         self.probe = probe
         self.processes = []
+        # A Warden started here: its management URL, bootstrap administrator, and admin API key (for newman-warden).
+        self.management = None
+        self.admin_email = None
+        self.admin_password = None
+        self.api_key = None
 
 
 def postgres_settings():
@@ -346,8 +357,9 @@ def wait_http(url, process, seconds, accept=(200,)):
     raise RuntimeError("%s was not ready within %d seconds (last: %s):\n%s" % (process.name, seconds, last, tail(process.log_path)))
 
 
-def start_node(args, work, mode, behind_warden=False):
-    """Start a node from the build. Returns (process, rest port, s3 port, access key, secret key)."""
+def start_node(args, work, mode, behind_warden=False, surfaces=None):
+    """Start a node from the build. Returns (process, rest port, s3 port, access key, secret key). surfaces, when
+    given, maps websockets, mcpHttp, mcpTcp, and resp to the ports to enable them on (otherwise they are off)."""
     directory = os.path.join(work, ("warden-" if behind_warden else "") + "node-" + mode)
     os.makedirs(directory, exist_ok=True)
     rest, s3 = free_port(), free_port()
@@ -374,6 +386,11 @@ def start_node(args, work, mode, behind_warden=False):
         "Telemetry": {"Enabled": False},
         "Storage": {"MaxObjectBytes": max(5 * GIB, int((large + 1) * GIB))},
     }
+    if surfaces:
+        settings["Resp"] = {"Enabled": True, "Port": surfaces["resp"]}
+        settings["Websocket"] = {"Enabled": True, "Hostname": "127.0.0.1", "Port": surfaces["websockets"]}
+        settings["Mcp"] = {"Enabled": True, "Hostname": "127.0.0.1", "HttpPort": surfaces["mcpHttp"],
+                           "TcpPort": surfaces["mcpTcp"]}
     env = dict(os.environ)
     env.pop("PEPPERX_MODE", None)
     if mode == "memory":
@@ -396,27 +413,33 @@ def start_node(args, work, mode, behind_warden=False):
     return process, rest, s3, access_key, secret_key
 
 
-def start_warden(args, work, node_rest, node_s3):
+def start_warden(args, work, node_rest, node_s3, node_surfaces=None):
     directory = os.path.join(work, "warden")
     os.makedirs(directory, exist_ok=True)
     management, rest, s3 = free_port(), free_port(), free_port()
+    other = {name: {"enabled": False} for name in ("websockets", "mcpHttp", "mcpTcp", "resp")}
+    backend_ports = {}
+    if node_surfaces:
+        # Every surface (the Postman Warden collection expects all six on a node).
+        other = {name: {"enabled": True, "hostname": "127.0.0.1", "port": free_port()} for name in node_surfaces}
+        backend_ports = {name + "Port": port for name, port in node_surfaces.items()}
     api_key = "s26-" + secrets.token_hex(16)
     settings = {
         "management": {"hostname": "127.0.0.1", "port": management},
         "dataPlane": {
             "rest": {"enabled": True, "hostname": "127.0.0.1", "port": rest},
             "s3": {"enabled": True, "hostname": "127.0.0.1", "port": s3},
-            "websockets": {"enabled": False},
-            "mcpHttp": {"enabled": False},
-            "mcpTcp": {"enabled": False},
-            "resp": {"enabled": False},
+            "websockets": other["websockets"],
+            "mcpHttp": other["mcpHttp"],
+            "mcpTcp": other["mcpTcp"],
+            "resp": other["resp"],
             # The MinIO client has no region setting: it signs GetBucketLocation, ListBuckets, and CreateBucket
             # for us-east-1 and every other request for the region GetBucketLocation returns, so a Warden that mc
             # talks to accepts us-east-1 as well as the region the other clients use.
             "s3Protocol": {"regions": ["us-west-1", "us-east-1"]},
         },
-        "backend": {"nodeHostname": "127.0.0.1", "restPort": node_rest, "s3Port": node_s3, "proxyProtocol": False,
-                    "healthCheckIntervalMs": 1000},
+        "backend": dict({"nodeHostname": "127.0.0.1", "restPort": node_rest, "s3Port": node_s3, "proxyProtocol": False,
+                         "healthCheckIntervalMs": 1000}, **backend_ports),
         "database": {"type": "sqlite", "filename": os.path.join(directory, "warden.db")},
         "auth": {
             "tokenEncryptionKey": base64.b64encode(os.urandom(32)).decode(),
@@ -433,6 +456,7 @@ def start_warden(args, work, node_rest, node_s3):
     env = dict(os.environ)
     env["PEPPERX_WARDEN_BOOTSTRAP_EMAIL"] = "admin@s26.test"
     env["PEPPERX_WARDEN_BOOTSTRAP_PASSWORD"] = "S26-" + secrets.token_urlsafe(12)
+    args.warden_admin = (env["PEPPERX_WARDEN_BOOTSTRAP_EMAIL"], env["PEPPERX_WARDEN_BOOTSTRAP_PASSWORD"], rest)
     process = Process("warden", ["dotnet", args.warden_dll], directory, env, os.path.join(directory, "warden.log"))
     url = "http://127.0.0.1:%d" % management
     deadline = time.time() + 120
@@ -484,10 +508,14 @@ def start_stack(args, work, name):
         if mode == "auto":
             pg = postgres_settings()
             mode = "durable" if tcp_open(pg["host"], pg["port"]) else "memory"
-        node, node_rest, node_s3, _, _ = start_node(args, work, mode, behind_warden=True)
+        # newman-warden (the Postman Warden collection) expects every surface on the node; the clients need only S3.
+        surfaces = None
+        if any(c[0] == "newman-warden" for c in args.clients):
+            surfaces = {name: free_port() for name in ("websockets", "mcpHttp", "mcpTcp", "resp")}
+        node, node_rest, node_s3, _, _ = start_node(args, work, mode, behind_warden=True, surfaces=surfaces)
         processes = [node]
         try:
-            warden, management, api_key, s3 = start_warden(args, work, node_rest, node_s3)
+            warden, management, api_key, s3 = start_warden(args, work, node_rest, node_s3, surfaces)
             processes.insert(0, warden)
             key, secret = provision_tenant(management, api_key, "s26a" + secrets.token_hex(3))
             other_key, other_secret = provision_tenant(management, api_key, "s26b" + secrets.token_hex(3))
@@ -498,6 +526,10 @@ def start_stack(args, work, name):
         target = Target("warden (%s node)" % mode, "warden", "http://127.0.0.1:%d" % s3, key, secret, other_key, other_secret)
         target.memory = mode == "memory"
         target.processes = processes
+        target.management = management
+        target.admin_email, target.admin_password, rest = args.warden_admin
+        target.rest_endpoint = "http://127.0.0.1:%d" % rest
+        target.api_key = api_key
         return target
     if name == "node":
         return Target("node", "node", args.node_endpoint.rstrip("/"), os.environ.get("PEPPERX_S3_ACCESS_KEY", "pepperx"),
@@ -617,7 +649,16 @@ def run_client(args, tools, target, client, fixture, logs):
     path = os.path.join(logs, "%s-%s.log" % (slug(target.name), name))
     env = client_env(target)
     extra = fixture_args(fixture) if (takes_fixtures and fixture) else []
-    if kind == "shell":
+    if kind == "newman":
+        if not target.management:
+            return None  # only a Warden stack started here has the management endpoint and administrator
+        if not (shutil.which("newman") or shutil.which("npx")):
+            return Row(target.name, name, "SKIP", "neither newman nor npx is on the PATH", 0, path)
+        command = ["bash", os.path.join(TESTS, script), "--warden", target.management,
+                   "--warden-rest-endpoint", target.rest_endpoint, "--warden-s3-endpoint", target.endpoint,
+                   "--warden-password", target.admin_password, "--warden-api-key", target.api_key,
+                   "--", "--env-var", "adminEmail=" + target.admin_email, "--env-var", "s3Region=" + REGION]
+    elif kind == "shell":
         if WINDOWS:
             command = ["cmd", "/c", os.path.join(TESTS, script + ".bat")]
         else:
@@ -692,7 +733,7 @@ def parse_args():
     parser.add_argument("--stacks", default=None,
                         help="comma-separated: %s (default: memory, warden, and durable when PostgreSQL answers)" % ", ".join(STACKS))
     parser.add_argument("--clients", default="all",
-                        help="comma-separated client rows, or all (default), boto3-all, js-all: %s" % ", ".join(CLIENT_NAMES))
+                        help="comma-separated client rows, or all (default; every row but newman-warden), boto3-all, js-all: %s" % ", ".join(CLIENT_NAMES))
     parser.add_argument("--large-gib", type=float, default=3.0, help="size of the large-object fixture in GiB; 0 skips it (default 3)")
     parser.add_argument("--bucket-fixture", type=int, default=1005, help="buckets in the ListBuckets fixture; 0 skips it (default 1005)")
     parser.add_argument("--no-probe", action="store_true", help="skip the reference-probe gate")
@@ -726,7 +767,7 @@ def parse_args():
     selected = []
     for c in [c.strip() for c in args.clients.split(",") if c.strip()]:
         if c == "all":
-            selected += CLIENT_NAMES
+            selected += DEFAULT_CLIENTS
         elif c in CLIENT_GROUPS:
             selected += CLIENT_GROUPS[c]
         elif c in CLIENT_NAMES:
@@ -786,7 +827,9 @@ def main():
                         rows.append(Row(target.name, "(fixtures)", "FAIL", error[:300], 0, logs))
                     fixture = fixture or {}
                 for client in args.clients:
-                    rows.append(run_client(args, tools, target, client, fixture, logs))
+                    row = run_client(args, tools, target, client, fixture, logs)
+                    if row is not None:
+                        rows.append(row)
         finally:
             if cleanup:
                 cleanup()
