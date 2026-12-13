@@ -310,6 +310,10 @@ Log:
   `x-amz-trailer` names with `400 MalformedTrailerError` (probe CHK-4); S3Server 8.1.5's `ErrorCode` has no such value
   and an `Object.Write` callback can only throw `S3Exception` with an `ErrorCode`, so PepperX answers
   `400 InvalidRequest`. Needed: the code (or a way to send a string code from a callback). Then S10 maps it.
+  **Fixed in PepperX (2026-12-12, S01.4 follow-up):** without waiting for S3Server, a `PutObject` or `UploadPart` that
+  carries `x-amz-trailer` now runs its callback inside the authenticated request handler (as conditional writes do),
+  so a `MalformedTrailerException` is sent as `400 MalformedTrailerError` through `S3CodedException`. CHK-4 and CHK-7
+  match. Still wanted from S3Server: `ErrorCode.MalformedTrailerError`, so the callback path can answer it.
 - 2026-12-12: the sweep shipped as S3Server 8.2.0 (its `archive/S3_PEPPERX_PLAN.md`, PX-1 to PX-6), and 8.2.1 added
   Signature Version 4 presigned URL verification. PepperX now references 8.2.1 (Watson stays 8.0.4). What the node no longer works around:
   - **PX-1** (S05): `S3Request.Data` is the entity body for `Transfer-Encoding: chunked`, and `S3Context` no longer
@@ -327,7 +331,17 @@ Log:
     `SigV2PresignResult` is removed; `SigV4Presign` stays in Core for Warden. Differences from the old node rules
     (and from Warden): a credential scope naming another service or date fails the signature
     (`403 SignatureDoesNotMatch`) instead of `400 AuthorizationQueryParametersError`, and `X-Amz-Expires=0` is `400`
-    (checked by hand against the node). Neither is in `aws-observed.json`; to confirm under S01.4.
+    (checked by hand against the node). Neither is in `aws-observed.json`; ~~to confirm under S01.4~~.
+    **Checked under S01.4 (2026-12-12), corrected:** Amazon S3 answers a scope for another service
+    `400 AuthorizationQueryParametersError` "Error parsing the X-Amz-Credential parameter; incorrect service "ec2".
+    This endpoint belongs to "s3"." (PRE-1) and a scope date other than `X-Amz-Date`'s the same code with "Invalid
+    credential date "<scope>". This date is not the same as X-Amz-Date: "<day>"." (PRE-2); `X-Amz-Expires=0` is
+    `403 AccessDenied` "Request has expired" (PRE-3); a presigned URL of either version with an `Authorization` header
+    is `400 InvalidArgument` "Only one auth mechanism allowed; only the X-Amz-Algorithm query parameter, Signature query
+    string parameter or the Authorization header should be specified" (PRE-4, PRE-5; not `InvalidRequest`); an expired
+    Signature Version 2 URL is `403 AccessDenied` "Request has expired" (PRE-6; the SigV4 one, PRE-7, too).
+    `S3PresignedUrlGate` (run in `PreRequestHandler`, before S3Server's signature check) now answers all four as Amazon
+    S3 does, through `SigV4Presign.ScopeMessage` and `IsExpired`, which Warden uses too.
   - **PX-4** (S16): `GetBucketOwnershipControls` is the `Bucket.ReadOwnershipControls` callback. The four ACL
     operations and `PutBucketOwnershipControls` stay in the authenticated request handler: there is still no
     `AccessControlListNotSupported` code, and S3Server parses the `PutBucketAcl`, `PutObjectAcl`, and
@@ -453,8 +467,10 @@ a value changed here.
 | CHK-1 | `PutObject` with no checksum | returns `x-amz-checksum-crc64nvme`, `x-amz-checksum-type: FULL_OBJECT` | same | S10 |
 | CHK-2 | `HeadObject` with `x-amz-checksum-mode: ENABLED` of that object | the CRC64NVME, `FULL_OBJECT` | same | S10 |
 | CHK-3 | `x-amz-sdk-checksum-algorithm: CRC32` with no checksum | `400 InvalidRequest` "x-amz-sdk-checksum-algorithm specified, but no corresponding x-amz-checksum-* or x-amz-trailer headers were found." | same | S10 |
-| CHK-4 | `aws-chunked` unsigned-trailer body without the trailer `x-amz-trailer` names | `400 MalformedTrailerError` "The request contained trailing data that was not well-formed or did not conform to our published schema.", nothing stored | `400 InvalidRequest` (own message), nothing stored | S10, L4: open |
+| CHK-4 | `aws-chunked` unsigned-trailer body without the trailer `x-amz-trailer` names | `400 MalformedTrailerError` "The request contained trailing data that was not well-formed or did not conform to our published schema.", nothing stored | same (was `400 InvalidRequest`, own message) | S10, L4, fixed |
 | CHK-5 | `CopyObject` (no checksum header) of a multipart source with a composite CRC32 | source `COMPOSITE` (`...-2`); copy `FULL_OBJECT` CRC32 of the whole object; `CopyObjectResult` has `ChecksumCRC32` and `ChecksumType` | same (was: source has no composite checksum, copy gets CRC64NVME) | S11, fixed |
+| CHK-7 | `aws-chunked` body whose trailer is another checksum than the one `x-amz-trailer` names | `400 MalformedTrailerError`, nothing stored | same (was `400 InvalidRequest`) | S10, fixed |
+| CHK-8 | `PutObject` with a wrong `x-amz-checksum-crc32` | `400 BadDigest` "The CRC32 you specified did not match the calculated checksum." (upper case) | same | S10 |
 | CHK-6 | `GetObject` with `Range` and `x-amz-checksum-mode: ENABLED` | `206`, no `x-amz-checksum-*` header (a whole read has them) | same (was the whole object's checksum, a regression from merging S02 over S10 that made boto3 and JavaScript v3 ranged reads fail validation) | S10/S02, fixed |
 | CND-1 | `GetObject` `If-Modified-Since` one day in the future | `200` (ignored) | same (was `304`) | S12, fixed |
 | CND-2 | `If-Match` with the ETag unquoted | `200` | same | S12 |
@@ -494,6 +510,32 @@ a value changed here.
 | LB-7 | `bucket-region=not-a-region` | `400 InvalidArgument` "Argument value not-a-region is not a valid AWS Region" | same (was `200`, empty list) | S04, fixed |
 | LB-8 | `max-buckets=10001` | `400 InvalidArgument` "Argument max-buckets must be an integer between 1 and 10000" | same | S04 |
 | LB-9 | A garbage `continuation-token` | `400 InvalidArgument` "The continuation token provided is incorrect" | same | S04 |
+| PRE-1 | SigV4 presigned URL whose scope names `ec2` | `400 AuthorizationQueryParametersError` "Error parsing the X-Amz-Credential parameter; incorrect service "ec2". This endpoint belongs to "s3"." | same (was `403 SignatureDoesNotMatch`) | L4 (8.2.1), fixed |
+| PRE-2 | SigV4 presigned URL whose scope date is the day before `X-Amz-Date` | `400 AuthorizationQueryParametersError` "Invalid credential date "<scope>". This date is not the same as X-Amz-Date: "<day>"." | same (was `403 SignatureDoesNotMatch`) | L4 (8.2.1), fixed |
+| PRE-3 | `X-Amz-Expires=0` | `403 AccessDenied` "Request has expired" | same (was `400 AuthorizationQueryParametersError`) | L4 (8.2.1), fixed |
+| PRE-4 | SigV4 presigned URL plus an `Authorization` header | `400 InvalidArgument` "Only one auth mechanism allowed; ..." | same (was `400 InvalidRequest`) | L4 (8.2.1), fixed |
+| PRE-5 | SigV2 presigned URL plus an `Authorization` header | `400 InvalidArgument`, same message | same (was `400 InvalidRequest`) | L4 (8.2.1), fixed |
+| PRE-6 | Expired SigV2 presigned URL | `403 AccessDenied` "Request has expired" | same (was "Access denied.") | L4 (8.2.1), fixed |
+| PRE-7 | Expired SigV4 presigned URL | `403 AccessDenied` "Request has expired" | same | L4 (8.2.1) |
+| MPC-1 | `COMPOSITE` CRC32 Complete without part checksums | `400 InvalidRequest` "The upload was created using a crc32 checksum. The complete request must include the checksum for each part. It was missing for part 1 in the request." | same | S11 |
+| MPC-2 | `COMPOSITE` upload completed with `x-amz-checksum-type: FULL_OBJECT` | `400 InvalidRequest` "The upload was created using the COMPOSITE checksum mode. The complete request must use the same checksum mode." | same | S11 |
+| MPC-3 | `UploadPart` with SHA256 on a CRC32 upload | `400 InvalidRequest` "Checksum Type mismatch occurred, expected checksum Type: crc32, actual checksum Type: sha256" | same | S11 |
+| MPC-4 | Upload with no algorithm, completed | no algorithm header on create; object gets CRC64NVME `FULL_OBJECT` of the whole object | same | S11 |
+| MPC-5 | No algorithm, part sent with a CRC32, Complete listing a CRC32 (or the parts' real CRC64NVME) | part answer echoes the CRC32; `ListParts` lists none; Complete `400 InvalidPart` "One or more of the specified parts could not be found.  The part may not have been uploaded, or the specified entity tag may not match the part's entity tag."; listing none completes with CRC64NVME | same (was: listed checksums ignored, `200`) | S11, fixed |
+| MPC-6 | `partNumber` read with checksum mode, `COMPOSITE` and `FULL_OBJECT` CRC32 objects | `COMPOSITE`: the part's CRC32 and `x-amz-checksum-type: COMPOSITE`; `FULL_OBJECT`: no checksum, no type | same (was the part's CRC32 and `FULL_OBJECT` for the latter) | S11/S14, fixed |
+| MPC-7 | Wrong whole-object CRC32 header on Complete (both types) | `400 BadDigest` "The crc32 you specified did not match the calculated checksum." (lower case) | same (was "CRC32") | S11, fixed |
+| MPC-8 | `COMPOSITE` Complete header with and without `-N` | both accepted | same | S11 |
+| POST-1 | `eq` on `$key` naming `.../${filename}`, key `.../${filename}` | `403 AccessDenied` "Invalid according to Policy: Policy Condition failed: ..."; the substituted name passes (`204`) | same (was the reverse: conditions saw the field as sent) | S20, fixed |
+| POST-2 | `x-amz-credential` that is not five parts | `400 InvalidArgument` "the Credential is mal-formed; expecting "<YOUR-AKID>/YYYYMMDD/REGION/SERVICE/aws4_request"." | same (was `403 AccessDenied`) | S20, fixed |
+| POST-3 | `x-amz-date` a day after the scope date | accepted (`204`) | same (Warden refused it with `400 InvalidArgument`) | S20, fixed |
+| POST-4 | Form credential scope naming `ec2` | `400 InvalidArgument` "incorrect service "ec2". This endpoint belongs to "s3"." | same (was accepted on the node) | S20, fixed |
+| POST-5 | Form without `Content-Type` (file part `text/plain`) | stores `binary/octet-stream` | same (was `application/octet-stream`) | S20, fixed |
+| POST-6 | Signed form without a policy | `500 InternalError` | `403 AccessDenied` | S20, accepted |
+| POST-7 | `success_action_status` 200, 201, 204, 404 | `200` empty, `201` `PostResponse`, `204`, `404` gives `204`; `ETag` and `Location` on all | same | S20 |
+| POST-8 | `success_action_redirect` | `303`, `Location` with `bucket`, `key`, `etag`, empty body | same | S20 |
+| POST-9 | File over and under `content-length-range` | `400 EntityTooLarge` "Your proposed upload exceeds the maximum allowed size" with `MaxSizeAllowed`, `ProposedSize`; `400 EntityTooSmall` "Your proposed upload is smaller than the minimum allowed size" with `MinSizeAllowed`, `ProposedSize` | code and message; the size elements only through Warden | S20, accepted (L: S3Server) |
+| POST-10 | Unknown operator `sounds-like` | `400 InvalidPolicyDocument` "Invalid Policy: Invalid Condition: unknown operation 'sounds-like'." | same (was "unknown operator") | S20, fixed |
+| POST-11 | Object condition with two properties | `400 InvalidPolicyDocument` "Invalid Policy: Invalid Simple-Condition: Simple-Conditions must have exactly one property specified." | same (was `403 AccessDenied`) | S20, fixed |
 
 Not probed, and why: `response-*` overrides on an anonymous request (needs a public bucket, which would change bucket
 configuration; the AWS documentation is explicit that they need a signed request); `CopyObject` of a source with no
@@ -598,6 +640,22 @@ Log:
     buckets `pepperx-s01-<random>-v` and `-o`, emptied of every version and marker and deleted at the end (checked after
     each run: no bucket and no object, version, marker, or upload left). Terraform (S16.8) was not needed: the probes
     are the SDK-level requests.
+- 2026-12-12: S01.4 follow-up for the assumptions written after S01.4 (the S3Server 8.2.1 adoption in L4, S10, S11,
+  S20): probes PRE-1 to PRE-7, CHK-7, CHK-8, MPC-1 to MPC-8, and POST-1 to POST-11 were added to
+  `s3_reference_probe.py` and recorded against Amazon S3 (`us-west-1`; objects under a fresh prefix in the maintainer's
+  bucket, temporary buckets for the rest; after each run the prefix had 0 entries and no temporary bucket was left).
+  Each row is in the table above; each assumption is marked confirmed or corrected where it was written. PepperX was
+  changed to match on the node and through Warden wherever it differed, except POST-6 (Amazon S3's `500` is a server
+  fault, not a contract; PepperX keeps `403`) and the node's POST-9 size elements (S3Server's `Error` has no such
+  elements). The offline check (`--pepperx-endpoint` against a Memory node built from this branch with
+  `S3.AllowAnonymous` false): 82 probes, 0 failing (2 accepted). `S3Core`, `S3Protocol`, `S3ProtocolMemory`,
+  `S3Multipart`, `S3MultipartMemory`, `WardenS3`, `WardenS3EndToEnd` (PostgreSQL): 362 cases, 359 passed, 3 skipped
+  (Durable-only, as before), 0 failed; `WardenAuthorization` 15 of 15; `tests/AwsCliTest.sh --strict`: 178 of 178.
+  0 warnings apart from NU1903. S3Server findings for a library release: `ErrorCode` lacks `MalformedTrailerError`;
+  `Error` lacks `MaxSizeAllowed`, `MinSizeAllowed`, `ProposedSize`; its `InvalidPart` message is not Amazon S3's; its
+  SigV4 presign answers `X-Amz-Expires=0` with `400` and does not check the scope's service or date; it does not
+  refuse an `Authorization` header with presign parameters; its expired SigV2 message is "Access denied."; it answers a
+  malformed POST credential `403 AccessDenied` and accepts a POST credential for another service.
   - **Fixed here (Done items).** (1) S03: `DeleteObject` with a well-formed `versionId` the key does not have is `204`
     echoing it, nothing removed (`S3ProtocolHandler.ObjectDeleteAsync`). (2) S03 and the versioning work: a malformed
     `versionId` (neither `null` nor `VersionIdGenerator.IsValid`) is `400 InvalidArgument` "Invalid version id
@@ -1442,6 +1500,10 @@ Log:
     `S3CodedException` cannot be used; the fix is an `ErrorCode` value (or a string code on `Error`) in S3Server, then
     mapping the "trailer named by x-amz-trailer is missing" case of `InvalidChecksumException` to it. "Source with none"
     cannot be built on Amazon S3 (every object since December 2024 has a checksum).
+    **Fixed (2026-12-12, S01.4 follow-up):** a `PutObject` or `UploadPart` with `x-amz-trailer` runs in the
+    authenticated request handler, so the missing (CHK-4) or substituted (CHK-7) trailer is `400 MalformedTrailerError`
+    with Amazon S3's message and stores nothing. A wrong `PutObject` checksum's message names the algorithm in upper
+    case (CHK-8), as PepperX already did.
   - **Tests.** `S3Protocol` (both modes) gains `S3ChecksumCases`: `ChecksumCore` (every algorithm from a header and a
     trailer, whole and trickled, sync and async; mismatch message; malformed and missing values; `FromRequest`
     refusals; the setting, its validation, and the environment override), `ChecksumHeader` and `ChecksumTrailer` (the
@@ -1575,6 +1637,14 @@ Log:
     an upload without an algorithm, including the CRC64NVME default on its completion (CHK-1 shows only the
     single-part default). `x-amz-checksum-type` on a part read. A whole-object header on Complete being `BadDigest`
     rather than `InvalidRequest`. Whether a `COMPOSITE` Complete header must carry `-N`.
+    **Checked under S01.4 (2026-12-12):** confirmed: the three `InvalidRequest` messages (MPC-1, MPC-2, MPC-3), the
+    CRC64NVME `FULL_OBJECT` default of an upload without an algorithm and no algorithm header on its creation (MPC-4),
+    `BadDigest` for a wrong whole-object header (MPC-7), and a `COMPOSITE` header accepted with or without `-N`
+    (MPC-8). Corrected: an upload without an algorithm is not lenient on Complete: any listed part checksum, even the
+    parts' real CRC64NVME, is `400 InvalidPart` with Amazon S3's message (MPC-5; S3Server's default message differed
+    too, so `S3ErrorMapper` sends Amazon S3's); a part read reports the part's checksum and `COMPOSITE` only for a
+    `COMPOSITE` object, and nothing for a `FULL_OBJECT` one (MPC-6); the Complete `BadDigest` message names the
+    algorithm in lower case ("The crc32 you specified ...", MPC-7), unlike `PutObject`'s. All three fixed.
   - **Deferred.** `GetObjectAttributes` stays in the Deferred table. Everything it would return is now stored, so it is
     a read-only follow-up (the table row says so). `ListMultipartUploads` does not report `ChecksumAlgorithm` or
     `ChecksumType`, because S3Server's `Upload` model has neither field. REST multipart has no part checksums (S3
@@ -2591,6 +2661,19 @@ Log:
     (AWS documents the variable but not the order); Warden's error codes for a malformed form credential or date
     (`400 InvalidArgument`); the default stored `Content-Type` when the form has none (PepperX stores none and reports
     `application/octet-stream`; AWS documents `binary/octet-stream`); a signed form without a policy (`403` here).
+    **Checked under S01.4 (2026-12-12):** corrected: Amazon S3 evaluates the conditions after `${filename}` is replaced
+    (POST-1), so the node and Warden now evaluate `S3PostForm.Substituted` fields; a malformed credential is
+    `400 InvalidArgument` "the Credential is mal-formed; expecting ..." and another service `400 InvalidArgument`
+    "incorrect service ..." (POST-2, POST-4; `S3PostForm.CredentialRefusal`, run by the node in `PreRequestHandler` and
+    by Warden), while an `x-amz-date` on another day than the scope date is accepted (POST-3; Warden no longer compares
+    them); a form without `Content-Type` stores `binary/octet-stream` (POST-5). A signed form without a policy is
+    `500 InternalError` on Amazon S3 (POST-6); PepperX keeps `403 AccessDenied` (accepted difference). Also probed:
+    `success_action_status` and `success_action_redirect` match (POST-7, POST-8); `EntityTooLarge` and
+    `EntityTooSmall` carry Amazon S3's messages and `MaxSizeAllowed`/`MinSizeAllowed` and `ProposedSize`, which Warden
+    now sends and the node cannot (POST-9, accepted, S3Server); an unknown operator is "unknown operation '...'."
+    (POST-10) and an object condition with two properties `400 InvalidPolicyDocument` "Invalid Policy: Invalid
+    Simple-Condition: Simple-Conditions must have exactly one property specified." (POST-11); both fixed in
+    `S3PostPolicy`.
   - **S3Server 8.2.1 `PostPolicy` / POST findings** (reported for 8.3.0; PepperX does not depend on them): (1)
     `${filename}` is replaced with the raw file name, not the base name after the last `/` or `\` as AWS documents;
     (2) the `Content-Disposition` parameter parser treats `\` as an escape inside a quoted `filename`, so a browser's
