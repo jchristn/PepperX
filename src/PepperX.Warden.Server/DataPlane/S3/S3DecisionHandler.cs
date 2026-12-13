@@ -32,7 +32,8 @@ namespace PepperX.Warden.Server.DataPlane.S3
     /// frontend names in list and error bodies and in <c>Location</c> (SB-E5), and the node's owner to the tenant
     /// (Q6). Every refusal is an S3 XML error. The
     /// client's signature is forwarded unchanged: PepperX accepts S3 signatures without verifying them, so nothing is
-    /// re-signed. Thread-safe.
+    /// re-signed. A signed streaming upload's chunk and trailer signatures are verified here as the body is forwarded
+    /// (S19.3, <see cref="S3ChunkSignatureFilter"/>), since the node behind Warden cannot. Thread-safe.
     /// </summary>
     public sealed class S3DecisionHandler
     {
@@ -121,6 +122,7 @@ namespace PepperX.Warden.Server.DataPlane.S3
             ArgumentNullException.ThrowIfNull(gate);
             gate.Register(DataPlaneIds.S3Handler, DecideAsync);
             gate.RegisterTransform(DataPlaneIds.S3Handler, TransformAsync);
+            gate.RegisterRequestBodyFilter(DataPlaneIds.S3Handler, S3ChunkSignatureFilter.Create);
         }
 
         /// <summary>
@@ -359,12 +361,30 @@ namespace PepperX.Warden.Server.DataPlane.S3
                 return Error(403, S3ErrorCodes.AccessDenied, "Browser-based POST uploads are turned off on this endpoint.", resource, context, state, head, null);
             }
 
+            // S19.3: a signed streaming upload has every chunk and trailer signature checked as Warden forwards it. One
+            // without a header signature (presigned) has no chain to check and is refused, as on a node.
+            SigV4ChunkVerifier? chunkVerifier = null;
+            if (postForm == null && _Options.VerifyChunkSignatures && IsSignedStreaming(gateway))
+            {
+                chunkVerifier = authenticated.ChunkVerifier;
+                if (chunkVerifier == null && !IsHeaderSigned(gateway))
+                {
+                    WardenTelemetry.RecordS3ChunkSignature(classified.Operation, S3TelemetryLabels.SignatureFailed);
+                    AuditRefusal(context, classified, "Refused S3 signed streaming upload: no Authorization header signature to chain its chunk signatures from", 403);
+                    return Error(403, S3ErrorCodes.SignatureDoesNotMatch, "A signed streaming upload (x-amz-content-sha256: " + gateway.Headers.Get(S3PayloadMode.ContentSha256Header) + ") must be signed with AWS4-HMAC-SHA256 in the Authorization header.", resource, context, state, head, null);
+                }
+            }
+
             string tenantId = context.TenantId ?? String.Empty;
             GatewayDecision? refused = RefuseHeaders(gateway, context, classified, state, head, resource, tenantId);
             if (refused != null) return refused;
 
             if (classified.Operation == "ListBuckets") return await ListBucketsAsync(context, classified, state, SigV4.QueryValues(gateway.QueryString), token).ConfigureAwait(false);
-            if (classified.Operation == "CreateBucket") return await CreateBucketAsync(context, classified, state, head, resource, token).ConfigureAwait(false);
+            if (classified.Operation == "CreateBucket")
+            {
+                GatewayDecision created = await CreateBucketAsync(context, classified, state, head, resource, token).ConfigureAwait(false);
+                return WithChunkCheck(created, chunkVerifier, context, classified, state, resource);
+            }
 
             // SB-6: Switchboard 7.2 can forward dot segments literally (ApiEndpoint.PreservePathDotSegments), but Warden keeps
             // refusing them. Tenant isolation rests on the first path segment being the tenant's backend bucket, and
@@ -426,7 +446,57 @@ namespace PepperX.Warden.Server.DataPlane.S3
             // Warden verified, and only from a peer in its S3.TrustedProxies; a client's own header never passes.
             if (gateway.Headers.Get(S3PostForm.PolicyVerifiedHeader) != null) forward.RemoveHeader(S3PostForm.PolicyVerifiedHeader);
             if (classified.Operation == "PostObject" && postForm != null) forward.SetHeader(S3PostForm.PolicyVerifiedHeader, "true");
-            return forward;
+            return WithChunkCheck(forward, chunkVerifier, context, classified, state, resource);
+        }
+
+        /// <summary>
+        /// S19.3: whether the request's payload mode carries chunk signatures (<c>STREAMING-AWS4-HMAC-SHA256-PAYLOAD</c>
+        /// or <c>-TRAILER</c>). <c>STREAMING-UNSIGNED-PAYLOAD-TRAILER</c> has none and is forwarded unfiltered; its
+        /// trailer checksum is the node's to check.
+        /// </summary>
+        private static bool IsSignedStreaming(GatewayDecisionContext gateway)
+        {
+            S3PayloadModeEnum mode = S3PayloadMode.Parse(gateway.Headers.Get(S3PayloadMode.ContentSha256Header));
+            return mode == S3PayloadModeEnum.StreamingSigned || mode == S3PayloadModeEnum.StreamingSignedTrailer;
+        }
+
+        private static bool IsHeaderSigned(GatewayDecisionContext gateway)
+        {
+            string? authorization = gateway.Headers.Get("Authorization");
+            return authorization != null && authorization.TrimStart().StartsWith(SigV4.Algorithm, StringComparison.Ordinal);
+        }
+
+        /// <summary>
+        /// S19.3: ask Switchboard to run <see cref="S3ChunkSignatureFilter"/> over a forwarded signed streaming upload
+        /// (<c>Inspect</c>: the node gets the client's bytes and framing unchanged, each chunk only once it verified). A
+        /// refusal from the filter is answered like Warden's own S3 errors (the XML error, <c>x-amz-request-id</c>, CORS),
+        /// counted, and a signature failure audited. Decisions that do not forward, and requests without a verifier, are
+        /// returned unchanged.
+        /// </summary>
+        private GatewayDecision WithChunkCheck(GatewayDecision decision, SigV4ChunkVerifier? verifier, RequestContext context, S3ClassifiedRequest classified, S3RequestState state, string resource)
+        {
+            if (verifier == null || decision.Kind != GatewayDecisionKindEnum.Continue) return decision;
+            string? operation = classified.Operation;
+            Func<int, string, string, GatewayRequestBodyRejectedException> reject = (status, code, message) =>
+            {
+                Fill(state, context);
+                WardenTelemetry.RecordRequest(ProtocolEnum.S3, WardenTelemetry.OutcomeOf(status));
+                state.Outcomes?.RecordAnswer(status);
+                if (status == 403) AuditRefusal(context, classified, "Refused S3 upload: " + message, status);
+                _Logging?.Warn(_Header + "request " + context.RequestId + " body refused with " + status + " " + code + ": " + message);
+                NameValueCollection headers = RequestIdHeaders(context, status == 503 ? 1 : null);
+                CorsPolicy.Apply(headers, _CorsOrigins(), state.Origin, _ExposedHeaders);
+                byte[] body = Encoding.UTF8.GetBytes(S3Xml.Error(code, message, resource, context.RequestId));
+                return new GatewayRequestBodyRejectedException(status, S3Xml.ContentType, body, headers);
+            };
+
+            state.ChunkSignatures = new S3ChunkSignatureCheck(
+                verifier,
+                reject,
+                () => WardenTelemetry.RecordS3ChunkSignature(operation, S3TelemetryLabels.SignatureVerified),
+                () => WardenTelemetry.RecordS3ChunkSignature(operation, S3TelemetryLabels.SignatureFailed));
+            decision.RequestBodyFilterMode = GatewayRequestBodyFilterModeEnum.Inspect;
+            return decision;
         }
 
         /// <summary>

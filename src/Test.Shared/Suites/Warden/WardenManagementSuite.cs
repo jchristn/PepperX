@@ -912,21 +912,24 @@ namespace Test.Shared.Suites.Warden
                     Check.Equal(JsonValueKind.Array, s3.GetProperty("baseDomains").ValueKind, "baseDomains is listed");
                     Check.Equal(0, s3.GetProperty("baseDomains").GetArrayLength(), "no base domain by default");
                     Check.True(s3.GetProperty("postObjectEnabled").GetBoolean(), "POST uploads on by default");
+                    Check.True(s3.GetProperty("verifyChunkSignatures").GetBoolean(), "chunk signatures verified by default (S19.3)");
                     Check.Equal("us-west-1", s3.GetProperty("regions")[0].GetString(), "the default region");
 
                     // Both written in one update and saved normalized. This fixture runs no data plane, so the fields
                     // are reported as waiting for a restart; with one they apply live (WardenS3EndToEnd.DataPlaneParity).
-                    string body = "{\"dataPlane\":{\"s3Protocol\":{\"baseDomains\":[\"*.S3.Example.com.\",\"s3.localhost\"],\"postObjectEnabled\":false}}}";
+                    string body = "{\"dataPlane\":{\"s3Protocol\":{\"baseDomains\":[\"*.S3.Example.com.\",\"s3.localhost\"],\"postObjectEnabled\":false,\"verifyChunkSignatures\":false}}}";
                     ManagementAnswer put = await f.ExpectAsync(HttpMethod.Put, "/v1.0/settings", f.AdminKeyHeaders, body, 200, "S3 settings written").ConfigureAwait(false);
                     List<string> reported = Strings(put.Json.GetProperty("appliedLive"));
                     reported.AddRange(Strings(put.Json.GetProperty("restartRequired")));
                     Check.True(reported.Contains("DataPlane.S3Protocol.BaseDomains"), "base domains reported: " + put.Text);
                     Check.True(reported.Contains("DataPlane.S3Protocol.PostObjectEnabled"), "POST uploads reported: " + put.Text);
+                    Check.True(reported.Contains("DataPlane.S3Protocol.VerifyChunkSignatures"), "the chunk switch reported: " + put.Text);
                     Check.True(put.Json.GetProperty("persisted").GetBoolean(), "saved");
                     string saved = File.ReadAllText(file);
                     Check.True(saved.Contains("\"s3.example.com\"", StringComparison.Ordinal) && saved.Contains("\"s3.localhost\"", StringComparison.Ordinal), "saved normalized: " + saved);
                     Check.False(saved.Contains("S3.Example", StringComparison.Ordinal), "the raw spelling is not kept");
                     Check.True(saved.Contains("\"postObjectEnabled\": false", StringComparison.Ordinal), "the switch is saved");
+                    Check.True(saved.Contains("\"verifyChunkSignatures\": false", StringComparison.Ordinal), "the chunk switch is saved");
 
                     // A bad domain changes nothing and names the field.
                     ManagementAnswer bad = await f.ExpectAsync(HttpMethod.Put, "/v1.0/settings", f.AdminKeyHeaders, "{\"dataPlane\":{\"s3Protocol\":{\"baseDomains\":[\"not a domain\"]}}}", 400, "a bad base domain is refused").ConfigureAwait(false);
@@ -949,6 +952,8 @@ namespace Test.Shared.Suites.Warden
                     Check.Equal("boolean", s3Schema.GetProperty("postObjectEnabled").GetProperty("type").GetString(), "postObjectEnabled is a boolean");
                     Check.True((s3Schema.GetProperty("baseDomains").GetProperty("description").GetString() ?? String.Empty).Contains("virtual-hosted", StringComparison.Ordinal), "baseDomains is described");
                     Check.True((s3Schema.GetProperty("postObjectEnabled").GetProperty("description").GetString() ?? String.Empty).Contains("403 AccessDenied", StringComparison.Ordinal), "postObjectEnabled is described");
+                    Check.Equal("boolean", s3Schema.GetProperty("verifyChunkSignatures").GetProperty("type").GetString(), "verifyChunkSignatures is a boolean");
+                    Check.True((s3Schema.GetProperty("verifyChunkSignatures").GetProperty("description").GetString() ?? String.Empty).Contains("SignatureDoesNotMatch", StringComparison.Ordinal), "verifyChunkSignatures is described");
                     JsonElement settingsPath = doc.Json.GetProperty("paths").GetProperty("/v1.0/settings");
                     Check.Equal("#/components/schemas/WardenSettings", settingsPath.GetProperty("get").GetProperty("responses").GetProperty("200").GetProperty("content").GetProperty("application/json").GetProperty("schema").GetProperty("$ref").GetString(), "GET answers WardenSettings");
                     Check.Equal("#/components/schemas/WardenSettings", settingsPath.GetProperty("put").GetProperty("requestBody").GetProperty("content").GetProperty("application/json").GetProperty("schema").GetProperty("$ref").GetString(), "PUT takes WardenSettings");

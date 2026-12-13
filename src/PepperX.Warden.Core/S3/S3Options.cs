@@ -168,6 +168,16 @@ namespace PepperX.Warden.Core.S3
         /// </summary>
         public bool PostObjectEnabled { get; set; } = true;
 
+        /// <summary>
+        /// Whether Warden verifies the chunk and trailer signatures of a signed streaming upload
+        /// (<c>STREAMING-AWS4-HMAC-SHA256-PAYLOAD</c> and <c>STREAMING-AWS4-HMAC-SHA256-PAYLOAD-TRAILER</c>, S19.3) as it
+        /// forwards the body, with the credential's signing key, holding each chunk back until its signature verifies. A
+        /// bad signature is <c>403 SignatureDoesNotMatch</c>, the upstream request is aborted before the end of the body,
+        /// and nothing is stored. False checks only the seed signature, as before S19.3. Default true.
+        /// <c>PEPPERX_WARDEN_S3_VERIFY_CHUNK_SIGNATURES</c> overrides it.
+        /// </summary>
+        public bool VerifyChunkSignatures { get; set; } = true;
+
         private List<string> _Regions = new List<string> { "us-west-1" };
         private List<string> _BaseDomains = new List<string>();
         private string _Service = "s3";

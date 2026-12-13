@@ -78,6 +78,12 @@ namespace PepperX.Warden.Server.DataPlane.S3
         public S3OutcomeTelemetry? Outcomes { get; set; } = null;
 
         /// <summary>
+        /// S19.3: the chunk signature check the request body filter (<see cref="S3ChunkSignatureFilter"/>) runs on a
+        /// forwarded signed streaming upload, or null when the decision asked for no filter.
+        /// </summary>
+        public S3ChunkSignatureCheck? ChunkSignatures { get; set; } = null;
+
+        /// <summary>
         /// Backend name to frontend name for every bucket the request touched. Never null.
         /// </summary>
         public Dictionary<string, string> Names { get; } = new Dictionary<string, string>(StringComparer.Ordinal);

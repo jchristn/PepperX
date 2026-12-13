@@ -50,7 +50,11 @@ namespace Test.Shared.Suites.Warden
                     new TestCaseDescriptor("WardenS3EndToEnd", "ForwardedContentType", "A body-less request whose signed Content-Type an edge dropped authenticates from X-Forwarded-Content-Type, only from a trusted proxy", ct => ForwardedContentTypeAsync(ct)),
                     new TestCaseDescriptor("WardenS3EndToEnd", "BodylessContentLength", "A body-less ranged GET signed with content-length:0 (the AWS CRT client) authenticates when the edge forwarded no Content-Length", ct => BodylessContentLengthAsync(ct)),
                     new TestCaseDescriptor("WardenS3EndToEnd", "ContentMd5", "Content-MD5 reaches the node unchanged through Warden: PutObject, UploadPart, DeleteObjects, tagging, versioning, and lifecycle refuse a wrong digest with 400 BadDigest and a malformed one with 400 InvalidDigest, and the preflight allows the header (S09)", ct => WardenS3ContentMd5Cases.RunAsync(ct)),
-                    new TestCaseDescriptor("WardenS3EndToEnd", "UploadModes", "S05: over TLS, AWSSDK.S3 at its defaults and with payload signing off, and each STREAMING mode signed by hand, store byte-identical objects; a wrong decoded length is 400 IncompleteBody and SigV4a is refused", ct => UploadModesAsync(ct)),
+                    new TestCaseDescriptor("WardenS3EndToEnd", "UploadModes", "S05: over TLS, AWSSDK.S3 at its defaults and with payload signing off, and STREAMING-UNSIGNED-PAYLOAD-TRAILER by hand, store byte-identical objects; the signed modes with placeholder chunk signatures are 403 (S19.3); a wrong decoded length is 400 IncompleteBody and SigV4a is refused", ct => UploadModesAsync(ct)),
+                    new TestCaseDescriptor("WardenS3EndToEnd", "ChunkSignatures", "S19.3: Warden verifies chunk and trailer signatures as it forwards: both signed modes stored byte for byte (streamed and in memory, empty body); a flipped byte mid-stream, each forged, missing, or other-key signature, a changed or missing trailer signature, a trailer on the untrailered mode are 403 SignatureDoesNotMatch with CORS, audited, and store nothing; a truncated body is 400 IncompleteBody; a refused overwrite or UploadPart changes nothing; STREAMING-UNSIGNED-PAYLOAD-TRAILER keeps the node's trailer check; a presigned PUT works and one claiming signed chunks is 403; warden_s3_chunk_signatures_total counts verified and failed", ct => WardenS3ChunkSignatureCases.RunAsync(ct)),
+                    new TestCaseDescriptor("WardenS3EndToEnd", "ChunkSignaturesSdkModes", "S19.3: AWSSDK.S3 through Warden over HTTP at its defaults (STREAMING-AWS4-HMAC-SHA256-PAYLOAD-TRAILER), with checksums off (STREAMING-AWS4-HMAC-SHA256-PAYLOAD), and TransferUtility multipart, each verified and stored byte for byte", ct => WardenS3ChunkSignatureCases.SdkModesAsync(ct)),
+                    new TestCaseDescriptor("WardenS3EndToEnd", "ChunkSignaturesBudget", "S19.3: the bytes Warden holds while a chunk is checked count against DataPlane.HookBufferBudgetBytes: over it, a signed streaming upload (in memory and streamed) is 503 SlowDown with Retry-After and stores nothing; an upload without chunk signatures still works", ct => WardenS3ChunkSignatureCases.BudgetAsync(ct)),
+                    new TestCaseDescriptor("WardenS3EndToEnd", "ChunkSignaturesSettingOff", "S19.3: DataPlane.S3Protocol.VerifyChunkSignatures defaults to true and changes live through PUT /v1.0/settings: off stores a forged chunk signature (the seed signature still checked), on again refuses it", ct => WardenS3ChunkSignatureCases.SettingOffAsync(ct)),
                     new TestCaseDescriptor("WardenS3EndToEnd", "UploadModesSdks", "S05: over TLS, boto3 (tests/boto3/s3_trailers.py) and the AWS SDK for JavaScript v3 (tests/aws-sdk-js/s3_trailers.mjs) at their defaults send trailers and store byte-identical objects, single-part and multipart", ct => UploadModesSdksAsync(ct), skipReason: ExternalToolResolver.SkipReason(ExternalToolEnum.Python, ExternalToolEnum.Node, ExternalToolEnum.Npm)),
                     new TestCaseDescriptor("WardenS3EndToEnd", "ObjectHeaders", "S08: user metadata and content headers through Warden, response-* overrides on a presigned URL, an unsigned x-amz-meta-* header refused, and the headers exposed to a browser", ct => ObjectHeadersAsync(ct)),
                     new TestCaseDescriptor("WardenS3EndToEnd", "HeaderPolicy", "Warden refuses the headers PepperX cannot honor before forwarding and audits it, checks the expected bucket owner against the tenant GUID and does not forward it, and leaves AES256 to the node (S15)", ct => WardenS3HeaderPolicyCases.RunAsync(ct)),
@@ -219,10 +223,9 @@ namespace Test.Shared.Suites.Warden
                         await S3UploadModeCases.ExpectSdkBodyAsync(s3, "modes", "sdk-unsigned", unsignedBody, ct).ConfigureAwait(false);
                         Check.True(factory.ContentSha256.Contains(SigV4.StreamingUnsignedPayloadTrailer), "STREAMING-UNSIGNED-PAYLOAD-TRAILER was sent: " + String.Join(", ", factory.ContentSha256.Distinct()));
 
-                        // Each STREAMING mode signed by hand, through Warden to the node. The chunk and trailer signatures are
-                        // placeholders and still pass: Warden checks only the seed signature and the node behind it
-                        // (S3.AllowAnonymous true) checks none. S19.3 flips this once Switchboard can filter a forwarded
-                        // body (Q5, SB-12); a node with authentication refuses them (S3Protocol.ChunkSignaturesAuthenticated).
+                        // Each STREAMING mode by hand, through Warden to the node. The unsigned trailer mode has no chunk
+                        // signatures and is stored; the signed modes carry placeholder chunk and trailer signatures, which
+                        // Warden refuses as it forwards (S19.3; WardenS3EndToEnd.ChunkSignatures has correct ones).
                         byte[] payload = RandomNumberGenerator.GetBytes(300000);
                         string crc = S3ChecksumAlgorithm.ComputeBase64(S3ChecksumAlgorithmEnum.Crc64Nvme, payload);
                         string chunkSignature = ";chunk-signature=" + new string('a', 64);
@@ -239,10 +242,33 @@ namespace Test.Shared.Suites.Warden
                             foreach (KeyValuePair<string, byte[]> mode in modes)
                             {
                                 string key = "raw-" + index++;
+                                bool placeholders = mode.Key != SigV4.StreamingUnsignedPayloadTrailer;
                                 using (HttpResponseMessage put = await S3UploadModeCases.SignedStreamingAsync(https, "https", port, "/modes/" + key, "", mode.Key, mode.Value, payload.Length, admin.Credential.AccessKey, admin.SecretKey, null, ct).ConfigureAwait(false))
                                 {
-                                    string body = await put.Content.ReadAsStringAsync(ct).ConfigureAwait(false);
-                                    Check.Equal(200, (int)put.StatusCode, mode.Key + " through Warden: " + body);
+                                    if (placeholders)
+                                    {
+                                        await S3UploadModeCases.ExpectErrorAsync(put, 403, "SignatureDoesNotMatch", mode.Key + " with placeholder chunk signatures through Warden", ct).ConfigureAwait(false);
+                                    }
+                                    else
+                                    {
+                                        string body = await put.Content.ReadAsStringAsync(ct).ConfigureAwait(false);
+                                        Check.Equal(200, (int)put.StatusCode, mode.Key + " through Warden: " + body);
+                                    }
+                                }
+
+                                if (placeholders)
+                                {
+                                    try
+                                    {
+                                        await s3.GetObjectMetadataAsync("modes", key, ct).ConfigureAwait(false);
+                                        throw new InvalidOperationException("an upload with placeholder chunk signatures was stored");
+                                    }
+                                    catch (AmazonS3Exception ex)
+                                    {
+                                        Check.Equal(404, (int)ex.StatusCode, mode.Key + " with placeholders stored nothing");
+                                    }
+
+                                    continue;
                                 }
 
                                 await S3UploadModeCases.ExpectSdkBodyAsync(s3, "modes", key, payload, ct).ConfigureAwait(false);

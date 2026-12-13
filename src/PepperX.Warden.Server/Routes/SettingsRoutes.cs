@@ -67,6 +67,7 @@ namespace PepperX.Warden.Server.Routes
             { "deleteObjectsBodyLimitBytes", "Largest DeleteObjects or browser POST upload body read before deciding, 64 KiB to 64 MiB. Default 4 MiB." },
             { "baseDomains", "Shared base domains for virtual-hosted-style requests ({bucket}.{domain}), such as s3.example.com. Entries are normalized (lowercase, no leading *., no trailing dot); an entry that is not a domain name is 400 InvalidSettings. A tenant's own s3BaseDomain works the same way for that tenant. Default empty. PEPPERX_WARDEN_S3_BASE_DOMAINS overrides it." },
             { "postObjectEnabled", "Whether browser-based POST uploads (PostObject, presigned POST) are accepted. False refuses them with 403 AccessDenied, audited. Default true. PEPPERX_WARDEN_S3_POST_OBJECT_ENABLED overrides it." },
+            { "verifyChunkSignatures", "Whether the chunk and trailer signatures of a signed streaming upload (STREAMING-AWS4-HMAC-SHA256-PAYLOAD, -TRAILER) are verified as the body is forwarded, each chunk held until it verifies. A bad signature is 403 SignatureDoesNotMatch and nothing is stored. False checks only the seed signature. Default true. PEPPERX_WARDEN_S3_VERIFY_CHUNK_SIGNATURES overrides it." },
         };
 
         /// <summary>

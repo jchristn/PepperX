@@ -223,6 +223,19 @@ namespace Test.Shared.Suites.Warden
 
                     await S3UnauthenticatedAsync(s, "B's access key signed with another secret", () => wrong.ListBucketsAsync(ct), ct).ConfigureAwait(false);
 
+                    // S19.3: B's own signed streaming upload of its object, altered in transit; the seed signature is B's and
+                    // valid, so only Warden's chunk check stands between the attacker and B's data (ExpectIntactAsync).
+                    using (HttpClient raw = new HttpClient())
+                    {
+                        byte[] planted = Encoding.UTF8.GetBytes(new string('p', 3000));
+                        byte[] plantedLarge = new byte[2 * 1024 * 1024];
+                        Array.Fill(plantedLarge, (byte)'p');
+                        await s.AttemptUnauthenticatedAsync("S3: B's signed streaming PutObject of its object with a chunk altered in transit", () => ChunkRefusedAsync(raw, h, s.Secret.Name, s.AdminB, planted, b => S3ChunkSignatureCases.FlipDataByte(b, 1), null, ct), ct).ConfigureAwait(false);
+                        await s.AttemptUnauthenticatedAsync("S3: B's signed streaming PutObject of its object with a streamed chunk altered in transit", () => ChunkRefusedAsync(raw, h, s.Secret.Name, s.AdminB, plantedLarge, b => S3ChunkSignatureCases.FlipDataByte(b, 20), null, ct), ct).ConfigureAwait(false);
+                        await s.AttemptUnauthenticatedAsync("S3: B's signed streaming PutObject of its object with its chunks re-signed with A's secret", () => ChunkRefusedAsync(raw, h, s.Secret.Name, s.AdminB, planted, null, s.AdminA.SecretKey, ct), ct).ConfigureAwait(false);
+                        await s.AttemptUnauthenticatedAsync("S3: B's signed streaming PutObject of its object with its trailer altered in transit", () => ChunkRefusedAsync(raw, h, s.Secret.Name, s.AdminB, planted, b => S3ChunkSignatureCases.ChangeTrailerSignature(b), null, ct), ct).ConfigureAwait(false);
+                    }
+
                     await S3AttemptAsync(s, s.ViewerA, "viewer PutObject", () => viewer.PutObjectAsync(new PutObjectRequest { BucketName = "open", Key = "v", ContentBody = "v" }, ct), ct).ConfigureAwait(false);
                     await S3AttemptAsync(s, s.ViewerA, "viewer DeleteObject", () => viewer.DeleteObjectAsync("open", "k", ct), ct).ConfigureAwait(false);
                     await S3AttemptAsync(s, s.ViewerA, "viewer DeleteObjects", () => viewer.DeleteObjectsAsync(new DeleteObjectsRequest { BucketName = "open", Objects = new List<KeyVersion> { new KeyVersion { Key = "k" } } }, ct), ct).ConfigureAwait(false);
@@ -823,6 +836,17 @@ namespace Test.Shared.Suites.Warden
             using (System.IO.StreamReader body = new System.IO.StreamReader(get.ResponseStream))
             {
                 WardenBreachScenario.NoLeak(await body.ReadToEndAsync(ct).ConfigureAwait(false), "S3 GetObject of a version in " + bucket);
+            }
+        }
+
+        private static async Task ChunkRefusedAsync(HttpClient http, WardenHarness h, string bucket, CredentialSecret owner, byte[] payload, Func<byte[], byte[]>? tamper, string? chunkSecret, CancellationToken ct)
+        {
+            using (HttpResponseMessage put = await WardenS3ChunkSignatureCases.PutSignedAsync(http, h.S3Url, bucket, "plans", null, payload, 65536 > payload.Length ? 1024 : 65536, true, tamper, owner.Credential.AccessKey, owner.SecretKey, null, ct, chunkSecret).ConfigureAwait(false))
+            {
+                string body = await put.Content.ReadAsStringAsync(ct).ConfigureAwait(false);
+                Check.Equal(403, (int)put.StatusCode, "BREACH: not refused: an altered signed streaming upload: " + body);
+                Check.True(body.Contains("<Code>SignatureDoesNotMatch</Code>", StringComparison.Ordinal), "SignatureDoesNotMatch: " + body);
+                WardenBreachScenario.NoLeak(body.Replace("/" + bucket + "/plans", "/", StringComparison.Ordinal), "an altered signed streaming upload");
             }
         }
 

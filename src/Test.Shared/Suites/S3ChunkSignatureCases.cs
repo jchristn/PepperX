@@ -584,7 +584,7 @@ namespace Test.Shared.Suites
             throw new InvalidOperationException("no CRLF after " + from);
         }
 
-        private static byte[] FlipDataByte(byte[] framed, int chunk)
+        internal static byte[] FlipDataByte(byte[] framed, int chunk)
         {
             (int _, int data, int length) = Chunks(framed)[chunk];
             byte[] copy = (byte[])framed.Clone();
@@ -592,7 +592,7 @@ namespace Test.Shared.Suites
             return copy;
         }
 
-        private static byte[] ForgeSignature(byte[] framed, int chunk)
+        internal static byte[] ForgeSignature(byte[] framed, int chunk)
         {
             (int header, int data, int _) = Chunks(framed)[chunk];
             string text = Encoding.Latin1.GetString(framed);
@@ -603,7 +603,7 @@ namespace Test.Shared.Suites
             return Latin1(text.Substring(0, header) + forged + text.Substring(data - 2));
         }
 
-        private static byte[] StripSignature(byte[] framed, int chunk)
+        internal static byte[] StripSignature(byte[] framed, int chunk)
         {
             (int header, int data, int _) = Chunks(framed)[chunk];
             string text = Encoding.Latin1.GetString(framed);
@@ -611,32 +611,32 @@ namespace Test.Shared.Suites
             return Latin1(text.Substring(0, header) + line.Substring(0, line.IndexOf(';')) + text.Substring(data - 2));
         }
 
-        private static byte[] ChangeTrailerSignature(byte[] framed)
+        internal static byte[] ChangeTrailerSignature(byte[] framed)
         {
             string text = Encoding.Latin1.GetString(framed);
             int at = text.IndexOf("x-amz-trailer-signature:", StringComparison.Ordinal) + "x-amz-trailer-signature:".Length;
             return Latin1(text.Substring(0, at) + (text[at] == '0' ? '1' : '0') + text.Substring(at + 1));
         }
 
-        private static byte[] RemoveTrailerSignature(byte[] framed)
+        internal static byte[] RemoveTrailerSignature(byte[] framed)
         {
             string text = Encoding.Latin1.GetString(framed);
             return Latin1(text.Substring(0, text.IndexOf("x-amz-trailer-signature:", StringComparison.Ordinal)) + "\r\n");
         }
 
-        private static byte[] AddUnsignedTrailer(byte[] framed, string line)
+        internal static byte[] AddUnsignedTrailer(byte[] framed, string line)
         {
             string text = Encoding.Latin1.GetString(framed);
             return Latin1(text.Substring(0, text.Length - 2) + line + "\r\n\r\n");
         }
 
-        private static byte[] Truncate(byte[] framed)
+        internal static byte[] Truncate(byte[] framed)
         {
             (int header, int _, int _) = Chunks(framed)[^1];
             return framed.AsSpan(0, header).ToArray();
         }
 
-        private static byte[] Latin1(string text)
+        internal static byte[] Latin1(string text)
         {
             return Encoding.Latin1.GetBytes(text);
         }
@@ -654,7 +654,7 @@ namespace Test.Shared.Suites
         /// <summary>
         /// An AWS SDK HTTP client factory that records the <c>x-amz-content-sha256</c> of every request.
         /// </summary>
-        private sealed class ModeRecorder : HttpClientFactory
+        internal sealed class ModeRecorder : HttpClientFactory
         {
             internal ConcurrentQueue<string> Modes { get; } = new ConcurrentQueue<string>();
 
