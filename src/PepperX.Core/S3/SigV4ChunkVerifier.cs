@@ -56,9 +56,15 @@ namespace PepperX.Core.S3
 
         #region Private-Members
 
+        private const int _HexSignatureLength = 64;
+
         private readonly byte[] _SigningKey;
         private readonly string _AmzDate;
         private readonly string _Scope;
+
+        // S31.3: "AWS4-HMAC-SHA256-PAYLOAD\n{date}\n{scope}\n", encoded once; each chunk's string to sign is this prefix,
+        // the previous signature, the empty hash, and the chunk's hash, assembled in a stack buffer.
+        private readonly byte[] _ChunkPrefix;
 
         #endregion
 
@@ -84,6 +90,7 @@ namespace PepperX.Core.S3
             _Scope = scope;
             PreviousSignature = seedSignature.Trim().ToLowerInvariant();
             SignsTrailer = signsTrailer;
+            _ChunkPrefix = Encoding.UTF8.GetBytes(ChunkAlgorithm + "\n" + amzDate + "\n" + scope + "\n");
         }
 
         /// <summary>
@@ -169,9 +176,10 @@ namespace PepperX.Core.S3
         public void VerifyChunk(string? presented, byte[] dataSha256)
         {
             ArgumentNullException.ThrowIfNull(dataSha256);
+            if (dataSha256.Length != 32) throw new ArgumentException("A SHA-256 is 32 bytes.", nameof(dataSha256));
             long index = ChunksVerified + 1;
             if (String.IsNullOrWhiteSpace(presented)) throw new AwsChunkedSignatureException("Chunk " + index + " of the aws-chunked body has no chunk-signature.");
-            string expected = ComputeChunkSignature(_SigningKey, _AmzDate, _Scope, PreviousSignature, dataSha256);
+            string expected = ChunkSignature(dataSha256);
             if (!SigV4.Matches(expected, presented))
             {
                 throw new AwsChunkedSignatureException("The request signature we calculated does not match the signature you provided for chunk " + index + ". Check your key and signing method.");
@@ -206,6 +214,41 @@ namespace PepperX.Core.S3
             }
 
             PreviousSignature = expected;
+        }
+
+        #endregion
+
+        #region Private-Methods
+
+        /// <summary>
+        /// <see cref="ComputeChunkSignature"/> for this request, without building the string to sign as a string.
+        /// </summary>
+        private string ChunkSignature(ReadOnlySpan<byte> dataSha256)
+        {
+            string previous = PreviousSignature;
+            int length = _ChunkPrefix.Length + previous.Length + 1 + EmptySha256.Length + 1 + _HexSignatureLength;
+            byte[]? rented = null;
+            Span<byte> toSign = length <= 512 ? stackalloc byte[length] : (rented = System.Buffers.ArrayPool<byte>.Shared.Rent(length)).AsSpan(0, length);
+            try
+            {
+                int at = 0;
+                _ChunkPrefix.CopyTo(toSign);
+                at += _ChunkPrefix.Length;
+                at += Encoding.UTF8.GetBytes(previous, toSign.Slice(at));
+                toSign[at++] = (byte)'\n';
+                at += Encoding.ASCII.GetBytes(EmptySha256, toSign.Slice(at));
+                toSign[at++] = (byte)'\n';
+                Convert.TryToHexStringLower(dataSha256, toSign.Slice(at), out int written);
+                at += written;
+
+                Span<byte> mac = stackalloc byte[32];
+                HMACSHA256.HashData(_SigningKey, toSign.Slice(0, at), mac);
+                return Convert.ToHexStringLower(mac);
+            }
+            finally
+            {
+                if (rented != null) System.Buffers.ArrayPool<byte>.Shared.Return(rented);
+            }
         }
 
         #endregion

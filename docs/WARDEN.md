@@ -693,7 +693,14 @@ logs, so a dropped log line cannot hide a denial. This version writes them for a
 tenant conflicts, every use of an administrator API key, administrator sign-ins, session issue, refresh, and logout,
 authorization denials and bypasses, every identity and RBAC change made through the management API, credential
 creation and rotation, settings changes, restarts, audit purges, container provisioning, deletion, adoption, and
-release, reconciliation findings, and tenant and user nukes. A failed sign-in's record names its target, the access key
+release, reconciliation findings, and tenant and user nukes. On the data plane, only denials and refusals
+(`AuthorizationDenied`), container lifecycle (`ContainerProvisioned` and `ContainerDeleted`, whether by a REST or MCP
+container create or delete or an S3 `CreateBucket` or `DeleteBucket`), and permanent version deletes
+(`ObjectVersionDeleted`) are audited. Successful object reads and writes are not audited on any protocol, by design,
+so audit volume does not grow with traffic: a REST, WebSocket, RESP, or MCP object write, and an S3 `PutObject`,
+`CopyObject`, `DeleteObject` or `DeleteObjects` that leaves a delete marker, `CompleteMultipartUpload`, or POST
+upload, each writes no audit record when it succeeds. Each such HTTP request is in request history (with its
+request type, tenant, principal, and status), and each is counted in the metrics. A failed sign-in's record names its target, the access key
 or email that was tried, in `statusDescription`, and never the password, secret, token, or API key; a failure on an
 existing access key lands in that credential's tenant. Email addresses are personal data, so audit retention and
 purges apply to them. An expired session token writes `SessionExpired` (in place of `AuthFailure`). A credential that authenticates writes `CredentialUsed`, at most once per credential every
@@ -910,23 +917,30 @@ cache took REST GETs from 541 a second with `auth.keyCacheSeconds` at 0 to 15,07
 29.2 ms to 1.04 ms. The same requests with a bearer token ran at 333 a second in both runs. The Docker stack has not
 been measured again with it.
 
-S3 through Warden after the S3 work (S27). `bench/s3.sh` runs a Warden in front of its own node, natively on one
-host (Apple M5 Max, macOS 26.6, nodes in Durable mode, Warden on SQLite with its defaults), for the build before the
-S3 work (`4f7d1814`) and after it (`497508e1`). Medians of three runs, one 1 GiB object at a time:
+S3 through Warden after the S3 work (S27, rerun after S31). `bench/s3.sh` runs a Warden in front of its own node,
+natively on one host (Apple M5 Max, macOS 26.6, nodes in Durable mode, Warden on SQLite with its defaults), for the
+build before the S3 work (`4f7d1814`) and after it. Round 1 measured `497508e1`, round 2 `60f90c66` (after S31, on a
+busier host). Medians of three runs, one 1 GiB object at a time:
 
 | Workload | Direct, before | Warden, before | Direct, after | Warden, after |
 |---|---:|---:|---:|---:|
-| `GetObject`, 1 GiB | 2,726 MiB/s | 2,197 MiB/s | 3,698 MiB/s | 3,479 MiB/s |
-| Node's peak memory during that `GetObject` | +2,043 MiB | +2,043 MiB | +3 MiB | +3 MiB |
-| `PutObject`, 1 GiB, no checksum sent | 492 MiB/s | 485 MiB/s | 378 MiB/s | 371 MiB/s |
-| `PutObject`, 1 GiB, `x-amz-checksum-sha256` | 493 MiB/s | 467 MiB/s | 423 MiB/s | 411 MiB/s |
-| `PutObject`, 1 KiB, `If-Match`, p50 | 9.6 ms | 12.0 ms | 14.2 ms | 16.0 ms |
+| `GetObject`, 1 GiB, round 1 | 2,726 MiB/s | 2,197 MiB/s | 3,698 MiB/s | 3,479 MiB/s |
+| `GetObject`, 1 GiB, round 2 | 2,408 MiB/s | 1,675 MiB/s | 3,315 MiB/s | 2,825 MiB/s |
+| Node's peak memory during that `GetObject` | +2,043 MiB | +2,043 MiB | +3 MiB | +3 MiB or less |
+| `PutObject`, 1 GiB, no checksum sent, round 1 | 492 MiB/s | 485 MiB/s | 378 MiB/s | 371 MiB/s |
+| `PutObject`, 1 GiB, no checksum sent, round 2 | 483 MiB/s | 418 MiB/s | 595 MiB/s | 630 MiB/s |
+| `PutObject`, 1 GiB, `x-amz-checksum-sha256`, round 1 | 493 MiB/s | 467 MiB/s | 423 MiB/s | 411 MiB/s |
+| `PutObject`, 1 GiB, `x-amz-checksum-sha256`, round 2 | 370 MiB/s | 429 MiB/s | 579 MiB/s | 558 MiB/s |
+| `PutObject`, 1 KiB, `If-Match`, p50, round 1 | 9.6 ms | 12.0 ms | 14.2 ms | 16.0 ms |
+| `PutObject`, 1 KiB, `If-Match`, p50, round 2 | 9.2 ms | 10.1 ms | 9.2 ms | 10.3 ms |
 
-Warden's own working set stayed within 2 MiB of its starting value during every 1 GiB transfer, and Warden costs
-3 to 6 percent of large-object throughput on both builds. A `before` node ignores `If-Match`, so its row is an
-unconditional overwrite. The slower `after` uploads are the node's default
-CRC64NVME checksum, not Warden; see [S3_API.md](S3_API.md#performance) and `bench/README.md`. Chunk signatures are
-not verified by Warden yet (S19.3), so the chunk-verification cost is measured on a node only.
+Warden's own working set stayed within 2 MiB of its starting value during every 1 GiB transfer. In round 1 Warden
+cost 3 to 6 percent of large-object throughput on both builds; round 2 ran while other jobs loaded the host, and its
+direct and Warden rows differ by up to 15 percent in either direction, which is that load rather than Warden. A
+`before` node ignores `If-Match`, so its row is an unconditional overwrite. Round 1's slower `after` uploads were the
+node's default CRC64NVME checksum and its hashes in series, not Warden; S31 removed both costs (see
+[S3_API.md](S3_API.md#performance) and `bench/README.md`). Chunk signatures are not verified by Warden yet (S19.3),
+so the chunk-verification cost is measured on a node only.
 
 Caveats. In some runs the `direct` arm drove PostgreSQL past its 100 connections (`53300: sorry, too many clients
 already`, surfacing as 500s from the node) and the connect-heavy arms ran the harness out of ephemeral ports; the

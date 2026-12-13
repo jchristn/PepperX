@@ -33,10 +33,14 @@ export const MOCK_OPERATIONS = {
     'POST /v1.0/containers/{container}/enumerate',
     'GET /v1.0/admin/stats',
   ],
-  // The operations S3_IMPROVEMENTS_PLAN.md added (S16, S20, S25.1) follow the older ones with the smallest weight.
+  // The operations S3_IMPROVEMENTS_PLAN.md added (S16, S20, S25.1) follow the older ones with the smallest weight:
+  // part reads (`ObjectReadPart`, `ObjectExistsPart`), and the names a request refused before its operation runs is
+  // recorded under (`CreateMultipartUpload`, `ObjectWriteTagging`, `UploadPart`, `PostObject`, not S3Server's
+  // `ObjectCreateMultipartUpload`, `ObjectWriteTags`, `ObjectUploadPart`, `ObjectPost`).
   S3: [
     'ObjectRead', 'ObjectWrite', 'UploadPart', 'CompleteMultipartUpload', 'ListObjectsV2', 'ListObjectVersions', 'GetBucketVersioning',
     'PostObject', 'GetObjectAcl', 'GetBucketAcl', 'PutObjectAcl', 'GetBucketOwnershipControls',
+    'ObjectReadPart', 'ObjectExistsPart', 'CreateMultipartUpload', 'ObjectWriteTagging',
   ],
   Resp: ['GET', 'SET', 'HGET', 'HSET', 'LPUSH', 'XADD', 'ZADD', 'EXPIRE', 'CONFIG|GET'],
   Websocket: ['ReadObject', 'WriteObject', 'Subscribe'],

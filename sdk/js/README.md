@@ -155,9 +155,10 @@ console.log(meta!.partCount, meta!.etag);   // set for an S3 multipart object: 2
   `Content-Disposition`, and so on). A header value must be US-ASCII, so when any user metadata value or content header
   holds anything else (`café`), the SDK sends the write as JSON `POST /object` instead, with the payload in base64; the
   payload (a stream too) is then buffered in memory, and the value survives exactly.
-- **Non-ASCII on REST reads.** The node sends header values as US-ASCII, so a REST `readObject` returns a non-ASCII
-  user metadata value with `?` in place of each such character. `readObjectMetadata` and the WebSocket client return
-  it exactly.
+- **Non-ASCII on REST reads.** The node sends a user metadata value that is not printable US-ASCII RFC 2047 encoded
+  (`=?UTF-8?B?...?=`), and the client decodes it, so a REST `readObject` returns it exactly, as
+  `readObjectMetadata` and the WebSocket client do. A content header that is not US-ASCII arrives encoded the same
+  way and is returned as sent.
 - **Per write, per version.** Every write sets them from that write alone, so an overwrite without them leaves none;
   metadata and expiry updates keep them. Each version keeps its own: a read or metadata read with `versionId` returns
   that version's, and `restoreVersion` carries them to the new current version.

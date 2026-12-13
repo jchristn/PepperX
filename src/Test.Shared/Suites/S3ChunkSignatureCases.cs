@@ -227,7 +227,10 @@ namespace Test.Shared.Suites
                     Exception? caught = await CatchAsync(() => ReadAllAsync(decoder, 65536, ct)).ConfigureAwait(false);
                     Check.True(caught is AwsChunkedSignatureException, "drain " + limit + ": refused");
                     int failedAt = Chunks(forgedMiddle)[2].Header;
-                    Check.Equal(Math.Min(forgedMiddle.Length, failedAt + limit), source.Position, "drain " + limit + ": the rest of the body read, up to the limit");
+                    // S31.3: the decoder reads up to ReadAheadBytes of the source ahead of where it refuses the body.
+                    long least = Math.Min(forgedMiddle.Length, failedAt + limit);
+                    long most = Math.Min(forgedMiddle.Length, failedAt + limit + AwsChunkedStream.ReadAheadBytes);
+                    Check.True(source.Position >= least && source.Position <= most, "drain " + limit + ": the rest of the body read, up to the limit (and the read-ahead): " + source.Position + " in " + least + " to " + most);
                 }
             }
 

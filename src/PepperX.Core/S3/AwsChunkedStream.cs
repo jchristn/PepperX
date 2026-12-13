@@ -1,6 +1,7 @@
 namespace PepperX.Core.S3
 {
     using System;
+    using System.Buffers;
     using System.Collections.Generic;
     using System.Globalization;
     using System.IO;
@@ -30,6 +31,12 @@ namespace PepperX.Core.S3
     /// <see cref="AwsChunkedFormatException"/>, so a truncated upload is never mistaken for a complete one. A body that
     /// ends right after the terminal chunk, or after its last trailer field, without the final empty line, is accepted.
     /// Does not dispose the source. Forward-only and not thread-safe.
+    /// <para>
+    /// S31.3: chunk headers, their CRLFs, and the trailer are parsed from a small read-ahead buffer
+    /// (<see cref="ReadAheadBytes"/>), filled by one source read, where the decoder read them one byte at a time before
+    /// (about 95 source reads per signed chunk); chunk data is read straight into the caller's buffer, and one read
+    /// returns the data of as many chunks as are already buffered, each chunk's signature verified before it returns.
+    /// </para>
     /// </summary>
     public sealed class AwsChunkedStream : Stream
     {
@@ -51,6 +58,13 @@ namespace PepperX.Core.S3
         /// <see cref="Trailers"/> and exposed as <see cref="TrailerSignature"/>.
         /// </summary>
         public const string TrailerSignatureName = "x-amz-trailer-signature";
+
+        /// <summary>
+        /// Most bytes one read of the source fetches ahead to parse a chunk header, its CRLFs, or the trailer (S31.3). The
+        /// decoder may read up to this many bytes of the source beyond the point where it stops or refuses the body; chunk
+        /// data is otherwise read straight into the caller's buffer.
+        /// </summary>
+        public const int ReadAheadBytes = 512;
 
         /// <summary>Always true.</summary>
         public override bool CanRead => true;
@@ -126,8 +140,15 @@ namespace PepperX.Core.S3
 
         private const int _MaxHexDigits = 16;
 
+        private static readonly byte[] _EmptyHash = SHA256.HashData(ReadOnlySpan<byte>.Empty);
+
         private readonly Stream _Source;
-        private readonly byte[] _One = new byte[1];
+        private readonly StringBuilder _Line = new StringBuilder();
+        private readonly byte[] _Digest = new byte[32];
+        private byte[]? _ReadAhead = ArrayPool<byte>.Shared.Rent(ReadAheadBytes);
+        private int _ReadAheadStart;
+        private int _ReadAheadEnd;
+        private bool _TerminalPending;
         private readonly Dictionary<string, string> _Trailers = new Dictionary<string, string>(StringComparer.Ordinal);
         private readonly List<string> _TrailerLines = new List<string>();
         private IncrementalHash? _ChunkHash;
@@ -248,43 +269,77 @@ namespace PepperX.Core.S3
         public override async ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken cancellationToken = default)
         {
             _Fault?.Throw();
+            ObjectDisposedException.ThrowIf(_ReadAhead == null, this);
             if (_Finished || buffer.Length == 0) return 0;
 
             try
             {
-                if (_ChunkRemaining == 0)
+                int total = 0;
+                while (total < buffer.Length)
                 {
-                    long size = await ReadChunkSizeAsync(cancellationToken).ConfigureAwait(false);
-                    if (size == 0)
+                    if (_ChunkRemaining == 0)
                     {
-                        SignatureVerifier?.VerifyChunk(_ChunkSignature, SHA256.HashData(ReadOnlySpan<byte>.Empty));
-                        await CompleteAsync(cancellationToken).ConfigureAwait(false);
-                        return 0;
+                        // Data already produced is returned rather than held while the next header arrives.
+                        if (total > 0 && !BufferedLineAvailable()) break;
+                        long size = _TerminalPending ? 0 : await ReadChunkSizeAsync(cancellationToken).ConfigureAwait(false);
+                        if (size == 0)
+                        {
+                            // The terminal chunk is verified and the trailer read by a read that returns no data, so a
+                            // failure there is never mixed with returned bytes.
+                            if (total > 0)
+                            {
+                                _TerminalPending = true;
+                                break;
+                            }
+
+                            _TerminalPending = false;
+                            SignatureVerifier?.VerifyChunk(_ChunkSignature, _EmptyHash);
+                            await CompleteAsync(cancellationToken).ConfigureAwait(false);
+                            return 0;
+                        }
+
+                        _ChunkRemaining = size;
+                        if (SignatureVerifier != null) _ChunkHash ??= IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
                     }
 
-                    _ChunkRemaining = size;
-                    if (SignatureVerifier != null) _ChunkHash ??= IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
+                    Memory<byte> target = buffer.Slice(total, (int)Math.Min(buffer.Length - total, _ChunkRemaining));
+                    int read;
+                    if (_ReadAheadEnd > _ReadAheadStart)
+                    {
+                        read = Math.Min(target.Length, _ReadAheadEnd - _ReadAheadStart);
+                        _ReadAhead.AsSpan(_ReadAheadStart, read).CopyTo(target.Span);
+                        _ReadAheadStart += read;
+                    }
+                    else
+                    {
+                        // Only the bytes that came with a header are in hand: read on into the chunk rather than return
+                        // them alone.
+                        if (total > ReadAheadBytes) break;
+                        read = await _Source.ReadAsync(target, cancellationToken).ConfigureAwait(false);
+                        if (read == 0) throw new AwsChunkedTruncatedException("The aws-chunked body ended inside a chunk, " + _ChunkRemaining + " bytes short.");
+                    }
+
+                    _ChunkRemaining -= read;
+                    DecodedLength += read;
+                    _ChunkHash?.AppendData(target.Span.Slice(0, read));
+                    total += read;
+                    if (ExpectedDecodedLength != null && DecodedLength > ExpectedDecodedLength.Value)
+                    {
+                        throw new AwsChunkedLengthMismatchException("The aws-chunked body decodes to more than the " + ExpectedDecodedLength.Value + " bytes x-amz-decoded-content-length declares.");
+                    }
+
+                    if (_ChunkRemaining == 0)
+                    {
+                        await ConsumeCrlfAsync(cancellationToken).ConfigureAwait(false);
+                        if (SignatureVerifier != null && _ChunkHash != null)
+                        {
+                            _ChunkHash.GetHashAndReset(_Digest);
+                            SignatureVerifier.VerifyChunk(_ChunkSignature, _Digest);
+                        }
+                    }
                 }
 
-                int toRead = (int)Math.Min(buffer.Length, _ChunkRemaining);
-                int read = await _Source.ReadAsync(buffer.Slice(0, toRead), cancellationToken).ConfigureAwait(false);
-                if (read == 0) throw new AwsChunkedTruncatedException("The aws-chunked body ended inside a chunk, " + _ChunkRemaining + " bytes short.");
-
-                _ChunkRemaining -= read;
-                DecodedLength += read;
-                _ChunkHash?.AppendData(buffer.Span.Slice(0, read));
-                if (ExpectedDecodedLength != null && DecodedLength > ExpectedDecodedLength.Value)
-                {
-                    throw new AwsChunkedLengthMismatchException("The aws-chunked body decodes to more than the " + ExpectedDecodedLength.Value + " bytes x-amz-decoded-content-length declares.");
-                }
-
-                if (_ChunkRemaining == 0)
-                {
-                    await ConsumeCrlfAsync(cancellationToken).ConfigureAwait(false);
-                    if (SignatureVerifier != null && _ChunkHash != null) SignatureVerifier.VerifyChunk(_ChunkSignature, _ChunkHash.GetHashAndReset());
-                }
-
-                return read;
+                return total;
             }
             catch (AwsChunkedFormatException ex)
             {
@@ -329,6 +384,9 @@ namespace PepperX.Core.S3
             {
                 _ChunkHash?.Dispose();
                 _ChunkHash = null;
+                byte[]? readAhead = _ReadAhead;
+                _ReadAhead = null;
+                if (readAhead != null) ArrayPool<byte>.Shared.Return(readAhead);
             }
 
             base.Dispose(disposing);
@@ -341,7 +399,8 @@ namespace PepperX.Core.S3
         private async Task DrainAsync(long limit, CancellationToken token)
         {
             byte[] buffer = new byte[65536];
-            long drained = 0;
+            long drained = _ReadAheadEnd - _ReadAheadStart;
+            _ReadAheadStart = _ReadAheadEnd;
             try
             {
                 while (drained < limit)
@@ -419,19 +478,20 @@ namespace PepperX.Core.S3
 
         private async Task<string?> ReadLineOrEndAsync(CancellationToken token)
         {
-            int read = await _Source.ReadAsync(_One.AsMemory(0, 1), token).ConfigureAwait(false);
-            if (read == 0) return null;
-            // Trailer lines may end in a bare LF as well as CRLF: MinIO's mc (minio-go) ends them with LF. Chunk headers and
-            // the CRLF after each chunk's data stay strict.
-            if (_One[0] == (byte)'\n') return String.Empty;
-            StringBuilder sb = new StringBuilder();
-            sb.Append((char)_One[0]);
-            return await ReadLineAsync(sb, token, true).ConfigureAwait(false);
+            if (_ReadAheadEnd == _ReadAheadStart && !await FillReadAheadAsync(token).ConfigureAwait(false)) return null;
+            byte first = _ReadAhead![_ReadAheadStart++];
+            // Trailer lines may end in a bare LF as well as CRLF: MinIO's mc (minio-go) ends them with LF, and Amazon S3
+            // accepts that (probe LF-1). Chunk headers and the CRLF after each chunk's data stay strict.
+            if (first == (byte)'\n') return String.Empty;
+            _Line.Clear();
+            _Line.Append((char)first);
+            return await ReadLineAsync(_Line, token, true).ConfigureAwait(false);
         }
 
         private async Task<long> ReadChunkSizeAsync(CancellationToken token)
         {
-            string line = await ReadLineAsync(new StringBuilder(), token).ConfigureAwait(false);
+            _Line.Clear();
+            string line = await ReadLineAsync(_Line, token).ConfigureAwait(false);
             int semicolon = line.IndexOf(';');
             string hex = (semicolon >= 0 ? line.Substring(0, semicolon) : line).Trim();
             _ChunkSignature = semicolon >= 0 ? ChunkSignatureOf(line.Substring(semicolon + 1)) : null;
@@ -484,11 +544,36 @@ namespace PepperX.Core.S3
             }
         }
 
-        private async Task<byte> ReadByteStrictAsync(CancellationToken token)
+        private ValueTask<byte> ReadByteStrictAsync(CancellationToken token)
         {
-            int read = await _Source.ReadAsync(_One.AsMemory(0, 1), token).ConfigureAwait(false);
-            if (read == 0) throw new AwsChunkedTruncatedException("The aws-chunked body ended before its terminal chunk.");
-            return _One[0];
+            if (_ReadAheadEnd > _ReadAheadStart) return new ValueTask<byte>(_ReadAhead![_ReadAheadStart++]);
+            return ReadByteSlowAsync(token);
+        }
+
+        private async ValueTask<byte> ReadByteSlowAsync(CancellationToken token)
+        {
+            if (!await FillReadAheadAsync(token).ConfigureAwait(false)) throw new AwsChunkedTruncatedException("The aws-chunked body ended before its terminal chunk.");
+            return _ReadAhead![_ReadAheadStart++];
+        }
+
+        /// <summary>
+        /// Read more of the source into the empty read-ahead buffer; false at the end of the source.
+        /// </summary>
+        private async ValueTask<bool> FillReadAheadAsync(CancellationToken token)
+        {
+            byte[] readAhead = _ReadAhead ?? throw new ObjectDisposedException(nameof(AwsChunkedStream));
+            int read = await _Source.ReadAsync(readAhead.AsMemory(0, ReadAheadBytes), token).ConfigureAwait(false);
+            _ReadAheadStart = 0;
+            _ReadAheadEnd = read;
+            return read > 0;
+        }
+
+        /// <summary>
+        /// Whether the read-ahead buffer holds a whole line (through its LF), so it can be parsed without a source read.
+        /// </summary>
+        private bool BufferedLineAvailable()
+        {
+            return _ReadAheadEnd > _ReadAheadStart && _ReadAhead.AsSpan(_ReadAheadStart, _ReadAheadEnd - _ReadAheadStart).IndexOf((byte)'\n') >= 0;
         }
 
         #endregion

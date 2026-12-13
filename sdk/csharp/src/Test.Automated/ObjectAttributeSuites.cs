@@ -106,7 +106,23 @@ namespace PepperX.Sdk.Test.Automated
                     }
                 }),
 
-                Unit("ReadNotModified", "read-not-modified.json: a 304 is a NotModified result, and the conditional headers are sent", async () =>
+                Unit("ReadRfc2047", "read-rfc2047.json: RFC 2047 encoded user metadata values of a REST read are decoded (B, Q, adjacent words); a malformed one is kept as sent", async () =>
+                {
+                    FixtureExchangeHandler handler = FixtureExchangeHandler.FromFixture("objects", "read-rfc2047.json");
+                    using (HttpClient http = new HttpClient(handler))
+                    using (PepperXRestClient client = new PepperXRestClient("http://test", http))
+                    {
+                        ObjectReadResult read = (await client.ReadObjectAsync("fixtures", "accent").ConfigureAwait(false))!;
+                        SdkSuites.AssertEqual(5, read.UserMetadata.Count, "five user metadata entries");
+                        SdkSuites.AssertEqual("café ☕ 東京", read.UserMetadata["title"], "B encoded");
+                        SdkSuites.AssertEqual("café au lait", read.UserMetadata["q"], "Q encoded");
+                        SdkSuites.AssertEqual("café ☕", read.UserMetadata["split"], "adjacent encoded words joined");
+                        SdkSuites.AssertEqual("=?UTF-8?B?not base64!?=", read.UserMetadata["bad"], "malformed kept as sent");
+                        SdkSuites.AssertEqual("ascii ok", read.UserMetadata["plain"], "ASCII unchanged");
+                    }
+                }),
+
+                Unit("ReadNotModified","read-not-modified.json: a 304 is a NotModified result, and the conditional headers are sent", async () =>
                 {
                     FixtureExchangeHandler handler = FixtureExchangeHandler.FromFixture("objects", "read-not-modified.json");
                     using (HttpClient http = new HttpClient(handler))
@@ -467,7 +483,7 @@ namespace PepperX.Sdk.Test.Automated
                     }, ct);
                 }),
 
-                SdkSuites.Case(L, "NonAscii", "A non-ASCII value is written through the JSON form; the metadata route returns it exactly and REST GET lossily", async ct =>
+                SdkSuites.Case(L, "NonAscii", "A non-ASCII value is written through the JSON form; the metadata route, REST GET (RFC 2047 decoded), and WebSockets return it exactly", async ct =>
                 {
                     await WithContainerAsync(async (client, container) =>
                     {
@@ -486,7 +502,7 @@ namespace PepperX.Sdk.Test.Automated
                         ObjectReadResult read = (await client.ReadObjectAsync(container, "json1", ct))!;
                         SdkSuites.AssertEqual("{}", Encoding.UTF8.GetString(read.Data), "data");
                         SdkSuites.AssertEqual("ascii", read.UserMetadata["plain"], "ascii entry over REST");
-                        SdkSuites.Assert(read.UserMetadata["note"] != "café", "REST GET does not carry the non-ASCII value exactly (got '" + read.UserMetadata["note"] + "')");
+                        SdkSuites.AssertEqual("café", read.UserMetadata["note"], "REST GET carries the non-ASCII value RFC 2047 encoded and the client decodes it");
 
                         await using (PepperXWebsocketClient ws = SdkSuites.Websocket())
                         {

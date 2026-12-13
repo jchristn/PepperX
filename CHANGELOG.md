@@ -261,7 +261,9 @@ All notable changes to PepperX are documented here. The format follows
   `bench/results/s3-497508e1-*.json` and summarized in `bench/README.md`, `docs/S3_API.md` (Performance), and
   `docs/WARDEN.md` (Performance): a 1 GiB `GetObject` now holds +3 MiB instead of +2,043 MiB and runs 36 percent
   faster, while the default CRC64NVME checksum costs 23 percent of single-stream upload throughput from clients that
-  send no checksum.
+  send no checksum. A second round after the S31 performance work (`bench/results/s3-60f90c66-*.json`) found
+  no measurable cost left for the default checksum or chunk-signature verification, and uploads faster than before
+  the S3 work.
 - Tests: the S3 client conformance matrix, `tests/S3ConformanceMatrix.sh` (`.bat`). One command starts a Memory node,
   a Durable node, and a Warden in front of a node from the build, replays the recorded Amazon S3 reference probes
   against each node as a gate (offline; no AWS access), builds a 3 GiB object and 1,005 buckets, and runs the AWS CLI,
@@ -278,6 +280,15 @@ All notable changes to PepperX are documented here. The format follows
 - Warden: `SwitchboardApplicationProxy` 7.3.0 (from 7.2.2), for its streaming request body filter (SB-12). No other
   behavior changes. Through Warden, a signed streaming upload whose chunk or trailer signatures do not verify is now
   refused with `403 SignatureDoesNotMatch`; before, only the seed signature was checked and it was stored.
+- Node dashboard: the development analytics mock data (used by the dashboard's tests and its dev-only mock mode) now
+  includes the S3 operations `ObjectReadPart` and `ObjectExistsPart` and the operation names refused requests are
+  recorded under (`CreateMultipartUpload`, `ObjectWriteTagging`). The production dashboard is unchanged.
+- Warden documentation: `docs/WARDEN.md` (Accounting) and `docs/WARDEN_REST_API.md` (Audit) now state that successful
+  object reads and writes are not audited on any protocol, by design, so audit volume does not grow with traffic: an
+  S3 `PutObject`, `CopyObject`, `DeleteObject` or `DeleteObjects`, `CompleteMultipartUpload`, or POST upload that
+  succeeds writes no audit record, exactly like a successful REST, WebSocket, RESP, or MCP write. Such requests are in
+  request history and the metrics. Denials (`AuthorizationDenied`), container lifecycle, and permanent version deletes
+  (`ObjectVersionDeleted`) are audited. No behavior changed.
 - Warden: an S3 CORS preflight is now decided by the same rules as a node's `S3.CorsOrigins`. An allowed preflight is
   answered `200`, as Amazon S3 answers, instead of `204`. A preflight that names a header S3 does not take (anything
   other than `Authorization`, `Range`, `Cache-Control`, `Expires`, `Accept`, `Accept-Language`, `X-Requested-With`,
@@ -394,6 +405,23 @@ All notable changes to PepperX are documented here. The format follows
   (probe POST-4), an unknown policy condition operator in a signed form (POST-10; an anonymous node, where S3Server
   decodes the policy before any PepperX code runs, sends S3Server's "Invalid Simple-Condition"), and the
   `content-length-range` messages (POST-9). No configuration changes.
+- S3 performance: the CRC64NVME and CRC32C checksums now use System.IO.Hashing 11's CRC parameter sets, which
+  fold the data with carry-less multiplication (PMULL on ARM64, PCLMULQDQ on x64). On the S27 benchmark host
+  CRC64NVME runs at about 30 GB/s instead of 2 GB/s, and CRC32C about three times faster than before. Every value is
+  the same as before (checked against the old implementation and the AWS SDK).
+- S3 and REST performance: a Durable node computes an upload's MD5 on a second thread while it computes the SHA-256,
+  writes the bytes, and reads the next ones, instead of one after the other on the same thread. MD5 was the slowest
+  step of every upload (and of every multipart part and completion). The stored digests are unchanged.
+- S3 performance: the `aws-chunked` decoder (signed and unsigned streaming uploads, on the node and in Warden) reads
+  each chunk header from a small read-ahead buffer instead of one byte per read of the request body, reads chunk data
+  straight into the caller's buffer, and builds each chunk's string to sign without intermediate strings. It may now
+  read up to 512 bytes of a body beyond the point where it refuses it.
+- S3 performance: a conditional write (`If-Match`, `If-None-Match: *`) on a Durable node makes fewer PostgreSQL
+  round trips. The condition reads the current row without its labels, tags, metadata, and parts (four round trips
+  fewer when the key exists), the write reuses the container the condition read, and the key lock, the check under
+  the lock, and the container's versioning state go to the database in one batch (one round trip fewer for every
+  overwrite, conditional or not). The guarantees are unchanged: the condition is still checked under the key lock in
+  the commit's transaction.
 
 ### Upgrade notes
 
@@ -403,6 +431,12 @@ All notable changes to PepperX are documented here. The format follows
 
 ### Fixed
 
+- REST: a `GET` or `HEAD` of an object sent a user metadata value or content header that is not US-ASCII with `?` in
+  place of each such character. It is now sent RFC 2047 encoded (`=?UTF-8?B?...?=`), as the S3 API and Amazon S3 send
+  it; printable ASCII values are unchanged. A raw `PUT` now accepts an RFC 2047 encoded `x-pepperx-user-<name>` value
+  (as the AWS SDKs encode one) and stores it decoded, so the metadata route, WebSockets, MCP, and S3 return the text;
+  a value that is not wholly well-formed encoded words is stored as sent. The C#, JavaScript, and Python SDKs decode
+  such values on REST reads, so their read results carry non-ASCII user metadata exactly. See `docs/REST_API.md`.
 - Warden: a settings update refused for a field inside a nested section named only the top section and the property
   (`DataPlane.BaseDomains`); it now names the full path (`DataPlane.S3Protocol.BaseDomains`).
 - Warden: `GET .../audit` ignored a `protocol` query parameter (the `AuditQuery` body already took it); it now filters.

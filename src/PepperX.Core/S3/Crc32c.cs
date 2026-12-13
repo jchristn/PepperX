@@ -3,12 +3,13 @@ namespace PepperX.Core.S3
     using System;
     using System.Buffers.Binary;
     using System.IO.Hashing;
-    using System.Numerics;
 
     /// <summary>
     /// CRC-32C (Castagnoli): reflected polynomial <c>0x82F63B78</c>, initial value and final XOR <c>0xFFFFFFFF</c>.
-    /// The check value of the ASCII string <c>123456789</c> is <c>0xE3069283</c>. Uses the processor's CRC32C
-    /// instruction where available (<see cref="BitOperations.Crc32C(uint, ulong)"/>). Like
+    /// The check value of the ASCII string <c>123456789</c> is <c>0xE3069283</c>. Computed by <see cref="Crc32"/> with
+    /// <see cref="Crc32ParameterSet.Crc32C"/> (System.IO.Hashing 11), which folds 128-bit lanes with carry-less
+    /// multiplication (PMULL on ARM64, PCLMULQDQ on x64): about three times the rate of the CRC32C instruction one
+    /// word at a time, which this class used before (S31.1). Like
     /// <see cref="System.IO.Hashing.Crc32"/>, <see cref="NonCryptographicHashAlgorithm.GetCurrentHash()"/> writes the value
     /// little-endian; S3 renders it big-endian (<see cref="S3ChecksumHasher"/>). Not thread-safe.
     /// </summary>
@@ -16,9 +17,7 @@ namespace PepperX.Core.S3
     {
         #region Private-Members
 
-        private const uint _Initial = 0xFFFFFFFFu;
-
-        private uint _Crc = _Initial;
+        private readonly Crc32 _Crc = new Crc32(Crc32ParameterSet.Crc32C);
 
         #endregion
 
@@ -43,7 +42,7 @@ namespace PepperX.Core.S3
         /// <returns>The CRC value.</returns>
         public static uint HashToUInt32(ReadOnlySpan<byte> source)
         {
-            return Update(_Initial, source) ^ _Initial;
+            return Crc32.HashToUInt32(Crc32ParameterSet.Crc32C, source);
         }
 
         /// <summary>
@@ -52,7 +51,7 @@ namespace PepperX.Core.S3
         /// <param name="source">Bytes to add.</param>
         public override void Append(ReadOnlySpan<byte> source)
         {
-            _Crc = Update(_Crc, source);
+            _Crc.Append(source);
         }
 
         /// <summary>
@@ -60,7 +59,7 @@ namespace PepperX.Core.S3
         /// </summary>
         public override void Reset()
         {
-            _Crc = _Initial;
+            _Crc.Reset();
         }
 
         /// <summary>
@@ -69,7 +68,7 @@ namespace PepperX.Core.S3
         /// <returns>The CRC value.</returns>
         public uint GetCurrentHashAsUInt32()
         {
-            return _Crc ^ _Initial;
+            return _Crc.GetCurrentHashAsUInt32();
         }
 
         #endregion
@@ -83,26 +82,6 @@ namespace PepperX.Core.S3
         protected override void GetCurrentHashCore(Span<byte> destination)
         {
             BinaryPrimitives.WriteUInt32LittleEndian(destination, GetCurrentHashAsUInt32());
-        }
-
-        #endregion
-
-        #region Private-Methods
-
-        private static uint Update(uint crc, ReadOnlySpan<byte> source)
-        {
-            while (source.Length >= 8)
-            {
-                crc = BitOperations.Crc32C(crc, BinaryPrimitives.ReadUInt64LittleEndian(source));
-                source = source.Slice(8);
-            }
-
-            for (int i = 0; i < source.Length; i++)
-            {
-                crc = BitOperations.Crc32C(crc, source[i]);
-            }
-
-            return crc;
         }
 
         #endregion

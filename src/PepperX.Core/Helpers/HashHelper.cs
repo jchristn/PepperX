@@ -1,6 +1,7 @@
 namespace PepperX.Core.Helpers
 {
     using System;
+    using System.Buffers;
     using System.IO;
     using System.Security.Cryptography;
     using System.Threading;
@@ -8,21 +9,30 @@ namespace PepperX.Core.Helpers
 
     /// <summary>
     /// Streaming hash utilities (SHA-256 and MD5). All members are thread-safe; each call uses its own
-    /// hash instances.
+    /// hash instances and buffers.
     /// </summary>
     public static class HashHelper
     {
         #region Private-Members
 
-        private static readonly int _CopyBufferBytes = 81920;
+        // S31.2: the copy runs on two alternating buffers. MD5, the slowest of the work per byte (about 830 MiB/s on
+        // the S27 host, against 3,100 MiB/s for SHA-256), runs on a pool thread over one buffer while this thread hashes
+        // SHA-256 over it, writes it, and reads the next one into the other buffer. A buffer is only refilled after its
+        // MD5 finished, and each MD5 step starts after the previous one, so both digests see the bytes in order and
+        // equal a sequential pass. Reads shorter than _ParallelBytes (a small object, the tail of a large one) are
+        // hashed inline: handing them to the pool costs more than it saves.
+        private const int _PipelineBufferBytes = 512 * 1024;
+        private const int _ParallelBytes = 64 * 1024;
 
         #endregion
 
         #region Public-Methods
 
         /// <summary>
-        /// Copy <paramref name="source"/> to <paramref name="destination"/> while computing the SHA-256 of the bytes copied.
-        /// The streams are not disposed by this method.
+        /// Copy <paramref name="source"/> to <paramref name="destination"/> while computing the SHA-256 and MD5 of the
+        /// bytes copied. MD5 runs on a pool thread alongside the SHA-256, the write, and the next read, over the same
+        /// bytes in the same order, so the digests equal those of a sequential pass. The streams are not disposed by this
+        /// method.
         /// </summary>
         /// <param name="source">Source stream to read to end.</param>
         /// <param name="destination">Destination stream to write the copied bytes to.</param>
@@ -34,25 +44,62 @@ namespace PepperX.Core.Helpers
             if (source == null) throw new ArgumentNullException(nameof(source));
             if (destination == null) throw new ArgumentNullException(nameof(destination));
 
-            using (SHA256 sha = SHA256.Create())
-            using (MD5 md5 = MD5.Create())
+            byte[] first = ArrayPool<byte>.Shared.Rent(_PipelineBufferBytes);
+            byte[] second = ArrayPool<byte>.Shared.Rent(_PipelineBufferBytes);
+            Task md5Pending = Task.CompletedTask;
+            using (IncrementalHash sha = IncrementalHash.CreateHash(HashAlgorithmName.SHA256))
+            using (IncrementalHash md5 = IncrementalHash.CreateHash(HashAlgorithmName.MD5))
             {
-                byte[] buffer = new byte[_CopyBufferBytes];
-                long total = 0;
-
-                int read;
-                while ((read = await source.ReadAsync(buffer.AsMemory(0, buffer.Length), token).ConfigureAwait(false)) > 0)
+                try
                 {
-                    token.ThrowIfCancellationRequested();
-                    await destination.WriteAsync(buffer.AsMemory(0, read), token).ConfigureAwait(false);
-                    sha.TransformBlock(buffer, 0, read, null, 0);
-                    md5.TransformBlock(buffer, 0, read, null, 0);
-                    total += read;
-                }
+                    byte[] current = first;
+                    long total = 0;
+                    while (true)
+                    {
+                        int filled = await FillAsync(source, current, _PipelineBufferBytes, token).ConfigureAwait(false);
+                        if (filled == 0) break;
+                        token.ThrowIfCancellationRequested();
 
-                sha.TransformFinalBlock(Array.Empty<byte>(), 0, 0);
-                md5.TransformFinalBlock(Array.Empty<byte>(), 0, 0);
-                return new HashResult(ToHex(sha.Hash!), ToHex(md5.Hash!), total);
+                        // The previous buffer's MD5 must finish before this one's starts (order) and before that buffer is
+                        // refilled on the next turn.
+                        await md5Pending.ConfigureAwait(false);
+                        if (filled < _ParallelBytes)
+                        {
+                            md5.AppendData(current, 0, filled);
+                            md5Pending = Task.CompletedTask;
+                        }
+                        else
+                        {
+                            byte[] block = current;
+                            int count = filled;
+                            md5Pending = Task.Run(() => md5.AppendData(block, 0, count));
+                        }
+
+                        sha.AppendData(current, 0, filled);
+                        await destination.WriteAsync(current.AsMemory(0, filled), token).ConfigureAwait(false);
+                        total += filled;
+                        if (filled < _PipelineBufferBytes) break;
+                        current = ReferenceEquals(current, first) ? second : first;
+                    }
+
+                    await md5Pending.ConfigureAwait(false);
+                    return new HashResult(ToHex(sha.GetHashAndReset()), ToHex(md5.GetHashAndReset()), total);
+                }
+                finally
+                {
+                    // Never return a buffer, or dispose the MD5, while a pool thread still reads it.
+                    try
+                    {
+                        await md5Pending.ConfigureAwait(false);
+                    }
+                    catch (Exception)
+                    {
+                        // Already surfaced, or superseded by the exception leaving the try block.
+                    }
+
+                    ArrayPool<byte>.Shared.Return(first);
+                    ArrayPool<byte>.Shared.Return(second);
+                }
             }
         }
 
@@ -71,6 +118,22 @@ namespace PepperX.Core.Helpers
         #endregion
 
         #region Private-Methods
+
+        /// <summary>
+        /// Read until <paramref name="count"/> bytes are in <paramref name="buffer"/> or the source ends.
+        /// </summary>
+        private static async Task<int> FillAsync(Stream source, byte[] buffer, int count, CancellationToken token)
+        {
+            int filled = 0;
+            while (filled < count)
+            {
+                int read = await source.ReadAsync(buffer.AsMemory(filled, count - filled), token).ConfigureAwait(false);
+                if (read == 0) break;
+                filled += read;
+            }
+
+            return filled;
+        }
 
         private static string ToHex(byte[] hash)
         {

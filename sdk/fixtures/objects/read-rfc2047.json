@@ -1,0 +1,17 @@
+{
+  "StatusCode": 200,
+  "Headers": {
+    "content-type": "text/plain",
+    "content-length": "1",
+    "etag": "\"9dd4e461268c8034f5c8564e155c67a6\"",
+    "last-modified": "Sun, 13 Dec 2026 02:26:01 GMT",
+    "x-pepperx-value-type": "String",
+    "x-pepperx-version-id": "null",
+    "x-pepperx-user-title": "=?UTF-8?B?Y2Fmw6kg4piVIOadseS6rA==?=",
+    "x-pepperx-user-q": "=?utf-8?Q?caf=C3=A9_au_lait?=",
+    "x-pepperx-user-split": "=?UTF-8?B?Y2Fmw6k=?= =?UTF-8?Q?_=E2=98=95?=",
+    "x-pepperx-user-bad": "=?UTF-8?B?not base64!?=",
+    "x-pepperx-user-plain": "ascii ok"
+  },
+  "BodyText": "x"
+}

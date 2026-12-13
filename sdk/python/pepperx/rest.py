@@ -8,8 +8,10 @@ credentials; pass ``auth`` (see :class:`~pepperx.auth.PepperXAuth`) to reach Pep
 from __future__ import annotations
 
 import base64
+import binascii
 import email.utils
 import json
+import re
 from collections.abc import AsyncIterator, Iterator, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime, timezone
@@ -197,6 +199,67 @@ def _write_headers(
 
 
 _USER_METADATA_PREFIX = "x-pepperx-user-"
+
+_ENCODED_WORD = re.compile(r"=\?([^?*]+)(?:\*[^?]*)?\?([BbQq])\?([^?]*)\?=")
+_RFC2047_CHARSETS = {"utf-8": "utf-8", "us-ascii": "ascii", "iso-8859-1": "latin-1"}
+
+
+def _decode_q(encoded: str) -> bytes | None:
+    """The bytes of an RFC 2047 ``Q`` encoded word's text, or None when it is malformed."""
+    raw = bytearray()
+    i = 0
+    while i < len(encoded):
+        ch = encoded[i]
+        if ch == "_":
+            raw.append(0x20)
+        elif ch == "=":
+            pair = encoded[i + 1 : i + 3]
+            if len(pair) != 2 or not all(c in "0123456789abcdefABCDEF" for c in pair):
+                return None
+            raw.append(int(pair, 16))
+            i += 2
+        elif " " < ch < "\x7f":
+            raw.append(ord(ch))
+        else:
+            return None
+        i += 1
+    return bytes(raw)
+
+
+def _decode_rfc2047(value: str) -> str:
+    """The text of a header value that is wholly RFC 2047 encoded words (``=?UTF-8?B?...?=`` or ``=?UTF-8?Q?...?=``, in
+    UTF-8, US-ASCII, or ISO-8859-1, separated by whitespace), as a REST read sends a user metadata value that is not
+    printable US-ASCII. Any other value, including a malformed one, is returned unchanged."""
+    text = value.strip()
+    if not (text.startswith("=?") and text.endswith("?=")):
+        return value
+    out: list[str] = []
+    position = 0
+    while position < len(text):
+        if position > 0:
+            start = position
+            while position < len(text) and text[position] in " \t":
+                position += 1
+            if position == start or position >= len(text):
+                return value
+        match = _ENCODED_WORD.match(text, position)
+        if match is None:
+            return value
+        codec = _RFC2047_CHARSETS.get(match.group(1).lower())
+        if codec is None:
+            return value
+        try:
+            if match.group(2).upper() == "B":
+                raw: bytes | None = base64.b64decode(match.group(3), validate=True)
+            else:
+                raw = _decode_q(match.group(3))
+            if raw is None:
+                return value
+            out.append(raw.decode(codec))
+        except (binascii.Error, ValueError):
+            return value
+        position = match.end()
+    return "".join(out)
 
 
 def _header_safe(text: str) -> bool:
@@ -392,7 +455,7 @@ def _read_result(response: httpx.Response, data: bytes) -> ObjectReadResult:
             last_modified_utc=_parse_http_date(response.headers.get("last-modified")),
         )
     user_metadata = {
-        name[len(_USER_METADATA_PREFIX) :].lower(): value
+        name[len(_USER_METADATA_PREFIX) :].lower(): _decode_rfc2047(value)
         for name, value in response.headers.items()
         if name.lower().startswith(_USER_METADATA_PREFIX)
     }

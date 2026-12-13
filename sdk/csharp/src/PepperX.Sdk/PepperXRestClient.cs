@@ -1446,7 +1446,7 @@ namespace PepperX.Sdk
                 if (header.Key.Length > ObjectWriteRules.UserMetadataHeaderPrefix.Length
                     && header.Key.StartsWith(ObjectWriteRules.UserMetadataHeaderPrefix, StringComparison.OrdinalIgnoreCase))
                 {
-                    result[header.Key.Substring(ObjectWriteRules.UserMetadataHeaderPrefix.Length).ToLowerInvariant()] = header.Value.ToString();
+                    result[header.Key.Substring(ObjectWriteRules.UserMetadataHeaderPrefix.Length).ToLowerInvariant()] = Rfc2047.Decode(header.Value.ToString()) ?? String.Empty;
                 }
             }
 

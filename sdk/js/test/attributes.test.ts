@@ -117,6 +117,18 @@ describe('REST reads', () => {
     expect(read!.etag).toBe('"ccddd5b3b30a96131e643da414673113"');
   });
 
+  it('decodes RFC 2047 encoded user metadata values of a read', async () => {
+    const { client } = cannedClient(() => exchange('read-rfc2047.json'));
+    const read = await client.readObject('fixtures', 'accent');
+    expect(read!.userMetadata).toEqual({
+      title: 'café ☕ 東京',
+      q: 'café au lait',
+      split: 'café ☕',
+      bad: '=?UTF-8?B?not base64!?=',
+      plain: 'ascii ok',
+    });
+  });
+
   it('sends the conditional read headers as HTTP dates', async () => {
     const { client, sent } = cannedClient(() => exchange('read-attributes.json'));
     await client.readObject('fixtures', 'report.pdf', {

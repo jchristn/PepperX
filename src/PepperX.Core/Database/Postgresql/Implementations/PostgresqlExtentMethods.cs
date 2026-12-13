@@ -103,6 +103,14 @@ namespace PepperX.Core.Database.Postgresql.Implementations
         /// <inheritdoc />
         public async Task<Extent?> ReadActiveAsync(string containerId, string key, CancellationToken token = default)
         {
+            Extent? extent = await ReadActiveRowAsync(containerId, key, token).ConfigureAwait(false);
+            if (extent != null) await HydrateAsync(new List<Extent> { extent }, true, token).ConfigureAwait(false);
+            return extent;
+        }
+
+        /// <inheritdoc />
+        public async Task<Extent?> ReadActiveRowAsync(string containerId, string key, CancellationToken token = default)
+        {
             if (String.IsNullOrEmpty(containerId)) throw new ArgumentNullException(nameof(containerId));
             if (key == null) throw new ArgumentNullException(nameof(key));
 
@@ -131,7 +139,6 @@ namespace PepperX.Core.Database.Postgresql.Implementations
                 return null;
             }
 
-            if (extent != null) await HydrateAsync(new List<Extent> { extent }, true, token).ConfigureAwait(false);
             return extent;
         }
 
@@ -243,14 +250,11 @@ namespace PepperX.Core.Database.Postgresql.Implementations
                     // Serialize concurrent replaces of the same key cluster-wide. Without this, simultaneous
                     // writers collide on the partial unique index and an unconditional overwrite could fail
                     // even though last-writer-wins is the expected semantic for PUT and SET.
-                    await LockKeyAsync(connection, tx, newExtent.ContainerId, newExtent.Key, token).ConfigureAwait(false);
-
                     // S13.1: a conditional write commits only if the key's live current object is still the one its
                     // condition was evaluated against (or there still is none), checked under the key lock.
-                    if (condition != null) await RequireConditionAsync(connection, tx, newExtent.ContainerId, newExtent.Key, condition, token).ConfigureAwait(false);
-
+                    // S31.4: the lock, the condition, and the versioning state go in one round trip.
+                    ContainerVersioningStateEnum versioning = await LockKeyAsync(connection, tx, newExtent.ContainerId, newExtent.Key, condition, true, token).ConfigureAwait(false);
                     ExtentReplaceResult result = new ExtentReplaceResult();
-                    ContainerVersioningStateEnum versioning = await PostgresqlVersioning.ReadStateAsync(connection, tx, newExtent.ContainerId, token).ConfigureAwait(false);
 
                     // A new row marked RewritesCurrentVersion with the current version's ID rewrites that version in place (a metadata update
                     // keeps the version ID): the old row is replaced outright, nothing becomes noncurrent.
@@ -356,8 +360,7 @@ namespace PepperX.Core.Database.Postgresql.Implementations
             {
                 try
                 {
-                    await LockKeyAsync(connection, tx, containerId, key, token).ConfigureAwait(false);
-                    if (condition != null) await RequireConditionAsync(connection, tx, containerId, key, condition, token).ConfigureAwait(false);
+                    await LockKeyAsync(connection, tx, containerId, key, condition, false, token).ConfigureAwait(false);
                     VersionRetireOutcome outcome = await PostgresqlVersioning.RetireAsync(
                         connection, tx, containerId, key, versioning, liveOnly ? RetireScopeEnum.LiveOnly : RetireScopeEnum.All, false, alwaysMarker, true, token).ConfigureAwait(false);
                     if (outcome.ActiveCount > 0)
@@ -1300,31 +1303,65 @@ namespace PepperX.Core.Database.Postgresql.Implementations
         }
 
         /// <summary>
-        /// S13.1: throw <see cref="ConditionalWriteConflictException"/> unless the key's live current row satisfies the
-        /// condition. Runs under the key's advisory lock; the row is read <c>FOR UPDATE</c> so a concurrent change made
-        /// without that lock (a data-type command bumping the row's change counter) is waited for and seen.
+        /// Take the key's advisory lock and, in the same round trip (S31.4: one batch, each statement run after the one
+        /// before it with its own snapshot), check a condition and read the container's versioning state.
+        /// <para>
+        /// S13.1: with a condition, throw <see cref="ConditionalWriteConflictException"/> unless the key's live current
+        /// row satisfies it. The row is read under the lock and <c>FOR UPDATE</c>, so a concurrent change made without
+        /// that lock (a data-type command bumping the row's change counter) is waited for and seen.
+        /// </para>
         /// </summary>
-        private static async Task RequireConditionAsync(NpgsqlConnection connection, NpgsqlTransaction tx, string containerId, string key, ObjectWriteCondition condition, CancellationToken token)
+        /// <returns>The versioning state when <paramref name="readVersioning"/>, otherwise
+        /// <see cref="ContainerVersioningStateEnum.Unversioned"/>.</returns>
+        private static async Task<ContainerVersioningStateEnum> LockKeyAsync(NpgsqlConnection connection, NpgsqlTransaction tx, string containerId, string key, ObjectWriteCondition? condition, bool readVersioning, CancellationToken token)
         {
-            string? currentId = null;
-            long currentVersion = 0;
-            await using (NpgsqlCommand cmd = new NpgsqlCommand(
-                "SELECT id, version FROM extents WHERE container_id = @cid AND object_key = @key AND state = 'Active' AND " + _Live + " LIMIT 1 FOR UPDATE;",
-                connection, tx))
+            await using (NpgsqlBatch batch = new NpgsqlBatch(connection, tx))
             {
-                cmd.Parameters.AddWithValue("cid", containerId);
-                cmd.Parameters.Add(PostgresqlKeys.Param("key", key));
-                await using (NpgsqlDataReader reader = await cmd.ExecuteReaderAsync(token).ConfigureAwait(false))
+                NpgsqlBatchCommand advisory = new NpgsqlBatchCommand(_LockKeySql);
+                advisory.Parameters.AddWithValue("cid", containerId);
+                advisory.Parameters.Add(PostgresqlKeys.Param("key", key));
+                batch.BatchCommands.Add(advisory);
+                if (condition != null)
                 {
-                    if (await reader.ReadAsync(token).ConfigureAwait(false))
+                    NpgsqlBatchCommand current = new NpgsqlBatchCommand(
+                        "SELECT id, version FROM extents WHERE container_id = @cid AND object_key = @key AND state = 'Active' AND " + _Live + " LIMIT 1 FOR UPDATE;");
+                    current.Parameters.AddWithValue("cid", containerId);
+                    current.Parameters.Add(PostgresqlKeys.Param("key", key));
+                    batch.BatchCommands.Add(current);
+                }
+
+                if (readVersioning)
+                {
+                    NpgsqlBatchCommand state = new NpgsqlBatchCommand("SELECT versioning_state FROM containers WHERE id = @cid;");
+                    state.Parameters.AddWithValue("cid", containerId);
+                    batch.BatchCommands.Add(state);
+                }
+
+                string? currentId = null;
+                long currentVersion = 0;
+                object? versioning = null;
+                await using (NpgsqlDataReader reader = await batch.ExecuteReaderAsync(token).ConfigureAwait(false))
+                {
+                    if (condition != null)
                     {
-                        currentId = reader.GetString(0);
-                        currentVersion = reader.GetInt64(1);
+                        await reader.NextResultAsync(token).ConfigureAwait(false);
+                        if (await reader.ReadAsync(token).ConfigureAwait(false))
+                        {
+                            currentId = reader.GetString(0);
+                            currentVersion = reader.GetInt64(1);
+                        }
+                    }
+
+                    if (readVersioning)
+                    {
+                        await reader.NextResultAsync(token).ConfigureAwait(false);
+                        if (await reader.ReadAsync(token).ConfigureAwait(false)) versioning = reader.GetValue(0);
                     }
                 }
-            }
 
-            if (!condition.IsSatisfiedBy(currentId, currentVersion)) throw new ConditionalWriteConflictException(key);
+                if (condition != null && !condition.IsSatisfiedBy(currentId, currentVersion)) throw new ConditionalWriteConflictException(key);
+                return readVersioning ? PostgresqlVersioning.Parse(versioning) : ContainerVersioningStateEnum.Unversioned;
+            }
         }
 
         /// <summary>
@@ -1336,8 +1373,7 @@ namespace PepperX.Core.Database.Postgresql.Implementations
             await using (NpgsqlConnection connection = await _DataSource.OpenConnectionAsync(token).ConfigureAwait(false))
             await using (NpgsqlTransaction tx = await connection.BeginTransactionAsync(token).ConfigureAwait(false))
             {
-                await LockKeyAsync(connection, tx, containerId, key, token).ConfigureAwait(false);
-                await RequireConditionAsync(connection, tx, containerId, key, condition, token).ConfigureAwait(false);
+                await LockKeyAsync(connection, tx, containerId, key, condition, false, token).ConfigureAwait(false);
 
                 Extent? extent = null;
                 await using (NpgsqlCommand cmd = new NpgsqlCommand(
@@ -1365,10 +1401,11 @@ namespace PepperX.Core.Database.Postgresql.Implementations
             }
         }
 
+        private const string _LockKeySql = "SELECT pg_advisory_xact_lock(hashtext(@cid || E'\\n' || encode(@key, 'escape')));";
+
         private static async Task LockKeyAsync(NpgsqlConnection connection, NpgsqlTransaction tx, string containerId, string key, CancellationToken token)
         {
-            await using (NpgsqlCommand advisory = new NpgsqlCommand(
-                "SELECT pg_advisory_xact_lock(hashtext(@cid || E'\\n' || encode(@key, 'escape')));", connection, tx))
+            await using (NpgsqlCommand advisory = new NpgsqlCommand(_LockKeySql, connection, tx))
             {
                 advisory.Parameters.AddWithValue("cid", containerId);
                 advisory.Parameters.Add(PostgresqlKeys.Param("key", key));

@@ -1761,46 +1761,48 @@ it) signs in on the management API and creates the credential there.
 
 ## Performance
 
-Measured with `bench/s3.sh` (S27) on an Apple M5 Max (18 CPUs, 128 GiB, macOS 26.6, .NET 10.0.14), every process
-native on `127.0.0.1`, nodes in Durable mode with Disk extents and PostgreSQL 17 in Docker Desktop. `before` is
-commit `4f7d1814`, the last before the S3 work; `after` is `497508e1`. Medians of three runs; one 1 GiB object at a
-time; small writes from one client. The method, every hypothesis, and the full results are in
-[bench/README.md](../bench/README.md#s3-s27), with the raw runs in `bench/results/s3-497508e1-*.json`.
+Measured with `bench/s3.sh` (S27, rerun after S31) on an Apple M5 Max (18 CPUs, 128 GiB, macOS 26.6, .NET 10.0.14),
+every process native on `127.0.0.1`, nodes in Durable mode with Disk extents and PostgreSQL 17 in Docker Desktop.
+`before` is commit `4f7d1814`, the last before the S3 work. Round 1 measured `497508e1`; round 2 measured
+`60f90c66`, after the S31 performance work, on a busier host. Medians of three runs; one 1 GiB object at a time;
+small writes from one client. `before` was measured again in each round, so compare within a column pair. The
+method, every hypothesis, and the full results are in [bench/README.md](../bench/README.md#s3-s27), with the raw runs
+in `bench/results/s3-497508e1-*.json` and `bench/results/s3-60f90c66-*.json`.
 
-| Workload | `before` | `after` | Change |
-|---|---:|---:|---:|
-| `GetObject`, 1 GiB, node's peak memory during the read | +2,043 MiB | +3 MiB | -2,040 MiB |
-| `GetObject`, 1 GiB | 2,726 MiB/s | 3,698 MiB/s | +36% |
-| `PutObject`, 1 GiB, no checksum sent (`after` computes CRC64NVME) | 492 MiB/s | 378 MiB/s | -23% |
-| `PutObject`, 1 GiB, `S3.DefaultChecksumAlgorithm` `None` | | 490 MiB/s | |
-| `PutObject`, 1 GiB, with `x-amz-checksum-crc32` | 496 MiB/s | 481 MiB/s | -3% |
-| `PutObject`, 1 GiB, with `x-amz-checksum-crc32c` | 444 MiB/s | 451 MiB/s | +2% |
-| `PutObject`, 1 GiB, with `x-amz-checksum-sha256` | 493 MiB/s | 423 MiB/s | -14% |
-| `PutObject`, 1 GiB, signed chunks, authenticated node | 364 MiB/s | 278 MiB/s (321 with `S3.VerifyChunkSignatures` `false`) | -24% |
-| Multipart, 256 MiB in 16 parts, no checksum: `CompleteMultipartUpload` | 548 ms | 668 ms | +120 ms |
-| `PutObject`, 1 KiB, new key, p50 | 8.9 ms | 10.2 ms | |
-| The same with `If-None-Match: *` (a `before` node ignores the header) | | 13.5 ms | +3.3 ms over unconditional |
-| `PutObject`, 1 KiB, overwrite, p50 | 9.4 ms | 9.6 ms | |
-| The same with `If-Match` (a compare-and-swap loop) | | 14.2 ms | +4.6 ms over unconditional |
+| Workload | `before` (round 1) | `after` (round 1) | `before` (round 2) | `after` (round 2) |
+|---|---:|---:|---:|---:|
+| `GetObject`, 1 GiB, node's peak memory during the read | +2,043 MiB | +3 MiB | +2,043 MiB | +3 MiB |
+| `GetObject`, 1 GiB | 2,726 MiB/s | 3,698 MiB/s | 2,408 MiB/s | 3,315 MiB/s |
+| `PutObject`, 1 GiB, no checksum sent (`after` computes CRC64NVME) | 492 MiB/s | 378 MiB/s | 483 MiB/s | 595 MiB/s |
+| `PutObject`, 1 GiB, default CRC64NVME against `None` (same group) | | 377 / 490 MiB/s | | 694 / 683 MiB/s |
+| `PutObject`, 1 GiB, with `x-amz-checksum-crc32` | 496 MiB/s | 481 MiB/s | 430 MiB/s | 632 MiB/s |
+| `PutObject`, 1 GiB, with `x-amz-checksum-crc32c` | 444 MiB/s | 451 MiB/s | 427 MiB/s | 584 MiB/s |
+| `PutObject`, 1 GiB, with `x-amz-checksum-sha256` | 493 MiB/s | 423 MiB/s | 370 MiB/s | 579 MiB/s |
+| `PutObject`, 1 GiB, signed chunks, verified / not verified | 364 MiB/s | 278 / 321 MiB/s | 419 MiB/s | 694 / 700 MiB/s |
+| Multipart, 256 MiB in 16 parts, no checksum: `CompleteMultipartUpload` | 548 ms | 668 ms | 524 ms | 377 ms |
+| `PutObject`, 1 KiB, new key, p50 | 8.9 ms | 10.2 ms | 9.5 ms | 9.4 ms |
+| The same with `If-None-Match: *` (a `before` node ignores the header) | | 13.5 ms | | 10.8 ms |
+| `PutObject`, 1 KiB, overwrite, p50 | 9.4 ms | 9.6 ms | 12.9 ms | 9.7 ms |
+| The same with `If-Match` (a compare-and-swap loop) | | 14.2 ms | | 9.2 ms |
 
 What to take from it:
 
 - **Large downloads no longer cost memory.** A `before` node buffered the object twice; an `after` node streams it,
-  and is faster doing so. Through Warden: 2,197 MiB/s before, 3,479 MiB/s after, with Warden's working set flat.
-- **The default checksum is the largest new cost on uploads.** PepperX already hashes every upload with MD5 (the
-  ETag) and SHA-256; the default CRC64NVME (D6) is a third hash in series, and PepperX's CRC64NVME runs at about
-  2 GB/s on this machine against about 11 GB/s for CRC32C. An upload that sends its own CRC32 or CRC32C, as current
-  AWS SDKs do by default, pays almost nothing, because the node then computes that algorithm instead. On 1 KiB
-  objects the default made no measurable difference (10.4 ms with `None`, 9.4 ms with the default, within noise).
-  Operators who need the last 20 percent of single-stream upload throughput from clients that send no checksum can
-  set `S3.DefaultChecksumAlgorithm` to `None`, at the price of objects without a stored checksum.
-- **Chunk-signature verification costs about 13 percent** of a signed-chunk upload's throughput.
-- **A conditional write costs a few milliseconds** on a Durable node, on top of a write that already costs about
-  10 ms, because the node reads the current row and evaluates the condition before it writes.
+  and is faster doing so.
+- **Uploads are faster than before the S3 work, checksum included.** Every upload is hashed with MD5 (the ETag) and
+  SHA-256, and gets a checksum (the client's, or the default CRC64NVME). Since S31 the CRCs run at about 30 GB/s
+  (carry-less multiplication) and MD5, the slowest of the three, runs on its own thread beside the rest, so an
+  upload is bound by MD5 alone. The default CRC64NVME and a SHA256 header no longer cost anything measurable, and
+  `S3.DefaultChecksumAlgorithm` `None` buys nothing in throughput.
+- **Chunk-signature verification costs about 1 percent**, and the `aws-chunked` decoder is 67 percent faster than
+  `before`'s: it no longer reads chunk headers one byte at a time.
+- **A conditional write costs about one PostgreSQL round trip** (reading the current row before the body), about
+  0.6 ms on this host. Small-write p50s moved by 1 to 3 ms between runs in round 2, so the measured differences
+  (from -1.4 to +2.3 ms over eight runs; +0.2 ms for `If-None-Match: *` and +1.0 ms for `If-Match` with the runs
+  pooled) are at the limit of what this host can resolve.
 
 Not measured: Memory mode, a Linux host, several nodes, and parallel large transfers. The defaults (D6 and
-`S3.VerifyChunkSignatures` `true`) are unchanged; faster CRC64NVME, chunk decoding, and conditional writes are follow-up
-work.
+`S3.VerifyChunkSignatures` `true`) are confirmed on the round 2 numbers.
 
 ---
 

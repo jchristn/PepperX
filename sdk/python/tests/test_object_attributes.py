@@ -126,6 +126,19 @@ def test_precondition_failed_is_typed() -> None:
 # ------------------------------------------------------------------------------------------- REST reads
 
 
+def test_rest_read_decodes_rfc2047_user_metadata() -> None:
+    with rest_client(lambda request: exchange("read-rfc2047.json")) as client:
+        read = client.read_object("fixtures", "accent")
+    assert read is not None
+    assert read.user_metadata == {
+        "title": "café ☕ 東京",
+        "q": "café au lait",
+        "split": "café ☕",
+        "bad": "=?UTF-8?B?not base64!?=",
+        "plain": "ascii ok",
+    }
+
+
 def test_rest_read_carries_attributes() -> None:
     seen: list[httpx.Request] = []
 
@@ -518,8 +531,8 @@ def test_live_non_ascii_value_uses_json_and_survives(client: PepperXClient, cont
     assert meta is not None and meta.user_metadata == {"note": "café"} and meta.content_disposition == "inline"
     read = client.read_object(container, "json1")
     assert read is not None and read.data == b"{}"
-    # The server sends header values as US-ASCII: a non-ASCII value arrives over REST GET as "?" characters.
-    assert read.user_metadata["note"] != "café" and "?" in read.user_metadata["note"]
+    # REST GET sends the non-ASCII value RFC 2047 encoded; the client decodes it.
+    assert read.user_metadata["note"] == "café"
 
 
 @requires_node

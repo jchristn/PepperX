@@ -188,8 +188,9 @@ print(meta.part_count, meta.etag)                                         # S3 m
   (for example `{"note": "café"}`), the client sends that write as a JSON `POST /object` with the payload in
   base64 instead, and the value survives. `write_object_stream` reads the stream into memory for that case.
 - **Reading non-ASCII values.** REST `GET` returns user metadata as `x-pepperx-user-<name>` headers, and the server
-  sends a non-ASCII value there as `?`, so `read_object(...).user_metadata` is lossy for it. `read_object_metadata`
-  and the WebSocket client carry every value exactly.
+  sends a value that is not printable US-ASCII RFC 2047 encoded (`=?UTF-8?B?...?=`); the client decodes it, so
+  `read_object(...).user_metadata` is exact, as `read_object_metadata` and the WebSocket client are. A content header
+  that is not US-ASCII arrives encoded the same way and is returned as sent.
 - **Bytes as stored.** `content_encoding` only labels the bytes. `read_object` and `read_value` return the stored
   bytes untouched: a body labelled `gzip` comes back compressed, exactly as written (httpx would otherwise decompress
   it, or fail on a body that is not really gzip, so the client reads the raw response).

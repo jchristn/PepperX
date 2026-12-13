@@ -480,7 +480,7 @@ class ObjectReadResult:
     """The time of the object's last write, from REST's ``Last-Modified`` (whole seconds, UTC), or None."""
     user_metadata: dict[str, str] = field(default_factory=dict)
     """User metadata (S3 ``x-amz-meta-*``), names lowercase. Over REST it comes from the ``x-pepperx-user-<name>``
-    headers, where the server sends a non-ASCII value as ``?``; read it exactly with ``read_object_metadata``."""
+    headers, where the server sends a non-ASCII value RFC 2047 encoded and the client decodes it, so it is exact."""
     content_disposition: str | None = None
     content_encoding: str | None = None
     """The stored ``Content-Encoding`` label. ``data`` is always the bytes as stored: the SDK never decodes them."""

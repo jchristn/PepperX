@@ -106,10 +106,10 @@ describe('object attributes over REST', () => {
     const metadata = await client.readObjectMetadata(container, 'json1');
     expect(metadata!.userMetadata).toEqual({ note: 'café' });
     expect(metadata!.contentDisposition).toBe('inline');
-    // REST GET sends header values as US-ASCII: the server replaces a non-ASCII character with '?'.
+    // REST GET sends the non-ASCII value RFC 2047 encoded; the client decodes it.
     const read = await client.readObject(container, 'json1');
     expect(decoder.decode(read!.data)).toBe('{}');
-    expect(read!.userMetadata.note).not.toBe('café');
+    expect(read!.userMetadata.note).toBe('café');
   });
 
   it('refuses the attributes on a structured value with 400', async (ctx) => {
