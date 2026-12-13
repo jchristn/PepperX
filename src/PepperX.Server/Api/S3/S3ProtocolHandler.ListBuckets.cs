@@ -14,8 +14,12 @@ namespace PepperX.Server.Api.S3
     /// by <c>prefix</c> and <c>bucket-region</c>, and paged by <c>max-buckets</c> with an opaque
     /// <c>continuation-token</c> (<see cref="S3BucketListing"/>). Without <c>max-buckets</c> every bucket is returned and
     /// no token is issued. S3Server has already refused a <c>max-buckets</c> outside 1 to 10,000
-    /// (<c>400 InvalidArgument</c>). Each bucket carries <c>BucketRegion</c>, the configured <c>S3.Region</c>; a
-    /// <c>bucket-region</c> naming another region lists nothing. A token this node did not issue is
+    /// (<c>400 InvalidArgument</c>). As in Amazon S3 (S01.4, LB probes), a request with any of <c>prefix</c>,
+    /// <c>max-buckets</c>, <c>continuation-token</c>, or <c>bucket-region</c> gives each bucket <c>BucketRegion</c>, the
+    /// configured <c>S3.Region</c>, and a request with none of them omits it. A <c>bucket-region</c> equal to
+    /// <c>S3.Region</c> lists the buckets; any other value is <c>400 InvalidArgument</c>, with Amazon S3's
+    /// regional-endpoint message for a region name and its "is not a valid AWS Region" message for anything else
+    /// (<see cref="S3BucketListing.CheckBucketRegion"/>). A token this node did not issue is
     /// <c>400 InvalidArgument</c>, "The continuation token provided is incorrect".
     /// </summary>
     public sealed partial class S3ProtocolHandler
@@ -32,6 +36,17 @@ namespace PepperX.Server.Api.S3
         {
             try
             {
+                string? regionFilter = ctx.Request.BucketRegion;
+                string? regionError = S3BucketListing.CheckBucketRegion(regionFilter, new string[] { _Settings.Region });
+                if (regionError != null)
+                {
+                    Error invalid = new Error(ErrorCode.InvalidArgument);
+                    invalid.Message = regionError;
+                    invalid.ArgumentName = S3BucketListing.BucketRegionArgument;
+                    invalid.ArgumentValue = regionFilter;
+                    throw new S3Exception(invalid);
+                }
+
                 string? after = null;
                 string? sentToken = ctx.Request.ContinuationToken;
                 if (sentToken != null)
@@ -50,10 +65,11 @@ namespace PepperX.Server.Api.S3
 
                 string? prefix = String.IsNullOrEmpty(ctx.Request.Prefix) ? null : ctx.Request.Prefix;
                 int? maxBuckets = ctx.Request.MaxBuckets;
+                bool withRegion = S3BucketListing.IsParameterized(prefix, maxBuckets?.ToString(System.Globalization.CultureInfo.InvariantCulture), sentToken, regionFilter);
                 List<Bucket> list = new List<Bucket>();
                 bool more = false;
 
-                if (S3BucketListing.RegionMatches(ctx.Request.BucketRegion, _Settings.Region))
+                if (S3BucketListing.RegionMatches(regionFilter, _Settings.Region))
                 {
                     int limit = maxBuckets ?? Int32.MaxValue;
                     while (list.Count < limit)
@@ -70,7 +86,7 @@ namespace PepperX.Server.Api.S3
                         foreach (Container container in page.Objects)
                         {
                             Bucket bucket = new Bucket(container.Name, container.CreatedUtc);
-                            bucket.BucketRegion = _Settings.Region;
+                            if (withRegion) bucket.BucketRegion = _Settings.Region;
                             list.Add(bucket);
                             after = container.Name;
                         }

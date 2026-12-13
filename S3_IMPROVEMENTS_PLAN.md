@@ -485,6 +485,15 @@ a value changed here.
 | ACL-2 | `x-amz-acl: public-read` (ACLs disabled) | `400 AccessControlListNotSupported` | same | S16 |
 | ACL-3 | `GetObjectAcl` of a well-formed unknown version | `404 NoSuchVersion` | same | S16 |
 | ACL-4 | `GetObjectAcl` of a delete marker | `405 MethodNotAllowed`, `x-amz-delete-marker: true` | same | S16 |
+| LB-1 | `ListBuckets` with no parameters | `200`, no `BucketRegion` | same (was `BucketRegion` on every bucket) | S04, fixed |
+| LB-2 | `ListBuckets` with `prefix` only | `200`, `BucketRegion` on every bucket, `Prefix` echoed | same | S04 |
+| LB-3 | `ListBuckets` with `max-buckets` only | `200`, `BucketRegion` on every bucket | same | S04 |
+| LB-4 | `bucket-region` equal to the endpoint's region | `200`, the matching buckets, each with `BucketRegion` | same | S04 |
+| LB-5 | `continuation-token` without `max-buckets` | `200`, the rest of the list | same | S04 |
+| LB-6 | `bucket-region` naming another valid region (`eu-west-3` at `us-west-1`) | `400 InvalidArgument` "Requests with bucket-region specified must be made to the corresponding regional endpoint" | same (was `200`, empty list) | S04, fixed |
+| LB-7 | `bucket-region=not-a-region` | `400 InvalidArgument` "Argument value not-a-region is not a valid AWS Region" | same (was `200`, empty list) | S04, fixed |
+| LB-8 | `max-buckets=10001` | `400 InvalidArgument` "Argument max-buckets must be an integer between 1 and 10000" | same | S04 |
+| LB-9 | A garbage `continuation-token` | `400 InvalidArgument` "The continuation token provided is incorrect" | same | S04 |
 
 Not probed, and why: `response-*` overrides on an anonymous request (needs a public bucket, which would change bucket
 configuration; the AWS documentation is explicit that they need a signed request); `CopyObject` of a source with no
@@ -796,7 +805,8 @@ Status: Done · Depends on: L2
       unpaginated shape but returns every bucket, not the first 1000. (Claude, 2026-12-12)
 - [x] S04.2 Warden: Warden answers `ListBuckets` itself from its `containers` table; implement the same parameters
       there, filtered to the buckets the caller may read, with tokens opaque and bound to the tenant. (Claude, 2026-12-12)
-- [x] S04.3 `BucketRegion` is `S3.Region` (node) or the first `DataPlane.S3Protocol.Regions` entry (Warden). (Claude, 2026-12-12)
+- [x] S04.3 `BucketRegion` is `S3.Region` (node) or the first `DataPlane.S3Protocol.Regions` entry (Warden), returned
+      only when the request carries a `ListBuckets` argument (S01.4 LB-1). (Claude, 2026-12-12)
 - [x] S04.4 Tests: 2,500 buckets, pages of 1,000 and of 7, a prefix, a forged token from another tenant (Warden). (Claude, 2026-12-12)
 - [x] S04.5 Docs, Postman (S29), CHANGELOG `Fixed`. (Claude, 2026-12-12)
 
@@ -823,10 +833,10 @@ Log:
     on a node; Warden answers `ListBuckets` itself). `S3Xml.ListBuckets` gains `BucketRegion`, `Prefix`, and
     `ContinuationToken` in S3Server's element order (`Owner`, `Buckets`, `Prefix`, `ContinuationToken`); `S3Xml.Error`
     gains `ArgumentName`/`ArgumentValue`.
-  - **Assumptions, to confirm under S01.4** (no `ListBuckets` probe in `aws-observed.json`): `BucketRegion` on every
-    bucket of every response, paged or not (the S3Server compatibility scenario checks it only with `max-buckets`);
-    a `bucket-region` naming another region lists nothing (Amazon S3 answers an unknown region name with `400`; PepperX
-    has no region list to check against); a `continuation-token` without `max-buckets` returns the rest of the list.
+  - **Assumptions, ~~to confirm~~ confirmed or corrected under S01.4** (probes LB-1 to LB-9, see the follow-up
+    below): ~~`BucketRegion` on every bucket of every response, paged or not~~ (corrected: only with an argument);
+    ~~a `bucket-region` naming another region lists nothing~~ (corrected: `400 InvalidArgument`); a
+    `continuation-token` without `max-buckets` returns the rest of the list (confirmed).
   - **Tests.** `S3ListBucketsCases` (`ListBucketsPaging`: 2,500 buckets, unpaginated, AWSSDK.S3 pages of 1,000 and 7,
     a prefix; `ListBucketsArguments`: bad `max-buckets`, forged, `ListObjectsV2`, and garbage tokens, `bucket-region`,
     element order) in `S3Protocol`; `BaselineS04ListBucketsCap` flipped (1,001 buckets returned, `max-buckets` pages,
@@ -845,6 +855,37 @@ Log:
     T-EXT-28 and T-EXT-32 excluded as known flaky): 88 of 88. `tests/AwsCliTest.sh --strict` against a Memory node
     built from this branch with `S3.AllowAnonymous` false (127.0.0.1:18441): 166 of 166. The `.bat` scripts were not
     run (no Windows host). The solution builds with 0 warnings other than NU1903.
+- 2026-12-12: follow-up after S01.4. The maintainer checked the S04 assumptions against real Amazon S3 (`us-west-1`
+  endpoint, AWS SDK `list_buckets`); the answers are probes LB-1 to LB-9 in the S01.4 table and in
+  `tests/s3-reference/aws-observed.json` (entered by hand, marked `observed`; the matching probes are in
+  `s3_reference_probe.py`).
+  - **Corrected: `BucketRegion`.** Amazon S3 omits it from a `ListBuckets` with no parameters and includes it on every
+    bucket when any of `prefix`, `max-buckets`, `continuation-token`, or `bucket-region` is sent (LB-1 to LB-5).
+    `S3BucketListing.IsParameterized` decides it for the node (`S3ProtocolHandler.ListBuckets.cs`) and Warden
+    (`S3DecisionHandler.ListBucketsAsync`). S3Server 8.2.1 omits `Bucket.BucketRegion` when it is null
+    (`ShouldSerializeBucketRegion`), so no S3Server gap.
+  - **Corrected: `bucket-region`.** Amazon S3 serves it only at the region's own endpoint: another valid region is
+    `400 InvalidArgument` "Requests with bucket-region specified must be made to the corresponding regional endpoint"
+    (LB-6) and a name that is not a region is `400 InvalidArgument` "Argument value not-a-region is not a valid AWS
+    Region" (LB-7). `S3BucketListing.CheckBucketRegion` accepts `S3.Region` (Warden: any
+    `DataPlane.S3Protocol.Regions` entry, though only the first lists buckets, since that is the region they report);
+    otherwise a value matching `RegionNamePattern` (`^[a-z]{2}(-[a-z]+)+-\d+$`) gets the first message and anything
+    else the second. PepperX keeps no AWS region list, so a well-formed name AWS does not have gets the
+    regional-endpoint message (AWS would say it is not a valid region). The error also names `ArgumentName`
+    `bucket-region` and `ArgumentValue`, as PepperX's other `InvalidArgument` answers do (not observed).
+  - **Confirmed:** a `continuation-token` without `max-buckets` returns the rest (LB-5); `max-buckets=10001` and a
+    garbage token are `400 InvalidArgument` with the messages PepperX already sends (LB-8, LB-9).
+  - **Tests.** `S3ListBucketsCases`: no `BucketRegion` without arguments, on every paged bucket, prefix only (echoed,
+    with regions), `bucket-region` alone, `eu-west-3`, `us-gov-west-1`, `not-a-region`, and `US-WEST-1` refused with
+    the two messages, a token alone returning the rest. `WardenS3ListBucketsCases`: the same through Warden (end to
+    end), and `CheckBucketRegion`/`IsParameterized` in the codec unit case. Docs: `docs/S3_API.md` (Service table,
+    Through Warden); Postman: the "List buckets" description; CHANGELOG `Fixed`.
+  - **Results** (private PostgreSQL 17 on 5487): `--suite S3Protocol,S3ProtocolMemory,WardenS3,WardenS3EndToEnd
+    --provider postgresql`: 289 cases, 286 passed, 3 skipped (the 6 GiB Memory case, the pre-MD5 ETag case, and the
+    three-node cluster case, as before), 0 failed. `tests/s3-reference/s3_reference_probe.py` offline against a Memory
+    node built from this branch (`S3.AllowAnonymous` false, `S3.BaseDomains` `s3.localhost`, 127.0.0.1:18472): 54
+    probes, 0 failing (LB-1 to LB-9 MATCH; CHK-4 and CHK-5 ACCEPTED as before). The solution builds with 0 warnings
+    other than NU1903.
 
 ### S05. Current SDK upload modes
 

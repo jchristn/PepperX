@@ -23094,7 +23094,7 @@
                     ""
                   ]
                 },
-                "description": "ListBuckets. Returns every container as an S3 bucket, in name order, each with its BucketRegion (S3.Region). Without max-buckets the whole list comes back in one response."
+                "description": "ListBuckets. Returns every container as an S3 bucket, in name order. Without arguments the buckets carry no BucketRegion, as in Amazon S3; with prefix, max-buckets, continuation-token, or bucket-region each has its BucketRegion (S3.Region). Without max-buckets the whole list comes back in one response."
               },
               "response": [],
               "event": [

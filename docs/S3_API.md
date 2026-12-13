@@ -316,7 +316,7 @@ systems, so `S3.BaseDomains: [ "s3.localhost" ]` and `http://s3.localhost:8001` 
 
 | Operation | Notes |
 |---|---|
-| `ListBuckets` | Every container, in name order (UTF-8 byte order), each with `BucketRegion` (`S3.Region`). Without `max-buckets` every bucket is returned in one response. `max-buckets` (1 to 10,000; anything else is `400 InvalidArgument`) pages the list with an opaque `ContinuationToken`; send it back as `continuation-token` for the next page, and a token the node did not issue is `400 InvalidArgument` ("The continuation token provided is incorrect"). `prefix` keeps the buckets whose names start with it and is echoed as `Prefix`; `bucket-region` naming any region other than `S3.Region` lists nothing |
+| `ListBuckets` | Every container, in name order (UTF-8 byte order). As in Amazon S3, a request with any of `prefix`, `max-buckets`, `continuation-token`, or `bucket-region` gives each bucket `BucketRegion` (`S3.Region`), and a request with none of them omits it. Without `max-buckets` every bucket is returned in one response. `max-buckets` (1 to 10,000; anything else is `400 InvalidArgument`) pages the list with an opaque `ContinuationToken`; send it back as `continuation-token` for the next page, and a token the node did not issue is `400 InvalidArgument` ("The continuation token provided is incorrect"). A `continuation-token` without `max-buckets` returns the rest of the list. `prefix` keeps the buckets whose names start with it and is echoed as `Prefix`. `bucket-region` equal to `S3.Region` lists the buckets; Amazon S3 serves `bucket-region` only at that region's endpoint, so any other value is `400 InvalidArgument`: "Requests with bucket-region specified must be made to the corresponding regional endpoint" when it looks like an AWS region name (it matches `^[a-z]{2}(-[a-z]+)+-\d+$`, such as `eu-west-3` or `us-gov-west-1`), and "Argument value <value> is not a valid AWS Region" otherwise (PepperX keeps no list of AWS regions, so a well-formed name that AWS does not have gets the first message) |
 
 ### Buckets
 
@@ -1393,8 +1393,10 @@ own backend container and rewrites the name in the path, in `x-amz-copy-source`,
 (`ListObjects`, multipart results, error bodies, and `Location`), so a client never sees the backend name.
 `ListBuckets` is answered by Warden and lists only the tenant's buckets that the caller may read. It takes the same
 `max-buckets`, `continuation-token`, `prefix`, and `bucket-region` arguments as a node; a page holds buckets the caller
-may read, `BucketRegion` is the first `DataPlane.S3Protocol.Regions` entry, and a continuation token is bound to the
-tenant that received it (another tenant's token is `400 InvalidArgument`).
+may read, `BucketRegion` (only on a request with one of those arguments) is the first `DataPlane.S3Protocol.Regions`
+entry, a `bucket-region` that is not one of the `DataPlane.S3Protocol.Regions` entries is `400 InvalidArgument` with
+the same two messages (an entry other than the first lists nothing, since every bucket reports the first), and a
+continuation token is bound to the tenant that received it (another tenant's token is `400 InvalidArgument`).
 
 The owner is the tenant. Every response that carries an owner (`ListBuckets`, the ACLs, `ListObjects`,
 `ListObjectVersions`, `ListParts`, and `ListMultipartUploads`, in `Owner`, `Initiator`, and `Grantee`) names the

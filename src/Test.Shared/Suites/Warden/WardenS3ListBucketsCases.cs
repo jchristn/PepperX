@@ -19,8 +19,10 @@ namespace Test.Shared.Suites.Warden
     /// <summary>
     /// <c>ListBuckets</c> paging and prefix through Warden (S04 in <c>S3_IMPROVEMENTS_PLAN.md</c>). Warden answers
     /// <c>ListBuckets</c> from its own <c>containers</c> table: <c>max-buckets</c> pages the buckets the caller may read,
-    /// in name order, with a continuation token bound to the tenant; <c>prefix</c> filters and is echoed; each bucket
-    /// carries <c>BucketRegion</c> (the first <c>DataPlane.S3Protocol.Regions</c> entry). The case of
+    /// in name order, with a continuation token bound to the tenant; <c>prefix</c> filters and is echoed; when the request
+    /// carries any <c>ListBuckets</c> argument each bucket has <c>BucketRegion</c> (the first
+    /// <c>DataPlane.S3Protocol.Regions</c> entry), and without one none does; a <c>bucket-region</c> that is not one of
+    /// the configured regions is <c>400 InvalidArgument</c> with Amazon S3's messages (S01.4, LB probes). The case of
     /// <see cref="WardenS3EndToEndSuite"/> named <c>ListBucketsPaging</c>, and the unit case of <see cref="WardenS3Suite"/>
     /// named <c>ListBucketsCodec</c>.
     /// </summary>
@@ -65,7 +67,7 @@ namespace Test.Shared.Suites.Warden
                     ListBucketsResponse all = await s3a.ListBucketsAsync(new ListBucketsRequest(), ct).ConfigureAwait(false);
                     Check.True(expected.SequenceEqual(all.Buckets?.Select(x => x.BucketName) ?? Enumerable.Empty<string>()), "ListBuckets without max-buckets returns all 2,500 buckets in name order (" + (all.Buckets?.Count ?? 0) + ")");
                     Check.True(all.ContinuationToken == null, "no token without max-buckets");
-                    Check.True(all.Buckets!.All(x => x.BucketRegion == WardenHarness.S3Region), "every bucket has BucketRegion " + WardenHarness.S3Region);
+                    Check.True(all.Buckets!.All(x => x.BucketRegion == null), "no BucketRegion without arguments (Amazon S3, S01.4 LB-1)");
 
                     foreach (int size in new int[] { 1000, 7 })
                     {
@@ -78,6 +80,11 @@ namespace Test.Shared.Suites.Warden
                     ListBucketsResponse first = await s3a.ListBucketsAsync(new ListBucketsRequest { MaxBuckets = 2, Prefix = "lb-24" }, ct).ConfigureAwait(false);
                     Check.Equal("lb-2400,lb-2401", String.Join(",", first.Buckets!.Select(x => x.BucketName)), "max-buckets 2 with a prefix");
                     Check.Equal("lb-24", first.Prefix, "Prefix echoed");
+                    Check.True(first.Buckets!.All(x => x.BucketRegion == WardenHarness.S3Region), "a paged response has BucketRegion");
+                    ListBucketsResponse prefixOnly = await s3a.ListBucketsAsync(new ListBucketsRequest { Prefix = "lb-249" }, ct).ConfigureAwait(false);
+                    Check.Equal(10, prefixOnly.Buckets?.Count ?? 0, "prefix only lists its 10 buckets");
+                    Check.Equal("lb-249", prefixOnly.Prefix, "prefix only: Prefix echoed (S01.4 LB-2)");
+                    Check.True(prefixOnly.Buckets!.All(x => x.BucketRegion == WardenHarness.S3Region), "prefix only: every bucket has BucketRegion (S01.4 LB-2)");
                     string tokenA = first.ContinuationToken;
                     Check.True(!String.IsNullOrEmpty(tokenA), "a token when more remain");
 
@@ -95,6 +102,10 @@ namespace Test.Shared.Suites.Warden
                     await ExpectInvalidAsync(() => s3a.ListBucketsAsync(new ListBucketsRequest { ContinuationToken = "garbage!" }, ct), "garbage").ConfigureAwait(false);
                     ListBucketsResponse restB = await s3b.ListBucketsAsync(new ListBucketsRequest { MaxBuckets = 5, ContinuationToken = pageB.ContinuationToken }, ct).ConfigureAwait(false);
                     Check.Equal("lb-0001,zz-b", String.Join(",", restB.Buckets!.Select(x => x.BucketName)), "tenant B's own token resumes its listing");
+                    ListBucketsResponse tokenOnly = await s3b.ListBucketsAsync(new ListBucketsRequest { ContinuationToken = pageB.ContinuationToken }, ct).ConfigureAwait(false);
+                    Check.Equal("lb-0001,zz-b", String.Join(",", tokenOnly.Buckets!.Select(x => x.BucketName)), "a continuation-token without max-buckets returns the rest (S01.4 LB-5)");
+                    Check.True(tokenOnly.ContinuationToken == null, "and no further token");
+                    Check.True(tokenOnly.Buckets!.All(x => x.BucketRegion == WardenHarness.S3Region), "continuation-token alone: every bucket has BucketRegion");
 
                     foreach (int bad in new int[] { 0, 10001 })
                     {
@@ -106,8 +117,18 @@ namespace Test.Shared.Suites.Warden
 
                     ListBucketsResponse inRegion = await s3b.ListBucketsAsync(new ListBucketsRequest { BucketRegion = WardenHarness.S3Region }, ct).ConfigureAwait(false);
                     Check.Equal(3, inRegion.Buckets?.Count ?? 0, "bucket-region " + WardenHarness.S3Region + " lists every bucket");
-                    ListBucketsResponse elsewhere = await s3b.ListBucketsAsync(new ListBucketsRequest { BucketRegion = "eu-west-1" }, ct).ConfigureAwait(false);
-                    Check.Equal(0, elsewhere.Buckets?.Count ?? 0, "bucket-region eu-west-1 lists nothing");
+                    Check.True(inRegion.Buckets!.All(x => x.BucketRegion == WardenHarness.S3Region), "bucket-region alone: every bucket has BucketRegion");
+                    foreach (string[] c in new[]
+                    {
+                        new[] { "eu-west-3", S3BucketListing.OtherRegionMessage },
+                        new[] { "not-a-region", "Argument value not-a-region is not a valid AWS Region" }
+                    })
+                    {
+                        AmazonS3Exception ex = await CatchAsync(() => s3b.ListBucketsAsync(new ListBucketsRequest { BucketRegion = c[0] }, ct)).ConfigureAwait(false);
+                        Check.Equal(400, (int)ex.StatusCode, "bucket-region " + c[0] + " status (S01.4 LB-6, LB-7)");
+                        Check.Equal("InvalidArgument", ex.ErrorCode, "bucket-region " + c[0] + " code");
+                        Check.Equal(c[1], ex.Message, "bucket-region " + c[0] + " message");
+                    }
                 }
             }
         }
@@ -134,6 +155,26 @@ namespace Test.Shared.Suites.Warden
             Check.Equal(S3BucketListing.MaxBucketsRangeMessage, S3BucketListing.ParseMaxBuckets("10001", out _), "max-buckets 10001");
             Check.Equal(S3BucketListing.MaxBucketsFormatMessage, S3BucketListing.ParseMaxBuckets("abc", out _), "max-buckets abc");
             Check.Equal(S3BucketListing.MaxBucketsFormatMessage, S3BucketListing.ParseMaxBuckets("99999999999", out _), "max-buckets past Int32");
+
+            // bucket-region (S01.4 LB-6, LB-7): one of the endpoint's regions passes; another region name is refused with
+            // the regional-endpoint message; anything that is not a region name with the "not a valid AWS Region" one.
+            List<string> regions = new List<string> { "us-west-1", "us-east-1" };
+            Check.True(S3BucketListing.CheckBucketRegion(null, regions) == null && S3BucketListing.CheckBucketRegion("", regions) == null, "no bucket-region");
+            Check.True(S3BucketListing.CheckBucketRegion("us-west-1", regions) == null && S3BucketListing.CheckBucketRegion("us-east-1", regions) == null, "an endpoint region");
+            Check.True(S3BucketListing.CheckBucketRegion("local", new List<string> { "local" }) == null, "a configured region that is not an AWS name");
+            foreach (string other in new string[] { "eu-west-3", "us-gov-west-1", "ap-southeast-2", "cn-north-1", "il-central-1" })
+            {
+                Check.Equal(S3BucketListing.OtherRegionMessage, S3BucketListing.CheckBucketRegion(other, regions), "another region: " + other);
+            }
+
+            foreach (string bad in new string[] { "not-a-region", "US-WEST-1", "us-west", "uswest1", "us-west-1a", "u-west-1", " us-west-1" })
+            {
+                Check.Equal("Argument value " + bad + " is not a valid AWS Region", S3BucketListing.CheckBucketRegion(bad, regions), "not a region: '" + bad + "'");
+            }
+
+            Check.False(S3BucketListing.IsParameterized(null, null, null, null), "no arguments: no BucketRegion");
+            Check.False(S3BucketListing.IsParameterized("", "", "", ""), "empty arguments: no BucketRegion");
+            Check.True(S3BucketListing.IsParameterized("p", null, null, null) && S3BucketListing.IsParameterized(null, "5", null, null) && S3BucketListing.IsParameterized(null, null, "t", null) && S3BucketListing.IsParameterized(null, null, null, "us-west-1"), "any one argument: BucketRegion");
 
             S3BucketMapping bucket = new S3BucketMapping { Name = "photos", CreatedUtc = new DateTime(2026, 12, 12, 1, 2, 3, DateTimeKind.Utc) };
             string xml = S3Xml.ListBuckets("t", "tenant", new List<S3BucketMapping> { bucket }, "us-west-1", "ph", "TOKEN");
@@ -189,6 +230,7 @@ namespace Test.Shared.Suites.Warden
                 token = page.ContinuationToken;
                 if (token != null) Check.Equal(size, count, "a page with a token is full (page " + pages + ")");
                 if (page.Buckets != null) names.AddRange(page.Buckets.Select(x => x.BucketName));
+                Check.True(page.Buckets == null || page.Buckets.All(x => x.BucketRegion == WardenHarness.S3Region), "every paged bucket has BucketRegion (page " + pages + ")");
                 pages++;
                 if (pages > 10000) throw new InvalidOperationException("ListBuckets paging did not end.");
             }

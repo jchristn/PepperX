@@ -204,6 +204,13 @@ All notable changes to PepperX are documented here. The format follows
   another tenant) is `400 InvalidArgument`. Through Warden a page holds only buckets the caller may read. A request
   without `max-buckets` still returns the whole list in one response. On PostgreSQL, containers listed by name now sort
   in byte order (as in Memory mode) whatever the database collation. See `docs/S3_API.md`.
+- S3: `ListBuckets` now matches what Amazon S3 answers (checked against real Amazon S3). A request with none of
+  `prefix`, `max-buckets`, `continuation-token`, or `bucket-region` returns the buckets without `BucketRegion`; with any
+  of them every bucket still has it. A `bucket-region` other than the node's `S3.Region` (through Warden, other than a
+  `DataPlane.S3Protocol.Regions` entry) used to list nothing and is now `400 InvalidArgument`: "Requests with
+  bucket-region specified must be made to the corresponding regional endpoint" for an AWS-style region name, and
+  "Argument value <value> is not a valid AWS Region" for anything else. On a node and through Warden. See
+  `docs/S3_API.md`.
 - Durable mode on a case-insensitive filesystem (macOS and Windows by default): two objects written in the same
   millisecond could share one extent file, so one object's bytes were replaced by the other's, or deleted when the
   other write was abandoned (for example a conditional write that lost its race). A later read answered `500` (missing

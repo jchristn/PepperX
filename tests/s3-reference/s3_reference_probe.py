@@ -695,6 +695,108 @@ def _(p, n):
                    extra_headers=("x-amz-delete-marker",))
 
 
+def list_buckets(t, query):
+    """ListBuckets with the given query; returns (Response, parsed dict or None)."""
+    r = t.request("GET", "", query=query)
+    if r.status != 200:
+        return r, None
+    root = ET.fromstring(r.body)
+    buckets = [(b.findtext("{*}Name"), b.findtext("{*}BucketRegion")) for b in root.iter() if b.tag.endswith("}Bucket")]
+    return r, {"buckets": buckets, "prefix": root.findtext("{*}Prefix"),
+               "token": root.findtext("{*}ContinuationToken")}
+
+
+def regions_summary(listing):
+    """Whether any bucket and every bucket (of a non-empty list) carries BucketRegion."""
+    regions = [region for _, region in listing["buckets"]]
+    return {"any_bucket_region": any(r is not None for r in regions),
+            "every_bucket_region": bool(regions) and all(r is not None for r in regions)}
+
+
+def other_region(t):
+    """A valid AWS region that is not the target's (the observation used eu-west-3 at us-west-1)."""
+    return "eu-west-3" if t.region != "eu-west-3" else "us-west-1"
+
+
+@probe("LB-1", "S04", "ListBuckets with no parameters: is BucketRegion returned")
+def _(p, n):
+    r, listing = list_buckets(p.t, [])
+    out = {"status": r.status}
+    if listing is not None:
+        out["any_bucket_region"] = regions_summary(listing)["any_bucket_region"]
+    return out
+
+
+@probe("LB-2", "S04", "ListBuckets with prefix only: BucketRegion on every bucket, Prefix echoed")
+def _(p, n):
+    r, listing = list_buckets(p.t, [("prefix", n.tag)])
+    out = {"status": r.status}
+    if listing is not None:
+        out["every_bucket_region"] = regions_summary(listing)["every_bucket_region"]
+        out["prefix_echoed"] = listing["prefix"] == n.tag
+    return out
+
+
+@probe("LB-3", "S04", "ListBuckets with max-buckets only: BucketRegion on every bucket")
+def _(p, n):
+    r, listing = list_buckets(p.t, [("max-buckets", "1")])
+    out = {"status": r.status}
+    if listing is not None:
+        out["every_bucket_region"] = regions_summary(listing)["every_bucket_region"]
+    return out
+
+
+@probe("LB-4", "S04", "ListBuckets with bucket-region equal to the endpoint's region: lists the matching buckets, "
+                      "each with BucketRegion")
+def _(p, n):
+    r, listing = list_buckets(p.t, [("bucket-region", p.t.region)])
+    out = {"status": r.status}
+    if listing is not None:
+        out["every_bucket_region"] = regions_summary(listing)["every_bucket_region"]
+        out["lists_probe_buckets"] = n.ver in [name for name, _ in listing["buckets"]]
+    return out
+
+
+@probe("LB-5", "S04", "ListBuckets with a continuation-token and no max-buckets: the rest of the list")
+def _(p, n):
+    t = p.t
+    full = list_buckets(t, [])[1]
+    first = list_buckets(t, [("max-buckets", "1")])[1]
+    if full is None or first is None or not first["token"]:
+        raise RuntimeError("ListBuckets max-buckets=1 gave no continuation token (needs two or more buckets)")
+    r, rest = list_buckets(t, [("continuation-token", first["token"])])
+    out = {"status": r.status}
+    if rest is not None:
+        names = [name for name, _ in full["buckets"]]
+        out["rest_of_list"] = [name for name, _ in rest["buckets"]] == names[1:]
+        out["every_bucket_region"] = regions_summary(rest)["every_bucket_region"]
+    return out
+
+
+@probe("LB-6", "S04", "ListBuckets with bucket-region naming a valid region other than the endpoint's")
+def _(p, n):
+    r, _ = list_buckets(p.t, [("bucket-region", other_region(p.t))])
+    return summary(p, r, error_fields=("Message",))
+
+
+@probe("LB-7", "S04", "ListBuckets with bucket-region not-a-region")
+def _(p, n):
+    r, _ = list_buckets(p.t, [("bucket-region", "not-a-region")])
+    return summary(p, r, error_fields=("Message",))
+
+
+@probe("LB-8", "S04", "ListBuckets with max-buckets 10001")
+def _(p, n):
+    r, _ = list_buckets(p.t, [("max-buckets", "10001")])
+    return summary(p, r, error_fields=("Message",))
+
+
+@probe("LB-9", "S04", "ListBuckets with a garbage continuation-token")
+def _(p, n):
+    r, _ = list_buckets(p.t, [("continuation-token", "not-a-token!")])
+    return summary(p, r, error_fields=("Message",))
+
+
 # ----------------------------------------------------------------------------------------------------------------------
 # Setup, run, cleanup
 # ----------------------------------------------------------------------------------------------------------------------
@@ -909,7 +1011,7 @@ def main():
         expected = aws_results
     else:
         with open(OBSERVED_FILE) as f:
-            expected = {k: {kk: vv for kk, vv in v.items() if kk not in ("item", "question")}
+            expected = {k: {kk: vv for kk, vv in v.items() if kk not in ("item", "question", "observed")}
                         for k, v in json.load(f)["probes"].items()}
     with open(ACCEPTED_FILE) as f:
         accepted = json.load(f)["differences"]

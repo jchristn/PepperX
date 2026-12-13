@@ -462,6 +462,10 @@ namespace PepperX.Warden.Server.DataPlane.S3
             string tenantId = context.TenantId ?? String.Empty;
 
             // S04: max-buckets, continuation-token (opaque, bound to the tenant), prefix, and bucket-region, as on a node.
+            // A bucket-region that is not one of this endpoint's regions is refused as Amazon S3 refuses it (S01.4).
+            query.TryGetValue(S3BucketListing.BucketRegionArgument, out string? regionFilter);
+            string? regionError = S3BucketListing.CheckBucketRegion(regionFilter, _Options.Regions);
+            if (regionError != null) return InvalidArgument(regionError, S3BucketListing.BucketRegionArgument, regionFilter, context, state);
             query.TryGetValue(S3BucketListing.MaxBucketsArgument, out string? rawMax);
             string? maxError = S3BucketListing.ParseMaxBuckets(rawMax, out int? maxBuckets);
             if (maxError != null) return InvalidArgument(maxError, S3BucketListing.MaxBucketsArgument, rawMax, context, state);
@@ -478,8 +482,10 @@ namespace PepperX.Warden.Server.DataPlane.S3
 
             query.TryGetValue(S3BucketListing.PrefixArgument, out string? prefix);
             if (String.IsNullOrEmpty(prefix)) prefix = null;
-            query.TryGetValue(S3BucketListing.BucketRegionArgument, out string? regionFilter);
             string region = _Options.Regions[0];
+
+            // BucketRegion only when the request carries a ListBuckets argument, as Amazon S3 answers (S01.4).
+            bool withRegion = S3BucketListing.IsParameterized(prefix, rawMax, sentToken, regionFilter);
 
             List<S3BucketMapping> buckets = new List<S3BucketMapping>();
             if (S3BucketListing.RegionMatches(regionFilter, region))
@@ -517,7 +523,7 @@ namespace PepperX.Warden.Server.DataPlane.S3
             }
 
             Tenant? tenant = auth.Tenant;
-            string xml = S3Xml.ListBuckets(tenantId, tenant?.Name ?? tenantId, visible, region, prefix, next);
+            string xml = S3Xml.ListBuckets(tenantId, tenant?.Name ?? tenantId, visible, withRegion ? region : null, prefix, next);
             WardenTelemetry.RecordRequest(ProtocolEnum.S3, RequestOutcomeEnum.Success);
             GatewayDecision answer = GatewayDecision.Respond(200, S3Xml.ContentType, Encoding.UTF8.GetBytes(xml), RequestIdHeaders(context, null));
             answer.State = state;

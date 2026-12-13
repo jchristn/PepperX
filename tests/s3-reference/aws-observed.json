@@ -271,6 +271,76 @@
       "question": "GetObject in a versioned bucket with a malformed versionId (reference)",
       "status": 400
     },
+    "LB-1": {
+      "any_bucket_region": false,
+      "item": "S04",
+      "observed": "2026-12-12, the maintainer, AWS SDK list_buckets at the us-west-1 endpoint; entered by hand, not recorded by this script",
+      "question": "ListBuckets with no parameters: is BucketRegion returned",
+      "status": 200
+    },
+    "LB-2": {
+      "every_bucket_region": true,
+      "item": "S04",
+      "observed": "2026-12-12, the maintainer, AWS SDK list_buckets at the us-west-1 endpoint; entered by hand, not recorded by this script",
+      "prefix_echoed": true,
+      "question": "ListBuckets with prefix only: BucketRegion on every bucket, Prefix echoed",
+      "status": 200
+    },
+    "LB-3": {
+      "every_bucket_region": true,
+      "item": "S04",
+      "observed": "2026-12-12, the maintainer, AWS SDK list_buckets at the us-west-1 endpoint; entered by hand, not recorded by this script",
+      "question": "ListBuckets with max-buckets only: BucketRegion on every bucket",
+      "status": 200
+    },
+    "LB-4": {
+      "every_bucket_region": true,
+      "item": "S04",
+      "lists_probe_buckets": true,
+      "observed": "2026-12-12, the maintainer, AWS SDK list_buckets at the us-west-1 endpoint; entered by hand, not recorded by this script",
+      "question": "ListBuckets with bucket-region equal to the endpoint's region: lists the matching buckets, each with BucketRegion",
+      "status": 200
+    },
+    "LB-5": {
+      "every_bucket_region": true,
+      "item": "S04",
+      "observed": "2026-12-12, the maintainer, AWS SDK list_buckets at the us-west-1 endpoint; entered by hand, not recorded by this script",
+      "question": "ListBuckets with a continuation-token and no max-buckets: the rest of the list",
+      "rest_of_list": true,
+      "status": 200
+    },
+    "LB-6": {
+      "Message": "Requests with bucket-region specified must be made to the corresponding regional endpoint",
+      "code": "InvalidArgument",
+      "item": "S04",
+      "observed": "2026-12-12, the maintainer, AWS SDK list_buckets at the us-west-1 endpoint; entered by hand, not recorded by this script",
+      "question": "ListBuckets with bucket-region naming a valid region other than the endpoint's",
+      "status": 400
+    },
+    "LB-7": {
+      "Message": "Argument value not-a-region is not a valid AWS Region",
+      "code": "InvalidArgument",
+      "item": "S04",
+      "observed": "2026-12-12, the maintainer, AWS SDK list_buckets at the us-west-1 endpoint; entered by hand, not recorded by this script",
+      "question": "ListBuckets with bucket-region not-a-region",
+      "status": 400
+    },
+    "LB-8": {
+      "Message": "Argument max-buckets must be an integer between 1 and 10000",
+      "code": "InvalidArgument",
+      "item": "S04",
+      "observed": "2026-12-12, the maintainer, AWS SDK list_buckets at the us-west-1 endpoint; entered by hand, not recorded by this script",
+      "question": "ListBuckets with max-buckets 10001",
+      "status": 400
+    },
+    "LB-9": {
+      "Message": "The continuation token provided is incorrect",
+      "code": "InvalidArgument",
+      "item": "S04",
+      "observed": "2026-12-12, the maintainer, AWS SDK list_buckets at the us-west-1 endpoint; entered by hand, not recorded by this script",
+      "question": "ListBuckets with a garbage continuation-token",
+      "status": 400
+    },
     "MD5-1": {
       "code": "InvalidDigest",
       "item": "S09",

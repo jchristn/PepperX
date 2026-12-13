@@ -1,8 +1,10 @@
 namespace PepperX.Core.S3
 {
     using System;
+    using System.Collections.Generic;
     using System.Globalization;
     using System.Text;
+    using System.Text.RegularExpressions;
 
     /// <summary>
     /// <c>ListBuckets</c> paging as Amazon S3 defines it (S3_IMPROVEMENTS_PLAN.md S04), shared by the node and Warden:
@@ -55,15 +57,81 @@ namespace PepperX.Core.S3
         /// </summary>
         public const string MaxBucketsFormatMessage = "Provided max-buckets not an integer or within integer range";
 
+        /// <summary>
+        /// Amazon S3's message for a <c>bucket-region</c> naming a valid region other than the endpoint's (observed
+        /// 2026-12-12, S01.4: <c>eu-west-3</c> sent to the <c>us-west-1</c> endpoint).
+        /// </summary>
+        public const string OtherRegionMessage = "Requests with bucket-region specified must be made to the corresponding regional endpoint";
+
+        /// <summary>
+        /// The pattern a <c>bucket-region</c> must match to be taken as an AWS region name: two lowercase letters, one or
+        /// more lowercase words, and a number, each joined by a hyphen (<c>us-west-1</c>, <c>us-gov-west-1</c>,
+        /// <c>ap-southeast-2</c>, <c>eu-central-1</c>). PepperX keeps no list of AWS regions, so a name of this shape
+        /// that is not the endpoint's region is answered as another region, and anything else as an invalid one.
+        /// </summary>
+        public const string RegionNamePattern = @"^[a-z]{2}(-[a-z]+)+-\d+$";
+
         #endregion
 
         #region Private-Members
 
         private const string _Version = "b1";
 
+        private static readonly Regex _RegionName = new Regex(RegionNamePattern, RegexOptions.CultureInvariant, TimeSpan.FromSeconds(1));
+
         #endregion
 
         #region Public-Methods
+
+        /// <summary>
+        /// Amazon S3's message for a <c>bucket-region</c> that is not an AWS region name (observed 2026-12-12, S01.4).
+        /// </summary>
+        /// <param name="value">The argument as sent.</param>
+        /// <returns>The message.</returns>
+        public static string InvalidRegionMessage(string value)
+        {
+            return "Argument value " + value + " is not a valid AWS Region";
+        }
+
+        /// <summary>
+        /// Check <c>bucket-region</c> against the regions this endpoint answers for. Amazon S3 serves a
+        /// <c>bucket-region</c> listing only at that region's endpoint (S01.4).
+        /// </summary>
+        /// <param name="filter">The <c>bucket-region</c> argument, or null when absent.</param>
+        /// <param name="endpointRegions">The endpoint's regions: <c>S3.Region</c> on a node, the
+        /// <c>DataPlane.S3Protocol.Regions</c> entries through Warden.</param>
+        /// <returns>Null when absent, empty, or one of <paramref name="endpointRegions"/> (case-sensitive); otherwise
+        /// the <c>400 InvalidArgument</c> message: <see cref="OtherRegionMessage"/> for a name that matches
+        /// <see cref="RegionNamePattern"/>, <see cref="InvalidRegionMessage"/> for anything else.</returns>
+        public static string? CheckBucketRegion(string? filter, IEnumerable<string> endpointRegions)
+        {
+            ArgumentNullException.ThrowIfNull(endpointRegions);
+            if (String.IsNullOrEmpty(filter)) return null;
+            foreach (string region in endpointRegions)
+            {
+                if (String.Equals(filter, region, StringComparison.Ordinal)) return null;
+            }
+
+            return _RegionName.IsMatch(filter) ? OtherRegionMessage : InvalidRegionMessage(filter);
+        }
+
+        /// <summary>
+        /// True when a <c>ListBuckets</c> request carries any of <c>prefix</c>, <c>max-buckets</c>,
+        /// <c>continuation-token</c>, or <c>bucket-region</c>. Amazon S3 includes <c>BucketRegion</c> on every bucket of
+        /// such a response and omits it from a request with none of them (observed 2026-12-12, S01.4).
+        /// </summary>
+        /// <param name="prefix">The <c>prefix</c> argument, or null.</param>
+        /// <param name="maxBuckets">The <c>max-buckets</c> argument as sent, or null.</param>
+        /// <param name="continuationToken">The <c>continuation-token</c> argument, or null.</param>
+        /// <param name="bucketRegion">The <c>bucket-region</c> argument, or null.</param>
+        /// <returns>True when <c>BucketRegion</c> is returned.</returns>
+        public static bool IsParameterized(string? prefix, string? maxBuckets, string? continuationToken, string? bucketRegion)
+        {
+            return !String.IsNullOrEmpty(prefix)
+                || !String.IsNullOrEmpty(maxBuckets)
+                || !String.IsNullOrEmpty(continuationToken)
+                || !String.IsNullOrEmpty(bucketRegion);
+        }
 
         /// <summary>
         /// Parse <c>max-buckets</c>.
