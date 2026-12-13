@@ -8,7 +8,7 @@ so the backup can be restored byte for byte later.
 Backups are a Durable-mode feature. A Memory-mode node refuses them (see [Memory mode](#memory-mode)).
 
 This document covers PepperX v0.3.0, which is alpha software. The design is decision D37 in
-`V020_PLAN.md`.
+[`archive/V020_PLAN.md`](../archive/V020_PLAN.md).
 
 ---
 
@@ -53,7 +53,8 @@ with periodic snapshot extents on disk. A backup:
 3. for each structured value, references its current snapshot extent if that snapshot holds the
    value's current version, or writes a new snapshot first and references that;
 4. writes a metadata export (each object's key, labels, tags, metadata object, content type, expiry,
-   and extent) through the storage driver to `.backups/<backup id>.json` on the extent volume. A key
+   and extent, and for a string its user metadata, content headers, checksum, and part layout)
+   through the storage driver to `.backups/<backup id>.json` on the extent volume. A key
    that is valid UTF-8 is written as `Key`; any other key as `"Key": null` plus `KeyBase64`, its bytes
    in base64, so a restore (including `rehydrate --from-backup`) recreates binary keys exactly;
 5. moves the record to `Completed`.
@@ -246,10 +247,22 @@ What a restore does:
 - A string gets a new row that shares the backed-up extent file. No bytes are copied.
 - A structured value is rebuilt from its snapshot into new member rows, and a new snapshot is
   scheduled.
-- Labels, tags, content type, creation time, and expiry come from the backup. An object whose expiry
-  has passed since the backup is skipped and counted in `ExpiredSkipped`.
+- Labels, tags, content type, creation time, and expiry come from the backup. So do a string's user
+  metadata (`x-amz-meta-*`), content headers (`Content-Disposition`, `Content-Encoding`,
+  `Content-Language`, `Cache-Control`, `Expires`), checksum, and multipart part layout, so a restored
+  S3 object answers part reads and reports the checksum it was uploaded with. Structured values have
+  none of these. An object whose expiry has passed since the backup is skipped and counted in
+  `ExpiredSkipped`.
 - Containers that no longer exist are re-created with their identifier and settings; their RESP
   database index is restored only if no other container has claimed it since.
+
+**Backups taken before these fields existed.** The per-object fields above arrived with schema
+migration 9 in 0.3.0. A backup taken by an earlier build has no such fields in its export, and it
+still restores: each object comes back with them empty (no user metadata, no content headers, no
+checksum, no part layout), exactly as an object written before the migration reads. Nothing about
+the restore fails or warns. The same holds for `rehydrate --from-backup` with an older export, and for
+`rehydrate --mode Rebuild` over extent files written before the migration, whose headers carry no
+fields.
 
 Only a `Completed` backup can be restored; any other state is `409 Conflict`. A backup whose export
 file is missing from storage is `409` too.

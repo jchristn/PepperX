@@ -170,7 +170,7 @@ skip, with the reason, when the server answers 401 or 403 (PepperX.Warden, or an
 deployment), so a Warden stack on the default ports no longer makes them fail. With credentials every
 live client in the suite applies them. Through Warden, node administration calls (statistics, nodes,
 memory, settings) and the node's own health fields are not served to tenant users; the suites detect
-that from the server (health response shape, or 403/404 on `GET /v1.0/admin/statistics`) and skip those
+that from the server (health response shape, or 403/404 on `GET /v1.0/admin/stats`) and skip those
 tests with the reason. Run them against a bare node. See the testing section of each SDK's README.
 
 ## Which client to use
@@ -203,11 +203,11 @@ both addressing styles. The configuration those runs use:
 | Setting | Against a node | Through Warden |
 |---|---|---|
 | Endpoint | The node's S3 port (default 8001) | Warden's S3 data plane port |
-| Credentials | Any access key and secret while `S3.AllowAnonymous` is true; signatures are verified when it is false | A Warden credential's access key and secret. Its user and the credential each need a role grant, for example `TenantAdmin` |
+| Credentials | Any access key and secret while `S3.AllowAnonymous` is true (the default). When it is false, the node's static pair (`S3.StaticAccessKey`, `S3.StaticSecretKey`), and every signature is verified | A Warden credential's access key and secret. Its user and the credential each need a role grant, for example `TenantAdmin` |
 | Region | `us-west-1` (`S3.Region`) | One of `dataPlane.s3Protocol.regions`, default `us-west-1` |
 | Addressing | Path-style (`ForcePathStyle`, `addressing_style="path"`, `forcePathStyle: true`); virtual-hosted once `S3.BaseDomains` is set | Path-style, or virtual-hosted on a shared base domain (`dataPlane.s3Protocol.baseDomains`) or the tenant's `s3BaseDomain` |
 | Checksums | Leave the SDK defaults: the AWS SDKs send a CRC checksum on uploads and PepperX verifies and stores it (CRC64NVME when none is sent); ask for `ChecksumMode` `ENABLED` on reads to have the SDK validate it | Same; Warden passes the checksum headers through |
-| Presigned URLs | Signature Version 4 | Signature Version 4 only. boto3 must be created with `signature_version="s3v4"`; its default presigns with SigV2, which Warden refuses with `403` |
+| Presigned URLs | Signature Version 4, or Signature Version 2 (boto3's default for a custom endpoint), verified when `S3.AllowAnonymous` is false | Signature Version 4 only. boto3 must be created with `signature_version="s3v4"`; its default presigns with SigV2, which Warden refuses with `403` |
 | Conditional writes | `IfNoneMatch: "*"` creates a lock once (the second writer gets `412 PreconditionFailed`); `IfMatch: <etag>` is a compare and swap | Same |
 | Conditional reads | `IfNoneMatch: <etag>` answers `304`, which each AWS SDK raises as an error with status 304 | Same |
 

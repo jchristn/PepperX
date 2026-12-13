@@ -221,6 +221,13 @@ if the name is taken.
   "TotalBytes": 0,
   "CreatedUtc": "2026-12-06T09:07:00.682678Z",
   "LastUpdateUtc": "2026-12-06T09:07:00.682678Z",
+  "VersioningState": "Unversioned",
+  "NoncurrentVersionExpirationDays": null,
+  "NewerNoncurrentVersions": null,
+  "ExpiredObjectDeleteMarkerCleanup": false,
+  "NoncurrentVersionCount": 0,
+  "NoncurrentBytes": 0,
+  "DeleteMarkerCount": 0,
   "Cache": {
     "Enabled": true,
     "Policy": "LRU",
@@ -234,7 +241,8 @@ if the name is taken.
 ```
 
 `RespDatabaseIndex`, `MultipartUploadExpiryDays`, and `DefaultTtlSeconds` appear once they are set.
-`MaxObjectsCeiling` is the upper bound `MaxObjects` is clamped to.
+`MaxObjectsCeiling` is the upper bound `MaxObjects` is clamped to. The versioning fields are described under
+[Versioning](#versioning).
 
 The [command interface](#command-interface) creates a container on its first write, as RESP does. The
 object routes below do not: writing an object to a missing container is a `404`.
@@ -487,8 +495,7 @@ To copy a part from an existing object instead of sending a body, omit the body 
 curl -X PUT -H 'x-pepperx-copy-source: telemetry/source.bin' \
   'http://127.0.0.1:8000/v1.0/containers/telemetry/multipart-uploads/mpu_.../parts/2'
 ```
-`200` on success; `404 NoSuchUpload` if the upload does not exist; `404 NoSuchKey` if a copy source is
-missing.
+`200` on success; `404 NotFound` if the upload or a copy source does not exist.
 
 #### `POST /v1.0/containers/{container}/multipart-uploads/{uploadId}/complete`
 
@@ -503,9 +510,10 @@ curl -X POST -H 'Content-Type: application/json' \
 ```json
 { "ContainerName": "telemetry", "Key": "big/object.bin", "ETag": "e3b0c44...-2", "ExtentId": "ext_...", "SizeBytes": 5242886 }
 ```
-`200` on success. Errors: `400` for a missing or mismatched part (`InvalidPart`), out-of-order parts
-(`InvalidPartOrder`), or a too-small non-final part (`EntityTooSmall`); `404 NoSuchUpload` if the
-upload does not exist, including a second, racing complete, since exactly one wins. In Memory mode a
+`200` on success. Errors: `400 BadRequest` for a missing or mismatched part, out-of-order parts, or a
+too-small non-final part, with a message naming the part (these are S3's `InvalidPart`,
+`InvalidPartOrder`, and `EntityTooSmall`); `404 NotFound` if the upload does not exist, including a
+second, racing complete, since exactly one wins. In Memory mode a
 completion that would exceed the memory limit fails with `507 InsufficientStorage` and the upload is
 kept, so it can be completed again once memory is available.
 
@@ -549,8 +557,8 @@ Read a single staged part's metadata (size, MD5/ETag, SHA-256, staged timestamp)
 #### `DELETE /v1.0/containers/{container}/multipart-uploads/{uploadId}/parts/{partNumber}`
 
 Delete a single staged part, discarding its blob. `204` on success; `404` if the part does not exist.
-Completing the upload while its part list still references the deleted part fails with `InvalidPart`
-until the part is re-uploaded.
+Completing the upload while its part list still references the deleted part fails with `400` until the
+part is re-uploaded.
 
 #### `GET /v1.0/containers/{container}/multipart-uploads`
 
@@ -709,7 +717,8 @@ Headers were chosen over a multipart body so a string payload stays a plain byte
   "Version": 1,
   "ExpiresUtc": "2026-12-07T09:07:02.719Z",
   "MemberCount": 0,
-  "Deleted": false
+  "Deleted": false,
+  "VersionId": "null"
 }
 ```
 
@@ -721,6 +730,7 @@ Headers were chosen over a multipart body so a string payload stays a plain byte
 | `MemberCount` | Members of a structured value; `0` for a string |
 | `Deleted` | `true` when an envelope with no members deleted the key (Redis never keeps an empty hash, list, set, or sorted set). The status is then `200` |
 | `ExpiresUtc` | Present only when the value has an expiry |
+| `VersionId` | The [version](#versioning) the write created, also sent as `x-pepperx-version-id`; the string `null` in an unversioned container |
 
 Other outcomes: `400 InvalidValueEnvelope` for a malformed envelope (the message names the problem
 and the JSON path), `404` if the container does not exist, `409` with `nooverwrite` when the key
@@ -975,14 +985,23 @@ Full metadata for one object of any type, without transferring the value.
   "MemberCount": 0,
   "MemberBytes": 0,
   "EncodingHint": null,
-  "CreatedUtc": "2026-12-06T09:07:02.719656Z"
+  "VersionId": "null",
+  "IsDeleteMarker": false,
+  "IsLatest": true,
+  "VersionSequence": 1,
+  "CreatedUtc": "2026-12-06T09:07:02.719656Z",
+  "ChecksumAlgorithm": "Crc64Nvme",
+  "ChecksumValue": "WWOrlLQP1ks=",
+  "ChecksumType": "FullObject"
 }
 ```
 
 `Md5` is the content MD5 (the value the S3 ETag is derived from); `Sha256` is PepperX's native content
-hash. `Md5` is absent (null) on objects written before MD5 recording was added. For a
-multipart-assembled object, the S3 ETag over the [S3 protocol](S3_API.md#multipart-upload) is the
-`...-N` form; over REST the object still reports its content `Md5` and `Sha256`.
+hash. `Md5` is absent (null) on objects written before MD5 recording was added. A
+multipart-assembled object also carries `Etag`, its S3 ETag in the `...-N` form (the one the
+[S3 protocol](S3_API.md#multipart-upload) reports and the `ETag` header of a REST read); its `Md5` and
+`Sha256` are still those of the whole content. `VersionId`, `IsLatest`, `IsDeleteMarker`, and
+`VersionSequence` place the object among its key's [versions](#versioning).
 
 For a structured value, `ValueType` names the type, `MemberCount` and `MemberBytes` give its size
 (`SizeBytes` equals `MemberBytes`), and `EncodingHint` is `geo` for a sorted set last written by a
@@ -994,7 +1013,7 @@ A string that has them also carries `UserMetadata`, `ContentDisposition`, `Conte
 `ContentLanguage`, `CacheControl`, `ExpiresHeader`, `ChecksumAlgorithm`, `ChecksumValue`, and
 `ChecksumType` (`FullObject` or `Composite`; every string written over REST, WebSockets, MCP, or S3
 `PutObject` has a full-object CRC64NVME unless `S3.DefaultChecksumAlgorithm` is `None`), and, for an
-object uploaded over S3 in parts, `PartCount`. Each is omitted when unset. See
+object assembled from a multipart upload (over S3 or REST), `PartCount`. Each is omitted when unset. See
 [Object attributes](#object-attributes-user-metadata-and-content-headers).
 
 ### `PUT /v1.0/containers/{container}/object/metadata?key={key}`
@@ -1039,7 +1058,7 @@ them.
 | `Content-Disposition` and the other content headers | The header itself | `ContentDisposition`, `ContentEncoding`, `ContentLanguage`, `CacheControl` | The header; the field in metadata |
 | `Expires` | `Expires` | `ExpiresHeader` | `Expires`; `ExpiresHeader` in metadata |
 | Checksum | Computed: a full-object CRC64NVME of the bytes written (`S3.DefaultChecksumAlgorithm`, `None` turns it off); a structured value has none | Computed, as for a raw `PUT` | `ChecksumAlgorithm`, `ChecksumValue`, `ChecksumType` in metadata; S3 `GetObject` and `HeadObject` with `x-amz-checksum-mode: ENABLED` |
-| Part layout | (S3 only) | (S3 only) | `PartCount` in metadata |
+| Part layout | Set by a multipart completion | Set by a multipart completion | `PartCount` in metadata |
 
 Rules:
 
@@ -1051,7 +1070,7 @@ Rules:
   use them) and are `400`.
 - **Size.** User metadata is at most `Storage.MaxUserMetadataBytes` (default 2048, Amazon S3's 2 KB)
   UTF-8 bytes of names and values together; over it is `413 TooLarge`. Each content header is at
-  most 8 KB. An empty content header is the same as none. Values may not hold control characters
+  most 8 KB (8192 bytes); a longer one is `400 BadRequest`. An empty content header is the same as none. Values may not hold control characters
   other than tab.
 - **Per version.** Each version keeps its own fields: a read, `HEAD`, or metadata read with
   `versionId` returns that version's, and a [restore](#post-v10containerscontainerobjectrestorekeykeyversionidversionid)
@@ -1179,8 +1198,9 @@ counter of a structured value. Reads without a version ID read the current versi
 unversioned container; a key whose latest version is a delete marker is absent (`404`) from reads,
 listings, and search.
 
-Every write (`PUT` and `POST` object, a multipart completion, a metadata update) answers
-`x-pepperx-version-id`, and its JSON body carries `VersionId`. Every read and `HEAD` answers
+Every object write (`PUT` and `POST` object, a metadata update) answers `x-pepperx-version-id`, and its
+JSON body carries `VersionId`. A REST multipart completion answers neither; read the new version's ID
+from the object's metadata or the version listing. Every read and `HEAD` answers
 `x-pepperx-version-id`. Object metadata carries `VersionId`, `IsLatest`, and `IsDeleteMarker`.
 
 The container record (every route that returns a container) carries the state, the retention
@@ -1302,7 +1322,8 @@ Both answer `204`. An unknown `versionId` is `404 NoSuchVersion`.
 ### `POST /v1.0/containers/{container}/object/restore?key={key}&versionId={versionId}`
 
 Copy version `versionId` of the key to a new current version: the undo of an overwrite or a delete. The
-source version stays where it is. `versionId` is required; a delete marker has nothing to restore
+source version stays where it is. `200` with the result below and the new version's `x-pepperx-version-id`.
+`versionId` is required (`400` without it); a delete marker has nothing to restore
 (`405`), and an unknown version is `404 NoSuchVersion`.
 
 ```bash
@@ -2240,16 +2261,15 @@ Failures return a typed JSON body:
 | `NotFound` | 404 | No such container, object, index, backup, or record, or no such route |
 | `NoSuchVersion` | 404 | The key has no version with the `versionId` given |
 | `MethodNotAllowed` | 405 | `versionId` names a delete marker, which has no content to read or restore (`x-pepperx-delete-marker: true`) |
-| `PreconditionFailed` | 412 | A read's `If-Match` or `If-Unmodified-Since` did not hold ([Conditional reads](#conditional-reads)), or a write's or delete's `If-Match` or `If-None-Match` did not hold for the key's current object ([Conditional writes](#conditional-writes)) |
 | `Conflict` | 409 | Already exists, or a concurrent modification conflict (including a [conditional write](#conditional-writes) whose key changed before it committed) |
 | `NotEmpty` | 409 | Container still holds objects and `force` was not set |
 | `NotSupportedInMode` | 409 | Not available in this server mode: rehydrate and backups in Memory mode, `PUT /v1.0/admin/memory` in Durable mode |
 | `DataLossConfirmationRequired` | 409 | Restarting a Memory-mode node without `?confirmDataLoss=true` |
 | `Deleting` | 410 | The extent is being deleted and is no longer readable |
-| `PreconditionFailed` | 412 | A [conditional write](#conditional-writes)'s `If-None-Match: *` or `If-Match` does not hold; nothing was written |
-| `TooLarge` | 413 | Payload, envelope, or a metadata field exceeded a configured limit (`Storage.MaxObjectBytes`, `Storage.Memory.MaxObjectBytes`, `Storage.MaxStructuredWriteBytes`) |
+| `PreconditionFailed` | 412 | A read's `If-Match` or `If-Unmodified-Since` did not hold ([Conditional reads](#conditional-reads)), or a write's `If-None-Match: *` or `If-Match` did not hold for the key's current object, and nothing was written ([Conditional writes](#conditional-writes)) |
+| `TooLarge` | 413 | Payload, envelope, or user metadata exceeded a configured limit (`Storage.MaxObjectBytes`, `Storage.Memory.MaxObjectBytes`, `Storage.MaxStructuredWriteBytes`, `Storage.MaxUserMetadataBytes`) |
 | `InternalError` | 500 | Unexpected server-side failure |
-| `NotImplemented` | 501 | Not available on this protocol surface, or the node has no data-type engine |
+| `NotImplemented` | 501 | Not available on this protocol surface, the node has no data-type engine, or a write sent `If-None-Match` with an ETag rather than `*` |
 | `InsufficientStorage` | 507 | Memory mode: the write needs more memory than `Storage.Memory.MaxMemoryBytes` allows and nothing can be evicted (always the case under `noeviction`) |
 
 A method and path the node does not serve (an unknown route, or a known path with a method it does not

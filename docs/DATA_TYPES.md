@@ -380,7 +380,8 @@ fields as JSON). They are created and changed with `FT.*` over RESP or the comma
 Send the envelope you read, with the content type `application/vnd.pepperx.value+json`. The key's
 existing value, of any type, is replaced by a new value of the envelope's `Type`, the way `SET`
 replaces any value in Redis. Labels, tags, the metadata object, and expiry are set exactly as for a
-string write.
+string write. The S3 object attributes (user metadata, content headers, checksums) are not: a
+structured value has none ([Rules for writes](#rules-for-writes)).
 
 ### REST
 
@@ -477,7 +478,22 @@ const session = await client.readValueAs('app', 'session:42', 'Hash');
 - **An empty value deletes the key.** Redis never keeps an empty hash, list, set, or sorted set, so
   writing one with no members deletes the key; the response is `200` with `"Deleted": true`. A stream
   with no entries but with groups is kept.
-- Multipart uploads always store strings.
+- **No S3 object attributes.** A structured value takes no user metadata (`x-amz-meta-*` over S3,
+  `x-pepperx-user-*` or `UserMetadata` elsewhere) and no `Content-Disposition`, `Content-Encoding`, or
+  `Content-Language`. Its bytes over HTTP are a rendered envelope, not stored bytes, so those fields
+  would describe something that does not exist. A write that carries one is refused before anything
+  is written, with a message naming the header or field: `400 BadRequest` on REST and WebSockets, a
+  tool error on MCP, and `400 InvalidArgument` on S3. The `Cache-Control` and `Expires` request headers are the exception: HTTP
+  clients send them on their own (Postman and browsers send `Cache-Control: no-cache` on every
+  request), so an envelope `PUT` over REST or S3 ignores them, neither refusing nor storing them. The
+  JSON fields `CacheControl` and `ExpiresHeader` (REST `POST`, WebSockets, MCP) are deliberate and
+  are still refused.
+- **Checksums are checked, not kept.** Every current AWS SDK sends a checksum with `PutObject`, so an
+  S3 envelope write verifies a `Content-MD5` or `x-amz-checksum-*` header against the envelope bytes
+  it received (`400 BadDigest` on a mismatch) and then stores no checksum. A structured value gets no
+  default CRC64NVME either, and a read reports no checksum.
+- Multipart uploads and POST uploads always store strings. A POST upload with the envelope content
+  type is `400 InvalidArgument`.
 - The container's default TTL applies to an envelope write that names no expiry, as for a string.
 - Restored or replaced values keep no member-level state the envelope does not carry: a stream's
   pending entries lists, and the internal state listed under each type above.
@@ -788,7 +804,7 @@ atomic across all nodes. A mutation touches only the members it changes.
 
 **Consistency across nodes (Durable).** A structured value is in PostgreSQL the moment the command
 returns, so the next read on any node sees it. Structured values bypass the per-container cache,
-which caches strings only. See [`CACHING.md`](../archive/CACHING_PLAN.md).
+which caches strings only. See [`CACHING.md`](CACHING.md).
 
 **Memory mode** is single-node and does not persist. See [`MEMORY_MODE.md`](MEMORY_MODE.md).
 
@@ -886,6 +902,7 @@ is listed in [`REST_API.md`](REST_API.md).
 |---|---|---|---|
 | Malformed envelope (bad JSON, unknown `Type`, duplicate members, decreasing stream ids, bad base64, non-numeric score) | `400 InvalidValueEnvelope`, naming the problem and its JSON path, for example `Duplicate set member. (at $.Value[1])` | `400 InvalidArgument` | `InvalidValueEnvelope` |
 | Envelope over `Storage.MaxStructuredWriteBytes` | `413 TooLarge` | `EntityTooLarge` | `TooLarge` |
+| User metadata or a content header on an envelope write | `400 BadRequest` | `400 InvalidArgument` | `BadRequest` (WebSockets), a tool error (MCP) |
 | A Redis error from a command (`WRONGTYPE`, arguments, unknown command, `EXECABORT`) | `400 CommandError`, Redis's text in `Message` | n/a | `CommandError` |
 | Command not allowed on the command interface | `400 CommandNotAllowed` | n/a | `CommandNotAllowed` |
 | Watched key changed | `200`, `"Executed": false` | n/a | `"Executed": false` |

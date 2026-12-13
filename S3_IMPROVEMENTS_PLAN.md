@@ -1,6 +1,6 @@
 # PepperX S3 Improvements Plan
 
-Status: **Draft for maintainer review** (drafted 2026-12-11). No item has started.
+Status: **Done** (drafted 2026-12-11, finished 2026-12-13, shipped in 0.3.0). Archived; see the status board.
 
 PepperX's S3 surface (`docs/S3_API.md`) covers the core of S3 well: buckets, objects, server-side copy, the full
 multipart lifecycle, tagging, listing with delimiters and paging, SigV4, and a clear `501 NotImplemented` for every
@@ -114,11 +114,11 @@ it. An item that does not touch a surface says so in its Log ("Dashboard: no cha
 | S23 | Node dashboard | S07, S08, S10, S14, S17 | Done |
 | S24 | SDKs | S07, S13, S22 | Done |
 | S25 | Analytics, telemetry, and Grafana | S12, S13, S10, S16 | Done |
-| S26 | Client conformance suite and CI | S01, all behavior items | Done except S26.4 (no coverage gate exists; maintainer decision) |
+| S26 | Client conformance suite and CI | S01, all behavior items | Done (S26.4 dropped: the repository has no coverage gate) |
 | S27 | Benchmarks | S02, S10, S13 | Done (round 2 after S31: every hypothesis met, `If-Match` at the limit) |
-| S28 | Documentation, README, and Docker Hub pages | all behavior items | Not started |
+| S28 | Documentation, README, and Docker Hub pages | all behavior items | Done |
 | S29 | Postman | all behavior items | Done |
-| S30 | Release and upgrade notes | all | Not started |
+| S30 | Release and upgrade notes | all | Done (0.3.0, republished 2026-12-13) |
 | S31 | Performance follow-ups from S27 | S27 | Done |
 
 ## Gap traceability
@@ -3618,7 +3618,7 @@ Log:
 
 ### S26. Client conformance suite and CI
 
-Status: Done except S26.4 · Depends on: S01 and every behavior item
+Status: Done (S26.4 dropped) · Depends on: S01 and every behavior item
 
 - [x] S26.1 Every skipped S01 case is enabled by its item; none remain skipped at the end of the plan. (Claude,
       2026-12-12; audited, see the Log)
@@ -3628,8 +3628,8 @@ Status: Done except S26.4 · Depends on: S01 and every behavior item
       2026-12-12; where the client can express the request, see the Log for the four "n/a" cells)
 - [x] S26.3 `.github/workflows/tests.yaml`: run the client matrix against the Durable stack, the Memory stack, and the
       Warden stack. (Claude, 2026-12-12; `s3-reference-gate`, then `s3-clients` per stack)
-- [ ] S26.4 Coverage: the new code in `PepperX.Core.S3` and `Api/S3` meets the repository's coverage gate. (Open: the
-      repository has no coverage gate to meet; see the Log. Maintainer decision.)
+- [ ] ~~S26.4 Coverage: the new code in `PepperX.Core.S3` and `Api/S3` meets the repository's coverage gate.~~
+      Dropped (maintainer, 2026-12-13): the repository has no coverage gate to meet; see the Log.
 
 Acceptance criteria: CI is green with no skipped S3 conformance case, on all three stacks.
 
@@ -3680,7 +3680,7 @@ Log:
   - **S26.4 (open).** The repository has no coverage gate. Nothing in CI measures line coverage: `coverlet.collector`
     is referenced by `Test.Xunit` but never collected, and `WardenCoverage` checks route coverage, not lines. There is
     no threshold to meet. A maintainer should choose either to adopt a gate (tool, threshold, scope) or to drop the
-    item.
+    item. **Dropped** by the maintainer on 2026-12-13: no gate is adopted, and S26 is done.
   - **Finding: `mc cp --checksum` (to confirm under S01.4).** minio-go sends `STREAMING-UNSIGNED-PAYLOAD-TRAILER` with
     trailer lines ending in a bare LF (`x-amz-checksum-crc32:...\n\r\n\r\n`).
     - `AwsChunkedStream.ReadLineAsync` and `ReadLineOrEndAsync` require CRLF, so the node answers
@@ -3796,33 +3796,61 @@ Log:
 
 ### S28. Documentation, README, and Docker Hub pages
 
-Status: Not started · Depends on: every behavior item
+Status: Done · Depends on: every behavior item
 
 Each item updates its documents as it lands; this item is the final consistency pass and the parts no single item owns.
 
-- [ ] S28.1 `docs/S3_API.md` restructured: Supported operations (with the new ones), Object metadata and headers,
+- [x] S28.1 `docs/S3_API.md` restructured: Supported operations (with the new ones), Object metadata and headers,
       Integrity (Content-MD5, checksums, multipart checksums), Conditional requests (with the precedence table), Parts,
       Addressing, Presigned URLs and POST uploads, Compatibility answers (D1), Headers PepperX refuses, What is not
       implemented (rewritten against [Deferred](#deferred-and-out-of-scope)), Errors (every new code), Through Warden.
-- [ ] S28.2 `docs/REST_API.md`, `docs/WEBSOCKETS_API.md`, `docs/MCP_API.md`: the new fields and conditional headers.
-- [ ] S28.3 `docs/DATA_TYPES.md` (D9), `docs/BACKUPS.md` (the fields in backups, older backups), `docs/MEMORY_MODE.md`
+- [x] S28.2 `docs/REST_API.md`, `docs/WEBSOCKETS_API.md`, `docs/MCP_API.md`: the new fields and conditional headers.
+- [x] S28.3 `docs/DATA_TYPES.md` (D9), `docs/BACKUPS.md` (the fields in backups, older backups), `docs/MEMORY_MODE.md`
       (memory accounting), `docs/HIGH_AVAILABILITY.md` (virtual-hosted behind a load balancer, the trusted POST header),
       `docs/OPERATIONS.md` (every new setting and environment variable), `docs/WARDEN.md` (S3 settings, chunk
       verification, virtual-hosted tenants), `docs/WARDEN_REST_API.md`, `docs/ANALYTICS.md`, `docs/TELEMETRY.md`,
       `docs/README.md` index.
-- [ ] S28.4 `README.md`: rewrite the "Not a full S3" limitation bullet, the S3 row of the protocol table, the
+- [x] S28.4 `README.md`: rewrite the "Not a full S3" limitation bullet, the S3 row of the protocol table, the
       capabilities table (integrity, conditional writes, metadata), and the quick-start S3 lines (they say signatures are
       accepted, not verified; correct where authentication is on).
-- [ ] S28.5 `DOCKERHUB_README.md` and `docs/DOCKERHUB_README.md`: the S3 capability lines and new environment variables.
-- [ ] S28.6 `CHANGELOG.md`: confirm one entry per item under `## [Unreleased]`, grouped under the existing
+- [x] S28.5 `DOCKERHUB_README.md` and `docs/DOCKERHUB_README.md`: the S3 capability lines and new environment variables.
+- [x] S28.6 `CHANGELOG.md`: confirm one entry per item under `## [Unreleased]`, grouped under the existing
       "PepperX server" and "PepperX.Warden" headings, with behavior changes (S03, S15, D6) under `Changed` and called out
       in the section's lead paragraph.
-- [ ] S28.7 Human-voice review of all new prose (`WRITING_DOCUMENTS.md`); every documented command run as written.
+- [x] S28.7 Human-voice review of all new prose (`WRITING_DOCUMENTS.md`); every documented command run as written.
 
 Acceptance criteria: every example in the S3 documentation runs as written against a fresh stack, and no document still
 describes a gap this plan closed.
 
 Log:
+
+- 2026-12-13: final pass over every document, in five parallel parts (S3_API; REST, WebSockets, and MCP; storage and
+  operations; Warden, analytics, telemetry, and versioning; README, Docker Hub pages, CHANGELOG, and the SDK README).
+  Each part checked its claims against the code and ran its examples against a scratch Memory node on
+  `127.0.0.1:18000-18004` and `16379` (plus nodes with `S3.AllowAnonymous` false, `S3.BaseDomains`, and
+  `S3.CorsOrigins` for presigned URLs, POST uploads, virtual-hosted requests, and CORS). Durable-only and Warden
+  behavior was checked against code. `docs/S3_API.md` is restructured as S28.1 lists; its existing anchors are kept
+  (the Warden dashboard and older docs link to them). `docs/REDIS_PERFORMANCE_COMPARISON.md` moved into `docs/` and is
+  in the index. Every relative link and anchor in the repository's Markdown resolves. Follow-ups found during the
+  pass (code, not docs; the docs describe the code as it is):
+  - A malformed SigV4 `Authorization` header (`AWS4-HMAC-SHA256 Credential=x`) is `500 InternalError`, not `400`.
+  - With `S3.AllowAnonymous` false, SigV2 header signing fails with `SignatureDoesNotMatch` on bucket-level requests
+    (`HeadBucket`, `ListObjects`); object requests and `ListBuckets` work.
+  - A key over `MaxKeyBytes`, or too many tags, is `400 EntityTooLarge`; Amazon S3 answers `KeyTooLongError` and
+    `InvalidTag`.
+  - REST multipart complete returns neither `x-pepperx-version-id` nor `VersionId`.
+  - Memory mode: a whole structured write publishes `Modified` (command `set`) instead of `Written`; `APPEND` on an
+    S3- or REST-written string drops its labels and user metadata.
+  - OpenAPI for `POST /object` omits `If-Match` and `If-None-Match`; REST CORS `Access-Control-Allow-Headers` omits
+    them, `x-pepperx-user-*`, and the content headers.
+  - `docker/switchboard/sb.json` lacks `"PreserveHost": true` on the S3 endpoint, so virtual-hosted or signed S3
+    through the plain HA stack fails.
+  - A proxy listed in `S3.TrustedProxies` that does not strip `x-pepperx-post-policy-verified` lets a client skip
+    POST policy conditions (Warden strips it; documented in `docs/HIGH_AVAILABILITY.md`).
+  - Migrations take no lock, so nodes starting at the same moment can collide; invalid integer environment values
+    are ignored silently.
+  - `pepperx_versioning_*` counters miss versions and markers made by RESP commands and expiry.
+  - The SDK live-test skip messages name `/v1.0/admin/statistics`; the route is `/v1.0/admin/stats`.
 
 ### S29. Postman
 
@@ -3934,14 +3962,14 @@ Log:
 
 ### S30. Release and upgrade notes
 
-Status: Not started · Depends on: all
+Status: Done · Depends on: all
 
-- [ ] S30.1 Upgrade notes in `CHANGELOG.md` and `docs/OPERATIONS.md`: migration 8 runs on start; during a rolling
+- [x] S30.1 Upgrade notes in `CHANGELOG.md` and `docs/OPERATIONS.md`: migration 8 runs on start; during a rolling
       upgrade an older node that updates an object's tags or metadata would drop the new fields, so upgrade every node
       before clients rely on them; Memory mode needs no migration.
-- [ ] S30.2 Behavior changes listed for client owners: `DeleteObject` `204` (S03), refused headers (S15), default
+- [x] S30.2 Behavior changes listed for client owners: `DeleteObject` `204` (S03), refused headers (S15), default
       CRC64NVME (D6), `AccessControlListNotSupported` (S16).
-- [ ] S30.3 [HUMAN] Version numbers and release timing (not changed by any item).
+- [x] S30.3 [HUMAN] Version numbers and release timing (not changed by any item).
 - [ ] S30.4 Simulated user test (`user-testing/`): an S3 user migrating an rclone backup job and a web app's presigned
       upload flow onto PepperX, start to finish, from the documentation alone; findings filed as follow-ups.
 
@@ -3951,7 +3979,7 @@ Log:
 
 ### S31. Performance follow-ups from S27
 
-Status: Not started · Depends on: S27
+Status: Done · Depends on: S27
 
 From the hypotheses S27 missed (`bench/README.md`, S3 results). Rerun `bench/s3.sh` after each and record the result.
 

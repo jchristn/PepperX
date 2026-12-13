@@ -82,7 +82,7 @@ These work the same whichever node a client reaches:
 
 - `CONFIG SET` changes the node that received it only and is not saved. Use the settings file for
   lasting changes.
-- `CLIENT LIST`, `CLIENT KILL`, `CLIENT UNBLOCK`, and `CLIENT INFO` see the connections of one node.
+- `CLIENT LIST`, `CLIENT UNBLOCK`, and `CLIENT INFO` see the connections of one node.
 - `GET /v1.0/containers/{container}/cache` statistics are those of the node that answered.
 - MCP over HTTP sessions, as described above.
 
@@ -182,6 +182,42 @@ The lists are empty by default. A node with no `TrustedProxies` ignores `X-Forwa
 address. The plain stack (`docker/compose.yaml`) does not set them. The Warden stack's nodes
 (`docker/warden/node.json`) trust the compose network's private ranges on every HTTP surface, so they record the
 client addresses Warden forwards.
+
+### The POST upload header
+
+One header is honored only from a trusted proxy, and it is a privilege rather than an address. Warden checks a
+browser POST upload's signature and policy itself, against the bucket name the client used, and then forwards the
+form with `x-pepperx-post-policy-verified: true`. A node that receives that header from a peer in
+`S3.TrustedProxies` skips its own evaluation of the policy's conditions (expiration, key prefix, size range, and the
+rest), because the policy names Warden's frontend bucket, not the node's. From any other peer the header is ignored
+and the node evaluates the policy as usual.
+
+Warden removes a client's copy of the header before it forwards. Any other proxy you list in `S3.TrustedProxies`
+must do the same: a proxy that passes the header through lets a client skip the policy checks on a POST upload.
+Switchboard does not remove it on its own; add a request `HeaderRules` entry with `"Action": "Remove"` and
+`"Name": "x-pepperx-post-policy-verified"` on the S3 endpoint before trusting it. The plain stack leaves
+`S3.TrustedProxies` empty, so the header has no effect there.
+
+## Virtual-hosted-style S3 behind a load balancer
+
+A node answers virtual-hosted-style S3 requests (`photos.s3.example.com/2026/a.jpg`) for the base domains in
+`S3.BaseDomains` ([S3_API.md](S3_API.md#virtual-hosted-style-addressing)). It finds the bucket in the request's
+`Host` header and nowhere else: it does not read `X-Forwarded-Host`. Behind a load balancer that means four things.
+
+- **Every node gets the same `S3.BaseDomains`** (or `PEPPERX_S3_BASE_DOMAINS`). A node without it treats the request
+  as path-style and answers for the wrong bucket, so a mismatch shows up as intermittent `404`s.
+- **The load balancer passes the client's `Host` unchanged.** Signatures cover `Host` too, so a proxy that rewrites it
+  breaks virtual-hosted requests and, on a node with `S3.AllowAnonymous` false, every signed request. Switchboard
+  sends the origin's `hostname:port` by default; set `"PreserveHost": true` on the S3 endpoint (`pepperx-s3` in
+  `docker/switchboard/sb.json`). The plain stack does not set it, because it serves path-style S3 with anonymous
+  access; the Warden stack's edge sets it on every HTTP endpoint.
+- **DNS** for `*.s3.example.com` (and `s3.example.com`, for path-style clients) points at the load balancer, not at a
+  node.
+- **TLS** terminates at the load balancer with a certificate for `*.s3.example.com`, since a node's S3 listener has
+  none of its own.
+
+Behind Warden, leave the nodes' `S3.BaseDomains` empty: Warden takes virtual-hosted requests on its own base domains
+and forwards them to the nodes path-style ([WARDEN.md](WARDEN.md)).
 
 ## Single points of failure
 
@@ -308,8 +344,8 @@ container, exactly like Switchboard in the plain stack, and the same remedy work
 `warden`, and `edge`), so its failover covers Warden too. Point `database.hostname` in `docker/warden/warden.json`
 at the same writer endpoint as the nodes.
 
-The failover drills planned for this stack (a node, a Warden replica, the shared state node, and PostgreSQL, each
-stopped under load) have not been run yet; they are WARDEN_PLAN.md item W14.7. Until they are, the table above
+The compose failover drills for this stack (a node, a Warden replica, the shared state node, and PostgreSQL, each
+stopped under load) have not been run yet. Until they are, the table above
 describes how the code is built to behave, not a measured result. Outside Docker, the `WardenBalance` test suite puts
 two in-process nodes behind one Warden through `backend.nodes` and checks that requests are balanced across both
 (counted in each node's own request history), that reads right after a node stops still succeed and later ones all

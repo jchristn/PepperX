@@ -225,7 +225,7 @@ them is `400` with nothing written. `ObjectRead` of a string and `ObjectReadMeta
 version its own; `ObjectReadMetadata` also returns `ChecksumAlgorithm`, `ChecksumValue`,
 and `ChecksumType` (a string `ObjectWrite` stores a full-object CRC64NVME of its bytes, as an S3
 `PutObject` does; `S3.DefaultChecksumAlgorithm` `None` turns it off), and `PartCount` for an object
-uploaded over S3 in parts. Each is omitted when unset.
+assembled from a multipart upload. Each is omitted when unset.
 
 At most one of `TtlSeconds`, `ExpiresUtc`, and `NoExpiry`; with none, the container's default TTL
 applies, for strings and structured values alike.
@@ -272,7 +272,10 @@ operations carry it.
 `Offset` and `Count` in the body page through the members, as `?offset=&count=` does on REST; both
 are optional and ignored for strings. `Version` is the value to pass in a transaction's `Watch`. A
 string read returns `Key`, `ExtentId`, `SizeBytes`, `Sha256`, `ContentType`, `ExpiresUtc`,
-`ValueType` (`String`), and `Version`, with the bytes in `DataBase64`.
+`ValueType` (`String`), `Version`, and `VersionId`, plus whichever of `UserMetadata`,
+`ContentDisposition`, `ContentEncoding`, `ContentLanguage`, `CacheControl`, and `ExpiresHeader` the
+object has, with the bytes in `DataBase64`. A value here is JSON text, so user metadata that is not
+US-ASCII comes back as written, with no RFC 2047 encoding.
 
 ### Writing
 
@@ -417,8 +420,8 @@ can never return to `Unversioned`. The model is described in [`VERSIONING.md`](V
 | `ContainerVersioningUpdate` | `Body.State` is `Enabled` or `Suspended`; the result is the state now in effect. `Unversioned` after versioning is `400 InvalidVersioningTransition` |
 | `ContainerRetentionRead` | `{ NoncurrentVersionExpirationDays, NewerNoncurrentVersions, ExpiredObjectDeleteMarkerCleanup }` |
 | `ContainerRetentionUpdate` | Replaces all three from `Body` (a null or absent number clears it) and returns the stored values; `NoncurrentVersionExpirationDays` 1 to 36500, `NewerNoncurrentVersions` 1 to 100, otherwise `400` |
-| `ObjectVersionList` | One version page: `Prefix`, `Delimiter`, `KeyMarker`, `VersionIdMarker`, `NextKeyMarker`, `NextVersionIdMarker`, `MaxResults`, `IsTruncated`, `CommonPrefixes`, `Versions` (each with `Key`, `VersionId`, `IsLatest`, `IsDeleteMarker`, `SizeBytes`, `Etag`, `ContentType`, `ValueType`, `CreatedUtc`, `NoncurrentSinceUtc`). With the envelope's `Key` (or `KeyBase64`), only that key's versions. Page with `KeyMarker` and `VersionIdMarker` set to the previous page's `NextKeyMarker` and `NextVersionIdMarker` |
-| `ObjectVersionRestore` | Copies version `VersionId` of `Key` to a new current version: `{ Key, SourceVersionId, VersionId }`. `VersionId` is required |
+| `ObjectVersionList` | One version page: `Prefix`, `Delimiter`, `KeyMarker`, `VersionIdMarker`, `NextKeyMarker`, `NextVersionIdMarker`, `MaxResults`, `IsTruncated`, `CommonPrefixes`, `Versions` (each with `Key`, `VersionId`, `IsLatest`, `IsDeleteMarker`, `SizeBytes`, `Etag`, `Sha256`, `ContentType`, `ValueType`, `VersionSequence`, `CreatedUtc`, `NoncurrentSinceUtc`, and `ExpiresUtc` when set). With the envelope's `Key` (or `KeyBase64`), only that key's versions. Page with `KeyMarker` and `VersionIdMarker` set to the previous page's `NextKeyMarker` and `NextVersionIdMarker` |
+| `ObjectVersionRestore` | Copies version `VersionId` of `Key` to a new current version: `{ Key, SourceVersionId, VersionId }` with `StatusCode` `200`. `VersionId` is required (`400` without it) |
 
 With `VersionId`, `ObjectRead` returns that version (its `Result` carries `VersionId`; a structured version
 returns `ValueType` and its envelope in `Value`, exactly as the current value does), and
@@ -563,7 +566,7 @@ Matching events arrive as messages with `Type` `Notification` and no `RequestId`
 
 | `EventType` | Raised when |
 |---|---|
-| `Written` | A string is created or replaced on any protocol (including multipart completion), or a structured value is written whole (an envelope write, `RESTORE`) |
+| `Written` | A string is created or replaced on any protocol (including multipart completion), or a structured value is written whole (an envelope write, `RESTORE`). A Memory-mode node announces a whole structured write as `Modified` instead, with `Command` `set` (or `restore`) |
 | `Modified` | A structured value changes in place (`HSET`, `RPUSH`, `ZADD`, `JSON.SET`, `TS.ADD`, ...). `Command` names the change as Redis names it in keyspace notifications |
 | `MetadataUpdated` | Labels, tags, or the metadata object change |
 | `Deleted` | A key is deleted, including by container deletion, `FLUSHDB`, `FLUSHALL`, a command that empties a value, and Memory-mode eviction (`Reason` `Evicted`) |
@@ -716,19 +719,19 @@ A failed operation returns a response envelope, not a closed connection:
     "Error": "NotFound",
     "Message": "Object not found.",
     "StatusCode": 404
-  },
+  }
 }
 ```
 
-`Error.Error` uses the same vocabulary as REST; see [errors](REST_API.md#errors). The codes added in
-0.2.0:
+`Error.Error` uses the same vocabulary as REST; see [errors](REST_API.md#errors). Beyond the familiar
+`BadRequest`, `NotFound`, and `Conflict`, these are the ones a WebSocket client is most likely to meet:
 
 | `Error` | `StatusCode` | When |
 |---|---|---|
 | `CommandError` | 400 | A command returned a Redis error (the message is the Redis text, for example `WRONGTYPE Operation against a key holding the wrong kind of value`), or a transaction was cancelled with `EXECABORT` |
 | `CommandNotAllowed` | 400 | `Command` or `Transaction` named a blocking, pub/sub, connection, server, scripting, or transaction-control command, or reached a key in another database |
 | `InvalidValueEnvelope` | 400 | A structured write's envelope is malformed; the message names the problem and its JSON path |
-| `TooLarge` | 413 | An envelope is larger than `Storage.MaxStructuredWriteBytes` (this code existed before 0.2.0 and now covers envelopes too) |
+| `TooLarge` | 413 | A payload over the object size limit, an envelope larger than `Storage.MaxStructuredWriteBytes`, or user metadata over `Storage.MaxUserMetadataBytes` |
 | `InsufficientStorage` | 507 | Memory mode: the write would exceed `Storage.Memory.MaxMemoryBytes` and nothing can be evicted |
 | `NotSupportedInMode` | 409 | A backup operation on a Memory-mode node, or `MemoryUpdate` on a Durable node |
 | `InvalidVersioningTransition` | 400 | `ContainerVersioningUpdate` asked a versioned container to return to `Unversioned` |

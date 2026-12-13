@@ -1,13 +1,14 @@
 # PepperX S3 API
 
 PepperX 0.3.0 (alpha) speaks enough of the S3 API that existing S3 tooling (the AWS CLI, the AWS
-SDKs, `s3cmd`, `rclone`) works against it unchanged for the operations it supports. The point is not
-S3 compatibility for its own sake; it is that you do not have to write a PepperX client to use PepperX
-from a language that already has an S3 one.
+SDKs, the MinIO client, `s3cmd`, `rclone`) works against it unchanged for the operations it supports. The
+point is not S3 compatibility for its own sake; it is that you do not have to write a PepperX client to use
+PepperX from a language that already has an S3 one.
 
-The surface is narrow: buckets, objects, and tags. See
-[what is not implemented](#what-is-not-implemented) for what is left out, why, and how a node answers
-it.
+The surface covers buckets, objects, tags, multipart uploads, versioning, user metadata, checksums,
+conditional requests, presigned URLs, and browser POST uploads. Configuration S3 models that PepperX has no
+use for (bucket policies, replication, website hosting, and the like) is refused with `501`, never accepted
+and ignored; [What is not implemented](#what-is-not-implemented) lists it with the reasons.
 
 Default port: **8001**. The S3 surface works the same in Durable and Memory mode (see
 [`MEMORY_MODE.md`](MEMORY_MODE.md)).
@@ -17,24 +18,26 @@ Default port: **8001**. The S3 surface works the same in Durable and Memory mode
 ## Contents
 
 - [Mapping onto PepperX concepts](#mapping-onto-pepperx-concepts)
-- [Authentication](#authentication)
 - [Listener settings](#listener-settings)
 - [Connecting](#connecting)
-- [Virtual-hosted-style addressing](#virtual-hosted-style-addressing)
-- [Browser access (CORS)](#browser-access-cors)
 - [Supported operations](#supported-operations)
 - [Structured values](#structured-values)
-- [User metadata and content headers](#user-metadata-and-content-headers)
-- [Browser-based POST uploads](#browser-based-post-uploads)
-- [Object expiry](#object-expiry)
-- [Versioning](#versioning)
+- [Object metadata and headers](#object-metadata-and-headers)
+- [Integrity](#integrity)
+- [Conditional requests](#conditional-requests)
+- [Reading by part](#reading-by-part)
+- [Addressing](#addressing)
+- [Authentication](#authentication)
+- [Presigned URLs and POST uploads](#presigned-urls-and-post-uploads)
 - [ACLs and Object Ownership](#acls-and-object-ownership)
-- [What is not implemented](#what-is-not-implemented)
 - [Headers PepperX refuses](#headers-pepperx-refuses)
+- [Versioning](#versioning)
+- [What is not implemented](#what-is-not-implemented)
 - [Errors](#errors)
 - [Monitoring](#monitoring)
 - [Through Warden](#through-warden)
 - [Performance](#performance)
+- [Client conformance](#client-conformance)
 
 ---
 
@@ -83,86 +86,6 @@ of the uploaded bytes and reject the response otherwise. Treat `ETag` as an S3 p
 
 ---
 
-## Authentication
-
-By default a node's S3 surface does not authenticate, consistent with PepperX being unauthenticated
-infrastructure. It accepts unsigned requests and requests signed with any access key and any secret,
-Signature Version 4 or 2, and it does not verify signatures.
-
-Static credentials exist (`S3.StaticAccessKey` / `S3.StaticSecretKey`, both `pepperx` by default) because
-most S3 clients refuse to send an unsigned request; the AWS SDKs in particular will not construct one. With the
-default settings, configure any client with them (or with any other pair). They are a client-compatibility
-affordance there, not a security control.
-
-### `S3.AllowAnonymous`
-
-`S3.AllowAnonymous` (default `true`) decides whether the node checks requests at all:
-
-| `AllowAnonymous` | Unsigned request | Signed with `StaticAccessKey` and `StaticSecretKey` | Signed with another secret | Signed with another access key |
-|---|---|---|---|---|
-| `true` (default) | Accepted | Accepted | Accepted | Accepted |
-| `false` | `403 AccessDenied` | Accepted | `403 SignatureDoesNotMatch` | `403 AccessDenied` |
-
-With `false`, the node verifies each request's signature against its one static credential pair, so the pair is
-then a shared secret: change `StaticSecretKey` from the default, and give it only to the clients that may use the
-node. A node refuses to start with `false` and an empty `StaticAccessKey` or `StaticSecretKey`. A refused request
-runs nothing, and authentication comes first: an unsigned request for an
-[unsupported subresource](#how-a-node-answers-them) gets `403`, not `501`.
-
-What `false` does not do:
-
-- **It is one credential, not users or permissions.** Every client holding the pair can do everything the S3
-  surface allows, in every bucket. For per-tenant, per-role S3 access, put [Warden](#through-warden) in front of
-  the node.
-- **It applies to S3 only.** REST, RESP, WebSockets, and MCP stay unauthenticated, so the same data is reachable
-  there unless the network keeps clients away from those ports.
-- **Leave it `true` on a node behind Warden.** Warden checks its clients' signatures with their own credentials
-  and forwards the request unchanged, so the node would see signatures made with secrets it does not have.
-
-A Signature Version 4 request whose payload is signed (rather than streamed or `UNSIGNED-PAYLOAD`) is read into
-memory whole before the node checks its signature, so a very large single `PutObject` signed that way needs that
-much memory. The SDKs send uploads in one of the [streaming forms](#upload-modes) (`STREAMING-...`), which are
-not held in memory: the seed signature in the `Authorization` header is checked, and in the two signed streaming
-modes every chunk signature and the trailer signature are checked as the body streams
-([Chunk and trailer signatures](#chunk-and-trailer-signatures)). That includes `STREAMING-UNSIGNED-PAYLOAD-TRAILER`, what `aws s3 cp` sends at its defaults even over HTTP:
-S3Server cannot check that mode's signature itself, so the node checks it, with the same Signature Version 4 code
-Warden uses, before S3Server sees the request.
-
-### Presigned URLs
-
-With `S3.AllowAnonymous` false, a node verifies presigned URLs against its static credential pair, so a URL made
-by `aws s3 presign`, an AWS SDK (`GetPreSignedURL`, boto3 `generate_presigned_url`), or any other S3 signer works
-for the operation, bucket, and key it was signed for, `GET`, `HEAD`, `PUT`, and the rest alike. With `true` (the
-default) a presigned URL is accepted like any other request, without being checked.
-
-- **Signature Version 4** (`X-Amz-Algorithm`, `X-Amz-Credential`, `X-Amz-Date`, `X-Amz-Expires`,
-  `X-Amz-SignedHeaders`, `X-Amz-Signature` in the query) is verified by S3Server: the URL is valid from its
-  `X-Amz-Date`, less 15 minutes of clock skew, until `X-Amz-Expires` seconds later, and `X-Amz-Expires` must be at
-  most 604800 (7 days); `X-Amz-Expires=0` is an expired URL (`403 AccessDenied`, "Request has expired"), as Amazon S3
-  answers it. The credential must have the five parts `<access key>/<date>/<region>/<service>/aws4_request`;
-  its region is not restricted (it is covered by the signature), as for a signed header. A scope naming another
-  service, or a date other than `X-Amz-Date`'s, gets `400 AuthorizationQueryParametersError` with Amazon S3's
-  message ("Error parsing the X-Amz-Credential parameter; incorrect service ..." and "Invalid credential date ...").
-- **Signature Version 2** query signing (`AWSAccessKeyId`, `Expires`, `Signature`; what boto3's
-  `generate_presigned_url` makes by default for a custom endpoint) is verified too, by S3Server, since a node
-  accepts Signature Version 2 in the `Authorization` header (Warden refuses both forms). `Expires` is a Unix time;
-  a URL past it gets `403 AccessDenied` "Request has expired", with no clock skew allowed. The sub-resources and
-  [`response-*` overrides](#response--overrides) in the query are signed with their decoded values, as Amazon S3
-  signs them, so a boto3 link that downloads under a chosen file name works.
-- The payload of a presigned `PUT` is not signed (`UNSIGNED-PAYLOAD`), as with Amazon S3.
-
-| Presigned URL | Code | HTTP |
-|---|---|---|
-| Expired, or `X-Amz-Expires=0` (`Request has expired`, either signature version), or signed more than 15 minutes in the future (`Request is not valid yet`) | `AccessDenied` | 403 |
-| An access key other than `S3.StaticAccessKey` | `AccessDenied` | 403 |
-| Signed with another secret, or changed after signing (another method, key, signature, or an added query parameter) | `SignatureDoesNotMatch` | 403 |
-| Missing or malformed presign parameters, an algorithm other than `AWS4-HMAC-SHA256`, a negative `X-Amz-Expires` or one over 604800, or a credential scope naming another service or a date other than `X-Amz-Date`'s | `AuthorizationQueryParametersError` | 400 |
-| An `Authorization` header with presign parameters of either version ("Only one auth mechanism allowed; ...") | `InvalidArgument` | 400 |
-
-A refused presigned request runs nothing: a refused presigned `PUT` stores nothing.
-
----
-
 ## Listener settings
 
 The `S3` section of the node's settings file:
@@ -194,7 +117,7 @@ The largest single `PutObject` is `Storage.MaxObjectBytes`; see [Multipart uploa
 
 The examples use path-style addressing (`http://127.0.0.1:8001/telemetry/...`), which works on every node.
 Virtual-hosted style (`http://telemetry.s3.example.com:8001/...`) needs a base domain and a wildcard DNS name; see
-[Virtual-hosted-style addressing](#virtual-hosted-style-addressing).
+[Virtual-hosted style](#virtual-hosted-style-addressing).
 
 ### AWS CLI
 
@@ -256,120 +179,35 @@ await client.PutBucketAsync("telemetry");
 
 ---
 
-## Virtual-hosted-style addressing
-
-A request names its bucket in the path (path-style, `/{bucket}/{key}`) or in the host name (virtual-hosted style,
-`{bucket}.{base domain}/{key}`). The SDKs default to virtual-hosted style for Amazon S3. A node answers both once it
-knows its base domains:
-
-```json
-"S3": { "BaseDomains": [ "s3.example.com" ] }
-```
-
-or `PEPPERX_S3_BASE_DOMAINS=s3.example.com`. Then:
-
-- A request whose `Host` is `{bucket}.s3.example.com` (any port) is virtual-hosted: the bucket is the first label and
-  the path is the key. `photos.s3.example.com/2026/a.jpg` is bucket `photos`, key `2026/a.jpg`.
-- A request to `s3.example.com` itself, to an IP address, or to any other name is path-style, as before. Both styles
-  work on the same listener at once.
-- Several base domains may be listed; the longest one that matches wins. A name is written without a scheme, port,
-  path, or wildcard (`*.s3.example.com` and a trailing dot are accepted and normalized). Bucket names in PepperX have
-  no dots, so a host two labels under the base domain (`a.b.s3.example.com`) is `404 NoSuchBucket`.
-- With no base domains (the default) nothing changes: every request is path-style, whatever its host.
-
-Answers follow the request's style: the `Location` of `CompleteMultipartUpload` is an absolute URL, as Amazon S3
-returns it, `{scheme}://{host}/{key}` on a virtual-hosted request and `{scheme}://{host}/{bucket}/{key}` on a
-path-style one, where the host is the request's `Host` and the key is percent-encoded (`/` as `%2F`); through Warden
-the scheme and host are the ones the client addressed. The `Resource` of an error is `/{key}` or `/{bucket}/{key}`
-in the same way. Presigned URLs work in both styles,
-with Signature Version 4 and Version 2 (Version 2 signs `/{bucket}/{key}` either way).
-
-What the deployment provides:
-
-- **DNS.** A wildcard record, `*.s3.example.com`, pointing at the node or its load balancer, and one for
-  `s3.example.com` if path-style clients use that name. A bucket created later needs no new record.
-- **TLS.** A certificate for `*.s3.example.com` (and `s3.example.com`) on whatever terminates TLS: a node's S3 listener
-  has none, so that is the load balancer or [Warden](#through-warden). A wildcard covers one label, which is why bucket
-  names without dots matter.
-- **The `Host` header unchanged.** A proxy in front of the node must pass the client's `Host`, as signatures cover it
-  anyway.
-
-Clients:
-
-```bash
-# AWS CLI: ~/.aws/config
-[default]
-s3 =
-    addressing_style = virtual
-aws --endpoint-url http://s3.example.com:8001 s3 ls s3://photos/
-```
-
-```python
-s3 = boto3.client("s3", endpoint_url="http://s3.example.com:8001",
-                  config=Config(s3={"addressing_style": "virtual"}), ...)
-```
-
-For the AWS SDK for .NET, leave `ForcePathStyle` false and set `ServiceURL` to the base domain; for the AWS SDK for
-JavaScript v3, leave `forcePathStyle` false. On one machine, `*.localhost` resolves to the loopback address on most
-systems, so `S3.BaseDomains: [ "s3.localhost" ]` and `http://s3.localhost:8001` try it without DNS.
-
----
-
-## Browser access (CORS)
-
-A web page on another origin can call a node's S3 listener directly (the AWS SDK for JavaScript in the browser,
-`fetch`, a [POST upload](#browser-based-post-uploads)) once its origin is listed in `S3.CorsOrigins`:
-
-```json
-"S3": { "CorsOrigins": [ "https://app.example.com", "http://localhost:5173" ] }
-```
-
-or `PEPPERX_S3_CORS_ORIGINS=https://app.example.com,http://localhost:5173`. `*` allows any origin. An entry must be
-`*` or `scheme://host[:port]` with `http` or `https` and no path; anything else stops the node at startup naming
-`S3.CorsOrigins`. Empty, the default, the listener sends no CORS headers at all, as before. The setting applies to the
-S3 listener only; the REST listener has its own CORS, which allows any origin. A node behind Warden leaves it empty:
-Warden answers CORS itself ([Through Warden](#through-warden)). The rules are Warden's (they share
-`PepperX.Core.S3.S3Cors`), with one policy for every bucket rather than a per-bucket CORS configuration
-([What is not implemented](#what-is-not-implemented)).
-
-- **Preflight.** An `OPTIONS` request with `Origin` and `Access-Control-Request-Method` is answered by the node before
-  any authentication, so it needs no signature even with `S3.AllowAnonymous` false. When the origin is listed, the
-  method is `GET`, `PUT`, `POST`, `DELETE`, or `HEAD`, and every header in `Access-Control-Request-Headers` is an S3
-  request header (`Authorization`, `Range`, `Cache-Control`, `Expires`, `Accept`, `Accept-Language`,
-  `X-Requested-With`, and any `Content-*`, `x-amz-*`, `If-*`, or `amz-sdk-*` header, which covers signing, checksums,
-  user metadata, conditional requests, and the JavaScript SDK's own headers), the answer is `200` with
-  `Access-Control-Allow-Origin` (the origin, or `*`), `Access-Control-Allow-Methods: GET, PUT, POST, DELETE, HEAD`,
-  `Access-Control-Allow-Headers` (the requested headers, or the common S3 request headers when none are named),
-  `Access-Control-Max-Age: 600`, `Access-Control-Expose-Headers`, and
-  `Vary: Origin, Access-Control-Request-Headers, Access-Control-Request-Method`. Otherwise the answer is
-  `403 AccessForbidden` with Amazon S3's message and no CORS headers:
-
-  ```xml
-  <Error><Code>AccessForbidden</Code><Message>CORSResponse: This CORS request is not allowed. This is usually because the evalution of Origin, request method / Access-Control-Request-Method or Access-Control-Request-Headers are not whitelisted by the resource's CORS spec.</Message><Method>PATCH</Method><RequestId>...</RequestId></Error>
-  ```
-
-  An `OPTIONS` without both headers is not a preflight and is answered as before.
-- **Every other answer** to a listed origin, errors included (`403 AccessDenied` for an unsigned request, `404`,
-  a POST policy refusal), carries `Access-Control-Allow-Origin`, `Vary: Origin` (not with `*`), and
-  `Access-Control-Expose-Headers`: `ETag`, `x-amz-request-id`, `x-amz-id-2`, `x-amz-version-id`,
-  `x-amz-delete-marker`, `Last-Modified`, `Content-Length`, `Content-Range`, `Accept-Ranges`, the content headers,
-  the `x-amz-checksum-*` headers with `x-amz-checksum-type` and `x-amz-checksum-algorithm`, `x-amz-mp-parts-count`,
-  `x-amz-expiration`, `x-amz-bucket-region`, `x-amz-server-side-encryption`, `Location`, and the object's own
-  `x-amz-meta-*` names on `GetObject` and `HeadObject` (CORS has no wildcard for a prefix). A request from an
-  unlisted origin is still served, without CORS headers, so the browser keeps the answer from the page: CORS is not
-  authorization.
-- **Credentials.** Requests are authenticated by signatures, not cookies, so `Access-Control-Allow-Credentials` is
-  not sent.
-
----
-
 ## Supported operations
+
+Every operation below works on a node in Durable and Memory mode and through Warden. The tables say what each one
+supports; the sections after them cover the parts with more to say: upload modes, `CopyObject`, multipart uploads,
+listings, and ETags. Metadata, checksums, conditions, part reads, versions, and ACLs have sections of their own.
 
 ### Service
 
 | Operation | Notes |
 |---|---|
-| `ListBuckets` | Every container, in name order (UTF-8 byte order). As in Amazon S3, a request with any of `prefix`, `max-buckets`, `continuation-token`, or `bucket-region` gives each bucket `BucketRegion` (`S3.Region`), and a request with none of them omits it. Without `max-buckets` every bucket is returned in one response. `max-buckets` (1 to 10,000; anything else is `400 InvalidArgument`) pages the list with an opaque `ContinuationToken`; send it back as `continuation-token` for the next page, and a token the node did not issue is `400 InvalidArgument` ("The continuation token provided is incorrect"). A `continuation-token` without `max-buckets` returns the rest of the list. `prefix` keeps the buckets whose names start with it and is echoed as `Prefix`. `bucket-region` equal to `S3.Region` lists the buckets; Amazon S3 serves `bucket-region` only at that region's endpoint, so any other value is `400 InvalidArgument`: "Requests with bucket-region specified must be made to the corresponding regional endpoint" when it looks like an AWS region name (it matches `^[a-z]{2}(-[a-z]+)+-\d+$`, such as `eu-west-3` or `us-gov-west-1`), and "Argument value <value> is not a valid AWS Region" otherwise (PepperX keeps no list of AWS regions, so a well-formed name that AWS does not have gets the first message) |
+| `ListBuckets` | Every container, in name order (UTF-8 byte order), in one response or in pages; see below |
+
+`ListBuckets` without arguments returns every bucket at once. `max-buckets` (1 to 10,000; anything else is
+`400 InvalidArgument`) pages the list: a truncated page carries an opaque `ContinuationToken`, which goes back as
+`continuation-token` for the next page. A token the node did not issue is `400 InvalidArgument` ("The continuation
+token provided is incorrect"), and a `continuation-token` without `max-buckets` returns the rest of the list. `prefix`
+keeps the buckets whose names start with it and is echoed as `Prefix`.
+
+As in Amazon S3, a request with any of `prefix`, `max-buckets`, `continuation-token`, or `bucket-region` gives each
+bucket a `BucketRegion` (`S3.Region`), and a request with none of them leaves it out. `bucket-region` equal to
+`S3.Region` lists the buckets. Amazon S3 serves `bucket-region` only at that region's own endpoint, so any other value
+is `400 InvalidArgument`: "Requests with bucket-region specified must be made to the corresponding regional endpoint"
+when it looks like an AWS region name (it matches `^[a-z]{2}(-[a-z]+)+-\d+$`, such as `eu-west-3` or
+`us-gov-west-1`), and "Argument value <value> is not a valid AWS Region" otherwise. PepperX keeps no list of AWS
+regions, so a well-formed name that AWS does not have gets the first message.
+
+```bash
+aws --endpoint-url http://127.0.0.1:8001 s3api list-buckets --max-buckets 100 --prefix team-
+```
 
 ### Buckets
 
@@ -409,8 +247,8 @@ delete marker even when the key has no current version (a new marker each time w
 when `Suspended`), and replies `x-amz-delete-marker: true` with the marker's version ID, as Amazon S3 does.
 `DeleteObject` with a well-formed `versionId` the key does not have (another key's version, a key that does not
 exist, or `null` when nothing is stored as `null`, in any bucket) is idempotent too: `204` with the version ID
-echoed in `x-amz-version-id`, nothing removed and no marker added, as observed on Amazon S3
-(`S3_IMPROVEMENTS_PLAN.md` S01.4); `DeleteObjects` already reported such an entry as deleted.
+echoed in `x-amz-version-id`, nothing removed and no marker added, which is what Amazon S3 was observed to answer.
+`DeleteObjects` reports such an entry as deleted.
 
 `PutObject` and `UploadPart` accept every upload mode current SDKs use at their defaults (see
 [Upload modes](#upload-modes)). The chunk framing is decoded before the payload is stored, so an object uploaded
@@ -452,38 +290,6 @@ Warden. A streaming body:
 
 Nothing refused is stored.
 
-### Chunk and trailer signatures
-
-In the two signed streaming modes each chunk carries a `chunk-signature`, chained from the seed signature in the
-`Authorization` header: chunk *n* signs its own data and chunk *n-1*'s signature, and the terminal zero-length chunk
-is signed the same way. With `STREAMING-AWS4-HMAC-SHA256-PAYLOAD-TRAILER` the trailer is signed too
-(`x-amz-trailer-signature`, chained from the terminal chunk's signature), so the trailing checksum is protected
-against tampering, not only against corruption.
-
-A node with `S3.AllowAnonymous` false and `S3.VerifyChunkSignatures` true (the default) verifies the whole chain while
-the body streams, on `PutObject` and `UploadPart`, without holding the body in memory: each chunk's signature is
-checked when its last byte has been read, the terminal chunk's before the trailer, and the trailer's before the
-trailing checksum ([Flexible checksums](#flexible-checksums)). Any of these is refused with
-`403 SignatureDoesNotMatch`, and nothing is stored (an existing object is left as it was, and a refused part is not
-recorded):
-
-- a chunk whose data or signature was changed after signing, or that has no `chunk-signature`;
-- a changed, added, or removed trailer field, a changed or missing `x-amz-trailer-signature`;
-- any trailer on `STREAMING-AWS4-HMAC-SHA256-PAYLOAD`, which signs none;
-- a signed streaming mode on a request not signed with `AWS4-HMAC-SHA256` in the `Authorization` header.
-
-The same chain is verified on every request whose body is an XML document sent signed streaming: `PutObjectTagging`,
-`PutBucketTagging`, `DeleteObjects`, `CompleteMultipartUpload`, `CreateBucket`, `PutBucketAcl`, `PutObjectAcl`,
-`PutBucketOwnershipControls`, `PutBucketLifecycleConfiguration`, and `PutBucketVersioning`. A tampered document is
-`403 SignatureDoesNotMatch` before the operation runs, so nothing changes.
-
-A body cut short is `400 IncompleteBody`, as above. After a failed signature the node reads and discards up to 64 MiB
-of the rest of the body, so a client still sending gets the `403`; past that the connection is closed without an
-answer. `STREAMING-UNSIGNED-PAYLOAD-TRAILER` has no chunk signatures (its trailing checksum is verified, not signed),
-and with `S3.AllowAnonymous` true nothing is checked. Through Warden, Warden verifies the same chain with the
-credential's signing key as it forwards the body, holding each chunk until it verifies
-([Through Warden](#through-warden)).
-
 A body may also be sent with HTTP `Transfer-Encoding: chunked` and no `Content-Length`, in any of these modes: the
 AWS SDK for JavaScript v3 sends a stream `Body` as `aws-chunked` with a CRC32 trailer inside HTTP chunking. The node
 removes the HTTP chunking first, then decodes the `aws-chunked` body, and stores only the payload. An HTTP chunked
@@ -491,15 +297,6 @@ body that ends before its zero-length chunk is `400 IncompleteBody`. (S3Server r
 8.2.0; Amazon S3 refuses a plain chunked body without `aws-chunked` with `501 NotImplemented`, which the node accepts on
 purpose: S3Server 8.3's `RejectChunkedTransferEncoding` is left off, so stream uploads from clients that send plain
 chunking keep working.)
-
-`PutObject` replies with an `ETag` header: the quoted MD5 hex of the stored bytes, the same value
-`HeadObject`, `GetObject`, and `ListObjects` report afterwards, so SDKs that check the ETag against
-their own MD5 of the upload (and tools such as `rclone` and `s3cmd`) accept it. A `PutObject` with the
-value envelope content type (`application/vnd.pepperx.value+json`), which stores a structured value,
-replies with the MD5 of the envelope bytes the client sent. A structured value's `GetObject` and
-`HeadObject` ETag is the MD5 of the envelope PepperX renders, so the two agree when the client sent the
-envelope in that rendered form (for example, one it read back); with other spacing or member order they
-differ, while the value is the same.
 
 ### CopyObject
 
@@ -568,14 +365,10 @@ aws --endpoint-url http://127.0.0.1:8001 s3 cp ./4gb.bin s3://telemetry/4gb.bin
 ```
 
 A single `PutObject` may be as large as any object, `Storage.MaxObjectBytes` (5 GiB by default);
-larger requests fail with `EntityTooLarge`. (PepperX v0.2.0 capped a single `PutObject` at 128 MiB,
-S3Server's default.) A body whose payload hash is signed (`x-amz-content-sha256` a SHA-256 hex digest, as boto3 sends
-a `put_object` over plain HTTP) streams too: with `S3.AllowAnonymous` false S3Server hashes it as it is read, and the
-node reads it to its end, so the hash is checked, before it commits anything (a body that does not match is
-`400 XAmzContentSHA256Mismatch`; one shorter than its `Content-Length` is `400 IncompleteBody`). One limit remains on a
-node with `S3.AllowAnonymous` false: a header-signed request that sends no `x-amz-content-sha256` at all (the AWS SDKs
-and CLI always send one) is read into one array to check its hash, so it can carry at most 2,147,483,591 bytes; a
-larger one is `400 EntityTooLarge` with that `MaxSizeAllowed`, before anything is read or stored.
+larger requests fail with `EntityTooLarge`. (PepperX 0.2.0 capped a single `PutObject` at 128 MiB.) Every upload
+mode streams, a signed payload hash included, so a large single `PutObject` does not cost the node its size in
+memory. The one exception, a header-signed request with no `x-amz-content-sha256` on a node that checks signatures,
+is described under [Signature Version 4 in the header](#signature-version-4-in-the-header).
 
 Semantics:
 
@@ -621,52 +414,396 @@ a few MiB to the node's working set). The object's read lease (or read lock) is 
 and released when the send ends, including when the client disconnects partway. Large-object downloads that use
 ranged or multipart transfer (`aws s3 cp`, the AWS SDKs, and `mc cp`) work byte for byte too.
 
-### Reading by part
+### Listing
 
-`GetObject?partNumber=N` and `HeadObject?partNumber=N` address one part of an object, as Amazon S3 does, so
-part-based downloaders (the AWS SDK for Java v2 transfer manager, AWSSDK.S3 `TransferUtility` with
-`MultipartDownloadType.PART`) fetch an object by the boundaries it was uploaded with:
+`ListObjects` (v1) and `ListObjectsV2` (`list-type=2`) follow Amazon S3:
 
-- **A multipart object** (completed with `CompleteMultipartUpload`) answers part `N` with `206 Partial Content`, that
-  part's bytes, `Content-Range: bytes start-end/total` (the whole object's size), `Content-Length` of the part,
-  `x-amz-mp-parts-count` (its number of parts), and the whole object's `ETag`. `HeadObject` answers the same headers
-  without a body.
-- **A single-part object** (a `PutObject`, a `CopyObject`, a structured value's envelope) has one part: `partNumber=1`
-  answers `206` with the whole object and no `x-amz-mp-parts-count`. An empty object's part 1 is a `200` with an empty
-  body (no range of bytes can describe it).
-- **A part past the last** is `416 InvalidPartNumber`, with `PartNumberRequested` and `ActualPartCount` in the XML
-  error (no body on `HEAD`). A value that is not a whole number from 1 to 10,000 is `400 InvalidArgument`.
-- **`partNumber` with a `Range` header** is `400 InvalidRequest` ("Cannot specify both Range header and partNumber
-  query parameter"), checked before the object is looked up.
-- **With `versionId`**, the part comes from that version, which keeps its own layout; the answer names the version.
-- **With the [conditional headers](#conditional-reads)**, the conditions compare the whole object's `ETag` and
-  `Last-Modified` and are evaluated before the part number, so a failing condition is `412` or `304` even for a part
-  past the last.
-- **`x-amz-checksum-mode: ENABLED`** reports the object's checksum for part 1 of a single-part object (it is the whole
-  object). For a part of a multipart object with a `COMPOSITE` checksum it reports that part's own checksum and
-  `x-amz-checksum-type: COMPOSITE` ([multipart checksums](#multipart-checksums)); a part of a `FULL_OBJECT` object, or
-  of an upload that named no algorithm, reports no checksum and no type, as Amazon S3 does.
-- **[`response-*` overrides](#response--overrides)**, user metadata, and content headers apply as on a whole read.
-- **The layout** is recorded when a multipart upload completes. A multipart object completed by PepperX before 0.4.0
-  (before the part layout was stored, migration 9) has none and reads as a single-part object: `partNumber=1` is the
-  whole object. Its `-N` ETag is unchanged. A `CopyObject` of a multipart object writes a single-part object, as
-  Amazon S3 does.
-
-```bash
-# The parts count and the first part, then the rest by number.
-aws --endpoint-url http://127.0.0.1:8001 s3api head-object --bucket my-bucket --key big.bin --part-number 1
-aws --endpoint-url http://127.0.0.1:8001 s3api get-object --bucket my-bucket --key big.bin --part-number 2 part2.bin
-```
+- **Order.** Keys are returned in the byte order of their UTF-8 form (`B` before `a`, `~` before `é`), in
+  both modes.
+- **Delimiter.** With `delimiter`, a key that contains the delimiter after the prefix is rolled up into
+  one `CommonPrefixes` entry (the key up to and including the first delimiter after the prefix), so
+  `aws s3 ls s3://bucket/dir/` shows `PRE sub/` for nested keys and lists only the keys directly under
+  `dir/`. Each common prefix counts once against `max-keys`, and `KeyCount` (v2) is the number of keys
+  plus common prefixes in the page.
+- **Paging, v2.** A truncated page carries `NextContinuationToken`, an opaque token to pass back as
+  `continuation-token`; the request's token and `start-after` are echoed as `ContinuationToken` and
+  `StartAfter`. `start-after` is exclusive and is ignored when a token is given.
+- **Paging, v1.** `marker` is exclusive and always echoed. A truncated page carries `NextMarker` when a
+  delimiter was given (the last key or common prefix); without a delimiter, resume from the last key,
+  as Amazon S3 documents.
+- **Encoding.** With `encoding-type=url`, keys, prefixes, and markers in the reply are URL-encoded and
+  `EncodingType` is `url`, as the AWS CLI requests.
+- `max-keys` above 1000 is treated as 1000; `max-keys=0` returns no keys.
+- **Keys S3 cannot carry** (not valid UTF-8, an XML-invalid character, or `""`; see
+  [Keys S3 cannot address](#keys-s3-cannot-address)) are left out: they do not count against `max-keys`,
+  form no `CommonPrefixes`, and never become a token or marker, but paging still moves past them.
 
 ### A note on ETags
 
 An object's S3 ETag is derived from its MD5: a plain MD5 hex for a single-`PutObject` object, and the
-`…-N` multipart form for a completed multipart object. PepperX also records each object's SHA-256 (its
+`<hex>-N` multipart form for a completed multipart object. PepperX also records each object's SHA-256 (its
 native content hash), surfaced over REST as the `md5` and `sha256` fields on object metadata. `GetObject`,
 `HeadObject`, and `ListObjects` all report the same MD5-based ETag for a given object. An object written by a
 version of PepperX that did not record MD5 reports its SHA-256 as its ETag until its MD5 is known: the first
 `GetObject` of such an object records its MD5 in the background (never while answering), and later requests
 report the MD5.
+
+`PutObject` replies with an `ETag` header: the quoted MD5 hex of the stored bytes, the same value
+`HeadObject`, `GetObject`, and `ListObjects` report afterwards, so SDKs that check the ETag against
+their own MD5 of the upload (and tools such as `rclone` and `s3cmd`) accept it. A `PutObject` with the
+value envelope content type (`application/vnd.pepperx.value+json`), which stores a structured value,
+replies with the MD5 of the envelope bytes the client sent. A structured value's `GetObject` and
+`HeadObject` ETag is the MD5 of the envelope PepperX renders, so the two agree when the client sent the
+envelope in that rendered form (for example, one it read back); with other spacing or member order they
+differ, while the value is the same.
+
+---
+
+## Structured values
+
+Since 0.2.0 a key can hold a structured value (a hash, list, set, sorted set, stream, JSON document,
+Bloom or Cuckoo filter, Count-min sketch, Top-K, t-digest, time series, or vector set) as well as a
+string. S3 reads and writes them as a JSON value envelope, the same document REST returns. What the
+envelope contains for each type is in [`DATA_TYPES.md`](DATA_TYPES.md#envelopes-by-type).
+
+**Reading.** `GetObject` on a structured value returns its envelope with
+`Content-Type: application/vnd.pepperx.value+json`. `Content-Length`, `ETag`, and `Range` all describe
+the JSON body, and two reads of an unchanged value return identical bytes and the same ETag. Every
+`GetObject` and `HeadObject` response carries the value type as user metadata:
+
+```
+x-amz-meta-pepperx-value-type: Hash
+```
+
+so SDKs surface it in their metadata collection (`pepperx-value-type`). A string reports `String`. S3
+has no member paging: a value with more than `Storage.MaxRenderMembers` members (default 100,000) is
+returned truncated, with `"Truncated": true` in the envelope. Use REST `?offset=&count=` to page
+through a large value ([`REST_API.md`](REST_API.md#structured-values-on-the-object-routes)).
+
+```bash
+aws --endpoint-url http://127.0.0.1:8001 s3 cp s3://users/user:42 -
+# {"Type":"Hash","Encoding":"Utf8","Count":2,"Value":{"name":"Ada","visits":"42"}}
+```
+
+**Writing.** `PutObject` with `Content-Type: application/vnd.pepperx.value+json` writes the envelope's
+`Type` to the key, replacing any existing value of any type, as Redis `SET` replaces a hash. Tags (the
+`Tagging` header) and the [expiry metadata](#object-expiry) apply as for a string. An envelope with no
+members deletes the key. Any other content type, including plain `application/json`, stores the body
+as a string, byte for byte. The value type metadata is reported on reads; it is not read on writes,
+where the content type alone decides.
+
+```bash
+aws --endpoint-url http://127.0.0.1:8001 s3api put-object \
+  --bucket users --key user:42 \
+  --content-type application/vnd.pepperx.value+json \
+  --body hash.json
+```
+
+```python
+import json
+envelope = {"Type": "SortedSet", "Value": [{"Member": "ada", "Score": 120}, {"Member": "grace", "Score": 99.5}]}
+s3.put_object(Bucket="games", Key="leaderboard",
+              Body=json.dumps(envelope).encode(),
+              ContentType="application/vnd.pepperx.value+json")
+```
+
+An envelope larger than `Storage.MaxStructuredWriteBytes` (default 64 MiB) fails with
+`EntityTooLarge`; a malformed one fails with `InvalidArgument`.
+
+**Listing.** `ListObjects` and `ListObjectsV2` list keys of every type. For a structured value, `Size`
+is its member byte total (`MemberBytes` over REST), not the length of the JSON envelope, and `ETag` is
+taken from the stored record. `HeadObject` reports the JSON body's length and ETag, matching
+`GetObject`.
+
+---
+
+## Object metadata and headers
+
+An object carries more than its bytes: the user metadata and content headers a client wrote with it, an optional
+expiry, and the request-time `response-*` overrides that change how a read is labelled. They are stored as dedicated
+fields of the object, apart from the freeform metadata object REST exposes, so S3's rules (lowercase names, a 2 KB
+limit) never collide with what a REST client put there.
+
+### User metadata and content headers
+
+`PutObject`, `CreateMultipartUpload`, and `CopyObject` with `x-amz-metadata-directive: REPLACE` store the request's
+user metadata (`x-amz-meta-*`) and its content headers: `Cache-Control`, `Content-Disposition`, `Content-Encoding`,
+`Content-Language`, and `Expires`. `GetObject` and `HeadObject` return them, user metadata as lowercase
+`x-amz-meta-*` headers, so SDKs surface it in their metadata collection and tools such as `rclone --metadata` and
+`s3cmd --preserve` keep a file's modification time and attributes across a round trip. They belong to one version
+of an object: a read by `versionId` returns that version's, and a copy from a version carries them.
+
+```bash
+aws --endpoint-url http://127.0.0.1:8001 s3 cp report.csv.gz s3://telemetry/report.csv.gz \
+  --metadata mtime=1700000000 --content-encoding gzip --cache-control max-age=60 \
+  --content-disposition 'attachment; filename="report.csv"'
+aws --endpoint-url http://127.0.0.1:8001 s3api head-object --bucket telemetry --key report.csv.gz
+# "CacheControl": "max-age=60", "ContentDisposition": "attachment; filename=\"report.csv\"",
+# "ContentEncoding": "gzip", "Metadata": { "mtime": "1700000000", "pepperx-value-type": "String" }
+```
+
+- **Names.** A user metadata name is stored lowercase, as Amazon S3 stores it. Names beginning `pepperx-` are
+  PepperX's own: `pepperx-ttl-seconds`, `pepperx-expires-utc`, and `pepperx-no-expiry` set the
+  [object's expiry](#object-expiry) and are not stored, `pepperx-value-type` is output only and ignored on a write
+  (so a client that copies the metadata it read back is not refused), and any other `pepperx-` name is
+  `400 InvalidArgument`. A name must be HTTP header name characters, and a value may hold no control character
+  other than tab.
+- **Size.** User metadata is at most `Storage.MaxUserMetadataBytes` (2048 by default, the Amazon S3 limit),
+  counting the UTF-8 bytes of every name (without `x-amz-meta-`) and value. More is `400 MetadataTooLarge`, and
+  nothing is written.
+- **Values that are not US-ASCII.** HTTP headers carry ASCII. The SDKs send such a value RFC 2047 encoded
+  (`=?UTF-8?B?...?=`); PepperX stores it as sent and returns it as sent, so the SDK that encoded it decodes it.
+  A stored value that is not printable ASCII is returned RFC 2047 encoded, as Amazon S3 returns it.
+- **`Content-Encoding`.** `aws-chunked`, which only describes an upload's framing, is removed from the stored value,
+  as Amazon S3 does (`gzip,aws-chunked` stores `gzip`; `aws-chunked` alone stores nothing). The stored bytes are
+  returned as they were uploaded: PepperX never compresses or decompresses.
+- **`Expires`** is stored verbatim, even when it is not a valid date, as Amazon S3 does. It is unrelated to
+  PepperX's own [object expiry](#object-expiry).
+- **Overwrites and copies.** A `PutObject` replaces the object, and its user metadata and content headers with it.
+  `CopyObject` with `COPY` (the default) keeps the source's; with `REPLACE` it takes the request's, and a `REPLACE`
+  without any leaves the copy with none. A self-copy with `REPLACE` is how a client changes them in place.
+- **Structured values** take none of them: a structured write (`PutObject` with the envelope content type, or a
+  `CopyObject` `REPLACE` of a structured value) that carries one is `400 InvalidArgument`, and the message names the
+  header. Their bytes over S3 are a rendered envelope, not stored bytes, so a `Content-Encoding` would describe
+  something that does not exist. `Cache-Control` and `Expires` are the exception: HTTP clients send them as request
+  directives on their own (Postman and Newman send `Cache-Control: no-cache` on every request), so a structured write
+  ignores them, neither refusing nor storing them.
+- **Other protocols.** The fields belong to the object, not to S3: a REST copy (version restore), RESP `COPY` and
+  `RENAME`, backups, and rehydrate keep them. REST, WebSockets, and MCP read and set them too (on a raw REST
+  `PUT`, user metadata is sent as `x-pepperx-user-<name>` headers; see [`REST_API.md`](REST_API.md)).
+
+### `response-*` overrides
+
+`GetObject` and `HeadObject` take the query parameters `response-content-type`, `response-content-language`,
+`response-expires`, `response-cache-control`, `response-content-disposition`, and `response-content-encoding`. Each
+one given replaces the response header of the same name for that response only, whatever the object stores. The
+common use is a presigned link that downloads under a chosen file name:
+
+```python
+url = s3.generate_presigned_url("get_object", ExpiresIn=300, Params={
+    "Bucket": "telemetry", "Key": "report.csv",
+    "ResponseContentDisposition": 'attachment; filename="q4.csv"'})
+```
+
+Amazon S3 honors them only on signed requests (`400 InvalidRequest` on an anonymous one). A node does not tell a
+signed request from an unsigned one when `S3.AllowAnonymous` is true, so it honors them on every request; through
+Warden every request is signed. A value holding a control character is `400 InvalidArgument`, so an override can
+never split a response header.
+
+### Object expiry
+
+S3 has no per-object expiry of its own (lifecycle rules are bucket-wide and run on a daily schedule),
+and PepperX does not fake one with lifecycle rules (it accepts only the
+[version retention subset](#lifecycle-configuration)). It uses user metadata, which every S3 client
+can send and read without anything PepperX-specific:
+
+| User metadata (request header) | Value | Meaning |
+|---|---|---|
+| `x-amz-meta-pepperx-ttl-seconds` | Whole seconds, greater than zero | Expire this long after the write |
+| `x-amz-meta-pepperx-expires-utc` | ISO 8601, for example `2026-12-31T23:59:59Z` | Expire at this time (must be in the future) |
+| `x-amz-meta-pepperx-no-expiry` | `true` | Never expire, overriding the bucket's default TTL |
+
+The node reads them on `PutObject` (strings and structured values) and `CreateMultipartUpload` (for a
+multipart upload the TTL runs from completion). Send at most one; more than one, or a malformed or
+past value, fails with `InvalidArgument`. With none, the container's default TTL applies, if it has
+one. The plain `x-pepperx-ttl-seconds` / `x-pepperx-expires-utc` / `x-pepperx-no-expiry` headers are
+accepted as well, for clients that set raw headers.
+
+`GetObject` and `HeadObject` return the expiry as `x-amz-meta-pepperx-expires-utc` (ISO 8601 UTC)
+when the object has one, so SDKs surface it in their user-metadata collection:
+
+```bash
+aws --endpoint-url http://127.0.0.1:8001 s3api put-object \
+  --bucket sessions --key user-42 --body session.json \
+  --metadata pepperx-ttl-seconds=3600
+
+aws --endpoint-url http://127.0.0.1:8001 s3api head-object --bucket sessions --key user-42
+# "Metadata": { "pepperx-expires-utc": "2026-12-05T18:44:16.800Z", "pepperx-value-type": "String" }
+```
+
+```python
+s3.put_object(Bucket="sessions", Key="user-42", Body=data,
+              Metadata={"pepperx-ttl-seconds": "3600"})
+```
+
+An expired object behaves exactly like a missing one: `GetObject` and `HeadObject` return
+`NoSuchKey`/`404`, and `ListObjects` omits it, before it has been physically removed.
+
+S3 has no operation to change an existing object's expiry without rewriting it. To change or clear
+an expiry in place, use REST (`PUT /v1.0/containers/{bucket}/object/expiry`), RESP (`EXPIRE`,
+`PERSIST`), WebSockets, or MCP; the S3 view reflects the change immediately. To set a bucket-wide
+default, use `PUT /v1.0/containers/{bucket}/default-ttl`. See [`REST_API.md`](REST_API.md#expiry).
+
+### Limits
+
+The limits that apply to an object over S3 are node settings, most of them in the `Storage` section and shared with
+every other protocol:
+
+| Limit | Setting | Default | Over it |
+|---|---|---|---|
+| Object size, however it was written (one `PutObject`, `PostObject`, or a completed multipart upload) | `Storage.MaxObjectBytes` | 5 GiB | `400 EntityTooLarge` |
+| Key length, UTF-8 bytes | `Storage.MaxKeyBytes` | 1024 | `400 EntityTooLarge` |
+| Tags on an object | `Storage.MaxTags` | 64 | `400 EntityTooLarge` |
+| User metadata, names and values | `Storage.MaxUserMetadataBytes` | 2048 bytes | `400 MetadataTooLarge` |
+| A structured value's envelope on a write | `Storage.MaxStructuredWriteBytes` | 64 MiB | `400 EntityTooLarge` |
+| Members rendered in a structured value's envelope | `Storage.MaxRenderMembers` | 100,000 | The envelope is truncated (`"Truncated": true`) |
+| Parts in a multipart upload | `S3.MultipartMaxParts` | 10,000 | `400 InvalidArgument` |
+| Size of every part but the last | `S3.MultipartMinPartBytes` | 5 MiB | `400 EntityTooSmall` at completion |
+
+In Memory mode a string is also capped at `Storage.Memory.MaxObjectBytes`, 512 MiB by default
+([`MEMORY_MODE.md`](MEMORY_MODE.md)). Amazon S3 answers a key that is too long with `KeyTooLongError` and too many
+tags with `InvalidTag`; PepperX uses `EntityTooLarge` for both, the code it gives any value over a size limit.
+
+---
+
+## Integrity
+
+PepperX checks every integrity value a client sends and refuses the write when one does not match, before anything
+is committed: a `Content-MD5`, an `x-amz-checksum-*` header or trailer, a multipart part checksum, and, on a node with
+`S3.AllowAnonymous` false, the `x-amz-content-sha256` hash. It also stores a checksum with every string object, the
+client's or, when the client sent none, a CRC64NVME it computes itself (`S3.DefaultChecksumAlgorithm`, default
+`Crc64Nvme`; `None` turns the default off). Amazon S3 has done the same since December 2024, and current SDKs
+validate that stored checksum on download.
+
+### Content-MD5
+
+A request that sends `Content-MD5` (the base64 MD5 of its body, RFC 1864) has it checked, as Amazon S3 does, on every
+operation that carries a body:
+
+- `PutObject` (a string, an `aws-chunked` upload, or a [structured value](#structured-values)) and `UploadPart`. The
+  body is hashed as it streams, with no second pass and no extra buffering, and compared when it ends, before the
+  object or part is committed. For an `aws-chunked` body the digest is of the decoded payload, not the framing; for
+  a structured value it is of the envelope bytes sent.
+- `DeleteObjects`, `PutObjectTagging`, `PutBucketTagging`, `PutBucketVersioning`,
+  `PutBucketLifecycleConfiguration`, `CompleteMultipartUpload`, `PutBucketAcl`, `PutObjectAcl`,
+  `PutBucketOwnershipControls`, and `CreateBucket` (with a `CreateBucketConfiguration`). The XML body is checked
+  before the operation runs.
+- A [POST upload](#browser-based-post-uploads)'s `Content-MD5` field, against the file.
+
+A value that is not the base64 encoding of 16 bytes is `400 InvalidDigest`, refused before the body is read. A
+digest that does not match the body is `400 BadDigest`. Either way nothing changes: no object, no staged part (a part
+already staged under the same number is kept), no deleted key, no tag, and no configuration. The header is
+optional everywhere, so a client that does not send it is unaffected, and a request without a body (`GetObject`,
+`HeadObject`, `CopyObject`, `UploadPartCopy`) ignores it.
+
+```bash
+aws --endpoint-url http://127.0.0.1:8001 s3api put-object --bucket my-bucket --key report.pdf \
+  --body report.pdf --content-md5 "$(openssl dgst -md5 -binary report.pdf | openssl base64)"
+```
+
+The flexible checksums (`x-amz-checksum-*`) that current SDKs send instead of `Content-MD5` are verified too
+([Flexible checksums](#flexible-checksums)); a request may carry both, and both are checked.
+
+### Flexible checksums
+
+Current SDKs and the AWS CLI send a CRC32, CRC32C, CRC64NVME, SHA1, or SHA256 checksum with every upload, and validate
+one returned on download. On `PutObject` the node:
+
+- reads the checksum from its `x-amz-checksum-<algorithm>` header (`x-amz-checksum-crc32`, `-crc32c`,
+  `-crc64nvme`, `-sha1`, `-sha256`), or from the `aws-chunked` trailer that `x-amz-trailer` names
+  ([Upload modes](#upload-modes)). `x-amz-sdk-checksum-algorithm`, when sent, must name the same algorithm;
+- computes the checksum of the bytes as they stream (the decoded payload for an `aws-chunked` body) and compares it
+  when the body ends, before the object is committed. A mismatch is `400 BadDigest` with Amazon S3's message ("The
+  CRC32 you specified did not match the calculated checksum.") and stores nothing; an overwrite leaves the object as
+  it was;
+- stores the checksum with the object as a full-object checksum and returns it: `PutObject` replies with
+  `x-amz-checksum-<algorithm>` and `x-amz-checksum-type: FULL_OBJECT`;
+- with no checksum sent, computes and stores CRC64NVME, as Amazon S3 does (`S3.DefaultChecksumAlgorithm`,
+  [Listener settings](#listener-settings), turns this off).
+
+`GetObject` and `HeadObject` with `x-amz-checksum-mode: ENABLED` return the stored checksum and its type for a
+whole-object read; a ranged `GetObject` returns none, as Amazon S3 does, since the checksum describes the whole
+object. Without the header nothing is returned. An SDK at its default settings sends the header and validates the
+body it reads against the checksum.
+
+`CopyObject` keeps the source's checksum. With `x-amz-checksum-algorithm` it computes a new checksum of that
+algorithm over the copied bytes; a source without a checksum (one written by PepperX before 0.3.0, or with the default
+off) gets CRC64NVME. The `CopyObjectResult` carries the checksum (`ChecksumCRC64NVME` and the others, and `ChecksumType`).
+
+| Request | Answer |
+|---|---|
+| A checksum that does not match the body | `400 BadDigest`, nothing stored |
+| A value that is not base64 of the algorithm's digest length (4 bytes for the CRC32s, 8 for CRC64NVME, 20 for SHA1, 32 for SHA256) | `400 InvalidRequest` ("Value for x-amz-checksum-crc32 header is invalid."), before the body is read |
+| More than one checksum (two headers, or a header and a trailer) | `400 InvalidRequest` |
+| `x-amz-sdk-checksum-algorithm` naming no algorithm, another algorithm, or one with no value sent | `400 InvalidRequest` |
+| `x-amz-trailer` naming a checksum on a body that is not `aws-chunked` | `400 InvalidRequest` |
+| An `aws-chunked` body without the trailer `x-amz-trailer` names (absent, or another checksum in its place) | `400 MalformedTrailerError` |
+| `CopyObject` with an `x-amz-checksum-algorithm` that names no algorithm | `400 InvalidRequest` |
+
+A [structured value](#structured-values) keeps no checksum (its bytes over S3 are a rendered envelope): a checksum sent
+with a structured `PutObject` is verified against the envelope bytes (`400 BadDigest` on a mismatch) but not stored
+or returned, and none is computed for it. Over REST the stored checksum appears in the object's metadata
+(`ChecksumAlgorithm`, `ChecksumValue`, `ChecksumType`; [`REST_API.md`](REST_API.md)), and a string written over REST,
+WebSockets, or MCP gets the same default CRC64NVME a `PutObject` gets (`S3.DefaultChecksumAlgorithm` governs both), so
+`GetObject` with `x-amz-checksum-mode` returns it whatever protocol wrote the object. Multipart uploads are described
+in [Multipart checksums](#multipart-checksums).
+
+```bash
+aws --endpoint-url http://127.0.0.1:8001 s3api put-object --bucket my-bucket --key report.pdf \
+  --body report.pdf --checksum-algorithm SHA256
+aws --endpoint-url http://127.0.0.1:8001 s3api head-object --bucket my-bucket --key report.pdf --checksum-mode ENABLED
+```
+
+### Multipart checksums
+
+A multipart upload carries checksums too, as on Amazon S3; `aws s3 cp`, AWSSDK.S3 `TransferUtility`, boto3
+`upload_file`, and the JavaScript v3 `Upload` helper use them at their default settings.
+
+- **`CreateMultipartUpload`** takes `x-amz-checksum-algorithm` (CRC32, CRC32C, CRC64NVME, SHA1, SHA256) and
+  `x-amz-checksum-type`: `COMPOSITE` (a checksum of the part checksums) or `FULL_OBJECT` (the checksum of the whole
+  object). `FULL_OBJECT` is for CRC32, CRC32C, and CRC64NVME only, and `COMPOSITE` for every algorithm but CRC64NVME.
+  Without a type, CRC64NVME is `FULL_OBJECT` and the others `COMPOSITE`. The answer carries both headers.
+- **`UploadPart`** verifies a part's checksum (an `x-amz-checksum-<algorithm>` header or an `aws-chunked` trailer, as
+  for [`PutObject`](#flexible-checksums)): a mismatch is `400 BadDigest` and leaves any part already staged under that
+  number; a checksum of another algorithm than the upload's is `400 InvalidRequest`. A part sent without one gets the
+  upload's algorithm computed. The checksum is stored with the part and returned. **`UploadPartCopy`** computes the
+  part's checksum over the copied bytes and returns it in `CopyPartResult`.
+- **`ListParts`** reports `ChecksumAlgorithm`, `ChecksumType`, and each part's `Checksum<ALGORITHM>`.
+- **`CompleteMultipartUpload`** compares each `<Checksum<ALGORITHM>>` the body lists with the stored part checksum: a
+  mismatch is `400 InvalidPart`, and a `COMPOSITE` upload must list every part's (`400 InvalidRequest` naming the
+  missing part); a `FULL_OBJECT` upload may leave them out. The object checksum is then:
+  - `COMPOSITE`: the algorithm over the concatenated binary part checksums, in base64, with `-N` (N parts), for
+    example `HN6BDA==-1`;
+  - `FULL_OBJECT`: the part CRCs combined into the CRC of the whole object (no second read of the bytes), so it equals
+    the checksum of a single `PutObject` of the same bytes, and an SDK validates a whole download against it.
+
+  An `x-amz-checksum-<algorithm>` header on the request is the expected whole-object checksum (`400 BadDigest` "The
+  crc32 you specified did not match the calculated checksum." when it differs, the algorithm in lower case as Amazon
+  S3 words it; for `COMPOSITE` with or without `-N`); `x-amz-checksum-type` must be the upload's, and a header of another
+  algorithm is `400 InvalidRequest`. Any refusal leaves the upload open, so it can be completed again. The result
+  carries `Checksum<ALGORITHM>` and `ChecksumType`.
+- **Reading.** `HeadObject` and `GetObject` with `x-amz-checksum-mode: ENABLED` return the object's checksum and type
+  (an SDK does not validate a `-N` value, as for Amazon S3 composite checksums); with `partNumber` they return the
+  part's own checksum and `x-amz-checksum-type: COMPOSITE` for a `COMPOSITE` object, and no checksum and no type for
+  a `FULL_OBJECT` one, as Amazon S3 does ([reading by part](#reading-by-part)). Over REST the object's metadata carries the checksum
+  (`ChecksumValue` with its `-N`, `ChecksumType` `Composite` or `FullObject`) and `PartCount`.
+- **An upload without an algorithm** verifies a part checksum that is sent (`BadDigest` on a mismatch) but stores none,
+  so a completion that lists any part checksum (whatever its algorithm or value) is `400 InvalidPart`, as on Amazon
+  S3. The object gets the [default CRC64NVME](#flexible-checksums)
+  (`FULL_OBJECT`, computed as the parts are assembled), or the whole-object checksum the completion request names,
+  verified the same way. A multipart upload completed over REST gets the default CRC64NVME too.
+- **`CopyObject`** of a `COMPOSITE` object writes a single-part object with a `FULL_OBJECT` checksum of the same
+  algorithm, as Amazon S3 does.
+
+`ListMultipartUploads` does not report an upload's `ChecksumAlgorithm` and `ChecksumType`, and `GetObjectAttributes`
+is not implemented ([What is not implemented](#how-a-node-answers-them)).
+
+```bash
+aws --endpoint-url http://127.0.0.1:8001 s3 cp ./big.bin s3://my-bucket/big.bin            # CRC64NVME FULL_OBJECT
+aws --endpoint-url http://127.0.0.1:8001 s3 cp ./big.bin s3://my-bucket/big.bin --checksum-algorithm SHA256
+aws --endpoint-url http://127.0.0.1:8001 s3api head-object --bucket my-bucket --key big.bin --checksum-mode ENABLED
+aws --endpoint-url http://127.0.0.1:8001 s3api get-object --bucket my-bucket --key big.bin --part-number 2 \
+  --checksum-mode ENABLED part2.bin
+```
+
+---
+
+## Conditional requests
+
+Reads and writes take the HTTP conditional headers as Amazon S3 does. A read uses them to revalidate a cached copy
+(`304 Not Modified`) or to make sure it is reading the version it expects (`412 Precondition Failed`); a write uses
+`If-None-Match: *` to create a key only once and `If-Match` to compare and swap. The same evaluator serves REST, so a
+validator taken over one protocol works on the other.
 
 ### Conditional reads
 
@@ -765,288 +902,261 @@ except s3.exceptions.ClientError as e:
         pass  # somebody else wrote first: read again and retry
 ```
 
-### Content-MD5
+---
 
-A request that sends `Content-MD5` (the base64 MD5 of its body, RFC 1864) has it checked, as Amazon S3 does, on every
-operation that carries a body:
+## Reading by part
 
-- `PutObject` (a string, an `aws-chunked` upload, or a [structured value](#structured-values)) and `UploadPart`. The
-  body is hashed as it streams, with no second pass and no extra buffering, and compared when it ends, before the
-  object or part is committed. For an `aws-chunked` body the digest is of the decoded payload, not the framing; for
-  a structured value it is of the envelope bytes sent.
-- `DeleteObjects`, `PutObjectTagging`, `PutBucketTagging`, `PutBucketVersioning`,
-  `PutBucketLifecycleConfiguration`, `CompleteMultipartUpload`, and `CreateBucket` (with a
-  `CreateBucketConfiguration`). The XML body is checked before the operation runs.
+`GetObject?partNumber=N` and `HeadObject?partNumber=N` address one part of an object, as Amazon S3 does, so
+part-based downloaders (the AWS SDK for Java v2 transfer manager, AWSSDK.S3 `TransferUtility` with
+`MultipartDownloadType.PART`) fetch an object by the boundaries it was uploaded with:
 
-A value that is not the base64 encoding of 16 bytes is `400 InvalidDigest`, refused before the body is read. A
-digest that does not match the body is `400 BadDigest`. Either way nothing changes: no object, no staged part (a part
-already staged under the same number is kept), no deleted key, no tag, and no configuration. The header is
-optional everywhere, so a client that does not send it is unaffected, and a request without a body (`GetObject`,
-`HeadObject`, `CopyObject`, `UploadPartCopy`) ignores it.
-
-```bash
-aws --endpoint-url http://127.0.0.1:8001 s3api put-object --bucket my-bucket --key report.pdf \
-  --body report.pdf --content-md5 "$(openssl dgst -md5 -binary report.pdf | openssl base64)"
-```
-
-The flexible checksums (`x-amz-checksum-*`) that current SDKs send instead of `Content-MD5` are verified too
-([Flexible checksums](#flexible-checksums)); a request may carry both, and both are checked.
-
-### Flexible checksums
-
-Current SDKs and the AWS CLI send a CRC32, CRC32C, CRC64NVME, SHA1, or SHA256 checksum with every upload, and validate
-one returned on download. On `PutObject` the node:
-
-- reads the checksum from its `x-amz-checksum-<algorithm>` header (`x-amz-checksum-crc32`, `-crc32c`,
-  `-crc64nvme`, `-sha1`, `-sha256`), or from the `aws-chunked` trailer that `x-amz-trailer` names
-  ([Upload modes](#upload-modes)). `x-amz-sdk-checksum-algorithm`, when sent, must name the same algorithm;
-- computes the checksum of the bytes as they stream (the decoded payload for an `aws-chunked` body) and compares it
-  when the body ends, before the object is committed. A mismatch is `400 BadDigest` with Amazon S3's message ("The
-  CRC32 you specified did not match the calculated checksum.") and stores nothing; an overwrite leaves the object as
-  it was;
-- stores the checksum with the object as a full-object checksum and returns it: `PutObject` replies with
-  `x-amz-checksum-<algorithm>` and `x-amz-checksum-type: FULL_OBJECT`;
-- with no checksum sent, computes and stores CRC64NVME, as Amazon S3 does (`S3.DefaultChecksumAlgorithm`,
-  [Listener settings](#listener-settings), turns this off).
-
-`GetObject` and `HeadObject` with `x-amz-checksum-mode: ENABLED` return the stored checksum and its type for a
-whole-object read; a ranged `GetObject` returns none, as Amazon S3 does, since the checksum describes the whole
-object. Without the header nothing is returned. An SDK at its default settings sends the header and validates the
-body it reads against the checksum.
-
-`CopyObject` keeps the source's checksum. With `x-amz-checksum-algorithm` it computes a new checksum of that
-algorithm over the copied bytes; a source without a checksum (one written before this release, or with the default
-off) gets CRC64NVME. The `CopyObjectResult` carries the checksum (`ChecksumCRC64NVME` and the others, and `ChecksumType`).
-
-| Request | Answer |
-|---|---|
-| A checksum that does not match the body | `400 BadDigest`, nothing stored |
-| A value that is not base64 of the algorithm's digest length (4 bytes for the CRC32s, 8 for CRC64NVME, 20 for SHA1, 32 for SHA256) | `400 InvalidRequest` ("Value for x-amz-checksum-crc32 header is invalid."), before the body is read |
-| More than one checksum (two headers, or a header and a trailer) | `400 InvalidRequest` |
-| `x-amz-sdk-checksum-algorithm` naming no algorithm, another algorithm, or one with no value sent | `400 InvalidRequest` |
-| `x-amz-trailer` naming a checksum on a body that is not `aws-chunked` | `400 InvalidRequest` |
-| An `aws-chunked` body without the trailer `x-amz-trailer` names (absent, or another checksum in its place) | `400 MalformedTrailerError` |
-| `CopyObject` with an `x-amz-checksum-algorithm` that names no algorithm | `400 InvalidRequest` |
-
-A [structured value](#structured-values) keeps no checksum (its bytes over S3 are a rendered envelope): a checksum sent
-with a structured `PutObject` is verified against the envelope bytes (`400 BadDigest` on a mismatch) but not stored
-or returned, and none is computed for it. Over REST the stored checksum appears in the object's metadata
-(`ChecksumAlgorithm`, `ChecksumValue`, `ChecksumType`; [`REST_API.md`](REST_API.md)), and a string written over REST,
-WebSockets, or MCP gets the same default CRC64NVME a `PutObject` gets (`S3.DefaultChecksumAlgorithm` governs both), so
-`GetObject` with `x-amz-checksum-mode` returns it whatever protocol wrote the object. Multipart uploads are described
-in [Multipart checksums](#multipart-checksums).
+- **A multipart object** (completed with `CompleteMultipartUpload`) answers part `N` with `206 Partial Content`, that
+  part's bytes, `Content-Range: bytes start-end/total` (the whole object's size), `Content-Length` of the part,
+  `x-amz-mp-parts-count` (its number of parts), and the whole object's `ETag`. `HeadObject` answers the same headers
+  without a body.
+- **A single-part object** (a `PutObject`, a `CopyObject`, a structured value's envelope) has one part: `partNumber=1`
+  answers `206` with the whole object and no `x-amz-mp-parts-count`. An empty object's part 1 is a `200` with an empty
+  body (no range of bytes can describe it).
+- **A part past the last** is `416 InvalidPartNumber`, with `PartNumberRequested` and `ActualPartCount` in the XML
+  error (no body on `HEAD`). A value that is not a whole number from 1 to 10,000 is `400 InvalidArgument`.
+- **`partNumber` with a `Range` header** is `400 InvalidRequest` ("Cannot specify both Range header and partNumber
+  query parameter"), checked before the object is looked up.
+- **With `versionId`**, the part comes from that version, which keeps its own layout; the answer names the version.
+- **With the [conditional headers](#conditional-reads)**, the conditions compare the whole object's `ETag` and
+  `Last-Modified` and are evaluated before the part number, so a failing condition is `412` or `304` even for a part
+  past the last.
+- **`x-amz-checksum-mode: ENABLED`** reports the object's checksum for part 1 of a single-part object (it is the whole
+  object). For a part of a multipart object with a `COMPOSITE` checksum it reports that part's own checksum and
+  `x-amz-checksum-type: COMPOSITE` ([multipart checksums](#multipart-checksums)); a part of a `FULL_OBJECT` object, or
+  of an upload that named no algorithm, reports no checksum and no type, as Amazon S3 does.
+- **[`response-*` overrides](#response--overrides)**, user metadata, and content headers apply as on a whole read.
+- **The layout** is recorded when a multipart upload completes. A multipart object completed by a PepperX older than 0.3.0
+  (schema migration 9, "Object attributes", added the stored layout) has none and reads as a single-part object: `partNumber=1` is the
+  whole object. Its `-N` ETag is unchanged. A `CopyObject` of a multipart object writes a single-part object, as
+  Amazon S3 does.
 
 ```bash
-aws --endpoint-url http://127.0.0.1:8001 s3api put-object --bucket my-bucket --key report.pdf \
-  --body report.pdf --checksum-algorithm SHA256
-aws --endpoint-url http://127.0.0.1:8001 s3api head-object --bucket my-bucket --key report.pdf --checksum-mode ENABLED
-```
-
-### Multipart checksums
-
-A multipart upload carries checksums too, as on Amazon S3; `aws s3 cp`, AWSSDK.S3 `TransferUtility`, boto3
-`upload_file`, and the JavaScript v3 `Upload` helper use them at their default settings.
-
-- **`CreateMultipartUpload`** takes `x-amz-checksum-algorithm` (CRC32, CRC32C, CRC64NVME, SHA1, SHA256) and
-  `x-amz-checksum-type`: `COMPOSITE` (a checksum of the part checksums) or `FULL_OBJECT` (the checksum of the whole
-  object). `FULL_OBJECT` is for CRC32, CRC32C, and CRC64NVME only, and `COMPOSITE` for every algorithm but CRC64NVME.
-  Without a type, CRC64NVME is `FULL_OBJECT` and the others `COMPOSITE`. The answer carries both headers.
-- **`UploadPart`** verifies a part's checksum (an `x-amz-checksum-<algorithm>` header or an `aws-chunked` trailer, as
-  for [`PutObject`](#flexible-checksums)): a mismatch is `400 BadDigest` and leaves any part already staged under that
-  number; a checksum of another algorithm than the upload's is `400 InvalidRequest`. A part sent without one gets the
-  upload's algorithm computed. The checksum is stored with the part and returned. **`UploadPartCopy`** computes the
-  part's checksum over the copied bytes and returns it in `CopyPartResult`.
-- **`ListParts`** reports `ChecksumAlgorithm`, `ChecksumType`, and each part's `Checksum<ALGORITHM>`.
-- **`CompleteMultipartUpload`** compares each `<Checksum<ALGORITHM>>` the body lists with the stored part checksum: a
-  mismatch is `400 InvalidPart`, and a `COMPOSITE` upload must list every part's (`400 InvalidRequest` naming the
-  missing part); a `FULL_OBJECT` upload may leave them out. The object checksum is then:
-  - `COMPOSITE`: the algorithm over the concatenated binary part checksums, in base64, with `-N` (N parts), for
-    example `HN6BDA==-1`;
-  - `FULL_OBJECT`: the part CRCs combined into the CRC of the whole object (no second read of the bytes), so it equals
-    the checksum of a single `PutObject` of the same bytes, and an SDK validates a whole download against it.
-
-  An `x-amz-checksum-<algorithm>` header on the request is the expected whole-object checksum (`400 BadDigest` "The
-  crc32 you specified did not match the calculated checksum." when it differs, the algorithm in lower case as Amazon
-  S3 words it; for `COMPOSITE` with or without `-N`); `x-amz-checksum-type` must be the upload's, and a header of another
-  algorithm is `400 InvalidRequest`. Any refusal leaves the upload open, so it can be completed again. The result
-  carries `Checksum<ALGORITHM>` and `ChecksumType`.
-- **Reading.** `HeadObject` and `GetObject` with `x-amz-checksum-mode: ENABLED` return the object's checksum and type
-  (an SDK does not validate a `-N` value, as for Amazon S3 composite checksums); with `partNumber` they return the
-  part's own checksum and `x-amz-checksum-type: COMPOSITE` for a `COMPOSITE` object, and no checksum and no type for
-  a `FULL_OBJECT` one, as Amazon S3 does ([reading by part](#reading-by-part)). Over REST the object's metadata carries the checksum
-  (`ChecksumValue` with its `-N`, `ChecksumType` `Composite` or `FullObject`) and `PartCount`.
-- **An upload without an algorithm** verifies a part checksum that is sent (`BadDigest` on a mismatch) but stores none,
-  so a completion that lists any part checksum (whatever its algorithm or value) is `400 InvalidPart`, as on Amazon
-  S3. The object gets the [default CRC64NVME](#flexible-checksums)
-  (`FULL_OBJECT`, computed as the parts are assembled), or the whole-object checksum the completion request names,
-  verified the same way. A multipart upload completed over REST gets the default CRC64NVME too.
-- **`CopyObject`** of a `COMPOSITE` object writes a single-part object with a `FULL_OBJECT` checksum of the same
-  algorithm, as Amazon S3 does.
-
-`ListMultipartUploads` does not report an upload's `ChecksumAlgorithm` and `ChecksumType`, and `GetObjectAttributes`
-is not implemented ([What is not implemented](#how-a-node-answers-them)).
-
-```bash
-aws --endpoint-url http://127.0.0.1:8001 s3 cp ./big.bin s3://my-bucket/big.bin            # CRC64NVME FULL_OBJECT
-aws --endpoint-url http://127.0.0.1:8001 s3 cp ./big.bin s3://my-bucket/big.bin --checksum-algorithm SHA256
-aws --endpoint-url http://127.0.0.1:8001 s3api head-object --bucket my-bucket --key big.bin --checksum-mode ENABLED
-aws --endpoint-url http://127.0.0.1:8001 s3api get-object --bucket my-bucket --key big.bin --part-number 2 \
-  --checksum-mode ENABLED part2.bin
+# The parts count and the first part, then the rest by number.
+aws --endpoint-url http://127.0.0.1:8001 s3api head-object --bucket my-bucket --key big.bin --part-number 1
+aws --endpoint-url http://127.0.0.1:8001 s3api get-object --bucket my-bucket --key big.bin --part-number 2 part2.bin
 ```
 
 ---
 
-## Structured values
+## Addressing
 
-Since 0.2.0 a key can hold a structured value (a hash, list, set, sorted set, stream, JSON document,
-Bloom or Cuckoo filter, Count-min sketch, Top-K, t-digest, time series, or vector set) as well as a
-string. S3 reads and writes them as a JSON value envelope, the same document REST returns. What the
-envelope contains for each type is in [`DATA_TYPES.md`](DATA_TYPES.md#envelopes-by-type).
+A request names its bucket in the path (path-style, `/{bucket}/{key}`) or in the host name (virtual-hosted style,
+`{bucket}.{base domain}/{key}`). Path-style works on every node with no setting, against an IP address or any host
+name, and it is what the examples in this document use. The SDKs default to virtual-hosted style for Amazon S3, and
+some tools cannot be switched, so a node answers that style too once it knows its base domains.
 
-**Reading.** `GetObject` on a structured value returns its envelope with
-`Content-Type: application/vnd.pepperx.value+json`. `Content-Length`, `ETag`, and `Range` all describe
-the JSON body, and two reads of an unchanged value return identical bytes and the same ETag. Every
-`GetObject` and `HeadObject` response carries the value type as user metadata:
+### Virtual-hosted-style addressing
 
-```
-x-amz-meta-pepperx-value-type: Hash
+```json
+"S3": { "BaseDomains": [ "s3.example.com" ] }
 ```
 
-so SDKs surface it in their metadata collection (`pepperx-value-type`). A string reports `String`. S3
-has no member paging: a value with more than `Storage.MaxRenderMembers` members (default 100,000) is
-returned truncated, with `"Truncated": true` in the envelope. Use REST `?offset=&count=` to page
-through a large value ([`REST_API.md`](REST_API.md#structured-values-on-the-object-routes)).
+```json
+"S3": { "BaseDomains": [ "s3.example.com" ] }
+```
+
+or `PEPPERX_S3_BASE_DOMAINS=s3.example.com`. Then:
+
+- A request whose `Host` is `{bucket}.s3.example.com` (any port) is virtual-hosted: the bucket is the first label and
+  the path is the key. `photos.s3.example.com/2026/a.jpg` is bucket `photos`, key `2026/a.jpg`.
+- A request to `s3.example.com` itself, to an IP address, or to any other name is path-style. Both styles
+  work on the same listener at once.
+- Several base domains may be listed; the longest one that matches wins. A name is written without a scheme, port,
+  path, or wildcard (`*.s3.example.com` and a trailing dot are accepted and normalized). Bucket names in PepperX have
+  no dots, so a host two labels under the base domain (`a.b.s3.example.com`) is `404 NoSuchBucket`.
+- With no base domains (the default) nothing changes: every request is path-style, whatever its host.
+
+Answers follow the request's style: the `Location` of `CompleteMultipartUpload` is an absolute URL, as Amazon S3
+returns it, `{scheme}://{host}/{key}` on a virtual-hosted request and `{scheme}://{host}/{bucket}/{key}` on a
+path-style one, where the host is the request's `Host` and the key is percent-encoded (`/` as `%2F`); through Warden
+the scheme and host are the ones the client addressed. The `Resource` of an error is `/{key}` or `/{bucket}/{key}`
+in the same way. Presigned URLs work in both styles, with Signature Version 4 and Version 2 (Version 2 signs `/{bucket}/{key}` either way).
+
+What the deployment provides:
+
+- **DNS.** A wildcard record, `*.s3.example.com`, pointing at the node or its load balancer, and one for
+  `s3.example.com` if path-style clients use that name. A bucket created later needs no new record.
+- **TLS.** A certificate for `*.s3.example.com` (and `s3.example.com`) on whatever terminates TLS: a node's S3 listener
+  has none, so that is the load balancer or [Warden](#through-warden). A wildcard covers one label, which is why bucket
+  names without dots matter.
+- **The `Host` header unchanged.** A proxy in front of the node must pass the client's `Host`, as signatures cover it
+  anyway.
+
+Clients:
 
 ```bash
-aws --endpoint-url http://127.0.0.1:8001 s3 cp s3://users/user:42 -
-# {"Type":"Hash","Encoding":"Utf8","Count":2,"Value":{"name":"Ada","visits":"42"}}
-```
-
-**Writing.** `PutObject` with `Content-Type: application/vnd.pepperx.value+json` writes the envelope's
-`Type` to the key, replacing any existing value of any type, as Redis `SET` replaces a hash. Tags (the
-`Tagging` header) and the [expiry metadata](#object-expiry) apply as for a string. An envelope with no
-members deletes the key. Any other content type, including plain `application/json`, stores the body
-as a string, byte for byte. The value type metadata is reported on reads; it is not read on writes,
-where the content type alone decides.
-
-```bash
-aws --endpoint-url http://127.0.0.1:8001 s3api put-object \
-  --bucket users --key user:42 \
-  --content-type application/vnd.pepperx.value+json \
-  --body hash.json
+# AWS CLI: ~/.aws/config
+[default]
+s3 =
+    addressing_style = virtual
+aws --endpoint-url http://s3.example.com:8001 s3 ls s3://photos/
 ```
 
 ```python
-import json
-envelope = {"Type": "SortedSet", "Value": [{"Member": "ada", "Score": 120}, {"Member": "grace", "Score": 99.5}]}
-s3.put_object(Bucket="games", Key="leaderboard",
-              Body=json.dumps(envelope).encode(),
-              ContentType="application/vnd.pepperx.value+json")
+s3 = boto3.client("s3", endpoint_url="http://s3.example.com:8001",
+                  config=Config(s3={"addressing_style": "virtual"}), ...)
 ```
 
-An envelope larger than `Storage.MaxStructuredWriteBytes` (default 64 MiB) fails with
-`EntityTooLarge`; a malformed one fails with `InvalidArgument`.
-
-**Listing.** `ListObjects` and `ListObjectsV2` list keys of every type. For a structured value, `Size`
-is its member byte total (`MemberBytes` over REST), not the length of the JSON envelope, and `ETag` is
-taken from the stored record. `HeadObject` reports the JSON body's length and ETag, matching
-`GetObject`.
-
-### Listing
-
-`ListObjects` (v1) and `ListObjectsV2` (`list-type=2`) follow Amazon S3:
-
-- **Order.** Keys are returned in the byte order of their UTF-8 form (`B` before `a`, `~` before `é`), in
-  both modes.
-- **Delimiter.** With `delimiter`, a key that contains the delimiter after the prefix is rolled up into
-  one `CommonPrefixes` entry (the key up to and including the first delimiter after the prefix), so
-  `aws s3 ls s3://bucket/dir/` shows `PRE sub/` for nested keys and lists only the keys directly under
-  `dir/`. Each common prefix counts once against `max-keys`, and `KeyCount` (v2) is the number of keys
-  plus common prefixes in the page.
-- **Paging, v2.** A truncated page carries `NextContinuationToken`, an opaque token to pass back as
-  `continuation-token`; the request's token and `start-after` are echoed as `ContinuationToken` and
-  `StartAfter`. `start-after` is exclusive and is ignored when a token is given.
-- **Paging, v1.** `marker` is exclusive and always echoed. A truncated page carries `NextMarker` when a
-  delimiter was given (the last key or common prefix); without a delimiter, resume from the last key,
-  as Amazon S3 documents.
-- **Encoding.** With `encoding-type=url`, keys, prefixes, and markers in the reply are URL-encoded and
-  `EncodingType` is `url`, as the AWS CLI requests.
-- `max-keys` above 1000 is treated as 1000; `max-keys=0` returns no keys.
-- **Keys S3 cannot carry** (not valid UTF-8, an XML-invalid character, or `""`; see
-  [Keys S3 cannot address](#keys-s3-cannot-address)) are left out: they do not count against `max-keys`,
-  form no `CommonPrefixes`, and never become a token or marker, but paging still moves past them.
+For the AWS SDK for .NET, leave `ForcePathStyle` false and set `ServiceURL` to the base domain; for the AWS SDK for
+JavaScript v3, leave `forcePathStyle` false. On one machine, `*.localhost` resolves to the loopback address on most
+systems, so `S3.BaseDomains: [ "s3.localhost" ]` and `http://s3.localhost:8001` try it without DNS.
 
 ---
 
-## User metadata and content headers
+## Authentication
 
-`PutObject`, `CreateMultipartUpload`, and `CopyObject` with `x-amz-metadata-directive: REPLACE` store the request's
-user metadata (`x-amz-meta-*`) and its content headers: `Cache-Control`, `Content-Disposition`, `Content-Encoding`,
-`Content-Language`, and `Expires`. `GetObject` and `HeadObject` return them, user metadata as lowercase
-`x-amz-meta-*` headers, so SDKs surface it in their metadata collection and tools such as `rclone --metadata` and
-`s3cmd --preserve` keep a file's modification time and attributes across a round trip. They belong to one version
-of an object: a read by `versionId` returns that version's, and a copy from a version carries them.
+By default a node's S3 surface does not authenticate, consistent with PepperX being unauthenticated
+infrastructure. It accepts unsigned requests and requests signed with any access key and any secret,
+Signature Version 4 or 2, and it does not verify signatures.
+
+Static credentials exist (`S3.StaticAccessKey` / `S3.StaticSecretKey`, both `pepperx` by default) because
+most S3 clients refuse to send an unsigned request; the AWS SDKs in particular will not construct one. With the
+default settings, configure any client with them (or with any other pair). They are a client-compatibility
+affordance there, not a security control.
+
+### `S3.AllowAnonymous`
+
+`S3.AllowAnonymous` (default `true`) decides whether the node checks requests at all:
+
+| `AllowAnonymous` | Unsigned request | Signed with `StaticAccessKey` and `StaticSecretKey` | Signed with another secret | Signed with another access key |
+|---|---|---|---|---|
+| `true` (default) | Accepted | Accepted | Accepted | Accepted |
+| `false` | `403 AccessDenied` | Accepted | `403 SignatureDoesNotMatch` | `403 AccessDenied` |
+
+With `false`, the node verifies each request's signature against its one static credential pair, so the pair is
+then a shared secret: change `StaticSecretKey` from the default, and give it only to the clients that may use the
+node. A node refuses to start with `false` and an empty `StaticAccessKey` or `StaticSecretKey`. A refused request
+runs nothing, and authentication comes first: an unsigned request for an
+[unsupported subresource](#how-a-node-answers-them) gets `403`, not `501`.
+
+What `false` does not do:
+
+- **It is one credential, not users or permissions.** Every client holding the pair can do everything the S3
+  surface allows, in every bucket. For per-tenant, per-role S3 access, put [Warden](#through-warden) in front of
+  the node.
+- **It applies to S3 only.** REST, RESP, WebSockets, and MCP stay unauthenticated, so the same data is reachable
+  there unless the network keeps clients away from those ports.
+- **Leave it `true` on a node behind Warden.** Warden checks its clients' signatures with their own credentials
+  and forwards the request unchanged, so the node would see signatures made with secrets it does not have.
+
+### Signature Version 4 in the header
+
+With `S3.AllowAnonymous` false, a request signed in its `Authorization` header with `AWS4-HMAC-SHA256` is checked
+against the static pair before it runs. The credential scope's region is not restricted (the signature covers it),
+so a client configured for any region works. How the body is checked depends on its [upload mode](#upload-modes).
+Only the last case below holds the body in memory:
+
+- **A signed payload hash** (`x-amz-content-sha256` a SHA-256 hex digest) is hashed as the body streams and compared
+  when it ends, before anything is committed: a mismatch is `400 XAmzContentSHA256Mismatch`.
+- **`UNSIGNED-PAYLOAD`** and **`STREAMING-UNSIGNED-PAYLOAD-TRAILER`** (what `aws s3 cp` sends at its defaults, even
+  over HTTP) are checked by the header signature alone; the trailer's checksum is verified, not signed.
+- **The two signed streaming modes** have their seed signature checked in the header and every chunk and trailer
+  signature checked as the body streams ([Chunk and trailer signatures](#chunk-and-trailer-signatures)).
+- **No `x-amz-content-sha256` at all** (the AWS SDKs and CLI always send one; some generic signers do not) is still
+  signed over the body's hash, which S3Server computes by reading the body into one array. Such a request may carry
+  at most 2,147,483,591 bytes; a larger one is `400 EntityTooLarge`, before anything is read or stored.
+
+### Presigned URLs
+
+With `S3.AllowAnonymous` false, a node verifies presigned URLs against its static credential pair, so a URL made
+by `aws s3 presign`, an AWS SDK (`GetPreSignedURL`, boto3 `generate_presigned_url`), or any other S3 signer works
+for the operation, bucket, and key it was signed for, `GET`, `HEAD`, `PUT`, and the rest alike. With `true` (the
+default) a presigned URL is accepted like any other request, without being checked.
+
+- **Signature Version 4** (`X-Amz-Algorithm`, `X-Amz-Credential`, `X-Amz-Date`, `X-Amz-Expires`,
+  `X-Amz-SignedHeaders`, `X-Amz-Signature` in the query) is verified by S3Server: the URL is valid from its
+  `X-Amz-Date`, less 15 minutes of clock skew, until `X-Amz-Expires` seconds later, and `X-Amz-Expires` must be at
+  most 604800 (7 days); `X-Amz-Expires=0` is an expired URL (`403 AccessDenied`, "Request has expired"), as Amazon S3
+  answers it. The credential must have the five parts `<access key>/<date>/<region>/<service>/aws4_request`;
+  its region is not restricted (it is covered by the signature), as for a signed header. A scope naming another
+  service, or a date other than `X-Amz-Date`'s, gets `400 AuthorizationQueryParametersError` with Amazon S3's
+  message ("Error parsing the X-Amz-Credential parameter; incorrect service ..." and "Invalid credential date ...").
+- **Signature Version 2** query signing (`AWSAccessKeyId`, `Expires`, `Signature`; what boto3's
+  `generate_presigned_url` makes by default for a custom endpoint) is verified too, by S3Server, since a node
+  accepts Signature Version 2 in the `Authorization` header (Warden refuses both forms). `Expires` is a Unix time;
+  a URL past it gets `403 AccessDenied` "Request has expired", with no clock skew allowed. The sub-resources and
+  [`response-*` overrides](#response--overrides) in the query are signed with their decoded values, as Amazon S3
+  signs them, so a boto3 link that downloads under a chosen file name works.
+- The payload of a presigned `PUT` is not signed (`UNSIGNED-PAYLOAD`), as with Amazon S3.
+
+| Presigned URL | Code | HTTP |
+|---|---|---|
+| Expired, or `X-Amz-Expires=0` (`Request has expired`, either signature version), or signed more than 15 minutes in the future (`Request is not valid yet`) | `AccessDenied` | 403 |
+| An access key other than `S3.StaticAccessKey` | `AccessDenied` | 403 |
+| Signed with another secret, or changed after signing (another method, key, signature, or an added query parameter) | `SignatureDoesNotMatch` | 403 |
+| Missing or malformed presign parameters, an algorithm other than `AWS4-HMAC-SHA256`, a negative `X-Amz-Expires` or one over 604800, or a credential scope naming another service or a date other than `X-Amz-Date`'s | `AuthorizationQueryParametersError` | 400 |
+| An `Authorization` header with presign parameters of either version ("Only one auth mechanism allowed; ...") | `InvalidArgument` | 400 |
+
+A refused presigned request runs nothing: a refused presigned `PUT` stores nothing.
+
+### Chunk and trailer signatures
+
+In the two signed streaming modes each chunk carries a `chunk-signature`, chained from the seed signature in the
+`Authorization` header: chunk *n* signs its own data and chunk *n-1*'s signature, and the terminal zero-length chunk
+is signed the same way. With `STREAMING-AWS4-HMAC-SHA256-PAYLOAD-TRAILER` the trailer is signed too
+(`x-amz-trailer-signature`, chained from the terminal chunk's signature), so the trailing checksum is protected
+against tampering, not only against corruption.
+
+A node with `S3.AllowAnonymous` false and `S3.VerifyChunkSignatures` true (the default) verifies the whole chain while
+the body streams, on `PutObject` and `UploadPart`, without holding the body in memory: each chunk's signature is
+checked when its last byte has been read, the terminal chunk's before the trailer, and the trailer's before the
+trailing checksum ([Flexible checksums](#flexible-checksums)). Any of these is refused with
+`403 SignatureDoesNotMatch`, and nothing is stored (an existing object is left as it was, and a refused part is not
+recorded):
+
+- a chunk whose data or signature was changed after signing, or that has no `chunk-signature`;
+- a changed, added, or removed trailer field, a changed or missing `x-amz-trailer-signature`;
+- any trailer on `STREAMING-AWS4-HMAC-SHA256-PAYLOAD`, which signs none;
+- a signed streaming mode on a request not signed with `AWS4-HMAC-SHA256` in the `Authorization` header.
+
+The same chain is verified on every request whose body is an XML document sent signed streaming: `PutObjectTagging`,
+`PutBucketTagging`, `DeleteObjects`, `CompleteMultipartUpload`, `CreateBucket`, `PutBucketAcl`, `PutObjectAcl`,
+`PutBucketOwnershipControls`, `PutBucketLifecycleConfiguration`, and `PutBucketVersioning`. A tampered document is
+`403 SignatureDoesNotMatch` before the operation runs, so nothing changes.
+
+A body cut short is `400 IncompleteBody`, as above. After a failed signature the node reads and discards up to 64 MiB
+of the rest of the body, so a client still sending gets the `403`; past that the connection is closed without an
+answer. `STREAMING-UNSIGNED-PAYLOAD-TRAILER` has no chunk signatures (its trailing checksum is verified, not signed),
+and with `S3.AllowAnonymous` true nothing is checked. Through Warden, Warden verifies the same chain with the
+credential's signing key as it forwards the body, holding each chunk until it verifies
+([Through Warden](#through-warden)).
+
+### Signature Version 2
+
+A node accepts Signature Version 2 (`Authorization: AWS <access key>:<signature>`, the `AWSAccessKeyId`, `Expires`,
+and `Signature` query parameters, and a POST form's `AWSAccessKeyId` and `signature`) and, with `S3.AllowAnonymous`
+false, verifies it against the static pair as it does Version 4. Older clients, and boto3's presigned URLs and POST
+forms against a custom endpoint, still sign that way, and on a node there is no reason to break them. Warden refuses
+every Version 2 form with `400 InvalidRequest` and accepts only Version 4 ([Through Warden](#through-warden)), so a
+client that moves from a node to Warden may need its signature version set, boto3 with
+`Config(signature_version="s3v4")`. The signed streaming modes are Version 4 only: one on a request signed with
+Version 2 is `403 SignatureDoesNotMatch`.
+
+---
+
+## Presigned URLs and POST uploads
+
+A presigned URL lets someone without credentials run one request: a server signs the operation, bucket, and key,
+and hands the link to a browser, a `curl` script, or another service. A node verifies it when `S3.AllowAnonymous` is
+false ([Presigned URLs](#presigned-urls) has the rules and the answers); with the default `true` every request is
+accepted anyway, so the link works without being checked.
 
 ```bash
-aws --endpoint-url http://127.0.0.1:8001 s3 cp report.csv.gz s3://telemetry/report.csv.gz \
-  --metadata mtime=1700000000 --content-encoding gzip --cache-control max-age=60 \
-  --content-disposition 'attachment; filename="report.csv"'
-aws --endpoint-url http://127.0.0.1:8001 s3api head-object --bucket telemetry --key report.csv.gz
-# "CacheControl": "max-age=60", "ContentDisposition": "attachment; filename=\"report.csv\"",
-# "ContentEncoding": "gzip", "Metadata": { "mtime": "1700000000", "pepperx-value-type": "String" }
+aws --endpoint-url http://127.0.0.1:8001 s3 presign s3://telemetry/report.csv.gz --expires-in 300
+curl -o report.csv.gz "<the URL it printed>"
 ```
 
-- **Names.** A user metadata name is stored lowercase, as Amazon S3 stores it. Names beginning `pepperx-` are
-  PepperX's own: `pepperx-ttl-seconds`, `pepperx-expires-utc`, and `pepperx-no-expiry` set the
-  [object's expiry](#object-expiry) and are not stored, `pepperx-value-type` is output only and ignored on a write
-  (so a client that copies the metadata it read back is not refused), and any other `pepperx-` name is
-  `400 InvalidArgument`. A name must be HTTP header name characters, and a value may hold no control character
-  other than tab.
-- **Size.** User metadata is at most `Storage.MaxUserMetadataBytes` (2048 by default, the Amazon S3 limit),
-  counting the UTF-8 bytes of every name (without `x-amz-meta-`) and value. More is `400 MetadataTooLarge`, and
-  nothing is written.
-- **Values that are not US-ASCII.** HTTP headers carry ASCII. The SDKs send such a value RFC 2047 encoded
-  (`=?UTF-8?B?...?=`); PepperX stores it as sent and returns it as sent, so the SDK that encoded it decodes it.
-  A stored value that is not printable ASCII is returned RFC 2047 encoded, as Amazon S3 returns it.
-- **`Content-Encoding`.** `aws-chunked`, which only describes an upload's framing, is removed from the stored value,
-  as Amazon S3 does (`gzip,aws-chunked` stores `gzip`; `aws-chunked` alone stores nothing). The stored bytes are
-  returned as they were uploaded: PepperX never compresses or decompresses.
-- **`Expires`** is stored verbatim, even when it is not a valid date, as Amazon S3 does. It is unrelated to
-  PepperX's own [object expiry](#object-expiry).
-- **Overwrites and copies.** A `PutObject` replaces the object, and its user metadata and content headers with it.
-  `CopyObject` with `COPY` (the default) keeps the source's; with `REPLACE` it takes the request's, and a `REPLACE`
-  without any leaves the copy with none. A self-copy with `REPLACE` is how a client changes them in place.
-- **Structured values** take none of them: a structured write (`PutObject` with the envelope content type, or a
-  `CopyObject` `REPLACE` of a structured value) that carries one is `400 InvalidArgument`, and the message names the
-  header. Their bytes over S3 are a rendered envelope, not stored bytes, so a `Content-Encoding` would describe
-  something that does not exist. `Cache-Control` and `Expires` are the exception: HTTP clients send them as request
-  directives on their own (Postman and Newman send `Cache-Control: no-cache` on every request), so a structured write
-  ignores them, neither refusing nor storing them.
-- **Other protocols.** The fields belong to the object, not to S3: a REST copy (version restore), RESP `COPY` and
-  `RENAME`, backups, and rehydrate keep them. REST, WebSockets, and MCP read and set them too (on a raw REST
-  `PUT`, user metadata is sent as `x-pepperx-user-<name>` headers; see [`REST_API.md`](REST_API.md)).
+A presigned download can also choose how the browser saves the file, with the
+[`response-*` overrides](#response--overrides) (`ResponseContentDisposition` in boto3, for example), which are part
+of what is signed. Uploading from a page is the other half: a presigned `PUT` for a script, or a POST form for a
+plain HTML page, below. Either one needs [CORS](#browser-access-cors) when the page reads the answer.
 
-### `response-*` overrides
-
-`GetObject` and `HeadObject` take the query parameters `response-content-type`, `response-content-language`,
-`response-expires`, `response-cache-control`, `response-content-disposition`, and `response-content-encoding`. Each
-one given replaces the response header of the same name for that response only, whatever the object stores. The
-common use is a presigned link that downloads under a chosen file name:
-
-```python
-url = s3.generate_presigned_url("get_object", ExpiresIn=300, Params={
-    "Bucket": "telemetry", "Key": "report.csv",
-    "ResponseContentDisposition": 'attachment; filename="q4.csv"'})
-```
-
-Amazon S3 honors them only on signed requests (`400 InvalidRequest` on an anonymous one). A node does not tell a
-signed request from an unsigned one when `S3.AllowAnonymous` is true, so it honors them on every request; through
-Warden every request is signed. A value holding a control character is `400 InvalidArgument`, so an override can
-never split a response header.
-
----
-
-## Browser-based POST uploads
+### Browser-based POST uploads
 
 A web page can upload a file straight to a bucket with an HTML form (`POST /{bucket}`, `multipart/form-data`), under a
 policy a server signed: the "presigned POST" of boto3's `generate_presigned_post`, the AWS SDK for JavaScript's
@@ -1088,7 +1198,7 @@ post = s3.generate_presigned_post("photos", "uploads/${filename}",
   stores it; the file part's own `Content-Type` is not used), the content
   headers (`Cache-Control`, `Content-Disposition`, `Content-Encoding`, `Content-Language`, `Expires`), the
   `x-amz-meta-*` user metadata ([User metadata and content headers](#user-metadata-and-content-headers);
-  `x-amz-meta-pepperx-expiry` and the other [expiry](#object-expiry) fields too), tags from a `tagging` field
+  the [expiry](#object-expiry) fields such as `x-amz-meta-pepperx-ttl-seconds` too), tags from a `tagging` field
   (the `<Tagging>` XML of `PutObjectTagging`; `400 MalformedXML` otherwise), and a checksum
   ([Flexible checksums](#flexible-checksums)): a `x-amz-checksum-*` field is verified against the file
   (`400 BadDigest`), `x-amz-checksum-algorithm` alone computes that algorithm, and with neither the default
@@ -1111,49 +1221,157 @@ post = s3.generate_presigned_post("photos", "uploads/${filename}",
   lets the page read the `204`, the `201` `PostResponse`, `ETag`, `Location`, and any refusal. Through Warden,
   Warden's CORS policy applies ([Through Warden](#through-warden)).
 
-## Object expiry
+### Browser access (CORS)
 
-S3 has no per-object expiry of its own (lifecycle rules are bucket-wide and run on a daily schedule),
-and PepperX does not fake one with lifecycle rules (it accepts only the
-[version retention subset](#lifecycle-configuration)). It uses user metadata, which every S3 client
-can send and read without anything PepperX-specific:
+A web page on another origin can call a node's S3 listener directly (the AWS SDK for JavaScript in the browser,
+`fetch`, a [POST upload](#browser-based-post-uploads)) once its origin is listed in `S3.CorsOrigins`:
 
-| User metadata (request header) | Value | Meaning |
-|---|---|---|
-| `x-amz-meta-pepperx-ttl-seconds` | Whole seconds, greater than zero | Expire this long after the write |
-| `x-amz-meta-pepperx-expires-utc` | ISO 8601, for example `2026-12-31T23:59:59Z` | Expire at this time (must be in the future) |
-| `x-amz-meta-pepperx-no-expiry` | `true` | Never expire, overriding the bucket's default TTL |
+```json
+"S3": { "CorsOrigins": [ "https://app.example.com", "http://127.0.0.1:5173" ] }
+```
 
-These are read on `PutObject` (strings and structured values) and `CreateMultipartUpload` (for a
-multipart upload the TTL runs from completion). Send at most one; more than one, or a malformed or
-past value, fails with `InvalidArgument`. With none, the container's default TTL applies, if it has
-one. The plain `x-pepperx-ttl-seconds` / `x-pepperx-expires-utc` / `x-pepperx-no-expiry` headers are
-accepted as well, for clients that set raw headers.
+or `PEPPERX_S3_CORS_ORIGINS=https://app.example.com,http://127.0.0.1:5173`. `*` allows any origin. An entry must be
+`*` or `scheme://host[:port]` with `http` or `https` and no path; anything else stops the node at startup naming
+`S3.CorsOrigins`. Empty, the default, the listener sends no CORS headers at all. The setting applies to the
+S3 listener only; the REST listener has its own CORS, which allows any origin. A node behind Warden leaves it empty:
+Warden answers CORS itself ([Through Warden](#through-warden)). The rules are Warden's (they share
+`PepperX.Core.S3.S3Cors`), with one policy for every bucket rather than a per-bucket CORS configuration
+([What is not implemented](#what-is-not-implemented)).
 
-`GetObject` and `HeadObject` return the expiry as `x-amz-meta-pepperx-expires-utc` (ISO 8601 UTC)
-when the object has one, so SDKs surface it in their user-metadata collection:
+- **Preflight.** An `OPTIONS` request with `Origin` and `Access-Control-Request-Method` is answered by the node before
+  any authentication, so it needs no signature even with `S3.AllowAnonymous` false. When the origin is listed, the
+  method is `GET`, `PUT`, `POST`, `DELETE`, or `HEAD`, and every header in `Access-Control-Request-Headers` is an S3
+  request header (`Authorization`, `Range`, `Cache-Control`, `Expires`, `Accept`, `Accept-Language`,
+  `X-Requested-With`, and any `Content-*`, `x-amz-*`, `If-*`, or `amz-sdk-*` header, which covers signing, checksums,
+  user metadata, conditional requests, and the JavaScript SDK's own headers), the answer is `200` with
+  `Access-Control-Allow-Origin` (the origin, or `*`), `Access-Control-Allow-Methods: GET, PUT, POST, DELETE, HEAD`,
+  `Access-Control-Allow-Headers` (the requested headers, or the common S3 request headers when none are named),
+  `Access-Control-Max-Age: 600`, `Access-Control-Expose-Headers`, and
+  `Vary: Origin, Access-Control-Request-Headers, Access-Control-Request-Method`. Otherwise the answer is
+  `403 AccessForbidden` with Amazon S3's message and no CORS headers:
+
+  ```xml
+  <Error><Code>AccessForbidden</Code><Message>CORSResponse: This CORS request is not allowed. This is usually because the evalution of Origin, request method / Access-Control-Request-Method or Access-Control-Request-Headers are not whitelisted by the resource's CORS spec.</Message><Method>PATCH</Method><RequestId>...</RequestId></Error>
+  ```
+
+  An `OPTIONS` without both headers is not a preflight and is handled like any other request (an `OPTIONS` matches no
+  S3 operation, so `400 InvalidRequest`, or `403` first when the node checks signatures).
+- **Every other answer** to a listed origin, errors included (`403 AccessDenied` for an unsigned request, `404`,
+  a POST policy refusal), carries `Access-Control-Allow-Origin`, `Vary: Origin` (not with `*`), and
+  `Access-Control-Expose-Headers`: `ETag`, `x-amz-request-id`, `x-amz-id-2`, `x-amz-version-id`,
+  `x-amz-delete-marker`, `Last-Modified`, `Content-Length`, `Content-Range`, `Accept-Ranges`, the content headers,
+  the `x-amz-checksum-*` headers with `x-amz-checksum-type` and `x-amz-checksum-algorithm`, `x-amz-mp-parts-count`,
+  `x-amz-expiration`, `x-amz-bucket-region`, `x-amz-server-side-encryption`, `Location`, and the object's own
+  `x-amz-meta-*` names on `GetObject` and `HeadObject` (CORS has no wildcard for a prefix). A request from an
+  unlisted origin is still served, without CORS headers, so the browser keeps the answer from the page: CORS is not
+  authorization.
+- **Credentials.** Requests are authenticated by signatures, not cookies, so `Access-Control-Allow-Credentials` is
+  not sent.
+
+---
+
+## ACLs and Object Ownership
+
+Some tools read a bucket's ACL or ownership settings before they do anything else, and stop when the answer is
+`501`. For those probes a node gives the answer that is true, in the form Amazon S3 already uses for it, rather than
+refusing the operation.
+
+A PepperX bucket presents itself as an Amazon S3 bucket with Object Ownership `BucketOwnerEnforced`, which is to say
+with ACLs disabled. That is the true state of a PepperX bucket: whoever may use it (anyone with the node's key, or
+through Warden whoever the tenant's roles allow) may use all of it, and no ACL changes that. Amazon S3 has created new
+buckets this way since 2023, so tools that probe ACLs before working (Terraform, s3cmd, Cyberduck, backup tools)
+already know the answers:
+
+- **Reads.** `GetBucketAcl` and `GetObjectAcl` return an `AccessControlPolicy` naming the owner, with one grant:
+  `FULL_CONTROL` to the owner, a `CanonicalUser`. A node's owner is `pepperx` (ID and display name), the same owner
+  `ListObjects`, `ListObjectVersions`, and the multipart listings report. `GetBucketOwnershipControls` returns one rule,
+  `BucketOwnerEnforced`.
+- **Writes that change nothing succeed.** `PutBucketAcl` and `PutObjectAcl` accept the canned ACLs `private` and
+  `bucket-owner-full-control` (`x-amz-acl`), or an `AccessControlPolicy` body whose grants are all `FULL_CONTROL` to
+  the `CanonicalUser` its `Owner/ID` names (the policy a read returns, written back). `PutBucketOwnershipControls`
+  accepts `BucketOwnerEnforced`. None of them changes anything.
+- **Other writes are refused.** Any other canned ACL, any `x-amz-grant-*` header, or a policy that grants anything
+  else (a group such as `AllUsers`, another account, an email address, a lesser permission, or nothing) is
+  `400 AccessControlListNotSupported`, as Amazon S3 answers on a bucket with ACLs disabled. `ObjectWriter` and
+  `BucketOwnerPreferred` ownership are `400 InvalidRequest`.
+- **ACL headers on writes.** `PutObject`, `CopyObject`, `CreateMultipartUpload`, and `CreateBucket` take
+  `x-amz-acl` and `x-amz-grant-*` under the same rule, and `CreateBucket` takes `x-amz-object-ownership` (only
+  `BucketOwnerEnforced`). The check runs before the operation, so a refused write stores nothing, starts no upload,
+  and creates no bucket. A canned ACL Amazon S3 does not define (`x-amz-acl: everyone`), or an ownership value it does
+  not define, is `400 InvalidArgument`. `UploadPart` takes no ACL in Amazon S3, and a node ignores one there as Amazon
+  S3 does.
+- **Malformed requests.** A policy body that does not parse, or has no `Owner/ID` or `AccessControlList`, is
+  `400 MalformedACLError`; an ownership body that does not parse, has no single rule, or names an undefined value is
+  `400 MalformedXML`. `PutBucketAcl` or `PutObjectAcl` with both an ACL header and a body is `400 UnexpectedContent`,
+  with both a canned ACL and a grant header `400 InvalidRequest`, and with neither `400 MissingSecurityHeader` (naming
+  `x-amz-acl`), as Amazon S3 answers. `Content-MD5` is not required; when sent, it is
+  [checked](#content-md5).
+- **Missing things.** A missing bucket is `404 NoSuchBucket` and a missing key `404 NoSuchKey`, for reads and writes
+  alike. `GetObjectAcl` and `PutObjectAcl` take `versionId`: an unknown version is `404 NoSuchVersion`, a delete marker
+  `405 MethodNotAllowed`.
+- `DeleteBucketOwnershipControls` is not supported (`501 NotImplemented`): a PepperX bucket cannot be without it.
+
+Where this differs from Amazon S3: the owner ID in a policy body is not compared with the node's own, because through
+Warden the owner is the tenant ([Through Warden](#through-warden)), which a node does not know. The policy must still
+grant `FULL_CONTROL` to the owner it names and to nobody else.
 
 ```bash
-aws --endpoint-url http://127.0.0.1:8001 s3api put-object \
-  --bucket sessions --key user-42 --body session.json \
-  --metadata pepperx-ttl-seconds=3600
-
-aws --endpoint-url http://127.0.0.1:8001 s3api head-object --bucket sessions --key user-42
-# "Metadata": { "pepperx-expires-utc": "2026-12-05T18:44:16.800Z", "pepperx-value-type": "String" }
+aws --endpoint-url http://127.0.0.1:8001 s3api get-bucket-acl --bucket docs
+# { "Owner": { "DisplayName": "pepperx", "ID": "pepperx" },
+#   "Grants": [ { "Grantee": { "DisplayName": "pepperx", "ID": "pepperx", "Type": "CanonicalUser" }, "Permission": "FULL_CONTROL" } ] }
+aws --endpoint-url http://127.0.0.1:8001 s3api put-object --bucket docs --key a.txt --body a.txt --acl public-read
+# An error occurred (AccessControlListNotSupported) when calling the PutObject operation: The bucket does not allow ACLs ...
 ```
 
-```python
-s3.put_object(Bucket="sessions", Key="user-42", Body=data,
-              Metadata={"pepperx-ttl-seconds": "3600"})
+---
+
+## Headers PepperX refuses
+
+A request header that asks for a guarantee PepperX does not give is refused, never ignored: a silent ignore of
+SSE-C or object lock would tell the client its data is protected when it is not. The check runs before anything
+else in the request (no body is read, nothing is stored, staged, or created) on every operation that takes the
+header in Amazon S3. A node and Warden decide from the same table (`PepperX.Core.S3.S3HeaderPolicy`).
+
+| Header | Operations | Answer |
+|---|---|---|
+| `x-amz-server-side-encryption: aws:kms` or `aws:kms:dsse`; `x-amz-server-side-encryption-aws-kms-key-id`; `x-amz-server-side-encryption-context`; `x-amz-server-side-encryption-bucket-key-enabled: true` | `PutObject`, `CopyObject`, `CreateMultipartUpload` | `501 NotImplemented` |
+| `x-amz-server-side-encryption: AES256` | The same | `501 NotImplemented`, unless `S3.AttestEncryptionAtRest` is `true` ([Listener settings](#listener-settings)): then accepted |
+| `x-amz-server-side-encryption` with any other value | The same | `400 InvalidArgument` |
+| `x-amz-server-side-encryption-customer-algorithm`, `-customer-key`, `-customer-key-MD5` (SSE-C) | `PutObject`, `CopyObject`, `CreateMultipartUpload`, `UploadPart`, `UploadPartCopy`, `CompleteMultipartUpload`, `GetObject`, `HeadObject` | `501 NotImplemented` |
+| `x-amz-copy-source-server-side-encryption-customer-*` | `CopyObject`, `UploadPartCopy` | `501 NotImplemented` |
+| `x-amz-storage-class` | `PutObject`, `CopyObject`, `CreateMultipartUpload` | `STANDARD` is accepted (and every object is listed and reported as `STANDARD`); any other value, in any case, is `400 InvalidStorageClass` |
+| `x-amz-object-lock-mode`, `x-amz-object-lock-retain-until-date`, `x-amz-object-lock-legal-hold` | `PutObject`, `CopyObject`, `CreateMultipartUpload` | `501 NotImplemented` |
+| `x-amz-website-redirect-location` | `PutObject`, `CopyObject`, `CreateMultipartUpload` | `501 NotImplemented` |
+| `x-amz-bucket-object-lock-enabled: true` | `CreateBucket` | `501 NotImplemented` (`false` is accepted) |
+| `x-amz-expected-bucket-owner` | Every bucket and object operation (not `ListBuckets` or `CreateBucket`) | Compared with the owner ID: `pepperx` on a node, the tenant GUID through Warden. A different value is `403 AccessDenied` |
+| `x-amz-source-expected-bucket-owner` | `CopyObject`, `UploadPartCopy` | The same, for the source bucket |
+| `x-amz-acl`, `x-amz-grant-*` | | Not decided here: see [ACLs and Object Ownership](#acls-and-object-ownership) (anything other than the owner's full control is `400 AccessControlListNotSupported`) |
+| `x-amz-request-payer`, `x-amz-sdk-*`, `x-amz-user-agent`, `x-amz-security-token` on a node | Any | Ignored: they ask for nothing PepperX would have to honor |
+
+A header on an operation that does not take it in Amazon S3 is ignored there, as Amazon S3 ignores it (a storage
+class on `GetObject`, SSE-C on `DeleteObject`).
+
+With `S3.AttestEncryptionAtRest` set, the responses to `PutObject`, `CopyObject`, `CreateMultipartUpload`,
+`UploadPart`, `UploadPartCopy`, `CompleteMultipartUpload`, `GetObject`, and `HeadObject` carry
+`x-amz-server-side-encryption: AES256`, whether or not the request asked for it, because every object on the node
+is on the encrypted volume. That is what Amazon S3 reports for its default encryption. The node does not encrypt
+anything itself: the setting is the operator's statement about the volume, so leave it `false` unless it is true.
+
+The error body names the header, for example:
+
+```xml
+<?xml version="1.0" encoding="utf-8"?><Error><Code>NotImplemented</Code><Message>PepperX does not implement server-side encryption with AWS KMS keys. Header: x-amz-server-side-encryption.</Message><RequestId>req_...</RequestId><HostId>trace_...</HostId></Error>
 ```
 
-An expired object behaves exactly like a missing one: `GetObject` and `HeadObject` return
-`NoSuchKey`/`404`, and `ListObjects` omits it, before it has been physically removed.
+Differences from Amazon S3: it answers SSE-C over plain HTTP with `400 InvalidRequest` and object lock headers on a
+bucket without object lock with `400 InvalidRequest`; PepperX answers `501 NotImplemented`, the code for "a header
+you provided implies functionality that is not implemented", because the feature does not exist at all. An
+`x-amz-expected-bucket-owner` that is not a 12-digit account ID is compared like any other value.
 
-S3 has no operation to change an existing object's expiry without rewriting it. To change or clear
-an expiry in place, use REST (`PUT /v1.0/containers/{bucket}/object/expiry`), RESP (`EXPIRE`,
-`PERSIST`), WebSockets, or MCP; the S3 view reflects the change immediately. To set a bucket-wide
-default, use `PUT /v1.0/containers/{bucket}/default-ttl`. See [`REST_API.md`](REST_API.md#expiry).
+Through Warden, the same table is applied before the request is forwarded, and each refusal is audited (an
+`AuthorizationDenied` record naming the header). Warden leaves `AES256` to the node, which knows whether its volume
+is encrypted. Warden compares the expected bucket owner headers with the tenant GUID, the owner ID it reports, and
+then does not forward them, so the node's own owner ID (`pepperx`) never decides a request through Warden.
 
 ---
 
@@ -1164,7 +1382,7 @@ version ID and every delete without a version ID a delete marker; `Suspended` st
 replaces the `null` version) and keeps the ones there are. As in Amazon S3, a bucket never returns to unversioned:
 a configuration without a `Status` is `400 IllegalVersioningConfigurationException` ("The Versioning element must be
 specified"), and any `Status` other than `Enabled` or `Suspended` (`Unversioned` included) is `400 MalformedXML`, as
-Amazon S3 answers them (probes VER-1, VER-2).
+Amazon S3 answers them.
 `MfaDelete` is not implemented: `MfaDelete` `Enabled`, or an `x-amz-mfa` header, is `501 NotImplemented`
 (`Disabled` is accepted, since it is already so), checked after the `Status` (a body without one is
 `IllegalVersioningConfigurationException` either way). `GetBucketVersioning` returns an empty `VersioningConfiguration`
@@ -1189,7 +1407,7 @@ operations take `versionId`; `CopyObject` and `UploadPartCopy` take it in `x-amz
 PepperX does not have is `404 NoSuchVersion` (a `DeleteObject` of one is `204`, see above); an empty one is
 `400 InvalidArgument`, and so is a malformed one, anything other than `null` or a 32-character PepperX version ID
 (lowercase letters and digits), with the message "Invalid version id specified" and `ArgumentName` `versionId`, as
-Amazon S3 answers a malformed version ID (observed, S01.4). A version ID in `x-amz-copy-source` or in a
+Amazon S3 answers a malformed version ID. A version ID in `x-amz-copy-source` or in a
 `DeleteObjects` entry is not checked for shape: an unknown one is `404 NoSuchVersion` or reported deleted. `versionId=null` names the `null` version:
 the object written while the bucket was unversioned or suspended, which in a never-versioned bucket is simply the
 current object. Other operations (`PutObject`, the multipart operations) take no `versionId` and refuse one with
@@ -1198,7 +1416,7 @@ current object. Other operations (`PutObject`, the multipart operations) take no
 **`x-amz-version-id`.** `PutObject`, `CopyObject`, `CompleteMultipartUpload`, `GetObject`, `HeadObject`, and
 `DeleteObject` reply with the version they wrote, read, or deleted. A version ID other than `null` is always sent.
 The `null` version's ID is sent when the request named `versionId=null`, and when a delete created a `null` delete
-marker; otherwise it is left out, so a never-versioned bucket's replies look exactly as before. `CopyObject` and
+marker; otherwise it is left out, so a never-versioned bucket's replies look exactly like Amazon S3's for an unversioned bucket. `CopyObject` and
 `UploadPartCopy` also send `x-amz-copy-source-version-id` when the source is a named version.
 
 **Delete markers.**
@@ -1269,80 +1487,33 @@ aws --endpoint-url http://127.0.0.1:8001 s3api put-bucket-lifecycle-configuratio
     "Expiration":{"ExpiredObjectDeleteMarker":true}}]}'
 ```
 
-## ACLs and Object Ownership
-
-A PepperX bucket presents itself as an Amazon S3 bucket with Object Ownership `BucketOwnerEnforced`, which is to say
-with ACLs disabled. That is the true state of a PepperX bucket: whoever may use it (anyone with the node's key, or
-through Warden whoever the tenant's roles allow) may use all of it, and no ACL changes that. Amazon S3 has created new
-buckets this way since 2023, so tools that probe ACLs before working (Terraform, s3cmd, Cyberduck, backup tools)
-already know the answers:
-
-- **Reads.** `GetBucketAcl` and `GetObjectAcl` return an `AccessControlPolicy` naming the owner, with one grant:
-  `FULL_CONTROL` to the owner, a `CanonicalUser`. A node's owner is `pepperx` (ID and display name), the same owner
-  `ListObjects`, `ListObjectVersions`, and the multipart listings report. `GetBucketOwnershipControls` returns one rule,
-  `BucketOwnerEnforced`.
-- **Writes that change nothing succeed.** `PutBucketAcl` and `PutObjectAcl` accept the canned ACLs `private` and
-  `bucket-owner-full-control` (`x-amz-acl`), or an `AccessControlPolicy` body whose grants are all `FULL_CONTROL` to
-  the `CanonicalUser` its `Owner/ID` names (the policy a read returns, written back). `PutBucketOwnershipControls`
-  accepts `BucketOwnerEnforced`. None of them changes anything.
-- **Other writes are refused.** Any other canned ACL, any `x-amz-grant-*` header, or a policy that grants anything
-  else (a group such as `AllUsers`, another account, an email address, a lesser permission, or nothing) is
-  `400 AccessControlListNotSupported`, as Amazon S3 answers on a bucket with ACLs disabled. `ObjectWriter` and
-  `BucketOwnerPreferred` ownership are `400 InvalidRequest`.
-- **ACL headers on writes.** `PutObject`, `CopyObject`, `CreateMultipartUpload`, and `CreateBucket` take
-  `x-amz-acl` and `x-amz-grant-*` under the same rule, and `CreateBucket` takes `x-amz-object-ownership` (only
-  `BucketOwnerEnforced`). The check runs before the operation, so a refused write stores nothing, starts no upload,
-  and creates no bucket. A canned ACL Amazon S3 does not define (`x-amz-acl: everyone`), or an ownership value it does
-  not define, is `400 InvalidArgument`. `UploadPart` takes no ACL in Amazon S3, and a node ignores one there as Amazon
-  S3 does.
-- **Malformed requests.** A policy body that does not parse, or has no `Owner/ID` or `AccessControlList`, is
-  `400 MalformedACLError`; an ownership body that does not parse, has no single rule, or names an undefined value is
-  `400 MalformedXML`. `PutBucketAcl` or `PutObjectAcl` with both an ACL header and a body is `400 UnexpectedContent`,
-  with both a canned ACL and a grant header `400 InvalidRequest`, and with neither `400 MissingSecurityHeader` (naming
-  `x-amz-acl`), as Amazon S3 answers. `Content-MD5` is not required; when sent, it is
-  [checked](#content-md5).
-- **Missing things.** A missing bucket is `404 NoSuchBucket` and a missing key `404 NoSuchKey`, for reads and writes
-  alike. `GetObjectAcl` and `PutObjectAcl` take `versionId`: an unknown version is `404 NoSuchVersion`, a delete marker
-  `405 MethodNotAllowed`.
-- `DeleteBucketOwnershipControls` is not supported (`501 NotImplemented`): a PepperX bucket cannot be without it.
-
-Where this differs from Amazon S3: the owner ID in a policy body is not compared with the node's own, because through
-Warden the owner is the tenant ([Through Warden](#through-warden)), which a node does not know. The policy must still
-grant `FULL_CONTROL` to the owner it names and to nobody else.
-
-```bash
-aws --endpoint-url http://127.0.0.1:8001 s3api get-bucket-acl --bucket docs
-# { "Owner": { "DisplayName": "pepperx", "ID": "pepperx" },
-#   "Grants": [ { "Grantee": { "DisplayName": "pepperx", "ID": "pepperx", "Type": "CanonicalUser" }, "Permission": "FULL_CONTROL" } ] }
-aws --endpoint-url http://127.0.0.1:8001 s3api put-object --bucket docs --key a.txt --body a.txt --acl public-read
-# An error occurred (AccessControlListNotSupported) when calling the PutObject operation: The bucket does not allow ACLs ...
-```
-
 ---
 
 ## What is not implemented
 
-PepperX does not model:
+PepperX leaves out the parts of S3 that have no meaning on it, or that another part of PepperX already does better.
+Each one is refused with `501 NotImplemented` (or, for the ACL and ownership probes, the
+[compatibility answer](#acls-and-object-ownership)), never accepted and ignored, so a client
+always learns that it did not get what it asked for.
 
-- **MFA delete.** Versioning is supported ([Versioning](#versioning)), but `MfaDelete` is not.
-- **ACLs and bucket policies.** An ACL that cannot be enforced is worse than an absent one, so a bucket reports
-  that its ACLs are disabled and refuses any ACL other than the owner's full control
-  ([ACLs and Object Ownership](#acls-and-object-ownership)). Bucket policies are not implemented.
-- **Object lock, retention, and legal hold.** No compliance mode. (PepperX backups are a REST
-  feature; see [`BACKUPS.md`](BACKUPS.md).)
-- **Lifecycle rules beyond the [retention subset](#lifecycle-configuration), replication, inventory, analytics**
-  (per-object expiry is available through [user metadata](#object-expiry) instead)
-- **Server-side encryption.** Encrypt the volume underneath, then set `S3.AttestEncryptionAtRest` so that
-  `AES256` requests are accepted ([Headers PepperX refuses](#headers-pepperx-refuses)). KMS keys and
-  customer-provided keys (SSE-C) are always refused.
-- **Website hosting, per-bucket CORS configuration (`?cors`; one node-wide policy is
-  [`S3.CorsOrigins`](#browser-access-cors)), request payment, logging, notifications**
-- **S3 Select**
-- **Data-type commands.** S3 reads and writes whole values only. To change one member of a hash or
-  push onto a list, use RESP or the REST [command interface](REST_API.md#command-interface).
+| Feature | Why not |
+|---|---|
+| Lifecycle rules other than the [version retention and multipart subset](#lifecycle-configuration) | Per-object [expiry](#object-expiry) and a bucket's default TTL cover the common case, and a transition rule has no storage class to move to. |
+| Bucket policies, real ACLs, Public Access Block | Authorization belongs to Warden's roles. A node has no principals to grant anything to. |
+| Encryption at rest (SSE-S3, SSE-KMS, SSE-C) | Encrypt the volume. The headers are [refused](#headers-pepperx-refuses), except `AES256` on a node whose operator sets `S3.AttestEncryptionAtRest`. |
+| Object lock, retention, legal hold, MFA delete | No compliance mode. The headers are refused, and so is `MfaDelete` `Enabled` on [versioning](#versioning). Backups are a REST feature ([`BACKUPS.md`](BACKUPS.md)). |
+| Replication, inventory, analytics, metrics configurations, intelligent tiering | PepperX has its own [high availability](HIGH_AVAILABILITY.md) and [analytics](ANALYTICS.md); these configurations mean nothing on it. |
+| Per-bucket CORS configuration (`?cors`) | One policy for every bucket: [`S3.CorsOrigins`](#browser-access-cors) on a node, `management.corsOrigins` on Warden, with the same rules. |
+| Website hosting, event notifications, request payment, logging, transfer acceleration | Not storage behavior. Keyspace notifications cover change events on the other protocols. |
+| `GetObjectAttributes` | A candidate for later. Everything it returns is stored already (the checksum and its type, the part layout, each part's checksum), so it would be a read-only addition. |
+| `SelectObjectContent`, `RestoreObject`, torrents | No consumer has needed them. |
+| Signature Version 4A, STS session credentials | Multi-region signing does not apply. Warden credentials cover temporary access. |
+| TLS on a node's S3 listener | A decision for every HTTP listener of a node, not an S3 one. Warden and load balancers terminate TLS. |
+| Directory buckets, `RenameObject`, S3 Express One Zone | An Amazon-specific bucket class. |
+| Changing one member of a structured value | S3 reads and writes whole values. Use RESP or the REST [command interface](REST_API.md#command-interface). |
 
-If you need something here, the REST API is the more complete surface. This list is what S3 models
-that PepperX does not, rather than a list of things PepperX cannot do.
+When something here matters to you, the REST API is usually the better surface: it covers labels, the metadata
+object, paging through large values, and the data-type commands, none of which S3 can express.
 
 ### How a node answers them
 
@@ -1411,67 +1582,26 @@ without `?uploads` or `?uploadId`, `PATCH`) gets `400 InvalidRequest`.
 
 ---
 
-## Headers PepperX refuses
-
-A request header that asks for a guarantee PepperX does not give is refused, never ignored: a silent ignore of
-SSE-C or object lock would tell the client its data is protected when it is not. The check runs before anything
-else in the request (no body is read, nothing is stored, staged, or created) on every operation that takes the
-header in Amazon S3. A node and Warden decide from the same table (`PepperX.Core.S3.S3HeaderPolicy`).
-
-| Header | Operations | Answer |
-|---|---|---|
-| `x-amz-server-side-encryption: aws:kms` or `aws:kms:dsse`; `x-amz-server-side-encryption-aws-kms-key-id`; `x-amz-server-side-encryption-context`; `x-amz-server-side-encryption-bucket-key-enabled: true` | `PutObject`, `CopyObject`, `CreateMultipartUpload` | `501 NotImplemented` |
-| `x-amz-server-side-encryption: AES256` | The same | `501 NotImplemented`, unless `S3.AttestEncryptionAtRest` is `true` ([Listener settings](#listener-settings)): then accepted |
-| `x-amz-server-side-encryption` with any other value | The same | `400 InvalidArgument` |
-| `x-amz-server-side-encryption-customer-algorithm`, `-customer-key`, `-customer-key-MD5` (SSE-C) | `PutObject`, `CopyObject`, `CreateMultipartUpload`, `UploadPart`, `UploadPartCopy`, `CompleteMultipartUpload`, `GetObject`, `HeadObject` | `501 NotImplemented` |
-| `x-amz-copy-source-server-side-encryption-customer-*` | `CopyObject`, `UploadPartCopy` | `501 NotImplemented` |
-| `x-amz-storage-class` | `PutObject`, `CopyObject`, `CreateMultipartUpload` | `STANDARD` is accepted (and every object is listed and reported as `STANDARD`); any other value, in any case, is `400 InvalidStorageClass` |
-| `x-amz-object-lock-mode`, `x-amz-object-lock-retain-until-date`, `x-amz-object-lock-legal-hold` | `PutObject`, `CopyObject`, `CreateMultipartUpload` | `501 NotImplemented` |
-| `x-amz-website-redirect-location` | `PutObject`, `CopyObject`, `CreateMultipartUpload` | `501 NotImplemented` |
-| `x-amz-bucket-object-lock-enabled: true` | `CreateBucket` | `501 NotImplemented` (`false` is accepted) |
-| `x-amz-expected-bucket-owner` | Every bucket and object operation (not `ListBuckets` or `CreateBucket`) | Compared with the owner ID: `pepperx` on a node, the tenant GUID through Warden. A different value is `403 AccessDenied` |
-| `x-amz-source-expected-bucket-owner` | `CopyObject`, `UploadPartCopy` | The same, for the source bucket |
-| `x-amz-acl`, `x-amz-grant-*` | | Not decided here: see [ACLs and Object Ownership](#acls-and-object-ownership) (anything other than the owner's full control is `400 AccessControlListNotSupported`) |
-| `x-amz-request-payer`, `x-amz-sdk-*`, `x-amz-user-agent`, `x-amz-security-token` on a node | Any | Ignored: they ask for nothing PepperX would have to honor |
-
-A header on an operation that does not take it in Amazon S3 is ignored there, as Amazon S3 ignores it (a storage
-class on `GetObject`, SSE-C on `DeleteObject`).
-
-With `S3.AttestEncryptionAtRest` set, the responses to `PutObject`, `CopyObject`, `CreateMultipartUpload`,
-`UploadPart`, `UploadPartCopy`, `CompleteMultipartUpload`, `GetObject`, and `HeadObject` carry
-`x-amz-server-side-encryption: AES256`, whether or not the request asked for it, because every object on the node
-is on the encrypted volume. That is what Amazon S3 reports for its default encryption. The node does not encrypt
-anything itself: the setting is the operator's statement about the volume, so leave it `false` unless it is true.
-
-The error body names the header, for example:
-
-```xml
-<?xml version="1.0" encoding="utf-8"?><Error><Code>NotImplemented</Code><Message>PepperX does not implement server-side encryption with AWS KMS keys. Header: x-amz-server-side-encryption.</Message><RequestId>req_...</RequestId><HostId>trace_...</HostId></Error>
-```
-
-Differences from Amazon S3: it answers SSE-C over plain HTTP with `400 InvalidRequest` and object lock headers on a
-bucket without object lock with `400 InvalidRequest`; PepperX answers `501 NotImplemented`, the code for "a header
-you provided implies functionality that is not implemented", because the feature does not exist at all. An
-`x-amz-expected-bucket-owner` that is not a 12-digit account ID is compared like any other value.
-
-Through Warden, the same table is applied before the request is forwarded, and each refusal is audited (an
-`AuthorizationDenied` record naming the header). Warden leaves `AES256` to the node, which knows whether its volume
-is encrypted. Warden compares the expected bucket owner headers with the tenant GUID, the owner ID it reports, and
-then does not forward them, so the node's own owner ID (`pepperx`) never decides a request through Warden.
-
----
-
 ## Errors
 
-Errors are returned as S3 XML with the conventional codes, so S3 clients handle them normally:
+Errors are S3 XML with Amazon S3's codes, so S3 clients handle them as they would from Amazon S3: the SDKs map them to
+their exception types and retry the retryable ones. The table lists every code a node answers with and when. A `HEAD`
+gets the status without a body, as every `HEAD` error does. Warden adds a few of its own
+([Through Warden](#through-warden)).
 
 | PepperX condition | S3 code | HTTP |
 |---|---|---|
+| `S3.AllowAnonymous` false: an unsigned request, or one signed with an access key other than `S3.StaticAccessKey` | `AccessDenied` | 403 |
+| `S3.AllowAnonymous` false: a request signed with another secret, or changed after signing | `SignatureDoesNotMatch` | 403 |
+| A presigned URL that has expired or is not valid yet | `AccessDenied` | 403 |
+| A presigned URL with missing or malformed parameters ([Presigned URLs](#presigned-urls)) | `AuthorizationQueryParametersError` | 400 |
+| A presigned URL that also carries an `Authorization` header | `InvalidArgument` | 400 |
+| `ListBuckets` with a bad `max-buckets`, a `continuation-token` the node did not issue, or a `bucket-region` other than `S3.Region` | `InvalidArgument` | 400 |
 | Container not found | `NoSuchBucket` | 404 |
 | Object not found or expired (except `DeleteObject`, which answers `204` for a missing key) | `NoSuchKey` | 404 |
 | Bucket already exists | `BucketAlreadyExists` | 409 |
 | Bucket not empty | `BucketNotEmpty` | 409 |
-| Payload over `Storage.MaxObjectBytes`, or envelope over `Storage.MaxStructuredWriteBytes` | `EntityTooLarge` | 400 |
+| Payload over `Storage.MaxObjectBytes`, envelope over `Storage.MaxStructuredWriteBytes`, a key over `Storage.MaxKeyBytes`, or more tags than `Storage.MaxTags` ([Limits](#limits)) | `EntityTooLarge` | 400 |
 | `S3.AllowAnonymous` false: a header-signed body over 2,147,483,591 bytes without `x-amz-content-sha256` | `EntityTooLarge` | 400 |
 | `S3.AllowAnonymous` false: a body that does not match its `x-amz-content-sha256` hex digest (nothing stored) | `XAmzContentSHA256Mismatch` | 400 |
 | A key containing NUL on `PutObject`, `CopyObject`, or `CreateMultipartUpload` | `InvalidArgument` | 400 |
@@ -1527,7 +1657,9 @@ Errors are returned as S3 XML with the conventional codes, so S3 clients handle 
 | `ListObjectVersions` with `version-id-marker` but no `key-marker` | `InvalidArgument` | 400 |
 | `GetBucketLifecycleConfiguration` with none set | `NoSuchLifecycleConfiguration` | 404 |
 | A lifecycle rule outside the [subset](#lifecycle-configuration) (filter, transition, `Expiration` by days or date, `Disabled`) | `NotImplemented` | 501 |
-| A versioning or lifecycle configuration that does not parse | `MalformedXML` | 400 |
+| A request XML document that does not parse (tagging, `DeleteObjects`, `CompleteMultipartUpload`, versioning, lifecycle) | `MalformedXML` | 400 |
+| A lifecycle configuration with no rule, a rule with both or neither of `Filter` and `Prefix`, or more than one form of `Expiration` | `MalformedXML` | 400 |
+| A lifecycle value out of range, or a rule `ID` over 255 characters or used twice | `InvalidArgument` | 400 |
 | `CopyObject` of a type RESP `COPY` refuses, or new tags for a structured copy | `NotImplemented` | 501 |
 | An ACL other than the owner's full control: a canned ACL other than `private` or `bucket-owner-full-control`, any `x-amz-grant-*`, or a policy granting anything else ([ACLs and Object Ownership](#acls-and-object-ownership)) | `AccessControlListNotSupported` | 400 |
 | A canned ACL, or an `x-amz-object-ownership`, that Amazon S3 does not define | `InvalidArgument` | 400 |
@@ -1544,6 +1676,15 @@ Errors are returned as S3 XML with the conventional codes, so S3 clients handle 
 | `x-amz-storage-class` other than `STANDARD` | `InvalidStorageClass` | 400 |
 | `x-amz-expected-bucket-owner` or `x-amz-source-expected-bucket-owner` that is not the owner ID | `AccessDenied` | 403 |
 | A method and path that match no S3 operation | `InvalidRequest` | 400 |
+| A CORS preflight from an unlisted origin, or for a method or header the policy does not allow ([CORS](#browser-access-cors)) | `AccessForbidden` | 403 |
+| POST upload: a policy condition that fails, an expired policy, a form field no condition covers, or (with `S3.AllowAnonymous` false) an unsigned form ([POST uploads](#browser-based-post-uploads)) | `AccessDenied` | 403 |
+| POST upload: a policy that does not decode, or a condition PepperX cannot evaluate | `InvalidPolicyDocument` | 400 |
+| POST upload: a file outside `content-length-range` | `EntityTooLarge`, `EntityTooSmall` | 400 |
+| POST upload: fields before the file over 20 KB | `MaxPostPreDataLengthExceeded` | 400 |
+| POST upload: a body that is not a well-formed form | `MalformedPOSTRequest` | 400 |
+| POST upload: no file, no `key`, a malformed `x-amz-credential`, or the envelope `Content-Type` | `InvalidArgument` | 400 |
+| `POST /{bucket}` whose body is not `multipart/form-data` | `PreconditionFailed` | 412 |
+| An unexpected failure inside the node (logged) | `InternalError` | 500 |
 
 `SlowDown` is what S3 clients already treat as retryable back-pressure: the AWS SDKs retry it with
 backoff, which gives eviction or expiry time to free memory. Under the `noeviction` policy memory is
@@ -1599,7 +1740,7 @@ listeners can also terminate TLS ([`WARDEN.md`](WARDEN.md#listener-tls)), which 
   `DataPlane.HookBufferBudgetBytes`; when it is spent the upload is `503 SlowDown` with `Retry-After`, and a single
   chunk over 64 MiB is `400 InvalidArgument` (the AWS SDKs send 64 KiB to 1 MiB). Over HTTP/1.1 Warden reads and
   discards up to 64 MiB or 5 seconds of the rest of a refused body before answering, so a client still sending reads
-  the `403`. `STREAMING-UNSIGNED-PAYLOAD-TRAILER` has no chunk signatures and is forwarded as before; the node checks
+  the `403`. `STREAMING-UNSIGNED-PAYLOAD-TRAILER` has no chunk signatures and is forwarded unchanged; the node checks
   its trailing checksum. `dataPlane.s3Protocol.verifyChunkSignatures` (default `true`,
   `PEPPERX_WARDEN_S3_VERIFY_CHUNK_SIGNATURES`) set to `false` checks only the seed signature. Warden refuses a Signature Version 4A payload hash
   (`STREAMING-AWS4-ECDSA-P256-SHA256-PAYLOAD`) or any other unknown value at authentication with
@@ -1692,9 +1833,9 @@ same holds for the [flexible checksums](#flexible-checksums): a preflight that n
 `x-amz-checksum-*` headers, `x-amz-sdk-checksum-algorithm`, `x-amz-checksum-algorithm`, `x-amz-checksum-type`,
 `x-amz-checksum-mode`, `x-amz-trailer`, and `x-amz-decoded-content-length`, and `x-amz-checksum-algorithm` is exposed
 with `x-amz-checksum-type`, so a page can run a [multipart upload with checksums](#multipart-checksums). Those headers, like every `x-amz-*` header, must be signed
-(`403 AccessDenied` otherwise), so `x-amz-trailer` is covered by the seed signature; the trailer's own value is
-covered only by the trailer signature, which a node with `S3.AllowAnonymous` false verifies but Warden does not yet,
-so through Warden a trailing checksum protects against corruption, not against tampering.
+(`403 AccessDenied` otherwise), so `x-amz-trailer` is covered by the seed signature, and the trailer's own value by
+the trailer signature, which Warden verifies in `STREAMING-AWS4-HMAC-SHA256-PAYLOAD-TRAILER` as a node with
+`S3.AllowAnonymous` false does.
 
 User metadata and content headers pass through Warden unchanged. `x-amz-meta-*` headers must be signed like every
 `x-amz-*` header (`403 AccessDenied` otherwise), which the SDKs do. The `response-*` overrides on a presigned URL are
@@ -1725,6 +1866,7 @@ answer the same requests with `501 NotImplemented`:
 | A signed streaming upload with a chunk over 64 MiB, or broken `aws-chunked` framing | `InvalidArgument` | 400 |
 | `CreateBucket` with a name that breaks the bucket naming rules | `InvalidBucketName` | 400 |
 | `CreateBucket` with a name the tenant already uses | `BucketAlreadyOwnedByYou` | 409 |
+| `DeleteBucket` while another `DeleteBucket` of the same bucket is in progress | `OperationAborted` | 409 |
 | A key with a `.` or `..` path segment (refused on purpose: a node that resolved such a segment could reach outside the tenant's bucket) | `InvalidArgument` | 400 |
 | Too many failed attempts, or a signed streaming upload while the hook buffer budget is spent | `SlowDown` | 503 |
 
@@ -1768,12 +1910,14 @@ aws --endpoint-url http://127.0.0.1:8001 s3 cp s3://example/hello.txt -
 S3 has no sign-in of its own: the bootstrap administrator (`admin@pepperx`, password `password` until you change
 it) signs in on the management API and creates the credential there.
 
+---
+
 ## Performance
 
-Measured with `bench/s3.sh` (S27, rerun after S31) on an Apple M5 Max (18 CPUs, 128 GiB, macOS 26.6, .NET 10.0.14),
+Measured with `bench/s3.sh` on an Apple M5 Max (18 CPUs, 128 GiB, macOS 26.6, .NET 10.0.14),
 every process native on `127.0.0.1`, nodes in Durable mode with Disk extents and PostgreSQL 17 in Docker Desktop.
 `before` is commit `4f7d1814`, the last before the S3 work. Round 1 measured `497508e1`; round 2 measured
-`60f90c66`, after the S31 performance work, on a busier host. Medians of three runs; one 1 GiB object at a time;
+`60f90c66`, after a round of performance work, on a busier host. Medians of three runs; one 1 GiB object at a time;
 small writes from one client. `before` was measured again in each round, so compare within a column pair. The
 method, every hypothesis, and the full results are in [bench/README.md](../bench/README.md#s3-s27), with the raw runs
 in `bench/results/s3-497508e1-*.json` and `bench/results/s3-60f90c66-*.json`.
@@ -1799,7 +1943,7 @@ What to take from it:
 - **Large downloads no longer cost memory.** A `before` node buffered the object twice; an `after` node streams it,
   and is faster doing so.
 - **Uploads are faster than before the S3 work, checksum included.** Every upload is hashed with MD5 (the ETag) and
-  SHA-256, and gets a checksum (the client's, or the default CRC64NVME). Since S31 the CRCs run at about 30 GB/s
+  SHA-256, and gets a checksum (the client's, or the default CRC64NVME). Since round 2 the CRCs run at about 30 GB/s
   (carry-less multiplication) and MD5, the slowest of the three, runs on its own thread beside the rest, so an
   upload is bound by MD5 alone. The default CRC64NVME and a SHA256 header no longer cost anything measurable, and
   `S3.DefaultChecksumAlgorithm` `None` buys nothing in throughput.
@@ -1810,8 +1954,8 @@ What to take from it:
   (from -1.4 to +2.3 ms over eight runs; +0.2 ms for `If-None-Match: *` and +1.0 ms for `If-Match` with the runs
   pooled) are at the limit of what this host can resolve.
 
-Not measured: Memory mode, a Linux host, several nodes, and parallel large transfers. The defaults (D6 and
-`S3.VerifyChunkSignatures` `true`) are confirmed on the round 2 numbers.
+Not measured: Memory mode, a Linux host, several nodes, and parallel large transfers. The round 2 numbers are why
+the defaults stay as they are: CRC64NVME computed for every upload, and `S3.VerifyChunkSignatures` `true`.
 
 ---
 
@@ -1851,7 +1995,7 @@ What each client covers (the conformance script of each; "n/a" where the client 
 | User metadata round trip | `--metadata`, `head-object` | `--attr`, `stat` | `--metadata-set`, `lsjson --metadata` | `--add-header`, `info` | yes | yes |
 | Conditional `GET` | `--if-match`, `--if-none-match` | `-H` | `--header-download` | n/a: no option for it | yes | yes |
 | Conditional `PUT` | `--if-match`, `--if-none-match` | `-H` | `--header-upload` | `--add-header` | yes | yes |
-| Checksum upload, validated download | every algorithm, `--checksum-mode` | the stored CRC64NVME from `stat` (`cp --checksum` is refused, see [Upload modes](#upload-modes)) | `Content-MD5`, `md5sum`, `check --download` | signed SHA-256, a wrong `Content-MD5` refused, MD5 checked on `get` | SHA256 and the default CRC, validated | the default CRC32, validated |
+| Checksum upload, validated download | every algorithm, `--checksum-mode` | `cp --checksum CRC32` (a trailer with bare LF line ends, see [Upload modes](#upload-modes)), the checksum from `stat` | `Content-MD5`, `md5sum`, `check --download` | signed SHA-256, a wrong `Content-MD5` refused, MD5 checked on `get` | SHA256 and the default CRC, validated | the default CRC32, validated |
 | `DeleteObject` of a missing key, twice | yes | n/a: mc looks the key up first and never sends it | `delete --no-traverse --s3-no-head-object` | `del` | yes | yes |
 | `ListBuckets` past 1,000 buckets | in one call and paged (`--page-size`) | `ls` | `lsd` | `ls` | in one call and paged | in one call and paged |
 | 3 GiB `GetObject` in one request | `s3api get-object` | `cat` | `cat` | `get -` | `get_object` | `GetObject` |

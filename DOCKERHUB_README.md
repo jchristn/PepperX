@@ -19,8 +19,13 @@
 | [`jchristn77/pepperx-server`](https://hub.docker.com/r/jchristn77/pepperx-server) | A PepperX node | REST 8000, S3 8001, WebSockets 8002, MCP 8003 (HTTP) and 8004 (TCP), RESP 6379 |
 | [`jchristn77/pepperx-dashboard`](https://hub.docker.com/r/jchristn77/pepperx-dashboard) | The PepperX admin dashboard (React, served by nginx) | 80 |
 
-The current release is **v0.3.0 (alpha)**, which adds object versioning and PepperX.Warden. It is covered by more than 5,000 backend test cases and by Redis parity
-scripts run against a real Redis 8.12.1, but it has not run in production yet. Interfaces, the database schema, and
+The current release is **v0.3.0 (alpha)**, which adds object versioning, PepperX.Warden, and an S3 port that behaves
+like Amazon S3 for everyday clients. The `v0.3.0` images were republished on 2026-12-13 with the S3 work; if you
+pulled them before, read the
+[upgrade notes](https://github.com/jchristn/PepperX/blob/main/CHANGELOG.md#030---2026-12-13). The release is covered by
+more than 7,000 backend test cases, by Redis parity scripts run against a real Redis 8.12.1, and by an S3 client
+matrix (the AWS CLI, boto3, the AWS SDK for JavaScript v3, rclone, s3cmd, and the MinIO client), but it has not run in
+production yet. Interfaces, the database schema, and
 the on-disk format may change before 1.0, so pin a tag rather than using `latest`.
 
 PepperX.Warden, the authentication and multi-tenancy layer, ships its own images,
@@ -52,7 +57,7 @@ t-digest, time series, and vector sets, with `FT.*` search over hashes and JSON 
 | Protocol | Port | Use it for |
 |---|---|---|
 | **REST** | 8000 | The complete surface, with an OpenAPI document and Swagger UI at `/swagger` |
-| **S3** | 8001 | Anything built on S3, with the AWS CLI and SDKs unchanged, including multipart upload and bucket versioning |
+| **S3** | 8001 | Anything built on S3, with the AWS CLI and SDKs at their defaults: streamed downloads of any size, multipart upload, checksums, conditional requests, user metadata, presigned URLs and POST uploads, virtual-hosted addressing, and bucket versioning |
 | **Redis RESP** | 6379 | Code that already speaks Redis: every core and Redis 8 type, transactions, pub/sub, blocking commands |
 | **WebSockets** | 8002 | REST-equivalent operations over one connection, plus change notifications |
 | **MCP** | 8003 (HTTP), 8004 (TCP) | Tool access for LLM agents, each tool with a full JSON Schema |
@@ -80,8 +85,10 @@ schedule. See [VERSIONING.md](https://github.com/jchristn/PepperX/blob/main/docs
 **A fast single-node cache.** Memory mode keeps everything in RAM on one node, with Redis's eviction policies and a
 memory limit you can change without a restart.
 
-PepperX is not all of Redis (no Lua, ACLs, modules, Cluster protocol, or replication) and not all of S3 (no
-ACLs, bucket policies, object lock, or lifecycle rules beyond expiring old versions and incomplete uploads). The [README](https://github.com/jchristn/PepperX#what-it-is-not) lists the gaps.
+PepperX is not all of Redis (no Lua, ACLs, modules, Cluster protocol, or replication) and not all of S3 (no bucket
+policies or real ACLs, no KMS or customer-key encryption, no object lock, and no lifecycle rules beyond expiring old
+versions and incomplete uploads). A request that asks for one of those is refused rather than quietly ignored. The
+[README](https://github.com/jchristn/PepperX#what-it-is-not) lists the gaps.
 
 ---
 
@@ -116,8 +123,9 @@ behind the load balancer to add capacity. The repository's Docker stack puts two
 > credentials. Never publish a node's ports to the internet or to a network you do not trust.
 
 S3 is open by default too: unsigned requests and requests signed with any key are accepted. Set
-`S3.AllowAnonymous` to false in the settings file to require AWS Signature Version 4 with the node's one static key
-pair, in the `Authorization` header or as a presigned URL. RESP behaves like Redis's `default` user with no password.
+`S3.AllowAnonymous` to false in the settings file to require a signature (Signature Version 4, or 2) made with the
+node's one static key pair, in the `Authorization` header, a presigned URL, or a browser POST upload's policy; the
+chunk and trailer signatures of streamed uploads are then checked too. RESP behaves like Redis's `default` user with no password.
 
 Run a node on a private network behind your own application, which authenticates its users and decides what each
 may do. For a platform that clients connect to directly with their own credentials, use PepperX.Warden.
@@ -140,13 +148,16 @@ may do. For a platform that clients connect to directly with their own credentia
 
 ### One Memory-mode node
 
-The quickest way to try PepperX. Bind the ports to `127.0.0.1` so only your own machine can reach them:
+The quickest way to try PepperX. Start from the repository's Memory settings file, which binds every listener inside
+the container (MCP's default, `localhost`, would not be reachable from outside it), and bind the ports to `127.0.0.1`
+so only your own machine can reach them:
 
 ```bash
+curl -O https://raw.githubusercontent.com/jchristn/PepperX/main/docker/config/memory.json
 docker run -d --name pepperx \
   -p 127.0.0.1:8000:8000 -p 127.0.0.1:8001:8001 -p 127.0.0.1:8002:8002 \
   -p 127.0.0.1:8003:8003 -p 127.0.0.1:8004:8004 -p 127.0.0.1:6379:6379 \
-  -e PEPPERX_MODE=Memory \
+  -v "$PWD/memory.json:/app/pepperx.json:ro" \
   jchristn77/pepperx-server:v0.3.0
 
 curl http://127.0.0.1:8000/v1.0/api/health
@@ -177,6 +188,7 @@ The same container over S3 and Redis:
 ```bash
 export AWS_ACCESS_KEY_ID=pepperx AWS_SECRET_ACCESS_KEY=pepperx AWS_DEFAULT_REGION=us-west-1
 aws --endpoint-url http://127.0.0.1:8001 s3 ls s3://orders/ --recursive
+aws --endpoint-url http://127.0.0.1:8001 s3api head-object --bucket orders --key 2026/order-1001.json --checksum-mode ENABLED
 
 redis-cli -h 127.0.0.1 -p 6379 HSET session:42 user ada visits 1
 curl 'http://127.0.0.1:8000/v1.0/containers/resp0/object?key=session:42'   # Redis database 0 is the container resp0
@@ -241,7 +253,14 @@ The most common ones. Each overrides the matching value in the settings file.
 | `PEPPERX_STORAGE_ROOT` | Where extent files are written |
 | `PEPPERX_MEMORY_MAX_BYTES`, `PEPPERX_MEMORY_EVICTION_POLICY` | Memory mode's limit and eviction policy |
 | `PEPPERX_VERSION_RETENTION_SWEEP_INTERVAL_SECONDS` | How often version retention runs, in seconds (default 300) |
-| `PEPPERX_REST_PORT`, `PEPPERX_WS_PORT`, `PEPPERX_MCP_HTTP_PORT`, `PEPPERX_MCP_TCP_PORT`, `PEPPERX_RESP_PORT` | Listener ports inside the container |
+| `PEPPERX_REST_PORT`, `PEPPERX_S3_PORT`, `PEPPERX_WS_PORT`, `PEPPERX_MCP_HTTP_PORT`, `PEPPERX_MCP_TCP_PORT`, `PEPPERX_RESP_PORT` | Listener ports inside the container |
+| `PEPPERX_S3_BASE_DOMAINS` | Host names under which S3 requests name the bucket in the host (virtual-hosted style), comma-separated; empty by default, which leaves path-style only |
+| `PEPPERX_S3_CORS_ORIGINS` | Origins a browser page may call the S3 port from, comma-separated, or `*`; empty by default (no CORS) |
+| `PEPPERX_S3_DEFAULT_CHECKSUM_ALGORITHM` | `CRC64NVME` (default) or `None`: the checksum stored for a write that carries none |
+| `PEPPERX_S3_VERIFY_CHUNK_SIGNATURES` | `true` (default) verifies the chunk and trailer signatures of streamed uploads when `S3.AllowAnonymous` is false |
+| `PEPPERX_S3_ATTEST_ENCRYPTION_AT_REST` | `true` only if the extent volume is encrypted: accepts `x-amz-server-side-encryption: AES256` instead of refusing it |
+| `PEPPERX_MAX_USER_METADATA_BYTES` | Largest total of an object's S3 user metadata (default 2048, at most 8192) |
+| `PEPPERX_REST_TRUSTED_PROXIES`, `PEPPERX_S3_TRUSTED_PROXIES`, `PEPPERX_WS_TRUSTED_PROXIES`, `PEPPERX_MCP_HTTP_TRUSTED_PROXIES` | Proxies whose `X-Forwarded-For` is trusted, comma-separated addresses or CIDR ranges. Behind PepperX.Warden, `PEPPERX_S3_TRUSTED_PROXIES` must include Warden for browser POST uploads |
 | `PEPPERX_TELEMETRY_ENABLED`, `PEPPERX_TELEMETRY_OTLP_ENDPOINT`, `PEPPERX_TELEMETRY_OTLP_PROTOCOL` | OpenTelemetry export |
 | `PEPPERX_SETTINGS_FILE` | A settings file other than `/app/pepperx.json` |
 

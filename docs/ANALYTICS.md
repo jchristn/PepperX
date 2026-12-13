@@ -96,8 +96,9 @@ client error with the error kind `PreconditionFailed`.
 **Integrity and refusals.** A checksum or `Content-MD5` that does not match the body is a client error with the error
 kind `BadDigest`; a malformed one is `InvalidRequest` (a flexible checksum) or `InvalidDigest` (`Content-MD5`). A
 request refused for a header PepperX cannot honor is a client error (or `501`, a server error by status) with its
-error kind: `InvalidStorageClass`, `NotImplemented` (encryption, object lock, website redirect),
-`AccessControlListNotSupported` (an ACL header), or `AccessDenied` (an expected bucket owner). Analytics do not say
+error kind: `InvalidStorageClass`, `NotImplemented` (SSE-C, KMS, `AES256` on a node that does not attest to
+encryption at rest, object lock, website redirect), `InvalidArgument` (an unknown encryption method),
+`AccessControlListNotSupported` (an ACL header), or `AccessDenied` (an expected bucket owner that does not match). Analytics do not say
 which checksum algorithm or header family was involved; the `pepperx.s3.checksums` and `pepperx.s3.refused_headers`
 telemetry counters do.
 
@@ -843,9 +844,11 @@ They do different jobs and are meant to be used together.
   Prometheus gains no per-container or per-key labels.
 
 **They agree on counts.** Analytics counts the same requests as `pepperx_http_server_requests`,
-`pepperx_s3_operations`, `pepperx_resp_commands`, `pepperx_ws_operations`, and
+`pepperx_s3_requests`, `pepperx_resp_commands`, `pepperx_ws_operations`, and
 `pepperx_mcp_tool_calls`, with the same error split, except for the paths in
-`Analytics.ExcludePaths` and `OPTIONS` requests.
+`Analytics.ExcludePaths` and `OPTIONS` requests. On S3, compare against `pepperx_s3_requests`:
+`pepperx_s3_operations` counts only operations that ran, so it misses requests refused before that (a refused
+header, a bad `Content-MD5`), which analytics records.
 
 **They differ on durations, by definition.** The Prometheus durations measure processing only:
 

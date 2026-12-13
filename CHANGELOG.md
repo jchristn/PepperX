@@ -6,588 +6,36 @@ All notable changes to PepperX are documented here. The format follows
 
 ## [Unreleased]
 
-### Added
+## [0.3.0] - 2026-12-13
 
-- Objects can now store their own user metadata, standard content headers (`Content-Disposition`,
-  `Content-Encoding`, `Content-Language`, `Cache-Control`, `Expires`), a checksum (algorithm, value, and type), and,
-  for multipart uploads, their part layout. This release adds only the storage model; the S3, REST, WebSocket, and MCP
-  surfaces that set and return the fields follow. Each version keeps its own fields. They survive metadata and tag
-  updates, `RENAME`, `MOVE`, and `COPY`, backups (including `IncludeVersions`), rehydration, and a restart. An S3
-  `CopyObject` or a version restore keeps the user metadata, content headers, and a full-object checksum, but not the
-  part layout. User metadata is limited to `Storage.MaxUserMetadataBytes` (default 2048, maximum 8192;
-  `PEPPERX_MAX_USER_METADATA_BYTES`), counted as Amazon S3 counts it. Names starting with `pepperx-` are reserved.
-- S3: `Content-MD5` is verified on every operation that carries a body (`PutObject`, `UploadPart`,
-  `CompleteMultipartUpload`, `DeleteObjects`, object and bucket tagging, `PutBucketVersioning`,
-  `PutBucketLifecycleConfiguration`, and `CreateBucket`), directly and through Warden. A malformed value is
-  `400 InvalidDigest` and a digest that does not match the body is `400 BadDigest`; either way nothing is stored or
-  changed. Uploads are hashed as they stream, so a large `PutObject` is checked without buffering. The header stays
-  optional. See `docs/S3_API.md`.
-- S3: flexible checksums on `PutObject`. A CRC32, CRC32C, CRC64NVME, SHA1, or SHA256 checksum sent in an
-  `x-amz-checksum-*` header or as an `aws-chunked` trailer (what current AWS SDKs and the AWS CLI send by default) is
-  verified as the body streams: a mismatch is `400 BadDigest` with Amazon S3's message and stores nothing, and a
-  malformed or conflicting checksum request is `400 InvalidRequest`. The checksum is stored, returned by `PutObject`
-  (`x-amz-checksum-<algorithm>`, `x-amz-checksum-type: FULL_OBJECT`), and returned by `GetObject` and `HeadObject`
-  with `x-amz-checksum-mode: ENABLED` for a whole-object read, so SDKs validate downloads. An upload without a
-  checksum gets CRC64NVME, as Amazon S3 does; the new `S3.DefaultChecksumAlgorithm` (`Crc64Nvme` or `None`,
-  `PEPPERX_S3_DEFAULT_CHECKSUM_ALGORITHM`) turns that off. `CopyObject` keeps the source's checksum or computes the
-  one `x-amz-checksum-algorithm` names, and reports it in `CopyObjectResult`. A structured value's checksum is
-  verified but not stored. Through Warden the checksum headers must be signed, and the CORS preflight allows and
-  exposes them. Multipart checksums follow separately. See `docs/S3_API.md`.
-- S3: multipart checksums. `CreateMultipartUpload` records `x-amz-checksum-algorithm` and `x-amz-checksum-type`
-  (`COMPOSITE`, or `FULL_OBJECT` for CRC32, CRC32C, and CRC64NVME; CRC64NVME is always `FULL_OBJECT`) and returns
-  them. `UploadPart` verifies each part's checksum (`400 BadDigest` on a mismatch), computes one when none is sent,
-  stores it, and returns it; `UploadPartCopy` computes it into `CopyPartResult`, and `ListParts` reports it.
-  `CompleteMultipartUpload` checks the part checksums the request lists (`400 InvalidPart` on a mismatch, and the
-  upload stays open) and stores the object's checksum: for `COMPOSITE` the checksum of the part checksums with `-N`,
-  for `FULL_OBJECT` the part CRCs combined into the CRC of the whole object, which SDKs validate on download.
-  `HeadObject` and `GetObject` return it, and with `partNumber` they return the part's own checksum. An upload without
-  an algorithm gets the default CRC64NVME, as does a multipart upload completed over REST (previously neither got a
-  checksum). `aws s3 cp`, AWSSDK.S3 `TransferUtility`, boto3 `upload_file`, and the JavaScript v3 `Upload` helper
-  upload and validate at their defaults and with an algorithm forced. Through Warden the headers pass through, and the
-  CORS preflight allows `x-amz-checksum-type` and exposes `x-amz-checksum-algorithm`. See `docs/S3_API.md`.
-- REST, WebSockets, and MCP read and write the user metadata and content headers of a string. A raw REST `PUT` stores
-  `Content-Disposition`, `Content-Encoding`, `Content-Language`, `Cache-Control`, and `Expires`, and user metadata from
-  `x-pepperx-user-<name>` headers; `GET` and `HEAD` return them. The JSON write (`POST /object`, WebSocket
-  `ObjectWrite`, MCP `pepperx_object_write`) takes `UserMetadata`, `ContentDisposition`, `ContentEncoding`,
-  `ContentLanguage`, `CacheControl`, and `ExpiresHeader`. Object metadata on every protocol returns them with the
-  checksum (`ChecksumAlgorithm`, `ChecksumValue`, `ChecksumType`) and `PartCount`, each version its own. A structured
-  value refuses them (`400`), user metadata over the limit is `413 TooLarge`, and OpenAPI and the MCP tool schemas
-  document the new headers and fields.
-- S3: `PutObject`, `CreateMultipartUpload`, and `CopyObject` with `x-amz-metadata-directive: REPLACE` store
-  `x-amz-meta-*` user metadata and the `Cache-Control`, `Content-Disposition`, `Content-Encoding`, `Content-Language`,
-  and `Expires` headers, and `GetObject` and `HeadObject` return them (of the version asked for), so `rclone
-  --metadata` and `s3cmd --preserve` keep modification times and attributes. `CopyObject` with `COPY` keeps the
-  source's. The `response-content-type`, `-content-language`, `-expires`, `-cache-control`, `-content-disposition`,
-  and `-content-encoding` query parameters override the response headers on `GetObject` and `HeadObject`, so a
-  presigned link can download under a chosen file name. Over the limit is `400 MetadataTooLarge`; a structured value
-  takes none of these headers (`400 InvalidArgument` naming the header). Through Warden they pass through, and the
-  headers and each `x-amz-meta-*` name are exposed to browser scripts. Previously the headers were accepted and
-  dropped, and the overrides ignored.
-- S3: `GetBucketAcl`, `PutBucketAcl`, `GetObjectAcl`, `PutObjectAcl`, `GetBucketOwnershipControls`, and
-  `PutBucketOwnershipControls`, which used to answer `501 NotImplemented`. Every bucket reports what it is: Object
-  Ownership `BucketOwnerEnforced`, ACLs disabled, the owner with `FULL_CONTROL`. An ACL that says the same (`private`,
-  `bucket-owner-full-control`, or an owner-only policy) is accepted and changes nothing. Anything else is now refused
-  with `400 AccessControlListNotSupported`, including `x-amz-acl` and `x-amz-grant-*` on `PutObject`, `CopyObject`,
-  `CreateMultipartUpload`, and `CreateBucket`, which used to be accepted and ignored; a refused write stores nothing.
-  Through Warden, every owner in a response (ACLs, `ListObjects`, `ListObjectVersions`, and the multipart listings) is
-  the tenant GUID and tenant name instead of `pepperx`. See `docs/S3_API.md`.
-- S3: a node with `S3.AllowAnonymous` false verifies presigned URLs against its static credential pair, so URLs made
-  by `aws s3 presign` and the AWS SDKs work instead of getting `403`. Signature Version 4 presigned URLs follow
-  Warden's rules (valid from `X-Amz-Date`, less 15 minutes of clock skew, for `X-Amz-Expires` seconds, at most 7
-  days); an expired one gets `403 AccessDenied` ("Request has expired."), a tampered one or one signed with another
-  secret `403 SignatureDoesNotMatch`. Signature Version 2 query signing (`AWSAccessKeyId`, `Expires`, `Signature`,
-  what boto3 makes by default for a custom endpoint) was already verified and still is; a SigV2 URL with a
-  `response-*` override (for example `response-content-disposition`) is now accepted (it was
-  `403 SignatureDoesNotMatch`). With `S3.AllowAnonymous`
-  true (the default) nothing changes. See `docs/S3_API.md`.
-- S3: conditional reads. `GetObject` (whole, ranged, or of a `versionId`) and `HeadObject` evaluate `If-Match`,
-  `If-None-Match`, `If-Modified-Since`, and `If-Unmodified-Since` in RFC 9110 order with Amazon S3's precedence, before
-  reading the object or checking the range: a matching `If-None-Match` or an unmodified `If-Modified-Since` is
-  `304 Not Modified` with `ETag` and `Last-Modified` and no body, and a failed `If-Match` or `If-Unmodified-Since` is
-  `412 PreconditionFailed` naming the condition. A structured value compares the ETag of its rendered envelope. So a
-  cache or an SDK revalidating an object gets `304` instead of the whole body again. The headers pass through Warden,
-  whose CORS preflight now allows them. In analytics a `304` is a success and a `412` a client error with the error
-  kind `PreconditionFailed`. Previously the headers were ignored. An `If-Modified-Since` (or
-  `x-amz-copy-source-if-modified-since`) later than the server's clock is ignored, as Amazon S3 does. See
-  `docs/S3_API.md`, Conditional reads.
-- REST: conditional reads, as on S3. `GET` and `HEAD` of an object (current or a `versionId`, whole or with `Range`)
-  now send `ETag` (the value S3 reports: the content MD5, a multipart object's `digest-N`, or for a structured value
-  the MD5 of the JSON body) and `Last-Modified` (the time of the last write), and evaluate `If-Match`,
-  `If-None-Match`, `If-Modified-Since`, and `If-Unmodified-Since` with the evaluator S3 uses: `304 Not Modified` with
-  the validators and no body, or `412` with the JSON error body and the new error `PreconditionFailed` (no body on
-  `HEAD`). In analytics a REST `304` is a success, and REST errors now carry their `Error` as the error kind
-  (`groupBy=errorKind`), so a `412` is a client error of kind `PreconditionFailed`. The C#, JavaScript, and Python SDKs
-  expose the two validators on REST read results (`ETag` and `LastModifiedUtc`, `etag` and `lastModifiedUtc`, `etag`
-  and `last_modified_utc`) and know the `PreconditionFailed` error. See `docs/REST_API.md`, Conditional reads.
-- S3: virtual-hosted-style addressing (`{bucket}.s3.example.com/{key}`), the SDKs' default for Amazon S3. Set the new
-  `S3.BaseDomains` (default empty; `PEPPERX_S3_BASE_DOMAINS`, comma-separated) to the host names under which a request
-  names its bucket in the host; any other host, the base domain itself, and IP addresses stay path-style, so both
-  styles work on one listener. With no base domains nothing changes. The `Location` of `CompleteMultipartUpload` and
-  the `Resource` of an error follow the request's style, and presigned URLs (Signature Version 4 and 2) work in both.
-  Through Warden, `DataPlane.S3Protocol.BaseDomains` (`PEPPERX_WARDEN_S3_BASE_DOMAINS`) lists domains shared by every
-  tenant, and a tenant's own `s3BaseDomain` works too: Warden checks the signature against the host the client signed,
-  then forwards path-style with the bucket's backend name, so the nodes need no configuration. The deployment provides
-  a wildcard DNS name and, for TLS, a wildcard certificate. `tests/AwsCliTest.sh` and `.bat` take `--virtual-host`,
-  and the boto3 and JavaScript scripts `--addressing virtual`. See "Virtual-hosted-style addressing" in
-  `docs/S3_API.md`.
-- S3: a node with `S3.AllowAnonymous` false now verifies the chunk signatures of signed streaming uploads
-  (`STREAMING-AWS4-HMAC-SHA256-PAYLOAD`, what AWSSDK.S3 sends with checksums off) and also the trailer signature of
-  `STREAMING-AWS4-HMAC-SHA256-PAYLOAD-TRAILER` (AWSSDK.S3 at its defaults), chunk by chunk as the body streams, on
-  `PutObject` and `UploadPart`. A chunk or trailer changed after signing, or a missing chunk or trailer signature, is
-  `403 SignatureDoesNotMatch` and stores nothing, so a trailing checksum now protects against tampering too.
-  `S3.VerifyChunkSignatures` (default `true`, `PEPPERX_S3_VERIFY_CHUNK_SIGNATURES`) turns it off. Through Warden,
-  Warden verifies them (next entry). See "Chunk and trailer signatures" in `docs/S3_API.md`.
-- Warden: chunk and trailer signatures of signed streaming S3 uploads (`STREAMING-AWS4-HMAC-SHA256-PAYLOAD` and
-  `-TRAILER`, what AWSSDK.S3 sends over HTTP) are verified as Warden forwards the body, with the credential's signing
-  key, through a Switchboard 7.3.0 request body filter. Each chunk is held at Warden until its signature verifies and
-  only then passed to the node, so the node never receives a byte of a chunk that fails. A chunk or trailer changed
-  after signing, a missing chunk or trailer signature, a trailer on the untrailered mode, or a signed streaming mode on
-  a presigned request is `403 SignatureDoesNotMatch` (naming the chunk, audited, with Warden's CORS headers); the
-  upstream request is aborted, so nothing is stored and an existing object or a recorded part is left as it was. A
-  body that ends before its terminal chunk is `400 IncompleteBody`. The held bytes count against
-  `dataPlane.hookBufferBudgetBytes` (`503 SlowDown` with `Retry-After` when it is spent; a single chunk over 64 MiB is
-  `400 InvalidArgument`). `STREAMING-UNSIGNED-PAYLOAD-TRAILER` uploads are forwarded as before, the node checking
-  their trailing checksum. `dataPlane.s3Protocol.verifyChunkSignatures` (default `true`,
-  `PEPPERX_WARDEN_S3_VERIFY_CHUNK_SIGNATURES`, live through `PUT /v1.0/settings`) set to `false` checks only the seed
-  signature. New counter `warden_s3_chunk_signatures_total` (`operation`, `outcome`: `verified`, `failed`), shown in
-  the "S3 outcomes" row of `PepperX.Warden - Protocols`. See "Through Warden" in `docs/S3_API.md`.
-- S3: part-aware reads. `GetObject?partNumber=N` and `HeadObject?partNumber=N` answer with part `N` of an object
-  completed by `CompleteMultipartUpload`: `206 Partial Content`, the part's bytes and length, `Content-Range` against
-  the whole object, `x-amz-mp-parts-count`, and the whole object's `ETag`, so part-based downloaders (the AWS SDK for
-  Java v2 transfer manager, AWSSDK.S3 `TransferUtility` with `MultipartDownloadType.PART`, `aws s3api get-object
-  --part-number`) fetch an object by its upload boundaries. A single-part object answers `partNumber=1` with the
-  whole object; a part past the last is `416 InvalidPartNumber`; `partNumber` with a `Range` header is
-  `400 InvalidRequest`. `versionId`, the conditional headers (evaluated first, against the whole object), and the
-  `response-*` overrides combine with it. Through Warden a part read stays `Object:Read`, and `Content-Range` and
-  `x-amz-mp-parts-count` are exposed to browser scripts. Previously `partNumber` was ignored and the whole object was
-  returned. A multipart object completed before this release has no recorded layout and reads as one part. See
-  "Reading by part" in `docs/S3_API.md`.
-
-- S3: conditional writes. `PutObject`, `CompleteMultipartUpload`, and `CopyObject` (destination) take
-  `If-None-Match: *` and `If-Match`, and `DeleteObject` takes `If-Match`, as Amazon S3 does: a condition that does
-  not hold is `412 PreconditionFailed` (with `<Condition>`), `If-Match` on a key with no current object is
-  `404 NoSuchKey`, and a write whose key changed between the check and the commit is `409 ConditionalRequestConflict`.
-  The condition is checked again under the key lock as the write commits, in Durable mode across every node of a
-  cluster and in Memory mode, so of concurrent `If-None-Match: *` writers exactly one wins and an `If-Match` loop is a
-  compare-and-swap. A multipart upload is checked at completion (a `412` leaves it open). REST `PUT` and `POST` on
-  `/object` take the same headers with the same results (`412 PreconditionFailed`, a new REST error, `409 Conflict`,
-  `404`). Previously the headers were ignored and the write always happened. See `docs/S3_API.md`, Conditional writes.
-- S3: browser-based POST uploads (`PostObject`, the "presigned POST" of boto3's `generate_presigned_post`, the
-  JavaScript SDK's `createPresignedPost`, and the .NET SDK's `CreatePresignedPostAsync`). A `multipart/form-data`
-  `POST /{bucket}` stores the file under the form's `key` (with `${filename}` replaced by the file's base name), with
-  its `Content-Type`, content headers, `x-amz-meta-*` user metadata, `tagging`, and checksum, and answers per
-  `success_action_redirect` (`303`) or `success_action_status` (`200`, `201` with a `PostResponse`, or the default
-  `204`). The policy is always enforced as Amazon S3 enforces it (expiration; `eq`, `starts-with`, and
-  `content-length-range` conditions; every field covered), its signature verified when `S3.AllowAnonymous` is false;
-  violations are `403 AccessDenied`, `400 EntityTooLarge`, `400 EntityTooSmall`, or `400 InvalidPolicyDocument`, and
-  store nothing. An `acl` field and refused headers sent as fields follow `PutObject`'s rules; a structured value's
-  envelope type is refused. Through Warden the form's Signature Version 4 is verified with the credential
-  `x-amz-credential` names, the upload is authorized as `Object:Update` and audited as `PostObject`, the policy is
-  evaluated against the bucket name the client used, and answers carry the frontend bucket name; the form is read
-  within `DataPlane.S3Protocol.DeleteObjectsBodyLimitBytes` (4 MiB by default). The node must list Warden in
-  `S3.TrustedProxies`, since it skips its own policy check only on Warden's `x-pepperx-post-policy-verified` header
-  from a trusted address. Previously a form upload was `501 NotImplemented`. A page using `fetch` needs CORS, which
-  Warden answers and a node answers with `S3.CorsOrigins` (below). See `docs/S3_API.md`, Browser-based POST uploads.
-- S3: CORS on a node's S3 listener with the new optional `S3.CorsOrigins` setting (default empty;
-  `PEPPERX_S3_CORS_ORIGINS`, comma-separated), so a browser page on a listed origin (or any origin with `*`) can call
-  a node directly, as it calls Amazon S3, including `fetch` POST uploads. A preflight (`OPTIONS` with `Origin` and
-  `Access-Control-Request-Method`) is answered `200` without authentication when the origin is listed, the method is
-  `GET`, `PUT`, `POST`, `DELETE`, or `HEAD`, and the requested headers are S3 request headers (`Authorization`,
-  `Content-*`, `x-amz-*`, `If-*`, `Range`, and the rest); any other preflight is `403 AccessForbidden` with Amazon S3's
-  "CORSResponse: This CORS request is not allowed" message and no CORS headers. Every other answer to a listed
-  origin, errors included, carries `Access-Control-Allow-Origin`, `Vary: Origin`, and `Access-Control-Expose-Headers`
-  (`ETag`, `x-amz-version-id`, the checksum headers, `x-amz-request-id`, `Content-Range`, `Last-Modified`, the
-  object's `x-amz-meta-*` names, and more); the preflight's `Access-Control-Max-Age` is 600. Each entry must be `*` or
-  `scheme://host[:port]`, checked at startup. With the setting empty the listener sends no CORS, as before. The rules
-  and header lists are shared with Warden (`PepperX.Core.S3.S3Cors`), whose S3 preflight now also allows `Range`,
-  `x-amz-expected-bucket-owner`, `x-amz-tagging`, `x-amz-acl`, and the JavaScript SDK's `amz-sdk-*` headers when it
-  names none, and exposes `Last-Modified`, `x-amz-id-2`, `Accept-Ranges`, `x-amz-expiration`,
-  `x-amz-bucket-region`, `x-amz-server-side-encryption`, and `Location`. See `docs/S3_API.md`, Browser access (CORS).
-- Warden: `dataPlane.s3Protocol.postObjectEnabled` (default `true`; `PEPPERX_WARDEN_S3_POST_OBJECT_ENABLED`). Set to
-  `false`, Warden refuses browser form uploads with `403 AccessDenied` and an audit record, before anything is
-  forwarded. See `docs/WARDEN.md`.
-- Telemetry: S3 outcome counters, so an operator can see from Grafana whether clients hit conditional failures,
-  integrity failures, or refused headers. On a node: `pepperx.s3.requests` (by operation, status class, with `304` as
-  its own `not_modified` class, and how the request authenticated: `signed`, `presigned`, `post_policy`,
-  `anonymous`), `pepperx.s3.conditional_requests` (`passed`, `not_modified`, `precondition_failed`, `conflict`,
-  `error`), `pepperx.s3.checksums` (flexible checksums and `Content-MD5` by algorithm: `verified`, `computed`,
-  `mismatch`, `invalid`), `pepperx.s3.chunk_signatures` (`verified`, `failed`), `pepperx.s3.refused_headers` (by
-  header family: `sse_c`, `sse_kms`, `encryption`, `storage_class`, `object_lock`, `website_redirect`,
-  `expected_bucket_owner`, `acl`, `object_ownership`), and `pepperx.s3.bytes.sent` / `pepperx.s3.bytes.received`
-  by operation. They count every answered request, refusals made before an operation runs included, and carry no
-  bucket, key, or client label. `s3 <Operation>` spans gain `pepperx.s3.condition`, `pepperx.s3.checksum.algorithm`,
-  `pepperx.s3.checksum.outcome`, `pepperx.s3.part_number`, and `pepperx.s3.error_code`. Warden counts the same from
-  the proxy as `warden_s3_requests_total`, `warden_s3_conditional_requests_total`, `warden_s3_checksums_total` (the
-  node's verdict, read from its answer), and `warden_s3_refused_headers_total` (with `refused_by` `warden` or
-  `node`). `PepperX - S3` gains an "Integrity and Conditional Requests" row (conditional failure rate and outcomes,
-  checksum algorithms in use, integrity failures, bytes streamed by `GetObject`, refused headers, status classes, and
-  authentication), and `PepperX.Warden - Protocols` an "S3 outcomes" row. Analytics now record the error kind of a
-  refusal made before the operation runs (`InvalidStorageClass`, `NotImplemented`, `AccessControlListNotSupported`,
-  `BadDigest`, `InvalidDigest`), which used to be recorded without one. See `docs/TELEMETRY.md` and
-  `docs/ANALYTICS.md`.
-
-- Node dashboard: the S3 fields of an object. The object details show its checksum (algorithm, value, and
-  `FULL_OBJECT` or `COMPOSITE`), part count, content headers, and user metadata under the `x-amz-meta-` names S3
-  clients see (an RFC 2047 value is shown decoded). The upload dialog sets `Content-Disposition`, `Cache-Control`,
-  `Content-Encoding`, `Content-Language`, `Expires`, and user metadata rows, checked as the node checks them
-  (header-name characters, the reserved `pepperx-` prefix, duplicates, `Storage.MaxUserMetadataBytes`). The Uploads
-  view shows each upload's checksum algorithm and type and each part's checksum. Settings has an S3 card for
-  `S3.BaseDomains`, `S3.DefaultChecksumAlgorithm`, `S3.VerifyChunkSignatures`, `S3.AttestEncryptionAtRest`, and
-  `Storage.MaxUserMetadataBytes`. The Connect page has S3 snippets (AWS CLI, boto3, JavaScript v3, AWSSDK.S3) that use
-  virtual-hosted addressing when base domains are set and cover checksums and presigned downloads. Analytics shows
-  `304` as a success.
-- REST: `GET /v1.0/settings` returns an `S3` block (region, anonymous access, base domains, CORS origins, default
-  checksum, chunk signature verification, encryption attestation, user metadata limit), and `PUT /v1.0/settings`
-  accepts `S3BaseDomains` (restart), `S3DefaultChecksumAlgorithm`, `S3VerifyChunkSignatures`,
-  `S3AttestEncryptionAtRest`, and `MaxUserMetadataBytes` (live). The multipart upload listing returns each upload's
-  `ChecksumAlgorithm` and `ChecksumType`, and the part listing each part's `Checksum`.
-- Warden dashboard: Data > Connect shows the active tenant's S3 endpoints through Warden (path-style, and
-  virtual-hosted for the tenant's `s3BaseDomain` and each shared base domain) with copy-paste snippets for the AWS CLI,
-  boto3, the AWS SDK for JavaScript v3, and AWSSDK.S3, each with a presigned URL and a presigned POST; the same opens
-  from a new "S3 connection" action on a tenant (with its base domain) and on a credential (with its access key). The
-  Tenants table has an S3 endpoint column. System > Settings has an S3 card for `dataPlane.s3Protocol`: shared base
-  domains one per line (with hints for entries the server will refuse or normalize), POST uploads, and the rest, each
-  with help linking `docs/S3_API.md`, and a live switch for chunk-signature verification (`verifyChunkSignatures`). The Audit
-  page filters by protocol, request type (labelled with the S3 operations audited under it), and status code (labelled
-  with the S3 error codes), and Request history suggests the S3 statuses. The dashboard image reads `WARDEN_S3_URL`
-  (default `http://127.0.0.1:8001`) for the snippets.
-- Warden: the audit lists (`GET /v1.0/audit`, `GET /v1.0/tenants/{tenantGuid}/audit`) take `protocol`, `requestType`,
-  and `statusCode` filters, and `AuditQuery` takes `requestType` and `statusCode`. See `docs/WARDEN_REST_API.md`.
-- Warden: the management OpenAPI document describes the settings: `GET /v1.0/settings` answers, and `PUT` takes, the
-  `WardenSettings` schema, whose `dataPlane.s3Protocol` is `S3Options` with each field described (base domains, POST
-  uploads, chunk-signature verification, regions, limits).
-- SDKs (C#, JavaScript, Python): object metadata and read results carry user metadata, `Content-Disposition`,
-  `Content-Encoding`, `Content-Language`, `Cache-Control`, `Expires` (`ExpiresHeader`), the checksum (algorithm,
-  value, type), and the part count, over REST and WebSockets; writes take the user metadata and content headers
-  (REST sends them as headers, or as the JSON write when a value is not US-ASCII) and REST writes take `If-None-Match:
-  *` and `If-Match` for create-only writes and compare and swap. REST reads take `If-None-Match`,
-  `If-Modified-Since`, `If-Match`, and `If-Unmodified-Since`, and a `304` is a read result marked not modified. New
-  typed errors for `412 PreconditionFailed` and for a `409` on a conditional write (C# `PreconditionFailedException`
-  and `ConditionalWriteConflictException`; `PreconditionFailedError` and `ConditionalWriteConflictError` in JavaScript
-  and Python). A condition on a WebSocket write, `If-None-Match` other than `*`, or a condition with no-overwrite is
-  refused before anything is sent. The Python REST client now returns an object's bytes as stored when its
-  `Content-Encoding` is `gzip` or another encoding httpx would decode. The Warden management clients read and update
-  `dataPlane.s3Protocol` as a typed object, list the environment-overridden settings, expose a refused field's name,
-  and filter audit records by `protocol`, `requestType`, and `statusCode` (the C# audit list no longer refuses
-  `Protocol` and `SessionId`). Each SDK has a "Using S3" README section and an S3 example with its language's AWS
-  SDK (`dotnet run --project src/Sdk.ConsoleApp -- s3`, `node examples/s3.mjs`, `python examples/s3.py`), run by
-  its tests against a node and through Warden, path-style and virtual-hosted; the AWS SDKs are test and example
-  dependencies only. The shared fixtures add object, Warden, and S3 analytics samples (`ObjectReadPart`,
-  `ObjectExistsPart`, the names of refused requests). No package version changed. See `sdk/README.md`.
-
-- Benchmarks: `bench/s3.sh` and `Test.Performance --mode s3` measure the S3 endpoint before and after the S3 work,
-  direct to a node and through Warden: 1 GiB `GetObject` throughput and server memory, `PutObject` with each checksum
-  algorithm and with signed chunks, conditional writes, and multipart uploads. The first round is in
-  `bench/results/s3-497508e1-*.json` and summarized in `bench/README.md`, `docs/S3_API.md` (Performance), and
-  `docs/WARDEN.md` (Performance): a 1 GiB `GetObject` now holds +3 MiB instead of +2,043 MiB and runs 36 percent
-  faster, while the default CRC64NVME checksum costs 23 percent of single-stream upload throughput from clients that
-  send no checksum. A second round after the S31 performance work (`bench/results/s3-60f90c66-*.json`) found
-  no measurable cost left for the default checksum or chunk-signature verification, and uploads faster than before
-  the S3 work.
-- Tests: the S3 client conformance matrix, `tests/S3ConformanceMatrix.sh` (`.bat`). One command starts a Memory node,
-  a Durable node, and a Warden in front of a node from the build, replays the recorded Amazon S3 reference probes
-  against each node as a gate (offline; no AWS access), builds a 3 GiB object and 1,005 buckets, and runs the AWS CLI,
-  the MinIO client, rclone, s3cmd, boto3, and the AWS SDK for JavaScript v3 against each, with one summary (also JSON
-  and a GitHub step summary). Every client script now covers user metadata, conditional `GET` and `PUT`, checksums,
-  `DeleteObject` of a missing key, listing more than 1,000 buckets, and a 3 GiB download where the client can express
-  it; `MinioClientTest` gains the Warden mode (`--other-access-key`). CI runs the gate and then the matrix on the
-  Durable, Memory, and Warden stacks. See `docs/S3_API.md`, Client conformance. Known: `mc cp --checksum` is refused
-  with `400 InvalidArgument` (minio-go ends its trailer lines with LF, not CRLF), and mc through Warden needs
-  `us-east-1` in `dataPlane.s3Protocol.regions` (mc always signs some requests for `us-east-1`). The matrix row
-  `newman-warden` (asked for by name, not part of `all`) runs the Postman Warden collection with
-  `tests/newman.sh --warden` against the Warden stack it starts (with every surface enabled), and the CI Warden job
-  runs it after the clients.
-- Postman: the S3 behavior of this release in both collections, each request with test scripts. The node
-  collection's S3 folder (now 142 requests) adds user metadata and content headers, `response-*` overrides,
-  conditional writes, `Content-MD5` and flexible checksums, a two-part upload read back by part, `ListBuckets` paging
-  with a continuation token, the ACL and ownership probes, refused headers, presigned URLs and a signed POST upload
-  (Signature Version 4 in pre-request scripts), virtual-hosted addressing, and CORS. A first request reads the node's
-  S3 settings, so the run is green with `S3.AllowAnonymous` true or false, and the virtual-hosted and CORS requests
-  skip themselves on a node without `S3.BaseDomains` or `S3.CorsOrigins`. The Warden collection gains the
-  `dataPlane.s3Protocol` settings requests and an "S3 through Warden" folder (83 requests) signed with a tenant
-  credential it creates: the same flows, a two-part upload with CRC32 part checksums, `postObjectEnabled`, a `Viewer`
-  credential refused a write, a second tenant that cannot see the bucket and owns its own of the same name, and the
-  S3 audit filters (`protocol`, `requestType`, `statusCode`). `tests/newman.sh` and `.bat` take `--warden URL` to run
-  the Warden collection too. See `postman/README.md`.
-
-### Changed
-
-- Warden: `SwitchboardApplicationProxy` 7.3.0 (from 7.2.2), for its streaming request body filter (SB-12). No other
-  behavior changes. Through Warden, a signed streaming upload whose chunk or trailer signatures do not verify is now
-  refused with `403 SignatureDoesNotMatch`; before, only the seed signature was checked and it was stored.
-- Node dashboard: the development analytics mock data (used by the dashboard's tests and its dev-only mock mode) now
-  includes the S3 operations `ObjectReadPart` and `ObjectExistsPart` and the operation names refused requests are
-  recorded under (`CreateMultipartUpload`, `ObjectWriteTagging`). The production dashboard is unchanged.
-- Warden documentation: `docs/WARDEN.md` (Accounting) and `docs/WARDEN_REST_API.md` (Audit) now state that successful
-  object reads and writes are not audited on any protocol, by design, so audit volume does not grow with traffic: an
-  S3 `PutObject`, `CopyObject`, `DeleteObject` or `DeleteObjects`, `CompleteMultipartUpload`, or POST upload that
-  succeeds writes no audit record, exactly like a successful REST, WebSocket, RESP, or MCP write. Such requests are in
-  request history and the metrics. Denials (`AuthorizationDenied`), container lifecycle, and permanent version deletes
-  (`ObjectVersionDeleted`) are audited. No behavior changed.
-- Warden: an S3 CORS preflight is now decided by the same rules as a node's `S3.CorsOrigins`. An allowed preflight is
-  answered `200`, as Amazon S3 answers, instead of `204`. A preflight that names a header S3 does not take (anything
-  other than `Authorization`, `Range`, `Cache-Control`, `Expires`, `Accept`, `Accept-Language`, `X-Requested-With`,
-  and `Content-*`, `x-amz-*`, `If-*`, or `amz-sdk-*` names), a header name that is not an HTTP token, or a method
-  other than `GET`, `PUT`, `POST`, `DELETE`, or `HEAD` is now `403 AccessForbidden` with Amazon S3's message.
-  Before, Warden echoed any requested headers and allowed `OPTIONS`. The REST, MCP, and management preflights are
-  unchanged (`204`).
-- Warden: changes to `dataPlane.s3Protocol` made through `PUT /v1.0/settings` (base domains, regions, buffer limits,
-  POST uploads) now take effect at once. Before, the answer listed them in `appliedLive` but the S3 data plane kept
-  the old values until a restart.
-- Warden: a `ListBuckets` continuation token that Warden did not issue to the caller's tenant is now audited as a
-  refused request, as other cross-tenant attempts are. The answer is unchanged (`400 InvalidArgument`).
-- Analytics and telemetry: an S3 `GetObject` or `HeadObject` with `partNumber` is now recorded as `ObjectReadPart` or
-  `ObjectExistsPart` (analytics operation, `pepperx.s3.operations`, and the `s3 <Operation>` span name) instead of
-  `ObjectRead` or `ObjectExists`, so part reads can be told from whole-object reads. A dashboard or alert that
-  filters on `ObjectRead` to count every read should add `ObjectReadPart`. An S3 request refused before its operation
-  runs is recorded under the operation's name (`CreateMultipartUpload`, `UploadPart`, `ObjectWriteTagging`,
-  `PostObject`) instead of S3Server's request type (`ObjectCreateMultipartUpload`, `ObjectUploadPart`,
-  `ObjectWriteTags`, `ObjectPost`), so it lands in the same analytics series as the accepted requests.
-- S3: three answers now match what real Amazon S3 returned to the same requests (S01.4, checked against a real bucket;
-  `tests/s3-reference/` repeats the check on demand). `DeleteObject` with a well-formed `versionId` the key does not
-  have (another key's version, a missing key, or `null` when nothing is stored as `null`) answers `204` with the
-  version ID echoed instead of `404 NoSuchVersion`, and removes nothing. A malformed `versionId` (neither `null` nor a
-  PepperX version ID) on `GetObject`, `HeadObject`, `DeleteObject`, the object tagging operations, or an object ACL
-  is `400 InvalidArgument` "Invalid version id specified" instead of `404 NoSuchVersion`. The `Location` of
-  `CompleteMultipartUpload` is an absolute URL (`http://host/bucket/key` path-style, `http://bucket.host/key`
-  virtual-hosted, the key percent-encoded) instead of a path; through Warden it names the scheme and host the client
-  addressed.
-- S3: more answers now match what real Amazon S3 returned to the same requests (S01.4, probes `PRE-*`, `CHK-7`,
-  `CHK-8`, `MPC-*`, and `POST-*` in `tests/s3-reference/`), on the node and through Warden. Presigned URLs: a
-  credential scope naming another service or a date other than `X-Amz-Date`'s is `400
-  AuthorizationQueryParametersError` with Amazon S3's message (it was `403 SignatureDoesNotMatch` on the node),
-  `X-Amz-Expires=0` is `403 AccessDenied` "Request has expired" (it was `400`), an `Authorization` header with presign
-  parameters of either version is `400 InvalidArgument` "Only one auth mechanism allowed; ..." (it was
-  `400 InvalidRequest`), and an expired Signature Version 2 URL says "Request has expired". Checksums: an
-  `aws-chunked` body without the trailer `x-amz-trailer` names is `400 MalformedTrailerError` (it was
-  `400 InvalidRequest`) and stores nothing; on `CompleteMultipartUpload` a wrong whole-object checksum names the
-  algorithm in lower case, as Amazon S3 does, an upload created without an algorithm refuses any listed part checksum
-  with `400 InvalidPart` (it ignored them), and a `partNumber` read of a `FULL_OBJECT` object returns no part checksum
-  and no type (only `COMPOSITE` parts report theirs). Browser POST uploads: the policy is evaluated after `${filename}`
-  is replaced (it was before), a form without `Content-Type` stores `binary/octet-stream` (it was
-  `application/octet-stream`), a malformed `x-amz-credential` or one naming another service is `400 InvalidArgument`
-  with Amazon S3's message, Warden accepts an `x-amz-date` on another day than the scope date, an object condition
-  with other than one property and an unknown operator are `400 InvalidPolicyDocument` with Amazon S3's messages,
-  and Warden's `EntityTooLarge` and `EntityTooSmall` carry `ProposedSize` and `MaxSizeAllowed` or `MinSizeAllowed`.
-  No configuration changes.
-- S3: a `PutObject` whose `x-amz-checksum-*` header or trailer does not match its body, which used to be stored, is
-  now refused with `400 BadDigest`, and a malformed or conflicting checksum request with `400 InvalidRequest`. A
-  `PutObject` and a `CopyObject` now store and return a CRC64NVME checksum by default, which adds a CRC pass over
-  each upload; `S3.DefaultChecksumAlgorithm: None` turns it off.
-- REST, WebSockets, and MCP: a string write (raw `PUT`, JSON `POST`, `ObjectWrite`, `pepperx_object_write`) now
-  computes and stores a full-object CRC64NVME checksum, as an S3 `PutObject` does, so every object has one whatever
-  protocol wrote it and S3 `GetObject` with `x-amz-checksum-mode` returns it. It adds a CRC pass over each write. The
-  same `S3.DefaultChecksumAlgorithm` setting governs it (`None` turns it off on every protocol). Structured values
-  store none, as on S3. RESP and the command interface are unchanged.
-- S3: request headers that ask for something PepperX does not provide are now refused instead of ignored, so a
-  client is never told its data is encrypted, locked, or tiered when it is not. Requests that used to succeed now
-  fail, on purpose: KMS and customer-provided-key (SSE-C) encryption, object lock and legal hold, a website redirect,
-  and `CreateBucket` with object lock enabled get `501 NotImplemented`; a storage class other than `STANDARD` gets
-  `400 InvalidStorageClass`; and an `x-amz-expected-bucket-owner` (or `x-amz-source-expected-bucket-owner`) other than
-  the owner ID gets `403 AccessDenied`. The owner ID is `pepperx` on a node and the tenant GUID through Warden, which
-  applies the same refusals before forwarding and audits them. `x-amz-server-side-encryption: AES256` is refused
-  unless the new `S3.AttestEncryptionAtRest` setting (default `false`, `PEPPERX_S3_ATTEST_ENCRYPTION_AT_REST`) says
-  the volume is encrypted; then it is accepted and object writes and reads report `AES256`. See "Headers PepperX
-  refuses" in `docs/S3_API.md`.
-- S3: `DeleteObject` of a key that does not exist (never written, already deleted, or expired) now answers
-  `204 No Content`, as Amazon S3 does, instead of `404 NoSuchKey`, directly and through Warden. A retried or repeated
-  delete therefore succeeds, and `aws s3 rm`, `s3cmd del`, and the SDKs no longer report an error for it. A client
-  that relied on the `404` to learn whether the key existed sees `204`; use `HeadObject` first if you need to know. A
-  missing bucket is still `404 NoSuchBucket`. Nothing is published to keyspace notifications for a key that was not
-  there, and analytics record the request as a success. In a versioned bucket the delete adds a delete marker, as
-  before.
-- Warden: an S3 request to `{bucket}.{s3BaseDomain}` of a tenant is now served as a virtual-hosted request instead of
-  being refused with `400 InvalidRequest`. Such a host, like the base domain itself, pins the request to that tenant:
-  another tenant's credential there is a tenant conflict (`400 InvalidRequest`, audited as `TenantConflict`).
-- Dependencies: S3Server 8.1.2 to 8.1.5, which disposes the stream a `GetObject` callback returns however the send
-  ends, and Watson 8.0.0 to 8.0.4 on the node and 8.0.1 to 8.0.4 on Warden (S3Server 8.1.5 needs 8.0.4; it fixes an
-  HTTP/2 request cancellation that could drop the whole connection and `RequestAborted` being raised twice). No
-  configuration changes.
-- Dependencies: S3Server 8.1.5 to 8.2.1. The node now relies on S3Server for what it used to work around: removing
-  the HTTP framing of a `Transfer-Encoding: chunked` body (and answering a truncated one with `400 IncompleteBody`),
-  keeping the connection for a chunked request's error response, verifying `STREAMING-UNSIGNED-PAYLOAD-TRAILER`
-  uploads, Signature Version 4 presigned URLs, and Signature Version 2 presigned URLs with `response-*` overrides,
-  taking the bucket of a virtual-hosted
-  request from the `Host` header whatever `S3.Hostname` is, answering `GetBucketOwnershipControls`, and producing the
-  `206` part response, `x-amz-mp-parts-count`, and `416 InvalidPartNumber` of a `partNumber` read. Two answers change,
-  both to match Amazon S3: a bucket subresource named on an object URL is the bucket request
-  (`GET /{bucket}/{key}?versioning` is `GetBucketVersioning`, where it was `501 NotImplemented`), on the node and
-  through Warden; and a `POST /{bucket}` without a subresource is `501 NotImplemented` for a `multipart/form-data`
-  body (a browser form upload, now `PostObject`, above) and `412 PreconditionFailed` for any other body, where both were
-  `400 InvalidRequest`. Presigned URLs are verified by S3Server, with PepperX checking first what Amazon S3 checks
-  (see the S01.4 entry below). No configuration changes.
-- Dependencies: S3Server 8.2.1 to 8.3.3 (8.3.0 and 8.3.1 on nuget.org are unlisted bad packages; 8.3.3 is referenced
-  explicitly). The node drops what it worked around before: conditional writes and deletes (`409
-  ConditionalRequestConflict`), uploads naming a trailer (`400 MalformedTrailerError`), and `GetBucketTagging` without
-  tags (`404 NoSuchTagSet`) are ordinary S3Server callbacks again; `PutBucketAcl`, `PutObjectAcl`,
-  `PutBucketOwnershipControls`, and the three lifecycle operations are S3Server callbacks (S3Server decodes their
-  `aws-chunked` bodies and sends `AccessControlListNotSupported`; the node still verifies a signed streaming body's
-  chunk signatures); the presigned URL checks the node made before S3Server's (mixed authentication, a credential scope
-  for another service or date, `X-Amz-Expires=0`, an expired Signature Version 2 URL) are S3Server's; and a POST
-  upload's `content-length-range` is enforced by S3Server as the file streams. Answers that change, each to Amazon S3's:
-  `PutBucketAcl` or `PutObjectAcl` with neither an ACL header nor a body is `400 MissingSecurityHeader` (was
-  `MissingRequestBodyError`), and with both `x-amz-acl` and an `x-amz-grant-*` header `400 InvalidRequest` (was
-  `AccessControlListNotSupported`); `PutBucketLifecycleConfiguration` refuses a rule with both or neither of `Filter`
-  and `Prefix` with `400 MalformedXML`, a repeated rule `ID` with `400 InvalidArgument` (was `InvalidRequest`), and
-  its response carries `x-amz-transition-default-minimum-object-size`; a POST upload's `EntityTooLarge` carries
-  `MaxSizeAllowed` and its `EntityTooSmall` `ProposedSize` and `MinSizeAllowed` (S01.4 probe POST-9); an expired
-  presigned URL's `AccessDenied` carries `Expires` and `ServerTime`. Kept on purpose: `GetBucketAcl` and `GetObjectAcl` (S3Server 8.3.3 writes the grantee's
-  type as `p4:type`, not `xsi:type`), `PutBucketVersioning` (S3Server answers an unknown `Status` with `MalformedXML`),
-  `CompleteMultipartUpload` and `ListParts` (no CRC64NVME or `ChecksumType` in S3Server's models), PepperX's POST policy
-  parser (shared with Warden), and plain `Transfer-Encoding: chunked` uploads, which Amazon S3 refuses with `501` but
-  the node keeps accepting (S3Server's `RejectChunkedTransferEncoding` is left off). Where S3Server 8.3.3 words an
-  error differently from Amazon S3, the node keeps Amazon S3's words: a POST form credential for another service
-  (probe POST-4), an unknown policy condition operator in a signed form (POST-10; an anonymous node, where S3Server
-  decodes the policy before any PepperX code runs, sends S3Server's "Invalid Simple-Condition"), and the
-  `content-length-range` messages (POST-9). No configuration changes.
-- Dependencies: S3Server 8.3.3 to 8.5.1 on the node, and `SwitchboardApplicationProxy` 7.3.0 to 7.3.1 on Warden. The
-  node drops the workarounds these releases make unnecessary: `CompleteMultipartUpload`, `ListParts`, `GetBucketAcl`,
-  `GetObjectAcl`, and `PutBucketVersioning` are ordinary S3Server callbacks again (S3Server's models now carry
-  CRC64NVME, `ChecksumType`, and the `xsi:type` grantee); a POST upload's credential and policy signature messages,
-  its `content-length-range` refusal (`EntityTooLarge` now with `ProposedSize`), and the drain of an unread body
-  after a refusal are S3Server's; and S3Server's own log lines go to the node's log (a 5xx other than `501` and `503`,
-  with its exception, as a warning; the rest at debug). Answers that change, each to Amazon S3's: a lifecycle rule
-  with both or neither of `Filter` and `Prefix` is `MalformedXML` with Amazon S3's message (no closing period; probes
-  LC-2 and LC-3), and a POST file over `content-length-range` reports its `ProposedSize` (POST-9); those three
-  accepted differences are gone. `PutBucketVersioning` checks in S3Server's order: a body without `Status` is
-  `IllegalVersioningConfigurationException` even when it also asks for MFA delete (was `501`), and a `Status` with
-  surrounding whitespace is `MalformedXML`. In `ListParts` the checksum elements of a `Part` now come before `ETag`
-  (element order is not significant in S3 XML). Warden's chunk signature filter reserves its buffer when the upload
-  starts, as Switchboard 7.3.1 allows, so an upload over `DataPlane.HookBufferBudgetBytes` is refused with
-  `503 SlowDown` before any byte is forwarded. No configuration changes.
-- S3 performance: the CRC64NVME and CRC32C checksums now use System.IO.Hashing 11's CRC parameter sets, which
-  fold the data with carry-less multiplication (PMULL on ARM64, PCLMULQDQ on x64). On the S27 benchmark host
-  CRC64NVME runs at about 30 GB/s instead of 2 GB/s, and CRC32C about three times faster than before. Every value is
-  the same as before (checked against the old implementation and the AWS SDK).
-- S3 and REST performance: a Durable node computes an upload's MD5 on a second thread while it computes the SHA-256,
-  writes the bytes, and reads the next ones, instead of one after the other on the same thread. MD5 was the slowest
-  step of every upload (and of every multipart part and completion). The stored digests are unchanged.
-- S3 performance: the `aws-chunked` decoder (signed and unsigned streaming uploads, on the node and in Warden) reads
-  each chunk header from a small read-ahead buffer instead of one byte per read of the request body, reads chunk data
-  straight into the caller's buffer, and builds each chunk's string to sign without intermediate strings. It may now
-  read up to 512 bytes of a body beyond the point where it refuses it.
-- S3 performance: a conditional write (`If-Match`, `If-None-Match: *`) on a Durable node makes fewer PostgreSQL
-  round trips. The condition reads the current row without its labels, tags, metadata, and parts (four round trips
-  fewer when the key exists), the write reuses the container the condition read, and the key lock, the check under
-  the lock, and the container's versioning state go to the database in one batch (one round trip fewer for every
-  overwrite, conditional or not). The guarantees are unchanged: the condition is still checked under the key lock in
-  the commit's transaction.
-
-### Upgrade notes
-
-- **Schema migration 9 ("Object attributes") runs at startup** on the first node to start. It only adds columns and
-  tables, so it is quick and existing objects read with empty fields. A 0.3.0 node ignores the new extent header and
-  backup record properties.
-
-### Fixed
-
-- REST: a `GET` or `HEAD` of an object sent a user metadata value or content header that is not US-ASCII with `?` in
-  place of each such character. It is now sent RFC 2047 encoded (`=?UTF-8?B?...?=`), as the S3 API and Amazon S3 send
-  it; printable ASCII values are unchanged. A raw `PUT` now accepts an RFC 2047 encoded `x-pepperx-user-<name>` value
-  (as the AWS SDKs encode one) and stores it decoded, so the metadata route, WebSockets, MCP, and S3 return the text;
-  a value that is not wholly well-formed encoded words is stored as sent. The C#, JavaScript, and Python SDKs decode
-  such values on REST reads, so their read results carry non-ASCII user metadata exactly. See `docs/REST_API.md`.
-- Warden: a settings update refused for a field inside a nested section named only the top section and the property
-  (`DataPlane.BaseDomains`); it now names the full path (`DataPlane.S3Protocol.BaseDomains`).
-- Warden: `GET .../audit` ignored a `protocol` query parameter (the `AuditQuery` body already took it); it now filters.
-- S3: `ListBuckets` returned at most 1,000 buckets and ignored `max-buckets`, `continuation-token`, and `prefix`. It
-  now returns every bucket in name order. `max-buckets` (1 to 10,000) pages the list with an opaque `ContinuationToken`,
-  `prefix` filters and is echoed, and `bucket-region` filters by region, as in Amazon S3, so AWS SDK and AWS CLI
-  paginators reach every bucket. With any of these parameters every bucket carries `BucketRegion` (`S3.Region`; through
-  Warden, the first `DataPlane.S3Protocol.Regions` entry); without them it is left out, as Amazon S3 does. A request
-  without `max-buckets` returns the whole list in one response. A bad `max-buckets`, or a token that was not issued
-  (through Warden, one issued to another tenant), is `400 InvalidArgument`. A `bucket-region` other than the node's
-  region (through Warden, other than a configured region) is `400 InvalidArgument`: "Requests with bucket-region
-  specified must be made to the corresponding regional endpoint" for an AWS-style region name, and "Argument value
-  <value> is not a valid AWS Region" for anything else. Behavior was checked against real Amazon S3. Through Warden a
-  page holds only buckets the caller may read. On PostgreSQL, containers listed by name now sort in byte order (as in
-  Memory mode) whatever the database collation. See `docs/S3_API.md`.
-- Durable mode on a case-insensitive filesystem (macOS and Windows by default): two objects written in the same
-  millisecond could share one extent file, so one object's bytes were replaced by the other's, or deleted when the
-  other write was abandoned (for example a conditional write that lost its race). A later read answered `500` (missing
-  extent file) or returned the wrong body. The cause: an extent ID names its file, and when several IDs were made in
-  the same millisecond, each new one was the last one's base-62 successor. A run of about 30 such IDs reached one that
-  differed from an earlier one only in letter case (`...F` and then `...f`). Successor IDs now step each character
-  within its case class, so one node's extent IDs are unique ignoring case. Linux filesystems, which are
-  case-sensitive, were not affected. Files that already collided cannot be recovered.
-- S3: a ranged `GetObject` with `x-amz-checksum-mode: ENABLED` returned the whole object's checksum (since streaming
-  `GetObject`), so boto3 and the AWS SDK for JavaScript v3 failed their checksum validation of a range. A ranged read
-  returns no checksum again, as Amazon S3 does (checked against Amazon S3, S01.4).
-- Memory mode: an S3 or REST read (`GetObject`, `HeadObject`, `GET /object`) of a key being overwritten at the same
-  moment could answer `404`, because a replace removes the old value before adding the new one and the read looked
-  without the key's lock. A read that finds no value now looks again under the key's lock, so an overwritten key
-  never reads as missing. This also kept an `If-Match` compare-and-swap from seeing the key as missing.
-- REST and S3: a structured-value write (a raw envelope `PUT`, an S3 `PutObject` with the envelope content type, or
-  an S3 `CopyObject` `REPLACE` of a structured value) no longer fails with `400` when the request carries
-  `Cache-Control` or `Expires`, which Postman, Newman, and browsers send on their own (`Cache-Control: no-cache`).
-  For a structured value those two headers are ignored (not stored); user metadata, `Content-Disposition`,
-  `Content-Encoding`, `Content-Language`, and the JSON `CacheControl` and `ExpiresHeader` fields (REST `POST`,
-  WebSockets, MCP) are still refused.
-- S3: `GetObject` reported the time of the request as `Last-Modified` instead of the time the object was written
-  (`HeadObject` and `ListObjects` were right). It now reports the write time, of the version read.
-- A tag or metadata update (S3 `PutObjectTagging` and `DeleteObjectTagging`, REST metadata updates) moved the object's
-  `Last-Modified` and `CreatedUtc` to the time of the update. The bytes are not written again, so both now keep the
-  time of the last write, as a tag change does in Amazon S3.
-- Memory mode: a RESP `SET`, `MSET`, or `BITOP` over a string the engine wrote in place (for example after `APPEND`)
-  kept the old value's user metadata and content headers. It now starts with none, as in Durable mode.
-- S3: uploads in every mode current AWS SDKs and the AWS CLI use at their default settings are accepted and stored
-  byte for byte, with `S3.AllowAnonymous` true and false and through Warden (`docs/S3_API.md`, Upload modes). With
-  `S3.AllowAnonymous` false, a `STREAMING-UNSIGNED-PAYLOAD-TRAILER` upload (what `aws s3 cp` sends by default, and
-  every SDK with payload signing off) failed with `403 SignatureDoesNotMatch`; the node now checks its signature
-  itself. A streamed body whose decoded length is not its `x-amz-decoded-content-length` is refused with
-  `400 IncompleteBody` and nothing is stored; the trailer after the last chunk is read and checked for form; Signature
-  Version 4A streaming is refused with `501 NotImplemented` and an unknown `STREAMING-` mode with
-  `400 InvalidArgument`.
-- S3: a body sent with HTTP `Transfer-Encoding: chunked` and no `Content-Length` (how the AWS SDK for JavaScript v3
-  sends a stream `Body`, as `aws-chunked` with a CRC32 trailer inside) was not decoded: the node never answered, and
-  the object was stored with the chunk framing as its bytes. The HTTP chunking is now removed before any `aws-chunked`
-  decoding, so exactly the payload is stored, and an HTTP chunked body that ends before its last chunk is
-  `400 IncompleteBody`. An error on such a request (for example `404 NoSuchBucket`) now reaches the client; the
-  connection used to close without a response.
-- Durable mode: a noncurrent structured version promoted to current (by deleting the current version) now releases
-  the snapshot file it shared with the version it was copied from as soon as its own snapshot is written. The shared
-  file was kept until the promoted version was itself removed; it is now reclaimed at once when nothing else (another
-  noncurrent version, a restored value, or a backup) still references it.
-- S3: `GetObject` buffered the whole object in memory before sending it, so the node's memory grew with every large
-  download and an object over about 2 GiB could not be read without `Range` (`500 InternalError`). The body is now
-  streamed from storage, whole, as a range, and by `versionId`, in Durable and Memory mode, directly and through
-  Warden: a 6 GiB object is read with one `GetObject`, adding a few MiB to the node's working set. The object's read
-  lease is held while the body is sent and released when the send ends, also when the client disconnects. An object
-  written before PepperX recorded MD5 now reports its SHA-256 as its `GetObject` ETag, as `HeadObject` and
-  `ListObjects` already did, instead of hashing the whole object while answering; its MD5 is recorded in the
-  background and reported from then on.
-- S3: a POST upload refused while its file was still arriving (`EntityTooLarge` past the policy's
-  `content-length-range`, or a refused form field) could reach the client as a connection reset ("Error while copying
-  content to a stream") instead of the `400` answer: the node closed the connection with the rest of the file unread,
-  and the operating system reset it. The node now reads and discards up to 64 MiB or 5 seconds of the remaining body
-  before it answers, as Warden (Switchboard 7.3.0) does, so clients that send the whole form before reading get the
-  error.
-- S3: with `S3.AllowAnonymous` false, a signed streaming (`aws-chunked`) `PutObjectTagging`, `PutBucketTagging`,
-  `DeleteObjects`, `CompleteMultipartUpload`, or `CreateBucket` body was decoded without checking its chunk signatures,
-  so a tampered document was applied. Every document-body request now has its chunk signatures verified before the
-  operation runs (as the ACL, ownership, lifecycle, and versioning writes already did), and a tampered chunk is
-  `403 SignatureDoesNotMatch` with nothing changed. Warden already verified these bodies as it forwarded them.
-- S3: `mc cp --checksum` (the MinIO client) was refused with `400 InvalidArgument`, on a node and through Warden,
-  because minio-go ends its `aws-chunked` trailer lines with a bare LF and the decoder required CRLF. Trailer lines
-  may now end with either; chunk headers and the line end after each chunk's data still must be CRLF.
-  `tests/MinioClientTest.sh` and `.bat` now expect the upload to succeed and its CRC32 to be stored.
-- S3: on a node with `S3.AllowAnonymous` false, a `PutObject` over about 2 GiB whose payload hash is signed
-  (`x-amz-content-sha256` a hex digest, as boto3 sends a `put_object` over plain HTTP) answered `500 InternalError` and
-  logged nothing: S3Server read such a body into one array to verify its hash, and no array holds that much. With
-  S3Server 8.5.1 the hash is verified as the body streams, so such an upload is stored at any size the node allows; a
-  body that does not match its hash is `400 XAmzContentSHA256Mismatch` and stores nothing (the node reads the body to
-  its end, and checks it, before it commits). Only a header-signed request that sends no `x-amz-content-sha256` at
-  all, which S3Server still reads whole, is refused over 2,147,483,591 bytes, before reading, with
-  `400 EntityTooLarge` (`ProposedSize`, `MaxSizeAllowed`). Any exception S3Server answers with `500` is logged with
-  its request ID.
-- S3: `PutBucketVersioning` with a `Status` other than `Enabled` or `Suspended` (`Unversioned` included) now answers
-  `400 MalformedXML`, and one without a `Status` `400 IllegalVersioningConfigurationException` "The Versioning element
-  must be specified", as Amazon S3 answers them (confirmed live, probes VER-1 and VER-2); both were
-  `IllegalVersioningConfigurationException` with PepperX's own message. The ACL, ownership, and lifecycle answers
-  adopted with S3Server 8.3.3 (`MissingSecurityHeader`, canned ACL with grant headers `InvalidRequest`, the `xsi:type`
-  grantee, lifecycle `Filter`/`Prefix` and repeated-ID checks, `x-amz-transition-default-minimum-object-size`) were
-  confirmed against Amazon S3 and recorded in `tests/s3-reference/aws-observed.json` (15 new probes).
-- Warden: an upload whose payload hash is signed (`x-amz-content-sha256` a hex digest) and whose body is larger
-  than Warden holds in memory for the decision (1 MiB) was forwarded without its hash being checked, and the node
-  behind Warden, which verifies no signatures, stored it even when the body did not match. Warden now hashes such a
-  body as it forwards it, holding back the last block until the hash is known: a mismatch is
-  `400 XAmzContentSHA256Mismatch` and stores nothing, as on a node and on Amazon S3. The buffer counts against
-  `DataPlane.HookBufferBudgetBytes` (`503 SlowDown` when it is full).
-- S3: `GetBucketLocation` of a bucket that does not exist answered `200` with the node's region. It is now
-  `404 NoSuchBucket`, as on Amazon S3, on a node and through Warden (where a bucket of another tenant is also
-  `NoSuchBucket`).
-
-## [0.3.0] - 2026-12-11
-
-PepperX 0.3.0 adds two things. **Object versioning** keeps the earlier versions of a container's objects: an
+PepperX 0.3.0 adds three things. **Object versioning** keeps the earlier versions of a container's objects: an
 overwrite, or a command that changes a hash, list, or other structured value, keeps the old value as a noncurrent
-version and a delete leaves a delete marker, on every protocol, with
-S3's versioning and lifecycle operations for the AWS CLI and SDKs and retention settings to bound the history. It is
-off by default and turned on per container (`docs/VERSIONING.md`). **PepperX.Warden** is an optional server that puts
-multi-tenant authentication, authorization, and audit in front of PepperX on every protocol, with its own dashboard
-and Docker stack. PepperX without Warden stays a supported, unauthenticated deployment, and a container that never
-turns versioning on behaves as before: a client, script, SDK, or compose file that uses neither sees no difference.
-The release is alpha.
+version and a delete leaves a delete marker, on every protocol, with S3's versioning and lifecycle operations for the
+AWS CLI and SDKs and retention settings to bound the history. It is off by default and turned on per container
+(`docs/VERSIONING.md`). **PepperX.Warden** is an optional server that puts multi-tenant authentication,
+authorization, and audit in front of PepperX on every protocol, with its own dashboard and Docker stack. PepperX
+without Warden stays a supported, unauthenticated deployment.
+
+The third is **S3 that behaves like Amazon S3** for the clients people actually run. `GetObject` streams an object
+of any size instead of buffering it. `If-Match`, `If-None-Match`, and the date conditions work on reads (`304`,
+`412`) and on writes, so a cache revalidates and two writers can compare and swap. `Content-MD5` and the flexible
+checksums current SDKs send by default are verified as the body arrives, stored, and returned. Objects keep
+`x-amz-meta-*` user metadata and their content headers, on every protocol. Buckets can be addressed virtual-hosted
+style under a base domain, and a node with `S3.AllowAnonymous` false verifies presigned URLs, browser POST uploads,
+and the chunk and trailer signatures of streamed uploads. Warden does all of it for every tenant. The AWS CLI, boto3,
+the AWS SDK for JavaScript v3, rclone, s3cmd, and the MinIO client run against a Memory node, a Durable node, and
+Warden in CI, and AWSSDK.S3 runs in the test suites. See `docs/S3_API.md`.
+
+**If you own an S3 client, four answers changed on purpose** (details under Changed): `DeleteObject` of a missing key
+is `204`, not `404`; a header that asks for a guarantee PepperX does not give (KMS or customer-key encryption, object
+lock, a storage class other than `STANDARD`, a website redirect) is refused instead of ignored; an upload without a
+checksum gets CRC64NVME, which `S3.DefaultChecksumAlgorithm: None` turns off; and an ACL other than the owner's full
+control is `400 AccessControlListNotSupported`. A container that never turns versioning on behaves as before
+otherwise.
+
+The 0.3.0 images were first published on 2026-12-11 and republished on 2026-12-13 with the S3 work and schema
+migration 9; the version number did not change. If you run the earlier images, read the upgrade notes. The release
+is alpha.
 
 ### Upgrade notes
 
@@ -597,14 +45,27 @@ The release is alpha.
   `include_versions` to `backups`. Every
   existing container is unversioned and every existing object is version `null`. Adding `version_seq` fills it for
   every existing row, so the first start on a large database takes longer.
-- **Upgrade all Durable nodes together.** Stop every node, then start every node on 0.3.0. Do not run 0.2.0 and
-  0.3.0 nodes against the same database: a 0.2.0 node does not know versions or delete markers, and would serve a
-  noncurrent version or a deleted key as current. From 0.1.x, the first node runs migrations 7 and 8 together; read
-  the 0.2.0 upgrade notes as well.
-- **There is no downgrade.** Copy the PostgreSQL and extent volumes before upgrading. See `docker/README.md`,
-  "Upgrading a Durable stack to 0.3.0".
-- **Settings files need no changes.** `Storage.VersionRetentionSweepIntervalSeconds` defaults to 300.
-- **Warden needs 0.3.0 nodes.** The nodes behind Warden must run PepperX 0.3.0 or later.
+- **Schema migration 9 ("Object attributes") runs at startup** too, right after migration 8, on the first node to
+  start. It only adds columns and tables, so it is quick, and existing objects read with the new fields (user
+  metadata, content headers, checksum, part layout) empty.
+- **Deployed the 0.3.0 images published on 2026-12-11?** Pull the republished `v0.3.0` images. The first node to
+  start on them runs migration 9; migration 8 is already applied.
+- **Upgrade all Durable nodes together.** Stop every node, then start every node on the new images. Do not run 0.2.0
+  and 0.3.0 nodes against the same database: a 0.2.0 node does not know versions or delete markers, and would serve
+  a noncurrent version or a deleted key as current. The same holds between the two 0.3.0 publications: a node on the
+  2026-12-11 image that updates an object's tags or metadata drops the object's user metadata, content headers, and
+  checksum. From 0.1.x, the first node runs migrations 7, 8, and 9 together; read the 0.2.0 upgrade notes as well.
+- **Memory mode needs no migration.** A Memory node keeps nothing across a restart, so it simply starts on the new
+  image.
+- **There is no downgrade**, to 0.2.0 or to the 2026-12-11 images. Copy the PostgreSQL and extent volumes before
+  upgrading. See `docker/README.md`, "Upgrading a Durable stack to 0.3.0".
+- **Settings files need no changes.** `Storage.VersionRetentionSweepIntervalSeconds` defaults to 300, and the new S3
+  settings default to the behavior described above: `S3.DefaultChecksumAlgorithm` `Crc64Nvme`,
+  `S3.VerifyChunkSignatures` `true`, `S3.AttestEncryptionAtRest` `false`, `S3.BaseDomains` and `S3.CorsOrigins`
+  empty, and `Storage.MaxUserMetadataBytes` 2048.
+- **Warden needs 0.3.0 nodes.** The nodes behind Warden must run PepperX 0.3.0 or later; run Warden and its nodes on
+  images from the same publication. For browser POST uploads through Warden, each node must list Warden's addresses
+  in `S3.TrustedProxies` (the Docker stack's `docker/warden/node.json` does).
 
 ### Added
 
@@ -722,11 +183,202 @@ The release is alpha.
   `RespKeySpec`), the list of server commands (`RespServerCommandNames`), and the embedded Redis `COMMAND INFO` and
   `COMMAND DOCS` captures moved from PepperX.Server to `PepperX.Core.Resp`; `RespCommandSpec` gains `CommandFlags`
   and `IsReadOnly`. No behavior change for PepperX.
+- Objects can now store their own user metadata, standard content headers (`Content-Disposition`, `Content-Encoding`,
+  `Content-Language`, `Cache-Control`, `Expires`), a checksum (algorithm, value, and type), and, for multipart
+  uploads, their part layout. S3, REST, WebSockets, and MCP set and return them (below). Each version keeps its own
+  fields. They survive metadata and tag updates, `RENAME`, `MOVE`, and `COPY`, backups (including `IncludeVersions`),
+  rehydration, and a restart. An S3 `CopyObject` or a version restore keeps the user metadata, content headers, and a
+  full-object checksum, but not the part layout. User metadata is limited to `Storage.MaxUserMetadataBytes` (default
+  2048, maximum 8192; `PEPPERX_MAX_USER_METADATA_BYTES`), counted as Amazon S3 counts it. Names starting with
+  `pepperx-` are reserved.
+- S3: `Content-MD5` is verified on every operation that carries a body (`PutObject`, `UploadPart`,
+  `CompleteMultipartUpload`, `DeleteObjects`, object and bucket tagging, `PutBucketVersioning`,
+  `PutBucketLifecycleConfiguration`, and `CreateBucket`), directly and through Warden. A malformed value is
+  `400 InvalidDigest` and a digest that does not match the body is `400 BadDigest`; either way nothing is stored or
+  changed. Uploads are hashed as they stream, so a large `PutObject` is checked without buffering. The header stays
+  optional. See `docs/S3_API.md`.
+- S3: flexible checksums on `PutObject`. A CRC32, CRC32C, CRC64NVME, SHA1, or SHA256 checksum sent in an
+  `x-amz-checksum-*` header or as an `aws-chunked` trailer (what current AWS SDKs and the AWS CLI send by default) is
+  verified as the body streams: a mismatch is `400 BadDigest` with Amazon S3's message and stores nothing, and a
+  malformed or conflicting checksum request is `400 InvalidRequest`. The checksum is stored, returned by `PutObject`
+  (`x-amz-checksum-<algorithm>`, `x-amz-checksum-type: FULL_OBJECT`), and returned by `GetObject` and `HeadObject`
+  with `x-amz-checksum-mode: ENABLED` for a whole-object read, so SDKs validate downloads. An upload without a
+  checksum gets CRC64NVME, as Amazon S3 does; the new `S3.DefaultChecksumAlgorithm` (`Crc64Nvme` or `None`,
+  `PEPPERX_S3_DEFAULT_CHECKSUM_ALGORITHM`) turns that off. `CopyObject` keeps the source's checksum or computes the
+  one `x-amz-checksum-algorithm` names, and reports it in `CopyObjectResult`. A structured value's checksum is
+  verified but not stored. Through Warden the checksum headers must be signed, and the CORS preflight allows and
+  exposes them. A ranged read returns no checksum, as Amazon S3 does, so SDKs do not fail their validation of a range.
+  See `docs/S3_API.md`.
+- S3: multipart checksums. `CreateMultipartUpload` records `x-amz-checksum-algorithm` and `x-amz-checksum-type`
+  (`COMPOSITE`, or `FULL_OBJECT` for CRC32, CRC32C, and CRC64NVME; CRC64NVME is always `FULL_OBJECT`) and returns
+  them. `UploadPart` verifies each part's checksum (`400 BadDigest` on a mismatch), computes one when none is sent,
+  stores it, and returns it; `UploadPartCopy` computes it into `CopyPartResult`, and `ListParts` reports it.
+  `CompleteMultipartUpload` checks the part checksums the request lists (`400 InvalidPart` on a mismatch, and the
+  upload stays open) and stores the object's checksum: for `COMPOSITE` the checksum of the part checksums with `-N`,
+  for `FULL_OBJECT` the part CRCs combined into the CRC of the whole object, which SDKs validate on download.
+  `HeadObject` and `GetObject` return it, and with `partNumber` they return the part's own checksum. An upload without
+  an algorithm gets the default CRC64NVME, as does a multipart upload completed over REST (previously neither got a
+  checksum). `aws s3 cp`, AWSSDK.S3 `TransferUtility`, boto3 `upload_file`, and the JavaScript v3 `Upload` helper
+  upload and validate at their defaults and with an algorithm forced. Through Warden the headers pass through, and the
+  CORS preflight allows `x-amz-checksum-type` and exposes `x-amz-checksum-algorithm`. See `docs/S3_API.md`.
+- REST, WebSockets, and MCP read and write the user metadata and content headers of a string. A raw REST `PUT` stores
+  `Content-Disposition`, `Content-Encoding`, `Content-Language`, `Cache-Control`, and `Expires`, and user metadata
+  from `x-pepperx-user-<name>` headers; `GET` and `HEAD` return them. The JSON write (`POST /object`, WebSocket
+  `ObjectWrite`, MCP `pepperx_object_write`) takes `UserMetadata`, `ContentDisposition`, `ContentEncoding`,
+  `ContentLanguage`, `CacheControl`, and `ExpiresHeader`. Object metadata on every protocol returns them with the
+  checksum (`ChecksumAlgorithm`, `ChecksumValue`, `ChecksumType`) and `PartCount`, each version its own. A structured
+  value refuses them (`400`). The exception is the `Cache-Control` and `Expires` request headers, which Postman,
+  Newman, and browsers send on their own: a structured write ignores them, on S3 too. User metadata over the limit is
+  `413 TooLarge`, and OpenAPI and the MCP tool schemas document the new headers and fields. A RESP `SET`, `MSET`, or
+  `BITOP` over a string starts with no user metadata or content headers.
+- S3: `PutObject`, `CreateMultipartUpload`, and `CopyObject` with `x-amz-metadata-directive: REPLACE` store
+  `x-amz-meta-*` user metadata and the `Cache-Control`, `Content-Disposition`, `Content-Encoding`, `Content-Language`,
+  and `Expires` headers, and `GetObject` and `HeadObject` return them (of the version asked for), so `rclone
+  --metadata` and `s3cmd --preserve` keep modification times and attributes. `CopyObject` with `COPY` keeps the
+  source's. The `response-content-type`, `-content-language`, `-expires`, `-cache-control`, `-content-disposition`,
+  and `-content-encoding` query parameters override the response headers on `GetObject` and `HeadObject`, so a
+  presigned link can download under a chosen file name. Over the limit is `400 MetadataTooLarge`; a structured value
+  takes none of these headers (`400 InvalidArgument` naming the header). Through Warden they pass through, and the
+  headers and each `x-amz-meta-*` name are exposed to browser scripts. Previously the headers were accepted and
+  dropped, and the overrides ignored.
+- S3: `GetBucketAcl`, `PutBucketAcl`, `GetObjectAcl`, `PutObjectAcl`, `GetBucketOwnershipControls`, and
+  `PutBucketOwnershipControls`, which used to answer `501 NotImplemented`. Every bucket reports what it is: Object
+  Ownership `BucketOwnerEnforced`, ACLs disabled, the owner with `FULL_CONTROL`. An ACL that says the same (`private`,
+  `bucket-owner-full-control`, or an owner-only policy) is accepted and changes nothing. Anything else is now refused
+  with `400 AccessControlListNotSupported`, including `x-amz-acl` and `x-amz-grant-*` on `PutObject`, `CopyObject`,
+  `CreateMultipartUpload`, and `CreateBucket`, which used to be accepted and ignored; a refused write stores nothing.
+  Through Warden, every owner in a response (ACLs, `ListObjects`, `ListObjectVersions`, and the multipart listings) is
+  the tenant GUID and tenant name instead of `pepperx`. See `docs/S3_API.md`.
+- S3: a node with `S3.AllowAnonymous` false verifies presigned URLs against its static credential pair, so URLs made
+  by `aws s3 presign` and the AWS SDKs work instead of getting `403`. Signature Version 4 presigned URLs follow
+  Warden's rules (valid from `X-Amz-Date`, less 15 minutes of clock skew, for `X-Amz-Expires` seconds, at most 7
+  days); an expired one gets `403 AccessDenied` ("Request has expired."), a tampered one or one signed with another
+  secret `403 SignatureDoesNotMatch`. Signature Version 2 query signing (`AWSAccessKeyId`, `Expires`, `Signature`,
+  what boto3 makes by default for a custom endpoint) was already verified and still is; a SigV2 URL with a
+  `response-*` override (for example `response-content-disposition`) is now accepted (it was
+  `403 SignatureDoesNotMatch`). With `S3.AllowAnonymous`
+  true (the default) nothing changes. See `docs/S3_API.md`.
+- S3: conditional reads. `GetObject` (whole, ranged, or of a `versionId`) and `HeadObject` evaluate `If-Match`,
+  `If-None-Match`, `If-Modified-Since`, and `If-Unmodified-Since` in RFC 9110 order with Amazon S3's precedence, before
+  reading the object or checking the range: a matching `If-None-Match` or an unmodified `If-Modified-Since` is
+  `304 Not Modified` with `ETag` and `Last-Modified` and no body, and a failed `If-Match` or `If-Unmodified-Since` is
+  `412 PreconditionFailed` naming the condition. A structured value compares the ETag of its rendered envelope. So a
+  cache or an SDK revalidating an object gets `304` instead of the whole body again. The headers pass through Warden,
+  whose CORS preflight now allows them. In analytics a `304` is a success and a `412` a client error with the error
+  kind `PreconditionFailed`. Previously the headers were ignored. An `If-Modified-Since` (or
+  `x-amz-copy-source-if-modified-since`) later than the server's clock is ignored, as Amazon S3 does. See
+  `docs/S3_API.md`, Conditional reads.
+- REST: conditional reads, as on S3. `GET` and `HEAD` of an object (current or a `versionId`, whole or with `Range`)
+  now send `ETag` (the value S3 reports: the content MD5, a multipart object's `digest-N`, or for a structured value
+  the MD5 of the JSON body) and `Last-Modified` (the time of the last write), and evaluate `If-Match`,
+  `If-None-Match`, `If-Modified-Since`, and `If-Unmodified-Since` with the evaluator S3 uses: `304 Not Modified` with
+  the validators and no body, or `412` with the JSON error body and the new error `PreconditionFailed` (no body on
+  `HEAD`). In analytics a REST `304` is a success, and REST errors now carry their `Error` as the error kind
+  (`groupBy=errorKind`), so a `412` is a client error of kind `PreconditionFailed`. The C#, JavaScript, and Python SDKs
+  expose the two validators on REST read results (`ETag` and `LastModifiedUtc`, `etag` and `lastModifiedUtc`, `etag`
+  and `last_modified_utc`) and know the `PreconditionFailed` error. See `docs/REST_API.md`, Conditional reads.
+- S3: virtual-hosted-style addressing (`{bucket}.s3.example.com/{key}`), the SDKs' default for Amazon S3. Set the new
+  `S3.BaseDomains` (default empty; `PEPPERX_S3_BASE_DOMAINS`, comma-separated) to the host names under which a request
+  names its bucket in the host; any other host, the base domain itself, and IP addresses stay path-style, so both
+  styles work on one listener. With no base domains nothing changes. The `Location` of `CompleteMultipartUpload` and
+  the `Resource` of an error follow the request's style, and presigned URLs (Signature Version 4 and 2) work in both.
+  Through Warden, `DataPlane.S3Protocol.BaseDomains` (`PEPPERX_WARDEN_S3_BASE_DOMAINS`) lists domains shared by every
+  tenant, and a tenant's own `s3BaseDomain` works too: Warden checks the signature against the host the client signed,
+  then forwards path-style with the bucket's backend name, so the nodes need no configuration. The deployment provides
+  a wildcard DNS name and, for TLS, a wildcard certificate. `tests/AwsCliTest.sh` and `.bat` take `--virtual-host`,
+  and the boto3 and JavaScript scripts `--addressing virtual`. See "Virtual-hosted-style addressing" in
+  `docs/S3_API.md`.
+- S3: a node with `S3.AllowAnonymous` false now verifies the chunk signatures of signed streaming uploads
+  (`STREAMING-AWS4-HMAC-SHA256-PAYLOAD`, what AWSSDK.S3 sends with checksums off) and also the trailer signature of
+  `STREAMING-AWS4-HMAC-SHA256-PAYLOAD-TRAILER` (AWSSDK.S3 at its defaults), chunk by chunk as the body streams, on
+  `PutObject` and `UploadPart`. A chunk or trailer changed after signing, or a missing chunk or trailer signature, is
+  `403 SignatureDoesNotMatch` and stores nothing, so a trailing checksum now protects against tampering too.
+  `S3.VerifyChunkSignatures` (default `true`, `PEPPERX_S3_VERIFY_CHUNK_SIGNATURES`) turns it off. Every other signed
+  streaming body (`PutObjectTagging`, `PutBucketTagging`, `DeleteObjects`, `CompleteMultipartUpload`, `CreateBucket`,
+  and the ACL, ownership, lifecycle, and versioning writes) has its chunk signatures verified before the operation
+  runs. Through Warden, Warden verifies them (Warden, below). See "Chunk and trailer signatures" in `docs/S3_API.md`.
+- S3: part-aware reads. `GetObject?partNumber=N` and `HeadObject?partNumber=N` answer with part `N` of an object
+  completed by `CompleteMultipartUpload`: `206 Partial Content`, the part's bytes and length, `Content-Range` against
+  the whole object, `x-amz-mp-parts-count`, and the whole object's `ETag`, so part-based downloaders (the AWS SDK for
+  Java v2 transfer manager, AWSSDK.S3 `TransferUtility` with `MultipartDownloadType.PART`, `aws s3api get-object
+  --part-number`) fetch an object by its upload boundaries. A single-part object answers `partNumber=1` with the
+  whole object; a part past the last is `416 InvalidPartNumber`; `partNumber` with a `Range` header is
+  `400 InvalidRequest`. `versionId`, the conditional headers (evaluated first, against the whole object), and the
+  `response-*` overrides combine with it. Through Warden a part read stays `Object:Read`, and `Content-Range` and
+  `x-amz-mp-parts-count` are exposed to browser scripts. Previously `partNumber` was ignored and the whole object was
+  returned. A multipart object completed before this release has no recorded layout and reads as one part. See
+  "Reading by part" in `docs/S3_API.md`.
+- S3: conditional writes. `PutObject`, `CompleteMultipartUpload`, and `CopyObject` (destination) take
+  `If-None-Match: *` and `If-Match`, and `DeleteObject` takes `If-Match`, as Amazon S3 does: a condition that does
+  not hold is `412 PreconditionFailed` (with `<Condition>`), `If-Match` on a key with no current object is
+  `404 NoSuchKey`, and a write whose key changed between the check and the commit is `409 ConditionalRequestConflict`.
+  The condition is checked again under the key lock as the write commits, in Durable mode across every node of a
+  cluster and in Memory mode, so of concurrent `If-None-Match: *` writers exactly one wins and an `If-Match` loop is a
+  compare-and-swap. A multipart upload is checked at completion (a `412` leaves it open). REST `PUT` and `POST` on
+  `/object` take the same headers with the same results (`412 PreconditionFailed`, a new REST error, `409 Conflict`,
+  `404`). Previously the headers were ignored and the write always happened. See `docs/S3_API.md`, Conditional writes.
+- S3: browser-based POST uploads (`PostObject`, the "presigned POST" of boto3's `generate_presigned_post`, the
+  JavaScript SDK's `createPresignedPost`, and the .NET SDK's `CreatePresignedPostAsync`). A `multipart/form-data`
+  `POST /{bucket}` stores the file under the form's `key` (with `${filename}` replaced by the file's base name), with
+  its `Content-Type`, content headers, `x-amz-meta-*` user metadata, `tagging`, and checksum, and answers per
+  `success_action_redirect` (`303`) or `success_action_status` (`200`, `201` with a `PostResponse`, or the default
+  `204`). The policy is always enforced as Amazon S3 enforces it (expiration; `eq`, `starts-with`, and
+  `content-length-range` conditions; every field covered), its signature verified when `S3.AllowAnonymous` is false;
+  violations are `403 AccessDenied`, `400 EntityTooLarge`, `400 EntityTooSmall`, or `400 InvalidPolicyDocument`, and
+  store nothing. An `acl` field and refused headers sent as fields follow `PutObject`'s rules; a structured value's
+  envelope type is refused. Through Warden the form's Signature Version 4 is verified with the credential
+  `x-amz-credential` names, the upload is authorized as `Object:Update` and audited as `PostObject`, the policy is
+  evaluated against the bucket name the client used, and answers carry the frontend bucket name; the form is read
+  within `DataPlane.S3Protocol.DeleteObjectsBodyLimitBytes` (4 MiB by default). The node must list Warden in
+  `S3.TrustedProxies`, since it skips its own policy check only on Warden's `x-pepperx-post-policy-verified` header
+  from a trusted address. Previously a form upload was `501 NotImplemented`. A form refused while its file is still
+  arriving is answered after the node reads and discards up to 64 MiB or 5 seconds of the rest, so a client that sends
+  the whole form before reading sees the `400` instead of a connection reset. A page using `fetch` needs CORS, which
+  Warden answers and a node answers with `S3.CorsOrigins` (below). See `docs/S3_API.md`, Browser-based POST uploads.
+- S3: CORS on a node's S3 listener with the new optional `S3.CorsOrigins` setting (default empty;
+  `PEPPERX_S3_CORS_ORIGINS`, comma-separated), so a browser page on a listed origin (or any origin with `*`) can call
+  a node directly, as it calls Amazon S3, including `fetch` POST uploads. A preflight (`OPTIONS` with `Origin` and
+  `Access-Control-Request-Method`) is answered `200` without authentication when the origin is listed, the method is
+  `GET`, `PUT`, `POST`, `DELETE`, or `HEAD`, and the requested headers are S3 request headers (`Authorization`,
+  `Content-*`, `x-amz-*`, `If-*`, `Range`, and the rest); any other preflight is `403 AccessForbidden` with Amazon S3's
+  "CORSResponse: This CORS request is not allowed" message and no CORS headers. Every other answer to a listed
+  origin, errors included, carries `Access-Control-Allow-Origin`, `Vary: Origin`, and `Access-Control-Expose-Headers`
+  (`ETag`, `x-amz-version-id`, the checksum headers, `x-amz-request-id`, `Content-Range`, `Last-Modified`, the
+  object's `x-amz-meta-*` names, and more); the preflight's `Access-Control-Max-Age` is 600. Each entry must be `*` or
+  `scheme://host[:port]`, checked at startup. With the setting empty the listener sends no CORS, as before. The rules
+  and header lists are shared with Warden (`PepperX.Core.S3.S3Cors`), whose S3 preflight now also allows `Range`,
+  `x-amz-expected-bucket-owner`, `x-amz-tagging`, `x-amz-acl`, and the JavaScript SDK's `amz-sdk-*` headers when it
+  names none, and exposes `Last-Modified`, `x-amz-id-2`, `Accept-Ranges`, `x-amz-expiration`,
+  `x-amz-bucket-region`, `x-amz-server-side-encryption`, and `Location`. See `docs/S3_API.md`, Browser access (CORS).
+- Telemetry: S3 outcome counters, so an operator can see from Grafana whether clients hit conditional failures,
+  integrity failures, or refused headers. On a node: `pepperx.s3.requests` (by operation, status class, with `304` as
+  its own `not_modified` class, and how the request authenticated: `signed`, `presigned`, `post_policy`,
+  `anonymous`), `pepperx.s3.conditional_requests` (`passed`, `not_modified`, `precondition_failed`, `conflict`,
+  `error`), `pepperx.s3.checksums` (flexible checksums and `Content-MD5` by algorithm: `verified`, `computed`,
+  `mismatch`, `invalid`), `pepperx.s3.chunk_signatures` (`verified`, `failed`), `pepperx.s3.refused_headers` (by
+  header family: `sse_c`, `sse_kms`, `encryption`, `storage_class`, `object_lock`, `website_redirect`,
+  `expected_bucket_owner`, `acl`, `object_ownership`), and `pepperx.s3.bytes.sent` / `pepperx.s3.bytes.received`
+  by operation. They count every answered request, refusals made before an operation runs included, and carry no
+  bucket, key, or client label. `s3 <Operation>` spans gain `pepperx.s3.condition`, `pepperx.s3.checksum.algorithm`,
+  `pepperx.s3.checksum.outcome`, `pepperx.s3.part_number`, and `pepperx.s3.error_code`. Warden counts the same from
+  the proxy as `warden_s3_requests_total`, `warden_s3_conditional_requests_total`, `warden_s3_checksums_total` (the
+  node's verdict, read from its answer), and `warden_s3_refused_headers_total` (with `refused_by` `warden` or
+  `node`). `PepperX - S3` gains an "Integrity and Conditional Requests" row (conditional failure rate and outcomes,
+  checksum algorithms in use, integrity failures, bytes streamed by `GetObject`, refused headers, status classes, and
+  authentication), and `PepperX.Warden - Protocols` an "S3 outcomes" row. Analytics now record the error kind of a
+  refusal made before the operation runs (`InvalidStorageClass`, `NotImplemented`, `AccessControlListNotSupported`,
+  `BadDigest`, `InvalidDigest`), which used to be recorded without one. See `docs/TELEMETRY.md` and
+  `docs/ANALYTICS.md`.
+- REST: `GET /v1.0/admin/settings` returns an `S3` block (region, anonymous access, base domains, CORS origins, default
+  checksum, chunk signature verification, encryption attestation, user metadata limit), and `PUT /v1.0/admin/settings`
+  accepts `S3BaseDomains` (restart), `S3DefaultChecksumAlgorithm`, `S3VerifyChunkSignatures`,
+  `S3AttestEncryptionAtRest`, and `MaxUserMetadataBytes` (live). The multipart upload listing returns each upload's
+  `ChecksumAlgorithm` and `ChecksumType`, and the part listing each part's `Checksum`.
 
 #### PepperX.Warden
 
 - **A new server, `PepperX.Warden`** (projects `src/PepperX.Warden.Core` and `src/PepperX.Warden.Server`), built on
-  `SwitchboardApplicationProxy` 7.2.2. It loads `warden.json` (path from `PEPPERX_WARDEN_SETTINGS_FILE`) with
+  `SwitchboardApplicationProxy` 7.3.1. It loads `warden.json` (path from `PEPPERX_WARDEN_SETTINGS_FILE`) with
   `PEPPERX_WARDEN_*` environment overrides, refuses missing or all-zero token and secret keys, serves anonymous
   `GET /v1.0/api/health` and `GET /v1.0/api/ready` on the management port (9000) and the REST data port, and drains
   on SIGINT or SIGTERM. See `docs/WARDEN.md` and `docs/WARDEN_REST_API.md`.
@@ -786,8 +438,9 @@ The release is alpha.
     use is `403`.
   - **S3 (8001).** AWS Signature Version 4 in the `Authorization` header or presigned (up to 7 days), with the tenant
     found from the access key, the credential's regions (`us-west-1` by default), and 15 minutes of clock skew.
-    Path-style requests only. Buckets are the tenant's frontend containers. An operation PepperX does not implement
-    is `501 NotImplemented`, audited and never forwarded. Keys with `.` or `..` path segments are refused.
+    Path-style, or virtual-hosted under a shared or tenant base domain (Added, PepperX server). Buckets are the
+    tenant's frontend containers. An operation PepperX does not implement is `501 NotImplemented`, audited and never
+    forwarded. Keys with `.` or `..` path segments are refused.
   - **WebSockets (8002).** The upgrade is authenticated with the usual headers or an `access_token` query parameter;
     every message is classified and authorized, names are rewritten both ways, and pushed events are confined to the
     containers the subscription may read. Closes with 4401 when the credentials stop authenticating, 4403 after
@@ -837,6 +490,28 @@ The release is alpha.
   `DeleteObjects` bodies (bounded by `dataPlane.s3Protocol.deleteObjectsBodyLimitBytes`) and forwards them unchanged;
   `ListVersionsResult` names the frontend bucket; permanent deletes are audited as `ObjectVersionDeleted` with their
   version IDs.
+- Warden: chunk and trailer signatures of signed streaming S3 uploads (`STREAMING-AWS4-HMAC-SHA256-PAYLOAD` and
+  `-TRAILER`, what AWSSDK.S3 sends over HTTP) are verified as Warden forwards the body, with the credential's signing
+  key, through a Switchboard 7.3.0 request body filter. Each chunk is held at Warden until its signature verifies and
+  only then passed to the node, so the node never receives a byte of a chunk that fails. A chunk or trailer changed
+  after signing, a missing chunk or trailer signature, a trailer on the untrailered mode, or a signed streaming mode on
+  a presigned request is `403 SignatureDoesNotMatch` (naming the chunk, audited, with Warden's CORS headers); the
+  upstream request is aborted, so nothing is stored and an existing object or a recorded part is left as it was. A
+  body that ends before its terminal chunk is `400 IncompleteBody`. The held bytes count against
+  `dataPlane.hookBufferBudgetBytes` (`503 SlowDown` with `Retry-After` when it is spent; a single chunk over 64 MiB is
+  `400 InvalidArgument`). `STREAMING-UNSIGNED-PAYLOAD-TRAILER` uploads are forwarded as before, the node checking
+  their trailing checksum. `dataPlane.s3Protocol.verifyChunkSignatures` (default `true`,
+  `PEPPERX_WARDEN_S3_VERIFY_CHUNK_SIGNATURES`, live through `PUT /v1.0/settings`) set to `false` checks only the seed
+  signature. New counter `warden_s3_chunk_signatures_total` (`operation`, `outcome`: `verified`, `failed`), shown in
+  the "S3 outcomes" row of `PepperX.Warden - Protocols`. See "Through Warden" in `docs/S3_API.md`.
+- Warden: `dataPlane.s3Protocol.postObjectEnabled` (default `true`; `PEPPERX_WARDEN_S3_POST_OBJECT_ENABLED`). Set to
+  `false`, Warden refuses browser form uploads with `403 AccessDenied` and an audit record, before anything is
+  forwarded. See `docs/WARDEN.md`.
+- Warden: the audit lists (`GET /v1.0/audit`, `GET /v1.0/tenants/{tenantGuid}/audit`) take `protocol`, `requestType`,
+  and `statusCode` filters, and `AuditQuery` takes `requestType` and `statusCode`. See `docs/WARDEN_REST_API.md`.
+- Warden: the management OpenAPI document describes the settings: `GET /v1.0/settings` answers, and `PUT` takes, the
+  `WardenSettings` schema, whose `dataPlane.s3Protocol` is `S3Options` with each field described (base domains, POST
+  uploads, chunk-signature verification, regions, limits).
 
 #### Dashboards
 
@@ -869,6 +544,26 @@ The release is alpha.
 - **Navigation in sections with tabs.** The PepperX dashboard's sidebar has five entries (Home, Data, Analytics,
   API Explorer, Node), with Containers, Objects, Uploads, Search, Query, and Backups as tabs of Data and Capacity,
   Connect, and Settings as tabs of Node. Each tab has its own URL, and the old URLs redirect.
+- Node dashboard: the S3 fields of an object. The object details show its checksum (algorithm, value, and
+  `FULL_OBJECT` or `COMPOSITE`), part count, content headers, and user metadata under the `x-amz-meta-` names S3
+  clients see (an RFC 2047 value is shown decoded). The upload dialog sets `Content-Disposition`, `Cache-Control`,
+  `Content-Encoding`, `Content-Language`, `Expires`, and user metadata rows, checked as the node checks them
+  (header-name characters, the reserved `pepperx-` prefix, duplicates, `Storage.MaxUserMetadataBytes`). The Uploads
+  view shows each upload's checksum algorithm and type and each part's checksum. Settings has an S3 card for
+  `S3.BaseDomains`, `S3.DefaultChecksumAlgorithm`, `S3.VerifyChunkSignatures`, `S3.AttestEncryptionAtRest`, and
+  `Storage.MaxUserMetadataBytes`. The Connect page has S3 snippets (AWS CLI, boto3, JavaScript v3, AWSSDK.S3) that use
+  virtual-hosted addressing when base domains are set and cover checksums and presigned downloads. Analytics shows
+  `304` as a success.
+- Warden dashboard: Data > Connect shows the active tenant's S3 endpoints through Warden (path-style, and
+  virtual-hosted for the tenant's `s3BaseDomain` and each shared base domain) with copy-paste snippets for the AWS CLI,
+  boto3, the AWS SDK for JavaScript v3, and AWSSDK.S3, each with a presigned URL and a presigned POST; the same opens
+  from a new "S3 connection" action on a tenant (with its base domain) and on a credential (with its access key). The
+  Tenants table has an S3 endpoint column. System > Settings has an S3 card for `dataPlane.s3Protocol`: shared base
+  domains one per line (with hints for entries the server will refuse or normalize), POST uploads, and the rest, each
+  with help linking `docs/S3_API.md`, and a live switch for chunk-signature verification (`verifyChunkSignatures`). The Audit
+  page filters by protocol, request type (labelled with the S3 operations audited under it), and status code (labelled
+  with the S3 error codes), and Request history suggests the S3 statuses. The dashboard image reads `WARDEN_S3_URL`
+  (default `http://127.0.0.1:8001`) for the snippets.
 
 #### SDKs
 
@@ -895,6 +590,24 @@ The release is alpha.
   versioning example and unit tests; its live versioning tests run with `PEPPERX_VERSIONING=1` and include reading
   an older version of a hash as its envelope. The Python `read_object` result carries `value_type`, `version`, and
   `member_count` from the response headers, as the C# and JavaScript results do.
+- SDKs (C#, JavaScript, Python): object metadata and read results carry user metadata, `Content-Disposition`,
+  `Content-Encoding`, `Content-Language`, `Cache-Control`, `Expires` (`ExpiresHeader`), the checksum (algorithm,
+  value, type), and the part count, over REST and WebSockets; writes take the user metadata and content headers
+  (REST sends them as headers, or as the JSON write when a value is not US-ASCII) and REST writes take `If-None-Match:
+  *` and `If-Match` for create-only writes and compare and swap. REST reads take `If-None-Match`,
+  `If-Modified-Since`, `If-Match`, and `If-Unmodified-Since`, and a `304` is a read result marked not modified. New
+  typed errors for `412 PreconditionFailed` and for a `409` on a conditional write (C# `PreconditionFailedException`
+  and `ConditionalWriteConflictException`; `PreconditionFailedError` and `ConditionalWriteConflictError` in JavaScript
+  and Python). A condition on a WebSocket write, `If-None-Match` other than `*`, or a condition with no-overwrite is
+  refused before anything is sent. The Python REST client now returns an object's bytes as stored when its
+  `Content-Encoding` is `gzip` or another encoding httpx would decode. The Warden management clients read and update
+  `dataPlane.s3Protocol` as a typed object, list the environment-overridden settings, expose a refused field's name,
+  and filter audit records by `protocol`, `requestType`, and `statusCode` (the C# audit list no longer refuses
+  `Protocol` and `SessionId`). Each SDK has a "Using S3" README section and an S3 example with its language's AWS
+  SDK (`dotnet run --project src/Sdk.ConsoleApp -- s3`, `node examples/s3.mjs`, `python examples/s3.py`), run by
+  its tests against a node and through Warden, path-style and virtual-hosted; the AWS SDKs are test and example
+  dependencies only. The shared fixtures add object, Warden, and S3 analytics samples (`ObjectReadPart`,
+  `ObjectExistsPart`, the names of refused requests). No package version changed. See `sdk/README.md`.
 
 #### Docker
 
@@ -933,11 +646,157 @@ The release is alpha.
   capacity, backups, Warden permissions, and the dashboards, and each protocol reference has a "Versioning" section.
   The PepperX Postman collection has a Versioning folder (structured versions included), and the Warden collection covers the `ObjectVersion`
   permission and versioning through the data plane.
+- **S3 documentation.** `docs/S3_API.md` documents every behavior above, with what Amazon S3 does where PepperX
+  differs, the headers PepperX refuses, the error codes, the client conformance matrix, and the "Through Warden"
+  rules. The README and Docker Hub pages describe the S3 surface as it now is, and `docs/OPERATIONS.md` lists the new
+  settings and environment variables.
+- Benchmarks: `bench/s3.sh` and `Test.Performance --mode s3` measure the S3 endpoint before and after the S3 work,
+  direct to a node and through Warden: 1 GiB `GetObject` throughput and server memory, `PutObject` with each checksum
+  algorithm and with signed chunks, conditional writes, and multipart uploads. The first round is in
+  `bench/results/s3-497508e1-*.json` and summarized in `bench/README.md`, `docs/S3_API.md` (Performance), and
+  `docs/WARDEN.md` (Performance): a 1 GiB `GetObject` now holds +3 MiB instead of +2,043 MiB and runs 36 percent
+  faster, while the default CRC64NVME checksum costs 23 percent of single-stream upload throughput from clients that
+  send no checksum. A second round after the S31 performance work (`bench/results/s3-60f90c66-*.json`) found
+  no measurable cost left for the default checksum or chunk-signature verification, and uploads faster than before
+  the S3 work.
+- Tests: the S3 client conformance matrix, `tests/S3ConformanceMatrix.sh` (`.bat`). One command starts a Memory node,
+  a Durable node, and a Warden in front of a node from the build, replays the recorded Amazon S3 reference probes
+  against each node as a gate (offline; no AWS access), builds a 3 GiB object and 1,005 buckets, and runs the AWS CLI,
+  the MinIO client, rclone, s3cmd, boto3, and the AWS SDK for JavaScript v3 against each, with one summary (also JSON
+  and a GitHub step summary). Every client script now covers user metadata, conditional `GET` and `PUT`, checksums,
+  `DeleteObject` of a missing key, listing more than 1,000 buckets, and a 3 GiB download where the client can express
+  it; `MinioClientTest` gains the Warden mode (`--other-access-key`). CI runs the gate and then the matrix on the
+  Durable, Memory, and Warden stacks. See `docs/S3_API.md`, Client conformance. Known: mc through Warden needs
+  `us-east-1` in `dataPlane.s3Protocol.regions` (mc always signs some requests for `us-east-1`). The matrix row
+  `newman-warden` (asked for by name, not part of `all`) runs the Postman Warden collection with
+  `tests/newman.sh --warden` against the Warden stack it starts (with every surface enabled), and the CI Warden job
+  runs it after the clients.
+- Postman: the S3 behavior of this release in both collections, each request with test scripts. The node
+  collection's S3 folder (now 142 requests) adds user metadata and content headers, `response-*` overrides,
+  conditional writes, `Content-MD5` and flexible checksums, a two-part upload read back by part, `ListBuckets` paging
+  with a continuation token, the ACL and ownership probes, refused headers, presigned URLs and a signed POST upload
+  (Signature Version 4 in pre-request scripts), virtual-hosted addressing, and CORS. A first request reads the node's
+  S3 settings, so the run is green with `S3.AllowAnonymous` true or false, and the virtual-hosted and CORS requests
+  skip themselves on a node without `S3.BaseDomains` or `S3.CorsOrigins`. The Warden collection gains the
+  `dataPlane.s3Protocol` settings requests and an "S3 through Warden" folder (83 requests) signed with a tenant
+  credential it creates: the same flows, a two-part upload with CRC32 part checksums, `postObjectEnabled`, a `Viewer`
+  credential refused a write, a second tenant that cannot see the bucket and owns its own of the same name, and the
+  S3 audit filters (`protocol`, `requestType`, `statusCode`). `tests/newman.sh` and `.bat` take `--warden URL` to run
+  the Warden collection too. See `postman/README.md`.
 
 ### Changed
 
 #### PepperX server
 
+- **S3: `DeleteObject` of a missing key is `204`.** `DeleteObject` of a key that does not exist (never written,
+  already deleted, or expired) now answers `204 No Content`, as Amazon S3 does, instead of `404 NoSuchKey`, directly
+  and through Warden. A retried or repeated delete therefore succeeds, and `aws s3 rm`, `s3cmd del`, and the SDKs no
+  longer report an error for it. A client that relied on the `404` to learn whether the key existed sees `204`; use
+  `HeadObject` first if you need to know. A missing bucket is still `404 NoSuchBucket`. Nothing is published to
+  keyspace notifications for a key that was not there, and analytics record the request as a success. In a versioned
+  bucket the delete adds a delete marker, as before.
+- **S3: headers asking for guarantees PepperX does not give are refused.** Request headers that ask for something
+  PepperX does not provide are now refused instead of ignored, so a client is never told its data is encrypted,
+  locked, or tiered when it is not. Requests that used to succeed now fail, on purpose: KMS and customer-provided-key
+  (SSE-C) encryption, object lock and legal hold, a website redirect, and `CreateBucket` with object lock enabled get
+  `501 NotImplemented`; a storage class other than `STANDARD` gets `400 InvalidStorageClass`; and an
+  `x-amz-expected-bucket-owner` (or `x-amz-source-expected-bucket-owner`) other than the owner ID gets `403
+  AccessDenied`. The owner ID is `pepperx` on a node and the tenant GUID through Warden, which applies the same
+  refusals before forwarding and audits them. `x-amz-server-side-encryption: AES256` is refused unless the new
+  `S3.AttestEncryptionAtRest` setting (default `false`, `PEPPERX_S3_ATTEST_ENCRYPTION_AT_REST`) says the volume is
+  encrypted; then it is accepted and object writes and reads report `AES256`. See "Headers PepperX refuses" in
+  `docs/S3_API.md`.
+- **S3: checksum mismatches are refused, and uploads get CRC64NVME by default.** A `PutObject` whose
+  `x-amz-checksum-*` header or trailer does not match its body, which used to be stored, is now refused with `400
+  BadDigest`, and a malformed or conflicting checksum request with `400 InvalidRequest`. A `PutObject` and a
+  `CopyObject` now store and return a CRC64NVME checksum by default, which adds a CRC pass over each upload;
+  `S3.DefaultChecksumAlgorithm: None` turns it off.
+- **REST, WebSockets, and MCP: string writes get CRC64NVME by default.** A string write (raw `PUT`, JSON `POST`,
+  `ObjectWrite`, `pepperx_object_write`) now computes and stores a full-object CRC64NVME checksum, as an S3
+  `PutObject` does, so every object has one whatever protocol wrote it and S3 `GetObject` with `x-amz-checksum-mode`
+  returns it. It adds a CRC pass over each write. The same `S3.DefaultChecksumAlgorithm` setting governs it (`None`
+  turns it off on every protocol). Structured values store none, as on S3. RESP and the command interface are
+  unchanged.
+- **S3: ACL writes other than the defaults are refused.** `x-amz-acl` and `x-amz-grant-*` on `PutObject`,
+  `CopyObject`, `CreateMultipartUpload`, and `CreateBucket`, and `PutBucketAcl` and `PutObjectAcl`, are accepted only
+  when they say what every bucket already is (`private`, `bucket-owner-full-control`, or an owner-only policy) and
+  change nothing. Anything else, `public-read` included, is now `400 AccessControlListNotSupported` and stores
+  nothing; it used to be accepted and ignored on the object writes and `501 NotImplemented` on the ACL operations.
+  Drop the ACL from the client, or set it to `private`.
+- S3: three answers now match what real Amazon S3 returned to the same requests (S01.4, checked against a real bucket;
+  `tests/s3-reference/` repeats the check on demand). `DeleteObject` with a well-formed `versionId` the key does not
+  have (another key's version, a missing key, or `null` when nothing is stored as `null`) answers `204` with the
+  version ID echoed instead of `404 NoSuchVersion`, and removes nothing. A malformed `versionId` (neither `null` nor a
+  PepperX version ID) on `GetObject`, `HeadObject`, `DeleteObject`, the object tagging operations, or an object ACL
+  is `400 InvalidArgument` "Invalid version id specified" instead of `404 NoSuchVersion`. The `Location` of
+  `CompleteMultipartUpload` is an absolute URL (`http://host/bucket/key` path-style, `http://bucket.host/key`
+  virtual-hosted, the key percent-encoded) instead of a path; through Warden it names the scheme and host the client
+  addressed.
+- S3: more answers now match what real Amazon S3 returned to the same requests (S01.4, probes `PRE-*`, `CHK-7`,
+  `CHK-8`, `MPC-*`, and `POST-*` in `tests/s3-reference/`), on the node and through Warden. Presigned URLs: a
+  credential scope naming another service or a date other than `X-Amz-Date`'s is `400
+  AuthorizationQueryParametersError` with Amazon S3's message (it was `403 SignatureDoesNotMatch` on the node),
+  `X-Amz-Expires=0` is `403 AccessDenied` "Request has expired" (it was `400`), an `Authorization` header with presign
+  parameters of either version is `400 InvalidArgument` "Only one auth mechanism allowed; ..." (it was
+  `400 InvalidRequest`), and an expired Signature Version 2 URL says "Request has expired". Checksums: an
+  `aws-chunked` body without the trailer `x-amz-trailer` names is `400 MalformedTrailerError` (it was
+  `400 InvalidRequest`) and stores nothing; on `CompleteMultipartUpload` a wrong whole-object checksum names the
+  algorithm in lower case, as Amazon S3 does, an upload created without an algorithm refuses any listed part checksum
+  with `400 InvalidPart` (it ignored them), and a `partNumber` read of a `FULL_OBJECT` object returns no part checksum
+  and no type (only `COMPOSITE` parts report theirs). Browser POST uploads: the policy is evaluated after `${filename}`
+  is replaced (it was before), a form without `Content-Type` stores `binary/octet-stream` (it was
+  `application/octet-stream`), a malformed `x-amz-credential` or one naming another service is `400 InvalidArgument`
+  with Amazon S3's message, Warden accepts an `x-amz-date` on another day than the scope date, an object condition
+  with other than one property and an unknown operator are `400 InvalidPolicyDocument` with Amazon S3's messages,
+  and Warden's `EntityTooLarge` and `EntityTooSmall` carry `ProposedSize` and `MaxSizeAllowed` or `MinSizeAllowed`.
+  No configuration changes.
+- Analytics and telemetry: an S3 `GetObject` or `HeadObject` with `partNumber` is now recorded as `ObjectReadPart` or
+  `ObjectExistsPart` (analytics operation, `pepperx.s3.operations`, and the `s3 <Operation>` span name) instead of
+  `ObjectRead` or `ObjectExists`, so part reads can be told from whole-object reads. A dashboard or alert that
+  filters on `ObjectRead` to count every read should add `ObjectReadPart`. An S3 request refused before its operation
+  runs is recorded under the operation's name (`CreateMultipartUpload`, `UploadPart`, `ObjectWriteTagging`,
+  `PostObject`) instead of S3Server's request type (`ObjectCreateMultipartUpload`, `ObjectUploadPart`,
+  `ObjectWriteTags`, `ObjectPost`), so it lands in the same analytics series as the accepted requests.
+- Dependencies: S3Server 8.1.2 to 8.5.1 on the node, and Watson 8.0.0 to 8.0.4 on the node and 8.0.1 to 8.0.4 on
+  Warden (an HTTP/2 request cancellation could drop the whole connection, and `RequestAborted` was raised twice).
+  8.3.0 and 8.3.1 on nuget.org are unlisted bad packages. The node now relies on S3Server for what it used to work
+  around: disposing a `GetObject` stream however the send ends, removing the HTTP framing of a
+  `Transfer-Encoding: chunked` body, verifying `STREAMING-UNSIGNED-PAYLOAD-TRAILER` uploads and presigned URLs of
+  both signature versions, conditional writes and deletes, virtual-hosted bucket names, `partNumber` reads, the ACL,
+  ownership, lifecycle, and versioning bodies, and a POST upload's `content-length-range` as the file streams.
+  S3Server's own log lines go to the node's log (a 5xx other than `501` and `503`, with its exception, as a warning;
+  the rest at debug). Answers that change, each to Amazon S3's, on the node and through Warden: a bucket subresource
+  named on an object URL is the bucket request (`GET /{bucket}/{key}?versioning` is `GetBucketVersioning`, where it
+  was `501 NotImplemented`); a `POST /{bucket}` without a subresource is a browser form upload for a
+  `multipart/form-data` body and `412 PreconditionFailed` for any other body (both were `400 InvalidRequest`);
+  `PutBucketAcl` or `PutObjectAcl` with neither an ACL header nor a body is `400 MissingSecurityHeader`, and with both
+  `x-amz-acl` and an `x-amz-grant-*` header `400 InvalidRequest`; `PutBucketLifecycleConfiguration` refuses a rule
+  with both or neither of `Filter` and `Prefix` with `400 MalformedXML`, a repeated rule `ID` with
+  `400 InvalidArgument`, and its response carries `x-amz-transition-default-minimum-object-size`; an expired
+  presigned URL's `AccessDenied` carries `Expires` and `ServerTime`; a POST upload's `EntityTooLarge` carries
+  `ProposedSize` and `MaxSizeAllowed` and its `EntityTooSmall` `ProposedSize` and `MinSizeAllowed`;
+  `PutBucketVersioning` without `Status` is `IllegalVersioningConfigurationException` even when it also asks for MFA
+  delete (was `501`), and a `Status` with surrounding whitespace is `MalformedXML`. In `ListParts` the checksum
+  elements of a `Part` come before `ETag` (element order is not significant in S3 XML). Plain
+  `Transfer-Encoding: chunked` uploads, which Amazon S3 refuses with `501`, are still accepted. Where S3Server words
+  an error differently from Amazon S3, the node keeps Amazon S3's words. No configuration changes.
+- S3 performance: the CRC64NVME and CRC32C checksums now use System.IO.Hashing 11's CRC parameter sets, which
+  fold the data with carry-less multiplication (PMULL on ARM64, PCLMULQDQ on x64). On the S27 benchmark host
+  CRC64NVME runs at about 30 GB/s instead of 2 GB/s, and CRC32C about three times faster than before. Every value is
+  the same as before (checked against the old implementation and the AWS SDK).
+- S3 and REST performance: a Durable node computes an upload's MD5 on a second thread while it computes the SHA-256,
+  writes the bytes, and reads the next ones, instead of one after the other on the same thread. MD5 was the slowest
+  step of every upload (and of every multipart part and completion). The stored digests are unchanged.
+- S3 performance: the `aws-chunked` decoder (signed and unsigned streaming uploads, on the node and in Warden) reads
+  each chunk header from a small read-ahead buffer instead of one byte per read of the request body, reads chunk data
+  straight into the caller's buffer, and builds each chunk's string to sign without intermediate strings. It may now
+  read up to 512 bytes of a body beyond the point where it refuses it.
+- S3 performance: a conditional write (`If-Match`, `If-None-Match: *`) on a Durable node makes fewer PostgreSQL
+  round trips. The condition reads the current row without its labels, tags, metadata, and parts (four round trips
+  fewer when the key exists), the write reuses the container the condition read, and the key lock, the check under
+  the lock, and the container's versioning state go to the database in one batch (one round trip fewer for every
+  overwrite, conditional or not). The guarantees are unchanged: the condition is still checked under the key lock in
+  the commit's transaction.
 - **The RESP listener is RedisRespServer 0.6.1 again.** PepperX's own connection listener, connection type and request
   reader (about 660 lines) are gone; the RESP port uses the package's listener, its batch-end event for one flush per
   pipelined batch, and its request view, keeping each argument with `TakeArgument` (a bulk of 16 KiB or more is kept
@@ -977,6 +836,33 @@ The release is alpha.
 
 #### PepperX.Warden
 
+- Warden: `SwitchboardApplicationProxy` 7.3.1 (from 7.2.2), for its streaming request body filter. Warden's chunk
+  signature filter reserves its buffer when an upload starts, so an upload over `DataPlane.HookBufferBudgetBytes` is
+  refused with `503 SlowDown` before any byte is forwarded. Through Warden, a signed streaming upload whose chunk or
+  trailer signatures do not verify is now refused with `403 SignatureDoesNotMatch`; before, only the seed signature
+  was checked and it was stored.
+- Warden: an S3 CORS preflight is now decided by the same rules as a node's `S3.CorsOrigins`. An allowed preflight is
+  answered `200`, as Amazon S3 answers, instead of `204`. A preflight that names a header S3 does not take (anything
+  other than `Authorization`, `Range`, `Cache-Control`, `Expires`, `Accept`, `Accept-Language`, `X-Requested-With`,
+  and `Content-*`, `x-amz-*`, `If-*`, or `amz-sdk-*` names), a header name that is not an HTTP token, or a method
+  other than `GET`, `PUT`, `POST`, `DELETE`, or `HEAD` is now `403 AccessForbidden` with Amazon S3's message.
+  Before, Warden echoed any requested headers and allowed `OPTIONS`. The REST, MCP, and management preflights are
+  unchanged (`204`).
+- Warden: changes to `dataPlane.s3Protocol` made through `PUT /v1.0/settings` (base domains, regions, buffer limits,
+  POST uploads) now take effect at once. Before, the answer listed them in `appliedLive` but the S3 data plane kept
+  the old values until a restart.
+- Warden: a `ListBuckets` continuation token that Warden did not issue to the caller's tenant is now audited as a
+  refused request, as other cross-tenant attempts are. The answer is unchanged (`400 InvalidArgument`).
+- Warden: an S3 request to `{bucket}.{s3BaseDomain}` of a tenant is now served as a virtual-hosted request instead of
+  being refused with `400 InvalidRequest`. Such a host, like the base domain itself, pins the request to that tenant:
+  another tenant's credential there is a tenant conflict (`400 InvalidRequest`, audited as `TenantConflict`).
+- Warden documentation: `docs/WARDEN.md` (Accounting) and `docs/WARDEN_REST_API.md` (Audit) now state that successful
+  object reads and writes are not audited on any protocol, by design, so audit volume does not grow with traffic: an
+  S3 `PutObject`, `CopyObject`, `DeleteObject` or `DeleteObjects`, `CompleteMultipartUpload`, or POST upload that
+  succeeds writes no audit record, exactly like a successful REST, WebSocket, RESP, or MCP write. Such requests are in
+  request history and the metrics. Denials (`AuthorizationDenied`), container lifecycle, and permanent version deletes
+  (`ObjectVersionDeleted`) are audited. No behavior changed.
+
 These changed during development, before any release; they matter to anyone who ran a development build.
 
 - **Default credentials and tenant ID.** The bootstrap administrator is `admin@pepperx` with password `password`
@@ -990,8 +876,8 @@ These changed during development, before any release; they matter to anyone who 
   `NOPERM` text, and the OpenAPI extension.
 - **Unknown routes and unsupported operations.** On the REST data port, an authenticated request whose method and
   path match no PepperX route is `404 NotFound` (was `403 AuthorizationDenied`), audited and never forwarded. On the
-  S3 port, an operation PepperX does not implement (ACLs, bucket policies, lifecycle rules outside the supported
-  subset, an unknown method) is `501 NotImplemented` (was `403`). 404 refusals that hide another tenant's
+  S3 port, an operation PepperX does not implement (bucket policies, lifecycle rules outside the supported subset,
+  an unknown method) is `501 NotImplemented` (was `403`). 404 refusals that hide another tenant's
   container, bucket, or backup are audited as `AuthorizationDenied` with result `NotFound`.
 - **Analytics for a tenant with no containers** answers the node's empty result (`200`) to a caller with
   tenant-level `Analytics` read, through a container filter that matches nothing (never an unscoped query). `403`
@@ -1038,6 +924,9 @@ These changed during development, before any release; they matter to anyone who 
   ID fields in the record viewer, the request inspector's user and tenant, Proxy node, replica, and lease IDs, the
   Server page's principal and tenant, a failure's request ID, and the topbar principal. Copy buttons with a text
   label beside them lost the label.
+- Node dashboard: the development analytics mock data (used by the dashboard's tests and its dev-only mock mode) now
+  includes the S3 operations `ObjectReadPart` and `ObjectExistsPart` and the operation names refused requests are
+  recorded under (`CreateMultipartUpload`, `ObjectWriteTagging`). The production dashboard is unchanged.
 
 #### Docker
 
@@ -1077,8 +966,92 @@ These changed during development, before any release; they matter to anyone who 
   checks, so unsigned requests and wrong secrets still got `200`. With `false`, an unsigned request now gets
   `403 AccessDenied`, an access key other than `S3.StaticAccessKey` `403 AccessDenied`, and a signature made with
   another secret `403 SignatureDoesNotMatch`; a node refuses to start with `false` and an empty static key or
-  secret. Signature Version 4 presigned URLs cannot be verified and get `403` with `false`. The default stays
-  `true`, which verifies nothing, as before. See `docs/S3_API.md`, "S3.AllowAnonymous".
+  secret. Presigned URLs, POST uploads, and chunk signatures are verified too (Added). The default stays `true`,
+  which verifies nothing, as before. See `docs/S3_API.md`, "S3.AllowAnonymous".
+- REST: a `GET` or `HEAD` of an object sent a user metadata value or content header that is not US-ASCII with `?` in
+  place of each such character. It is now sent RFC 2047 encoded (`=?UTF-8?B?...?=`), as the S3 API and Amazon S3 send
+  it; printable ASCII values are unchanged. A raw `PUT` now accepts an RFC 2047 encoded `x-pepperx-user-<name>` value
+  (as the AWS SDKs encode one) and stores it decoded, so the metadata route, WebSockets, MCP, and S3 return the text;
+  a value that is not wholly well-formed encoded words is stored as sent. The C#, JavaScript, and Python SDKs decode
+  such values on REST reads, so their read results carry non-ASCII user metadata exactly. See `docs/REST_API.md`.
+- S3: `ListBuckets` returned at most 1,000 buckets and ignored `max-buckets`, `continuation-token`, and `prefix`. It
+  now returns every bucket in name order. `max-buckets` (1 to 10,000) pages the list with an opaque `ContinuationToken`,
+  `prefix` filters and is echoed, and `bucket-region` filters by region, as in Amazon S3, so AWS SDK and AWS CLI
+  paginators reach every bucket. With any of these parameters every bucket carries `BucketRegion` (`S3.Region`; through
+  Warden, the first `DataPlane.S3Protocol.Regions` entry); without them it is left out, as Amazon S3 does. A request
+  without `max-buckets` returns the whole list in one response. A bad `max-buckets`, or a token that was not issued
+  (through Warden, one issued to another tenant), is `400 InvalidArgument`. A `bucket-region` other than the node's
+  region (through Warden, other than a configured region) is `400 InvalidArgument`: "Requests with bucket-region
+  specified must be made to the corresponding regional endpoint" for an AWS-style region name, and "Argument value
+  <value> is not a valid AWS Region" for anything else. Behavior was checked against real Amazon S3. Through Warden a
+  page holds only buckets the caller may read. On PostgreSQL, containers listed by name now sort in byte order (as in
+  Memory mode) whatever the database collation. See `docs/S3_API.md`.
+- Durable mode on a case-insensitive filesystem (macOS and Windows by default): two objects written in the same
+  millisecond could share one extent file, so one object's bytes were replaced by the other's, or deleted when the
+  other write was abandoned (for example a conditional write that lost its race). A later read answered `500` (missing
+  extent file) or returned the wrong body. The cause: an extent ID names its file, and when several IDs were made in
+  the same millisecond, each new one was the last one's base-62 successor. A run of about 30 such IDs reached one that
+  differed from an earlier one only in letter case (`...F` and then `...f`). Successor IDs now step each character
+  within its case class, so one node's extent IDs are unique ignoring case. Linux filesystems, which are
+  case-sensitive, were not affected. Files that already collided cannot be recovered.
+- Memory mode: an S3 or REST read (`GetObject`, `HeadObject`, `GET /object`) of a key being overwritten at the same
+  moment could answer `404`, because a replace removes the old value before adding the new one and the read looked
+  without the key's lock. A read that finds no value now looks again under the key's lock, so an overwritten key
+  never reads as missing. This also kept an `If-Match` compare-and-swap from seeing the key as missing.
+- S3: `GetObject` reported the time of the request as `Last-Modified` instead of the time the object was written
+  (`HeadObject` and `ListObjects` were right). It now reports the write time, of the version read.
+- A tag or metadata update (S3 `PutObjectTagging` and `DeleteObjectTagging`, REST metadata updates) moved the object's
+  `Last-Modified` and `CreatedUtc` to the time of the update. The bytes are not written again, so both now keep the
+  time of the last write, as a tag change does in Amazon S3.
+- S3: uploads in every mode current AWS SDKs and the AWS CLI use at their default settings are accepted and stored
+  byte for byte, with `S3.AllowAnonymous` true and false and through Warden (`docs/S3_API.md`, Upload modes). With
+  `S3.AllowAnonymous` false, a `STREAMING-UNSIGNED-PAYLOAD-TRAILER` upload (what `aws s3 cp` sends by default, and
+  every SDK with payload signing off) failed with `403 SignatureDoesNotMatch`; the node now checks its signature
+  itself. A streamed body whose decoded length is not its `x-amz-decoded-content-length` is refused with
+  `400 IncompleteBody` and nothing is stored; the trailer after the last chunk is read and checked for form; Signature
+  Version 4A streaming is refused with `501 NotImplemented` and an unknown `STREAMING-` mode with
+  `400 InvalidArgument`.
+- S3: a body sent with HTTP `Transfer-Encoding: chunked` and no `Content-Length` (how the AWS SDK for JavaScript v3
+  sends a stream `Body`, as `aws-chunked` with a CRC32 trailer inside) was not decoded: the node never answered, and
+  the object was stored with the chunk framing as its bytes. The HTTP chunking is now removed before any `aws-chunked`
+  decoding, so exactly the payload is stored, and an HTTP chunked body that ends before its last chunk is
+  `400 IncompleteBody`. An error on such a request (for example `404 NoSuchBucket`) now reaches the client; the
+  connection used to close without a response.
+- Durable mode: a noncurrent structured version promoted to current (by deleting the current version) now releases
+  the snapshot file it shared with the version it was copied from as soon as its own snapshot is written. The shared
+  file was kept until the promoted version was itself removed; it is now reclaimed at once when nothing else (another
+  noncurrent version, a restored value, or a backup) still references it.
+- S3: `GetObject` buffered the whole object in memory before sending it, so the node's memory grew with every large
+  download and an object over about 2 GiB could not be read without `Range` (`500 InternalError`). The body is now
+  streamed from storage, whole, as a range, and by `versionId`, in Durable and Memory mode, directly and through
+  Warden: a 6 GiB object is read with one `GetObject`, adding a few MiB to the node's working set. The object's read
+  lease is held while the body is sent and released when the send ends, also when the client disconnects. An object
+  written before PepperX recorded MD5 now reports its SHA-256 as its `GetObject` ETag, as `HeadObject` and
+  `ListObjects` already did, instead of hashing the whole object while answering; its MD5 is recorded in the
+  background and reported from then on.
+- S3: `mc cp --checksum` (the MinIO client) was refused with `400 InvalidArgument`, on a node and through Warden,
+  because minio-go ends its `aws-chunked` trailer lines with a bare LF and the decoder required CRLF. Trailer lines
+  may now end with either; chunk headers and the line end after each chunk's data still must be CRLF.
+  `tests/MinioClientTest.sh` and `.bat` now expect the upload to succeed and its CRC32 to be stored.
+- S3: on a node with `S3.AllowAnonymous` false, a `PutObject` over about 2 GiB whose payload hash is signed
+  (`x-amz-content-sha256` a hex digest, as boto3 sends a `put_object` over plain HTTP) answered `500 InternalError` and
+  logged nothing: S3Server read such a body into one array to verify its hash, and no array holds that much. With
+  S3Server 8.5.1 the hash is verified as the body streams, so such an upload is stored at any size the node allows; a
+  body that does not match its hash is `400 XAmzContentSHA256Mismatch` and stores nothing (the node reads the body to
+  its end, and checks it, before it commits). Only a header-signed request that sends no `x-amz-content-sha256` at
+  all, which S3Server still reads whole, is refused over 2,147,483,591 bytes, before reading, with
+  `400 EntityTooLarge` (`ProposedSize`, `MaxSizeAllowed`). Any exception S3Server answers with `500` is logged with
+  its request ID.
+- S3: `PutBucketVersioning` with a `Status` other than `Enabled` or `Suspended` (`Unversioned` included) now answers
+  `400 MalformedXML`, and one without a `Status` `400 IllegalVersioningConfigurationException` "The Versioning element
+  must be specified", as Amazon S3 answers them (confirmed live, probes VER-1 and VER-2); both were
+  `IllegalVersioningConfigurationException` with PepperX's own message. The ACL, ownership, and lifecycle answers
+  adopted with S3Server 8.3.3 (`MissingSecurityHeader`, canned ACL with grant headers `InvalidRequest`, the `xsi:type`
+  grantee, lifecycle `Filter`/`Prefix` and repeated-ID checks, `x-amz-transition-default-minimum-object-size`) were
+  confirmed against Amazon S3 and recorded in `tests/s3-reference/aws-observed.json` (15 new probes).
+- S3: `GetBucketLocation` of a bucket that does not exist answered `200` with the node's region. It is now
+  `404 NoSuchBucket`, as on Amazon S3, on a node and through Warden (where a bucket of another tenant is also
+  `NoSuchBucket`).
 
 #### PepperX.Warden
 
@@ -1140,6 +1113,15 @@ These changed during development, before any release; they matter to anyone who 
   signed `content-length:0`. Every such download (and the failures it counted toward the authentication rate limit,
   which then answered `SlowDown` to the next requests) failed. Warden now checks the signature of a body-less request
   that arrived without `Content-Length` or `Transfer-Encoding` as if it carried `Content-Length: 0`.
+- Warden: a settings update refused for a field inside a nested section named only the top section and the property
+  (`DataPlane.BaseDomains`); it now names the full path (`DataPlane.S3Protocol.BaseDomains`).
+- Warden: `GET .../audit` ignored a `protocol` query parameter (the `AuditQuery` body already took it); it now filters.
+- Warden: an upload whose payload hash is signed (`x-amz-content-sha256` a hex digest) and whose body is larger
+  than Warden holds in memory for the decision (1 MiB) was forwarded without its hash being checked, and the node
+  behind Warden, which verifies no signatures, stored it even when the body did not match. Warden now hashes such a
+  body as it forwards it, holding back the last block until the hash is known: a mismatch is
+  `400 XAmzContentSHA256Mismatch` and stores nothing, as on a node and on Amazon S3. The buffer counts against
+  `DataPlane.HookBufferBudgetBytes` (`503 SlowDown` when it is full).
 
 #### Dashboards and Docker
 

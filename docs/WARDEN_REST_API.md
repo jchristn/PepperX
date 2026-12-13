@@ -1298,7 +1298,8 @@ System administrators only.
 | `POST /v1.0/restart` | `202`, then the process drains and exits with code 3 |
 
 `GET` returns the same document as `warden.json`, with `auth.tokenEncryptionKey`, `auth.secretEncryptionKey`,
-`auth.previousTokenEncryptionKeys`, `auth.adminApiKeys`, `database.password`, and `bootstrap.administratorPassword` replaced by `"[redacted]"`, and
+`auth.previousTokenEncryptionKeys`, `auth.adminApiKeys`, `database.password`, `bootstrap.administratorPassword`, and
+every listener's `pfxCertificatePassword` (management and data plane) replaced by `"[redacted]"`, and
 `overriddenFields` listing the fields set from environment variables.
 
 `PUT` takes a partial document in the same shape: only the properties you send change. A `"[redacted]"` value keeps

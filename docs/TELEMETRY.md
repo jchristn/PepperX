@@ -224,7 +224,8 @@ label.
 - Conditional requests are those carrying `If-Match`, `If-None-Match`, `If-Modified-Since`, `If-Unmodified-Since`, or
   an `x-amz-copy-source-if-*` header. `pepperx_outcome`: `passed`, `not_modified`, `precondition_failed`, `conflict`
   (a conditional write that lost a race), or `error` (the request failed for another reason, such as `404`).
-- `pepperx_s3_algorithm`: `crc32`, `crc32c`, `crc64nvme`, `sha1`, `sha256`, and `md5` for `Content-MD5`. The checksum
+- `pepperx_s3_algorithm`: `crc32`, `crc32c`, `crc64nvme`, `sha1`, `sha256`, `md5` for `Content-MD5`, and `none` for
+  an `invalid` checksum request that named no algorithm the node recognizes. The checksum
   `pepperx_outcome` is `verified` (the value sent matched), `computed` (none was sent, so the node computed one: the
   default CRC64NVME, or the algorithm a `CopyObject` or a multipart upload names), `mismatch` (`400 BadDigest`), or
   `invalid` (a malformed, missing, or conflicting value: `400 InvalidRequest`, `400 InvalidDigest`, or
@@ -236,9 +237,10 @@ label.
   `warden_s3_chunk_signatures_total` (`operation`, `outcome`: `verified` or `failed`), with
   `dataPlane.s3Protocol.verifyChunkSignatures` true.
 - `pepperx_s3_header_family`: `sse_c`, `sse_kms`, `encryption` (`x-amz-server-side-encryption`: `AES256` on a node
-  that does not attest to encryption at rest, or an unknown method), `storage_class`, `object_lock`,
-  `website_redirect`, `expected_bucket_owner`, `acl` (`x-amz-acl`, `x-amz-grant-*`), `object_ownership`
-  (`x-amz-object-ownership` on `CreateBucket`). See "Headers PepperX refuses" in [S3_API.md](S3_API.md).
+  that does not attest to encryption at rest, `aws:kms`, or an unknown method), `storage_class`, `object_lock`,
+  `website_redirect`, `expected_bucket_owner` (an owner that does not match), `acl` (`x-amz-acl`, `x-amz-grant-*`),
+  `object_ownership` (`x-amz-object-ownership` on `CreateBucket`), and `other` for a header outside these. See
+  "Headers PepperX refuses" in [S3_API.md](S3_API.md).
 - `pepperx_s3_bytes_sent` for `ObjectRead`, `ObjectReadRange`, and `ObjectReadPart` is the object bytes streamed by
   `GetObject`.
 
@@ -295,8 +297,13 @@ behind (`Expiry.SweepIntervalSeconds`, `Expiry.SweepBatchSize`).
 `pepperx_versioning` is the container's versioning state when the event happened: `enabled`, `suspended`, or
 `unversioned`. The counters carry no container name; the per-container numbers (noncurrent versions, their bytes,
 and delete markers) are analytics gauges (`ContainerNoncurrentVersions`, `ContainerNoncurrentBytes`,
-`ContainerDeleteMarkers`, see [ANALYTICS.md](ANALYTICS.md#gauges)) and fields of `GET /v1.0/admin/stats`. They
-count events from every protocol, since versioning lives in the storage engine. The versioning configuration
+`ContainerDeleteMarkers`, see [ANALYTICS.md](ANALYTICS.md#gauges)) and fields of `GET /v1.0/admin/stats`.
+
+The counters are recorded by the object write and delete services and by the retention sweep, so they see
+object writes and deletes from REST, S3, WebSockets, and MCP. They do not see versions and delete markers made
+inside the data-type engine: RESP writes and deletes (`SET`, `DEL`, `RENAME`, `MOVE`, `FLUSHDB`, and the rest)
+and expiry. Those still show up in the gauges and in `GET /v1.0/admin/stats`, which count what the containers
+hold rather than events. The versioning configuration
 operations themselves (`GetBucketVersioning`, `ListObjectVersions`, the lifecycle operations, and their REST,
 WebSocket, and MCP equivalents) are in the protocol metrics above under their operation names.
 
@@ -567,9 +574,12 @@ Analytics and this telemetry pipeline do different jobs.
   per-container or per-key labels, and no Grafana dashboard reads analytics data.
 
 **Counts agree.** Analytics counts the requests that `pepperx_http_server_requests`,
-`pepperx_s3_operations`, `pepperx_resp_commands`, `pepperx_ws_operations`, and
+`pepperx_s3_requests`, `pepperx_resp_commands`, `pepperx_ws_operations`, and
 `pepperx_mcp_tool_calls` count, with the same success and error split, except for requests to paths
-in `Analytics.ExcludePaths` (by default the analytics routes themselves) and `OPTIONS` requests.
+in `Analytics.ExcludePaths` (by default the analytics routes themselves) and `OPTIONS` requests. For S3 the match
+is `pepperx_s3_requests`, not `pepperx_s3_operations`: both analytics and `pepperx_s3_requests` include requests
+refused before an operation ran, which `pepperx_s3_operations` never sees. Analytics counts a `304` as a success,
+where `pepperx_s3_requests` gives it the class `not_modified`.
 
 **Durations differ by definition.** The duration histograms here measure processing time; analytics
 measures from the start of the request to the first byte and to the end:

@@ -100,6 +100,13 @@ Each overrides the matching setting at startup.
 | `PEPPERX_MEMORY_MAX_BYTES`, `PEPPERX_MEMORY_EVICTION_POLICY` | `Storage.Memory.*` ([MEMORY_MODE.md](MEMORY_MODE.md)) |
 | `PEPPERX_MAX_JSON_DOCUMENT_BYTES`, `PEPPERX_MAX_USER_METADATA_BYTES`, `PEPPERX_VECTOR_EXACT_SCAN_THRESHOLD`, `PEPPERX_PENDING_EXTENT_TIMEOUT_SECONDS`, `PEPPERX_VERSION_RETENTION_SWEEP_INTERVAL_SECONDS` | `Storage.*` limits |
 
+List variables take commas (spaces and semicolons also separate). Switches read `1`, `true`, `yes`, or
+`on` as on and anything else as off; `PEPPERX_ANALYTICS_ENABLED` is stricter and accepts only `true`,
+`false`, `1`, or `0`. A port or count that is not a whole number is ignored and the setting keeps its
+value, except that `PEPPERX_MEMORY_MAX_BYTES`, `PEPPERX_MAX_JSON_DOCUMENT_BYTES`,
+`PEPPERX_VECTOR_EXACT_SCAN_THRESHOLD`, `PEPPERX_MODE`, `PEPPERX_MEMORY_EVICTION_POLICY`, and
+`PEPPERX_S3_DEFAULT_CHECKSUM_ALGORITHM` stop the node with a message when they cannot be read.
+
 Invalid settings stop the node at startup with a line naming the field and the fix.
 
 ### Limits worth knowing
@@ -177,8 +184,9 @@ and their clients reconnect to another node. Set `MAX_WAIT` to the TCP endpoints
 (300 seconds) to wait for them instead. `PROJECT` names the compose project (default `pepperx`), and
 `SB_TOKEN` names the admin token (default `sbadmin`). The script requires `jq`.
 
-Use a rolling restart after editing `config/node.json`, after saving settings that need a restart, and
-to move to a new image of the same minor version ([Upgrading](#upgrading)).
+Use a rolling restart after editing `config/node.json` and after saving settings that need a restart.
+It does not move a node to a new image: `docker restart` keeps the container's image
+([Upgrading](#upgrading)).
 
 ### Draining one node
 
@@ -292,15 +300,47 @@ older node does not know the newer data, and would serve it incorrectly.
 1. Copy both volumes ([Backups](#backups)). There is no supported downgrade: once a migration has run,
    the way back is to restore this copy.
 2. Stop the nodes and keep the volumes: `docker compose stop node`.
-3. Set `PEPPERX_VERSION` in `.env`, then `docker compose pull` and `docker compose up -d --wait`.
-4. The first node to start applies the migrations in one transaction; the others find them applied.
-   Check:
+3. Set `PEPPERX_VERSION` in `.env` and run `docker compose pull`.
+4. Start one node, so it applies the migrations alone, then the rest. Each pending migration runs in
+   its own transaction, and the nodes take no lock between them, so two nodes starting at the same
+   moment can collide on the same migration.
 
    ```bash
+   docker compose up -d --wait --scale node=1
+   docker compose up -d --wait
    docker compose logs node | grep 'applied migration'
    docker exec pepperx-postgres psql -U pepperx -d pepperx \
      -c 'SELECT version, description FROM schema_migrations ORDER BY version'
    ```
+
+### Upgrading to 0.3.0
+
+0.3.0 brings two schema migrations: 8 ("Object versioning") and 9 ("Object attributes", the S3 user
+metadata, content headers, checksum, and multipart part layout of each object). Both run when the first
+0.3.0 node starts, and both only add columns and tables. Every existing container comes up
+unversioned, and every existing object reads as version `null` with empty attributes. Coming from
+0.2.0, migration 8 fills `version_seq` for every existing row, so the first start on a large database
+takes longer than usual.
+
+The `v0.3.0` images were first published on 2026-12-11 with migration 8 only, and republished on
+2026-12-13 with migration 9 as well. The tag did not change, so `docker compose pull` fetches the new
+images with `PEPPERX_VERSION` still at `v0.3.0`, and a node that has not been recreated since keeps
+running the old one. Check that `schema_migrations` lists version 9.
+
+Upgrade every Durable node together, as above. A node still on an image from before this release,
+the 2026-12-11 `v0.3.0` images included, starts against the upgraded database without complaint but
+knows nothing of the new fields. If it updates an object's tags or metadata, it writes the object back
+without its user metadata, content headers, checksum, and part layout, and they are gone. Recreate
+every node on the new image before any client relies on those fields. From 0.2.0 or 0.1.x the
+procedure is the same, and the first node runs every migration the database lacks: 8 and 9 from
+0.2.0, and 7, 8, and 9 from 0.1.x.
+
+There is no downgrade. An earlier `v0.3.0` image still starts against the migrated database, but it
+drops the new fields as described, and an image older than 0.3.0 does not know versions or delete
+markers at all. Restore the volume copy instead.
+
+A Memory-mode node has no database and needs no migration. It starts empty on the new image, as it
+does on every restart.
 
 New settings always have defaults, so the settings file needs no change unless you want a different
 value. `update.sh` (`update.bat` on Windows) runs `down`, `pull`, and `up` in one step.

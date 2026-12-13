@@ -85,7 +85,7 @@ scripting, modules beyond the types PepperX implements, replication, Redis Clust
 
 ## Selecting Memory mode
 
-The mode is the pair `Storage.Driver` and `Database.Type` (decision D1 in `V020_PLAN.md`):
+The mode is the pair `Storage.Driver` and `Database.Type` (decision D1 in [`archive/V020_PLAN.md`](../archive/V020_PLAN.md)):
 
 | `Storage.Driver` | `Database.Type` | Mode |
 |---|---|---|
@@ -216,6 +216,7 @@ entry       = 96 + 2 * key length (UTF-16 characters)
             + per label: 2 * label length + 24
             + per tag:   2 * (tag key length + tag value length) + 48
             + metadata object bytes
+            + object attributes, when the object has any (see below)
 
 string      = payload length + 24 per 64 KiB (whatever the layout in memory)
 hash        = per field: field length + value length + 64,
@@ -236,16 +237,39 @@ vector set  = per element: element length + quantized vector bytes + attribute b
 Lengths of members, fields, and values are in bytes. `MEMORY USAGE <key>` and `JSON.DEBUG MEMORY`
 report this estimate for one key, and `GET /v1.0/admin/memory/top-keys` lists the largest keys by it.
 
+A string written over S3 (or over REST, WebSockets, or MCP with the same fields) can carry user
+metadata, content headers, a checksum, and a multipart part layout. Those count too, with lengths in
+UTF-16 characters as for keys and labels:
+
+```
+attributes  = 64
+            + per content header and the checksum value: 2 * length + 24
+              (Content-Disposition, Content-Encoding, Content-Language, Cache-Control, Expires)
+            + per user metadata entry: 2 * (name length + value length) + 48
+            + part layout: 24 + 8 per part
+            + part checksums: 24 + per part (2 * checksum length + 24)
+```
+
+An object with none of them costs nothing extra. Most object writes do carry one: a string written
+over S3, REST, WebSockets, or MCP gets a CRC64NVME checksum by default (`S3.DefaultChecksumAlgorithm`),
+so it counts 112 bytes more than the same bytes written with `SET` over RESP (the 64-byte base plus a
+12-character checksum value). A RESP command that rewrites a string written over S3 or REST
+(`SET`, `APPEND`, `SETRANGE`, `INCR`) leaves an entry without these fields, and its count drops back
+to the plain formula.
+
 Used bytes also include staged bytes: payloads no live entry owns yet, such as a string write in
 progress, multipart parts, and the payload of a deleted key that a reader still holds. Admission
 reserves bytes atomically against the limit, so concurrent writers cannot push used bytes past it
 together.
 
+Query Engine indexes (`FT.CREATE`) count too. Their bytes are added to used bytes as documents are
+indexed and released when the index is dropped, so a large index leaves less room for data. They are
+not part of any key's `MEMORY USAGE`; `FT.INFO` reports each index's size.
+
 What is not counted:
 
 - request history (the ring buffer of `RequestHistory.MemoryMaxEntries` entries), so capturing
   requests can never evict user data;
-- Query Engine indexes (`FT.CREATE`); `FT.INFO` reports their size separately;
 - connection buffers, pub/sub output buffers, and the .NET runtime itself.
 
 RESP `INFO memory` reports both views:
@@ -456,7 +480,7 @@ and the `Backups` section of `GET /v1.0/admin/stats` reports `"Applicable": fals
 
 **Container cache.** Values already live in memory, so no per-container read cache is built. Cache
 settings are accepted and stored but ignored, and `GET /v1.0/containers/{container}/cache` reports
-`"Applicable": false`. See [`CACHING.md`](../archive/CACHING_PLAN.md).
+`"Applicable": false`. See [`CACHING.md`](CACHING.md).
 
 **Snapshots.** The structured-value snapshot writer does not run; the `Snapshots` section of
 `GET /v1.0/admin/stats` reports `"Applicable": false`.

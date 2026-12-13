@@ -185,7 +185,8 @@ methods answer `-32601` (method not found), as any method outside the declared c
 
 ### Over TCP
 
-The TCP transport takes two framings, and answers each message in the framing it arrived in:
+The TCP transport takes two framings. The first message on a connection picks one, every reply uses it, and a
+message in the other framing later on the same connection closes the connection:
 
 - A `Content-Length: N\r\n\r\n` header before each message, as in LSP. Replies carry `Content-Length` and
   `Content-Type: application/json; charset=utf-8`.
@@ -266,8 +267,10 @@ Strings only: a structured value with any of them is a tool error, and nothing i
 stored lowercase, the `pepperx-` prefix is reserved, and user metadata is at most
 `Storage.MaxUserMetadataBytes` (default 2048) bytes of names and values. Each version keeps its own,
 and `pepperx_object_update_metadata` keeps them. A string write stores a full-object CRC64NVME of its
-bytes, as an S3 `PutObject` does (`S3.DefaultChecksumAlgorithm`; `None` turns it off); the part layout is
-set only by S3 multipart uploads. Both are read from `pepperx_object_read_metadata`.
+bytes, as an S3 `PutObject` does (`S3.DefaultChecksumAlgorithm`; `None` turns it off); the part layout
+(`PartCount`) is set only by a multipart upload, over S3 or REST. Both are read from
+`pepperx_object_read_metadata`. Over the limit is a `TooLarge` tool error; a reserved, malformed, or repeated
+name, or a value with a control character, is a tool error with the message only.
 
 ### Data types
 
@@ -355,7 +358,9 @@ vector sets are read and written as their JSON envelope. The format and its rule
 `offset` and `count` page through the members. When the envelope is larger than `Mcp.MaxInlineBytes`
 the call fails with a message giving the envelope size and member count, so the agent can read it a
 page at a time. A string read returns `Key`, `ExtentId`, `SizeBytes`, `Sha256`, `ContentType`,
-`ValueType` (`String`), `Version`, and `DataBase64`. See
+`ValueType` (`String`), `Version`, `VersionId`, `UserMetadata`, the five content header fields
+(`ContentDisposition`, `ContentEncoding`, `ContentLanguage`, `CacheControl`, `ExpiresHeader`; `null`
+when unset), and `DataBase64`. See
 [`DATA_TYPES.md`](DATA_TYPES.md#reading-a-structured-value).
 
 ### Writing
@@ -484,11 +489,12 @@ The model is described in [`VERSIONING.md`](VERSIONING.md).
 `pepperx_object_versions` returns `Prefix`, `Delimiter`, `KeyMarker`, `VersionIdMarker`,
 `NextKeyMarker`, `NextVersionIdMarker`, `MaxResults`, `IsTruncated`, `CommonPrefixes`, and `Versions`,
 newest first within a key; each version has `Key`, `VersionId`, `IsLatest`, `IsDeleteMarker`,
-`SizeBytes`, `Etag`, `ContentType`, `ValueType`, `CreatedUtc`, and `NoncurrentSinceUtc`. For the next
+`SizeBytes`, `Etag`, `Sha256`, `ContentType`, `ValueType`, `VersionSequence`, `CreatedUtc`, and
+`NoncurrentSinceUtc`. For the next
 page pass `NextKeyMarker` and `NextVersionIdMarker` as `keyMarker` and `versionIdMarker`.
 
 Structured values keep every version as strings do ([how](VERSIONING.md#structured-values-keep-every-version)).
-`pepperx_object_read` with the `versionId` of a structured version returns `valueType` and its envelope in
+`pepperx_object_read` with the `versionId` of a structured version returns `ValueType` and its envelope in
 `Value`, exactly as a read of the current value does, and `pepperx_object_restore_version` makes it current again.
 
 `versionId` is a version ID from a listing or a write result, or `"null"` for the null version. An
@@ -601,8 +607,9 @@ giving its size and member count and asking you to page it with `offset` and `co
 tens of megabytes would fill an agent's context window long before it strained the server.
 
 `Mcp.MaxInlineBytes` does not apply to writes: `pepperx_object_write` accepts a payload larger than it
-(and the object then cannot be read back over MCP). A string write is capped by `Storage.MaxObjectBytes`,
-and a structured write by `Storage.MaxStructuredWriteBytes`.
+(and the object then cannot be read back over MCP). A string write is capped by `Storage.MaxObjectBytes`
+(its user metadata by `Storage.MaxUserMetadataBytes`), and a structured write by
+`Storage.MaxStructuredWriteBytes`.
 
 ---
 
@@ -630,7 +637,7 @@ are tool errors, as described under [Argument names are camelCase](#argument-nam
 
 When the failure carries a PepperX error code, the text starts with it, as `<Error>: <message>`
 (`NotFound: Container 'zzz' was not found.`); some failures carry only the message (`Object not found.`,
-`Container not found.`). The codes added in 0.2.0:
+`Container not found.`). Beyond `NotFound`, `Conflict`, and `TooLarge`, the codes an agent is likely to meet:
 
 | Code | When |
 |---|---|
@@ -643,9 +650,10 @@ When the failure carries a PepperX error code, the text starts with it, as `<Err
 | `NoSuchVersion` | The key has no version with the `versionId` given |
 | `MethodNotAllowed` | `versionId` names a delete marker, which has no content |
 
-An envelope larger than `Storage.MaxStructuredWriteBytes` fails with `TooLarge`. The empty key on an
-object tool, `key` and `keyBase64` naming different keys, and invalid `keyBase64` are tool errors with the
-message only (no code prefix).
+An envelope larger than `Storage.MaxStructuredWriteBytes`, or user metadata over
+`Storage.MaxUserMetadataBytes`, fails with `TooLarge`. The empty key on an object tool, `key` and
+`keyBase64` naming different keys, invalid `keyBase64`, and user metadata or content headers on a
+structured value are tool errors with the message only (no code prefix).
 
 ---
 

@@ -15,6 +15,13 @@ REST, WebSockets, and MCP read and write every type as JSON. A container can kee
 objects with versioning, which follows Amazon S3's model on S3 and works the same way on the other
 protocols ([VERSIONING.md](https://github.com/jchristn/PepperX/blob/main/docs/VERSIONING.md)).
 
+The S3 port is built for the AWS CLI and SDKs at their default settings: downloads stream at any size, `Content-MD5`
+and the flexible checksums are verified and returned, conditional reads and writes work, objects keep `x-amz-meta-*`
+user metadata and their content headers, and presigned URLs, browser POST uploads, and virtual-hosted addressing are
+supported ([S3_API.md](https://github.com/jchristn/PepperX/blob/main/docs/S3_API.md)). The `v0.3.0` images were
+republished on 2026-12-13 with that work; if you pulled them earlier, see
+[Upgrading](#upgrading-from-020-or-from-the-first-030-images).
+
 The server image runs in one of two modes:
 
 | | Durable mode | Memory mode |
@@ -45,7 +52,7 @@ the internet.
 Tags: `v0.3.0` for a pinned version, `latest` for the newest build. Pin the version in anything you
 depend on: this is alpha software, and `latest` will move under you.
 
-Both images are multi-architecture: `linux/amd64` and `linux/arm64/v8`, so they run on Intel/AMD
+All four images are multi-architecture: `linux/amd64` and `linux/arm64/v8`, so they run on Intel/AMD
 servers and on ARM (Apple silicon, Graviton, Raspberry Pi) without a platform override.
 
 ---
@@ -187,6 +194,13 @@ A few environment variables override the file at startup:
 | `PEPPERX_MEMORY_MAX_BYTES` | `Storage.Memory.MaxMemoryBytes`; `0` means 75% of available memory |
 | `PEPPERX_MEMORY_EVICTION_POLICY` | One of Redis's eight policy names |
 | `PEPPERX_VERSION_RETENTION_SWEEP_INTERVAL_SECONDS` | `Storage.VersionRetentionSweepIntervalSeconds`: how often version retention runs (default 300) |
+| `PEPPERX_MAX_USER_METADATA_BYTES` | `Storage.MaxUserMetadataBytes`: largest total of an object's user metadata (default 2048, at most 8192) |
+| `PEPPERX_S3_BASE_DOMAINS` | `S3.BaseDomains`, comma-separated: host names under which requests are virtual-hosted style (default empty: path-style only) |
+| `PEPPERX_S3_CORS_ORIGINS` | `S3.CorsOrigins`, comma-separated origins, or `*`, that browser pages may call the S3 port from (default empty: no CORS) |
+| `PEPPERX_S3_DEFAULT_CHECKSUM_ALGORITHM` | `S3.DefaultChecksumAlgorithm`: `CRC64NVME` (default) or `None`, the checksum stored for a write that sends none |
+| `PEPPERX_S3_VERIFY_CHUNK_SIGNATURES` | `S3.VerifyChunkSignatures`: `true` (default) checks streamed uploads' chunk and trailer signatures when `S3.AllowAnonymous` is false |
+| `PEPPERX_S3_ATTEST_ENCRYPTION_AT_REST` | `S3.AttestEncryptionAtRest`: `true` only when the extent volume is encrypted; then `x-amz-server-side-encryption: AES256` is accepted instead of refused |
+| `PEPPERX_REST_TRUSTED_PROXIES`, `PEPPERX_S3_TRUSTED_PROXIES`, `PEPPERX_WS_TRUSTED_PROXIES`, `PEPPERX_MCP_HTTP_TRUSTED_PROXIES` | Proxies whose `X-Forwarded-For` is trusted (addresses or CIDR ranges). Behind Warden, `S3.TrustedProxies` must include Warden for browser POST uploads |
 | `PEPPERX_TELEMETRY_ENABLED`, `PEPPERX_TELEMETRY_OTLP_ENDPOINT`, `PEPPERX_TELEMETRY_OTLP_PROTOCOL` | OpenTelemetry export |
 
 The mode is the pair `Storage.Driver` and `Database.Type`: `Memory` with `Memory`, or `Disk` with
@@ -231,7 +245,7 @@ object. Memory mode writes nothing to disk.
 | Port | Protocol |
 |---|---|
 | 8000 | REST (plus Swagger UI at `/swagger`) |
-| 8001 | S3 (buckets, objects, tags, multipart upload, versioning, and the lifecycle rules for old versions and incomplete uploads; other S3 operations answer `501 NotImplemented`) |
+| 8001 | S3 (buckets, objects, tags, multipart upload, checksums, conditional requests, user metadata, presigned URLs and POST uploads, versioning, and the lifecycle rules for old versions and incomplete uploads; other S3 operations answer `501 NotImplemented`, and headers asking for encryption, object lock, or a storage class PepperX does not have are refused) |
 | 8002 | WebSockets |
 | 8003 | MCP over Streamable HTTP |
 | 8004 | MCP over TCP JSON-RPC |
@@ -241,13 +255,20 @@ All are configurable in `pepperx.json`; these are the defaults.
 
 ---
 
-## Upgrading from 0.2.0
+## Upgrading from 0.2.0, or from the first 0.3.0 images
 
-Stop every Durable node, then start every node on `v0.3.0`; do not run 0.2.0 and 0.3.0 nodes against
-the same database. The first 0.3.0 node applies schema migration 8 (object versioning) at startup.
-Copy the PostgreSQL and extent volumes first: there is no downgrade. See
+Stop every Durable node, then start every node on `v0.3.0`; do not run different images against the same
+database. The first node to start applies schema migration 8 (object versioning) and migration 9 (object
+attributes: user metadata, content headers, checksums, part layout). From 0.1.x the same steps apply, and the first
+node runs migrations 7, 8, and 9 together. Copy the PostgreSQL and extent volumes first: there is no downgrade. See
 [Upgrading a Durable stack](https://github.com/jchristn/PepperX/blob/main/docker/README.md#upgrading-a-durable-stack-to-030).
-From 0.1.x, the same steps apply; the first node runs migrations 7 and 8 together.
+
+If you pulled `v0.3.0` before it was republished on 2026-12-13, pull it again and restart every Durable node
+together. The new image runs migration 9; a node left on the old image that changes an object's tags or metadata
+drops the object's new fields. A few S3 answers changed on purpose (`DeleteObject` of a missing key is `204`, headers
+PepperX cannot honor are refused, uploads get a CRC64NVME checksum by default, ACLs other than the owner's are
+`400`); the [CHANGELOG](https://github.com/jchristn/PepperX/blob/main/CHANGELOG.md#030---2026-12-13) lists them.
+Memory mode needs no migration.
 
 ---
 
@@ -257,10 +278,10 @@ One Durable node is a fully supported deployment: it has no redundancy, but noth
 adding a node later needs no migration. The repository's
 [`docker/compose.yaml`](https://github.com/jchristn/PepperX/blob/main/docker/compose.yaml) reads its
 published ports, image version, and OTLP endpoint from
-[`docker/.env`](https://github.com/jchristn/PepperX/blob/main/docker/.env), and puts the second node
-and the bundled observability stack behind the `cluster` and `telemetry` profiles. Set
-`COMPOSE_PROFILES=` for a single node and point `PEPPERX_OTLP_ENDPOINT` at a collector you already run
-(for example `http://host.docker.internal:4317`). See
+[`docker/.env`](https://github.com/jchristn/PepperX/blob/main/docker/.env), takes the node
+count from `PEPPERX_NODES` (2 by default), and puts the bundled observability stack behind the `telemetry`
+profile. Set `PEPPERX_NODES=1` for a single node, and `COMPOSE_PROFILES=` with `PEPPERX_OTLP_ENDPOINT` pointing at
+a collector you already run (for example `http://host.docker.internal:4317`) to leave the bundled stack out. See
 [Running beside another stack](https://github.com/jchristn/PepperX/blob/main/docker/README.md#running-beside-another-stack).
 [`docker/compose.memory.yaml`](https://github.com/jchristn/PepperX/blob/main/docker/compose.memory.yaml)
 runs a Memory node on different ports, so both modes can run on one host.
@@ -299,9 +320,11 @@ so use `GET /v1.0/admin/stats` when you need to know whether the node's dependen
 There is no authentication anywhere in PepperX. Every endpoint is reachable by anyone who can reach
 the port, including container deletion, `FLUSHALL`, and restores.
 
-The S3 static credentials are not a security control: they exist because most S3 clients refuse
-to send an unsigned request. By default signatures are accepted, not verified; with `S3.AllowAnonymous`
-set to `false` the node verifies every request against that one credential pair, presigned URLs included.
+The S3 static credentials are not a security control by default: they exist because most S3 clients
+refuse to send an unsigned request, and with `S3.AllowAnonymous` true (the default) no signature is checked. Set it
+to `false` and the node verifies every request against that one credential pair: header signatures, presigned
+URLs, browser POST policies, and the chunk and trailer signatures of streamed uploads. That is still one shared key,
+not per-user access control.
 
 Bind these ports to a private network and put an authenticated service in front: your own, or
 [PepperX.Warden](#pepperxwarden).
@@ -337,6 +360,9 @@ The settings that matter most can come from the environment:
 | `PEPPERX_WARDEN_ADMIN_API_KEY` | One administrator API key (`x-api-key`, management port only) |
 | `PEPPERX_WARDEN_DB_TYPE`, `_DB_SERVER`, `_DB_PORT`, `_DB_DATABASE`, `_DB_USERNAME`, `_DB_PASSWORD` | Warden's own database: SQLite, MySQL, PostgreSQL, or SQL Server. Use a server database for more than one replica |
 | `PEPPERX_WARDEN_NODE_HOSTNAME` | The PepperX nodes, by a host name that resolves to every node (`node` by default) |
+| `PEPPERX_WARDEN_S3_BASE_DOMAINS` | Base domains shared by every tenant for virtual-hosted S3 requests, comma-separated (a tenant's own `s3BaseDomain` is set on the tenant) |
+| `PEPPERX_WARDEN_S3_POST_OBJECT_ENABLED` | `false` refuses browser POST uploads (default `true`) |
+| `PEPPERX_WARDEN_S3_VERIFY_CHUNK_SIGNATURES` | `false` checks only the seed signature of a streamed upload instead of every chunk and trailer (default `true`) |
 | `PEPPERX_WARDEN_OTLP_ENDPOINT` | OTLP collector for metrics and traces |
 | `PEPPERX_WARDEN_BOOTSTRAP_EMAIL`, `PEPPERX_WARDEN_BOOTSTRAP_PASSWORD` | The first administrator, created on first start (default `admin@pepperx` / `password`) |
 | `PEPPERX_WARDEN_BOOTSTRAP_EXAMPLE_DATA` | `false` to skip the example container (`example`, holding `hello.txt`) that the first start puts in the default tenant, `default` (default `true`) |

@@ -181,6 +181,9 @@ Every data-plane request passes through the same eight stages, whatever the prot
    the WebSocket `Container` field, RESP `SELECT`, and pub/sub channels.
 6. **Forward.** Switchboard picks a healthy node and relays.
 7. **Rewrite out.** Backend names become frontend names, and rows for containers the caller cannot read are dropped.
+   On S3 the owner changes too: a node calls itself `pepperx`, so in listings and ACLs Warden reports the tenant
+   instead (its GUID as `Owner/ID`, its name as `DisplayName`), and it checks `x-amz-expected-bucket-owner` against
+   the tenant GUID before forwarding.
 8. **Record.** Denials and control-plane changes become audit records; HTTP requests land in request history; metrics
    and spans are emitted.
 
@@ -939,8 +942,9 @@ cost 3 to 6 percent of large-object throughput on both builds; round 2 ran while
 direct and Warden rows differ by up to 15 percent in either direction, which is that load rather than Warden. A
 `before` node ignores `If-Match`, so its row is an unconditional overwrite. Round 1's slower `after` uploads were the
 node's default CRC64NVME checksum and its hashes in series, not Warden; S31 removed both costs (see
-[S3_API.md](S3_API.md#performance) and `bench/README.md`). Chunk signatures are not verified by Warden yet (S19.3),
-so the chunk-verification cost is measured on a node only.
+[S3_API.md](S3_API.md#performance) and `bench/README.md`). Warden verifies chunk signatures as well
+([By protocol](#by-protocol)), but these runs measured that cost on a node only (`S3.VerifyChunkSignatures`), not
+through Warden.
 
 Caveats. In some runs the `direct` arm drove PostgreSQL past its 100 connections (`53300: sorry, too many clients
 already`, surfacing as 500s from the node) and the connect-heavy arms ran the harness out of ephemeral ports; the
@@ -1043,7 +1047,7 @@ variables.
 
 | Section | What it controls | Notes for this version |
 |---|---|---|
-| `management` | The management API listener (port 9000), its TLS certificate ([Listener TLS](#listener-tls)), and `corsOrigins`, the origins allowed by CORS | `corsOrigins` changes apply live through `PUT /v1.0/settings` |
+| `management` | The management API listener (port 9000), its TLS certificate ([Listener TLS](#listener-tls)), and `corsOrigins`, the origins allowed by CORS. The same list governs the REST, S3, and MCP over HTTP data ports: Warden answers their preflights itself and replaces a node's CORS headers with its own (S3 preflights follow S3's rules, as on a node with `S3.CorsOrigins`) | `corsOrigins` changes apply live through `PUT /v1.0/settings` |
 | `dataPlane` | One listener per surface, on PepperX's own ports so clients only add credentials, each with its own TLS certificate settings ([Listener TLS](#listener-tls)). `acceptProxyProtocol` and `trustedProxies` take the client address from the edge: PROXY v2 on RESP and MCP over TCP, `X-Forwarded-For` on the HTTP surfaces. `hookTimeoutMs` bounds each Switchboard hook call. `hookBufferBudgetBytes` (default 1 GiB, 0 for no limit) bounds the memory every surface holds at once for bodies, replies, events, and WebSocket messages being inspected; when it is spent, a REST or MCP body is `503` with `Retry-After: 1` and a WebSocket closes with `1013`. The inspection limits of `restProtocol`, `mcpProtocol`, and `websocketProtocol` go up to 128 MiB, PepperX's largest message | Changing a listener, `hookTimeoutMs`, or `hookBufferBudgetBytes` needs a restart |
 | `backend` | The PepperX nodes: hostname (resolved to every address it has) or a static list of nodes (`nodes`, see [A static node list](#a-static-node-list)), ports, DNS refresh, health checks (`healthCheckIntervalMs`, default 2000, from 250 to 60000; the embedded Switchboard's probe timeout is capped at the interval), PROXY v2 toward the nodes, per-node concurrency, request timeout, and retries | `PUT /v1.0/settings` saves changes and its answer says which apply live and which need a restart |
 | `database` | Warden's own database: `sqlite`, `mysql`, `postgresql`, or `sqlServer`. Port 0 means the provider's default. `maxPoolSize` (default 100, from 1 to 1000) caps the connections each replica opens to a database server; replicas × `maxPoolSize`, plus every other client of the same server, must fit within its connection limit (PostgreSQL's `max_connections`) | Migrations run at start, under a cross-process lock |

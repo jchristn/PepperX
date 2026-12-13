@@ -47,17 +47,22 @@ nodes, so nodes can join and leave a cluster with nothing to configure.
 
 ## Settings
 
-| Field | Type | Default | Meaning |
+| Field | Type | Default for a new container | Meaning |
 |---|---|---|---|
-| `Enabled` | bool | `true` for a new container | Whether this container's strings are cached |
-| `Policy` | string | `LRU` | `LRU` evicts the least recently used objects; `FIFO` evicts the oldest. An unrecognized value falls back to `LRU` |
-| `MaxObjects` | int | `1000` | Most objects resident at once; at least 1 |
-| `MaxMemoryBytes` | long | `0` | Memory cap for the cached payloads; `0` means no cap |
-| `EvictCount` | int | `10` | How many objects to evict when the cache is full; at most `MaxObjects` |
+| `Enabled` | bool | `true` | Whether this container's strings are cached |
+| `Policy` | string | `LRU` | `LRU` evicts the least recently used objects; `FIFO` evicts the oldest. Any other value is a `400` |
+| `MaxObjects` | int | `1000` | Most objects resident at once, from 1 to `MaxObjectsCeiling` (10,000,000) |
+| `MaxMemoryBytes` | long | `268435456` (256 MiB) | Memory cap for the cached payloads; `0` means no cap |
+| `EvictCount` | int | `10` | How many objects to evict when the cache is full. A value above `MaxObjects` is lowered to it |
 | `MaxCacheableObjectBytes` | long | `1048576` (1 MiB) | Objects larger than this are never cached; `0` means no ceiling |
 
-A request is refused with `400` when `EvictCount` is greater than `MaxObjects`, or when a positive
-`MaxMemoryBytes` is smaller than `MaxCacheableObjectBytes`.
+The defaults in that column apply when a container is created with no `Cache` at all. A `Cache` object
+that leaves a field out gets the field's empty value instead: `Enabled` `false`, `MaxMemoryBytes` `0`,
+and the other defaults above. So `{"Cache": {"MaxObjects": 5000}}` creates a container with caching
+off; name every field you care about, `Enabled` included.
+
+A request is refused with `400` when a positive `MaxMemoryBytes` is smaller than
+`MaxCacheableObjectBytes`, since no object could ever be admitted.
 
 The limits apply on each node separately. Two nodes with `MaxMemoryBytes` of 256 MiB can use up to
 512 MiB together, 256 MiB each. Size the cache against each node's memory, not the cluster's.
@@ -71,9 +76,9 @@ resets every container's cache to the enabled default.
 ### When creating a container
 
 ```bash
-curl -X PUT http://127.0.0.1:8000/v1.0/containers/sessions \
+curl -X PUT http://127.0.0.1:8000/v1.0/containers \
   -H 'Content-Type: application/json' \
-  -d '{"Cache": {"Enabled": true, "Policy": "LRU", "MaxObjects": 50000, "MaxMemoryBytes": 536870912, "EvictCount": 100, "MaxCacheableObjectBytes": 65536}}'
+  -d '{"Name": "sessions", "Cache": {"Enabled": true, "Policy": "LRU", "MaxObjects": 50000, "MaxMemoryBytes": 536870912, "EvictCount": 100, "MaxCacheableObjectBytes": 65536}}'
 ```
 
 Leave `Cache` out to get the defaults. Pass `{"Enabled": false}` for a container whose objects are
@@ -88,7 +93,8 @@ curl -X PUT http://127.0.0.1:8000/v1.0/containers/sessions/cache \
   -d '{"Enabled": true, "Policy": "FIFO", "MaxObjects": 10000, "MaxMemoryBytes": 0, "EvictCount": 50, "MaxCacheableObjectBytes": 1048576}'
 ```
 
-The change applies at once on the node that receives it. Every read and write loads the container,
+The body replaces every setting, and a field it leaves out takes its empty value, as at creation:
+`{"MaxObjects": 5}` alone turns the cache off. The change applies at once on the node that receives it. Every read and write loads the container,
 including its cache settings, from the database, so each other node rebuilds its cache with the new
 settings on its next read or write of that container. Rebuilding empties that node's cache for the
 container.

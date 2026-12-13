@@ -415,6 +415,10 @@ subscriptions; clients reconnect to another replica.
   larger objects.
 - **Keys are not namespaced beyond the container.** `user:1000:profile` is just a key, visible over
   REST as an object with that literal key.
+- **S3 object attributes.** A string written over S3 or REST can carry user metadata, content headers
+  (`Content-Disposition`, `Content-Language`, and the rest), and a checksum. RESP has no command that
+  reads or sets them. `COPY`, `RENAME`, and `MOVE` carry them to the new key with the bytes; `SET`
+  writes a new string without them. Read them over S3, REST, WebSockets, or MCP.
 
 ---
 
@@ -893,8 +897,8 @@ by `Resp.NotifyKeyspaceEvents` (empty, which is off, by default) or at runtime b
 ## Versioned containers
 
 A container with [object versioning](VERSIONING.md) enabled keeps the values it overwrites, changes,
-and deletes, strings and structured values alike. RESP has no command that addresses a version, and none was added, so a Redis client sees a
-versioned container exactly as an unversioned one:
+and deletes, strings and structured values alike. RESP has no command that addresses a version, and
+none was added, so a Redis client sees a versioned container exactly as an unversioned one:
 
 - Reads see current objects only. `GET`, `MGET`, `EXISTS`, `TYPE`, `SCAN`, `KEYS`, `DBSIZE`, and
   `RANDOMKEY` ignore noncurrent versions, and a key whose latest version is a delete marker is

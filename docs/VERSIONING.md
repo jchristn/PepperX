@@ -6,12 +6,12 @@ version ID. A delete does not destroy anything either; it adds a *delete marker*
 missing while everything written before it stays recoverable. Removing a version for good is a
 separate, explicit request.
 
-This is the model of Amazon S3 versioning, and on S3 PepperX follows it closely enough that the AWS
-CLI, the AWS SDKs, and MinIO's `mc` work with their usual version commands. Because PepperX has one
+The model is Amazon S3's, and on S3 PepperX follows it closely enough that the AWS CLI, the AWS SDKs,
+and MinIO's `mc` work with their usual version commands. Because PepperX has one
 namespace across protocols, the same model applies on REST, WebSockets, MCP, and RESP: an object
 overwritten with a Redis `SET` and deleted with `DEL` can be brought back over S3 or REST.
 
-Versioning is off by default and is turned on per container. It arrives in PepperX 0.3.0 and works in
+Versioning is off by default and is turned on per container. It came in PepperX 0.3.0 and works in
 both Durable and Memory mode.
 
 ---
@@ -83,13 +83,15 @@ Unversioned ──enable──> Enabled <──enable / suspend──> Suspended
 Once a container has been enabled it can be suspended and enabled again, but it can never go back to
 `Unversioned`. A request for that is refused (`400 InvalidVersioningTransition` on REST, WebSockets,
 and MCP; on S3, `400 MalformedXML` for a `Status` other than `Enabled` or `Suspended` and
-`400 IllegalVersioningConfigurationException` for a configuration without a `Status`, as on Amazon S3). Setting the state a container already
-has changes nothing.
+`400 IllegalVersioningConfigurationException` for a configuration without a `Status`, as on Amazon
+S3). Setting the state a container already has changes nothing.
 
 Suspending stops new history without throwing away the old. Versions kept while the container was
-enabled stay until you delete them or retention removes them. Note the one way a suspended container
-loses data: a write or delete replaces the key's `null` version, so if the current object is itself the
-`null` version (written while unversioned or suspended), overwriting or deleting it destroys it.
+enabled stay until you delete them or retention removes them. There is one way a suspended container
+loses data: a write or delete replaces the key's `null` version, whether that version is current or
+noncurrent. An object written while the container was unversioned or suspended is a `null` version,
+so the next write or delete of its key in a suspended container destroys it. Versions with real IDs,
+kept while the container was enabled, are never touched.
 
 Change the state with any of:
 
@@ -112,11 +114,12 @@ dashboard.
 ## Version IDs
 
 A version ID is a 32-character string of digits and lowercase letters, such as
-`0mj2b6z5k0a1b2c3d4e5f6g7h8i9j0k1`. The first 10 characters are the write time in milliseconds, in base
-36, and the other 22 are random, so a later version's ID sorts after an earlier one's. The node that
-commits a write generates its ID, and IDs are unique across every node sharing a database. Treat them
-as opaque: listings order a key's versions by a sequence number the engine assigns
-(`VersionSequence`), not by parsing the ID.
+`00mxm3xt6i8nxj3kvpdnxsnibsgmflqz`. The first 10 characters are the write time in milliseconds, in base
+36, and the other 22 are random. One node never hands out an ID that sorts before its previous one,
+but nodes' clocks differ, so IDs from different nodes sort only roughly by time. The node that commits
+a write generates its ID, and the 22 random characters keep IDs unique across every node sharing a
+database. Treat them as opaque: listings order a key's versions by a sequence number the engine
+assigns (`VersionSequence`), not by parsing the ID.
 
 The literal `null` is the ID of the null version: an object written while the container was
 unversioned or suspended, or a delete marker added while suspended. In a container that was never
@@ -177,8 +180,8 @@ added. Noncurrent versions have no TTL of their own; [retention](#retention) rem
 ## Every delete leaves a marker
 
 In a versioned container, every way of deleting a key without naming a version adds a delete marker
-and keeps the previous version, string or structured, as noncurrent. There is no back door that destroys a version
-silently:
+and keeps the previous version, string or structured, as noncurrent. There is no back door that
+destroys a version silently:
 
 | Protocol | Delete paths |
 |---|---|
@@ -389,9 +392,9 @@ The WebSocket operations are the REST routes in envelope form, with the same JSO
 ```json
 { "RequestId": "1", "Operation": "ContainerVersioningUpdate", "Container": "docs", "Body": { "State": "Enabled" } }
 { "RequestId": "2", "Operation": "ObjectVersionList", "Container": "docs", "Key": "report.txt" }
-{ "RequestId": "3", "Operation": "ObjectRead", "Container": "docs", "Key": "report.txt", "VersionId": "0mj2b6z5k0a1b2c3d4e5f6g7h8i9j0k1" }
+{ "RequestId": "3", "Operation": "ObjectRead", "Container": "docs", "Key": "report.txt", "VersionId": "00mxm3xt6i8nxj3kvpdnxsnibsgmflqz" }
 { "RequestId": "4", "Operation": "ObjectDelete", "Container": "docs", "Key": "report.txt" }
-{ "RequestId": "5", "Operation": "ObjectVersionRestore", "Container": "docs", "Key": "report.txt", "VersionId": "0mj2b6z5k0a1b2c3d4e5f6g7h8i9j0k1" }
+{ "RequestId": "5", "Operation": "ObjectVersionRestore", "Container": "docs", "Key": "report.txt", "VersionId": "00mxm3xt6i8nxj3kvpdnxsnibsgmflqz" }
 ```
 
 `ObjectDelete` returns the delete result: `Deleted`, `VersionId`, `IsDeleteMarker`,
@@ -420,7 +423,7 @@ report.txt" can do it in two calls:
 
 ```json
 { "name": "pepperx_object_versions", "arguments": { "container": "docs", "key": "report.txt" } }
-{ "name": "pepperx_object_restore_version", "arguments": { "container": "docs", "key": "report.txt", "versionId": "0mj2b6z5k0a1b2c3d4e5f6g7h8i9j0k1" } }
+{ "name": "pepperx_object_restore_version", "arguments": { "container": "docs", "key": "report.txt", "versionId": "00mxm3xt6i8nxj3kvpdnxsnibsgmflqz" } }
 ```
 
 Details: [Versioning in `MCP_API.md`](MCP_API.md#versioning).
@@ -552,9 +555,9 @@ policy. Delete markers are never evicted. This applies under every eviction poli
 where a write that does not fit fails as it always has, versions or not. Under `noeviction` the copy a
 structured command keeps must fit as well, so a command that would fit in an unversioned container (an
 `HSET` that adds one small field to a large hash) can be refused with the out-of-memory error because
-the copy of the hash does not fit. Nothing is changed when that happens. An evicted noncurrent version is gone for good, so in Memory
-mode, history is only as deep as the memory left over after the current data; set retention, or size the
-limit with the history in mind.
+the copy of the hash does not fit. Nothing is changed when that happens. An evicted noncurrent
+version is gone for good, so in Memory mode, history is only as deep as the memory left over after the
+current data; set retention, or size the limit with the history in mind.
 
 A Memory-mode node keeps nothing across a restart, versions included.
 
@@ -581,9 +584,9 @@ Backups are a Durable-mode feature ([`BACKUPS.md`](BACKUPS.md)). For a versioned
 - **Restore** into a versioned container writes each restored object as a new current version, so what
   was there before the restore stays in the history. A restore of a backup taken with
   `IncludeVersions` into an empty container (a new one, or with `ClearTarget`) recreates each key's
-  version chain, markers and noncurrent structured versions included, in its original order. In an enabled container the restored
-  versions keep their version IDs (unless the key already has that ID); the restored delete markers get
-  new IDs. Into an unversioned container the history is replayed, so the key ends as the backup's
+  version chain, markers and noncurrent structured versions included, in its original order. In an
+  enabled container the restored versions keep their version IDs (unless the key already has that ID);
+  the restored delete markers get new IDs. Into an unversioned container the history is replayed, so the key ends as the backup's
   current version, or absent when its latest version was a delete marker.
 - **`rehydrate`** reads the version ID from each extent file's header, so a repair or rebuild brings
   back the noncurrent versions whose rows are missing, with their version IDs. Files do not record the

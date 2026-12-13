@@ -17,13 +17,17 @@
 
 ## Status
 
-**Alpha, v0.3.0.** Everything documented here works and is covered by tests: 5,384 backend test cases
-on the console runner, with the same suites run by xUnit and NUnit, on .NET 10, plus Redis parity
-scripts that compare replies with a real Redis 8.12.1. It has not been run in production. Interfaces,
-the database schema, and the on-disk extent format may change before 1.0. Pin your versions.
+**Alpha, v0.3.0.** Everything documented here works and is covered by tests: more than 7,000 backend test
+cases on the console runner, with the same suites run by xUnit and NUnit, on .NET 10, plus Redis parity scripts
+that compare replies with a real Redis 8.12.1, and an S3 client matrix (the AWS CLI, boto3, the AWS SDK for
+JavaScript v3, rclone, s3cmd, and the MinIO client; AWSSDK.S3 runs in the suites). It has not been run in
+production. Interfaces, the database schema, and the on-disk extent format may change before 1.0. Pin your versions.
 
 PepperX.Warden, the authentication and multi-tenancy layer described below, ships for the first time in 0.3.0,
-together with object versioning ([CHANGELOG](CHANGELOG.md#030---2026-12-11)).
+together with object versioning and a much closer match to Amazon S3: streaming downloads, conditional requests,
+checksums, user metadata, virtual-hosted addressing, presigned URLs and POST uploads, and verified chunk signatures
+([CHANGELOG](CHANGELOG.md#030---2026-12-13)). Some S3 answers changed on purpose in that release; read the CHANGELOG
+before you upgrade an S3 client.
 
 ---
 
@@ -47,7 +51,7 @@ copy, so there is nothing to synchronize.
 | Protocol | Port | Use it for |
 |---|---|---|
 | [**REST**](docs/REST_API.md) | 8000 | The complete surface. Application backends, admin tooling, and anything that speaks HTTP and JSON. Reads and writes every data type as JSON, and runs data-type commands and transactions without a Redis client. Ships an OpenAPI document and Swagger UI. |
-| [**S3**](docs/S3_API.md) | 8001 | Object storage for anything already built on S3 (data pipelines, backup and archive targets, existing S3 applications), using the AWS CLI and SDKs unchanged, including multipart upload for large objects and bucket versioning. |
+| [**S3**](docs/S3_API.md) | 8001 | Object storage for anything already built on S3 (data pipelines, backup and archive targets, sync tools, browser uploads), using the AWS CLI and SDKs at their default settings: streamed downloads of any size, multipart upload, checksums, conditional requests, user metadata, presigned URLs and POST uploads, path-style or virtual-hosted addressing, and bucket versioning. |
 | [**Redis RESP**](docs/RESP_API.md) | 6379 | Code that already speaks Redis: strings, every core and Redis 8 data type, the Query Engine, transactions, pub/sub, keyspace notifications, and blocking commands. |
 | [**WebSockets**](docs/WEBSOCKETS_API.md) | 8002 | REST-equivalent operations over one long-lived connection, plus change notifications, for services doing high request volume without per-call HTTP overhead. |
 | [**MCP**](docs/MCP_API.md) | 8003 (HTTP), 8004 (TCP) | Tool access for LLM agents: store, read, search, and run data-type commands as discoverable tool calls, each with a full JSON Schema. |
@@ -313,11 +317,15 @@ access control and business logic. PepperX.Warden is that layer, built in this r
   (`EVAL`, `FUNCTION`), ACLs, loading third-party modules (`MODULE LOAD`), the Redis Cluster protocol,
   replication, sharded pub/sub, `MONITOR`, or `WAIT`. Memory-mode persistence is not available in
   0.3.0. [RESP_API.md](docs/RESP_API.md) lists every command and every known difference.
-- **Not a full S3.** Buckets and objects, with ranged, part-number, and large-object reads, multi-object delete,
-  server-side `CopyObject`, bucket and object tags, the full multipart lifecycle, and bucket versioning.
-  Lifecycle configuration covers only what PepperX can enforce: expiring noncurrent versions, removing
-  expired delete markers, and aborting incomplete multipart uploads. ACLs, bucket policies, object lock,
-  and every other lifecycle rule answer `501 NotImplemented`.
+- **Not a full S3.** PepperX implements the parts of S3 that object clients use every day, and refuses the rest
+  rather than pretend. There are no bucket policies, no real ACLs (every bucket reports Object Ownership
+  `BucketOwnerEnforced`, and an ACL other than the owner's full control is `400 AccessControlListNotSupported`),
+  no KMS or customer-key encryption, no object lock, no storage classes other than `STANDARD`, no replication,
+  no website hosting, no S3 Select, and no per-bucket CORS configuration (one node-wide `S3.CorsOrigins` instead).
+  Lifecycle configuration covers only what PepperX enforces: expiring noncurrent versions, removing expired delete
+  markers, and aborting incomplete multipart uploads. A header that asks for one of the missing guarantees is
+  refused (`501 NotImplemented` or `400`), never silently ignored, so a client is not told its data is encrypted or
+  locked when it is not. [S3_API.md](docs/S3_API.md#what-is-not-implemented) lists every gap.
 
 ---
 
@@ -332,7 +340,9 @@ access control and business logic. PepperX.Warden is that layer, built in this r
 | **Binary-safe keys** | A key is a byte string, as in Redis: keys that are not valid UTF-8 and the empty key work over RESP and the command interface in both modes, and the JSON protocols carry such keys as `KeyBase64`. See [RESP_API.md](docs/RESP_API.md#keys-and-values). |
 | **JSON on every protocol** | REST, S3, WebSockets, and MCP read any structured value as a JSON envelope and write one by sending the same envelope. REST, WebSockets, and MCP also run single commands and atomic transactions through a command interface. |
 | **Memory mode** | One node, everything in memory, with `Storage.Memory.MaxMemoryBytes` and Redis's eviction policies (`noeviction`, `allkeys-lru`, `allkeys-lfu`, `allkeys-random`, `volatile-lru`, `volatile-lfu`, `volatile-random`, `volatile-ttl`), changeable without a restart. |
-| **Object versioning** | Per container and off by default: an overwrite, or any command that changes a hash, list, or other structured value, keeps the previous value as a noncurrent version, and a delete leaves a delete marker, so anything can be read back or restored by version ID. It follows Amazon S3's model on S3 (the AWS CLI's version commands work unchanged) and applies on every other protocol too, with retention rules to bound the history. See [VERSIONING.md](docs/VERSIONING.md). |
+| **Object versioning** | Per container and off by default: an overwrite, or any command that changes a hash, list, or other structured value, keeps the previous value as a noncurrent version, and a delete leaves a delete marker, so anything can be read back or restored by version ID. It follows Amazon S3's model on S3 (the AWS CLI's version commands and `ListObjectVersions` work unchanged) and applies on every other protocol too, with retention rules, also settable as S3 lifecycle rules, to bound the history. See [VERSIONING.md](docs/VERSIONING.md). |
+| **Object metadata** | Beside labels, tags, and the JSON object, a string object keeps S3 user metadata (`x-amz-meta-*`, 2 KB by default) and the content headers `Content-Disposition`, `Content-Encoding`, `Content-Language`, `Cache-Control`, and `Expires`, per version. They are set and returned over S3, REST, WebSockets, and MCP, and S3's `response-*` overrides rename a download. See [S3_API.md](docs/S3_API.md#user-metadata-and-content-headers). |
+| **Conditional requests** | `If-Match`, `If-None-Match`, `If-Modified-Since`, and `If-Unmodified-Since` on S3 and REST reads (`304`, `412`), and `If-None-Match: *` and `If-Match` on writes for create-only writes and compare-and-swap, checked again under the key lock as the write commits, across every node. See [S3_API.md](docs/S3_API.md#conditional-writes). |
 | **Backups** | Durable mode: a backup of a container or of the node is a database record that references the extents of every object. Nothing a backup references is destroyed, and a restore copies no payloads. See [BACKUPS.md](docs/BACKUPS.md). |
 | **Immutable string extents** | A string write never mutates: a replace writes a new extent and atomically repoints the key, so readers already streaming the old one finish safely. Structured values change in place under a per-key lock. |
 | **Metadata search** | Filter by label, tag, key prefix, suffix, value type, and creation window, within a container or across all of them. |
@@ -341,7 +351,7 @@ access control and business logic. PepperX.Warden is that layer, built in this r
 | **Per-container caching** | Durable mode: an optional in-memory read and write-through cache per container for strings (FIFO or LRU, size- and memory-bounded). See [CACHING.md](docs/CACHING.md). |
 | **Object expiry** | An expiry per key on every protocol (REST, S3 user metadata, Redis `EXPIRE`/`SET EX`, WebSockets, MCP), with an optional per-container default TTL. Expired keys are invisible at once. |
 | **Change notifications** | WebSocket clients subscribe to writes, in-place modifications, metadata updates, deletes, expiry changes, expirations, and backup events, filtered by container, key prefix, event type, and value type, from every node in the cluster. |
-| **Checksums** | SHA-256 on every string payload, returned on every read, optionally verified on read. |
+| **Integrity** | SHA-256 and MD5 on every string payload. On S3, `Content-MD5` and the flexible checksums (CRC32, CRC32C, CRC64NVME, SHA-1, SHA-256, whole-object and multipart) are verified as the body streams, stored, and returned for SDKs to validate; a mismatch stores nothing. A write without one gets CRC64NVME, as on Amazon S3 (`S3.DefaultChecksumAlgorithm`). With `S3.AllowAnonymous` false a node also verifies chunk and trailer signatures. See [S3_API.md](docs/S3_API.md#flexible-checksums). |
 | **Observability** | OpenTelemetry metrics, traces, and logs with provisioned Grafana dashboards, including Memory and Data Types dashboards. See [TELEMETRY.md](docs/TELEMETRY.md). Every request is also captured with timing, headers, and bodies. |
 | **Analytics** | Built in, with no telemetry stack needed: request counts, errors, throughput, and latency split into time to first byte and total (p50 to p99.9) for every protocol and operation, plus connections, multipart uploads, capacity, slow requests, and top keys, from the last hour to the last 90 days, optionally narrowed to a list of containers. Merged across nodes in Durable mode, bounded in memory in Memory mode. See [ANALYTICS.md](docs/ANALYTICS.md). |
 | **Admin dashboard** | React console in six languages (English, Spanish, French, German, Chinese, Japanese), with light and dark themes, a viewer and editor for every data type, a command console, a Query Engine view, backups, and multi-select delete on every table. |
@@ -394,7 +404,7 @@ curl http://127.0.0.1:8000/v1.0/api/health
 | | |
 |---|---|
 | REST | http://127.0.0.1:8000, Swagger UI at `/swagger` |
-| S3 | http://127.0.0.1:8001 (access key `pepperx`, secret key `pepperx`, region `us-west-1`; signatures are accepted, not verified unless `S3.AllowAnonymous` is `false`) |
+| S3 | http://127.0.0.1:8001 (access key `pepperx`, secret key `pepperx`, region `us-west-1`, path-style). The stack's nodes run with `S3.AllowAnonymous` true, so no signature is checked; set it to false in `config/node.json` and every request, presigned URL, chunk signature, and POST policy is verified against this key pair |
 | WebSockets | ws://127.0.0.1:8002 |
 | MCP | http://127.0.0.1:8003/mcp, or TCP `127.0.0.1:8004` |
 | RESP | `redis-cli -h 127.0.0.1 -p 6379` |
@@ -641,7 +651,9 @@ That builds `jchristn77/pepperx-server`, `jchristn77/pepperx-dashboard`, `jchris
 use `docker build` as above; [`docker/README.md`](docker/README.md#running-a-local-build) shows how to run it.
 
 **Upgrading.** Read the release's CHANGELOG entry. A release that changes the schema (0.1.x to 0.2.0,
-0.2.0 to 0.3.0) needs every node stopped first; do not mix versions against one database. See
+0.2.0 to 0.3.0) needs every node stopped first; do not mix versions against one database. If you pulled the 0.3.0
+images first published on 2026-12-11, pull again: the republished images add schema migration 9, and every Durable
+node must move to them together. See
 [Operations: Upgrading](docs/OPERATIONS.md#upgrading) and `docker/update.sh`.
 
 ---
@@ -724,8 +736,9 @@ private network behind a service that does its own access control.
 - **S3 is open by default.** With `S3.AllowAnonymous` true (the default), unsigned requests and requests signed with
   any key are accepted and no signature is checked; the static keys exist only because most S3 clients refuse to send
   an unsigned request. Set `S3.AllowAnonymous` to false to require Signature Version 4 (or 2) with the node's one
-  static access key and secret: anything else gets `403`. Presigned URLs signed with that pair work in that mode;
-  expired or tampered ones get `403`.
+  static access key and secret: anything else gets `403`. Presigned URLs and browser POST uploads signed with that
+  pair work in that mode, expired or tampered ones get `403`, and the chunk and trailer signatures of a streamed
+  upload are checked as it arrives.
 - **RESP has no password.** It behaves like Redis's `default` user with `nopass`: `AUTH default <anything>` succeeds,
   `AUTH <password>` alone gets Redis's "no password configured" error, and any other user gets `WRONGPASS`.
 - **TLS** is available on the REST and S3 listeners (`Ssl`); the WebSocket, MCP and RESP listeners are plain text.
@@ -780,7 +793,8 @@ See [WARDEN.md](docs/WARDEN.md#authentication) and [Operations: Security](docs/O
 | [`postman/`](postman/) | Postman collections and environments for PepperX and Warden |
 | [CHANGELOG](CHANGELOG.md) | Release history |
 | [`docs/`](docs/) | Every document above, indexed |
-| [`archive/`](archive/) | Completed design plans (caching, multipart, HA, 0.2.0) |
+| [`archive/`](archive/) | Completed design plans (caching, multipart, HA, 0.2.0, S3 improvements, versioning) |
+| [Redis comparison](docs/REDIS_PERFORMANCE_COMPARISON.md) | Memory-mode benchmarks against Redis 8.12.1 |
 
 A running node always serves its own contract at `/openapi.json`, with Swagger UI at `/swagger`. Warden serves its
 management API's contract at `/openapi.json` on port 9000.

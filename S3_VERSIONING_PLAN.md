@@ -1,6 +1,6 @@
 # PepperX Object Versioning Plan
 
-Status: **Approved for execution** (drafted 2026-12-11). Product decisions D1 to D4 were made by the maintainer on
+Status: **Done** (archived 2026-12-13). Was: **Approved for execution** (drafted 2026-12-11). Product decisions D1 to D4 were made by the maintainer on
 2026-12-11. Work happens on `feature/versioning`.
 
 Today a PepperX key has exactly one addressable value. An overwrite or a delete makes the previous extent `Deleting`
@@ -58,7 +58,7 @@ analytics, tests, docs, the CHANGELOG, and Postman, or the item's Log says why a
 | V16 | SDKs | V9, V10, V13 | Done |
 | V17 | Tests: suites and client scripts | all behavior items | Done (client scripts run in node mode; Warden mode is V22.4) |
 | V18 | Postman | V6, V9, V13 | Done |
-| V19 | Documentation | all behavior items | In progress (V19.1 to V19.3 done; V19.4 waits on the engine) |
+| V19 | Documentation | all behavior items | Done |
 | V20 | README, Docker Hub pages, CHANGELOG | V19 | Done |
 | V21 | Version 0.3.0 | V20 | Done |
 | V22 | Build, publish, and update the local stack | V21 | Done |
@@ -855,7 +855,7 @@ Log:
 
 ### V19. Documentation
 
-Status: In progress · Depends on: all behavior items
+Status: Done · Depends on: all behavior items
 
 - [x] V19.1 New `docs/VERSIONING.md`: concepts, states, the model, every protocol, retention, capacity, backups, Memory
       mode, Warden permissions, examples on each protocol.
@@ -864,7 +864,7 @@ Status: In progress · Depends on: all behavior items
       (D1), `BACKUPS.md`, `MEMORY_MODE.md`, `OPERATIONS.md`, `ANALYTICS.md`, `WARDEN.md`, `WARDEN_REST_API.md`,
       `docs/README.md` index, `sdk/README.md`.
 - [x] V19.3 `S3_IMPROVEMENTS_PLAN.md`: S16's versioning tasks point here; versioning leaves its Deferred table.
-- [ ] V19.4 Human-voice review; every example run as written.
+- [x] V19.4 Human-voice review; every example run as written. (Claude, 2026-12-13)
 
 Log:
 
@@ -891,6 +891,17 @@ Log:
   policy but `noeviction` (including `volatile-*`); backups with `IncludeVersions`, restore as new versions, chain
   recreation into an empty container with original version IDs, versioning state and retention in the backup,
   `rehydrate --mode Rebuild` rebuilding noncurrent versions but not markers.
+- 2026-12-13: V19.4. Every example in `docs/VERSIONING.md` (S3, REST, WebSockets, MCP, RESP, lifecycle) run as written
+  against a Memory node. Each statement group above confirmed, live where Memory mode can show it (suspended writes
+  replacing `null`; markers from `DEL`, `UNLINK`, `GETDEL`, `RENAME`, `RENAMENX`, `MOVE`, lazy expiry, and `FLUSHDB`;
+  `COPY` and `RENAME` keeping the destination's previous value; in-place string commands; keyspace notifications; a
+  marker reaching WebSocket subscribers as `Deleted`; structured history from V23 to V27) and in code otherwise
+  (the expiry sweeper, the atomic Durable `FLUSHDB`, `VersionSequence` ordering, retention, Memory-mode accounting and
+  eviction, `IncludeVersions` backups, rehydrate). Doc fixes: the example version ID (its time prefix decoded to a
+  far-future date) replaced with a real one; version IDs sort by time only within one node; a suspended write or
+  delete also removes a noncurrent `null` version. One statement above was wrong in this Log, not in the doc:
+  `NewerNoncurrentVersions` alone does remove the older versions. Follow-up: the `pepperx_versioning_*` counters
+  miss versions and markers made by RESP commands and expiry (the docs say so).
 
 ### V20. README, Docker Hub pages, CHANGELOG
 
