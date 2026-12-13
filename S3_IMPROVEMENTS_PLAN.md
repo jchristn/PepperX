@@ -115,10 +115,11 @@ it. An item that does not touch a surface says so in its Log ("Dashboard: no cha
 | S24 | SDKs | S07, S13, S22 | Not started |
 | S25 | Analytics, telemetry, and Grafana | S12, S13, S10, S16 | Not started |
 | S26 | Client conformance suite and CI | S01, all behavior items | Not started |
-| S27 | Benchmarks | S02, S10, S13 | Not started |
+| S27 | Benchmarks | S02, S10, S13 | Done (three hypotheses missed; follow-ups in S31) |
 | S28 | Documentation, README, and Docker Hub pages | all behavior items | Not started |
 | S29 | Postman | all behavior items | Not started |
 | S30 | Release and upgrade notes | all | Not started |
+| S31 | Performance follow-ups from S27 | S27 | Not started |
 
 ## Gap traceability
 
@@ -2965,20 +2966,61 @@ Log:
 
 ### S27. Benchmarks
 
-Status: Not started · Depends on: S02, S10, S13
+Status: Done · Depends on: S02, S10, S13
 
-- [ ] S27.1 Hypotheses in `bench/README.md` before measuring: `GetObject` of 1 GiB peak memory drops by at least
-      1 GiB and throughput does not fall; CRC64NVME by default costs under 5 percent of 1 GiB `PutObject` throughput;
-      SHA256 checksums under 15 percent; chunk-signature verification under 10 percent; a conditional `PutObject`
-      adds under 1 ms p50 on small objects.
-- [ ] S27.2 Arms: direct to a node and through Warden, before and after.
-- [ ] S27.3 Results with provenance under `bench/results/`, summarized in `docs/S3_API.md` and, for Warden, in
-      `docs/WARDEN.md` Performance.
-- [ ] S27.4 Any missed hypothesis gets a follow-up item in this plan.
+- [x] S27.1 Hypotheses in `bench/README.md` before measuring: `GetObject` of 1 GiB peak memory drops by at least
+      1 GiB and throughput does not fall; CRC64NVME by default costs under 5 percent of 1 GiB `PutObject`
+      throughput; SHA256 checksums under 15 percent; chunk-signature verification under 10 percent; a conditional
+      `PutObject` adds under 1 ms p50 on small objects. (Claude, 2026-12-12)
+- [x] S27.2 Arms: direct to a node and through Warden, before and after. (Claude, 2026-12-12)
+- [x] S27.3 Results with provenance under `bench/results/`, summarized in `docs/S3_API.md` and, for Warden, in
+      `docs/WARDEN.md` Performance. (Claude, 2026-12-12)
+- [x] S27.4 Any missed hypothesis gets a follow-up item in this plan. (S31, Claude, 2026-12-12)
 
 Acceptance criteria: results recorded for both arms, and the defaults (D6, S19) are kept or changed on the evidence.
 
 Log:
+
+- 2026-12-12: Done.
+  - **Tooling.** `Test.Performance --mode s3` (`S3Bench`, `S3BenchRow`; `WardenArm` gains `pid=label:pid`) and
+    `bench/s3.sh`. Raw SigV4 requests built with `Test.Shared/S3RawSigner.cs` (linked into the project) and
+    `UNSIGNED-PAYLOAD`, or a pre-signed `aws-chunked` body; every checksum computed before the clock starts, so the
+    differences are the server's. The harness samples the node's and Warden's working set every 10 ms during each
+    large operation. The script builds the node and Warden from the working tree and from a baseline commit
+    (default `4f7d1814`, the last before any S item; `git archive`, no worktree), runs them natively on
+    `127.0.0.1` with nodes in Durable mode on a private PostgreSQL 17 container, provisions a Warden tenant
+    credential (a user and its credential, both granted `TenantAdmin`), and stops only the PIDs it recorded in a
+    `mktemp -d` directory. The W19 Docker stack (`bench/warden.sh`) was not used: it runs published images, and the
+    `after` build has none.
+  - **Hypotheses (S27.1).** Taken verbatim from this item, which fixed them before any measurement. Two short
+    64 MiB smoke runs checked the tooling before `bench/README.md` was written; their numbers were discarded.
+  - **Round 1** (Apple M5 Max, 18 CPUs, 128 GiB, macOS 26.6, .NET 10.0.14; commit `497508e1` against `4f7d1814`;
+    1 GiB objects, 3 runs, one small-object worker; 15 minutes; no errors). `bench/results/s3-497508e1-core-,
+    -checksum-, -chunksig-20261213T020931Z.json`.
+    1. 1 GiB `GetObject`: node peak +2,043 MiB before, +3 MiB after; 2,726 to 3,698 MiB/s direct, 2,197 to
+       3,479 MiB/s through Warden. **Met.**
+    2. Default CRC64NVME: 377 MiB/s against 490 MiB/s with `S3.DefaultChecksumAlgorithm` `None`, 23 percent.
+       **Missed.** Cause: a third hash in series after MD5 (829 MiB/s here) and SHA-256 (3,108 MiB/s), and
+       `Crc64Nvme` (slicing-by-8) runs at 1,969 MiB/s against 10,780 for CRC32C; the series model predicts
+       392 MiB/s. A request that sends CRC32 or CRC32C verifies at full speed (481, 451 MiB/s). No measurable cost
+       on 1 KiB writes. Multipart without a checksum: `CompleteMultipartUpload` of 256 MiB 668 ms against 548 ms
+       (the default is computed over the assembled bytes at completion).
+    3. SHA256 header: 423 MiB/s against 493 MiB/s on `before`, 14 percent. **Met, narrowly.**
+    4. Chunk-signature verification: 278 MiB/s against 321 MiB/s unverified, 13 percent. **Missed.** The unverified
+       `after` decoder is also slower than `before`'s (321 against 364 MiB/s).
+    5. Conditional `PutObject`, 1 KiB, Durable: `If-None-Match: *` 13.5 ms against 10.2 ms (+3.3 ms; runs overlap
+       somewhat), `If-Match` 14.2 ms against 9.6 ms (+4.6 ms, every run higher). **Missed.** Through Warden +0.5 and
+       +5.0 ms.
+  - **Defaults (acceptance).** Kept: D6 (`Crc64Nvme`) and `S3.VerifyChunkSignatures` `true`. The evidence says the
+    cost comes from the implementation, not the decision: CRC64NVME can be computed several times faster with
+    carry-less multiplication, and clients that send their own checksum (current AWS SDKs) do not pay it. Operators
+    can turn either off; `docs/S3_API.md` Performance says when that is worth it. Revisit after S31.1 if it does
+    not close the gap.
+  - **Not measured here:** Memory mode, a Linux host, several nodes behind Warden, parallel large transfers, and
+    Warden chunk verification (S19.3 is blocked).
+  - **Surfaces:** bench tooling and docs only (`bench/README.md`, `docs/S3_API.md`, `docs/WARDEN.md`, CHANGELOG).
+    Node, Warden, REST/WebSockets/MCP, storage, dashboards, SDKs, Grafana, Postman: no change. No product code
+    changed, so no test suite was rerun; `Test.Performance` builds with 0 warnings.
 
 ### S28. Documentation, README, and Docker Hub pages
 
@@ -3047,6 +3089,29 @@ Status: Not started · Depends on: all
       upload flow onto PepperX, start to finish, from the documentation alone; findings filed as follow-ups.
 
 Acceptance criteria: the release notes let an operator upgrade a cluster and let a client owner know what changed.
+
+Log:
+
+### S31. Performance follow-ups from S27
+
+Status: Not started · Depends on: S27
+
+From the hypotheses S27 missed (`bench/README.md`, S3 results). Rerun `bench/s3.sh` after each and record the result.
+
+- [ ] S31.1 CRC64NVME at memory speed: a carry-less multiplication (folding) implementation of `Crc64Nvme` on ARM64
+      (PMULL) and x64 (PCLMULQDQ), with the slicing-by-8 tables as the fallback and the AWS SDK test vectors.
+      Target: the default checksum under 5 percent of 1 GiB `PutObject` throughput (S27 measured 23 percent).
+- [ ] S31.2 Hash once per byte: compute MD5, SHA-256, and the checksum in one pass over each buffer (or on parallel
+      buffers) instead of three streams in series; the same at `CompleteMultipartUpload`.
+- [ ] S31.3 Chunk decoding and verification: profile `AwsChunkedStream` and `SigV4ChunkVerifier` (S27: unverified
+      321 MiB/s against 364 before; verified 278 MiB/s). Target: verification under 10 percent, decoding back to the
+      `before` rate.
+- [ ] S31.4 Conditional writes: find the extra milliseconds (`ObjectWriteService.ResolveConditionAsync` and the commit
+      under the condition; S27: +3.3 ms for `If-None-Match: *`, +4.6 ms for `If-Match` on a Durable node). Target:
+      under 1 ms p50, or record why a Durable node cannot.
+
+Acceptance criteria: each target met on a rerun of `bench/s3.sh`, or the hypothesis revised in `bench/README.md` with
+the reason, and the D6 default confirmed or changed on the new numbers.
 
 Log:
 
