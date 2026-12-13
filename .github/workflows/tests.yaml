@@ -12,6 +12,12 @@
 # Warden suite on SQLite with the rest. The provider matrix runs every suite again with Warden on
 # PostgreSQL 16, MySQL 8.4, and SQL Server 2022. The Warden dashboard and the SDK harnesses have
 # their own jobs. No step filters suites or continues on error.
+#
+# The S3 client conformance matrix (S3_IMPROVEMENTS_PLAN.md S26) runs every real S3 client (the AWS
+# CLI, mc, rclone, s3cmd, boto3, the AWS SDK for JavaScript v3) against a Durable node, a Memory
+# node, and a node behind Warden, through tests/S3ConformanceMatrix.sh. Its gate job first replays
+# the recorded Amazon S3 reference answers (tests/s3-reference, offline mode) against a node. No job
+# here talks to AWS or needs a secret: every key is generated for the run.
 
 name: tests
 
@@ -305,6 +311,122 @@ jobs:
       - name: Node log
         if: always()
         run: cat "$RUNNER_TEMP/node/node.log" || true
+
+  s3-reference-gate:
+    # S26: the S01.4 reference probes against a Memory node started from the build, compared with
+    # the Amazon S3 answers recorded in tests/s3-reference/aws-observed.json. Offline: the probe
+    # never gets --aws, and the matrix clears every AWS_* variable from its environment.
+    name: S3 reference probes (gate)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 10.0.x
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Build node and Warden (Release)
+        run: dotnet build src/PepperX.sln -c Release
+
+      - name: Reference probes
+        run: >-
+          tests/S3ConformanceMatrix.sh --stacks memory --probe-only --no-build
+          --results s3-reference-gate.json --logs "$RUNNER_TEMP/s3-logs"
+
+      - name: Upload results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: s3-reference-gate
+          path: |
+            s3-reference-gate.json
+            ${{ runner.temp }}/s3-logs
+          if-no-files-found: warn
+
+  s3-clients:
+    # S26: the client conformance matrix, one stack per job. "warden" puts PepperX.Warden (SQLite)
+    # in front of a Durable node and signs with tenant credentials it provisions. Each stack builds
+    # a 3 GiB object that every client downloads in one GetObject, and 1,005 buckets that every
+    # client lists. mc, rclone, and s3cmd run from the images pinned in tests/clients.env; the AWS
+    # CLI is the runner's; boto3 and the JavaScript SDK are installed at their pinned versions.
+    name: S3 clients (${{ matrix.stack }})
+    needs: s3-reference-gate
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+
+    strategy:
+      fail-fast: false
+      matrix:
+        stack: [durable, memory, warden]
+
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_USER: pepperx_test
+          POSTGRES_PASSWORD: pepperx_test
+          POSTGRES_DB: pepperx_test
+        ports:
+          - 5433:5432
+        options: >-
+          --health-cmd "pg_isready -U pepperx_test -d pepperx_test"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 20
+
+    env:
+      PEPPERX_TEST_DB_HOST: 127.0.0.1
+      PEPPERX_TEST_DB_PORT: 5433
+      PEPPERX_TEST_DB_USER: pepperx_test
+      PEPPERX_TEST_DB_PASSWORD: pepperx_test
+      PEPPERX_TEST_DB_NAME: pepperx_test
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 10.0.x
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Build node and Warden (Release)
+        run: dotnet build src/PepperX.sln -c Release
+
+      - name: Pull the pinned client images
+        run: |
+          for name in MC_IMAGE RCLONE_IMAGE S3CMD_IMAGE JQ_IMAGE; do
+            docker pull --quiet "$(grep "^$name=" tests/clients.env | cut -d= -f2)"
+          done
+
+      - name: Client matrix on ${{ matrix.stack }}
+        env:
+          PEPPERX_CLIENT_CACHE: ${{ runner.temp }}/pepperx-clients
+        run: >-
+          tests/S3ConformanceMatrix.sh --stacks ${{ matrix.stack }} --no-build
+          --results s3-clients-${{ matrix.stack }}.json --logs "$RUNNER_TEMP/s3-logs"
+
+      - name: Upload results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: s3-clients-${{ matrix.stack }}
+          path: |
+            s3-clients-${{ matrix.stack }}.json
+            ${{ runner.temp }}/s3-logs
+          if-no-files-found: warn
 
   docker:
     name: Docker images
