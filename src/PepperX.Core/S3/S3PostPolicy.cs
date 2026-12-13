@@ -16,6 +16,12 @@ namespace PepperX.Core.S3
     {
         #region Public-Members
 
+        /// <summary>Amazon S3's message for a file above <c>content-length-range</c> (probe POST-9).</summary>
+        public const string TooLargeMessage = "Your proposed upload exceeds the maximum allowed size";
+
+        /// <summary>Amazon S3's message for a file below <c>content-length-range</c> (probe POST-9).</summary>
+        public const string TooSmallMessage = "Your proposed upload is smaller than the minimum allowed size";
+
         /// <summary>When the policy stops being valid, UTC.</summary>
         public DateTime ExpirationUtc { get; private set; } = DateTime.MinValue;
 
@@ -183,7 +189,7 @@ namespace PepperX.Core.S3
             // Amazon S3 adds ProposedSize and MaxSizeAllowed or MinSizeAllowed to the error (probe POST-9).
             if (maximum != null && length > maximum.Value)
             {
-                S3PostException large = new S3PostException(400, S3ErrorCodes.EntityTooLarge, "Your proposed upload exceeds the maximum allowed size");
+                S3PostException large = new S3PostException(400, S3ErrorCodes.EntityTooLarge, TooLargeMessage);
                 large.Elements.Add(new KeyValuePair<string, string>("ProposedSize", length.ToString(CultureInfo.InvariantCulture)));
                 large.Elements.Add(new KeyValuePair<string, string>("MaxSizeAllowed", maximum.Value.ToString(CultureInfo.InvariantCulture)));
                 throw large;
@@ -191,7 +197,7 @@ namespace PepperX.Core.S3
 
             if (complete && minimum != null && length < minimum.Value)
             {
-                S3PostException small = new S3PostException(400, S3ErrorCodes.EntityTooSmall, "Your proposed upload is smaller than the minimum allowed size");
+                S3PostException small = new S3PostException(400, S3ErrorCodes.EntityTooSmall, TooSmallMessage);
                 small.Elements.Add(new KeyValuePair<string, string>("ProposedSize", length.ToString(CultureInfo.InvariantCulture)));
                 small.Elements.Add(new KeyValuePair<string, string>("MinSizeAllowed", minimum.Value.ToString(CultureInfo.InvariantCulture)));
                 throw small;

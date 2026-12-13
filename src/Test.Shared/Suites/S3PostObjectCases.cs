@@ -390,7 +390,10 @@ namespace Test.Shared.Suites
                 }
 
                 // POST-10, POST-11.
-                await ExpectAsync(http, target, Unsigned(text, S3PostFormBuilder.Policy(later, "[\"sounds-like\",\"$key\",\"x\"]"), "u/x.txt", null), 400, "InvalidPolicyDocument", "POST-10 an unknown operator", ct, "Invalid Policy: Invalid Condition: unknown operation 'sounds-like'.").ConfigureAwait(false);
+                // On an anonymous node S3Server decodes the policy before any PepperX hook runs, and S3Server 8.3.3 words an
+                // unknown operator "Invalid Simple-Condition" where Amazon S3 says "Invalid Condition" (POST-10). The signed
+                // case below gets Amazon S3's message.
+                await ExpectAsync(http, target, Unsigned(text, S3PostFormBuilder.Policy(later, "[\"sounds-like\",\"$key\",\"x\"]"), "u/x.txt", null), 400, "InvalidPolicyDocument", "POST-10 an unknown operator (anonymous node, S3Server's wording)", ct, "unknown operation 'sounds-like'.").ConfigureAwait(false);
                 await ExpectAsync(http, target, Unsigned(text, S3PostFormBuilder.Policy(later, "{\"bucket\":\"" + bucket + "\",\"x-amz-meta-probe\":\"expected\"}", "[\"starts-with\",\"$key\",\"u/\"]"), "u/x.txt", null), 400, "InvalidPolicyDocument", "POST-11 an object condition with two properties", ct, "Simple-Conditions must have exactly one property specified.").ConfigureAwait(false);
             }
 
@@ -416,6 +419,9 @@ namespace Test.Shared.Suites
 
                 await ExpectAsync(http, target, Scoped(bucket, "in/e.txt", text, now, now.ToString("yyyyMMdd", CultureInfo.InvariantCulture), "ec2"), 400, "InvalidArgument", "POST-4 a scope for another service", ct, "incorrect service \"ec2\". This endpoint belongs to \"s3\".").ConfigureAwait(false);
 
+                // POST-10 on a node that verifies signatures: Amazon S3's message.
+                await ExpectAsync(http, target, Scoped(bucket, "in/u.txt", text, now, now.ToString("yyyyMMdd", CultureInfo.InvariantCulture), "s3", "[\"sounds-like\",\"$key\",\"x\"]"), 400, "InvalidPolicyDocument", "POST-10 an unknown operator in a signed form", ct, "Invalid Policy: Invalid Condition: unknown operation 'sounds-like'.").ConfigureAwait(false);
+
                 // POST-3: an x-amz-date a day after the scope date is accepted.
                 using (HttpResponseMessage post = await Scoped(bucket, "in/d.txt", text, now, now.AddDays(-1).ToString("yyyyMMdd", CultureInfo.InvariantCulture), "s3").PostAsync(http, target, null, ct).ConfigureAwait(false))
                 {
@@ -428,12 +434,14 @@ namespace Test.Shared.Suites
         /// A SigV4 form whose credential scope names <paramref name="scopeDate"/> and <paramref name="service"/>, signed with
         /// that scope, and whose x-amz-date is <paramref name="signedAt"/>.
         /// </summary>
-        private static S3PostFormBuilder Scoped(string bucket, string key, byte[] file, DateTime signedAt, string scopeDate, string service)
+        private static S3PostFormBuilder Scoped(string bucket, string key, byte[] file, DateTime signedAt, string scopeDate, string service, string? extraCondition = null)
         {
             string amzDate = signedAt.ToString("yyyyMMdd'T'HHmmss'Z'", CultureInfo.InvariantCulture);
             string credential = AccessKey + "/" + scopeDate + "/" + Region + "/" + service + "/aws4_request";
-            string policy = S3PostFormBuilder.Policy(signedAt.AddMinutes(10), "{\"bucket\":\"" + bucket + "\"}", "[\"starts-with\",\"$key\",\"in/\"]",
-                "{\"x-amz-algorithm\":\"AWS4-HMAC-SHA256\"}", "{\"x-amz-credential\":\"" + credential + "\"}", "{\"x-amz-date\":\"" + amzDate + "\"}");
+            List<string> conditions = new List<string> { "{\"bucket\":\"" + bucket + "\"}", "[\"starts-with\",\"$key\",\"in/\"]",
+                "{\"x-amz-algorithm\":\"AWS4-HMAC-SHA256\"}", "{\"x-amz-credential\":\"" + credential + "\"}", "{\"x-amz-date\":\"" + amzDate + "\"}" };
+            if (extraCondition != null) conditions.Add(extraCondition);
+            string policy = S3PostFormBuilder.Policy(signedAt.AddMinutes(10), conditions.ToArray());
             S3PostFormBuilder form = new S3PostFormBuilder { File = file };
             form.Add("key", key).Add("x-amz-algorithm", "AWS4-HMAC-SHA256").Add("x-amz-credential", credential).Add("x-amz-date", amzDate).Add("policy", policy);
             form.Add("x-amz-signature", S3PostForm.SignV4(policy, SecretKey, scopeDate, Region, service));

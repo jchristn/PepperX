@@ -479,7 +479,9 @@ A body may also be sent with HTTP `Transfer-Encoding: chunked` and no `Content-L
 AWS SDK for JavaScript v3 sends a stream `Body` as `aws-chunked` with a CRC32 trailer inside HTTP chunking. The node
 removes the HTTP chunking first, then decodes the `aws-chunked` body, and stores only the payload. An HTTP chunked
 body that ends before its zero-length chunk is `400 IncompleteBody`. (S3Server removes the HTTP chunking since
-8.2.0; Amazon S3 refuses a plain chunked body without `aws-chunked` with `501 NotImplemented`, which the node accepts.)
+8.2.0; Amazon S3 refuses a plain chunked body without `aws-chunked` with `501 NotImplemented`, which the node accepts on
+purpose: S3Server 8.3's `RejectChunkedTransferEncoding` is left off, so stream uploads from clients that send plain
+chunking keep working.)
 
 `PutObject` replies with an `ETag` header: the quoted MD5 hex of the stored bytes, the same value
 `HeadObject`, `GetObject`, and `ListObjects` report afterwards, so SDKs that check the ETag against
@@ -1232,6 +1234,11 @@ REST reports and changes too:
   `Disabled`, `Transition`, `NoncurrentVersionTransition`, `Expiration` by `Days` or `Date`, and so on. A value out of
   range is `400 InvalidArgument`; a body that does not parse is `400 MalformedXML`. A refused configuration changes
   nothing.
+- Before those rules, a configuration gets Amazon S3's own checks: no body is `400 MissingRequestBodyError`; no rule,
+  a rule with both or neither of `Filter` and `Prefix`, or more than one form of `Expiration` is `400 MalformedXML`;
+  a rule `ID` over 255 characters or used twice is `400 InvalidArgument`. The `PUT` response carries
+  `x-amz-transition-default-minimum-object-size` (`all_storage_classes_128K` unless the request names
+  `varies_by_storage_class`), as Amazon S3's does.
 - A configuration replaces the previous one: a setting it leaves out is cleared. `Content-MD5` is not required;
   when sent, it is [checked](#content-md5).
 - `GetBucketLifecycleConfiguration` renders the settings as one rule with the ID `pepperx-lifecycle` (rule IDs are
@@ -1273,7 +1280,8 @@ already know the answers:
 - **Malformed requests.** A policy body that does not parse, or has no `Owner/ID` or `AccessControlList`, is
   `400 MalformedACLError`; an ownership body that does not parse, has no single rule, or names an undefined value is
   `400 MalformedXML`. `PutBucketAcl` or `PutObjectAcl` with both an ACL header and a body is `400 UnexpectedContent`,
-  and with neither `400 MissingRequestBodyError`. `Content-MD5` is not required; when sent, it is
+  with both a canned ACL and a grant header `400 InvalidRequest`, and with neither `400 MissingSecurityHeader` (naming
+  `x-amz-acl`), as Amazon S3 answers. `Content-MD5` is not required; when sent, it is
   [checked](#content-md5).
 - **Missing things.** A missing bucket is `404 NoSuchBucket` and a missing key `404 NoSuchKey`, for reads and writes
   alike. `GetObjectAcl` and `PutObjectAcl` take `versionId`: an unknown version is `404 NoSuchVersion`, a delete marker
@@ -1506,7 +1514,9 @@ Errors are returned as S3 XML with the conventional codes, so S3 clients handle 
 | An ACL policy body that does not parse, or lacks `Owner/ID` or `AccessControlList` | `MalformedACLError` | 400 |
 | An ownership controls body that does not parse, has no single rule, or names an undefined value | `MalformedXML` | 400 |
 | `PutBucketAcl` or `PutObjectAcl` with both an ACL header and a body | `UnexpectedContent` | 400 |
-| `PutBucketAcl`, `PutObjectAcl`, or `PutBucketOwnershipControls` with nothing to set | `MissingRequestBodyError` | 400 |
+| `PutBucketAcl` or `PutObjectAcl` with neither an ACL header nor a body | `MissingSecurityHeader` | 400 |
+| `PutBucketAcl` or `PutObjectAcl` with both `x-amz-acl` and an `x-amz-grant-*` header | `InvalidRequest` | 400 |
+| `PutBucketOwnershipControls` or `PutBucketLifecycleConfiguration` without a body | `MissingRequestBodyError` | 400 |
 | A subresource PepperX does not implement, or a `versionId` on an operation that takes none ([list](#how-a-node-answers-them)) | `NotImplemented` | 501 |
 | A header asking for encryption (KMS, SSE-C, or `AES256` without `S3.AttestEncryptionAtRest`), object lock, or a website redirect ([list](#headers-pepperx-refuses)) | `NotImplemented` | 501 |
 | `x-amz-server-side-encryption` with a value that is not an encryption method | `InvalidArgument` | 400 |

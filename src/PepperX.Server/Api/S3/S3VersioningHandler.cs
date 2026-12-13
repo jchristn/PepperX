@@ -33,7 +33,6 @@ namespace PepperX.Server.Api.S3
         private const string HeaderVersionId = "x-amz-version-id";
         private const string HeaderDeleteMarker = "x-amz-delete-marker";
         private const string HeaderCopySourceVersionId = "x-amz-copy-source-version-id";
-        private const string S3Namespace = "http://s3.amazonaws.com/doc/2006-03-01/";
         private const string LifecycleRuleId = "pepperx-lifecycle";
         private const int MaxConfigurationBytes = 1024 * 1024;
         private const int MaxLifecycleRules = 1000;
@@ -44,6 +43,7 @@ namespace PepperX.Server.Api.S3
         private readonly Owner _Owner;
         private readonly LoggingModule? _Logging;
         private readonly Func<S3Context, Stream> _RequestPayload;
+        private readonly Func<S3Context, byte[]> _DocumentBody;
 
         #endregion
 
@@ -58,8 +58,9 @@ namespace PepperX.Server.Api.S3
         /// <param name="owner">Owner reported in version listings.</param>
         /// <param name="logging">Optional logging module.</param>
         /// <param name="requestPayload">Opens a request's payload (decoding aws-chunked bodies).</param>
+        /// <param name="documentBody">The decoded body S3Server read for an XML request, with any chunk signatures verified.</param>
         /// <exception cref="ArgumentNullException">A required argument is null.</exception>
-        internal S3VersioningHandler(ContainerService containers, ObjectReadService reads, S3Settings settings, Owner owner, LoggingModule? logging, Func<S3Context, Stream> requestPayload)
+        internal S3VersioningHandler(ContainerService containers, ObjectReadService reads, S3Settings settings, Owner owner, LoggingModule? logging, Func<S3Context, Stream> requestPayload, Func<S3Context, byte[]> documentBody)
         {
             _Containers = containers ?? throw new ArgumentNullException(nameof(containers));
             _Reads = reads ?? throw new ArgumentNullException(nameof(reads));
@@ -67,6 +68,7 @@ namespace PepperX.Server.Api.S3
             _Owner = owner ?? throw new ArgumentNullException(nameof(owner));
             _Logging = logging;
             _RequestPayload = requestPayload ?? throw new ArgumentNullException(nameof(requestPayload));
+            _DocumentBody = documentBody ?? throw new ArgumentNullException(nameof(documentBody));
         }
 
         #endregion
@@ -146,7 +148,11 @@ namespace PepperX.Server.Api.S3
             }
         }
 
-        internal async Task<bool> GetBucketLifecycleAsync(S3Context ctx)
+        /// <summary>
+        /// <c>Bucket.ReadLifecycle</c>: one whole-bucket rule carrying every action the container's settings express, or
+        /// null (S3Server answers <c>404 NoSuchLifecycleConfiguration</c>) when they express none.
+        /// </summary>
+        internal async Task<LifecycleConfiguration?> GetBucketLifecycleAsync(S3Context ctx)
         {
             try
             {
@@ -154,38 +160,26 @@ namespace PepperX.Server.Api.S3
                 bool noncurrent = container.NoncurrentVersionExpirationDays.HasValue;
                 bool markers = container.ExpiredObjectDeleteMarkerCleanup;
                 bool multipart = container.MultipartUploadExpiryDays.HasValue;
-                if (!noncurrent && !markers && !multipart && !container.NewerNoncurrentVersions.HasValue)
-                {
-                    Error none = new Error(ErrorCode.NoSuchLifecycleConfiguration);
-                    none.BucketName = ctx.Request.Bucket;
-                    throw new S3Exception(none);
-                }
+                if (!noncurrent && !markers && !multipart && !container.NewerNoncurrentVersions.HasValue) return null;
 
-                // One whole-bucket rule carries every action the container's settings express.
-                StringBuilder xml = new StringBuilder();
-                xml.Append("<?xml version=\"1.0\" encoding=\"UTF-8\"?>");
-                xml.Append("<LifecycleConfiguration xmlns=\"").Append(S3Namespace).Append("\"><Rule>");
-                xml.Append("<ID>").Append(LifecycleRuleId).Append("</ID><Filter></Filter><Status>Enabled</Status>");
-                if (markers) xml.Append("<Expiration><ExpiredObjectDeleteMarker>true</ExpiredObjectDeleteMarker></Expiration>");
+                LifecycleRule rule = new LifecycleRule();
+                rule.ID = LifecycleRuleId;
+                rule.Filter = new LifecycleRuleFilter();
+                rule.Status = LifecycleRuleStatusEnum.Enabled;
+                if (markers) rule.Expiration = new LifecycleExpiration { ExpiredObjectDeleteMarker = true };
                 if (noncurrent || container.NewerNoncurrentVersions.HasValue)
                 {
-                    xml.Append("<NoncurrentVersionExpiration>");
-                    if (noncurrent) xml.Append("<NoncurrentDays>").Append(container.NoncurrentVersionExpirationDays!.Value.ToString(CultureInfo.InvariantCulture)).Append("</NoncurrentDays>");
-                    if (container.NewerNoncurrentVersions.HasValue) xml.Append("<NewerNoncurrentVersions>").Append(container.NewerNoncurrentVersions.Value.ToString(CultureInfo.InvariantCulture)).Append("</NewerNoncurrentVersions>");
-                    xml.Append("</NoncurrentVersionExpiration>");
+                    rule.NoncurrentVersionExpiration = new NoncurrentVersionExpiration
+                    {
+                        NoncurrentDays = container.NoncurrentVersionExpirationDays,
+                        NewerNoncurrentVersions = container.NewerNoncurrentVersions
+                    };
                 }
-                if (multipart)
-                {
-                    xml.Append("<AbortIncompleteMultipartUpload><DaysAfterInitiation>")
-                        .Append(container.MultipartUploadExpiryDays!.Value.ToString(CultureInfo.InvariantCulture))
-                        .Append("</DaysAfterInitiation></AbortIncompleteMultipartUpload>");
-                }
-                xml.Append("</Rule></LifecycleConfiguration>");
+                if (multipart) rule.AbortIncompleteMultipartUpload = new AbortIncompleteMultipartUpload { DaysAfterInitiation = container.MultipartUploadExpiryDays };
 
-                ctx.Response.StatusCode = 200;
-                ctx.Response.ContentType = "application/xml";
-                await ctx.Response.Send(xml.ToString()).ConfigureAwait(false);
-                return true;
+                LifecycleConfiguration config = new LifecycleConfiguration();
+                config.Rules.Add(rule);
+                return config;
             }
             catch (Exception ex)
             {
@@ -193,12 +187,18 @@ namespace PepperX.Server.Api.S3
             }
         }
 
-        internal async Task<bool> PutBucketLifecycleAsync(S3Context ctx)
+        /// <summary>
+        /// <c>Bucket.WriteLifecycle</c>. S3Server has already refused what Amazon S3 refuses (an empty body, a body that is
+        /// not a lifecycle configuration, and <see cref="LifecycleConfiguration.Validate"/>'s rules). The body is then read
+        /// again, element by element, for the subset PepperX expresses (<see cref="ParseLifecycle"/>), so an element PepperX
+        /// does not implement is named in a <c>501</c> even when S3Server's model would have ignored it.
+        /// </summary>
+        internal async Task PutBucketLifecycleAsync(S3Context ctx, LifecycleConfiguration lifecycle)
         {
             try
             {
                 await RequireBucketAsync(ctx).ConfigureAwait(false);
-                XElement root = await ReadConfigurationAsync(ctx, "LifecycleConfiguration").ConfigureAwait(false);
+                XElement root = ParseConfiguration(_DocumentBody(ctx), "LifecycleConfiguration");
                 S3LifecycleSubset subset = ParseLifecycle(root);
 
                 // The configuration replaces the previous one: what it does not set is cleared.
@@ -210,10 +210,6 @@ namespace PepperX.Server.Api.S3
                 };
                 await _Containers.SetRetentionAsync(ctx.Request.Bucket, retention, ctx.Http.Token).ConfigureAwait(false);
                 await _Containers.SetMultipartExpiryAsync(ctx.Request.Bucket, subset.AbortDays, ctx.Http.Token).ConfigureAwait(false);
-
-                ctx.Response.StatusCode = 200;
-                await ctx.Response.Send().ConfigureAwait(false);
-                return true;
             }
             catch (Exception ex)
             {
@@ -221,16 +217,16 @@ namespace PepperX.Server.Api.S3
             }
         }
 
-        internal async Task<bool> DeleteBucketLifecycleAsync(S3Context ctx)
+        /// <summary>
+        /// <c>Bucket.DeleteLifecycle</c> (S3Server answers <c>204</c>).
+        /// </summary>
+        internal async Task DeleteBucketLifecycleAsync(S3Context ctx)
         {
             try
             {
                 await RequireBucketAsync(ctx).ConfigureAwait(false);
                 await _Containers.SetRetentionAsync(ctx.Request.Bucket, new ContainerRetentionSettings(), ctx.Http.Token).ConfigureAwait(false);
                 await _Containers.SetMultipartExpiryAsync(ctx.Request.Bucket, null, ctx.Http.Token).ConfigureAwait(false);
-                ctx.Response.StatusCode = 204;
-                await ctx.Response.Send().ConfigureAwait(false);
-                return true;
             }
             catch (Exception ex)
             {
@@ -409,6 +405,11 @@ namespace PepperX.Server.Api.S3
                 body = buffer.ToArray();
             }
 
+            return ParseConfiguration(body, rootName);
+        }
+
+        private static XElement ParseConfiguration(byte[] body, string rootName)
+        {
             if (body.Length == 0) throw new S3Exception(new Error(ErrorCode.MissingRequestBodyError));
 
             XDocument doc;

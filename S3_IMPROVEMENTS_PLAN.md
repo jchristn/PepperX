@@ -87,7 +87,7 @@ it. An item that does not touch a surface says so in its Log ("Dashboard: no cha
 | L1 | S3Server: release `GetObject` response streams after sending | | Done (S3Server 8.1.3) |
 | L2 | S3Server: `ListBuckets` paging and prefix | | Done (S3Server 8.2.0) |
 | L3 | S3Server: browser-based POST uploads | | Done (S3Server 8.2.0) |
-| L4 | S3Server: verification sweep for callbacks this plan uses | | Done (S3Server 8.2.0 and 8.2.1; `MalformedTrailerError` still missing) |
+| L4 | S3Server: verification sweep for callbacks this plan uses | | Done (S3Server 8.2.0, 8.2.1, and 8.3.3) |
 | S00 | Shared S3 core in PepperX.Core | | Done |
 | S01 | Conformance baseline and client matrix | | Done |
 | S02 | Streaming `GetObject` | L1 | Done |
@@ -292,7 +292,7 @@ Log:
 
 ### L4. S3Server: verification sweep for callbacks this plan uses
 
-Status: Done (`MalformedTrailerError` is still missing; see the Log) · Depends on: none · Repository: `~/Code/S3Server`
+Status: Done (S3Server 8.3.3 adds `MalformedTrailerError` and the other codes; see the Log) · Depends on: none · Repository: `~/Code/S3Server`
 
 - [x] L4.1 Confirm, and add where missing: `Bucket.ReadAcl`, `Bucket.WriteAcl`, `Object.ReadAcl`, `Object.WriteAcl`,
       `Bucket.ReadVersioning`, `Bucket.ReadVersions` (ListObjectVersions with `prefix`, `delimiter`, `key-marker`,
@@ -367,6 +367,67 @@ Log:
     and `412 PreconditionFailed` for any other body (it was `400 InvalidRequest`). An expired SigV2 presigned URL
     keeps `403 AccessDenied` but with S3Server's generic message instead of `Request has expired.`.
   - **Results** (PostgreSQL in a private container): after rebasing onto `feature/s3` at cd3a0d0c, on S3Server 8.2.1, S3Core, S3Protocol, S3ProtocolMemory, S3Multipart(+Memory), S3Versioning(+Memory), ObjectAttributesProtocol(+Memory), RestApi(+Memory), WardenS3, WardenS3EndToEnd, WardenVersioning, ExternalClient, ExternalClientMemory with `--provider postgresql`: 605 cases, 602 passed, 3 skipped (Memory mode: `S02GetObject6GiB`, `S02LegacyObjectEtag`, `ConditionalWriteCluster`), 0 failed. Against a Memory node bound to 127.0.0.1 with `S3.AllowAnonymous` false and `BaseDomains` `s3.localhost` (ports 18471 to 18476): `tests/AwsCliTest.sh --strict` 163 of 163, `--strict --virtual-host` 170 of 170; `s3_reference_probe.py` against the recorded answers (no AWS credentials): 45 probes, 43 match, 2 accepted (CHK-4, CHK-5), 0 failing. On 8.2.0 before the rebase the same suites (minus a killed ExternalClient run) and scripts passed too, apart from the then-known cluster 500 once in S13.5. Build: 0 warnings apart from NU1903.
+- 2026-12-12: PepperX moved from S3Server 8.2.1 to 8.3.3 (nuget.org; 8.3.0 and 8.3.1 are unlisted bad packages, so
+  8.3.3 is referenced explicitly). 8.3.3 adds `ConditionalRequestConflict`, `MalformedTrailerError`,
+  `AccessControlListNotSupported`, and `NoSuchTagSet` (sent as itself), errors with any code, the size elements
+  (`ProposedSize`, `MinSizeAllowed`, `MaxSizeAllowed`), lifecycle callbacks, `aws-chunked` decoding of the XML bodies
+  S3Server reads, Amazon S3's presigned URL answers, and `content-length-range` enforced while a POST file streams.
+  What the node no longer works around:
+  - **Removed:** `S3CodedException` and its hand-written XML errors; S13's `HandleConditionalWriteAsync` (a lost race
+    is `ErrorCode.ConditionalRequestConflict` from the callback, `S3ErrorMapper`); S10's `HandleTrailerWriteAsync`
+    (uploads naming a trailer are callbacks again: PepperX decodes the body itself from `S3Request.Data`, so the
+    library's own trailer check, which runs in `ReadChunk` and `DataAsBytes`, does not apply, but PepperX's
+    `MalformedTrailerException` now maps to `ErrorCode.MalformedTrailerError`); the pre-routing `NoSuchTagSet` answer
+    (`BucketReadTaggingAsync` throws `ErrorCode.NoSuchTagSet` with `BucketName`); `S3PresignedUrlGate` (8.3.3 answers
+    PRE-1 to PRE-6 as Amazon S3 does); `S3PostLengthStream` (S3Server enforces `content-length-range` first). Telemetry
+    takes an error's code from `Error.WireCode`.
+  - **Moved to callbacks:** `PutBucketAcl`, `PutObjectAcl` (`Bucket.WriteAcl`, `Object.WriteAcl`),
+    `PutBucketOwnershipControls` (`Bucket.WriteOwnershipControls`), and the lifecycle subset (`Bucket.ReadLifecycle`,
+    `WriteLifecycle`, `DeleteLifecycle`). S3Server answers the body cases first with Amazon S3's codes; the callbacks
+    then apply the shared `S3AccessControl` rules to `S3Request.DataAsBytes` and the existing element-by-element
+    lifecycle subset parser (so an element PepperX does not implement is still named in a `501`). S3Server decodes
+    `aws-chunked` without checking chunk signatures, so `DocumentBody` verifies a signed streaming body's chunk
+    signatures over the raw body the webserver keeps (S19) before a callback uses it. Follow-up, not changed here:
+    the tagging and `DeleteObjects` bodies S3Server already parsed before this change still skip that check.
+  - **Kept, with the reason:** `GetBucketAcl` and `GetObjectAcl` stay pre-routing (S3Server 8.3.3 writes a
+    `CanonicalUser` grantee as `p4:type="CanonicalUser" xmlns:p4="..."` and a plain `Grantee` with no type; Amazon S3
+    writes `xsi:type`). `PutBucketVersioning` stays pre-routing (S3Server answers an unknown `Status` with
+    `MalformedXML` before the callback; PepperX answers `IllegalVersioningConfigurationException`).
+    `CompleteMultipartUpload` and `ListParts` stay (S11: no CRC64NVME or `ChecksumType` in S3Server's models). PepperX's
+    POST policy parser (`S3PostPolicy`, `S3PostForm`) stays: Warden evaluates the same forms and cannot use S3Server
+    (the reason is in a comment on `S3ProtocolHandler.PostObject.cs`). `S3.RejectChunkedTransferEncoding` is not
+    turned on: `BaselineS05ChunkedTransferEncoding` asserts that a plain `Transfer-Encoding: chunked` PutObject is
+    stored (S05 accepted such stream uploads on purpose), so turning it on would break a supported client path.
+  - **8.3.3 defects found (PepperX keeps Amazon S3's answer where it can):**
+    (1) a POST form whose credential names another service is "Error parsing the X-Amz-Credential parameter; incorrect
+    service ..." (the presigned URL message); Amazon S3 says "incorrect service ..." alone (POST-4), so the node keeps
+    `CheckPostCredential` in the pre-request handler.
+    (2) An unknown policy operator is "Invalid Policy: Invalid Simple-Condition: unknown operation '...'."; Amazon S3
+    says "Invalid Policy: Invalid Condition: ..." (POST-10; 8.3.1 had it right). The node decodes a signed form whose
+    SigV4 signature verifies with the shared parser in the pre-request handler (`CheckSignedPostPolicy`); on an
+    anonymous node S3Server decodes the policy before any hook runs, so S3Server's wording goes out there.
+    (3) The streaming `content-length-range` errors say "Your proposed upload exceeds the maximum allowed object size."
+    and "... smaller than the minimum allowed object size."; Amazon S3 omits "object" and the period (POST-9). The
+    `Object.Post` callback rewrites the message on S3Server's own error object.
+    (4) That streaming `EntityTooLarge` has no `ProposedSize` (Amazon S3 sends the file size); no hook can supply it,
+    so POST-9 stays an accepted difference, narrowed to `large_ProposedSize`.
+    (5) The `AccessControlPolicy` grantee serialization above.
+  - **Answers that change, each to Amazon S3's (per S3Server's sources; to confirm under S01.4):** `PutBucketAcl` or
+    `PutObjectAcl` with neither header nor body is `400 MissingSecurityHeader` (was `MissingRequestBodyError`), with
+    `x-amz-acl` and a grant header `400 InvalidRequest`; a lifecycle rule with both or neither of `Filter` and `Prefix`
+    is `MalformedXML` and a repeated rule `ID` `InvalidArgument`; the lifecycle `PUT` response carries
+    `x-amz-transition-default-minimum-object-size`. `AccessControlListNotSupported` keeps its `Resource` (Warden rewrites
+  it), set on S3Server's error by `S3AccessControlHandler.WithResource`.
+- **Results** (PostgreSQL in a private container, Memory node for the scripts): S3Core 29/29; S3Protocol 148/148;
+    S3ProtocolMemory 144 passed, 3 skipped, 1 failed (`PostObjectPolicy`, "Error while copying content to a stream" on
+    the 2 MiB-over-1 MiB POST; it also failed 2 of 6 runs on the 8.2.1 baseline, so it predates this change);
+    S3Multipart and S3MultipartMemory 10/10; S3Versioning and S3VersioningMemory 13/13; ObjectAttributesProtocol and
+    ObjectAttributesProtocolMemory 11/11; RestApi 25/25; AnalyticsProtocol 27 passed and 2 skipped in one run,
+    with one or two timing cases failing in two others (T-ANL-71/72, then T-ANL-57; not S3); WardenS3 6/6;
+    WardenS3EndToEnd 23/23; WardenAuthorization 15/15; ExternalClient S3 cases 49/50 (T-EXT-118, "CRC64NVME: part 2
+    reports its own checksum: null", fails the same way on the 8.2.1 baseline); `tests/AwsCliTest.sh --strict`
+    178 passed, 0 failed; offline probe check 82 probes, 0 failing, 2 accepted (was 2 accepted with POST-9 covering 4
+    fields; now 1). Build: 0 warnings apart from NU1903.
 
 ### S00. Shared S3 core in PepperX.Core
 
@@ -1089,6 +1150,9 @@ Log:
     (`redis-cli --pipe` and `redis-benchmark` in Docker against the RESP listener, which S05 does not touch) time out,
     and still did when rerun alone, on a host shared with several other test runs. 0 build warnings apart from NU1903.
 - 2026-12-12: on S3Server 8.2.x `HttpChunkedRequestStream`, `ConnectionBodyStream`, and `S3UnsignedTrailerAuthenticator` are removed; S3Server de-chunks the body and verifies `STREAMING-UNSIGNED-PAYLOAD-TRAILER` (L4 Log).
+- 2026-12-12 (L4, S3Server 8.3.3): `S3ServerSettings.RejectChunkedTransferEncoding` (Amazon S3's `501` for a plain
+  `Transfer-Encoding: chunked` upload) is left off, so the plain chunked PutObject this item accepts keeps working
+  (`BaselineS05ChunkedTransferEncoding`).
 
 ## Phase 2: Object metadata
 
@@ -1566,6 +1630,9 @@ Log:
     writes store the CRC64NVME S3 `HeadObject` returns with checksum mode; a structured REST write has none; a node
     with `None` stores none); `RestRawWrite` flipped (the metadata now carries the checksum). Results are in the S12
     Log entry of the same date (one run covered both).
+- 2026-12-12 (L4, S3Server 8.3.3): CHK-4 and CHK-7 no longer need the authenticated-request path: an upload naming a
+  trailer is an ordinary `Object.Write` or `Object.UploadPart` callback, and `MalformedTrailerException` maps to
+  `ErrorCode.MalformedTrailerError` (both probes still match).
 
 ### S11. Multipart checksums
 
@@ -2009,6 +2076,9 @@ Log:
   skipped, S3Versioning 13/13, S3Multipart 10/10, RestApi 23/23, AnalyticsCluster 8/8, MultiNodeSemantics 2/2,
   ContainerCacheConsistency 8/8, DurableEngine 53/53, WardenS3 5/5, WardenS3EndToEnd 18/18. Build: 0 warnings apart
   from NU1903.
+- 2026-12-12 (L4, S3Server 8.3.3): `HandleConditionalWriteAsync` and `S3ConditionalWrite.Applies`/`Map` are removed;
+  conditional writes and deletes are ordinary callbacks and a lost race is `ErrorCode.ConditionalRequestConflict`
+  (CW-1 to CW-7 still match).
 
 ### S14. Part-aware reads (`partNumber`)
 
@@ -2356,6 +2426,10 @@ Log:
     allowlist and refusal table changes, error rows, and the Warden authorization and owner notes;
     `docs/ANALYTICS.md` names the six operations. CHANGELOG: one `Added` entry that also says which requests now fail.
 - 2026-12-12: on S3Server 8.2.x `GetBucketOwnershipControls` is the `Bucket.ReadOwnershipControls` callback; the ACL operations and `PutBucketOwnershipControls` stay pre-routing, with the reasons in the L4 Log.
+- 2026-12-12 (L4, S3Server 8.3.3): `PutBucketAcl`, `PutObjectAcl`, and `PutBucketOwnershipControls` are S3Server
+  callbacks; `GetBucketAcl` and `GetObjectAcl` stay pre-routing (S3Server writes the grantee type as `p4:type`). With
+  neither an ACL header nor a body the answer is now `400 MissingSecurityHeader` (S3Server, Amazon S3's code; to confirm
+  under S01.4); `AclWrites` updated. ACL-1 to ACL-4 still match.
 
 ## Phase 6: Addressing and authentication
 
@@ -2516,6 +2590,8 @@ Log:
   HMAC-SHA1), with the same errors as before; `S3Protocol.PresignedUrls` gained the override and a changed-override
   check, and `tests/boto3/s3_conformance.py` passes against an authenticated node (25 of 25).
 - 2026-12-12: on S3Server 8.2.1 both presigned URL versions are verified by S3Server; `S3PresignedUrlGate` keeps only the mixed-authentication refusal, and a scope for another service or date is now `403 SignatureDoesNotMatch` (L4 Log).
+- 2026-12-12 (L4, S3Server 8.3.3): `S3PresignedUrlGate` is removed; S3Server answers mixed authentication, a scope
+  for another service or date, `X-Amz-Expires=0`, and an expired SigV2 URL as Amazon S3 does (PRE-1 to PRE-7 match).
 
 ### S19. Chunk and trailer signature verification
 
@@ -2827,6 +2903,12 @@ Log:
     `HIGH_AVAILABILITY.md` OPTIONS row); Docker `node.json`/`memory.json`/`warden/node.json` (`"CorsOrigins": []`).
     Dashboard: no change (it shows no S3 settings; the admin settings route returns the whole settings object, so the
     field appears there). REST, WebSockets, MCP, SDKs, analytics, Postman: no change.
+- 2026-12-12 (L4, S3Server 8.3.3): `S3PostLengthStream` is removed (S3Server enforces `content-length-range` as the
+  file streams); `EntityTooLarge` now carries `MaxSizeAllowed` and `EntityTooSmall` `ProposedSize` and
+  `MinSizeAllowed`, so POST-9 narrows to `large_ProposedSize`. PepperX's policy parser stays (shared with Warden), and
+  the pre-request handler keeps Amazon S3's messages for POST-4 and, on a node that verifies signatures, POST-10, where
+  S3Server 8.3.3 words them differently (L4 Log). `PostObjectAwsAnswers` asserts S3Server's POST-10 wording on an
+  anonymous node and Amazon S3's on a signed one.
 
 ## Phase 7: Warden
 

@@ -23,7 +23,7 @@ namespace PepperX.Server.Api.S3
     /// <c>x-amz-checksum-type</c> and returns them; <c>UploadPart</c> and <c>UploadPartCopy</c> return each part's checksum;
     /// <c>CompleteMultipartUpload</c> checks the listed part checksums and returns the object's (<c>COMPOSITE</c> with
     /// <c>-N</c>, or <c>FULL_OBJECT</c>); <c>ListParts</c> returns the part checksums and the upload's algorithm and type.
-    /// S3Server (through 8.2.1) has no CRC64NVME or <c>ChecksumType</c> in its <c>CompleteMultipartUpload</c>,
+    /// S3Server (through 8.3.3) has no CRC64NVME or <c>ChecksumType</c> in its <c>CompleteMultipartUpload</c>,
     /// <c>CompleteMultipartUploadResult</c>, <c>ListPartsResult</c>, and <c>Part</c> models, so
     /// <c>CompleteMultipartUpload</c> and <c>ListParts</c> are answered from the authenticated request handler: the body
     /// is read here, and the response is S3Server's XML with the checksum elements added.
@@ -164,7 +164,7 @@ namespace PepperX.Server.Api.S3
             }
             catch (Exception ex)
             {
-                throw S3ConditionalWrite.Map(ex, ctx.Request.Key);
+                throw S3ErrorMapper.Map(ex, ctx.Request.Key);
             }
         }
 

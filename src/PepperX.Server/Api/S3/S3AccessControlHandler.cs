@@ -2,7 +2,6 @@ namespace PepperX.Server.Api.S3
 {
     using System;
     using System.Collections.Generic;
-    using System.IO;
     using System.Threading.Tasks;
     using PepperX.Core.Enums;
     using PepperX.Core.Responses;
@@ -15,26 +14,31 @@ namespace PepperX.Server.Api.S3
     /// ACLs and Object Ownership on a node (S3_IMPROVEMENTS_PLAN.md S16, D1): <c>GetBucketAcl</c>, <c>PutBucketAcl</c>,
     /// <c>GetObjectAcl</c>, <c>PutObjectAcl</c>, <c>GetBucketOwnershipControls</c>, <c>PutBucketOwnershipControls</c>,
     /// and the ACL headers of the writes that take them. Every bucket answers as an Amazon S3 bucket with Object
-    /// Ownership <c>BucketOwnerEnforced</c>; <see cref="S3AccessControl"/> decides. <c>GetBucketOwnershipControls</c> is
-    /// S3Server's <c>Bucket.ReadOwnershipControls</c> callback. The other five are answered by
-    /// <see cref="S3ProtocolHandler"/> before S3Server routes the request, as the lifecycle operations are, because
-    /// S3Server (through 8.2.0) cannot express what they answer: its <c>ErrorCode</c> has no
-    /// <c>AccessControlListNotSupported</c> (the answer to an ACL that grants more than the owner's full control); it
-    /// parses the <c>PutBucketAcl</c>, <c>PutObjectAcl</c>, and <c>PutBucketOwnershipControls</c> bodies itself, before the
-    /// callback, from the raw body (an <c>aws-chunked</c> body is not decoded), refusing an empty body or an unknown
-    /// <c>ObjectOwnership</c> with <c>MalformedXML</c> where Amazon S3 answers <c>MissingRequestBodyError</c> or
-    /// <c>InvalidArgument</c>.
+    /// Ownership <c>BucketOwnerEnforced</c>; <see cref="S3AccessControl"/> decides, the same rules Warden applies. The
+    /// three writes and <c>GetBucketOwnershipControls</c> are S3Server callbacks (since S3Server 8.3.0): S3Server reads
+    /// the body, decoding <c>aws-chunked</c>, and answers
+    /// what Amazon S3 answers before the callback runs (<c>MissingSecurityHeader</c> for no body and no ACL header,
+    /// <c>InvalidRequest</c> for a canned ACL with grant headers, <c>UnexpectedContent</c> for a header with a body,
+    /// <c>MalformedACLError</c> for a policy without <c>Owner</c>, <c>MissingRequestBodyError</c> and <c>MalformedXML</c>
+    /// for an empty or unknown ownership controls body). The callbacks then refuse what PepperX cannot honor with
+    /// <c>ErrorCode.AccessControlListNotSupported</c>, checking the body S3Server decoded with
+    /// <see cref="S3AccessControl.CheckPolicy"/> after verifying a signed streaming body's chunk signatures, which S3Server
+    /// does not check (S19). Before 8.3.0 the writes were answered before S3Server routed them, because S3Server had no
+    /// <c>AccessControlListNotSupported</c> and parsed the bodies itself without <c>aws-chunked</c> decoding.
+    /// <c>GetBucketAcl</c> and <c>GetObjectAcl</c> are still answered before routing, with
+    /// <see cref="S3AccessControl.PolicyXml"/>: S3Server 8.3.3 serializes a <c>CanonicalUser</c> grantee as
+    /// <c>p4:type="CanonicalUser" xmlns:p4="..."</c> (and a plain <c>Grantee</c> with no type at all), where Amazon S3
+    /// writes <c>xmlns:xsi="..." xsi:type="CanonicalUser"</c>, which clients that match the attribute by its prefixed
+    /// name rely on.
     /// </summary>
     internal sealed class S3AccessControlHandler
     {
         #region Private-Members
 
-        private const int MaxDocumentBytes = 1024 * 1024;
-
         private readonly ContainerService _Containers;
         private readonly ObjectReadService _Reads;
         private readonly S3VersioningHandler _Versioning;
-        private readonly Func<S3Context, Stream> _RequestPayload;
+        private readonly Func<S3Context, byte[]> _DocumentBody;
 
         #endregion
 
@@ -46,14 +50,14 @@ namespace PepperX.Server.Api.S3
         /// <param name="containers">Container service.</param>
         /// <param name="reads">Read service.</param>
         /// <param name="versioning">Versioning handler, which resolves a <c>versionId</c>.</param>
-        /// <param name="requestPayload">Opens a request's payload (decoding aws-chunked bodies).</param>
+        /// <param name="documentBody">The decoded body S3Server read for an XML request, with any chunk signatures verified.</param>
         /// <exception cref="ArgumentNullException">An argument is null.</exception>
-        internal S3AccessControlHandler(ContainerService containers, ObjectReadService reads, S3VersioningHandler versioning, Func<S3Context, Stream> requestPayload)
+        internal S3AccessControlHandler(ContainerService containers, ObjectReadService reads, S3VersioningHandler versioning, Func<S3Context, byte[]> documentBody)
         {
             _Containers = containers ?? throw new ArgumentNullException(nameof(containers));
             _Reads = reads ?? throw new ArgumentNullException(nameof(reads));
             _Versioning = versioning ?? throw new ArgumentNullException(nameof(versioning));
-            _RequestPayload = requestPayload ?? throw new ArgumentNullException(nameof(requestPayload));
+            _DocumentBody = documentBody ?? throw new ArgumentNullException(nameof(documentBody));
         }
 
         #endregion
@@ -68,8 +72,7 @@ namespace PepperX.Server.Api.S3
         /// </summary>
         /// <param name="ctx">Request.</param>
         /// <param name="operation">Operation, from <see cref="S3Operations"/>, or null.</param>
-        /// <exception cref="S3CodedException">An ACL PepperX cannot honor.</exception>
-        /// <exception cref="S3Exception">A canned ACL or ownership value Amazon S3 does not define, or an ownership PepperX cannot honor.</exception>
+        /// <exception cref="S3Exception">An ACL PepperX cannot honor, a canned ACL or ownership value Amazon S3 does not define, or an ownership PepperX cannot honor.</exception>
         internal static void CheckWriteHeaders(S3Context ctx, string? operation)
         {
             // The caller resolves the operation only for a request with a query string; PutObject, CopyObject, and
@@ -91,17 +94,16 @@ namespace PepperX.Server.Api.S3
             }
         }
 
+        /// <summary>
+        /// <c>GetBucketAcl</c>, answered from the authenticated request handler: the owner's full control.
+        /// </summary>
         internal async Task<bool> GetBucketAclAsync(S3Context ctx)
         {
             try
             {
                 await RequireBucketAsync(ctx).ConfigureAwait(false);
-                await SendXmlAsync(ctx, S3AccessControl.PolicyXml(S3AccessControl.NodeOwnerId, S3AccessControl.NodeOwnerId)).ConfigureAwait(false);
+                await SendPolicyAsync(ctx).ConfigureAwait(false);
                 return true;
-            }
-            catch (S3CodedException)
-            {
-                throw;
             }
             catch (Exception ex)
             {
@@ -109,36 +111,32 @@ namespace PepperX.Server.Api.S3
             }
         }
 
-        internal async Task<bool> PutBucketAclAsync(S3Context ctx)
+        /// <summary>
+        /// <c>Bucket.WriteAcl</c>: accepted only when it asks for the owner's full control.
+        /// </summary>
+        internal async Task PutBucketAclAsync(S3Context ctx, AccessControlPolicy? policy)
         {
             try
             {
                 await RequireBucketAsync(ctx).ConfigureAwait(false);
-                await CheckAclWriteAsync(ctx).ConfigureAwait(false);
-                await SendEmptyAsync(ctx).ConfigureAwait(false);
-                return true;
-            }
-            catch (S3CodedException)
-            {
-                throw;
+                CheckAclWrite(ctx, policy);
             }
             catch (Exception ex)
             {
-                throw S3ErrorMapper.Map(ex);
+                throw WithResource(S3ErrorMapper.Map(ex), ctx);
             }
         }
 
+        /// <summary>
+        /// <c>GetObjectAcl</c>, answered from the authenticated request handler: the owner's full control.
+        /// </summary>
         internal async Task<bool> GetObjectAclAsync(S3Context ctx)
         {
             try
             {
                 await RequireObjectAsync(ctx).ConfigureAwait(false);
-                await SendXmlAsync(ctx, S3AccessControl.PolicyXml(S3AccessControl.NodeOwnerId, S3AccessControl.NodeOwnerId)).ConfigureAwait(false);
+                await SendPolicyAsync(ctx).ConfigureAwait(false);
                 return true;
-            }
-            catch (S3CodedException)
-            {
-                throw;
             }
             catch (Exception ex)
             {
@@ -146,22 +144,19 @@ namespace PepperX.Server.Api.S3
             }
         }
 
-        internal async Task<bool> PutObjectAclAsync(S3Context ctx)
+        /// <summary>
+        /// <c>Object.WriteAcl</c>: accepted only when it asks for the owner's full control.
+        /// </summary>
+        internal async Task PutObjectAclAsync(S3Context ctx, AccessControlPolicy? policy)
         {
             try
             {
                 await RequireObjectAsync(ctx).ConfigureAwait(false);
-                await CheckAclWriteAsync(ctx).ConfigureAwait(false);
-                await SendEmptyAsync(ctx).ConfigureAwait(false);
-                return true;
-            }
-            catch (S3CodedException)
-            {
-                throw;
+                CheckAclWrite(ctx, policy);
             }
             catch (Exception ex)
             {
-                throw S3ErrorMapper.Map(ex, ctx.Request.Key);
+                throw WithResource(S3ErrorMapper.Map(ex, ctx.Request.Key), ctx);
             }
         }
 
@@ -181,18 +176,20 @@ namespace PepperX.Server.Api.S3
             }
         }
 
-        internal async Task<bool> PutBucketOwnershipControlsAsync(S3Context ctx)
+        /// <summary>
+        /// <c>Bucket.WriteOwnershipControls</c>: S3Server has refused an empty body (<c>MissingRequestBodyError</c>) and one
+        /// that is not a single rule with a value Amazon S3 defines (<c>MalformedXML</c>); only <c>BucketOwnerEnforced</c>
+        /// is accepted.
+        /// </summary>
+        internal async Task PutBucketOwnershipControlsAsync(S3Context ctx, OwnershipControls ownership)
         {
             try
             {
                 await RequireBucketAsync(ctx).ConfigureAwait(false);
-                byte[] body = await ReadBodyAsync(ctx).ConfigureAwait(false);
-                if (body.Length == 0) throw new S3Exception(new Error(ErrorCode.MissingRequestBodyError));
-                S3AclVerdictEnum verdict = S3AccessControl.CheckOwnershipControls(body);
-                if (verdict == S3AclVerdictEnum.Malformed) throw new S3Exception(new Error(ErrorCode.MalformedXML));
-                CheckOwnership(verdict, "ObjectOwnership");
-                await SendEmptyAsync(ctx).ConfigureAwait(false);
-                return true;
+                _DocumentBody(ctx);
+                string? value = ownership?.Rules != null && ownership.Rules.Count == 1 ? ownership.Rules[0].ObjectOwnership.ToString() : null;
+                if (value == null) throw new S3Exception(new Error(ErrorCode.MalformedXML));
+                CheckOwnership(S3AccessControl.CheckObjectOwnership(value), "ObjectOwnership");
             }
             catch (Exception ex)
             {
@@ -220,8 +217,7 @@ namespace PepperX.Server.Api.S3
         /// <param name="cannedAcl">The canned ACL, or null.</param>
         /// <param name="names">Header or form field names, for <c>x-amz-grant-*</c>.</param>
         /// <param name="source">What carried the canned ACL, as an error names it.</param>
-        /// <exception cref="S3CodedException">An ACL PepperX cannot honor.</exception>
-        /// <exception cref="S3Exception">A canned ACL Amazon S3 does not define.</exception>
+        /// <exception cref="S3Exception">An ACL PepperX cannot honor, or a canned ACL Amazon S3 does not define.</exception>
         internal static void CheckAcl(string? cannedAcl, IEnumerable<string> names, string source)
         {
             string? offending;
@@ -261,27 +257,49 @@ namespace PepperX.Server.Api.S3
             }
         }
 
-        private async Task CheckAclWriteAsync(S3Context ctx)
+        private void CheckAclWrite(S3Context ctx, AccessControlPolicy? policy)
         {
-            // PutBucketAcl and PutObjectAcl take a canned ACL or grant headers, or a policy body, not both.
-            bool headers = S3AccessControl.HasAclHeaders(HeaderNames(ctx));
-            byte[] body = await ReadBodyAsync(ctx).ConfigureAwait(false);
-            if (headers)
+            // S3Server passes a null policy when the ACL comes from headers (and has refused a header with a body, a
+            // canned ACL with grants, and neither).
+            if (policy == null)
             {
-                if (body.Length > 0) throw new S3Exception(new Error(ErrorCode.UnexpectedContent));
                 CheckAclHeaders(ctx);
                 return;
             }
 
-            if (body.Length == 0) throw new S3Exception(new Error(ErrorCode.MissingRequestBodyError));
-            S3AclVerdictEnum verdict = S3AccessControl.CheckPolicy(body);
+            S3AclVerdictEnum verdict = S3AccessControl.CheckPolicy(_DocumentBody(ctx));
             if (verdict == S3AclVerdictEnum.Malformed) throw new S3Exception(new Error(ErrorCode.MalformedACLError));
             if (verdict != S3AclVerdictEnum.Accepted) throw NotSupported("AccessControlPolicy");
         }
 
-        private static S3CodedException NotSupported(string? source)
+        /// <summary>
+        /// Add the request's path as <c>Resource</c> to an <c>AccessControlListNotSupported</c> refusal, as the node has
+        /// always sent it (Warden rewrites it into the client's addressing style, S17/S21).
+        /// </summary>
+        /// <param name="ex">The refusal.</param>
+        /// <param name="ctx">Request.</param>
+        /// <returns><paramref name="ex"/>.</returns>
+        internal static S3Exception WithResource(S3Exception ex, S3Context ctx)
         {
-            return new S3CodedException(400, S3ErrorCodes.AccessControlListNotSupported, "The bucket does not allow ACLs (Object Ownership " + S3AccessControl.BucketOwnerEnforced + "); '" + source + "' asks for more than the owner's full control.");
+            if (ex.Error == null || ex.Error.Code != ErrorCode.AccessControlListNotSupported || ex.Error.Resource != null) return ex;
+            string raw = ctx.Http.Request.Url?.RawWithQuery ?? String.Empty;
+            int q = raw.IndexOf('?');
+            ex.Error.Resource = q < 0 ? raw : raw.Substring(0, q);
+            return ex;
+        }
+
+        private static S3Exception NotSupported(string? source)
+        {
+            Error error = new Error(ErrorCode.AccessControlListNotSupported);
+            error.Message = "The bucket does not allow ACLs (Object Ownership " + S3AccessControl.BucketOwnerEnforced + "); '" + source + "' asks for more than the owner's full control.";
+            return new S3Exception(error);
+        }
+
+        private static async Task SendPolicyAsync(S3Context ctx)
+        {
+            ctx.Response.StatusCode = 200;
+            ctx.Response.ContentType = "application/xml";
+            await ctx.Response.Send(S3AccessControl.PolicyXml(S3AccessControl.NodeOwnerId, S3AccessControl.NodeOwnerId)).ConfigureAwait(false);
         }
 
         private static string? WithoutQuery(S3Context ctx)
@@ -327,36 +345,6 @@ namespace PepperX.Server.Api.S3
             PepperX.Core.Models.ObjectMetadata? meta = await _Reads.ReadMetadataAsync(ctx.Request.Bucket, ctx.Request.Key, ctx.Http.Token).ConfigureAwait(false);
             if (meta == null) throw await _Versioning.NotFoundAsync(ctx, ctx.Request.Bucket, ctx.Request.Key).ConfigureAwait(false);
             S3VersioningHandler.AddVersionHeader(ctx, meta.VersionId, false);
-        }
-
-        private async Task<byte[]> ReadBodyAsync(S3Context ctx)
-        {
-            using (Stream payload = _RequestPayload(ctx))
-            using (MemoryStream buffer = new MemoryStream())
-            {
-                byte[] chunk = new byte[8192];
-                int read;
-                while ((read = await payload.ReadAsync(chunk, 0, chunk.Length, ctx.Http.Token).ConfigureAwait(false)) > 0)
-                {
-                    buffer.Write(chunk, 0, read);
-                    if (buffer.Length > MaxDocumentBytes) throw new S3Exception(new Error(ErrorCode.MalformedXML));
-                }
-
-                return buffer.ToArray();
-            }
-        }
-
-        private static async Task SendXmlAsync(S3Context ctx, string xml)
-        {
-            ctx.Response.StatusCode = 200;
-            ctx.Response.ContentType = "application/xml";
-            await ctx.Response.Send(xml).ConfigureAwait(false);
-        }
-
-        private static async Task SendEmptyAsync(S3Context ctx)
-        {
-            ctx.Response.StatusCode = 200;
-            await ctx.Response.Send().ConfigureAwait(false);
         }
 
         #endregion

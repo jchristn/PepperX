@@ -360,6 +360,30 @@ All notable changes to PepperX are documented here. The format follows
   body (a browser form upload, now `PostObject`, above) and `412 PreconditionFailed` for any other body, where both were
   `400 InvalidRequest`. Presigned URLs are verified by S3Server, with PepperX checking first what Amazon S3 checks
   (see the S01.4 entry below). No configuration changes.
+- Dependencies: S3Server 8.2.1 to 8.3.3 (8.3.0 and 8.3.1 on nuget.org are unlisted bad packages; 8.3.3 is referenced
+  explicitly). The node drops what it worked around before: conditional writes and deletes (`409
+  ConditionalRequestConflict`), uploads naming a trailer (`400 MalformedTrailerError`), and `GetBucketTagging` without
+  tags (`404 NoSuchTagSet`) are ordinary S3Server callbacks again; `PutBucketAcl`, `PutObjectAcl`,
+  `PutBucketOwnershipControls`, and the three lifecycle operations are S3Server callbacks (S3Server decodes their
+  `aws-chunked` bodies and sends `AccessControlListNotSupported`; the node still verifies a signed streaming body's
+  chunk signatures); the presigned URL checks the node made before S3Server's (mixed authentication, a credential scope
+  for another service or date, `X-Amz-Expires=0`, an expired Signature Version 2 URL) are S3Server's; and a POST
+  upload's `content-length-range` is enforced by S3Server as the file streams. Answers that change, each to Amazon S3's:
+  `PutBucketAcl` or `PutObjectAcl` with neither an ACL header nor a body is `400 MissingSecurityHeader` (was
+  `MissingRequestBodyError`), and with both `x-amz-acl` and an `x-amz-grant-*` header `400 InvalidRequest` (was
+  `AccessControlListNotSupported`); `PutBucketLifecycleConfiguration` refuses a rule with both or neither of `Filter`
+  and `Prefix` with `400 MalformedXML`, a repeated rule `ID` with `400 InvalidArgument` (was `InvalidRequest`), and
+  its response carries `x-amz-transition-default-minimum-object-size`; a POST upload's `EntityTooLarge` carries
+  `MaxSizeAllowed` and its `EntityTooSmall` `ProposedSize` and `MinSizeAllowed` (S01.4 probe POST-9); an expired
+  presigned URL's `AccessDenied` carries `Expires` and `ServerTime`. Kept on purpose: `GetBucketAcl` and `GetObjectAcl` (S3Server 8.3.3 writes the grantee's
+  type as `p4:type`, not `xsi:type`), `PutBucketVersioning` (S3Server answers an unknown `Status` with `MalformedXML`),
+  `CompleteMultipartUpload` and `ListParts` (no CRC64NVME or `ChecksumType` in S3Server's models), PepperX's POST policy
+  parser (shared with Warden), and plain `Transfer-Encoding: chunked` uploads, which Amazon S3 refuses with `501` but
+  the node keeps accepting (S3Server's `RejectChunkedTransferEncoding` is left off). Where S3Server 8.3.3 words an
+  error differently from Amazon S3, the node keeps Amazon S3's words: a POST form credential for another service
+  (probe POST-4), an unknown policy condition operator in a signed form (POST-10; an anonymous node, where S3Server
+  decodes the policy before any PepperX code runs, sends S3Server's "Invalid Simple-Condition"), and the
+  `content-length-range` messages (POST-9). No configuration changes.
 
 ### Upgrade notes
 

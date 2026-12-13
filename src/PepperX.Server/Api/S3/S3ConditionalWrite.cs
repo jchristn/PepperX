@@ -1,7 +1,6 @@
 namespace PepperX.Server.Api.S3
 {
     using System;
-    using PepperX.Core.Exceptions;
     using PepperX.Core.S3;
     using S3ServerLibrary;
     using S3ServerLibrary.S3Objects;
@@ -18,59 +17,13 @@ namespace PepperX.Server.Api.S3
     /// <item>A request whose condition held but that lost a race with another write or delete of the key is
     /// <c>409 ConditionalRequestConflict</c>.</item>
     /// </list>
-    /// S3Server 8.1.5 has no <c>ConditionalRequestConflict</c> error code and sends a callback's success response itself,
-    /// so a request carrying <c>If-Match</c> or <c>If-None-Match</c> on one of these operations is answered from the
-    /// authenticated request handler (<see cref="Applies"/>), where the <c>409</c> can be written as an S3 XML error; every
-    /// other request still goes to its S3Server callback. When S3Server can express the code, these requests can return
-    /// to their callbacks.
+    /// Every one of these requests is answered by its S3Server callback: a lost race is
+    /// <see cref="S3ErrorMapper"/>'s <c>ErrorCode.ConditionalRequestConflict</c> (S3Server 8.3.0 and later). Before 8.3.0
+    /// S3Server had no such code, so conditional writes were answered from the authenticated request handler.
     /// </summary>
     internal static class S3ConditionalWrite
     {
-        #region Internal-Members
-
-        /// <summary>
-        /// The S3 error code of a conditional request that lost a race (<c>409</c>).
-        /// </summary>
-        internal const string ConflictCode = "ConditionalRequestConflict";
-
-        #endregion
-
         #region Internal-Methods
-
-        /// <summary>
-        /// True when the request is a <c>PutObject</c>, <c>CopyObject</c>, <c>CompleteMultipartUpload</c>, or
-        /// <c>DeleteObject</c> carrying <c>If-Match</c> or <c>If-None-Match</c>.
-        /// </summary>
-        /// <param name="ctx">Context.</param>
-        /// <returns>True when the request is a conditional write or delete.</returns>
-        internal static bool Applies(S3Context ctx)
-        {
-            if (ctx?.Request == null) return false;
-            switch (ctx.Request.RequestType)
-            {
-                case S3RequestType.ObjectWrite:
-                case S3RequestType.ObjectCopy:
-                case S3RequestType.ObjectCompleteMultipartUpload:
-                case S3RequestType.ObjectDelete:
-                    return HasHeader(ctx, S3Preconditions.IfMatchHeader) || HasHeader(ctx, S3Preconditions.IfNoneMatchHeader);
-                default:
-                    return false;
-            }
-        }
-
-        /// <summary>
-        /// Map an exception of a conditional write or delete: a lost race becomes the <c>409 ConditionalRequestConflict</c>
-        /// S3 error (an <see cref="S3CodedException"/>), anything else what <see cref="S3ErrorMapper.Map"/> makes of it.
-        /// </summary>
-        /// <param name="ex">Exception.</param>
-        /// <param name="key">Object key, for the error.</param>
-        /// <returns>The exception to throw.</returns>
-        internal static Exception Map(Exception ex, string? key)
-        {
-            if (ex is ConditionalWriteConflictException)
-                return new S3CodedException(409, ConflictCode, "A conflicting operation occurred. If using PutObject you can retry the request. If using multipart upload you should initiate another CreateMultipartUpload request and re-upload each part.");
-            return S3ErrorMapper.Map(ex, key);
-        }
 
         /// <summary>
         /// Refuse a <c>DeleteObject</c> condition PepperX does not evaluate: <c>If-None-Match</c>, which Amazon S3 does not
