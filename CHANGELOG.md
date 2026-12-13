@@ -326,6 +326,10 @@ All notable changes to PepperX are documented here. The format follows
   body (a browser form upload, now `PostObject`, above) and `412 PreconditionFailed` for any other body, where both were
   `400 InvalidRequest`. Presigned URLs are verified by S3Server, with PepperX checking first what Amazon S3 checks
   (see the S01.4 entry below). No configuration changes.
+- S3 performance: the CRC64NVME and CRC32C checksums now use System.IO.Hashing 11's CRC parameter sets, which
+  fold the data with carry-less multiplication (PMULL on ARM64, PCLMULQDQ on x64). On the S27 benchmark host
+  CRC64NVME runs at about 30 GB/s instead of 2 GB/s, and CRC32C about three times faster than before. Every value is
+  the same as before (checked against the old implementation and the AWS SDK).
 
 ### Upgrade notes
 
