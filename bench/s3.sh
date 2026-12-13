@@ -6,7 +6,7 @@
 # natively on 127.0.0.1 with nodes in Durable mode on a private PostgreSQL container, provisions a Warden tenant
 # credential, runs Test.Performance --mode s3 in three groups, and stops everything it started.
 #
-#   bench/s3.sh                                   # defaults: 1024 MiB objects, 3 runs, 8 small-object workers
+#   bench/s3.sh                                   # defaults: 1024 MiB objects, 3 runs, 1 small-object worker (about 15 minutes)
 #   bench/s3.sh --large-mib 256 --runs 1          # a quick look
 #   bench/s3.sh --groups core -- --workload get-large
 #
@@ -20,9 +20,9 @@
 #   --baseline REV     the "before" commit (default 4f7d1814)
 #   --large-mib N      large object size (default 1024)
 #   --runs N           runs per workload and arm; the median by throughput is reported (default 3)
-#   --workers N        small-object workers (default 8)
+#   --workers N        small-object workers (default 1: the conditional-write hypothesis is about latency)
 #   --warmup S         small-object warmup seconds (default 2)
-#   --duration S       small-object measured seconds (default 6)
+#   --duration S       small-object measured seconds (default 8)
 #   --groups LIST      comma-separated groups (default core,checksum,chunksig)
 #   --pg-port N        host port of the private PostgreSQL container (default 55427)
 #   --port-base N      first of the ports the nodes and Wardens listen on, 100 in all (default 27700)
@@ -41,9 +41,9 @@ ROOT="$(cd "$HERE/.." && pwd)"
 BASELINE="4f7d1814"
 LARGE_MIB=1024
 RUNS=3
-WORKERS=8
+WORKERS=1
 WARMUP=2
-DURATION=6
+DURATION=8
 GROUPS_LIST="core,checksum,chunksig"
 PG_PORT=55427
 PORT_BASE=27700

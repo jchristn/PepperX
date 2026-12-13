@@ -33,6 +33,7 @@ Default port: **8001**. The S3 surface works the same in Durable and Memory mode
 - [Headers PepperX refuses](#headers-pepperx-refuses)
 - [Errors](#errors)
 - [Through Warden](#through-warden)
+- [Performance](#performance)
 
 ---
 
@@ -1693,6 +1694,49 @@ aws --endpoint-url http://127.0.0.1:8001 s3 cp s3://example/hello.txt -
 
 S3 has no sign-in of its own: the bootstrap administrator (`admin@pepperx`, password `password` until you change
 it) signs in on the management API and creates the credential there.
+
+## Performance
+
+Measured with `bench/s3.sh` (S27) on an Apple M5 Max (18 CPUs, 128 GiB, macOS 26.6, .NET 10.0.14), every process
+native on `127.0.0.1`, nodes in Durable mode with Disk extents and PostgreSQL 17 in Docker Desktop. `before` is
+commit `4f7d1814`, the last before the S3 work; `after` is `497508e1`. Medians of three runs; one 1 GiB object at a
+time; small writes from one client. The method, every hypothesis, and the full results are in
+[bench/README.md](../bench/README.md#s3-s27), with the raw runs in `bench/results/s3-497508e1-*.json`.
+
+| Workload | `before` | `after` | Change |
+|---|---:|---:|---:|
+| `GetObject`, 1 GiB, node's peak memory during the read | +2,043 MiB | +3 MiB | -2,040 MiB |
+| `GetObject`, 1 GiB | 2,726 MiB/s | 3,698 MiB/s | +36% |
+| `PutObject`, 1 GiB, no checksum sent (`after` computes CRC64NVME) | 492 MiB/s | 378 MiB/s | -23% |
+| `PutObject`, 1 GiB, `S3.DefaultChecksumAlgorithm` `None` | | 490 MiB/s | |
+| `PutObject`, 1 GiB, with `x-amz-checksum-crc32` | 496 MiB/s | 481 MiB/s | -3% |
+| `PutObject`, 1 GiB, with `x-amz-checksum-crc32c` | 444 MiB/s | 451 MiB/s | +2% |
+| `PutObject`, 1 GiB, with `x-amz-checksum-sha256` | 493 MiB/s | 423 MiB/s | -14% |
+| `PutObject`, 1 GiB, signed chunks, authenticated node | 364 MiB/s | 278 MiB/s (321 with `S3.VerifyChunkSignatures` `false`) | -24% |
+| Multipart, 256 MiB in 16 parts, no checksum: `CompleteMultipartUpload` | 548 ms | 668 ms | +120 ms |
+| `PutObject`, 1 KiB, new key, p50 | 8.9 ms | 10.2 ms | |
+| The same with `If-None-Match: *` (a `before` node ignores the header) | | 13.5 ms | +3.3 ms over unconditional |
+| `PutObject`, 1 KiB, overwrite, p50 | 9.4 ms | 9.6 ms | |
+| The same with `If-Match` (a compare-and-swap loop) | | 14.2 ms | +4.6 ms over unconditional |
+
+What to take from it:
+
+- **Large downloads no longer cost memory.** A `before` node buffered the object twice; an `after` node streams it,
+  and is faster doing so. Through Warden: 2,197 MiB/s before, 3,479 MiB/s after, with Warden's working set flat.
+- **The default checksum is the largest new cost on uploads.** PepperX already hashes every upload with MD5 (the
+  ETag) and SHA-256; the default CRC64NVME (D6) is a third hash in series, and PepperX's CRC64NVME runs at about
+  2 GB/s on this machine against about 11 GB/s for CRC32C. An upload that sends its own CRC32 or CRC32C, as current
+  AWS SDKs do by default, pays almost nothing, because the node then computes that algorithm instead. On 1 KiB
+  objects the default made no measurable difference (10.4 ms with `None`, 9.4 ms with the default, within noise).
+  Operators who need the last 20 percent of single-stream upload throughput from clients that send no checksum can
+  set `S3.DefaultChecksumAlgorithm` to `None`, at the price of objects without a stored checksum.
+- **Chunk-signature verification costs about 13 percent** of a signed-chunk upload's throughput.
+- **A conditional write costs a few milliseconds** on a Durable node, on top of a write that already costs about
+  10 ms, because the node reads the current row and evaluates the condition before it writes.
+
+Not measured: Memory mode, a Linux host, several nodes, and parallel large transfers. The defaults (D6 and
+`S3.VerifyChunkSignatures` `true`) are unchanged; faster CRC64NVME, chunk decoding, and conditional writes are follow-up
+work.
 
 ---
 

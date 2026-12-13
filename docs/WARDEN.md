@@ -900,6 +900,24 @@ cache took REST GETs from 541 a second with `auth.keyCacheSeconds` at 0 to 15,07
 29.2 ms to 1.04 ms. The same requests with a bearer token ran at 333 a second in both runs. The Docker stack has not
 been measured again with it.
 
+S3 through Warden after the S3 work (S27). `bench/s3.sh` runs a Warden in front of its own node, natively on one
+host (Apple M5 Max, macOS 26.6, nodes in Durable mode, Warden on SQLite with its defaults), for the build before the
+S3 work (`4f7d1814`) and after it (`497508e1`). Medians of three runs, one 1 GiB object at a time:
+
+| Workload | Direct, before | Warden, before | Direct, after | Warden, after |
+|---|---:|---:|---:|---:|
+| `GetObject`, 1 GiB | 2,726 MiB/s | 2,197 MiB/s | 3,698 MiB/s | 3,479 MiB/s |
+| Node's peak memory during that `GetObject` | +2,043 MiB | +2,043 MiB | +3 MiB | +3 MiB |
+| `PutObject`, 1 GiB, no checksum sent | 492 MiB/s | 485 MiB/s | 378 MiB/s | 371 MiB/s |
+| `PutObject`, 1 GiB, `x-amz-checksum-sha256` | 493 MiB/s | 467 MiB/s | 423 MiB/s | 411 MiB/s |
+| `PutObject`, 1 KiB, `If-Match`, p50 | 9.6 ms | 12.0 ms | 14.2 ms | 16.0 ms |
+
+Warden's own working set stayed within 2 MiB of its starting value during every 1 GiB transfer, and Warden costs
+3 to 6 percent of large-object throughput on both builds. A `before` node ignores `If-Match`, so its row is an
+unconditional overwrite. The slower `after` uploads are the node's default
+CRC64NVME checksum, not Warden; see [S3_API.md](S3_API.md#performance) and `bench/README.md`. Chunk signatures are
+not verified by Warden yet (S19.3), so the chunk-verification cost is measured on a node only.
+
 Caveats. In some runs the `direct` arm drove PostgreSQL past its 100 connections (`53300: sorry, too many clients
 already`, surfacing as 500s from the node) and the connect-heavy arms ran the harness out of ephemeral ports; the
 median runs above carry at most 160 such errors out of 74,788 operations. The S3 object is 256 MiB rather than

@@ -174,6 +174,14 @@ All notable changes to PepperX are documented here. The format follows
   `false`, Warden refuses browser form uploads with `403 AccessDenied` and an audit record, before anything is
   forwarded. See `docs/WARDEN.md`.
 
+- Benchmarks: `bench/s3.sh` and `Test.Performance --mode s3` measure the S3 endpoint before and after the S3 work,
+  direct to a node and through Warden: 1 GiB `GetObject` throughput and server memory, `PutObject` with each checksum
+  algorithm and with signed chunks, conditional writes, and multipart uploads. The first round is in
+  `bench/results/s3-497508e1-*.json` and summarized in `bench/README.md`, `docs/S3_API.md` (Performance), and
+  `docs/WARDEN.md` (Performance): a 1 GiB `GetObject` now holds +3 MiB instead of +2,043 MiB and runs 36 percent
+  faster, while the default CRC64NVME checksum costs 23 percent of single-stream upload throughput from clients that
+  send no checksum.
+
 ### Changed
 
 - Warden: an S3 CORS preflight is now decided by the same rules as a node's `S3.CorsOrigins`. An allowed preflight is
