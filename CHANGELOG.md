@@ -230,7 +230,9 @@ All notable changes to PepperX are documented here. The format follows
   `bench/results/s3-497508e1-*.json` and summarized in `bench/README.md`, `docs/S3_API.md` (Performance), and
   `docs/WARDEN.md` (Performance): a 1 GiB `GetObject` now holds +3 MiB instead of +2,043 MiB and runs 36 percent
   faster, while the default CRC64NVME checksum costs 23 percent of single-stream upload throughput from clients that
-  send no checksum.
+  send no checksum. A second round after the S31 performance work (`bench/results/s3-60f90c66-*.json`) found
+  no measurable cost left for the default checksum or chunk-signature verification, and uploads faster than before
+  the S3 work.
 
 ### Changed
 
