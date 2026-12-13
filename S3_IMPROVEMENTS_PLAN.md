@@ -3188,6 +3188,15 @@ Acceptance criteria: each SDK round-trips the new fields over REST, and each SDK
 
 Log:
 
+- 2026-12-12 (Claude): Follow-up to finding (4) below (Warden audits a denied S3 `PutObject` but not a successful
+  one): intended, and the same on every protocol. Warden writes no audit record for a successful data-plane object
+  request on REST, WebSockets, RESP, MCP, or S3; the only data-plane successes it audits are container lifecycle
+  (`ContainerProvisioned`/`ContainerDeleted` from `ContainerProvisioningService` and `S3DecisionHandler.AuditBucketAsync`)
+  and permanent version deletes (`ObjectVersionDeleted`, `VersionDeleteAudit`); denials and refusals are
+  `AuthorizationDenied`. There is no audit event type for an object write (`AuditEventTypeEnum`). Successful requests
+  are in request history. No behavior changed; `docs/WARDEN.md` (Accounting) and `docs/WARDEN_REST_API.md` (Audit)
+  now state it explicitly; CHANGELOG (`Changed`). `WardenS3EndToEnd` and `WardenAuthorization` on PostgreSQL: 42
+  of 42 (rebased on `156fd5f9`).
 - 2026-12-12 (Claude): Follow-up to finding (3) below: REST `GET` and `HEAD` now send a user metadata value or
   content header that is not printable US-ASCII RFC 2047 encoded (`S3ObjectHeaders.HeaderSafe`, as S3 does), and a
   raw REST `PUT` stores a wholly RFC 2047 encoded `x-pepperx-user-*` value decoded (new

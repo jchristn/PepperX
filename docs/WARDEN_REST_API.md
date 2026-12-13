@@ -1029,6 +1029,13 @@ Event types: `AuthSuccess`, `AuthFailure`, `AdminApiKeyUsed`, `RateLimited`, `Te
 `ReconcileFinding`, `AuditPurged`, `AccountCreated`, `AccountUpdated`, `AccountDeleted`, `TenantNuked`,
 `TenantNukeIncomplete`, `UserNuked`, `NodeDrained`, `NodeUndrained`, `ObjectVersionDeleted`. In a body, an unknown event type is a `400`; records return them in camelCase.
 
+There is no event type for a successful object read or write: on every protocol (REST, WebSockets, RESP, MCP, and
+S3, `PutObject`, `CopyObject`, `DeleteObject`, `DeleteObjects`, `CompleteMultipartUpload`, and POST uploads
+included) a successful data-plane request is recorded in request history, not in audit. A denied one is audited as
+`AuthorizationDenied` with its `requestType` (for example `ObjectWrite`), so filtering audit by `requestType` finds
+denials only. Container lifecycle (`ContainerProvisioned`, `ContainerDeleted`) and permanent version deletes
+(`ObjectVersionDeleted`) are the data-plane successes that are audited. See [WARDEN.md](WARDEN.md#accounting).
+
 Events written by authentication and at startup, rather than by a management route:
 
 | Event | Written when | Notes |

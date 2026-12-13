@@ -693,7 +693,14 @@ logs, so a dropped log line cannot hide a denial. This version writes them for a
 tenant conflicts, every use of an administrator API key, administrator sign-ins, session issue, refresh, and logout,
 authorization denials and bypasses, every identity and RBAC change made through the management API, credential
 creation and rotation, settings changes, restarts, audit purges, container provisioning, deletion, adoption, and
-release, reconciliation findings, and tenant and user nukes. A failed sign-in's record names its target, the access key
+release, reconciliation findings, and tenant and user nukes. On the data plane, only denials and refusals
+(`AuthorizationDenied`), container lifecycle (`ContainerProvisioned` and `ContainerDeleted`, whether by a REST or MCP
+container create or delete or an S3 `CreateBucket` or `DeleteBucket`), and permanent version deletes
+(`ObjectVersionDeleted`) are audited. Successful object reads and writes are not audited on any protocol, by design,
+so audit volume does not grow with traffic: a REST, WebSocket, RESP, or MCP object write, and an S3 `PutObject`,
+`CopyObject`, `DeleteObject` or `DeleteObjects` that leaves a delete marker, `CompleteMultipartUpload`, or POST
+upload, each writes no audit record when it succeeds. Each such HTTP request is in request history (with its
+request type, tenant, principal, and status), and each is counted in the metrics. A failed sign-in's record names its target, the access key
 or email that was tried, in `statusDescription`, and never the password, secret, token, or API key; a failure on an
 existing access key lands in that credential's tenant. Email addresses are personal data, so audit retention and
 purges apply to them. An expired session token writes `SessionExpired` (in place of `AuthFailure`). A credential that authenticates writes `CredentialUsed`, at most once per credential every

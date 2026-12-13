@@ -278,6 +278,12 @@ All notable changes to PepperX are documented here. The format follows
 - Warden: `SwitchboardApplicationProxy` 7.3.0 (from 7.2.2), for its streaming request body filter (SB-12). No other
   behavior changes. Through Warden, a signed streaming upload whose chunk or trailer signatures do not verify is now
   refused with `403 SignatureDoesNotMatch`; before, only the seed signature was checked and it was stored.
+- Warden documentation: `docs/WARDEN.md` (Accounting) and `docs/WARDEN_REST_API.md` (Audit) now state that successful
+  object reads and writes are not audited on any protocol, by design, so audit volume does not grow with traffic: an
+  S3 `PutObject`, `CopyObject`, `DeleteObject` or `DeleteObjects`, `CompleteMultipartUpload`, or POST upload that
+  succeeds writes no audit record, exactly like a successful REST, WebSocket, RESP, or MCP write. Such requests are in
+  request history and the metrics. Denials (`AuthorizationDenied`), container lifecycle, and permanent version deletes
+  (`ObjectVersionDeleted`) are audited. No behavior changed.
 - Warden: an S3 CORS preflight is now decided by the same rules as a node's `S3.CorsOrigins`. An allowed preflight is
   answered `200`, as Amazon S3 answers, instead of `204`. A preflight that names a header S3 does not take (anything
   other than `Authorization`, `Range`, `Cache-Control`, `Expires`, `Accept`, `Accept-Language`, `X-Requested-With`,
