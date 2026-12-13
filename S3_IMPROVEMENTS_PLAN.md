@@ -85,9 +85,9 @@ it. An item that does not touch a surface says so in its Log ("Dashboard: no cha
 | ID | Item | Depends on | Status |
 |---|---|---|---|
 | L1 | S3Server: release `GetObject` response streams after sending | | Done (S3Server 8.1.3) |
-| L2 | S3Server: `ListBuckets` paging and prefix | | Not started |
-| L3 | S3Server: browser-based POST uploads | | Not started |
-| L4 | S3Server: verification sweep for callbacks this plan uses | | Not started |
+| L2 | S3Server: `ListBuckets` paging and prefix | | Done (S3Server 8.2.0) |
+| L3 | S3Server: browser-based POST uploads | | Done (S3Server 8.2.0) |
+| L4 | S3Server: verification sweep for callbacks this plan uses | | Done (S3Server 8.2.0 and 8.2.1; `MalformedTrailerError` still missing) |
 | S00 | Shared S3 core in PepperX.Core | | Done |
 | S01 | Conformance baseline and client matrix | | Done |
 | S02 | Streaming `GetObject` | L1 | Done |
@@ -246,50 +246,61 @@ Log:
 
 ### L2. S3Server: `ListBuckets` paging and prefix
 
-Status: Not started · Depends on: none · Repository: `~/Code/S3Server`
+Status: Done · Depends on: none · Repository: `~/Code/S3Server`
 
-- [ ] L2.1 Parse `max-buckets` (1 to 10,000), `continuation-token`, `prefix`, and `bucket-region` on `ListBuckets` into
+- [x] L2.1 Parse `max-buckets` (1 to 10,000), `continuation-token`, `prefix`, and `bucket-region` on `ListBuckets` into
       `S3Request`, with `InvalidArgument` for an out-of-range `max-buckets`.
-- [ ] L2.2 `ListAllMyBucketsResult` gains `ContinuationToken` and `Prefix`, and `Bucket` gains `BucketRegion`, each
+- [x] L2.2 `ListAllMyBucketsResult` gains `ContinuationToken` and `Prefix`, and `Bucket` gains `BucketRegion`, each
       omitted from the XML when null, in Amazon S3's element order.
-- [ ] L2.3 Tests, CHANGELOG, release.
+- [x] L2.3 Tests, CHANGELOG, release.
 
 Acceptance criteria: AWSSDK.S3 `ListBuckets` with `MaxBuckets` pages through 2,500 buckets.
 
 Log:
 
+- 2026-12-12: shipped as S3Server 8.2.0 (PX-2): `S3Request.MaxBuckets` and `BucketRegion` (an invalid `max-buckets` is
+  `400 InvalidArgument` before the callback), `ListAllMyBucketsResult.Prefix` and `ContinuationToken`, and
+  `Bucket.BucketRegion` and `BucketArn`, in Amazon S3's element order. PepperX references 8.2.1 since the dependency
+  bump logged under L4; S04 uses these members (not started).
+
 ### L3. S3Server: browser-based POST uploads
 
-Status: Not started · Depends on: none · Repository: `~/Code/S3Server` · Pending Q4
+Status: Done · Depends on: none · Repository: `~/Code/S3Server` · Pending Q4
 
-- [ ] L3.1 Route `POST /{bucket}` with `Content-Type: multipart/form-data` (and no `?delete`) to a new
+- [x] L3.1 Route `POST /{bucket}` with `Content-Type: multipart/form-data` (and no `?delete`) to a new
       `S3RequestType.ObjectPost` and an `Object.Post` callback.
-- [ ] L3.2 Parse the form: every field before `file` into an ordered, case-insensitive collection (`key`, `policy`,
+- [x] L3.2 Parse the form: every field before `file` into an ordered, case-insensitive collection (`key`, `policy`,
       `x-amz-algorithm`, `x-amz-credential`, `x-amz-date`, `x-amz-signature`, `success_action_status`,
       `success_action_redirect`, `Content-Type`, `x-amz-meta-*`, `tagging`, checksum fields), and the `file` part as a
       stream that is not buffered; fields after `file` are ignored, as Amazon S3 does.
-- [ ] L3.3 Response handling for `success_action_status` (200, 201 with `PostResponse` XML, 204) and
+- [x] L3.3 Response handling for `success_action_status` (200, 201 with `PostResponse` XML, 204) and
       `success_action_redirect` (303 with `bucket`, `key`, `etag` query parameters).
-- [ ] L3.4 Tests with a browser-shaped form and with boto3 `generate_presigned_post`, CHANGELOG, release.
+- [x] L3.4 Tests with a browser-shaped form and with boto3 `generate_presigned_post`, CHANGELOG, release.
 
 Acceptance criteria: a form built by `generate_presigned_post` reaches the callback with every field and a streaming file.
 
 Log:
 
+- 2026-12-12: shipped as S3Server 8.2.0 (PX-6): `S3RequestType.ObjectPost`, the `Object.Post` callback with
+  `PostFields`, a streamed `PostFile`, the policy signature verified (SigV4, and SigV2 with `EnableSignatureV2`), and
+  `PostPolicy.Evaluate`; `success_action_redirect` and `success_action_status` answered as Amazon S3 does. S20 uses it
+  (not started). Until then a node registers no `Object.Post`: a `multipart/form-data` `POST /{bucket}` is
+  `501 NotImplemented` and any other body S3Server's (Amazon S3's) `412 PreconditionFailed`.
+
 ### L4. S3Server: verification sweep for callbacks this plan uses
 
-Status: Not started · Depends on: none · Repository: `~/Code/S3Server`
+Status: Done (`MalformedTrailerError` is still missing; see the Log) · Depends on: none · Repository: `~/Code/S3Server`
 
-- [ ] L4.1 Confirm, and add where missing: `Bucket.ReadAcl`, `Bucket.WriteAcl`, `Object.ReadAcl`, `Object.WriteAcl`,
+- [x] L4.1 Confirm, and add where missing: `Bucket.ReadAcl`, `Bucket.WriteAcl`, `Object.ReadAcl`, `Object.WriteAcl`,
       `Bucket.ReadVersioning`, `Bucket.ReadVersions` (ListObjectVersions with `prefix`, `delimiter`, `key-marker`,
       `version-id-marker`, `max-keys`, `encoding-type`), and `Bucket.ReadOwnershipControls`.
-- [ ] L4.2 Confirm that headers a callback adds to `ctx.Response.Headers` before throwing `NotModified` reach the `304`
+- [x] L4.2 Confirm that headers a callback adds to `ctx.Response.Headers` before throwing `NotModified` reach the `304`
       response (`ETag`, `Last-Modified` are required there), and that `PreconditionFailed` sends `412` with the XML body.
-- [ ] L4.3 Confirm that an absent `partNumber` on `GetObject` and `HeadObject` is distinguishable from `partNumber=1`
+- [x] L4.3 Confirm that an absent `partNumber` on `GetObject` and `HeadObject` is distinguishable from `partNumber=1`
       (`S3Request.PartNumber` defaults to 1); add a nullable accessor if not.
-- [ ] L4.4 Confirm that `FindMatchingBaseDomain` supports more than one base domain and that bucket and key are parsed
+- [x] L4.4 Confirm that `FindMatchingBaseDomain` supports more than one base domain and that bucket and key are parsed
       correctly from a virtual-hosted request, including keys with `/` and percent-encoding.
-- [ ] L4.5 Fix what the sweep finds, tests, CHANGELOG, release. The Log lists what was already present.
+- [x] L4.5 Fix what the sweep finds, tests, CHANGELOG, release. The Log lists what was already present.
 
 Acceptance criteria: every callback and behavior S12, S14, S16, and S17 rely on exists in a released S3Server.
 
@@ -299,6 +310,46 @@ Log:
   `x-amz-trailer` names with `400 MalformedTrailerError` (probe CHK-4); S3Server 8.1.5's `ErrorCode` has no such value
   and an `Object.Write` callback can only throw `S3Exception` with an `ErrorCode`, so PepperX answers
   `400 InvalidRequest`. Needed: the code (or a way to send a string code from a callback). Then S10 maps it.
+- 2026-12-12: the sweep shipped as S3Server 8.2.0 (its `archive/S3_PEPPERX_PLAN.md`, PX-1 to PX-6), and 8.2.1 added
+  Signature Version 4 presigned URL verification. PepperX now references 8.2.1 (Watson stays 8.0.4). What the node no longer works around:
+  - **PX-1** (S05): `S3Request.Data` is the entity body for `Transfer-Encoding: chunked`, and `S3Context` no longer
+    disposes the request stream, so `HttpChunkedRequestStream` and `ConnectionBodyStream` are removed;
+    `RequestPayload` streams `Data` and decodes `aws-chunked` itself as before. A truncated chunked body is S3Server's
+    `400 IncompleteBody`.
+  - **PX-5** (S17): the host comes from the `Host` header and the bare base domain is path-style, so the
+    `PreRouting` URL rewrite (`UseHostHeader`) is removed; `FindMatchingBaseDomain` still uses the shared
+    `S3VirtualHost.MatchBaseDomain` (which Warden uses too; returning null for the bare domain is path-style either way).
+  - **Signatures** (S05, S18): S3Server verifies `STREAMING-UNSIGNED-PAYLOAD-TRAILER`, so
+    `S3UnsignedTrailerAuthenticator` is removed; SigV2 presigned URLs over decoded `response-*` values (8.2.0) and
+    SigV4 presigned URLs (8.2.1), so `S3PresignedUrlGate` verifies nothing: it only refuses a presigned URL (either
+    version) that also has an `Authorization` header with Amazon S3's `400 InvalidRequest`, which S3Server does not
+    check (it verifies the header and ignores the query). `SigV2Presign` keeps only `IsPresigned`;
+    `SigV2PresignResult` is removed; `SigV4Presign` stays in Core for Warden. Differences from the old node rules
+    (and from Warden): a credential scope naming another service or date fails the signature
+    (`403 SignatureDoesNotMatch`) instead of `400 AuthorizationQueryParametersError`, and `X-Amz-Expires=0` is `400`
+    (checked by hand against the node). Neither is in `aws-observed.json`; to confirm under S01.4.
+  - **PX-4** (S16): `GetBucketOwnershipControls` is the `Bucket.ReadOwnershipControls` callback. The four ACL
+    operations and `PutBucketOwnershipControls` stay in the authenticated request handler: there is still no
+    `AccessControlListNotSupported` code, and S3Server parses the `PutBucketAcl`, `PutObjectAcl`, and
+    `PutBucketOwnershipControls` bodies itself from the raw body (no `aws-chunked` decoding), answering an empty body
+    or an unknown `ObjectOwnership` with `MalformedXML` where Amazon S3 says `MissingRequestBodyError` or
+    `InvalidArgument`. `PutBucketVersioning`, the lifecycle operations, and `NoSuchTagSet` stay too (no lifecycle
+    callbacks; only `NoSuchTagSetError`).
+  - **PX-3** (S14): a `partNumber` read is now a branch of the `Object.Read` and `Object.Exists` callbacks on
+    `RequestedPartNumber`, returning `ContentRangeStart`, `TotalSize`, and `PartsCount`; S3Server sends the `206`,
+    `Content-Range`, and `x-amz-mp-parts-count`, refuses `partNumber` with `Range` before any callback, and
+    `ErrorCode.InvalidPartNumber` (with `ActualPartCount`) replaces the hand-written `416`.
+  - **Kept:** S13's `HandleConditionalWriteAsync` (8.2.0 has no `ConditionalRequestConflict`), CHK-4's
+    `400 InvalidRequest` (no `MalformedTrailerError`), and `S3CodedException` for those codes and
+    `AccessControlListNotSupported`. Still needed from S3Server: those three codes (or a way for a callback to send a
+    string code), the mixed-authentication `400 InvalidRequest`, and a check of the credential scope's service and
+    date.
+  - **Behaviour changes adopted, both Amazon S3's:** a bucket subresource named on an object URL is the bucket
+    request (`S3Operations.Match`, so the node and Warden agree: `GET /{bucket}/{key}?versioning` is
+    `GetBucketVersioning` instead of `501`); `POST /{bucket}` without a subresource is `501 NotImplemented` for a form
+    and `412 PreconditionFailed` for any other body (it was `400 InvalidRequest`). An expired SigV2 presigned URL
+    keeps `403 AccessDenied` but with S3Server's generic message instead of `Request has expired.`.
+  - **Results** (PostgreSQL in a private container): after rebasing onto `feature/s3` at cd3a0d0c, on S3Server 8.2.1, S3Core, S3Protocol, S3ProtocolMemory, S3Multipart(+Memory), S3Versioning(+Memory), ObjectAttributesProtocol(+Memory), RestApi(+Memory), WardenS3, WardenS3EndToEnd, WardenVersioning, ExternalClient, ExternalClientMemory with `--provider postgresql`: 605 cases, 602 passed, 3 skipped (Memory mode: `S02GetObject6GiB`, `S02LegacyObjectEtag`, `ConditionalWriteCluster`), 0 failed. Against a Memory node bound to 127.0.0.1 with `S3.AllowAnonymous` false and `BaseDomains` `s3.localhost` (ports 18471 to 18476): `tests/AwsCliTest.sh --strict` 163 of 163, `--strict --virtual-host` 170 of 170; `s3_reference_probe.py` against the recorded answers (no AWS credentials): 45 probes, 43 match, 2 accepted (CHK-4, CHK-5), 0 failing. On 8.2.0 before the rebase the same suites (minus a killed ExternalClient run) and scripts passed too, apart from the then-known cluster 500 once in S13.5. Build: 0 warnings apart from NU1903.
 
 ### S00. Shared S3 core in PepperX.Core
 
@@ -893,6 +944,7 @@ Log:
     `ExternalClientMemory` 136 of 138: every S3 case passes (T-EXT-64 to T-EXT-69 included); T-EXT-28 and T-EXT-32
     (`redis-cli --pipe` and `redis-benchmark` in Docker against the RESP listener, which S05 does not touch) time out,
     and still did when rerun alone, on a host shared with several other test runs. 0 build warnings apart from NU1903.
+- 2026-12-12: on S3Server 8.2.x `HttpChunkedRequestStream`, `ConnectionBodyStream`, and `S3UnsignedTrailerAuthenticator` are removed; S3Server de-chunks the body and verifies `STREAMING-UNSIGNED-PAYLOAD-TRAILER` (L4 Log).
 
 ## Phase 2: Object metadata
 
@@ -1809,6 +1861,7 @@ Log:
   - Docs: `docs/S3_API.md` ("Reading by part", the Objects table, the errors table, Warden's exposed headers),
     `docs/ANALYTICS.md` (part reads), `README.md` (the S3 summary). CHANGELOG `Added`. Dashboards, SDKs, REST,
     WebSockets, MCP, storage format, Grafana: no change (S3 only; operation names unchanged; the layout is S06's).
+- 2026-12-12: on S3Server 8.2.x part reads moved into the `Object.Read` and `Object.Exists` callbacks (`RequestedPartNumber`, `ContentRangeStart`, `PartsCount`, `ErrorCode.InvalidPartNumber`); answers unchanged (L4 Log).
 
 ## Phase 5: Honest answers
 
@@ -2040,6 +2093,7 @@ Log:
     Docker Hub pages: no change. `docs/S3_API.md` gains an "ACLs and Object Ownership" section, operation rows,
     allowlist and refusal table changes, error rows, and the Warden authorization and owner notes;
     `docs/ANALYTICS.md` names the six operations. CHANGELOG: one `Added` entry that also says which requests now fail.
+- 2026-12-12: on S3Server 8.2.x `GetBucketOwnershipControls` is the `Bucket.ReadOwnershipControls` callback; the ACL operations and `PutBucketOwnershipControls` stay pre-routing, with the reasons in the L4 Log.
 
 ## Phase 6: Addressing and authentication
 
@@ -2127,6 +2181,7 @@ Log:
     the client addressed (`S3ResponseRewriter.ReplaceOrigin`, `S3RequestState.PublicOrigin`). (2) A `NoSuchKey` error
     carries `<Key>` and no `<Resource>` in either style on Amazon S3, and on PepperX too (VH-3, VH-4), so this
     assumption has nothing to compare for that error. (3) Confirmed: `NoSuchBucket` naming `x.y` (VH-5).
+- 2026-12-12: on S3Server 8.2.x (PX-5) the `Host`-header URL rewrite is removed; a listener bound to a specific address serves virtual-hosted requests (`AwsCliTest.sh --strict --virtual-host` against a node bound to 127.0.0.1). A bucket subresource on an object URL is now the bucket request (L4 Log).
 
 ### S18. Presigned URLs on a node
 
@@ -2197,6 +2252,7 @@ Log:
   signing too (`SigV2Presign` in PepperX.Core: decoded sub-resource and `response-*` values, `x-amz-*` headers,
   HMAC-SHA1), with the same errors as before; `S3Protocol.PresignedUrls` gained the override and a changed-override
   check, and `tests/boto3/s3_conformance.py` passes against an authenticated node (25 of 25).
+- 2026-12-12: on S3Server 8.2.1 both presigned URL versions are verified by S3Server; `S3PresignedUrlGate` keeps only the mixed-authentication refusal, and a scope for another service or date is now `403 SignatureDoesNotMatch` (L4 Log).
 
 ### S19. Chunk and trailer signature verification
 
