@@ -1,7 +1,8 @@
 // Modal QA: opens the dialogs added for v0.2.0 (the value viewer for every value type, its command
 // console tab, the envelope editor, the restart confirmation, the mode-switch confirmation, and the
 // backup form) in both themes and checks keyboard behaviour: focus starts inside the dialog, Tab and
-// Shift+Tab stay inside it, Escape closes it, and focus returns to the control that opened it.
+// Shift+Tab stay inside it, Escape closes it, and focus returns to the control that opened it. It also opens the
+// upload dialog's S3 attributes and an object's S3 details (S3_IMPROVEMENTS_PLAN.md S23).
 //
 // The value viewers read keys from the RESP database 0 container (resp0), so load data over RESP first
 // (one key per type: str:1, h:1, l:1, s:1, z:1, stream:1, geo:1, hll:1, json:1, bf:1, cf:1, cms:1,
@@ -218,6 +219,49 @@ for (const theme of ['light', 'dark']) {
     `${theme} editor`,
     await checkDialog(page, `${theme}/editor`, () => newValue.click(), { trigger: newValue, screenshot: `${OUT}/${PREFIX}${theme}-editor.png` }),
   ]);
+
+  // S3 attributes (S3_IMPROVEMENTS_PLAN.md S23): the upload dialog with its S3 section open, and the details of an
+  // object written over REST with user metadata (one value not US-ASCII), content headers, and the default checksum.
+  const upload = page.getByRole('button', { name: 'Upload object' });
+  orders.push([
+    `${theme} upload s3`,
+    await checkDialog(
+      page,
+      `${theme}/upload-s3`,
+      async () => {
+        await upload.click();
+        await page.getByRole('button', { name: /S3 attributes/ }).click();
+      },
+      { trigger: upload, screenshot: `${OUT}/${PREFIX}${theme}-upload-s3.png` },
+    ),
+  ]);
+  const attributesKey = 'qa-s3-attributes.txt';
+  const written = await fetch(`${ENDPOINT}/v1.0/containers/${encodeURIComponent(CONTAINER)}/object?key=${attributesKey}`, {
+    method: 'PUT',
+    headers: {
+      'Content-Type': 'text/plain',
+      'Content-Disposition': 'attachment; filename="qa.txt"',
+      'Cache-Control': 'max-age=60',
+      'x-pepperx-user-owner': 'qa',
+      'x-pepperx-user-city': `=?UTF-8?B?${Buffer.from('Zürich').toString('base64')}?=`,
+    },
+    body: 'qa',
+  }).catch((error) => ({ ok: false, status: error.message }));
+  if (!written.ok) {
+    problems.push(`[s3 ${theme}/details] could not write ${attributesKey} (${written.status})`);
+  } else {
+    await page.goto(`${BASE}/data/containers/${CONTAINER}?key=${attributesKey}`, { waitUntil: 'networkidle' });
+    await page.waitForSelector('[role="dialog"]', { timeout: 5000 });
+    await page.getByRole('tab', { name: 'Details' }).click();
+    const section = page.getByRole('region', { name: 'S3 attributes' });
+    const text = (await section.textContent()) || '';
+    for (const expected of ['x-amz-meta-owner', 'x-amz-meta-city', 'Zürich', 'Content-Disposition', 'CRC64NVME', 'FULL_OBJECT']) {
+      if (!text.includes(expected)) problems.push(`[s3 ${theme}/details] "${expected}" not shown`);
+    }
+    await section.scrollIntoViewIfNeeded();
+    await page.screenshot({ path: `${OUT}/${PREFIX}${theme}-details-s3.png` });
+    await page.keyboard.press('Escape');
+  }
 
   // Restart confirmation.
   await page.goto(`${BASE}/node/settings`, { waitUntil: 'networkidle' });

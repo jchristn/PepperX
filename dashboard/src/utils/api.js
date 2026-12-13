@@ -7,6 +7,7 @@
  */
 
 import { keyBody, keyQuery, resolveKey } from './keys.js';
+import { REST_USER_METADATA_PREFIX } from './objectAttributes.js';
 
 export { keyQuery };
 
@@ -539,16 +540,45 @@ export default class ApiClient {
     });
   }
 
+  /**
+   * Write an object with a raw `PUT`. Besides labels, tags, the metadata object, and expiry, a string takes the
+   * S3 fields of S07: `userMetadata` (`{ name: value }`, sent as `x-pepperx-user-<name>`; values already safe for
+   * a header, see `encodeHeaderValue`), and `contentDisposition`, `cacheControl`, `contentEncoding`,
+   * `contentLanguage`, and `expiresHeader` (the stored `Expires` header, not the object's expiry).
+   */
   writeObject(
     container,
     key,
     data,
-    { contentType, labels, tags, metadataObject, noOverwrite, ttlSeconds, expiresUtc, noExpiry } = {},
+    {
+      contentType,
+      labels,
+      tags,
+      metadataObject,
+      noOverwrite,
+      ttlSeconds,
+      expiresUtc,
+      noExpiry,
+      userMetadata,
+      contentDisposition,
+      cacheControl,
+      contentEncoding,
+      contentLanguage,
+      expiresHeader,
+    } = {},
   ) {
     const headers = {
       'Content-Type': contentType || 'application/octet-stream',
       ...expiryHeaders({ ttlSeconds, expiresUtc, noExpiry }),
     };
+    if (contentDisposition) headers['Content-Disposition'] = contentDisposition;
+    if (cacheControl) headers['Cache-Control'] = cacheControl;
+    if (contentEncoding) headers['Content-Encoding'] = contentEncoding;
+    if (contentLanguage) headers['Content-Language'] = contentLanguage;
+    if (expiresHeader) headers.Expires = expiresHeader;
+    for (const [name, value] of Object.entries(userMetadata ?? {})) {
+      headers[`${REST_USER_METADATA_PREFIX}${name.toLowerCase()}`] = value;
+    }
     if (labels?.length) headers['x-pepperx-labels'] = labels.join(',');
     if (tags && Object.keys(tags).length > 0) {
       headers['x-pepperx-tags'] = Object.entries(tags)

@@ -297,7 +297,10 @@
     "abortSelected": "選択項目を中止",
     "bulkAbortConfirm": "選択したアップロード（{{count}} 件）を中止しますか？アップロード済みのパートは破棄されます。",
     "bulkAborted": "中止したアップロード: {{count}} 件。",
-    "bulkPartsConfirm": "選択したパート（{{count}} 個）を削除しますか？再アップロードするまでアップロードを完了できません。"
+    "bulkPartsConfirm": "選択したパート（{{count}} 個）を削除しますか？再アップロードするまでアップロードを完了できません。",
+    "checksum": "チェックサム",
+    "noChecksum": "チェックサムアルゴリズムなしで開始",
+    "partChecksum": "チェックサム ({{algorithm}})"
   },
   "objects": {
     "title": "{{container}} のオブジェクト",
@@ -710,6 +713,39 @@
       "max": "{{max}} 以下にしてください。",
       "policy": "一覧から退避ポリシーを選択してください。",
       "flags": "一覧にあるフラグ文字のみを使用してください。"
+    },
+    "s3Section": "S3",
+    "s3SectionHint": "S3 サービスのアドレス指定、整合性、メタデータの設定です。",
+    "s3Saved": "S3 設定を保存しました",
+    "s3Region": "リージョン",
+    "s3Anonymous": "認証",
+    "s3AnonymousOn": "署名なしリクエストを受け付けます",
+    "s3AnonymousOff": "署名が必要です",
+    "s3CorsOrigins": "CORS オリジン",
+    "s3VirtualHostExample": "クライアントは {{host}} としてバケットにアクセスします。ワイルドカードの DNS はこのノードを指す必要があります。",
+    "s3ChunkAnonymous": "このノードは署名なしリクエストを受け付けるため、S3.AllowAnonymous が false になるまでチャンク署名は検証されません。",
+    "s3AttestWarning": "PepperX の下のボリュームが暗号化されている場合にのみ有効にしてください。クライアントにはデータが保存時に暗号化されていると伝えられます。",
+    "s3Field": {
+      "BaseDomains": "ベースドメイン",
+      "DefaultChecksumAlgorithm": "既定のチェックサム",
+      "VerifyChunkSignatures": "チャンク署名を検証",
+      "AttestEncryptionAtRest": "保存時の暗号化を表明",
+      "MaxUserMetadataBytes": "ユーザーメタデータの上限（バイト）"
+    },
+    "s3Hint": {
+      "BaseDomains": "1 行に 1 つ。<バケット>.<ベースドメイン> へのリクエストはそのバケットを指します（仮想ホスト形式）。パス形式も引き続き使えます。",
+      "DefaultChecksumAlgorithm": "チェックサムを送らないアップロードに保存するチェックサム（Amazon S3 と同じ動作）。",
+      "VerifyChunkSignatures": "署名付きストリーミングアップロードの各チャンクとトレーラーの署名を検証します。",
+      "AttestEncryptionAtRest": "x-amz-server-side-encryption: AES256 を受け付け、すべてのオブジェクトで報告します。",
+      "MaxUserMetadataBytes": "1 オブジェクトのユーザーメタデータの名前と値の最大バイト数（0 から 8192）。Amazon S3 は 2048 です。"
+    },
+    "s3Checksum": {
+      "Crc64Nvme": "CRC64NVME",
+      "None": "なし"
+    },
+    "s3Errors": {
+      "domain": "「{{domain}}」はドメイン名ではありません（例: s3.example.com。スキーム、ポート、パスは不要です）。",
+      "checksum": "CRC64NVME または なし を選択してください。"
     }
   },
   "setup": {
@@ -1113,6 +1149,30 @@
       "pubsub": "Pub/Sub",
       "command": "コマンド",
       "transaction": "トランザクション"
+    },
+    "s3Snippets": "S3 クライアントのスニペット",
+    "s3Endpoint": "エンドポイント",
+    "s3Addressing": "アドレス指定",
+    "s3VirtualHosted": "仮想ホスト形式（例: {{host}}）",
+    "s3PathStyle": "パス形式（仮想ホスト形式にするには S3.BaseDomains を設定）",
+    "s3Region": "リージョン",
+    "s3Checksum": "チェックサム",
+    "s3ChecksumDefault": "チェックサムなしのアップロードには CRC64NVME が付きます。クライアントが送ったチェックサムは検証して保存されます",
+    "s3ChecksumNone": "チェックサムなしのアップロードには付きません。クライアントが送ったチェックサムは検証して保存されます",
+    "s3Signing": "署名",
+    "s3Anonymous": "署名なしリクエストを受け付けます。任意のキーペアで動作します",
+    "s3Signed": "リクエストはノードの静的認証情報で署名する必要があります",
+    "s3Language": {
+      "awsCli": "AWS CLI",
+      "boto3": "Python (boto3)",
+      "jsV3": "JavaScript v3",
+      "dotnet": "C# (AWSSDK.S3)"
+    },
+    "s3Topic": {
+      "configure": "設定",
+      "upload": "メタデータとチェックサム付きでアップロード",
+      "download": "チェックサムを検証してダウンロード",
+      "presign": "署名付き URL でダウンロード"
     }
   },
   "restart": {
@@ -1313,7 +1373,8 @@
       "disk": "ディスクの使用量と空き容量",
       "allNodes": "すべてのノード",
       "diskAllHelp": "すべてのノードの使用量と空き容量の合計です。1 つのボリュームを共有するノードはそれぞれ 1 回ずつ数えるため、合計が実際のディスクを超えることがあります。",
-      "diskNodeHelp": "このノードのエクステントボリュームです。ツールバーのノードフィルターとこのセレクターは同じ設定です。"
+      "diskNodeHelp": "このノードのエクステントボリュームです。ツールバーのノードフィルターとこのセレクターは同じ設定です。",
+      "statusCodesHelp": "304 Not Modified は条件付き読み取りが成立したことを示し、成功として数えます。412 と 409 はクライアントエラーです。"
     },
     "columns": {
       "protocol": "プロトコル",
@@ -1553,5 +1614,54 @@
     "backupHint": "バージョニングされたコンテナーの最新でないバージョンと削除マーカーもバックアップします。オフの場合は現在のオブジェクトのみをバックアップします。",
     "capacityLine": "最新でないバージョン: {{versions}} ({{bytes}}) · 削除マーカー: {{markers}}",
     "capacityNote": "さらに最新でないバージョンに {{bytes}}"
+  },
+  "objectAttributes": {
+    "section": "S3 属性",
+    "none": "ユーザーメタデータ、コンテンツヘッダー、チェックサムはありません。",
+    "checksum": "チェックサム (S3)",
+    "checksumTypeHint": "FULL_OBJECT はオブジェクト全体を対象とします。COMPOSITE は各パートのチェックサムのチェックサムで、ハイフンの後がパート数です。",
+    "noChecksum": "なし",
+    "parts": "パート",
+    "partCount_one": "{{formatted}} パート（マルチパートアップロード）",
+    "partCount_other": "{{formatted}} パート（マルチパートアップロード）",
+    "singlePart": "単一パート",
+    "userMetadata": "ユーザーメタデータ",
+    "s3Name": "S3 ヘッダー",
+    "restName": "REST ヘッダー",
+    "value": "値",
+    "encodedHint": "US-ASCII 以外の値を S3 クライアントが送るのと同じく、RFC 2047 でエンコードして保存されています",
+    "metadataName": "名前",
+    "metadataValue": "値",
+    "addMetadata": "ユーザーメタデータを追加",
+    "uploadSection": "S3 属性（コンテンツヘッダー、ユーザーメタデータ）",
+    "uploadHint": "オブジェクトと一緒に保存され、S3 と REST のすべての読み取りで返されます。書き込み時に設定され、変更するには再アップロードします。",
+    "metadataHint": "{{bytes}} / {{max}} バイト。名前は小文字で保存され、S3 クライアントは x-amz-meta-<名前> として読み取ります。",
+    "errorCount_one": "{{count}} 件の問題",
+    "errorCount_other": "{{count}} 件の問題",
+    "editNote": "ユーザーメタデータ、コンテンツヘッダー、チェックサムはオブジェクトの書き込み時に設定され、この更新でも保持されます。変更するにはオブジェクトを再アップロードしてください。",
+    "hints": {
+      "contentDisposition": "ブラウザーがダウンロードを保存する方法。例: attachment; filename=\"report.pdf\"",
+      "cacheControl": "読み取り時に返されるキャッシュ指示。例: max-age=3600",
+      "contentEncoding": "保存されるバイトに既に施されているエンコーディング。例: gzip。バイトはそのまま保存されます。",
+      "contentLanguage": "コンテンツの言語。例: ja-JP",
+      "expiresHeader": "読み取り時に返される HTTP Expires ヘッダー。オブジェクトの有効期限ではありません。"
+    },
+    "placeholders": {
+      "contentDisposition": "attachment; filename=\"report.pdf\"",
+      "cacheControl": "max-age=3600",
+      "contentEncoding": "gzip",
+      "contentLanguage": "ja-JP",
+      "expiresHeader": "Wed, 21 Oct 2026 07:28:00 GMT"
+    },
+    "errors": {
+      "nameEmpty": "この値の名前を入力してください。",
+      "nameInvalid": "「{{name}}」にはヘッダー名に使えない文字が含まれています。",
+      "nameReserved": "「{{prefix}}」で始まる名前は PepperX 用に予約されています。",
+      "nameDuplicate": "「{{name}}」は既に使われています（名前は大文字と小文字を区別しません）。",
+      "control": "制御文字は使用できません。",
+      "tooLarge": "ユーザーメタデータは {{bytes}} バイトです。このノードの上限は {{max}} バイトです。",
+      "ascii": "US-ASCII のみ使用できます。他の文字を含むファイル名には filename*=UTF-8''<パーセントエンコードした名前> を使います。",
+      "headerTooLong": "最大 {{max}} バイトです。"
+    }
   }
 }

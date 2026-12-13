@@ -297,7 +297,10 @@
     "abortSelected": "中止所选",
     "bulkAbortConfirm": "中止所选上传（{{count}} 个）？已上传的分段将被丢弃。",
     "bulkAborted": "已中止上传：{{count}} 个。",
-    "bulkPartsConfirm": "删除所选分段（{{count}} 个）？在重新上传之前无法完成上传。"
+    "bulkPartsConfirm": "删除所选分段（{{count}} 个）？在重新上传之前无法完成上传。",
+    "checksum": "校验和",
+    "noChecksum": "启动时未指定校验和算法",
+    "partChecksum": "校验和 ({{algorithm}})"
   },
   "objects": {
     "title": "{{container}} 中的对象",
@@ -710,6 +713,39 @@
       "max": "必须不超过 {{max}}。",
       "policy": "请从列表中选择一个淘汰策略。",
       "flags": "只能使用列出的标志字符。"
+    },
+    "s3Section": "S3",
+    "s3SectionHint": "S3 服务的寻址、完整性和元数据设置。",
+    "s3Saved": "S3 设置已保存",
+    "s3Region": "区域",
+    "s3Anonymous": "身份验证",
+    "s3AnonymousOn": "接受未签名请求",
+    "s3AnonymousOff": "需要签名",
+    "s3CorsOrigins": "CORS 来源",
+    "s3VirtualHostExample": "客户端以 {{host}} 访问存储桶；通配符 DNS 必须指向此节点。",
+    "s3ChunkAnonymous": "此节点接受未签名请求，因此在 S3.AllowAnonymous 为 false 之前不会检查分块签名。",
+    "s3AttestWarning": "仅当 PepperX 下的卷已加密时才启用：客户端将被告知其数据已静态加密。",
+    "s3Field": {
+      "BaseDomains": "基础域名",
+      "DefaultChecksumAlgorithm": "默认校验和",
+      "VerifyChunkSignatures": "验证分块签名",
+      "AttestEncryptionAtRest": "声明静态加密",
+      "MaxUserMetadataBytes": "用户元数据上限（字节）"
+    },
+    "s3Hint": {
+      "BaseDomains": "每行一个。发往 <存储桶>.<基础域名> 的请求寻址该存储桶（虚拟主机样式）；路径样式仍然可用。",
+      "DefaultChecksumAlgorithm": "为未发送校验和的上传存储的校验和，与 Amazon S3 相同。",
+      "VerifyChunkSignatures": "检查已签名流式上传中每个分块和尾部的签名。",
+      "AttestEncryptionAtRest": "接受 x-amz-server-side-encryption: AES256 并在每个对象上报告。",
+      "MaxUserMetadataBytes": "每个对象用户元数据名称和值的最大字节数，0 到 8192。Amazon S3 允许 2048。"
+    },
+    "s3Checksum": {
+      "Crc64Nvme": "CRC64NVME",
+      "None": "无"
+    },
+    "s3Errors": {
+      "domain": "“{{domain}}”不是域名（例如 s3.example.com，不含协议、端口或路径）。",
+      "checksum": "请选择 CRC64NVME 或无。"
     }
   },
   "setup": {
@@ -1113,6 +1149,30 @@
       "pubsub": "Pub/Sub",
       "command": "命令",
       "transaction": "事务"
+    },
+    "s3Snippets": "S3 客户端代码片段",
+    "s3Endpoint": "端点",
+    "s3Addressing": "寻址",
+    "s3VirtualHosted": "虚拟主机样式，例如 {{host}}",
+    "s3PathStyle": "路径样式（设置 S3.BaseDomains 以使用虚拟主机样式）",
+    "s3Region": "区域",
+    "s3Checksum": "校验和",
+    "s3ChecksumDefault": "未带校验和的上传会获得 CRC64NVME；客户端发送的校验和会被验证并存储",
+    "s3ChecksumNone": "未带校验和的上传不会获得校验和；客户端发送的校验和会被验证并存储",
+    "s3Signing": "签名",
+    "s3Anonymous": "接受未签名请求；任意密钥对均可",
+    "s3Signed": "请求必须使用节点的静态凭据签名",
+    "s3Language": {
+      "awsCli": "AWS CLI",
+      "boto3": "Python (boto3)",
+      "jsV3": "JavaScript v3",
+      "dotnet": "C# (AWSSDK.S3)"
+    },
+    "s3Topic": {
+      "configure": "配置",
+      "upload": "带元数据和校验和上传",
+      "download": "下载并验证校验和",
+      "presign": "预签名下载"
     }
   },
   "restart": {
@@ -1313,7 +1373,8 @@
       "disk": "磁盘已用和可用",
       "allNodes": "所有节点",
       "diskAllHelp": "所有节点已用与可用空间之和。共享同一卷的节点会各计一次，因此总和可能超过实际磁盘。",
-      "diskNodeHelp": "此节点的 extent 卷。工具栏中的节点筛选与此选择器是同一设置。"
+      "diskNodeHelp": "此节点的 extent 卷。工具栏中的节点筛选与此选择器是同一设置。",
+      "statusCodesHelp": "304 Not Modified 表示条件读取成立，计为成功；412 和 409 是客户端错误。"
     },
     "columns": {
       "protocol": "协议",
@@ -1553,5 +1614,54 @@
     "backupHint": "同时备份已启用版本控制的容器中的非当前版本和删除标记。否则仅备份当前对象。",
     "capacityLine": "非当前版本：{{versions}}（{{bytes}}）· 删除标记：{{markers}}",
     "capacityNote": "另有 {{bytes}} 位于非当前版本中"
+  },
+  "objectAttributes": {
+    "section": "S3 属性",
+    "none": "没有用户元数据、内容标头或校验和。",
+    "checksum": "校验和 (S3)",
+    "checksumTypeHint": "FULL_OBJECT 覆盖整个对象；COMPOSITE 是各分段校验和的校验和，连字符后为分段数。",
+    "noChecksum": "无",
+    "parts": "分段",
+    "partCount_one": "{{formatted}} 个分段（分段上传）",
+    "partCount_other": "{{formatted}} 个分段（分段上传）",
+    "singlePart": "单个分段",
+    "userMetadata": "用户元数据",
+    "s3Name": "S3 标头",
+    "restName": "REST 标头",
+    "value": "值",
+    "encodedHint": "以 RFC 2047 编码存储，与 S3 客户端发送非 US-ASCII 值的方式相同",
+    "metadataName": "名称",
+    "metadataValue": "值",
+    "addMetadata": "添加用户元数据",
+    "uploadSection": "S3 属性（内容标头、用户元数据）",
+    "uploadHint": "与对象一起存储，每次通过 S3 或 REST 读取时返回。它们在写入对象时设置；如需更改，请重新上传。",
+    "metadataHint": "{{bytes}} / {{max}} 字节。名称以小写存储；S3 客户端读取为 x-amz-meta-<名称>。",
+    "errorCount_one": "{{count}} 个问题",
+    "errorCount_other": "{{count}} 个问题",
+    "editNote": "用户元数据、内容标头和校验和在写入对象时设置，此次更新会保留它们。如需更改，请重新上传对象。",
+    "hints": {
+      "contentDisposition": "浏览器如何保存下载，例如 attachment; filename=\"report.pdf\"。",
+      "cacheControl": "读取时返回的缓存指令，例如 max-age=3600。",
+      "contentEncoding": "存储的字节已有的编码，例如 gzip。字节按原样存储。",
+      "contentLanguage": "内容的语言，例如 zh-CN。",
+      "expiresHeader": "读取时返回的 HTTP Expires 标头。这不是对象的过期时间。"
+    },
+    "placeholders": {
+      "contentDisposition": "attachment; filename=\"report.pdf\"",
+      "cacheControl": "max-age=3600",
+      "contentEncoding": "gzip",
+      "contentLanguage": "zh-CN",
+      "expiresHeader": "Wed, 21 Oct 2026 07:28:00 GMT"
+    },
+    "errors": {
+      "nameEmpty": "请输入此值的名称。",
+      "nameInvalid": "“{{name}}”包含标头名称中不允许的字符。",
+      "nameReserved": "以“{{prefix}}”开头的名称为 PepperX 保留。",
+      "nameDuplicate": "“{{name}}”已被使用（名称不区分大小写）。",
+      "control": "不允许使用控制字符。",
+      "tooLarge": "用户元数据为 {{bytes}} 字节；此节点允许 {{max}} 字节。",
+      "ascii": "仅可使用 US-ASCII。文件名含其他字符时，请使用 filename*=UTF-8''<百分号编码的名称>。",
+      "headerTooLong": "最多 {{max}} 字节。"
+    }
   }
 }

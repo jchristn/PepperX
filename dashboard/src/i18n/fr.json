@@ -297,7 +297,10 @@
     "abortSelected": "Abandonner la sélection",
     "bulkAbortConfirm": "Abandonner les téléversements sélectionnés ({{count}}) ? Les parties déjà envoyées sont supprimées.",
     "bulkAborted": "Téléversements abandonnés : {{count}}.",
-    "bulkPartsConfirm": "Supprimer les parties sélectionnées ({{count}}) ? Le téléversement ne pourra être terminé qu'après les avoir renvoyées."
+    "bulkPartsConfirm": "Supprimer les parties sélectionnées ({{count}}) ? Le téléversement ne pourra être terminé qu'après les avoir renvoyées.",
+    "checksum": "Somme de contrôle",
+    "noChecksum": "Démarré sans algorithme de somme de contrôle",
+    "partChecksum": "Somme ({{algorithm}})"
   },
   "objects": {
     "title": "Objets dans {{container}}",
@@ -710,6 +713,39 @@
       "max": "Doit être au plus {{max}}.",
       "policy": "Choisissez une politique d'éviction dans la liste.",
       "flags": "Utilisez uniquement les caractères d'indicateur listés."
+    },
+    "s3Section": "S3",
+    "s3SectionHint": "Paramètres d'adressage, d'intégrité et de métadonnées du service S3.",
+    "s3Saved": "Paramètres S3 enregistrés",
+    "s3Region": "Région",
+    "s3Anonymous": "Authentification",
+    "s3AnonymousOn": "Requêtes non signées acceptées",
+    "s3AnonymousOff": "Signatures exigées",
+    "s3CorsOrigins": "Origines CORS",
+    "s3VirtualHostExample": "Les clients atteignent un bucket sous la forme {{host}} ; le DNS du joker doit pointer vers ce nœud.",
+    "s3ChunkAnonymous": "Ce nœud accepte les requêtes non signées : les signatures de blocs ne sont vérifiées que lorsque S3.AllowAnonymous vaut false.",
+    "s3AttestWarning": "N'activez ceci que si le volume sous PepperX est chiffré : les clients seront informés que leurs données sont chiffrées au repos.",
+    "s3Field": {
+      "BaseDomains": "Domaines de base",
+      "DefaultChecksumAlgorithm": "Somme de contrôle par défaut",
+      "VerifyChunkSignatures": "Vérifier les signatures de blocs",
+      "AttestEncryptionAtRest": "Attester le chiffrement au repos",
+      "MaxUserMetadataBytes": "Limite des métadonnées utilisateur (octets)"
+    },
+    "s3Hint": {
+      "BaseDomains": "Un par ligne. Une requête vers <bucket>.<domaine de base> vise ce bucket (style hôte virtuel) ; le style chemin reste disponible.",
+      "DefaultChecksumAlgorithm": "La somme stockée pour un envoi qui n'en fournit pas, comme le fait Amazon S3.",
+      "VerifyChunkSignatures": "Vérifier la signature de chaque bloc et du trailer d'un envoi signé en streaming.",
+      "AttestEncryptionAtRest": "Accepter x-amz-server-side-encryption: AES256 et l'indiquer pour chaque objet.",
+      "MaxUserMetadataBytes": "Nombre maximal d'octets de noms et valeurs de métadonnées utilisateur par objet, de 0 à 8192. Amazon S3 en autorise 2048."
+    },
+    "s3Checksum": {
+      "Crc64Nvme": "CRC64NVME",
+      "None": "Aucune"
+    },
+    "s3Errors": {
+      "domain": "« {{domain}} » n'est pas un nom de domaine (par exemple s3.example.com, sans schéma, port ni chemin).",
+      "checksum": "Choisissez CRC64NVME ou Aucune."
     }
   },
   "setup": {
@@ -1113,6 +1149,30 @@
       "pubsub": "Pub/Sub",
       "command": "Commande",
       "transaction": "Transaction"
+    },
+    "s3Snippets": "Extraits de clients S3",
+    "s3Endpoint": "Point de terminaison",
+    "s3Addressing": "Adressage",
+    "s3VirtualHosted": "Style hôte virtuel, par exemple {{host}}",
+    "s3PathStyle": "Style chemin (définissez S3.BaseDomains pour le style hôte virtuel)",
+    "s3Region": "Région",
+    "s3Checksum": "Sommes de contrôle",
+    "s3ChecksumDefault": "Un envoi sans somme reçoit CRC64NVME ; une somme envoyée par le client est vérifiée et stockée",
+    "s3ChecksumNone": "Un envoi sans somme n'en reçoit aucune ; une somme envoyée par le client est vérifiée et stockée",
+    "s3Signing": "Signature",
+    "s3Anonymous": "Requêtes non signées acceptées ; n'importe quelle paire de clés convient",
+    "s3Signed": "Les requêtes doivent être signées avec les identifiants statiques du nœud",
+    "s3Language": {
+      "awsCli": "AWS CLI",
+      "boto3": "Python (boto3)",
+      "jsV3": "JavaScript v3",
+      "dotnet": "C# (AWSSDK.S3)"
+    },
+    "s3Topic": {
+      "configure": "Configurer",
+      "upload": "Envoyer avec métadonnées et somme de contrôle",
+      "download": "Télécharger avec validation de la somme",
+      "presign": "Téléchargement présigné"
     }
   },
   "restart": {
@@ -1313,7 +1373,8 @@
       "disk": "Disque utilisé et libre",
       "allNodes": "Tous les nœuds",
       "diskAllHelp": "La somme de l’espace utilisé et libre sur tous les nœuds. Des nœuds qui partagent un volume le comptent chacun une fois : la somme peut dépasser le disque réel.",
-      "diskNodeHelp": "Le volume d’extents de ce nœud. Le filtre Nœud de la barre d’outils et ce sélecteur sont le même réglage."
+      "diskNodeHelp": "Le volume d’extents de ce nœud. Le filtre Nœud de la barre d’outils et ce sélecteur sont le même réglage.",
+      "statusCodesHelp": "304 Not Modified est une lecture conditionnelle satisfaite et compte comme un succès ; 412 et 409 sont des erreurs client."
     },
     "columns": {
       "protocol": "Protocole",
@@ -1553,5 +1614,54 @@
     "backupHint": "Sauvegarde aussi les versions non actuelles et les marqueurs de suppression des conteneurs versionnés. Sinon, seuls les objets actuels sont sauvegardés.",
     "capacityLine": "Versions non actuelles : {{versions}} ({{bytes}}) · marqueurs de suppression : {{markers}}",
     "capacityNote": "Plus {{bytes}} dans les versions non actuelles"
+  },
+  "objectAttributes": {
+    "section": "Attributs S3",
+    "none": "Aucune métadonnée utilisateur, aucun en-tête de contenu ni somme de contrôle.",
+    "checksum": "Somme de contrôle (S3)",
+    "checksumTypeHint": "FULL_OBJECT couvre l'objet entier ; COMPOSITE est une somme des sommes des parties, suivie du nombre de parties après le tiret.",
+    "noChecksum": "Aucune",
+    "parts": "Parties",
+    "partCount_one": "{{formatted}} partie (envoi en plusieurs parties)",
+    "partCount_other": "{{formatted}} parties (envoi en plusieurs parties)",
+    "singlePart": "Une seule partie",
+    "userMetadata": "Métadonnées utilisateur",
+    "s3Name": "En-tête S3",
+    "restName": "En-tête REST",
+    "value": "Valeur",
+    "encodedHint": "Stockée encodée RFC 2047, comme les clients S3 envoient une valeur qui n'est pas US-ASCII",
+    "metadataName": "Nom",
+    "metadataValue": "Valeur",
+    "addMetadata": "Ajouter une métadonnée utilisateur",
+    "uploadSection": "Attributs S3 (en-têtes de contenu, métadonnées utilisateur)",
+    "uploadHint": "Stockés avec l'objet et renvoyés à chaque lecture, en S3 comme en REST. Ils sont fixés à l'écriture ; pour les changer, envoyez l'objet à nouveau.",
+    "metadataHint": "{{bytes}} sur {{max}} octets. Les noms sont stockés en minuscules ; les clients S3 les lisent comme x-amz-meta-<nom>.",
+    "errorCount_one": "{{count}} problème",
+    "errorCount_other": "{{count}} problèmes",
+    "editNote": "Les métadonnées utilisateur, les en-têtes de contenu et la somme de contrôle sont fixés à l'écriture de l'objet et conservés par cette mise à jour. Pour les changer, envoyez l'objet à nouveau.",
+    "hints": {
+      "contentDisposition": "Comment le navigateur enregistre le téléchargement, par exemple attachment; filename=\"report.pdf\".",
+      "cacheControl": "Directives de cache renvoyées à la lecture, par exemple max-age=3600.",
+      "contentEncoding": "L'encodage déjà appliqué aux octets stockés, par exemple gzip. Les octets sont stockés tels quels.",
+      "contentLanguage": "La langue du contenu, par exemple fr-FR.",
+      "expiresHeader": "L'en-tête HTTP Expires renvoyé à la lecture. Ce n'est pas l'expiration de l'objet."
+    },
+    "placeholders": {
+      "contentDisposition": "attachment; filename=\"report.pdf\"",
+      "cacheControl": "max-age=3600",
+      "contentEncoding": "gzip",
+      "contentLanguage": "fr-FR",
+      "expiresHeader": "Wed, 21 Oct 2026 07:28:00 GMT"
+    },
+    "errors": {
+      "nameEmpty": "Saisissez un nom pour cette valeur.",
+      "nameInvalid": "« {{name}} » contient un caractère interdit dans un nom d'en-tête.",
+      "nameReserved": "Les noms commençant par « {{prefix}} » sont réservés à PepperX.",
+      "nameDuplicate": "« {{name}} » est déjà utilisé (les noms ne tiennent pas compte de la casse).",
+      "control": "Les caractères de contrôle ne sont pas autorisés.",
+      "tooLarge": "Les métadonnées utilisateur font {{bytes}} octets ; ce nœud en autorise {{max}}.",
+      "ascii": "Utilisez uniquement l'US-ASCII. Pour un nom de fichier avec d'autres caractères, utilisez filename*=UTF-8''<nom encodé en pourcentage>.",
+      "headerTooLong": "{{max}} octets au plus."
+    }
   }
 }

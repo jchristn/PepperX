@@ -22,6 +22,7 @@ import { ErrorBanner } from '@components/EmptyState.jsx';
 import { JsonViewerModal } from '@components/JsonViewer.jsx';
 import { Field, TagEditor, cleanTags } from '@components/FilterBar.jsx';
 import { PlusIcon } from '@components/Icons.jsx';
+import { UploadChecksum } from '@components/ObjectAttributes.jsx';
 import { ContainerVersioningSection, VersioningBadge } from '@components/Versioning.jsx';
 import { persistedPageSize } from '@components/TablePagination.jsx';
 import {
@@ -922,6 +923,11 @@ function ContainerDetailModal({ container, mode, onClose, onSaved, onChanged = n
       key: 'uploadId',
       label: t('multipart.uploadId'),
       render: (item) => <CopyableId value={item.UploadId} />,
+    },
+    {
+      key: 'checksum',
+      label: t('multipart.checksum'),
+      render: (item) => <UploadChecksum upload={item} />,
     },
     {
       key: 'initiatedUtc',

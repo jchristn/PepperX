@@ -145,7 +145,7 @@ export default function ErrorsPanel() {
             attached
           />
         </ChartFrame>
-        <ChartFrame title={t('analytics.charts.statusCodes')} state={frameState(statusCodes, catalog, (data) => !data.Rows?.length)} {...statusCodesScope}>
+        <ChartFrame title={t('analytics.charts.statusCodes')} help={t('analytics.charts.statusCodesHelp')} state={frameState(statusCodes, catalog, (data) => !data.Rows?.length)} {...statusCodesScope}>
           <DataTable columns={valueColumns(t('analytics.columns.statusCode'), true, codeTotal)} items={codeRows} rowId={(row) => row.Value} attached />
         </ChartFrame>
       </PanelGrid>

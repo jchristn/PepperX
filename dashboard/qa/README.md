@@ -97,6 +97,12 @@ with a tooltip, Enter sets a custom window shown as a chip, the chip clears it),
 a chip shows the filter), the disk chart's node selector in Durable mode (it writes the shared `node`
 parameter), and the Analytics reset confirmation in Settings.
 
+S3 attributes (S3_IMPROVEMENTS_PLAN.md S23): the upload dialog with its "S3 attributes" section open, with the
+same keyboard checks, and the Details tab of `qa-s3-attributes.txt`, which the sweep writes into the container
+over REST with user metadata (one value RFC 2047 encoded), `Content-Disposition`, and `Cache-Control`. It checks
+that the section shows the `x-amz-meta-` names, the decoded value, the content header, and the default CRC64NVME
+`FULL_OBJECT` checksum (a node with `S3.DefaultChecksumAlgorithm` `None` reports the checksum as missing).
+
 The value viewers read one key per type from the container `resp0` (RESP database 0; override with
 `PEPPERX_QA_CONTAINER`): `str:1`, `h:1`, `l:1`, `s:1`, `z:1`, `stream:1`, `geo:1`, `hll:1`, `json:1`,
 `bf:1`, `cf:1`, `cms:1`, `topk:1`, `td:1`, `ts:1`, `vs:1`. Write them over RESP first; a missing key is

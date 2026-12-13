@@ -297,7 +297,10 @@
     "abortSelected": "Auswahl abbrechen",
     "bulkAbortConfirm": "Die ausgewählten Uploads ({{count}}) abbrechen? Bereits hochgeladene Teile werden verworfen.",
     "bulkAborted": "Abgebrochene Uploads: {{count}}.",
-    "bulkPartsConfirm": "Die ausgewählten Teile ({{count}}) löschen? Der Upload lässt sich erst abschließen, wenn sie erneut hochgeladen sind."
+    "bulkPartsConfirm": "Die ausgewählten Teile ({{count}}) löschen? Der Upload lässt sich erst abschließen, wenn sie erneut hochgeladen sind.",
+    "checksum": "Prüfsumme",
+    "noChecksum": "Ohne Prüfsummenalgorithmus gestartet",
+    "partChecksum": "Prüfsumme ({{algorithm}})"
   },
   "objects": {
     "title": "Objekte in {{container}}",
@@ -710,6 +713,39 @@
       "max": "Darf höchstens {{max}} sein.",
       "policy": "Wählen Sie eine Verdrängungsrichtlinie aus der Liste.",
       "flags": "Verwenden Sie nur die aufgeführten Flag-Zeichen."
+    },
+    "s3Section": "S3",
+    "s3SectionHint": "Adressierungs-, Integritäts- und Metadaten-Einstellungen des S3-Dienstes.",
+    "s3Saved": "S3-Einstellungen gespeichert",
+    "s3Region": "Region",
+    "s3Anonymous": "Authentifizierung",
+    "s3AnonymousOn": "Unsignierte Anfragen werden angenommen",
+    "s3AnonymousOff": "Signaturen erforderlich",
+    "s3CorsOrigins": "CORS-Ursprünge",
+    "s3VirtualHostExample": "Clients erreichen einen Bucket als {{host}}; der Wildcard-DNS-Eintrag muss auf diesen Knoten zeigen.",
+    "s3ChunkAnonymous": "Dieser Knoten nimmt unsignierte Anfragen an; Chunk-Signaturen werden erst geprüft, wenn S3.AllowAnonymous false ist.",
+    "s3AttestWarning": "Nur aktivieren, wenn das Volume unter PepperX verschlüsselt ist: Clients wird mitgeteilt, dass ihre Daten im Ruhezustand verschlüsselt sind.",
+    "s3Field": {
+      "BaseDomains": "Basisdomains",
+      "DefaultChecksumAlgorithm": "Standard-Prüfsumme",
+      "VerifyChunkSignatures": "Chunk-Signaturen prüfen",
+      "AttestEncryptionAtRest": "Verschlüsselung im Ruhezustand bestätigen",
+      "MaxUserMetadataBytes": "Limit für Benutzermetadaten (Bytes)"
+    },
+    "s3Hint": {
+      "BaseDomains": "Eine pro Zeile. Eine Anfrage an <Bucket>.<Basisdomain> adressiert diesen Bucket (Virtual-Hosted-Stil); der Pfad-Stil funktioniert weiterhin.",
+      "DefaultChecksumAlgorithm": "Die Prüfsumme, die für einen Upload ohne eigene gespeichert wird, wie bei Amazon S3.",
+      "VerifyChunkSignatures": "Jede Chunk- und Trailer-Signatur eines signierten Streaming-Uploads prüfen.",
+      "AttestEncryptionAtRest": "x-amz-server-side-encryption: AES256 annehmen und bei jedem Objekt melden.",
+      "MaxUserMetadataBytes": "Höchstzahl an Bytes für Namen und Werte der Benutzermetadaten eines Objekts, 0 bis 8192. Amazon S3 erlaubt 2048."
+    },
+    "s3Checksum": {
+      "Crc64Nvme": "CRC64NVME",
+      "None": "Keine"
+    },
+    "s3Errors": {
+      "domain": "„{{domain}}“ ist kein Domainname (zum Beispiel s3.example.com, ohne Schema, Port oder Pfad).",
+      "checksum": "CRC64NVME oder Keine wählen."
     }
   },
   "setup": {
@@ -1113,6 +1149,30 @@
       "pubsub": "Pub/Sub",
       "command": "Befehl",
       "transaction": "Transaktion"
+    },
+    "s3Snippets": "S3-Client-Beispiele",
+    "s3Endpoint": "Endpunkt",
+    "s3Addressing": "Adressierung",
+    "s3VirtualHosted": "Virtual-Hosted-Stil, zum Beispiel {{host}}",
+    "s3PathStyle": "Pfad-Stil (S3.BaseDomains setzen für den Virtual-Hosted-Stil)",
+    "s3Region": "Region",
+    "s3Checksum": "Prüfsummen",
+    "s3ChecksumDefault": "Uploads ohne Prüfsumme erhalten CRC64NVME; eine vom Client gesendete Prüfsumme wird geprüft und gespeichert",
+    "s3ChecksumNone": "Uploads ohne Prüfsumme erhalten keine; eine vom Client gesendete Prüfsumme wird geprüft und gespeichert",
+    "s3Signing": "Signierung",
+    "s3Anonymous": "Unsignierte Anfragen werden angenommen; jedes Schlüsselpaar funktioniert",
+    "s3Signed": "Anfragen müssen mit den statischen Zugangsdaten des Knotens signiert werden",
+    "s3Language": {
+      "awsCli": "AWS CLI",
+      "boto3": "Python (boto3)",
+      "jsV3": "JavaScript v3",
+      "dotnet": "C# (AWSSDK.S3)"
+    },
+    "s3Topic": {
+      "configure": "Konfigurieren",
+      "upload": "Hochladen mit Metadaten und Prüfsumme",
+      "download": "Herunterladen mit Prüfsummenvalidierung",
+      "presign": "Vorsignierter Download"
     }
   },
   "restart": {
@@ -1313,7 +1373,8 @@
       "disk": "Datenträger belegt und frei",
       "allNodes": "Alle Knoten",
       "diskAllHelp": "Die Summe von belegt und frei über alle Knoten. Knoten, die sich ein Volume teilen, zählen es je einmal, daher kann die Summe den echten Datenträger übersteigen.",
-      "diskNodeHelp": "Das Extent-Volume dieses Knotens. Der Knotenfilter in der Werkzeugleiste und diese Auswahl sind dieselbe Einstellung."
+      "diskNodeHelp": "Das Extent-Volume dieses Knotens. Der Knotenfilter in der Werkzeugleiste und diese Auswahl sind dieselbe Einstellung.",
+      "statusCodesHelp": "304 Not Modified ist ein erfüllter bedingter Lesezugriff und zählt als Erfolg; 412 und 409 sind Clientfehler."
     },
     "columns": {
       "protocol": "Protokoll",
@@ -1553,5 +1614,54 @@
     "backupHint": "Sichert auch nicht aktuelle Versionen und Löschmarkierungen versionierter Container. Andernfalls werden nur aktuelle Objekte gesichert.",
     "capacityLine": "Nicht aktuelle Versionen: {{versions}} ({{bytes}}) · Löschmarkierungen: {{markers}}",
     "capacityNote": "Zusätzlich {{bytes}} in nicht aktuellen Versionen"
+  },
+  "objectAttributes": {
+    "section": "S3-Attribute",
+    "none": "Keine Benutzermetadaten, Content-Header oder Prüfsumme.",
+    "checksum": "Prüfsumme (S3)",
+    "checksumTypeHint": "FULL_OBJECT deckt das ganze Objekt ab; COMPOSITE ist eine Prüfsumme über die Teil-Prüfsummen, mit der Teilanzahl nach dem Bindestrich.",
+    "noChecksum": "Keine",
+    "parts": "Teile",
+    "partCount_one": "{{formatted}} Teil (mehrteiliger Upload)",
+    "partCount_other": "{{formatted}} Teile (mehrteiliger Upload)",
+    "singlePart": "Einteilig",
+    "userMetadata": "Benutzermetadaten",
+    "s3Name": "S3-Header",
+    "restName": "REST-Header",
+    "value": "Wert",
+    "encodedHint": "RFC-2047-kodiert gespeichert, so wie S3-Clients einen Wert senden, der nicht US-ASCII ist",
+    "metadataName": "Name",
+    "metadataValue": "Wert",
+    "addMetadata": "Benutzermetadaten hinzufügen",
+    "uploadSection": "S3-Attribute (Content-Header, Benutzermetadaten)",
+    "uploadHint": "Werden mit dem Objekt gespeichert und bei jedem Lesen über S3 und REST zurückgegeben. Sie werden beim Schreiben gesetzt; zum Ändern das Objekt erneut hochladen.",
+    "metadataHint": "{{bytes}} von {{max}} Bytes. Namen werden kleingeschrieben gespeichert; S3-Clients lesen sie als x-amz-meta-<Name>.",
+    "errorCount_one": "{{count}} Problem",
+    "errorCount_other": "{{count}} Probleme",
+    "editNote": "Benutzermetadaten, Content-Header und Prüfsumme werden beim Schreiben gesetzt und bei dieser Aktualisierung beibehalten. Zum Ändern das Objekt erneut hochladen.",
+    "hints": {
+      "contentDisposition": "Wie ein Browser den Download speichert, zum Beispiel attachment; filename=\"report.pdf\".",
+      "cacheControl": "Caching-Direktiven, die beim Lesen zurückgegeben werden, zum Beispiel max-age=3600.",
+      "contentEncoding": "Die Kodierung, die die gespeicherten Bytes bereits haben, zum Beispiel gzip. Die Bytes werden unverändert gespeichert.",
+      "contentLanguage": "Die Sprache des Inhalts, zum Beispiel de-DE.",
+      "expiresHeader": "Der HTTP-Header Expires, der beim Lesen zurückgegeben wird. Nicht der Ablauf des Objekts."
+    },
+    "placeholders": {
+      "contentDisposition": "attachment; filename=\"report.pdf\"",
+      "cacheControl": "max-age=3600",
+      "contentEncoding": "gzip",
+      "contentLanguage": "de-DE",
+      "expiresHeader": "Wed, 21 Oct 2026 07:28:00 GMT"
+    },
+    "errors": {
+      "nameEmpty": "Geben Sie einen Namen für diesen Wert ein.",
+      "nameInvalid": "„{{name}}“ enthält ein Zeichen, das in einem Header-Namen nicht erlaubt ist.",
+      "nameReserved": "Namen, die mit „{{prefix}}“ beginnen, sind für PepperX reserviert.",
+      "nameDuplicate": "„{{name}}“ wird bereits verwendet (Groß- und Kleinschreibung zählt nicht).",
+      "control": "Steuerzeichen sind nicht erlaubt.",
+      "tooLarge": "Die Benutzermetadaten umfassen {{bytes}} Bytes; dieser Knoten erlaubt {{max}}.",
+      "ascii": "Nur US-ASCII verwenden. Für einen Dateinamen mit anderen Zeichen filename*=UTF-8''<prozentkodierter Name> verwenden.",
+      "headerTooLong": "Höchstens {{max}} Bytes."
+    }
   }
 }

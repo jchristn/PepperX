@@ -41,6 +41,10 @@ import { persistedPageSize } from '@components/TablePagination.jsx';
 import { ObjectVersionsModal, VersionListing, useVersionPermissions, versionHistoryGate } from '@components/Versioning.jsx';
 import { isVersioned } from '@utils/api.js';
 import { writeExpiryOptions } from '@utils/expiry.js';
+import { ObjectAttributesFields } from '@components/ObjectAttributes.jsx';
+import { DEFAULT_MAX_USER_METADATA_BYTES, buildContentHeaders, buildUserMetadata } from '@utils/objectAttributes.js';
+
+const EMPTY_ATTRIBUTES = { contentDisposition: '', cacheControl: '', contentEncoding: '', contentLanguage: '', expiresHeader: '', metadata: [] };
 
 const EMPTY_FILTERS = { prefix: '', labels: [], tags: {}, valueType: '' };
 
@@ -629,8 +633,11 @@ export default function ObjectsView() {
   );
 }
 
-/** Upload form: payload plus the three metadata forms the store supports. */
-function UploadModal({ open, container, onClose, onUploaded }) {
+/**
+ * Upload form: payload plus the three metadata forms the store supports, and (folded by default) the S3 fields a
+ * client can set on an object: the content headers and user metadata (S23.2).
+ */
+export function UploadModal({ open, container, onClose, onUploaded }) {
   const { t } = useTranslation();
   const { client, notify } = useApp();
 
@@ -646,9 +653,25 @@ function UploadModal({ open, container, onClose, onUploaded }) {
   const [ttlSeconds, setTtlSeconds] = useState('');
   const [ttlError, setTtlError] = useState(null);
   const [busy, setBusy] = useState(false);
+  // S23.2: content headers and user metadata, sent as the REST fields of S07.
+  const [attributes, setAttributes] = useState(EMPTY_ATTRIBUTES);
+  const [maxMetadataBytes, setMaxMetadataBytes] = useState(DEFAULT_MAX_USER_METADATA_BYTES);
+
+  const headerCheck = buildContentHeaders(attributes);
+  const metadataCheck = buildUserMetadata(attributes.metadata, maxMetadataBytes);
+  const attributeErrors = Object.keys(headerCheck.errors).length + Object.keys(metadataCheck.errors).length;
 
   useEffect(() => {
     if (!open) return;
+    setAttributes(EMPTY_ATTRIBUTES);
+    // The node's own limit, when it reports one; the server checks it again either way.
+    client
+      ?.serverSettings?.()
+      .then((settings) => {
+        const limit = settings?.S3?.MaxUserMetadataBytes;
+        if (Number.isInteger(limit)) setMaxMetadataBytes(limit);
+      })
+      .catch(() => {});
     setExpiryMode('default');
     setTtlSeconds('');
     setTtlError(null);
@@ -659,9 +682,10 @@ function UploadModal({ open, container, onClose, onUploaded }) {
     setTags({});
     setMetadataText('');
     setJsonError(null);
-  }, [open]);
+  }, [open, client]);
 
   const submit = async () => {
+    if (attributeErrors > 0) return;
     let metadataObject;
     if (metadataText.trim()) {
       try {
@@ -687,6 +711,8 @@ function UploadModal({ open, container, onClose, onUploaded }) {
         tags: cleanTags(tags),
         metadataObject,
         ...expiry.options,
+        ...headerCheck.headers,
+        userMetadata: metadataCheck.metadata,
       });
       notify(t('objects.upload'), 'success');
       await onUploaded();
@@ -708,7 +734,7 @@ function UploadModal({ open, container, onClose, onUploaded }) {
           <button type="button" className="button-secondary" onClick={onClose} disabled={busy}>
             {t('common.cancel')}
           </button>
-          <button type="button" className="button-primary" onClick={submit} disabled={busy || !key.trim()}>
+          <button type="button" className="button-primary" onClick={submit} disabled={busy || !key.trim() || attributeErrors > 0}>
             {busy ? t('common.loading') : t('objects.upload')}
           </button>
         </>
@@ -808,6 +834,22 @@ function UploadModal({ open, container, onClose, onUploaded }) {
           }}
         />
       </Field>
+
+      <Collapsible
+        title={t('objectAttributes.uploadSection')}
+        meta={attributeErrors > 0 ? t('objectAttributes.errorCount', { count: attributeErrors }) : null}
+        defaultOpen={false}
+      >
+        <ObjectAttributesFields
+          idPrefix="upload"
+          values={attributes}
+          onChange={setAttributes}
+          headerErrors={headerCheck.errors}
+          metadataErrors={metadataCheck.errors}
+          bytes={metadataCheck.bytes}
+          maxBytes={maxMetadataBytes}
+        />
+      </Collapsible>
     </Modal>
   );
 }
