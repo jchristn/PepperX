@@ -68,6 +68,8 @@ namespace PepperX.Warden.Core.Database
             predicate.Equal("requestid", "f_request", Empty(filter.RequestId));
             predicate.Equal("correlationid", "f_correlation", Empty(filter.CorrelationId));
             predicate.Equal("protocol", "f_protocol", filter.Protocol?.ToString());
+            predicate.Equal("requesttype", "f_requesttype", Empty(filter.RequestType));
+            predicate.Equal("statuscode", "f_status", filter.StatusCode);
             predicate.Equal("authenticationresult", "f_authn", filter.AuthenticationResult?.ToString());
             predicate.Equal("authorizationresult", "f_authz", filter.AuthorizationResult?.ToString());
             if (filter.FromUtc != null) predicate.Add("createdutc >= @f_from").With("f_from", filter.FromUtc.Value);

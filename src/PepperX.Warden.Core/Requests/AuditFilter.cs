@@ -81,6 +81,18 @@ namespace PepperX.Warden.Core.Requests
         public ProtocolEnum? Protocol { get; set; } = null;
 
         /// <summary>
+        /// Request type to match exactly, or null: the logical operation an authorization decision named
+        /// (<c>ObjectWrite</c>, <c>ContainerAclRead</c>, <c>ObjectVersionDelete</c>), shared by REST, S3, WebSockets, and
+        /// MCP (S22.5).
+        /// </summary>
+        public string? RequestType { get; set; } = null;
+
+        /// <summary>
+        /// HTTP status code to match, or null (S22.5).
+        /// </summary>
+        public int? StatusCode { get; set; } = null;
+
+        /// <summary>
         /// Authentication result to match, or null.
         /// </summary>
         public AuthenticationResultEnum? AuthenticationResult { get; set; } = null;

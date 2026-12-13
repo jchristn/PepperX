@@ -67,6 +67,10 @@ namespace PepperX.Warden.Server.Routes
                 .WithParameter(OpenApiParameterMetadata.Query("resourceId", "Resource ID", false, null))
                 .WithParameter(OpenApiParameterMetadata.Query("requestId", "Request ID", false, null))
                 .WithParameter(OpenApiParameterMetadata.Query("correlationId", "Correlation ID", false, null))
+                .WithParameter(OpenApiParameterMetadata.Query("sessionId", "Session ID", false, null))
+                .WithParameter(OpenApiParameterMetadata.Query("protocol", "Management, Rest, S3, WebSocket, McpHttp, McpTcp, or Resp", false, null))
+                .WithParameter(OpenApiParameterMetadata.Query("requestType", "Request type, the logical operation an authorization decision named (ObjectWrite, ContainerAclRead, ObjectVersionDelete), matched exactly", false, null))
+                .WithParameter(OpenApiParameterMetadata.Query("statusCode", "HTTP status code", false, null))
                 .WithParameter(OpenApiParameterMetadata.Query("fromUtc", "Range start, inclusive (ISO 8601)", false, null))
                 .WithParameter(OpenApiParameterMetadata.Query("toUtc", "Range end, exclusive (ISO 8601)", false, null));
         }
@@ -102,6 +106,9 @@ namespace PepperX.Warden.Server.Routes
             query.ResourceId = QueryParameters.Text(request, "resourceId");
             query.RequestId = QueryParameters.Text(request, "requestId");
             query.CorrelationId = QueryParameters.Text(request, "correlationId");
+            query.Protocol = QueryParameters.EnumValue<ProtocolEnum>(request, "protocol");
+            query.RequestType = QueryParameters.Text(request, "requestType");
+            query.StatusCode = QueryParameters.Integer(request, "statusCode");
             query.FromUtc = QueryParameters.Timestamp(request, "fromUtc");
             query.ToUtc = QueryParameters.Timestamp(request, "toUtc");
             return query;
