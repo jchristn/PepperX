@@ -25,11 +25,10 @@ namespace PepperX.Server.Api.S3
     /// <see cref="S3AccessControl.CheckPolicy"/> after verifying a signed streaming body's chunk signatures, which S3Server
     /// does not check (S19). Before 8.3.0 the writes were answered before S3Server routed them, because S3Server had no
     /// <c>AccessControlListNotSupported</c> and parsed the bodies itself without <c>aws-chunked</c> decoding.
-    /// <c>GetBucketAcl</c> and <c>GetObjectAcl</c> are still answered before routing, with
-    /// <see cref="S3AccessControl.PolicyXml"/>: S3Server 8.3.3 serializes a <c>CanonicalUser</c> grantee as
-    /// <c>p4:type="CanonicalUser" xmlns:p4="..."</c> (and a plain <c>Grantee</c> with no type at all), where Amazon S3
-    /// writes <c>xmlns:xsi="..." xsi:type="CanonicalUser"</c>, which clients that match the attribute by its prefixed
-    /// name rely on.
+    /// <c>GetBucketAcl</c> and <c>GetObjectAcl</c> are the <c>Bucket.ReadAcl</c> and <c>Object.ReadAcl</c> callbacks: since
+    /// S3Server 8.4.0 a grantee is written as Amazon S3 writes it, <c>xmlns:xsi="..." xsi:type="CanonicalUser"</c> (probes
+    /// ACL-9, ACL-10). Before that they were answered before routing, with <see cref="S3AccessControl.PolicyXml"/>, because
+    /// S3Server wrote <c>p4:type</c>.
     /// </summary>
     internal sealed class S3AccessControlHandler
     {
@@ -95,15 +94,14 @@ namespace PepperX.Server.Api.S3
         }
 
         /// <summary>
-        /// <c>GetBucketAcl</c>, answered from the authenticated request handler: the owner's full control.
+        /// <c>Bucket.ReadAcl</c> (<c>GetBucketAcl</c>): the owner's full control.
         /// </summary>
-        internal async Task<bool> GetBucketAclAsync(S3Context ctx)
+        internal async Task<AccessControlPolicy> GetBucketAclAsync(S3Context ctx)
         {
             try
             {
                 await RequireBucketAsync(ctx).ConfigureAwait(false);
-                await SendPolicyAsync(ctx).ConfigureAwait(false);
-                return true;
+                return OwnerPolicy();
             }
             catch (Exception ex)
             {
@@ -128,15 +126,14 @@ namespace PepperX.Server.Api.S3
         }
 
         /// <summary>
-        /// <c>GetObjectAcl</c>, answered from the authenticated request handler: the owner's full control.
+        /// <c>Object.ReadAcl</c> (<c>GetObjectAcl</c>): the owner's full control.
         /// </summary>
-        internal async Task<bool> GetObjectAclAsync(S3Context ctx)
+        internal async Task<AccessControlPolicy> GetObjectAclAsync(S3Context ctx)
         {
             try
             {
                 await RequireObjectAsync(ctx).ConfigureAwait(false);
-                await SendPolicyAsync(ctx).ConfigureAwait(false);
-                return true;
+                return OwnerPolicy();
             }
             catch (Exception ex)
             {
@@ -295,11 +292,16 @@ namespace PepperX.Server.Api.S3
             return new S3Exception(error);
         }
 
-        private static async Task SendPolicyAsync(S3Context ctx)
+        /// <summary>
+        /// The policy of every bucket and object: the owner, and one <c>FULL_CONTROL</c> grant to the owner as a
+        /// <c>CanonicalUser</c> (the same document as <see cref="S3AccessControl.PolicyXml"/>, which Warden sends).
+        /// </summary>
+        private static AccessControlPolicy OwnerPolicy()
         {
-            ctx.Response.StatusCode = 200;
-            ctx.Response.ContentType = "application/xml";
-            await ctx.Response.Send(S3AccessControl.PolicyXml(S3AccessControl.NodeOwnerId, S3AccessControl.NodeOwnerId)).ConfigureAwait(false);
+            string id = S3AccessControl.NodeOwnerId;
+            Grantee owner = new Grantee(id, id, null, "CanonicalUser", null);
+            List<Grant> grants = new List<Grant> { new Grant(owner, PermissionEnum.FullControl) };
+            return new AccessControlPolicy(new Owner(id, id), new AccessControlList(grants));
         }
 
         private static string? WithoutQuery(S3Context ctx)

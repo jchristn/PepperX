@@ -1,13 +1,8 @@
 namespace PepperX.Server.Api.S3
 {
     using System;
-    using System.Collections.Generic;
     using System.Collections.Specialized;
-    using System.Globalization;
-    using System.Linq;
     using System.Threading.Tasks;
-    using System.Xml;
-    using System.Xml.Linq;
     using PepperX.Core.Enums;
     using PepperX.Core.Exceptions;
     using PepperX.Core.Models;
@@ -23,35 +18,12 @@ namespace PepperX.Server.Api.S3
     /// <c>x-amz-checksum-type</c> and returns them; <c>UploadPart</c> and <c>UploadPartCopy</c> return each part's checksum;
     /// <c>CompleteMultipartUpload</c> checks the listed part checksums and returns the object's (<c>COMPOSITE</c> with
     /// <c>-N</c>, or <c>FULL_OBJECT</c>); <c>ListParts</c> returns the part checksums and the upload's algorithm and type.
-    /// S3Server (through 8.3.3) has no CRC64NVME or <c>ChecksumType</c> in its <c>CompleteMultipartUpload</c>,
-    /// <c>CompleteMultipartUploadResult</c>, <c>ListPartsResult</c>, and <c>Part</c> models, so
-    /// <c>CompleteMultipartUpload</c> and <c>ListParts</c> are answered from the authenticated request handler: the body
-    /// is read here, and the response is S3Server's XML with the checksum elements added.
+    /// <c>CompleteMultipartUpload</c> and <c>ListParts</c> are S3Server callbacks, whose models carry CRC64NVME and
+    /// <c>ChecksumType</c> (8.4.0 and later); S3Server parses the request body and writes the XML.
     /// </summary>
     public sealed partial class S3ProtocolHandler
     {
         #region Private-Methods-Multipart-Checksums
-
-        /// <summary>
-        /// Answer <c>CompleteMultipartUpload</c> (conditional or not, S13.2) and <c>ListParts</c>. Returns true when the
-        /// request was answered.
-        /// </summary>
-        private async Task<bool> HandleMultipartAsync(S3Context ctx)
-        {
-            Func<S3Context, Task<string>>? handler = ctx.Request.RequestType switch
-            {
-                S3RequestType.ObjectCompleteMultipartUpload => _CompleteMultipartUploadXml,
-                S3RequestType.ObjectReadParts => _ReadPartsXml,
-                _ => null
-            };
-            if (handler == null) return false;
-
-            string xml = await handler(ctx).ConfigureAwait(false);
-            ctx.Response.StatusCode = 200;
-            ctx.Response.ContentType = "application/xml";
-            await ctx.Response.Send(xml).ConfigureAwait(false);
-            return true;
-        }
 
         /// <summary>
         /// <c>CreateMultipartUpload</c>: the request's <c>x-amz-checksum-algorithm</c> and <c>x-amz-checksum-type</c> on
@@ -129,15 +101,15 @@ namespace PepperX.Server.Api.S3
         }
 
         /// <summary>
-        /// <c>CompleteMultipartUpload</c>: read the body (each part's number, ETag, and checksum element) and the
-        /// whole-object checksum headers, complete the upload under the request's conditions (S13.2), and return the
-        /// <c>CompleteMultipartUploadResult</c> XML with the object's checksum and its type.
+        /// <c>CompleteMultipartUpload</c>: the parts S3Server parsed (each part's number, ETag, and checksum element) and
+        /// the whole-object checksum headers, completed under the request's conditions (S13.2); the result carries the
+        /// object's checksum and its type.
         /// </summary>
-        private async Task<string> CompleteMultipartUploadXmlAsync(S3Context ctx)
+        private async Task<CompleteMultipartUploadResult> CompleteMultipartUploadAsync(S3Context ctx, CompleteMultipartUpload body)
         {
             try
             {
-                CompleteMultipartUploadRequest request = ParseCompleteRequest(ctx);
+                CompleteMultipartUploadRequest request = ToCompleteRequest(ctx, body);
 
                 // S13.2: the conditions are evaluated at completion, before the upload is claimed (so a failed one leaves
                 // the upload open), and held to the commit of the assembled object.
@@ -153,14 +125,13 @@ namespace PepperX.Server.Api.S3
                     ETag = "\"" + result.ETag + "\""
                 };
 
-                XDocument document = ParseOwnXml(SerializationHelper.SerializeXml(completed));
-                XElement root = document.Root!;
                 if (result.ChecksumAlgorithm.HasValue && !String.IsNullOrEmpty(result.ChecksumValue))
                 {
-                    root.Add(new XElement(root.Name.Namespace + ChecksumElement(S3ChecksumAlgorithm.FromStored(result.ChecksumAlgorithm.Value)), result.ChecksumValue));
-                    root.Add(new XElement(root.Name.Namespace + "ChecksumType", S3MultipartChecksum.TypeName(result.ChecksumType ?? ChecksumTypeEnum.FullObject)));
+                    SetResultChecksum(completed, S3ChecksumAlgorithm.FromStored(result.ChecksumAlgorithm.Value), result.ChecksumValue);
+                    completed.ChecksumType = S3MultipartChecksum.TypeName(result.ChecksumType ?? ChecksumTypeEnum.FullObject);
                 }
-                return Render(document);
+
+                return completed;
             }
             catch (Exception ex)
             {
@@ -169,10 +140,10 @@ namespace PepperX.Server.Api.S3
         }
 
         /// <summary>
-        /// <c>ListParts</c>: S3Server's <c>ListPartsResult</c> with each part's checksum (<c>ChecksumCRC32</c> and the
-        /// others) and, for an upload with a checksum algorithm, <c>ChecksumAlgorithm</c> and <c>ChecksumType</c>.
+        /// <c>ListParts</c>: each part's checksum (<c>ChecksumCRC32</c> and the others) and, for an upload with a checksum
+        /// algorithm, <c>ChecksumAlgorithm</c> and <c>ChecksumType</c>.
         /// </summary>
-        private async Task<string> ReadPartsXmlAsync(S3Context ctx)
+        private async Task<ListPartsResult> ReadPartsAsync(S3Context ctx)
         {
             try
             {
@@ -196,37 +167,27 @@ namespace PepperX.Server.Api.S3
                     Initiator = _Owner
                 };
 
-                Dictionary<int, string> checksums = new Dictionary<int, string>();
                 foreach (MultipartPart part in page.Parts)
                 {
-                    result.Parts.Add(new Part
+                    Part listed = new Part
                     {
                         PartNumber = part.PartNumber,
                         ETag = "\"" + part.Md5 + "\"",
                         Size = part.SizeBytes > Int32.MaxValue ? Int32.MaxValue : (int)part.SizeBytes,
                         LastModified = part.CreatedUtc
-                    });
-                    if (algorithm != S3ChecksumAlgorithmEnum.None && !String.IsNullOrEmpty(part.Checksum)) checksums[part.PartNumber] = part.Checksum;
+                    };
+                    if (algorithm != S3ChecksumAlgorithmEnum.None && !String.IsNullOrEmpty(part.Checksum)) SetPartChecksum(listed, algorithm, part.Checksum);
+                    result.Parts.Add(listed);
                 }
 
-                XDocument document = ParseOwnXml(SerializationHelper.SerializeXml(result));
-                if (algorithm == S3ChecksumAlgorithmEnum.None) return Render(document);
-
-                XElement root = document.Root!;
-                XNamespace ns = root.Name.Namespace;
-                string element = ChecksumElement(algorithm);
-                foreach (XElement partElement in root.Elements().Where(e => e.Name.LocalName == "Part"))
+                if (algorithm != S3ChecksumAlgorithmEnum.None)
                 {
-                    XElement? number = partElement.Elements().FirstOrDefault(e => e.Name.LocalName == "PartNumber");
-                    int partNumber;
-                    if (number == null || !Int32.TryParse(number.Value, NumberStyles.Integer, CultureInfo.InvariantCulture, out partNumber)) continue;
-                    string? checksum;
-                    if (checksums.TryGetValue(partNumber, out checksum)) partElement.Add(new XElement(ns + element, checksum));
+                    result.ChecksumAlgorithm = ToLibraryAlgorithm(algorithm);
+                    result.IncludeChecksumAlgorithm = true;
+                    result.ChecksumType = S3MultipartChecksum.TypeName(upload.Attributes?.ChecksumType ?? S3MultipartChecksum.DefaultType(algorithm));
                 }
 
-                root.Add(new XElement(ns + "ChecksumAlgorithm", S3ChecksumAlgorithm.Name(algorithm)));
-                root.Add(new XElement(ns + "ChecksumType", S3MultipartChecksum.TypeName(upload.Attributes?.ChecksumType ?? S3MultipartChecksum.DefaultType(algorithm))));
-                return Render(document);
+                return result;
             }
             catch (Exception ex)
             {
@@ -235,54 +196,33 @@ namespace PepperX.Server.Api.S3
         }
 
         /// <summary>
-        /// The parts of a <c>CompleteMultipartUpload</c> body (number, ETag, and the one checksum element a part may
-        /// carry), and the whole-object checksum and type headers. A body that is not the
-        /// <c>CompleteMultipartUpload</c> document is <c>400 MalformedXML</c>, as S3Server answers it.
+        /// The parts of a <c>CompleteMultipartUpload</c> body as S3Server parsed it (number, ETag, and the one checksum
+        /// element a part may carry), and the whole-object checksum and type headers. S3Server answers a body that is not
+        /// the <c>CompleteMultipartUpload</c> document with <c>400 MalformedXML</c>, and an empty one with
+        /// <c>400 InvalidRequest</c>, before this runs.
         /// </summary>
-        private static CompleteMultipartUploadRequest ParseCompleteRequest(S3Context ctx)
+        private static CompleteMultipartUploadRequest ToCompleteRequest(S3Context ctx, CompleteMultipartUpload body)
         {
             CompleteMultipartUploadRequest request = new CompleteMultipartUploadRequest();
-            XDocument document;
-            try
+            if (body?.Parts != null)
             {
-                document = XDocument.Parse((ctx.Request.DataAsString ?? String.Empty).TrimStart('﻿'));
-            }
-            catch (XmlException)
-            {
-                throw new S3Exception(new Error(ErrorCode.MalformedXML));
-            }
-
-            if (document.Root == null || document.Root.Name.LocalName != "CompleteMultipartUpload") throw new S3Exception(new Error(ErrorCode.MalformedXML));
-            foreach (XElement partElement in document.Root.Elements().Where(e => e.Name.LocalName == "Part"))
-            {
-                int partNumber = 0;
-                string etag = String.Empty;
-                CompletedPart part = new CompletedPart();
-                foreach (XElement child in partElement.Elements())
+                foreach (Part listed in body.Parts)
                 {
-                    string name = child.Name.LocalName;
-                    if (name == "PartNumber")
+                    CompletedPart part = new CompletedPart();
+                    foreach (S3ChecksumAlgorithmEnum algorithm in S3ChecksumAlgorithm.All)
                     {
-                        if (!Int32.TryParse(child.Value.Trim(), NumberStyles.Integer, CultureInfo.InvariantCulture, out partNumber)) throw new S3Exception(new Error(ErrorCode.MalformedXML));
-                    }
-                    else if (name == "ETag")
-                    {
-                        etag = child.Value;
-                    }
-                    else if (name.StartsWith("Checksum", StringComparison.Ordinal) && name != "ChecksumType")
-                    {
-                        S3ChecksumAlgorithmEnum algorithm;
-                        if (!S3ChecksumAlgorithm.TryParse(name.Substring("Checksum".Length), out algorithm)) continue;
-                        if (part.ChecksumAlgorithm != S3ChecksumAlgorithmEnum.None && part.ChecksumAlgorithm != algorithm)
-                            throw new InvalidChecksumException("Expecting a single checksum for part " + partNumber + ". Multiple checksum Types are not allowed.");
+                        string? value = PartChecksum(listed, algorithm);
+                        if (value == null) continue;
+                        if (part.ChecksumAlgorithm != S3ChecksumAlgorithmEnum.None)
+                            throw new InvalidChecksumException("Expecting a single checksum for part " + listed.PartNumber + ". Multiple checksum Types are not allowed.");
                         part.ChecksumAlgorithm = algorithm;
-                        part.Checksum = child.Value.Trim();
+                        part.Checksum = value.Trim();
                     }
-                }
 
-                part.PartNumber = partNumber;
-                part.ETag = etag;
-                request.Parts.Add(part);
+                    part.PartNumber = listed.PartNumber;
+                    part.ETag = listed.ETag ?? String.Empty;
+                    request.Parts.Add(part);
+                }
             }
 
             NameValueCollection headers = ctx.Http.Request.Headers;
@@ -310,22 +250,57 @@ namespace PepperX.Server.Api.S3
         }
 
         /// <summary>
-        /// The XML element that carries an algorithm's checksum: <c>ChecksumCRC32</c>, <c>ChecksumCRC64NVME</c>, and so on.
+        /// A listed part's checksum element for an algorithm, or null.
         /// </summary>
-        private static string ChecksumElement(S3ChecksumAlgorithmEnum algorithm)
+        private static string? PartChecksum(Part part, S3ChecksumAlgorithmEnum algorithm)
         {
-            return "Checksum" + S3ChecksumAlgorithm.Name(algorithm);
+            return algorithm switch
+            {
+                S3ChecksumAlgorithmEnum.Crc32 => part.ChecksumCRC32,
+                S3ChecksumAlgorithmEnum.Crc32c => part.ChecksumCRC32C,
+                S3ChecksumAlgorithmEnum.Crc64Nvme => part.ChecksumCRC64NVME,
+                S3ChecksumAlgorithmEnum.Sha1 => part.ChecksumSHA1,
+                S3ChecksumAlgorithmEnum.Sha256 => part.ChecksumSHA256,
+                _ => null
+            };
         }
 
-        private static XDocument ParseOwnXml(string xml)
+        private static void SetPartChecksum(Part part, S3ChecksumAlgorithmEnum algorithm, string value)
         {
-            return XDocument.Parse(xml, LoadOptions.PreserveWhitespace);
+            switch (algorithm)
+            {
+                case S3ChecksumAlgorithmEnum.Crc32: part.ChecksumCRC32 = value; break;
+                case S3ChecksumAlgorithmEnum.Crc32c: part.ChecksumCRC32C = value; break;
+                case S3ChecksumAlgorithmEnum.Crc64Nvme: part.ChecksumCRC64NVME = value; break;
+                case S3ChecksumAlgorithmEnum.Sha1: part.ChecksumSHA1 = value; break;
+                case S3ChecksumAlgorithmEnum.Sha256: part.ChecksumSHA256 = value; break;
+                default: break;
+            }
         }
 
-        private static string Render(XDocument document)
+        private static void SetResultChecksum(CompleteMultipartUploadResult result, S3ChecksumAlgorithmEnum algorithm, string value)
         {
-            string body = document.Root!.ToString(SaveOptions.DisableFormatting);
-            return "<?xml version=\"1.0\" encoding=\"utf-8\"?>" + body;
+            switch (algorithm)
+            {
+                case S3ChecksumAlgorithmEnum.Crc32: result.ChecksumCRC32 = value; break;
+                case S3ChecksumAlgorithmEnum.Crc32c: result.ChecksumCRC32C = value; break;
+                case S3ChecksumAlgorithmEnum.Crc64Nvme: result.ChecksumCRC64NVME = value; break;
+                case S3ChecksumAlgorithmEnum.Sha1: result.ChecksumSHA1 = value; break;
+                case S3ChecksumAlgorithmEnum.Sha256: result.ChecksumSHA256 = value; break;
+                default: break;
+            }
+        }
+
+        private static S3ServerLibrary.S3Objects.ChecksumAlgorithmEnum ToLibraryAlgorithm(S3ChecksumAlgorithmEnum algorithm)
+        {
+            return algorithm switch
+            {
+                S3ChecksumAlgorithmEnum.Crc32c => S3ServerLibrary.S3Objects.ChecksumAlgorithmEnum.CRC32C,
+                S3ChecksumAlgorithmEnum.Crc64Nvme => S3ServerLibrary.S3Objects.ChecksumAlgorithmEnum.CRC64NVME,
+                S3ChecksumAlgorithmEnum.Sha1 => S3ServerLibrary.S3Objects.ChecksumAlgorithmEnum.SHA1,
+                S3ChecksumAlgorithmEnum.Sha256 => S3ServerLibrary.S3Objects.ChecksumAlgorithmEnum.SHA256,
+                _ => S3ServerLibrary.S3Objects.ChecksumAlgorithmEnum.CRC32
+            };
         }
 
         #endregion

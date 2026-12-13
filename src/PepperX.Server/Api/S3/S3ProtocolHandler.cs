@@ -54,13 +54,9 @@ namespace PepperX.Server.Api.S3
         // client, still sending, gets its 403 SignatureDoesNotMatch; past it the connection closes without an answer.
         private const long SignatureFailureDrainBytes = 64L * 1024 * 1024;
 
-        // The largest body S3Server (through 8.3.3) can hash to verify a signed payload: it reads the body into one byte
-        // array, and no .NET array holds more (CheckSignedPayloadSizeAsync).
-        private static readonly long MaxSignedPayloadBytes = Array.MaxLength;
-
-        // Amazon S3's largest single PutObject, and how long a refused signed-payload body may take to drain.
-        private const long MaxSinglePutBytes = 5L * 1024 * 1024 * 1024;
-        private static readonly TimeSpan SignedPayloadDrainTime = TimeSpan.FromMinutes(2);
+        // The largest body S3Server can hash to verify a Signature Version 4 request signed without x-amz-content-sha256:
+        // it reads that body into one byte array, and no .NET array holds more (CheckUnhashedPayloadSize).
+        private static readonly long MaxUnhashedPayloadBytes = Array.MaxLength;
 
         private const string SelfCopyMessage = "This copy request is illegal because it is trying to copy an object to itself without changing the object's metadata, storage class, website redirect location or encryption attributes.";
 
@@ -68,15 +64,6 @@ namespace PepperX.Server.Api.S3
         private AnalyticsHost? _Analytics = null;
         private readonly S3VersioningHandler _Versioning;
         private readonly S3AccessControlHandler _AccessControl;
-
-        private Func<S3Context, Task<bool>>? _PutVersioning;
-        private Func<S3Context, Task<bool>>? _GetBucketAcl;
-        private Func<S3Context, Task<bool>>? _GetObjectAcl;
-
-        // S11: CompleteMultipartUpload and ListParts are answered from the authenticated request handler with these
-        // instrumented handlers (S3ProtocolHandler.Multipart.cs), so their XML can carry CRC64NVME and ChecksumType.
-        private Func<S3Context, Task<string>>? _CompleteMultipartUploadXml;
-        private Func<S3Context, Task<string>>? _ReadPartsXml;
 
         #endregion
 
@@ -109,7 +96,7 @@ namespace PepperX.Server.Api.S3
             _Settings = settings ?? throw new ArgumentNullException(nameof(settings));
             _Forwarded = new ForwardedClientResolver(_Settings.TrustedProxies);
             _Logging = logging;
-            _Versioning = new S3VersioningHandler(_Containers, _Reads, _Settings, _Owner, _Logging, RequestPayload, DocumentBody);
+            _Versioning = new S3VersioningHandler(_Containers, _Reads, _Settings, _Owner, _Logging, DocumentBody);
             _AccessControl = new S3AccessControlHandler(_Containers, _Reads, _Versioning, DocumentBody);
         }
 
@@ -148,13 +135,9 @@ namespace PepperX.Server.Api.S3
             if (MaxPutObjectBytes > 0) settings.OperationLimits.MaxPutObjectSize = MaxPutObjectBytes;
             // S25: the post-request handler records analytics (when attached) and the S3 outcome counters, so it always runs.
             settings.PostRequestHandler = PostRequestAsync;
-            // S3Server answers an exception thrown inside itself (not by a PepperX callback) with 500 InternalError and
-            // reports it only through its logger ("[S3Server] exception:" and the stack), so those lines are logged. Its other
-            // lines are request traces and S3 errors ("S3 exception:"), which PepperX answers and counts itself.
-            settings.Logger = message =>
-            {
-                if (message != null && message.StartsWith("[S3Server] exception:", StringComparison.Ordinal)) _Logging?.Warn(message);
-            };
+            // S3Server logs every error it answers (8.5.0 and later), with the whole exception for each 500, and the
+            // exceptions the webserver catches outside the request handler (S3ServerLog).
+            settings.Logger = S3ServerLog;
 
             settings.AuthenticatedRequestHandler = AuthenticatedRequestAsync;
 
@@ -166,10 +149,10 @@ namespace PepperX.Server.Api.S3
             settings.EnableSignatures = verify;
             settings.EnableSignatureV2 = verify;
 
-            // S3Server verifies header signatures (including STREAMING-UNSIGNED-PAYLOAD-TRAILER uploads, S05) and
-            // presigned URLs of both versions (S18), with Amazon S3's answers for mixed authentication, a credential scope
-            // for another service or date, X-Amz-Expires=0, and an expired URL (8.3.0 and later). Before that, a signed
-            // POST form's credential and policy are checked with PepperX's parser (PreRequestAsync).
+            // S3Server verifies header signatures (including STREAMING-UNSIGNED-PAYLOAD-TRAILER uploads, S05),
+            // presigned URLs of both versions (S18), and signed POST forms (S20), with Amazon S3's answers for mixed
+            // authentication, a credential scope for another service or date, X-Amz-Expires=0, an expired URL, and a
+            // form's credential and policy (8.4.0 and later).
             if (verify) settings.PreRequestHandler = PreRequestAsync;
 
             _Server = new S3Server(settings);
@@ -227,12 +210,9 @@ namespace PepperX.Server.Api.S3
                 _Server.Object.CreateMultipartUpload = InstrumentResult("CreateMultipartUpload", CreateMultipartUploadAsync);
                 _Server.Object.UploadPart = InstrumentVoid("UploadPart", UploadPartAsync);
                 _Server.Object.UploadPartCopy = InstrumentResult("UploadPartCopy", UploadPartCopyAsync);
-                // S11: S3Server's CompleteMultipartUpload and ListParts models have no CRC64NVME or ChecksumType, so both
-                // are answered from the authenticated request handler (HandleMultipartAsync) and their S3Server
-                // callbacks are left unset.
-                _CompleteMultipartUploadXml = InstrumentResult("CompleteMultipartUpload", CompleteMultipartUploadXmlAsync);
+                _Server.Object.CompleteMultipartUpload = InstrumentResult<CompleteMultipartUpload, CompleteMultipartUploadResult>("CompleteMultipartUpload", CompleteMultipartUploadAsync);
                 _Server.Object.AbortMultipartUpload = InstrumentVoid("AbortMultipartUpload", AbortMultipartUploadAsync);
-                _ReadPartsXml = InstrumentResult("ReadParts", ReadPartsXmlAsync);
+                _Server.Object.ReadParts = InstrumentResult("ReadParts", ReadPartsAsync);
                 _Server.Bucket.ReadMultipartUploads = InstrumentResult("ReadMultipartUploads", ReadMultipartUploadsAsync);
             }
 
@@ -264,12 +244,9 @@ namespace PepperX.Server.Api.S3
             server.Bucket.WriteLifecycle = InstrumentVoid<LifecycleConfiguration>("PutBucketLifecycleConfiguration", _Versioning.PutBucketLifecycleAsync);
             server.Bucket.DeleteLifecycle = InstrumentVoid("DeleteBucketLifecycle", _Versioning.DeleteBucketLifecycleAsync);
 
-            // PutBucketVersioning is answered from the authenticated request handler, instrumented like every callback.
-            // S3Server (through 8.3.3) answers an unknown Status with MalformedXML before any callback, which is Amazon
-            // S3's code (probe VER-1, confirmed 2026-12-12) but with a closing period Amazon S3 leaves out; and it has no
-            // answer of its own for a missing Status (Amazon S3: IllegalVersioningConfigurationException "The Versioning
-            // element must be specified", probe VER-2) or MfaDelete (501 here).
-            _PutVersioning = InstrumentResult("PutBucketVersioning", _Versioning.PutBucketVersioningAsync);
+            // S3Server answers a missing Status (probe VER-2) and an unknown Status (probe VER-1) as Amazon S3 does
+            // before the callback (8.4.0 and later, with Amazon S3's MalformedXML message since 8.5.0).
+            server.Bucket.WriteVersioning = InstrumentVoid<VersioningConfiguration>("PutBucketVersioning", _Versioning.PutBucketVersioningAsync);
         }
 
         private void WireAccessControl(S3Server server)
@@ -281,28 +258,8 @@ namespace PepperX.Server.Api.S3
             server.Bucket.WriteAcl = InstrumentVoid<AccessControlPolicy>("PutBucketAcl", _AccessControl.PutBucketAclAsync!);
             server.Object.WriteAcl = InstrumentVoid<AccessControlPolicy>("PutObjectAcl", _AccessControl.PutObjectAclAsync!);
 
-            // GetBucketAcl and GetObjectAcl stay in the authenticated request handler: S3Server 8.3.3 does not write the
-            // grantee's xsi:type as Amazon S3 does (S3AccessControlHandler).
-            _GetBucketAcl = InstrumentResult("GetBucketAcl", _AccessControl.GetBucketAclAsync);
-            _GetObjectAcl = InstrumentResult("GetObjectAcl", _AccessControl.GetObjectAclAsync);
-        }
-
-        /// <summary>
-        /// Answer <c>PutBucketVersioning</c>, <c>GetBucketAcl</c>, and <c>GetObjectAcl</c>, which S3Server would answer
-        /// differently (see <see cref="WireVersioning"/> and <see cref="WireAccessControl"/>). Returns true when the
-        /// request was answered.
-        /// </summary>
-        private async Task<bool> HandleBucketConfigurationAsync(S3Context ctx, string? operation)
-        {
-            Func<S3Context, Task<bool>>? handler = operation switch
-            {
-                "PutBucketVersioning" => _PutVersioning,
-                "GetBucketAcl" => _GetBucketAcl,
-                "GetObjectAcl" => _GetObjectAcl,
-                _ => null
-            };
-            if (handler == null) return false;
-            return await handler(ctx).ConfigureAwait(false);
+            server.Bucket.ReadAcl = InstrumentResult("GetBucketAcl", _AccessControl.GetBucketAclAsync);
+            server.Object.ReadAcl = InstrumentResult("GetObjectAcl", _AccessControl.GetObjectAclAsync);
         }
 
         /// <summary>
@@ -335,14 +292,12 @@ namespace PepperX.Server.Api.S3
         /// lifecycle). S3Server decodes those bodies itself (<c>S3Request.DataAsBytes</c>) without checking chunk
         /// signatures, and parses the tagging, <c>DeleteObjects</c>, and <c>CreateBucket</c> bodies before any PepperX
         /// callback, so the check runs here, before routing: a tampered chunk is <c>403 SignatureDoesNotMatch</c> and the
-        /// operation does not run. <c>PutBucketVersioning</c> reads its body through <see cref="RequestPayload"/>, which
-        /// verifies as it decodes, so it is left to that. Nothing happens when no verifier applies
-        /// (<see cref="ChunkVerifierFor"/>).
+        /// operation does not run. Nothing happens when no verifier applies (<see cref="ChunkVerifierFor"/>).
         /// </summary>
         private void VerifyDocumentChunkSignatures(S3Context ctx, string? operation)
         {
             operation = S3ContentMd5.OperationOf(ctx, operation);
-            if (!S3ContentMd5.IsDocumentBody(operation) || operation == "PutBucketVersioning") return;
+            if (!S3ContentMd5.IsDocumentBody(operation)) return;
             S3PayloadModeEnum mode = S3PayloadMode.Parse(ctx.Http.Request.Headers[S3PayloadMode.ContentSha256Header]);
             if (ChunkVerifierFor(ctx, mode) == null) return;
             try
@@ -379,50 +334,80 @@ namespace PepperX.Server.Api.S3
         #region Private-Methods-Telemetry
 
         /// <summary>
-        /// Runs before S3Server's signature check when authentication is on: a POST form's credential and policy get
-        /// Amazon S3's messages where S3Server 8.3.3 words them differently (<see cref="CheckPostCredential"/>,
-        /// <see cref="CheckSignedPostPolicy"/>, S20).
+        /// Runs before S3Server's signature check when authentication is on (<see cref="CheckUnhashedPayloadSize"/>).
         /// </summary>
-        private async Task<bool> PreRequestAsync(S3Context ctx)
+        private Task<bool> PreRequestAsync(S3Context ctx)
         {
-            await CheckSignedPayloadSizeAsync(ctx).ConfigureAwait(false);
-            CheckPostCredential(ctx);
-            CheckSignedPostPolicy(ctx);
-            return false;
+            CheckUnhashedPayloadSize(ctx);
+            return Task.FromResult(false);
         }
 
         /// <summary>
-        /// Before S3Server verifies a signature (pre-request handler, <c>S3.AllowAnonymous</c> false). S3Server (through
-        /// 8.3.3) verifies a Signature Version 4 request whose payload hash is signed (<c>x-amz-content-sha256</c> a hex
-        /// SHA-256, or absent, as boto3 sends a <c>put_object</c> over plain HTTP) by reading the whole body into one byte
-        /// array (<c>HttpRequest.DataAsBytes</c>) to hash it. A body larger than the largest .NET array
-        /// (<see cref="MaxSignedPayloadBytes"/>, just under 2 GiB) cannot be read that way: the read threw inside
-        /// S3Server, which answered <c>500 InternalError</c> without a log line (S26 finding, a 3 GiB <c>PutObject</c>).
-        /// Such a request is refused here with <c>400 EntityTooLarge</c> naming the limit, logged, and its body drained
-        /// (up to the 5 GiB <c>PutObject</c> maximum or <see cref="SignedPayloadDrainTime"/>) so the client gets the
-        /// answer. <c>UNSIGNED-PAYLOAD</c>, the streaming modes, and multipart uploads are not affected.
+        /// Before S3Server verifies a signature (pre-request handler, <c>S3.AllowAnonymous</c> false). S3Server 8.5.0 and
+        /// later verify a signed payload hash (<c>x-amz-content-sha256</c> a hex SHA-256) as the body streams, so bodies of
+        /// any size are stored. A header-signed Signature Version 4 request without <c>x-amz-content-sha256</c> (which
+        /// Amazon S3 requires, but some generic signers omit) is still signed over the body's hash, and S3Server reads that
+        /// body into one byte array to compute it: past the largest .NET array (<see cref="MaxUnhashedPayloadBytes"/>, just
+        /// under 2 GiB) the read fails and S3Server answers <c>500 InternalError</c>. Such a request is refused here with
+        /// <c>400 EntityTooLarge</c> naming the limit, and logged. Every other upload mode is not affected.
         /// </summary>
-        private async Task CheckSignedPayloadSizeAsync(S3Context ctx)
+        private void CheckUnhashedPayloadSize(S3Context ctx)
         {
             if (ctx.Request.SignatureVersion != S3SignatureVersion.Version4) return;
             long length = ctx.Http.Request.ContentLength;
-            if (length <= MaxSignedPayloadBytes) return;
-            string? contentSha256 = ctx.Http.Request.Headers[S3PayloadMode.ContentSha256Header];
-            if (String.IsNullOrEmpty(contentSha256) && SigV4Presign.IsPresigned(QueryOf(ctx))) return;
-            S3PayloadModeEnum mode = S3PayloadMode.Parse(contentSha256);
-            if (mode != S3PayloadModeEnum.Signed && mode != S3PayloadModeEnum.Invalid) return;
+            if (length <= MaxUnhashedPayloadBytes) return;
+            if (!String.IsNullOrEmpty(ctx.Http.Request.Headers[S3PayloadMode.ContentSha256Header])) return;
+            if (SigV4Presign.IsPresigned(QueryOf(ctx))) return;
 
             _Logging?.Warn("[S3ProtocolHandler] " + ctx.Http.Request.Method + " " + ctx.Http.Request.Url?.RawWithoutQuery
-                + " refused: a " + length + "-byte body with a signed payload hash cannot be verified (the most is "
-                + MaxSignedPayloadBytes + " bytes); the client should send UNSIGNED-PAYLOAD, a streaming signature, or a multipart upload");
+                + " refused: a " + length + "-byte body signed without x-amz-content-sha256 cannot be verified (the most is "
+                + MaxUnhashedPayloadBytes + " bytes); the client should send x-amz-content-sha256");
             S3RequestTelemetry.Of(ctx).ErrorCode = "EntityTooLarge";
-            await DrainUnreadBodyAsync(ctx, Math.Min(length, MaxSinglePutBytes), SignedPayloadDrainTime).ConfigureAwait(false);
             Error error = new Error(ErrorCode.EntityTooLarge, S3KeyRules.XmlSafe(ctx.Request.Key));
-            error.Message = "A request whose payload hash is signed (x-amz-content-sha256 a SHA-256 digest) can carry at most "
-                + MaxSignedPayloadBytes + " bytes on this node; send UNSIGNED-PAYLOAD or a STREAMING- payload, or use a multipart upload.";
+            error.Message = "A request signed without x-amz-content-sha256 can carry at most " + MaxUnhashedPayloadBytes
+                + " bytes on this node; send x-amz-content-sha256 (a SHA-256 digest, UNSIGNED-PAYLOAD, or a STREAMING- payload).";
             error.ProposedSize = length;
-            error.MaxSizeAllowed = MaxSignedPayloadBytes;
+            error.MaxSizeAllowed = MaxUnhashedPayloadBytes;
             throw new S3Exception(error);
+        }
+
+        /// <summary>
+        /// S3Server's log lines (<c>S3ServerSettings.Logger</c>), in PepperX's log. An error answered with a 5xx status
+        /// other than 501 and 503 (S3Server logs the whole exception for a 500 from a callback, a hook, or itself), an
+        /// exception the webserver caught outside the request handler, a failure to send an error, and a misconfiguration
+        /// are warnings; the other lines (4xx, 501, and 503 answers, signature outcomes, request traces) are debug.
+        /// </summary>
+        private void S3ServerLog(string message)
+        {
+            if (String.IsNullOrEmpty(message) || _Logging == null) return;
+            if (IsS3ServerWarning(message)) _Logging.Warn(message);
+            else _Logging.Debug(message);
+        }
+
+        /// <summary>
+        /// Whether an S3Server log line is a warning (see <see cref="S3ServerLog"/>).
+        /// </summary>
+        /// <param name="message">The line.</param>
+        /// <returns>True for a warning.</returns>
+        internal static bool IsS3ServerWarning(string message)
+        {
+            const string prefix = "[S3Server] ";
+            if (String.IsNullOrEmpty(message) || !message.StartsWith(prefix, StringComparison.Ordinal)) return false;
+            string rest = message.Substring(prefix.Length);
+            if (rest.StartsWith("answering ", StringComparison.Ordinal))
+            {
+                // "answering <status> <code> for request ...": 5xx, except 501 NotImplemented (a feature PepperX refuses on
+                // purpose) and 503 SlowDown (load shedding), which are answers rather than faults.
+                return rest.Length > 13 && rest[10] == '5'
+                    && !rest.StartsWith("answering 501", StringComparison.Ordinal)
+                    && !rest.StartsWith("answering 503", StringComparison.Ordinal);
+            }
+
+            return rest.StartsWith("webserver exception", StringComparison.Ordinal)
+                || rest.StartsWith("unable to send", StringComparison.Ordinal)
+                || rest.StartsWith("post-request handler exception", StringComparison.Ordinal)
+                || rest.StartsWith("signature validation enabled but", StringComparison.Ordinal)
+                || rest.StartsWith("Object.ReadRange did not set", StringComparison.Ordinal);
         }
 
         private static string? QueryOf(S3Context ctx)
@@ -458,9 +443,13 @@ namespace PepperX.Server.Api.S3
         /// value with <c>400 InvalidArgument</c>.</item>
         /// <item>A body sent with HTTP <c>Transfer-Encoding: chunked</c> arrives with that framing already removed by
         /// S3Server, whatever its mode.</item>
-        /// <item>A plain body is read from the request stream, except when S3Server verified a Signature Version 4
-        /// request whose payload hash is in the signature (no <c>x-amz-content-sha256</c>, or a hex digest): it read the
-        /// whole body to hash it and left the stream at its end, so the bytes it kept are used instead.</item>
+        /// <item>A plain body is read from <c>S3Request.Data</c>. With a signed payload hash (<c>x-amz-content-sha256</c> a
+        /// hex digest) S3Server hashes it as it is read, and the read that reaches the end of the body throws
+        /// <c>400 XAmzContentSHA256Mismatch</c> on a mismatch (8.5.0 and later): the write services read every payload to
+        /// its end before they commit, so a body that does not match its hash stores nothing. Two bodies were already
+        /// read whole, and the bytes kept are used: a document body whose <c>Content-MD5</c> was checked
+        /// (<see cref="S3ContentMd5.BufferedBody"/>), and the body of a header-signed request without
+        /// <c>x-amz-content-sha256</c>, which S3Server read to hash it.</item>
         /// </list>
         /// S10 reads a trailing checksum from the returned stream: when it is an <see cref="AwsChunkedStream"/>, its
         /// <see cref="AwsChunkedStream.Trailers"/> are filled before the read that returns 0, where
@@ -487,23 +476,33 @@ namespace PepperX.Server.Api.S3
             }
 
             bool streaming = S3PayloadMode.IsSupportedStreaming(mode);
-            bool hashedByS3Server = S3ContentMd5.IsBodyBuffered(ctx) || !_Settings.AllowAnonymous
+            byte[]? buffered = S3ContentMd5.BufferedBody(ctx);
+            bool bufferedByS3Server = buffered == null
+                && !_Settings.AllowAnonymous
                 && ctx.Request.SignatureVersion == S3SignatureVersion.Version4
-                && !streaming
-                && mode != S3PayloadModeEnum.Unsigned;
+                && String.IsNullOrEmpty(contentSha)
+                && !SigV4Presign.IsPresigned(QueryOf(ctx));
 
             Stream payload;
-            if (hashedByS3Server)
+            if (buffered != null)
             {
-                byte[]? bytes = ctx.Http.Request.DataAsBytes;
+                payload = new MemoryStream(buffered, false);
+            }
+            else if (bufferedByS3Server)
+            {
+                byte[]? bytes = ctx.Request.DataAsBytes;
                 payload = bytes != null ? new MemoryStream(bytes, false) : Stream.Null;
             }
             else
             {
-                // S3Server (8.2.0) hands over the entity body: a Transfer-Encoding: chunked body (the AWS SDK for JavaScript
-                // v3 with a stream Body) arrives with its HTTP chunk framing removed, and one that ends early throws an
-                // IOException, which S3Server answers with 400 IncompleteBody.
+                // S3Server hands over the entity body: a Transfer-Encoding: chunked body (the AWS SDK for JavaScript v3 with
+                // a stream Body) arrives with its HTTP chunk framing removed, and one that ends early throws, which S3Server
+                // answers with 400 IncompleteBody. A plain body sent with Content-Length that ends short of it is
+                // IncompleteBody too, so it never commits (S3DeclaredLengthStream; an aws-chunked body's decoder checks this).
                 payload = ctx.Request.Data ?? Stream.Null;
+                long declared = ctx.Http.Request.ContentLength;
+                if (!streaming && !ctx.Http.Request.ChunkedTransfer && declared > 0 && payload != Stream.Null)
+                    payload = new S3DeclaredLengthStream(payload, declared);
             }
 
             if (!streaming) return payload;
@@ -592,12 +591,6 @@ namespace PepperX.Server.Api.S3
             if (errorCode == null && series == null) errorCode = carrier?.ErrorCode;
             S3Request? request = ctx.Request;
             string fallback = S3RequestTelemetry.OperationName(request, AnalyticsRecorder.UnknownOperation);
-            if (ctx.Response != null && ctx.Response.StatusCode >= 500 && ctx.Response.StatusCode != 503)
-            {
-                _Logging?.Warn("[S3ProtocolHandler] " + ctx.Http.Request.Method + " " + ctx.Http.Request.Url?.RawWithoutQuery + " answered "
-                    + ctx.Response.StatusCode + " " + (errorCode ?? carrier?.ErrorCode ?? "InternalError") + " (request " + request?.RequestId + ")");
-            }
-
             _Analytics?.RecordS3(ctx.Http, series, series == null ? fallback : AnalyticsRecorder.UnknownOperation, request?.Bucket, request?.Key, errorCode, _Forwarded);
             S3RequestTelemetry.Record(ctx, series?.Operation ?? carrier?.Operation ?? fallback, errorCode ?? carrier?.ErrorCode);
             return Task.CompletedTask;
@@ -982,11 +975,10 @@ namespace PepperX.Server.Api.S3
         /// S3Server knows only some subresources and runs the plain operation for the rest, so without this a
         /// <c>DELETE /bucket?cors</c> deletes an empty bucket. Request headers PepperX cannot honor (encryption, object
         /// lock, storage classes, an expected bucket owner; <see cref="S3HeaderCheck"/>, S15) and ACL headers a write
-        /// cannot honor (S16) are refused first, then <c>Content-MD5</c> is checked (S09). <c>PutBucketVersioning</c>
-        /// (<see cref="WireVersioning"/>), <c>GetBucketAcl</c> and <c>GetObjectAcl</c> (<see cref="WireAccessControl"/>),
-        /// and <c>CompleteMultipartUpload</c> and <c>ListParts</c> (S11) are answered here; every other request continues
-        /// to its callback. Since S3Server 8.3.0 the ACL writes, ownership controls, lifecycle operations,
-        /// <c>NoSuchTagSet</c>, conditional writes (S13), and uploads naming a trailer (S10) are callbacks too.
+        /// cannot honor (S16) are refused first, then <c>Content-MD5</c> is checked (S09) and a signed streaming document
+        /// body's chunk signatures verified (S19). Every request then continues to its callback: since S3Server 8.4.0
+        /// that includes <c>PutBucketVersioning</c>, <c>GetBucketAcl</c>, <c>GetObjectAcl</c>,
+        /// <c>CompleteMultipartUpload</c>, and <c>ListParts</c>, which were answered here before.
         /// </summary>
         private async Task<bool> AuthenticatedRequestAsync(S3Context ctx)
         {
@@ -998,15 +990,12 @@ namespace PepperX.Server.Api.S3
                 if (ctx.Request.RequestType == S3RequestType.ObjectPost) CheckPostForm(ctx);
                 await VerifyContentMd5Async(ctx, operation).ConfigureAwait(false);
                 VerifyDocumentChunkSignatures(ctx, operation);
-                if (await HandleBucketConfigurationAsync(ctx, operation).ConfigureAwait(false)) return true;
-                if (await HandleMultipartAsync(ctx).ConfigureAwait(false)) return true;
             }
             catch (S3Exception refused)
             {
-                // S25: S3Server writes this answer; its code is kept for analytics and the outcome counters.
+                // S25: S3Server writes this answer (after discarding what is left of the body); its code is kept for
+                // analytics and the outcome counters.
                 S3RequestTelemetry.Of(ctx).ErrorCode = ErrorCodeOf(refused);
-                // A refused form's file part is still unread; discard it so the client gets this answer, not a reset.
-                if (ctx.Request.RequestType == S3RequestType.ObjectPost) await DrainUnreadBodyAsync(ctx).ConfigureAwait(false);
                 throw;
             }
 

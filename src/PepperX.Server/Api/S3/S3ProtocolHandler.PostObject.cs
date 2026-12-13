@@ -5,9 +5,6 @@ namespace PepperX.Server.Api.S3
     using System.Collections.Specialized;
     using System.IO;
     using System.Net;
-    using System.Security.Cryptography;
-    using System.Text;
-    using System.Threading;
     using System.Threading.Tasks;
     using PepperX.Core.S3;
     using PepperX.Core.Services;
@@ -29,12 +26,15 @@ namespace PepperX.Server.Api.S3
     /// S16 ACLs); and a structured value's envelope content type is refused (D9).</para>
     /// <para>Why PepperX's own policy parser (<see cref="S3PostPolicy"/>, <see cref="S3PostForm"/> in PepperX.Core) and not
     /// S3Server's <c>PostPolicy.Evaluate</c> with <c>PostFieldsResolved</c> (8.3.1 and later): Warden evaluates the same
-    /// forms and cannot reference S3Server, so both use the shared parser and answer alike; and it gives Amazon S3's
-    /// message where S3Server 8.3.3 does not (probe POST-10, <see cref="CheckSignedPostPolicy"/>).</para>
+    /// forms and cannot reference S3Server, so both use the shared parser and answer alike. A signed form's credential and
+    /// policy are decoded by S3Server before this, with Amazon S3's messages (8.4.0 and later; probes POST-2, POST-4,
+    /// POST-10, POST-11).</para>
     /// <para>The callback (<see cref="PostObjectAsync"/>) stores the file with the form's <c>Content-Type</c>, content
     /// headers and <c>x-amz-meta-*</c> (S08), <c>tagging</c> XML, PepperX expiry metadata, <c>Content-MD5</c> (S09), and
     /// checksum (S10). S3Server enforces <c>content-length-range</c> as the file streams, so a refused file stores
-    /// nothing.</para>
+    /// nothing, and answers it with Amazon S3's message, <c>ProposedSize</c>, and <c>MaxSizeAllowed</c> (8.4.0 and later,
+    /// probe POST-9). S3Server also reads and discards what is left of a refused form before it answers (8.5.0 and later),
+    /// so the client gets the error rather than a connection reset.</para>
     /// </summary>
     public sealed partial class S3ProtocolHandler
     {
@@ -42,11 +42,6 @@ namespace PepperX.Server.Api.S3
 
         private const string ChecksumAlgorithmField = "x-amz-checksum-algorithm";
         private const string DefaultPostContentType = "binary/octet-stream";
-
-        // A refused POST upload's unread body is read and discarded up to these bounds before the answer
-        // (DrainUnreadBodyAsync), so the client gets the error rather than a connection reset.
-        private const long RefusedBodyDrainBytes = 64L * 1024 * 1024;
-        private static readonly TimeSpan RefusedBodyDrainTime = TimeSpan.FromSeconds(5);
 
         #endregion
 
@@ -117,64 +112,6 @@ namespace PepperX.Server.Api.S3
         }
 
         /// <summary>
-        /// Before S3Server verifies a signed form (pre-request handler, <c>S3.AllowAnonymous</c> false): a Signature Version
-        /// 4 <c>x-amz-credential</c> that is malformed or names another service is <c>400 InvalidArgument</c> with Amazon
-        /// S3's message (probes POST-2, POST-4). S3Server 8.3.3 answers both with <c>400 InvalidArgument</c> too, and the
-        /// malformed one with Amazon S3's message, but words another service "Error parsing the X-Amz-Credential
-        /// parameter; incorrect service ..." (its presigned URL message) where Amazon S3's form answer is "incorrect service
-        /// ..." alone.
-        /// </summary>
-        private static void CheckPostCredential(S3Context ctx)
-        {
-            if (ctx.Request.RequestType != S3RequestType.ObjectPost) return;
-            NameValueCollection? fields = ctx.Request.PostFields;
-            if (fields == null) return;
-            string? credential = fields["x-amz-credential"];
-            if (String.IsNullOrEmpty(credential) && String.IsNullOrEmpty(fields["x-amz-algorithm"]) && String.IsNullOrEmpty(fields["x-amz-signature"])) return;
-            S3PostException? refused = S3PostForm.CredentialRefusal(credential, "s3");
-            if (refused != null) throw S3ErrorMapper.Map(refused);
-        }
-
-        /// <summary>
-        /// Before S3Server verifies a signed form (pre-request handler, <c>S3.AllowAnonymous</c> false). S3Server 8.3.3
-        /// decodes the policy once the signature matches, and refuses an unknown condition operator with "Invalid Policy:
-        /// Invalid Simple-Condition: unknown operation '...'.", where Amazon S3 says "Invalid Policy: Invalid Condition:
-        /// unknown operation '...'." (probe POST-10). So a Signature Version 4 form whose signature verifies with the
-        /// static credential is decoded here first with <see cref="S3PostPolicy"/>, whose errors carry Amazon S3's
-        /// messages; a form that does not verify is left to S3Server (<c>SignatureDoesNotMatch</c>). An anonymous node has
-        /// no pre-request handler: S3Server
-        /// decodes the policy before any hook, so there the unknown operator keeps S3Server's message.
-        /// </summary>
-        private void CheckSignedPostPolicy(S3Context ctx)
-        {
-            if (ctx.Request.RequestType != S3RequestType.ObjectPost) return;
-            NameValueCollection? fields = ctx.Request.PostFields;
-            if (fields == null || PolicyVerifiedByProxy(ctx)) return;
-            string? policy = fields["policy"];
-            string? credential = fields["x-amz-credential"];
-            string? signature = fields["x-amz-signature"];
-            if (String.IsNullOrEmpty(policy) || String.IsNullOrEmpty(credential) || String.IsNullOrEmpty(signature)) return;
-            if (!String.Equals(fields["x-amz-algorithm"], "AWS4-HMAC-SHA256", StringComparison.Ordinal)) return;
-
-            string[] scope = credential.Split('/');
-            if (scope.Length != 5) return;
-            string? secret = SecretForAccessKey(scope[0]);
-            if (String.IsNullOrEmpty(secret)) return;
-            byte[] expected = Encoding.ASCII.GetBytes(S3PostForm.SignV4(policy, secret, scope[1], scope[2], scope[3]));
-            byte[] provided = Encoding.ASCII.GetBytes(signature.Trim().ToLowerInvariant());
-            if (!CryptographicOperations.FixedTimeEquals(expected, provided)) return;
-
-            try
-            {
-                S3PostPolicy.Parse(policy);
-            }
-            catch (S3PostException ex)
-            {
-                throw S3ErrorMapper.Map(ex, ctx.Request.Key);
-            }
-        }
-
-        /// <summary>
         /// The <c>Object.Post</c> callback: store the file part as the form describes.
         /// </summary>
         private async Task<PostObjectResult> PostObjectAsync(S3Context ctx)
@@ -206,8 +143,8 @@ namespace PepperX.Server.Api.S3
                 }
 
                 byte[]? expectedMd5 = ContentMd5.Parse(fields[ContentMd5.HeaderName]);
-                // S3Server enforces the policy's content-length-range while PostFile streams (8.3.1 and later): EntityTooLarge
-                // with MaxSizeAllowed, EntityTooSmall with ProposedSize and MinSizeAllowed.
+                // S3Server enforces the policy's content-length-range while PostFile streams: EntityTooLarge with ProposedSize
+                // (8.4.0 and later) and MaxSizeAllowed, EntityTooSmall with ProposedSize and MinSizeAllowed.
                 Stream payload = ctx.Request.PostFile ?? Stream.Null;
 
                 S3PayloadChecksum? checksum = TrackChecksum(ctx, () => FormChecksum(fields, payload));
@@ -226,73 +163,10 @@ namespace PepperX.Server.Api.S3
                 result.ETag = "\"" + ResolveEtag(null, written.Md5, written.Sha256) + "\"";
                 return result;
             }
-            catch (S3Exception refused) when (IsContentLengthRangeRefusal(refused))
-            {
-                // S3Server 8.3.3 words its content-length-range errors "... allowed object size."; Amazon S3 says "...
-                // allowed size" (probe POST-9). The error object is S3Server's own, so its elements are kept.
-                refused.Error.Message = refused.Error.Code == ErrorCode.EntityTooLarge ? S3PostPolicy.TooLargeMessage : S3PostPolicy.TooSmallMessage;
-                await DrainUnreadBodyAsync(ctx).ConfigureAwait(false);
-                throw;
-            }
             catch (Exception ex)
             {
-                await DrainUnreadBodyAsync(ctx).ConfigureAwait(false);
                 throw S3ErrorMapper.Map(ex, ctx.Request.Key);
             }
-        }
-
-        /// <summary>
-        /// Before a refused POST upload is answered, read and discard what is left of the request body, up to
-        /// <see cref="RefusedBodyDrainBytes"/> or <see cref="RefusedBodyDrainTime"/>. A refusal while the file streams
-        /// (<c>EntityTooLarge</c> past <c>content-length-range</c>) leaves the rest of the file unread, and the webserver
-        /// then closes the connection with those bytes still in the socket's receive buffer, which makes the operating
-        /// system reset it. A client still sending (HttpClient, browsers, the SDKs all write the whole form before they read)
-        /// sees the reset instead of the error response ("Error while copying content to a stream"). Past the bound the
-        /// connection closes as before. Switchboard 7.3.0 drains a refused body the same way, with the same bounds.
-        /// </summary>
-        private static Task DrainUnreadBodyAsync(S3Context ctx)
-        {
-            return DrainUnreadBodyAsync(ctx, RefusedBodyDrainBytes, RefusedBodyDrainTime);
-        }
-
-        /// <summary>
-        /// Read and discard what is left of the request body, up to <paramref name="maxBytes"/> or
-        /// <paramref name="maxTime"/>, so a client still sending gets the answer rather than a connection reset.
-        /// </summary>
-        private static async Task DrainUnreadBodyAsync(S3Context ctx, long maxBytes, TimeSpan maxTime)
-        {
-            Stream? body = ctx.Request.Data;
-            if (body == null || body == Stream.Null || !body.CanRead) return;
-            byte[] buffer = new byte[65536];
-            long drained = 0;
-            using (CancellationTokenSource limit = CancellationTokenSource.CreateLinkedTokenSource(ctx.Http.Token))
-            {
-                limit.CancelAfter(maxTime);
-                try
-                {
-                    while (drained < maxBytes)
-                    {
-                        int read = await body.ReadAsync(buffer.AsMemory(0, (int)Math.Min(buffer.Length, maxBytes - drained)), limit.Token).ConfigureAwait(false);
-                        if (read == 0) return;
-                        drained += read;
-                    }
-                }
-                catch (Exception)
-                {
-                    // The client went away, the body was malformed, or the bound passed: the error goes out (or not) as before.
-                }
-            }
-        }
-
-        /// <summary>
-        /// Whether S3Server refused the file for the policy's <c>content-length-range</c> while it streamed.
-        /// </summary>
-        private static bool IsContentLengthRangeRefusal(S3Exception ex)
-        {
-            if (ex.Error == null) return false;
-            if (ex.Error.Code == ErrorCode.EntityTooLarge) return ex.Error.MaxSizeAllowed != null;
-            if (ex.Error.Code == ErrorCode.EntityTooSmall) return ex.Error.MinSizeAllowed != null;
-            return false;
         }
 
         /// <summary>

@@ -101,12 +101,20 @@ namespace PepperX.Server.Api.S3
             byte[]? expected = Expected(ctx);
             if (expected == null || !document) return;
 
-            byte[] raw = await ctx.Http.Request.ReadBodyAsync(ctx.Http.Token).ConfigureAwait(false) ?? Array.Empty<byte>();
-            _Buffered.AddOrUpdate(ctx, raw);
-
-            byte[] body = raw;
-            if (AwsChunkedStream.IsAwsChunked(ctx.Http.Request.Headers["Content-Encoding"], ctx.Http.Request.Headers["x-amz-content-sha256"]))
+            byte[] body;
+            if (!AwsChunkedStream.IsAwsChunked(ctx.Http.Request.Headers["Content-Encoding"], ctx.Http.Request.Headers["x-amz-content-sha256"]))
             {
+                // S3Request.DataAsBytes verifies a signed payload hash as it reads (S3Server 8.5.0 and later): a body that
+                // does not match its x-amz-content-sha256 is 400 XAmzContentSHA256Mismatch here, before the operation runs.
+                body = ctx.Request.DataAsBytes ?? Array.Empty<byte>();
+                _Buffered.AddOrUpdate(ctx, body);
+            }
+            else
+            {
+                // An aws-chunked body has no payload hash; its frames are kept (HttpRequest.DataAsBytes) for the S19 chunk
+                // signature check.
+                byte[] raw = await ctx.Http.Request.ReadBodyAsync(ctx.Http.Token).ConfigureAwait(false) ?? Array.Empty<byte>();
+                _Buffered.AddOrUpdate(ctx, raw);
                 using (MemoryStream framed = new MemoryStream(raw, false))
                 using (AwsChunkedStream decoded = new AwsChunkedStream(framed))
                 using (MemoryStream plain = new MemoryStream())
@@ -120,15 +128,17 @@ namespace PepperX.Server.Api.S3
         }
 
         /// <summary>
-        /// Whether <see cref="VerifyBeforeOperationAsync"/> read this request's body, so it is held by the request
-        /// (<c>DataAsBytes</c>) and no longer in the request stream.
+        /// The body <see cref="VerifyBeforeOperationAsync"/> read for this request, or null when it read none: the decoded,
+        /// verified body (<c>S3Request.DataAsBytes</c>), or for an <c>aws-chunked</c> body its frames as sent. Either way it
+        /// is no longer in the request stream.
         /// </summary>
         /// <param name="ctx">The request.</param>
-        /// <returns>True when the body was read here.</returns>
-        public static bool IsBodyBuffered(S3Context ctx)
+        /// <returns>The bytes read, or null.</returns>
+        public static byte[]? BufferedBody(S3Context ctx)
         {
-            if (ctx == null) return false;
-            return _Buffered.TryGetValue(ctx, out object? _);
+            if (ctx == null) return null;
+            object? body;
+            return _Buffered.TryGetValue(ctx, out body) ? body as byte[] : null;
         }
 
         #endregion

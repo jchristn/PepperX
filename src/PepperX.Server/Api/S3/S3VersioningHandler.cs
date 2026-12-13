@@ -42,7 +42,6 @@ namespace PepperX.Server.Api.S3
         private readonly S3Settings _Settings;
         private readonly Owner _Owner;
         private readonly LoggingModule? _Logging;
-        private readonly Func<S3Context, Stream> _RequestPayload;
         private readonly Func<S3Context, byte[]> _DocumentBody;
 
         #endregion
@@ -57,17 +56,15 @@ namespace PepperX.Server.Api.S3
         /// <param name="settings">S3 settings.</param>
         /// <param name="owner">Owner reported in version listings.</param>
         /// <param name="logging">Optional logging module.</param>
-        /// <param name="requestPayload">Opens a request's payload (decoding aws-chunked bodies).</param>
         /// <param name="documentBody">The decoded body S3Server read for an XML request, with any chunk signatures verified.</param>
         /// <exception cref="ArgumentNullException">A required argument is null.</exception>
-        internal S3VersioningHandler(ContainerService containers, ObjectReadService reads, S3Settings settings, Owner owner, LoggingModule? logging, Func<S3Context, Stream> requestPayload, Func<S3Context, byte[]> documentBody)
+        internal S3VersioningHandler(ContainerService containers, ObjectReadService reads, S3Settings settings, Owner owner, LoggingModule? logging, Func<S3Context, byte[]> documentBody)
         {
             _Containers = containers ?? throw new ArgumentNullException(nameof(containers));
             _Reads = reads ?? throw new ArgumentNullException(nameof(reads));
             _Settings = settings ?? throw new ArgumentNullException(nameof(settings));
             _Owner = owner ?? throw new ArgumentNullException(nameof(owner));
             _Logging = logging;
-            _RequestPayload = requestPayload ?? throw new ArgumentNullException(nameof(requestPayload));
             _DocumentBody = documentBody ?? throw new ArgumentNullException(nameof(documentBody));
         }
 
@@ -102,13 +99,24 @@ namespace PepperX.Server.Api.S3
             }
         }
 
-        internal async Task<bool> PutBucketVersioningAsync(S3Context ctx)
+        /// <summary>
+        /// <c>Bucket.WriteVersioning</c> (<c>PutBucketVersioning</c>). S3Server has already answered, with Amazon S3's
+        /// codes and messages (8.4.0 and later): an empty body (<c>MissingRequestBodyError</c>), a configuration without
+        /// <c>Status</c> (<c>IllegalVersioningConfigurationException</c> "The Versioning element must be specified", probe
+        /// VER-2), and one that is not well formed or whose <c>Status</c> or <c>MfaDelete</c> is not a defined value
+        /// (<c>MalformedXML</c>, probe VER-1). The body (its chunk signatures verified, S19) is read again here for what
+        /// S3Server's model drops: an element other than <c>Status</c> and <c>MfaDelete</c> is <c>MalformedXML</c>, and MFA
+        /// delete (<c>x-amz-mfa</c>, <c>MfaDelete</c> <c>Enabled</c>) is <c>501 NotImplemented</c>.
+        /// </summary>
+        internal async Task PutBucketVersioningAsync(S3Context ctx, VersioningConfiguration configuration)
         {
             try
             {
                 if (!String.IsNullOrEmpty(ctx.Request.RetrieveHeaderValue("x-amz-mfa"))) throw NotImplemented("MfaDelete");
 
-                XElement root = await ReadConfigurationAsync(ctx, "VersioningConfiguration").ConfigureAwait(false);
+                byte[] body = _DocumentBody(ctx);
+                if (body.Length > MaxConfigurationBytes) throw MalformedXml();
+                XElement root = ParseConfiguration(body, "VersioningConfiguration");
                 string? status = null;
                 foreach (XElement child in root.Elements())
                 {
@@ -144,9 +152,6 @@ namespace PepperX.Server.Api.S3
                 }
 
                 await _Containers.SetVersioningAsync(ctx.Request.Bucket, state, ctx.Http.Token).ConfigureAwait(false);
-                ctx.Response.StatusCode = 200;
-                await ctx.Response.Send().ConfigureAwait(false);
-                return true;
             }
             catch (Exception ex)
             {
@@ -393,25 +398,6 @@ namespace PepperX.Server.Api.S3
                 throw new S3Exception(error);
             }
             return value;
-        }
-
-        private async Task<XElement> ReadConfigurationAsync(S3Context ctx, string rootName)
-        {
-            byte[] body;
-            using (Stream payload = _RequestPayload(ctx))
-            using (MemoryStream buffer = new MemoryStream())
-            {
-                byte[] chunk = new byte[8192];
-                int read;
-                while ((read = await payload.ReadAsync(chunk, 0, chunk.Length, ctx.Http.Token).ConfigureAwait(false)) > 0)
-                {
-                    buffer.Write(chunk, 0, read);
-                    if (buffer.Length > MaxConfigurationBytes) throw new S3Exception(new Error(ErrorCode.MalformedXML));
-                }
-                body = buffer.ToArray();
-            }
-
-            return ParseConfiguration(body, rootName);
         }
 
         private static XElement ParseConfiguration(byte[] body, string rootName)
