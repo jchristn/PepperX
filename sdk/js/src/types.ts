@@ -454,7 +454,7 @@ export interface ObjectReadResult {
   notModified: boolean;
   /**
    * User metadata, name (lowercase) to value; empty when none. Over REST it comes from the `x-pepperx-user-*` headers,
-   * where the server sends a non-ASCII value as `?`; the metadata read and WebSockets carry it exactly.
+   * where the server sends a non-ASCII value RFC 2047 encoded and the client decodes it, so it is exact.
    */
   userMetadata: Record<string, string>;
   /** Stored `Content-Disposition`, or null. */

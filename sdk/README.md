@@ -76,8 +76,9 @@ Conditional writes, Conditional reads):
 
 - The REST clients send the fields as headers on the streaming `PUT` (`x-pepperx-user-<name>` for user
   metadata), and switch that one write to the JSON `POST` when a value is not printable US-ASCII, so
-  the value survives. A REST `GET` sends a non-ASCII user metadata value as `?`; the metadata read and
-  WebSocket reads return it exactly.
+  the value survives. A REST `GET` sends a non-ASCII user metadata value RFC 2047 encoded
+  (`=?UTF-8?B?...?=`) and every SDK decodes it, so REST reads, the metadata read, and WebSocket reads all
+  return it exactly.
 - A `409` on a conditional write means another write committed in between: read again and retry. A `409`
   on a plain or no-overwrite write stays the ordinary conflict error.
 - `If-None-Match` on a write takes only `*`, and a condition with no-overwrite is refused, both before the

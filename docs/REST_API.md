@@ -664,7 +664,7 @@ A string also stores the standard content headers and user metadata, the per-obj
 |---|---|
 | `Content-Disposition`, `Content-Encoding`, `Content-Language`, `Cache-Control` | Stored as sent and returned on `GET` and `HEAD`. The bytes are stored as sent: `Content-Encoding: gzip` labels a gzip body, it does not make PepperX decode it |
 | `Expires` | Stored verbatim and returned on reads. It does not expire the object; that is `x-pepperx-ttl-seconds` or `x-pepperx-expires-utc` |
-| `x-pepperx-user-<name>` | One user metadata entry, `<name>` to the header value: the entry S3 returns as `x-amz-meta-<name>` |
+| `x-pepperx-user-<name>` | One user metadata entry, `<name>` to the header value: the entry S3 returns as `x-amz-meta-<name>`. A value that is wholly RFC 2047 encoded (`=?UTF-8?B?...?=` or `=?UTF-8?Q?...?=`) is stored decoded |
 
 ```bash
 curl -X PUT 'http://127.0.0.1:8000/v1.0/containers/reports/object?key=2026/q4.pdf' \
@@ -829,7 +829,7 @@ Response headers for a string:
 | `x-pepperx-object-available` | `true` when the object has a metadata object |
 | `x-pepperx-expires-utc` | The object's expiry (ISO 8601 UTC, millisecond precision); absent when it never expires |
 | `Content-Disposition`, `Content-Encoding`, `Content-Language`, `Cache-Control`, `Expires` | As stored by the write (or by S3), when set |
-| `x-pepperx-user-<name>` | One per user metadata entry, names lowercase |
+| `x-pepperx-user-<name>` | One per user metadata entry, names lowercase. A value that is not printable US-ASCII is RFC 2047 encoded (`=?UTF-8?B?...?=`) |
 
 Labels, tags, and the metadata object are read with
 [`GET .../object/metadata`](#get-v10containerscontainerobjectmetadatakeykey).
@@ -1061,8 +1061,14 @@ Rules:
   `SET` is a new value and starts with none; in-place changes (`APPEND`, `SETRANGE`, `INCR`, ...)
   keep the user metadata and content headers and drop the checksum and part layout; `RENAME`,
   `MOVE`, and `COPY` keep every field.
-- **Header values** are sent as stored. Keep values in headers US-ASCII, or write and read non-ASCII
-  values through the JSON form and the metadata route.
+- **Values that are not US-ASCII.** HTTP header values carry ASCII. On `GET` and `HEAD`, a user metadata
+  value or content header that is not printable US-ASCII is sent RFC 2047 encoded as UTF-8 base64
+  (`=?UTF-8?B?...?=`), as the S3 API and Amazon S3 send it; a printable ASCII value is sent as stored. Decode
+  such a value to read the text (the PepperX SDKs decode user metadata). A raw `PUT` can send a user metadata
+  value RFC 2047 encoded (`B` or `Q`, in UTF-8, US-ASCII, or ISO-8859-1, one or more encoded words separated
+  by spaces), as the AWS SDKs encode one: it is stored decoded, so the metadata route, WebSockets, MCP, and S3
+  return the text. A value that is not wholly well-formed encoded words is stored as sent. Content headers are
+  stored as sent. The JSON form and the metadata route carry any value as JSON text.
 - **Browsers.** A read lists the `x-pepperx-user-*`, `Content-Disposition`, and `Content-Encoding`
   headers it sends in `Access-Control-Expose-Headers`, so browser code can read them.
 

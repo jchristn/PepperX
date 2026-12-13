@@ -3188,6 +3188,18 @@ Acceptance criteria: each SDK round-trips the new fields over REST, and each SDK
 
 Log:
 
+- 2026-12-12 (Claude): Follow-up to finding (3) below: REST `GET` and `HEAD` now send a user metadata value or
+  content header that is not printable US-ASCII RFC 2047 encoded (`S3ObjectHeaders.HeaderSafe`, as S3 does), and a
+  raw REST `PUT` stores a wholly RFC 2047 encoded `x-pepperx-user-*` value decoded (new
+  `S3ObjectHeaders.HeaderDecode`; B and Q, UTF-8, US-ASCII, ISO-8859-1; malformed or partly encoded values stored as
+  sent; content headers stored as sent). The S3 write side is unchanged (stores what the client sent, as Amazon S3
+  does). The three SDKs decode RFC 2047 user metadata on REST reads (C# `Rfc2047`, JavaScript `decodeRfc2047`,
+  Python `_decode_rfc2047`) with a shared fixture `fixtures/objects/read-rfc2047.json`; their live non-ASCII cases
+  now expect the exact value. `docs/REST_API.md`, the SDK READMEs, and the CHANGELOG (`Fixed`) updated. Results:
+  `RestApi` and `RestApiMemory` 52 of 52 (new case `UserMetadataRfc2047` in both); C# SDK build 0 warnings, offline
+  153 cases, 86 passed, 67 skipped, 0 failed; JavaScript lint, typecheck, build clean, offline 179 passed, 70
+  skipped, 0 failed; Python `ruff check` and `mypy pepperx` clean, offline 237 passed, 69 skipped, 0 failed. SDK
+  live suites not rerun.
 - 2026-12-12 (Claude): Done on `feature/s3` (worktree branch from `c1c58027`), in five commits: fixtures
   (`05cc2c6a`), JavaScript (`685c8107`), Python (`48402209`), C# (`749c9c0c`), and `sdk/README.md` with the
   CHANGELOG (`688dc20d`). No package version changed (0.3.0; S30).

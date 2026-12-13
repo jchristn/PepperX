@@ -6,6 +6,7 @@ namespace PepperX.Server.Api
     using PepperX.Core;
     using PepperX.Core.Models;
     using PepperX.Core.Requests;
+    using PepperX.Server.Api.S3;
     using WatsonWebserver.Core;
 
     /// <summary>
@@ -55,7 +56,9 @@ namespace PepperX.Server.Api
         /// <summary>
         /// The user metadata and content headers of a raw REST write: <c>Content-Disposition</c>,
         /// <c>Content-Encoding</c>, <c>Content-Language</c>, <c>Cache-Control</c>, <c>Expires</c>, and every
-        /// <c>x-pepperx-user-&lt;name&gt;</c> header. Not yet validated: the write path normalizes them.
+        /// <c>x-pepperx-user-&lt;name&gt;</c> header. A user metadata value that is wholly RFC 2047 encoded
+        /// (<c>=?UTF-8?B?...?=</c>, as the AWS SDKs send a value that is not US-ASCII) is stored decoded, so the
+        /// metadata route, WebSockets, MCP, and S3 see the text. Not yet validated: the write path normalizes them.
         /// </summary>
         /// <param name="headers">Request headers, or null.</param>
         /// <returns>The attributes, or null when the request carries none.</returns>
@@ -78,7 +81,7 @@ namespace PepperX.Server.Api
                 string metadataName = name.Substring(Constants.UserMetadataHeaderPrefix.Length);
                 if (metadataName.Length == 0) throw new ArgumentException("The header " + Constants.UserMetadataHeaderPrefix + " needs a user metadata name after the prefix.");
                 if (attributes.UserMetadata == null) attributes.UserMetadata = new Dictionary<string, string>(StringComparer.Ordinal);
-                attributes.UserMetadata[metadataName] = headers[name] ?? String.Empty;
+                attributes.UserMetadata[metadataName] = S3ObjectHeaders.HeaderDecode(headers[name]) ?? String.Empty;
             }
 
             return NullIfUnset(attributes);
@@ -157,8 +160,9 @@ namespace PepperX.Server.Api
         }
 
         /// <summary>
-        /// Add the content headers and the <c>x-pepperx-user-*</c> headers of a string read or head. Header values are
-        /// sent as stored; a value that is not US-ASCII is best read from the object metadata instead. The headers that
+        /// Add the content headers and the <c>x-pepperx-user-*</c> headers of a string read or head. A value that is
+        /// printable US-ASCII is sent as stored; any other is sent RFC 2047 encoded (<c>=?UTF-8?B?...?=</c>), as the S3
+        /// API and Amazon S3 send it (<see cref="S3ObjectHeaders.HeaderSafe"/>). The headers that
         /// are not CORS-safelisted (<c>Content-Disposition</c>, <c>Content-Encoding</c>, and each
         /// <c>x-pepperx-user-*</c>) are added to <c>Access-Control-Expose-Headers</c> too, since a fixed list cannot
         /// name per-object headers, so browser code can read them.
@@ -173,23 +177,23 @@ namespace PepperX.Server.Api
             List<string> exposed = new List<string>();
             if (!String.IsNullOrEmpty(attributes.ContentDisposition))
             {
-                response.Headers.Add(ContentDispositionHeader, attributes.ContentDisposition);
+                response.Headers.Add(ContentDispositionHeader, S3ObjectHeaders.HeaderSafe(attributes.ContentDisposition));
                 exposed.Add(ContentDispositionHeader);
             }
             if (!String.IsNullOrEmpty(attributes.ContentEncoding))
             {
-                response.Headers.Add(ContentEncodingHeader, attributes.ContentEncoding);
+                response.Headers.Add(ContentEncodingHeader, S3ObjectHeaders.HeaderSafe(attributes.ContentEncoding));
                 exposed.Add(ContentEncodingHeader);
             }
-            if (!String.IsNullOrEmpty(attributes.ContentLanguage)) response.Headers.Add(ContentLanguageHeader, attributes.ContentLanguage);
-            if (!String.IsNullOrEmpty(attributes.CacheControl)) response.Headers.Add(CacheControlHeader, attributes.CacheControl);
-            if (!String.IsNullOrEmpty(attributes.ExpiresHeader)) response.Headers.Add(ExpiresHeader, attributes.ExpiresHeader);
+            if (!String.IsNullOrEmpty(attributes.ContentLanguage)) response.Headers.Add(ContentLanguageHeader, S3ObjectHeaders.HeaderSafe(attributes.ContentLanguage));
+            if (!String.IsNullOrEmpty(attributes.CacheControl)) response.Headers.Add(CacheControlHeader, S3ObjectHeaders.HeaderSafe(attributes.CacheControl));
+            if (!String.IsNullOrEmpty(attributes.ExpiresHeader)) response.Headers.Add(ExpiresHeader, S3ObjectHeaders.HeaderSafe(attributes.ExpiresHeader));
             if (attributes.UserMetadata != null)
             {
                 foreach (KeyValuePair<string, string> entry in attributes.UserMetadata)
                 {
                     string name = Constants.UserMetadataHeaderPrefix + entry.Key;
-                    response.Headers.Add(name, entry.Value ?? String.Empty);
+                    response.Headers.Add(name, S3ObjectHeaders.HeaderSafe(entry.Value));
                     exposed.Add(name);
                 }
             }

@@ -79,6 +79,60 @@ export function toAttributeFields(data: Record<string, any>): {
   };
 }
 
+/**
+ * The text of a header value that is wholly RFC 2047 encoded words (`=?UTF-8?B?...?=` or `=?UTF-8?Q?...?=`, in UTF-8,
+ * US-ASCII, or ISO-8859-1, separated by whitespace), as a REST read sends a user metadata value that is not printable
+ * US-ASCII. Any other value, including a malformed one, is returned unchanged.
+ */
+export function decodeRfc2047(value: string): string {
+  const trimmed = value.trim();
+  if (!trimmed.startsWith('=?') || !trimmed.endsWith('?=')) return value;
+  const word = /^=\?([^?*]+)(?:\*[^?]*)?\?([BbQq])\?([^?]*)\?=/;
+  let rest = trimmed;
+  let out = '';
+  let first = true;
+  while (rest.length > 0) {
+    if (!first) {
+      const gap = /^[ \t]+/.exec(rest);
+      if (!gap || gap[0].length === rest.length) return value;
+      rest = rest.slice(gap[0].length);
+    }
+    first = false;
+    const match = word.exec(rest);
+    if (!match) return value;
+    const charset = match[1].toLowerCase();
+    if (charset !== 'utf-8' && charset !== 'us-ascii' && charset !== 'iso-8859-1') return value;
+    let bytes: Uint8Array;
+    if (match[2].toUpperCase() === 'B') {
+      if (!/^[A-Za-z0-9+/]*={0,2}$/.test(match[3]) || match[3].length % 4 !== 0) return value;
+      const binary = atob(match[3]);
+      bytes = Uint8Array.from(binary, (c) => c.charCodeAt(0));
+    } else {
+      const decoded: number[] = [];
+      const text = match[3];
+      for (let i = 0; i < text.length; i++) {
+        const c = text[i];
+        if (c === '_') decoded.push(0x20);
+        else if (c === '=') {
+          const hex = text.slice(i + 1, i + 3);
+          if (!/^[0-9A-Fa-f]{2}$/.test(hex)) return value;
+          decoded.push(parseInt(hex, 16));
+          i += 2;
+        } else if (c > ' ' && c < '\x7f') decoded.push(c.charCodeAt(0));
+        else return value;
+      }
+      bytes = Uint8Array.from(decoded);
+    }
+    try {
+      out += new TextDecoder(charset === 'iso-8859-1' ? 'latin1' : 'utf-8', { fatal: true }).decode(bytes);
+    } catch {
+      return value;
+    }
+    rest = rest.slice(match[0].length);
+  }
+  return out;
+}
+
 /** The prefix of a user metadata header on REST (`x-pepperx-user-<name>`). */
 export const USER_METADATA_HEADER_PREFIX = 'x-pepperx-user-';
 
@@ -88,7 +142,7 @@ export function attributesFromHeaders(headers: Headers): ReturnType<typeof toAtt
   headers.forEach((value, name) => {
     const lower = name.toLowerCase();
     if (lower.startsWith(USER_METADATA_HEADER_PREFIX) && lower.length > USER_METADATA_HEADER_PREFIX.length) {
-      userMetadata[lower.slice(USER_METADATA_HEADER_PREFIX.length)] = value;
+      userMetadata[lower.slice(USER_METADATA_HEADER_PREFIX.length)] = decodeRfc2047(value);
     }
   });
   return {

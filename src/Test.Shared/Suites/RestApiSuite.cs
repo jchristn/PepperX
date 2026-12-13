@@ -5,6 +5,7 @@ namespace Test.Shared.Suites
     using System.Linq;
     using System.Net;
     using System.Net.Http;
+    using System.Net.Http.Headers;
     using System.Text;
     using System.Text.Json;
     using System.Threading;
@@ -102,7 +103,62 @@ namespace Test.Shared.Suites
                         }
                     }),
 
-                    new TestCaseDescriptor("RestApi", "MultipartLifecycle", "Multipart initiate, upload part, copy part, list parts, complete, and read over REST", async ct =>
+                    new TestCaseDescriptor("RestApi", "UserMetadataRfc2047", "A user metadata value or content header that is not US-ASCII is sent RFC 2047 encoded on GET and HEAD (ASCII as stored); a raw PUT with an RFC 2047 encoded x-pepperx-user-* value (B or Q) stores it decoded; a malformed encoded word is stored as sent", async ct =>
+                    {
+                        HttpClient client = await ClientAsync(ct);
+                        string name = DbTest.NewContainerName();
+                        await client.PutAsync("/v1.0/containers", Json("{\"Name\":\"" + name + "\"}"), ct);
+                        string obj = "/v1.0/containers/" + name + "/object?key=";
+                        try
+                        {
+                            string title = "café ☕ 東京";
+                            string encodedTitle = "=?UTF-8?B?" + Convert.ToBase64String(Encoding.UTF8.GetBytes(title)) + "?=";
+                            string disposition = "attachment; filename=\"résumé.txt\"";
+                            string body = JsonSerializer.Serialize(new { DataBase64 = Convert.ToBase64String(Encoding.UTF8.GetBytes("x")), UserMetadata = new Dictionary<string, string> { { "title", title }, { "plain", "ascii ok" } }, ContentDisposition = disposition });
+                            Check.Equal(HttpStatusCode.Created, (await client.PostAsync(obj + "accent", Json(body), ct)).StatusCode, "JSON write 201");
+
+                            HttpResponseMessage get = await client.GetAsync(obj + "accent", ct);
+                            Check.Equal(encodedTitle, HeaderValue(get, "x-pepperx-user-title"), "GET sends the non-ASCII value RFC 2047 encoded");
+                            Check.Equal("ascii ok", HeaderValue(get, "x-pepperx-user-plain"), "GET sends an ASCII value as stored");
+                            Check.Equal("=?UTF-8?B?" + Convert.ToBase64String(Encoding.UTF8.GetBytes(disposition)) + "?=", HeaderValue(get, "Content-Disposition"), "GET sends a non-ASCII content header RFC 2047 encoded");
+                            using (HttpRequestMessage head = new HttpRequestMessage(HttpMethod.Head, obj + "accent"))
+                            using (HttpResponseMessage headResponse = await client.SendAsync(head, ct))
+                            {
+                                Check.Equal(encodedTitle, HeaderValue(headResponse, "x-pepperx-user-title"), "HEAD sends the non-ASCII value RFC 2047 encoded");
+                            }
+
+                            // Raw PUT: B and Q encoded words are stored decoded; a malformed one is stored as sent.
+                            using (HttpRequestMessage put = new HttpRequestMessage(HttpMethod.Put, obj + "raw"))
+                            {
+                                put.Content = new ByteArrayContent(Encoding.UTF8.GetBytes("y"));
+                                put.Headers.TryAddWithoutValidation("x-pepperx-user-title", encodedTitle);
+                                put.Headers.TryAddWithoutValidation("x-pepperx-user-q", "=?utf-8?Q?caf=C3=A9_au_lait?=");
+                                put.Headers.TryAddWithoutValidation("x-pepperx-user-split", "=?UTF-8?B?" + Convert.ToBase64String(Encoding.UTF8.GetBytes("café")) + "?= =?UTF-8?Q?_=E2=98=95?=");
+                                put.Headers.TryAddWithoutValidation("x-pepperx-user-bad", "=?UTF-8?B?not base64!?=");
+                                put.Headers.TryAddWithoutValidation("x-pepperx-user-partly", "x =?UTF-8?B?Y2Fmw6k=?=");
+                                Check.Equal(HttpStatusCode.Created, (await client.SendAsync(put, ct)).StatusCode, "raw PUT 201");
+                            }
+
+                            string metaBody = await (await client.GetAsync("/v1.0/containers/" + name + "/object/metadata?key=raw", ct)).Content.ReadAsStringAsync(ct);
+                            using (JsonDocument doc = JsonDocument.Parse(metaBody))
+                            {
+                                JsonElement user = doc.RootElement.GetProperty("UserMetadata");
+                                Check.Equal(title, user.GetProperty("title").GetString(), "a B encoded value is stored decoded");
+                                Check.Equal("café au lait", user.GetProperty("q").GetString(), "a Q encoded value is stored decoded");
+                                Check.Equal("café ☕", user.GetProperty("split").GetString(), "adjacent encoded words are joined");
+                                Check.Equal("=?UTF-8?B?not base64!?=", user.GetProperty("bad").GetString(), "a malformed encoded word is stored as sent");
+                                Check.Equal("x =?UTF-8?B?Y2Fmw6k=?=", user.GetProperty("partly").GetString(), "a partly encoded value is stored as sent");
+                            }
+
+                            Check.Equal(encodedTitle, HeaderValue(await client.GetAsync(obj + "raw", ct), "x-pepperx-user-title"), "GET of the raw write returns it encoded again");
+                        }
+                        finally
+                        {
+                            await client.DeleteAsync("/v1.0/containers/" + name + "?force=true", ct);
+                        }
+                    }),
+
+                    new TestCaseDescriptor("RestApi", "MultipartLifecycle","Multipart initiate, upload part, copy part, list parts, complete, and read over REST", async ct =>
                     {
                         HttpClient client = await ClientAsync(ct);
                         string name = DbTest.NewContainerName();
@@ -671,6 +727,13 @@ namespace Test.Shared.Suites
         {
             RestTestServer server = await SharedServer.GetAsync(ct).ConfigureAwait(false);
             return server.Client;
+        }
+
+        private static string? HeaderValue(HttpResponseMessage response, string name)
+        {
+            if (response.Headers.NonValidated.TryGetValues(name, out HeaderStringValues values)) return values.ToString();
+            if (response.Content.Headers.NonValidated.TryGetValues(name, out HeaderStringValues contentValues)) return contentValues.ToString();
+            return null;
         }
 
         private static string Bool(bool value)

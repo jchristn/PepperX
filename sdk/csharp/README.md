@@ -216,8 +216,10 @@ Console.WriteLine(metadata!.ChecksumAlgorithm + " " + metadata.ChecksumValue + "
   content header is not printable US-ASCII (bytes 0x20 to 0x7E, or tab), the write is sent as JSON
   (`POST .../object`, the payload in base64) instead, which carries any value exactly. The streaming overload then
   buffers the stream in memory.
-- **Non-ASCII on REST reads.** A REST `GET` sends header values as stored, and a non-ASCII value arrives as `?`
-  (`café` reads as `caf?`). `ReadObjectMetadataAsync` and WebSocket reads carry it exactly.
+- **Non-ASCII on REST reads.** A REST `GET` sends a user metadata value that is not printable US-ASCII RFC 2047
+  encoded (`=?UTF-8?B?...?=`), and the client decodes it, so `ReadObjectAsync` returns `café` exactly, as
+  `ReadObjectMetadataAsync` and WebSocket reads do. A content header that is not US-ASCII arrives encoded the same
+  way and is returned as sent.
 - **Content-Encoding labels the bytes.** PepperX stores and returns the bytes as written: a gzip body written with
   `ContentEncoding = "gzip"` reads back as the same gzip bytes. The SDK's own `HttpClient` does not decompress; if
   you pass your own `HttpClient`, leave `AutomaticDecompression` off.

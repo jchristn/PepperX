@@ -403,6 +403,12 @@ All notable changes to PepperX are documented here. The format follows
 
 ### Fixed
 
+- REST: a `GET` or `HEAD` of an object sent a user metadata value or content header that is not US-ASCII with `?` in
+  place of each such character. It is now sent RFC 2047 encoded (`=?UTF-8?B?...?=`), as the S3 API and Amazon S3 send
+  it; printable ASCII values are unchanged. A raw `PUT` now accepts an RFC 2047 encoded `x-pepperx-user-<name>` value
+  (as the AWS SDKs encode one) and stores it decoded, so the metadata route, WebSockets, MCP, and S3 return the text;
+  a value that is not wholly well-formed encoded words is stored as sent. The C#, JavaScript, and Python SDKs decode
+  such values on REST reads, so their read results carry non-ASCII user metadata exactly. See `docs/REST_API.md`.
 - Warden: a settings update refused for a field inside a nested section named only the top section and the property
   (`DataPlane.BaseDomains`); it now names the full path (`DataPlane.S3Protocol.BaseDomains`).
 - Warden: `GET .../audit` ignored a `protocol` query parameter (the `AuditQuery` body already took it); it now filters.
