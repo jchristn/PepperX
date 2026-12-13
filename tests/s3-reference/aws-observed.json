@@ -81,6 +81,21 @@
         "x-amz-checksum-type"
       ]
     },
+    "CHK-7": {
+      "Message": "The request contained trailing data that was not well-formed or did not conform to our published schema.",
+      "after_get_status": 404,
+      "code": "MalformedTrailerError",
+      "item": "S10",
+      "question": "aws-chunked STREAMING-UNSIGNED-PAYLOAD-TRAILER with x-amz-trailer naming CRC32 and the body carrying a CRC32C trailer instead",
+      "status": 400
+    },
+    "CHK-8": {
+      "Message": "The CRC32 you specified did not match the calculated checksum.",
+      "code": "BadDigest",
+      "item": "S10",
+      "question": "PutObject with a wrong x-amz-checksum-crc32: the BadDigest message",
+      "status": 400
+    },
     "CND-1": {
       "item": "S12",
       "question": "GetObject If-Modified-Since one day in the future",
@@ -274,14 +289,12 @@
     "LB-1": {
       "any_bucket_region": false,
       "item": "S04",
-      "observed": "2026-12-12, the maintainer, AWS SDK list_buckets at the us-west-1 endpoint; entered by hand, not recorded by this script",
       "question": "ListBuckets with no parameters: is BucketRegion returned",
       "status": 200
     },
     "LB-2": {
       "every_bucket_region": true,
       "item": "S04",
-      "observed": "2026-12-12, the maintainer, AWS SDK list_buckets at the us-west-1 endpoint; entered by hand, not recorded by this script",
       "prefix_echoed": true,
       "question": "ListBuckets with prefix only: BucketRegion on every bucket, Prefix echoed",
       "status": 200
@@ -289,7 +302,6 @@
     "LB-3": {
       "every_bucket_region": true,
       "item": "S04",
-      "observed": "2026-12-12, the maintainer, AWS SDK list_buckets at the us-west-1 endpoint; entered by hand, not recorded by this script",
       "question": "ListBuckets with max-buckets only: BucketRegion on every bucket",
       "status": 200
     },
@@ -297,14 +309,12 @@
       "every_bucket_region": true,
       "item": "S04",
       "lists_probe_buckets": true,
-      "observed": "2026-12-12, the maintainer, AWS SDK list_buckets at the us-west-1 endpoint; entered by hand, not recorded by this script",
       "question": "ListBuckets with bucket-region equal to the endpoint's region: lists the matching buckets, each with BucketRegion",
       "status": 200
     },
     "LB-5": {
       "every_bucket_region": true,
       "item": "S04",
-      "observed": "2026-12-12, the maintainer, AWS SDK list_buckets at the us-west-1 endpoint; entered by hand, not recorded by this script",
       "question": "ListBuckets with a continuation-token and no max-buckets: the rest of the list",
       "rest_of_list": true,
       "status": 200
@@ -313,7 +323,6 @@
       "Message": "Requests with bucket-region specified must be made to the corresponding regional endpoint",
       "code": "InvalidArgument",
       "item": "S04",
-      "observed": "2026-12-12, the maintainer, AWS SDK list_buckets at the us-west-1 endpoint; entered by hand, not recorded by this script",
       "question": "ListBuckets with bucket-region naming a valid region other than the endpoint's",
       "status": 400
     },
@@ -321,7 +330,6 @@
       "Message": "Argument value not-a-region is not a valid AWS Region",
       "code": "InvalidArgument",
       "item": "S04",
-      "observed": "2026-12-12, the maintainer, AWS SDK list_buckets at the us-west-1 endpoint; entered by hand, not recorded by this script",
       "question": "ListBuckets with bucket-region not-a-region",
       "status": 400
     },
@@ -329,7 +337,6 @@
       "Message": "Argument max-buckets must be an integer between 1 and 10000",
       "code": "InvalidArgument",
       "item": "S04",
-      "observed": "2026-12-12, the maintainer, AWS SDK list_buckets at the us-west-1 endpoint; entered by hand, not recorded by this script",
       "question": "ListBuckets with max-buckets 10001",
       "status": 400
     },
@@ -337,7 +344,6 @@
       "Message": "The continuation token provided is incorrect",
       "code": "InvalidArgument",
       "item": "S04",
-      "observed": "2026-12-12, the maintainer, AWS SDK list_buckets at the us-west-1 endpoint; entered by hand, not recorded by this script",
       "question": "ListBuckets with a garbage continuation-token",
       "status": 400
     },
@@ -358,6 +364,262 @@
       "item": "S09",
       "question": "PutObject with a wrong Content-MD5",
       "status": 400
+    },
+    "MPC-1": {
+      "Message": "The upload was created using a crc32 checksum. The complete request must include the checksum for each part. It was missing for part 1 in the request.",
+      "code": "InvalidRequest",
+      "item": "S11",
+      "question": "CompleteMultipartUpload of a CRC32 (COMPOSITE) upload that omits a part's checksum",
+      "status": 400
+    },
+    "MPC-2": {
+      "Message": "The upload was created using the COMPOSITE checksum mode. The complete request must use the same checksum mode.",
+      "code": "InvalidRequest",
+      "item": "S11",
+      "question": "CompleteMultipartUpload of a COMPOSITE CRC32 upload with x-amz-checksum-type FULL_OBJECT",
+      "status": 400
+    },
+    "MPC-3": {
+      "Message": "Checksum Type mismatch occurred, expected checksum Type: crc32, actual checksum Type: sha256",
+      "code": "InvalidRequest",
+      "item": "S11",
+      "question": "UploadPart with a SHA256 checksum to an upload created with CRC32",
+      "status": 400
+    },
+    "MPC-4": {
+      "crc64nvme_equals_whole_object": true,
+      "create_checksum_algorithm": null,
+      "head_checksum_headers": [
+        "x-amz-checksum-crc64nvme",
+        "x-amz-checksum-type"
+      ],
+      "head_checksum_type": "FULL_OBJECT",
+      "item": "S11",
+      "question": "Multipart upload naming no algorithm, parts with no checksum: the object's checksum",
+      "result_checksum_elements": [
+        "ChecksumCRC64NVME",
+        "ChecksumType"
+      ],
+      "status": 200
+    },
+    "MPC-5": {
+      "head_checksum_headers": [
+        "x-amz-checksum-crc64nvme",
+        "x-amz-checksum-type"
+      ],
+      "head_checksum_type": "FULL_OBJECT",
+      "head_crc64nvme_equals_object": true,
+      "item": "S11",
+      "list_parts_part_checksum_elements": [],
+      "list_parts_top_checksum_elements": [],
+      "listed_Message": "One or more of the specified parts could not be found.  The part may not have been uploaded, or the specified entity tag may not match the part's entity tag.",
+      "listed_code": "InvalidPart",
+      "listed_crc64nvme_Message": "One or more of the specified parts could not be found.  The part may not have been uploaded, or the specified entity tag may not match the part's entity tag.",
+      "listed_crc64nvme_code": "InvalidPart",
+      "listed_crc64nvme_status": 400,
+      "listed_status": 400,
+      "part_checksum_headers": [
+        "x-amz-checksum-crc32"
+      ],
+      "part_status": 200,
+      "question": "Multipart upload naming no algorithm, a part sent with a CRC32 checksum: ListParts, a Complete listing ChecksumCRC32, then a Complete listing none",
+      "unlisted_result_checksum_elements": [
+        "ChecksumCRC64NVME",
+        "ChecksumType"
+      ],
+      "unlisted_status": 200
+    },
+    "MPC-6": {
+      "composite_crc32": "part",
+      "composite_status": 206,
+      "composite_type": "COMPOSITE",
+      "full_object_crc32": null,
+      "full_object_status": 206,
+      "full_object_type": null,
+      "item": "S11",
+      "question": "GetObject partNumber=1 with checksum mode of a COMPOSITE and of a FULL_OBJECT CRC32 upload"
+    },
+    "MPC-7": {
+      "composite_Message": "The crc32 you specified did not match the calculated checksum.",
+      "composite_code": "BadDigest",
+      "composite_status": 400,
+      "full_object_Message": "The crc32 you specified did not match the calculated checksum.",
+      "full_object_code": "BadDigest",
+      "full_object_status": 400,
+      "item": "S11",
+      "question": "CompleteMultipartUpload with a wrong whole-object x-amz-checksum-crc32 header (FULL_OBJECT and COMPOSITE uploads)"
+    },
+    "MPC-8": {
+      "item": "S11",
+      "question": "CompleteMultipartUpload of a COMPOSITE CRC32 upload with the right x-amz-checksum-crc32 header, without and with -N",
+      "with_suffix_result_checksum_elements": [
+        "ChecksumCRC32",
+        "ChecksumType"
+      ],
+      "with_suffix_status": 200,
+      "without_suffix_result_checksum_elements": [
+        "ChecksumCRC32",
+        "ChecksumType"
+      ],
+      "without_suffix_status": 200
+    },
+    "POST-1": {
+      "item": "S20",
+      "literal_Message": "Invalid according to Policy: Policy Condition failed: [\"eq\", \"$key\", \"<prefix>/post1/${filename}\"]",
+      "literal_code": "AccessDenied",
+      "literal_status": 403,
+      "question": "POST policy eq $key naming the literal ${filename} form value: conditions before or after the substitution",
+      "stored_key_substituted": true,
+      "substituted_Message": null,
+      "substituted_code": null,
+      "substituted_status": 204
+    },
+    "POST-10": {
+      "Message": "Invalid Policy: Invalid Condition: unknown operation 'sounds-like'.",
+      "code": "InvalidPolicyDocument",
+      "item": "S20",
+      "question": "POST policy with an unknown condition operator",
+      "status": 400
+    },
+    "POST-11": {
+      "Message": "Invalid Policy: Invalid Simple-Condition: Simple-Conditions must have exactly one property specified.",
+      "code": "InvalidPolicyDocument",
+      "item": "S20",
+      "question": "POST policy with one object condition holding two properties, the second not matching",
+      "status": 400,
+      "stored": false
+    },
+    "POST-2": {
+      "Message": "the Credential is mal-formed; expecting \"<YOUR-AKID>/YYYYMMDD/REGION/SERVICE/aws4_request\".",
+      "code": "InvalidArgument",
+      "item": "S20",
+      "question": "POST with a malformed x-amz-credential (no scope)",
+      "status": 400
+    },
+    "POST-3": {
+      "item": "S20",
+      "question": "POST whose x-amz-date is a day after the credential scope date (signed with the scope)",
+      "status": 204
+    },
+    "POST-4": {
+      "Message": "incorrect service \"ec2\". This endpoint belongs to \"s3\".",
+      "code": "InvalidArgument",
+      "item": "S20",
+      "question": "POST whose credential scope names another service (ec2), signed with that scope",
+      "status": 400
+    },
+    "POST-5": {
+      "item": "S20",
+      "part_text_plain_content_type": "binary/octet-stream",
+      "part_text_plain_status": 204,
+      "part_without_content_type": "binary/octet-stream",
+      "part_without_status": 204,
+      "question": "POST with no Content-Type field: the stored Content-Type, file part with and without one"
+    },
+    "POST-6": {
+      "Message": "We encountered an internal error. Please try again.",
+      "code": "InternalError",
+      "item": "S20",
+      "question": "POST with the signature fields but no policy field",
+      "status": 500
+    },
+    "POST-7": {
+      "200_body": null,
+      "200_etag_header": true,
+      "200_location_header": true,
+      "200_status": 200,
+      "201_body": [
+        "PostResponse",
+        "Location",
+        "Bucket",
+        "Key",
+        "ETag"
+      ],
+      "201_etag_header": true,
+      "201_location_header": true,
+      "201_status": 201,
+      "204_body": null,
+      "204_etag_header": true,
+      "204_location_header": true,
+      "204_status": 204,
+      "404_body": null,
+      "404_etag_header": true,
+      "404_location_header": true,
+      "404_status": 204,
+      "item": "S20",
+      "question": "POST success_action_status 200, 201, 204, and 404 (invalid): status and body"
+    },
+    "POST-8": {
+      "Location": "<redirect>&bucket=<bucket>&key=<key>&etag=<etag>",
+      "body_empty": true,
+      "item": "S20",
+      "question": "POST success_action_redirect: status and Location",
+      "status": 303
+    },
+    "POST-9": {
+      "item": "S20",
+      "large_MaxSizeAllowed": "20",
+      "large_Message": "Your proposed upload exceeds the maximum allowed size",
+      "large_MinSizeAllowed": null,
+      "large_ProposedSize": "30",
+      "large_code": "EntityTooLarge",
+      "large_status": 400,
+      "question": "POST content-length-range [10, 20]: a 30-byte and a 5-byte file",
+      "small_MaxSizeAllowed": null,
+      "small_Message": "Your proposed upload is smaller than the minimum allowed size",
+      "small_MinSizeAllowed": "10",
+      "small_ProposedSize": "5",
+      "small_code": "EntityTooSmall",
+      "small_status": 400
+    },
+    "PRE-1": {
+      "Message": "Error parsing the X-Amz-Credential parameter; incorrect service \"ec2\". This endpoint belongs to \"s3\".",
+      "code": "AuthorizationQueryParametersError",
+      "item": "S18",
+      "question": "SigV4 presigned GetObject whose credential scope names another service (ec2)",
+      "status": 400
+    },
+    "PRE-2": {
+      "Message": "Invalid credential date \"<scope-date>\". This date is not the same as X-Amz-Date: \"<x-amz-date-day>\".",
+      "code": "AuthorizationQueryParametersError",
+      "item": "S18",
+      "question": "SigV4 presigned GetObject whose credential scope date is the day before X-Amz-Date",
+      "status": 400
+    },
+    "PRE-3": {
+      "Message": "Request has expired",
+      "code": "AccessDenied",
+      "item": "S18",
+      "question": "SigV4 presigned GetObject with X-Amz-Expires=0",
+      "status": 403
+    },
+    "PRE-4": {
+      "Message": "Only one auth mechanism allowed; only the X-Amz-Algorithm query parameter, Signature query string parameter or the Authorization header should be specified",
+      "code": "InvalidArgument",
+      "item": "S18",
+      "question": "SigV4 presigned GetObject that also carries a (valid) SigV4 Authorization header",
+      "status": 400
+    },
+    "PRE-5": {
+      "Message": "Only one auth mechanism allowed; only the X-Amz-Algorithm query parameter, Signature query string parameter or the Authorization header should be specified",
+      "code": "InvalidArgument",
+      "item": "S18",
+      "question": "SigV2 presigned GetObject that also carries a (valid) SigV4 Authorization header",
+      "status": 400
+    },
+    "PRE-6": {
+      "Message": "Request has expired",
+      "code": "AccessDenied",
+      "item": "S18",
+      "question": "SigV2 presigned GetObject that expired a minute ago",
+      "status": 403
+    },
+    "PRE-7": {
+      "Message": "Request has expired",
+      "code": "AccessDenied",
+      "item": "S18",
+      "question": "SigV4 presigned GetObject that expired (signed two hours ago for 60 seconds), reference",
+      "status": 403
     },
     "VH-1": {
       "Location": "<scheme>://<s3-host>/<bucket>/<tag>%2Fvh1",
@@ -393,6 +655,6 @@
       "status": 404
     }
   },
-  "recorded_utc": "2026-12-12T22:14:41Z",
+  "recorded_utc": "2026-12-13T01:24:15Z",
   "region": "us-west-1"
 }

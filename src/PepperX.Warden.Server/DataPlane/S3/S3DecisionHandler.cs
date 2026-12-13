@@ -434,15 +434,16 @@ namespace PepperX.Warden.Server.DataPlane.S3
                 string? policy = form.Fields["policy"];
                 if (!String.IsNullOrEmpty(policy))
                 {
+                    // Amazon S3 evaluates the policy after ${filename} is replaced (S01.4 probe POST-1).
                     S3PostPolicy parsed = S3PostPolicy.Parse(policy);
-                    parsed.Evaluate(form.Fields, classified.Bucket ?? String.Empty, DateTime.UtcNow);
+                    parsed.Evaluate(S3PostForm.Substituted(form.Fields, form.FileName), classified.Bucket ?? String.Empty, DateTime.UtcNow);
                     parsed.CheckLength(form.FileLength, true);
                 }
             }
             catch (S3PostException ex)
             {
                 AuditRefusal(context, classified, "Refused S3 POST upload: " + ex.Message, ex.StatusCode);
-                return Error(ex.StatusCode, ex.Code, ex.Message, resource, context, state, false, null);
+                return Error(ex.StatusCode, ex.Code, ex.Message, resource, context, state, false, null, ex.Elements);
             }
 
             S3HeaderRefusal? refusal = S3HeaderPolicy.Evaluate("PostObject", name => form.Fields[name], true, tenantId);
@@ -856,11 +857,11 @@ namespace PepperX.Warden.Server.DataPlane.S3
             return path.Length > 256 ? path.Substring(0, 256) + "..." : path;
         }
 
-        private static GatewayDecision Error(int status, string code, string message, string? resource, RequestContext context, S3RequestState state, bool head, int? retryAfterSeconds)
+        private static GatewayDecision Error(int status, string code, string message, string? resource, RequestContext context, S3RequestState state, bool head, int? retryAfterSeconds, IReadOnlyList<KeyValuePair<string, string>>? elements = null)
         {
             Fill(state, context);
             WardenTelemetry.RecordRequest(ProtocolEnum.S3, WardenTelemetry.OutcomeOf(status));
-            byte[] body = head ? Array.Empty<byte>() : Encoding.UTF8.GetBytes(S3Xml.Error(code, message, resource, context.RequestId));
+            byte[] body = head ? Array.Empty<byte>() : Encoding.UTF8.GetBytes(S3Xml.Error(code, message, resource, context.RequestId, null, null, elements));
             GatewayDecision decision = GatewayDecision.Respond(status, S3Xml.ContentType, body, RequestIdHeaders(context, retryAfterSeconds));
             decision.State = state;
             return decision;

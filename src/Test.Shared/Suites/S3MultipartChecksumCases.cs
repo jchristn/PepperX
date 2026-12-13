@@ -56,7 +56,7 @@ namespace Test.Shared.Suites
                 new TestCaseDescriptor(SuiteId, "MultipartChecksumCore", "S11: S3MultipartChecksum combines CRC32, CRC32C, and CRC64NVME part checksums into the whole object's (checked against AWSSDK.S3's own CRCs for random splits, empty and one-byte parts, and very large lengths), computes the composite checksum with -N, and knows which types each algorithm allows", ct => CoreAsync(ct)),
                 new TestCaseDescriptor(SuiteId, "MultipartChecksumCreate", "S11.1: CreateMultipartUpload records x-amz-checksum-algorithm and x-amz-checksum-type and returns them (CRC64NVME defaults to FULL_OBJECT, the others to COMPOSITE); FULL_OBJECT with SHA1 or SHA256, COMPOSITE with CRC64NVME, a type without an algorithm, and malformed values are 400 InvalidRequest; no algorithm returns neither header", ct => CreateAsync(ct)),
                 new TestCaseDescriptor(SuiteId, "MultipartChecksumParts", "S11.2: UploadPart verifies the part's checksum (header or trailer; a wrong one is 400 BadDigest and keeps the part already staged), refuses another algorithm (400 InvalidRequest), computes it when none is sent, and returns it; UploadPartCopy computes it into CopyPartResult; ListParts reports ChecksumAlgorithm, ChecksumType, and each part's; an upload without an algorithm only verifies", ct => PartsAsync(ct)),
-                new TestCaseDescriptor(SuiteId, "MultipartChecksumComplete", "S11.3, S11.4: CompleteMultipartUpload stores COMPOSITE (-N) and FULL_OBJECT (combined) checksums for every allowed algorithm, returns them in the result, HeadObject and GetObject report them, and a part read reports the part's own; a wrong part checksum is 400 InvalidPart and a missing one (COMPOSITE) 400 InvalidRequest with the upload kept; the whole-object header is checked (BadDigest); a type or algorithm header that differs is 400 InvalidRequest; an upload without an algorithm (and a REST multipart completion) gets the CRC64NVME default; CopyObject of a composite object gets a FULL_OBJECT checksum of the same algorithm (CHK-5)", ct => CompleteAsync(ct)),
+                new TestCaseDescriptor(SuiteId, "MultipartChecksumComplete", "S11.3, S11.4: CompleteMultipartUpload stores COMPOSITE (-N) and FULL_OBJECT (combined) checksums for every allowed algorithm, returns them in the result, HeadObject and GetObject report them, and a part read of a COMPOSITE object reports the part's own (a FULL_OBJECT object's part reports none, S01.4 MPC-6); a wrong part checksum is 400 InvalidPart and a missing one (COMPOSITE) 400 InvalidRequest with the upload kept; the whole-object header is checked (BadDigest); a type or algorithm header that differs is 400 InvalidRequest; an upload without an algorithm (and a REST multipart completion) gets the CRC64NVME default, and any part checksum listed for it is 400 InvalidPart (MPC-5); CopyObject of a composite object gets a FULL_OBJECT checksum of the same algorithm (CHK-5)", ct => CompleteAsync(ct)),
                 new TestCaseDescriptor(SuiteId, "MultipartChecksumSdk", "S11.5: AWSSDK.S3 TransferUtility at its defaults and with SHA256, CRC32C, and CRC64NVME forced, and the low-level API with ChecksumType FULL_OBJECT, upload; GetObject with ChecksumMode ENABLED validates the whole object (FULL_OBJECT) and each part read, on an anonymous node and with S3.AllowAnonymous false", ct => SdkAsync(ct))
             };
         }
@@ -316,13 +316,16 @@ namespace Test.Shared.Suites
                         await ExpectCompleteErrorAsync(http, key, uploadId, CompleteBody(etags, name, wrong), null, 400, "InvalidPart", label + ": a wrong part checksum", ct).ConfigureAwait(false);
                         if (type == ChecksumTypeEnum.Composite)
                         {
-                            await ExpectCompleteErrorAsync(http, key, uploadId, CompleteBody(etags, null, null), null, 400, "InvalidRequest", label + ": part checksums missing", ct).ConfigureAwait(false);
+                            await ExpectCompleteErrorAsync(http, key, uploadId, CompleteBody(etags, null, null), null, 400, "InvalidRequest", label + ": part checksums missing", ct,
+                                "The upload was created using a " + name.ToLowerInvariant() + " checksum. The complete request must include the checksum for each part. It was missing for part 1 in the request.").ConfigureAwait(false);
                         }
-                        await ExpectCompleteErrorAsync(http, key, uploadId, CompleteBody(etags, name, checksums), Headers("x-amz-checksum-type", type == ChecksumTypeEnum.Composite ? "FULL_OBJECT" : "COMPOSITE"), 400, "InvalidRequest", label + ": another type", ct).ConfigureAwait(false);
+                        await ExpectCompleteErrorAsync(http, key, uploadId, CompleteBody(etags, name, checksums), Headers("x-amz-checksum-type", type == ChecksumTypeEnum.Composite ? "FULL_OBJECT" : "COMPOSITE"), 400, "InvalidRequest", label + ": another type", ct,
+                            "The upload was created using the " + typeName + " checksum mode. The complete request must use the same checksum mode.").ConfigureAwait(false);
                         S3ChecksumAlgorithmEnum another = algorithm == S3ChecksumAlgorithmEnum.Crc32 ? S3ChecksumAlgorithmEnum.Crc32c : S3ChecksumAlgorithmEnum.Crc32;
                         await ExpectCompleteErrorAsync(http, key, uploadId, CompleteBody(etags, name, checksums), Headers(S3ChecksumAlgorithm.HeaderName(another), S3ChecksumAlgorithm.ComputeBase64(another, whole)), 400, "InvalidRequest", label + ": another algorithm's whole-object checksum", ct).ConfigureAwait(false);
                         string wrongWhole = type == ChecksumTypeEnum.Composite ? checksums[0] + "-3" : checksums[0];
-                        await ExpectCompleteErrorAsync(http, key, uploadId, CompleteBody(etags, name, checksums), Headers(header, wrongWhole), 400, "BadDigest", label + ": a wrong whole-object checksum", ct).ConfigureAwait(false);
+                        await ExpectCompleteErrorAsync(http, key, uploadId, CompleteBody(etags, name, checksums), Headers(header, wrongWhole), 400, "BadDigest", label + ": a wrong whole-object checksum", ct,
+                            "The " + name.ToLowerInvariant() + " you specified did not match the calculated checksum.").ConfigureAwait(false);
 
                         // The right one completes (with the whole-object header for FULL_OBJECT, and the part checksums
                         // left out, which FULL_OBJECT allows).
@@ -352,12 +355,15 @@ namespace Test.Shared.Suites
                             using (HttpResponseMessage part = await SendAsync(http, HttpMethod.Get, key + "?partNumber=" + (i + 1), null, Headers("x-amz-checksum-mode", "ENABLED"), ct).ConfigureAwait(false))
                             {
                                 Check.Equal(206, (int)part.StatusCode, label + ": part " + (i + 1));
-                                Check.Equal(checksums[i], HeaderOf(part, header), label + ": part " + (i + 1) + " reports its own checksum");
-                                Check.Equal(typeName, HeaderOf(part, "x-amz-checksum-type"), label + ": part " + (i + 1) + " reports the object's type");
+                                // S01.4 MPC-6: a COMPOSITE object's part reports its own checksum and COMPOSITE; a FULL_OBJECT
+                                // object's part reports no checksum and no type.
+                                bool composite = typeName == "COMPOSITE";
+                                Check.Equal(composite ? checksums[i] : null, HeaderOf(part, header), label + ": part " + (i + 1) + (composite ? " reports its own checksum" : " reports no checksum"));
+                                Check.Equal(composite ? typeName : null, HeaderOf(part, "x-amz-checksum-type"), label + ": part " + (i + 1) + (composite ? " reports COMPOSITE" : " reports no type"));
                             }
                             using (HttpResponseMessage part = await SendAsync(http, HttpMethod.Head, key + "?partNumber=" + (i + 1), null, Headers("x-amz-checksum-mode", "ENABLED"), ct).ConfigureAwait(false))
                             {
-                                Check.Equal(checksums[i], HeaderOf(part, header), label + ": HeadObject part " + (i + 1) + " reports its own checksum");
+                                Check.Equal(typeName == "COMPOSITE" ? checksums[i] : null, HeaderOf(part, header), label + ": HeadObject part " + (i + 1));
                             }
                         }
                         using (HttpResponseMessage part = await SendAsync(http, HttpMethod.Get, key + "?partNumber=1", null, null, ct).ConfigureAwait(false))
@@ -384,10 +390,15 @@ namespace Test.Shared.Suites
                 string plainUpload = await CreateUploadAsync(http, plainKey, null, null, ct).ConfigureAwait(false);
                 List<string> plainEtags = new List<string>();
                 for (int i = 0; i < pieces.Length; i++) plainEtags.Add(await UploadPartAsync(http, plainKey, plainUpload, i + 1, pieces[i], null, ct).ConfigureAwait(false));
-                using (HttpResponseMessage done = await SendAsync(http, HttpMethod.Post, plainKey + "?uploadId=" + plainUpload, Encoding.UTF8.GetBytes(CompleteBody(plainEtags, "CRC32", new List<string> { "AAAAAA==", "AAAAAA==", "AAAAAA==" })), null, ct).ConfigureAwait(false))
+                // S01.4 MPC-5: an upload without an algorithm stored no part checksums, so any listed one is InvalidPart
+                // (Amazon S3's message), whether wrong or the part's real CRC64NVME; the upload stays open.
+                await ExpectCompleteErrorAsync(http, plainKey, plainUpload, CompleteBody(plainEtags, "CRC32", new List<string> { "AAAAAA==", "AAAAAA==", "AAAAAA==" }), null, 400, "InvalidPart", "a listed CRC32 on an upload without an algorithm", ct,
+                    "One or more of the specified parts could not be found.  The part may not have been uploaded, or the specified entity tag may not match the part's entity tag.").ConfigureAwait(false);
+                await ExpectCompleteErrorAsync(http, plainKey, plainUpload, CompleteBody(plainEtags, "CRC64NVME", pieces.Select(piece => S3ChecksumAlgorithm.ComputeBase64(S3ChecksumAlgorithmEnum.Crc64Nvme, piece)).ToList()), null, 400, "InvalidPart", "the parts' real CRC64NVME listed on an upload without an algorithm", ct).ConfigureAwait(false);
+                using (HttpResponseMessage done = await SendAsync(http, HttpMethod.Post, plainKey + "?uploadId=" + plainUpload, Encoding.UTF8.GetBytes(CompleteBody(plainEtags, null, null)), null, ct).ConfigureAwait(false))
                 {
                     string xml = await done.Content.ReadAsStringAsync(ct).ConfigureAwait(false);
-                    Check.Equal(200, (int)done.StatusCode, "an upload without an algorithm ignores listed part checksums " + xml);
+                    Check.Equal(200, (int)done.StatusCode, "an upload without an algorithm completes with no part checksums listed " + xml);
                     XElement root = XDocument.Parse(xml).Root!;
                     Check.Equal(S3ChecksumAlgorithm.ComputeBase64(S3ChecksumAlgorithmEnum.Crc64Nvme, whole), Child(root, "ChecksumCRC64NVME"), "the CRC64NVME default in the result");
                     Check.Equal("FULL_OBJECT", Child(root, "ChecksumType"), "the default is FULL_OBJECT");
@@ -619,11 +630,11 @@ namespace Test.Shared.Suites
             return xml.Append("</CompleteMultipartUpload>").ToString();
         }
 
-        private static async Task ExpectCompleteErrorAsync(HttpClient http, string key, string uploadId, string body, IDictionary<string, string>? headers, int status, string code, string label, CancellationToken ct)
+        private static async Task ExpectCompleteErrorAsync(HttpClient http, string key, string uploadId, string body, IDictionary<string, string>? headers, int status, string code, string label, CancellationToken ct, string? message = null)
         {
             using (HttpResponseMessage response = await SendAsync(http, HttpMethod.Post, key + "?uploadId=" + uploadId, Encoding.UTF8.GetBytes(body), headers, ct).ConfigureAwait(false))
             {
-                await ExpectErrorAsync(response, status, code, null, label, ct).ConfigureAwait(false);
+                await ExpectErrorAsync(response, status, code, message, label, ct).ConfigureAwait(false);
             }
             using (HttpResponseMessage list = await http.GetAsync(key + "?uploadId=" + uploadId, ct).ConfigureAwait(false))
             {

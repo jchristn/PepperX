@@ -47,6 +47,23 @@ namespace PepperX.Warden.Core.S3
         /// <returns>The XML.</returns>
         public static string Error(string code, string message, string? resource, string? requestId, string? argumentName, string? argumentValue)
         {
+            return Error(code, message, resource, requestId, argumentName, argumentValue, null);
+        }
+
+        /// <summary>
+        /// Build an <c>Error</c> document with further elements after the message (for example <c>ProposedSize</c> and
+        /// <c>MaxSizeAllowed</c> on a POST upload's <c>EntityTooLarge</c>).
+        /// </summary>
+        /// <param name="code">S3 error code.</param>
+        /// <param name="message">Message.</param>
+        /// <param name="resource">Resource (the frontend path), or null.</param>
+        /// <param name="requestId">Request ID, or null.</param>
+        /// <param name="argumentName">Argument name, or null to omit it and its value.</param>
+        /// <param name="argumentValue">Argument value as sent, or null to omit it.</param>
+        /// <param name="elements">Further elements, in order, or null. Values are escaped.</param>
+        /// <returns>The XML.</returns>
+        public static string Error(string code, string message, string? resource, string? requestId, string? argumentName, string? argumentValue, IReadOnlyList<KeyValuePair<string, string>>? elements)
+        {
             StringBuilder sb = new StringBuilder();
             sb.Append("<?xml version=\"1.0\" encoding=\"UTF-8\"?>");
             sb.Append("<Error><Code>").Append(Escape(code)).Append("</Code>");
@@ -55,6 +72,14 @@ namespace PepperX.Warden.Core.S3
             {
                 sb.Append("<ArgumentName>").Append(Escape(argumentName)).Append("</ArgumentName>");
                 if (argumentValue != null) sb.Append("<ArgumentValue>").Append(Escape(argumentValue)).Append("</ArgumentValue>");
+            }
+
+            if (elements != null)
+            {
+                foreach (KeyValuePair<string, string> element in elements)
+                {
+                    sb.Append('<').Append(element.Key).Append('>').Append(Escape(element.Value)).Append("</").Append(element.Key).Append('>');
+                }
             }
 
             if (!String.IsNullOrEmpty(resource)) sb.Append("<Resource>").Append(Escape(resource)).Append("</Resource>");

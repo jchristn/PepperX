@@ -25,6 +25,18 @@ namespace PepperX.Core.S3
         public const int MaxExpirySeconds = 604800;
 
         /// <summary>
+        /// Amazon S3's message for a request authenticated more than one way, a presigned URL (either signature version)
+        /// that also carries an <c>Authorization</c> header (<c>400 InvalidArgument</c>, probes PRE-4 and PRE-5).
+        /// </summary>
+        public const string MixedAuthenticationMessage = "Only one auth mechanism allowed; only the X-Amz-Algorithm query parameter, Signature query string parameter or the Authorization header should be specified";
+
+        /// <summary>
+        /// Amazon S3's message for an expired presigned URL of either signature version, and for <c>X-Amz-Expires=0</c>
+        /// (<c>403 AccessDenied</c>, probes PRE-3, PRE-6, PRE-7).
+        /// </summary>
+        public const string ExpiredMessage = "Request has expired";
+
+        /// <summary>
         /// The query parameters a presigned URL adds, which name no operation.
         /// </summary>
         public static readonly IReadOnlyList<string> QueryParameters = new string[]
@@ -58,11 +70,11 @@ namespace PepperX.Core.S3
         /// <summary>
         /// Verify a presigned request. The result is valid (<see cref="SigV4ParseResult.IsValid"/>) only when every
         /// check passes; otherwise it carries the S3 error to return:
-        /// 400 <c>InvalidRequest</c> for a request that also has an <c>Authorization</c> header,
+        /// 400 <c>InvalidArgument</c> for a request that also has an <c>Authorization</c> header,
         /// 400 <c>AuthorizationQueryParametersError</c> for malformed parameters, a credential scope for another service
-        /// or date, or an <c>X-Amz-Expires</c> over <see cref="MaxExpirySeconds"/>,
-        /// 403 <c>AccessDenied</c> for a URL not yet valid ("Request is not valid yet."), an expired one ("Request has
-        /// expired."), or an unknown access key, and
+        /// or date (<see cref="ScopeMessage"/>), or an <c>X-Amz-Expires</c> over <see cref="MaxExpirySeconds"/>,
+        /// 403 <c>AccessDenied</c> for a URL not yet valid ("Request is not valid yet."), an expired one or one with
+        /// <c>X-Amz-Expires=0</c> (<see cref="ExpiredMessage"/>), or an unknown access key, and
         /// 403 <c>SignatureDoesNotMatch</c> for a signature that does not match.
         /// The region in the credential scope is not restricted; it is covered by the signature.
         /// </summary>
@@ -87,15 +99,8 @@ namespace PepperX.Core.S3
             if (!sig.IsPresigned) return Fail(result, 400, S3ErrorCodes.InvalidRequest, "The request is not presigned.");
 
             const string malformed = S3ErrorCodes.AuthorizationQueryParametersError;
-            if (!String.Equals(sig.Service, service, StringComparison.Ordinal) || !String.Equals(sig.Terminator, SigV4.Terminator, StringComparison.Ordinal))
-            {
-                return Fail(result, 400, malformed, "The credential scope must end with '" + service + "/" + SigV4.Terminator + "'.");
-            }
-
-            if (!String.Equals(sig.ScopeDate, sig.SignedUtc.ToString("yyyyMMdd", CultureInfo.InvariantCulture), StringComparison.Ordinal))
-            {
-                return Fail(result, 400, malformed, "Invalid credential date. Date is not the same as X-Amz-Date.");
-            }
+            string? scopeMessage = ScopeMessage(sig, service);
+            if (scopeMessage != null) return Fail(result, 400, malformed, scopeMessage);
 
             int expires = sig.ExpiresSeconds ?? 0;
             if (expires > MaxExpirySeconds)
@@ -105,7 +110,7 @@ namespace PepperX.Core.S3
 
             DateTime now = nowUtc.Kind == DateTimeKind.Utc ? nowUtc : nowUtc.ToUniversalTime();
             if ((sig.SignedUtc - now).TotalSeconds > clockSkewSeconds) return Fail(result, 403, S3ErrorCodes.AccessDenied, "Request is not valid yet.");
-            if (now > sig.SignedUtc.AddSeconds(expires)) return Fail(result, 403, S3ErrorCodes.AccessDenied, "Request has expired.");
+            if (IsExpired(sig, now)) return Fail(result, 403, S3ErrorCodes.AccessDenied, ExpiredMessage);
 
             string? secret = secretFor(sig.AccessKey);
             if (String.IsNullOrEmpty(secret)) return Fail(result, 403, S3ErrorCodes.AccessDenied, "Access Denied.");
@@ -115,6 +120,56 @@ namespace PepperX.Core.S3
             }
 
             return result;
+        }
+
+        /// <summary>
+        /// Amazon S3's <c>400 AuthorizationQueryParametersError</c> message for a presigned URL whose credential scope
+        /// names another service (probe PRE-1) or terminator, or a date other than <c>X-Amz-Date</c>'s (probe PRE-2), or
+        /// null when the scope is acceptable. The region is not checked here.
+        /// </summary>
+        /// <param name="sig">A parsed presigned signature.</param>
+        /// <param name="service">The service the scope must name, <c>s3</c>.</param>
+        /// <returns>The message, or null.</returns>
+        /// <exception cref="ArgumentNullException"><paramref name="sig"/> or <paramref name="service"/> is null.</exception>
+        public static string? ScopeMessage(SigV4Signature sig, string service)
+        {
+            ArgumentNullException.ThrowIfNull(sig);
+            ArgumentNullException.ThrowIfNull(service);
+            if (!String.Equals(sig.Service, service, StringComparison.Ordinal))
+            {
+                return "Error parsing the X-Amz-Credential parameter; incorrect service \"" + sig.Service + "\". This endpoint belongs to \"" + service + "\".";
+            }
+
+            if (!String.Equals(sig.Terminator, SigV4.Terminator, StringComparison.Ordinal))
+            {
+                // Not probed against Amazon S3; PepperX's own wording.
+                return "The credential scope must end with '" + service + "/" + SigV4.Terminator + "'.";
+            }
+
+            string signedDay = sig.SignedUtc.ToString("yyyyMMdd", CultureInfo.InvariantCulture);
+            if (!String.Equals(sig.ScopeDate, signedDay, StringComparison.Ordinal))
+            {
+                return "Invalid credential date \"" + sig.ScopeDate + "\". This date is not the same as X-Amz-Date: \"" + signedDay + "\".";
+            }
+
+            return null;
+        }
+
+        /// <summary>
+        /// Whether a presigned URL has expired: <c>X-Amz-Expires</c> seconds after <c>X-Amz-Date</c> have passed, and
+        /// always for <c>X-Amz-Expires=0</c> (Amazon S3 answers that <c>403 AccessDenied</c> "Request has expired", probe
+        /// PRE-3).
+        /// </summary>
+        /// <param name="sig">A parsed presigned signature.</param>
+        /// <param name="nowUtc">The current time, UTC.</param>
+        /// <returns>True when expired.</returns>
+        /// <exception cref="ArgumentNullException"><paramref name="sig"/> is null.</exception>
+        public static bool IsExpired(SigV4Signature sig, DateTime nowUtc)
+        {
+            ArgumentNullException.ThrowIfNull(sig);
+            int expires = sig.ExpiresSeconds ?? 0;
+            DateTime now = nowUtc.Kind == DateTimeKind.Utc ? nowUtc : nowUtc.ToUniversalTime();
+            return expires <= 0 || now > sig.SignedUtc.AddSeconds(expires);
         }
 
         #endregion

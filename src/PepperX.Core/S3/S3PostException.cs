@@ -1,6 +1,7 @@
 namespace PepperX.Core.S3
 {
     using System;
+    using System.Collections.Generic;
 
     /// <summary>
     /// A browser-based POST upload (S20) refused with an Amazon S3 error: its status, code, and message. The node turns
@@ -18,6 +19,10 @@ namespace PepperX.Core.S3
 
         /// <summary>The form field the error names (<c>ArgumentName</c> in the error), or null.</summary>
         public string? ArgumentName { get; }
+
+        /// <summary>Further elements of the XML error, in order, after <c>Message</c> (<c>ProposedSize</c> and
+        /// <c>MaxSizeAllowed</c> or <c>MinSizeAllowed</c> for a <c>content-length-range</c> refusal). Never null.</summary>
+        public List<KeyValuePair<string, string>> Elements { get; } = new List<KeyValuePair<string, string>>();
 
         #endregion
 

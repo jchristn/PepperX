@@ -824,8 +824,14 @@ namespace PepperX.Core.Services
 
                 // S11: a listed part checksum is compared with the stored one (InvalidPart when it differs, as an ETag
                 // that differs is). An upload with a checksum algorithm takes that algorithm only, and a COMPOSITE one
-                // needs every part's. An upload without one ignores listed part checksums: it stored none to compare.
-                if (algorithm != S3ChecksumAlgorithmEnum.None)
+                // needs every part's. An upload without one stored no part checksums, so any listed one is InvalidPart,
+                // whatever its algorithm or value (Amazon S3, probe MPC-5).
+                if (algorithm == S3ChecksumAlgorithmEnum.None)
+                {
+                    if (requested.ChecksumAlgorithm != S3ChecksumAlgorithmEnum.None || requested.Checksum != null)
+                        throw new InvalidPartException(requested.PartNumber);
+                }
+                else
                 {
                     if (requested.ChecksumAlgorithm != S3ChecksumAlgorithmEnum.None && requested.ChecksumAlgorithm != algorithm)
                         throw new InvalidChecksumException(TypeMismatchMessage(algorithm, requested.ChecksumAlgorithm));
@@ -919,7 +925,7 @@ namespace PepperX.Core.Services
                     if (!S3ChecksumAlgorithm.IsWellFormed(algorithm, expected))
                         throw new InvalidChecksumException("Value for " + S3ChecksumAlgorithm.HeaderName(algorithm) + " header is invalid.");
                     if (!SameDigest(algorithm, expected, composite.Substring(0, composite.LastIndexOf('-'))))
-                        throw new ChecksumMismatchException(S3PayloadChecksum.MismatchMessage(algorithm));
+                        throw new ChecksumMismatchException(S3PayloadChecksum.CompleteMismatchMessage(algorithm));
                 }
                 return new ObjectChecksumPlan(algorithm, type, composite, null);
             }
@@ -930,7 +936,7 @@ namespace PepperX.Core.Services
                 if (!S3ChecksumAlgorithm.IsWellFormed(algorithm, request.Checksum.Trim()))
                     throw new InvalidChecksumException("Value for " + S3ChecksumAlgorithm.HeaderName(algorithm) + " header is invalid.");
                 if (!SameDigest(algorithm, request.Checksum, full))
-                    throw new ChecksumMismatchException(S3PayloadChecksum.MismatchMessage(algorithm));
+                    throw new ChecksumMismatchException(S3PayloadChecksum.CompleteMismatchMessage(algorithm));
             }
 
             // The combined value is also checked against the assembled bytes as they are written (and stamped as the

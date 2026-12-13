@@ -146,6 +146,57 @@ class Target(object):
         headers["authorization"] = "AWS4-HMAC-SHA256 Credential=%s/%s, SignedHeaders=%s, Signature=%s" % (
             self.access_key, scope, ";".join(signed), signature)
 
+    def presign_v4(self, method, bucket, key, expires=300, service="s3", scope_date=None, amz_date=None):
+        """Query parameters of a Signature Version 4 presigned URL (path-style). service and scope_date let a probe
+        build a credential scope that names another service or day; the signature is computed over that scope."""
+        now = datetime.datetime.now(datetime.timezone.utc)
+        amz_date = amz_date or now.strftime("%Y%m%dT%H%M%SZ")
+        date = scope_date or amz_date[:8]
+        scope = "%s/%s/%s/aws4_request" % (date, self.region, service)
+        query = [("X-Amz-Algorithm", "AWS4-HMAC-SHA256"), ("X-Amz-Credential", "%s/%s" % (self.access_key, scope)),
+                 ("X-Amz-Date", amz_date), ("X-Amz-Expires", str(expires)), ("X-Amz-SignedHeaders", "host")]
+        if self.session_token:
+            query.append(("X-Amz-Security-Token", self.session_token))
+        path = "/" + bucket + ("/" + key if key else "")
+        canon_query = "&".join("%s=%s" % (_quote(k), _quote(v)) for k, v in sorted(query))
+        canon = "\n".join([method, _quote(path, safe="/-_.~"), canon_query, "host:%s\n" % self.host, "host",
+                           "UNSIGNED-PAYLOAD"])
+        to_sign = "\n".join(["AWS4-HMAC-SHA256", amz_date, scope, hashlib.sha256(canon.encode()).hexdigest()])
+        skey = _hmac(_hmac(_hmac(_hmac(("AWS4" + self.secret_key).encode(), date), self.region), service),
+                     "aws4_request")
+        query.append(("X-Amz-Signature", hmac.new(skey, to_sign.encode(), hashlib.sha256).hexdigest()))
+        return query
+
+    def presign_v2(self, method, bucket, key, expires_epoch):
+        """Query parameters of a Signature Version 2 presigned URL (path-style)."""
+        path = _quote("/" + bucket + "/" + key, safe="/-_.~")
+        to_sign = "%s\n\n\n%d\n%s" % (method, expires_epoch, path)
+        sig = base64.b64encode(hmac.new(self.secret_key.encode(), to_sign.encode(), hashlib.sha1).digest()).decode()
+        return [("AWSAccessKeyId", self.access_key), ("Expires", str(expires_epoch)), ("Signature", sig)]
+
+    def post_policy(self, conditions, expires_in=3600, amz_date=None, credential=None, scope_date=None,
+                    service="s3", include_policy=True):
+        """Form fields of a Signature Version 4 browser POST (what boto3's generate_presigned_post builds): the
+        x-amz-* fields are added to the policy's conditions, the policy is base64, and the signature is
+        hex(HMAC(signing key, base64 policy)). credential, amz_date, and scope_date override the form values (the
+        signing key always uses scope_date or the real date) so a probe can send a malformed or mismatched one."""
+        now = datetime.datetime.now(datetime.timezone.utc)
+        amz_date = amz_date or now.strftime("%Y%m%dT%H%M%SZ")
+        date = scope_date or now.strftime("%Y%m%d")
+        credential = credential or "%s/%s/%s/%s/aws4_request" % (self.access_key, date, self.region, service)
+        fields = [("x-amz-algorithm", "AWS4-HMAC-SHA256"), ("x-amz-credential", credential), ("x-amz-date", amz_date)]
+        if self.session_token:
+            fields.append(("x-amz-security-token", self.session_token))
+        expiration = (now + datetime.timedelta(seconds=expires_in)).strftime("%Y-%m-%dT%H:%M:%S.000Z")
+        policy = {"expiration": expiration, "conditions": list(conditions) + [{k: v} for k, v in fields]}
+        policy_b64 = base64.b64encode(json.dumps(policy).encode()).decode()
+        skey = _hmac(_hmac(_hmac(_hmac(("AWS4" + self.secret_key).encode(), date), self.region), service),
+                     "aws4_request")
+        if include_policy:
+            fields.append(("policy", policy_b64))
+        fields.append(("x-amz-signature", hmac.new(skey, policy_b64.encode(), hashlib.sha256).hexdigest()))
+        return fields
+
     def request(self, method, bucket, key="", query=None, headers=None, body=b"", virtual=False, host_override=None,
                 payload_hash=None, sign=True):
         query = list(query or [])
@@ -221,6 +272,38 @@ def crc32_b64(data):
 
 def md5_b64(data):
     return b64(hashlib.md5(data).digest())
+
+
+def _crc64nvme_table():
+    poly = 0x9A6C9329AC4BC9B5
+    table = []
+    for i in range(256):
+        c = i
+        for _ in range(8):
+            c = (c >> 1) ^ poly if c & 1 else c >> 1
+        table.append(c)
+    return table
+
+
+_CRC64NVME = _crc64nvme_table()
+
+
+def crc64nvme_b64(data):
+    c = 0xFFFFFFFFFFFFFFFF
+    table = _CRC64NVME
+    for byte in data:
+        c = table[(c ^ byte) & 0xFF] ^ (c >> 8)
+    return b64((c ^ 0xFFFFFFFFFFFFFFFF).to_bytes(8, "big"))
+
+
+def sha256_b64(data):
+    return b64(hashlib.sha256(data).digest())
+
+
+def composite_crc32_b64(parts, suffix=True):
+    """Amazon S3's COMPOSITE CRC32: CRC32 of the concatenated binary part CRC32s, then -N."""
+    joined = b"".join((zlib.crc32(d) & 0xFFFFFFFF).to_bytes(4, "big") for d in parts)
+    return crc32_b64(joined) + ("-%d" % len(parts) if suffix else "")
 
 
 def put(t, bucket, key, data, headers=None, **kw):
@@ -797,6 +880,423 @@ def _(p, n):
     return summary(p, r, error_fields=("Message",))
 
 
+# Presigned URLs (S3Server 8.2.1 adoption: S18 and the S01.4 note in L4's Log).
+
+
+def _presign_object(p, n, name):
+    key = n.k(name)
+    must(put(p.t, n.ref, key, b"presigned"), 200, "put")
+    return key
+
+
+@probe("PRE-1", "S18", "SigV4 presigned GetObject whose credential scope names another service (ec2)")
+def _(p, n):
+    key = _presign_object(p, n, "pre1")
+    r = p.t.request("GET", n.ref, key, query=p.t.presign_v4("GET", n.ref, key, service="ec2"), sign=False)
+    return summary(p, r, error_fields=("Message",))
+
+
+@probe("PRE-2", "S18", "SigV4 presigned GetObject whose credential scope date is the day before X-Amz-Date")
+def _(p, n):
+    key = _presign_object(p, n, "pre2")
+    now = datetime.datetime.now(datetime.timezone.utc)
+    yesterday = (now - datetime.timedelta(days=1)).strftime("%Y%m%d")
+    query = p.t.presign_v4("GET", n.ref, key, scope_date=yesterday, amz_date=now.strftime("%Y%m%dT%H%M%SZ"))
+    p.alias(yesterday, "<scope-date>")
+    p.alias(now.strftime("%Y%m%d"), "<x-amz-date-day>")
+    return summary(p, p.t.request("GET", n.ref, key, query=query, sign=False), error_fields=("Message",))
+
+
+@probe("PRE-3", "S18", "SigV4 presigned GetObject with X-Amz-Expires=0")
+def _(p, n):
+    key = _presign_object(p, n, "pre3")
+    r = p.t.request("GET", n.ref, key, query=p.t.presign_v4("GET", n.ref, key, expires=0), sign=False)
+    return summary(p, r, error_fields=("Message",))
+
+
+@probe("PRE-4", "S18", "SigV4 presigned GetObject that also carries a (valid) SigV4 Authorization header")
+def _(p, n):
+    key = _presign_object(p, n, "pre4")
+    r = p.t.request("GET", n.ref, key, query=p.t.presign_v4("GET", n.ref, key))
+    return summary(p, r, error_fields=("Message",))
+
+
+@probe("PRE-5", "S18", "SigV2 presigned GetObject that also carries a (valid) SigV4 Authorization header")
+def _(p, n):
+    key = _presign_object(p, n, "pre5")
+    r = p.t.request("GET", n.ref, key, query=p.t.presign_v2("GET", n.ref, key, int(time.time()) + 300))
+    return summary(p, r, error_fields=("Message",))
+
+
+@probe("PRE-6", "S18", "SigV2 presigned GetObject that expired a minute ago")
+def _(p, n):
+    key = _presign_object(p, n, "pre6")
+    r = p.t.request("GET", n.ref, key, query=p.t.presign_v2("GET", n.ref, key, int(time.time()) - 60), sign=False)
+    return summary(p, r, error_fields=("Message",))
+
+
+@probe("PRE-7", "S18", "SigV4 presigned GetObject that expired (signed two hours ago for 60 seconds), reference")
+def _(p, n):
+    key = _presign_object(p, n, "pre7")
+    then = (datetime.datetime.now(datetime.timezone.utc) - datetime.timedelta(hours=2)).strftime("%Y%m%dT%H%M%SZ")
+    r = p.t.request("GET", n.ref, key, query=p.t.presign_v4("GET", n.ref, key, expires=60, amz_date=then),
+                    sign=False)
+    return summary(p, r, error_fields=("Message",))
+
+
+@probe("CHK-7", "S10", "aws-chunked STREAMING-UNSIGNED-PAYLOAD-TRAILER with x-amz-trailer naming CRC32 and the body "
+                       "carrying a CRC32C trailer instead")
+def _(p, n):
+    key = n.k("chk7")
+    data = b"hello world"
+    crc32c = "yZRlqg=="  # CRC32C of "hello world"
+    body = (("%x\r\n" % len(data)).encode() + data + b"\r\n0\r\nx-amz-checksum-crc32c:" + crc32c.encode()
+            + b"\r\n\r\n")
+    r = p.t.request("PUT", n.ref, key, body=body, payload_hash="STREAMING-UNSIGNED-PAYLOAD-TRAILER",
+                    headers={"content-encoding": "aws-chunked", "x-amz-decoded-content-length": str(len(data)),
+                             "x-amz-trailer": "x-amz-checksum-crc32"})
+    out = summary(p, r, error_fields=("Message",))
+    out["after_get_status"] = p.t.request("HEAD", n.ref, key).status
+    return out
+
+
+@probe("CHK-8", "S10", "PutObject with a wrong x-amz-checksum-crc32: the BadDigest message")
+def _(p, n):
+    r = put(p.t, n.ref, n.k("chk8"), b"hello", headers={"x-amz-checksum-crc32": crc32_b64(b"other")})
+    return summary(p, r, error_fields=("Message",))
+
+
+# Multipart checksums (S11).
+
+
+class Upload(object):
+    """One multipart upload driven step by step; abort() is safe to call after a completion."""
+
+    def __init__(self, t, bucket, key, create_headers=None):
+        self.t, self.bucket, self.key = t, bucket, key
+        r = must(t.request("POST", bucket, key, query=[("uploads", "")], headers=create_headers), 200,
+                 "CreateMultipartUpload")
+        self.upload_id = ET.fromstring(r.body).find("{*}UploadId").text
+        self.create = r
+
+    def part(self, number, data, headers=None):
+        return self.t.request("PUT", self.bucket, self.key,
+                              query=[("partNumber", str(number)), ("uploadId", self.upload_id)],
+                              headers=headers, body=data)
+
+    def complete(self, parts, headers=None):
+        """parts: list of (number, etag, {ChecksumXXX: value})."""
+        entries = []
+        for number, etag, checksums in parts:
+            entries.append("<Part><PartNumber>%d</PartNumber><ETag>%s</ETag>%s</Part>" % (
+                number, etag, "".join("<%s>%s</%s>" % (k, v, k) for k, v in (checksums or {}).items())))
+        doc = ("<CompleteMultipartUpload>%s</CompleteMultipartUpload>" % "".join(entries)).encode()
+        return self.t.request("POST", self.bucket, self.key, query=[("uploadId", self.upload_id)], headers=headers,
+                              body=doc)
+
+    def abort(self):
+        self.t.request("DELETE", self.bucket, self.key, query=[("uploadId", self.upload_id)])
+
+
+def completion(p, r):
+    """Status, error code and message, and the checksum elements of a CompleteMultipartUpload answer (Amazon S3 can
+    answer 200 with an <Error> body)."""
+    out = {"status": r.status}
+    code, fields = r.error()
+    if code:
+        out["code"] = code
+        out["Message"] = p.norm(fields.get("Message"))
+    elif r.status == 200:
+        root = ET.fromstring(r.body)
+        out["result_checksum_elements"] = sorted(c.tag.split("}")[-1] for c in root
+                                                 if c.tag.split("}")[-1].startswith("Checksum"))
+    return out
+
+
+def checksum_headers(r):
+    return sorted(h for h in r.headers if h.startswith("x-amz-checksum-"))
+
+
+@probe("MPC-1", "S11", "CompleteMultipartUpload of a CRC32 (COMPOSITE) upload that omits a part's checksum")
+def _(p, n):
+    data = b"mpc1 part"
+    up = Upload(p.t, n.ref, n.k("mpc1"), {"x-amz-checksum-algorithm": "CRC32"})
+    try:
+        r = must(up.part(1, data, {"x-amz-checksum-crc32": crc32_b64(data)}), 200, "UploadPart")
+        return completion(p, up.complete([(1, r.header("etag"), None)]))
+    finally:
+        up.abort()
+
+
+@probe("MPC-2", "S11", "CompleteMultipartUpload of a COMPOSITE CRC32 upload with x-amz-checksum-type FULL_OBJECT")
+def _(p, n):
+    data = b"mpc2 part"
+    up = Upload(p.t, n.ref, n.k("mpc2"), {"x-amz-checksum-algorithm": "CRC32"})
+    try:
+        r = must(up.part(1, data, {"x-amz-checksum-crc32": crc32_b64(data)}), 200, "UploadPart")
+        return completion(p, up.complete([(1, r.header("etag"), {"ChecksumCRC32": crc32_b64(data)})],
+                                         {"x-amz-checksum-type": "FULL_OBJECT"}))
+    finally:
+        up.abort()
+
+
+@probe("MPC-3", "S11", "UploadPart with a SHA256 checksum to an upload created with CRC32")
+def _(p, n):
+    data = b"mpc3 part"
+    up = Upload(p.t, n.ref, n.k("mpc3"), {"x-amz-checksum-algorithm": "CRC32"})
+    try:
+        return summary(p, up.part(1, data, {"x-amz-checksum-sha256": sha256_b64(data)}), error_fields=("Message",))
+    finally:
+        up.abort()
+
+
+@probe("MPC-4", "S11", "Multipart upload naming no algorithm, parts with no checksum: the object's checksum")
+def _(p, n):
+    key = n.k("mpc4")
+    parts = [b"a" * (5 * 1024 * 1024), b"mpc4 tail"]
+    up = Upload(p.t, n.ref, key)
+    try:
+        create_alg = up.create.header("x-amz-checksum-algorithm")
+        etags = [must(up.part(i, d), 200, "UploadPart").header("etag") for i, d in enumerate(parts, start=1)]
+        out = completion(p, up.complete([(i, e, None) for i, e in enumerate(etags, start=1)]))
+    finally:
+        up.abort()
+    h = p.t.request("HEAD", n.ref, key, headers={"x-amz-checksum-mode": "ENABLED"})
+    out["create_checksum_algorithm"] = create_alg
+    out["head_checksum_headers"] = checksum_headers(h)
+    out["head_checksum_type"] = h.header("x-amz-checksum-type")
+    out["crc64nvme_equals_whole_object"] = h.header("x-amz-checksum-crc64nvme") == crc64nvme_b64(b"".join(parts))
+    return out
+
+
+@probe("MPC-5", "S11", "Multipart upload naming no algorithm, a part sent with a CRC32 checksum: ListParts, a "
+                       "Complete listing ChecksumCRC32, then a Complete listing none")
+def _(p, n):
+    key = n.k("mpc5")
+    data = b"mpc5 part"
+    up = Upload(p.t, n.ref, key)
+    try:
+        r = up.part(1, data, {"x-amz-checksum-crc32": crc32_b64(data)})
+        out = {"part_status": r.status, "part_checksum_headers": checksum_headers(r)}
+        etag = r.header("etag")
+        lp = p.t.request("GET", n.ref, key, query=[("uploadId", up.upload_id)])
+        root = ET.fromstring(lp.body)
+        out["list_parts_top_checksum_elements"] = sorted(c.tag.split("}")[-1] for c in root
+                                                         if c.tag.split("}")[-1].startswith("Checksum"))
+        out["list_parts_part_checksum_elements"] = sorted(c.tag.split("}")[-1] for part in root.findall("{*}Part")
+                                                          for c in part if c.tag.split("}")[-1].startswith("Checksum"))
+        listed = completion(p, up.complete([(1, etag, {"ChecksumCRC32": crc32_b64(data)})]))
+        out.update({"listed_" + k: v for k, v in listed.items()})
+        nvme = completion(p, up.complete([(1, etag, {"ChecksumCRC64NVME": crc64nvme_b64(data)})]))
+        out.update({"listed_crc64nvme_" + k: v for k, v in nvme.items()})
+        bare = completion(p, up.complete([(1, etag, None)]))
+        out.update({"unlisted_" + k: v for k, v in bare.items()})
+    finally:
+        up.abort()
+    h = p.t.request("HEAD", n.ref, key, headers={"x-amz-checksum-mode": "ENABLED"})
+    out["head_checksum_headers"] = checksum_headers(h)
+    out["head_checksum_type"] = h.header("x-amz-checksum-type")
+    out["head_crc64nvme_equals_object"] = h.header("x-amz-checksum-crc64nvme") == crc64nvme_b64(data)
+    return out
+
+
+@probe("MPC-6", "S11", "GetObject partNumber=1 with checksum mode of a COMPOSITE and of a FULL_OBJECT CRC32 upload")
+def _(p, n):
+    out = {}
+    parts = [b"c" * (5 * 1024 * 1024), b"mpc6 tail"]
+    for label, ctype in (("composite", "COMPOSITE"), ("full_object", "FULL_OBJECT")):
+        key = n.k("mpc6-" + label)
+        up = Upload(p.t, n.ref, key, {"x-amz-checksum-algorithm": "CRC32", "x-amz-checksum-type": ctype})
+        try:
+            entries = []
+            for i, d in enumerate(parts, start=1):
+                r = must(up.part(i, d, {"x-amz-checksum-crc32": crc32_b64(d)}), 200, "UploadPart")
+                entries.append((i, r.header("etag"), {"ChecksumCRC32": crc32_b64(d)}))
+            must(up.complete(entries), 200, "Complete")
+        finally:
+            up.abort()
+        r = p.t.request("GET", n.ref, key, query=[("partNumber", "1")], headers={"x-amz-checksum-mode": "ENABLED"})
+        out[label + "_status"] = r.status
+        out[label + "_type"] = r.header("x-amz-checksum-type")
+        crc = r.header("x-amz-checksum-crc32")
+        out[label + "_crc32"] = ("part" if crc == crc32_b64(parts[0]) else
+                                 "object" if crc in (composite_crc32_b64(parts), crc32_b64(b"".join(parts)))
+                                 else crc)
+    return out
+
+
+@probe("MPC-7", "S11", "CompleteMultipartUpload with a wrong whole-object x-amz-checksum-crc32 header (FULL_OBJECT "
+                       "and COMPOSITE uploads)")
+def _(p, n):
+    out = {}
+    data = b"mpc7 part"
+    wrong = crc32_b64(b"something else")
+    for label, ctype, value in (("full_object", "FULL_OBJECT", wrong), ("composite", "COMPOSITE", wrong + "-1")):
+        up = Upload(p.t, n.ref, n.k("mpc7-" + label),
+                    {"x-amz-checksum-algorithm": "CRC32", "x-amz-checksum-type": ctype})
+        try:
+            r = must(up.part(1, data, {"x-amz-checksum-crc32": crc32_b64(data)}), 200, "UploadPart")
+            c = completion(p, up.complete([(1, r.header("etag"), {"ChecksumCRC32": crc32_b64(data)})],
+                                          {"x-amz-checksum-crc32": value}))
+            out.update({label + "_" + k: v for k, v in c.items()})
+        finally:
+            up.abort()
+    return out
+
+
+@probe("MPC-8", "S11", "CompleteMultipartUpload of a COMPOSITE CRC32 upload with the right x-amz-checksum-crc32 "
+                       "header, without and with -N")
+def _(p, n):
+    out = {}
+    data = b"mpc8 part"
+    for label, suffix in (("without_suffix", False), ("with_suffix", True)):
+        up = Upload(p.t, n.ref, n.k("mpc8-" + label), {"x-amz-checksum-algorithm": "CRC32"})
+        try:
+            r = must(up.part(1, data, {"x-amz-checksum-crc32": crc32_b64(data)}), 200, "UploadPart")
+            c = completion(p, up.complete([(1, r.header("etag"), {"ChecksumCRC32": crc32_b64(data)})],
+                                          {"x-amz-checksum-crc32": composite_crc32_b64([data], suffix)}))
+            out.update({label + "_" + k: v for k, v in c.items()})
+        finally:
+            up.abort()
+    return out
+
+
+# Browser POST uploads (S20). The forms are what boto3's generate_presigned_post builds (Target.post_policy).
+
+
+def post_form(t, bucket, fields, data=b"post body", filename="a.txt", file_content_type="text/plain"):
+    boundary = "----pepperxprobe" + secrets.token_hex(8)
+    out = []
+    for name, value in fields:
+        out.append(("--%s\r\nContent-Disposition: form-data; name=\"%s\"\r\n\r\n%s\r\n" % (boundary, name, value))
+                   .encode())
+    head = "--%s\r\nContent-Disposition: form-data; name=\"file\"; filename=\"%s\"\r\n" % (boundary, filename)
+    if file_content_type:
+        head += "Content-Type: %s\r\n" % file_content_type
+    out.append((head + "\r\n").encode() + data + b"\r\n")
+    out.append(("--%s--\r\n" % boundary).encode())
+    return t.request("POST", bucket, body=b"".join(out),
+                     headers={"content-type": "multipart/form-data; boundary=%s" % boundary}, sign=False)
+
+
+def post_summary(p, r, error_fields=("Message",)):
+    return summary(p, r, error_fields=error_fields if r.status >= 300 else ())
+
+
+@probe("POST-1", "S20", "POST policy eq $key naming the literal ${filename} form value: conditions before or after "
+                        "the substitution")
+def _(p, n):
+    out = {}
+    for label, expected in (("literal", n.k("post1/${filename}")), ("substituted", n.k("post1/a.txt"))):
+        conditions = [{"bucket": n.ref}, ["eq", "$key", expected]]
+        r = post_form(p.t, n.ref, [("key", n.k("post1/${filename}"))] + p.t.post_policy(conditions))
+        out[label + "_status"] = r.status
+        out[label + "_code"] = r.error()[0] if r.status >= 300 else None
+        out[label + "_Message"] = p.norm(r.error()[1].get("Message")) if r.status >= 300 else None
+    out["stored_key_substituted"] = p.t.request("HEAD", n.ref, n.k("post1/a.txt")).status == 200
+    return out
+
+
+@probe("POST-2", "S20", "POST with a malformed x-amz-credential (no scope)")
+def _(p, n):
+    conditions = [{"bucket": n.ref}, ["starts-with", "$key", n.prefix]]
+    fields = p.t.post_policy(conditions, credential="not-a-credential")
+    return post_summary(p, post_form(p.t, n.ref, [("key", n.k("post2"))] + fields))
+
+
+@probe("POST-3", "S20", "POST whose x-amz-date is a day after the credential scope date (signed with the scope)")
+def _(p, n):
+    conditions = [{"bucket": n.ref}, ["starts-with", "$key", n.prefix]]
+    now = datetime.datetime.now(datetime.timezone.utc)
+    yesterday = (now - datetime.timedelta(days=1)).strftime("%Y%m%d")
+    fields = p.t.post_policy(conditions, scope_date=yesterday, amz_date=now.strftime("%Y%m%dT%H%M%SZ"))
+    return post_summary(p, post_form(p.t, n.ref, [("key", n.k("post3"))] + fields))
+
+
+@probe("POST-4", "S20", "POST whose credential scope names another service (ec2), signed with that scope")
+def _(p, n):
+    conditions = [{"bucket": n.ref}, ["starts-with", "$key", n.prefix]]
+    fields = p.t.post_policy(conditions, service="ec2")
+    return post_summary(p, post_form(p.t, n.ref, [("key", n.k("post4"))] + fields))
+
+
+@probe("POST-5", "S20", "POST with no Content-Type field: the stored Content-Type, file part with and without one")
+def _(p, n):
+    out = {}
+    for label, part_type in (("part_without", None), ("part_text_plain", "text/plain")):
+        key = n.k("post5-" + label)
+        conditions = [{"bucket": n.ref}, ["starts-with", "$key", n.prefix]]
+        r = post_form(p.t, n.ref, [("key", key)] + p.t.post_policy(conditions), file_content_type=part_type)
+        out[label + "_status"] = r.status
+        out[label + "_content_type"] = p.t.request("HEAD", n.ref, key).header("content-type")
+    return out
+
+
+@probe("POST-6", "S20", "POST with the signature fields but no policy field")
+def _(p, n):
+    conditions = [{"bucket": n.ref}, ["starts-with", "$key", n.prefix]]
+    fields = p.t.post_policy(conditions, include_policy=False)
+    return post_summary(p, post_form(p.t, n.ref, [("key", n.k("post6"))] + fields))
+
+
+@probe("POST-7", "S20", "POST success_action_status 200, 201, 204, and 404 (invalid): status and body")
+def _(p, n):
+    out = {}
+    for value in ("200", "201", "204", "404"):
+        key = n.k("post7-" + value)
+        conditions = [{"bucket": n.ref}, ["starts-with", "$key", n.prefix], {"success_action_status": value}]
+        r = post_form(p.t, n.ref, [("key", key), ("success_action_status", value)] + p.t.post_policy(conditions))
+        out[value + "_status"] = r.status
+        out[value + "_location_header"] = r.header("location") is not None
+        out[value + "_etag_header"] = r.header("etag") is not None
+        if r.body:
+            root = ET.fromstring(r.body)
+            out[value + "_body"] = [root.tag.split("}")[-1]] + [c.tag.split("}")[-1] for c in root]
+        else:
+            out[value + "_body"] = None
+    return out
+
+
+@probe("POST-8", "S20", "POST success_action_redirect: status and Location")
+def _(p, n):
+    key = n.k("post8")
+    redirect = "https://example.com/done?x=1"
+    conditions = [{"bucket": n.ref}, ["starts-with", "$key", n.prefix], {"success_action_redirect": redirect}]
+    r = post_form(p.t, n.ref, [("key", key), ("success_action_redirect", redirect)] + p.t.post_policy(conditions))
+    location = r.header("location") or ""
+    location = re.sub(r"etag=[^&]*", "etag=<etag>", location).replace(redirect, "<redirect>")
+    p.alias(_quote(key, safe=""), "<key>")
+    p.alias(_quote(key, safe="/"), "<key>")
+    return {"status": r.status, "Location": p.norm(location), "body_empty": not r.body}
+
+
+@probe("POST-9", "S20", "POST content-length-range [10, 20]: a 30-byte and a 5-byte file")
+def _(p, n):
+    out = {}
+    for label, size in (("large", 30), ("small", 5)):
+        conditions = [{"bucket": n.ref}, ["starts-with", "$key", n.prefix], ["content-length-range", 10, 20]]
+        r = post_form(p.t, n.ref, [("key", n.k("post9-" + label))] + p.t.post_policy(conditions), data=b"x" * size)
+        s = post_summary(p, r, error_fields=("Message", "MaxSizeAllowed", "MinSizeAllowed", "ProposedSize"))
+        out.update({label + "_" + k: v for k, v in s.items()})
+    return out
+
+
+@probe("POST-10", "S20", "POST policy with an unknown condition operator")
+def _(p, n):
+    conditions = [{"bucket": n.ref}, ["starts-with", "$key", n.prefix], ["sounds-like", "$key", "x"]]
+    return post_summary(p, post_form(p.t, n.ref, [("key", n.k("post10"))] + p.t.post_policy(conditions)))
+
+
+@probe("POST-11", "S20", "POST policy with one object condition holding two properties, the second not matching")
+def _(p, n):
+    key = n.k("post11")
+    conditions = [{"bucket": n.ref, "x-amz-meta-probe": "expected"}, ["starts-with", "$key", n.prefix]]
+    r = post_form(p.t, n.ref, [("key", key), ("x-amz-meta-probe", "different")] + p.t.post_policy(conditions))
+    out = post_summary(p, r)
+    out["stored"] = p.t.request("HEAD", n.ref, key).status == 200
+    return out
+
+
 # ----------------------------------------------------------------------------------------------------------------------
 # Setup, run, cleanup
 # ----------------------------------------------------------------------------------------------------------------------
@@ -899,6 +1399,7 @@ def run_target(t, ref_bucket, only):
             p.alias(t.host, "<s3-host>")
             p.alias(tag, "<tag>")
             p.alias(t.scheme + "://", "<scheme>://")
+            p.alias(t.access_key, "<access-key>")  # never recorded, even inside an error message
             try:
                 results[pid] = fn(p, names)
             except Exception as exc:  # recorded, reported as a failure
@@ -912,6 +1413,14 @@ def run_target(t, ref_bucket, only):
         if ref_bucket in created:
             empty_prefix(t, ref_bucket, "")
             t.request("DELETE", ref_bucket)
+        # Check the cleanup: nothing left under the prefix, no temporary bucket left.
+        left = len(list_all_versions(t, ref_bucket, prefix)) if ref_bucket not in created else 0
+        r = t.request("GET", ref_bucket, query=[("uploads", ""), ("prefix", prefix)]) if not left else None
+        if r is not None and r.status == 200:
+            left += len(ET.fromstring(r.body).findall("{*}Upload"))
+        buckets_left = [b for b in created if t.request("HEAD", b).status != 404]
+        print("cleanup (%s): %s/ has %d entries left; temporary buckets left: %s" % (
+            t.name, tag, left, ", ".join(buckets_left) or "none"), file=sys.stderr)
     return results
 
 

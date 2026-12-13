@@ -73,6 +73,10 @@ namespace PepperX.Server.Api.S3
         private Func<S3Context, Task<CopyObjectResult>>? _ObjectCopy;
         private Func<S3Context, Task>? _ObjectDelete;
 
+        // S10 (S01.4 CHK-4, CHK-7): a PutObject or UploadPart with x-amz-trailer is answered from the authenticated request
+        // handler with these instrumented callbacks, so a missing trailer can be answered 400 MalformedTrailerError.
+        private Func<S3Context, Task>? _UploadPart;
+
         // S11: CompleteMultipartUpload and ListParts are answered from the authenticated request handler with these
         // instrumented handlers (S3ProtocolHandler.Multipart.cs), so their XML can carry CRC64NVME and ChecksumType.
         private Func<S3Context, Task<string>>? _CompleteMultipartUploadXml;
@@ -211,7 +215,8 @@ namespace PepperX.Server.Api.S3
             if (_Settings.MultipartEnabled)
             {
                 _Server.Object.CreateMultipartUpload = InstrumentResult("CreateMultipartUpload", CreateMultipartUploadAsync);
-                _Server.Object.UploadPart = InstrumentVoid("UploadPart", UploadPartAsync);
+                _UploadPart = InstrumentVoid("UploadPart", UploadPartAsync);
+                _Server.Object.UploadPart = _UploadPart;
                 _Server.Object.UploadPartCopy = InstrumentResult("UploadPartCopy", UploadPartCopyAsync);
                 // S11: S3Server's CompleteMultipartUpload and ListParts models have no CRC64NVME or ChecksumType, so both
                 // are answered from the authenticated request handler (HandleMultipartAsync) and their S3Server
@@ -333,6 +338,46 @@ namespace PepperX.Server.Api.S3
         }
 
         /// <summary>
+        /// S10: answer a <c>PutObject</c> or <c>UploadPart</c> that names a trailer (<c>x-amz-trailer</c>) here rather than
+        /// in its S3Server callback, sending the response S3Server would, so a body without that trailer is answered
+        /// <c>400 MalformedTrailerError</c> as Amazon S3 answers it (S01.4 probes CHK-4, CHK-7): S3Server (through 8.2.1)
+        /// has no such <c>ErrorCode</c>, and a callback can only throw <c>S3Exception</c>. Returns true when the request
+        /// was answered.
+        /// </summary>
+        private async Task<bool> HandleTrailerWriteAsync(S3Context ctx)
+        {
+            if (String.IsNullOrEmpty(ctx.Http.Request.Headers?[TrailerHeader])) return false;
+            Func<S3Context, Task>? handler = ctx.Request.RequestType switch
+            {
+                S3RequestType.ObjectWrite => _ObjectWrite,
+                S3RequestType.ObjectUploadPart => _UploadPart,
+                _ => null
+            };
+            if (handler == null) return false;
+
+            if (ctx.Request.RequestType == S3RequestType.ObjectWrite)
+            {
+                long declared = ctx.Request.ContentLength;
+                string? decoded = ctx.Request.RetrieveHeaderValue(S3PayloadMode.DecodedContentLengthHeader);
+                if (!String.IsNullOrEmpty(decoded) && Int64.TryParse(decoded, out long decodedLength)) declared = decodedLength;
+                if (_Server != null && declared > _Server.Settings.OperationLimits.MaxPutObjectSize) throw new S3Exception(new Error(ErrorCode.EntityTooLarge));
+            }
+
+            await handler(ctx).ConfigureAwait(false);
+            ctx.Response.StatusCode = 200;
+            ctx.Response.ContentType = "text/plain";
+            await ctx.Response.Send().ConfigureAwait(false);
+            return true;
+        }
+
+        private const string TrailerHeader = "x-amz-trailer";
+
+        private static bool IsMalformedTrailer(S3Exception ex)
+        {
+            return ex.Error != null && ex.Error.Code == ErrorCode.InvalidRequest && String.Equals(ex.Error.Message, MalformedTrailerException.AwsMessage, StringComparison.Ordinal);
+        }
+
+        /// <summary>
         /// S13: the compare-and-write condition of a conditional write or delete of a key, from its <c>If-Match</c> and
         /// <c>If-None-Match</c>, or null when it has neither.
         /// </summary>
@@ -357,7 +402,8 @@ namespace PepperX.Server.Api.S3
         /// </summary>
         private Task<bool> PreRequestAsync(S3Context ctx)
         {
-            S3PresignedUrlGate.RefuseMixedAuthentication(ctx);
+            S3PresignedUrlGate.Check(ctx, DateTime.UtcNow);
+            CheckPostCredential(ctx);
             return Task.FromResult(false);
         }
 
@@ -897,10 +943,16 @@ namespace PepperX.Server.Api.S3
                 if (await HandleBucketConfigurationAsync(ctx, operation).ConfigureAwait(false)) return true;
                 if (await HandleMultipartAsync(ctx).ConfigureAwait(false)) return true;
                 if (await HandleConditionalWriteAsync(ctx).ConfigureAwait(false)) return true;
+                if (await HandleTrailerWriteAsync(ctx).ConfigureAwait(false)) return true;
             }
             catch (S3CodedException coded)
             {
                 await SendCodedErrorAsync(ctx, coded).ConfigureAwait(false);
+                return true;
+            }
+            catch (S3Exception s3) when (IsMalformedTrailer(s3))
+            {
+                await SendCodedErrorAsync(ctx, new S3CodedException(400, MalformedTrailerException.AwsCode, MalformedTrailerException.AwsMessage)).ConfigureAwait(false);
                 return true;
             }
 

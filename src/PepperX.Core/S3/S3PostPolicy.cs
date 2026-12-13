@@ -120,8 +120,9 @@ namespace PepperX.Core.S3
         /// Check a form against the policy as Amazon S3 does, before the file is read: the expiration, every
         /// <c>eq</c> and <c>starts-with</c> condition, and that every form field other than <c>policy</c>,
         /// <c>x-amz-signature</c>, <c>signature</c>, <c>AWSAccessKeyId</c>, <c>file</c>, and <c>x-ignore-*</c> is named by
-        /// a condition. Field names are compared without regard to case; values as sent (a <c>key</c> before its
-        /// <c>${filename}</c> is replaced). <c>content-length-range</c> is checked by <see cref="CheckLength(long, bool)"/>.
+        /// a condition. Field names are compared without regard to case. Amazon S3 compares the values after
+        /// <c>${filename}</c> is replaced (probe POST-1), so pass <see cref="S3PostForm.Substituted"/> fields.
+        /// <c>content-length-range</c> is checked by <see cref="CheckLength(long, bool)"/>.
         /// </summary>
         /// <param name="fields">Form fields before the file.</param>
         /// <param name="bucket">The bucket the form was posted to, which <c>$bucket</c> conditions compare against.</param>
@@ -179,8 +180,22 @@ namespace PepperX.Core.S3
         /// <exception cref="S3PostException"><c>400 EntityTooLarge</c> or <c>400 EntityTooSmall</c>.</exception>
         public static void CheckLength(long? minimum, long? maximum, long length, bool complete)
         {
-            if (maximum != null && length > maximum.Value) throw new S3PostException(400, S3ErrorCodes.EntityTooLarge, "Your proposed upload exceeds the maximum allowed size");
-            if (complete && minimum != null && length < minimum.Value) throw new S3PostException(400, S3ErrorCodes.EntityTooSmall, "Your proposed upload is smaller than the minimum allowed size");
+            // Amazon S3 adds ProposedSize and MaxSizeAllowed or MinSizeAllowed to the error (probe POST-9).
+            if (maximum != null && length > maximum.Value)
+            {
+                S3PostException large = new S3PostException(400, S3ErrorCodes.EntityTooLarge, "Your proposed upload exceeds the maximum allowed size");
+                large.Elements.Add(new KeyValuePair<string, string>("ProposedSize", length.ToString(CultureInfo.InvariantCulture)));
+                large.Elements.Add(new KeyValuePair<string, string>("MaxSizeAllowed", maximum.Value.ToString(CultureInfo.InvariantCulture)));
+                throw large;
+            }
+
+            if (complete && minimum != null && length < minimum.Value)
+            {
+                S3PostException small = new S3PostException(400, S3ErrorCodes.EntityTooSmall, "Your proposed upload is smaller than the minimum allowed size");
+                small.Elements.Add(new KeyValuePair<string, string>("ProposedSize", length.ToString(CultureInfo.InvariantCulture)));
+                small.Elements.Add(new KeyValuePair<string, string>("MinSizeAllowed", minimum.Value.ToString(CultureInfo.InvariantCulture)));
+                throw small;
+            }
         }
 
         #endregion
@@ -191,16 +206,10 @@ namespace PepperX.Core.S3
         {
             if (c.ValueKind == JsonValueKind.Object)
             {
-                // {"field": "value"} is eq; every property counts (Amazon S3 lists one per object, but a policy that names
-                // two in one object must not have the second ignored).
-                bool any = false;
-                foreach (JsonProperty p in c.EnumerateObject())
-                {
-                    _Conditions.Add(new S3PostPolicyCondition(S3PostPolicyCondition.Equal, p.Name.TrimStart('$'), ScalarText(p.Value)));
-                    any = true;
-                }
-
-                if (!any) throw Invalid("Invalid Policy: Invalid Simple-Condition: Simple-Conditions must have exactly one property specified.");
+                // {"field": "value"} is eq. Amazon S3 refuses an object with no property or more than one (probe POST-11).
+                List<JsonProperty> properties = new List<JsonProperty>(c.EnumerateObject());
+                if (properties.Count != 1) throw Invalid("Invalid Policy: Invalid Simple-Condition: Simple-Conditions must have exactly one property specified.");
+                _Conditions.Add(new S3PostPolicyCondition(S3PostPolicyCondition.Equal, properties[0].Name.TrimStart('$'), ScalarText(properties[0].Value)));
                 return;
             }
 
@@ -221,7 +230,7 @@ namespace PepperX.Core.S3
 
             if (op != S3PostPolicyCondition.Equal && op != S3PostPolicyCondition.StartsWith)
             {
-                throw Invalid("Invalid Policy: Invalid Condition: unknown operator '" + ScalarText(items[0]) + "'.");
+                throw Invalid("Invalid Policy: Invalid Condition: unknown operation '" + ScalarText(items[0]) + "'.");
             }
 
             string field = ScalarText(items[1]) ?? String.Empty;

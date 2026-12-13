@@ -312,6 +312,14 @@ namespace PepperX.Warden.Core.Services
             auth.Scheme = AuthSchemeEnum.AccessKeySignature;
             if (!v4) return S3Fail(auth, 400, AuthenticationResultEnum.Invalid, S3ErrorCodes.InvalidRequest, "Signature Version 2 is not supported; sign POST policies with AWS4-HMAC-SHA256.", "post sigv2");
 
+            // Amazon S3's answers for a malformed credential and another service (S01.4 probes POST-2, POST-4), shared with
+            // the node.
+            S3PostException? credentialRefusal = S3PostForm.CredentialRefusal(credential, options.Service);
+            if (credentialRefusal != null)
+            {
+                return S3Fail(auth, credentialRefusal.StatusCode, AuthenticationResultEnum.Invalid, credentialRefusal.Code, credentialRefusal.Message, "post sigv4 credential");
+            }
+
             string[] scope = (credential ?? String.Empty).Split('/');
             if (!String.Equals(algorithm, S3PostForm.Algorithm, StringComparison.Ordinal) || scope.Length != 5 || String.IsNullOrEmpty(scope[0]) || String.IsNullOrEmpty(signature))
             {
@@ -344,10 +352,12 @@ namespace PepperX.Warden.Core.Services
                 return S3Fail(auth, 400, AuthenticationResultEnum.Invalid, S3ErrorCodes.InvalidArgument, "The x-amz-credential is malformed; the credential scope must end with '" + options.Service + "/" + SigV4.Terminator + "'.", "post sigv4 service");
             }
 
+            // x-amz-date must be present and well formed, but Amazon S3 accepts one on another day than the credential
+            // scope (S01.4 probe POST-3), so the dates are not compared.
             DateTime signedUtc;
-            if (!SigV4.TryParseAmzDate(fields["x-amz-date"], out signedUtc) || !String.Equals(scope[1], signedUtc.ToString("yyyyMMdd", CultureInfo.InvariantCulture), StringComparison.Ordinal))
+            if (!SigV4.TryParseAmzDate(fields["x-amz-date"], out signedUtc))
             {
-                return S3Fail(auth, 400, AuthenticationResultEnum.Invalid, S3ErrorCodes.InvalidArgument, "Invalid credential date. Date is not the same as x-amz-date.", "post sigv4 scope date");
+                return S3Fail(auth, 400, AuthenticationResultEnum.Invalid, S3ErrorCodes.InvalidArgument, "x-amz-date must be in the ISO8601 Long Format \"yyyyMMdd'T'HHmmss'Z'\".", "post sigv4 date");
             }
 
             string? policy = fields["policy"];
@@ -407,6 +417,13 @@ namespace PepperX.Warden.Core.Services
                 return S3Fail(auth, 400, AuthenticationResultEnum.Invalid, malformed, "The authorization header is malformed; the region '" + sig.Region + "' is wrong; expecting '" + options.Regions[0] + "'.", "sigv4 region");
             }
 
+            if (sig.IsPresigned)
+            {
+                // Amazon S3's messages for a presigned URL's scope (S01.4 probes PRE-1, PRE-2), shared with the node.
+                string? scopeMessage = SigV4Presign.ScopeMessage(sig, options.Service);
+                if (scopeMessage != null) return S3Fail(auth, 400, AuthenticationResultEnum.Invalid, malformed, scopeMessage, "sigv4 presign scope");
+            }
+
             if (!String.Equals(sig.Service, options.Service, StringComparison.Ordinal) || !String.Equals(sig.Terminator, SigV4.Terminator, StringComparison.Ordinal))
             {
                 return S3Fail(auth, 400, AuthenticationResultEnum.Invalid, malformed, "The authorization header is malformed; the credential scope must end with '" + options.Service + "/" + SigV4.Terminator + "'.", "sigv4 service");
@@ -427,7 +444,7 @@ namespace PepperX.Warden.Core.Services
                 }
 
                 if ((sig.SignedUtc - now).TotalSeconds > options.ClockSkewSeconds) return S3Fail(auth, 403, AuthenticationResultEnum.Invalid, S3ErrorCodes.AccessDenied, "Request is not valid yet.", "sigv4 presign not yet valid");
-                if (now > sig.SignedUtc.AddSeconds(expires)) return S3Fail(auth, 403, AuthenticationResultEnum.Invalid, S3ErrorCodes.AccessDenied, "Request has expired.", "sigv4 presign expired");
+                if (SigV4Presign.IsExpired(sig, now)) return S3Fail(auth, 403, AuthenticationResultEnum.Invalid, S3ErrorCodes.AccessDenied, SigV4Presign.ExpiredMessage, "sigv4 presign expired");
             }
             else if (Math.Abs((now - sig.SignedUtc).TotalSeconds) > options.ClockSkewSeconds)
             {

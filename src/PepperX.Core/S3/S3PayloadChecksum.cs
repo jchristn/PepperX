@@ -163,7 +163,7 @@ namespace PepperX.Core.S3
                 string? expected = _Expected()?.Trim();
                 if (expected == null)
                 {
-                    throw new InvalidChecksumException("The " + ExpectedName + " trailer named by x-amz-trailer is missing from the body.");
+                    throw new MalformedTrailerException();
                 }
 
                 if (!S3ChecksumAlgorithm.IsWellFormed(Algorithm, expected))
@@ -188,6 +188,18 @@ namespace PepperX.Core.S3
         internal static string MismatchMessage(S3ChecksumAlgorithmEnum algorithm)
         {
             return "The " + S3ChecksumAlgorithm.Name(algorithm) + " you specified did not match the calculated checksum.";
+        }
+
+        /// <summary>
+        /// Amazon S3's message for a whole-object checksum header on <c>CompleteMultipartUpload</c> that does not match
+        /// the object's checksum, which names the algorithm in lower case (probe MPC-7): "The crc32 you specified did
+        /// not match the calculated checksum."
+        /// </summary>
+        /// <param name="algorithm">The algorithm.</param>
+        /// <returns>The message.</returns>
+        internal static string CompleteMismatchMessage(S3ChecksumAlgorithmEnum algorithm)
+        {
+            return "The " + S3ChecksumAlgorithm.Name(algorithm).ToLowerInvariant() + " you specified did not match the calculated checksum.";
         }
 
         #endregion

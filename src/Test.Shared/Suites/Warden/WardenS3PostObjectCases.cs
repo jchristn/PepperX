@@ -2,6 +2,7 @@ namespace Test.Shared.Suites.Warden
 {
     using System;
     using System.Collections.Generic;
+    using System.Globalization;
     using System.IO;
     using System.Linq;
     using System.Net.Http;
@@ -129,7 +130,29 @@ namespace Test.Shared.Suites.Warden
                 await ExpectAsync(http, url + "/uploads", Signed(admin, "uploads", "elsewhere/x.txt", text, "x.txt", null), 403, "AccessDenied", "a key outside the policy's prefix", ct).ConfigureAwait(false);
                 await ExpectAsync(http, url + "/uploads", Signed(admin, "another", "pages/x.txt", text, "x.txt", null), 403, "AccessDenied", "a policy for another bucket name", ct).ConfigureAwait(false);
                 await ExpectAsync(http, url + "/uploads", Signed(admin, "uploads", "pages/x.txt", text, "x.txt", null, null, DateTime.UtcNow.AddMinutes(-1)), 403, "AccessDenied", "an expired policy", ct).ConfigureAwait(false);
-                await ExpectAsync(http, url + "/uploads", Signed(admin, "uploads", "pages/x.txt", RandomNumberGenerator.GetBytes(5000), "x.txt", null), 400, "EntityTooLarge", "a file over content-length-range", ct).ConfigureAwait(false);
+                await ExpectAsync(http, url + "/uploads", Signed(admin, "uploads", "pages/x.txt", RandomNumberGenerator.GetBytes(5000), "x.txt", null), 400, "EntityTooLarge", "a file over content-length-range", ct, "<ProposedSize>5000</ProposedSize><MaxSizeAllowed>4096</MaxSizeAllowed>").ConfigureAwait(false);
+
+                // S01.4: Amazon S3's answers for the form credential (POST-2, POST-3, POST-4) and the ${filename} order (POST-1).
+                S3PostFormBuilder malformed = Signed(admin, "uploads", "pages/x.txt", text, "x.txt", null);
+                Replace(malformed, "x-amz-credential", "not-a-credential");
+                await ExpectAsync(http, url + "/uploads", malformed, 400, "InvalidArgument", "POST-2 a malformed x-amz-credential", ct, "the Credential is mal-formed").ConfigureAwait(false);
+                S3PostFormBuilder ec2 = Signed(admin, "uploads", "pages/x.txt", text, "x.txt", null);
+                Replace(ec2, "x-amz-credential", ec2.Fields.Find(f => f.Key == "x-amz-credential").Value.Replace("/s3/", "/ec2/", StringComparison.Ordinal));
+                await ExpectAsync(http, url + "/uploads", ec2, 400, "InvalidArgument", "POST-4 a credential scope for another service", ct, "incorrect service").ConfigureAwait(false);
+
+                DateTime signedAt = DateTime.UtcNow;
+                string yesterday = signedAt.AddDays(-1).ToString("yyyyMMdd", CultureInfo.InvariantCulture);
+                using (HttpResponseMessage dated = await Custom(admin, "pages/dated.txt", text, "dated.txt", yesterday, signedAt, "[\"starts-with\",\"$key\",\"pages/\"]").PostAsync(http, url + "/uploads", Origin, ct).ConfigureAwait(false))
+                {
+                    Check.Equal(204, (int)dated.StatusCode, "POST-3 an x-amz-date a day after the credential scope is accepted: " + await dated.Content.ReadAsStringAsync(ct).ConfigureAwait(false));
+                }
+
+                using (HttpResponseMessage substituted = await Custom(admin, "pages/${filename}", text, "named.txt", null, signedAt, "[\"eq\",\"$key\",\"pages/named.txt\"]").PostAsync(http, url + "/uploads", Origin, ct).ConfigureAwait(false))
+                {
+                    Check.Equal(204, (int)substituted.StatusCode, "POST-1 an eq naming the substituted key holds: " + await substituted.Content.ReadAsStringAsync(ct).ConfigureAwait(false));
+                }
+
+                await ExpectAsync(http, url + "/uploads", Custom(admin, "pages/${filename}", text, "literal.txt", null, signedAt, "[\"eq\",\"$key\",\"pages/${filename}\"]"), 403, "AccessDenied", "POST-1 an eq naming the literal ${filename} fails", ct).ConfigureAwait(false);
                 await ExpectAsync(http, url + "/uploads", Signed(viewer, "uploads", "pages/x.txt", text, "x.txt", null), 403, "AccessDenied", "a viewer (no Object:Update)", ct).ConfigureAwait(false);
                 await ExpectAsync(http, url + "/uploads", Signed(stranger, "uploads", "pages/x.txt", text, "x.txt", null), 404, "NoSuchBucket", "another tenant's credential: the bucket is not in its tenant", ct).ConfigureAwait(false);
 
@@ -171,7 +194,7 @@ namespace Test.Shared.Suites.Warden
                 using (AmazonS3Client s3 = h.S3Client(admin))
                 {
                     ListObjectsV2Response listed = await s3.ListObjectsV2Async(new ListObjectsV2Request { BucketName = "uploads" }, ct).ConfigureAwait(false);
-                    Check.Equal("pages/back.txt,pages/photo.txt,pages/plain.txt,sdk/sdk.txt", String.Join(",", (listed.S3Objects ?? new List<S3Object>()).Select(o => o.Key).OrderBy(k => k, StringComparer.Ordinal)), "only the accepted forms stored anything");
+                    Check.Equal("pages/back.txt,pages/dated.txt,pages/named.txt,pages/photo.txt,pages/plain.txt,sdk/sdk.txt", String.Join(",", (listed.S3Objects ?? new List<S3Object>()).Select(o => o.Key).OrderBy(k => k, StringComparer.Ordinal)), "only the accepted forms stored anything");
                 }
             }
         }
@@ -203,14 +226,40 @@ namespace Test.Shared.Suites.Warden
             return form;
         }
 
-        private static async Task ExpectAsync(HttpClient http, string url, S3PostFormBuilder form, int status, string code, string label, CancellationToken ct)
+        private static async Task ExpectAsync(HttpClient http, string url, S3PostFormBuilder form, int status, string code, string label, CancellationToken ct, string? contains = null)
         {
             using (HttpResponseMessage post = await form.PostAsync(http, url, Origin, ct).ConfigureAwait(false))
             {
                 string xml = await post.Content.ReadAsStringAsync(ct).ConfigureAwait(false);
                 Check.Equal(status, (int)post.StatusCode, label + ": " + xml);
                 Check.True(xml.Contains("<Code>" + code + "</Code>", StringComparison.Ordinal), label + ": " + code + ": " + xml);
+                if (contains != null) Check.True(xml.Contains(contains, StringComparison.Ordinal), label + ": contains " + contains + ": " + xml);
             }
+        }
+
+        private static void Replace(S3PostFormBuilder form, string name, string value)
+        {
+            for (int i = 0; i < form.Fields.Count; i++)
+            {
+                if (form.Fields[i].Key == name) form.Fields[i] = new KeyValuePair<string, string>(name, value);
+            }
+        }
+
+        /// <summary>
+        /// A SigV4 form for bucket "uploads" with the given key condition, whose credential scope date may differ from
+        /// its x-amz-date (the signing key uses the scope date, as a client signing with that scope would).
+        /// </summary>
+        private static S3PostFormBuilder Custom(CredentialSecret credential, string key, byte[] file, string fileName, string? scopeDate, DateTime signedAt, string keyCondition)
+        {
+            string date = scopeDate ?? signedAt.ToString("yyyyMMdd", CultureInfo.InvariantCulture);
+            string amzDate = signedAt.ToString("yyyyMMdd'T'HHmmss'Z'", CultureInfo.InvariantCulture);
+            string scope = credential.Credential.AccessKey + "/" + date + "/" + WardenHarness.S3Region + "/s3/aws4_request";
+            string policy = S3PostFormBuilder.Policy(signedAt.AddMinutes(10), "{\"bucket\":\"uploads\"}", keyCondition, "[\"content-length-range\",1,4096]",
+                "{\"x-amz-algorithm\":\"AWS4-HMAC-SHA256\"}", "{\"x-amz-credential\":\"" + scope + "\"}", "{\"x-amz-date\":\"" + amzDate + "\"}");
+            S3PostFormBuilder form = new S3PostFormBuilder { File = file, FileName = fileName };
+            form.Add("key", key).Add("x-amz-algorithm", "AWS4-HMAC-SHA256").Add("x-amz-credential", scope).Add("x-amz-date", amzDate).Add("policy", policy);
+            form.Add("x-amz-signature", S3PostForm.SignV4(policy, credential.SecretKey, date, WardenHarness.S3Region, "s3"));
+            return form;
         }
 
         private static string? Single(HttpResponseMessage response, string name)
