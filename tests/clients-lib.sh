@@ -265,3 +265,77 @@ px_fill() {
   local file="$1" bytes="$2"
   head -c "$bytes" /dev/urandom > "$file"
 }
+
+# --- shared fixtures (S3_IMPROVEMENTS_PLAN.md S26) ---------------------------------
+# tests/s3-conformance/s3_conformance_matrix.py builds two fixtures once per target
+# and passes them to every S3 script:
+#   --large-object BUCKET/KEY --large-size BYTES --large-sha256 HEX
+#       an object (3 GiB in the matrix) each client reads with one GetObject;
+#   --bucket-fixture PREFIX --bucket-fixture-count N
+#       N buckets named PREFIX0000, PREFIX0001, ... that each client lists.
+# A script hands these options to px_fixture_opt and calls px_fixture_check after
+# parsing; without them the fixture steps are left out.
+PX_LARGE_OBJECT=""
+PX_LARGE_SIZE=""
+PX_LARGE_SHA256=""
+PX_BUCKET_FIXTURE=""
+PX_BUCKET_FIXTURE_COUNT=0
+
+# px_fixture_opt NAME VALUE: store one fixture option.
+px_fixture_opt() {
+  case "$1" in
+    --large-object)         PX_LARGE_OBJECT="$2" ;;
+    --large-size)           PX_LARGE_SIZE="$2" ;;
+    --large-sha256)         PX_LARGE_SHA256="$2" ;;
+    --bucket-fixture)       PX_BUCKET_FIXTURE="$2" ;;
+    --bucket-fixture-count) PX_BUCKET_FIXTURE_COUNT="$2" ;;
+  esac
+}
+
+# Exit 2 when the fixture options are incomplete.
+px_fixture_check() {
+  if [ -n "$PX_LARGE_OBJECT" ]; then
+    case "$PX_LARGE_OBJECT" in */*) ;; *) echo "--large-object must be BUCKET/KEY" >&2; exit 2 ;; esac
+    if [[ ! "$PX_LARGE_SIZE" =~ ^[0-9]+$ ]] || [[ ! "$PX_LARGE_SHA256" =~ ^[0-9a-f]{64}$ ]]; then
+      echo "--large-object needs --large-size BYTES and --large-sha256 HEX" >&2; exit 2
+    fi
+  fi
+  if [ -n "$PX_BUCKET_FIXTURE" ] && [[ ! "$PX_BUCKET_FIXTURE_COUNT" =~ ^[1-9][0-9]*$ ]]; then
+    echo "--bucket-fixture needs --bucket-fixture-count N" >&2; exit 2
+  fi
+}
+
+# The large object's bucket and key.
+px_large_bucket() { printf '%s' "${PX_LARGE_OBJECT%%/*}"; }
+px_large_key() { printf '%s' "${PX_LARGE_OBJECT#*/}"; }
+# Its size in GiB, one decimal, for step names.
+px_large_gib() { awk -v b="$PX_LARGE_SIZE" 'BEGIN { printf "%.1f", b / 1073741824 }'; }
+
+# SHA-256 hex of stdin (sha256sum, shasum, or openssl).
+px_sha256() {
+  if command -v sha256sum >/dev/null 2>&1; then sha256sum | cut -d' ' -f1
+  elif command -v shasum >/dev/null 2>&1; then shasum -a 256 | cut -d' ' -f1
+  else openssl dgst -sha256 -r | sed 's/ .*//'
+  fi
+}
+
+# px_large_eq NAME HEX: the large object was read whole and intact (its SHA-256
+# covers every byte, so a short or long read fails too).
+px_large_eq() { px_eq "$1" "$PX_LARGE_SHA256" "$2"; }
+
+# The fixture bucket names, one per line, in order.
+px_fixture_names() {
+  local i=0
+  while [ "$i" -lt "$PX_BUCKET_FIXTURE_COUNT" ]; do printf '%s%04d\n' "$PX_BUCKET_FIXTURE" "$i"; i=$((i + 1)); done
+}
+
+# px_fixture_eq NAME LISTING: LISTING (bucket names, one per line, other names
+# mixed in) holds every fixture bucket and no other name with the prefix.
+px_fixture_eq() {
+  local got expected
+  got="$(printf '%s\n' "$2" | grep "^$PX_BUCKET_FIXTURE" | sort | tr '\n' ' ')"
+  expected="$(px_fixture_names | tr '\n' ' ')"
+  if [ "$got" = "$expected" ]; then px_pass "$1"
+  else px_fail "$1" "expected $PX_BUCKET_FIXTURE_COUNT buckets named ${PX_BUCKET_FIXTURE}NNNN, got $(printf '%s' "$got" | wc -w | tr -d ' ')"
+  fi
+}

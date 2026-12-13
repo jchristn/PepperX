@@ -262,6 +262,16 @@ All notable changes to PepperX are documented here. The format follows
   `docs/WARDEN.md` (Performance): a 1 GiB `GetObject` now holds +3 MiB instead of +2,043 MiB and runs 36 percent
   faster, while the default CRC64NVME checksum costs 23 percent of single-stream upload throughput from clients that
   send no checksum.
+- Tests: the S3 client conformance matrix, `tests/S3ConformanceMatrix.sh` (`.bat`). One command starts a Memory node,
+  a Durable node, and a Warden in front of a node from the build, replays the recorded Amazon S3 reference probes
+  against each node as a gate (offline; no AWS access), builds a 3 GiB object and 1,005 buckets, and runs the AWS CLI,
+  the MinIO client, rclone, s3cmd, boto3, and the AWS SDK for JavaScript v3 against each, with one summary (also JSON
+  and a GitHub step summary). Every client script now covers user metadata, conditional `GET` and `PUT`, checksums,
+  `DeleteObject` of a missing key, listing more than 1,000 buckets, and a 3 GiB download where the client can express
+  it; `MinioClientTest` gains the Warden mode (`--other-access-key`). CI runs the gate and then the matrix on the
+  Durable, Memory, and Warden stacks. See `docs/S3_API.md`, Client conformance. Known: `mc cp --checksum` is refused
+  with `400 InvalidArgument` (minio-go ends its trailer lines with LF, not CRLF), and mc through Warden needs
+  `us-east-1` in `dataPlane.s3Protocol.regions` (mc always signs some requests for `us-east-1`).
 
 ### Changed
 

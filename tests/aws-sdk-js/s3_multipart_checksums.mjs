@@ -4,7 +4,7 @@
 // The lib-storage Upload helper uploads a large object in parts at the SDK's default checksum settings and with each
 // ChecksumAlgorithm forced; the object is read back with ChecksumMode ENABLED (the SDK validates a full-object checksum
 // and skips a composite one, which ends in -N) and compared byte for byte, part 2 is read with PartNumber and its
-// checksum checked, and the low-level CreateMultipartUpload with ChecksumType FULL_OBJECT gets a combined CRC that the
+// checksum checked (a COMPOSITE upload's part has its own; a FULL_OBJECT one, which CRC64NVME always is, has none), and the low-level CreateMultipartUpload with ChecksumType FULL_OBJECT gets a combined CRC that the
 // SDK validates on download.
 //
 // Usage (versions are pinned by package-lock.json):
@@ -111,7 +111,13 @@ try {
         const bytes = await readAll(part.Body);
         check(label + ": part 2 (validated) is the second part", bytes.equals(data.subarray(partSize, partSize + bytes.length)) && bytes.length > 0);
         const partName = Object.keys(part).find((k) => /^Checksum(CRC|SHA)/.test(k) && part[k]);
-        check(label + ": part 2 reports its own checksum", !!partName && !String(part[partName]).includes("-"), JSON.stringify(partName ? part[partName] : null));
+        if (head.ChecksumType === "FULL_OBJECT") {
+          // CRC64NVME is always FULL_OBJECT, and Amazon S3 returns no checksum for a part of a FULL_OBJECT object (S01.4
+          // probe MPC-6).
+          check(label + ": part 2 of a FULL_OBJECT upload reports no checksum (MPC-6)", !partName, JSON.stringify(partName ? part[partName] : null));
+        } else {
+          check(label + ": part 2 reports its own checksum", !!partName && !String(part[partName]).includes("-"), JSON.stringify(partName ? part[partName] : null));
+        }
       }
     } catch (e) {
       check(label + ": Upload and download", false, e.name + ": " + e.message);

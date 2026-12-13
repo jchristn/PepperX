@@ -6,11 +6,29 @@ setlocal enabledelayedexpansion
 ::
 :: Usage:
 ::   MinioClientTest.bat [--endpoint URL] [--access-key KEY] [--secret-key KEY]
+::                       [--other-access-key KEY --other-secret-key KEY]
+::                       [--large-object BUCKET/KEY --large-size N --large-sha256 HEX]
+::                       [--bucket-fixture PREFIX --bucket-fixture-count N]
 ::
 :: Arguments (all optional):
 ::   --endpoint URL    S3 endpoint.        Default: http://localhost:8001
 ::   --access-key KEY  S3 access key.      Default: %PEPPERX_S3_ACCESS_KEY% or pepperx
 ::   --secret-key KEY  S3 secret key.      Default: %PEPPERX_S3_SECRET_KEY%
+::   --other-access-key, --other-secret-key
+::                     Through PepperX.Warden: another tenant's credential. Adds
+::                     the Warden checks: a wrong secret and the other tenant's
+::                     credential are refused, and the other tenant does not
+::                     list the bucket.
+::   --large-object, --large-size, --large-sha256
+::                     A fixture object (S26): mc cat reads it with one
+::                     GetObject (into the work directory) and its SHA-256
+::                     must match.
+::   --bucket-fixture, --bucket-fixture-count
+::                     Fixture buckets (S26): mc ls lists every one of them.
+::
+:: S26 steps as in MinioClientTest.sh: user metadata (--attr), conditional GET
+:: and PUT (-H), the stored checksum from stat, and mc cp --checksum (refused
+:: today: its trailer lines end in LF, see the S26 Log).
 ::
 :: mc refuses a secret key shorter than 8 characters, and the node's default
 :: (pepperx) is 7, so give the node a longer S3.StaticSecretKey and pass it here.
@@ -27,12 +45,23 @@ set "ACCESSKEY=pepperx"
 set "SECRETKEY="
 if defined PEPPERX_S3_ACCESS_KEY set "ACCESSKEY=%PEPPERX_S3_ACCESS_KEY%"
 if defined PEPPERX_S3_SECRET_KEY set "SECRETKEY=%PEPPERX_S3_SECRET_KEY%"
+set "OTHERKEY="
+set "OTHERSECRET="
+set "PX_LARGE_OBJECT="
+set "PX_BUCKET_FIXTURE="
 
 :parse
 if "%~1"=="" goto parsed
 if /i "%~1"=="--endpoint"   ( set "ENDPOINT=%~2"  & shift & shift & goto parse )
 if /i "%~1"=="--access-key" ( set "ACCESSKEY=%~2" & shift & shift & goto parse )
 if /i "%~1"=="--secret-key" ( set "SECRETKEY=%~2" & shift & shift & goto parse )
+if /i "%~1"=="--other-access-key" ( set "OTHERKEY=%~2"    & shift & shift & goto parse )
+if /i "%~1"=="--other-secret-key" ( set "OTHERSECRET=%~2" & shift & shift & goto parse )
+if /i "%~1"=="--large-object"     ( set "PX_LARGE_OBJECT=%~2" & shift & shift & goto parse )
+if /i "%~1"=="--large-size"       ( set "PX_LARGE_SIZE=%~2" & shift & shift & goto parse )
+if /i "%~1"=="--large-sha256"     ( set "PX_LARGE_SHA256=%~2" & shift & shift & goto parse )
+if /i "%~1"=="--bucket-fixture"   ( set "PX_BUCKET_FIXTURE=%~2" & shift & shift & goto parse )
+if /i "%~1"=="--bucket-fixture-count" ( set "PX_BUCKET_FIXTURE_COUNT=%~2" & shift & shift & goto parse )
 if /i "%~1"=="--help"       ( goto usage )
 echo Unknown argument: %~1
 goto usage
@@ -44,7 +73,7 @@ if "!SECRETKEY:~7,1!"=="" (
 )
 
 set "ALIAS=pxtest%RANDOM%%RANDOM%"
-set "PX_DOCKER_ENV=MC_HOST_%ALIAS%"
+set "PX_DOCKER_ENV=MC_HOST_%ALIAS% MC_HOST_%ALIAS%other MC_HOST_%ALIAS%bad"
 call "%PXLIB%" :loadenv
 call "%PXLIB%" :work
 call "%PXLIB%" :require MC || exit /b 3
@@ -57,6 +86,10 @@ for /f "tokens=1,* delims=:" %%a in ("!EP!") do (
 )
 set "REST=!REST:~2!"
 set "MC_HOST_%ALIAS%=!SCHEME!://!ACCESSKEY!:!SECRETKEY!@!REST!"
+if defined OTHERKEY (
+    set "MC_HOST_%ALIAS%other=!SCHEME!://!OTHERKEY!:!OTHERSECRET!@!REST!"
+    set "MC_HOST_%ALIAS%bad=!SCHEME!://!ACCESSKEY!:!SECRETKEY!x@!REST!"
+)
 set "MC=!PX_CMD_MC! --no-color"
 set "JQ=!PX_CMD_JQ! -r"
 
@@ -171,6 +204,72 @@ call "%PXLIB%" :eq "tag list (object)"
 !MC! tag remove %B%/hello.txt >nul 2>&1
 call "%PXLIB%" :ok "tag remove (object)" !errorlevel!
 
+:: --- S26: the conformance features ---------------------------------------------
+> other.txt echo replacement
+!MC! cp --attr "color=blue;Content-Disposition=inline" payload.txt %B%/meta.txt >nul 2>&1
+call "%PXLIB%" :ok "cp --attr (x-amz-meta-color, Content-Disposition)" !errorlevel!
+> f9.jq echo "\(.metadata["X-Amz-Meta-Color"]) \(.metadata["Content-Disposition"])"
+set "C=!MC! stat --json %B%/meta.txt 2>nul | !JQ! -f f9.jq"
+call "%PXLIB%" :cap
+set "EXP=blue inline"
+call "%PXLIB%" :eq "stat returns the user metadata and Content-Disposition (S08)"
+> f10.jq echo .checksum.CRC64NVME // empty
+set "C=!MC! stat --json %B%/meta.txt 2>nul | !JQ! -f f10.jq"
+call "%PXLIB%" :cap
+if defined OUT ( call "%PXLIB%" :pass "stat returns the stored CRC64NVME (D6, S10)" ) else ( call "%PXLIB%" :fail "stat returns the stored CRC64NVME (D6, S10)" "no checksum" )
+!MC! cat -H "If-None-Match: \"!PAYLOAD_MD5!\"" %B%/meta.txt > cond.txt 2>&1
+set "HAYFILE=cond.txt"
+set "EXP=304 Not Modified"
+call "%PXLIB%" :has "cat with a matching If-None-Match is 304 (S12)"
+!MC! cat -H "If-Match: \"00000000000000000000000000000000\"" %B%/meta.txt > cond.txt 2>&1
+set "EXP=pre-conditions you specified did not hold"
+call "%PXLIB%" :has "cat with a stale If-Match is refused (412, S12)"
+set "C=!MC! cat -H "If-Match: \"!PAYLOAD_MD5!\"" %B%/meta.txt 2>nul"
+call "%PXLIB%" :cap
+set "EXP=hello pepperx over mc"
+call "%PXLIB%" :eq "cat with a matching If-Match returns the object (S12)"
+!MC! cp -H "If-None-Match: *" other.txt %B%/meta.txt > cond.txt 2>&1
+set "EXP=pre-conditions you specified did not hold"
+call "%PXLIB%" :has "cp with If-None-Match: * on an existing key is refused (412, S13)"
+set "C=!MC! cat %B%/meta.txt 2>nul"
+call "%PXLIB%" :cap
+set "EXP=hello pepperx over mc"
+call "%PXLIB%" :eq "the refused upload changed nothing (S13)"
+!MC! cp -H "If-None-Match: *" other.txt %B%/cas.txt >nul 2>&1
+call "%PXLIB%" :ok "cp with If-None-Match: * on a new key (S13)" !errorlevel!
+!MC! cp -H "If-Match: \"!PAYLOAD_MD5!\"" payload.txt %B%/cas.txt > cond.txt 2>&1
+set "EXP=pre-conditions you specified did not hold"
+call "%PXLIB%" :has "cp with a stale If-Match is refused (412, S13)"
+rem mc cp --checksum sends trailer lines that end in LF, not CRLF; the node refuses them today (S26 finding).
+!MC! cp --checksum CRC32 payload.txt %B%/ck.txt > cond.txt 2>&1
+set "EXP=Invalid Argument"
+call "%PXLIB%" :has "cp --checksum CRC32 (LF-terminated trailer) is refused today (S26 finding)"
+!MC! rm %B%/meta.txt %B%/cas.txt >nul 2>&1
+call "%PXLIB%" :ok "rm (S26 objects)" !errorlevel!
+
+if not defined PX_BUCKET_FIXTURE goto :nobucketfixture
+> f11.jq echo .key
+!MC! ls --json %ALIAS% 2>nul | !JQ! -f f11.jq > fixture.txt 2>nul
+call "%PXLIB%" :fixtureeq "ls lists all %PX_BUCKET_FIXTURE_COUNT% fixture buckets (S04)" fixture.txt
+:nobucketfixture
+if not defined PX_LARGE_OBJECT goto :nolargeobject
+call "%PXLIB%" :largegib LARGEGIB
+!MC! cat %ALIAS%/%PX_LARGE_OBJECT% > large.out 2>nul
+call "%PXLIB%" :largeeq "cat streams the !LARGEGIB! GiB fixture in one GetObject, SHA-256 intact (S02)" large.out
+:nolargeobject
+
+:: --- PepperX.Warden: wrong secret, another tenant -----------------------------
+if not defined OTHERKEY goto :nowarden
+!MC! ls %ALIAS%bad/%BUCKET% >nul 2>&1
+if errorlevel 1 ( call "%PXLIB%" :pass "Wrong secret refused" ) else ( call "%PXLIB%" :fail "Wrong secret refused" "the listing succeeded" )
+!MC! cat %ALIAS%other/%BUCKET%/hello.txt >nul 2>&1
+if errorlevel 1 ( call "%PXLIB%" :pass "Another tenant cannot read the bucket" ) else ( call "%PXLIB%" :fail "Another tenant cannot read the bucket" "the read succeeded" )
+!MC! ls --json %ALIAS%other > otherls.txt 2>nul
+set "HAYFILE=otherls.txt"
+set "EXP=%BUCKET%/"
+call "%PXLIB%" :hasnt "Another tenant does not list the bucket"
+:nowarden
+
 :: --- cleanup ----------------------------------------------------------------
 > f7.jq echo [.[] ^| select(.status == "success")] ^| length
 set "C=!MC! rm --recursive --force --json %B% 2>nul | !JQ! -s -f f7.jq"
@@ -234,6 +333,9 @@ exit /b !errorlevel!
 
 :usage
 echo Usage: MinioClientTest.bat [--endpoint URL] [--access-key KEY] [--secret-key KEY]
+echo                            [--other-access-key KEY --other-secret-key KEY]
+echo                            [--large-object BUCKET/KEY --large-size N --large-sha256 HEX]
+echo                            [--bucket-fixture PREFIX --bucket-fixture-count N]
 echo   --endpoint URL    S3 endpoint   ^(default http://localhost:8001^)
 echo   --access-key KEY  S3 access key ^(default PEPPERX_S3_ACCESS_KEY or pepperx^)
 echo   --secret-key KEY  S3 secret key, at least 8 characters ^(default PEPPERX_S3_SECRET_KEY^)

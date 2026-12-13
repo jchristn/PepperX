@@ -21,6 +21,17 @@ Virtual-hosted addressing (S17), against a node with S3.BaseDomains ["s3.localho
 
     .venv/bin/python tests/boto3/s3_conformance.py --endpoint http://s3.localhost:8001 --addressing virtual --resolve-loopback
 
+Through PepperX.Warden, which refuses Signature Version 2 (D7), --warden expects boto3's default (SigV2) presigned URL
+to be refused with 403 and presigns the response-* check with SigV4 instead.
+
+The shared fixtures of tests/s3-conformance/s3_conformance_matrix.py (S26), when given:
+
+    --large-object BUCKET/KEY --large-size BYTES --large-sha256 HEX
+        read the object with one get_object, streaming, and compare its length and SHA-256 (3 GiB in the matrix, S02)
+    --bucket-fixture PREFIX --bucket-fixture-count N
+        list_buckets without MaxBuckets returns all N buckets under the prefix, and the list_buckets paginator with
+        MaxBuckets 100 returns them too, in order (S04)
+
 Keys come from the environment, never the command line: PEPPERX_S3_ACCESS_KEY and PEPPERX_S3_SECRET_KEY (default
 pepperx and pepperx). Every bucket starts with a random prefix and is deleted at the end. Exits 0 when every check
 passes, 1 on a failure, 2 on bad arguments, and 3 when boto3 is not installed.
@@ -88,6 +99,13 @@ class Run:
             config=config,
         )
         self.authenticated = self.unsigned_status(args.endpoint + "/") == 403
+
+    def v4(self):
+        """A client that presigns with Signature Version 4."""
+        return boto3.client("s3", endpoint_url=self.args.endpoint,
+                            aws_access_key_id=os.environ.get("PEPPERX_S3_ACCESS_KEY") or "pepperx",
+                            aws_secret_access_key=os.environ.get("PEPPERX_S3_SECRET_KEY") or "pepperx",
+                            config=Config(region_name=self.args.region, signature_version="s3v4", s3={"addressing_style": self.args.addressing}))
 
     @staticmethod
     def unsigned_status(url):
@@ -276,7 +294,7 @@ class Run:
             head = s3.head_object(Bucket=bucket, Key="meta.txt")
             eq("metadata", head["Metadata"], {"color": "blue", "pepperx-value-type": "String"})
             eq("ContentDisposition", head.get("ContentDisposition"), "attachment")
-            url = s3.generate_presigned_url("get_object", ExpiresIn=300, Params={
+            url = (self.v4() if self.args.warden else s3).generate_presigned_url("get_object", ExpiresIn=300, Params={
                 "Bucket": bucket, "Key": "meta.txt", "ResponseContentDisposition": 'attachment; filename="m.txt"'})
             with urllib.request.urlopen(url) as reply:
                 eq("presigned response-content-disposition", reply.headers.get("Content-Disposition"), 'attachment; filename="m.txt"')
@@ -302,15 +320,11 @@ class Run:
             # boto3 presigns with Signature Version 2 query parameters for a custom endpoint by default.
             url = s3.generate_presigned_url("get_object", Params={"Bucket": bucket, "Key": "hello.txt"}, ExpiresIn=300)
             truthy("a SigV2 URL", "AWSAccessKeyId=" in url)
-            eq("status", self.unsigned_status(url), 200)
-        self.check("a default (SigV2) presigned GET is served", presign_v2)
+            eq("status", self.unsigned_status(url), 403 if self.args.warden else 200)
+        self.check("a default (SigV2) presigned GET is %s" % ("refused with 403 through Warden (D7)" if self.args.warden else "served"), presign_v2)
 
         def presign_v4():
-            v4 = boto3.client("s3", endpoint_url=self.args.endpoint,
-                              aws_access_key_id=os.environ.get("PEPPERX_S3_ACCESS_KEY") or "pepperx",
-                              aws_secret_access_key=os.environ.get("PEPPERX_S3_SECRET_KEY") or "pepperx",
-                              config=Config(region_name=self.args.region, signature_version="s3v4", s3={"addressing_style": self.args.addressing}))
-            url = v4.generate_presigned_url("get_object", Params={"Bucket": bucket, "Key": "hello.txt"}, ExpiresIn=300)
+            url = self.v4().generate_presigned_url("get_object", Params={"Bucket": bucket, "Key": "hello.txt"}, ExpiresIn=300)
             eq("status", self.unsigned_status(url), 200)
             if self.authenticated:
                 i = url.index("X-Amz-Signature=") + len("X-Amz-Signature=")
@@ -370,6 +384,34 @@ class Run:
             eq("StorageClass reported", s3.head_object(Bucket=bucket, Key="sse.txt").get("StorageClass"), "STANDARD")
         self.check("S15: aws:kms, GLACIER, object lock, and a wrong expected bucket owner are refused; STANDARD is accepted", sse)
 
+        if self.args.bucket_fixture:
+            def bucket_fixture():
+                prefix, count = self.args.bucket_fixture, self.args.bucket_fixture_count
+                expected = ["%s%04d" % (prefix, i) for i in range(count)]
+                everything = s3.list_buckets()
+                eq("no ContinuationToken without MaxBuckets", everything.get("ContinuationToken"), None)
+                eq("list_buckets without MaxBuckets", sorted(b["Name"] for b in everything["Buckets"] if b["Name"].startswith(prefix)), expected)
+                paged, pages = [], 0
+                for page in s3.get_paginator("list_buckets").paginate(Prefix=prefix, PaginationConfig={"PageSize": 100}):
+                    pages += 1
+                    paged += [b["Name"] for b in page.get("Buckets", [])]
+                eq("the paginator with MaxBuckets 100", paged, expected)
+                eq("pages", pages, (count + 99) // 100)
+            self.check("S26/S04: list_buckets returns all %d fixture buckets in one call, and the paginator (MaxBuckets 100) pages through them" % self.args.bucket_fixture_count, bucket_fixture)
+
+        if self.args.large_object:
+            def large_object():
+                fixture_bucket, _, fixture_key = self.args.large_object.partition("/")
+                got = s3.get_object(Bucket=fixture_bucket, Key=fixture_key)
+                eq("ContentLength", got["ContentLength"], self.args.large_size)
+                digest, total = hashlib.sha256(), 0
+                for chunk in got["Body"].iter_chunks(chunk_size=8 * 1024 * 1024):
+                    digest.update(chunk)
+                    total += len(chunk)
+                eq("bytes read", total, self.args.large_size)
+                eq("SHA-256", digest.hexdigest(), self.args.large_sha256)
+            self.check("S26/S02: get_object of the %.1f GiB fixture streams it in one request with the right SHA-256" % (self.args.large_size / 1073741824.0), large_object)
+
         os.remove(path)
         if os.path.exists(path + ".out"):
             os.remove(path + ".out")
@@ -401,7 +443,17 @@ def main():
     parser.add_argument("--resolve-loopback", action="store_true",
                         help="Resolve the endpoint's host and every name under it to 127.0.0.1 (a test resolver for "
                              "--addressing virtual without DNS)")
+    parser.add_argument("--warden", action="store_true", help="the endpoint is PepperX.Warden, which refuses SigV2 (D7)")
+    parser.add_argument("--large-object", help="BUCKET/KEY of the large-object fixture to download (S26)")
+    parser.add_argument("--large-size", type=int, help="its length in bytes")
+    parser.add_argument("--large-sha256", help="its SHA-256, hex")
+    parser.add_argument("--bucket-fixture", help="prefix of the fixture buckets to list (S26)")
+    parser.add_argument("--bucket-fixture-count", type=int, default=0, help="how many fixture buckets there are")
     args = parser.parse_args()
+    if args.large_object and (not args.large_size or not args.large_sha256 or "/" not in args.large_object):
+        parser.error("--large-object needs BUCKET/KEY, --large-size, and --large-sha256")
+    if args.bucket_fixture and args.bucket_fixture_count < 1:
+        parser.error("--bucket-fixture needs --bucket-fixture-count")
     args.endpoint = args.endpoint.rstrip("/")
     if args.resolve_loopback:
         resolve_loopback(urllib.parse.urlsplit(args.endpoint).hostname)
