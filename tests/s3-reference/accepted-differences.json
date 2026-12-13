@@ -1,10 +1,15 @@
 {
-  "_comment": "Known differences between PepperX and the Amazon S3 answers in aws-observed.json, each owned by a plan item that is not done (S3_IMPROVEMENTS_PLAN.md, S01.4 table). The item that fixes one removes its entry; a probe listed here that starts to match is reported MATCH. Only the listed fields may differ.",
+  "_comment": "Known differences between PepperX and the Amazon S3 answers in aws-observed.json, each owned by a plan item that is not done or kept on purpose (S3_IMPROVEMENTS_PLAN.md, S01.4 table). The item that fixes one removes its entry; a probe listed here that starts to match is reported MATCH. Only the listed fields may differ.",
   "differences": {
-    "CHK-4": {
-      "item": "S10 (L4)",
-      "fields": ["code", "Message"],
-      "reason": "a named trailer the body lacks is 400 InvalidRequest, Amazon S3 says 400 MalformedTrailerError; S3Server (through 8.2.0) has no such ErrorCode and the error is raised inside the write callback"
+    "POST-6": {
+      "item": "S20 (kept)",
+      "fields": ["status", "code", "Message"],
+      "reason": "a signed form without a policy is 500 InternalError on Amazon S3 (a server fault, not a contract); PepperX (S3Server) answers 403 AccessDenied, which clients treat as a refusal rather than a retryable error"
+    },
+    "POST-9": {
+      "item": "S20 (L: S3Server)",
+      "fields": ["large_MaxSizeAllowed", "large_ProposedSize", "small_MinSizeAllowed", "small_ProposedSize"],
+      "reason": "the node's EntityTooLarge/EntityTooSmall carry code and message but not MaxSizeAllowed, MinSizeAllowed, ProposedSize: S3Server 8.2.1's Error has no such elements and the length is enforced inside the Object.Post callback while the file streams; Warden, which has the whole form, sends them"
     }
   }
 }

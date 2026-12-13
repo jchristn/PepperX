@@ -2,6 +2,7 @@ namespace PepperX.Core.S3
 {
     using System;
     using System.Collections.Generic;
+    using System.Globalization;
 
     /// <summary>
     /// Recognizes AWS Signature Version 2 query-string authentication (presigned URLs carrying <c>AWSAccessKeyId</c>,
@@ -15,9 +16,10 @@ namespace PepperX.Core.S3
         #region Public-Members
 
         /// <summary>
-        /// Amazon S3's message for a request authenticated more than one way (<c>400 InvalidRequest</c>).
+        /// Amazon S3's message for a request authenticated more than one way (<c>400 InvalidArgument</c>); the same text
+        /// as <see cref="SigV4Presign.MixedAuthenticationMessage"/>.
         /// </summary>
-        public const string MixedAuthenticationMessage = "Only one auth mechanism allowed; only the X-Amz-Algorithm query parameter, Signature query string parameter or the Authorization header should be specified.";
+        public const string MixedAuthenticationMessage = SigV4Presign.MixedAuthenticationMessage;
 
         #endregion
 
@@ -35,6 +37,26 @@ namespace PepperX.Core.S3
             if (SigV4Presign.IsPresigned(rawQuery)) return false;
             Dictionary<string, string> query = SigV4.QueryValues(rawQuery);
             return query.ContainsKey("AWSAccessKeyId") && query.ContainsKey("Signature");
+        }
+
+        /// <summary>
+        /// Whether a Signature Version 2 presigned URL has expired: its <c>Expires</c> (Unix seconds) is before
+        /// <paramref name="nowUtc"/>. Amazon S3 answers that <c>403 AccessDenied</c> "Request has expired" (probe PRE-6).
+        /// False when the query is not SigV2-presigned or <c>Expires</c> is missing or not a number (the signature check
+        /// answers those).
+        /// </summary>
+        /// <param name="rawQuery">Query string as received, with or without the leading <c>?</c>; null is empty.</param>
+        /// <param name="nowUtc">The current time, UTC.</param>
+        /// <returns>True when expired.</returns>
+        public static bool IsExpired(string? rawQuery, DateTime nowUtc)
+        {
+            if (rawQuery == null || !IsPresigned(rawQuery)) return false;
+            Dictionary<string, string> query = SigV4.QueryValues(rawQuery.StartsWith("?", StringComparison.Ordinal) ? rawQuery.Substring(1) : rawQuery);
+            string? expires;
+            long epoch;
+            if (!query.TryGetValue("Expires", out expires) || !Int64.TryParse(expires, NumberStyles.None, CultureInfo.InvariantCulture, out epoch)) return false;
+            DateTime now = nowUtc.Kind == DateTimeKind.Utc ? nowUtc : nowUtc.ToUniversalTime();
+            return new DateTimeOffset(now, TimeSpan.Zero).ToUnixTimeSeconds() > epoch;
         }
 
         #endregion

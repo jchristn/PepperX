@@ -34,6 +34,7 @@ namespace PepperX.Server.Api.S3
         #region Private-Members
 
         private const string ChecksumAlgorithmField = "x-amz-checksum-algorithm";
+        private const string DefaultPostContentType = "binary/octet-stream";
 
         #endregion
 
@@ -47,6 +48,18 @@ namespace PepperX.Server.Api.S3
         {
             NameValueCollection fields = ctx.Request.PostFields;
             bool viaProxy = PolicyVerifiedByProxy(ctx);
+
+            // ${filename} counts in every field (Amazon S3), and the policy is evaluated after it is replaced (probe
+            // POST-1).
+            string? fileName = ctx.Request.PostFileName;
+            foreach (string? name in fields.AllKeys)
+            {
+                if (name == null) continue;
+                string? value = fields[name];
+                string? substituted = S3PostForm.Substitute(value, fileName);
+                if (!ReferenceEquals(value, substituted)) fields.Set(name, substituted);
+            }
+
             try
             {
                 if (!viaProxy)
@@ -58,16 +71,6 @@ namespace PepperX.Server.Api.S3
             catch (S3PostException ex)
             {
                 throw S3ErrorMapper.Map(ex, ctx.Request.Key);
-            }
-
-            // ${filename} counts in every field (Amazon S3); the policy was evaluated against the values as sent.
-            string? fileName = ctx.Request.PostFileName;
-            foreach (string? name in fields.AllKeys)
-            {
-                if (name == null) continue;
-                string? value = fields[name];
-                string? substituted = S3PostForm.Substitute(value, fileName);
-                if (!ReferenceEquals(value, substituted)) fields.Set(name, substituted);
             }
 
             ctx.Request.Key = fields["key"] ?? ctx.Request.Key;
@@ -92,6 +95,23 @@ namespace PepperX.Server.Api.S3
                 structured.ArgumentName = "Content-Type";
                 throw new S3Exception(structured);
             }
+        }
+
+        /// <summary>
+        /// Before S3Server verifies a signed form (pre-request handler, <c>S3.AllowAnonymous</c> false): a Signature Version
+        /// 4 <c>x-amz-credential</c> that is malformed or names another service is <c>400 InvalidArgument</c> with Amazon
+        /// S3's message (probes POST-2, POST-4); S3Server 8.2.1 answers the first <c>403 AccessDenied</c> and accepts the
+        /// second.
+        /// </summary>
+        private static void CheckPostCredential(S3Context ctx)
+        {
+            if (ctx.Request.RequestType != S3RequestType.ObjectPost) return;
+            NameValueCollection? fields = ctx.Request.PostFields;
+            if (fields == null) return;
+            string? credential = fields["x-amz-credential"];
+            if (String.IsNullOrEmpty(credential) && String.IsNullOrEmpty(fields["x-amz-algorithm"]) && String.IsNullOrEmpty(fields["x-amz-signature"])) return;
+            S3PostException? refused = S3PostForm.CredentialRefusal(credential, "s3");
+            if (refused != null) throw S3ErrorMapper.Map(refused);
         }
 
         /// <summary>
@@ -136,7 +156,10 @@ namespace PepperX.Server.Api.S3
                 }
 
                 S3PayloadChecksum? checksum = FormChecksum(fields, payload);
-                PepperX.Core.Responses.ObjectWriteResponse written = await _Writes.WriteAsync(ctx.Request.Bucket, ctx.Request.Key, payload, fields["Content-Type"], null, tags, null, false, ctx.Http.Token, null, expiry, attributes, expectedMd5, checksum, null).ConfigureAwait(false);
+                // A form without a Content-Type field stores binary/octet-stream, whatever the file part says (Amazon
+                // S3, probe POST-5).
+                string contentType = String.IsNullOrEmpty(fields["Content-Type"]) ? DefaultPostContentType : fields["Content-Type"]!;
+                PepperX.Core.Responses.ObjectWriteResponse written = await _Writes.WriteAsync(ctx.Request.Bucket, ctx.Request.Key, payload, contentType, null, tags, null, false, ctx.Http.Token, null, expiry, attributes, expectedMd5, checksum, null).ConfigureAwait(false);
                 S3VersioningHandler.AddVersionHeader(ctx, written.VersionId, false);
                 if (checksum != null && checksum.Value != null)
                 {

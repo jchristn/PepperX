@@ -262,7 +262,7 @@ namespace Test.Shared.Suites
 
                     using (HttpResponseMessage missing = await PutTrailerAsync(http, url + "/never", body, header, "\r\n", name, ct).ConfigureAwait(false))
                     {
-                        await ExpectErrorAsync(missing, 400, "InvalidRequest", null, name + ": the named trailer is missing", ct).ConfigureAwait(false);
+                        await ExpectErrorAsync(missing, 400, "MalformedTrailerError", "The request contained trailing data that was not well-formed or did not conform to our published schema.", name + ": the named trailer is missing (S01.4 CHK-4)", ct).ConfigureAwait(false);
                     }
 
                     using (HttpResponseMessage malformed = await PutTrailerAsync(http, url + "/never", body, header, header + ":AAAA\r\n\r\n", name, ct).ConfigureAwait(false))

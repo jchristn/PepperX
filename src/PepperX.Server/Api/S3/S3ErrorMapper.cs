@@ -13,6 +13,11 @@ namespace PepperX.Server.Api.S3
     public static class S3ErrorMapper
     {
         /// <summary>
+        /// Amazon S3's message for <c>InvalidPart</c> (two spaces after the first sentence, as Amazon S3 sends it).
+        /// </summary>
+        public const string InvalidPartMessage = "One or more of the specified parts could not be found.  The part may not have been uploaded, or the specified entity tag may not match the part's entity tag.";
+
+        /// <summary>
         /// Convert an exception into an <see cref="S3Exception"/> with the appropriate S3 error code.
         /// </summary>
         /// <param name="ex">Source exception.</param>
@@ -42,6 +47,14 @@ namespace PepperX.Server.Api.S3
                 return new S3Exception(checksum);
             }
 
+            // S11: Amazon S3's InvalidPart message (S01.4 probe MPC-5; S3Server's default words it differently).
+            if (ex is InvalidPartException)
+            {
+                Error part = new Error(ErrorCode.InvalidPart, S3KeyRules.XmlSafe(key));
+                part.Message = InvalidPartMessage;
+                return new S3Exception(part);
+            }
+
             // S13: a conditional write or delete whose If-Match or If-None-Match does not hold names the header.
             if (ex is PreconditionFailedException precondition)
             {
@@ -69,7 +82,6 @@ namespace PepperX.Server.Api.S3
             else if (ex is InsufficientStorageException) code = ErrorCode.SlowDown;
             else if (ex is InvalidValueEnvelopeException) code = ErrorCode.InvalidArgument;
             else if (ex is NoSuchUploadException) code = ErrorCode.NoSuchUpload;
-            else if (ex is InvalidPartException) code = ErrorCode.InvalidPart;
             else if (ex is InvalidPartOrderException) code = ErrorCode.InvalidPartOrder;
             else if (ex is EntityTooSmallException) code = ErrorCode.EntityTooSmall;
             else if (ex is AwsChunkedSignatureException) code = ErrorCode.SignatureDoesNotMatch;

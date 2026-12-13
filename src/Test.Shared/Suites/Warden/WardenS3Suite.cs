@@ -81,9 +81,12 @@ namespace Test.Shared.Suites.Warden
         /// <param name="when">Signing time, UTC.</param>
         /// <param name="expiresSeconds">Lifetime.</param>
         /// <param name="region">Region.</param>
-        public static void Presign(SigV4Request request, string accessKey, string secret, DateTime when, int expiresSeconds, string region = "us-west-1")
+        /// <param name="service">Service the credential scope names.</param>
+        /// <param name="scopeDate">Credential scope date, or null for the signing date.</param>
+        public static void Presign(SigV4Request request, string accessKey, string secret, DateTime when, int expiresSeconds, string region = "us-west-1", string service = "s3", string? scopeDate = null)
         {
-            SigV4Signature sig = Scope(accessKey, when, region, "s3");
+            SigV4Signature sig = Scope(accessKey, when, region, service);
+            if (scopeDate != null) sig.ScopeDate = scopeDate;
             sig.IsPresigned = true;
             sig.SignedHeaders = new List<string> { "host" };
             sig.ExpiresSeconds = expiresSeconds;
@@ -194,7 +197,12 @@ namespace Test.Shared.Suites.Warden
 
             SigV4Request both = Request("GET", "/bucket/key", "X-Amz-Algorithm=AWS4-HMAC-SHA256", "Host", "h");
             both.Headers = Merge(good.Headers, "Host", "h");
-            ExpectParseError(both, 400, S3ErrorCodes.InvalidRequest, "header and query authentication together");
+            ExpectParseError(both, 400, S3ErrorCodes.InvalidArgument, "header and query authentication together (S01.4 PRE-4)");
+            Check.Equal(SigV4Presign.MixedAuthenticationMessage, SigV4.Parse(both).Message, "Amazon S3's message for two authentication mechanisms");
+
+            SigV4Request bothV2 = Request("GET", "/bucket/key", "AWSAccessKeyId=AKID&Expires=1893456000&Signature=abc", "Host", "h");
+            bothV2.Headers = Merge(good.Headers, "Host", "h");
+            ExpectParseError(bothV2, 400, S3ErrorCodes.InvalidArgument, "a SigV2 presigned query with a SigV4 header (S01.4 PRE-5)");
 
             SigV4Request noPayload = Request("GET", "/bucket/key", "", "Host", "127.0.0.1");
             SignHeader(noPayload, "access_key", "secret", DateTime.UtcNow);
@@ -231,6 +239,22 @@ namespace Test.Shared.Suites.Warden
             Presign(presign, "access_key", "secret", DateTime.UtcNow, 60);
             presign.RawQuery = presign.RawQuery.Replace("X-Amz-Expires=60", "X-Amz-Expires=-5", StringComparison.Ordinal);
             ExpectParseError(presign, 400, S3ErrorCodes.AuthorizationQueryParametersError, "negative expiry");
+
+            // S01.4 PRE-3: X-Amz-Expires=0 parses; it is an expired URL, not a malformed one.
+            SigV4Request zero = Request("GET", "/b/k", "", "Host", "h");
+            Presign(zero, "access_key", "secret", DateTime.UtcNow, 0);
+            SigV4ParseResult zeroParsed = SigV4.Parse(zero);
+            Check.True(zeroParsed.IsValid, "X-Amz-Expires=0 parses: " + zeroParsed.Message);
+            Check.True(SigV4Presign.IsExpired(zeroParsed.Signature!, zeroParsed.Signature!.SignedUtc), "X-Amz-Expires=0 is expired at once");
+
+            // S01.4 PRE-1, PRE-2: Amazon S3's messages for a presigned scope naming another service or date.
+            SigV4Signature scoped = new SigV4Signature { IsPresigned = true, Service = "ec2", Terminator = SigV4.Terminator, ScopeDate = "20261212", SignedUtc = new DateTime(2026, 12, 12, 1, 0, 0, DateTimeKind.Utc) };
+            Check.Equal("Error parsing the X-Amz-Credential parameter; incorrect service \"ec2\". This endpoint belongs to \"s3\".", SigV4Presign.ScopeMessage(scoped, "s3"), "PRE-1 message");
+            scoped.Service = "s3";
+            scoped.ScopeDate = "20261211";
+            Check.Equal("Invalid credential date \"20261211\". This date is not the same as X-Amz-Date: \"20261212\".", SigV4Presign.ScopeMessage(scoped, "s3"), "PRE-2 message");
+            scoped.ScopeDate = "20261212";
+            Check.True(SigV4Presign.ScopeMessage(scoped, "s3") == null, "a matching scope passes");
             return Task.CompletedTask;
         }
 
@@ -488,6 +512,13 @@ namespace Test.Shared.Suites.Warden
                 await Refused(f, options, Presigned(key, secret, t0, 3600), 403, S3ErrorCodes.AccessDenied, AuthenticationResultEnum.Invalid, "presigned URL not yet valid", "10.1.0." + ip++).ConfigureAwait(false);
                 f.Now = t0;
                 await Refused(f, options, Presigned(key, secret, t0, 604801), 400, S3ErrorCodes.AuthorizationQueryParametersError, AuthenticationResultEnum.Invalid, "presigned URL longer than a week", "10.1.0." + ip++).ConfigureAwait(false);
+                await Refused(f, options, Presigned(key, secret, t0, 0), 403, S3ErrorCodes.AccessDenied, AuthenticationResultEnum.Invalid, "presigned URL with X-Amz-Expires=0 (S01.4 PRE-3)", "10.1.0." + ip++).ConfigureAwait(false);
+                SigV4Request otherService = Request("GET", "/bucket/key", "", "Host", "127.0.0.1:8001");
+                Presign(otherService, key, secret, t0, 60, "us-west-1", "ec2");
+                await Refused(f, options, otherService, 400, S3ErrorCodes.AuthorizationQueryParametersError, AuthenticationResultEnum.Invalid, "presigned scope for another service (S01.4 PRE-1)", "10.1.0." + ip++).ConfigureAwait(false);
+                SigV4Request otherDay = Request("GET", "/bucket/key", "", "Host", "127.0.0.1:8001");
+                Presign(otherDay, key, secret, t0, 60, "us-west-1", "s3", t0.AddDays(-1).ToString("yyyyMMdd", CultureInfo.InvariantCulture));
+                await Refused(f, options, otherDay, 400, S3ErrorCodes.AuthorizationQueryParametersError, AuthenticationResultEnum.Invalid, "presigned scope date before X-Amz-Date (S01.4 PRE-2)", "10.1.0." + ip++).ConfigureAwait(false);
                 await Refused(f, options, Presigned(key, secret + "x", t0, 60), 403, S3ErrorCodes.AccessDenied, AuthenticationResultEnum.Invalid, "presigned URL with the wrong secret", "10.1.0." + ip++).ConfigureAwait(false);
                 SigV4Request tampered = Presigned(key, secret, t0, 60);
                 tampered.RawPath = "/bucket/other";

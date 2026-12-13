@@ -2,6 +2,7 @@ namespace Test.Shared.Suites
 {
     using System;
     using System.Collections.Generic;
+    using System.Globalization;
     using System.IO;
     using System.Linq;
     using System.Net.Http;
@@ -49,6 +50,7 @@ namespace Test.Shared.Suites
                 new TestCaseDescriptor(SuiteId, "PostObjectRefusals", "S20: a form's fields get PutObject's rules: a public ACL is AccessControlListNotSupported, a storage class InvalidStorageClass, SSE-C NotImplemented, the structured envelope type InvalidArgument (D9), a wrong checksum or Content-MD5 BadDigest, a missing key or file InvalidArgument, a missing bucket NoSuchBucket, a body that is not a form 412; none stores anything", ct => RefusalsAsync(ct)),
                 new TestCaseDescriptor(SuiteId, "PostObjectPolicy", "S20: an unsigned form's policy is still enforced: eq, starts-with (and Content-Type's per-value rule), the bucket, extra fields (x-ignore-* exempt), expiration, a policy that does not decode, and content-length-range (EntityTooLarge, EntityTooSmall) are refused as Amazon S3 refuses them and store nothing; x-pepperx-post-policy-verified from an untrusted peer changes nothing", ct => PolicyAsync(ct)),
                 new TestCaseDescriptor(SuiteId, "PostObjectAuthenticated", "S20: with S3.AllowAnonymous false a SigV4 form and a SigV2 form (D7) are verified; a wrong secret is SignatureDoesNotMatch, an unknown key or an unsigned form AccessDenied, and a signed form still has its policy enforced; AWSSDK.S3 CreatePresignedPost with a key prefix and a size range uploads, and a file over the range is refused", ct => AuthenticatedAsync(ct)),
+                new TestCaseDescriptor(SuiteId, "PostObjectAwsAnswers", "S01.4 probes POST-1 to POST-11: the policy is evaluated after ${filename} is replaced; a form without Content-Type stores binary/octet-stream; an unknown operator and a two-property object condition are InvalidPolicyDocument with Amazon S3's messages; with S3.AllowAnonymous false a malformed credential or another service is 400 InvalidArgument and an x-amz-date on another day than the scope is accepted", ct => AwsAnswersAsync(ct)),
                 new TestCaseDescriptor(SuiteId, "PostObjectTrustedProxy", "S20: x-pepperx-post-policy-verified from an S3.TrustedProxies peer skips policy evaluation (Warden evaluated it against the bucket name its client used); without the header the policy is evaluated", ct => TrustedProxyAsync(ct))
             };
         }
@@ -353,6 +355,89 @@ namespace Test.Shared.Suites
                 foreach (KeyValuePair<string, string> field in presigned.Fields) tooBig.Add(field.Key, field.Value);
                 await ExpectAsync(http, presigned.Url, tooBig, 400, "EntityTooLarge", "a file over the SDK's size range", ct).ConfigureAwait(false);
             }
+        }
+
+        private static async Task AwsAnswersAsync(CancellationToken ct)
+        {
+            byte[] text = Encoding.UTF8.GetBytes("aws answers");
+            DateTime later = DateTime.UtcNow.AddMinutes(10);
+
+            // An anonymous node still evaluates the policy.
+            await using (RestTestServer open = await RestTestServer.StartAsync(TestTarget.Current, true, false, false, false, null, ct).ConfigureAwait(false))
+            using (HttpClient http = NoRedirects())
+            using (AmazonS3Client s3 = Client(open.S3ServiceUrl!, AccessKey, SecretKey))
+            {
+                string target = open.S3ServiceUrl!.TrimEnd('/') + "/" + DbTest.NewContainerName();
+                string bucket = target.Substring(target.LastIndexOf('/') + 1);
+                await s3.PutBucketAsync(bucket, ct).ConfigureAwait(false);
+
+                // POST-1: conditions see the key after ${filename} is replaced.
+                S3PostFormBuilder substituted = new S3PostFormBuilder { File = text, FileName = "a.txt" };
+                substituted.Add("key", "u/${filename}").Add("policy", S3PostFormBuilder.Policy(later, "[\"eq\",\"$key\",\"u/a.txt\"]"));
+                using (HttpResponseMessage post = await substituted.PostAsync(http, target, null, ct).ConfigureAwait(false))
+                {
+                    Check.Equal(204, (int)post.StatusCode, "POST-1 an eq naming the substituted key holds: " + await post.Content.ReadAsStringAsync(ct).ConfigureAwait(false));
+                }
+
+                S3PostFormBuilder literal = new S3PostFormBuilder { File = text, FileName = "b.txt" };
+                literal.Add("key", "u/${filename}").Add("policy", S3PostFormBuilder.Policy(later, "[\"eq\",\"$key\",\"u/${filename}\"]"));
+                await ExpectAsync(http, target, literal, 403, "AccessDenied", "POST-1 an eq naming the literal ${filename} fails", ct, "Invalid according to Policy: Policy Condition failed").ConfigureAwait(false);
+
+                // POST-5: no Content-Type field stores binary/octet-stream (the file part says application/octet-stream).
+                using (HttpResponseMessage head = await http.SendAsync(new HttpRequestMessage(HttpMethod.Head, target + "/u/a.txt"), ct).ConfigureAwait(false))
+                {
+                    Check.Equal("binary/octet-stream", head.Content.Headers.ContentType?.ToString(), "POST-5 the stored Content-Type of a form without one");
+                }
+
+                // POST-10, POST-11.
+                await ExpectAsync(http, target, Unsigned(text, S3PostFormBuilder.Policy(later, "[\"sounds-like\",\"$key\",\"x\"]"), "u/x.txt", null), 400, "InvalidPolicyDocument", "POST-10 an unknown operator", ct, "Invalid Policy: Invalid Condition: unknown operation 'sounds-like'.").ConfigureAwait(false);
+                await ExpectAsync(http, target, Unsigned(text, S3PostFormBuilder.Policy(later, "{\"bucket\":\"" + bucket + "\",\"x-amz-meta-probe\":\"expected\"}", "[\"starts-with\",\"$key\",\"u/\"]"), "u/x.txt", null), 400, "InvalidPolicyDocument", "POST-11 an object condition with two properties", ct, "Simple-Conditions must have exactly one property specified.").ConfigureAwait(false);
+            }
+
+            await using (RestTestServer server = await RestTestServer.StartAsync(TestTarget.Current, true, false, false, false, s =>
+            {
+                s.S3.AllowAnonymous = false;
+                s.S3.StaticAccessKey = AccessKey;
+                s.S3.StaticSecretKey = SecretKey;
+            }, ct).ConfigureAwait(false))
+            using (HttpClient http = NoRedirects())
+            using (AmazonS3Client s3 = Client(server.S3ServiceUrl!, AccessKey, SecretKey))
+            {
+                string bucket = DbTest.NewContainerName();
+                string target = server.S3ServiceUrl!.TrimEnd('/') + "/" + bucket;
+                await s3.PutBucketAsync(bucket, ct).ConfigureAwait(false);
+                DateTime now = DateTime.UtcNow;
+
+                // POST-2: a malformed credential; POST-4: a scope for another service (signed with that scope).
+                S3PostFormBuilder malformed = new S3PostFormBuilder { File = text };
+                malformed.Add("key", "in/m.txt").Add("x-amz-algorithm", "AWS4-HMAC-SHA256").Add("x-amz-credential", "not-a-credential")
+                    .Add("x-amz-date", now.ToString("yyyyMMdd'T'HHmmss'Z'", CultureInfo.InvariantCulture)).Add("policy", S3PostFormBuilder.Policy(later, "{\"bucket\":\"" + bucket + "\"}")).Add("x-amz-signature", new string('0', 64));
+                await ExpectAsync(http, target, malformed, 400, "InvalidArgument", "POST-2 a malformed credential", ct, "the Credential is mal-formed; expecting \"&lt;YOUR-AKID&gt;/YYYYMMDD/REGION/SERVICE/aws4_request\".").ConfigureAwait(false);
+
+                await ExpectAsync(http, target, Scoped(bucket, "in/e.txt", text, now, now.ToString("yyyyMMdd", CultureInfo.InvariantCulture), "ec2"), 400, "InvalidArgument", "POST-4 a scope for another service", ct, "incorrect service \"ec2\". This endpoint belongs to \"s3\".").ConfigureAwait(false);
+
+                // POST-3: an x-amz-date a day after the scope date is accepted.
+                using (HttpResponseMessage post = await Scoped(bucket, "in/d.txt", text, now, now.AddDays(-1).ToString("yyyyMMdd", CultureInfo.InvariantCulture), "s3").PostAsync(http, target, null, ct).ConfigureAwait(false))
+                {
+                    Check.Equal(204, (int)post.StatusCode, "POST-3 x-amz-date on another day than the scope: " + await post.Content.ReadAsStringAsync(ct).ConfigureAwait(false));
+                }
+            }
+        }
+
+        /// <summary>
+        /// A SigV4 form whose credential scope names <paramref name="scopeDate"/> and <paramref name="service"/>, signed with
+        /// that scope, and whose x-amz-date is <paramref name="signedAt"/>.
+        /// </summary>
+        private static S3PostFormBuilder Scoped(string bucket, string key, byte[] file, DateTime signedAt, string scopeDate, string service)
+        {
+            string amzDate = signedAt.ToString("yyyyMMdd'T'HHmmss'Z'", CultureInfo.InvariantCulture);
+            string credential = AccessKey + "/" + scopeDate + "/" + Region + "/" + service + "/aws4_request";
+            string policy = S3PostFormBuilder.Policy(signedAt.AddMinutes(10), "{\"bucket\":\"" + bucket + "\"}", "[\"starts-with\",\"$key\",\"in/\"]",
+                "{\"x-amz-algorithm\":\"AWS4-HMAC-SHA256\"}", "{\"x-amz-credential\":\"" + credential + "\"}", "{\"x-amz-date\":\"" + amzDate + "\"}");
+            S3PostFormBuilder form = new S3PostFormBuilder { File = file };
+            form.Add("key", key).Add("x-amz-algorithm", "AWS4-HMAC-SHA256").Add("x-amz-credential", credential).Add("x-amz-date", amzDate).Add("policy", policy);
+            form.Add("x-amz-signature", S3PostForm.SignV4(policy, SecretKey, scopeDate, Region, service));
+            return form;
         }
 
         private static async Task TrustedProxyAsync(CancellationToken ct)

@@ -182,6 +182,24 @@ All notable changes to PepperX are documented here. The format follows
   `CompleteMultipartUpload` is an absolute URL (`http://host/bucket/key` path-style, `http://bucket.host/key`
   virtual-hosted, the key percent-encoded) instead of a path; through Warden it names the scheme and host the client
   addressed.
+- S3: more answers now match what real Amazon S3 returned to the same requests (S01.4, probes `PRE-*`, `CHK-7`,
+  `CHK-8`, `MPC-*`, and `POST-*` in `tests/s3-reference/`), on the node and through Warden. Presigned URLs: a
+  credential scope naming another service or a date other than `X-Amz-Date`'s is `400
+  AuthorizationQueryParametersError` with Amazon S3's message (it was `403 SignatureDoesNotMatch` on the node),
+  `X-Amz-Expires=0` is `403 AccessDenied` "Request has expired" (it was `400`), an `Authorization` header with presign
+  parameters of either version is `400 InvalidArgument` "Only one auth mechanism allowed; ..." (it was
+  `400 InvalidRequest`), and an expired Signature Version 2 URL says "Request has expired". Checksums: an
+  `aws-chunked` body without the trailer `x-amz-trailer` names is `400 MalformedTrailerError` (it was
+  `400 InvalidRequest`) and stores nothing; on `CompleteMultipartUpload` a wrong whole-object checksum names the
+  algorithm in lower case, as Amazon S3 does, an upload created without an algorithm refuses any listed part checksum
+  with `400 InvalidPart` (it ignored them), and a `partNumber` read of a `FULL_OBJECT` object returns no part checksum
+  and no type (only `COMPOSITE` parts report theirs). Browser POST uploads: the policy is evaluated after `${filename}`
+  is replaced (it was before), a form without `Content-Type` stores `binary/octet-stream` (it was
+  `application/octet-stream`), a malformed `x-amz-credential` or one naming another service is `400 InvalidArgument`
+  with Amazon S3's message, Warden accepts an `x-amz-date` on another day than the scope date, an object condition
+  with other than one property and an unknown operator are `400 InvalidPolicyDocument` with Amazon S3's messages,
+  and Warden's `EntityTooLarge` and `EntityTooSmall` carry `ProposedSize` and `MaxSizeAllowed` or `MinSizeAllowed`.
+  No configuration changes.
 - S3: a `PutObject` whose `x-amz-checksum-*` header or trailer does not match its body, which used to be stored, is
   now refused with `400 BadDigest`, and a malformed or conflicting checksum request with `400 InvalidRequest`. A
   `PutObject` and a `CopyObject` now store and return a CRC64NVME checksum by default, which adds a CRC pass over
@@ -226,10 +244,8 @@ All notable changes to PepperX are documented here. The format follows
   (`GET /{bucket}/{key}?versioning` is `GetBucketVersioning`, where it was `501 NotImplemented`), on the node and
   through Warden; and a `POST /{bucket}` without a subresource is `501 NotImplemented` for a `multipart/form-data`
   body (a browser form upload, now `PostObject`, above) and `412 PreconditionFailed` for any other body, where both were
-  `400 InvalidRequest`. Presigned URL answers are S3Server's now: a Signature Version 4 URL whose credential scope
-  names another service or date fails its signature (`403 SignatureDoesNotMatch`) instead of getting
-  `400 AuthorizationQueryParametersError`, an `X-Amz-Expires` of 0 is that `400`, and an expired Signature Version 2
-  URL is still `403 AccessDenied`, with S3Server's generic message. No configuration changes.
+  `400 InvalidRequest`. Presigned URLs are verified by S3Server, with PepperX checking first what Amazon S3 checks
+  (see the S01.4 entry below). No configuration changes.
 
 ### Upgrade notes
 

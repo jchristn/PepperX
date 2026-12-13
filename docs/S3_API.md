@@ -135,27 +135,27 @@ default) a presigned URL is accepted like any other request, without being check
 
 - **Signature Version 4** (`X-Amz-Algorithm`, `X-Amz-Credential`, `X-Amz-Date`, `X-Amz-Expires`,
   `X-Amz-SignedHeaders`, `X-Amz-Signature` in the query) is verified by S3Server: the URL is valid from its
-  `X-Amz-Date`, less 15 minutes of clock skew, until `X-Amz-Expires` seconds later, and `X-Amz-Expires` must be 1 to
-  604800 (7 days). The credential must have the five parts `<access key>/<date>/<region>/<service>/aws4_request`;
-  its region is not restricted (it is covered by the signature), as for a signed header. Unlike Warden, the node
-  does not check the scope's service and date separately: a scope for another service or date fails the signature
-  (`403 SignatureDoesNotMatch`) rather than getting `400 AuthorizationQueryParametersError`.
+  `X-Amz-Date`, less 15 minutes of clock skew, until `X-Amz-Expires` seconds later, and `X-Amz-Expires` must be at
+  most 604800 (7 days); `X-Amz-Expires=0` is an expired URL (`403 AccessDenied`, "Request has expired"), as Amazon S3
+  answers it. The credential must have the five parts `<access key>/<date>/<region>/<service>/aws4_request`;
+  its region is not restricted (it is covered by the signature), as for a signed header. A scope naming another
+  service, or a date other than `X-Amz-Date`'s, gets `400 AuthorizationQueryParametersError` with Amazon S3's
+  message ("Error parsing the X-Amz-Credential parameter; incorrect service ..." and "Invalid credential date ...").
 - **Signature Version 2** query signing (`AWSAccessKeyId`, `Expires`, `Signature`; what boto3's
   `generate_presigned_url` makes by default for a custom endpoint) is verified too, by S3Server, since a node
   accepts Signature Version 2 in the `Authorization` header (Warden refuses both forms). `Expires` is a Unix time;
-  a URL past it gets `403 AccessDenied` (with S3Server's generic message, not `Request has expired.`), with no
-  clock skew allowed. The sub-resources and
+  a URL past it gets `403 AccessDenied` "Request has expired", with no clock skew allowed. The sub-resources and
   [`response-*` overrides](#response--overrides) in the query are signed with their decoded values, as Amazon S3
   signs them, so a boto3 link that downloads under a chosen file name works.
 - The payload of a presigned `PUT` is not signed (`UNSIGNED-PAYLOAD`), as with Amazon S3.
 
 | Presigned URL | Code | HTTP |
 |---|---|---|
-| Expired (`Request has expired` for Signature Version 4), or signed more than 15 minutes in the future (`Request is not valid yet`) | `AccessDenied` | 403 |
+| Expired, or `X-Amz-Expires=0` (`Request has expired`, either signature version), or signed more than 15 minutes in the future (`Request is not valid yet`) | `AccessDenied` | 403 |
 | An access key other than `S3.StaticAccessKey` | `AccessDenied` | 403 |
 | Signed with another secret, or changed after signing (another method, key, signature, or an added query parameter) | `SignatureDoesNotMatch` | 403 |
-| Missing or malformed presign parameters, an algorithm other than `AWS4-HMAC-SHA256`, or `X-Amz-Expires` outside 1 to 604800 | `AuthorizationQueryParametersError` | 400 |
-| An `Authorization` header and presign parameters together | `InvalidRequest` | 400 |
+| Missing or malformed presign parameters, an algorithm other than `AWS4-HMAC-SHA256`, a negative `X-Amz-Expires` or one over 604800, or a credential scope naming another service or a date other than `X-Amz-Date`'s | `AuthorizationQueryParametersError` | 400 |
+| An `Authorization` header with presign parameters of either version ("Only one auth mechanism allowed; ...") | `InvalidArgument` | 400 |
 
 A refused presigned request runs nothing: a refused presigned `PUT` stores nothing.
 
@@ -623,8 +623,9 @@ part-based downloaders (the AWS SDK for Java v2 transfer manager, AWSSDK.S3 `Tra
   `Last-Modified` and are evaluated before the part number, so a failing condition is `412` or `304` even for a part
   past the last.
 - **`x-amz-checksum-mode: ENABLED`** reports the object's checksum for part 1 of a single-part object (it is the whole
-  object). For a part of a multipart object it reports that part's own checksum and the object's `x-amz-checksum-type`
-  when the upload named an algorithm ([multipart checksums](#multipart-checksums)), and none otherwise.
+  object). For a part of a multipart object with a `COMPOSITE` checksum it reports that part's own checksum and
+  `x-amz-checksum-type: COMPOSITE` ([multipart checksums](#multipart-checksums)); a part of a `FULL_OBJECT` object, or
+  of an upload that named no algorithm, reports no checksum and no type, as Amazon S3 does.
 - **[`response-*` overrides](#response--overrides)**, user metadata, and content headers apply as on a whole read.
 - **The layout** is recorded when a multipart upload completes. A multipart object completed by PepperX before 0.4.0
   (before the part layout was stored, migration 9) has none and reads as a single-part object: `partNumber=1` is the
@@ -803,7 +804,8 @@ off) gets CRC64NVME. The `CopyObjectResult` carries the checksum (`ChecksumCRC64
 | A value that is not base64 of the algorithm's digest length (4 bytes for the CRC32s, 8 for CRC64NVME, 20 for SHA1, 32 for SHA256) | `400 InvalidRequest` ("Value for x-amz-checksum-crc32 header is invalid."), before the body is read |
 | More than one checksum (two headers, or a header and a trailer) | `400 InvalidRequest` |
 | `x-amz-sdk-checksum-algorithm` naming no algorithm, another algorithm, or one with no value sent | `400 InvalidRequest` |
-| `x-amz-trailer` naming a checksum on a body that is not `aws-chunked`, or a trailer the body does not carry | `400 InvalidRequest` |
+| `x-amz-trailer` naming a checksum on a body that is not `aws-chunked` | `400 InvalidRequest` |
+| An `aws-chunked` body without the trailer `x-amz-trailer` names (absent, or another checksum in its place) | `400 MalformedTrailerError` |
 | `CopyObject` with an `x-amz-checksum-algorithm` that names no algorithm | `400 InvalidRequest` |
 
 A [structured value](#structured-values) keeps no checksum (its bytes over S3 are a rendered envelope): a checksum sent
@@ -843,16 +845,19 @@ A multipart upload carries checksums too, as on Amazon S3; `aws s3 cp`, AWSSDK.S
   - `FULL_OBJECT`: the part CRCs combined into the CRC of the whole object (no second read of the bytes), so it equals
     the checksum of a single `PutObject` of the same bytes, and an SDK validates a whole download against it.
 
-  An `x-amz-checksum-<algorithm>` header on the request is the expected whole-object checksum (`400 BadDigest` when it
-  differs; for `COMPOSITE` with or without `-N`); `x-amz-checksum-type` must be the upload's, and a header of another
+  An `x-amz-checksum-<algorithm>` header on the request is the expected whole-object checksum (`400 BadDigest` "The
+  crc32 you specified did not match the calculated checksum." when it differs, the algorithm in lower case as Amazon
+  S3 words it; for `COMPOSITE` with or without `-N`); `x-amz-checksum-type` must be the upload's, and a header of another
   algorithm is `400 InvalidRequest`. Any refusal leaves the upload open, so it can be completed again. The result
   carries `Checksum<ALGORITHM>` and `ChecksumType`.
 - **Reading.** `HeadObject` and `GetObject` with `x-amz-checksum-mode: ENABLED` return the object's checksum and type
   (an SDK does not validate a `-N` value, as for Amazon S3 composite checksums); with `partNumber` they return the
-  part's own checksum ([reading by part](#reading-by-part)). Over REST the object's metadata carries the checksum
+  part's own checksum and `x-amz-checksum-type: COMPOSITE` for a `COMPOSITE` object, and no checksum and no type for
+  a `FULL_OBJECT` one, as Amazon S3 does ([reading by part](#reading-by-part)). Over REST the object's metadata carries the checksum
   (`ChecksumValue` with its `-N`, `ChecksumType` `Composite` or `FullObject`) and `PartCount`.
 - **An upload without an algorithm** verifies a part checksum that is sent (`BadDigest` on a mismatch) but stores none,
-  and ignores part checksums listed on completion. The object gets the [default CRC64NVME](#flexible-checksums)
+  so a completion that lists any part checksum (whatever its algorithm or value) is `400 InvalidPart`, as on Amazon
+  S3. The object gets the [default CRC64NVME](#flexible-checksums)
   (`FULL_OBJECT`, computed as the parts are assembled), or the whole-object checksum the completion request names,
   verified the same way. A multipart upload completed over REST gets the default CRC64NVME too.
 - **`CopyObject`** of a `COMPOSITE` object writes a single-part object with a `FULL_OBJECT` checksum of the same
@@ -1049,11 +1054,18 @@ post = s3.generate_presigned_post("photos", "uploads/${filename}",
 - **The signature.** With `S3.AllowAnonymous` false the policy's signature is verified: Signature Version 4
   (`x-amz-algorithm`, `x-amz-credential`, `x-amz-date`, `x-amz-signature`) or Version 2 (`AWSAccessKeyId`,
   `signature`) with the node's static keys, and an unsigned form is refused (`403 AccessDenied`). With
-  `S3.AllowAnonymous` true the signature is not checked, as for every other request.
+  `S3.AllowAnonymous` true the signature is not checked, as for every other request. A Signature Version 4
+  `x-amz-credential` that is not `<access key>/<date>/<region>/<service>/aws4_request`, or that names a service other
+  than `s3`, is `400 InvalidArgument` with Amazon S3's message; an `x-amz-date` on another day than the scope date is
+  accepted, as Amazon S3 accepts it.
 - **`${filename}`** in any field is replaced with the name of the file the browser sent, without its directories
-  (`C:\fakepath\photo.png` gives `photo.png`). Conditions are evaluated against the fields as sent, before the
-  substitution, as Amazon S3 does (a `starts-with` on `$key` sees `uploads/${filename}`).
-- **What is stored.** The file, with the form's `Content-Type` (else `application/octet-stream`), the content
+  (`C:\fakepath\photo.png` gives `photo.png`). Conditions are evaluated against the fields after the
+  substitution, as Amazon S3 does (an `eq` on `$key` sees `uploads/photo.png`, not `uploads/${filename}`).
+- **The policy's conditions.** An object condition names exactly one field (`{"acl":"private"}`); one with none or
+  more than one, and an operator other than `eq`, `starts-with`, and `content-length-range`, are
+  `400 InvalidPolicyDocument` with Amazon S3's message.
+- **What is stored.** The file, with the form's `Content-Type` field (else `binary/octet-stream`, as Amazon S3
+  stores it; the file part's own `Content-Type` is not used), the content
   headers (`Cache-Control`, `Content-Disposition`, `Content-Encoding`, `Content-Language`, `Expires`), the
   `x-amz-meta-*` user metadata ([User metadata and content headers](#user-metadata-and-content-headers);
   `x-amz-meta-pepperx-expiry` and the other [expiry](#object-expiry) fields too), tags from a `tagging` field
@@ -1441,7 +1453,8 @@ Errors are returned as S3 XML with the conventional codes, so S3 clients handle 
 | A `Content-MD5` that is not the base64 encoding of 16 bytes (nothing is read or changed) | `InvalidDigest` | 400 |
 | A `Content-MD5` that does not match the body (nothing is stored or changed; see [Content-MD5](#content-md5)) | `BadDigest` | 400 |
 | An `x-amz-checksum-*` header or trailer that does not match the body (nothing is stored; see [Flexible checksums](#flexible-checksums)) | `BadDigest` | 400 |
-| A malformed checksum value, more than one checksum, an `x-amz-sdk-checksum-algorithm` that does not match, a named checksum trailer the body lacks, or a `CopyObject` `x-amz-checksum-algorithm` that names no algorithm | `InvalidRequest` | 400 |
+| A malformed checksum value, more than one checksum, an `x-amz-sdk-checksum-algorithm` that does not match, or a `CopyObject` `x-amz-checksum-algorithm` that names no algorithm | `InvalidRequest` | 400 |
+| An `aws-chunked` body without the checksum trailer `x-amz-trailer` names (`PutObject`, `UploadPart`) | `MalformedTrailerError` | 400 |
 | An `aws-chunked` body that decodes to a length other than `x-amz-decoded-content-length` (nothing is stored) | `IncompleteBody` | 400 |
 | A body sent with `Transfer-Encoding: chunked` that ends before its zero-length chunk (nothing is stored) | `IncompleteBody` | 400 |
 | `x-amz-decoded-content-length` that is not a non-negative integer, a trailer line that is not a `name:value` field, a repeated trailer field, or more than 16 trailer fields | `InvalidArgument` | 400 |
@@ -1453,7 +1466,7 @@ Errors are returned as S3 XML with the conventional codes, so S3 clients handle 
 | `GetObject` or `HeadObject` with both `partNumber` and a `Range` header | `InvalidRequest` | 400 |
 | A `partNumber` that is not a whole number from 1 to 10,000 | `InvalidArgument` | 400 |
 | Unknown/expired multipart upload | `NoSuchUpload` | 404 |
-| Part missing, ETag mismatch, or a listed part checksum that is not the stored one on complete ([multipart checksums](#multipart-checksums)) | `InvalidPart` | 400 |
+| Part missing, ETag mismatch, a listed part checksum that is not the stored one, or any part checksum listed for an upload created without an algorithm, on complete ([multipart checksums](#multipart-checksums)) | `InvalidPart` | 400 |
 | `CreateMultipartUpload` with a checksum type the algorithm does not allow, a type without an algorithm, or a malformed value; `UploadPart` with a checksum of another algorithm than the upload's; `CompleteMultipartUpload` missing a `COMPOSITE` part checksum or naming another type or algorithm | `InvalidRequest` | 400 |
 | `CompleteMultipartUpload` with an `x-amz-checksum-<algorithm>` header that is not the object's checksum | `BadDigest` | 400 |
 | Parts not in ascending order | `InvalidPartOrder` | 400 |
@@ -1550,8 +1563,9 @@ listeners can also terminate TLS ([`WARDEN.md`](WARDEN.md#listener-tls)), which 
 - **Browser-based POST uploads** ([Browser-based POST uploads](#browser-based-post-uploads)) are signed in the
   form, not in a header: Warden reads the form (up to `DataPlane.S3Protocol.DeleteObjectsBodyLimitBytes`, 4 MiB by
   default and at most 64 MiB; a larger form gets `400 EntityTooLarge`), verifies the policy's Signature Version 4
-  with the secret of the credential `x-amz-credential` names (its scope's region, service `s3`, and date, which must
-  match `x-amz-date`; `400 InvalidArgument` otherwise), resolves the bucket in that credential's tenant, authorizes
+  with the secret of the credential `x-amz-credential` names (its scope's region and service `s3`; a malformed
+  credential or another service is `400 InvalidArgument` with Amazon S3's message; an `x-amz-date` on another day than
+  the scope is accepted, as on Amazon S3), resolves the bucket in that credential's tenant, authorizes
   `Object:Update` on it, and evaluates the policy against the bucket name the page used. An unsigned form, a wrong
   signature, or a form without a policy gets `403 AccessDenied`, a Signature Version 2 form `400 InvalidRequest`.
   Warden then forwards the form with `x-pepperx-post-policy-verified: true`, which tells the node not to evaluate

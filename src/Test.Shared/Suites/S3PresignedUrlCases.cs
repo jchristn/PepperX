@@ -88,7 +88,7 @@ namespace Test.Shared.Suites
                         {
                             string text = await response.Content.ReadAsStringAsync(ct);
                             Check.Equal(400, (int)response.StatusCode, "an Authorization header and presign parameters together: " + text);
-                            Check.True(text.Contains("<Code>InvalidRequest</Code>", StringComparison.Ordinal), "InvalidRequest: " + text);
+                            Check.True(text.Contains("<Code>InvalidArgument</Code>", StringComparison.Ordinal), "InvalidArgument (S01.4 PRE-4): " + text);
                         }
                     }
 
@@ -163,6 +163,59 @@ namespace Test.Shared.Suites
                 }
             }));
 
+            cases.Add(new TestCaseDescriptor("S3Protocol", "PresignedUrlsAwsAnswers", "S01.4 probes PRE-1 to PRE-6: a credential scope for another service or date is 400 AuthorizationQueryParametersError with Amazon S3's message, X-Amz-Expires=0 and an expired SigV2 URL are 403 AccessDenied 'Request has expired', and a SigV4 or SigV2 presigned URL with an Authorization header is 400 InvalidArgument", async ct =>
+            {
+                await using (RestTestServer server = await RestTestServer.StartAsync(TestTarget.Current, true, false, false, false, s =>
+                {
+                    s.S3.AllowAnonymous = false;
+                    s.S3.StaticAccessKey = AccessKey;
+                    s.S3.StaticSecretKey = SecretKey;
+                }, ct))
+                using (HttpClient http = new HttpClient())
+                using (AmazonS3Client s3 = Client(server.S3ServiceUrl!, AccessKey, SecretKey))
+                {
+                    string url = server.S3ServiceUrl!.TrimEnd('/');
+                    string bucket = DbTest.NewContainerName();
+                    await s3.PutBucketAsync(new PutBucketRequest { BucketName = bucket }, ct);
+                    await s3.PutObjectAsync(new PutObjectRequest { BucketName = bucket, Key = "k", ContentBody = "aws answers" }, ct);
+                    DateTime now = DateTime.UtcNow;
+                    string today = now.ToString("yyyyMMdd", CultureInfo.InvariantCulture);
+                    string yesterday = now.AddDays(-1).ToString("yyyyMMdd", CultureInfo.InvariantCulture);
+
+                    await ExpectErrorAsync(http, HttpMethod.Get, PresignV4(url, "GET", bucket, "k", SecretKey, now, 300, "ec2"), 400, "AuthorizationQueryParametersError",
+                        "Error parsing the X-Amz-Credential parameter; incorrect service \"ec2\". This endpoint belongs to \"s3\".", "PRE-1 scope for another service", ct);
+                    await ExpectErrorAsync(http, HttpMethod.Get, PresignV4(url, "GET", bucket, "k", SecretKey, now, 300, "s3", yesterday), 400, "AuthorizationQueryParametersError",
+                        "Invalid credential date \"" + yesterday + "\". This date is not the same as X-Amz-Date: \"" + today + "\".", "PRE-2 scope date before X-Amz-Date", ct);
+                    await ExpectErrorAsync(http, HttpMethod.Get, PresignV4(url, "GET", bucket, "k", SecretKey, now, 0), 403, "AccessDenied", "<Message>Request has expired</Message>", "PRE-3 X-Amz-Expires=0", ct);
+
+                    string v4 = PresignV4(url, "GET", bucket, "k", SecretKey, now, 300);
+                    string v2 = PresignV2(url, bucket, "k", AccessKey, SecretKey, DateTimeOffset.UtcNow.AddMinutes(5).ToUnixTimeSeconds());
+                    foreach (KeyValuePair<string, string> presigned in new[] { new KeyValuePair<string, string>("PRE-4 SigV4", v4), new KeyValuePair<string, string>("PRE-5 SigV2", v2) })
+                    {
+                        using (HttpRequestMessage both = new HttpRequestMessage(HttpMethod.Get, presigned.Value))
+                        {
+                            both.Headers.TryAddWithoutValidation("Authorization", "AWS4-HMAC-SHA256 Credential=" + AccessKey + "/" + today + "/us-west-1/s3/aws4_request, SignedHeaders=host, Signature=00");
+                            using (HttpResponseMessage response = await http.SendAsync(both, ct))
+                            {
+                                string text = await response.Content.ReadAsStringAsync(ct);
+                                Check.Equal(400, (int)response.StatusCode, presigned.Key + " with an Authorization header: " + text);
+                                Check.True(text.Contains("<Code>InvalidArgument</Code>", StringComparison.Ordinal), presigned.Key + ": InvalidArgument: " + text);
+                                Check.True(text.Contains("<Message>" + SigV4Presign.MixedAuthenticationMessage + "</Message>", StringComparison.Ordinal), presigned.Key + ": Amazon S3's message: " + text);
+                            }
+                        }
+                    }
+
+                    long past = DateTimeOffset.UtcNow.AddMinutes(-1).ToUnixTimeSeconds();
+                    await ExpectErrorAsync(http, HttpMethod.Get, PresignV2(url, bucket, "k", AccessKey, SecretKey, past), 403, "AccessDenied", "<Message>Request has expired</Message>", "PRE-6 SigV2 expired", ct);
+
+                    // Valid URLs still work.
+                    Check.Equal("aws answers", await ExpectBodyAsync(http, HttpMethod.Get, v4, null, 200, "SigV4 presigned GET", ct), "SigV4 still works");
+                    Check.Equal("aws answers", await ExpectBodyAsync(http, HttpMethod.Get, v2, null, 200, "SigV2 presigned GET", ct), "SigV2 still works");
+                    await s3.DeleteObjectAsync(new DeleteObjectRequest { BucketName = bucket, Key = "k" }, ct);
+                    await s3.DeleteBucketAsync(new DeleteBucketRequest { BucketName = bucket }, ct);
+                }
+            }));
+
             cases.Add(new TestCaseDescriptor("S3Protocol", "PresignedUrlsAnonymousNode", "With S3.AllowAnonymous true (the default) a presigned URL is accepted without verification, as before", async ct =>
             {
                 RestTestServer server = await SharedServer.GetAsync(ct);
@@ -204,7 +257,7 @@ namespace Test.Shared.Suites
         /// <summary>
         /// A SigV4 presigned URL for a path-style object, signed with the shared signer at a chosen time.
         /// </summary>
-        private static string PresignV4(string baseUrl, string method, string bucket, string key, string secretKey, DateTime signedUtc, int expiresSeconds)
+        private static string PresignV4(string baseUrl, string method, string bucket, string key, string secretKey, DateTime signedUtc, int expiresSeconds, string service = "s3", string? scopeDate = null)
         {
             Uri endpoint = new Uri(baseUrl);
             SigV4Signature sig = new SigV4Signature();
@@ -212,9 +265,9 @@ namespace Test.Shared.Suites
             sig.AccessKey = AccessKey;
             sig.SignedUtc = new DateTime(signedUtc.Year, signedUtc.Month, signedUtc.Day, signedUtc.Hour, signedUtc.Minute, signedUtc.Second, DateTimeKind.Utc);
             sig.AmzDate = sig.SignedUtc.ToString(SigV4.DateFormat, CultureInfo.InvariantCulture);
-            sig.ScopeDate = sig.SignedUtc.ToString("yyyyMMdd", CultureInfo.InvariantCulture);
+            sig.ScopeDate = scopeDate ?? sig.SignedUtc.ToString("yyyyMMdd", CultureInfo.InvariantCulture);
             sig.Region = Region;
-            sig.Service = "s3";
+            sig.Service = service;
             sig.Terminator = SigV4.Terminator;
             sig.SignedHeaders = new List<string> { "host" };
             sig.ExpiresSeconds = expiresSeconds;

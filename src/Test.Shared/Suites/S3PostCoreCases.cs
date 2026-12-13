@@ -30,7 +30,7 @@ namespace Test.Shared.Suites
         {
             return new List<TestCaseDescriptor>
             {
-                new TestCaseDescriptor(SuiteId, "PostPolicyParse", "S20: S3PostPolicy decodes expiration and conditions (object and array forms, every property of an object), combines content-length-ranges, and refuses bad base64, bad JSON, a missing expiration, an unknown operator, and a field without $ as InvalidPolicyDocument", _ => ParseAsync()),
+                new TestCaseDescriptor(SuiteId, "PostPolicyParse", "S20: S3PostPolicy decodes expiration and conditions (object and array forms), combines content-length-ranges, and refuses bad base64, bad JSON, a missing expiration, an unknown operator (Amazon S3's message), an object condition with two properties (S01.4 POST-11), and a field without $ as InvalidPolicyDocument", _ => ParseAsync()),
                 new TestCaseDescriptor(SuiteId, "PostPolicyEvaluate", "S20: S3PostPolicy.Evaluate: eq and starts-with by field name without regard to case, $bucket against the bucket posted to, an empty starts-with matching anything, Content-Type's per-value rule, extra fields (policy, x-amz-signature, file, x-ignore-* exempt), expiration; CheckLength's EntityTooLarge and EntityTooSmall", _ => EvaluateAsync()),
                 new TestCaseDescriptor(SuiteId, "PostFormParse", "S20: S3PostForm.Parse reads the fields before the file (case-insensitive names), finds the file's bytes, ignores fields after it, substitutes ${filename} with the base name, and refuses a body that is not a form, one without a file or a key, and fields over 20 KB; SignV4 matches the AWS signing chain", _ => FormAsync())
             };
@@ -42,10 +42,10 @@ namespace Test.Shared.Suites
 
         private static Task ParseAsync()
         {
-            S3PostPolicy policy = S3PostPolicy.Parse(S3PostFormBuilder.Policy(new DateTime(2030, 1, 2, 3, 4, 5, DateTimeKind.Utc), "{\"bucket\":\"b\",\"acl\":\"private\"}", "[\"starts-with\",\"$key\",\"u/\"]", "[\"content-length-range\",10,100]", "[\"content-length-range\",\"20\",50]"));
+            S3PostPolicy policy = S3PostPolicy.Parse(S3PostFormBuilder.Policy(new DateTime(2030, 1, 2, 3, 4, 5, DateTimeKind.Utc), "{\"bucket\":\"b\"}", "{\"acl\":\"private\"}", "[\"starts-with\",\"$key\",\"u/\"]", "[\"content-length-range\",10,100]", "[\"content-length-range\",\"20\",50]"));
             Check.Equal(new DateTime(2030, 1, 2, 3, 4, 5, DateTimeKind.Utc), policy.ExpirationUtc, "expiration");
-            Check.Equal(5, policy.Conditions.Count, "every condition, both properties of the object one");
-            Check.Equal("acl", policy.Conditions[1].Field, "the object's second property is a condition too");
+            Check.Equal(5, policy.Conditions.Count, "every condition");
+            Check.Equal("acl", policy.Conditions[1].Field, "the second object condition");
             Check.Equal("[\"starts-with\", \"$key\", \"u/\"]", policy.Conditions[2].ToString(), "the condition as Amazon S3 quotes it");
             Check.Equal(20L, policy.MinimumLength, "the largest minimum");
             Check.Equal(50L, policy.MaximumLength, "the smallest maximum");
@@ -54,6 +54,9 @@ namespace Test.Shared.Suites
             Refused(Convert.ToBase64String(Encoding.UTF8.GetBytes("{not json")), "InvalidPolicyDocument", "bad JSON");
             Refused(Convert.ToBase64String(Encoding.UTF8.GetBytes("{\"conditions\":[]}")), "InvalidPolicyDocument", "no expiration");
             Refused(S3PostFormBuilder.Policy(DateTime.UtcNow, "[\"ends-with\",\"$key\",\"x\"]"), "InvalidPolicyDocument", "an unknown operator");
+            RefusedWith(S3PostFormBuilder.Policy(DateTime.UtcNow, "[\"sounds-like\",\"$key\",\"x\"]"), "Invalid Policy: Invalid Condition: unknown operation 'sounds-like'.", "S01.4 POST-10: Amazon S3's message for an unknown operator");
+            RefusedWith(S3PostFormBuilder.Policy(DateTime.UtcNow, "{\"bucket\":\"b\",\"x-amz-meta-probe\":\"expected\"}"), "Invalid Policy: Invalid Simple-Condition: Simple-Conditions must have exactly one property specified.", "S01.4 POST-11: an object condition with two properties");
+            RefusedWith(S3PostFormBuilder.Policy(DateTime.UtcNow, "{}"), "Invalid Policy: Invalid Simple-Condition: Simple-Conditions must have exactly one property specified.", "an object condition with no property");
             Refused(S3PostFormBuilder.Policy(DateTime.UtcNow, "[\"eq\",\"key\",\"x\"]"), "InvalidPolicyDocument", "a field without $");
             Refused(S3PostFormBuilder.Policy(DateTime.UtcNow, "[\"content-length-range\",-1,5]"), "InvalidPolicyDocument", "a negative range");
             return Task.CompletedTask;
@@ -77,6 +80,38 @@ namespace Test.Shared.Suites
             Denied(() => policy.CheckLength(5, false), "EntityTooLarge", "maximum", "over the range while streaming");
             Denied(() => policy.CheckLength(1, true), "EntityTooSmall", "minimum", "under the range at the end");
 
+            // S01.4 POST-9: Amazon S3 adds ProposedSize and MaxSizeAllowed or MinSizeAllowed.
+            try
+            {
+                policy.CheckLength(30, true);
+                throw new Exception("Assertion failed: 30 bytes over a 2..4 range was not refused");
+            }
+            catch (S3PostException large)
+            {
+                Check.Equal("Your proposed upload exceeds the maximum allowed size", large.Message, "EntityTooLarge message");
+                Check.Equal("ProposedSize=30;MaxSizeAllowed=4", String.Join(";", large.Elements.ConvertAll(e => e.Key + "=" + e.Value)), "EntityTooLarge elements");
+            }
+
+            try
+            {
+                policy.CheckLength(1, true);
+                throw new Exception("Assertion failed: 1 byte under a 2..4 range was not refused");
+            }
+            catch (S3PostException small)
+            {
+                Check.Equal("Your proposed upload is smaller than the minimum allowed size", small.Message, "EntityTooSmall message");
+                Check.Equal("ProposedSize=1;MinSizeAllowed=2", String.Join(";", small.Elements.ConvertAll(e => e.Key + "=" + e.Value)), "EntityTooSmall elements");
+            }
+
+            // S01.4 POST-1: the policy is evaluated against the fields after ${filename} is replaced.
+            S3PostPolicy named = S3PostPolicy.Parse(S3PostFormBuilder.Policy(now.AddMinutes(5), "[\"eq\",\"$key\",\"u/a.txt\"]"));
+            NameValueCollection sent = Fields("key", "u/${filename}");
+            named.Evaluate(S3PostForm.Substituted(sent, "a.txt"), "b", now);
+            Check.Equal("u/${filename}", sent["key"], "Substituted leaves the sent fields as they were");
+            Denied(() => named.Evaluate(sent, "b", now), "AccessDenied", "u/a.txt", "the unsubstituted key fails an eq naming the file");
+            S3PostPolicy literal = S3PostPolicy.Parse(S3PostFormBuilder.Policy(now.AddMinutes(5), "[\"eq\",\"$key\",\"u/${filename}\"]"));
+            Denied(() => literal.Evaluate(S3PostForm.Substituted(sent, "a.txt"), "b", now), "AccessDenied", "Policy Condition failed", "an eq naming the literal ${filename} fails");
+
             S3PostPolicy eq = S3PostPolicy.Parse(S3PostFormBuilder.Policy(now.AddMinutes(5), "{\"key\":\"k\"}", "[\"eq\",\"$success_action_status\",\"201\"]"));
             eq.Evaluate(Fields("KEY", "k", "success_action_status", "201"), "b", now);
             Denied(() => eq.Evaluate(Fields("key", "K", "success_action_status", "201"), "b", now), "AccessDenied", "[\"eq\", \"$key\", \"k\"]", "eq is case-sensitive on the value");
@@ -99,6 +134,14 @@ namespace Test.Shared.Suites
             Check.Equal("u/pic.png", form.Key(), "${filename} is the base name after the last backslash");
             Check.Equal("a/b.txt", S3PostForm.Substitute("a/${filename}", "/tmp/x/b.txt"), "and after the last slash");
             Check.Equal("plain", S3PostForm.Substitute("plain", "f"), "no variable, no change");
+
+            // S01.4 POST-2, POST-3, POST-4: the credential checks Amazon S3 makes on a form.
+            S3PostException? malformed = S3PostForm.CredentialRefusal("not-a-credential", "s3");
+            Check.True(malformed != null && malformed.Code == "InvalidArgument" && malformed.StatusCode == 400, "a malformed credential is 400 InvalidArgument");
+            Check.Equal("the Credential is mal-formed; expecting \"<YOUR-AKID>/YYYYMMDD/REGION/SERVICE/aws4_request\".", malformed!.Message, "Amazon S3's message for a malformed credential");
+            S3PostException? service = S3PostForm.CredentialRefusal("AKID/20261212/us-west-1/ec2/aws4_request", "s3");
+            Check.Equal("incorrect service \"ec2\". This endpoint belongs to \"s3\".", service?.Message, "Amazon S3's message for another service");
+            Check.True(S3PostForm.CredentialRefusal("AKID/20261212/us-west-1/s3/aws4_request", "s3") == null, "a well-formed s3 credential passes (the date is not compared with x-amz-date)");
 
             FormRefused(Encoding.UTF8.GetBytes("key=x"), "application/x-www-form-urlencoded", "MalformedPOSTRequest", "not a form");
             S3PostFormBuilder noKey = new S3PostFormBuilder();
@@ -128,6 +171,22 @@ namespace Test.Shared.Suites
         private static void Refused(string policy, string code, string label)
         {
             Denied(() => S3PostPolicy.Parse(policy), code, null, label);
+        }
+
+        private static void RefusedWith(string policy, string message, string label)
+        {
+            try
+            {
+                S3PostPolicy.Parse(policy);
+            }
+            catch (S3PostException ex)
+            {
+                Check.Equal("InvalidPolicyDocument", ex.Code, label + ": code");
+                Check.Equal(message, ex.Message, label + ": message");
+                return;
+            }
+
+            throw new Exception("Assertion failed: " + label + ": nothing was refused");
         }
 
         private static void FormRefused(byte[] body, string contentType, string code, string label)

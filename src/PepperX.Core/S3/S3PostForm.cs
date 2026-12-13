@@ -134,6 +134,57 @@ namespace PepperX.Core.S3
         }
 
         /// <summary>
+        /// A copy of a form's fields with <see cref="FilenameVariable"/> replaced in every value (<see cref="Substitute"/>),
+        /// what Amazon S3 evaluates the policy against (probe POST-1: <c>["eq", "$key", "a/${filename}"]</c> fails for
+        /// a <c>key</c> field <c>a/${filename}</c>, and <c>["eq", "$key", "a/x.txt"]</c> holds for it when the file is
+        /// <c>x.txt</c>).
+        /// </summary>
+        /// <param name="fields">Fields as sent.</param>
+        /// <param name="fileName">The file part's filename, or null.</param>
+        /// <returns>A new collection.</returns>
+        /// <exception cref="ArgumentNullException"><paramref name="fields"/> is null.</exception>
+        public static NameValueCollection Substituted(NameValueCollection fields, string? fileName)
+        {
+            ArgumentNullException.ThrowIfNull(fields);
+            NameValueCollection copy = new NameValueCollection(StringComparer.OrdinalIgnoreCase);
+            foreach (string? name in fields.AllKeys)
+            {
+                if (name == null) continue;
+                copy.Add(name, Substitute(fields[name], fileName));
+            }
+
+            return copy;
+        }
+
+        /// <summary>
+        /// Amazon S3's refusal of a Signature Version 4 form's <c>x-amz-credential</c>, or null when its shape and service
+        /// are acceptable: not five <c>/</c>-separated parts with an access key is <c>400 InvalidArgument</c> "the
+        /// Credential is mal-formed; ..." (probe POST-2), and a service other than <paramref name="service"/> is
+        /// <c>400 InvalidArgument</c> "incorrect service ..." (probe POST-4). The region, the terminator, and the date are
+        /// not checked here; Amazon S3 accepts an <c>x-amz-date</c> on another day than the scope (probe POST-3).
+        /// </summary>
+        /// <param name="credential">The <c>x-amz-credential</c> field, or null.</param>
+        /// <param name="service">The service the scope must name, <c>s3</c>.</param>
+        /// <returns>The refusal, or null.</returns>
+        /// <exception cref="ArgumentNullException"><paramref name="service"/> is null.</exception>
+        public static S3PostException? CredentialRefusal(string? credential, string service)
+        {
+            ArgumentNullException.ThrowIfNull(service);
+            string[] scope = (credential ?? String.Empty).Split('/');
+            if (scope.Length != 5 || String.IsNullOrEmpty(scope[0]))
+            {
+                return new S3PostException(400, S3ErrorCodes.InvalidArgument, "the Credential is mal-formed; expecting \"<YOUR-AKID>/YYYYMMDD/REGION/SERVICE/aws4_request\".");
+            }
+
+            if (!String.Equals(scope[3], service, StringComparison.Ordinal))
+            {
+                return new S3PostException(400, S3ErrorCodes.InvalidArgument, "incorrect service \"" + scope[3] + "\". This endpoint belongs to \"" + service + "\".");
+            }
+
+            return null;
+        }
+
+        /// <summary>
         /// Replace <see cref="FilenameVariable"/> in a field's value with the file's name as Amazon S3 does: only the text
         /// after the last <c>/</c> or <c>\</c> of the name the browser sent.
         /// </summary>

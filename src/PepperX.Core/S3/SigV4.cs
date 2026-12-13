@@ -68,9 +68,10 @@ namespace PepperX.Core.S3
             bool presigned = query.ContainsKey("X-Amz-Algorithm") || query.ContainsKey("X-Amz-Signature") || query.ContainsKey("X-Amz-Credential");
             if (authorization == null && !presigned) return result;
             result.Presented = true;
-            if (authorization != null && presigned)
+            if (authorization != null && (presigned || SigV2Presign.IsPresigned(request.RawQuery)))
             {
-                return Fail(result, 400, S3ErrorCodes.InvalidRequest, "Only one auth mechanism allowed; only the X-Amz-Algorithm query parameter or the Authorization header should be specified.");
+                // Amazon S3 (probes PRE-4, PRE-5): a presigned URL of either version with an Authorization header.
+                return Fail(result, 400, S3ErrorCodes.InvalidArgument, SigV4Presign.MixedAuthenticationMessage);
             }
 
             return authorization != null ? ParseHeader(request, authorization.Trim(), result) : ParseQuery(request, query, result);
@@ -454,9 +455,10 @@ namespace PepperX.Core.S3
             parsed.AmzDate = signedUtc.ToString(DateFormat, CultureInfo.InvariantCulture);
 
             int seconds;
-            if (!Int32.TryParse(expires, NumberStyles.None, CultureInfo.InvariantCulture, out seconds) || seconds < 1)
+            // X-Amz-Expires=0 parses: Amazon S3 answers it as an expired URL (403, SigV4Presign.IsExpired; probe PRE-3).
+            if (!Int32.TryParse(expires, NumberStyles.None, CultureInfo.InvariantCulture, out seconds) || seconds < 0)
             {
-                return Fail(result, 400, code, "X-Amz-Expires must be a positive number of seconds.");
+                return Fail(result, 400, code, "X-Amz-Expires must be a non-negative number of seconds.");
             }
 
             parsed.ExpiresSeconds = seconds;
