@@ -50,9 +50,8 @@ with PepperXClient("http://127.0.0.1:8000") as client:
     print(read.etag, read.last_modified_utc)        # the validators S3 reports too
 ```
 
-A REST read also returns the object's `etag` (quoted, the value S3 reports) and `last_modified_utc`; the node honors
-`If-Match`, `If-None-Match`, `If-Modified-Since`, and `If-Unmodified-Since` on its object routes (`docs/REST_API.md`,
-Conditional reads), and a failed `If-Match` is a `PepperXError` with `ApiError.PRECONDITION_FAILED` (412).
+A REST read also returns the object's `etag` (quoted, the value S3 reports) and `last_modified_utc`, which the
+[conditional writes and reads](#conditional-writes-and-reads) compare against.
 
 ### Searching by labels and tags
 
@@ -90,7 +89,8 @@ client.write_object_stream("backups", "archive.tar", chunks("archive.tar"))
 
 An iterator sends `Transfer-Encoding: chunked`, which the server materializes before storing (still
 subject to the configured object-size limit). Sending `bytes` instead declares a length and streams
-straight through to storage.
+straight through to storage. The one case that buffers: user metadata or a content header that is not US-ASCII
+(see [below](#user-metadata-and-content-headers)).
 
 ### Handling errors
 
@@ -150,6 +150,101 @@ client.set_container_default_ttl("sessions", 3600)   # None or 0 clears it
 client.write_object("sessions", "pinned", b"...", no_expiry=True)  # opt out of the default
 ```
 
+### User metadata and content headers
+
+A string carries the per-object attributes S3 calls `x-amz-meta-*` and the content headers. They belong to the
+object, not to a protocol: what boto3 writes through S3 reads back here, and the other way round.
+
+```python
+client.write_object(
+    "reports", "2026/q4.pdf", data,
+    content_type="application/pdf",
+    user_metadata={"owner": "ada", "mtime": "1765530000"},     # names are stored lowercase
+    content_disposition='attachment; filename="q4.pdf"',
+    content_language="en-US",
+    cache_control="max-age=3600",
+    expires_header="Thu, 31 Dec 2026 23:59:59 GMT",           # the Expires header text, not the object's expiry
+)
+
+read = client.read_object("reports", "2026/q4.pdf")
+print(read.user_metadata, read.content_disposition, read.cache_control, read.expires_header)
+
+meta = client.read_object_metadata("reports", "2026/q4.pdf")
+print(meta.user_metadata, meta.content_language)
+print(meta.checksum_algorithm, meta.checksum_value, meta.checksum_type)   # ChecksumAlgorithm.CRC64NVME by default
+print(meta.part_count, meta.etag)                                         # S3 multipart objects only
+```
+
+| Field | On `write_object` / `write_object_stream` | On `ObjectReadResult` and `ObjectMetadata` |
+|---|---|---|
+| User metadata | `user_metadata` (name to value) | `user_metadata` |
+| Content headers | `content_disposition`, `content_encoding`, `content_language`, `cache_control` | the same names |
+| `Expires` header | `expires_header` (stored verbatim; it does not expire the object, `expires_utc` does) | `expires_header` |
+| Checksum | computed by the server (full-object CRC64NVME), or the one an S3 upload sent | `ObjectMetadata.checksum_algorithm` (`ChecksumAlgorithm`), `checksum_value` (base64; a composite one ends `-N`), `checksum_type` (`ChecksumType.FULL_OBJECT` or `COMPOSITE`) |
+| Part layout | (S3 multipart uploads) | `ObjectMetadata.part_count` |
+
+- **Headers or JSON.** A write is a raw `PUT` with the attributes as headers (`x-pepperx-user-<name>`,
+  `Content-Disposition`, and so on). A header value must be printable US-ASCII, so when a name or value is not
+  (for example `{"note": "café"}`), the client sends that write as a JSON `POST /object` with the payload in
+  base64 instead, and the value survives. `write_object_stream` reads the stream into memory for that case.
+- **Reading non-ASCII values.** REST `GET` returns user metadata as `x-pepperx-user-<name>` headers, and the server
+  sends a non-ASCII value there as `?`, so `read_object(...).user_metadata` is lossy for it. `read_object_metadata`
+  and the WebSocket client carry every value exactly.
+- **Bytes as stored.** `content_encoding` only labels the bytes. `read_object` and `read_value` return the stored
+  bytes untouched: a body labelled `gzip` comes back compressed, exactly as written (httpx would otherwise decompress
+  it, or fail on a body that is not really gzip, so the client reads the raw response).
+- **A write replaces them.** Every write sets them from that write alone; an overwrite without them leaves none.
+  Metadata and expiry updates keep them. Each version keeps its own (`read_object(..., version_id=...)`), and
+  `restore_version` carries them to the new current version.
+- **Strings only.** A structured value has none; the server refuses them on a value write (`400`).
+
+### Conditional writes and reads
+
+REST writes take `if_none_match="*"` (create only: a lock) and `if_match` (compare and swap; an ETag quoted or not,
+or `"*"` for any current value), with S3 `PutObject`'s results:
+
+```python
+from pepperx import ConditionalWriteConflictError, PepperXError, PreconditionFailedError
+
+try:
+    client.write_object("app", "lock", b"worker-1", if_none_match="*")
+except PreconditionFailedError:
+    print("someone else holds the lock")                    # 412
+
+current = client.read_object("app", "counter")
+try:
+    client.write_object("app", "counter", b"6", if_match=current.etag)
+except PreconditionFailedError:
+    pass                                                     # 412: the value changed since the read
+except ConditionalWriteConflictError:
+    pass                                                     # 409: another write committed first; read again and retry
+```
+
+- `PreconditionFailedError` (412) and `ConditionalWriteConflictError` (409) are `PepperXError` subclasses with
+  `error_type` `PRECONDITION_FAILED` and `CONFLICT`. A 409 on a write without a condition (`no_overwrite=True`)
+  stays a plain `PepperXError` with `CONFLICT`.
+- `if_match` on a key with no current value raises `PepperXError` with `NOT_FOUND` (404); the write did not happen.
+- The client refuses before sending (`ValueError`): `if_none_match` other than `"*"` (the server can never accept an
+  ETag there, it would answer `501`), and a condition together with `no_overwrite` (which the server would ignore).
+
+REST reads take `if_none_match`, `if_modified_since`, `if_match`, and `if_unmodified_since` (keyword arguments of
+`read_object`, next to `version_id`; dates are sent as HTTP dates, a naive `datetime` meaning UTC):
+
+```python
+cached = client.read_object("app", "config.json")
+fresh = client.read_object("app", "config.json", if_none_match=cached.etag)
+if fresh.not_modified:              # 304: no data; etag, last_modified_utc, and version_id are filled
+    data = cached.data
+else:
+    data = fresh.data
+
+client.read_object("app", "config.json", if_match='"0123..."')    # raises PreconditionFailedError when it differs
+```
+
+A `304` is a normal `ObjectReadResult` with `not_modified` True, never `None` and never an exception; every other
+read has it False. A missing key is still `None`, whatever the conditions. `AsyncPepperXClient` takes the same
+arguments. The WebSocket client takes no conditions (the server has none there).
+
 ### Async and WebSockets
 
 ```python
@@ -169,7 +264,10 @@ asyncio.run(main())
 ```
 
 The WebSocket client also offers `update_expiry`, `read_object_result` (payload plus `extent_id`,
-`sha256`, and `expires_utc`), and the expiry options on `write_object` and `create_container`.
+`sha256`, `expires_utc`, `user_metadata`, and the content headers), and the expiry options on `write_object` and
+`create_container`. Its `write_object` takes `user_metadata` and the content headers too; they travel as JSON, so
+any value survives. WebSockets take no write conditions: `if_match` or `if_none_match` raises `ValueError` before
+anything is sent.
 
 ### Change notifications
 
@@ -564,6 +662,8 @@ classifications raise a subclass, so you can catch exactly what you handle:
 | `InvalidVersioningTransitionError` | `INVALID_VERSIONING_TRANSITION` | 400 | Returning a versioned container to `Unversioned` |
 | `NoSuchVersionError` | `NO_SUCH_VERSION` | 404 | The key has no version with that version ID |
 | `MethodNotAllowedError` | `METHOD_NOT_ALLOWED` | 405 | Reading or restoring a delete marker's version ID |
+| `PreconditionFailedError` | `PRECONDITION_FAILED` | 412 | A conditional write or read whose condition did not hold |
+| `ConditionalWriteConflictError` | `CONFLICT` | 409 | A conditional write lost a race to another write; read again and retry |
 | `CommandNotAllowedError` | `COMMAND_NOT_ALLOWED` | 400 | Blocking, pub/sub, connection, server, scripting, or transaction-control commands; scripting is not supported, and the rest run only over RESP |
 
 ```python
@@ -773,17 +873,107 @@ except WardenError as exc:
         print(exc.code, exc.details)
 ```
 
+`WardenError.field_errors` maps each refused field to its message when Warden lists them in `details` (an
+`InvalidSettings` answer), for example `{"DataPlane.S3Protocol.BaseDomains": "... is not a domain name ..."}`.
+
+The S3 data plane's settings (`dataPlane.s3Protocol`) have a typed model. They apply live:
+
+```python
+from pepperx import WardenS3ProtocolSettings
+
+s3 = warden.get_s3_settings()
+print(s3.regions, s3.base_domains, s3.post_object_enabled, s3.max_presigned_expiry_seconds)
+
+# Sends {"dataPlane": {"s3Protocol": {...}}} with only the fields you set.
+result = warden.update_s3_settings(WardenS3ProtocolSettings(base_domains=["s3.example.com"], post_object_enabled=False))
+print(result.applied_live, result.restart_required, result.warnings, result.persisted)
+
+try:
+    warden.update_s3_settings(WardenS3ProtocolSettings(base_domains=["bad domain!"]))
+except WardenError as exc:
+    print(exc.code, exc.field_errors)        # InvalidSettings {'DataPlane.S3Protocol.BaseDomains': '...'}
+
+print(warden.get_overridden_fields())         # settings an environment variable overrides
+```
+
+`WardenS3ProtocolSettings` has `regions`, `service`, `clock_skew_seconds`, `max_presigned_expiry_seconds`,
+`list_buffer_limit_bytes`, `error_buffer_limit_bytes`, `delete_objects_body_limit_bytes`, `base_domains`, and
+`post_object_enabled`. Tenants carry `s3_base_domain` and `rest_base_domain`.
+
+Audit queries filter by `protocol`, `request_type` (exact: the logical operation every protocol shares, so an S3
+bucket creation is `ContainerCreate` and a `PutObject` is `ObjectWrite`), and `status_code`, on both `list` (query
+parameters) and `enumerate` (body):
+
+```python
+from pepperx import WardenAuditQuery, WardenProtocol
+
+page = acme.audit.list(WardenAuditQuery(protocol=WardenProtocol.S3, request_type="ContainerCreate", status_code=200))
+denied = acme.audit.enumerate(WardenAuditQuery(protocol="S3", request_type="ObjectWrite", status_code=403))
+```
+
+Warden audits the data-plane decisions it denies and container lifecycle events, not every permitted request: a
+successful S3 `PutObject` leaves no audit record, while a denied one is audited as
+`ObjectWrite` with status 403.
+
 The client also covers `audit` (`delete_matching`, `prune`), `request_history` (`summary`,
 `delete_matching`), `container_findings`, `get_settings`, `update_settings`, `restart`, and the
 token helpers (`issue_token`, `refresh_token`, `validate_token`, `token_details`, `logout`, and the
 rest). Node status and drain (`/v1.0/proxy/...`) are not wrapped yet; call them over HTTP as
 `docs/WARDEN_REST_API.md` shows.
 
-## Other protocols
+## Using S3
 
-PepperX also speaks S3, Redis RESP, and MCP. Those surfaces are best consumed with their standard
-clients (`boto3`, `redis-py`, and any MCP client) rather than through this SDK. See the protocol
-references in the [repository root](../../README.md).
+PepperX speaks S3 on its own port (8001 by default), and PepperX.Warden fronts it with SigV4 credentials. This SDK
+does not wrap S3: use `boto3`. The S3 surface and the REST client share one namespace (a bucket is a container, and
+user metadata, content headers, and checksums are the same fields). [examples/s3.py](examples/s3.py) is the tested
+walkthrough; the test suite runs it against a node and through Warden, path-style and virtual-hosted.
+
+```python
+import boto3
+from botocore.config import Config
+
+s3 = boto3.client(
+    "s3",
+    endpoint_url="http://127.0.0.1:8001",       # a node's S3 port, or Warden's S3 data plane
+    region_name="us-west-1",
+    aws_access_key_id=access_key,                # a Warden credential's keys; anything on an anonymous node
+    aws_secret_access_key=secret_key,
+    config=Config(signature_version="s3v4", s3={"addressing_style": "path"}),
+)
+```
+
+The configuration the tests run (boto3 1.44):
+
+- **Endpoint and region.** The node's or Warden's S3 port, region `us-west-1` (the default of both; a node accepts
+  any credentials while `S3.AllowAnonymous` is on).
+- **Addressing.** Path-style (`addressing_style: "path"`) works everywhere. Virtual-hosted (`"virtual"`, so
+  requests go to `http://{bucket}.s3.example.com:{port}`) needs the endpoint's host to be a base domain: the node's
+  `S3.BaseDomains`, or Warden's `dataPlane.s3Protocol.baseDomains` (`update_s3_settings` above). The Warden tests
+  use `s3.localhost`, since `*.localhost` resolves to 127.0.0.1.
+- **Through Warden.** The tests give the credential's user a `TenantAdmin` role assignment *and* the credential a
+  `TenantAdmin` credential scope assignment; both are needed, and `is_tenant_admin` alone grants no data access. `CreateBucket` with that credential
+  provisions the container in the tenant. A `hybrid` credential's keys also work as the REST client's direct
+  access-key auth, which reads the same objects.
+- **Checksums.** Current boto3 sends a CRC32 checksum on uploads by default; PepperX verifies and stores the
+  checksum it is sent (CRC32 by default, `ChecksumAlgorithm="SHA256"` when asked), and computes a CRC64NVME for a
+  REST write, which sends none. `GetObject(..., ChecksumMode="ENABLED")` returns it and boto3 validates the body.
+- **Presigned URLs.** `generate_presigned_url` with `signature_version="s3v4"`; without it boto3 presigns with SigV2,
+  which Warden refuses (403).
+- **Conditional writes as a lock.** `put_object(..., IfNoneMatch="*")` creates only, and `IfMatch=etag` swaps only
+  while the ETag matches; a failure is a `ClientError` with status 412 (`PreconditionFailed`).
+- **Conditional reads.** `get_object(..., IfNoneMatch=etag)` on an unchanged object raises a `ClientError` with
+  status 304: treat it as "not modified".
+- **Headers.** `head_object` also lists `pepperx-value-type` among `Metadata` (PepperX's own `x-amz-meta-pepperx-*`
+  header); names starting `pepperx-` are reserved.
+
+Run the example against a node (set `PEPPERX_URL` too to read the object back over REST):
+
+```bash
+PEPPERX_S3_URL=http://127.0.0.1:8001 PEPPERX_URL=http://127.0.0.1:8000 python examples/s3.py
+```
+
+Redis RESP and MCP are best consumed with their standard clients (`redis-py` and any MCP client); this SDK has no
+MCP client. See the protocol references in the [repository root](../../README.md).
 
 ## Development
 
@@ -799,6 +989,7 @@ PEPPERX_VERSIONING=1 pytest tests/test_versioning.py   # versioned containers; n
 python examples/console.py    # narrated end-to-end walkthrough
 python examples/datatypes.py  # data types, commands, transactions, and backups (either mode)
 python examples/versioning.py # versioning: overwrite, list, read an old version, delete, undelete, restore
+PEPPERX_S3_URL=http://127.0.0.1:8001 python examples/s3.py   # boto3 against PepperX's S3 surface
 ruff check . && mypy pepperx
 ```
 
@@ -815,6 +1006,13 @@ server at http://127.0.0.1:8000 requires authentication") instead of failing. Po
 | `PEPPERX_EMAIL`, `PEPPERX_PASSWORD` | Sign in for a Warden session, refreshed as needed. Used when `PEPPERX_TOKEN` is unset. |
 | `PEPPERX_ACCESS_KEY`, `PEPPERX_SECRET_KEY` | Send a Warden credential's keys directly. Used when neither of the above is set. |
 | `PEPPERX_TENANT` | Tenant GUID sent with the credentials above (`x-tenant-guid`), for example `default`. |
+| `PEPPERX_S3_URL` | The S3 endpoint the S3 example test (`tests/test_s3.py`) runs against. Default `http://127.0.0.1:8001`. |
+| `PEPPERX_S3_ACCESS_KEY`, `PEPPERX_S3_SECRET_KEY` | The S3 credential. Default `PEPPERX_ACCESS_KEY` and `PEPPERX_SECRET_KEY` when set, else a placeholder an anonymous node accepts. |
+| `PEPPERX_S3_REGION` | The SigV4 region. Default `us-west-1`. |
+| `PEPPERX_S3_ADDRESSING` | `path` (default) or `virtual` (the endpoint's host must be a configured base domain). |
+
+The S3 test needs boto3 (in the `dev` extra) and skips, with the reason, when the S3 endpoint does not answer or
+refuses the configured credentials (401 or 403).
 
 Through Warden, use a tenant administrator (or a user with equivalent roles) in the tenant named by
 `PEPPERX_TENANT`. Node administration calls (statistics, nodes, memory, settings) and the node's own
@@ -825,7 +1023,10 @@ node-admin tests with that reason; run them against a bare node.
 The Warden tests (`tests/test_warden_live.py`) start their own Memory-mode PepperX node and Warden
 on free ports on 127.0.0.1, with SQLite in a temporary directory, once per run, and stop them at
 the end. They need `dotnet` on PATH and the repository's `src` directory, and build
-`src/PepperX.Server` and `src/PepperX.Warden.Server` first. Environment variables:
+`src/PepperX.Server` and `src/PepperX.Warden.Server` first. Both serve S3: Warden's S3 data plane forwards to the
+node's S3 port with `s3.localhost` as a base domain, and the suite runs the S3 example through it path-style and
+virtual-hosted, checks the S3 audit filters, and reads and changes (then restores) the S3 settings. Environment
+variables:
 
 | Variable | Effect |
 |---|---|

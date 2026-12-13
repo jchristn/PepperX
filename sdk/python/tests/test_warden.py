@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import json
 from datetime import datetime, timezone
+from pathlib import Path
 from typing import Any, Callable
 
 import httpx
@@ -26,8 +27,10 @@ from pepperx import (
     WardenError,
     WardenManagementClient,
     WardenPrincipalType,
+    WardenProtocol,
     WardenRequestHistoryQuery,
     WardenResourceType,
+    WardenS3ProtocolSettings,
     WardenTenantNukeResult,
     WardenUser,
     WardenUserRequest,
@@ -370,3 +373,98 @@ async def test_async_client_pages_and_errors() -> None:
         await client.tenants.delete("default")
     assert caught.value.error_type == ApiError.CONFLICT and caught.value.code == "Protected"
     await client.close()
+
+
+# ------------------------------------------------------------------------------------------- S3 settings and filters
+
+FIXTURES = Path(__file__).resolve().parents[2] / "fixtures" / "warden"
+
+
+def warden_fixture(name: str) -> Any:
+    return json.loads((FIXTURES / name).read_text(encoding="utf-8"))
+
+
+def settings_handler(request: httpx.Request) -> httpx.Response:
+    if request.method == "GET":
+        return httpx.Response(200, json=warden_fixture("settings.json"))
+    body = json.loads(request.content)
+    domains = body.get("dataPlane", {}).get("s3Protocol", {}).get("baseDomains") or []
+    if "bad domain!" in domains:
+        return httpx.Response(400, json=warden_fixture("settings-invalid-base-domain.json")["Body"])
+    return httpx.Response(
+        200,
+        json={
+            "settings": warden_fixture("settings.json"),
+            "appliedLive": ["DataPlane.S3Protocol.PostObjectEnabled"],
+            "restartRequired": [],
+            "warnings": [],
+            "persisted": True,
+        },
+    )
+
+
+def test_s3_settings_read_and_update() -> None:
+    client, recorder = sync_client(settings_handler, api_key="k")
+    s3 = client.get_s3_settings()
+    assert isinstance(s3, WardenS3ProtocolSettings)
+    assert s3.regions == ["us-west-1"] and s3.service == "s3" and s3.clock_skew_seconds == 900
+    assert s3.max_presigned_expiry_seconds == 604800 and s3.list_buffer_limit_bytes == 8388608
+    assert s3.error_buffer_limit_bytes == 65536 and s3.delete_objects_body_limit_bytes == 4194304
+    assert s3.base_domains == ["s3.localhost"] and s3.post_object_enabled is True
+    assert recorder.requests[-1].method == "GET" and recorder.requests[-1].url.path == "/v1.0/settings"
+    assert client.get_overridden_fields() == ["Bootstrap.AdministratorEmail", "Bootstrap.AdministratorPassword"]
+
+    result = client.update_s3_settings(WardenS3ProtocolSettings(post_object_enabled=False))
+    assert recorder.requests[-1].method == "PUT"
+    assert recorder.body() == {"dataPlane": {"s3Protocol": {"postObjectEnabled": False}}}
+    assert result.applied_live == ["DataPlane.S3Protocol.PostObjectEnabled"] and result.persisted
+    client.update_s3_settings(s3)
+    sent = recorder.body()["dataPlane"]["s3Protocol"]
+    assert "raw" not in sent and sent["baseDomains"] == ["s3.localhost"] and sent["clockSkewSeconds"] == 900
+
+    with pytest.raises(WardenError) as caught:
+        client.update_s3_settings(WardenS3ProtocolSettings(base_domains=["bad domain!"]))
+    error = caught.value
+    assert error.status_code == 400 and error.code == "InvalidSettings" and error.error_type == ApiError.BAD_REQUEST
+    assert list(error.field_errors) == ["DataPlane.S3Protocol.BaseDomains"]
+    assert "not a domain name" in error.field_errors["DataPlane.S3Protocol.BaseDomains"]
+    assert error.details[0]["field"] == "DataPlane.S3Protocol.BaseDomains"
+
+
+async def test_async_s3_settings() -> None:
+    recorder = Recorder(settings_handler)
+    client = AsyncWardenManagementClient("http://127.0.0.1:9000", api_key="k")
+    await client._http.aclose()
+    client._http = httpx.AsyncClient(base_url=client.base_url, transport=httpx.MockTransport(recorder))
+    assert (await client.get_s3_settings()).base_domains == ["s3.localhost"]
+    assert "Bootstrap.AdministratorEmail" in await client.get_overridden_fields()
+    result = await client.update_s3_settings(WardenS3ProtocolSettings(regions=["us-west-1", "us-east-1"]))
+    assert recorder.body() == {"dataPlane": {"s3Protocol": {"regions": ["us-west-1", "us-east-1"]}}}
+    assert result.persisted
+    await client.close()
+
+
+def test_audit_s3_filters() -> None:
+    query = WardenAuditQuery(
+        protocol=WardenProtocol.S3, request_type="ContainerCreate", status_code=200, session_id="s1"
+    )
+    assert query.to_params() == {
+        "sessionId": "s1",
+        "requestType": "ContainerCreate",
+        "statusCode": "200",
+        "protocol": "S3",
+    }
+    assert query.to_wire() == {"sessionId": "s1", "protocol": "S3", "requestType": "ContainerCreate", "statusCode": 200}
+    assert WardenAuditQuery(protocol=WardenProtocol.WEBSOCKET).to_params() == {"protocol": "WebSocket"}
+    assert WardenAuditQuery(protocol="mcpHttp").to_wire() == {"protocol": "McpHttp"}
+
+    client, recorder = sync_client(lambda r: httpx.Response(200, json=warden_fixture("audit-s3-filtered.json")))
+    page = client.tenant("ten_a").audit.list(query)
+    assert dict(recorder.requests[-1].url.params) == query.to_params()
+    assert recorder.requests[-1].url.path == "/v1.0/tenants/ten_a/audit"
+    assert page.total_records == 2 and all(r.protocol == WardenProtocol.S3 for r in page.objects)
+    assert all(r.request_type == "ContainerCreate" and r.status_code == 200 for r in page.objects)
+    assert page.objects[0].event_type == WardenAuditEventType.CONTAINER_PROVISIONED
+    client.audit.enumerate(WardenAuditQuery(protocol="S3", request_type="ObjectWrite", status_code=412))
+    assert recorder.requests[-1].url.path == "/v1.0/audit/enumerate"
+    assert recorder.body() == {"protocol": "S3", "requestType": "ObjectWrite", "statusCode": 412}

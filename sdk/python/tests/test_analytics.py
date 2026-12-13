@@ -336,6 +336,39 @@ def test_key_bearing_models() -> None:
     assert not off.applicable and off.keys == []
 
 
+def test_s3_operations_status_codes_and_error_kinds() -> None:
+    """S24.5: the catalog lists the S3 operations, the status breakdown 412 and 304, and the error-kind breakdown
+    (whose rows also carry SuccessCount and ContainerId, and the window BucketSeconds) parses."""
+    catalog = AnalyticsCatalog.from_wire(fixture("catalog.json"))
+    s3 = {o.operation for o in catalog.operations if o.protocol == AnalyticsProtocol.S3}
+    assert s3 >= {
+        "ObjectRead",
+        "ObjectReadPart",
+        "ObjectExists",
+        "ObjectExistsPart",
+        "ObjectWrite",
+        "PostObject",
+        "CreateMultipartUpload",
+        "UploadPart",
+        "GetBucketAcl",
+        "GetObjectAcl",
+        "GetBucketOwnershipControls",
+    }
+    assert catalog.operations[0].protocol == AnalyticsProtocol.RESP and catalog.operations[0].operation == "GET"
+
+    codes = AnalyticsBreakdownResponse.from_wire(fixture("breakdown-status-code.json"))
+    assert {"412", "304"} <= {row.value for row in codes.rows}
+
+    kinds = AnalyticsBreakdownResponse.from_wire(fixture("breakdown-error-kind.json"))
+    assert [row.value for row in kinds.rows] == [
+        "PreconditionFailed",
+        "AccessControlListNotSupported",
+        "InvalidPartNumber",
+    ]
+    assert kinds.rows[0].count == 3 and kinds.rows[0].client_error_count == 3 and kinds.rows[0].error_rate == 1
+    assert kinds.bucket_minutes == 15
+
+
 def test_catalog_and_settings() -> None:
     """The catalog, the settings block, and the flat settings update parse and serialize."""
     catalog = AnalyticsCatalog.from_wire(fixture("catalog.json"))

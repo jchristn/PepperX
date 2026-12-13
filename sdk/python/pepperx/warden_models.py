@@ -148,9 +148,21 @@ class WardenEnumerationQuery(_WireRequest):
         return _params(self, ("max_results", "skip", "continuation_token", "ordering", "search"))
 
 
+def _protocol_filter(value: WardenProtocol | str) -> str:
+    """A protocol as the audit filter takes it: ``Management``, ``Rest``, ``S3``, ``WebSocket``, ``McpHttp``,
+    ``McpTcp``, or ``Resp`` (records answer them camelCase, which is how :class:`WardenProtocol` spells them)."""
+    text = value.value if isinstance(value, WardenProtocol) else str(value)
+    return text[:1].upper() + text[1:]
+
+
 @dataclass
 class WardenAuditQuery(_WireRequest):
-    """Filters and paging for audit records; every field is optional."""
+    """Filters and paging for audit records; every field is optional.
+
+    ``request_type`` matches a record's request type exactly: the logical operation, shared by every protocol (an S3
+    ``PutObject`` is ``ObjectWrite``, a bucket created through S3 is ``ContainerCreate``). ``status_code`` matches the
+    record's HTTP status, and ``protocol`` the surface the request arrived on.
+    """
 
     tenant_id: str | None = None
     event_types: list[WardenAuditEventType | str] | None = None
@@ -162,6 +174,8 @@ class WardenAuditQuery(_WireRequest):
     request_id: str | None = None
     correlation_id: str | None = None
     protocol: WardenProtocol | str | None = None
+    request_type: str | None = None
+    status_code: int | None = None
     from_utc: datetime | None = None
     to_utc: datetime | None = None
     max_results: int | None = None
@@ -171,6 +185,13 @@ class WardenAuditQuery(_WireRequest):
     created_after_utc: datetime | None = None
     created_before_utc: datetime | None = None
     search: str | None = None
+
+    def to_wire(self) -> dict[str, Any]:
+        """The ``POST .../enumerate`` body; ``protocol`` is spelled as the filter takes it (``S3``, ``WebSocket``)."""
+        body = super().to_wire()
+        if self.protocol is not None:
+            body["protocol"] = _protocol_filter(self.protocol)
+        return body
 
     def to_params(self) -> dict[str, str]:
         """The query string for a ``GET`` list (``eventType`` is comma-separated)."""
@@ -186,15 +207,20 @@ class WardenAuditQuery(_WireRequest):
                 "principal_id",
                 "user_id",
                 "credential_id",
+                "session_id",
                 "resource_id",
                 "request_id",
                 "correlation_id",
+                "request_type",
+                "status_code",
                 "from_utc",
                 "to_utc",
             ),
         )
         if self.event_types:
             params["eventType"] = _param_value(self.event_types)
+        if self.protocol is not None:
+            params["protocol"] = _protocol_filter(self.protocol)
         return params
 
 
@@ -488,6 +514,35 @@ class WardenSettingsUpdateResult(_WireRecord):
     warnings: list[str] = field(default_factory=list)
     persisted: bool = False
     raw: dict[str, Any] = field(default_factory=dict, repr=False, compare=False)
+
+
+@dataclass
+class WardenS3ProtocolSettings(_WireRecord, _WireRequest):
+    """The S3 data plane's settings (``dataPlane.s3Protocol``), read and updated with ``get_s3_settings`` and
+    ``update_s3_settings``. The whole section applies live.
+
+    Read, every field is filled from the server. To update, set only the fields to change (the rest stay None and are
+    not sent). ``base_domains`` are the shared domains for virtual-hosted requests (``{bucket}.{domain}``); an entry
+    that is not a domain name raises :class:`~pepperx.WardenError` ``InvalidSettings`` (400) whose ``field_errors``
+    names ``DataPlane.S3Protocol.BaseDomains``. ``post_object_enabled`` False refuses browser POST uploads.
+    """
+
+    regions: list[str] | None = None
+    service: str | None = None
+    clock_skew_seconds: int | None = None
+    max_presigned_expiry_seconds: int | None = None
+    list_buffer_limit_bytes: int | None = None
+    error_buffer_limit_bytes: int | None = None
+    delete_objects_body_limit_bytes: int | None = None
+    base_domains: list[str] | None = None
+    post_object_enabled: bool | None = None
+    raw: dict[str, Any] = field(default_factory=dict, repr=False, compare=False)
+
+    def to_wire(self) -> dict[str, Any]:
+        """The fields that are set, in Warden's camelCase JSON (``raw`` is never sent)."""
+        body = super().to_wire()
+        body.pop("raw", None)
+        return body
 
 
 @dataclass

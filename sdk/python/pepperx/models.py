@@ -136,6 +136,33 @@ NULL_VERSION_ID = "null"
 """The version ID of a null version: an object written while its container was unversioned or suspended."""
 
 
+class ChecksumAlgorithm(str, Enum):
+    """The algorithm of an object's stored checksum (``ObjectMetadata.checksum_algorithm``)."""
+
+    CRC32 = "Crc32"
+    CRC32C = "Crc32c"
+    CRC64NVME = "Crc64Nvme"
+    SHA1 = "Sha1"
+    SHA256 = "Sha256"
+
+
+class ChecksumType(str, Enum):
+    """Whether a stored checksum covers the whole object or combines per-part checksums (``-N`` suffix)."""
+
+    FULL_OBJECT = "FullObject"
+    COMPOSITE = "Composite"
+
+
+def _parse_lenient(enum: type[Enum], value: Any) -> Any:
+    """Parse a server enum value case-insensitively; an unknown value stays its string, an absent one is None."""
+    if not isinstance(value, str) or not value:
+        return None
+    for member in enum:
+        if str(member.value).lower() == value.lower():
+            return member
+    return value
+
+
 class ObjectEventType(str, Enum):
     """The kind of change an :class:`ObjectEvent` describes."""
 
@@ -296,6 +323,15 @@ class ObjectMetadata:
     ``version_id`` is the version's ID (``"null"`` for a null version); ``is_latest`` and
     ``is_delete_marker`` describe it within its key's versions, and ``noncurrent_since_utc`` is when it
     stopped being current (None for the current version).
+
+    A string carries the per-object attributes S3 calls ``x-amz-meta-*`` and the content headers:
+    ``user_metadata`` (names lowercase), ``content_disposition``, ``content_encoding``,
+    ``content_language``, ``cache_control``, and ``expires_header`` (the stored ``Expires`` header
+    text, not the object's expiry ``expires_utc``); each is empty or None when unset. ``checksum_algorithm``,
+    ``checksum_value`` (base64; a composite one ends ``-N``), and ``checksum_type`` describe the stored
+    checksum, and ``part_count`` the number of parts of an S3 multipart object (None otherwise). An
+    algorithm or type the SDK does not know stays its string. ``etag`` is the S3 ETag of a multipart
+    object, without quotes.
     """
 
     key: str | None = ""
@@ -324,6 +360,16 @@ class ObjectMetadata:
     is_latest: bool = False
     version_sequence: int = 0
     noncurrent_since_utc: datetime | None = None
+    user_metadata: dict[str, str] = field(default_factory=dict)
+    content_disposition: str | None = None
+    content_encoding: str | None = None
+    content_language: str | None = None
+    cache_control: str | None = None
+    expires_header: str | None = None
+    checksum_algorithm: ChecksumAlgorithm | str | None = None
+    checksum_value: str | None = None
+    checksum_type: ChecksumType | str | None = None
+    part_count: int | None = None
 
     @staticmethod
     def from_wire(data: dict[str, Any]) -> ObjectMetadata:
@@ -356,6 +402,16 @@ class ObjectMetadata:
             is_latest=data.get("IsLatest", False),
             version_sequence=data.get("VersionSequence", 0),
             noncurrent_since_utc=_parse_optional_datetime(data.get("NoncurrentSinceUtc")),
+            user_metadata=dict(data.get("UserMetadata") or {}),
+            content_disposition=data.get("ContentDisposition"),
+            content_encoding=data.get("ContentEncoding"),
+            content_language=data.get("ContentLanguage"),
+            cache_control=data.get("CacheControl"),
+            expires_header=data.get("ExpiresHeader"),
+            checksum_algorithm=_parse_lenient(ChecksumAlgorithm, data.get("ChecksumAlgorithm")),
+            checksum_value=data.get("ChecksumValue"),
+            checksum_type=_parse_lenient(ChecksumType, data.get("ChecksumType")),
+            part_count=data.get("PartCount"),
         )
 
 
@@ -422,6 +478,19 @@ class ObjectReadResult:
     """The object's ETag, quoted, as REST sends it (the value S3 reports), or None when not reported."""
     last_modified_utc: datetime | None = None
     """The time of the object's last write, from REST's ``Last-Modified`` (whole seconds, UTC), or None."""
+    user_metadata: dict[str, str] = field(default_factory=dict)
+    """User metadata (S3 ``x-amz-meta-*``), names lowercase. Over REST it comes from the ``x-pepperx-user-<name>``
+    headers, where the server sends a non-ASCII value as ``?``; read it exactly with ``read_object_metadata``."""
+    content_disposition: str | None = None
+    content_encoding: str | None = None
+    """The stored ``Content-Encoding`` label. ``data`` is always the bytes as stored: the SDK never decodes them."""
+    content_language: str | None = None
+    cache_control: str | None = None
+    expires_header: str | None = None
+    """The stored ``Expires`` header text, kept as the raw string (not the object's expiry, ``expires_utc``)."""
+    not_modified: bool = False
+    """True when a conditional read (``if_none_match`` or ``if_modified_since``) answered ``304 Not Modified``: ``data``
+    is empty and only ``etag``, ``last_modified_utc``, and ``version_id`` are filled."""
 
 
 @dataclass

@@ -79,6 +79,7 @@ from .errors import (
     WARDEN_ERROR_TYPES,
     CommandError,
     CommandNotAllowedError,
+    ConditionalWriteConflictError,
     DataLossConfirmationRequiredError,
     InsufficientStorageError,
     InvalidValueEnvelopeError,
@@ -87,6 +88,7 @@ from .errors import (
     NoSuchVersionError,
     NotSupportedInModeError,
     PepperXError,
+    PreconditionFailedError,
     WardenError,
     classify_error,
     create_error,
@@ -110,6 +112,8 @@ from .models import (
     BackupRestoreResult,
     BackupState,
     BackupStatistics,
+    ChecksumAlgorithm,
+    ChecksumType,
     Container,
     ContainerRetention,
     ContainerStatistics,
@@ -261,6 +265,7 @@ from .warden_models import (
     WardenRolePermissionMap,
     WardenRolePermissionMapRequest,
     WardenRoleRequest,
+    WardenS3ProtocolSettings,
     WardenSession,
     WardenSettingsUpdateResult,
     WardenTenant,
@@ -546,4 +551,13 @@ __all__ += [
     "ObjectVersionQuery",
     "RestoreVersionResult",
     "VersioningState",
+]
+
+# S3 object attributes, conditional requests, and Warden S3 settings (S24)
+__all__ += [
+    "ChecksumAlgorithm",
+    "ChecksumType",
+    "ConditionalWriteConflictError",
+    "PreconditionFailedError",
+    "WardenS3ProtocolSettings",
 ]
