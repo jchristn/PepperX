@@ -197,20 +197,17 @@ All notable changes to PepperX are documented here. The format follows
 ### Fixed
 
 - S3: `ListBuckets` returned at most 1,000 buckets and ignored `max-buckets`, `continuation-token`, and `prefix`. It
-  now returns every bucket in name order, each with `BucketRegion` (`S3.Region`; through Warden, the first
-  `DataPlane.S3Protocol.Regions` entry). `max-buckets` (1 to 10,000) pages the list with an opaque `ContinuationToken`,
+  now returns every bucket in name order. `max-buckets` (1 to 10,000) pages the list with an opaque `ContinuationToken`,
   `prefix` filters and is echoed, and `bucket-region` filters by region, as in Amazon S3, so AWS SDK and AWS CLI
-  paginators reach every bucket. A bad `max-buckets` or a token that was not issued (through Warden, one issued to
-  another tenant) is `400 InvalidArgument`. Through Warden a page holds only buckets the caller may read. A request
-  without `max-buckets` still returns the whole list in one response. On PostgreSQL, containers listed by name now sort
-  in byte order (as in Memory mode) whatever the database collation. See `docs/S3_API.md`.
-- S3: `ListBuckets` now matches what Amazon S3 answers (checked against real Amazon S3). A request with none of
-  `prefix`, `max-buckets`, `continuation-token`, or `bucket-region` returns the buckets without `BucketRegion`; with any
-  of them every bucket still has it. A `bucket-region` other than the node's `S3.Region` (through Warden, other than a
-  `DataPlane.S3Protocol.Regions` entry) used to list nothing and is now `400 InvalidArgument`: "Requests with
-  bucket-region specified must be made to the corresponding regional endpoint" for an AWS-style region name, and
-  "Argument value <value> is not a valid AWS Region" for anything else. On a node and through Warden. See
-  `docs/S3_API.md`.
+  paginators reach every bucket. With any of these parameters every bucket carries `BucketRegion` (`S3.Region`; through
+  Warden, the first `DataPlane.S3Protocol.Regions` entry); without them it is left out, as Amazon S3 does. A request
+  without `max-buckets` returns the whole list in one response. A bad `max-buckets`, or a token that was not issued
+  (through Warden, one issued to another tenant), is `400 InvalidArgument`. A `bucket-region` other than the node's
+  region (through Warden, other than a configured region) is `400 InvalidArgument`: "Requests with bucket-region
+  specified must be made to the corresponding regional endpoint" for an AWS-style region name, and "Argument value
+  <value> is not a valid AWS Region" for anything else. Behavior was checked against real Amazon S3. Through Warden a
+  page holds only buckets the caller may read. On PostgreSQL, containers listed by name now sort in byte order (as in
+  Memory mode) whatever the database collation. See `docs/S3_API.md`.
 - Durable mode on a case-insensitive filesystem (macOS and Windows by default): two objects written in the same
   millisecond could share one extent file, so one object's bytes were replaced by the other's, or deleted when the
   other write was abandoned (for example a conditional write that lost its race). A later read answered `500` (missing
