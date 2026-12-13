@@ -29,6 +29,7 @@ namespace Test.Shared.Suites
             {
                 Dictionary<string, string> skips = new Dictionary<string, string>(S3StreamingGetCases.MemorySkips);
                 foreach (KeyValuePair<string, string> skip in S3ConditionalWriteCases.MemorySkips) skips[skip.Key] = skip.Value;
+                foreach (KeyValuePair<string, string> skip in S3SignedPayloadCases.MemorySkips) skips[skip.Key] = skip.Value;
                 return skips;
             }
         }

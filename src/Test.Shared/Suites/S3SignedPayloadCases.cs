@@ -22,7 +22,7 @@ namespace Test.Shared.Suites
     /// hashed body is stored; a body that does not match its hash is <c>400 XAmzContentSHA256Mismatch</c> and stores
     /// nothing (a new key, an overwrite, an UploadPart, a document body checked with <c>Content-MD5</c>); a body cut short
     /// of its <c>Content-Length</c> stores nothing; a signed payload over 2 GiB streams and is stored (a long case, run
-    /// with <c>PEPPERX_TEST_LARGE=1</c>); and a header-signed request without <c>x-amz-content-sha256</c> over the array
+    /// with <c>PEPPERX_TEST_LARGE=1</c>, Durable only); and a header-signed request without <c>x-amz-content-sha256</c> over the array
     /// limit is still <c>400 EntityTooLarge</c>. <see cref="ExpectMismatchStoresNothingAsync"/> is shared with Warden's
     /// case (<c>WardenS3EndToEnd.SignedPayloadHash</c>).
     /// </summary>
@@ -35,6 +35,18 @@ namespace Test.Shared.Suites
         private const string SecretKey = "payload-secret-key";
         private const string Region = "us-west-1";
         private const string LargeSkip = "Long case: set PEPPERX_TEST_LARGE=1 to store a signed payload over 2 GiB";
+
+        #endregion
+
+        #region Public-Members
+
+        /// <summary>
+        /// Cases skipped on the Memory target, with the reason.
+        /// </summary>
+        public static readonly IReadOnlyDictionary<string, string> MemorySkips = new Dictionary<string, string>
+        {
+            { "SignedPayloadOver2GiB", "Memory mode holds every object in RAM; the over-2-GiB signed payload runs against a Durable node" }
+        };
 
         #endregion
 
