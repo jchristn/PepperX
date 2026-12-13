@@ -198,6 +198,52 @@ cardinality bounded.
 
 `pepperx_status` is `ok` or `error`; `pepperx_transport` is `http` or `tcp` (MCP).
 
+An S3 `GetObject` or `HeadObject` with `partNumber` is the operation `ObjectReadPart` or `ObjectExistsPart`, so part
+reads can be told from whole-object reads (`ObjectRead`, `ObjectExists`, and `ObjectReadRange` for a `Range`).
+
+#### S3 outcomes (`pepperx_s3_*`)
+
+Recorded once per S3 request after its response is sent, so they count every request the S3 listener answers,
+including refusals made before any operation runs (a refused header, a wrong `Content-MD5`), which
+`pepperx_s3_operations` does not see. Every label value comes from a fixed list; no bucket, key, or client is a
+label.
+
+| Metric | Type | Labels |
+|---|---|---|
+| `pepperx_s3_requests` | counter | `pepperx_operation`, `pepperx_status_class`, `pepperx_s3_auth` |
+| `pepperx_s3_conditional_requests` | counter | `pepperx_operation`, `pepperx_outcome` |
+| `pepperx_s3_checksums` | counter | `pepperx_operation`, `pepperx_s3_algorithm`, `pepperx_outcome` |
+| `pepperx_s3_chunk_signatures` | counter | `pepperx_operation`, `pepperx_outcome` |
+| `pepperx_s3_refused_headers` | counter | `pepperx_operation`, `pepperx_s3_header_family` |
+| `pepperx_s3_bytes_sent` / `pepperx_s3_bytes_received` | counter (bytes) | `pepperx_operation` |
+
+- `pepperx_status_class`: `success`, `not_modified` (a `304`: a successful conditional read, counted in its own
+  class), `client_error` (`412 PreconditionFailed` and `409 ConditionalRequestConflict` included), `server_error`.
+- `pepperx_s3_auth`: `signed` (an `Authorization` header), `presigned` (the signature in the query string),
+  `post_policy` (a browser POST upload), `anonymous`.
+- Conditional requests are those carrying `If-Match`, `If-None-Match`, `If-Modified-Since`, `If-Unmodified-Since`, or
+  an `x-amz-copy-source-if-*` header. `pepperx_outcome`: `passed`, `not_modified`, `precondition_failed`, `conflict`
+  (a conditional write that lost a race), or `error` (the request failed for another reason, such as `404`).
+- `pepperx_s3_algorithm`: `crc32`, `crc32c`, `crc64nvme`, `sha1`, `sha256`, and `md5` for `Content-MD5`. The checksum
+  `pepperx_outcome` is `verified` (the value sent matched), `computed` (none was sent, so the node computed one: the
+  default CRC64NVME, or the algorithm a `CopyObject` or a multipart upload names), `mismatch` (`400 BadDigest`), or
+  `invalid` (a malformed, missing, or conflicting value: `400 InvalidRequest`, `400 InvalidDigest`, or
+  `400 MalformedTrailerError`). Operations: `ObjectWrite` (`PutObject`), `UploadPart`, `PostObject`, `ObjectCopy`,
+  and, for `Content-MD5`, every operation with a body.
+- `pepperx_s3_chunk_signatures` counts signed streaming uploads whose chunk and trailer signatures were checked
+  (`S3.AllowAnonymous` false and `S3.VerifyChunkSignatures` true): `verified` or `failed`
+  (`403 SignatureDoesNotMatch`).
+- `pepperx_s3_header_family`: `sse_c`, `sse_kms`, `encryption` (`x-amz-server-side-encryption`: `AES256` on a node
+  that does not attest to encryption at rest, or an unknown method), `storage_class`, `object_lock`,
+  `website_redirect`, `expected_bucket_owner`, `acl` (`x-amz-acl`, `x-amz-grant-*`), `object_ownership`
+  (`x-amz-object-ownership` on `CreateBucket`). See "Headers PepperX refuses" in [S3_API.md](S3_API.md).
+- `pepperx_s3_bytes_sent` for `ObjectRead`, `ObjectReadRange`, and `ObjectReadPart` is the object bytes streamed by
+  `GetObject`.
+
+A rising `precondition_failed` or `conflict` rate means clients are racing for the same keys or reading stale ETags;
+a rising checksum `mismatch` means corrupted uploads (or a client computing the wrong checksum), and nothing refused
+was stored; a refused header family tells you which client setting to change.
+
 #### Application layer: objects, containers, multipart, search
 | Metric | Type | Labels |
 |---|---|---|
@@ -395,6 +441,11 @@ Span names: `rest <METHOD>`, `s3 <Operation>`, `resp <COMMAND>`, `ws <Operation>
 dot-cased internal names (`object.read`, `multipart.complete`, `rehydration.run`, …). W3C trace context
 is propagated; sampling is head-based via `SamplingRatio`.
 
+An `s3 <Operation>` span also carries, when they apply: `pepperx.s3.condition` (the conditional outcome, with the
+values of `pepperx_outcome` above), `pepperx.s3.checksum.algorithm` and `pepperx.s3.checksum.outcome`,
+`pepperx.s3.part_number`, and `pepperx.s3.error_code` (the S3 error code the operation ended with). A `304` leaves the
+span status unset; a `412` sets it to error.
+
 Data types add these internal spans:
 
 | Span | When | Attributes |
@@ -566,7 +617,7 @@ dashboards are separated by domain through their titles). Switchboard's are in f
 |---|---|
 | `PepperX - Overview` | Cross-protocol request/error/latency, connections, storage, throughput |
 | `PepperX - HTTP` | REST: rate by method/route, 4xx/5xx, p50/p95/p99, body sizes |
-| `PepperX - S3` | S3 operations, errors, latency; a Versioning row (versioning and lifecycle operation rates, errors, and latency, and the versioning counters) |
+| `PepperX - S3` | S3 operations, errors, latency; a Versioning row (versioning and lifecycle operation rates, errors, and latency, and the versioning counters); an Integrity and Conditional Requests row (conditional failure rate and outcomes, checksum algorithms in use, integrity failures, bytes streamed by `GetObject`, refused headers by family, requests by status class and by authentication) |
 | `PepperX - RESP` | Redis commands, connections, latency |
 | `PepperX - WebSockets` | Operations, messages, connections |
 | `PepperX - MCP` | Tool calls by tool & transport, latency |
@@ -600,7 +651,8 @@ A dashboard variable `instance` filters by `service_instance_id` (node). To add 
 The PepperX.Warden stack (`docker/compose.warden.yaml`, `telemetry` profile) adds a `PepperX.Warden` folder with
 six dashboards (Overview, Authentication, Authorization, Protocols, Backend, and High availability), from
 `docker/grafana/dashboards/warden/`. Warden publishes its metrics and spans under `PepperX.Warden`; see
-[WARDEN.md](WARDEN.md).
+[WARDEN.md](WARDEN.md). `PepperX.Warden - Protocols` has an **S3 outcomes** row for the `warden_s3_*` counters
+(conditional outcomes, checksums, refused headers, status classes and authentication).
 
 ---
 

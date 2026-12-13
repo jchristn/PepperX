@@ -155,7 +155,7 @@ namespace PepperX.Server.Api.S3
                     if (policy.MinimumLength != null || policy.MaximumLength != null) payload = new S3PostLengthStream(payload, policy.MinimumLength, policy.MaximumLength);
                 }
 
-                S3PayloadChecksum? checksum = FormChecksum(fields, payload);
+                S3PayloadChecksum? checksum = TrackChecksum(ctx, () => FormChecksum(fields, payload));
                 // A form without a Content-Type field stores binary/octet-stream, whatever the file part says (Amazon
                 // S3, probe POST-5).
                 string contentType = String.IsNullOrEmpty(fields["Content-Type"]) ? DefaultPostContentType : fields["Content-Type"]!;

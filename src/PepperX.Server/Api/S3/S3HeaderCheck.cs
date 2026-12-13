@@ -41,6 +41,7 @@ namespace PepperX.Server.Api.S3
             S3HeaderRefusal? refusal = S3HeaderPolicy.Evaluate(operation, name => ctx.Http.Request.Headers[name], settings.AttestEncryptionAtRest, ownerId);
             if (refusal != null)
             {
+                S3RequestTelemetry.Of(ctx).RefusedHeaderFamily = S3TelemetryLabels.HeaderFamily(refusal.Header);
                 ErrorCode code;
                 if (!Enum.TryParse<ErrorCode>(refusal.Code, false, out code)) code = ErrorCode.InvalidArgument;
                 Error error = new Error(code);

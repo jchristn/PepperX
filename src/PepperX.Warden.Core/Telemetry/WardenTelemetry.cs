@@ -104,6 +104,31 @@ namespace PepperX.Warden.Core.Telemetry
         public const string AuditWriteErrorsTotal = "warden_audit_write_errors_total";
 
         /// <summary>
+        /// S3 requests answered (forwarded or answered by Warden), by operation, status class (<c>not_modified</c> for a
+        /// <c>304</c>), and how they authenticated (S25). Labels: <c>operation</c>, <c>status_class</c>, <c>auth</c>.
+        /// </summary>
+        public const string S3RequestsTotal = "warden_s3_requests_total";
+
+        /// <summary>
+        /// Conditional S3 requests by outcome (<c>passed</c>, <c>not_modified</c>, <c>precondition_failed</c>,
+        /// <c>conflict</c>, <c>error</c>), from the node's answer (S25). Labels: <c>operation</c>, <c>outcome</c>.
+        /// </summary>
+        public const string S3ConditionalRequestsTotal = "warden_s3_conditional_requests_total";
+
+        /// <summary>
+        /// S3 uploads that sent a checksum, by algorithm and the node's verdict (<c>verified</c>, <c>mismatch</c>,
+        /// <c>invalid</c>) (S25). Labels: <c>operation</c>, <c>algorithm</c>, <c>outcome</c>.
+        /// </summary>
+        public const string S3ChecksumsTotal = "warden_s3_checksums_total";
+
+        /// <summary>
+        /// S3 requests refused for a header PepperX cannot honor, by header family and by who refused it (<c>warden</c>
+        /// before forwarding, <c>node</c> in a forwarded answer) (S25). Labels: <c>operation</c>, <c>header_family</c>,
+        /// <c>refused_by</c>.
+        /// </summary>
+        public const string S3RefusedHeadersTotal = "warden_s3_refused_headers_total";
+
+        /// <summary>
         /// Span name prefix of the stage spans.
         /// </summary>
         public const string StageSpanPrefix = "stage:";
@@ -144,6 +169,10 @@ namespace PepperX.Warden.Core.Telemetry
         private static readonly Counter<long> _HistoryDropped = Meter.CreateCounter<long>(HistoryDroppedTotal, null, "Request history entries dropped.");
         private static readonly UpDownCounter<long> _Connections = Meter.CreateUpDownCounter<long>(Connections, null, "Open long-lived connections.");
         private static readonly Counter<long> _AuditWriteErrors = Meter.CreateCounter<long>(AuditWriteErrorsTotal, null, "Audit records that could not be written.");
+        private static readonly Counter<long> _S3Requests = Meter.CreateCounter<long>(S3RequestsTotal, null, "S3 requests by operation, status class, and authentication.");
+        private static readonly Counter<long> _S3Conditional = Meter.CreateCounter<long>(S3ConditionalRequestsTotal, null, "Conditional S3 requests by outcome.");
+        private static readonly Counter<long> _S3Checksums = Meter.CreateCounter<long>(S3ChecksumsTotal, null, "S3 upload checksums by algorithm and outcome.");
+        private static readonly Counter<long> _S3RefusedHeaders = Meter.CreateCounter<long>(S3RefusedHeadersTotal, null, "S3 requests refused for a header, by family.");
         private static readonly ConcurrentDictionary<string, long> _ContainerCounts = new ConcurrentDictionary<string, long>(StringComparer.Ordinal);
         private static readonly ConcurrentDictionary<Enum, string> _Labels = new ConcurrentDictionary<Enum, string>();
         private static readonly ObservableGauge<long> _Containers = Meter.CreateObservableGauge<long>(ContainersTotal, ObserveContainers, null, "Frontend containers by state.");
@@ -335,6 +364,49 @@ namespace PepperX.Warden.Core.Telemetry
         public static void ConnectionClosed(ProtocolEnum protocol)
         {
             AddDelta(protocol, -1);
+        }
+
+        /// <summary>
+        /// Count an answered S3 request (S25).
+        /// </summary>
+        /// <param name="operation">S3 operation name, or null (<c>unknown</c>).</param>
+        /// <param name="statusClass">Status class label (<c>PepperX.Core.S3.S3TelemetryLabels.StatusClass</c>).</param>
+        /// <param name="auth">Authentication label.</param>
+        public static void RecordS3Request(string? operation, string statusClass, string auth)
+        {
+            Add(_S3Requests, new KeyValuePair<string, object?>("operation", Bounded(operation)), new KeyValuePair<string, object?>("status_class", Bounded(statusClass)), new KeyValuePair<string, object?>("auth", Bounded(auth)));
+        }
+
+        /// <summary>
+        /// Count a conditional S3 request's outcome (S25).
+        /// </summary>
+        /// <param name="operation">S3 operation name, or null.</param>
+        /// <param name="outcome">Conditional outcome label.</param>
+        public static void RecordS3Conditional(string? operation, string outcome)
+        {
+            Add(_S3Conditional, new KeyValuePair<string, object?>("operation", Bounded(operation)), new KeyValuePair<string, object?>("outcome", Bounded(outcome)));
+        }
+
+        /// <summary>
+        /// Count an S3 upload checksum's outcome (S25).
+        /// </summary>
+        /// <param name="operation">S3 operation name, or null.</param>
+        /// <param name="algorithm">Algorithm label.</param>
+        /// <param name="outcome">Checksum outcome label.</param>
+        public static void RecordS3Checksum(string? operation, string algorithm, string outcome)
+        {
+            Add(_S3Checksums, new KeyValuePair<string, object?>("operation", Bounded(operation)), new KeyValuePair<string, object?>("algorithm", Bounded(algorithm)), new KeyValuePair<string, object?>("outcome", Bounded(outcome)));
+        }
+
+        /// <summary>
+        /// Count an S3 request refused for a header (S25).
+        /// </summary>
+        /// <param name="operation">S3 operation name, or null.</param>
+        /// <param name="family">Header family label.</param>
+        /// <param name="refusedBy"><c>warden</c> or <c>node</c>.</param>
+        public static void RecordS3RefusedHeader(string? operation, string family, string refusedBy)
+        {
+            Add(_S3RefusedHeaders, new KeyValuePair<string, object?>("operation", Bounded(operation)), new KeyValuePair<string, object?>("header_family", Bounded(family)), new KeyValuePair<string, object?>("refused_by", Bounded(refusedBy)));
         }
 
         /// <summary>

@@ -179,6 +179,7 @@ namespace PepperX.Warden.Server.DataPlane.S3
             ArgumentNullException.ThrowIfNull(response);
             S3RequestState? state = response.State as S3RequestState;
             if (state == null) return;
+            RecordOutcomes(response, state);
             CorsPolicy.ReplaceForwarded(response.Headers, _CorsOrigins(), state.Origin, ExposedWithUserMetadata(response.Headers));
             bool succeeded = response.OriginStatusCode >= 200 && response.OriginStatusCode < 300;
             if (state.Bucket != null && (state.PendingCreate || state.PendingDelete))
@@ -249,6 +250,28 @@ namespace PepperX.Warden.Server.DataPlane.S3
             }
 
             WardenTelemetry.RecordStage(ProtocolEnum.S3, RequestStageEnum.Rewrite, watch.Elapsed.TotalSeconds);
+        }
+
+        /// <summary>
+        /// S25: the outcome counters for a forwarded answer, with the error code read from a buffered error body.
+        /// </summary>
+        private static void RecordOutcomes(GatewayResponseContext response, S3RequestState state)
+        {
+            if (state.Outcomes == null) return;
+            try
+            {
+                string? errorCode = null;
+                if (response.StatusCode >= 400 && response.Mode == GatewayResponseModeEnum.Buffered && response.Body != null && response.Body.Length > 0)
+                {
+                    errorCode = S3TelemetryLabels.ErrorCodeOf(response.GetBodyText());
+                }
+
+                state.Outcomes.RecordForwarded(response.StatusCode, errorCode);
+            }
+            catch (Exception)
+            {
+                // Telemetry never fails a response.
+            }
         }
 
         private async Task<GatewayDecision> DecideCoreAsync(GatewayDecisionContext gateway, RequestContext context, S3RequestState state, bool head, CancellationToken token)
@@ -476,6 +499,7 @@ namespace PepperX.Warden.Server.DataPlane.S3
 
             S3HeaderRefusal? refusal = S3HeaderPolicy.Evaluate("PostObject", name => form.Fields[name], true, tenantId);
             if (refusal == null) return null;
+            state.Outcomes?.RecordRefusedHeader(refusal.Header);
             AuditRefusal(context, classified, "Refused S3 POST upload field " + refusal.Header + ": " + refusal.Message, refusal.StatusCode);
             return Error(refusal.StatusCode, refusal.Code, refusal.Message, resource, context, state, false, null);
         }
@@ -502,6 +526,7 @@ namespace PepperX.Warden.Server.DataPlane.S3
         {
             S3HeaderRefusal? refusal = S3HeaderPolicy.Evaluate(classified.Operation, name => gateway.Headers.Get(name), true, tenantId);
             if (refusal == null) return null;
+            state.Outcomes?.RecordRefusedHeader(refusal.Header);
             try
             {
                 _Authorization.AuditSink?.NotFound(context, classified.Scope, "Refused S3 request header " + refusal.Header + ": " + refusal.Message, refusal.StatusCode);
@@ -676,6 +701,7 @@ namespace PepperX.Warden.Server.DataPlane.S3
             Tenant? tenant = auth.Tenant;
             string xml = S3Xml.ListBuckets(tenantId, tenant?.Name ?? tenantId, visible, withRegion ? region : null, prefix, next);
             WardenTelemetry.RecordRequest(ProtocolEnum.S3, RequestOutcomeEnum.Success);
+            state.Outcomes?.RecordAnswer(200);
             GatewayDecision answer = GatewayDecision.Respond(200, S3Xml.ContentType, Encoding.UTF8.GetBytes(xml), RequestIdHeaders(context, null));
             answer.State = state;
             return answer;
@@ -685,6 +711,7 @@ namespace PepperX.Warden.Server.DataPlane.S3
         {
             Fill(state, context);
             WardenTelemetry.RecordRequest(ProtocolEnum.S3, WardenTelemetry.OutcomeOf(400));
+            state.Outcomes?.RecordAnswer(400);
             byte[] body = Encoding.UTF8.GetBytes(S3Xml.Error(S3ErrorCodes.InvalidArgument, message, null, context.RequestId, argumentName, argumentValue));
             GatewayDecision decision = GatewayDecision.Respond(400, S3Xml.ContentType, body, RequestIdHeaders(context, null));
             decision.State = state;
@@ -798,6 +825,7 @@ namespace PepperX.Warden.Server.DataPlane.S3
 
             state.Operation = classified.Operation;
             state.RewritesBody = classified.RewritesBody;
+            state.Outcomes = S3OutcomeTelemetry.From(gateway.Headers, gateway.QueryString, classified.Operation);
             return classified;
         }
 
@@ -896,6 +924,7 @@ namespace PepperX.Warden.Server.DataPlane.S3
         {
             Fill(state, context);
             WardenTelemetry.RecordRequest(ProtocolEnum.S3, WardenTelemetry.OutcomeOf(status));
+            state.Outcomes?.RecordAnswer(status);
             byte[] body = head ? Array.Empty<byte>() : Encoding.UTF8.GetBytes(S3Xml.Error(code, message, resource, context.RequestId, null, null, elements));
             GatewayDecision decision = GatewayDecision.Respond(status, S3Xml.ContentType, body, RequestIdHeaders(context, retryAfterSeconds));
             decision.State = state;

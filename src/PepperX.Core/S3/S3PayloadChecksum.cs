@@ -50,6 +50,13 @@ namespace PepperX.Core.S3
         /// </summary>
         public string? Value { get; private set; } = null;
 
+        /// <summary>
+        /// What the end of the body decided, as an <see cref="S3TelemetryLabels"/> checksum outcome (S25):
+        /// <c>verified</c> (the value sent matched), <c>computed</c> (no value sent; one was computed), <c>mismatch</c>,
+        /// or <c>invalid</c> (the expected value was missing or malformed). Null until the body has ended.
+        /// </summary>
+        public string? Outcome { get; private set; } = null;
+
         #endregion
 
         #region Private-Members
@@ -163,20 +170,24 @@ namespace PepperX.Core.S3
                 string? expected = _Expected()?.Trim();
                 if (expected == null)
                 {
+                    Outcome = S3TelemetryLabels.ChecksumInvalid;
                     throw new MalformedTrailerException();
                 }
 
                 if (!S3ChecksumAlgorithm.IsWellFormed(Algorithm, expected))
                 {
+                    Outcome = S3TelemetryLabels.ChecksumInvalid;
                     throw new InvalidChecksumException("Value for " + ExpectedName + (IsTrailer ? " trailing header" : " header") + " is invalid.");
                 }
 
                 if (!Convert.FromBase64String(expected).AsSpan().SequenceEqual(Convert.FromBase64String(computed)))
                 {
+                    Outcome = S3TelemetryLabels.ChecksumMismatch;
                     throw new ChecksumMismatchException(MismatchMessage(Algorithm));
                 }
             }
 
+            Outcome = _Expected != null ? S3TelemetryLabels.ChecksumVerified : S3TelemetryLabels.ChecksumComputed;
             Value = computed;
         }
 

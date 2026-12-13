@@ -150,7 +150,8 @@ namespace PepperX.Server.Api.S3
             S3ServerSettings settings = new S3ServerSettings();
             settings.Webserver = new WebserverSettings(_Settings.Hostname, _Settings.Port, _Settings.Ssl);
             if (MaxPutObjectBytes > 0) settings.OperationLimits.MaxPutObjectSize = MaxPutObjectBytes;
-            if (_Analytics != null) settings.PostRequestHandler = PostRequestAsync;
+            // S25: the post-request handler records analytics (when attached) and the S3 outcome counters, so it always runs.
+            settings.PostRequestHandler = PostRequestAsync;
 
             settings.AuthenticatedRequestHandler = AuthenticatedRequestAsync;
 
@@ -197,9 +198,14 @@ namespace PepperX.Server.Api.S3
 
             _ObjectWrite = InstrumentVoid("ObjectWrite", ObjectWriteAsync);
             _Server.Object.Write = _ObjectWrite;
-            _Server.Object.Read = InstrumentResult("ObjectRead", ObjectReadWithOverridesAsync);
+            // S25.1: a GetObject or HeadObject with partNumber (S14) is recorded under its own name.
+            Func<S3Context, Task<S3Object>> readWhole = InstrumentResult("ObjectRead", ObjectReadWithOverridesAsync);
+            Func<S3Context, Task<S3Object>> readPart = InstrumentResult("ObjectReadPart", ObjectReadWithOverridesAsync);
+            _Server.Object.Read = ctx => ctx.Request.RequestedPartNumber != null ? readPart(ctx) : readWhole(ctx);
             _Server.Object.ReadRange = InstrumentResult("ObjectReadRange", ObjectReadRangeWithOverridesAsync);
-            _Server.Object.Exists = InstrumentResult("ObjectExists", ObjectExistsWithOverridesAsync);
+            Func<S3Context, Task<S3ServerLibrary.S3Objects.ObjectMetadata>> existsWhole = InstrumentResult("ObjectExists", ObjectExistsWithOverridesAsync);
+            Func<S3Context, Task<S3ServerLibrary.S3Objects.ObjectMetadata>> existsPart = InstrumentResult("ObjectExistsPart", ObjectExistsWithOverridesAsync);
+            _Server.Object.Exists = ctx => ctx.Request.RequestedPartNumber != null ? existsPart(ctx) : existsWhole(ctx);
             _ObjectDelete = InstrumentVoid("ObjectDelete", ObjectDeleteAsync);
             _Server.Object.Delete = _ObjectDelete;
             _Server.Object.DeleteMultiple = InstrumentResult<DeleteMultiple, DeleteResult>("ObjectDeleteMultiple", ObjectDeleteMultipleAsync);
@@ -513,6 +519,7 @@ namespace PepperX.Server.Api.S3
         {
             if (_Settings.AllowAnonymous || !_Settings.VerifyChunkSignatures) return null;
             if (mode != S3PayloadModeEnum.StreamingSigned && mode != S3PayloadModeEnum.StreamingSignedTrailer) return null;
+            S3RequestTelemetry.Of(ctx).ChunkSignaturesChecked = true;
 
             SigV4ParseResult parsed = SigV4.Parse(SigV4RequestOf(ctx));
             SigV4ChunkVerifier? verifier = null;
@@ -555,8 +562,7 @@ namespace PepperX.Server.Api.S3
 
         private Task PostRequestAsync(S3Context ctx)
         {
-            AnalyticsHost? analytics = _Analytics;
-            if (analytics == null || ctx == null || ctx.Http == null) return Task.CompletedTask;
+            if (ctx == null || ctx.Http == null) return Task.CompletedTask;
             AnalyticsSeriesHandle? series = ctx.Metadata as AnalyticsSeriesHandle;
             string? errorCode = null;
             if (ctx.Metadata is S3AnalyticsMark mark)
@@ -564,9 +570,53 @@ namespace PepperX.Server.Api.S3
                 series = mark.Series;
                 errorCode = mark.ErrorCode;
             }
+
+            // S25: a refusal made before any callback (a header, Content-MD5, a coded error) leaves its code on the carrier.
+            S3RequestTelemetry? carrier = S3RequestTelemetry.Find(ctx);
+            if (errorCode == null && series == null) errorCode = carrier?.ErrorCode;
             S3Request? request = ctx.Request;
-            analytics.RecordS3(ctx.Http, series, series == null && request != null ? request.RequestType.ToString() : AnalyticsRecorder.UnknownOperation, request?.Bucket, request?.Key, errorCode, _Forwarded);
+            string fallback = S3RequestTelemetry.OperationName(request, AnalyticsRecorder.UnknownOperation);
+            _Analytics?.RecordS3(ctx.Http, series, series == null ? fallback : AnalyticsRecorder.UnknownOperation, request?.Bucket, request?.Key, errorCode, _Forwarded);
+            S3RequestTelemetry.Record(ctx, series?.Operation ?? carrier?.Operation ?? fallback, errorCode ?? carrier?.ErrorCode);
             return Task.CompletedTask;
+        }
+
+        /// <summary>
+        /// The start of an instrumented operation: the analytics series, the span, and the S25 carrier's operation.
+        /// </summary>
+        private static Activity? BeginOperation(S3Context ctx, string operation, AnalyticsSeriesHandle? series)
+        {
+            if (series != null) ctx.Metadata = series;
+            S3RequestTelemetry.Of(ctx).Operation = operation;
+            Activity? activity = PepperXTelemetry.StartActivity("s3 " + operation, ActivityKind.Server);
+            activity?.SetTag("pepperx.protocol", "s3");
+            activity?.SetTag("pepperx.operation", operation);
+            return activity;
+        }
+
+        /// <summary>
+        /// An instrumented operation failed: returns whether it still counts as a success (<c>304</c>), and records the
+        /// error on the span, the analytics mark, and the S25 carrier.
+        /// </summary>
+        private static bool FailOperation(S3Context ctx, Exception ex, Activity? activity, AnalyticsSeriesHandle? series)
+        {
+            bool ok = IsNotModified(ex);
+            if (!ok) PepperXTelemetry.RecordException(activity, ex);
+            string? code = ErrorCodeOf(ex);
+            S3RequestTelemetry.Of(ctx).ErrorCode = code;
+            S3RequestTelemetry.Tag(activity, ctx, code, ok);
+            if (series != null) ctx.Metadata = new S3AnalyticsMark(series, code);
+            return ok;
+        }
+
+        /// <summary>
+        /// The end of an instrumented operation.
+        /// </summary>
+        private static void EndOperation(S3Context ctx, string operation, Activity? activity, long startTs, bool ok, bool failed)
+        {
+            if (!failed) S3RequestTelemetry.Tag(activity, ctx, null, false);
+            activity?.Dispose();
+            PepperXTelemetry.RecordS3(operation, Stopwatch.GetElapsedTime(startTs).TotalSeconds, ok);
         }
 
         private Func<S3Context, Task<T>> InstrumentResult<T>(string operation, Func<S3Context, Task<T>> handler)
@@ -575,26 +625,22 @@ namespace PepperX.Server.Api.S3
             return async ctx =>
             {
                 long startTs = Stopwatch.GetTimestamp();
-                if (series != null) ctx.Metadata = series;
-                Activity? activity = PepperXTelemetry.StartActivity("s3 " + operation, ActivityKind.Server);
-                activity?.SetTag("pepperx.protocol", "s3");
-                activity?.SetTag("pepperx.operation", operation);
+                Activity? activity = BeginOperation(ctx, operation, series);
                 bool ok = true;
+                bool failed = false;
                 try
                 {
                     return await handler(ctx).ConfigureAwait(false);
                 }
                 catch (Exception ex)
                 {
-                    ok = IsNotModified(ex);
-                    if (!ok) PepperXTelemetry.RecordException(activity, ex);
-                    if (series != null) ctx.Metadata = new S3AnalyticsMark(series, ErrorCodeOf(ex));
+                    failed = true;
+                    ok = FailOperation(ctx, ex, activity, series);
                     throw;
                 }
                 finally
                 {
-                    activity?.Dispose();
-                    PepperXTelemetry.RecordS3(operation, Stopwatch.GetElapsedTime(startTs).TotalSeconds, ok);
+                    EndOperation(ctx, operation, activity, startTs, ok, failed);
                 }
             };
         }
@@ -605,26 +651,22 @@ namespace PepperX.Server.Api.S3
             return async ctx =>
             {
                 long startTs = Stopwatch.GetTimestamp();
-                if (series != null) ctx.Metadata = series;
-                Activity? activity = PepperXTelemetry.StartActivity("s3 " + operation, ActivityKind.Server);
-                activity?.SetTag("pepperx.protocol", "s3");
-                activity?.SetTag("pepperx.operation", operation);
+                Activity? activity = BeginOperation(ctx, operation, series);
                 bool ok = true;
+                bool failed = false;
                 try
                 {
                     await handler(ctx).ConfigureAwait(false);
                 }
                 catch (Exception ex)
                 {
-                    ok = IsNotModified(ex);
-                    if (!ok) PepperXTelemetry.RecordException(activity, ex);
-                    if (series != null) ctx.Metadata = new S3AnalyticsMark(series, ErrorCodeOf(ex));
+                    failed = true;
+                    ok = FailOperation(ctx, ex, activity, series);
                     throw;
                 }
                 finally
                 {
-                    activity?.Dispose();
-                    PepperXTelemetry.RecordS3(operation, Stopwatch.GetElapsedTime(startTs).TotalSeconds, ok);
+                    EndOperation(ctx, operation, activity, startTs, ok, failed);
                 }
             };
         }
@@ -635,26 +677,22 @@ namespace PepperX.Server.Api.S3
             return async (ctx, arg) =>
             {
                 long startTs = Stopwatch.GetTimestamp();
-                if (series != null) ctx.Metadata = series;
-                Activity? activity = PepperXTelemetry.StartActivity("s3 " + operation, ActivityKind.Server);
-                activity?.SetTag("pepperx.protocol", "s3");
-                activity?.SetTag("pepperx.operation", operation);
+                Activity? activity = BeginOperation(ctx, operation, series);
                 bool ok = true;
+                bool failed = false;
                 try
                 {
                     return await handler(ctx, arg).ConfigureAwait(false);
                 }
                 catch (Exception ex)
                 {
-                    ok = IsNotModified(ex);
-                    if (!ok) PepperXTelemetry.RecordException(activity, ex);
-                    if (series != null) ctx.Metadata = new S3AnalyticsMark(series, ErrorCodeOf(ex));
+                    failed = true;
+                    ok = FailOperation(ctx, ex, activity, series);
                     throw;
                 }
                 finally
                 {
-                    activity?.Dispose();
-                    PepperXTelemetry.RecordS3(operation, Stopwatch.GetElapsedTime(startTs).TotalSeconds, ok);
+                    EndOperation(ctx, operation, activity, startTs, ok, failed);
                 }
             };
         }
@@ -665,26 +703,22 @@ namespace PepperX.Server.Api.S3
             return async (ctx, arg) =>
             {
                 long startTs = Stopwatch.GetTimestamp();
-                if (series != null) ctx.Metadata = series;
-                Activity? activity = PepperXTelemetry.StartActivity("s3 " + operation, ActivityKind.Server);
-                activity?.SetTag("pepperx.protocol", "s3");
-                activity?.SetTag("pepperx.operation", operation);
+                Activity? activity = BeginOperation(ctx, operation, series);
                 bool ok = true;
+                bool failed = false;
                 try
                 {
                     await handler(ctx, arg).ConfigureAwait(false);
                 }
                 catch (Exception ex)
                 {
-                    ok = IsNotModified(ex);
-                    if (!ok) PepperXTelemetry.RecordException(activity, ex);
-                    if (series != null) ctx.Metadata = new S3AnalyticsMark(series, ErrorCodeOf(ex));
+                    failed = true;
+                    ok = FailOperation(ctx, ex, activity, series);
                     throw;
                 }
                 finally
                 {
-                    activity?.Dispose();
-                    PepperXTelemetry.RecordS3(operation, Stopwatch.GetElapsedTime(startTs).TotalSeconds, ok);
+                    EndOperation(ctx, operation, activity, startTs, ok, failed);
                 }
             };
         }
@@ -940,7 +974,7 @@ namespace PepperX.Server.Api.S3
             try
             {
                 S3HeaderCheck.Enforce(ctx, operation, _Settings, _Owner.ID);
-                S3AccessControlHandler.CheckWriteHeaders(ctx, operation);
+                CheckWriteHeaders(ctx, operation);
                 if (ctx.Request.RequestType == S3RequestType.ObjectPost) CheckPostForm(ctx);
                 await VerifyContentMd5Async(ctx, operation).ConfigureAwait(false);
                 if (await HandleBucketConfigurationAsync(ctx, operation).ConfigureAwait(false)) return true;
@@ -950,13 +984,21 @@ namespace PepperX.Server.Api.S3
             }
             catch (S3CodedException coded)
             {
+                S3RequestTelemetry.Of(ctx).ErrorCode = coded.Code;
                 await SendCodedErrorAsync(ctx, coded).ConfigureAwait(false);
                 return true;
             }
             catch (S3Exception s3) when (IsMalformedTrailer(s3))
             {
+                S3RequestTelemetry.Of(ctx).ErrorCode = MalformedTrailerException.AwsCode;
                 await SendCodedErrorAsync(ctx, new S3CodedException(400, MalformedTrailerException.AwsCode, MalformedTrailerException.AwsMessage)).ConfigureAwait(false);
                 return true;
+            }
+            catch (S3Exception refused)
+            {
+                // S25: S3Server writes this answer; its code is kept for analytics and the outcome counters.
+                S3RequestTelemetry.Of(ctx).ErrorCode = ErrorCodeOf(refused);
+                throw;
             }
 
             if (ctx.Request.RequestType != S3RequestType.BucketReadTags) return false;
@@ -982,6 +1024,52 @@ namespace PepperX.Server.Api.S3
             ctx.Response.ContentType = "application/xml";
             await ctx.Response.Send(xml).ConfigureAwait(false);
             return true;
+        }
+
+        /// <summary>
+        /// S16's ACL and object ownership header checks, noting the refused family for S25.
+        /// </summary>
+        private static void CheckWriteHeaders(S3Context ctx, string? operation)
+        {
+            try
+            {
+                S3AccessControlHandler.CheckWriteHeaders(ctx, operation);
+            }
+            catch (Exception ex) when (ex is S3CodedException || ex is S3Exception)
+            {
+                bool acl = ctx.Request.RetrieveHeaderValue(S3AccessControl.CannedAclHeader) != null || HasGrantHeader(ctx);
+                S3RequestTelemetry.Of(ctx).RefusedHeaderFamily = acl ? S3TelemetryLabels.FamilyAcl : S3TelemetryLabels.FamilyObjectOwnership;
+                throw;
+            }
+        }
+
+        private static bool HasGrantHeader(S3Context ctx)
+        {
+            foreach (string? name in ctx.Http.Request.Headers.AllKeys)
+            {
+                if (name != null && name.StartsWith(S3AccessControl.GrantHeaderPrefix, StringComparison.OrdinalIgnoreCase)) return true;
+            }
+
+            return false;
+        }
+
+        /// <summary>
+        /// S25: note an upload's flexible checksum (sent or computed) so its outcome is counted when the request ends, and
+        /// a refusal of its headers.
+        /// </summary>
+        private static S3PayloadChecksum? TrackChecksum(S3Context ctx, Func<S3PayloadChecksum?> create)
+        {
+            try
+            {
+                S3PayloadChecksum? checksum = create();
+                S3RequestTelemetry.Of(ctx).Checksum = checksum;
+                return checksum;
+            }
+            catch (InvalidChecksumException)
+            {
+                S3RequestTelemetry.Of(ctx).ChecksumRefused = true;
+                throw;
+            }
         }
 
         private static async Task SendCodedErrorAsync(S3Context ctx, S3CodedException coded)
@@ -1124,7 +1212,7 @@ namespace PepperX.Server.Api.S3
 
                 // S10: the flexible checksum the upload carries (header or trailer), or the node's default (D6), checked
                 // for form before the body is read and compared when it ends.
-                S3PayloadChecksum? checksum = S3FlexibleChecksum.FromRequest(ctx.Http.Request.Headers, payload, structuredWrite ? S3ChecksumAlgorithmEnum.None : _Settings.DefaultChecksumAlgorithm);
+                S3PayloadChecksum? checksum = TrackChecksum(ctx, () => S3FlexibleChecksum.FromRequest(ctx.Http.Request.Headers, payload, structuredWrite ? S3ChecksumAlgorithmEnum.None : _Settings.DefaultChecksumAlgorithm));
                 if (structuredWrite && _DataTypes != null)
                 {
                     // D12: PutObject with the envelope content type creates or replaces a structured value. Its ETag
@@ -1642,7 +1730,7 @@ namespace PepperX.Server.Api.S3
                     // without it the source's full-object checksum is kept, and a source with none (or with a composite
                     // one, which describes parts the copy does not have) gets the composite's algorithm or the node's
                     // default (D6).
-                    S3PayloadChecksum? checksum = CopyChecksum(copyAlgorithm, from.Attributes, attributes);
+                    S3PayloadChecksum? checksum = TrackChecksum(ctx, () => CopyChecksum(copyAlgorithm, from.Attributes, attributes));
 
                     ObjectWriteResponse written = await _Writes.WriteAsync(bucket, key, handle.Payload, contentType, new List<string>(from.Labels), tags, metadataObject, false, ctx.Http.Token, null, expiry, attributes, null, checksum, destinationCondition).ConfigureAwait(false);
                     S3VersioningHandler.AddVersionHeader(ctx, written.VersionId, false);
@@ -1915,7 +2003,7 @@ namespace PepperX.Server.Api.S3
                 // S11: the part's checksum (a header or a trailer) is verified as it streams; an upload with a checksum
                 // algorithm computes the part's own when it carries none, and the service refuses another algorithm.
                 S3ChecksumAlgorithmEnum uploadAlgorithm = await UploadChecksumAlgorithmAsync(ctx).ConfigureAwait(false);
-                S3PayloadChecksum? checksum = S3FlexibleChecksum.FromRequest(ctx.Http.Request.Headers, payload, uploadAlgorithm);
+                S3PayloadChecksum? checksum = TrackChecksum(ctx, () => S3FlexibleChecksum.FromRequest(ctx.Http.Request.Headers, payload, uploadAlgorithm));
                 PepperX.Core.Models.MultipartPart part = await _Multipart.UploadPartAsync(ctx.Request.Bucket, ctx.Request.UploadId, ctx.Request.PartNumber, payload, ctx.Http.Token, expectedMd5, checksum).ConfigureAwait(false);
                 ctx.Response.Headers.Add("ETag", "\"" + part.Md5 + "\"");
                 if (checksum != null && checksum.Value != null) ctx.Response.Headers.Set(S3ChecksumAlgorithm.HeaderName(checksum.Algorithm), checksum.Value);

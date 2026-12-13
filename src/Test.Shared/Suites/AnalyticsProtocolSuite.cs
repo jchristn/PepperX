@@ -715,8 +715,11 @@ namespace Test.Shared.Suites
                 return Task.CompletedTask;
             }));
 
+            // S25: the S3 outcome labels, counters, error kinds, and span attributes.
+            cases.AddRange(AnalyticsS3OutcomeCases.Build(durable));
+
             if (target == TestTargetEnum.Durable) ApplySkips(cases, DurableSkips);
-            return new TestSuiteDescriptor(SuiteId, "Analytics protocol instrumentation and gauges (T-ANL-51 to 72, 95 to 97)", cases);
+            return new TestSuiteDescriptor(SuiteId, "Analytics protocol instrumentation and gauges (T-ANL-51 to 72, 95 to 97, 99 to 102)", cases);
         }
 
         /// <summary>
