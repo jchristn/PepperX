@@ -175,7 +175,10 @@ namespace PepperX.Core.Services
             {
                 if (payload == null) throw new ArgumentNullException(nameof(payload));
 
-                Container container = await RequireContainerAsync(containerName, token).ConfigureAwait(false);
+                // S31.4: a condition carries the container it was evaluated in, read a moment ago for this request.
+                Container container = condition?.ResolvedIn != null && String.Equals(condition.ResolvedIn.Name, containerName, StringComparison.Ordinal)
+                    ? condition.ResolvedIn
+                    : await RequireContainerAsync(containerName, token).ConfigureAwait(false);
                 ValidateKey(key, false);
                 List<string> normalizedLabels = NormalizeLabels(labels);
                 Dictionary<string, string> normalizedTags = tags ?? new Dictionary<string, string>();
@@ -462,11 +465,15 @@ namespace PepperX.Core.Services
             // Only the entity-tag conditions apply to a write.
             S3Preconditions tagsOnly = new S3Preconditions(conditions.IfMatch, conditions.IfNoneMatch, null, null);
             Container container = await RequireContainerAsync(containerName, token).ConfigureAwait(false);
-            Extent? current = await _Db.Extents.ReadActiveAsync(container.Id, key, token).ConfigureAwait(false);
+            // S31.4: the row alone (its identity, change counter, entity tag, and time); hydrating its labels, tags,
+            // metadata, and parts cost four more round trips on a Durable node.
+            Extent? current = await _Db.Extents.ReadActiveRowAsync(container.Id, key, token).ConfigureAwait(false);
             if (current == null)
             {
                 if (!tagsOnly.EvaluateAbsent().Passes) throw new ObjectNotFoundException(containerName, key);
-                return ObjectWriteCondition.Absent();
+                ObjectWriteCondition absent = ObjectWriteCondition.Absent();
+                absent.ResolvedIn = container;
+                return absent;
             }
 
             string etag;
@@ -490,7 +497,9 @@ namespace PepperX.Core.Services
 
             S3PreconditionResult result = tagsOnly.Evaluate(etag, current.CreatedUtc);
             if (!result.Passes) throw new PreconditionFailedException(key, result.Condition ?? S3Preconditions.IfMatchHeader);
-            return ObjectWriteCondition.Current(extentId, version);
+            ObjectWriteCondition matched = ObjectWriteCondition.Current(extentId, version);
+            matched.ResolvedIn = container;
+            return matched;
         }
 
         /// <summary>

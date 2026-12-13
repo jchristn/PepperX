@@ -155,3 +155,53 @@ Through Warden, large objects cost 3 to 6 percent on both builds (`put-large` 37
 492 before; `get-large` 3,479 against 3,698 after), and Warden's own working set did not grow with the object
 (at most +2 MiB). Each miss has a follow-up item in `S3_IMPROVEMENTS_PLAN.md` (S31). Not measured here: Memory mode,
 a Linux host, more than one node behind Warden, and concurrency on the large-object workloads.
+
+Round 2 (2026-12-12, after S31; commit `60f90c66`, baseline `4f7d1814`, the same host, configuration, and options
+as round 1): `results/s3-60f90c66-core-20261213T030406Z.json`, `results/s3-60f90c66-checksum-20261213T030406Z.json`,
+`results/s3-60f90c66-chunksig-20261213T030406Z.json`. A second core round with five runs,
+`results/s3-60f90c66-cond-core-20261213T031836Z.json`, was meant to rerun only the small-object workloads (the
+group's own `--workload` list took precedence over the one passed after `--`), so it repeats the whole core group;
+it is used here for the conditional writes. Intermediate runs after S31.2 and S31.3 are
+`results/s3-1db3a4f9-s31-2-*.json` and `results/s3-b95a7384-s31-3-chunksig-*.json`. While round 2 ran, other jobs
+kept the host busy (load average 12 to 14), so absolute rates moved between groups by
+up to 15 percent (`put-large` on `after-direct`: 595 MiB/s in the core group, 694 in the checksum group), and
+small-object p50s moved by 1 to 3 ms between runs. The hypotheses compare arms of the same group, which run
+interleaved.
+
+| Hypothesis | Round 1 (`497508e1`) | Round 2 (`60f90c66`) | Result |
+|---|---|---|---|
+| 1. 1 GiB `GetObject` | +2,043 to +3 MiB; 2,726 to 3,698 MiB/s | +2,043 to +3 MiB; 2,408 to 3,315 MiB/s (five-run round: 2,726 to 4,015) | Met |
+| 2. Default CRC64NVME under 5 percent | 377 against 490 MiB/s: 23 percent | 694 against 683 MiB/s with `None`: no measurable cost | Met |
+| 3. SHA256 under 15 percent | 423 against 493 MiB/s: 14 percent | 579 against 483 MiB/s on `before`: 20 percent faster than `before` without a checksum | Met |
+| 4. Chunk-signature verification under 10 percent | 278 against 321 MiB/s: 13 percent | 694 against 700 MiB/s unverified: 1 percent | Met |
+| 4a. Unverified decoding back to the `before` rate | 321 against 364 MiB/s | 700 against 419 MiB/s | Met |
+| 5. Conditional `PutObject` under 1 ms p50 | `If-None-Match: *` +3.3 ms, `If-Match` +4.6 ms | Three-run round: +1.4 ms and -0.5 ms. Five-run round: -1.4 ms and +2.3 ms. All eight runs pooled: +0.2 ms and +1.0 ms | Met for `If-None-Match: *`; `If-Match` at the limit, within this round's noise |
+
+What changed (S31, in `S3_IMPROVEMENTS_PLAN.md`):
+
+1. **CRC64NVME and CRC32C** now use System.IO.Hashing 11's parameter sets (`Crc64ParameterSet.Nvme`,
+   `Crc32ParameterSet.Crc32C`), which fold the data with PMULL on ARM64 and PCLMULQDQ on x64: 30,308 MiB/s for
+   CRC64NVME (1,969 in round 1) and 31,571 MiB/s for CRC32C (10,780) in `ClientHashingMiBPerSecond`.
+2. **MD5 runs beside the rest.** MD5 is the slowest step per byte (754 to 832 MiB/s here). The Disk driver's copy now
+   computes it on a pool thread while the request thread computes SHA-256, writes, and reads the next buffer, so an
+   upload is bound by MD5 alone instead of MD5 plus SHA-256 plus the checksum in series. That is why every `after`
+   upload row rose to between 580 and 700 MiB/s, why the SHA256 header no longer costs anything measurable (SHA-256
+   now overlaps MD5), and why `CompleteMultipartUpload` of 256 MiB without a checksum fell from 668 ms to 377 ms
+   (524 ms on `before`).
+3. **The `aws-chunked` decoder** read every chunk header and CRLF one byte per read of the request body (about 95
+   reads per 64 KiB chunk). It now parses them from a 512-byte read-ahead and reads chunk data straight into the
+   caller's buffer. The chunk SHA-256 that verification adds also overlaps MD5 now.
+4. **Conditional writes** made up to seven more PostgreSQL round trips than an unconditional write (about 0.6 ms each
+   to PostgreSQL in Docker Desktop here, measured by timing each step of the write and reading PostgreSQL's statement
+   log): the container was read twice, the current row was read with its labels, tags, user metadata, and parts
+   (four round trips when the key exists, which is why `If-Match` cost more), and the check under the lock was a
+   round trip of its own. There was no serializable transaction or retry. A conditional write now makes one round
+   trip more than an unconditional one (the current row), and every overwrite one fewer than before (the key lock,
+   the check, and the versioning state go in one batch). That last round trip, about 0.6 ms, is why `If-Match` sits
+   near 1 ms: reading the container and the row in one query would remove it.
+
+The D6 default (`Crc64Nvme`) and `S3.VerifyChunkSignatures` `true` are confirmed: neither has a measurable cost now.
+
+`s3.sh` itself changed in round 2: on macOS it now works in the physical path of its `mktemp -d` directory. From the
+`/var` link to `/private/var`, the `before` build's restore dropped its project reference to PepperX.Core, and that
+build failed. It did not in round 1, and the cause was not traced further.

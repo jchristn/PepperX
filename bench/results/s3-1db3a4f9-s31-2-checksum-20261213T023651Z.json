@@ -1,0 +1,340 @@
+{
+  "Harness": "Test.Performance --mode s3 (S3_IMPROVEMENTS_PLAN.md S27)",
+  "TimestampUtc": "2026-12-13T02:38:05.7880080Z",
+  "Commit": "1db3a4f9",
+  "BaselineCommit": "4f7d1814",
+  "Host": "Darwin 25.6.0 arm64; Apple M5 Max; 18 CPUs; 128 GiB; macOS 26.6; dotnet 10.0.403",
+  "Configuration": "native processes on 127.0.0.1; nodes Durable (Disk extents under /private/var/folders/1z/gzpgc6h90hv_m3r334jvp6nr0000gn/T/pepperx-s3bench.Hi1VKG, PostgreSQL 17 in Docker on 127.0.0.1:55531), RESP/WebSockets/MCP off, log level Warn; Warden on SQLite with defaults (shared state, request history, key cache) and RESP/WebSockets/MCP off; raw SigV4 requests with UNSIGNED-PAYLOAD; group checksum",
+  "LargeObjectMiB": 1024,
+  "MultipartMiB": 256,
+  "PartMiB": 16,
+  "ChunkBytes": 65536,
+  "SmallObjectBytes": 1024,
+  "Workers": 1,
+  "WarmupSeconds": 2,
+  "DurationSeconds": 8,
+  "Runs": 3,
+  "Pick": "median by throughput",
+  "ClientHashingMiBPerSecond": {
+    "CRC32": 25685,
+    "CRC32C": 31569,
+    "CRC64NVME": 29978,
+    "SHA1": 3097,
+    "SHA256": 3132,
+    "MD5": 832,
+    "SHA256 (System.Security.Cryptography)": 3115
+  },
+  "Arms": [
+    "after-direct (rest -, s3 http://127.0.0.1:28301, resp -)",
+    "after-nochecksum (rest -, s3 http://127.0.0.1:28361, resp -)"
+  ],
+  "Runtime": ".NET 10.0.14, server GC True, 18 logical CPUs, macOS 26.6.0",
+  "Picked": [
+    {
+      "Arm": "after-direct",
+      "Workload": "put-large",
+      "Run": 2,
+      "Workers": 1,
+      "Operations": 1,
+      "Errors": 0,
+      "Seconds": 1.4958082,
+      "OpsPerSecond": 0.6685349097564782,
+      "MiBPerSecond": 684.5797475906337,
+      "P50Ms": 1495.8082,
+      "P99Ms": 1495.8082,
+      "MeanMs": 1495.8082,
+      "PeakRssDeltaMiB": {
+        "node": 1.5
+      },
+      "RssBeforeMiB": {
+        "node": 304.2
+      },
+      "Extra": {}
+    },
+    {
+      "Arm": "after-nochecksum",
+      "Workload": "put-large",
+      "Run": 3,
+      "Workers": 1,
+      "Operations": 1,
+      "Errors": 0,
+      "Seconds": 1.4916113,
+      "OpsPerSecond": 0.6704159454946473,
+      "MiBPerSecond": 686.5059281865189,
+      "P50Ms": 1491.6113,
+      "P99Ms": 1491.6113,
+      "MeanMs": 1491.6113,
+      "PeakRssDeltaMiB": {
+        "node": 2.4
+      },
+      "RssBeforeMiB": {
+        "node": 330.8
+      },
+      "Extra": {}
+    },
+    {
+      "Arm": "after-direct",
+      "Workload": "put-small-new",
+      "Run": 2,
+      "Workers": 1,
+      "Operations": 861,
+      "Errors": 0,
+      "Seconds": 8,
+      "OpsPerSecond": 107.625,
+      "MiBPerSecond": 0,
+      "P50Ms": 8.783176444452954,
+      "P99Ms": 14.160466108633406,
+      "MeanMs": 9.275428548199772,
+      "PeakRssDeltaMiB": {},
+      "RssBeforeMiB": {},
+      "Extra": {}
+    },
+    {
+      "Arm": "after-nochecksum",
+      "Workload": "put-small-new",
+      "Run": 1,
+      "Workers": 1,
+      "Operations": 850,
+      "Errors": 0,
+      "Seconds": 8,
+      "OpsPerSecond": 106.25,
+      "MiBPerSecond": 0,
+      "P50Ms": 8.696214301438568,
+      "P99Ms": 16.770302762760814,
+      "MeanMs": 9.397176388235286,
+      "PeakRssDeltaMiB": {},
+      "RssBeforeMiB": {},
+      "Extra": {}
+    }
+  ],
+  "AllRuns": [
+    {
+      "Arm": "after-direct",
+      "Workload": "put-large",
+      "Run": 1,
+      "Workers": 1,
+      "Operations": 1,
+      "Errors": 0,
+      "Seconds": 1.8524741,
+      "OpsPerSecond": 0.5398186133884408,
+      "MiBPerSecond": 552.7742601097634,
+      "P50Ms": 1852.4741,
+      "P99Ms": 1852.4741,
+      "MeanMs": 1852.4741,
+      "PeakRssDeltaMiB": {
+        "node": 9.6
+      },
+      "RssBeforeMiB": {
+        "node": 120.2
+      },
+      "Extra": {}
+    },
+    {
+      "Arm": "after-nochecksum",
+      "Workload": "put-large",
+      "Run": 1,
+      "Workers": 1,
+      "Operations": 1,
+      "Errors": 0,
+      "Seconds": 1.5690691,
+      "OpsPerSecond": 0.637320561599231,
+      "MiBPerSecond": 652.6162550776125,
+      "P50Ms": 1569.0691000000002,
+      "P99Ms": 1569.0691000000002,
+      "MeanMs": 1569.0691000000002,
+      "PeakRssDeltaMiB": {
+        "node": 8.1
+      },
+      "RssBeforeMiB": {
+        "node": 121.5
+      },
+      "Extra": {}
+    },
+    {
+      "Arm": "after-direct",
+      "Workload": "put-small-new",
+      "Run": 1,
+      "Workers": 1,
+      "Operations": 792,
+      "Errors": 0,
+      "Seconds": 8,
+      "OpsPerSecond": 99,
+      "MiBPerSecond": 0,
+      "P50Ms": 9.323518782070856,
+      "P99Ms": 23.521640706144318,
+      "MeanMs": 10.08566715277777,
+      "PeakRssDeltaMiB": {},
+      "RssBeforeMiB": {},
+      "Extra": {}
+    },
+    {
+      "Arm": "after-nochecksum",
+      "Workload": "put-small-new",
+      "Run": 1,
+      "Workers": 1,
+      "Operations": 850,
+      "Errors": 0,
+      "Seconds": 8,
+      "OpsPerSecond": 106.25,
+      "MiBPerSecond": 0,
+      "P50Ms": 8.696214301438568,
+      "P99Ms": 16.770302762760814,
+      "MeanMs": 9.397176388235286,
+      "PeakRssDeltaMiB": {},
+      "RssBeforeMiB": {},
+      "Extra": {}
+    },
+    {
+      "Arm": "after-nochecksum",
+      "Workload": "put-large",
+      "Run": 2,
+      "Workers": 1,
+      "Operations": 1,
+      "Errors": 0,
+      "Seconds": 1.4796889,
+      "OpsPerSecond": 0.6758177343899788,
+      "MiBPerSecond": 692.0373600153383,
+      "P50Ms": 1479.6888999999999,
+      "P99Ms": 1479.6888999999999,
+      "MeanMs": 1479.6888999999999,
+      "PeakRssDeltaMiB": {
+        "node": 1.5
+      },
+      "RssBeforeMiB": {
+        "node": 306.2
+      },
+      "Extra": {}
+    },
+    {
+      "Arm": "after-direct",
+      "Workload": "put-large",
+      "Run": 2,
+      "Workers": 1,
+      "Operations": 1,
+      "Errors": 0,
+      "Seconds": 1.4958082,
+      "OpsPerSecond": 0.6685349097564782,
+      "MiBPerSecond": 684.5797475906337,
+      "P50Ms": 1495.8082,
+      "P99Ms": 1495.8082,
+      "MeanMs": 1495.8082,
+      "PeakRssDeltaMiB": {
+        "node": 1.5
+      },
+      "RssBeforeMiB": {
+        "node": 304.2
+      },
+      "Extra": {}
+    },
+    {
+      "Arm": "after-nochecksum",
+      "Workload": "put-small-new",
+      "Run": 2,
+      "Workers": 1,
+      "Operations": 685,
+      "Errors": 0,
+      "Seconds": 8,
+      "OpsPerSecond": 85.625,
+      "MiBPerSecond": 0,
+      "P50Ms": 10.298965133362394,
+      "P99Ms": 54.80048262994888,
+      "MeanMs": 11.659528081751835,
+      "PeakRssDeltaMiB": {},
+      "RssBeforeMiB": {},
+      "Extra": {}
+    },
+    {
+      "Arm": "after-direct",
+      "Workload": "put-small-new",
+      "Run": 2,
+      "Workers": 1,
+      "Operations": 861,
+      "Errors": 0,
+      "Seconds": 8,
+      "OpsPerSecond": 107.625,
+      "MiBPerSecond": 0,
+      "P50Ms": 8.783176444452954,
+      "P99Ms": 14.160466108633406,
+      "MeanMs": 9.275428548199772,
+      "PeakRssDeltaMiB": {},
+      "RssBeforeMiB": {},
+      "Extra": {}
+    },
+    {
+      "Arm": "after-direct",
+      "Workload": "put-large",
+      "Run": 3,
+      "Workers": 1,
+      "Operations": 1,
+      "Errors": 0,
+      "Seconds": 1.4853173,
+      "OpsPerSecond": 0.673256818593576,
+      "MiBPerSecond": 689.4149822398218,
+      "P50Ms": 1485.3173,
+      "P99Ms": 1485.3173,
+      "MeanMs": 1485.3173,
+      "PeakRssDeltaMiB": {
+        "node": 0.4
+      },
+      "RssBeforeMiB": {
+        "node": 333.5
+      },
+      "Extra": {}
+    },
+    {
+      "Arm": "after-nochecksum",
+      "Workload": "put-large",
+      "Run": 3,
+      "Workers": 1,
+      "Operations": 1,
+      "Errors": 0,
+      "Seconds": 1.4916113,
+      "OpsPerSecond": 0.6704159454946473,
+      "MiBPerSecond": 686.5059281865189,
+      "P50Ms": 1491.6113,
+      "P99Ms": 1491.6113,
+      "MeanMs": 1491.6113,
+      "PeakRssDeltaMiB": {
+        "node": 2.4
+      },
+      "RssBeforeMiB": {
+        "node": 330.8
+      },
+      "Extra": {}
+    },
+    {
+      "Arm": "after-direct",
+      "Workload": "put-small-new",
+      "Run": 3,
+      "Workers": 1,
+      "Operations": 903,
+      "Errors": 0,
+      "Seconds": 8,
+      "OpsPerSecond": 112.875,
+      "MiBPerSecond": 0,
+      "P50Ms": 8.440459925243758,
+      "P99Ms": 13.607929599111774,
+      "MeanMs": 8.85093098228129,
+      "PeakRssDeltaMiB": {},
+      "RssBeforeMiB": {},
+      "Extra": {}
+    },
+    {
+      "Arm": "after-nochecksum",
+      "Workload": "put-small-new",
+      "Run": 3,
+      "Workers": 1,
+      "Operations": 855,
+      "Errors": 0,
+      "Seconds": 8,
+      "OpsPerSecond": 106.875,
+      "MiBPerSecond": 0,
+      "P50Ms": 8.959718290986459,
+      "P99Ms": 15.18193631737906,
+      "MeanMs": 9.338524672514623,
+      "PeakRssDeltaMiB": {},
+      "RssBeforeMiB": {},
+      "Extra": {}
+    }
+  ]
+}

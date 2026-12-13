@@ -69,7 +69,9 @@ while [ $# -gt 0 ]; do
 done
 HARNESS_ARGS=("$@")
 
-WORK="$(mktemp -d "${TMPDIR:-/tmp}/pepperx-s3bench.XXXXXX")"
+# The physical path (pwd -P): on macOS TMPDIR is under /var, a link to /private/var, and a restore of the baseline
+# from the linked path dropped its project reference to PepperX.Core (the "before" build then failed, S31).
+WORK="$(cd "$(mktemp -d "${TMPDIR:-/tmp}/pepperx-s3bench.XXXXXX")" && pwd -P)"
 PG_NAME="pepperx-s3bench-$$"
 echo "==> work directory $WORK"
 

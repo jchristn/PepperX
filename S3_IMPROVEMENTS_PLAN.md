@@ -115,11 +115,11 @@ it. An item that does not touch a surface says so in its Log ("Dashboard: no cha
 | S24 | SDKs | S07, S13, S22 | Done |
 | S25 | Analytics, telemetry, and Grafana | S12, S13, S10, S16 | Done |
 | S26 | Client conformance suite and CI | S01, all behavior items | Done except S26.4 (no coverage gate exists; maintainer decision) |
-| S27 | Benchmarks | S02, S10, S13 | Done (three hypotheses missed; follow-ups in S31) |
+| S27 | Benchmarks | S02, S10, S13 | Done (round 2 after S31: every hypothesis met, `If-Match` at the limit) |
 | S28 | Documentation, README, and Docker Hub pages | all behavior items | Not started |
 | S29 | Postman | all behavior items | Not started |
 | S30 | Release and upgrade notes | all | Not started |
-| S31 | Performance follow-ups from S27 | S27 | Not started |
+| S31 | Performance follow-ups from S27 | S27 | Done |
 
 ## Gap traceability
 
@@ -3537,6 +3537,16 @@ Log:
   - **Surfaces:** bench tooling and docs only (`bench/README.md`, `docs/S3_API.md`, `docs/WARDEN.md`, CHANGELOG).
     Node, Warden, REST/WebSockets/MCP, storage, dashboards, SDKs, Grafana, Postman: no change. No product code
     changed, so no test suite was rerun; `Test.Performance` builds with 0 warnings.
+- 2026-12-12: Round 2 after S31 (commit `60f90c66`, same host and options; `bench/results/s3-60f90c66-*.json`).
+  1. `GetObject`: +2,043 to +3 MiB, 2,408 to 3,315 MiB/s. **Met.**
+  2. Default CRC64NVME: 694 MiB/s against 683 with `None`. **Met** (was 23 percent).
+  3. SHA256: 579 MiB/s against 483 on `before`. **Met.**
+  4. Chunk-signature verification: 694 against 700 MiB/s unverified, 1 percent; unverified 700 against 419 on
+     `before`. **Met** (was 13 percent, and the decoder was slower than `before`).
+  5. Conditional `PutObject`: +1.4 and -0.5 ms (three runs), -1.4 and +2.3 ms (five runs), +0.2 and +1.0 ms over all
+     eight runs pooled, for `If-None-Match: *` and `If-Match`. **Met for `If-None-Match: *`; `If-Match` at the limit**,
+     within the noise of a host other jobs kept loaded (small-write p50s moved by 1 to 3 ms between runs). The cost
+     left is one PostgreSQL round trip (about 0.6 ms). Details in S31's Log and `bench/README.md`.
 
 ### S28. Documentation, README, and Docker Hub pages
 
@@ -3614,22 +3624,73 @@ Status: Not started · Depends on: S27
 
 From the hypotheses S27 missed (`bench/README.md`, S3 results). Rerun `bench/s3.sh` after each and record the result.
 
-- [ ] S31.1 CRC64NVME at memory speed: a carry-less multiplication (folding) implementation of `Crc64Nvme` on ARM64
+- [x] S31.1 CRC64NVME at memory speed: a carry-less multiplication (folding) implementation of `Crc64Nvme` on ARM64
       (PMULL) and x64 (PCLMULQDQ), with the slicing-by-8 tables as the fallback and the AWS SDK test vectors.
       Target: the default checksum under 5 percent of 1 GiB `PutObject` throughput (S27 measured 23 percent).
-- [ ] S31.2 Hash once per byte: compute MD5, SHA-256, and the checksum in one pass over each buffer (or on parallel
-      buffers) instead of three streams in series; the same at `CompleteMultipartUpload`.
-- [ ] S31.3 Chunk decoding and verification: profile `AwsChunkedStream` and `SigV4ChunkVerifier` (S27: unverified
+      (Claude, 2026-12-12)
+- [x] S31.2 Hash once per byte: compute MD5, SHA-256, and the checksum in one pass over each buffer (or on parallel
+      buffers) instead of three streams in series; the same at `CompleteMultipartUpload`. (Claude, 2026-12-12)
+- [x] S31.3 Chunk decoding and verification: profile `AwsChunkedStream` and `SigV4ChunkVerifier` (S27: unverified
       321 MiB/s against 364 before; verified 278 MiB/s). Target: verification under 10 percent, decoding back to the
-      `before` rate.
-- [ ] S31.4 Conditional writes: find the extra milliseconds (`ObjectWriteService.ResolveConditionAsync` and the commit
+      `before` rate. (Claude, 2026-12-12)
+- [x] S31.4 Conditional writes: find the extra milliseconds (`ObjectWriteService.ResolveConditionAsync` and the commit
       under the condition; S27: +3.3 ms for `If-None-Match: *`, +4.6 ms for `If-Match` on a Durable node). Target:
-      under 1 ms p50, or record why a Durable node cannot.
+      under 1 ms p50, or record why a Durable node cannot. (Claude, 2026-12-12)
 
 Acceptance criteria: each target met on a rerun of `bench/s3.sh`, or the hypothesis revised in `bench/README.md` with
 the reason, and the D6 default confirmed or changed on the new numbers.
 
 Log:
+
+- 2026-12-12: Done. Commits: S31.1 `4440d524`, S31.2 `1db3a4f9`, S31.3 `b95a7384`, S31.4 `60f90c66`, then the
+  benchmark round, docs, and this Log.
+  - **S31.1.** System.IO.Hashing 11 (already referenced) has `Crc64ParameterSet.Nvme` and `Crc32ParameterSet.Crc32C`,
+    and folds 128-bit lanes with PMULL (ARM64) and PCLMULQDQ (x64), with tables elsewhere; it measured 32 GB/s for
+    both here. `Crc64Nvme` and `Crc32c` keep their API and delegate to it, rather than carrying a second folding
+    implementation. CRC64NVME 1,969 to 30,308 MiB/s, CRC32C 10,780 to 31,571 MiB/s (`ClientHashingMiBPerSecond`).
+    New S3Core cases `Crc64NvmeEquivalence`, `Crc32cEquivalence` (the former slicing-by-8 code kept in the test as the
+    reference, a table CRC-32C, and the AWS SDK's `ComputeCRC64NVMEHash`/`ComputeCRC32CHash`; every length to 300
+    bytes and 62 random lengths to 1 MiB, unaligned offsets, random incremental splits) and `CrcCombineEquivalence`
+    (S11's combine against the CRC of the joined bytes).
+  - **S31.2.** One pass in series measured slower than overlapping: MD5 (754 to 832 MiB/s) is the bound, so
+    `HashHelper.CopyAndHashAsync` (every Disk `PutObject`, part, completion, and REST write) runs MD5 on a pool thread
+    over one of two 512 KiB pooled buffers while the request thread computes SHA-256, writes, and fills the other.
+    Each MD5 step waits for the previous one; a buffer is refilled only after its MD5 finished; reads under 64 KiB
+    hash inline. Digests byte-identical (new `CopyAndHashEquivalence`). After S31.1 and S31.2 alone the checksum
+    group read 685 against 687 MiB/s (`s3-1db3a4f9-s31-2-checksum-*.json`). Memory mode (`MemoryExtentStorageDriver`)
+    still hashes in series: not measured, and its segments are pooled, so overlapping needs more care.
+  - **S31.3.** Profiled by reading the code path and counting source reads: the decoder read headers and CRLFs one
+    byte per `ReadAsync` of the request body (about 95 per signed 64 KiB chunk). Now a 512-byte pooled read-ahead
+    (`AwsChunkedStream.ReadAheadBytes`), data read straight into the caller's buffer, several buffered chunks per
+    read, reused line builder and digest buffer; `SigV4ChunkVerifier` builds the string to sign in a stack buffer.
+    The decoder may read up to 512 bytes beyond where it refuses a body (the drain case allows for it). New
+    `ChunkedSourceReads` (two source reads per chunk). Chunksig group after S31.3: 689 verified, 688 unverified,
+    407 `before` (`s3-b95a7384-s31-3-chunksig-*.json`).
+  - **S31.4.** Found by timing each step of a write on a node (temporary instrumentation, not committed) and
+    PostgreSQL's statement log: about 0.6 ms per round trip to PostgreSQL in Docker Desktop; a conditional write
+    made three (`If-None-Match: *` on a new key) to seven (`If-Match` on an existing key) more round trips than an
+    unconditional one. No lock wait, serializable transaction, or retry. Changes: `IExtentMethods.ReadActiveRowAsync`
+    (no hydration; default is `ReadActiveAsync`, PostgreSQL implements it); `ObjectWriteCondition` carries the
+    container it was resolved in and `WriteAsync` reuses it; the advisory lock, the condition's `SELECT ... FOR
+    UPDATE`, and the versioning state go in one `NpgsqlBatch` (each statement still runs after the lock, with its
+    own READ COMMITTED snapshot, in the commit's transaction). Conditional now costs one round trip; reading the
+    container and the row in one query would remove it (not done).
+  - **Benchmark** (S27 round 2, `bench/results/s3-60f90c66-*.json`; the five-run core round
+    `s3-60f90c66-cond-core-*.json`): see S27's Log. All targets met except `If-Match`, which is at 1 ms within the
+    run-to-run noise (+1.0 ms pooled over eight runs). D6 and `S3.VerifyChunkSignatures` `true` confirmed.
+    `bench/s3.sh` now works in the physical path of its work directory (the `before` build failed from the `/var`
+    link on this host).
+  - **Tests** (private PostgreSQL 17 on port 55532): `S3Core,S3Protocol,S3ProtocolMemory,S3Multipart,
+    S3MultipartMemory,ObjectAttributesProtocol,ObjectAttributesProtocolMemory,ObjectAttributes,RestApi` 415 cases,
+    411 passed, 3 skipped (Memory-only skips, including the Memory variant of `ConditionalWriteCluster`; the Durable
+    cluster race passed), 1 failed: `S3Protocol.PostObjectPolicy` ("Error while copying content to a stream" on the
+    2 MiB body refused at 1 MiB while it streams). It is flaky on the unmodified `56631e23` too (3 of 12 runs failed
+    there, 6 of 11 here, on a loaded host); the refusal path is the handler's, which S31 does not touch.
+    `S3Versioning,S3VersioningMemory,Versioning,VersioningMemory,VersioningProtocol,VersioningProtocolMemory,
+    S3Baseline,S3BaselineMemory,MemoryStorageDriver,ExtentFormat` 183 cases, 169 passed, 14 skipped (Memory-only),
+    0 failed. `WardenS3,WardenS3EndToEnd --provider postgresql` 29 of 29. Build: 0 warnings apart from NU1903.
+  - Surfaces: no API, setting, or wire change. Docs: `bench/README.md` (round 2), `docs/S3_API.md` and
+    `docs/WARDEN.md` (Performance). REST/WebSockets/MCP, dashboards, SDKs, Postman: no change.
 
 ## Deferred and out of scope
 

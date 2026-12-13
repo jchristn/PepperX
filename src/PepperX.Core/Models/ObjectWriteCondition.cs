@@ -33,6 +33,16 @@ namespace PepperX.Core.Models
 
         #endregion
 
+        #region Internal-Members
+
+        /// <summary>
+        /// The container the condition was evaluated in (S31.4), so the write it is passed to does not read the
+        /// container again. Null when the condition was built without one.
+        /// </summary>
+        internal Container? ResolvedIn { get; set; }
+
+        #endregion
+
         #region Constructors-and-Factories
 
         private ObjectWriteCondition(bool requireAbsent, string? extentId, long version)

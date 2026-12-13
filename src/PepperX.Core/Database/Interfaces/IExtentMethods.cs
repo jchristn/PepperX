@@ -36,6 +36,20 @@ namespace PepperX.Core.Database.Interfaces
         Task<Extent?> ReadActiveAsync(string containerId, string key, CancellationToken token = default);
 
         /// <summary>
+        /// Read the live extent for a container and key as <see cref="ReadActiveAsync"/> does, but without its labels,
+        /// tags, user metadata, or parts, which a driver may leave empty (S31.4: a conditional write needs only the row's
+        /// identity, change counter, and entity tag). The default implementation is <see cref="ReadActiveAsync"/>.
+        /// </summary>
+        /// <param name="containerId">Container identifier.</param>
+        /// <param name="key">Object key.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>The active extent, or null if none.</returns>
+        Task<Extent?> ReadActiveRowAsync(string containerId, string key, CancellationToken token = default)
+        {
+            return ReadActiveAsync(containerId, key, token);
+        }
+
+        /// <summary>
         /// Read an extent by identifier, with labels and tags hydrated, regardless of state.
         /// </summary>
         /// <param name="id">Extent identifier.</param>
