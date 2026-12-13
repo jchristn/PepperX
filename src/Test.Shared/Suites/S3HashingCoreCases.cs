@@ -18,7 +18,7 @@ namespace Test.Shared.Suites
     /// slicing-by-8 CRC-64/NVME PepperX used before, of a bit-at-a-time CRC-32C, and of the AWS SDK, over random lengths
     /// up to 1 MiB, at unaligned offsets, and in incremental appends split anywhere; and S11's CRC combine still yields the
     /// CRC of the joined bytes. <see cref="HashHelper.CopyAndHashAsync"/>, with MD5 on a pool thread, yields the
-    /// one-pass digests. Part of <c>S3Core</c>.
+    /// one-pass digests, and the <c>aws-chunked</c> decoder parses headers from its read-ahead (S31.3). Part of <c>S3Core</c>.
     /// </summary>
     internal static class S3HashingCoreCases
     {
@@ -41,7 +41,8 @@ namespace Test.Shared.Suites
                 new TestCaseDescriptor(SuiteId, "Crc64NvmeEquivalence", "CRC-64/NVME equals the former slicing-by-8 tables and the AWS SDK at random lengths to 1 MiB, unaligned offsets, and incremental splits", _ => Crc64NvmeEquivalenceAsync()),
                 new TestCaseDescriptor(SuiteId, "Crc32cEquivalence", "CRC-32C equals a table reference and the AWS SDK at random lengths to 1 MiB, unaligned offsets, and incremental splits", _ => Crc32cEquivalenceAsync()),
                 new TestCaseDescriptor(SuiteId, "CrcCombineEquivalence", "The S11 CRC combine of two pieces equals the CRC of the joined bytes for each CRC algorithm", _ => CrcCombineAsync()),
-                new TestCaseDescriptor(SuiteId, "CopyAndHashEquivalence", "S31.2: HashHelper.CopyAndHashAsync with MD5 on a pool thread copies every byte and yields the one-pass SHA-256 and MD5 at any size and read split, and surfaces a failing read", ct => CopyAndHashAsync(ct))
+                new TestCaseDescriptor(SuiteId, "CopyAndHashEquivalence", "S31.2: HashHelper.CopyAndHashAsync with MD5 on a pool thread copies every byte and yields the one-pass SHA-256 and MD5 at any size and read split, and surfaces a failing read", ct => CopyAndHashAsync(ct)),
+                new TestCaseDescriptor(SuiteId, "ChunkedSourceReads", "S31.3: AwsChunkedStream reads a chunk header and its CRLFs from its read-ahead (a few source reads per chunk, not one per header byte) and returns several small buffered chunks in one read", ct => ChunkedSourceReadsAsync(ct))
             };
         }
 
@@ -163,6 +164,52 @@ namespace Test.Shared.Suites
                 }
 
                 Check.True(threw, "the read that reaches the end throws through CopyAndHashAsync");
+            }
+        }
+
+        private static async Task ChunkedSourceReadsAsync(CancellationToken token)
+        {
+            byte[] payload = new byte[16 * 65536 + 123];
+            new Random(3105).NextBytes(payload);
+            string extension = ";chunk-signature=" + new string('a', 64);
+            byte[] framed = S3UploadModeCases.Frame(payload, 65536, extension, null);
+            using (CountingStream source = new CountingStream(framed))
+            using (AwsChunkedStream decoder = new AwsChunkedStream(source, payload.Length))
+            using (MemoryStream sink = new MemoryStream())
+            {
+                await decoder.CopyToAsync(sink, 1 << 20, token).ConfigureAwait(false);
+                Check.True(sink.ToArray().AsSpan().SequenceEqual(payload), "decoded");
+                Check.True(decoder.IsComplete, "complete");
+                Check.True(source.Reads <= 3 * 18, "at most three source reads per chunk (two expected): " + source.Reads + " for 18 chunks");
+            }
+
+            byte[] small = new byte[300];
+            new Random(3106).NextBytes(small);
+            using (AwsChunkedStream decoder = new AwsChunkedStream(new MemoryStream(S3UploadModeCases.Frame(small, 3, null, null), false), small.Length))
+            {
+                byte[] buffer = new byte[4096];
+                int first = await decoder.ReadAsync(buffer, token).ConfigureAwait(false);
+                Check.True(first > 3, "one read returns several buffered 3-byte chunks: " + first);
+                Check.True(buffer.AsSpan(0, first).SequenceEqual(small.AsSpan(0, first)), "in order");
+            }
+        }
+
+        /// <summary>
+        /// A memory stream that counts reads.
+        /// </summary>
+        private sealed class CountingStream : MemoryStream
+        {
+            public CountingStream(byte[] data)
+                : base(data, false)
+            {
+            }
+
+            public int Reads { get; private set; }
+
+            public override ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken cancellationToken = default)
+            {
+                Reads++;
+                return base.ReadAsync(buffer, cancellationToken);
             }
         }
 

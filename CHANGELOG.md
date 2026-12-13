@@ -333,6 +333,10 @@ All notable changes to PepperX are documented here. The format follows
 - S3 and REST performance: a Durable node computes an upload's MD5 on a second thread while it computes the SHA-256,
   writes the bytes, and reads the next ones, instead of one after the other on the same thread. MD5 was the slowest
   step of every upload (and of every multipart part and completion). The stored digests are unchanged.
+- S3 performance: the `aws-chunked` decoder (signed and unsigned streaming uploads, on the node and in Warden) reads
+  each chunk header from a small read-ahead buffer instead of one byte per read of the request body, reads chunk data
+  straight into the caller's buffer, and builds each chunk's string to sign without intermediate strings. It may now
+  read up to 512 bytes of a body beyond the point where it refuses it.
 
 ### Upgrade notes
 
