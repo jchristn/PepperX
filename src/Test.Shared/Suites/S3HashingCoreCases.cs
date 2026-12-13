@@ -3,18 +3,24 @@ namespace Test.Shared.Suites
     using System;
     using System.Buffers.Binary;
     using System.Collections.Generic;
+    using System.IO;
+    using System.Security.Cryptography;
+    using System.Threading;
     using System.Threading.Tasks;
     using Amazon.Util;
+    using PepperX.Core.Helpers;
     using PepperX.Core.S3;
+    using Test.Shared.Suites.Warden;
     using Touchstone.Core;
 
     /// <summary>
-    /// S31.1: the carry-less multiplication CRC-64/NVME and CRC-32C (System.IO.Hashing 11) give exactly the values of the
+    /// S31.1 and S31.2: the carry-less multiplication CRC-64/NVME and CRC-32C (System.IO.Hashing 11) give exactly the values of the
     /// slicing-by-8 CRC-64/NVME PepperX used before, of a bit-at-a-time CRC-32C, and of the AWS SDK, over random lengths
     /// up to 1 MiB, at unaligned offsets, and in incremental appends split anywhere; and S11's CRC combine still yields the
-    /// CRC of the joined bytes. Part of <c>S3Core</c>.
+    /// CRC of the joined bytes. <see cref="HashHelper.CopyAndHashAsync"/>, with MD5 on a pool thread, yields the
+    /// one-pass digests. Part of <c>S3Core</c>.
     /// </summary>
-    internal static class S3CrcEquivalenceCases
+    internal static class S3HashingCoreCases
     {
         private const string SuiteId = "S3Core";
         private const ulong NvmePolynomial = 0x9A6C9329AC4BC9B5UL;
@@ -34,7 +40,8 @@ namespace Test.Shared.Suites
             {
                 new TestCaseDescriptor(SuiteId, "Crc64NvmeEquivalence", "CRC-64/NVME equals the former slicing-by-8 tables and the AWS SDK at random lengths to 1 MiB, unaligned offsets, and incremental splits", _ => Crc64NvmeEquivalenceAsync()),
                 new TestCaseDescriptor(SuiteId, "Crc32cEquivalence", "CRC-32C equals a table reference and the AWS SDK at random lengths to 1 MiB, unaligned offsets, and incremental splits", _ => Crc32cEquivalenceAsync()),
-                new TestCaseDescriptor(SuiteId, "CrcCombineEquivalence", "The S11 CRC combine of two pieces equals the CRC of the joined bytes for each CRC algorithm", _ => CrcCombineAsync())
+                new TestCaseDescriptor(SuiteId, "CrcCombineEquivalence", "The S11 CRC combine of two pieces equals the CRC of the joined bytes for each CRC algorithm", _ => CrcCombineAsync()),
+                new TestCaseDescriptor(SuiteId, "CopyAndHashEquivalence", "S31.2: HashHelper.CopyAndHashAsync with MD5 on a pool thread copies every byte and yields the one-pass SHA-256 and MD5 at any size and read split, and surfaces a failing read", ct => CopyAndHashAsync(ct))
             };
         }
 
@@ -112,6 +119,68 @@ namespace Test.Shared.Suites
             }
 
             return Task.CompletedTask;
+        }
+
+        private static async Task CopyAndHashAsync(CancellationToken token)
+        {
+            Random random = new Random(3104);
+            int[] sizes = new int[] { 0, 1, 65535, 65536, 65537, 524287, 524288, 524289, 1048576, 3 * 1048576 + 5, random.Next(0, 4 * 1048576) };
+            foreach (int size in sizes)
+            {
+                byte[] data = new byte[size];
+                random.NextBytes(data);
+                string sha = Convert.ToHexString(SHA256.HashData(data)).ToLowerInvariant();
+                string md5 = Convert.ToHexString(MD5.HashData(data)).ToLowerInvariant();
+                foreach (int chunk in new int[] { 1 << 20, 65536, 8191, 997 })
+                {
+                    if (chunk < 65536 && size > 1048576) continue;
+                    using (TrickleStream source = new TrickleStream(data, chunk))
+                    using (MemoryStream sink = new MemoryStream())
+                    {
+                        HashResult result = await HashHelper.CopyAndHashAsync(source, sink, token).ConfigureAwait(false);
+                        string label = size + " bytes in reads of " + chunk;
+                        Check.Equal(sha, result.Sha256, "SHA-256 of " + label);
+                        Check.Equal(md5, result.Md5, "MD5 of " + label);
+                        Check.Equal((long)size, result.SizeBytes, "size of " + label);
+                        Check.True(sink.ToArray().AsSpan().SequenceEqual(data), "bytes copied, " + label);
+                    }
+                }
+            }
+
+            byte[] failing = new byte[2 * 1048576];
+            random.NextBytes(failing);
+            using (FailingStream source = new FailingStream(failing))
+            using (MemoryStream sink = new MemoryStream())
+            {
+                bool threw = false;
+                try
+                {
+                    await HashHelper.CopyAndHashAsync(source, sink, token).ConfigureAwait(false);
+                }
+                catch (InvalidDataException)
+                {
+                    threw = true;
+                }
+
+                Check.True(threw, "the read that reaches the end throws through CopyAndHashAsync");
+            }
+        }
+
+        /// <summary>
+        /// A stream whose read at the end throws, as a checksum stream does on a mismatch.
+        /// </summary>
+        private sealed class FailingStream : MemoryStream
+        {
+            public FailingStream(byte[] data)
+                : base(data, false)
+            {
+            }
+
+            public override ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken cancellationToken = default)
+            {
+                if (Position >= Length) throw new InvalidDataException("checksum mismatch");
+                return base.ReadAsync(buffer, cancellationToken);
+            }
         }
 
         private static IEnumerable<int> Lengths(Random random)

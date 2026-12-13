@@ -330,6 +330,9 @@ All notable changes to PepperX are documented here. The format follows
   fold the data with carry-less multiplication (PMULL on ARM64, PCLMULQDQ on x64). On the S27 benchmark host
   CRC64NVME runs at about 30 GB/s instead of 2 GB/s, and CRC32C about three times faster than before. Every value is
   the same as before (checked against the old implementation and the AWS SDK).
+- S3 and REST performance: a Durable node computes an upload's MD5 on a second thread while it computes the SHA-256,
+  writes the bytes, and reads the next ones, instead of one after the other on the same thread. MD5 was the slowest
+  step of every upload (and of every multipart part and completion). The stored digests are unchanged.
 
 ### Upgrade notes
 
