@@ -1,0 +1,35 @@
+{
+  "Key": "report.pdf",
+  "ExtentId": "ext_mxl82b2n_jMv0Odnl0bx",
+  "ContainerId": "ctr_mxl82b26_h3C60cMhQZ7",
+  "ContainerName": "fixtures",
+  "SizeBytes": 9,
+  "Sha256": "29d1283686193dc1461a7deac4f53d9bc5402a28b95d854f69e94986756fd0a9",
+  "Md5": "ccddd5b3b30a96131e643da414673113",
+  "ContentType": "application/pdf",
+  "Labels": [
+    "sdk"
+  ],
+  "Tags": {},
+  "HasMetadataObject": false,
+  "ValueType": "String",
+  "Version": 1,
+  "MemberCount": 0,
+  "MemberBytes": 0,
+  "VersionId": "null",
+  "IsDeleteMarker": false,
+  "IsLatest": true,
+  "VersionSequence": 1,
+  "CreatedUtc": "2026-12-13T02:26:01.487676Z",
+  "UserMetadata": {
+    "mtime": "1765530000",
+    "owner": "ada"
+  },
+  "ContentDisposition": "attachment; filename=\"q4.pdf\"",
+  "ContentLanguage": "en-US",
+  "CacheControl": "max-age=3600",
+  "ExpiresHeader": "Thu, 31 Dec 2026 23:59:59 GMT",
+  "ChecksumAlgorithm": "Crc64Nvme",
+  "ChecksumValue": "B3VxqOi6MiI=",
+  "ChecksumType": "FullObject"
+}

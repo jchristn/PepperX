@@ -1,0 +1,12 @@
+{
+  "StatusCode": 404,
+  "Headers": {
+    "content-type": "application/json",
+    "content-length": "129"
+  },
+  "Body": {
+    "Error": "NotFound",
+    "Message": "Object 'no-such-key' was not found in container 'fixtures'.",
+    "StatusCode": 404
+  }
+}

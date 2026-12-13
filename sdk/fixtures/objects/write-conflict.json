@@ -1,0 +1,11 @@
+{
+  "StatusCode": 409,
+  "Headers": {
+    "content-type": "application/json"
+  },
+  "Body": {
+    "Error": "Conflict",
+    "Message": "A conflicting operation changed key 'report.pdf' while this conditional request was in progress; retry.",
+    "StatusCode": 409
+  }
+}

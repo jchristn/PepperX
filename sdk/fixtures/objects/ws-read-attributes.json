@@ -1,0 +1,26 @@
+{
+  "RequestId": "r1",
+  "Type": "Response",
+  "Success": true,
+  "StatusCode": 200,
+  "Result": {
+    "Key": "ws.txt",
+    "ExtentId": "ext_mxl84z8g_7gRwsW6ogQI",
+    "SizeBytes": 8,
+    "Sha256": "53a5f9d9ffe82ed6a53b1c072f338c81e446d0e700e8266c835f1cb5ea6db7b5",
+    "ContentType": "text/plain",
+    "ValueType": "String",
+    "Version": 8,
+    "VersionId": "null",
+    "UserMetadata": {
+      "origin": "ws",
+      "note": "café"
+    },
+    "ContentDisposition": "inline; filename=\"ws.txt\"",
+    "ContentEncoding": "identity",
+    "ContentLanguage": "de",
+    "CacheControl": "no-store",
+    "ExpiresHeader": "Fri, 01 Jan 2027 00:00:00 GMT"
+  },
+  "DataBase64": "d3MtYnl0ZXM="
+}

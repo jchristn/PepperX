@@ -1,0 +1,14 @@
+{
+  "StatusCode": 400,
+  "Body": {
+    "error": "InvalidSettings",
+    "message": "The settings were not changed: 1 field(s) are invalid.",
+    "requestId": "80a98eeb-bd67-4bb8-af67-3c1c7fa2f21e",
+    "details": [
+      {
+        "field": "DataPlane.S3Protocol.BaseDomains",
+        "message": "DataPlane.S3Protocol.BaseDomains entry 'bad domain!' is not a domain name (for example s3.example.com: no scheme, port, or path)."
+      }
+    ]
+  }
+}
