@@ -486,12 +486,12 @@ aws --endpoint-url http://127.0.0.1:8001 s3api copy-object --bucket archive --ke
 
 | Operation | Notes |
 |---|---|
-| `CreateMultipartUpload` | Returns an opaque `UploadId` |
-| `UploadPart` | Per-part ETag is the part's MD5 |
-| `UploadPartCopy` | Copies a part from an existing object (whole, or the `x-amz-copy-source-range` bytes) and replies with `CopyPartResult`; honors the `x-amz-copy-source-if-*` conditions |
-| `CompleteMultipartUpload` | Assembles the parts into one object |
+| `CreateMultipartUpload` | Returns an opaque `UploadId`; records `x-amz-checksum-algorithm` and `x-amz-checksum-type` ([multipart checksums](#multipart-checksums)) |
+| `UploadPart` | Per-part ETag is the part's MD5; verifies, stores, and returns the part's checksum |
+| `UploadPartCopy` | Copies a part from an existing object (whole, or the `x-amz-copy-source-range` bytes) and replies with `CopyPartResult` (with the part's checksum when the upload has an algorithm); honors the `x-amz-copy-source-if-*` conditions |
+| `CompleteMultipartUpload` | Assembles the parts into one object; checks the listed part checksums and stores the object's |
 | `AbortMultipartUpload` | Discards staged parts |
-| `ListParts` | Paginated (`max-parts`, `part-number-marker`) |
+| `ListParts` | Paginated (`max-parts`, `part-number-marker`); reports `ChecksumAlgorithm`, `ChecksumType`, and each part's checksum |
 | `ListMultipartUploads` | Paginated (`max-uploads`, `key-marker`, `upload-id-marker`) |
 
 The AWS CLI and every AWS SDK switch to multipart automatically once an upload crosses their threshold
@@ -571,7 +571,8 @@ part-based downloaders (the AWS SDK for Java v2 transfer manager, AWSSDK.S3 `Tra
   `Last-Modified` and are evaluated before the part number, so a failing condition is `412` or `304` even for a part
   past the last.
 - **`x-amz-checksum-mode: ENABLED`** reports the object's checksum for part 1 of a single-part object (it is the whole
-  object), and no checksum for a part of a multipart object.
+  object). For a part of a multipart object it reports that part's own checksum and the object's `x-amz-checksum-type`
+  when the upload named an algorithm ([multipart checksums](#multipart-checksums)), and none otherwise.
 - **[`response-*` overrides](#response--overrides)**, user metadata, and content headers apply as on a whole read.
 - **The layout** is recorded when a multipart upload completes. A multipart object completed by PepperX before 0.4.0
   (before the part layout was stored, migration 9) has none and reads as a single-part object: `partNumber=1` is the
@@ -758,13 +759,62 @@ with a structured `PutObject` is verified against the envelope bytes (`400 BadDi
 or returned, and none is computed for it. Over REST the stored checksum appears in the object's metadata
 (`ChecksumAlgorithm`, `ChecksumValue`, `ChecksumType`; [`REST_API.md`](REST_API.md)), and a string written over REST,
 WebSockets, or MCP gets the same default CRC64NVME a `PutObject` gets (`S3.DefaultChecksumAlgorithm` governs both), so
-`GetObject` with `x-amz-checksum-mode` returns it whatever protocol wrote the object. Multipart uploads record the algorithm their `CreateMultipartUpload` names; their part and object checksums are
-S11's in `S3_IMPROVEMENTS_PLAN.md`.
+`GetObject` with `x-amz-checksum-mode` returns it whatever protocol wrote the object. Multipart uploads are described
+in [Multipart checksums](#multipart-checksums).
 
 ```bash
 aws --endpoint-url http://127.0.0.1:8001 s3api put-object --bucket my-bucket --key report.pdf \
   --body report.pdf --checksum-algorithm SHA256
 aws --endpoint-url http://127.0.0.1:8001 s3api head-object --bucket my-bucket --key report.pdf --checksum-mode ENABLED
+```
+
+### Multipart checksums
+
+A multipart upload carries checksums too, as on Amazon S3; `aws s3 cp`, AWSSDK.S3 `TransferUtility`, boto3
+`upload_file`, and the JavaScript v3 `Upload` helper use them at their default settings.
+
+- **`CreateMultipartUpload`** takes `x-amz-checksum-algorithm` (CRC32, CRC32C, CRC64NVME, SHA1, SHA256) and
+  `x-amz-checksum-type`: `COMPOSITE` (a checksum of the part checksums) or `FULL_OBJECT` (the checksum of the whole
+  object). `FULL_OBJECT` is for CRC32, CRC32C, and CRC64NVME only, and `COMPOSITE` for every algorithm but CRC64NVME.
+  Without a type, CRC64NVME is `FULL_OBJECT` and the others `COMPOSITE`. The answer carries both headers.
+- **`UploadPart`** verifies a part's checksum (an `x-amz-checksum-<algorithm>` header or an `aws-chunked` trailer, as
+  for [`PutObject`](#flexible-checksums)): a mismatch is `400 BadDigest` and leaves any part already staged under that
+  number; a checksum of another algorithm than the upload's is `400 InvalidRequest`. A part sent without one gets the
+  upload's algorithm computed. The checksum is stored with the part and returned. **`UploadPartCopy`** computes the
+  part's checksum over the copied bytes and returns it in `CopyPartResult`.
+- **`ListParts`** reports `ChecksumAlgorithm`, `ChecksumType`, and each part's `Checksum<ALGORITHM>`.
+- **`CompleteMultipartUpload`** compares each `<Checksum<ALGORITHM>>` the body lists with the stored part checksum: a
+  mismatch is `400 InvalidPart`, and a `COMPOSITE` upload must list every part's (`400 InvalidRequest` naming the
+  missing part); a `FULL_OBJECT` upload may leave them out. The object checksum is then:
+  - `COMPOSITE`: the algorithm over the concatenated binary part checksums, in base64, with `-N` (N parts), for
+    example `HN6BDA==-1`;
+  - `FULL_OBJECT`: the part CRCs combined into the CRC of the whole object (no second read of the bytes), so it equals
+    the checksum of a single `PutObject` of the same bytes, and an SDK validates a whole download against it.
+
+  An `x-amz-checksum-<algorithm>` header on the request is the expected whole-object checksum (`400 BadDigest` when it
+  differs; for `COMPOSITE` with or without `-N`); `x-amz-checksum-type` must be the upload's, and a header of another
+  algorithm is `400 InvalidRequest`. Any refusal leaves the upload open, so it can be completed again. The result
+  carries `Checksum<ALGORITHM>` and `ChecksumType`.
+- **Reading.** `HeadObject` and `GetObject` with `x-amz-checksum-mode: ENABLED` return the object's checksum and type
+  (an SDK does not validate a `-N` value, as for Amazon S3 composite checksums); with `partNumber` they return the
+  part's own checksum ([reading by part](#reading-by-part)). Over REST the object's metadata carries the checksum
+  (`ChecksumValue` with its `-N`, `ChecksumType` `Composite` or `FullObject`) and `PartCount`.
+- **An upload without an algorithm** verifies a part checksum that is sent (`BadDigest` on a mismatch) but stores none,
+  and ignores part checksums listed on completion. The object gets the [default CRC64NVME](#flexible-checksums)
+  (`FULL_OBJECT`, computed as the parts are assembled), or the whole-object checksum the completion request names,
+  verified the same way. A multipart upload completed over REST gets the default CRC64NVME too.
+- **`CopyObject`** of a `COMPOSITE` object writes a single-part object with a `FULL_OBJECT` checksum of the same
+  algorithm, as Amazon S3 does.
+
+`ListMultipartUploads` does not report an upload's `ChecksumAlgorithm` and `ChecksumType`, and `GetObjectAttributes`
+is not implemented ([What is not implemented](#how-a-node-answers-them)).
+
+```bash
+aws --endpoint-url http://127.0.0.1:8001 s3 cp ./big.bin s3://my-bucket/big.bin            # CRC64NVME FULL_OBJECT
+aws --endpoint-url http://127.0.0.1:8001 s3 cp ./big.bin s3://my-bucket/big.bin --checksum-algorithm SHA256
+aws --endpoint-url http://127.0.0.1:8001 s3api head-object --bucket my-bucket --key big.bin --checksum-mode ENABLED
+aws --endpoint-url http://127.0.0.1:8001 s3api get-object --bucket my-bucket --key big.bin --part-number 2 \
+  --checksum-mode ENABLED part2.bin
 ```
 
 ---
@@ -1292,7 +1342,9 @@ Errors are returned as S3 XML with the conventional codes, so S3 clients handle 
 | `GetObject` or `HeadObject` with both `partNumber` and a `Range` header | `InvalidRequest` | 400 |
 | A `partNumber` that is not a whole number from 1 to 10,000 | `InvalidArgument` | 400 |
 | Unknown/expired multipart upload | `NoSuchUpload` | 404 |
-| Part missing or ETag mismatch on complete | `InvalidPart` | 400 |
+| Part missing, ETag mismatch, or a listed part checksum that is not the stored one on complete ([multipart checksums](#multipart-checksums)) | `InvalidPart` | 400 |
+| `CreateMultipartUpload` with a checksum type the algorithm does not allow, a type without an algorithm, or a malformed value; `UploadPart` with a checksum of another algorithm than the upload's; `CompleteMultipartUpload` missing a `COMPOSITE` part checksum or naming another type or algorithm | `InvalidRequest` | 400 |
+| `CompleteMultipartUpload` with an `x-amz-checksum-<algorithm>` header that is not the object's checksum | `BadDigest` | 400 |
 | Parts not in ascending order | `InvalidPartOrder` | 400 |
 | Non-final part below the minimum size | `EntityTooSmall` | 400 |
 | `UploadPartCopy` source missing | `NoSuchKey` | 404 |
@@ -1426,8 +1478,9 @@ allows `If-Match`, `If-None-Match`, `If-Modified-Since`, and `If-Unmodified-Sinc
 (they are not `x-amz-*` headers, so they need not be signed), so [conditional reads](#conditional-reads) answer `304`
 and `412`, and [conditional writes](#conditional-writes) `412`, `404`, and `409`, through Warden as they do on a node; `Last-Modified` is readable by scripts as a CORS-safelisted header. The
 same holds for the [flexible checksums](#flexible-checksums): a preflight that names no headers also allows the
-`x-amz-checksum-*` headers, `x-amz-sdk-checksum-algorithm`, `x-amz-checksum-algorithm`, `x-amz-checksum-mode`,
-`x-amz-trailer`, and `x-amz-decoded-content-length`. Those headers, like every `x-amz-*` header, must be signed
+`x-amz-checksum-*` headers, `x-amz-sdk-checksum-algorithm`, `x-amz-checksum-algorithm`, `x-amz-checksum-type`,
+`x-amz-checksum-mode`, `x-amz-trailer`, and `x-amz-decoded-content-length`, and `x-amz-checksum-algorithm` is exposed
+with `x-amz-checksum-type`, so a page can run a [multipart upload with checksums](#multipart-checksums). Those headers, like every `x-amz-*` header, must be signed
 (`403 AccessDenied` otherwise), so `x-amz-trailer` is covered by the seed signature; the trailer's own value is
 covered only by the trailer signature, which a node with `S3.AllowAnonymous` false verifies but Warden does not yet,
 so through Warden a trailing checksum protects against corruption, not against tampering.

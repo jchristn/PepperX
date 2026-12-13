@@ -939,6 +939,149 @@ namespace Test.Shared.Suites
                 Check.True(location.StartsWith("http://", StringComparison.Ordinal) && location.EndsWith("/" + bucket + "/dir%2Fmp.bin", StringComparison.Ordinal), "an absolute path-style Location: " + location);
                 await AwsDropAsync(c, bucket);
             });
+
+            add("T-EXT-115", "aws: multipart checksums (S11): s3 cp of 200 MiB (64 MiB on the Memory node, which holds 512 MiB) at the CLI's defaults stores CRC64NVME FULL_OBJECT, and with --checksum-algorithm SHA256 a composite -N; s3api create-multipart-upload with CRC32 COMPOSITE, upload-part, list-parts, complete-multipart-upload with the part checksums, head-object and get-object --part-number report them; a wrong part checksum is InvalidPart", aws, async c =>
+            {
+                string bucket = await AwsBucketAsync(c);
+                byte[] big = Pattern(MultipartChecksumMiB(c) * 1024 * 1024, 115);
+                c.WriteFile("big.bin", big);
+                string crc64 = PepperX.Core.S3.S3ChecksumAlgorithm.ComputeBase64(PepperX.Core.S3.S3ChecksumAlgorithmEnum.Crc64Nvme, big);
+
+                // s3 cp at the CLI's defaults (when_supported): CRC64NVME FULL_OBJECT, which the CLI validates on download.
+                Ok(await AwsRunAsync(c, true, new string[] { "s3", "cp", "big.bin", "s3://" + bucket + "/default.bin" }), "s3 cp up at defaults");
+                JsonElement head = Json((await AwsRunAsync(c, true, new string[] { "s3api", "head-object", "--bucket", bucket, "--key", "default.bin", "--checksum-mode", "ENABLED" })).Output, "head-object default.bin");
+                Same(crc64, Str(head, "ChecksumCRC64NVME"), "the combined CRC64NVME is the whole object's");
+                Same("FULL_OBJECT", Str(head, "ChecksumType"), "ChecksumType FULL_OBJECT");
+                Ok(await AwsRunAsync(c, true, new string[] { "s3", "cp", "s3://" + bucket + "/default.bin", "default.out" }), "s3 cp down at defaults");
+                SameBytes(big, c.ReadFile("default.out"), "s3 cp round trip at defaults");
+
+                Ok(await AwsRunAsync(c, true, new string[] { "s3", "cp", "big.bin", "s3://" + bucket + "/sha256.bin", "--checksum-algorithm", "SHA256" }), "s3 cp up with SHA256");
+                JsonElement sha = Json((await AwsRunAsync(c, true, new string[] { "s3api", "head-object", "--bucket", bucket, "--key", "sha256.bin", "--checksum-mode", "ENABLED" })).Output, "head-object sha256.bin");
+                Check.True(System.Text.RegularExpressions.Regex.IsMatch(Str(sha, "ChecksumSHA256"), "^[A-Za-z0-9+/]{43}=-[0-9]+$"), "a composite SHA256: " + Str(sha, "ChecksumSHA256"));
+                Same("COMPOSITE", Str(sha, "ChecksumType"), "ChecksumType COMPOSITE");
+                Ok(await AwsRunAsync(c, true, new string[] { "s3", "cp", "s3://" + bucket + "/sha256.bin", "sha256.out" }), "s3 cp down of the composite object");
+                SameBytes(big, c.ReadFile("sha256.out"), "s3 cp round trip with SHA256");
+
+                // s3api, part by part, CRC32 COMPOSITE.
+                byte[][] parts = new byte[][] { Pattern(5 * 1024 * 1024, 1151), Pattern(1000, 1152) };
+                c.WriteFile("p1.bin", parts[0]);
+                c.WriteFile("p2.bin", parts[1]);
+                JsonElement created = Json((await AwsOkAsync(c, "s3api", "create-multipart-upload", "--bucket", bucket, "--key", "mp.bin", "--checksum-algorithm", "CRC32", "--checksum-type", "COMPOSITE")).Output, "create-multipart-upload");
+                string uploadId = Str(created, "UploadId");
+                Same("CRC32", Str(created, "ChecksumAlgorithm"), "create-multipart-upload ChecksumAlgorithm");
+                Same("COMPOSITE", Str(created, "ChecksumType"), "create-multipart-upload ChecksumType");
+                List<string> etags = new List<string>();
+                List<string> crcs = new List<string>();
+                for (int i = 0; i < parts.Length; i++)
+                {
+                    string crc = PepperX.Core.S3.S3ChecksumAlgorithm.ComputeBase64(PepperX.Core.S3.S3ChecksumAlgorithmEnum.Crc32, parts[i]);
+                    JsonElement up = Json((await AwsOkAsync(c, "s3api", "upload-part", "--bucket", bucket, "--key", "mp.bin", "--upload-id", uploadId, "--part-number", (i + 1).ToString(System.Globalization.CultureInfo.InvariantCulture), "--body", "p" + (i + 1) + ".bin", "--checksum-crc32", crc)).Output, "upload-part");
+                    Same(crc, Str(up, "ChecksumCRC32"), "upload-part " + (i + 1) + " ChecksumCRC32");
+                    etags.Add(Str(up, "ETag"));
+                    crcs.Add(crc);
+                }
+                JsonElement listed = Json((await AwsOkAsync(c, "s3api", "list-parts", "--bucket", bucket, "--key", "mp.bin", "--upload-id", uploadId)).Output, "list-parts");
+                Same("CRC32", Str(listed, "ChecksumAlgorithm"), "list-parts ChecksumAlgorithm");
+                Same("COMPOSITE", Str(listed, "ChecksumType"), "list-parts ChecksumType");
+                Same(crcs[1], Str(listed.GetProperty("Parts")[1], "ChecksumCRC32"), "list-parts part 2 ChecksumCRC32");
+
+                string Body(string second) => "{\"Parts\":[{\"PartNumber\":1,\"ETag\":" + JsonSerializer.Serialize(etags[0]) + ",\"ChecksumCRC32\":\"" + crcs[0] + "\"},{\"PartNumber\":2,\"ETag\":" + JsonSerializer.Serialize(etags[1]) + ",\"ChecksumCRC32\":\"" + second + "\"}]}";
+                AwsRefused(await AwsAsync(c, "s3api", "complete-multipart-upload", "--bucket", bucket, "--key", "mp.bin", "--upload-id", uploadId, "--multipart-upload", Body(crcs[0])), "InvalidPart", "complete-multipart-upload with a wrong part checksum");
+                JsonElement done = Json((await AwsOkAsync(c, "s3api", "complete-multipart-upload", "--bucket", bucket, "--key", "mp.bin", "--upload-id", uploadId, "--multipart-upload", Body(crcs[1]))).Output, "complete-multipart-upload");
+                string composite = PepperX.Core.S3.S3MultipartChecksum.Composite(PepperX.Core.S3.S3ChecksumAlgorithmEnum.Crc32, crcs);
+                Same(composite, Str(done, "ChecksumCRC32"), "complete-multipart-upload ChecksumCRC32");
+                Same("COMPOSITE", Str(done, "ChecksumType"), "complete-multipart-upload ChecksumType");
+                Same(composite, Str(Json((await AwsOkAsync(c, "s3api", "head-object", "--bucket", bucket, "--key", "mp.bin", "--checksum-mode", "ENABLED")).Output, "head-object mp.bin"), "ChecksumCRC32"), "head-object ChecksumCRC32");
+                JsonElement part2 = Json((await AwsOkAsync(c, "s3api", "get-object", "--bucket", bucket, "--key", "mp.bin", "--part-number", "2", "--checksum-mode", "ENABLED", "part2.out")).Output, "get-object --part-number 2");
+                Same(crcs[1], Str(part2, "ChecksumCRC32"), "get-object --part-number 2 reports part 2's checksum");
+                SameBytes(parts[1], c.ReadFile("part2.out"), "part 2's bytes");
+                await AwsDropAsync(c, bucket);
+            });
+
+            add("T-EXT-116", "AWSSDK.S3: multipart checksums (S11): TransferUtility uploads 200 MiB (64 MiB on the Memory node) at its defaults and with SHA256; the checksums are reported, GetObject with ChecksumMode ENABLED validates the download and a part read; a low-level CRC32C FULL_OBJECT upload's combined checksum is the SDK's CRC32C of the whole object", Tools(), async c =>
+            {
+                Amazon.S3.AmazonS3Config config = new Amazon.S3.AmazonS3Config
+                {
+                    ServiceURL = "http://127.0.0.1:" + c.S3Port,
+                    ForcePathStyle = true,
+                    UseHttp = true,
+                    AuthenticationRegion = "us-west-1",
+                    MaxErrorRetry = 0
+                };
+                using (Amazon.S3.AmazonS3Client s3 = new Amazon.S3.AmazonS3Client(new Amazon.Runtime.BasicAWSCredentials(ExternalClientServer.AccessKey, ExternalClientServer.SecretKey), config))
+                using (Amazon.S3.Transfer.TransferUtility transfer = new Amazon.S3.Transfer.TransferUtility(s3))
+                {
+                    string bucket = c.Unique("sdkck");
+                    await s3.PutBucketAsync(bucket, c.Token);
+                    byte[] data = Pattern(MultipartChecksumMiB(c) * 1024 * 1024, 116);
+                    c.WriteFile("up.bin", data);
+
+                    foreach (Amazon.S3.ChecksumAlgorithm? algorithm in new Amazon.S3.ChecksumAlgorithm?[] { null, Amazon.S3.ChecksumAlgorithm.SHA256 })
+                    {
+                        string key = algorithm == null ? "default" : "sha256";
+                        Amazon.S3.Transfer.TransferUtilityUploadRequest upload = new Amazon.S3.Transfer.TransferUtilityUploadRequest { BucketName = bucket, Key = key, FilePath = Path.Combine(c.Work, "up.bin"), PartSize = 16 * 1024 * 1024 };
+                        if (algorithm != null) upload.ChecksumAlgorithm = algorithm;
+                        await transfer.UploadAsync(upload, c.Token);
+                        Amazon.S3.Model.GetObjectMetadataResponse head = await s3.GetObjectMetadataAsync(new Amazon.S3.Model.GetObjectMetadataRequest { BucketName = bucket, Key = key, ChecksumMode = Amazon.S3.ChecksumMode.ENABLED }, c.Token);
+                        string? value = head.ChecksumCRC32 ?? head.ChecksumCRC32C ?? head.ChecksumCRC64NVME ?? head.ChecksumSHA1 ?? head.ChecksumSHA256;
+                        Check.True(value != null, key + ": a checksum is reported");
+                        if (algorithm != null) Check.True(head.ChecksumSHA256 != null && head.ChecksumSHA256.EndsWith("-" + ((MultipartChecksumMiB(c) + 15) / 16), StringComparison.Ordinal), key + ": a composite SHA256 of one part per 16 MiB: " + head.ChecksumSHA256);
+                        using (Amazon.S3.Model.GetObjectResponse get = await s3.GetObjectAsync(new Amazon.S3.Model.GetObjectRequest { BucketName = bucket, Key = key, ChecksumMode = Amazon.S3.ChecksumMode.ENABLED }, c.Token))
+                        {
+                            await get.WriteResponseStreamToFileAsync(Path.Combine(c.Work, key + ".out"), false, c.Token);
+                        }
+                        SameBytes(data, c.ReadFile(key + ".out"), key + ": validated download");
+                        using (Amazon.S3.Model.GetObjectResponse part = await s3.GetObjectAsync(new Amazon.S3.Model.GetObjectRequest { BucketName = bucket, Key = key, PartNumber = 2, ChecksumMode = Amazon.S3.ChecksumMode.ENABLED }, c.Token))
+                        using (MemoryStream ms = new MemoryStream())
+                        {
+                            await part.ResponseStream.CopyToAsync(ms, c.Token);
+                            Check.True(ms.ToArray().AsSpan().SequenceEqual(data.AsSpan(16 * 1024 * 1024, 16 * 1024 * 1024)), key + ": part 2 (validated)");
+                        }
+                    }
+
+                    byte[] small = Pattern(11 * 1024 * 1024 + 7, 1161);
+                    Amazon.S3.Model.InitiateMultipartUploadResponse init = await s3.InitiateMultipartUploadAsync(new Amazon.S3.Model.InitiateMultipartUploadRequest { BucketName = bucket, Key = "full", ChecksumAlgorithm = Amazon.S3.ChecksumAlgorithm.CRC32C, ChecksumType = Amazon.S3.ChecksumType.FULL_OBJECT }, c.Token);
+                    List<Amazon.S3.Model.PartETag> etags = new List<Amazon.S3.Model.PartETag>();
+                    int[] cuts = new int[] { 0, 5 * 1024 * 1024 + 3, small.Length };
+                    for (int i = 0; i < 2; i++)
+                    {
+                        Amazon.S3.Model.UploadPartResponse up = await s3.UploadPartAsync(new Amazon.S3.Model.UploadPartRequest { BucketName = bucket, Key = "full", UploadId = init.UploadId, PartNumber = i + 1, InputStream = new MemoryStream(small, cuts[i], cuts[i + 1] - cuts[i]), ChecksumAlgorithm = Amazon.S3.ChecksumAlgorithm.CRC32C }, c.Token);
+                        etags.Add(new Amazon.S3.Model.PartETag(up));
+                    }
+                    Amazon.S3.Model.CompleteMultipartUploadResponse done = await s3.CompleteMultipartUploadAsync(new Amazon.S3.Model.CompleteMultipartUploadRequest { BucketName = bucket, Key = "full", UploadId = init.UploadId, PartETags = etags }, c.Token);
+                    Same(Amazon.Util.CryptoUtilFactory.CryptoInstance.ComputeCRC32CHash(small), done.ChecksumCRC32C, "the combined CRC32C is the SDK's CRC32C of the whole object");
+                    Same("FULL_OBJECT", done.ChecksumType?.Value ?? String.Empty, "CompleteMultipartUpload ChecksumType");
+
+                    foreach (string key in new string[] { "default", "sha256", "full" }) await s3.DeleteObjectAsync(bucket, key, c.Token);
+                    await s3.DeleteBucketAsync(bucket, c.Token);
+                }
+            });
+
+            add("T-EXT-117", "boto3: tests/boto3/s3_multipart_checksums.py (S11) with 200 MiB uploads (24 MiB on the Memory node): upload_file at boto3's defaults and with CRC32, SHA1, and SHA256, validated downloads and part reads, and a FULL_OBJECT CRC32 equal to zlib's", Tools(ExternalToolEnum.Python), async c =>
+            {
+                ExternalTool python = await InteropPackages.Boto3Async(c.Token);
+                string script = ClientPins.RepositoryPath("tests", "boto3", "s3_multipart_checksums.py") ?? throw new InvalidOperationException("tests/boto3/s3_multipart_checksums.py not found");
+                ExternalRunRequest request = new ExternalRunRequest("-I", script, "--endpoint", "http://127.0.0.1:" + c.S3Port, "--size-mib", ScriptMiB(c));
+                request.Environment["PEPPERX_S3_ACCESS_KEY"] = ExternalClientServer.AccessKey;
+                request.Environment["PEPPERX_S3_SECRET_KEY"] = ExternalClientServer.SecretKey;
+                request.Timeout = TimeSpan.FromMinutes(10);
+                ExternalRunResult result = await python.RunAsync(request, c.Token);
+                Ok(result, "s3_multipart_checksums.py");
+                Check.True(LastLine(result.Output).EndsWith(" passed, 0 failed", StringComparison.Ordinal), "s3_multipart_checksums.py summary: " + result.Output);
+            });
+
+            add("T-EXT-118", "AWS SDK for JavaScript v3: tests/aws-sdk-js/s3_multipart_checksums.mjs (S11) with 200 MiB uploads (24 MiB on the Memory node): lib-storage Upload at the SDK's defaults and with each algorithm, low-level FULL_OBJECT CRC32, CRC32C, and CRC64NVME, and SDK-validated downloads and part reads", Tools(ExternalToolEnum.Node, ExternalToolEnum.Npm), async c =>
+            {
+                string dir = await InteropPackages.AwsSdkJsAsync(c.Token);
+                ExternalRunRequest request = new ExternalRunRequest(Path.Combine(dir, "s3_multipart_checksums.mjs"), "--endpoint", "http://127.0.0.1:" + c.S3Port, "--size-mib", ScriptMiB(c));
+                request.WorkDirectory = dir;
+                request.Environment["PEPPERX_S3_ACCESS_KEY"] = ExternalClientServer.AccessKey;
+                request.Environment["PEPPERX_S3_SECRET_KEY"] = ExternalClientServer.SecretKey;
+                request.Timeout = TimeSpan.FromMinutes(10);
+                ExternalRunResult result = await Tool(ExternalToolEnum.Node).RunAsync(request, c.Token);
+                Ok(result, "s3_multipart_checksums.mjs");
+                Check.True(LastLine(result.Output).EndsWith(" passed, 0 failed", StringComparison.Ordinal), "s3_multipart_checksums.mjs summary: " + result.Output);
+            });
         }
 
         /// <summary>
@@ -989,6 +1132,24 @@ namespace Test.Shared.Suites
         /// S02: a node of the case's target that takes a <see cref="LargeObjectBytes"/> object (in Memory mode, with room
         /// for it in memory).
         /// </summary>
+        /// <summary>
+        /// S11: the upload size of T-EXT-115 and T-EXT-116 in MiB: 200, or 64 on the Memory node, whose 512 MiB holds the
+        /// staged parts and the objects each case keeps (a full node answers <c>SlowDown</c>).
+        /// </summary>
+        private static int MultipartChecksumMiB(Ctx c)
+        {
+            return c.Target == TestTargetEnum.Memory ? 64 : 200;
+        }
+
+        /// <summary>
+        /// S11: <c>--size-mib</c> for the multipart checksum scripts, which keep every object they upload until the end:
+        /// 200, or 24 on the Memory node.
+        /// </summary>
+        private static string ScriptMiB(Ctx c)
+        {
+            return c.Target == TestTargetEnum.Memory ? "24" : "200";
+        }
+
         private static Task<RestTestServer> LargeObjectNodeAsync(Ctx c)
         {
             return RestTestServer.StartAsync(c.Target, true, false, false, false, s =>

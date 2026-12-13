@@ -509,6 +509,10 @@ upload does not exist, including a second, racing complete, since exactly one wi
 completion that would exceed the memory limit fails with `507 InsufficientStorage` and the upload is
 kept, so it can be completed again once memory is available.
 
+The completed object gets the same default full-object CRC64NVME a raw `PUT` gets (`S3.DefaultChecksumAlgorithm`,
+computed as the parts are assembled), reported as `ChecksumValue` in its metadata. Part checksums and composite
+checksums are S3's ([`S3_API.md`](S3_API.md#multipart-checksums)).
+
 #### `GET /v1.0/containers/{container}/multipart-uploads/{uploadId}/parts`
 
 List an upload's staged parts, paginated ascending by part number.

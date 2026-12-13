@@ -1,6 +1,8 @@
 namespace PepperX.Core.Requests
 {
     using System;
+    using System.Text.Json.Serialization;
+    using PepperX.Core.S3;
 
     /// <summary>
     /// A single entry in a complete-multipart-upload request: the part number the client uploaded and the
@@ -40,6 +42,20 @@ namespace PepperX.Core.Requests
                 _ETag = value == null ? String.Empty : value.Trim().Trim('"');
             }
         }
+
+        /// <summary>
+        /// The algorithm of <see cref="Checksum"/> (S11: the <c>ChecksumCRC32</c> or other element of the part in the
+        /// S3 <c>CompleteMultipartUpload</c> body), or <see cref="S3ChecksumAlgorithmEnum.None"/> when the entry carries
+        /// none. Set by the S3 handler only (not part of the REST body).
+        /// </summary>
+        [JsonIgnore]
+        public S3ChecksumAlgorithmEnum ChecksumAlgorithm { get; set; } = S3ChecksumAlgorithmEnum.None;
+
+        /// <summary>
+        /// The part checksum the client lists (base64), compared with the staged part's, or null when it lists none.
+        /// </summary>
+        [JsonIgnore]
+        public string? Checksum { get; set; } = null;
 
         #endregion
 

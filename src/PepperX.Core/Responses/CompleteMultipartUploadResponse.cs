@@ -1,6 +1,8 @@
 namespace PepperX.Core.Responses
 {
     using System;
+    using System.Text.Json.Serialization;
+    using PepperX.Core.Enums;
 
     /// <summary>
     /// Result of completing a multipart upload: the assembled object's identity and its S3 multipart ETag.
@@ -33,6 +35,25 @@ namespace PepperX.Core.Responses
         /// Assembled object size in bytes.
         /// </summary>
         public long SizeBytes { get; set; } = 0;
+
+        /// <summary>
+        /// Algorithm of the assembled object's stored checksum (S11), or null when it has none. Reported by the S3
+        /// <c>CompleteMultipartUploadResult</c>; the REST answer leaves it out (the object's metadata carries it).
+        /// </summary>
+        [JsonIgnore]
+        public ChecksumAlgorithmEnum? ChecksumAlgorithm { get; set; } = null;
+
+        /// <summary>
+        /// The assembled object's stored checksum (base64, with <c>-N</c> for a composite one), or null.
+        /// </summary>
+        [JsonIgnore]
+        public string? ChecksumValue { get; set; } = null;
+
+        /// <summary>
+        /// Type of the assembled object's stored checksum, or null.
+        /// </summary>
+        [JsonIgnore]
+        public ChecksumTypeEnum? ChecksumType { get; set; } = null;
 
         #endregion
 

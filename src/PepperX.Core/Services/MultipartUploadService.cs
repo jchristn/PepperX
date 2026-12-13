@@ -8,6 +8,7 @@ namespace PepperX.Core.Services
     using System.Threading;
     using System.Threading.Tasks;
     using PepperX.Core.Database;
+    using PepperX.Core.Enums;
     using PepperX.Core.Exceptions;
     using PepperX.Core.Models;
     using PepperX.Core.Requests;
@@ -189,11 +190,21 @@ namespace PepperX.Core.Services
         /// <see cref="ContentMd5.Parse"/>), or null for no check. The part is hashed as it streams and a mismatch is
         /// refused before the staged file is published or recorded, so it leaves no staged part and a part already
         /// staged under the same number is kept.</param>
+        /// <param name="checksum">The flexible checksum the part carries (S11: an <c>x-amz-checksum-&lt;algorithm&gt;</c>
+        /// header or trailer), or null for none. It is verified as the part streams, like <paramref name="expectedMd5"/>.
+        /// When the upload has a checksum algorithm (<see cref="ObjectAttributes.ChecksumAlgorithm"/>), the part's
+        /// checksum must be of that algorithm, is computed when the part carries none, and is stored as
+        /// <see cref="MultipartPart.Checksum"/>; an upload without one only verifies it. <see cref="S3PayloadChecksum.Value"/>
+        /// of the checksum used is on <see cref="MultipartPart.Checksum"/> or, for an upload without an algorithm, on
+        /// <paramref name="checksum"/>.</param>
         /// <returns>The staged part.</returns>
         /// <exception cref="ContainerNotFoundException">The container does not exist.</exception>
         /// <exception cref="NoSuchUploadException">The upload does not exist or belongs to another container.</exception>
         /// <exception cref="ContentDigestMismatchException">The part's MD5 differs from <paramref name="expectedMd5"/>.</exception>
-        public async Task<MultipartPart> UploadPartAsync(string containerName, string uploadId, int partNumber, Stream payload, CancellationToken token = default, byte[]? expectedMd5 = null)
+        /// <exception cref="ChecksumMismatchException">The part's checksum differs from the one <paramref name="checksum"/> names.</exception>
+        /// <exception cref="InvalidChecksumException">The checksum is of another algorithm than the upload's, or its
+        /// trailer is missing or malformed.</exception>
+        public async Task<MultipartPart> UploadPartAsync(string containerName, string uploadId, int partNumber, Stream payload, CancellationToken token = default, byte[]? expectedMd5 = null, S3PayloadChecksum? checksum = null)
         {
             long __ts = Stopwatch.GetTimestamp();
             using Activity? __act = PepperXTelemetry.StartActivity("multipart.upload_part", ActivityKind.Internal);
@@ -204,25 +215,47 @@ namespace PepperX.Core.Services
                 MultipartUpload upload = await RequireUploadAsync(containerName, uploadId, token).ConfigureAwait(false);
                 ValidatePartNumber(partNumber);
 
+                // S11: an upload with a checksum algorithm takes part checksums of that algorithm only, and computes the
+                // part's own when it carries none.
+                S3PayloadChecksum? partChecksum = PartChecksum(upload, checksum);
+
                 // S09: the driver reads the part to its end into a private temporary before publishing it under the part's
                 // location, so a mismatch thrown by that last read publishes nothing and the staged part (if any) stays.
+                // S11's checksum is checked by the same last read.
                 MultipartStageResult stage;
-                if (expectedMd5 != null)
+                Stream? checksumming = partChecksum?.Wrap(payload);
+                try
                 {
-                    using (ContentMd5Stream verifying = new ContentMd5Stream(payload, expectedMd5))
+                    Stream source = checksumming ?? payload;
+                    if (expectedMd5 != null)
                     {
-                        stage = await _Storage.WritePartAsync(uploadId, partNumber, verifying, token).ConfigureAwait(false);
+                        using (ContentMd5Stream verifying = new ContentMd5Stream(source, expectedMd5))
+                        {
+                            stage = await _Storage.WritePartAsync(uploadId, partNumber, verifying, token).ConfigureAwait(false);
+                        }
+
+                        // The commit point is the part row; the digest the driver recorded must be the one the client named.
+                        ContentMd5.VerifyHex(expectedMd5, stage.Md5);
                     }
-
-                    // The commit point is the part row; the digest the driver recorded must be the one the client named.
-                    ContentMd5.VerifyHex(expectedMd5, stage.Md5);
+                    else
+                    {
+                        stage = await _Storage.WritePartAsync(uploadId, partNumber, source, token).ConfigureAwait(false);
+                    }
                 }
-                else
+                finally
                 {
-                    stage = await _Storage.WritePartAsync(uploadId, partNumber, payload, token).ConfigureAwait(false);
+                    checksumming?.Dispose();
                 }
 
-                MultipartPart __part = await UpsertStagedPartAsync(upload.Id, partNumber, stage, token).ConfigureAwait(false);
+                if (partChecksum != null && partChecksum.Value == null)
+                {
+                    // The driver stopped short of the end of the body (it should not): nothing verified, nothing recorded.
+                    await DeleteStagedQuietlyAsync(stage.Location).ConfigureAwait(false);
+                    throw new InvalidChecksumException("The part ended before its checksum could be verified.");
+                }
+
+                string? stored = UploadAlgorithm(upload) != S3ChecksumAlgorithmEnum.None ? partChecksum?.Value : null;
+                MultipartPart __part = await UpsertStagedPartAsync(upload.Id, partNumber, stage, stored, token).ConfigureAwait(false);
                 PepperXTelemetry.AddMultipartBytes(__part.SizeBytes);
                 return __part;
             }
@@ -289,8 +322,22 @@ namespace PepperX.Core.Services
                 await using (ObjectReadHandle? handle = opened)
                 {
                     if (handle == null) throw new ObjectNotFoundException(sourceContainer, sourceKey);
-                    MultipartStageResult stage = await _Storage.WritePartAsync(uploadId, partNumber, handle.Payload, token).ConfigureAwait(false);
-                    MultipartPart __part = await UpsertStagedPartAsync(upload.Id, partNumber, stage, token).ConfigureAwait(false);
+
+                    // S11: a copied part of an upload with a checksum algorithm gets that algorithm's checksum of the bytes
+                    // copied, computed as they stream.
+                    S3ChecksumAlgorithmEnum algorithm = UploadAlgorithm(upload);
+                    S3PayloadChecksum? partChecksum = algorithm != S3ChecksumAlgorithmEnum.None ? S3PayloadChecksum.Compute(algorithm) : null;
+                    MultipartStageResult stage;
+                    Stream? checksumming = partChecksum?.Wrap(handle.Payload);
+                    try
+                    {
+                        stage = await _Storage.WritePartAsync(uploadId, partNumber, checksumming ?? handle.Payload, token).ConfigureAwait(false);
+                    }
+                    finally
+                    {
+                        checksumming?.Dispose();
+                    }
+                    MultipartPart __part = await UpsertStagedPartAsync(upload.Id, partNumber, stage, partChecksum?.Value, token).ConfigureAwait(false);
                     PepperXTelemetry.AddMultipartBytes(__part.SizeBytes);
                     return __part;
                 }
@@ -327,6 +374,15 @@ namespace PepperX.Core.Services
         /// <exception cref="InvalidPartOrderException">The parts are not strictly ascending.</exception>
         /// <exception cref="InvalidPartException">A listed part is missing or its ETag does not match.</exception>
         /// <exception cref="EntityTooSmallException">A non-final part is below the minimum part size.</exception>
+        /// <exception cref="InvalidChecksumException">S11: the request names another checksum algorithm or type than the
+        /// upload's, or a part of a <c>COMPOSITE</c> upload is listed without its checksum.</exception>
+        /// <exception cref="ChecksumMismatchException">S11: the whole-object checksum the request names differs from the
+        /// one computed.</exception>
+        /// <remarks>S11: an upload with a checksum algorithm stores a <c>COMPOSITE</c> checksum (the algorithm over the
+        /// part checksums, <c>-N</c>) or a <c>FULL_OBJECT</c> one (the part CRCs combined, and checked against the
+        /// assembled bytes as they are written); an upload without one stores the node's default (D6) computed over the
+        /// assembled bytes, or the full-object checksum the request names, verified the same way. The part checksums
+        /// are kept as <see cref="ObjectAttributes.PartChecksums"/>.</remarks>
         public async Task<CompleteMultipartUploadResponse> CompleteAsync(string containerName, string uploadId, CompleteMultipartUploadRequest request, CancellationToken token = default, ObjectWriteCondition? condition = null)
         {
             long __ts = Stopwatch.GetTimestamp();
@@ -341,7 +397,7 @@ namespace PepperX.Core.Services
                 List<MultipartPart> ordered;
                 try
                 {
-                    ordered = ValidateAndOrder(request, staged);
+                    ordered = ValidateAndOrder(request, staged, upload);
                 }
                 catch (InvalidPartException)
                 {
@@ -355,6 +411,10 @@ namespace PepperX.Core.Services
                     throw;
                 }
 
+                // S11: the object's checksum is worked out (and the request's checks made) before the claim, so a refusal
+                // leaves the upload open.
+                ObjectChecksumPlan checksumPlan = PlanObjectChecksum(upload, request, ordered);
+
                 // Claim the upload so a concurrent completion of the same id loses the race and gets NoSuchUpload.
                 // Deleting the row cascades the part rows, but the staged blobs on disk survive until we remove
                 // them below (their locations are captured in 'ordered'); a crash after the claim leaves orphaned
@@ -363,7 +423,7 @@ namespace PepperX.Core.Services
                 if (!claimed) throw new NoSuchUploadException(uploadId);
 
                 string etag = ComputeMultipartEtag(ordered);
-                ObjectAttributes? objectAttributes = BuildObjectAttributes(upload, ordered);
+                ObjectAttributes? objectAttributes = BuildObjectAttributes(upload, ordered, checksumPlan);
 
                 List<Func<CancellationToken, Task<Stream>>> openers = new List<Func<CancellationToken, Task<Stream>>>();
                 long totalLength = 0;
@@ -393,7 +453,7 @@ namespace PepperX.Core.Services
                             ObjectExpiry.FromRequest(upload.ObjectTtlSeconds, upload.ObjectExpiresUtc, upload.ObjectNoExpiry),
                             objectAttributes,
                             null,
-                            null,
+                            checksumPlan.Streamed,
                             condition).ConfigureAwait(false);
                     }
                 }
@@ -404,10 +464,11 @@ namespace PepperX.Core.Services
                     await _Storage.DeletePartsAsync(uploadId, CancellationToken.None).ConfigureAwait(false);
                     throw;
                 }
-                catch (InsufficientStorageException)
+                catch (Exception ex) when (ex is InsufficientStorageException || ex is ChecksumMismatchException)
                 {
                     // Memory mode (M14-01): the assembled object did not fit. As in S3, a refused completion leaves
-                    // the upload open with its parts so the client can retry once memory is freed (503 SlowDown).
+                    // the upload open with its parts so the client can retry once memory is freed (503 SlowDown). S11: the
+                    // same for assembled bytes whose checksum is not the one expected (400 BadDigest).
                     await RestoreUploadAsync(upload, staged).ConfigureAwait(false);
                     throw;
                 }
@@ -415,7 +476,7 @@ namespace PepperX.Core.Services
                 await _Storage.DeletePartsAsync(uploadId, token).ConfigureAwait(false);
                 _Logging?.Debug(_Header + "completed upload " + uploadId + " -> " + containerName + "/" + upload.Key + " etag=" + etag);
 
-                return new CompleteMultipartUploadResponse
+                CompleteMultipartUploadResponse completed = new CompleteMultipartUploadResponse
                 {
                     ContainerName = containerName,
                     Key = upload.Key,
@@ -423,6 +484,19 @@ namespace PepperX.Core.Services
                     ExtentId = write.ExtentId,
                     SizeBytes = write.SizeBytes
                 };
+                if (checksumPlan.Streamed != null && checksumPlan.Streamed.Value != null)
+                {
+                    completed.ChecksumAlgorithm = checksumPlan.Streamed.StoredAlgorithm();
+                    completed.ChecksumValue = checksumPlan.Streamed.Value;
+                    completed.ChecksumType = ChecksumTypeEnum.FullObject;
+                }
+                else if (checksumPlan.Value != null)
+                {
+                    completed.ChecksumAlgorithm = S3ChecksumAlgorithm.ToStored(checksumPlan.Algorithm);
+                    completed.ChecksumValue = checksumPlan.Value;
+                    completed.ChecksumType = checksumPlan.Type;
+                }
+                return completed;
             }
             catch (Exception __ex)
             {
@@ -501,6 +575,20 @@ namespace PepperX.Core.Services
             {
                 PepperXTelemetry.RecordMultipart("list_parts", Stopwatch.GetElapsedTime(__ts).TotalSeconds, __ok);
             }
+        }
+
+        /// <summary>
+        /// Read an in-progress upload (S11: its checksum algorithm and type are in <see cref="MultipartUpload.Attributes"/>).
+        /// </summary>
+        /// <param name="containerName">Container (bucket) name.</param>
+        /// <param name="uploadId">Upload id.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>The upload.</returns>
+        /// <exception cref="ContainerNotFoundException">The container does not exist.</exception>
+        /// <exception cref="NoSuchUploadException">The upload does not exist or belongs to another container.</exception>
+        public Task<MultipartUpload> ReadUploadAsync(string containerName, string uploadId, CancellationToken token = default)
+        {
+            return RequireUploadAsync(containerName, uploadId, token);
         }
 
         /// <summary>
@@ -633,9 +721,11 @@ namespace PepperX.Core.Services
 
         /// <summary>
         /// The completed object's attributes (S06): the upload's user metadata and content headers, and the part layout
-        /// with each part's checksum when every part has one. The object checksum is computed from the parts by S11.
+        /// with each part's checksum when every part has one, and (S11) the object checksum computed from the parts. A
+        /// checksum computed or verified over the assembled bytes (<see cref="ObjectChecksumPlan.Streamed"/>) is stamped
+        /// by the write instead.
         /// </summary>
-        private static ObjectAttributes? BuildObjectAttributes(MultipartUpload upload, List<MultipartPart> ordered)
+        private static ObjectAttributes? BuildObjectAttributes(MultipartUpload upload, List<MultipartPart> ordered, ObjectChecksumPlan checksumPlan)
         {
             ObjectAttributes attributes = ObjectAttributes.ForChangedPayload(upload.Attributes) ?? new ObjectAttributes();
             List<long> sizes = new List<long>(ordered.Count);
@@ -649,6 +739,12 @@ namespace PepperX.Core.Services
             }
             if (sizes.Count > 0) attributes.PartSizes = sizes;
             if (allChecksums) attributes.PartChecksums = checksums;
+            if (checksumPlan.Value != null && checksumPlan.Streamed == null)
+            {
+                attributes.ChecksumAlgorithm = S3ChecksumAlgorithm.ToStored(checksumPlan.Algorithm);
+                attributes.ChecksumValue = checksumPlan.Value;
+                attributes.ChecksumType = checksumPlan.Type;
+            }
             return ObjectAttributes.NullIfEmpty(attributes);
         }
 
@@ -669,7 +765,7 @@ namespace PepperX.Core.Services
             }
         }
 
-        private async Task<MultipartPart> UpsertStagedPartAsync(string uploadId, int partNumber, MultipartStageResult stage, CancellationToken token)
+        private async Task<MultipartPart> UpsertStagedPartAsync(string uploadId, int partNumber, MultipartStageResult stage, string? checksum, CancellationToken token)
         {
             MultipartPart part = new MultipartPart
             {
@@ -678,7 +774,8 @@ namespace PepperX.Core.Services
                 SizeBytes = stage.SizeBytes,
                 Md5 = stage.Md5,
                 Sha256 = stage.Sha256,
-                StorageLocation = stage.Location
+                StorageLocation = stage.Location,
+                Checksum = checksum
             };
 
             string? superseded = await _Db.MultipartUploads.UpsertPartAsync(part, token).ConfigureAwait(false);
@@ -697,9 +794,11 @@ namespace PepperX.Core.Services
             return part;
         }
 
-        private List<MultipartPart> ValidateAndOrder(CompleteMultipartUploadRequest request, IReadOnlyList<MultipartPart> staged)
+        private List<MultipartPart> ValidateAndOrder(CompleteMultipartUploadRequest request, IReadOnlyList<MultipartPart> staged, MultipartUpload upload)
         {
             if (request.Parts.Count == 0) throw new InvalidPartOrderException();
+            S3ChecksumAlgorithmEnum algorithm = UploadAlgorithm(upload);
+            ChecksumTypeEnum type = UploadType(upload);
 
             Dictionary<int, MultipartPart> byNumber = new Dictionary<int, MultipartPart>();
             foreach (MultipartPart p in staged) byNumber[p.PartNumber] = p;
@@ -722,6 +821,26 @@ namespace PepperX.Core.Services
                 bool isLast = i == request.Parts.Count - 1;
                 if (!isLast && _Settings.MultipartMinPartBytes > 0 && staged1.SizeBytes < _Settings.MultipartMinPartBytes)
                     throw new EntityTooSmallException(requested.PartNumber, _Settings.MultipartMinPartBytes);
+
+                // S11: a listed part checksum is compared with the stored one (InvalidPart when it differs, as an ETag
+                // that differs is). An upload with a checksum algorithm takes that algorithm only, and a COMPOSITE one
+                // needs every part's. An upload without one ignores listed part checksums: it stored none to compare.
+                if (algorithm != S3ChecksumAlgorithmEnum.None)
+                {
+                    if (requested.ChecksumAlgorithm != S3ChecksumAlgorithmEnum.None && requested.ChecksumAlgorithm != algorithm)
+                        throw new InvalidChecksumException(TypeMismatchMessage(algorithm, requested.ChecksumAlgorithm));
+                    if (requested.Checksum == null)
+                    {
+                        if (type == ChecksumTypeEnum.Composite)
+                            throw new InvalidChecksumException("The upload was created using a " + S3ChecksumAlgorithm.Name(algorithm).ToLowerInvariant()
+                                + " checksum. The complete request must include the checksum for each part. It was missing for part "
+                                + requested.PartNumber + " in the request.");
+                    }
+                    else if (staged1.Checksum != null && !SameDigest(algorithm, requested.Checksum, staged1.Checksum))
+                    {
+                        throw new InvalidPartException(requested.PartNumber);
+                    }
+                }
 
                 ordered.Add(staged1);
             }
@@ -748,6 +867,131 @@ namespace PepperX.Core.Services
                 throw new PepperXException(PepperX.Core.Enums.ApiErrorEnum.BadRequest, 400, "Part number must be between 1 and " + _Settings.MultipartMaxParts + ".");
         }
 
+        /// <summary>
+        /// S11: the completed object's checksum, worked out from the upload's algorithm and type, its parts, and the
+        /// request's own checksum headers, before anything is claimed or written.
+        /// </summary>
+        private ObjectChecksumPlan PlanObjectChecksum(MultipartUpload upload, CompleteMultipartUploadRequest request, List<MultipartPart> ordered)
+        {
+            S3ChecksumAlgorithmEnum algorithm = UploadAlgorithm(upload);
+            if (algorithm == S3ChecksumAlgorithmEnum.None)
+            {
+                // No algorithm at initiate: the node's default (D6) over the assembled bytes, or the full-object checksum
+                // the request names, verified over them as a PutObject's is.
+                if (request.ChecksumType == ChecksumTypeEnum.Composite)
+                    throw new InvalidChecksumException("The upload was created without a checksum algorithm, so the complete request cannot ask for a COMPOSITE checksum.");
+                if (request.ChecksumAlgorithm != S3ChecksumAlgorithmEnum.None)
+                    return new ObjectChecksumPlan(S3ChecksumAlgorithmEnum.None, null, null, S3PayloadChecksum.FromHeader(request.ChecksumAlgorithm, request.Checksum));
+                return new ObjectChecksumPlan(S3ChecksumAlgorithmEnum.None, null, null, _Writes.DefaultChecksum());
+            }
+
+            ChecksumTypeEnum type = UploadType(upload);
+            if (request.ChecksumType.HasValue && request.ChecksumType.Value != type)
+                throw new InvalidChecksumException("The upload was created using the " + S3MultipartChecksum.TypeName(type) + " checksum mode. The complete request must use the same checksum mode.");
+            if (request.ChecksumAlgorithm != S3ChecksumAlgorithmEnum.None && request.ChecksumAlgorithm != algorithm)
+                throw new InvalidChecksumException(TypeMismatchMessage(algorithm, request.ChecksumAlgorithm));
+
+            List<string> checksums = new List<string>(ordered.Count);
+            List<long> sizes = new List<long>(ordered.Count);
+            foreach (MultipartPart part in ordered)
+            {
+                if (String.IsNullOrEmpty(part.Checksum))
+                {
+                    // A part staged without a checksum (not possible since S11 computes one): a full-object checksum is
+                    // still computed over the assembled bytes; a composite one cannot be, so the object gets none.
+                    return type == ChecksumTypeEnum.FullObject
+                        ? new ObjectChecksumPlan(algorithm, type, null, S3PayloadChecksum.Compute(algorithm))
+                        : new ObjectChecksumPlan(algorithm, type, null, null);
+                }
+                checksums.Add(part.Checksum);
+                sizes.Add(part.SizeBytes);
+            }
+
+            if (type == ChecksumTypeEnum.Composite)
+            {
+                string composite = S3MultipartChecksum.Composite(algorithm, checksums);
+                if (request.Checksum != null)
+                {
+                    // The whole-object header may name the composite value with or without its -N suffix.
+                    string expected = request.Checksum.Trim();
+                    int dash = expected.LastIndexOf('-');
+                    if (dash > 0) expected = expected.Substring(0, dash);
+                    if (!S3ChecksumAlgorithm.IsWellFormed(algorithm, expected))
+                        throw new InvalidChecksumException("Value for " + S3ChecksumAlgorithm.HeaderName(algorithm) + " header is invalid.");
+                    if (!SameDigest(algorithm, expected, composite.Substring(0, composite.LastIndexOf('-'))))
+                        throw new ChecksumMismatchException(S3PayloadChecksum.MismatchMessage(algorithm));
+                }
+                return new ObjectChecksumPlan(algorithm, type, composite, null);
+            }
+
+            string full = S3MultipartChecksum.CombineFullObject(algorithm, checksums, sizes);
+            if (request.Checksum != null)
+            {
+                if (!S3ChecksumAlgorithm.IsWellFormed(algorithm, request.Checksum.Trim()))
+                    throw new InvalidChecksumException("Value for " + S3ChecksumAlgorithm.HeaderName(algorithm) + " header is invalid.");
+                if (!SameDigest(algorithm, request.Checksum, full))
+                    throw new ChecksumMismatchException(S3PayloadChecksum.MismatchMessage(algorithm));
+            }
+
+            // The combined value is also checked against the assembled bytes as they are written (and stamped as the
+            // full-object checksum): staged parts that changed on disk are refused, not stored under a wrong checksum.
+            return new ObjectChecksumPlan(algorithm, type, full, S3PayloadChecksum.FromHeader(algorithm, full));
+        }
+
+        /// <summary>
+        /// S11: the checksum a part is verified and stored with. An upload with an algorithm takes that algorithm only
+        /// (Amazon S3's "Checksum Type mismatch" otherwise) and computes the part's checksum when it carries none; an
+        /// upload without one verifies what the part carries, if anything.
+        /// </summary>
+        private static S3PayloadChecksum? PartChecksum(MultipartUpload upload, S3PayloadChecksum? sent)
+        {
+            S3ChecksumAlgorithmEnum algorithm = UploadAlgorithm(upload);
+            if (algorithm == S3ChecksumAlgorithmEnum.None) return sent;
+            if (sent == null) return S3PayloadChecksum.Compute(algorithm);
+            if (sent.Algorithm != algorithm) throw new InvalidChecksumException(TypeMismatchMessage(algorithm, sent.Algorithm));
+            return sent;
+        }
+
+        private static S3ChecksumAlgorithmEnum UploadAlgorithm(MultipartUpload upload)
+        {
+            ChecksumAlgorithmEnum? stored = upload.Attributes?.ChecksumAlgorithm;
+            return stored.HasValue ? S3ChecksumAlgorithm.FromStored(stored.Value) : S3ChecksumAlgorithmEnum.None;
+        }
+
+        private static ChecksumTypeEnum UploadType(MultipartUpload upload)
+        {
+            return upload.Attributes?.ChecksumType ?? S3MultipartChecksum.DefaultType(UploadAlgorithm(upload));
+        }
+
+        /// <summary>
+        /// Amazon S3's message for a checksum of another algorithm than the upload's.
+        /// </summary>
+        private static string TypeMismatchMessage(S3ChecksumAlgorithmEnum expected, S3ChecksumAlgorithmEnum actual)
+        {
+            return "Checksum Type mismatch occurred, expected checksum Type: " + S3ChecksumAlgorithm.Name(expected).ToLowerInvariant()
+                + ", actual checksum Type: " + S3ChecksumAlgorithm.Name(actual).ToLowerInvariant();
+        }
+
+        private static bool SameDigest(S3ChecksumAlgorithmEnum algorithm, string a, string b)
+        {
+            string left = a.Trim();
+            string right = b.Trim();
+            if (!S3ChecksumAlgorithm.IsWellFormed(algorithm, left) || !S3ChecksumAlgorithm.IsWellFormed(algorithm, right)) return false;
+            return Convert.FromBase64String(left).AsSpan().SequenceEqual(Convert.FromBase64String(right));
+        }
+
+        private async Task DeleteStagedQuietlyAsync(string location)
+        {
+            try
+            {
+                await _Storage.DeletePartAsync(location, CancellationToken.None).ConfigureAwait(false);
+            }
+            catch (Exception ex)
+            {
+                _Logging?.Debug(_Header + "failed to delete staged part " + location + ": " + ex.Message);
+            }
+        }
+
         private async Task<Container> RequireContainerAsync(string name, CancellationToken token)
         {
             Container? container = await _Db.Containers.ReadByNameAsync(name, token).ConfigureAwait(false);
@@ -762,6 +1006,34 @@ namespace PepperX.Core.Services
             MultipartUpload? upload = await _Db.MultipartUploads.ReadUploadAsync(uploadId, token).ConfigureAwait(false);
             if (upload == null || !String.Equals(upload.ContainerId, container.Id, StringComparison.Ordinal)) throw new NoSuchUploadException(uploadId);
             return upload;
+        }
+
+        #endregion
+
+        #region Private-Classes
+
+        /// <summary>
+        /// S11: how a completed upload's checksum is made. <see cref="Value"/> is the checksum computed from the parts
+        /// (null when none is); <see cref="Streamed"/> is a checksum computed or verified over the assembled bytes as
+        /// they are written, which the write stamps as the full-object checksum (null when none is).
+        /// </summary>
+        private sealed class ObjectChecksumPlan
+        {
+            internal S3ChecksumAlgorithmEnum Algorithm { get; }
+
+            internal ChecksumTypeEnum? Type { get; }
+
+            internal string? Value { get; }
+
+            internal S3PayloadChecksum? Streamed { get; }
+
+            internal ObjectChecksumPlan(S3ChecksumAlgorithmEnum algorithm, ChecksumTypeEnum? type, string? value, S3PayloadChecksum? streamed)
+            {
+                Algorithm = algorithm;
+                Type = type;
+                Value = value;
+                Streamed = streamed;
+            }
         }
 
         #endregion

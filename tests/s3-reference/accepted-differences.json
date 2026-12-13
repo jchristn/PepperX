@@ -5,11 +5,6 @@
       "item": "S10 (L4)",
       "fields": ["code", "Message"],
       "reason": "a named trailer the body lacks is 400 InvalidRequest, Amazon S3 says 400 MalformedTrailerError; S3Server (through 8.2.0) has no such ErrorCode and the error is raised inside the write callback"
-    },
-    "CHK-5": {
-      "item": "S11",
-      "fields": ["source_type", "source_crc32_has_part_suffix", "copy_result_checksum_elements", "copy_type", "copy_crc32", "copy_crc32_equals_whole_object_crc32", "copy_crc64nvme"],
-      "reason": "multipart checksums are not stored yet, so the source has no composite CRC32 and the copy gets the CRC64NVME default"
     }
   }
 }

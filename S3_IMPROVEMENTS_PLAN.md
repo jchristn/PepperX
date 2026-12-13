@@ -99,7 +99,7 @@ it. An item that does not touch a surface says so in its Log ("Dashboard: no cha
 | S08 | S3 user metadata, content headers, and `response-*` overrides | S06 | Done |
 | S09 | `Content-MD5` verification | S00 | Done |
 | S10 | Flexible checksums on single-request uploads | S00, S05, S06 | Done |
-| S11 | Multipart checksums | S10, S14 | Not started |
+| S11 | Multipart checksums | S10, S14 | Done |
 | S12 | Conditional reads | S01 | Done |
 | S13 | Conditional writes | S12 | Done |
 | S14 | Part-aware reads (`partNumber`) | S06 | Done |
@@ -454,7 +454,7 @@ a value changed here.
 | CHK-2 | `HeadObject` with `x-amz-checksum-mode: ENABLED` of that object | the CRC64NVME, `FULL_OBJECT` | same | S10 |
 | CHK-3 | `x-amz-sdk-checksum-algorithm: CRC32` with no checksum | `400 InvalidRequest` "x-amz-sdk-checksum-algorithm specified, but no corresponding x-amz-checksum-* or x-amz-trailer headers were found." | same | S10 |
 | CHK-4 | `aws-chunked` unsigned-trailer body without the trailer `x-amz-trailer` names | `400 MalformedTrailerError` "The request contained trailing data that was not well-formed or did not conform to our published schema.", nothing stored | `400 InvalidRequest` (own message), nothing stored | S10, L4: open |
-| CHK-5 | `CopyObject` (no checksum header) of a multipart source with a composite CRC32 | source `COMPOSITE` (`...-2`); copy `FULL_OBJECT` CRC32 of the whole object; `CopyObjectResult` has `ChecksumCRC32` and `ChecksumType` | source has no composite checksum, copy gets CRC64NVME | S11: open |
+| CHK-5 | `CopyObject` (no checksum header) of a multipart source with a composite CRC32 | source `COMPOSITE` (`...-2`); copy `FULL_OBJECT` CRC32 of the whole object; `CopyObjectResult` has `ChecksumCRC32` and `ChecksumType` | same (was: source has no composite checksum, copy gets CRC64NVME) | S11, fixed |
 | CHK-6 | `GetObject` with `Range` and `x-amz-checksum-mode: ENABLED` | `206`, no `x-amz-checksum-*` header (a whole read has them) | same (was the whole object's checksum, a regression from merging S02 over S10 that made boto3 and JavaScript v3 ranged reads fail validation) | S10/S02, fixed |
 | CND-1 | `GetObject` `If-Modified-Since` one day in the future | `200` (ignored) | same (was `304`) | S12, fixed |
 | CND-2 | `If-Match` with the ETag unquoted | `200` | same | S12 |
@@ -1421,17 +1421,20 @@ Log:
 
 ### S11. Multipart checksums
 
-Status: Not started · Depends on: S10, S14
+Status: Done · Depends on: S10, S14
 
-- [ ] S11.1 `CreateMultipartUpload` records `x-amz-checksum-algorithm` and `x-amz-checksum-type` (`COMPOSITE` or
+- [x] S11.1 `CreateMultipartUpload` records `x-amz-checksum-algorithm` and `x-amz-checksum-type` (`COMPOSITE` or
       `FULL_OBJECT`; `FULL_OBJECT` only for the CRC algorithms, as Amazon S3 allows) and returns them.
-- [ ] S11.2 `UploadPart` and `UploadPartCopy` verify and store each part's checksum and return it; `ListParts` returns it.
-- [ ] S11.3 `CompleteMultipartUpload` checks each `<ChecksumXXX>` in the body against the stored part checksum
+      (Claude, 2026-12-12)
+- [x] S11.2 `UploadPart` and `UploadPartCopy` verify and store each part's checksum and return it; `ListParts` returns it.
+      (Claude, 2026-12-12)
+- [x] S11.3 `CompleteMultipartUpload` checks each `<ChecksumXXX>` in the body against the stored part checksum
       (`400 InvalidPart` on mismatch) and computes the object checksum: composite as the checksum of the concatenated
-      binary part checksums plus `-N`, full-object by CRC combination.
-- [ ] S11.4 `GetObject` and `HeadObject` with `partNumber` and checksum mode return the part's checksum (S14).
-- [ ] S11.5 Tests with AWSSDK.S3 `TransferUtility`, boto3 `upload_file`, the JS v3 `Upload` helper, and `aws s3 cp` of
-      a 200 MiB file, each at default checksum settings and with SHA256 forced.
+      binary part checksums plus `-N`, full-object by CRC combination. (Claude, 2026-12-12)
+- [x] S11.4 `GetObject` and `HeadObject` with `partNumber` and checksum mode return the part's checksum (S14).
+      (Claude, 2026-12-12)
+- [x] S11.5 Tests with AWSSDK.S3 `TransferUtility`, boto3 `upload_file`, the JS v3 `Upload` helper, and `aws s3 cp` of
+      a 200 MiB file, each at default checksum settings and with SHA256 forced. (Claude, 2026-12-12)
 
 Acceptance criteria: the four multipart uploaders above complete and validate checksums on download.
 
@@ -1442,6 +1445,105 @@ Log:
   `CopyObject` of it with no checksum header gives a `FULL_OBJECT` CRC32 of the whole object, and `CopyObjectResult`
   carries `ChecksumCRC32` and `ChecksumType`. Remove CHK-5 from `tests/s3-reference/accepted-differences.json` when
   this item lands.
+- 2026-12-12 (Claude): S11.1 to S11.5 done; S11 Done. CHK-5 now matches and is removed from
+  `tests/s3-reference/accepted-differences.json`.
+  - **Rules.** `FULL_OBJECT` is allowed for CRC32, CRC32C, and CRC64NVME, and `COMPOSITE` for every algorithm except
+    CRC64NVME. Without a type, CRC64NVME gets `FULL_OBJECT` and the others `COMPOSITE` (`S3MultipartChecksum` in
+    PepperX.Core). A disallowed pair is `400 InvalidRequest` "The FULL_OBJECT checksum type cannot be used with the
+    sha256 checksum algorithm.". So is a type without an algorithm, or a malformed algorithm or type value.
+  - **Parts.** If the upload has an algorithm, `UploadPart` verifies the sent checksum (header or trailer, through
+    `S3FlexibleChecksum` as in S10) or computes one, then stores and returns it. A checksum of another algorithm is
+    `400 InvalidRequest` "Checksum Type mismatch occurred, expected checksum Type: crc32, actual checksum Type:
+    sha256". A mismatch is `BadDigest`, and the part already staged under that number is kept. `UploadPartCopy`
+    computes the checksum over the copied bytes, stores it, and returns it in `CopyPartResult`.
+  - **Completion.** Each listed `Checksum<ALG>` is compared with the stored value, and a mismatch is
+    `400 InvalidPart`. A `COMPOSITE` upload that omits a part's checksum is `400 InvalidRequest`; a `FULL_OBJECT` upload
+    may omit them. The object checksum is computed before the parts are claimed:
+    - `COMPOSITE` is base64(alg(concatenated binary part checksums)) with `-N` appended.
+    - `FULL_OBJECT` combines the part CRCs with zlib's `crc32_combine` method, generalized to any reflected polynomial
+      (CRC32 `0xEDB88320`, CRC32C `0x82F63B78`, CRC64NVME `0x9A6C9329AC4BC9B5`). It costs O(log n) per part and does
+      not read the data again.
+
+    The combined value is also passed to the write as an expected checksum, so the assembled bytes are verified as they
+    stream. If they differ, the upload is reopened and the answer is `BadDigest`; it cannot happen unless storage
+    corrupts a part. An `x-amz-checksum-<alg>` header on Complete is checked against the object checksum (with or
+    without `-N`), and a differing value is `BadDigest`. `x-amz-checksum-type` must name the upload's type, and a header
+    of another algorithm is `InvalidRequest`. Every refusal leaves the upload open.
+  - **Correctness of the combine.** `S3Protocol.MultipartChecksumCore` checks combined values against AWSSDK.Core's
+    own CRC32, CRC32C, and CRC64NVME (`CryptoUtilFactory.CryptoInstance`, a separate implementation) over 12 random
+    splits per algorithm, with empty and 1-byte parts. It also checks associativity at terabyte lengths. Three clients
+    validated whole downloads of combined values: AWSSDK.S3 (all three CRCs), the JavaScript v3 SDK (all three CRCs),
+    and boto3 (CRC32 compared with `zlib.crc32`). boto3 1.44.23 has no CRC32C or CRC64NVME without `awscrt`.
+  - **S3Server 8.2.1 gaps.** Its `CompleteMultipartUpload`, `CompleteMultipartUploadResult`, `ListPartsResult`, and
+    `Part` models have no CRC64NVME or `ChecksumType`, and `ChecksumAlgorithmEnum` has no CRC64NVME. So
+    `CompleteMultipartUpload` and `ListParts` are answered from the authenticated-request hook
+    (`S3ProtocolHandler.Multipart.cs`): the request XML is parsed with `XDocument`, and the response is S3Server's
+    serialized result with the checksum elements added. The S3Server callbacks for these two operations are no longer
+    set. Conditional writes (S13), Location and version headers, and analytics names are unchanged.
+  - **Without an algorithm (D6).** The object gets CRC64NVME `FULL_OBJECT`, computed as the parts are assembled, or the
+    whole-object checksum the Complete request names, verified the same way. Part checksums that are sent are
+    verified but not stored, and those listed on Complete are ignored. A multipart upload completed over REST gets
+    the same default; until now neither path stored a checksum (S10.6 left this to S11).
+  - **S11.4.** A part read with checksum mode reports `PartChecksums[N-1]` in the object's algorithm and
+    `x-amz-checksum-type` set to the object's type (S14's Log has a note).
+  - **Assumptions to confirm under S01.4.** The `InvalidRequest` messages for a missing part checksum ("The upload was
+    created using a crc32 checksum. The complete request must include the checksum for each part. It was missing for
+    part N in the request."), for a type mismatch on Complete, and for another part algorithm. The lenient handling of
+    an upload without an algorithm, including the CRC64NVME default on its completion (CHK-1 shows only the
+    single-part default). `x-amz-checksum-type` on a part read. A whole-object header on Complete being `BadDigest`
+    rather than `InvalidRequest`. Whether a `COMPOSITE` Complete header must carry `-N`.
+  - **Deferred.** `GetObjectAttributes` stays in the Deferred table. Everything it would return is now stored, so it is
+    a read-only follow-up (the table row says so). `ListMultipartUploads` does not report `ChecksumAlgorithm` or
+    `ChecksumType`, because S3Server's `Upload` model has neither field. REST multipart has no part checksums (S3
+    only). Warden is not tested with 200 MiB uploads (the node cases cover that size; Warden passes the headers and
+    bodies through unchanged). The `.bat` scripts were not run (no Windows host).
+  - **Warden.** No code change was needed for passthrough, because the response rewriter leaves the checksum elements
+    alone. The CORS preflight default adds `x-amz-checksum-type`, and the exposed list adds `x-amz-checksum-algorithm`.
+  - **Tests.**
+    - `S3Protocol` (both modes) gains `S3MultipartChecksumCases`: `MultipartChecksumCore`, `MultipartChecksumCreate`,
+      `MultipartChecksumParts`, `MultipartChecksumComplete` (every allowed algorithm and type; the refusals; the
+      default; a REST multipart object; CHK-5), and `MultipartChecksumSdk` (TransferUtility at defaults and with
+      SHA256, CRC32C, and CRC64NVME, and low-level `FULL_OBJECT` for each CRC, with validated whole and part
+      downloads, anonymous and with `S3.AllowAnonymous` false).
+    - `ObjectAttributes.Multipart` now expects computed part checksums and the composite object checksum.
+    - `WardenS3EndToEnd.MultipartChecksums` is new.
+    - `ExternalClient` adds `T-EXT-115` (AWS CLI: 200 MiB `s3 cp` at defaults and with SHA256, and the `s3api` flow),
+      `T-EXT-116` (AWSSDK.S3 at 200 MiB), `T-EXT-117` (`tests/boto3/s3_multipart_checksums.py`), and `T-EXT-118`
+      (`tests/aws-sdk-js/s3_multipart_checksums.mjs`), the last two at 200 MiB.
+    - `tests/AwsCliTest.sh` and `.bat` gain a multipart checksums section.
+    - The Postman S3 Multipart folder gains six requests (create with CRC32, upload a part with a known CRC32, list
+      parts, complete with part checksums, read part 1 with checksum mode, delete).
+  - **Results** (private PostgreSQL on 5511):
+    - `S3Core`, `S3Protocol`, `S3ProtocolMemory`, `S3Multipart`, `S3MultipartMemory`, `S3Versioning`,
+      `S3VersioningMemory`, `ObjectAttributes`, `ObjectAttributesMemory`, `ObjectAttributesProtocol`,
+      `ObjectAttributesProtocolMemory`, `ProtocolParity`: 403 cases, 395 passed, 8 skipped (Memory-mode backup,
+      rehydration, and restart cases, and Durable-only S02 and S13.5 cases), 0 failed. The S01 baseline cases are
+      part of `S3Protocol`.
+    - `WardenS3` and `WardenS3EndToEnd` with `--provider postgresql`: 24 of 24.
+    - `ExternalClient` and `ExternalClientMemory`, every S3 case (`T-EXT-01` to `16`, `62` to `75`, `80`, `85` to
+      `88`, `90` to `93`, `95`, `96`, `98`, `99`, `101`, `115` to `118`) and `T-EXT-54` (Newman): 97 cases; 93
+      passed on the first run. The four Memory-mode S11 cases answered `SlowDown`, because 200 MiB of staged parts
+      plus the kept objects fill the Memory node's 512 MiB, as documented. They now upload 64 MiB (`T-EXT-115`,
+      `116`) and 24 MiB (`117`, `118`) on the Memory node, and all 8 S11 cases pass in both modes.
+    - Against a Memory node with `S3.AllowAnonymous` false and `S3.BaseDomains` `s3.localhost` (ports 18511 to
+      18516):
+      - `tests/AwsCliTest.sh --strict`: 175 of 175 (11 S11 steps).
+      - `tests/s3-reference/s3_reference_probe.py`, compared with `aws-observed.json` (no AWS call): 45 probes,
+        0 failing (CHK-5 MATCH; CHK-4 still accepted).
+      - boto3 1.44.23 `s3_multipart_checksums.py --size-mib 200`: 35 of 35.
+      - JavaScript v3 3.1189.0 `s3_multipart_checksums.mjs --size-mib 200`: 47 of 47.
+    - The solution builds with 0 warnings other than NU1903.
+  - **Surfaces.**
+    - Node and Warden as above.
+    - REST: no new fields; the metadata shows the composite or combined `ChecksumValue`, and a REST multipart object
+      gets the default.
+    - WebSockets and MCP: no change.
+    - Storage: no schema change (S06's `MultipartPart.Checksum` and `PartChecksums`).
+    - Dashboards, SDKs, Grafana: no change.
+    - Postman: as above.
+    - Docs: `docs/S3_API.md` (a new Multipart checksums section, plus the Multipart table, Reading by part, Errors,
+      and Through Warden), and `docs/REST_API.md` (the REST completion default).
+    - CHANGELOG: `Added`.
 
 ## Phase 4: Conditional requests
 
@@ -1862,6 +1964,10 @@ Log:
     `docs/ANALYTICS.md` (part reads), `README.md` (the S3 summary). CHANGELOG `Added`. Dashboards, SDKs, REST,
     WebSockets, MCP, storage format, Grafana: no change (S3 only; operation names unchanged; the layout is S06's).
 - 2026-12-12: on S3Server 8.2.x part reads moved into the `Object.Read` and `Object.Exists` callbacks (`RequestedPartNumber`, `ContentRangeStart`, `PartsCount`, `ErrorCode.InvalidPartNumber`); answers unchanged (L4 Log).
+- 2026-12-12 (recorded by S11): with S11 a part of a multipart object read with `x-amz-checksum-mode: ENABLED` reports
+  that part's checksum and the object's `x-amz-checksum-type` when its upload named an algorithm (S11.4); the "none
+  for a part of a multipart object" answer above now holds only for an upload without one (`PartReadHeaders` still
+  checks that case).
 
 ## Phase 5: Honest answers
 
@@ -2612,7 +2718,7 @@ Versioning was listed here until it became a plan of its own: see [`S3_VERSIONIN
 | Replication, inventory, analytics, metrics configurations, intelligent tiering | PepperX has its own HA and analytics; these configurations have no meaning on it. |
 | Per-bucket CORS configuration | Warden applies one CORS policy (`management.corsOrigins`); S20.3 decides the node's case. |
 | Website hosting, event notifications, request payment, logging, accelerate | Not storage behavior; keyspace notifications already cover change events on other protocols. |
-| `GetObjectAttributes` | Useful but rarely required by tools; a candidate follow-up once S10, S11, S14 store everything it returns. |
+| `GetObjectAttributes` | Useful but rarely required by tools; a candidate follow-up. S10, S11, and S14 now store everything it returns (the checksum and its type, the part layout, each part's checksum), so it is a read-only addition. |
 | `SelectObjectContent`, `RestoreObject`, torrents | No consumer need identified. |
 | SigV4a, STS session credentials | Multi-region signing does not apply; Warden credentials cover temporary access through sessions. |
 | Native TLS on a node's S3 listener | A node-wide decision covering every HTTP listener, not an S3 item. Warden and load balancers terminate TLS today. |
