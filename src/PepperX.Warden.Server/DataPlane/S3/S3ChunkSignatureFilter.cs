@@ -10,7 +10,7 @@ namespace PepperX.Warden.Server.DataPlane.S3
     using Switchboard.Core;
 
     /// <summary>
-    /// S19.3: Warden's Switchboard request body filter (<c>Inspect</c> mode, SB-12 in Switchboard 7.3.0) for a signed
+    /// S19.3: Warden's Switchboard request body filter (<c>Inspect</c> mode, SB-12, Switchboard 7.3.0 and later) for a signed
     /// streaming S3 upload (<c>STREAMING-AWS4-HMAC-SHA256-PAYLOAD</c> and <c>-TRAILER</c>). It reads the client's
     /// <c>aws-chunked</c> body through the shared decoder (<see cref="AwsChunkedStream"/> with the request's
     /// <see cref="SigV4ChunkVerifier"/>, the code a node with authentication runs), and hands the node exactly the bytes
@@ -23,8 +23,9 @@ namespace PepperX.Warden.Server.DataPlane.S3
     /// A body that ends before its terminal chunk is <c>400 IncompleteBody</c>, broken framing <c>400
     /// InvalidArgument</c>, as on a node. Bytes after the trailer are not part of the signed payload and are handed on as
     /// sent (a node ignores them too). The held bytes are reserved in the hook buffer budget
-    /// (<see cref="GatewayRequestBodyContext.TryReserveBuffer"/>); when the budget is full the upload is refused with
-    /// <c>503 SlowDown</c>, and a single chunk over <see cref="MaxChunkBytes"/> with <c>400 InvalidArgument</c>. The
+    /// (<see cref="GatewayRequestBodyContext.TryReserveBuffer"/>), the first read's buffers when the filter is created;
+    /// when the budget is full the upload is refused with <c>503 SlowDown</c> before anything is forwarded (Switchboard
+    /// 7.3.1 answers a rejection thrown from the delegate with its status), and a single chunk over <see cref="MaxChunkBytes"/> with <c>400 InvalidArgument</c>. The
     /// decoded length (<c>x-amz-decoded-content-length</c>) and trailing checksums are left to the node. Not
     /// thread-safe; Switchboard creates one per request.
     /// </summary>
@@ -51,8 +52,8 @@ namespace PepperX.Warden.Server.DataPlane.S3
         private readonly GatewayRequestBodyContext _Context;
         private readonly S3ChunkSignatureCheck _Check;
         private readonly AwsChunkedStream _Decoder;
-        private byte[] _Scratch = Array.Empty<byte>();
-        private byte[] _Buffer = Array.Empty<byte>();
+        private readonly byte[] _Scratch = new byte[ReadSize];
+        private byte[] _Buffer = new byte[ReadSize];
 
         // _Buffer holds [_Start, _End): bytes read from the client and not yet handed on. [_Start, _Verified) may go
         // (every chunk in it verified); [_Verified, _Consumed) is the decoder's current, unverified chunk;
@@ -79,8 +80,8 @@ namespace PepperX.Warden.Server.DataPlane.S3
         }
 
         /// <summary>
-        /// The filter delegate registered under the S3 handler key (<c>Callbacks.RequestBodyFilters</c>): wrap one
-        /// request's body. Thread-safe; keeps no state between requests.
+        /// Wrap one request's body (called by <see cref="S3RequestBodyFilter.Create"/>, the delegate registered under the
+        /// S3 handler key). Thread-safe; keeps no state between requests.
         /// </summary>
         /// <param name="context">The request, whose <see cref="GatewayRequestBodyContext.State"/> is the decision's
         /// <see cref="S3RequestState"/> with <see cref="S3RequestState.ChunkSignatures"/> set.</param>
@@ -89,6 +90,8 @@ namespace PepperX.Warden.Server.DataPlane.S3
         /// <exception cref="ArgumentNullException">An argument is null.</exception>
         /// <exception cref="InvalidOperationException">The decision asked for a filter without a check (a defect;
         /// Switchboard answers 500 and forwards nothing).</exception>
+        /// <exception cref="GatewayRequestBodyRejectedException">The hook buffer budget cannot hold the first read
+        /// (<c>503 SlowDown</c>); Switchboard answers it and forwards nothing.</exception>
         public static Stream Create(GatewayRequestBodyContext context, Stream inner)
         {
             ArgumentNullException.ThrowIfNull(context);
@@ -96,8 +99,8 @@ namespace PepperX.Warden.Server.DataPlane.S3
             S3ChunkSignatureCheck? check = (context.State as S3RequestState)?.ChunkSignatures;
             if (check == null) throw new InvalidOperationException("The S3 decision asked for a request body filter without a chunk signature check.");
 
-            // The buffers are reserved on the first read, not here: Switchboard 7.3.0 answers a rejection thrown from the
-            // delegate with 500 rather than its status (see the S19 Log).
+            // The read buffer and the decoder's scratch are reserved before the upload is forwarded.
+            if (context.TryReserveBuffer(2L * ReadSize) == null) throw Busy(check);
             return new S3ChunkSignatureFilter(context, inner, check);
         }
 
@@ -109,12 +112,6 @@ namespace PepperX.Warden.Server.DataPlane.S3
         public override async ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken cancellationToken = default)
         {
             if (buffer.Length == 0) return 0;
-            if (_Buffer.Length == 0)
-            {
-                if (_Context.TryReserveBuffer(2L * ReadSize) == null) throw Busy(_Check);
-                _Buffer = new byte[ReadSize];
-                _Scratch = new byte[ReadSize];
-            }
 
             while (true)
             {

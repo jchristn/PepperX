@@ -33,7 +33,8 @@ namespace PepperX.Warden.Server.DataPlane.S3
     /// (Q6). Every refusal is an S3 XML error. The
     /// client's signature is forwarded unchanged: PepperX accepts S3 signatures without verifying them, so nothing is
     /// re-signed. A signed streaming upload's chunk and trailer signatures are verified here as the body is forwarded
-    /// (S19.3, <see cref="S3ChunkSignatureFilter"/>), since the node behind Warden cannot. Thread-safe.
+    /// (S19.3, <see cref="S3ChunkSignatureFilter"/>), and so is the signed payload hash of a body that streams past the
+    /// decision hook (<see cref="S3PayloadHashFilter"/>), since the node behind Warden cannot. Thread-safe.
     /// </summary>
     public sealed class S3DecisionHandler
     {
@@ -122,7 +123,7 @@ namespace PepperX.Warden.Server.DataPlane.S3
             ArgumentNullException.ThrowIfNull(gate);
             gate.Register(DataPlaneIds.S3Handler, DecideAsync);
             gate.RegisterTransform(DataPlaneIds.S3Handler, TransformAsync);
-            gate.RegisterRequestBodyFilter(DataPlaneIds.S3Handler, S3ChunkSignatureFilter.Create);
+            gate.RegisterRequestBodyFilter(DataPlaneIds.S3Handler, S3RequestBodyFilter.Create);
         }
 
         /// <summary>
@@ -383,7 +384,7 @@ namespace PepperX.Warden.Server.DataPlane.S3
             if (classified.Operation == "CreateBucket")
             {
                 GatewayDecision created = await CreateBucketAsync(context, classified, state, head, resource, token).ConfigureAwait(false);
-                return WithChunkCheck(created, chunkVerifier, context, classified, state, resource);
+                return WithBodyCheck(gateway, created, chunkVerifier, context, classified, state, resource);
             }
 
             // SB-6: Switchboard 7.2 can forward dot segments literally (ApiEndpoint.PreservePathDotSegments), but Warden keeps
@@ -446,7 +447,7 @@ namespace PepperX.Warden.Server.DataPlane.S3
             // Warden verified, and only from a peer in its S3.TrustedProxies; a client's own header never passes.
             if (gateway.Headers.Get(S3PostForm.PolicyVerifiedHeader) != null) forward.RemoveHeader(S3PostForm.PolicyVerifiedHeader);
             if (classified.Operation == "PostObject" && postForm != null) forward.SetHeader(S3PostForm.PolicyVerifiedHeader, "true");
-            return WithChunkCheck(forward, chunkVerifier, context, classified, state, resource);
+            return WithBodyCheck(gateway, forward, chunkVerifier, context, classified, state, resource);
         }
 
         /// <summary>
@@ -467,15 +468,24 @@ namespace PepperX.Warden.Server.DataPlane.S3
         }
 
         /// <summary>
-        /// S19.3: ask Switchboard to run <see cref="S3ChunkSignatureFilter"/> over a forwarded signed streaming upload
-        /// (<c>Inspect</c>: the node gets the client's bytes and framing unchanged, each chunk only once it verified). A
-        /// refusal from the filter is answered like Warden's own S3 errors (the XML error, <c>x-amz-request-id</c>, CORS),
-        /// counted, and a signature failure audited. Decisions that do not forward, and requests without a verifier, are
-        /// returned unchanged.
+        /// Ask Switchboard to run a request body filter (<c>Inspect</c>: the node gets the client's bytes unchanged, each
+        /// only once it checked) over a forwarded body Warden must verify: <see cref="S3ChunkSignatureFilter"/> for a signed
+        /// streaming upload (S19.3), or <see cref="S3PayloadHashFilter"/> for a body whose payload hash is signed
+        /// (<c>x-amz-content-sha256</c> a hex SHA-256) and that streams past the decision hook, so authentication could not
+        /// hash it (a buffered body was hashed there). A refusal from the filter is answered like Warden's own S3 errors
+        /// (the XML error, <c>x-amz-request-id</c>, CORS), counted, and a signature failure audited. Decisions that do not
+        /// forward, and requests that need neither check, are returned unchanged.
         /// </summary>
-        private GatewayDecision WithChunkCheck(GatewayDecision decision, SigV4ChunkVerifier? verifier, RequestContext context, S3ClassifiedRequest classified, S3RequestState state, string resource)
+        private GatewayDecision WithBodyCheck(GatewayDecisionContext gateway, GatewayDecision decision, SigV4ChunkVerifier? verifier, RequestContext context, S3ClassifiedRequest classified, S3RequestState state, string resource)
         {
-            if (verifier == null || decision.Kind != GatewayDecisionKindEnum.Continue) return decision;
+            if (decision.Kind != GatewayDecisionKindEnum.Continue) return decision;
+            string? payloadHash = gateway.Headers.Get(S3PayloadMode.ContentSha256Header);
+            bool streamedHash = verifier == null
+                && SigV4.IsHexSha256(payloadHash)
+                && gateway.BodyState != GatewayBodyStateEnum.None
+                && gateway.BodyState != GatewayBodyStateEnum.Buffered;
+            if (verifier == null && !streamedHash) return decision;
+
             string? operation = classified.Operation;
             Func<int, string, string, GatewayRequestBodyRejectedException> reject = (status, code, message) =>
             {
@@ -490,11 +500,19 @@ namespace PepperX.Warden.Server.DataPlane.S3
                 return new GatewayRequestBodyRejectedException(status, S3Xml.ContentType, body, headers);
             };
 
-            state.ChunkSignatures = new S3ChunkSignatureCheck(
-                verifier,
-                reject,
-                () => WardenTelemetry.RecordS3ChunkSignature(operation, S3TelemetryLabels.SignatureVerified),
-                () => WardenTelemetry.RecordS3ChunkSignature(operation, S3TelemetryLabels.SignatureFailed));
+            if (verifier != null)
+            {
+                state.ChunkSignatures = new S3ChunkSignatureCheck(
+                    verifier,
+                    reject,
+                    () => WardenTelemetry.RecordS3ChunkSignature(operation, S3TelemetryLabels.SignatureVerified),
+                    () => WardenTelemetry.RecordS3ChunkSignature(operation, S3TelemetryLabels.SignatureFailed));
+            }
+            else
+            {
+                state.PayloadHash = new S3PayloadHashCheck(payloadHash!, reject, null, null);
+            }
+
             decision.RequestBodyFilterMode = GatewayRequestBodyFilterModeEnum.Inspect;
             return decision;
         }

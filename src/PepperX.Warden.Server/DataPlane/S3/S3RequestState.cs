@@ -84,6 +84,12 @@ namespace PepperX.Warden.Server.DataPlane.S3
         public S3ChunkSignatureCheck? ChunkSignatures { get; set; } = null;
 
         /// <summary>
+        /// The signed payload hash the request body filter (<see cref="S3PayloadHashFilter"/>) checks on a forwarded body
+        /// that streamed past the decision hook, or null when the decision asked for no such check.
+        /// </summary>
+        public S3PayloadHashCheck? PayloadHash { get; set; } = null;
+
+        /// <summary>
         /// Backend name to frontend name for every bucket the request touched. Never null.
         /// </summary>
         public Dictionary<string, string> Names { get; } = new Dictionary<string, string>(StringComparer.Ordinal);

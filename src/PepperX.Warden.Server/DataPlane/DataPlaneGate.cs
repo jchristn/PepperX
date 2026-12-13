@@ -89,7 +89,7 @@ namespace PepperX.Warden.Server.DataPlane
         }
 
         /// <summary>
-        /// Register or replace a surface's request body filter (Switchboard 7.3.0 SB-12, S19.3), run over a forwarded body
+        /// Register or replace a surface's request body filter (Switchboard SB-12, 7.3.0 and later; S19.3), run over a forwarded body
         /// whose decision set <c>RequestBodyFilterMode</c>, in Switchboard's keyed registry
         /// (<c>Callbacks.RequestBodyFilters</c>). The delegate must be thread-safe and return one stream per request.
         /// </summary>
