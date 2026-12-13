@@ -378,10 +378,11 @@ def start_node(args, work, mode, behind_warden=False):
     env.pop("PEPPERX_MODE", None)
     if mode == "memory":
         env["PEPPERX_MODE"] = "Memory"
-        # Room for the large object plus the clients' own objects; the fixture is written with one PutObject.
+        # Room for the large object twice (a multipart Complete holds the parts and the assembled object at once)
+        # plus the clients' own objects.
         object_bytes = max(int((large + 0.25) * GIB), 512 * 1024 * 1024)
         settings["Storage"]["Memory"] = {"MaxObjectBytes": object_bytes,
-                                         "MaxMemoryBytes": max(object_bytes + 3 * GIB, 4 * GIB)}
+                                         "MaxMemoryBytes": max(2 * object_bytes + 2 * GIB, 4 * GIB)}
     else:
         pg = postgres_settings()
         settings["Database"] = {"Type": "Postgresql", "Hostname": pg["host"], "Port": pg["port"],
@@ -409,6 +410,10 @@ def start_warden(args, work, node_rest, node_s3):
             "mcpHttp": {"enabled": False},
             "mcpTcp": {"enabled": False},
             "resp": {"enabled": False},
+            # The MinIO client has no region setting: it signs GetBucketLocation, ListBuckets, and CreateBucket
+            # for us-east-1 and every other request for the region GetBucketLocation returns, so a Warden that mc
+            # talks to accepts us-east-1 as well as the region the other clients use.
+            "s3Protocol": {"regions": ["us-west-1", "us-east-1"]},
         },
         "backend": {"nodeHostname": "127.0.0.1", "restPort": node_rest, "s3Port": node_s3, "proxyProtocol": False,
                     "healthCheckIntervalMs": 1000},
@@ -584,7 +589,7 @@ def build_fixtures(args, tools, target, logs):
         log("  fixture: a %s GiB object in %s ..." % (args.large_gib, bucket))
         made.append(["--bucket", bucket])
         command = [python, "-I", script, "large", "--endpoint", target.endpoint, "--bucket", bucket, "--key", "large.bin",
-                   "--size", str(size)] + (["--single-put"] if target.memory else [])
+                   "--size", str(size)]
         code, seconds = run_logged(command, path, env=env, timeout=3600)
         if code != 0:
             log("    FAILED: %s" % tail(path, 3).strip())
@@ -787,6 +792,11 @@ def main():
                 cleanup()
             for p in target.processes:
                 p.stop()
+                # Keep the server's own log beside the clients' (the private work directory is removed).
+                try:
+                    shutil.copyfile(p.log_path, os.path.join(logs, "%s-%s.log" % (slug(target.name), p.name)))
+                except OSError:
+                    pass
     code = summarize(rows, started, args.results, args.allow_skip)
     if code == 0 and not args.logs:
         shutil.rmtree(work, ignore_errors=True)

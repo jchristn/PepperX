@@ -108,8 +108,8 @@ def large(args):
     stream = GeneratedStream(args.size)
     sha256 = stream.sha256()
     if args.single_put:
-        # One PutObject: a Memory-mode node holds the parts and the assembled object at once during a multipart
-        # Complete, so a single request needs half the memory.
+        # One PutObject of the whole object, for trying a single large request by hand (the matrix does not use it:
+        # on a Memory-mode node a 3 GiB PutObject answered 500 InternalError on 2026-12-12, see the S26 Log).
         s3.put_object(Bucket=args.bucket, Key=args.key, Body=stream, ContentLength=args.size)
     else:
         config = TransferConfig(multipart_threshold=64 * MIB, multipart_chunksize=64 * MIB, max_concurrency=8)
