@@ -154,7 +154,22 @@ All notable changes to PepperX are documented here. The format follows
   within `DataPlane.S3Protocol.DeleteObjectsBodyLimitBytes` (4 MiB by default). The node must list Warden in
   `S3.TrustedProxies`, since it skips its own policy check only on Warden's `x-pepperx-post-policy-verified` header
   from a trusted address. Previously a form upload was `501 NotImplemented`. A page using `fetch` needs CORS, which
-  Warden answers and a node does not. See `docs/S3_API.md`, Browser-based POST uploads.
+  Warden answers and a node answers with `S3.CorsOrigins` (below). See `docs/S3_API.md`, Browser-based POST uploads.
+- S3: CORS on a node's S3 listener with the new optional `S3.CorsOrigins` setting (default empty;
+  `PEPPERX_S3_CORS_ORIGINS`, comma-separated), so a browser page on a listed origin (or any origin with `*`) can call
+  a node directly, as it calls Amazon S3, including `fetch` POST uploads. A preflight (`OPTIONS` with `Origin` and
+  `Access-Control-Request-Method`) is answered `200` without authentication when the origin is listed, the method is
+  `GET`, `PUT`, `POST`, `DELETE`, or `HEAD`, and the requested headers are S3 request headers (`Authorization`,
+  `Content-*`, `x-amz-*`, `If-*`, `Range`, and the rest); any other preflight is `403 AccessForbidden` with Amazon S3's
+  "CORSResponse: This CORS request is not allowed" message and no CORS headers. Every other answer to a listed
+  origin, errors included, carries `Access-Control-Allow-Origin`, `Vary: Origin`, and `Access-Control-Expose-Headers`
+  (`ETag`, `x-amz-version-id`, the checksum headers, `x-amz-request-id`, `Content-Range`, `Last-Modified`, the
+  object's `x-amz-meta-*` names, and more); the preflight's `Access-Control-Max-Age` is 600. Each entry must be `*` or
+  `scheme://host[:port]`, checked at startup. With the setting empty the listener sends no CORS, as before. The rules
+  and header lists are shared with Warden (`PepperX.Core.S3.S3Cors`), whose S3 preflight now also allows `Range`,
+  `x-amz-expected-bucket-owner`, `x-amz-tagging`, `x-amz-acl`, and the JavaScript SDK's `amz-sdk-*` headers when it
+  names none, and exposes `Last-Modified`, `x-amz-id-2`, `Accept-Ranges`, `x-amz-expiration`,
+  `x-amz-bucket-region`, `x-amz-server-side-encryption`, and `Location`. See `docs/S3_API.md`, Browser access (CORS).
 
 ### Changed
 

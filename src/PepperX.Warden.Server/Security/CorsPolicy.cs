@@ -3,7 +3,7 @@ namespace PepperX.Warden.Server.Security
     using System;
     using System.Collections.Generic;
     using System.Collections.Specialized;
-    using System.Globalization;
+    using PepperX.Core.S3;
     using WatsonWebserver.Core;
 
     /// <summary>
@@ -12,7 +12,8 @@ namespace PepperX.Warden.Server.Security
     /// <c>Management.CorsOrigins</c> (read on every request, so a settings change applies at once). <c>*</c> allows any origin and answers <c>Access-Control-Allow-Origin: *</c>; otherwise an
     /// origin listed exactly (scheme, host, and port, ignoring case) is echoed back with <c>Vary: Origin</c>, and any
     /// other origin gets no CORS headers, so the browser refuses the response. Warden authenticates with headers, never
-    /// cookies, so credentials mode is not offered. Thread-safe; stateless.
+    /// cookies, so credentials mode is not offered. The origin rules and header merging are
+    /// <see cref="S3Cors"/>'s in PepperX.Core, shared with a node's <c>S3.CorsOrigins</c>. Thread-safe; stateless.
     /// </summary>
     public static class CorsPolicy
     {
@@ -35,7 +36,7 @@ namespace PepperX.Warden.Server.Security
         /// <summary>
         /// How long a browser may cache a preflight, in seconds.
         /// </summary>
-        public const int MaxAgeSeconds = 600;
+        public const int MaxAgeSeconds = S3Cors.MaxAgeSeconds;
 
         /// <summary>
         /// The <c>Access-Control-Allow-Origin</c> value for a request origin, or null when the origin is not allowed.
@@ -45,21 +46,7 @@ namespace PepperX.Warden.Server.Security
         /// <returns><c>*</c>, the origin itself, or null.</returns>
         public static string? AllowOrigin(IReadOnlyCollection<string>? allowed, string? origin)
         {
-            if (allowed == null || allowed.Count == 0) return null;
-            foreach (string entry in allowed)
-            {
-                if (String.Equals(entry?.Trim(), "*", StringComparison.Ordinal)) return "*";
-            }
-
-            if (String.IsNullOrWhiteSpace(origin)) return null;
-            string candidate = origin.Trim().TrimEnd('/');
-            foreach (string entry in allowed)
-            {
-                if (entry == null) continue;
-                if (String.Equals(entry.Trim().TrimEnd('/'), candidate, StringComparison.OrdinalIgnoreCase)) return candidate;
-            }
-
-            return null;
+            return S3Cors.AllowOrigin(allowed, origin);
         }
 
         /// <summary>
@@ -105,14 +92,7 @@ namespace PepperX.Warden.Server.Security
         /// <exception cref="ArgumentNullException"><paramref name="headers"/> or <paramref name="exposedHeaders"/> is null.</exception>
         public static bool Apply(NameValueCollection headers, IReadOnlyCollection<string>? allowed, string? origin, string exposedHeaders)
         {
-            ArgumentNullException.ThrowIfNull(headers);
-            ArgumentNullException.ThrowIfNull(exposedHeaders);
-            string? value = AllowOrigin(allowed, origin);
-            if (value == null) return false;
-            headers.Set("Access-Control-Allow-Origin", value);
-            if (value != "*") headers.Set("Vary", MergeTokens(headers.Get("Vary"), "Origin"));
-            headers.Set("Access-Control-Expose-Headers", exposedHeaders);
-            return true;
+            return S3Cors.Apply(headers, allowed, origin, exposedHeaders);
         }
 
         /// <summary>
@@ -153,19 +133,7 @@ namespace PepperX.Warden.Server.Security
         /// <returns>The merged list. Never null.</returns>
         public static string MergeTokens(string? first, string? second)
         {
-            List<string> tokens = new List<string>();
-            HashSet<string> seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-            foreach (string? list in new string?[] { first, second })
-            {
-                if (String.IsNullOrWhiteSpace(list)) continue;
-                foreach (string part in list.Split(','))
-                {
-                    string token = part.Trim();
-                    if (token.Length > 0 && seen.Add(token)) tokens.Add(token);
-                }
-            }
-
-            return String.Join(", ", tokens);
+            return S3Cors.MergeTokens(first, second);
         }
 
         /// <summary>
@@ -196,12 +164,7 @@ namespace PepperX.Warden.Server.Security
         /// <returns>The headers, or null.</returns>
         public static NameValueCollection? PreflightHeaders(IReadOnlyCollection<string>? allowed, string? origin, string? requestedHeaders, string methods, string defaultHeaders, string exposedHeaders)
         {
-            NameValueCollection headers = new NameValueCollection();
-            if (!Apply(headers, allowed, origin, exposedHeaders)) return null;
-            headers.Set("Access-Control-Allow-Methods", methods);
-            headers.Set("Access-Control-Allow-Headers", String.IsNullOrWhiteSpace(requestedHeaders) ? defaultHeaders : requestedHeaders.Trim());
-            headers.Set("Access-Control-Max-Age", MaxAgeSeconds.ToString(CultureInfo.InvariantCulture));
-            return headers;
+            return S3Cors.PreflightHeaders(allowed, origin, requestedHeaders, methods, defaultHeaders, exposedHeaders);
         }
 
         /// <summary>

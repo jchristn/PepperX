@@ -87,6 +87,7 @@ Each overrides the matching setting at startup.
 | `PEPPERX_RESP_PROXY_PROTOCOL`, `PEPPERX_RESP_TRUSTED_PROXIES` | `Resp.ProxyProtocol` ([HIGH_AVAILABILITY.md](HIGH_AVAILABILITY.md#proxy-protocol)) |
 | `PEPPERX_MCP_TCP_PROXY_PROTOCOL`, `PEPPERX_MCP_TCP_TRUSTED_PROXIES` | `Mcp.ProxyProtocol` |
 | `PEPPERX_S3_BASE_DOMAINS` | `S3.BaseDomains`, comma-separated: host names under which S3 requests are virtual-hosted style ([S3_API.md](S3_API.md#virtual-hosted-style-addressing)) |
+| `PEPPERX_S3_CORS_ORIGINS` | `S3.CorsOrigins`, comma-separated: origins (`https://app.example.com`, or `*`) a browser page may call the S3 listener from; empty, the default, sends no CORS ([S3_API.md](S3_API.md#browser-access-cors)) |
 | `PEPPERX_S3_VERIFY_CHUNK_SIGNATURES` | `S3.VerifyChunkSignatures` (`true`, the default, verifies chunk and trailer signatures with `S3.AllowAnonymous` false; [S3_API.md](S3_API.md#chunk-and-trailer-signatures)) |
 | `PEPPERX_S3_ATTEST_ENCRYPTION_AT_REST` | `S3.AttestEncryptionAtRest` (`true` only when the volume is encrypted; [S3_API.md](S3_API.md#headers-pepperx-refuses)) |
 | `PEPPERX_S3_DEFAULT_CHECKSUM_ALGORITHM` | `S3.DefaultChecksumAlgorithm` (`CRC64NVME`, the default, or `None`): the checksum stored for an upload or write that carries none, on S3, REST, WebSockets, and MCP ([S3_API.md](S3_API.md#flexible-checksums)) |

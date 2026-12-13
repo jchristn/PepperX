@@ -36,6 +36,7 @@ namespace Test.Shared.Suites
             cases.AddRange(S3ChunkSignatureCases.BuildCore());
             cases.AddRange(S3PartNumberCoreCases.Build());
             cases.AddRange(S3PostCoreCases.Build());
+            cases.AddRange(S3CorsCoreCases.Build());
             return new TestSuiteDescriptor(
                 suiteId: SuiteId,
                 displayName: "S3 core (shared by the node and Warden)",

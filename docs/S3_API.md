@@ -21,6 +21,7 @@ Default port: **8001**. The S3 surface works the same in Durable and Memory mode
 - [Listener settings](#listener-settings)
 - [Connecting](#connecting)
 - [Virtual-hosted-style addressing](#virtual-hosted-style-addressing)
+- [Browser access (CORS)](#browser-access-cors)
 - [Supported operations](#supported-operations)
 - [Structured values](#structured-values)
 - [User metadata and content headers](#user-metadata-and-content-headers)
@@ -180,6 +181,7 @@ The `S3` section of the node's settings file:
 | `MultipartMinPartBytes` | `5242880` (5 MiB) | Minimum size of every part but the last; `0` turns the check off |
 | `MultipartMaxParts` | `10000` | 1 to 10,000 |
 | `BaseDomains` | `[]` | Host names under which a request is [virtual-hosted style](#virtual-hosted-style-addressing) (`{bucket}.s3.example.com`). Empty: every request is path-style. `PEPPERX_S3_BASE_DOMAINS` (comma-separated) sets it |
+| `CorsOrigins` | `[]` | Origins a browser page may call the S3 listener from (`https://app.example.com`, or `*` for any). Empty: no CORS headers and no preflight answers, as on an Amazon S3 bucket without a CORS configuration. Each entry is `*` or `scheme://host[:port]`, checked at startup. `PEPPERX_S3_CORS_ORIGINS` (comma-separated) sets it. See [Browser access (CORS)](#browser-access-cors) |
 | `TrustedProxies` | `[]` | Addresses or CIDR ranges of the load balancers in front of the node. A request from one of them may carry the client's address in `X-Forwarded-For`, which analytics then records; from any other peer the header is ignored. `PEPPERX_S3_TRUSTED_PROXIES` (comma-separated) sets it. See [`HIGH_AVAILABILITY.md`](HIGH_AVAILABILITY.md#forwarded-client-addresses-on-http) |
 
 The largest single `PutObject` is `Storage.MaxObjectBytes`; see [Multipart upload](#multipart-upload).
@@ -308,6 +310,54 @@ s3 = boto3.client("s3", endpoint_url="http://s3.example.com:8001",
 For the AWS SDK for .NET, leave `ForcePathStyle` false and set `ServiceURL` to the base domain; for the AWS SDK for
 JavaScript v3, leave `forcePathStyle` false. On one machine, `*.localhost` resolves to the loopback address on most
 systems, so `S3.BaseDomains: [ "s3.localhost" ]` and `http://s3.localhost:8001` try it without DNS.
+
+---
+
+## Browser access (CORS)
+
+A web page on another origin can call a node's S3 listener directly (the AWS SDK for JavaScript in the browser,
+`fetch`, a [POST upload](#browser-based-post-uploads)) once its origin is listed in `S3.CorsOrigins`:
+
+```json
+"S3": { "CorsOrigins": [ "https://app.example.com", "http://localhost:5173" ] }
+```
+
+or `PEPPERX_S3_CORS_ORIGINS=https://app.example.com,http://localhost:5173`. `*` allows any origin. An entry must be
+`*` or `scheme://host[:port]` with `http` or `https` and no path; anything else stops the node at startup naming
+`S3.CorsOrigins`. Empty, the default, the listener sends no CORS headers at all, as before. The setting applies to the
+S3 listener only; the REST listener has its own CORS, which allows any origin. A node behind Warden leaves it empty:
+Warden answers CORS itself ([Through Warden](#through-warden)). The rules are Warden's (they share
+`PepperX.Core.S3.S3Cors`), with one policy for every bucket rather than a per-bucket CORS configuration
+([What is not implemented](#what-is-not-implemented)).
+
+- **Preflight.** An `OPTIONS` request with `Origin` and `Access-Control-Request-Method` is answered by the node before
+  any authentication, so it needs no signature even with `S3.AllowAnonymous` false. When the origin is listed, the
+  method is `GET`, `PUT`, `POST`, `DELETE`, or `HEAD`, and every header in `Access-Control-Request-Headers` is an S3
+  request header (`Authorization`, `Range`, `Cache-Control`, `Expires`, `Accept`, `Accept-Language`,
+  `X-Requested-With`, and any `Content-*`, `x-amz-*`, `If-*`, or `amz-sdk-*` header, which covers signing, checksums,
+  user metadata, conditional requests, and the JavaScript SDK's own headers), the answer is `200` with
+  `Access-Control-Allow-Origin` (the origin, or `*`), `Access-Control-Allow-Methods: GET, PUT, POST, DELETE, HEAD`,
+  `Access-Control-Allow-Headers` (the requested headers, or the common S3 request headers when none are named),
+  `Access-Control-Max-Age: 600`, `Access-Control-Expose-Headers`, and
+  `Vary: Origin, Access-Control-Request-Headers, Access-Control-Request-Method`. Otherwise the answer is
+  `403 AccessForbidden` with Amazon S3's message and no CORS headers:
+
+  ```xml
+  <Error><Code>AccessForbidden</Code><Message>CORSResponse: This CORS request is not allowed. This is usually because the evalution of Origin, request method / Access-Control-Request-Method or Access-Control-Request-Headers are not whitelisted by the resource's CORS spec.</Message><Method>PATCH</Method><RequestId>...</RequestId></Error>
+  ```
+
+  An `OPTIONS` without both headers is not a preflight and is answered as before.
+- **Every other answer** to a listed origin, errors included (`403 AccessDenied` for an unsigned request, `404`,
+  a POST policy refusal), carries `Access-Control-Allow-Origin`, `Vary: Origin` (not with `*`), and
+  `Access-Control-Expose-Headers`: `ETag`, `x-amz-request-id`, `x-amz-id-2`, `x-amz-version-id`,
+  `x-amz-delete-marker`, `Last-Modified`, `Content-Length`, `Content-Range`, `Accept-Ranges`, the content headers,
+  the `x-amz-checksum-*` headers with `x-amz-checksum-type` and `x-amz-checksum-algorithm`, `x-amz-mp-parts-count`,
+  `x-amz-expiration`, `x-amz-bucket-region`, `x-amz-server-side-encryption`, `Location`, and the object's own
+  `x-amz-meta-*` names on `GetObject` and `HeadObject` (CORS has no wildcard for a prefix). A request from an
+  unlisted origin is still served, without CORS headers, so the browser keeps the answer from the page: CORS is not
+  authorization.
+- **Credentials.** Requests are authenticated by signatures, not cookies, so `Access-Control-Allow-Credentials` is
+  not sent.
 
 ---
 
@@ -1024,8 +1074,10 @@ post = s3.generate_presigned_post("photos", "uploads/${filename}",
 - **Limits.** The fields before the file may total 20 KB (`400 MaxPostPreDataLengthExceeded`). A form without a
   file or without `key` is `400 InvalidArgument`; a body that is not a form `400 MalformedPOSTRequest`.
 - **CORS.** A plain HTML form posts by navigating, which needs no CORS. A page that uploads with `fetch` or
-  `XMLHttpRequest` and reads the answer needs CORS, which a node's S3 listener does not answer; post through Warden,
-  which applies its CORS policy ([Through Warden](#through-warden)).
+  `XMLHttpRequest` and reads the answer needs CORS: list its origin in `S3.CorsOrigins`
+  ([Browser access (CORS)](#browser-access-cors)), and the node answers the preflight (if the page sends one) and
+  lets the page read the `204`, the `201` `PostResponse`, `ETag`, `Location`, and any refusal. Through Warden,
+  Warden's CORS policy applies ([Through Warden](#through-warden)).
 
 ## Object expiry
 
@@ -1242,7 +1294,8 @@ PepperX does not model:
 - **Server-side encryption.** Encrypt the volume underneath, then set `S3.AttestEncryptionAtRest` so that
   `AES256` requests are accepted ([Headers PepperX refuses](#headers-pepperx-refuses)). KMS keys and
   customer-provided keys (SSE-C) are always refused.
-- **Website hosting, CORS configuration, request payment, logging, notifications**
+- **Website hosting, per-bucket CORS configuration (`?cors`; one node-wide policy is
+  [`S3.CorsOrigins`](#browser-access-cors)), request payment, logging, notifications**
 - **S3 Select**
 - **Data-type commands.** S3 reads and writes whole values only. To change one member of a hash or
   push onto a list, use RESP or the REST [command interface](REST_API.md#command-interface).
@@ -1541,7 +1594,7 @@ denied request gets `403 AccessDenied` and an audit record. A bucket the tenant 
 operation at all gets `403 AccessDenied` first).
 
 CORS follows Warden's management port policy (`management.corsOrigins`, read live), not per-bucket CORS
-configuration: Warden answers a preflight (`OPTIONS` with `Origin` and `Access-Control-Request-Method`) itself,
+configuration, with the origin rules and S3 header lists a node uses for [`S3.CorsOrigins`](#browser-access-cors): Warden answers a preflight (`OPTIONS` with `Origin` and `Access-Control-Request-Method`) itself,
 applies the policy to every answer it builds, and replaces the node's own CORS headers on forwarded responses, so
 a browser sees one set. `ETag`, `x-amz-request-id`, `x-amz-version-id`, `x-amz-delete-marker`, `Cache-Control`,
 `Content-Disposition`, `Content-Encoding`, `Content-Language`, `Expires`, the `x-amz-checksum-*` headers,

@@ -165,6 +165,9 @@ namespace PepperX.Server.Api.S3
 
             _Server = new S3Server(settings);
 
+            // S20.3: CORS for S3.CorsOrigins, before S3Server parses or authenticates (S3ProtocolHandler.Cors.cs).
+            WireCors(_Server);
+
             _Server.Service.IsAnonymousRequestAllowed = ctx => Task.FromResult(_Settings.AllowAnonymous);
             _Server.Service.GetSecretKey = SecretKeyFor;
 

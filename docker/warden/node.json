@@ -66,6 +66,7 @@
     "StaticAccessKey": "pepperx",
     "StaticSecretKey": "pepperx",
     "MultipartUploadExpiryDays": 7,
+    "CorsOrigins": [],
     "TrustedProxies": [
       "172.16.0.0/12",
       "192.168.0.0/16",

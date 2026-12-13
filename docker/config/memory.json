@@ -63,7 +63,8 @@
     "DefaultChecksumAlgorithm": "Crc64Nvme",
     "StaticAccessKey": "pepperx",
     "StaticSecretKey": "pepperx",
-    "MultipartUploadExpiryDays": 7
+    "MultipartUploadExpiryDays": 7,
+    "CorsOrigins": []
   },
   "Resp": {
     "Enabled": true,

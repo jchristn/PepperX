@@ -144,6 +144,9 @@ namespace PepperX.Server.Api.S3
             {
                 headers.Set(UserMetadataPrefix + entry.Key.ToLowerInvariant(), HeaderSafe(entry.Value));
             }
+
+            // S20.3: a response to an S3.CorsOrigins origin exposes the user metadata names to the page.
+            PepperX.Core.S3.S3Cors.ExposeUserMetadata(headers);
         }
 
         /// <summary>

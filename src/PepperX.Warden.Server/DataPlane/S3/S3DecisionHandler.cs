@@ -38,9 +38,9 @@ namespace PepperX.Warden.Server.DataPlane.S3
     {
         private const string _Header = "[S3DecisionHandler] ";
         private const string _PreflightMethods = "GET, HEAD, PUT, POST, DELETE, OPTIONS";
-        private const string _PreflightHeaders = "Authorization, Content-Type, Content-MD5, x-amz-date, x-amz-content-sha256, x-amz-security-token, x-amz-copy-source, x-amz-user-agent, Cache-Control, Content-Disposition, Content-Encoding, Content-Language, Expires, If-Match, If-None-Match, If-Modified-Since, If-Unmodified-Since, " + _ChecksumHeaders + ", x-amz-checksum-algorithm, x-amz-checksum-type, x-amz-sdk-checksum-algorithm, x-amz-checksum-mode, x-amz-trailer, x-amz-decoded-content-length";
-        private const string _ExposedHeaders = CorsPolicy.ExposedHeaders + ", ETag, x-amz-request-id, x-amz-version-id, x-amz-delete-marker, Cache-Control, Content-Disposition, Content-Encoding, Content-Language, Expires, " + _ChecksumHeaders + ", x-amz-checksum-type, x-amz-checksum-algorithm, Content-Range, x-amz-mp-parts-count";
-        private const string _ChecksumHeaders = "x-amz-checksum-crc32, x-amz-checksum-crc32c, x-amz-checksum-crc64nvme, x-amz-checksum-sha1, x-amz-checksum-sha256";
+        // The S3 request and response header lists are PepperX.Core.S3.S3Cors's, shared with a node's S3.CorsOrigins (S20.3).
+        private const string _PreflightHeaders = S3Cors.DefaultAllowedHeaders;
+        private static readonly string _ExposedHeaders = S3Cors.MergeTokens(CorsPolicy.ExposedHeaders, S3Cors.ExposedHeaders);
         private static readonly IReadOnlyCollection<string> _AnyOrigin = new List<string> { "*" };
         private readonly AuthenticationService _Authentication;
         private readonly AuthorizationEvaluator _Authorization;
@@ -791,14 +791,7 @@ namespace PepperX.Warden.Server.DataPlane.S3
         /// </summary>
         private static string ExposedWithUserMetadata(NameValueCollection headers)
         {
-            List<string> names = new List<string>();
-            foreach (string? key in headers.AllKeys)
-            {
-                if (key != null && key.StartsWith("x-amz-meta-", StringComparison.OrdinalIgnoreCase)) names.Add(key);
-            }
-
-            if (names.Count == 0) return _ExposedHeaders;
-            return CorsPolicy.MergeTokens(_ExposedHeaders, String.Join(", ", names));
+            return S3Cors.ExposedWithUserMetadata(_ExposedHeaders, headers);
         }
 
         /// <summary>

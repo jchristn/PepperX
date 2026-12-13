@@ -80,6 +80,39 @@ namespace Test.Shared.Suites
                         return Task.CompletedTask;
                     }),
 
+                    new TestCaseDescriptor("Settings", "S3CorsOrigins", "S20.3: S3.CorsOrigins defaults to empty, survives save and load, is overridden by PEPPERX_S3_CORS_ORIGINS (comma-separated), and an entry that is not an origin fails startup validation naming the field", _ =>
+                    {
+                        Check.Equal(0, new PepperXSettings().S3.CorsOrigins.Count, "default empty: no CORS");
+                        string path = Path.Combine(Path.GetTempPath(), "pepperx-cors-" + Guid.NewGuid().ToString("N") + ".json");
+                        string key = "PEPPERX_S3_CORS_ORIGINS";
+                        string? prior = Environment.GetEnvironmentVariable(key);
+                        try
+                        {
+                            PepperXSettings original = new PepperXSettings();
+                            original.S3.CorsOrigins = new List<string> { "https://app.example.com", "http://localhost:5173" };
+                            SettingsManager.Save(original, path);
+                            PepperXSettings loaded = SettingsManager.Load(path);
+                            Check.Equal("https://app.example.com,http://localhost:5173", String.Join(",", loaded.S3.CorsOrigins), "persisted");
+
+                            Environment.SetEnvironmentVariable(key, "https://a.example.com, https://b.example.com");
+                            PepperXSettings overridden = new PepperXSettings();
+                            SettingsManager.ApplyEnvironmentOverrides(overridden);
+                            Check.Equal("https://a.example.com,https://b.example.com", String.Join(",", overridden.S3.CorsOrigins), "overridden from env");
+
+                            PepperXSettings bad = new PepperXSettings();
+                            bad.S3.CorsOrigins = new List<string> { "app.example.com" };
+                            string? error;
+                            Check.False(bad.Validate(out error), "a bare host is refused at startup");
+                            Check.True(error != null && error.Contains("S3.CorsOrigins", StringComparison.Ordinal), "naming the field: " + error);
+                        }
+                        finally
+                        {
+                            Environment.SetEnvironmentVariable(key, prior);
+                            if (File.Exists(path)) File.Delete(path);
+                        }
+                        return Task.CompletedTask;
+                    }),
+
                     new TestCaseDescriptor("Settings", "MissingFileCreatesDefault", "Loading a missing file writes defaults", _ =>
                     {
                         string path = Path.Combine(Path.GetTempPath(), "pepperx-default-" + Guid.NewGuid().ToString("N") + ".json");

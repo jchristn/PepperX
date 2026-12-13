@@ -330,7 +330,7 @@ that matter for PepperX:
 | `MaxRequestBodySize` (REST, S3) | `0` (no limit) | PepperX enforces `Storage.MaxObjectBytes` itself |
 | `Timeouts.IdleTimeoutMs` (REST, S3) | 60000 | Large transfers are limited by inactivity, not total time |
 | `MaxRetries` | 1 | Connect failures retry on another node for every method |
-| `OPTIONS` routes (REST, S3, MCP) | Proxied | PepperX answers its own CORS preflights; Switchboard's CORS policy stays off |
+| `OPTIONS` routes (REST, S3, MCP) | Proxied | PepperX answers its own CORS preflights (on S3, for the origins in `S3.CorsOrigins`); Switchboard's CORS policy stays off |
 | MCP `Affinity` | Learned from the `MCP-Session-Id` response header, TTL 3600 s | Sessions stay on the issuing node |
 | TCP endpoints | `LeastConnections`, `IdleTimeoutMs` 0, `DrainTimeoutMs` 300000 | Long-lived connections are never cut by Switchboard, and a drain waits up to 5 minutes for them |
 | `dashboard`, `grafana`, `switchboard-ui` listeners | 3000, 3001, 3002 | The web UIs are reachable from outside, through Switchboard, with no other published port |

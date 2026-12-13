@@ -250,6 +250,31 @@ namespace PepperX.Core.Settings
             }
         }
 
+        /// <summary>
+        /// Origins a browser page may call the S3 listener from (S20.3), such as <c>https://app.example.com</c>, or
+        /// <c>*</c> for any origin. Empty (the default) sends no CORS headers and answers no preflight, as before, which is
+        /// what Amazon S3 does for a bucket without a CORS configuration. When set, an <c>OPTIONS</c> preflight from a
+        /// listed origin is answered <c>200</c> without authentication (methods <c>GET</c>, <c>PUT</c>, <c>POST</c>,
+        /// <c>DELETE</c>, <c>HEAD</c>; the S3 request headers; a 600-second <c>Access-Control-Max-Age</c>), any other
+        /// preflight <c>403 AccessForbidden</c>, and every response to a listed origin carries
+        /// <c>Access-Control-Allow-Origin</c>, <c>Vary: Origin</c>, and <c>Access-Control-Expose-Headers</c> (ETag, version,
+        /// checksums, request ID, and the object's <c>x-amz-meta-*</c> names). The rules are Warden's
+        /// (<c>PepperX.Core.S3.S3Cors</c>). Each entry is <c>*</c> or <c>scheme://host[:port]</c>.
+        /// <c>PEPPERX_S3_CORS_ORIGINS</c> (comma-separated) overrides it. Leave it empty on a node behind Warden, which
+        /// answers CORS itself from <c>Management.CorsOrigins</c>. Never null.
+        /// </summary>
+        public List<string> CorsOrigins
+        {
+            get
+            {
+                return _CorsOrigins;
+            }
+            set
+            {
+                _CorsOrigins = value ?? new List<string>();
+            }
+        }
+
         #endregion
 
         #region Private-Members
@@ -265,6 +290,7 @@ namespace PepperX.Core.Settings
         private S3ChecksumAlgorithmEnum _DefaultChecksumAlgorithm = S3ChecksumAlgorithmEnum.Crc64Nvme;
         private List<string> _TrustedProxies = new List<string>();
         private List<string> _BaseDomains = new List<string>();
+        private List<string> _CorsOrigins = new List<string>();
 
         #endregion
 
@@ -284,7 +310,8 @@ namespace PepperX.Core.Settings
         /// <summary>
         /// Report invalid values, naming the field: a <c>S3.TrustedProxies</c> entry that is not an IP address or CIDR range,
         /// <c>S3.AllowAnonymous</c> false with an empty <c>S3.StaticAccessKey</c> or <c>S3.StaticSecretKey</c>, which
-        /// no request could be signed with, or a <c>S3.BaseDomains</c> entry that is not a domain name.
+        /// no request could be signed with, a <c>S3.BaseDomains</c> entry that is not a domain name, or a
+        /// <c>S3.CorsOrigins</c> entry that is not <c>*</c> or an origin.
         /// </summary>
         /// <param name="error">Reason when the result is false.</param>
         /// <returns>True when valid.</returns>
@@ -297,6 +324,7 @@ namespace PepperX.Core.Settings
             }
 
             if (!S3.S3VirtualHost.Validate("S3.BaseDomains", _BaseDomains, out error)) return false;
+            if (!S3.S3Cors.Validate("S3.CorsOrigins", _CorsOrigins, out error)) return false;
             return TrustedProxyEntries.Validate("S3.TrustedProxies", _TrustedProxies, out error);
         }
 

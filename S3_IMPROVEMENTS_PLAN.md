@@ -108,7 +108,7 @@ it. An item that does not touch a surface says so in its Log ("Dashboard: no cha
 | S17 | Virtual-hosted-style addressing | S00 | Done |
 | S18 | Presigned URLs on a node | S00 | Done |
 | S19 | Chunk and trailer signature verification | S00, S05 | Blocked (S19.3, the Warden half: Q5 open and Switchboard SB-12 unpublished; the node half is done) |
-| S20 | Browser-based POST uploads (presigned POST) | L3, S08, S18 | Blocked (S20.3 [HUMAN]: node CORS; POST uploads work on a node and through Warden, which answers CORS) |
+| S20 | Browser-based POST uploads (presigned POST) | L3, S08, S18 | Done |
 | S21 | Warden data plane parity | each S item it covers | Not started |
 | S22 | Warden dashboard and management API | S21 | Not started |
 | S23 | Node dashboard | S07, S08, S10, S14, S17 | Not started |
@@ -143,7 +143,7 @@ Every gap from the 2026-12-11 evaluation maps to an item, or to [Deferred](#defe
 | ~~Path-style only~~ (closed: virtual-hosted with `S3.BaseDomains` / Warden base domains) | S17 |
 | Presigned URLs refused on a node with `AllowAnonymous=false` | S18 |
 | Chunk signatures not verified (node and Warden) | S19 (node closed: verified with `S3.AllowAnonymous` false; Warden waits on Q5 / SB-12) |
-| ~~No browser form uploads (presigned POST)~~ (closed: `PostObject` on a node and through Warden; node CORS waits on S20.3) | S20 (L3) |
+| ~~No browser form uploads (presigned POST)~~ (closed: `PostObject` on a node and through Warden; node CORS with `S3.CorsOrigins`, S20.3) | S20 (L3) |
 | SigV2 accepted by a node, refused by Warden | S18 (documented, not changed; D7) |
 | `x-amz-expected-bucket-owner` ignored | S15 |
 | Postman S3 folder says signatures are "accepted rather than verified", which is false with `AllowAnonymous=false` | S29 |
@@ -2541,7 +2541,7 @@ Log:
 
 ### S20. Browser-based POST uploads (presigned POST)
 
-Status: Blocked (S20.3 [HUMAN]: node CORS; POST uploads work on a node and through Warden, which answers CORS) · Depends on: L3, S08, S18 · Q4 answered
+Status: Done · Depends on: L3, S08, S18 · Q4 answered
 
 - [x] S20.1 Node: `Object.Post` callback. Evaluate the policy (expiration; `eq`, `starts-with`, `content-length-range`
       conditions on `bucket`, `key`, `Content-Type`, `x-amz-meta-*`, `success_action_*`, and the rest); substitute
@@ -2549,8 +2549,9 @@ Status: Blocked (S20.3 [HUMAN]: node CORS; POST uploads work on a node and throu
       `success_action_status` / `success_action_redirect`. (Claude, 2026-12-12)
 - [x] S20.2 Node signature: verified when `AllowAnonymous=false`, skipped otherwise; policy conditions are always
       enforced. (Claude, 2026-12-12)
-- [ ] S20.3 Node CORS: a browser posting directly to a node needs CORS on the S3 listener. [HUMAN] decide whether the
-      node gains an `S3.CorsOrigins` setting or POST uploads are supported only through Warden.
+- [x] S20.3 Node CORS: a browser posting directly to a node needs CORS on the S3 listener. [HUMAN] decide whether the
+      node gains an `S3.CorsOrigins` setting or POST uploads are supported only through Warden. Maintainer: add
+      `S3.CorsOrigins` (optional, default empty = no CORS). (Claude, 2026-12-12)
 - [x] S20.4 Warden: verify the policy signature with the credential named in `x-amz-credential`, authorize
       `Object:Update` on the bucket, evaluate the full policy against the frontend bucket name, then forward with a
       header (`x-pepperx-post-policy-verified`) the node honors only from `S3.TrustedProxies`, telling it to skip policy
@@ -2618,6 +2619,54 @@ Log:
     18367): 163 of 163. The solution builds with 0 warnings apart from the NU1903 advisories.
   - **Surfaces.** S3 (node, Warden), docs (`S3_API.md` Browser-based POST uploads, Through Warden; `WARDEN.md`
     `s3Protocol` row), Postman. REST, WebSockets, MCP, dashboards, SDKs, analytics: no change (S20 adds none).
+- 2026-12-12: S20.3 done (maintainer: add `S3.CorsOrigins`); S20 Done.
+  - **Setting.** `S3.CorsOrigins` (default empty; `PEPPERX_S3_CORS_ORIGINS`, comma-separated). Each entry `*` or
+    `scheme://host[:port]` (http/https, no path, query, user info, or wildcard host), checked by `S3Settings.Validate`
+    at startup. Empty: nothing is wired and the listener sends no CORS, exactly as before. S3 listener only: the REST
+    listener already has its own CORS (always `*`), so nothing changes there.
+  - **Shared code (D4).** `PepperX.Core.S3.S3Cors`: origin matching, `Apply`, `PreflightHeaders`, `MergeTokens` (moved
+    from Warden's `CorsPolicy`, which now delegates), the S3 lists (`AllowedMethods`, `DefaultAllowedHeaders`,
+    `ExposedHeaders`, `ChecksumHeaders`), `EvaluatePreflight`, `IsAllowedRequestHeader`, `ExposedWithUserMetadata`,
+    `Validate`. Warden's `S3DecisionHandler` takes its preflight default headers and exposed headers from it, so it
+    now also allows `Range`, `x-amz-expected-bucket-owner`, `x-amz-tagging`, `x-amz-acl`, `amz-sdk-*` and exposes
+    `Last-Modified`, `x-amz-id-2`, `Accept-Ranges`, `x-amz-expiration`, `x-amz-bucket-region`,
+    `x-amz-server-side-encryption`, `Location` (a superset; every S21.2 header is now exposed by Warden, S21.2 left
+    for its owner to tick). Warden's preflight still echoes requested headers without checking them (S21.1).
+  - **Node.** `S3ProtocolHandler.Cors.cs` sets Watson's `Routes.PreRouting` on S3Server's webserver, so it runs before
+    S3Server parses, validates, or authenticates: a preflight (`OPTIONS` + `Origin` + `Access-Control-Request-Method`)
+    is answered there without a signature, `200` when the origin is listed, the method is GET/PUT/POST/DELETE/HEAD, and
+    every requested header is an S3 request header (`Authorization`, `Range`, `Cache-Control`, `Expires`, `Accept`,
+    `Accept-Language`, `X-Requested-With`, `Content-*`, `x-amz-*`, `If-*`, `amz-sdk-*`), with the requested headers
+    echoed, Max-Age 600, and `Vary: Origin, Access-Control-Request-Headers, Access-Control-Request-Method`; otherwise
+    `403 AccessForbidden` with Amazon S3's "CORSResponse: This CORS request is not allowed..." message, `<Method>`, and
+    no CORS headers. Every other request from a listed origin gets `Access-Control-Allow-Origin`, `Vary: Origin` (not
+    with `*`), and `Access-Control-Expose-Headers` before S3Server runs, so errors (signature refusals, 404s, POST
+    policy refusals, validation errors) carry them too; `S3ObjectHeaders.AddToResponse` adds the object's
+    `x-amz-meta-*` names to the exposed list. An `OPTIONS` that is not a preflight goes to S3Server as before.
+    Preflights are not recorded in analytics (as the REST listener's are not).
+  - **Differences and assumptions (to confirm under S01.4).** The node answers an allowed preflight `200` as Amazon
+    S3 documents; Warden answers `204` (unchanged; both are valid for browsers). The node omits `<ResourceType>` from
+    the `AccessForbidden` body. No `Access-Control-Allow-Credentials` (signature auth, not cookies), where Amazon S3
+    sends `true` for an echoed origin. Amazon S3 also sends `Access-Control-Allow-Methods` on actual responses; the
+    node, like Warden, does not.
+  - **Tests.** `S3Core` gains `CorsOrigins`, `CorsPreflightRules`; `Settings` gains `S3CorsOrigins` (default, file
+    round trip, env override, startup validation); `S3Protocol` gains `CorsPreflight` (unsigned preflight on an
+    authenticated node on object, bucket, service; refusals for an unlisted origin, PATCH, a non-S3 header, a
+    look-alike origin; non-preflight OPTIONS; `*`), `CorsResponses` (PutObject, GetObject, range, HeadObject with
+    `x-amz-meta-*` exposed, ListObjectsV2, DeleteObject, 404, AccessDenied; none for another origin or no origin),
+    `CorsUnset` (default: no `Access-Control-*` anywhere), `CorsBrowserPostUpload` (S20 fetch upload: preflight,
+    SigV4 policy POST `204`/`201` readable, policy refusal readable, unlisted origin unreadable). No external client
+    case (T-EXT-122..124 unused).
+  - **Results** (PostgreSQL on a private container): `S3Core` 29 of 29; `Settings` 5 of 5; `S3Protocol` 146 of 146;
+    `S3ProtocolMemory` 143 of 146 (3 skipped, Durable-only as before); `WardenS3` 6 of 6, `WardenS3EndToEnd` 21 of
+    21, `WardenDataPlane` 4 of 4, `WardenManagement` 13 of 13, `WardenRestEndToEnd` 4 of 4, `WardenMcpEndToEnd` 4 of 4
+    (the Warden suites that use the refactored `CorsPolicy`). The solution builds with 0 warnings apart from the
+    NU1903 advisories.
+  - **Surfaces.** Settings model and env override; docs (`S3_API.md` Listener settings row, new Browser access (CORS)
+    section, POST uploads CORS bullet, What is not implemented, Through Warden; `OPERATIONS.md` env table;
+    `HIGH_AVAILABILITY.md` OPTIONS row); Docker `node.json`/`memory.json`/`warden/node.json` (`"CorsOrigins": []`).
+    Dashboard: no change (it shows no S3 settings; the admin settings route returns the whole settings object, so the
+    field appears there). REST, WebSockets, MCP, SDKs, analytics, Postman: no change.
 
 ## Phase 7: Warden
 
@@ -2854,7 +2903,7 @@ Versioning was listed here until it became a plan of its own: see [`S3_VERSIONIN
 | Encryption at rest (SSE-S3, SSE-KMS, SSE-C) | Encrypt the volume. S15 refuses the headers rather than pretend (Q3 covers an operator attestation for `AES256`). |
 | Object lock, retention, legal hold | No compliance mode; S15 refuses the headers. |
 | Replication, inventory, analytics, metrics configurations, intelligent tiering | PepperX has its own HA and analytics; these configurations have no meaning on it. |
-| Per-bucket CORS configuration | Warden applies one CORS policy (`management.corsOrigins`); S20.3 decides the node's case. |
+| Per-bucket CORS configuration | Warden applies one CORS policy (`management.corsOrigins`) and a node one (`S3.CorsOrigins`, S20.3), with the same rules. |
 | Website hosting, event notifications, request payment, logging, accelerate | Not storage behavior; keyspace notifications already cover change events on other protocols. |
 | `GetObjectAttributes` | Useful but rarely required by tools; a candidate follow-up. S10, S11, and S14 now store everything it returns (the checksum and its type, the part layout, each part's checksum), so it is a read-only addition. |
 | `SelectObjectContent`, `RestoreObject`, torrents | No consumer need identified. |
