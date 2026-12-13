@@ -472,6 +472,12 @@ All notable changes to PepperX are documented here. The format follows
   written before PepperX recorded MD5 now reports its SHA-256 as its `GetObject` ETag, as `HeadObject` and
   `ListObjects` already did, instead of hashing the whole object while answering; its MD5 is recorded in the
   background and reported from then on.
+- S3: a POST upload refused while its file was still arriving (`EntityTooLarge` past the policy's
+  `content-length-range`, or a refused form field) could reach the client as a connection reset ("Error while copying
+  content to a stream") instead of the `400` answer: the node closed the connection with the rest of the file unread,
+  and the operating system reset it. The node now reads and discards up to 64 MiB or 5 seconds of the remaining body
+  before it answers, as Warden (Switchboard 7.3.0) does, so clients that send the whole form before reading get the
+  error.
 
 ## [0.3.0] - 2026-12-11
 

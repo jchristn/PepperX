@@ -909,6 +909,8 @@ namespace PepperX.Server.Api.S3
             {
                 // S25: S3Server writes this answer; its code is kept for analytics and the outcome counters.
                 S3RequestTelemetry.Of(ctx).ErrorCode = ErrorCodeOf(refused);
+                // A refused form's file part is still unread; discard it so the client gets this answer, not a reset.
+                if (ctx.Request.RequestType == S3RequestType.ObjectPost) await DrainUnreadBodyAsync(ctx).ConfigureAwait(false);
                 throw;
             }
 

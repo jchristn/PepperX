@@ -428,6 +428,18 @@ Log:
     reports its own checksum: null", fails the same way on the 8.2.1 baseline); `tests/AwsCliTest.sh --strict`
     178 passed, 0 failed; offline probe check 82 probes, 0 failing, 2 accepted (was 2 accepted with POST-9 covering 4
     fields; now 1). Build: 0 warnings apart from NU1903.
+- 2026-12-12 (loose ends after 8.3.3, item 1): the flaky `PostObjectPolicy` case (S20's 2 MiB file over a 1 MiB
+  `content-length-range`). Root cause: S3Server's `PostFileStream` throws `EntityTooLarge` after reading only about
+  1 MiB; the answer is sent, and Watson 8.0.4 then closes the connection because the request body is not complete
+  (`ShouldKeepConnectionOpen` requires `IsRequestBodyComplete`). Closing a socket with unread bytes in its receive
+  buffer makes the kernel send a TCP RST, and HttpClient, which writes the whole form before reading, sees the reset
+  while copying the content ("Error while copying content to a stream") unless it read the 400 first, a race it lost
+  about 1 run in 7 (3 of 20 before the fix). Fix in PepperX: a refused POST (the `Object.Post` callback, and form
+  refusals in the authenticated request handler) reads and discards up to 64 MiB or 5 seconds of `S3Request.Data`
+  before answering (`DrainUnreadBodyAsync`), Switchboard 7.3.0's bounds. Verified: `S3Protocol.PostObjectPolicy` and
+  `S3ProtocolMemory.PostObjectPolicy`, 40 runs of both, 80 of 80 passed. Not changed: a `PutObject` refused before its
+  body is read (headers, S15) has the same exposure for a large body; no case shows it, so it is left as a follow-up.
+  A library fix (S3Server or Watson draining a bounded remainder before closing) would make this unnecessary.
 
 ### S00. Shared S3 core in PepperX.Core
 

@@ -7,6 +7,7 @@ namespace PepperX.Server.Api.S3
     using System.Net;
     using System.Security.Cryptography;
     using System.Text;
+    using System.Threading;
     using System.Threading.Tasks;
     using PepperX.Core.S3;
     using PepperX.Core.Services;
@@ -41,6 +42,11 @@ namespace PepperX.Server.Api.S3
 
         private const string ChecksumAlgorithmField = "x-amz-checksum-algorithm";
         private const string DefaultPostContentType = "binary/octet-stream";
+
+        // A refused POST upload's unread body is read and discarded up to these bounds before the answer
+        // (DrainUnreadBodyAsync), so the client gets the error rather than a connection reset.
+        private const long RefusedBodyDrainBytes = 64L * 1024 * 1024;
+        private static readonly TimeSpan RefusedBodyDrainTime = TimeSpan.FromSeconds(5);
 
         #endregion
 
@@ -225,11 +231,47 @@ namespace PepperX.Server.Api.S3
                 // S3Server 8.3.3 words its content-length-range errors "... allowed object size."; Amazon S3 says "...
                 // allowed size" (probe POST-9). The error object is S3Server's own, so its elements are kept.
                 refused.Error.Message = refused.Error.Code == ErrorCode.EntityTooLarge ? S3PostPolicy.TooLargeMessage : S3PostPolicy.TooSmallMessage;
+                await DrainUnreadBodyAsync(ctx).ConfigureAwait(false);
                 throw;
             }
             catch (Exception ex)
             {
+                await DrainUnreadBodyAsync(ctx).ConfigureAwait(false);
                 throw S3ErrorMapper.Map(ex, ctx.Request.Key);
+            }
+        }
+
+        /// <summary>
+        /// Before a refused POST upload is answered, read and discard what is left of the request body, up to
+        /// <see cref="RefusedBodyDrainBytes"/> or <see cref="RefusedBodyDrainTime"/>. A refusal while the file streams
+        /// (<c>EntityTooLarge</c> past <c>content-length-range</c>) leaves the rest of the file unread, and the webserver
+        /// then closes the connection with those bytes still in the socket's receive buffer, which makes the operating
+        /// system reset it. A client still sending (HttpClient, browsers, the SDKs all write the whole form before they read)
+        /// sees the reset instead of the error response ("Error while copying content to a stream"). Past the bound the
+        /// connection closes as before. Switchboard 7.3.0 drains a refused body the same way, with the same bounds.
+        /// </summary>
+        private static async Task DrainUnreadBodyAsync(S3Context ctx)
+        {
+            Stream? body = ctx.Request.Data;
+            if (body == null || body == Stream.Null || !body.CanRead) return;
+            byte[] buffer = new byte[65536];
+            long drained = 0;
+            using (CancellationTokenSource limit = CancellationTokenSource.CreateLinkedTokenSource(ctx.Http.Token))
+            {
+                limit.CancelAfter(RefusedBodyDrainTime);
+                try
+                {
+                    while (drained < RefusedBodyDrainBytes)
+                    {
+                        int read = await body.ReadAsync(buffer.AsMemory(0, (int)Math.Min(buffer.Length, RefusedBodyDrainBytes - drained)), limit.Token).ConfigureAwait(false);
+                        if (read == 0) return;
+                        drained += read;
+                    }
+                }
+                catch (Exception)
+                {
+                    // The client went away, the body was malformed, or the bound passed: the error goes out (or not) as before.
+                }
             }
         }
 
