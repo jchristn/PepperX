@@ -108,8 +108,11 @@ def large(args):
     stream = GeneratedStream(args.size)
     sha256 = stream.sha256()
     if args.single_put:
-        # One PutObject of the whole object, for trying a single large request by hand (the matrix does not use it:
-        # on a Memory-mode node a 3 GiB PutObject answered 500 InternalError on 2026-12-12, see the S26 Log).
+        # One PutObject of the whole object, for trying a single large request by hand (the matrix does not use it).
+        # Over plain HTTP boto3 signs the payload's SHA-256, which S3Server (through 8.3.3) verifies by buffering the
+        # whole body in one array, so a body over about 2 GiB is refused by an authenticated node with 400
+        # EntityTooLarge (it was a silent 500 before; see the L4 Log). Over HTTPS boto3 sends UNSIGNED-PAYLOAD and the
+        # object is stored.
         s3.put_object(Bucket=args.bucket, Key=args.key, Body=stream, ContentLength=args.size)
     else:
         config = TransferConfig(multipart_threshold=64 * MIB, multipart_chunksize=64 * MIB, max_concurrency=8)

@@ -250,7 +250,16 @@ namespace PepperX.Server.Api.S3
         /// sees the reset instead of the error response ("Error while copying content to a stream"). Past the bound the
         /// connection closes as before. Switchboard 7.3.0 drains a refused body the same way, with the same bounds.
         /// </summary>
-        private static async Task DrainUnreadBodyAsync(S3Context ctx)
+        private static Task DrainUnreadBodyAsync(S3Context ctx)
+        {
+            return DrainUnreadBodyAsync(ctx, RefusedBodyDrainBytes, RefusedBodyDrainTime);
+        }
+
+        /// <summary>
+        /// Read and discard what is left of the request body, up to <paramref name="maxBytes"/> or
+        /// <paramref name="maxTime"/>, so a client still sending gets the answer rather than a connection reset.
+        /// </summary>
+        private static async Task DrainUnreadBodyAsync(S3Context ctx, long maxBytes, TimeSpan maxTime)
         {
             Stream? body = ctx.Request.Data;
             if (body == null || body == Stream.Null || !body.CanRead) return;
@@ -258,12 +267,12 @@ namespace PepperX.Server.Api.S3
             long drained = 0;
             using (CancellationTokenSource limit = CancellationTokenSource.CreateLinkedTokenSource(ctx.Http.Token))
             {
-                limit.CancelAfter(RefusedBodyDrainTime);
+                limit.CancelAfter(maxTime);
                 try
                 {
-                    while (drained < RefusedBodyDrainBytes)
+                    while (drained < maxBytes)
                     {
-                        int read = await body.ReadAsync(buffer.AsMemory(0, (int)Math.Min(buffer.Length, RefusedBodyDrainBytes - drained)), limit.Token).ConfigureAwait(false);
+                        int read = await body.ReadAsync(buffer.AsMemory(0, (int)Math.Min(buffer.Length, maxBytes - drained)), limit.Token).ConfigureAwait(false);
                         if (read == 0) return;
                         drained += read;
                     }

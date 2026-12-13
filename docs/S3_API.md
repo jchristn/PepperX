@@ -568,7 +568,11 @@ aws --endpoint-url http://127.0.0.1:8001 s3 cp ./4gb.bin s3://telemetry/4gb.bin
 
 A single `PutObject` may be as large as any object, `Storage.MaxObjectBytes` (5 GiB by default);
 larger requests fail with `EntityTooLarge`. (PepperX v0.2.0 capped a single `PutObject` at 128 MiB,
-S3Server's default.)
+S3Server's default.) One more limit applies on a node with `S3.AllowAnonymous` false: a request whose payload hash is
+signed (`x-amz-content-sha256` a SHA-256 hex digest, as boto3 sends a `put_object` over plain HTTP) can carry at most
+2,147,483,591 bytes, because S3Server reads such a body into one array to verify its hash. A larger one is
+`400 EntityTooLarge` with that `MaxSizeAllowed`, before anything is stored. `UNSIGNED-PAYLOAD` (what the SDKs send over
+HTTPS), the streaming modes, and multipart uploads are not limited this way.
 
 Semantics:
 
@@ -1462,6 +1466,7 @@ Errors are returned as S3 XML with the conventional codes, so S3 clients handle 
 | Bucket already exists | `BucketAlreadyExists` | 409 |
 | Bucket not empty | `BucketNotEmpty` | 409 |
 | Payload over `Storage.MaxObjectBytes`, or envelope over `Storage.MaxStructuredWriteBytes` | `EntityTooLarge` | 400 |
+| `S3.AllowAnonymous` false: a body over 2,147,483,591 bytes whose payload hash is signed (`x-amz-content-sha256` a hex digest) | `EntityTooLarge` | 400 |
 | A key containing NUL on `PutObject`, `CopyObject`, or `CreateMultipartUpload` | `InvalidArgument` | 400 |
 | Malformed request (a bad expiry or directive value, a malformed `x-amz-copy-source`, a bad `max-keys`), malformed envelope (`InvalidValueEnvelope`), or invalid expiry metadata | `InvalidArgument` | 400 |
 | User metadata over `Storage.MaxUserMetadataBytes` (2 KB by default) on `PutObject`, `CopyObject` `REPLACE`, or `CreateMultipartUpload` | `MetadataTooLarge` | 400 |

@@ -487,6 +487,14 @@ All notable changes to PepperX are documented here. The format follows
   because minio-go ends its `aws-chunked` trailer lines with a bare LF and the decoder required CRLF. Trailer lines
   may now end with either; chunk headers and the line end after each chunk's data still must be CRLF.
   `tests/MinioClientTest.sh` and `.bat` now expect the upload to succeed and its CRC32 to be stored.
+- S3: on a node with `S3.AllowAnonymous` false, a `PutObject` over about 2 GiB whose payload hash is signed
+  (`x-amz-content-sha256` a hex digest, as boto3 sends a `put_object` over plain HTTP) answered `500 InternalError` and
+  logged nothing: S3Server reads such a body into one array to verify its hash, and no array holds that much. The node
+  now refuses it before reading with `400 EntityTooLarge` (`ProposedSize`, `MaxSizeAllowed` 2,147,483,591, and a
+  message naming the alternatives), logs the refusal, and drains the body so the client gets the answer. The same
+  object sent with `UNSIGNED-PAYLOAD`, a streaming signature, or as a multipart upload is stored (a 3 GiB single
+  `PutObject` to a Memory node was checked). Any exception S3Server answers with `500` is now logged, and every `5xx`
+  other than `503` gets a log line with its request ID.
 
 ## [0.3.0] - 2026-12-11
 

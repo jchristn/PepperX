@@ -68,6 +68,7 @@ namespace Test.Shared.Suites
                 new TestCaseDescriptor(SuiteId, "ChunkSignaturesAuthenticated", "S19: with S3.AllowAnonymous false, signed streaming PutObject and UploadPart have every chunk and the trailer verified; a flipped data byte, a forged chunk or terminal chunk signature, a missing chunk signature, a changed trailer value, and a changed or missing trailer signature are 403 SignatureDoesNotMatch, a truncated body 400 IncompleteBody, and none stores anything or changes an existing object", ct => AuthenticatedAsync(ct)),
                 new TestCaseDescriptor(SuiteId, "ChunkSignaturesSdk", "S19: with S3.AllowAnonymous false, AWSSDK.S3 at its defaults (STREAMING-AWS4-HMAC-SHA256-PAYLOAD-TRAILER) and with checksums off (STREAMING-AWS4-HMAC-SHA256-PAYLOAD) has PutObject and UploadPart verified chunk by chunk and stores byte-identical objects", ct => SdkAsync(ct)),
                 new TestCaseDescriptor(SuiteId, "ChunkSignaturesDocuments", "S19: with S3.AllowAnonymous false, the chunk signatures of a signed streaming document body are verified before the operation runs, for every document-body operation: PutObjectTagging, PutBucketTagging, DeleteObjects, PutBucketAcl, PutObjectAcl, PutBucketOwnershipControls, PutBucketLifecycleConfiguration, PutBucketVersioning, CompleteMultipartUpload, and CreateBucket with a flipped byte in a chunk are 403 SignatureDoesNotMatch and change nothing, and signed correctly they run", ct => DocumentsAsync(ct)),
+                new TestCaseDescriptor(SuiteId, "SignedPayloadOverArrayLimit", "S26 finding: with S3.AllowAnonymous false, a Signature Version 4 PutObject whose payload hash is signed (x-amz-content-sha256 a hex digest) and whose Content-Length is over the largest .NET array (3 GiB) is 400 EntityTooLarge with ProposedSize and MaxSizeAllowed, not a silent 500, and stores nothing; UNSIGNED-PAYLOAD at the same declared size is not refused for its size", ct => SignedPayloadOverArrayLimitAsync(ct)),
                 new TestCaseDescriptor(SuiteId, "ChunkSignaturesSettingOff", "S19: with S3.VerifyChunkSignatures false only the seed signature is checked, so a forged chunk signature is stored as before", ct => SettingOffAsync(ct))
             };
         }
@@ -521,6 +522,76 @@ namespace Test.Shared.Suites
                 foreach (string key in new string[] { "doc.txt", "mp.bin" }) await s3.DeleteObjectAsync(bucket, key, ct).ConfigureAwait(false);
                 await s3.DeleteBucketAsync(bucket, ct).ConfigureAwait(false);
             }
+        }
+
+        private static async Task SignedPayloadOverArrayLimitAsync(CancellationToken ct)
+        {
+            await using (RestTestServer server = await StartAsync(true, ct).ConfigureAwait(false))
+            using (AmazonS3Client s3 = S3UploadModeCases.DefaultClient(server.S3ServiceUrl!, AccessKey, SecretKey))
+            {
+                string bucket = DbTest.NewContainerName();
+                await s3.PutBucketAsync(new PutBucketRequest { BucketName = bucket }, ct).ConfigureAwait(false);
+                Uri endpoint = new Uri(server.S3ServiceUrl!);
+                long declared = 3L * 1024 * 1024 * 1024;
+
+                // The client declares 3 GiB, sends a little, and closes its side: the node answers from the headers alone.
+                string signed = await RawPutAsync(endpoint, bucket, "big.bin", declared, new string('a', 64), ct).ConfigureAwait(false);
+                Check.True(signed.StartsWith("HTTP/1.1 400", StringComparison.Ordinal), "signed payload over the array limit: 400, got " + FirstLine(signed));
+                Check.True(signed.Contains("<Code>EntityTooLarge</Code>", StringComparison.Ordinal), "EntityTooLarge, got " + signed);
+                Check.True(signed.Contains("<ProposedSize>" + declared + "</ProposedSize>", StringComparison.Ordinal), "ProposedSize is the declared length");
+                Check.True(signed.Contains("<MaxSizeAllowed>" + Array.MaxLength + "</MaxSizeAllowed>", StringComparison.Ordinal), "MaxSizeAllowed is the array limit");
+
+                // UNSIGNED-PAYLOAD at the same size passes this check (the forged signature is what refuses it).
+                string unsigned = await RawPutAsync(endpoint, bucket, "big.bin", declared, "UNSIGNED-PAYLOAD", ct).ConfigureAwait(false);
+                Check.False(unsigned.Contains("<Code>EntityTooLarge</Code>", StringComparison.Ordinal), "UNSIGNED-PAYLOAD is not refused for its size, got " + FirstLine(unsigned));
+                Check.True(unsigned.StartsWith("HTTP/1.1 403", StringComparison.Ordinal), "UNSIGNED-PAYLOAD with a forged signature: 403, got " + FirstLine(unsigned));
+
+                await ExpectMissingAsync(s3, bucket, "big.bin", ct).ConfigureAwait(false);
+                await s3.DeleteBucketAsync(bucket, ct).ConfigureAwait(false);
+            }
+        }
+
+        private static async Task<string> RawPutAsync(Uri endpoint, string bucket, string key, long contentLength, string contentSha256, CancellationToken ct)
+        {
+            string date = DateTime.UtcNow.ToString("yyyyMMdd'T'HHmmss'Z'", CultureInfo.InvariantCulture);
+            string head = "PUT /" + bucket + "/" + key + " HTTP/1.1\r\n"
+                + "Host: " + endpoint.Authority + "\r\n"
+                + "x-amz-date: " + date + "\r\n"
+                + "x-amz-content-sha256: " + contentSha256 + "\r\n"
+                + "Authorization: AWS4-HMAC-SHA256 Credential=" + AccessKey + "/" + date.Substring(0, 8) + "/" + Region + "/s3/aws4_request, SignedHeaders=host;x-amz-content-sha256;x-amz-date, Signature=" + new string('0', 64) + "\r\n"
+                + "Content-Length: " + contentLength.ToString(CultureInfo.InvariantCulture) + "\r\n"
+                + "Connection: close\r\n\r\n";
+            using (System.Net.Sockets.TcpClient tcp = new System.Net.Sockets.TcpClient())
+            {
+                await tcp.ConnectAsync(endpoint.Host, endpoint.Port, ct).ConfigureAwait(false);
+                using (System.Net.Sockets.NetworkStream stream = tcp.GetStream())
+                {
+                    await stream.WriteAsync(Encoding.ASCII.GetBytes(head), ct).ConfigureAwait(false);
+                    await stream.WriteAsync(new byte[4096], ct).ConfigureAwait(false);
+                    tcp.Client.Shutdown(System.Net.Sockets.SocketShutdown.Send);
+                    using (CancellationTokenSource limit = CancellationTokenSource.CreateLinkedTokenSource(ct))
+                    using (MemoryStream response = new MemoryStream())
+                    {
+                        limit.CancelAfter(TimeSpan.FromSeconds(30));
+                        try
+                        {
+                            await stream.CopyToAsync(response, limit.Token).ConfigureAwait(false);
+                        }
+                        catch (IOException)
+                        {
+                            // The node may reset after answering; what arrived is the answer.
+                        }
+
+                        return Encoding.UTF8.GetString(response.ToArray());
+                    }
+                }
+            }
+        }
+
+        private static string FirstLine(string text)
+        {
+            int end = text.IndexOf('\r');
+            return end < 0 ? text : text.Substring(0, end);
         }
 
         private static async Task<bool> BucketExistsAsync(AmazonS3Client s3, string bucket, CancellationToken ct)

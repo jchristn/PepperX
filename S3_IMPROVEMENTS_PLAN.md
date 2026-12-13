@@ -467,6 +467,24 @@ Log:
   the bare-LF empty-trailer body left the `ChunkedTrailer` broken list. `tests/MinioClientTest.sh` and `.bat` now
   expect the upload, its bytes, and the stored CRC32 (`mc stat`). Matrix with `--clients mc`: Memory node 56 passed,
   Warden (Memory node) 59 passed, 0 failed. Amazon S3's own answer to a bare-LF trailer: see the item 4 entry below.
+- 2026-12-12 (loose ends after 8.3.3, item 6, from S26): a single 3 GiB `PutObject` to a Memory node answered
+  `500 InternalError` and logged nothing (`s3_fixtures.py large --single-put`, reproduced). Root cause, in S3Server
+  8.3.3 and not in the Memory store: boto3 over plain HTTP signs the payload's SHA-256 (`x-amz-content-sha256` a hex
+  digest), and S3Server's `ValidateSignatureAsync` passes `HttpRequest.DataAsBytes` to the signature check for
+  `V4PayloadHashEnum.Signed`. Watson reads the whole body into one byte array, which cannot exceed `Array.MaxLength`
+  (2,147,483,591), so the read threw inside S3Server, whose catch-all answers 500 and reports only through
+  `S3ServerSettings.Logger`, which PepperX did not set. Durable mode has the same limit; Memory mode itself stores a
+  3 GiB single `PutObject` (checked with curl and `UNSIGNED-PAYLOAD`, 8.9 s, `HeadObject` 3221225472 bytes), and over
+  `Storage.Memory.MaxObjectBytes` it answers `400 EntityTooLarge` as documented. Fix in PepperX:
+  `CheckSignedPayloadSizeAsync` in the pre-request handler (before S3Server's signature check) refuses a header-signed
+  SigV4 request with a signed (or invalid) payload hash and a `Content-Length` over `Array.MaxLength` with
+  `400 EntityTooLarge` (`ProposedSize`, `MaxSizeAllowed`), logs it, and drains the body (up to 5 GiB or 2 minutes)
+  so the client reads the answer: the fixture now fails in 3.8 s with that message instead of 500 after retries.
+  Logging: S3Server's `"[S3Server] exception:"` lines are forwarded to the node log (its `"S3 exception:"` lines for
+  ordinary S3 errors are not), and the post-request handler logs every `5xx` other than `503` with its request ID. New
+  case `S3Protocol.SignedPayloadOverArrayLimit` (raw socket, 3 GiB declared, both modes). The real fix belongs in
+  S3Server (hash a signed payload while it streams, then compare before the callback commits); when it ships, the
+  check can go. `s3_fixtures.py`'s `--single-put` comment now says why.
 
 ### S00. Shared S3 core in PepperX.Core
 

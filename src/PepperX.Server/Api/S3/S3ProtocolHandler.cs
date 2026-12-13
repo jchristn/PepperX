@@ -54,6 +54,14 @@ namespace PepperX.Server.Api.S3
         // client, still sending, gets its 403 SignatureDoesNotMatch; past it the connection closes without an answer.
         private const long SignatureFailureDrainBytes = 64L * 1024 * 1024;
 
+        // The largest body S3Server (through 8.3.3) can hash to verify a signed payload: it reads the body into one byte
+        // array, and no .NET array holds more (CheckSignedPayloadSizeAsync).
+        private static readonly long MaxSignedPayloadBytes = Array.MaxLength;
+
+        // Amazon S3's largest single PutObject, and how long a refused signed-payload body may take to drain.
+        private const long MaxSinglePutBytes = 5L * 1024 * 1024 * 1024;
+        private static readonly TimeSpan SignedPayloadDrainTime = TimeSpan.FromMinutes(2);
+
         private const string SelfCopyMessage = "This copy request is illegal because it is trying to copy an object to itself without changing the object's metadata, storage class, website redirect location or encryption attributes.";
 
         private S3Server? _Server;
@@ -140,6 +148,13 @@ namespace PepperX.Server.Api.S3
             if (MaxPutObjectBytes > 0) settings.OperationLimits.MaxPutObjectSize = MaxPutObjectBytes;
             // S25: the post-request handler records analytics (when attached) and the S3 outcome counters, so it always runs.
             settings.PostRequestHandler = PostRequestAsync;
+            // S3Server answers an exception thrown inside itself (not by a PepperX callback) with 500 InternalError and
+            // reports it only through its logger ("[S3Server] exception:" and the stack), so those lines are logged. Its other
+            // lines are request traces and S3 errors ("S3 exception:"), which PepperX answers and counts itself.
+            settings.Logger = message =>
+            {
+                if (message != null && message.StartsWith("[S3Server] exception:", StringComparison.Ordinal)) _Logging?.Warn(message);
+            };
 
             settings.AuthenticatedRequestHandler = AuthenticatedRequestAsync;
 
@@ -367,11 +382,53 @@ namespace PepperX.Server.Api.S3
         /// Amazon S3's messages where S3Server 8.3.3 words them differently (<see cref="CheckPostCredential"/>,
         /// <see cref="CheckSignedPostPolicy"/>, S20).
         /// </summary>
-        private Task<bool> PreRequestAsync(S3Context ctx)
+        private async Task<bool> PreRequestAsync(S3Context ctx)
         {
+            await CheckSignedPayloadSizeAsync(ctx).ConfigureAwait(false);
             CheckPostCredential(ctx);
             CheckSignedPostPolicy(ctx);
-            return Task.FromResult(false);
+            return false;
+        }
+
+        /// <summary>
+        /// Before S3Server verifies a signature (pre-request handler, <c>S3.AllowAnonymous</c> false). S3Server (through
+        /// 8.3.3) verifies a Signature Version 4 request whose payload hash is signed (<c>x-amz-content-sha256</c> a hex
+        /// SHA-256, or absent, as boto3 sends a <c>put_object</c> over plain HTTP) by reading the whole body into one byte
+        /// array (<c>HttpRequest.DataAsBytes</c>) to hash it. A body larger than the largest .NET array
+        /// (<see cref="MaxSignedPayloadBytes"/>, just under 2 GiB) cannot be read that way: the read threw inside
+        /// S3Server, which answered <c>500 InternalError</c> without a log line (S26 finding, a 3 GiB <c>PutObject</c>).
+        /// Such a request is refused here with <c>400 EntityTooLarge</c> naming the limit, logged, and its body drained
+        /// (up to the 5 GiB <c>PutObject</c> maximum or <see cref="SignedPayloadDrainTime"/>) so the client gets the
+        /// answer. <c>UNSIGNED-PAYLOAD</c>, the streaming modes, and multipart uploads are not affected.
+        /// </summary>
+        private async Task CheckSignedPayloadSizeAsync(S3Context ctx)
+        {
+            if (ctx.Request.SignatureVersion != S3SignatureVersion.Version4) return;
+            long length = ctx.Http.Request.ContentLength;
+            if (length <= MaxSignedPayloadBytes) return;
+            string? contentSha256 = ctx.Http.Request.Headers[S3PayloadMode.ContentSha256Header];
+            if (String.IsNullOrEmpty(contentSha256) && SigV4Presign.IsPresigned(QueryOf(ctx))) return;
+            S3PayloadModeEnum mode = S3PayloadMode.Parse(contentSha256);
+            if (mode != S3PayloadModeEnum.Signed && mode != S3PayloadModeEnum.Invalid) return;
+
+            _Logging?.Warn("[S3ProtocolHandler] " + ctx.Http.Request.Method + " " + ctx.Http.Request.Url?.RawWithoutQuery
+                + " refused: a " + length + "-byte body with a signed payload hash cannot be verified (the most is "
+                + MaxSignedPayloadBytes + " bytes); the client should send UNSIGNED-PAYLOAD, a streaming signature, or a multipart upload");
+            S3RequestTelemetry.Of(ctx).ErrorCode = "EntityTooLarge";
+            await DrainUnreadBodyAsync(ctx, Math.Min(length, MaxSinglePutBytes), SignedPayloadDrainTime).ConfigureAwait(false);
+            Error error = new Error(ErrorCode.EntityTooLarge, S3KeyRules.XmlSafe(ctx.Request.Key));
+            error.Message = "A request whose payload hash is signed (x-amz-content-sha256 a SHA-256 digest) can carry at most "
+                + MaxSignedPayloadBytes + " bytes on this node; send UNSIGNED-PAYLOAD or a STREAMING- payload, or use a multipart upload.";
+            error.ProposedSize = length;
+            error.MaxSizeAllowed = MaxSignedPayloadBytes;
+            throw new S3Exception(error);
+        }
+
+        private static string? QueryOf(S3Context ctx)
+        {
+            string? raw = ctx.Http.Request.Url?.RawWithQuery;
+            int q = String.IsNullOrEmpty(raw) ? -1 : raw.IndexOf('?');
+            return q < 0 ? null : raw!.Substring(q + 1);
         }
 
         private string? SecretKeyFor(S3Context ctx)
@@ -534,6 +591,12 @@ namespace PepperX.Server.Api.S3
             if (errorCode == null && series == null) errorCode = carrier?.ErrorCode;
             S3Request? request = ctx.Request;
             string fallback = S3RequestTelemetry.OperationName(request, AnalyticsRecorder.UnknownOperation);
+            if (ctx.Response != null && ctx.Response.StatusCode >= 500 && ctx.Response.StatusCode != 503)
+            {
+                _Logging?.Warn("[S3ProtocolHandler] " + ctx.Http.Request.Method + " " + ctx.Http.Request.Url?.RawWithoutQuery + " answered "
+                    + ctx.Response.StatusCode + " " + (errorCode ?? carrier?.ErrorCode ?? "InternalError") + " (request " + request?.RequestId + ")");
+            }
+
             _Analytics?.RecordS3(ctx.Http, series, series == null ? fallback : AnalyticsRecorder.UnknownOperation, request?.Bucket, request?.Key, errorCode, _Forwarded);
             S3RequestTelemetry.Record(ctx, series?.Operation ?? carrier?.Operation ?? fallback, errorCode ?? carrier?.ErrorCode);
             return Task.CompletedTask;
