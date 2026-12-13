@@ -7,6 +7,7 @@ Benchmark scripts. Results, with the commit, images, and host they ran on, go to
 | `run.sh` | `REDIS_PERFORMANCE_COMPARISON.md`: PepperX against Redis on the `pepperx-bench` stack (`compose.yaml`) |
 | `memtier.sh` | The same comparison with `memtier_benchmark` as an independent client |
 | `warden.sh` | `WARDEN_PLAN.md` W19: what Warden costs, on the running Warden stack (`docker/compose.warden.yaml`) |
+| `s3.sh` | `S3_IMPROVEMENTS_PLAN.md` S27: the S3 endpoint before and after the S3 plan, direct to a node and through Warden |
 
 ## Warden (W19)
 
@@ -58,3 +59,99 @@ the hypotheses scored, and where the REST time goes are in
 [docs/WARDEN.md](../docs/WARDEN.md#performance): RESP and large S3 objects meet their hypotheses, the
 authorization cache hits more than 99.9 percent, and REST and small S3 requests miss theirs by about 12 ms of
 key authentication per request.
+
+## S3 (S27)
+
+`s3.sh` measures what the S3 plan changed on the S3 endpoint. It builds the node and Warden twice, from the working
+tree (`after`) and from a baseline commit (`before`, default `4f7d1814`, the last commit before any S3 plan item),
+runs every process natively on `127.0.0.1` (nodes in Durable mode on a private PostgreSQL 17 container, Warden on
+SQLite with its defaults), provisions a Warden tenant credential, runs `Test.Performance --mode s3`, and stops only the
+processes it started (their PIDs are kept in a private `mktemp -d` directory; nothing is killed by name).
+
+```bash
+bench/s3.sh                                               # the round recorded below: 1 GiB, 3 runs, 1 small-object worker
+bench/s3.sh --groups chunksig --large-mib 256 --runs 1    # a quick look at one group
+```
+
+Every request is a raw Signature Version 4 request (`UNSIGNED-PAYLOAD`, or a pre-signed `aws-chunked` body), and
+every checksum is computed before the clock starts, so the client does the same small amount of work on every arm and
+the differences are the server's. Large-object workloads time one operation per run; small-object workloads are
+closed loops. Each workload runs on every arm of its group before the next starts, the arm order rotates every run,
+and the median run by throughput is reported. While a large operation runs the harness samples the working set of
+each watched process (the node, and Warden on the Warden arms) every 10 ms and reports the peak minus the value just
+before the operation.
+
+| Group | Arms | Workloads |
+|---|---|---|
+| `core` | `after-direct`, `before-direct`, `after-warden`, `before-warden` (each Warden in front of its own node) | `get-large`, `put-large` with no checksum header and with each of the five algorithms in a header, the four small-object workloads, `multipart` and `multipart-crc32` |
+| `checksum` | `after-direct` and `after-nochecksum` (`S3.DefaultChecksumAlgorithm` `None`) | `put-large`, `put-small-new` |
+| `chunksig` | authenticated nodes: `after-auth` (`S3.VerifyChunkSignatures` `true`), `after-auth-noverify`, `before-auth` | `put-large`, `put-large-chunksig` (64 KiB signed chunks) |
+
+| Workload | What it does |
+|---|---|
+| `get-large` | `GetObject` of the whole large object, read and discarded in 1 MiB buffers |
+| `put-large` | `PutObject` of the large object with no checksum header (an `after` node computes CRC64NVME, D6) |
+| `put-large-<algorithm>` | The same with `x-amz-checksum-<algorithm>` set to the right value (the node verifies it instead) |
+| `put-large-chunksig` | The same body as `STREAMING-AWS4-HMAC-SHA256-PAYLOAD`, signed before the clock starts |
+| `put-small-new`, `put-small-new-ifnonematch` | 1 KiB `PutObject` to a new key, without and with `If-None-Match: *` |
+| `put-small-overwrite`, `put-small-overwrite-ifmatch` | 1 KiB `PutObject` over the worker's own key, without and with `If-Match` on the last ETag (a compare-and-swap loop) |
+| `multipart`, `multipart-crc32` | 256 MiB in 16 MiB parts: create, upload the parts in order, complete; the second with CRC32 part checksums and a composite object checksum. `CompleteMs` is the complete call alone. |
+
+A `before` node ignores checksum and conditional headers it does not know, so on the `before` arms those workloads
+measure the same work as their plain versions.
+
+### Hypotheses (from S27.1, fixed in the plan before any measurement)
+
+1. `GetObject` of a 1 GiB object: the node's peak memory drops by at least 1 GiB from `before` to `after`, and
+   throughput does not fall.
+2. CRC64NVME by default (D6) costs under 5 percent of 1 GiB `PutObject` throughput (`after-direct` against
+   `after-nochecksum`).
+3. A SHA256 checksum costs under 15 percent (`put-large-sha256` on `after-direct` against `put-large` on
+   `before-direct`, which computes no checksum).
+4. Chunk-signature verification costs under 10 percent (`put-large-chunksig` on `after-auth` against
+   `after-auth-noverify`).
+5. A conditional `PutObject` adds under 1 ms p50 on small objects (`put-small-new-ifnonematch` against
+   `put-small-new`, `put-small-overwrite-ifmatch` against `put-small-overwrite`).
+
+### Results
+
+Round 1 (2026-12-12, commit `497508e1`, baseline `4f7d1814`): `results/s3-497508e1-core-20261213T020931Z.json`,
+`results/s3-497508e1-checksum-20261213T020931Z.json`, `results/s3-497508e1-chunksig-20261213T020931Z.json`.
+Apple M5 Max, 18 CPUs, 128 GiB, macOS 26.6, .NET 10.0.14 (SDK 10.0.403); every process native on `127.0.0.1`;
+nodes in Durable mode with Disk extents on the internal SSD and PostgreSQL 17 in Docker Desktop; 1 GiB objects,
+256 MiB multipart uploads in 16 MiB parts, one small-object worker with 2 s of warmup and 8 s measured, three runs,
+the median run by throughput. The whole round took 15 minutes, with no errors. Most large-object rows varied by under
+10 percent between runs, with an occasional slow run (about one in ten, which the median discards), and the
+small-object p50s by 1 to 3 ms, so single-digit differences on those rows are noise. Every run of each row is in
+`AllRuns`.
+
+| Hypothesis | Measured | Result |
+|---|---|---|
+| 1. 1 GiB `GetObject`: peak memory down by at least 1 GiB, throughput not lower | Node peak +2,043 MiB before, +3 MiB after. Direct 2,726 to 3,698 MiB/s; through Warden 2,197 to 3,479 MiB/s | Met |
+| 2. Default CRC64NVME under 5 percent of 1 GiB `PutObject` | 377 MiB/s with the default against 490 MiB/s with `None`: 23 percent (no run overlaps: 358 to 380 against 478 to 491) | Missed |
+| 3. SHA256 under 15 percent | 423 MiB/s against 493 MiB/s on `before`: 14 percent | Met, narrowly |
+| 4. Chunk-signature verification under 10 percent | 278 MiB/s verified against 321 MiB/s unverified: 13 percent (runs 269 to 293 against 321, 324, and one slow 244) | Missed |
+| 5. Conditional `PutObject` under 1 ms p50 | `If-None-Match: *` 13.5 ms against 10.2 ms (+3.3); `If-Match` 14.2 ms against 9.6 ms (+4.6) | Missed |
+
+Where the time goes. Every `PutObject` hashes MD5 (for the ETag) and SHA-256 on the request path, which holds a
+`before` node to about 490 MiB/s; PepperX.Core's MD5 runs at 829 MiB/s and SHA-256 at 3,108 MiB/s on this machine.
+The default CRC64NVME is a third hash on the same thread, and PepperX.Core's CRC64NVME (slicing-by-8 tables) runs at
+1,969 MiB/s against 10,780 MiB/s for CRC32C and 27,917 MiB/s for CRC32 (`ClientHashingMiBPerSecond` in the core
+file). Three hashes in series predict 392 MiB/s; the node did 377. A request that sends its own CRC32 or CRC32C is
+verified at full speed (481 and 451 MiB/s, against 496 and 444 on `before`), because the node then computes that
+algorithm instead of the default. The same cost shows on multipart uploads with no checksum: completing 256 MiB took
+668 ms against 548 ms before (the default checksum is computed at completion), while a CRC32 upload completed in
+548 ms against 534 ms.
+
+On the conditional writes, a 1 KiB Durable `PutObject` costs about 9 to 10 ms on this host, most of it the commit, and
+the condition adds a read of the current row and its evaluation before the write; `If-Match` also costs more than
+`If-None-Match` on every run (14.2, 15.2, and 17.3 ms against 9.6 to 13.2 ms unconditional). Through Warden the
+differences were +0.5 ms for `If-None-Match` and +5.0 ms for `If-Match`.
+
+The chunk-signature arm also shows that the `aws-chunked` decoder itself got slower: unverified, the `after` node did
+321 MiB/s against 364 MiB/s for `before`, which never verified.
+
+Through Warden, large objects cost 3 to 6 percent on both builds (`put-large` 371 against 378 MiB/s after, 485 against
+492 before; `get-large` 3,479 against 3,698 after), and Warden's own working set did not grow with the object
+(at most +2 MiB). Each miss has a follow-up item in `S3_IMPROVEMENTS_PLAN.md` (S31). Not measured here: Memory mode,
+a Linux host, more than one node behind Warden, and concurrency on the large-object workloads.

@@ -16,6 +16,11 @@
   </ItemGroup>
 
   <ItemGroup>
+    <!-- S27: the S3 benchmark signs raw requests with the test suite's independent signer. -->
+    <Compile Include="..\Test.Shared\S3RawSigner.cs" Link="S3RawSigner.cs" />
+  </ItemGroup>
+
+  <ItemGroup>
     <ProjectReference Include="..\PepperX.Core\PepperX.Core.csproj" />
     <ProjectReference Include="..\PepperX.Server\PepperX.Server.csproj" />
   </ItemGroup>

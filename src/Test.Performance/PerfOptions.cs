@@ -15,7 +15,7 @@ namespace Test.Performance
         /// Mode: <c>memory</c> (an in-process Memory-mode node), <c>durable</c> (an in-process Durable node on the
         /// PostgreSQL named by the <c>PEPPERX_TEST_DB_*</c> variables, or an external node given with
         /// <c>--resp</c> and <c>--rest</c>), <c>redis</c> (the reference Redis only), <c>objects</c> (the
-        /// v0.1 REST and S3 object gauntlet), or <c>warden</c> (the W19 Warden benchmark over <see cref="Arms"/>). Default <c>memory</c>.
+        /// v0.1 REST and S3 object gauntlet), or <c>warden</c> (the W19 Warden benchmark over <see cref="Arms"/>), or <c>s3</c> (the S27 S3 benchmark over <see cref="Arms"/>). Default <c>memory</c>.
         /// </summary>
         public string Mode { get; set; } = "memory";
 
@@ -128,7 +128,7 @@ namespace Test.Performance
         /// <summary>Arms of the Warden benchmark (<c>--mode warden</c>), one <see cref="WardenArm"/> specification each; the first is the baseline.</summary>
         public List<string> Arms { get; set; } = new List<string>();
 
-        /// <summary>Object size in MiB for the Warden benchmark's <c>s3-large</c> workload; 0 skips it. Default 256.</summary>
+        /// <summary>Object size in MiB for the Warden benchmark's <c>s3-large</c> workload (0 skips it) and the S3 benchmark's large objects (at most 1536). Default 256.</summary>
         public int S3LargeMiB { get; set; } = 256;
 
         /// <summary>Maximum tolerated error rate before a non-zero exit. Default 0.01 (one percent).</summary>

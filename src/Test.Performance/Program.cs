@@ -48,6 +48,7 @@ namespace Test.Performance
             }
             if (options.Mode == "objects") return await ObjectsAsync(options).ConfigureAwait(false);
             if (options.Mode == "warden") return await WardenBench.RunAsync(options, CancellationToken.None).ConfigureAwait(false);
+            if (options.Mode == "s3") return await S3Bench.RunAsync(options, CancellationToken.None).ConfigureAwait(false);
             if (options.SoakMinutes > 0)
             {
                 if (!args.Contains("--memory-limit-mb", StringComparer.OrdinalIgnoreCase)) options.MemoryLimitBytes = 512L * 1024 * 1024;
@@ -240,7 +241,7 @@ namespace Test.Performance
         {
             Console.WriteLine("Test.Performance: PepperX performance harness (V020_PLAN.md M21)");
             Console.WriteLine();
-            Console.WriteLine("  --mode memory|durable|redis|objects|warden  default memory (in-process node); durable uses PEPPERX_TEST_DB_*");
+            Console.WriteLine("  --mode memory|durable|redis|objects|warden|s3  default memory (in-process node); durable uses PEPPERX_TEST_DB_*");
             Console.WriteLine("  --compare-redis host:port             also run every RESP workload against this Redis and print ratios");
             Console.WriteLine("  --resp host:port [--rest url]         an external PepperX node instead of an in-process one");
             Console.WriteLine("  --workload a,b,c                      workloads to run (default: all that apply to the mode)");
@@ -259,6 +260,9 @@ namespace Test.Performance
             Console.WriteLine("  --mode warden --arm spec [--arm spec ...] [--s3-large-mib N]   the W19 Warden benchmark: the same REST, S3, and RESP");
             Console.WriteLine("                                        workloads on each arm; spec is name=..;rest=url;s3=url;resp=host:port;key=..;secret=..;auth=1;proxy=1");
             Console.WriteLine("                                        (bench/warden.sh runs it on the Warden stack). Workloads: " + String.Join(", ", WardenBench.Workloads));
+            Console.WriteLine("  --mode s3 --arm spec [--arm spec ...] [--s3-large-mib N]   the S27 S3 benchmark: large GetObject throughput and server");
+            Console.WriteLine("                                        memory, PutObject per checksum and with signed chunks, conditional writes, multipart;");
+            Console.WriteLine("                                        spec is name=..;s3=url;key=..;secret=..;pid=label:pid,... (bench/s3.sh). Workloads: " + String.Join(", ", S3Bench.Workloads));
             Console.WriteLine();
             Console.WriteLine("Workloads: " + String.Join(", ", WorkloadCatalog.All().Select(w => w.Name)));
         }

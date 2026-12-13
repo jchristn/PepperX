@@ -1,6 +1,7 @@
 namespace Test.Performance
 {
     using System;
+    using System.Collections.Generic;
     using System.Globalization;
 
     /// <summary>
@@ -8,7 +9,9 @@ namespace Test.Performance
     /// with which credential. Parsed from <c>--arm</c>, a semicolon-separated list of <c>key=value</c> pairs:
     /// <c>name</c>, <c>rest</c> (base URL), <c>s3</c> (base URL), <c>resp</c> (host:port), <c>key</c> and
     /// <c>secret</c> (a Warden access key and secret key, or the node's static S3 keys), and <c>proxy=1</c> to send a
-    /// PROXY protocol v2 header first on every RESP connection (a Warden replica reached without the edge).
+    /// PROXY protocol v2 header first on every RESP connection (a Warden replica reached without the edge). The S3
+    /// benchmark (<c>--mode s3</c>, S3_IMPROVEMENTS_PLAN.md S27) also reads <c>pid</c>, a comma-separated list of
+    /// <c>label:pid</c> pairs naming the server processes whose working set it samples.
     /// </summary>
     public sealed class WardenArm
     {
@@ -40,6 +43,9 @@ namespace Test.Performance
 
         /// <summary>True to send a PROXY protocol v2 header at the start of every RESP connection.</summary>
         public bool ProxyV2 { get; set; } = false;
+
+        /// <summary>Server processes to sample (S3 benchmark), by label, for example <c>node</c> and <c>warden</c>.</summary>
+        public Dictionary<string, int> Pids { get; set; } = new Dictionary<string, int>(StringComparer.Ordinal);
 
         #endregion
 
@@ -84,6 +90,14 @@ namespace Test.Performance
                     case "secret": arm.SecretKey = value; break;
                     case "auth": arm.Authenticate = value == "1" || String.Equals(value, "true", StringComparison.OrdinalIgnoreCase); break;
                     case "proxy": arm.ProxyV2 = value == "1" || String.Equals(value, "true", StringComparison.OrdinalIgnoreCase); break;
+                    case "pid":
+                        foreach (string pair in value.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+                        {
+                            int colon = pair.IndexOf(':');
+                            string label = colon > 0 ? pair.Substring(0, colon) : "server";
+                            arm.Pids[label] = Int32.Parse(colon > 0 ? pair.Substring(colon + 1) : pair, NumberStyles.Integer, CultureInfo.InvariantCulture);
+                        }
+                        break;
                     default: throw new ArgumentException("Unknown arm key '" + key + "'.");
                 }
             }
