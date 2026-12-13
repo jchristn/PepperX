@@ -158,8 +158,8 @@ function BaseDomainsInput({ path, value, overridden, onChange }) {
 /**
  * S22.2: the S3 data plane (`dataPlane.s3Protocol`) in one card: base domains for virtual-hosted requests, browser POST
  * uploads, and chunk-signature verification, each with help text linking to `docs/S3_API.md`, then the remaining
- * protocol settings. Every field applies live. `verifyChunkSignatures` does not exist until S19.3 ships, so the card
- * says so instead of offering a control that would be refused.
+ * protocol settings. Every field applies live. `verifyChunkSignatures` (S19.3) is a switch like `postObjectEnabled`;
+ * a server that does not report a field gets no control for it.
  */
 export function S3SettingsCard({ paths, draft, original, overridden, onChange }) {
   const { t } = useTranslation();
@@ -188,18 +188,6 @@ export function S3SettingsCard({ paths, draft, original, overridden, onChange })
             return (
               <div key={path} className="stack">
                 <BaseDomainsInput path={path} value={draft[path]} overridden={locked} onChange={(value) => onChange(path, value)} />
-                {help(field)}
-              </div>
-            );
-          }
-          if (field.name === 'verifyChunkSignatures' && !present) {
-            return (
-              <div key={path} className="form-field">
-                <span className="checkbox-row">
-                  <input id={`setting-${path}`} type="checkbox" checked={false} disabled readOnly />
-                  <label htmlFor={`setting-${path}`}>{t('warden.settings.s3.verifyChunkSignatures')}</label>
-                  <Badge tone="neutral">{t('warden.settings.s3.notYet')}</Badge>
-                </span>
                 {help(field)}
               </div>
             );

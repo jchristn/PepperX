@@ -831,9 +831,7 @@
       "invalidDomains": "Not a domain name, so the server will refuse it: {{domains}}",
       "normalized": "Saved as: {{domains}}",
       "postObjectEnabledHelp": "postObjectEnabled: accept browser-based POST uploads (presigned POST). Off refuses them with 403 AccessDenied, audited.",
-      "verifyChunkSignatures": "Verify chunk signatures",
-      "verifyChunkSignaturesHelp": "Not in this version of Warden: verifying aws-chunked signatures while forwarding waits on a Switchboard release (plan item S19.3). The node behind Warden does not verify them either, as it holds no Warden secret.",
-      "notYet": "Not available yet",
+      "verifyChunkSignaturesHelp": "verifyChunkSignatures: verify the chunk and trailer signatures of a signed streaming upload as Warden forwards it, holding each chunk back until its signature checks. A bad signature is refused with 403 SignatureDoesNotMatch, audited, and nothing is stored. Off checks only the seed signature.",
       "regionsHelp": "regions: the regions accepted in the SigV4 credential scope; clients sign with one of them (the first is the one the Connect page suggests)."
     }
   },

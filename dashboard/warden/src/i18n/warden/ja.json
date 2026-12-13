@@ -831,9 +831,7 @@
       "invalidDomains": "ドメイン名ではないため、サーバーが拒否します: {{domains}}",
       "normalized": "保存される値: {{domains}}",
       "postObjectEnabledHelp": "postObjectEnabled: ブラウザーからの POST アップロード (署名付き POST) を受け付けます。オフにすると 403 AccessDenied で拒否し、監査します。",
-      "verifyChunkSignatures": "チャンク署名を検証",
-      "verifyChunkSignaturesHelp": "このバージョンの Warden にはありません。転送中の aws-chunked 署名の検証は Switchboard のリリース待ちです (計画項目 S19.3)。Warden の背後のノードも Warden のシークレットを持たないため検証しません。",
-      "notYet": "まだ利用できません",
+      "verifyChunkSignaturesHelp": "verifyChunkSignatures: Warden が署名付きストリーミングアップロードを転送する際に、チャンクとトレーラーの署名を検証します。各チャンクは署名が確認されるまで保留されます。署名が不正な場合は 403 SignatureDoesNotMatch で拒否して監査し、何も保存しません。オフにするとシード署名のみを確認します。",
       "regionsHelp": "regions: SigV4 の資格情報スコープで受け付けるリージョン。クライアントはそのいずれかで署名します (先頭のものが接続ページの既定値になります)。"
     }
   },

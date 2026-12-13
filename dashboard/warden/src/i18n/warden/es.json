@@ -831,9 +831,7 @@
       "invalidDomains": "No es un nombre de dominio, el servidor lo rechazará: {{domains}}",
       "normalized": "Se guarda como: {{domains}}",
       "postObjectEnabledHelp": "postObjectEnabled: aceptar cargas POST desde el navegador (POST prefirmado). Desactivado las rechaza con 403 AccessDenied, auditado.",
-      "verifyChunkSignatures": "Verificar firmas de fragmentos",
-      "verifyChunkSignaturesHelp": "No está en esta versión de Warden: verificar las firmas aws-chunked al reenviar espera una versión de Switchboard (punto S19.3 del plan). El nodo detrás de Warden tampoco las verifica, pues no tiene secretos de Warden.",
-      "notYet": "Aún no disponible",
+      "verifyChunkSignaturesHelp": "verifyChunkSignatures: verificar las firmas de los fragmentos y del trailer de una carga en streaming firmada mientras Warden la reenvía, reteniendo cada fragmento hasta que su firma se comprueba. Una firma incorrecta se rechaza con 403 SignatureDoesNotMatch, auditado, y no se guarda nada. Desactivado solo comprueba la firma inicial.",
       "regionsHelp": "regions: las regiones aceptadas en el ámbito de credenciales SigV4; los clientes firman con una de ellas (la primera es la que sugiere la página Conectar)."
     }
   },
