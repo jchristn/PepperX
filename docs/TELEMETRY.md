@@ -232,7 +232,9 @@ label.
   and, for `Content-MD5`, every operation with a body.
 - `pepperx_s3_chunk_signatures` counts signed streaming uploads whose chunk and trailer signatures were checked
   (`S3.AllowAnonymous` false and `S3.VerifyChunkSignatures` true): `verified` or `failed`
-  (`403 SignatureDoesNotMatch`).
+  (`403 SignatureDoesNotMatch`). Through Warden the node checks none; Warden counts the ones it verified as
+  `warden_s3_chunk_signatures_total` (`operation`, `outcome`: `verified` or `failed`), with
+  `dataPlane.s3Protocol.verifyChunkSignatures` true.
 - `pepperx_s3_header_family`: `sse_c`, `sse_kms`, `encryption` (`x-amz-server-side-encryption`: `AES256` on a node
   that does not attest to encryption at rest, or an unknown method), `storage_class`, `object_lock`,
   `website_redirect`, `expected_bucket_owner`, `acl` (`x-amz-acl`, `x-amz-grant-*`), `object_ownership`
@@ -652,7 +654,8 @@ The PepperX.Warden stack (`docker/compose.warden.yaml`, `telemetry` profile) add
 six dashboards (Overview, Authentication, Authorization, Protocols, Backend, and High availability), from
 `docker/grafana/dashboards/warden/`. Warden publishes its metrics and spans under `PepperX.Warden`; see
 [WARDEN.md](WARDEN.md). `PepperX.Warden - Protocols` has an **S3 outcomes** row for the `warden_s3_*` counters
-(conditional outcomes, checksums, refused headers, status classes and authentication).
+(conditional outcomes, checksums, refused headers, status classes and authentication, and the chunk signatures
+Warden verified, failures in red).
 
 ---
 

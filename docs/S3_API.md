@@ -470,8 +470,9 @@ recorded):
 A body cut short is `400 IncompleteBody`, as above. After a failed signature the node reads and discards up to 64 MiB
 of the rest of the body, so a client still sending gets the `403`; past that the connection is closed without an
 answer. `STREAMING-UNSIGNED-PAYLOAD-TRAILER` has no chunk signatures (its trailing checksum is verified, not signed),
-and with `S3.AllowAnonymous` true nothing is checked. Through Warden the chunk and trailer signatures are not verified
-yet ([Through Warden](#through-warden)).
+and with `S3.AllowAnonymous` true nothing is checked. Through Warden, Warden verifies the same chain with the
+credential's signing key as it forwards the body, holding each chunk until it verifies
+([Through Warden](#through-warden)).
 
 A body may also be sent with HTTP `Transfer-Encoding: chunked` and no `Content-Length`, in any of these modes: the
 AWS SDK for JavaScript v3 sends a stream `Body` as `aws-chunked` with a CRC32 trailer inside HTTP chunking. The node
@@ -1526,7 +1527,7 @@ conditional outcomes (`304`, `412`, `409`), checksum and `Content-MD5` verdicts 
 CRC64NVME the node computes), chunk signature failures, headers refused by family, `304` as its own status class, how
 each request authenticated (header, presigned URL, POST upload, anonymous), and the bytes `GetObject` streamed. The
 `PepperX - S3` Grafana dashboard shows them in its "Integrity and Conditional Requests" row, and Warden counts the
-same as `warden_s3_*`. See S3 outcomes in [`TELEMETRY.md`](TELEMETRY.md).
+same as `warden_s3_*` (chunk signatures as `warden_s3_chunk_signatures_total`, the ones Warden itself verified). See S3 outcomes in [`TELEMETRY.md`](TELEMETRY.md).
 
 A `GetObject` or `HeadObject` with `partNumber` is the operation `ObjectReadPart` or `ObjectExistsPart`.
 
@@ -1553,11 +1554,22 @@ listeners can also terminate TLS ([`WARDEN.md`](WARDEN.md#listener-tls)), which 
   `X-Amz-Expires` seconds later, at most 7 days; after that they get `403 AccessDenied` ("Request has
   expired").
 - **Streaming uploads** (the three `STREAMING-` [upload modes](#upload-modes), what the SDKs send by default)
-  are checked by their seed signature and forwarded unchanged; the node decodes them. The per-chunk and trailer
-  signatures are not verified through Warden: the node behind it has `S3.AllowAnonymous` true and no tenant secrets,
-  and Warden cannot yet check a body while forwarding it (it needs a streaming request-body hook in Switchboard). A
-  node used directly with `S3.AllowAnonymous` false does verify them
-  ([Chunk and trailer signatures](#chunk-and-trailer-signatures)). Warden refuses a Signature Version 4A payload hash
+  are checked by their seed signature and forwarded byte for byte; the node decodes them. In the two signed modes
+  (`STREAMING-AWS4-HMAC-SHA256-PAYLOAD` and `-TRAILER`) Warden also verifies every chunk signature and the trailer
+  signature while it forwards the body, with the credential's signing key and the decoder a node uses
+  ([Chunk and trailer signatures](#chunk-and-trailer-signatures)); the node behind Warden cannot, since it holds no
+  tenant secrets. Each chunk (its header, data, and CRLF) is held at Warden until its signature verifies and only then
+  passed on, the terminal chunk and the trailer until theirs do, so the node never receives a byte of a chunk that
+  fails. A failure is `403 SignatureDoesNotMatch` naming the chunk, audited: Warden aborts the upstream request, so the
+  node sees a body cut short and stores nothing (an existing object or a recorded part is left as it was). A body that
+  ends before its terminal chunk is `400 IncompleteBody`. A signed streaming mode on a presigned request has no chain
+  to verify and is refused with `403 SignatureDoesNotMatch`. The held bytes count against
+  `DataPlane.HookBufferBudgetBytes`; when it is spent the upload is `503 SlowDown` with `Retry-After`, and a single
+  chunk over 64 MiB is `400 InvalidArgument` (the AWS SDKs send 64 KiB to 1 MiB). Over HTTP/1.1 Warden reads and
+  discards up to 64 MiB or 5 seconds of the rest of a refused body before answering, so a client still sending reads
+  the `403`. `STREAMING-UNSIGNED-PAYLOAD-TRAILER` has no chunk signatures and is forwarded as before; the node checks
+  its trailing checksum. `dataPlane.s3Protocol.verifyChunkSignatures` (default `true`,
+  `PEPPERX_WARDEN_S3_VERIFY_CHUNK_SIGNATURES`) set to `false` checks only the seed signature. Warden refuses a Signature Version 4A payload hash
   (`STREAMING-AWS4-ECDSA-P256-SHA256-PAYLOAD`) or any other unknown value at authentication with
   `400 InvalidArgument`, where a node without Warden answers `501 NotImplemented`. Every `x-amz-*` header must be
   signed (`403 AccessDenied` otherwise), and `x-amz-content-sha256` is required on a header-signed request
@@ -1672,10 +1684,13 @@ answer the same requests with `501 NotImplemented`:
 | A `CopyObject` or `UploadPartCopy` whose `x-amz-copy-source` does not parse, or names an access point | `AccessDenied` | 403 |
 | A request on a tenant's `s3BaseDomain` (path-style or virtual-hosted) signed with another tenant's credential | `InvalidRequest` | 400 |
 | A [browser POST upload](#browser-based-post-uploads) while `dataPlane.s3Protocol.postObjectEnabled` is false: audited, never forwarded | `AccessDenied` | 403 |
+| A chunk or trailer of a signed streaming upload changed after signing, a missing chunk or trailer signature, a trailer on `STREAMING-AWS4-HMAC-SHA256-PAYLOAD`, or a signed streaming mode on a presigned request: audited; the upstream request is aborted and nothing is stored | `SignatureDoesNotMatch` | 403 |
+| A signed streaming upload that ends before its terminal chunk | `IncompleteBody` | 400 |
+| A signed streaming upload with a chunk over 64 MiB, or broken `aws-chunked` framing | `InvalidArgument` | 400 |
 | `CreateBucket` with a name that breaks the bucket naming rules | `InvalidBucketName` | 400 |
 | `CreateBucket` with a name the tenant already uses | `BucketAlreadyOwnedByYou` | 409 |
 | A key with a `.` or `..` path segment (refused on purpose: a node that resolved such a segment could reach outside the tenant's bucket) | `InvalidArgument` | 400 |
-| Too many failed attempts | `SlowDown` | 503 |
+| Too many failed attempts, or a signed streaming upload while the hook buffer budget is spent | `SlowDown` | 503 |
 
 Both path-style and [virtual-hosted-style](#virtual-hosted-style-addressing) addressing work through Warden. A
 request is virtual-hosted when its host is `{bucket}.{domain}` for a domain in `DataPlane.S3Protocol.BaseDomains`
@@ -1685,10 +1700,10 @@ then forwards the request path-style with the bucket's backend name, so the node
 On a tenant's `s3BaseDomain`, a credential of another tenant is a tenant conflict (`400 InvalidRequest`). Warden's S3
 listener can terminate TLS with a wildcard certificate ([`WARDEN.md`](WARDEN.md#listener-tls)).
 
-`dataPlane.s3Protocol.baseDomains` and `dataPlane.s3Protocol.postObjectEnabled` (default `true`;
-`PEPPERX_WARDEN_S3_POST_OBJECT_ENABLED`) can be changed through the management API's `PUT /v1.0/settings`
-([`WARDEN_REST_API.md`](WARDEN_REST_API.md#s3-data-plane-settings)) and apply at once, with no restart. Per-chunk
-signatures on streamed uploads are not verified by Warden yet (S19.3), so there is no setting for it.
+`dataPlane.s3Protocol.baseDomains`, `dataPlane.s3Protocol.postObjectEnabled` (default `true`;
+`PEPPERX_WARDEN_S3_POST_OBJECT_ENABLED`), and `dataPlane.s3Protocol.verifyChunkSignatures` (default `true`;
+`PEPPERX_WARDEN_S3_VERIFY_CHUNK_SIGNATURES`) can be changed through the management API's `PUT /v1.0/settings`
+([`WARDEN_REST_API.md`](WARDEN_REST_API.md#s3-data-plane-settings)) and apply at once, with no restart.
 
 In the Warden dashboard, a system administrator sets these in the S3 card of System > Settings, and a tenant's own
 base domain on its record under Tenants, whose S3 endpoint column shows the virtual-hosted endpoint it gives

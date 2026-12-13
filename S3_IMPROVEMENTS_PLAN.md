@@ -107,10 +107,10 @@ it. An item that does not touch a surface says so in its Log ("Dashboard: no cha
 | S16 | Compatibility answers: ACLs, ownership, versioning | S01 | Done |
 | S17 | Virtual-hosted-style addressing | S00 | Done |
 | S18 | Presigned URLs on a node | S00 | Done |
-| S19 | Chunk and trailer signature verification | S00, S05 | Blocked (S19.3, the Warden half: Q5 open and Switchboard SB-12 unpublished; the node half is done) |
+| S19 | Chunk and trailer signature verification | S00, S05 | Done (the S27 cost benchmark stays with S27) |
 | S20 | Browser-based POST uploads (presigned POST) | L3, S08, S18 | Done |
-| S21 | Warden data plane parity | each S item it covers | Done (`VerifyChunkSignatures` stays with S19.3) |
-| S22 | Warden dashboard and management API | S21 | Done (the chunk-signature switch is shown as not yet available until S19.3) |
+| S21 | Warden data plane parity | each S item it covers | Done |
+| S22 | Warden dashboard and management API | S21 | Done |
 | S23 | Node dashboard | S07, S08, S10, S14, S17 | Done |
 | S24 | SDKs | S07, S13, S22 | Not started |
 | S25 | Analytics, telemetry, and Grafana | S12, S13, S10, S16 | Done |
@@ -142,7 +142,7 @@ Every gap from the 2026-12-11 evaluation maps to an item, or to [Deferred](#defe
 | `GetBucketVersioning`, `ListObjectVersions` fail on `501`; no versioning | [`S3_VERSIONING_PLAN.md`](S3_VERSIONING_PLAN.md) |
 | ~~Path-style only~~ (closed: virtual-hosted with `S3.BaseDomains` / Warden base domains) | S17 |
 | Presigned URLs refused on a node with `AllowAnonymous=false` | S18 |
-| Chunk signatures not verified (node and Warden) | S19 (node closed: verified with `S3.AllowAnonymous` false; Warden waits on Q5 / SB-12) |
+| Chunk signatures not verified (node and Warden) | S19 (closed: the node verifies with `S3.AllowAnonymous` false, Warden through the Switchboard 7.3.0 request body filter) |
 | ~~No browser form uploads (presigned POST)~~ (closed: `PostObject` on a node and through Warden; node CORS with `S3.CorsOrigins`, S20.3) | S20 (L3) |
 | SigV2 accepted by a node, refused by Warden | S18 (documented, not changed; D7) |
 | `x-amz-expected-bucket-owner` ignored | S15 |
@@ -188,6 +188,8 @@ confirmation in this table's last column.
   Status 2026-12-12 (S19): still open. The Switchboard item is drafted as SB-12
   (`~/Code/Switchboard/STREAMING_BODY_HOOK_PLAN.md`), not released; the node half of S19 is done, so the node-side
   alternative would now need only the derived signing key passed by Warden (see the S19 Log).
+  Resolved 2026-12-12: verify in Warden through the Switchboard 7.3.0 request body filter (SB-12, published), holding
+  each chunk until it verifies. Built in S19.3.
 - **Q6 [HUMAN]. Bucket owner identity under Warden.** A node reports owner `pepperx`. Recommended: Warden rewrites
   `Owner/ID` to the tenant GUID and `DisplayName` to the tenant name in every response that carries an owner, and
   checks `x-amz-expected-bucket-owner` against the tenant GUID.
@@ -2516,20 +2518,20 @@ Log:
 
 ### S19. Chunk and trailer signature verification
 
-Status: Blocked (S19.3: Q5 is open and Switchboard SB-12 is unpublished; S19.1, S19.2, S19.4 and the node's half of
-S19.5 are done) · Depends on: S00, S05 · Pending Q5
+Status: Done (the S27 cost benchmark stays with S27) · Depends on: S00, S05 · Q5 answered
 
 - [x] S19.1 Shared validating decoder: verify each chunk's signature in the chain from the seed signature, and the
       trailer signature (`x-amz-trailer-signature`) for `STREAMING-AWS4-HMAC-SHA256-PAYLOAD-TRAILER`; a failure is
       `403 SignatureDoesNotMatch` and nothing is committed. (Claude, 2026-12-12)
 - [x] S19.2 Node: on when `AllowAnonymous=false` (`S3.VerifyChunkSignatures`, default `true`). (Claude, 2026-12-12)
-- [ ] S19.3 Warden: verify while forwarding (Q5). On a failure, abort the upstream request so the node sees a truncated
+- [x] S19.3 Warden: verify while forwarding (Q5). On a failure, abort the upstream request so the node sees a truncated
       body and commits nothing (S00.2), and answer the client `403`. `DataPlane.S3Protocol.VerifyChunkSignatures`,
-      default `true`.
+      default `true`. (Claude, 2026-12-12)
 - [x] S19.4 Tests: a tampered middle chunk, a tampered trailer, a truncated body, each leaves no object. (Claude,
-      2026-12-12; on a node. Through Warden waits on S19.3.)
-- [ ] S19.5 Docs: remove the "per-chunk signatures are not verified" caveats from `docs/S3_API.md` and `docs/WARDEN.md`;
-      CHANGELOG `Added`. Benchmark the cost (S27).
+      2026-12-12; on a node, and through Warden with S19.3.)
+- [x] S19.5 Docs: remove the "per-chunk signatures are not verified" caveats from `docs/S3_API.md` and `docs/WARDEN.md`;
+      CHANGELOG `Added`. Benchmark the cost (S27). (Claude, 2026-12-12; the benchmark is left to S27, which measures
+      the defaults)
 
 Acceptance criteria: a modified chunk anywhere in a streamed upload is refused on a node with authentication and
 through Warden.
@@ -2609,6 +2611,79 @@ Log:
     18340 to 18345): 138 of 138. The solution builds with 0 warnings apart from the NU1903 advisories.
   - **Surfaces.** REST, WebSockets, MCP, storage, dashboards, SDKs, analytics, Postman: no change (no new field or
     operation; `SignatureDoesNotMatch` was already an S3 code). Warden: no code change (a test comment).
+- 2026-12-12: S19.3 done (the Warden half), with S21.4's `VerifyChunkSignatures`, S22's switch, and S25's Warden
+  counter. Q5 resolved: Switchboard 7.3.0 request body filter (SB-12).
+  - **Design: hold each chunk until it verifies.** Warden cannot recall bytes it has forwarded, so the other choice
+    (stream and abort on failure) would hand the node a failing chunk's data before the abort, safe only as long as
+    every node path commits nothing on a cut-short body. Held instead: `S3ChunkSignatureFilter` (new,
+    `DataPlane/S3`) is a `GatewayRequestBodyFilterStream` in `Inspect` mode that runs the node's decoder
+    (`AwsChunkedStream` with a `SigV4ChunkVerifier`) over a read-ahead buffer and releases bytes only up to the end
+    of the last verified chunk: a chunk's header line, data, and CRLF go out once its signature verifies, the
+    terminal chunk and the trailer once theirs do, then anything after the trailer passes through unchanged (the
+    node handles it as before). The forwarded body is byte for byte what the client sent; Warden does not decode
+    for the node. A failure throws `GatewayRequestBodyRejectedException` (403 `SignatureDoesNotMatch` naming the
+    chunk, the S3 XML error with `x-amz-request-id` and Warden's CORS headers, audited); Switchboard aborts the
+    upstream request, so the node sees a body that ends mid-chunk and stores nothing. A body cut short is 400
+    `IncompleteBody` (new `S3ErrorCodes.IncompleteBody`), broken framing 400 `InvalidArgument`. Decoded length,
+    checksums, and the trailer's checksum value stay the node's (it runs them after the bytes arrive).
+  - **Memory.** The held bytes are one chunk plus one 64 KiB read, reserved from `DataPlane.HookBufferBudgetBytes`
+    through `TryReserveBuffer` and grown as a chunk needs; a full budget is 503 `SlowDown` with `Retry-After: 1`, a
+    chunk over 64 MiB (`MaxChunkBytes`; the SDKs send 64 KiB to 1 MiB) 400 `InvalidArgument`.
+  - **Where the key comes from.** `AuthenticationService` now keeps the verified secret's chain: on a header-signed
+    request in a signed streaming mode it sets `AuthenticationOutcome.ChunkVerifier =
+    SigV4ChunkVerifier.ForRequest(signature, secret)` (the verifier holds the derived signing key, not the secret).
+    `S3DecisionHandler` attaches it (`S3RequestState.ChunkSignatures`, `RequestBodyFilterMode = Inspect`) on every
+    forwarded write that carries one, `CreateBucket` included; a signed streaming mode on a presigned request (no
+    chain) is refused before forwarding with 403 `SignatureDoesNotMatch`, as on the node.
+    `STREAMING-UNSIGNED-PAYLOAD-TRAILER` gets no filter and is forwarded as before (the node checks its checksum).
+  - **Settings, live.** `DataPlane.S3Protocol.VerifyChunkSignatures` (default `true`,
+    `PEPPERX_WARDEN_S3_VERIFY_CHUNK_SIGNATURES`, validated and described in the OpenAPI `S3Options`). The S3 endpoint
+    always has `Hooks.RequestBodyFilter` on with no route list, and the decision asks for the filter per request,
+    so turning the setting off or on through `PUT /v1.0/settings` applies to the next request with no restart.
+  - **Telemetry (S25).** `warden_s3_chunk_signatures_total` (`operation`, `outcome` `verified` when the decoder
+    finished, `failed` on a signature refusal, presigned refusals included), panel 18 in the "S3 outcomes" row of
+    `PepperX.Warden - Protocols` (failures in red).
+  - **Switchboard 7.3.0 defect (to fix in the library).** `Switchboard.Core/Policies/RequestBodyFilterRun.cs`,
+    `RunAsync`: the call to the registered delegate, `_Plan.Filter(_BuildContext(this), input)`, is wrapped in
+    `catch (Exception e)` that always calls `Finish(Error, HookTelemetry.Reason.Exception, e.GetType().Name)` and
+    throws `RequestBodyFilterException`; it never tests `e is GatewayRequestBodyRejectedException`. Only `Classify`,
+    used for exceptions from reads, maps a rejection to its status. So a rejection thrown from the delegate (as
+    `docs/EMBEDDING.md` allows, "throw ... from a read (or from the delegate)", and as the sample
+    `BlobDigestFilter.Create` does with a 503 when `TryReserveBuffer` returns null) reaches the client as the
+    generic 500 JSON error, not its own status, headers, and body; the V73Unit `FilterException` case covers only a
+    generic exception. Reproduced here: with `HookBufferBudgetBytes` 96 KiB, a 503 thrown from `Create` became a 500;
+    the same rejection thrown from the first read is a 503. Fix: in that catch, handle
+    `GatewayRequestBodyRejectedException` as `Classify` does (record the rejection, validate it, `Finish(Reject)`).
+    Workaround here: `S3ChunkSignatureFilter.Create` reserves nothing; the first read reserves and allocates, so a
+    full budget is refused from a read. Simplify once the library is fixed.
+  - **Tests.** `WardenS3EndToEnd.ChunkSignatures` (new, `WardenS3ChunkSignatureCases`): correct 3 MiB + 17 bodies in
+    both signed modes stored byte for byte, a small and an empty body; a flipped byte in chunk 20 refused 403 naming
+    chunk 21 with the frontend `Resource`, `x-amz-request-id`, CORS, and an audit row, nothing stored; eleven more
+    tamperings (forged, missing, other-secret chunk signatures, terminal chunk, trailer value and signature changed,
+    removed, added on the untrailered mode) 403; a truncated body 400 `IncompleteBody`; a refused overwrite leaves
+    the object; a tampered `UploadPart` is not listed and the correct part completes; an unsigned-trailer upload with
+    a right CRC64NVME 200 and a wrong one 400 `BadDigest` (the node); a presigned `PUT` 200 and a presigned signed
+    streaming mode 403; the counter's outcomes. `ChunkSignaturesSdkModes` (AWSSDK.S3 at its defaults and with
+    checksums off, asserting `-TRAILER` and plain `STREAMING-AWS4-HMAC-SHA256-PAYLOAD` were sent, and a 12 MiB
+    `TransferUtility` multipart upload), `ChunkSignaturesBudget` (96 KiB budget: 503 `SlowDown` with `Retry-After` for
+    a 3000-byte and a 2 MiB body), `ChunkSignaturesSettingOff` (off live: a tampered chunk is stored; back on: 403).
+    `UploadModes` now expects 403 for its placeholder chunk signatures in the two signed modes, nothing stored.
+    `WardenBreach` gains four rows on tenant B's signed streaming `PutObject` altered in transit (a small body, a
+    streamed one, re-signed with tenant A's secret, a changed trailer signature): 403 and no leak. `WardenSettings`
+    (environment override), `WardenManagement` (default, `PUT`, saved, OpenAPI), `WardenDataPlane` (only the S3
+    endpoint has the filter, on every route). The shared tamper helpers in `S3ChunkSignatureCases` became
+    `internal`. No new T-EXT IDs.
+  - **Results** (private PostgreSQL 17 on 55493, `--provider postgresql`): `WardenS3`, `WardenS3EndToEnd`,
+    `WardenAuthorization`, `WardenDataPlane`, `WardenManagement`, `WardenSettings`, `WardenBreach`: 83 of 83.
+    `S3Protocol` 148 of 148 (a first run failed one S20 POST policy case on "Error while copying content to a stream", a node-only path this change does not touch; the rerun passed). Through a private Warden (SQLite) and Memory node on 19470 to 19485 with tenant A's
+    credential and tenant B's as `--other-access-key`: `tests/AwsCliTest.sh` path-style 181 of 181, `--virtual-host`
+    against `http://s3.localhost:19471` 188 of 188. Warden dashboard: lint clean, i18n check (2195 keys) passes,
+    Vitest 487 of 487, build succeeds. The solution builds with 0 warnings apart from the NU1903 advisories.
+  - **Surfaces.** Warden data plane (filter, authentication, settings, telemetry), Switchboard 7.3.0, Warden
+    dashboard (S22), Grafana (S25), docs (`S3_API.md` Through Warden, errors, settings, Monitoring; `WARDEN.md` S3
+    row, counters, settings row and sample, environment table; `WARDEN_REST_API.md` settings; `TELEMETRY.md`),
+    CHANGELOG (`Added`, `Changed`). Core: the constant `S3ErrorCodes.IncompleteBody`; no node behavior
+    change. REST, WebSockets, MCP, storage, node dashboard, SDKs, analytics, Postman: no change.
 
 ### S20. Browser-based POST uploads (presigned POST)
 
@@ -2756,7 +2831,7 @@ Log:
 
 ### S21. Warden data plane parity
 
-Status: Done (the `VerifyChunkSignatures` setting stays with S19.3) · Depends on: each S item it covers
+Status: Done · Depends on: each S item it covers
 
 Each behavior item carries its own Warden task. This item holds what cuts across them.
 
@@ -2770,14 +2845,14 @@ Each behavior item carries its own Warden task. This item holds what cuts across
       names. (Claude, 2026-12-12; already done by S08, S10, S11, S14, and S20.3, now tested as one list)
 - [x] S21.3 Scope map, response rewriting, and audit operation names for every operation added in S14, S16, S20.
       (Claude, 2026-12-12; already done by S14.4, S16.7, S20.4, and S20.5, audited, see the Log)
-- [x] S21.4 Settings: `DataPlane.S3Protocol.BaseDomains`, ~~`VerifyChunkSignatures`~~, `PostObjectEnabled`, with
-      validation, environment overrides, and the management API settings routes (S22). `VerifyChunkSignatures` is
-      S19.3's (it switches a check that does not exist until Switchboard SB-12 ships). (Claude, 2026-12-12)
+- [x] S21.4 Settings: `DataPlane.S3Protocol.BaseDomains`, `VerifyChunkSignatures`, `PostObjectEnabled`, with
+      validation, environment overrides, and the management API settings routes (S22). (Claude, 2026-12-12;
+      `VerifyChunkSignatures` added with S19.3, see the S19 Log)
 - [x] S21.5 The tenant breach suite (`WARDEN_PLAN.md` W21.3) gains rows for virtual-hosted requests naming another
       tenant's bucket, `ListBuckets` tokens from another tenant, a POST policy for another tenant's bucket, and
       `ListObjectVersions` across tenants. (Claude, 2026-12-12)
-- [x] S21.6 Through-Warden versions of every S01 case pass. (Claude, 2026-12-12; S19's chunk-signature case waits on
-      S19.3)
+- [x] S21.6 Through-Warden versions of every S01 case pass. (Claude, 2026-12-12; S19's chunk-signature case added
+      with S19.3)
 
 Acceptance criteria: every S3 behavior added by this plan works through Warden with tenant isolation intact, and the
 breach suite stays green.
@@ -2861,13 +2936,13 @@ Log:
 
 ### S22. Warden dashboard and management API
 
-Status: Done (the chunk-signature switch is shown as not yet available until S19.3) · Depends on: S21
+Status: Done · Depends on: S21
 
 - [x] S22.1 Management API: the new data-plane settings readable and writable through the existing settings routes,
       documented in `docs/WARDEN_REST_API.md` and the OpenAPI document. (Claude, 2026-12-12)
 - [x] S22.2 Warden dashboard (`dashboard/warden/src`) Settings: an S3 section for base domains, chunk-signature
       verification, and POST uploads, with help text linking to `docs/S3_API.md`. (Claude, 2026-12-12; chunk-signature
-      verification has no setting until S19.3, so the card shows it disabled as "Not available yet" with the reason)
+      verification was shown as "Not available yet" until S19.3, now a live switch)
 - [x] S22.3 Tenant pages: the tenant's S3 base domain shown with the resulting virtual-hosted endpoint.
       (Claude, 2026-12-12)
 - [x] S22.4 Connect view and credential detail: copy-paste snippets for the AWS CLI, boto3, JS v3, and AWSSDK.S3 in
@@ -2956,6 +3031,11 @@ Log:
     settings schema; `Fixed` the nested field name and the ignored `protocol` filter). Node, Warden data plane, REST,
     WebSockets, MCP, storage, node dashboard, SDKs, analytics, Postman: no change. S24 (SDKs) can take the audit
     filters and the settings schema from the OpenAPI document.
+- 2026-12-12 (with S19.3): the Settings card's chunk-signature switch is live. `SettingsView.jsx` drops the "Not
+  available yet" branch, so `dataPlane.s3Protocol.verifyChunkSignatures` renders as the generic checkbox (read-only
+  when an environment variable overrides it); the `notYet` and old label keys are gone and the help text is rewritten
+  in all six catalogs (it names the 403 and what `false` leaves checked). `s3.test.jsx` asserts the box is checked,
+  enabled, and saved as `false`; `qa/warden-smoke.mjs` and `ROUTES.md` follow. Results in the S19 Log.
 
 ## Phase 8: Product surfaces
 
@@ -3035,8 +3115,8 @@ Status: Done · Depends on: S10, S12, S13, S16
       2026-12-12; the `not_modified` class is in telemetry, analytics keeps its three stored classes: see the Log)
 - [x] S25.3 Counters (bounded labels: operation, algorithm, outcome): checksum verifications and mismatches by algorithm,
       conditional request outcomes, chunk-signature failures, refused headers by header family. (Claude, 2026-12-12)
-- [x] S25.4 Warden: the same counters under `warden_s3_*`. (Claude, 2026-12-12; no chunk signature counter until
-      S19.3)
+- [x] S25.4 Warden: the same counters under `warden_s3_*`. (Claude, 2026-12-12; the chunk signature counter added
+      with S19.3)
 - [x] S25.5 Grafana `pepperx-s3.json`: panels for conditional outcomes, checksum algorithms in use, integrity failures,
       bytes streamed by `GetObject`, refused headers; the Warden S3 dashboard gains the Warden counters.
       (Claude, 2026-12-12)
@@ -3089,7 +3169,8 @@ Log:
     Warden's own answers (`Error`, `InvalidArgument`, `ListBuckets`) and in the response transform, which reads the
     error code from the buffered error body (`S3TelemetryLabels.ErrorCodeOf`). The forwarded span gets
     `warden.s3.condition` and `warden.s3.checksum.*`. **Deferred:** no Warden chunk signature counter, since Warden
-    verifies none until S19.3 (Q5, SB-12); no Warden byte counters (Switchboard reports bytes).
+    verifies none until S19.3 (Q5, SB-12; added with it: `warden_s3_chunk_signatures_total`, see the S19 Log); no
+    Warden byte counters (Switchboard reports bytes).
   - **S25.5.** `PepperX - S3`: an "Integrity and Conditional Requests" row (stats: conditional failure rate, integrity
     failures/s, refused headers/s, 304/s; time series: conditional outcomes, conditional failures by operation,
     checksum algorithms in use, integrity failures with chunk signature failures, bytes streamed by `GetObject`,
