@@ -124,6 +124,7 @@ namespace PepperX.Core.Database.Memory.Implementations
                 Container model = container.ToContainer();
                 if (!String.IsNullOrEmpty(query.Prefix) && !model.Name.StartsWith(query.Prefix, StringComparison.Ordinal)) continue;
                 if (!String.IsNullOrEmpty(query.Suffix) && !model.Name.EndsWith(query.Suffix, StringComparison.Ordinal)) continue;
+                if (query.KeyAfter != null && String.CompareOrdinal(model.Name, query.KeyAfter) <= 0) continue;
                 if (query.CreatedAfterUtc.HasValue && !(model.CreatedUtc > query.CreatedAfterUtc.Value)) continue;
                 if (query.CreatedBeforeUtc.HasValue && !(model.CreatedUtc < query.CreatedBeforeUtc.Value)) continue;
                 matched.Add(model);

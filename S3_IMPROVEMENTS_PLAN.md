@@ -92,7 +92,7 @@ it. An item that does not touch a surface says so in its Log ("Dashboard: no cha
 | S01 | Conformance baseline and client matrix | | Done |
 | S02 | Streaming `GetObject` | L1 | Done |
 | S03 | Idempotent `DeleteObject` | S01 | Done |
-| S04 | `ListBuckets` paging and prefix | L2 | Not started |
+| S04 | `ListBuckets` paging and prefix | L2 | Done |
 | S05 | Current SDK upload modes (trailers, unsigned streaming) | S00 | Done |
 | S06 | Per-object storage model: user metadata, content headers, checksums, part layout | | Done |
 | S07 | The new fields over REST, WebSockets, and MCP | S06 | Done |
@@ -135,7 +135,7 @@ Every gap from the 2026-12-11 evaluation maps to an item, or to [Deferred](#defe
 | `Content-MD5` not verified | S09 |
 | Flexible checksums not verified, stored, or returned | S10, S11 |
 | `STREAMING-UNSIGNED-PAYLOAD-TRAILER` may be misread with `AllowAnonymous=false` | S05 |
-| `ListBuckets` capped at 1000, no paging | S04 (L2) |
+| ~~`ListBuckets` capped at 1000, no paging~~ (closed: every bucket, `max-buckets`, `continuation-token`, `prefix`, `bucket-region`) | S04 (L2) |
 | ~~`GetObject?partNumber` not honored, no `x-amz-mp-parts-count`~~ (closed: part reads, `206`, `InvalidPartNumber`) | S14 |
 | SSE, SSE-C, ACL, storage class, object lock headers silently ignored | S15, S16 |
 | `GetBucketAcl`, `GetObjectAcl` fail on `501` | S16 |
@@ -789,20 +789,62 @@ Log:
 
 ### S04. `ListBuckets` paging and prefix
 
-Status: Not started · Depends on: L2
+Status: Done · Depends on: L2
 
-- [ ] S04.1 Node: page with the container enumeration (`EnumerationQuery` with a continuation token and a name prefix),
+- [x] S04.1 Node: page with the container enumeration (`EnumerationQuery` with a continuation token and a name prefix),
       honoring `max-buckets`, `continuation-token`, `prefix`; a request without `max-buckets` keeps today's
-      unpaginated shape but returns every bucket, not the first 1000.
-- [ ] S04.2 Warden: Warden answers `ListBuckets` itself from its `containers` table; implement the same parameters
-      there, filtered to the buckets the caller may read, with tokens opaque and bound to the tenant.
-- [ ] S04.3 `BucketRegion` is `S3.Region` (node) or the first `DataPlane.S3Protocol.Regions` entry (Warden).
-- [ ] S04.4 Tests: 2,500 buckets, pages of 1,000 and of 7, a prefix, a forged token from another tenant (Warden).
-- [ ] S04.5 Docs, Postman (S29), CHANGELOG `Fixed`.
+      unpaginated shape but returns every bucket, not the first 1000. (Claude, 2026-12-12)
+- [x] S04.2 Warden: Warden answers `ListBuckets` itself from its `containers` table; implement the same parameters
+      there, filtered to the buckets the caller may read, with tokens opaque and bound to the tenant. (Claude, 2026-12-12)
+- [x] S04.3 `BucketRegion` is `S3.Region` (node) or the first `DataPlane.S3Protocol.Regions` entry (Warden). (Claude, 2026-12-12)
+- [x] S04.4 Tests: 2,500 buckets, pages of 1,000 and of 7, a prefix, a forged token from another tenant (Warden). (Claude, 2026-12-12)
+- [x] S04.5 Docs, Postman (S29), CHANGELOG `Fixed`. (Claude, 2026-12-12)
 
 Acceptance criteria: every bucket is reachable through `ListBuckets` on both surfaces.
 
 Log:
+
+- 2026-12-12: done.
+  - **Shared core.** `PepperX.Core/S3/S3BucketListing.cs`: `max-buckets` parsing with S3Server's (Amazon S3's)
+    messages, the token codec, and the `bucket-region` match. A token is base64url of a version, a scope, and the last
+    bucket name returned; the scope is the tenant ID through Warden and empty on a node, so a token from another tenant
+    (or a node's token at Warden, or a `ListObjectsV2` token) is `400 InvalidArgument` "The continuation token provided
+    is incorrect", with `ArgumentName` `continuation-token`. Buckets are listed in name order (UTF-8 byte order).
+  - **Deviation, S04.1.** ~~a continuation token~~: the enumeration's `ContinuationToken` is an ID keyset that only
+    works with creation order, and Amazon S3 lists buckets by name, so the node pages with `KeyAscending` and
+    `EnumerationQuery.KeyAfter` (the last name) instead. Container enumeration did not honor `KeyAfter`; it now does in
+    both drivers. On PostgreSQL the `KeyAfter` comparison and the name ordering use `COLLATE "C"` so pages cannot skip
+    or repeat under a locale collation; REST container listings ordered by name therefore now sort in byte order on
+    PostgreSQL too, as they already did in Memory mode (noted in the CHANGELOG). The node code is a new partial,
+    `S3ProtocolHandler.ListBuckets.cs`; the main handler only loses the old method.
+  - **Warden.** `S3DecisionHandler.ListBucketsAsync` filters the tenant's mappings (already all of them, in name order)
+    by `prefix`, the resume name, and the caller's Read permission, then cuts the page, so a token resumes after the
+    last bucket that caller saw. A bad `max-buckets` is `400 InvalidArgument` naming the argument (S3Server does this
+    on a node; Warden answers `ListBuckets` itself). `S3Xml.ListBuckets` gains `BucketRegion`, `Prefix`, and
+    `ContinuationToken` in S3Server's element order (`Owner`, `Buckets`, `Prefix`, `ContinuationToken`); `S3Xml.Error`
+    gains `ArgumentName`/`ArgumentValue`.
+  - **Assumptions, to confirm under S01.4** (no `ListBuckets` probe in `aws-observed.json`): `BucketRegion` on every
+    bucket of every response, paged or not (the S3Server compatibility scenario checks it only with `max-buckets`);
+    a `bucket-region` naming another region lists nothing (Amazon S3 answers an unknown region name with `400`; PepperX
+    has no region list to check against); a `continuation-token` without `max-buckets` returns the rest of the list.
+  - **Tests.** `S3ListBucketsCases` (`ListBucketsPaging`: 2,500 buckets, unpaginated, AWSSDK.S3 pages of 1,000 and 7,
+    a prefix; `ListBucketsArguments`: bad `max-buckets`, forged, `ListObjectsV2`, and garbage tokens, `bucket-region`,
+    element order) in `S3Protocol`; `BaselineS04ListBucketsCap` flipped (1,001 buckets returned, `max-buckets` pages,
+    prefix filters). Warden: `WardenS3EndToEnd.ListBucketsPaging` (2,500 rows in the containers table, pages of 1,000
+    and 7, prefix, a container-scoped viewer, A's token at B, B's at A, a token forged for B, `bucket-region`,
+    `max-buckets` 0 and 10001) and the unit case `WardenS3.ListBucketsCodec`. The S04 GAP checks in
+    `tests/boto3/s3_conformance.py` and `tests/aws-sdk-js/s3_conformance.mjs` became PASS checks (two buckets paged one
+    at a time with a prefix, `BucketRegion`); `tests/AwsCliTest.sh`/`.bat` page `list-buckets --prefix --page-size 1`
+    over two buckets. No new T-EXT case was needed (T-EXT-110..114 unused).
+  - **Surfaces.** Docs: `docs/S3_API.md` (Service table, Through Warden). Postman: "List buckets one page
+    (max-buckets, prefix)" in the S3 Buckets folder (the Warden collection has no S3 folder yet, S29). CHANGELOG:
+    `Fixed`. REST, WebSockets, MCP, dashboards, SDKs, analytics, Grafana: no change (operation name unchanged).
+  - **Results** (private PostgreSQL 17 on 5484): `--suite S3Protocol,S3ProtocolMemory,WardenS3,WardenS3EndToEnd
+    --provider postgresql`: 289 cases, 286 passed, 3 skipped (the 6 GiB Memory case, the pre-MD5 ETag case, and the
+    three-node cluster case, as before), 0 failed. ExternalClient and ExternalClientMemory S3 cases (44 IDs each,
+    T-EXT-28 and T-EXT-32 excluded as known flaky): 88 of 88. `tests/AwsCliTest.sh --strict` against a Memory node
+    built from this branch with `S3.AllowAnonymous` false (127.0.0.1:18441): 166 of 166. The `.bat` scripts were not
+    run (no Windows host). The solution builds with 0 warnings other than NU1903.
 
 ### S05. Current SDK upload modes
 

@@ -289,7 +289,7 @@ namespace PepperX.Warden.Server.DataPlane.S3
             GatewayDecision? refused = RefuseHeaders(gateway, context, classified, state, head, resource, tenantId);
             if (refused != null) return refused;
 
-            if (classified.Operation == "ListBuckets") return await ListBucketsAsync(context, classified, state, token).ConfigureAwait(false);
+            if (classified.Operation == "ListBuckets") return await ListBucketsAsync(context, classified, state, SigV4.QueryValues(gateway.QueryString), token).ConfigureAwait(false);
             if (classified.Operation == "CreateBucket") return await CreateBucketAsync(context, classified, state, head, resource, token).ConfigureAwait(false);
 
             // SB-6: Switchboard 7.2 can forward dot segments literally (ApiEndpoint.PreservePathDotSegments), but Warden keeps
@@ -455,12 +455,43 @@ namespace PepperX.Warden.Server.DataPlane.S3
             }
         }
 
-        private async Task<GatewayDecision> ListBucketsAsync(RequestContext context, S3ClassifiedRequest classified, S3RequestState state, CancellationToken token)
+        private async Task<GatewayDecision> ListBucketsAsync(RequestContext context, S3ClassifiedRequest classified, S3RequestState state, Dictionary<string, string> query, CancellationToken token)
         {
             AuthorizationDecision decision = await AuthorizeAsync(context, classified.Scope, null, token).ConfigureAwait(false);
             if (!decision.IsPermitted) return Denied("/", context, state, false);
             string tenantId = context.TenantId ?? String.Empty;
-            List<S3BucketMapping> buckets = await _Containers.ListAsync(tenantId, token).ConfigureAwait(false);
+
+            // S04: max-buckets, continuation-token (opaque, bound to the tenant), prefix, and bucket-region, as on a node.
+            query.TryGetValue(S3BucketListing.MaxBucketsArgument, out string? rawMax);
+            string? maxError = S3BucketListing.ParseMaxBuckets(rawMax, out int? maxBuckets);
+            if (maxError != null) return InvalidArgument(maxError, S3BucketListing.MaxBucketsArgument, rawMax, context, state);
+            string? after = null;
+            if (query.TryGetValue(S3BucketListing.ContinuationTokenArgument, out string? sentToken))
+            {
+                if (!S3BucketListing.TryDecodeToken(sentToken, tenantId, out string resume))
+                {
+                    return InvalidArgument(S3BucketListing.InvalidTokenMessage, S3BucketListing.ContinuationTokenArgument, sentToken, context, state);
+                }
+
+                after = resume;
+            }
+
+            query.TryGetValue(S3BucketListing.PrefixArgument, out string? prefix);
+            if (String.IsNullOrEmpty(prefix)) prefix = null;
+            query.TryGetValue(S3BucketListing.BucketRegionArgument, out string? regionFilter);
+            string region = _Options.Regions[0];
+
+            List<S3BucketMapping> buckets = new List<S3BucketMapping>();
+            if (S3BucketListing.RegionMatches(regionFilter, region))
+            {
+                foreach (S3BucketMapping bucket in await _Containers.ListAsync(tenantId, token).ConfigureAwait(false))
+                {
+                    if (prefix != null && !bucket.Name.StartsWith(prefix, StringComparison.Ordinal)) continue;
+                    if (after != null && String.CompareOrdinal(bucket.Name, after) <= 0) continue;
+                    buckets.Add(bucket);
+                }
+            }
+
             List<S3BucketMapping> visible = buckets;
             PepperX.Warden.Core.Security.AuthenticationContext auth = context.Authentication;
             if (decision.Bypass == null && auth.PrincipalType != null && !String.IsNullOrEmpty(auth.PrincipalId))
@@ -476,12 +507,31 @@ namespace PepperX.Warden.Server.DataPlane.S3
                 }
             }
 
+            // The page is taken from the buckets the caller may read (in name order, from ListAsync), so its token
+            // resumes after the last one the caller saw.
+            string? next = null;
+            if (maxBuckets != null && visible.Count > maxBuckets.Value)
+            {
+                visible = visible.GetRange(0, maxBuckets.Value);
+                next = S3BucketListing.EncodeToken(tenantId, visible[visible.Count - 1].Name);
+            }
+
             Tenant? tenant = auth.Tenant;
-            string xml = S3Xml.ListBuckets(tenantId, tenant?.Name ?? tenantId, visible);
+            string xml = S3Xml.ListBuckets(tenantId, tenant?.Name ?? tenantId, visible, region, prefix, next);
             WardenTelemetry.RecordRequest(ProtocolEnum.S3, RequestOutcomeEnum.Success);
             GatewayDecision answer = GatewayDecision.Respond(200, S3Xml.ContentType, Encoding.UTF8.GetBytes(xml), RequestIdHeaders(context, null));
             answer.State = state;
             return answer;
+        }
+
+        private static GatewayDecision InvalidArgument(string message, string argumentName, string? argumentValue, RequestContext context, S3RequestState state)
+        {
+            Fill(state, context);
+            WardenTelemetry.RecordRequest(ProtocolEnum.S3, WardenTelemetry.OutcomeOf(400));
+            byte[] body = Encoding.UTF8.GetBytes(S3Xml.Error(S3ErrorCodes.InvalidArgument, message, null, context.RequestId, argumentName, argumentValue));
+            GatewayDecision decision = GatewayDecision.Respond(400, S3Xml.ContentType, body, RequestIdHeaders(context, null));
+            decision.State = state;
+            return decision;
         }
 
         private async Task<GatewayDecision> CreateBucketAsync(RequestContext context, S3ClassifiedRequest classified, S3RequestState state, bool head, string resource, CancellationToken token)

@@ -316,7 +316,7 @@ systems, so `S3.BaseDomains: [ "s3.localhost" ]` and `http://s3.localhost:8001` 
 
 | Operation | Notes |
 |---|---|
-| `ListBuckets` | All containers |
+| `ListBuckets` | Every container, in name order (UTF-8 byte order), each with `BucketRegion` (`S3.Region`). Without `max-buckets` every bucket is returned in one response. `max-buckets` (1 to 10,000; anything else is `400 InvalidArgument`) pages the list with an opaque `ContinuationToken`; send it back as `continuation-token` for the next page, and a token the node did not issue is `400 InvalidArgument` ("The continuation token provided is incorrect"). `prefix` keeps the buckets whose names start with it and is echoed as `Prefix`; `bucket-region` naming any region other than `S3.Region` lists nothing |
 
 ### Buckets
 
@@ -1391,7 +1391,10 @@ listeners can also terminate TLS ([`WARDEN.md`](WARDEN.md#listener-tls)), which 
 Buckets are per tenant. Tenants A and B can each own a bucket named `images`; Warden stores each under its
 own backend container and rewrites the name in the path, in `x-amz-copy-source`, and in responses
 (`ListObjects`, multipart results, error bodies, and `Location`), so a client never sees the backend name.
-`ListBuckets` is answered by Warden and lists only the tenant's buckets that the caller may read.
+`ListBuckets` is answered by Warden and lists only the tenant's buckets that the caller may read. It takes the same
+`max-buckets`, `continuation-token`, `prefix`, and `bucket-region` arguments as a node; a page holds buckets the caller
+may read, `BucketRegion` is the first `DataPlane.S3Protocol.Regions` entry, and a continuation token is bound to the
+tenant that received it (another tenant's token is `400 InvalidArgument`).
 
 The owner is the tenant. Every response that carries an owner (`ListBuckets`, the ACLs, `ListObjects`,
 `ListObjectVersions`, `ListParts`, and `ListMultipartUploads`, in `Owner`, `Initiator`, and `Grantee`) names the

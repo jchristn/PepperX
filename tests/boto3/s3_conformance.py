@@ -330,11 +330,20 @@ class Run:
         self.check("GetBucketAcl is the owner with FULL_CONTROL, ownership BucketOwnerEnforced, and a public-read PutObject is AccessControlListNotSupported (S16)", acl)
 
         def list_buckets_paging():
-            self.bucket()
-            out = s3.list_buckets(MaxBuckets=1)
-            truthy("more than one bucket despite MaxBuckets=1", len(out["Buckets"]) > 1)
-            eq("ContinuationToken", out.get("ContinuationToken"), None)
-        self.gap("S04", "ListBuckets ignores MaxBuckets", list_buckets_paging)
+            # S04: two buckets under a fresh prefix, paged one at a time.
+            pfx = "boto" + uuid.uuid4().hex[:8]
+            for suffix in ("a", "b"):
+                s3.create_bucket(Bucket=pfx + suffix)
+                self.buckets.append(pfx + suffix)
+            first = s3.list_buckets(MaxBuckets=1, Prefix=pfx)
+            eq("first page", [b["Name"] for b in first["Buckets"]], [pfx + "a"])
+            eq("Prefix echoed", first.get("Prefix"), pfx)
+            eq("BucketRegion", first["Buckets"][0].get("BucketRegion"), self.args.region)
+            truthy("a ContinuationToken", first.get("ContinuationToken"))
+            second = s3.list_buckets(MaxBuckets=1, Prefix=pfx, ContinuationToken=first["ContinuationToken"])
+            eq("second page", [b["Name"] for b in second["Buckets"]], [pfx + "b"])
+            eq("no token on the last page", second.get("ContinuationToken"), None)
+        self.check("ListBuckets pages with MaxBuckets and a ContinuationToken, filters by Prefix, and reports BucketRegion (S04)", list_buckets_paging)
 
         def part_number():
             # mp.bin is three parts of 8, 8, and 4 MiB (multipart_explicit above).

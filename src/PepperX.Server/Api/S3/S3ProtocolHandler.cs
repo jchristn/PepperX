@@ -648,25 +648,6 @@ namespace PepperX.Server.Api.S3
 
         #endregion
 
-        #region Private-Methods-Service
-
-        private async Task<ListAllMyBucketsResult> ListBucketsAsync(S3Context ctx)
-        {
-            try
-            {
-                EnumerationResult<Container> page = await _Db.Containers.EnumerateAsync(new EnumerationQuery { MaxResults = 1000 }, ctx.Http.Token).ConfigureAwait(false);
-                List<Bucket> list = new List<Bucket>();
-                foreach (Container container in page.Objects) list.Add(new Bucket(container.Name, container.CreatedUtc));
-                return new ListAllMyBucketsResult(_Owner, new Buckets(list));
-            }
-            catch (Exception ex)
-            {
-                throw S3ErrorMapper.Map(ex);
-            }
-        }
-
-        #endregion
-
         #region Private-Methods-Bucket
 
         private async Task<bool> BucketExistsAsync(S3Context ctx)

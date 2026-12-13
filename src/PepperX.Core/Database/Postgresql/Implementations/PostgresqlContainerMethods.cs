@@ -152,6 +152,12 @@ namespace PepperX.Core.Database.Postgresql.Implementations
                 where.Append(" AND name LIKE @suffix ESCAPE '\\'");
                 parameters.Add(new NpgsqlParameter("suffix", "%" + Converters.EscapeLike(query.Suffix)));
             }
+            if (query.KeyAfter != null)
+            {
+                // Byte order, as the Memory driver compares names, whatever the database's collation.
+                where.Append(" AND name COLLATE \"C\" > @kafter");
+                parameters.Add(new NpgsqlParameter("kafter", query.KeyAfter));
+            }
             if (query.CreatedAfterUtc.HasValue)
             {
                 where.Append(" AND created_utc > @after");
@@ -198,7 +204,7 @@ namespace PepperX.Core.Database.Postgresql.Implementations
                 sql.Append(keysetClause);
             }
 
-            sql.Append(OrderByClause(query.Ordering, "name"));
+            sql.Append(OrderByClause(query.Ordering, "name COLLATE \"C\""));
             sql.Append(" LIMIT @limit");
             parameters.Add(new NpgsqlParameter("limit", query.MaxResults));
             if (!useKeyset && query.Skip > 0)

@@ -379,11 +379,21 @@ async function run() {
     eq("public-read", await errorOf(() => s3.send(new PutObjectCommand({ Bucket: bucket, Key: "public.txt", Body: "x", ACL: "public-read" }))), [400, "AccessControlListNotSupported"]);
   });
 
-  await gap("S04", "ListBuckets ignores MaxBuckets", async () => {
-    await newBucket();
-    const out = await s3.send(new ListBucketsCommand({ MaxBuckets: 1 }));
-    truthy("more than one bucket despite MaxBuckets=1", out.Buckets.length > 1);
-    eq("ContinuationToken", out.ContinuationToken ?? null, null);
+  await check("ListBuckets pages with MaxBuckets and a ContinuationToken, filters by Prefix, and reports BucketRegion (S04)", async () => {
+    // S04: two buckets under a fresh prefix, paged one at a time.
+    const prefix = "jsv3" + randomUUID().replaceAll("-", "").slice(0, 8);
+    for (const suffix of ["a", "b"]) {
+      await s3.send(new CreateBucketCommand({ Bucket: prefix + suffix }));
+      buckets.push(prefix + suffix);
+    }
+    const first = await s3.send(new ListBucketsCommand({ MaxBuckets: 1, Prefix: prefix }));
+    eq("first page", first.Buckets.map((b) => b.Name), [prefix + "a"]);
+    eq("Prefix echoed", first.Prefix, prefix);
+    eq("BucketRegion", first.Buckets[0].BucketRegion, args.region);
+    truthy("a ContinuationToken", first.ContinuationToken);
+    const second = await s3.send(new ListBucketsCommand({ MaxBuckets: 1, Prefix: prefix, ContinuationToken: first.ContinuationToken }));
+    eq("second page", second.Buckets.map((b) => b.Name), [prefix + "b"]);
+    eq("no token on the last page", second.ContinuationToken ?? null, null);
   });
 
   await check("S15: aws:kms, GLACIER, object lock, and a wrong expected bucket owner are refused; STANDARD is accepted", async () => {

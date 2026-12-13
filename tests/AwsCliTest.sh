@@ -93,6 +93,11 @@ echo
 aws_ s3api list-buckets >/dev/null 2>&1;                      px_ok "ListBuckets" $?
 aws_ s3api create-bucket --bucket "$BUCKET" >/dev/null 2>&1;   px_ok "CreateBucket" $?
 aws_ s3api head-bucket --bucket "$BUCKET" >/dev/null 2>&1;     px_ok "HeadBucket" $?
+# S04: the CLI pages ListBuckets with max-buckets and the continuation token (--page-size 1), filtered by prefix.
+aws_ s3api create-bucket --bucket "${BUCKET}b" >/dev/null 2>&1; px_ok "CreateBucket (second)" $?
+OUT="$(awst s3api list-buckets --prefix "$BUCKET" --page-size 1 --query "Buckets[].join(' ', [Name,BucketRegion])" 2>&1 | tr -s '\t\n' '  ' | sed 's/ $//')"
+px_eq "ListBuckets pages one bucket at a time with a prefix and BucketRegion" "$BUCKET $REGION ${BUCKET}b $REGION" "$OUT"
+aws_ s3api delete-bucket --bucket "${BUCKET}b" >/dev/null 2>&1; px_ok "DeleteBucket (second)" $?
 OUT="$(awst s3api get-bucket-location --bucket "$BUCKET" 2>&1)"
 px_eq "GetBucketLocation is the region" "$REGION" "$OUT"
 

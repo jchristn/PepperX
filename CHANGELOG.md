@@ -196,6 +196,14 @@ All notable changes to PepperX are documented here. The format follows
 
 ### Fixed
 
+- S3: `ListBuckets` returned at most 1,000 buckets and ignored `max-buckets`, `continuation-token`, and `prefix`. It
+  now returns every bucket in name order, each with `BucketRegion` (`S3.Region`; through Warden, the first
+  `DataPlane.S3Protocol.Regions` entry). `max-buckets` (1 to 10,000) pages the list with an opaque `ContinuationToken`,
+  `prefix` filters and is echoed, and `bucket-region` filters by region, as in Amazon S3, so AWS SDK and AWS CLI
+  paginators reach every bucket. A bad `max-buckets` or a token that was not issued (through Warden, one issued to
+  another tenant) is `400 InvalidArgument`. Through Warden a page holds only buckets the caller may read. A request
+  without `max-buckets` still returns the whole list in one response. On PostgreSQL, containers listed by name now sort
+  in byte order (as in Memory mode) whatever the database collation. See `docs/S3_API.md`.
 - Durable mode on a case-insensitive filesystem (macOS and Windows by default): two objects written in the same
   millisecond could share one extent file, so one object's bytes were replaced by the other's, or deleted when the
   other write was abandoned (for example a conditional write that lost its race). A later read answered `500` (missing

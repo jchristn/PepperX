@@ -38,6 +38,7 @@ namespace Test.Shared.Suites.Warden
                     new TestCaseDescriptor("WardenS3", "Parse", "Malformed, SigV2, mixed, and unsigned-header requests are refused with S3 codes", _ => ParseAsync()),
                     new TestCaseDescriptor("WardenS3", "Classify", "Path-style requests map to S3 operations; unsupported subresources are unmapped", _ => ClassifyAsync()),
                     new TestCaseDescriptor("WardenS3", "Rewrite", "Backend names become frontend names in elements, paths, and Location only", _ => RewriteAsync()),
+                    new TestCaseDescriptor("WardenS3", "ListBucketsCodec", "S04: ListBuckets continuation tokens round-trip only in their own scope and are opaque, max-buckets parses as Amazon S3 does, and the ListAllMyBucketsResult and InvalidArgument bodies keep Amazon S3's element order", _ => WardenS3ListBucketsCases.CodecAsync()),
                     new TestCaseDescriptor("WardenS3", "Authenticate", "SigV4 header and presigned authentication, skew edges, wrong secret, wrong tenant", _ => AuthenticateAsync())
                 });
         }

@@ -23094,7 +23094,7 @@
                     ""
                   ]
                 },
-                "description": "ListBuckets. Returns every container as an S3 bucket."
+                "description": "ListBuckets. Returns every container as an S3 bucket, in name order, each with its BucketRegion (S3.Region). Without max-buckets the whole list comes back in one response."
               },
               "response": [],
               "event": [
@@ -23110,6 +23110,48 @@
                 }
               ],
               "id": "e614b367-0ae3-5637-8a12-ad9421cbcfe2"
+            },
+            {
+              "name": "List buckets one page (max-buckets, prefix)",
+              "request": {
+                "method": "GET",
+                "header": [],
+                "url": {
+                  "raw": "{{s3BaseUrl}}/?max-buckets=1&prefix={{container}}",
+                  "host": [
+                    "{{s3BaseUrl}}"
+                  ],
+                  "path": [
+                    ""
+                  ],
+                  "query": [
+                    {
+                      "key": "max-buckets",
+                      "value": "1"
+                    },
+                    {
+                      "key": "prefix",
+                      "value": "{{container}}"
+                    }
+                  ]
+                },
+                "description": "ListBuckets paged: max-buckets (1 to 10,000) limits the page and prefix filters by name, echoed as Prefix the way Amazon S3 does. When more buckets remain the response carries a ContinuationToken; send it back as continuation-token for the next page. A token the node did not issue is 400 InvalidArgument."
+              },
+              "response": [],
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test(\"Status is 200\", function () { pm.expect(pm.response.code).to.eql(200); });",
+                      "pm.test(\"One bucket, with its region\", function () { var t = pm.response.text(); pm.expect(t.split(\"<Bucket>\").length - 1).to.eql(1); pm.expect(t).to.include(\"<BucketRegion>\"); });",
+                      "pm.test(\"Prefix echoed\", function () { pm.expect(pm.response.text()).to.include(\"<Prefix>\" + pm.variables.get(\"container\") + \"</Prefix>\"); });"
+                    ]
+                  }
+                }
+              ],
+              "id": "8b499e08-30a1-5770-bbdf-09c1d0d1f4c4"
             },
             {
               "name": "Head bucket",

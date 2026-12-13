@@ -100,6 +100,7 @@ namespace Test.Shared.Suites
                 };
             cases.AddRange(EtagAndCopyCases());
             cases.AddRange(S3ListingCases.Build());
+            cases.AddRange(S3ListBucketsCases.Build());
             cases.AddRange(S3SubresourceCases.Build());
             cases.AddRange(S3AuthenticationCases.Build());
             cases.AddRange(S3PresignedUrlCases.Build());

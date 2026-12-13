@@ -373,7 +373,7 @@ namespace Test.Shared.Suites
                 }, ct);
             }));
 
-            cases.Add(new TestCaseDescriptor(Suite, "BaselineS04ListBucketsCap", "S01 baseline, S04 flips: ListBuckets returns at most 1000 buckets and ignores max-buckets, with no continuation token", async ct =>
+            cases.Add(new TestCaseDescriptor(Suite, "BaselineS04ListBucketsCap", "S04 done (flipped): ListBuckets returns every bucket (1,001 here) without max-buckets, honors max-buckets with a continuation token, and filters by prefix", async ct =>
             {
                 await using (RestTestServer server = await RestTestServer.StartAsync(TestTarget.Current, true, false, false, false, null, ct))
                 using (HttpClient http = new HttpClient { Timeout = TimeSpan.FromMinutes(2) })
@@ -389,12 +389,17 @@ namespace Test.Shared.Suites
                         await Task.WhenAll(batch);
                     }
 
-                    foreach (string query in new string[] { "/", "/?max-buckets=5", "/?max-buckets=5&prefix=" + prefix + "0001" })
-                    {
-                        string xml = await GetTextAsync(http, server.S3ServiceUrl + query, ct);
-                        Check.Equal(1000, Count(xml, "<Bucket>"), "ListBuckets " + query + " returns 1000 buckets");
-                        Check.False(xml.Contains("ContinuationToken", StringComparison.Ordinal), "ListBuckets " + query + " has no continuation token");
-                    }
+                    string all = await GetTextAsync(http, server.S3ServiceUrl + "/", ct);
+                    Check.Equal(1001, Count(all, "<Bucket>"), "ListBuckets returns all 1,001 buckets");
+                    Check.False(all.Contains("ContinuationToken", StringComparison.Ordinal), "ListBuckets without max-buckets has no continuation token");
+
+                    string paged = await GetTextAsync(http, server.S3ServiceUrl + "/?max-buckets=5", ct);
+                    Check.Equal(5, Count(paged, "<Bucket>"), "max-buckets=5 returns 5 buckets");
+                    Check.True(paged.Contains("<ContinuationToken>", StringComparison.Ordinal), "max-buckets=5 has a continuation token");
+
+                    string filtered = await GetTextAsync(http, server.S3ServiceUrl + "/?max-buckets=5&prefix=" + prefix + "0001", ct);
+                    Check.Equal(1, Count(filtered, "<Bucket>"), "the prefix matches one bucket");
+                    Check.False(filtered.Contains("ContinuationToken", StringComparison.Ordinal), "the prefix page is complete");
                 }
             }));
 

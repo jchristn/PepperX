@@ -100,6 +100,15 @@ call "%PXLIB%" :ok "ListBuckets" !errorlevel!
 call "%PXLIB%" :ok "CreateBucket" !errorlevel!
 !AWSJ! s3api head-bucket --bucket %BUCKET% >nul 2>&1
 call "%PXLIB%" :ok "HeadBucket" !errorlevel!
+:: S04: the CLI pages ListBuckets with max-buckets and the continuation token (--page-size 1), filtered by prefix.
+!AWSJ! s3api create-bucket --bucket %BUCKET%b >nul 2>&1
+call "%PXLIB%" :ok "CreateBucket (second)" !errorlevel!
+set "C=!AWST! s3api list-buckets --prefix %BUCKET% --page-size 1 --query "Buckets[].join(' ', [Name,BucketRegion])" 2>&1"
+call "%PXLIB%" :cap
+set "EXP=%BUCKET% %REGION% %BUCKET%b %REGION%"
+call "%PXLIB%" :eq "ListBuckets pages one bucket at a time with a prefix and BucketRegion"
+!AWSJ! s3api delete-bucket --bucket %BUCKET%b >nul 2>&1
+call "%PXLIB%" :ok "DeleteBucket (second)" !errorlevel!
 set "C=!AWST! s3api get-bucket-location --bucket %BUCKET% 2>&1"
 call "%PXLIB%" :cap
 set "EXP=%REGION%"
