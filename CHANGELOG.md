@@ -127,6 +127,22 @@ All notable changes to PepperX are documented here. The format follows
   compare-and-swap. A multipart upload is checked at completion (a `412` leaves it open). REST `PUT` and `POST` on
   `/object` take the same headers with the same results (`412 PreconditionFailed`, a new REST error, `409 Conflict`,
   `404`). Previously the headers were ignored and the write always happened. See `docs/S3_API.md`, Conditional writes.
+- S3: browser-based POST uploads (`PostObject`, the "presigned POST" of boto3's `generate_presigned_post`, the
+  JavaScript SDK's `createPresignedPost`, and the .NET SDK's `CreatePresignedPostAsync`). A `multipart/form-data`
+  `POST /{bucket}` stores the file under the form's `key` (with `${filename}` replaced by the file's base name), with
+  its `Content-Type`, content headers, `x-amz-meta-*` user metadata, `tagging`, and checksum, and answers per
+  `success_action_redirect` (`303`) or `success_action_status` (`200`, `201` with a `PostResponse`, or the default
+  `204`). The policy is always enforced as Amazon S3 enforces it (expiration; `eq`, `starts-with`, and
+  `content-length-range` conditions; every field covered), its signature verified when `S3.AllowAnonymous` is false;
+  violations are `403 AccessDenied`, `400 EntityTooLarge`, `400 EntityTooSmall`, or `400 InvalidPolicyDocument`, and
+  store nothing. An `acl` field and refused headers sent as fields follow `PutObject`'s rules; a structured value's
+  envelope type is refused. Through Warden the form's Signature Version 4 is verified with the credential
+  `x-amz-credential` names, the upload is authorized as `Object:Update` and audited as `PostObject`, the policy is
+  evaluated against the bucket name the client used, and answers carry the frontend bucket name; the form is read
+  within `DataPlane.S3Protocol.DeleteObjectsBodyLimitBytes` (4 MiB by default). The node must list Warden in
+  `S3.TrustedProxies`, since it skips its own policy check only on Warden's `x-pepperx-post-policy-verified` header
+  from a trusted address. Previously a form upload was `501 NotImplemented`. A page using `fetch` needs CORS, which
+  Warden answers and a node does not. See `docs/S3_API.md`, Browser-based POST uploads.
 
 ### Changed
 
@@ -182,7 +198,7 @@ All notable changes to PepperX are documented here. The format follows
   both to match Amazon S3: a bucket subresource named on an object URL is the bucket request
   (`GET /{bucket}/{key}?versioning` is `GetBucketVersioning`, where it was `501 NotImplemented`), on the node and
   through Warden; and a `POST /{bucket}` without a subresource is `501 NotImplemented` for a `multipart/form-data`
-  body (a browser form upload, not implemented yet) and `412 PreconditionFailed` for any other body, where both were
+  body (a browser form upload, now `PostObject`, above) and `412 PreconditionFailed` for any other body, where both were
   `400 InvalidRequest`. Presigned URL answers are S3Server's now: a Signature Version 4 URL whose credential scope
   names another service or date fails its signature (`403 SignatureDoesNotMatch`) instead of getting
   `400 AuthorizationQueryParametersError`, an `X-Amz-Expires` of 0 is that `400`, and an expired Signature Version 2

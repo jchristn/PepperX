@@ -270,7 +270,10 @@ namespace PepperX.Core.S3
                     if (Only(selectors, "lifecycle")) return "DeleteBucketLifecycle";
                     return selectors.Count == 0 ? "DeleteBucket" : null;
                 case "POST":
-                    return Only(selectors, "delete") ? "DeleteObjects" : null;
+                    // S20: a POST to the bucket without a subresource is a browser form upload (PostObject); Amazon S3
+                    // answers one whose body is not multipart/form-data with 412 PreconditionFailed.
+                    if (Only(selectors, "delete")) return "DeleteObjects";
+                    return selectors.Count == 0 ? "PostObject" : null;
                 default:
                     return null;
             }

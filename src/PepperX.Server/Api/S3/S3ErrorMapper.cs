@@ -3,6 +3,7 @@ namespace PepperX.Server.Api.S3
     using System;
     using PepperX.Core.Enums;
     using PepperX.Core.Exceptions;
+    using PepperX.Core.S3;
     using S3ServerLibrary;
     using S3ServerLibrary.S3Objects;
 
@@ -20,6 +21,17 @@ namespace PepperX.Server.Api.S3
         public static S3Exception Map(Exception ex, string? key = null)
         {
             if (ex is S3Exception s3) return s3;
+
+            // S20: a POST upload refused by its policy or form, with Amazon S3's code and message.
+            if (ex is S3PostException post)
+            {
+                ErrorCode postCode;
+                if (!Enum.TryParse<ErrorCode>(post.Code, false, out postCode)) postCode = ErrorCode.InvalidArgument;
+                Error refused = new Error(postCode);
+                refused.Message = post.Message;
+                if (post.ArgumentName != null) refused.ArgumentName = post.ArgumentName;
+                return new S3Exception(refused);
+            }
 
             // S10: flexible checksums carry Amazon S3's own message ("The CRC32 you specified did not match the
             // calculated checksum.", "Value for x-amz-checksum-crc32 header is invalid.").

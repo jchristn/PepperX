@@ -206,8 +206,27 @@ namespace PepperX.Server.Api.S3
 
         private static void CheckAclHeaders(S3Context ctx)
         {
+            CheckAcl(ctx.Request.RetrieveHeaderValue(S3AccessControl.CannedAclHeader), HeaderNames(ctx), S3AccessControl.CannedAclHeader);
+        }
+
+        #endregion
+
+        #region Internal-Methods-Acl
+
+        /// <summary>
+        /// Refuse a canned ACL or grant that asks for more than the owner's full control: the <c>x-amz-acl</c> header of a
+        /// write, or the <c>acl</c> field of a POST upload's form (S20).
+        /// </summary>
+        /// <param name="cannedAcl">The canned ACL, or null.</param>
+        /// <param name="names">Header or form field names, for <c>x-amz-grant-*</c>.</param>
+        /// <param name="source">What carried the canned ACL, as an error names it.</param>
+        /// <exception cref="S3CodedException">An ACL PepperX cannot honor.</exception>
+        /// <exception cref="S3Exception">A canned ACL Amazon S3 does not define.</exception>
+        internal static void CheckAcl(string? cannedAcl, IEnumerable<string> names, string source)
+        {
             string? offending;
-            S3AclVerdictEnum verdict = S3AccessControl.CheckHeaders(ctx.Request.RetrieveHeaderValue(S3AccessControl.CannedAclHeader), HeaderNames(ctx), out offending);
+            S3AclVerdictEnum verdict = S3AccessControl.CheckHeaders(cannedAcl, names, out offending);
+            if (String.Equals(offending, S3AccessControl.CannedAclHeader, StringComparison.Ordinal)) offending = source;
             switch (verdict)
             {
                 case S3AclVerdictEnum.Accepted:
@@ -220,6 +239,10 @@ namespace PepperX.Server.Api.S3
                     throw NotSupported(offending);
             }
         }
+
+        #endregion
+
+        #region Private-Methods-Ownership
 
         private static void CheckOwnership(S3AclVerdictEnum verdict, string source)
         {

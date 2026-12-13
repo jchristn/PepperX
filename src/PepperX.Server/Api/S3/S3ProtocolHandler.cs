@@ -198,6 +198,9 @@ namespace PepperX.Server.Api.S3
             _ObjectCopy = InstrumentResult("ObjectCopy", ObjectCopyAsync);
             _Server.Object.Copy = _ObjectCopy;
 
+            // S20: browser-based POST uploads (CheckPostForm runs first, from the authenticated request handler).
+            _Server.Object.Post = InstrumentResult("PostObject", PostObjectAsync);
+
             WireVersioning(_Server);
             WireAccessControl();
 
@@ -898,6 +901,7 @@ namespace PepperX.Server.Api.S3
             {
                 S3HeaderCheck.Enforce(ctx, operation, _Settings, _Owner.ID);
                 S3AccessControlHandler.CheckWriteHeaders(ctx, operation);
+                if (ctx.Request.RequestType == S3RequestType.ObjectPost) CheckPostForm(ctx);
                 await VerifyContentMd5Async(ctx, operation).ConfigureAwait(false);
                 if (await HandleBucketConfigurationAsync(ctx, operation).ConfigureAwait(false)) return true;
                 if (await HandleConditionalWriteAsync(ctx).ConfigureAwait(false)) return true;

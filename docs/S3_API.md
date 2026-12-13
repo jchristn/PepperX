@@ -24,6 +24,7 @@ Default port: **8001**. The S3 surface works the same in Durable and Memory mode
 - [Supported operations](#supported-operations)
 - [Structured values](#structured-values)
 - [User metadata and content headers](#user-metadata-and-content-headers)
+- [Browser-based POST uploads](#browser-based-post-uploads)
 - [Object expiry](#object-expiry)
 - [Versioning](#versioning)
 - [ACLs and Object Ownership](#acls-and-object-ownership)
@@ -342,6 +343,7 @@ systems, so `S3.BaseDomains: [ "s3.localhost" ]` and `http://s3.localhost:8001` 
 | `CopyObject` | Server-side copy within or across buckets; see [CopyObject](#copyobject) |
 | `GetObject` | Supports `Range`, `partNumber` ([reading by part](#reading-by-part)), `versionId`, the [conditional headers](#conditional-reads), and the [`response-*` overrides](#response--overrides); returns the [user metadata and content headers](#user-metadata-and-content-headers) and `Last-Modified`. A structured value returns its JSON envelope |
 | `HeadObject` | Metadata without the payload (length, `ETag`, `Last-Modified`, `Content-Type`, the [user metadata and content headers](#user-metadata-and-content-headers), expiry); supports `partNumber` ([reading by part](#reading-by-part)), `versionId`, the [conditional headers](#conditional-reads), and the [`response-*` overrides](#response--overrides) |
+| `PostObject` | A browser form upload (`POST /{bucket}`, `multipart/form-data`) under a signed policy; see [Browser-based POST uploads](#browser-based-post-uploads) |
 | `DeleteObject` | Any type. `204` whether or not the key exists, as in Amazon S3 (see below). In a versioned bucket, adds a delete marker, or with `versionId` removes that version. Supports `If-Match` ([Conditional writes](#conditional-writes)) |
 | `DeleteObjects` | Batch delete, with or without a `VersionId` per entry |
 | `GetObjectTagging` / `PutObjectTagging` / `DeleteObjectTagging` | Object tags; support `versionId` |
@@ -919,6 +921,62 @@ never split a response header.
 
 ---
 
+## Browser-based POST uploads
+
+A web page can upload a file straight to a bucket with an HTML form (`POST /{bucket}`, `multipart/form-data`), under a
+policy a server signed: the "presigned POST" of boto3's `generate_presigned_post`, the AWS SDK for JavaScript's
+`createPresignedPost` (`@aws-sdk/s3-presigned-post`), and the AWS SDK for .NET's `CreatePresignedPostAsync`. The form's
+fields come first and the file last, as Amazon S3 requires; fields after the file are ignored.
+
+```python
+post = s3.generate_presigned_post("photos", "uploads/${filename}",
+                                  Conditions=[["starts-with", "$key", "uploads/"], ["content-length-range", 1, 10485760]],
+                                  ExpiresIn=600)
+# post["url"] and post["fields"] go into the page's <form>, with <input type="file" name="file"> last.
+```
+
+- **The policy** (the base64 `policy` field) is evaluated as Amazon S3 documents it: `expiration`, then every
+  condition, `eq` (an object `{"field": "value"}`, every property of it, or `["eq", "$field", "value"]`),
+  `starts-with` (an empty value matches anything; `Content-Type` is checked for each comma-separated value), and
+  `content-length-range` (the file's size, in bytes, inclusive). Field names match without regard to case; values
+  are compared exactly. `$bucket` is compared with the bucket posted to. Every form field must be covered by a
+  condition, apart from `policy`, `x-amz-signature`, `signature`, `AWSAccessKeyId`, `file`, and `x-ignore-*`
+  (`403 AccessDenied` "Extra input fields: ..."). A failed condition is `403 AccessDenied` naming it ("Invalid
+  according to Policy: Policy Condition failed: ..."), an expired policy `403 AccessDenied` ("Policy expired."), a
+  policy that does not decode `400 InvalidPolicyDocument`, and a file outside `content-length-range`
+  `400 EntityTooLarge` or `400 EntityTooSmall` (checked while the file streams; nothing is stored). The policy is
+  always enforced; a form with no policy on a node with `S3.AllowAnonymous` true has no conditions.
+- **The signature.** With `S3.AllowAnonymous` false the policy's signature is verified: Signature Version 4
+  (`x-amz-algorithm`, `x-amz-credential`, `x-amz-date`, `x-amz-signature`) or Version 2 (`AWSAccessKeyId`,
+  `signature`) with the node's static keys, and an unsigned form is refused (`403 AccessDenied`). With
+  `S3.AllowAnonymous` true the signature is not checked, as for every other request.
+- **`${filename}`** in any field is replaced with the name of the file the browser sent, without its directories
+  (`C:\fakepath\photo.png` gives `photo.png`). Conditions are evaluated against the fields as sent, before the
+  substitution, as Amazon S3 does (a `starts-with` on `$key` sees `uploads/${filename}`).
+- **What is stored.** The file, with the form's `Content-Type` (else `application/octet-stream`), the content
+  headers (`Cache-Control`, `Content-Disposition`, `Content-Encoding`, `Content-Language`, `Expires`), the
+  `x-amz-meta-*` user metadata ([User metadata and content headers](#user-metadata-and-content-headers);
+  `x-amz-meta-pepperx-expiry` and the other [expiry](#object-expiry) fields too), tags from a `tagging` field
+  (the `<Tagging>` XML of `PutObjectTagging`; `400 MalformedXML` otherwise), and a checksum
+  ([Flexible checksums](#flexible-checksums)): a `x-amz-checksum-*` field is verified against the file
+  (`400 BadDigest`), `x-amz-checksum-algorithm` alone computes that algorithm, and with neither the default
+  (`S3.DefaultChecksumAlgorithm`) is computed. `Content-MD5` is verified. An `acl` field and the
+  `x-amz-server-side-encryption`, `x-amz-storage-class`, and other request headers sent as fields follow the same
+  rules as on `PutObject` ([ACLs and Object Ownership](#acls-and-object-ownership),
+  [Headers PepperX refuses](#headers-pepperx-refuses)). In a versioned bucket a new version is added and the answer
+  carries `x-amz-version-id`.
+- **Structured values** cannot be written by a form: the envelope `Content-Type` is `400 InvalidArgument`
+  ([Structured values](#structured-values)).
+- **The answer.** With `success_action_redirect`, `303 See Other` to that URL with `bucket`, `key`, and `etag` added
+  to its query. Otherwise `success_action_status`: `200` or `204` with no body, `201` with a `PostResponse`
+  (`Location`, `Bucket`, `Key`, `ETag`); any other value, or none, is `204`. The `200`, `201`, and `204` answers carry `ETag` and
+  `Location`.
+- **Limits.** The fields before the file may total 20 KB (`400 MaxPostPreDataLengthExceeded`). A form without a
+  file or without `key` is `400 InvalidArgument`; a body that is not a form `400 MalformedPOSTRequest`.
+- **CORS.** A plain HTML form posts by navigating, which needs no CORS. A page that uploads with `fetch` or
+  `XMLHttpRequest` and reads the answer needs CORS, which a node's S3 listener does not answer; post through Warden,
+  which applies its CORS policy ([Through Warden](#through-warden)).
+
 ## Object expiry
 
 S3 has no per-object expiry of its own (lifecycle rules are bucket-wide and run on a daily schedule),
@@ -1191,8 +1249,8 @@ A bucket subresource named on an object URL is the bucket request, as on Amazon 
 is `GetBucketVersioning`, `DELETE /{bucket}/{key}?lifecycle` is `DeleteBucketLifecycle`, and the key is ignored (an
 unsupported one, such as `DELETE /{bucket}/{key}?cors`, is still `501` and changes nothing). The object subresources
 (`acl`, `attributes`, `legal-hold`, `renameObject`, `restore`, `retention`, `select`, `tagging`, `torrent`,
-`uploads`, and `uploadId`) stay object requests. A `POST /{bucket}` without a subresource is a browser form upload,
-which a node does not implement yet: a `multipart/form-data` body gets `501 NotImplemented`, any other body Amazon
+`uploads`, and `uploadId`) stay object requests. A `POST /{bucket}` without a subresource is a browser form upload
+([Browser-based POST uploads](#browser-based-post-uploads)); a body that is not `multipart/form-data` gets Amazon
 S3's `412 PreconditionFailed`.
 
 **`versionId`.** `GetObject`, `HeadObject`, `DeleteObject`, the object tagging operations, `GetObjectAcl`, and
@@ -1384,6 +1442,19 @@ listeners can also terminate TLS ([`WARDEN.md`](WARDEN.md#listener-tls)), which 
   a body, so Warden checks the signature of a body-less request that arrived with neither `Content-Length` nor
   `Transfer-Encoding` as if it carried `Content-Length: 0`. The value is what the request carries, so no trusted
   proxy is needed.
+- **Browser-based POST uploads** ([Browser-based POST uploads](#browser-based-post-uploads)) are signed in the
+  form, not in a header: Warden reads the form (up to `DataPlane.S3Protocol.DeleteObjectsBodyLimitBytes`, 4 MiB by
+  default and at most 64 MiB; a larger form gets `400 EntityTooLarge`), verifies the policy's Signature Version 4
+  with the secret of the credential `x-amz-credential` names (its scope's region, service `s3`, and date, which must
+  match `x-amz-date`; `400 InvalidArgument` otherwise), resolves the bucket in that credential's tenant, authorizes
+  `Object:Update` on it, and evaluates the policy against the bucket name the page used. An unsigned form, a wrong
+  signature, or a form without a policy gets `403 AccessDenied`, a Signature Version 2 form `400 InvalidRequest`.
+  Warden then forwards the form with `x-pepperx-post-policy-verified: true`, which tells the node not to evaluate
+  the policy again (it would compare `$bucket` with the backend name). The node honors that header only from an
+  address in its `S3.TrustedProxies`, so **the node's `S3.TrustedProxies` must list Warden** for POST uploads
+  through Warden; Warden removes the header from a client's request. Answers carry the frontend bucket name
+  (`PostResponse`, `Location`, and a `success_action_redirect` URL's `bucket`) and Warden's origin. The audit
+  operation is `PostObject`.
 - **Failures do not say why.** A wrong secret, an unknown access key, and a disabled credential, owner, or
   tenant all get `403 AccessDenied` with the message "Authentication failed." Repeated failures from one
   address or access key get `503 SlowDown` with `Retry-After`.
@@ -1407,7 +1478,7 @@ Warden can therefore be written back with `PutBucketAcl` or `PutObjectAcl`; the 
 
 Each operation is authorized against the caller's roles: object reads (`GetObject`, `HeadObject`,
 `ListObjects`, `ListObjectsV2`, `GetObjectTagging`, `ListParts`, `ListMultipartUploads`) need `Object:Read` on
-the bucket; object writes (`PutObject`, `CopyObject`, `PutObjectTagging`, `DeleteObjectTagging`, and the
+the bucket; object writes (`PutObject`, `PostObject`, `CopyObject`, `PutObjectTagging`, `DeleteObjectTagging`, and the
 multipart writes) need `Object:Update`; `DeleteObject` and `DeleteObjects` need `Object:Delete`; `HeadBucket`,
 `GetBucketLocation`, `GetBucketTagging`, `GetBucketAcl`, and `GetBucketOwnershipControls` need `Container:Read`;
 `PutBucketTagging`, `DeleteBucketTagging`, `PutBucketAcl`, and `PutBucketOwnershipControls` need

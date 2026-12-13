@@ -22,7 +22,7 @@ namespace PepperX.Warden.Core.S3
         private static readonly HashSet<string> _BodyRewrites = new HashSet<string>(StringComparer.Ordinal)
         {
             "ListObjects", "ListObjectsV2", "ListObjectVersions", "ListMultipartUploads", "CreateMultipartUpload", "CompleteMultipartUpload", "ListParts",
-            "GetBucketAcl", "GetObjectAcl"
+            "GetBucketAcl", "GetObjectAcl", "PostObject"
         };
 
         /// <summary>

@@ -21,6 +21,12 @@ namespace PepperX.Core.S3
         /// <summary>409: the tenant already has a bucket with that name.</summary>
         public const string BucketAlreadyOwnedByYou = "BucketAlreadyOwnedByYou";
 
+        /// <summary>400: a POST upload's file is larger than its policy's <c>content-length-range</c> allows (S20).</summary>
+        public const string EntityTooLarge = "EntityTooLarge";
+
+        /// <summary>400: a POST upload's file is smaller than its policy's <c>content-length-range</c> allows (S20).</summary>
+        public const string EntityTooSmall = "EntityTooSmall";
+
         /// <summary>500: the server failed.</summary>
         public const string InternalError = "InternalError";
 
@@ -37,14 +43,27 @@ namespace PepperX.Core.S3
         /// <summary>400: <c>x-amz-storage-class</c> names a class other than <c>STANDARD</c> (S15).</summary>
         public const string InvalidStorageClass = "InvalidStorageClass";
 
+        /// <summary>400: a POST upload's policy cannot be decoded (S20).</summary>
+        public const string InvalidPolicyDocument = "InvalidPolicyDocument";
+
         /// <summary>400: an <c>AccessControlPolicy</c> body does not parse or does not follow the schema.</summary>
         public const string MalformedACLError = "MalformedACLError";
+
+        /// <summary>400: a POST upload's body is not well-formed <c>multipart/form-data</c> (S20).</summary>
+        public const string MalformedPOSTRequest = "MalformedPOSTRequest";
+
+        /// <summary>400: a POST upload's form fields before the file are larger than allowed (S20).</summary>
+        public const string MaxPostPreDataLengthExceeded = "MaxPostPreDataLengthExceeded";
 
         /// <summary>404: the bucket does not exist in the caller's tenant.</summary>
         public const string NoSuchBucket = "NoSuchBucket";
 
         /// <summary>409: a conflicting operation on the bucket is in progress.</summary>
         public const string OperationAborted = "OperationAborted";
+
+        /// <summary>412: a precondition does not hold; also Amazon S3's answer to a <c>POST</c> to a bucket whose body is not a
+        /// form (S20).</summary>
+        public const string PreconditionFailed = "PreconditionFailed";
 
         /// <summary>403: the signing time is too far from the server's clock.</summary>
         public const string RequestTimeTooSkewed = "RequestTimeTooSkewed";
