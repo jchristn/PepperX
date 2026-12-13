@@ -112,7 +112,7 @@ it. An item that does not touch a surface says so in its Log ("Dashboard: no cha
 | S21 | Warden data plane parity | each S item it covers | Done (`VerifyChunkSignatures` stays with S19.3) |
 | S22 | Warden dashboard and management API | S21 | Done (the chunk-signature switch is shown as not yet available until S19.3) |
 | S23 | Node dashboard | S07, S08, S10, S14, S17 | Done |
-| S24 | SDKs | S07, S13, S22 | Not started |
+| S24 | SDKs | S07, S13, S22 | Done |
 | S25 | Analytics, telemetry, and Grafana | S12, S13, S10, S16 | Done |
 | S26 | Client conformance suite and CI | S01, all behavior items | Not started |
 | S27 | Benchmarks | S02, S10, S13 | Not started |
@@ -3003,26 +3003,100 @@ Log:
 
 ### S24. SDKs
 
-Status: Not started · Depends on: S07, S13, S22
+Status: Done · Depends on: S07, S13, S22
 
 The PepperX SDKs do not wrap S3; consumers use the AWS SDKs (`sdk/README.md`, "S3, Redis, and MCP"). They change where
 the shared object model and REST change, and their documentation carries the S3 guidance.
 
-- [ ] S24.1 C#, JS, Python object models: `UserMetadata`, content headers, `Checksum`, `PartCount`.
-- [ ] S24.2 Write options: user metadata, content headers, `IfMatch`, `IfNoneMatch`; read options: `IfNoneMatch`,
-      `IfModifiedSince` with a typed "not modified" result; typed errors for `412` and `409`.
-- [ ] S24.3 WebSocket and MCP clients: the same fields.
-- [ ] S24.4 Warden management clients: the new data-plane settings and tenant base domain fields.
-- [ ] S24.5 `sdk/fixtures` updated (analytics catalog with the new operation names, models).
-- [ ] S24.6 `sdk/README.md` and each SDK README: an "Using S3" section with tested configurations for AWSSDK.S3, boto3,
+- [x] S24.1 C#, JS, Python object models: `UserMetadata`, content headers, `Checksum`, `PartCount`. (Claude, 2026-12-12)
+- [x] S24.2 Write options: user metadata, content headers, `IfMatch`, `IfNoneMatch`; read options: `IfNoneMatch`,
+      `IfModifiedSince` with a typed "not modified" result; typed errors for `412` and `409`. (Claude, 2026-12-12)
+- [x] S24.3 WebSocket and MCP clients: the same fields. (Claude, 2026-12-12; the SDKs have no MCP client, see the Log)
+- [x] S24.4 Warden management clients: the new data-plane settings and tenant base domain fields. (Claude, 2026-12-12;
+      the tenant fields were already there; the S22 audit filters added)
+- [x] S24.5 `sdk/fixtures` updated (analytics catalog with the new operation names, models). (Claude, 2026-12-12)
+- [x] S24.6 `sdk/README.md` and each SDK README: an "Using S3" section with tested configurations for AWSSDK.S3, boto3,
       and `@aws-sdk/client-s3` against a node and through Warden (path-style or virtual-hosted, region, checksum
-      defaults, presigned URLs, conditional writes as a lock).
-- [ ] S24.7 `examples/` in each SDK: one S3 example using the AWS SDK of that language, run by the SDK's test harness.
-- [ ] S24.8 Each SDK's tests cover the new fields and conditional writes against a live server.
+      defaults, presigned URLs, conditional writes as a lock). (Claude, 2026-12-12)
+- [x] S24.7 `examples/` in each SDK: one S3 example using the AWS SDK of that language, run by the SDK's test harness. (Claude, 2026-12-12)
+- [x] S24.8 Each SDK's tests cover the new fields and conditional writes against a live server. (Claude, 2026-12-12)
 
 Acceptance criteria: each SDK round-trips the new fields over REST, and each SDK's S3 example runs green in its harness.
 
 Log:
+
+- 2026-12-12 (Claude): Done on `feature/s3` (worktree branch from `c1c58027`), in five commits: fixtures
+  (`05cc2c6a`), JavaScript (`685c8107`), Python (`48402209`), C# (`749c9c0c`), and `sdk/README.md` with the
+  CHANGELOG (`688dc20d`). No package version changed (0.3.0; S30).
+  - **Fixtures (S24.5).** Captured from a live Memory node and Warden built from this branch: `fixtures/objects/`
+    (metadata with every new field, a multipart object with `PartCount` and a composite checksum, a non-ASCII value
+    written through the JSON form, a REST read with the attribute headers, `304` and `412` reads, `412`, `404`, and
+    `501` writes, a `409` conflict body, a WebSocket read), `fixtures/warden/` (settings with `dataPlane.s3Protocol`,
+    the invalid base domain error, an audit page filtered by `protocol`, `requestType`, and `statusCode`), and in
+    `fixtures/analytics/` the S25 names (`ObjectReadPart`, `ObjectExistsPart`, `PostObject`, the ACL and ownership
+    operations, and `CreateMultipartUpload` and `UploadPart` as recorded for refused requests), `304` and `412`
+    status rows, and a real error-kind breakdown (`PreconditionFailed`, `AccessControlListNotSupported`,
+    `InvalidPartNumber`). Each SDK's offline tests parse them.
+  - **Models and options (S24.1, S24.2).** Object metadata gains `UserMetadata`, the five content headers
+    (`ExpiresHeader` for `Expires`), `ChecksumAlgorithm`, `ChecksumValue`, `ChecksumType` (lenient: unknown values
+    kept), and `PartCount`; REST and WebSocket read results gain the user metadata and content headers. Writes take
+    them: REST as headers on the streaming `PUT` (`x-pepperx-user-<name>`), switching that write to the JSON `POST`
+    when a value is not printable US-ASCII (a stream is then buffered). REST writes take `IfMatch` and `IfNoneMatch`;
+    `IfNoneMatch` other than `*` and a condition with `NoOverwrite` are refused locally (the server can never accept
+    the first and ignores the headers with the second). REST reads take `IfNoneMatch`, `IfModifiedSince`, `IfMatch`,
+    and `IfUnmodifiedSince` (C# `ObjectReadOptions` overloads, JavaScript read options, Python keyword arguments); a
+    `304` is a normal result with a not-modified flag, empty data, and the ETag, `Last-Modified`, and version ID; a
+    missing key is still null. Typed errors: `PreconditionFailed` (412, from the code or the status) and a
+    conditional conflict (409 only on a write that carried a condition; 409 elsewhere stays `Conflict`). Exists,
+    metadata, and open-stream calls take no conditions (a boolean cannot carry a `304`). C#: a bare `null` third
+    argument to `ReadObjectAsync` is now ambiguous between the version ID and the options overloads (README notes
+    it).
+  - **WebSockets and MCP (S24.3).** The WebSocket writes and reads carry the fields; a condition on a WebSocket
+    write is refused before sending (the server takes none, S13). No SDK has an MCP client (as in V16.2), so nothing
+    was added there.
+  - **Warden (S24.4).** Typed `dataPlane.s3Protocol` read and partial update (C# `GetS3ProtocolSettingsAsync` and
+    `UpdateS3ProtocolSettingsAsync`, JavaScript `getS3ProtocolSettings` and `updateS3ProtocolSettings`, Python
+    `get_s3_settings` and `update_s3_settings`), the overridden fields, a refused field's name from
+    `details[].field`, and the S22 audit filters (`requestType`, `statusCode`; `protocol` and `sessionId` on the GET
+    list, which C# used to refuse). The tenant `s3BaseDomain` and `restBaseDomain` were already modelled. No
+    chunk-signature setting (S19.3).
+  - **README and examples (S24.6, S24.7).** `sdk/README.md` gains "Object attributes and conditional requests" and
+    "Using S3" (the tested configuration table); each SDK README documents its API and has a "Using S3" section.
+    Examples: `Sdk.ConsoleApp/S3Example.cs` (`-- s3`; AWSSDK.S3 4.1.4 in the console app and `Test.Automated`
+    only), `examples/s3.mjs` (`@aws-sdk/client-s3` and `@aws-sdk/s3-request-presigner` 3.1189.0 as dev
+    dependencies), and `examples/s3.py` (boto3 >=1.36 in the `dev` extra). Each creates a bucket, writes with user
+    metadata, content headers, and a SHA256 checksum, reads them back with checksum validation, takes a lock with
+    `IfNoneMatch: *` (the second writer gets `412`), does a compare and swap with `IfMatch`, answers a `304`, fetches
+    a SigV4 presigned URL, reads the object through the PepperX REST client when configured, and cleans up. Each
+    SDK's harness runs it against a node and, with its Warden harness (now with S3 enabled on the node and Warden,
+    base domain `s3.localhost`, and a tenant user and `Hybrid` credential each with a `TenantAdmin` grant), through
+    Warden path-style and virtual-hosted.
+  - **Findings.** (1) boto3's default presigned URL is SigV2, which Warden refuses (`403`);
+    `signature_version="s3v4"` is required and documented. (2) JavaScript `fetch` (Node and browsers) always decodes
+    `gzip`, `deflate`, and `br` and cannot be told not to, so the JavaScript REST client returns such a body decoded
+    (a mislabelled body fails); its WebSocket client returns the stored bytes; documented. Python now reads object
+    bodies raw (httpx decoded them before, and failed on a mislabelled body); C# `HttpClient` never decoded. (3) A
+    REST `GET` sends a non-ASCII user metadata value as `?` (lossy); the metadata route and WebSockets are exact. A
+    server-side encoding (RFC 2047, as S3 does) would fix it; not SDK scope, left for S28 or a follow-up. (4) Warden
+    audits a denied S3 `PutObject` (`ObjectWrite`) but not a successful one (only `credentialUsed` and container
+    lifecycle events), so the SDK tests check the `requestType` filter with `ContainerCreate` and a denied write;
+    maintainer to confirm this is intended. (5) S3 `HeadObject` metadata includes PepperX's own `pepperx-value-type`
+    entry; documented in `sdk/README.md`.
+  - **Results.** C# (`sdk/csharp/src`): build 0 warnings; offline 152 cases, 68 passed, 84 skipped, 0 failed; live
+    against a Memory node (REST, WebSockets, S3; `PEPPERX_VERSIONING=1`, `PEPPERX_M24=1`) 135 passed, 17 skipped
+    (the Warden suite, off), 0 failed, and the same with the S3 suite virtual-hosted; `SdkWarden` 17 of 17;
+    `Sdk.ConsoleApp -- s3` path-style and virtual-hosted complete. JavaScript (`sdk/js`): lint, typecheck, and build
+    clean; offline 151 passed, 97 skipped, 0 failed; live 221 passed, 27 skipped (the Warden files, off), 0 failed;
+    the Warden live files 27 of 27 (the S3 file 4 of 4); `npm run example:s3` exit 0. Python (`sdk/python`):
+    `ruff check` and `mypy pepperx` clean; offline 210 passed, 95 skipped, 0 failed; live 279 passed, 26 skipped
+    (the Warden tests, off), 0 failed; `tests/test_warden_live.py` 26 of 26; `python examples/s3.py` exit 0. The
+    offline suites were rerun on the committed tree with the same counts. The Warden runs used
+    `PEPPERX_WARDEN_SKIP_BUILD=1` with this branch's Debug builds and SQLite. Not run: the SDK suites against a
+    Durable node (the attribute and condition behavior is shared server code, covered by `ObjectAttributesProtocol`
+    and `S3Protocol` in both modes), and S3 virtual-hosted against a bare node in JavaScript and Python (covered
+    through Warden, and against a node in C#).
+  - Surfaces: SDKs, `sdk/README.md`, CHANGELOG (`Added`). Node, Warden, REST, WebSockets, MCP, storage, dashboards,
+    analytics, Postman, `docs/`: no change. No S3 behavior changed, so nothing to confirm under S01.4.
 
 ### S25. Analytics, telemetry, and Grafana
 
