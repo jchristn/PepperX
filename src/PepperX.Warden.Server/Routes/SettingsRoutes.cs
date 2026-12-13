@@ -171,6 +171,10 @@ namespace PepperX.Warden.Server.Routes
                 current.Audit.RetentionDays = next.Audit.RetentionDays;
                 current.Shutdown = next.Shutdown;
 
+                // S21.4: DataPlane.S3Protocol is read by the S3 decision handler on every request, so once the data plane
+                // took the change (dataPlaneLive) the running settings get it too; it is not a listener setting.
+                if (dataPlaneLive.Exists(f => f.StartsWith("DataPlane.S3Protocol.", StringComparison.Ordinal))) current.DataPlane.S3Protocol = next.DataPlane.S3Protocol;
+
                 string? path = _Api.SettingsFilePath;
                 if (!String.IsNullOrEmpty(path))
                 {

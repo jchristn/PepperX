@@ -170,9 +170,24 @@ All notable changes to PepperX are documented here. The format follows
   `x-amz-expected-bucket-owner`, `x-amz-tagging`, `x-amz-acl`, and the JavaScript SDK's `amz-sdk-*` headers when it
   names none, and exposes `Last-Modified`, `x-amz-id-2`, `Accept-Ranges`, `x-amz-expiration`,
   `x-amz-bucket-region`, `x-amz-server-side-encryption`, and `Location`. See `docs/S3_API.md`, Browser access (CORS).
+- Warden: `dataPlane.s3Protocol.postObjectEnabled` (default `true`; `PEPPERX_WARDEN_S3_POST_OBJECT_ENABLED`). Set to
+  `false`, Warden refuses browser form uploads with `403 AccessDenied` and an audit record, before anything is
+  forwarded. See `docs/WARDEN.md`.
 
 ### Changed
 
+- Warden: an S3 CORS preflight is now decided by the same rules as a node's `S3.CorsOrigins`. An allowed preflight is
+  answered `200`, as Amazon S3 answers, instead of `204`. A preflight that names a header S3 does not take (anything
+  other than `Authorization`, `Range`, `Cache-Control`, `Expires`, `Accept`, `Accept-Language`, `X-Requested-With`,
+  and `Content-*`, `x-amz-*`, `If-*`, or `amz-sdk-*` names), a header name that is not an HTTP token, or a method
+  other than `GET`, `PUT`, `POST`, `DELETE`, or `HEAD` is now `403 AccessForbidden` with Amazon S3's message.
+  Before, Warden echoed any requested headers and allowed `OPTIONS`. The REST, MCP, and management preflights are
+  unchanged (`204`).
+- Warden: changes to `dataPlane.s3Protocol` made through `PUT /v1.0/settings` (base domains, regions, buffer limits,
+  POST uploads) now take effect at once. Before, the answer listed them in `appliedLive` but the S3 data plane kept
+  the old values until a restart.
+- Warden: a `ListBuckets` continuation token that Warden did not issue to the caller's tenant is now audited as a
+  refused request, as other cross-tenant attempts are. The answer is unchanged (`400 InvalidArgument`).
 - S3: three answers now match what real Amazon S3 returned to the same requests (S01.4, checked against a real bucket;
   `tests/s3-reference/` repeats the check on demand). `DeleteObject` with a well-formed `versionId` the key does not
   have (another key's version, a missing key, or `null` when nothing is stored as `null`) answers `204` with the

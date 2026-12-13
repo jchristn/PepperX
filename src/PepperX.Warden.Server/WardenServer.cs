@@ -378,7 +378,7 @@ namespace PepperX.Warden.Server
                 host.TcpSessionCompleted = summary => RequestHistory?.RecordTcpSessionCompleted(summary, DataPlaneIds.ProtocolOf(summary.ListenerId));
                 if (S3Containers != null && Authorization != null && _Settings.DataPlane.S3.Enabled)
                 {
-                    S3 = new S3DecisionHandler(Authentication, Authorization, S3Containers, _Settings.DataPlane.S3Protocol, _Logging);
+                    S3 = new S3DecisionHandler(Authentication, Authorization, S3Containers, () => _Settings.DataPlane.S3Protocol, _Logging);
                     S3.Audit = Audit;
                     S3.CorsOrigins = () => _Settings.Management.CorsOrigins;
                     S3.Register(host.Gate);

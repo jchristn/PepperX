@@ -37,15 +37,13 @@ namespace PepperX.Warden.Server.DataPlane.S3
     public sealed class S3DecisionHandler
     {
         private const string _Header = "[S3DecisionHandler] ";
-        private const string _PreflightMethods = "GET, HEAD, PUT, POST, DELETE, OPTIONS";
-        // The S3 request and response header lists are PepperX.Core.S3.S3Cors's, shared with a node's S3.CorsOrigins (S20.3).
-        private const string _PreflightHeaders = S3Cors.DefaultAllowedHeaders;
+        // The S3 preflight rules and header lists are PepperX.Core.S3.S3Cors's, shared with a node's S3.CorsOrigins (S20.3, S21.1).
         private static readonly string _ExposedHeaders = S3Cors.MergeTokens(CorsPolicy.ExposedHeaders, S3Cors.ExposedHeaders);
         private static readonly IReadOnlyCollection<string> _AnyOrigin = new List<string> { "*" };
         private readonly AuthenticationService _Authentication;
         private readonly AuthorizationEvaluator _Authorization;
         private readonly IS3ContainerResolver _Containers;
-        private readonly S3Options _Options;
+        private readonly Func<S3Options> _OptionsSource;
         private readonly LoggingModule? _Logging;
         private Func<IReadOnlyCollection<string>?> _CorsOrigins = () => _AnyOrigin;
 
@@ -59,12 +57,35 @@ namespace PepperX.Warden.Server.DataPlane.S3
         /// <param name="logging">Logging, or null.</param>
         /// <exception cref="ArgumentNullException">A required argument is null.</exception>
         public S3DecisionHandler(AuthenticationService authentication, AuthorizationEvaluator authorization, IS3ContainerResolver containers, S3Options options, LoggingModule? logging = null)
+            : this(authentication, authorization, containers, Fixed(options ?? throw new ArgumentNullException(nameof(options))), logging)
+        {
+        }
+
+        /// <summary>
+        /// Instantiate with options read on every request (S21.4: <c>DataPlane.S3Protocol</c> changed through the settings
+        /// routes applies at once).
+        /// </summary>
+        /// <param name="authentication">Authentication service.</param>
+        /// <param name="authorization">Authorization evaluator.</param>
+        /// <param name="containers">The container namespace as the S3 surface sees it.</param>
+        /// <param name="options">Returns the current S3 options; never returns null.</param>
+        /// <param name="logging">Logging, or null.</param>
+        /// <exception cref="ArgumentNullException">A required argument is null.</exception>
+        public S3DecisionHandler(AuthenticationService authentication, AuthorizationEvaluator authorization, IS3ContainerResolver containers, Func<S3Options> options, LoggingModule? logging = null)
         {
             _Authentication = authentication ?? throw new ArgumentNullException(nameof(authentication));
             _Authorization = authorization ?? throw new ArgumentNullException(nameof(authorization));
             _Containers = containers ?? throw new ArgumentNullException(nameof(containers));
-            _Options = options ?? throw new ArgumentNullException(nameof(options));
+            _OptionsSource = options ?? throw new ArgumentNullException(nameof(options));
             _Logging = logging;
+        }
+
+        private S3Options _Options
+        {
+            get
+            {
+                return _OptionsSource() ?? throw new InvalidOperationException("The S3 options source returned null.");
+            }
         }
 
         /// <summary>
@@ -306,6 +327,13 @@ namespace PepperX.Warden.Server.DataPlane.S3
             {
                 await _Authorization.AuthorizeAsync(context, classified.Scope, null, token).ConfigureAwait(false);
                 return Error(403, S3ErrorCodes.AccessDenied, "This operation is not available through Warden.", resource, context, state, head, null);
+            }
+
+            if (classified.Operation == "PostObject" && !_Options.PostObjectEnabled)
+            {
+                // S21.4: browser form uploads are turned off on this endpoint; refused and audited, never forwarded.
+                AuditRefusal(context, classified, "Refused S3 POST upload: DataPlane.S3Protocol.PostObjectEnabled is false", 403);
+                return Error(403, S3ErrorCodes.AccessDenied, "Browser-based POST uploads are turned off on this endpoint.", resource, context, state, head, null);
             }
 
             string tenantId = context.TenantId ?? String.Empty;
@@ -593,6 +621,9 @@ namespace PepperX.Warden.Server.DataPlane.S3
             {
                 if (!S3BucketListing.TryDecodeToken(sentToken, tenantId, out string resume))
                 {
+                    // S21.5: a token Warden did not issue to this tenant (another tenant's, or forged) is audited like
+                    // any other cross-tenant attempt.
+                    AuditRefusal(context, classified, "Refused S3 ListBuckets continuation token: not issued to the caller's tenant", 400);
                     return InvalidArgument(S3BucketListing.InvalidTokenMessage, S3BucketListing.ContinuationTokenArgument, sentToken, context, state);
                 }
 
@@ -828,14 +859,25 @@ namespace PepperX.Warden.Server.DataPlane.S3
         {
             Fill(state, context);
             state.Operation = "Preflight";
-            NameValueCollection? headers = CorsPolicy.PreflightHeaders(_CorsOrigins(), state.Origin, gateway.Headers.Get("Access-Control-Request-Headers"), _PreflightMethods, _PreflightHeaders, _ExposedHeaders);
-            int status = headers == null ? 403 : 204;
+
+            // S21.1: the same rules as a node's S3.CorsOrigins (S3Cors.EvaluatePreflight): the origin listed, the method
+            // one S3 takes, and every requested header an HTTP token S3 accepts (Content-*, x-amz-*, If-*, ...), echoed
+            // back. Allowed: 200, as Amazon S3 answers. Refused: 403 AccessForbidden with no CORS headers.
+            string? requestMethod = gateway.Headers.Get("Access-Control-Request-Method");
+            NameValueCollection? headers = S3Cors.EvaluatePreflight(_CorsOrigins(), state.Origin, requestMethod, gateway.Headers.Get("Access-Control-Request-Headers"), _ExposedHeaders);
+            int status = headers == null ? 403 : 200;
             WardenTelemetry.RecordRequest(ProtocolEnum.S3, WardenTelemetry.OutcomeOf(status));
             NameValueCollection all = RequestIdHeaders(context, null);
             if (headers != null) all.Add(headers);
-            GatewayDecision decision = GatewayDecision.Respond(status, S3Xml.ContentType, Array.Empty<byte>(), all);
+            byte[] body = headers == null ? Encoding.UTF8.GetBytes(S3Cors.ForbiddenXml(requestMethod, context.RequestId)) : Array.Empty<byte>();
+            GatewayDecision decision = GatewayDecision.Respond(status, S3Xml.ContentType, body, all);
             decision.State = state;
             return decision;
+        }
+
+        private static Func<S3Options> Fixed(S3Options options)
+        {
+            return () => options;
         }
 
         private static GatewayDecision Denied(string resource, RequestContext context, S3RequestState state, bool head)
