@@ -527,6 +527,15 @@ Log:
   headers and the trailer from a 512-byte read-ahead buffer. The item 5 bare-LF leniency was re-applied to the new
   decoder (`ReadLineOrEndAsync`, `ReadLineAsync(..., allowBareLf)`; `BufferedLineAvailable` already splits on LF).
   S3Core 35 of 35, including `ChunkedTrailerBareLf` and `ChunkedTrailer`.
+- 2026-12-12 (loose ends after 8.3.3, results on feature/s3 at 23ceb216 merged): PostgreSQL in a private container,
+  `--provider postgresql`. S3Core, S3Protocol, S3ProtocolMemory, S3Multipart(+Memory), S3Versioning(+Memory): 381
+  cases, 378 passed, 3 skipped (Memory: `S02GetObject6GiB`, `S02LegacyObjectEtag`, `ConditionalWriteCluster`), 0
+  failed. ExternalClient S3 cases 50 of 50 (T-EXT-118 included). WardenS3EndToEnd 27 of 27. `PostObjectPolicy`
+  (Durable and Memory) 30 more runs on the merged code, 60 of 60. Against a Memory node (127.0.0.1, `AllowAnonymous`
+  false, `BaseDomains` `s3.localhost`): `tests/AwsCliTest.sh --strict` 178 passed, 0 failed; offline probe check 96
+  probes, 0 failing, 4 accepted (LC-2, LC-3, POST-6, POST-9). Matrix `--clients mc`: Memory 56 of 56, Warden 59 of 59.
+  Amazon S3: no `pepperx-s01-*` bucket left, both probe prefixes in the reference bucket empty. Build: 0 warnings
+  apart from NU1903.
 
 ### S00. Shared S3 core in PepperX.Core
 
