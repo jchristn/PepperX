@@ -111,7 +111,7 @@ it. An item that does not touch a surface says so in its Log ("Dashboard: no cha
 | S20 | Browser-based POST uploads (presigned POST) | L3, S08, S18 | Done |
 | S21 | Warden data plane parity | each S item it covers | Not started |
 | S22 | Warden dashboard and management API | S21 | Not started |
-| S23 | Node dashboard | S07, S08, S10, S14, S17 | Not started |
+| S23 | Node dashboard | S07, S08, S10, S14, S17 | Done |
 | S24 | SDKs | S07, S13, S22 | Not started |
 | S25 | Analytics, telemetry, and Grafana | S12, S13, S10, S16 | Not started |
 | S26 | Client conformance suite and CI | S01, all behavior items | Not started |
@@ -2300,7 +2300,8 @@ Status: Done (S17.6 moves to S22 and S23) · Depends on: S00, L4
 - [x] S17.4 Docker: document the DNS (`*.s3.example.com`) and TLS (wildcard certificate) requirements; the compose
       stacks stay path-style by default.
 - [x] S17.5 Tests: AWSSDK.S3, boto3, JS v3 with path-style off, against a node and Warden, using a test resolver.
-- [ ] S17.6 Dashboards' Connect views show the virtual-hosted configuration when base domains are set (S22, S23).
+- [x] S17.6 Dashboards' Connect views show the virtual-hosted configuration when base domains are set (S22, S23).
+      Node half done by S23 (claude, 2026-12-12); the Warden half is S22.
       Deferred to S22 and S23, which build the Connect views; the settings they read (`S3.BaseDomains`,
       `DataPlane.S3Protocol.BaseDomains`, a tenant's `s3BaseDomain`) exist.
 
@@ -2721,27 +2722,45 @@ Log:
 
 ### S23. Node dashboard
 
-Status: Not started · Depends on: S07, S08, S10, S14, S17
+Status: Done · Depends on: S07, S08, S10, S14, S17
 
-- [ ] S23.1 Objects view detail: user metadata, content headers, checksum (algorithm, value, type), part count, with
+- [x] S23.1 Objects view detail: user metadata, content headers, checksum (algorithm, value, type), part count, with
       `x-amz-meta-` names shown as S3 clients see them.
-- [ ] S23.2 Upload dialog: optional `Content-Disposition`, `Cache-Control`, `Content-Encoding`, user metadata rows,
+- [x] S23.2 Upload dialog: optional `Content-Disposition`, `Cache-Control`, `Content-Encoding`, user metadata rows,
       sent through the REST fields from S07.
-- [ ] S23.3 Uploads view (in-progress multipart): checksum algorithm and type per upload, per-part checksums in the
+- [x] S23.3 Uploads view (in-progress multipart): checksum algorithm and type per upload, per-part checksums in the
       part list.
-- [ ] S23.4 Settings view: the new `S3` and `Storage` settings (`BaseDomains`, `DefaultChecksumAlgorithm`,
+- [x] S23.4 Settings view: the new `S3` and `Storage` settings (`BaseDomains`, `DefaultChecksumAlgorithm`,
       `VerifyChunkSignatures`, `AttestEncryptionAtRest` if Q3 keeps it, `MaxUserMetadataBytes`) with validation
       matching the server.
-- [ ] S23.5 Connect view: S3 snippets updated (virtual-hosted when configured, checksum defaults, presign).
-- [ ] S23.6 Analytics: new operation names in filters and in the Errors panel (`PreconditionFailed`, `BadDigest`,
+- [x] S23.5 Connect view: S3 snippets updated (virtual-hosted when configured, checksum defaults, presign).
+- [x] S23.6 Analytics: new operation names in filters and in the Errors panel (`PreconditionFailed`, `BadDigest`,
       `InvalidDigest`, `MetadataTooLarge`, `AccessControlListNotSupported`, `InvalidStorageClass`,
       `ConditionalRequestConflict`, `SignatureDoesNotMatch`); `304` shown as a success.
-- [ ] S23.7 Mock data (`dashboard/src/utils/analyticsMock.js`), tests, i18n in six languages, `dashboard/qa`.
+- [x] S23.7 Mock data (`dashboard/src/utils/analyticsMock.js`), tests, i18n in six languages, `dashboard/qa`.
 
 Acceptance criteria: everything an S3 client can now set on an object is visible in the dashboard, and settable from
 the upload dialog.
 
 Log:
+
+- 2026-12-12 (claude): done in two commits. Server (bf2f90c2): `GET /v1.0/settings` gains an `S3` block
+  (`S3SettingsView`), `PUT /v1.0/settings` takes `S3BaseDomains` (validated by `S3VirtualHost.Validate`, restart:
+  the S3 handler reads base domains once), `S3DefaultChecksumAlgorithm` (`Crc64Nvme` or `None`),
+  `S3VerifyChunkSignatures`, `S3AttestEncryptionAtRest`, and `MaxUserMetadataBytes` (0 to 8192), all live; the REST
+  multipart listings return `ChecksumAlgorithm`, `ChecksumType`, and per-part `Checksum`; docs/REST_API.md updated.
+  Dashboard (863ad15d): S23.1 to S23.7 as listed, new `utils/objectAttributes.js`, `utils/s3Settings.js`,
+  `utils/s3Snippets.js`, `components/ObjectAttributes.jsx`, `components/S3Settings.jsx`, an S3 card on the Connect
+  (Clients) page; all strings in the six catalogs; `dashboard/qa/modals.mjs` opens the upload dialog's S3 section and
+  checks an object's S3 details, `locales.mjs` covers the Uploads and Clients pages. Tests: RestApi 25/25 (new
+  `SettingsS3`, `MultipartChecksumFields`) on PostgreSQL; dashboard lint clean, vitest 328/328 (21 new in
+  `s3Surfaces.test.jsx`), build clean. Decisions: non-ASCII user metadata values are sent RFC 2047 encoded, as the
+  AWS SDKs do, and shown decoded; content headers must be US-ASCII in the dialog; the S3 fields are set at upload only
+  (the REST metadata update keeps them, as S3 does), and the edit dialog says so; the part layout is shown as a part
+  count, since `PartSizes` is not in the REST JSON. S23.6 needed no filter change: the operation and error filters
+  come from the node's analytics catalog, so the mock, the `304` tone, and a help line on the status-code chart
+  cover it. Open: the Playwright qa sweep was not run against a live node in this session (scripts syntax-checked
+  only); if S25 adds a status class for `304` it needs an `analytics.statusClass.*` label.
 
 ### S24. SDKs
 
