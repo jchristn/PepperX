@@ -3146,6 +3146,12 @@ the upload dialog.
 
 Log:
 
+- 2026-12-12 (Claude): Follow-up for S25.1: the development analytics mock (`dashboard/src/utils/analyticsMock.js`)
+  now carries the S3 operations S25 split out, `ObjectReadPart` and `ObjectExistsPart`, and the names a request
+  refused before its operation runs is recorded under (`CreateMultipartUpload`, `ObjectWriteTagging`, with
+  `UploadPart` and `PostObject` already there); `s3Surfaces.test.jsx` checks them and that S3Server's old names
+  (`ObjectCreateMultipartUpload`, `ObjectWriteTags`, `ObjectUploadPart`) are absent. Dashboard lint clean, tests 13
+  files, 328 passed, build clean. CHANGELOG (`Changed`).
 - 2026-12-12 (claude): done in two commits. Server (bf2f90c2): `GET /v1.0/settings` gains an `S3` block
   (`S3SettingsView`), `PUT /v1.0/settings` takes `S3BaseDomains` (validated by `S3VirtualHost.Validate`, restart:
   the S3 handler reads base domains once), `S3DefaultChecksumAlgorithm` (`Crc64Nvme` or `None`),

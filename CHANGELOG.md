@@ -278,6 +278,9 @@ All notable changes to PepperX are documented here. The format follows
 - Warden: `SwitchboardApplicationProxy` 7.3.0 (from 7.2.2), for its streaming request body filter (SB-12). No other
   behavior changes. Through Warden, a signed streaming upload whose chunk or trailer signatures do not verify is now
   refused with `403 SignatureDoesNotMatch`; before, only the seed signature was checked and it was stored.
+- Node dashboard: the development analytics mock data (used by the dashboard's tests and its dev-only mock mode) now
+  includes the S3 operations `ObjectReadPart` and `ObjectExistsPart` and the operation names refused requests are
+  recorded under (`CreateMultipartUpload`, `ObjectWriteTagging`). The production dashboard is unchanged.
 - Warden documentation: `docs/WARDEN.md` (Accounting) and `docs/WARDEN_REST_API.md` (Audit) now state that successful
   object reads and writes are not audited on any protocol, by design, so audit volume does not grow with traffic: an
   S3 `PutObject`, `CopyObject`, `DeleteObject` or `DeleteObjects`, `CompleteMultipartUpload`, or POST upload that

@@ -462,6 +462,11 @@ describe('analytics (S23.6)', () => {
     const get = (path) => mockAnalyticsResponse('GET', `/v1.0/admin/analytics/${path}`, { mode: 'Durable' }).body;
     const operations = get('catalog').Operations.filter((entry) => entry.Protocol === 'S3').map((entry) => entry.Operation);
     expect(operations).toEqual(expect.arrayContaining(['PostObject', 'GetObjectAcl', 'GetBucketAcl', 'PutObjectAcl', 'GetBucketOwnershipControls', 'ListObjectVersions', 'GetBucketVersioning']));
+    // S25.1: part reads are their own operations, and a refused request carries its operation's name.
+    expect(operations).toEqual(expect.arrayContaining(['ObjectReadPart', 'ObjectExistsPart', 'CreateMultipartUpload', 'ObjectWriteTagging', 'UploadPart']));
+    expect(operations).not.toEqual(expect.arrayContaining(['ObjectCreateMultipartUpload']));
+    expect(operations).not.toEqual(expect.arrayContaining(['ObjectWriteTags']));
+    expect(operations).not.toEqual(expect.arrayContaining(['ObjectUploadPart']));
     const kinds = get('breakdown?groupBy=errorKind&range=week').Rows.map((row) => row.Value);
     expect(kinds).toEqual(
       expect.arrayContaining([
