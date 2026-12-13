@@ -68,6 +68,10 @@ These were changed in the copy on purpose and are not drift:
 - `eslint.config.js` adds the hard-coded string rule (`eslint/no-hardcoded-strings.js`); four copied files with
   code samples (`JsonTree.jsx`, `ObjectsView.jsx`, `QueryView.jsx`, `RequestHistoryView.jsx`) are exempt.
 - `scripts/i18nScan.mjs` and `scripts/i18n-check.mjs` (missing, orphan, drift, and encoding checks) are new.
+- Warden's Data > Connect page (`src/warden/views/ConnectView.jsx`, S22.4: S3 endpoints and client snippets through
+  Warden) is Warden's own, not the copied `src/views/ConnectView.jsx` (PepperX's connection screen, still unrouted).
+  No copied file changed for S22; `src/warden/warden.css` drops the stacked-form margin inside `.form-grid`, which
+  affects Warden's own forms only.
 
 ## PepperX dashboard changes since the copy
 

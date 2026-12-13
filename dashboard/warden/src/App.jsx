@@ -30,6 +30,7 @@ import { ForbiddenState } from './warden/components/UnavailableState.jsx';
 import SectionLayout, { SectionIndex } from './warden/components/SectionLayout.jsx';
 import { DASHBOARD, LEGACY_PATHS, NAV_ENTRIES, navItem, pathFor } from './warden/navigation.js';
 import ApiExplorerView from './warden/views/ApiExplorerView.jsx';
+import ConnectView from './warden/views/ConnectView.jsx';
 import HomeView from './warden/views/HomeView.jsx';
 import LoginView from './warden/views/LoginView.jsx';
 import PendingView from './warden/views/PendingView.jsx';
@@ -72,6 +73,7 @@ export const PAGES = {
   search: dataPlanePage(SearchView),
   query: dataPlanePage(QueryView),
   backups: BackupsPage,
+  connect: ConnectView,
   clients: ClientsPage,
   tenants: TenantsView,
   accounts: AccountsView,

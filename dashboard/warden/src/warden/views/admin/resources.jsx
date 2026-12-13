@@ -15,6 +15,10 @@ import { enumLabel, enumList, personName } from '../../format.js';
 import SecretDialog from '../../components/SecretDialog.jsx';
 import { NukeTenantDialog, NukeUserDialog, PromptDialog, TENANT_HAS_CONTAINERS, TenantHasContainersDialog } from '../../components/AdminDialogs.jsx';
 import { pathFor } from '../../navigation.js';
+import { S3ConnectDialog } from '../../components/S3Connect.jsx';
+import { S3_REQUEST_TYPES, S3_STATUS_CODES, requestTypeLabel, statusLabel, virtualHostEndpoint } from '../../s3.js';
+import { wardenConfig } from '../../config.js';
+import { PROTOCOLS } from '../RequestHistoryView.jsx';
 
 export const RESOURCE_TYPES = [
   'All', 'Account', 'Tenant', 'Admin', 'User', 'Credential', 'Session', 'Role', 'Permission', 'Assignment', 'Audit',
@@ -141,6 +145,36 @@ const openTenantNuke = (ctx, tenant) =>
     />,
   );
 
+/**
+ * S22.4: a credential's S3 connection details. The tenant's own base domain comes from the tenant record (read once
+ * the dialog opens; a caller who may not read it gets path-style and the shared domains).
+ */
+function S3CredentialDialog({ ctx, credential }) {
+  const [tenantDomain, setTenantDomain] = React.useState(null);
+  React.useEffect(() => {
+    let cancelled = false;
+    ctx.api
+      .collection('tenants')
+      .read(ctx.tenantId)
+      .then((tenant) => !cancelled && setTenantDomain(tenant?.s3BaseDomain || ''))
+      .catch(() => !cancelled && setTenantDomain(''));
+    return () => {
+      cancelled = true;
+    };
+  }, [ctx.api, ctx.tenantId]);
+  if (tenantDomain === null) return null;
+  return (
+    <S3ConnectDialog
+      api={ctx.api}
+      allows={ctx.allows}
+      title={ctx.t('warden.s3.dialogTitleCredential', { name: credential.name || credential.accessKey })}
+      accessKey={credential.accessKey || ''}
+      tenantDomain={tenantDomain}
+      onClose={() => ctx.openDialog(null)}
+    />
+  );
+}
+
 export const tenantsConfig = {
   id: 'tenants',
   collection: 'tenants',
@@ -158,6 +192,18 @@ export const tenantsConfig = {
     id(ctx),
     { key: 'region', label: ctx.t('warden.fields.region'), render: (item) => item.region || ctx.t('warden.common.none') },
     mono(ctx, 'restBaseDomain', 'warden.fields.restBaseDomain', { defaultHidden: true }),
+    // S22.3: the tenant's S3 base domain as the endpoint a bucket gets (`{bucket}.{domain}` on Warden's S3 port).
+    {
+      key: 's3BaseDomain',
+      label: ctx.t('warden.fields.s3Endpoint'),
+      cellClass: 'mono',
+      render: (item) =>
+        item.s3BaseDomain ? (
+          <span title={item.s3BaseDomain}>{virtualHostEndpoint(wardenConfig().s3Url, item.s3BaseDomain, '{bucket}')}</span>
+        ) : (
+          <span className="muted">{ctx.t('warden.common.none')}</span>
+        ),
+    },
     active(ctx),
     created(ctx),
   ],
@@ -177,6 +223,20 @@ export const tenantsConfig = {
         ctx.auth.setActiveTenant(item.id);
         ctx.notify(ctx.t('warden.toasts.tenantSwitched', { name: item.name }), 'info');
       },
+    },
+    {
+      key: 's3',
+      label: ctx.t('warden.actions.s3Connect'),
+      onClick: () =>
+        ctx.openDialog(
+          <S3ConnectDialog
+            api={ctx.api}
+            allows={ctx.allows}
+            title={ctx.t('warden.s3.dialogTitleTenant', { name: item.name })}
+            tenantDomain={item.s3BaseDomain || ''}
+            onClose={() => ctx.openDialog(null)}
+          />,
+        ),
     },
     {
       key: 'nuke',
@@ -368,6 +428,11 @@ export const credentialsConfig = {
   ],
   rowActions: (item, ctx) => [
     effectiveAction(ctx, 'Credential', item),
+    {
+      key: 's3',
+      label: ctx.t('warden.actions.s3Connect'),
+      onClick: () => ctx.openDialog(<S3CredentialDialog ctx={ctx} credential={item} />),
+    },
     {
       key: 'rotate',
       label: ctx.t('warden.actions.rotate'),
@@ -732,6 +797,10 @@ export function auditConfig(allTenants) {
     filterFields: [
       { name: 'eventType', labelKey: 'warden.fields.event', options: AUDIT_EVENTS, enumFamily: 'auditEvent', allKey: 'warden.pages.audit.anyEvent' },
       { name: 'principalId', labelKey: 'warden.fields.principal', mono: true },
+      // S22.5: the protocol, the request type (the logical operation; the S3 names are in each label), and the status.
+      { name: 'protocol', labelKey: 'warden.fields.protocol', options: PROTOCOLS, enumFamily: 'protocol' },
+      { name: 'requestType', labelKey: 'warden.fields.requestType', options: S3_REQUEST_TYPES.map((entry) => ({ value: entry.value, label: requestTypeLabel(entry) })) },
+      { name: 'statusCode', labelKey: 'warden.fields.statusCode', options: S3_STATUS_CODES.map((entry) => ({ value: String(entry.code), label: statusLabel(entry) })) },
       ...(allTenants ? [{ name: 'tenantId', labelKey: 'warden.fields.tenant', mono: true }] : []),
     ],
     columns: (ctx) => [
@@ -750,6 +819,9 @@ export function auditConfig(allTenants) {
           item.authorizationResult ? enumLabel(ctx.t, 'authorizationResult', item.authorizationResult) : item.authenticationResult ? enumLabel(ctx.t, 'authenticationResult', item.authenticationResult) : ctx.t('warden.common.none'),
       },
       { key: 'urlPath', label: ctx.t('warden.fields.path'), cellClass: 'mono', render: (item) => (item.httpMethod ? `${item.httpMethod} ${item.urlPath || ''}` : item.urlPath || ctx.t('warden.common.none')) },
+      { key: 'requestType', label: ctx.t('warden.fields.requestType'), cellClass: 'mono', defaultHidden: true, render: (item) => item.requestType || ctx.t('warden.common.none') },
+      { key: 'statusCode', label: ctx.t('warden.fields.statusCode'), defaultHidden: true, render: (item) => item.statusCode ?? ctx.t('warden.common.none') },
+      { key: 'protocol', label: ctx.t('warden.fields.protocol'), defaultHidden: true, render: (item) => (item.protocol ? enumLabel(ctx.t, 'protocol', item.protocol) : ctx.t('warden.common.none')) },
       idColumn(ctx, 'tenantId', 'warden.fields.tenant', { defaultHidden: !allTenants }),
       mono(ctx, 'sourceIp', 'warden.fields.sourceIp', { defaultHidden: true }),
       { key: 'denialReason', label: ctx.t('warden.fields.reason'), defaultHidden: true, render: (item) => item.denialReason || item.bypassReason || ctx.t('warden.common.none') },
@@ -764,6 +836,8 @@ export function auditConfig(allTenants) {
       { name: 'httpMethod', labelKey: 'warden.fields.method', type: 'text' },
       { name: 'urlPath', labelKey: 'warden.fields.path', type: 'text', mono: true },
       { name: 'statusCode', labelKey: 'warden.fields.statusCode', type: 'text' },
+      { name: 'statusDescription', labelKey: 'warden.fields.statusDescription', type: 'text' },
+      { name: 'protocol', labelKey: 'warden.fields.protocol', type: 'text', enumFamily: 'protocol' },
       { name: 'authenticationResult', labelKey: 'warden.fields.authenticationResult', type: 'text', enumFamily: 'authenticationResult' },
       { name: 'authorizationResult', labelKey: 'warden.fields.authorizationResult', type: 'text', enumFamily: 'authorizationResult' },
       { name: 'requiredPermission', labelKey: 'warden.fields.requiredPermission', type: 'text', mono: true },

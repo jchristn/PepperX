@@ -2,6 +2,7 @@
   "managementUrl": "http://127.0.0.1:9000",
   "dataUrl": "http://127.0.0.1:8000",
   "defaultServerUrl": "http://127.0.0.1:8000",
+  "s3Url": "http://127.0.0.1:8001",
   "developmentCredentials": [],
   "externalServices": {
     "grafana": "http://127.0.0.1:3001",

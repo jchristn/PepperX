@@ -36,6 +36,7 @@ RUN chmod +x /entrypoint.sh
 #   docker run -e WARDEN_MANAGEMENT_URL=https://warden.example.com:9000 ...
 ENV WARDEN_MANAGEMENT_URL=http://127.0.0.1:9000 \
     WARDEN_DATA_URL=http://127.0.0.1:8000 \
+    WARDEN_S3_URL=http://127.0.0.1:8001 \
     WARDEN_GRAFANA_URL=http://127.0.0.1:3001 \
     WARDEN_GRAFANA_CREDENTIALS= \
     WARDEN_EDGE_UI_URL=http://127.0.0.1:3002 \

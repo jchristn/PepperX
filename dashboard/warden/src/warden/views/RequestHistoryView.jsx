@@ -26,6 +26,7 @@ import useFormatters from '@hooks/useFormatters.js';
 import { useAuth } from '../auth/AuthContext.jsx';
 import { enumLabel, isConnectionEntry } from '../format.js';
 import { FailureState, UnavailableState } from '../components/UnavailableState.jsx';
+import { S3_STATUS_CODES, statusLabel } from '../s3.js';
 
 export const PROTOCOLS = ['Management', 'Rest', 'S3', 'WebSocket', 'McpHttp', 'McpTcp', 'Resp'];
 export const METHODS = ['GET', 'POST', 'PUT', 'DELETE', 'HEAD', 'PATCH', 'SESSION'];
@@ -323,7 +324,21 @@ export default function RequestHistoryView() {
                   </select>
                 </Field>
                 <Field id="rh-status" label={t('warden.fields.statusCode')}>
-                  <input id="rh-status" type="number" min="100" max="599" value={draft.statusCode} onChange={(event) => setDraft({ ...draft, statusCode: event.target.value })} />
+                  <input
+                    id="rh-status"
+                    type="number"
+                    min="100"
+                    max="599"
+                    list="rh-status-codes"
+                    value={draft.statusCode}
+                    onChange={(event) => setDraft({ ...draft, statusCode: event.target.value })}
+                  />
+                  {/* S22.5: the statuses S3 answers with, named by the S3 error codes that produce them. */}
+                  <datalist id="rh-status-codes">
+                    {S3_STATUS_CODES.map((entry) => (
+                      <option key={entry.code} value={entry.code} label={statusLabel(entry)} />
+                    ))}
+                  </datalist>
                 </Field>
                 <Field id="rh-path" label={t('warden.requests.pathContains')}>
                   <input id="rh-path" className="mono" value={draft.pathContains} onChange={(event) => setDraft({ ...draft, pathContains: event.target.value })} />

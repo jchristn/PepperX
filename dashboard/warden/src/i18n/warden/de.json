@@ -110,7 +110,8 @@
       "activity": "Aktivität",
       "node": "Knoten",
       "system": "System"
-    }
+    },
+    "connect": "Verbinden"
   },
   "auth": {
     "restoring": "Ihre Sitzung wird wiederhergestellt",
@@ -212,7 +213,8 @@
     "nukeTenant": "Mandant vollständig löschen",
     "nukeUser": "Benutzer vollständig löschen",
     "setRespIndex": "RESP-Index festlegen",
-    "reconcile": "Jetzt abgleichen"
+    "reconcile": "Jetzt abgleichen",
+    "s3Connect": "S3-Verbindung"
   },
   "confirm": {
     "deleteTitle": "{{noun}} löschen?",
@@ -324,7 +326,9 @@
     "completed": "Abgeschlossen",
     "s3BaseDomain": "S3-Basisdomäne",
     "detected": "Erkannt",
-    "container": "Container"
+    "container": "Container",
+    "s3Endpoint": "S3-Endpunkt",
+    "statusDescription": "Statusbeschreibung"
   },
   "help": {
     "accountId": "Das Konto, zu dem dieser Mandant gehört. Leer lassen, um das Standardkonto zu verwenden.",
@@ -341,7 +345,7 @@
     "permissionId": "Die ID der zu erteilenden Berechtigung.",
     "roleIdOrName": "Geben Sie eine Rollen-ID an, oder lassen Sie das Feld leer und geben Sie den Rollennamen an.",
     "resourceId": "Nur für den Geltungsbereich Ressource: die ID des Containers oder einer anderen Ressource.",
-    "s3BaseDomain": "S3-Anfragen im Virtual-Host-Stil an <tenant>.<domain> werden diesem Mandanten zugeordnet."
+    "s3BaseDomain": "S3-Anfragen im Virtual-Host-Stil an <bucket>.<domain> mit Zugangsdaten dieses Mandanten adressieren den Bucket dieses Mandanten. Benötigt einen Wildcard-DNS-Namen, der auf Warden zeigt."
   },
   "enum": {
     "principalType": {
@@ -695,6 +699,13 @@
     },
     "setup": {
       "summary": "Legen Sie Schritt für Schritt einen Mandanten, seinen ersten Benutzer, Zugangsdaten für Anwendungen und einen ersten Container an. Sie können ihn jederzeit erneut ausführen."
+    },
+    "connect": {
+      "summary": "Die Buckets des Mandanten über S3 durch Warden erreichen: Endpunkte und Beispiele für AWS CLI, boto3, JavaScript v3 und AWSSDK.S3.",
+      "noTenant": "Kein Mandant gewählt, daher wird die eigene S3-Basisdomäne des Mandanten nicht angezeigt. Wählen Sie oben einen Mandanten.",
+      "sharedDomainsHidden": "Gemeinsame S3-Basisdomänen legt ein Systemadministrator in den Einstellungen fest; sie werden hier nicht angezeigt. Pfadstil funktioniert immer; fragen Sie den Administrator nach einer Virtual-Host-Domäne.",
+      "postUploadsOff": "Browser-POST-Uploads sind ausgeschaltet (dataPlane.s3Protocol.postObjectEnabled), daher wird ein vorsigniertes POST mit 403 AccessDenied abgelehnt.",
+      "cardTitle": "S3 für Mandant {{tenant}}"
     }
   },
   "home": {
@@ -810,7 +821,21 @@
     "sections": {
       "general": "Allgemein"
     },
-    "notPersisted": "Auf den laufenden Server angewendet, aber die Einstellungsdatei konnte nicht geschrieben werden; die Änderung geht beim Neustart verloren."
+    "notPersisted": "Auf den laufenden Server angewendet, aber die Einstellungsdatei konnte nicht geschrieben werden; die Änderung geht beim Neustart verloren.",
+    "s3": {
+      "title": "S3",
+      "summary": "Die S3-Datenebene (dataPlane.s3Protocol). Jedes Feld hier gilt sofort, ohne Neustart.",
+      "baseDomains": "Gemeinsame Basisdomänen",
+      "baseDomainsPlaceholder": "Eine pro Zeile, zum Beispiel s3.example.com",
+      "baseDomainsHelp": "Eine Anfrage an <bucket>.<domain> adressiert diesen Bucket des Mandanten, dessen Zugangsdaten sie signiert haben. Gilt für alle Mandanten; die eigene S3-Basisdomäne eines Mandanten (Mandanten) wirkt für ihn genauso. Benötigt Wildcard-DNS und -Zertifikat.",
+      "invalidDomains": "Kein Domänenname, der Server lehnt ab: {{domains}}",
+      "normalized": "Gespeichert als: {{domains}}",
+      "postObjectEnabledHelp": "postObjectEnabled: Browser-POST-Uploads (vorsigniertes POST) annehmen. Aus lehnt sie mit 403 AccessDenied ab, protokolliert.",
+      "verifyChunkSignatures": "Chunk-Signaturen prüfen",
+      "verifyChunkSignaturesHelp": "In dieser Warden-Version nicht vorhanden: Die Prüfung von aws-chunked-Signaturen beim Weiterleiten wartet auf ein Switchboard-Release (Planpunkt S19.3). Der Knoten hinter Warden prüft sie ebenfalls nicht, da er kein Warden-Geheimnis hat.",
+      "notYet": "Noch nicht verfügbar",
+      "regionsHelp": "regions: die im SigV4-Credential-Scope akzeptierten Regionen; Clients signieren mit einer davon (die erste schlägt die Seite Verbinden vor)."
+    }
   },
   "server": {
     "process": "Prozess",
@@ -964,5 +989,34 @@
     "revokeSelected": "Auswahl widerrufen",
     "revokeConfirm": "Die ausgewählten Sitzungen ({{count}}) widerrufen? Ihre Token funktionieren sofort nicht mehr.",
     "revokedCount": "Widerrufene Sitzungen: {{count}}."
+  },
+  "s3": {
+    "pathStyle": "Pfadstil",
+    "virtualHosted": "Virtual-Host-Stil",
+    "virtualTenant": "Virtual-Host (Mandantendomäne)",
+    "virtualShared": "Virtual-Host (gemeinsame Domäne)",
+    "noBaseDomain": "Keine Basisdomäne: Legen Sie die S3-Basisdomäne des Mandanten (Mandanten) oder eine gemeinsame (Einstellungen, S3) fest.",
+    "credentialHint": "Signieren Sie mit Warden-Zugangsdaten dieses Mandanten: Zugriffsschlüssel und das Geheimnis, das beim Erstellen oder Rotieren einmal angezeigt wurde. Die Beispiele lesen das Geheimnis aus AWS_SECRET_ACCESS_KEY.",
+    "docsLink": "S3-API-Dokumentation",
+    "accessKeyPlaceholder": "Zugriffsschlüssel",
+    "bucket": "Bucket",
+    "key": "Objektschlüssel",
+    "addressing": "Adressierung",
+    "baseDomain": "Basisdomäne",
+    "virtualHint": "Virtual-Host-Anfragen benötigen einen Wildcard-DNS-Namen, *.{{domain}}, der auf Warden zeigt (auf einem Rechner löst *.localhost auf die Loopback-Adresse auf).",
+    "clients": "S3-Clients",
+    "client": {
+      "awsCli": "AWS CLI",
+      "boto3": "boto3 (Python)",
+      "jsV3": "JavaScript v3",
+      "dotnet": "AWSSDK.S3 (.NET)"
+    },
+    "topic": {
+      "basics": "Hochladen, herunterladen und auflisten",
+      "presignedUrl": "Vorsignierte URL",
+      "presignedPost": "Vorsigniertes POST (Formular-Upload im Browser)"
+    },
+    "dialogTitleTenant": "S3-Verbindung für {{name}}",
+    "dialogTitleCredential": "S3-Verbindung mit {{name}}"
   }
 }

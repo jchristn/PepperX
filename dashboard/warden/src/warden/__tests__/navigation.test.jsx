@@ -102,11 +102,11 @@ afterEach(() => {
 });
 
 describe('navigation table', () => {
-  it('keeps the sidebar to ten entries over thirty pages', () => {
+  it('keeps the sidebar to ten entries over thirty-one pages', () => {
     expect(NAV_ENTRIES).toHaveLength(10);
-    expect(NAV_ITEMS).toHaveLength(30);
-    expect(new Set(NAV_ITEMS.map((item) => item.id)).size).toBe(30);
-    expect(new Set(NAV_ITEMS.map((item) => item.path)).size).toBe(30);
+    expect(NAV_ITEMS).toHaveLength(31);
+    expect(new Set(NAV_ITEMS.map((item) => item.id)).size).toBe(31);
+    expect(new Set(NAV_ITEMS.map((item) => item.path)).size).toBe(31);
   });
 
   it('maps every old page URL to its tab', () => {
@@ -196,7 +196,8 @@ describe('role filtering', () => {
   it('lists a viewer\'s Data tabs only', async () => {
     renderAs(VIEWER, '/dashboard/data');
     await waitFor(() => expect(location()).toBe('/dashboard/data/objects'));
-    expect(tabLabels('Data')).toEqual(['Objects', 'Uploads', 'Search']);
+    // Connect (S22.4) is for anyone: a viewer reads over S3 with its own credential.
+    expect(tabLabels('Data')).toEqual(['Objects', 'Uploads', 'Search', 'Connect']);
   });
 });
 

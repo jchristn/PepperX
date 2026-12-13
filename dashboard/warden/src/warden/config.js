@@ -10,6 +10,8 @@ import { runtimeConfig } from '@utils/runtimeConfig.js';
 const DEFAULTS = Object.freeze({
   managementUrl: 'http://127.0.0.1:9000',
   dataUrl: 'http://127.0.0.1:8000',
+  // Warden's S3 listener as clients reach it, for the Connect page's snippets (S22.4).
+  s3Url: 'http://127.0.0.1:8001',
   repositoryUrl: 'https://github.com/jchristn/PepperX',
   discordUrl: 'https://discord.gg/tRAN8HgvK5',
   // Seeded development sign-ins (W17.6) offered on the login page. Empty in production images.
@@ -29,6 +31,7 @@ export function wardenConfig() {
   return {
     managementUrl: loaded.managementUrl || DEFAULTS.managementUrl,
     dataUrl: loaded.dataUrl || loaded.defaultServerUrl || DEFAULTS.dataUrl,
+    s3Url: loaded.s3Url || DEFAULTS.s3Url,
     repositoryUrl: loaded.repositoryUrl || DEFAULTS.repositoryUrl,
     discordUrl: loaded.discordUrl || DEFAULTS.discordUrl,
     developmentCredentials: Array.isArray(loaded.developmentCredentials) ? loaded.developmentCredentials : DEFAULTS.developmentCredentials,
