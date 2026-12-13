@@ -224,7 +224,7 @@ namespace PepperX.Sdk
         public Task<ObjectReadResult?> ReadObjectAsync(string container, string key, string? versionId, CancellationToken token = default)
         {
             if (key == null) throw new ArgumentNullException(nameof(key));
-            return ReadObjectCoreAsync(container, PepperXKey.QueryParameter(key), versionId, token);
+            return ReadObjectCoreAsync(container, PepperXKey.QueryParameter(key), new ObjectReadOptions { VersionId = versionId }, token);
         }
 
         /// <summary>
@@ -240,7 +240,7 @@ namespace PepperX.Sdk
         public Task<ObjectReadResult?> ReadObjectAsync(string container, byte[] key, string? versionId, CancellationToken token = default)
         {
             if (key == null) throw new ArgumentNullException(nameof(key));
-            return ReadObjectCoreAsync(container, PepperXKey.QueryParameter(key), versionId, token);
+            return ReadObjectCoreAsync(container, PepperXKey.QueryParameter(key), new ObjectReadOptions { VersionId = versionId }, token);
         }
 
         /// <summary>

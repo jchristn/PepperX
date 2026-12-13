@@ -66,7 +66,8 @@ namespace PepperX.Sdk.Models
         /// <summary>The version ID names a delete marker, which has no content to read or restore (405).</summary>
         MethodNotAllowed,
 
-        /// <summary>A conditional read's <c>If-Match</c> or <c>If-Unmodified-Since</c> did not hold (412).</summary>
+        /// <summary>A conditional read's <c>If-Match</c> or <c>If-Unmodified-Since</c>, or a conditional write's
+        /// <c>If-None-Match: *</c> or <c>If-Match</c>, did not hold (412).</summary>
         PreconditionFailed
     }
 }

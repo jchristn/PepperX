@@ -50,7 +50,8 @@ namespace PepperX.Sdk
         /// <see cref="NotSupportedInModeException"/>, <see cref="DataLossConfirmationRequiredException"/>,
         /// <see cref="InvalidValueEnvelopeException"/>, <see cref="CommandErrorException"/>,
         /// <see cref="CommandNotAllowedException"/>, <see cref="InvalidVersioningTransitionException"/>,
-        /// <see cref="NoSuchVersionException"/>, <see cref="MethodNotAllowedException"/>, or this base type for the rest.
+        /// <see cref="NoSuchVersionException"/>, <see cref="MethodNotAllowedException"/>,
+        /// <see cref="PreconditionFailedException"/>, or this base type for the rest.
         /// </summary>
         /// <param name="errorType">Error classification.</param>
         /// <param name="statusCode">HTTP status code.</param>
@@ -70,6 +71,7 @@ namespace PepperX.Sdk
                 case ApiErrorEnum.InvalidVersioningTransition: return new InvalidVersioningTransitionException(statusCode, message, body);
                 case ApiErrorEnum.NoSuchVersion: return new NoSuchVersionException(statusCode, message, body);
                 case ApiErrorEnum.MethodNotAllowed: return new MethodNotAllowedException(statusCode, message, body);
+                case ApiErrorEnum.PreconditionFailed: return new PreconditionFailedException(statusCode, message, body);
                 default: return new PepperXException(errorType, statusCode, message, body);
             }
         }

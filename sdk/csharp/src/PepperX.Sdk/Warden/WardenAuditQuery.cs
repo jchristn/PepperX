@@ -5,8 +5,7 @@ namespace PepperX.Sdk.Warden
 
     /// <summary>
     /// Filters, paging, and ordering for audit records. Properties left null are not sent. The <c>GET</c> list accepts at
-    /// most one event type and no <see cref="SessionId"/>, <see cref="Protocol"/>, or creation bounds; enumerate accepts
-    /// all of them.
+    /// most one event type and no creation bounds; enumerate accepts all of them.
     /// </summary>
     public class WardenAuditQuery : WardenEnumerationQuery
     {
@@ -38,7 +37,7 @@ namespace PepperX.Sdk.Warden
         public string? CredentialId { get; set; } = null;
 
         /// <summary>
-        /// Session ID, or null. Enumerate only.
+        /// Session ID, or null.
         /// </summary>
         public string? SessionId { get; set; } = null;
 
@@ -58,9 +57,22 @@ namespace PepperX.Sdk.Warden
         public string? CorrelationId { get; set; } = null;
 
         /// <summary>
-        /// Protocol, or null. Enumerate only.
+        /// Protocol the request arrived on, or null; for example <see cref="WardenProtocolEnum.S3"/> for Warden's S3 data
+        /// plane.
         /// </summary>
         public WardenProtocolEnum? Protocol { get; set; } = null;
+
+        /// <summary>
+        /// Request type, matched exactly, or null: the logical operation the authorization decision named, shared by every
+        /// protocol (an S3 <c>PutObject</c> or <c>PostObject</c> is <c>ObjectWrite</c>; an S3 <c>CreateBucket</c> that
+        /// provisions a container is <c>ContainerCreate</c>).
+        /// </summary>
+        public string? RequestType { get; set; } = null;
+
+        /// <summary>
+        /// HTTP status code the request was answered with, or null.
+        /// </summary>
+        public int? StatusCode { get; set; } = null;
 
         /// <summary>
         /// Range start (UTC, inclusive), or null.

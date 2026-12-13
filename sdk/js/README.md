@@ -51,9 +51,8 @@ console.log(read!.data.length, 'bytes, sha256', read!.sha256);
 console.log(read!.etag, read!.lastModifiedUtc);       // the validators S3 reports too
 ```
 
-A REST read also returns the object's `etag` (quoted, the value S3 reports) and `lastModifiedUtc`; the node honors
-`If-Match`, `If-None-Match`, `If-Modified-Since`, and `If-Unmodified-Since` on its object routes (`docs/REST_API.md`,
-Conditional reads), and a failed `If-Match` is a `PepperXError` with `errorType` `PreconditionFailed` (412).
+A REST read also returns the object's `etag` (quoted, the value S3 reports) and `lastModifiedUtc`, which
+[conditional reads](#conditional-reads) and [conditional writes](#conditional-writes) compare against.
 
 ### Searching by labels and tags
 
@@ -109,6 +108,10 @@ try {
 }
 ```
 
+Errors with their own meaning have their own classes, all extending `PepperXError`: for example
+`PreconditionFailedError` (412) and `ConditionalWriteConflictError` (409) for [conditional writes](#conditional-writes),
+and `NoSuchVersionError` for [versions](#versioning).
+
 Through PepperX.Warden, a refusal carries one of Warden's codes instead of PepperX's, and `errorType` classifies it:
 `AuthenticationFailed` is `NotAuthorized`, `AuthorizationDenied` is `Forbidden` (`NotAuthorized` at status 401),
 `TenantRequired` is `BadRequest`, and so on (`WARDEN_ERROR_TYPES`). A code the SDK does not know is classified by the
@@ -116,6 +119,121 @@ HTTP status (`errorTypeForStatus`); `classifyError(code, status)` does both.
 
 Reads of missing resources resolve to `null` rather than throwing: `readContainer`, `readObject`,
 `readObjectMetadata`, `openObject`, and `updateExpiry`.
+
+### User metadata and content headers
+
+A string object also carries the per-object fields S3 calls `x-amz-meta-*` and the standard content headers. They
+belong to the object, not to a protocol: what S3 writes, the SDK reads, and the other way round.
+
+```ts
+await client.writeObject('reports', '2026/q4.pdf', bytes, {
+  contentType: 'application/pdf',
+  userMetadata: { owner: 'ada', mtime: '1765530000' },   // S3 x-amz-meta-owner, x-amz-meta-mtime
+  contentDisposition: 'attachment; filename="q4.pdf"',
+  contentLanguage: 'en-US',
+  cacheControl: 'max-age=3600',
+  expiresHeader: 'Thu, 31 Dec 2026 23:59:59 GMT',        // the Expires header text, not the object's expiry
+});
+
+const read = await client.readObject('reports', '2026/q4.pdf');
+console.log(read!.userMetadata.owner, read!.contentDisposition, read!.cacheControl, read!.expiresHeader);
+
+const meta = await client.readObjectMetadata('reports', '2026/q4.pdf');
+console.log(meta!.userMetadata, meta!.contentEncoding);
+console.log(meta!.checksumAlgorithm, meta!.checksumValue, meta!.checksumType);   // Crc64Nvme ... FullObject
+console.log(meta!.partCount, meta!.etag);   // set for an S3 multipart object: 2, "30dcfd...-2"
+```
+
+| Option (write) | Read back (`ObjectReadResult` and `ObjectMetadata`) |
+|---|---|
+| `userMetadata` | `userMetadata` (names lowercase; `{}` when none) |
+| `contentDisposition`, `contentEncoding`, `contentLanguage`, `cacheControl` | The same fields (null when unset) |
+| `expiresHeader` | `expiresHeader`, the stored `Expires` text. The object's expiry stays `expiresUtc` |
+| (computed by the node) | `checksumAlgorithm` (`Crc32`, `Crc32c`, `Crc64Nvme`, `Sha1`, `Sha256`), `checksumValue` (base64; a composite one ends `-N`), `checksumType` (`FullObject` or `Composite`), and `partCount`, on `ObjectMetadata` |
+
+- **Raw `PUT` or JSON.** `writeObject` sends the fields as headers on its raw `PUT` (`x-pepperx-user-<name>`,
+  `Content-Disposition`, and so on). A header value must be US-ASCII, so when any user metadata value or content header
+  holds anything else (`café`), the SDK sends the write as JSON `POST /object` instead, with the payload in base64; the
+  payload (a stream too) is then buffered in memory, and the value survives exactly.
+- **Non-ASCII on REST reads.** The node sends header values as US-ASCII, so a REST `readObject` returns a non-ASCII
+  user metadata value with `?` in place of each such character. `readObjectMetadata` and the WebSocket client return
+  it exactly.
+- **Per write, per version.** Every write sets them from that write alone, so an overwrite without them leaves none;
+  metadata and expiry updates keep them. Each version keeps its own: a read or metadata read with `versionId` returns
+  that version's, and `restoreVersion` carries them to the new current version.
+- **Strings only.** A structured value takes none of them: `WriteValueOptions` leaves them out, and the server refuses
+  them on an envelope write with `400 BadRequest`.
+- **`Content-Encoding` labels the bytes.** PepperX stores the bytes as sent and does not decode them. `fetch` does:
+  a REST read of an object stored with `Content-Encoding: gzip`, `deflate`, or `br` returns the decoded bytes (and fails
+  with a `TypeError` when the bytes do not match the label), and neither Node's `fetch` nor the browser's can be told
+  not to. To get such an object's bytes exactly as stored, read it with `PepperXWebsocketClient`, or pass a `fetch`
+  that does not decode (`options.fetch`). Any other label, `identity` for one, reads back byte for byte.
+
+### Conditional writes
+
+`writeObject` and `writeValue` take `ifNoneMatch: '*'` (create only) and `ifMatch` (compare and swap, against the
+ETag a read returned; `'*'` matches any current value). They are sent as `If-None-Match` and `If-Match`, checked
+against the key's current value and again, atomically, when the write commits:
+
+```ts
+import { ConditionalWriteConflictError, PreconditionFailedError } from '@joelchristner/pepperx-sdk';
+
+// A lock: only one caller creates the key.
+try {
+  await client.writeObject('jobs', 'lock', 'worker-1', { ifNoneMatch: '*' });
+} catch (error) {
+  if (error instanceof PreconditionFailedError) console.log('someone else holds the lock');
+  else throw error;
+}
+
+// Compare and swap: write only if nobody changed the object since we read it.
+const current = await client.readObject('app', 'counter');
+try {
+  await client.writeObject('app', 'counter', String(Number(new TextDecoder().decode(current!.data)) + 1), {
+    ifMatch: current!.etag!,
+  });
+} catch (error) {
+  if (error instanceof PreconditionFailedError || error instanceof ConditionalWriteConflictError) {
+    // Changed under us (412), or another write committed between the check and ours (409): read again and retry.
+  } else {
+    throw error;
+  }
+}
+```
+
+| Outcome | Result |
+|---|---|
+| The condition holds | The write result, as usual |
+| It does not | `PreconditionFailedError` (412, `errorType` `PreconditionFailed`) |
+| `ifMatch` and the key has no current value | `PepperXError` with `errorType` `NotFound` (404); nothing was written |
+| Another write committed between the check and this one | `ConditionalWriteConflictError` (409, `errorType` `Conflict`): read again and retry |
+
+Both errors extend `PepperXError`. A 409 on a write without a condition (for example `noOverwrite` on an existing key)
+stays a plain `PepperXError` with `errorType` `Conflict`. The SDK refuses locally, with a `TypeError`, an `ifNoneMatch`
+other than `'*'` (the server only accepts `*`, and answers `501` otherwise) and a condition together with
+`noOverwrite` (the server would ignore the condition). ETags compare with or without quotes; the SDK sends what you
+pass. The WebSocket client takes no conditions.
+
+### Conditional reads
+
+`readObject` takes `ifNoneMatch`, `ifModifiedSince`, `ifMatch`, and `ifUnmodifiedSince` next to `versionId`, sent as
+the HTTP headers (dates as HTTP dates, UTC), and evaluated as S3 `GetObject` does:
+
+```ts
+const cached = await client.readObject('photos', 'cat.jpg');
+
+const fresh = await client.readObject('photos', 'cat.jpg', { ifNoneMatch: cached!.etag! });
+if (fresh!.notModified) {
+  // 304: keep the cached copy. data is empty; etag, lastModifiedUtc, and versionId are filled.
+}
+
+await client.readObject('photos', 'cat.jpg', { ifModifiedSince: cached!.lastModifiedUtc! });   // notModified too
+await client.readObject('photos', 'cat.jpg', { ifMatch: '"0123..."' });   // throws PreconditionFailedError (412)
+```
+
+A `304 Not Modified` is never `null` and never an error: the result has `notModified` true. Every other read has
+`notModified` false. A failed `ifMatch` or `ifUnmodifiedSince` throws `PreconditionFailedError`; a missing key still
+resolves `null` whatever the conditions. WebSocket reads take no conditions.
 
 ### Object expiry
 
@@ -533,6 +651,14 @@ await client.close();
 The WebSocket client supports the same expiry options on `writeObject` and `createContainer`, plus
 `updateExpiry`. `readObjectResult` returns the payload together with its expiry.
 
+[User metadata and content headers](#user-metadata-and-content-headers) travel in the `ObjectWrite` body
+(`UserMetadata`, `ContentDisposition`, `ContentEncoding`, `ContentLanguage`, `CacheControl`, `ExpiresHeader`), so any
+text survives, non-ASCII too, and `readObjectResult` and `readObjectMetadata` return them exactly. `readObject` and
+`readObjectResult` return the bytes as stored, whatever their `Content-Encoding`. WebSocket writes take no conditions:
+`writeObject` and `writeValue` throw a `TypeError` when `ifMatch` or `ifNoneMatch` is set, rather than send the write
+unguarded; use the REST client for a conditional write. WebSocket reads take no conditions either. The SDK has no MCP
+client; MCP tools carry the same fields (see `docs/MCP_API.md`).
+
 ### Change notifications
 
 Subscribe a connection to object changes and receive them as listener callbacks. Event types are
@@ -730,6 +856,45 @@ await acme.users.nuke(user.id);                                   // WardenUserN
 When containers remain, the tenant nuke throws a `WardenError` with code `TenantNukeIncomplete`;
 `error.tenantNukeResult` says what was deleted and what remains.
 
+### S3 settings and audit filters
+
+The S3 data plane's settings (`dataPlane.s3Protocol`) have typed methods; the whole section applies live:
+
+```ts
+const s3 = await warden.getS3ProtocolSettings();
+// { regions: ['us-west-1'], service: 's3', clockSkewSeconds: 900, maxPresignedExpirySeconds: 604800,
+//   listBufferLimitBytes, errorBufferLimitBytes, deleteObjectsBodyLimitBytes, baseDomains: [...], postObjectEnabled }
+
+const result = await warden.updateS3ProtocolSettings({ baseDomains: ['s3.example.com'], postObjectEnabled: false });
+console.log(result.appliedLive, result.restartRequired, result.warnings, result.persisted);
+
+try {
+  await warden.updateS3ProtocolSettings({ baseDomains: ['bad domain!'] });
+} catch (error) {
+  // WardenError 400 InvalidSettings; error.fieldErrors[0].field is 'DataPlane.S3Protocol.BaseDomains'
+  if (!(error instanceof WardenError) || error.code !== 'InvalidSettings') throw error;
+}
+
+console.log(await warden.getOverriddenFields());   // settings environment variables override, if any
+```
+
+`updateS3ProtocolSettings` sends only the fields you set. `getSettings` and `updateSettings` still take and return the
+whole settings object as raw JSON. A tenant's own S3 and REST base domains are `s3BaseDomain` and `restBaseDomain` on
+the tenant.
+
+The audit lists (`list` with query parameters, `enumerate` with a body, tenant or system-wide) filter by `protocol`,
+`requestType` (exact: an S3 `PutObject` or `PostObject` is `ObjectWrite`, `CreateBucket` is `ContainerCreate`), and
+`statusCode`, beside the existing filters (`sessionId` too):
+
+```ts
+const page = await acme.audit.list({ protocol: 'S3', requestType: 'ContainerCreate', statusCode: 200 });
+const denied = await acme.audit.enumerate({ protocol: 's3', requestType: 'ObjectWrite', statusCode: 403 });
+```
+
+Records carry the protocol camelCase (`s3`); the filter takes either case. A non-numeric `statusCode` is a `400`.
+Warden audits security events, not every request: an S3 bucket created or deleted through Warden is audited
+(`containerProvisioned`, `containerDeleted`), and so is a denied `PutObject`, but a successful one is not.
+
 Only system administrators (an administrator, an API key, or a user with `isAdmin`) may grant
 `isAdmin` or nuke tenants. `isTenantAdmin` may be granted by system administrators or by the tenant's
 own `isTenantAdmin` users, who may also nuke other users of their tenant (not themselves and not
@@ -752,11 +917,81 @@ try {
 }
 ```
 
+## Using S3
+
+This SDK does not wrap S3: use the AWS SDK for JavaScript (`@aws-sdk/client-s3`) against PepperX's S3 port. The
+objects are the same ones the REST and WebSocket clients see, with the same user metadata, content headers, and
+checksums (see [docs/S3_API.md](../../docs/S3_API.md)). `examples/s3.mjs` is a runnable walkthrough, tested with
+`@aws-sdk/client-s3` and `@aws-sdk/s3-request-presigner` 3.1189.0 against a node and through Warden:
+
+```ts
+import { GetObjectCommand, PutObjectCommand, S3Client } from '@aws-sdk/client-s3';
+import { getSignedUrl } from '@aws-sdk/s3-request-presigner';
+
+const s3 = new S3Client({
+  endpoint: 'http://127.0.0.1:8001',      // a node's S3 port, or Warden's S3 data plane
+  region: 'us-west-1',                    // the region PepperX and Warden accept by default
+  forcePathStyle: true,                   // or false for virtual-hosted requests (below)
+  credentials: { accessKeyId, secretAccessKey },   // a Warden credential through Warden; anything on an anonymous node
+});
+
+await s3.send(new PutObjectCommand({
+  Bucket: 'reports', Key: 'q4.txt', Body: 'numbers',
+  Metadata: { owner: 'ada' }, ContentDisposition: 'attachment', ChecksumAlgorithm: 'SHA256',
+}));
+
+// A lock: the second taker gets 412 PreconditionFailed.
+await s3.send(new PutObjectCommand({ Bucket: 'reports', Key: 'lock', Body: 'worker-1', IfNoneMatch: '*' }));
+
+// A conditional read surfaces 304 as an error: treat it as "not modified".
+try {
+  await s3.send(new GetObjectCommand({ Bucket: 'reports', Key: 'q4.txt', IfNoneMatch: etag }));
+} catch (error) {
+  if (error.$metadata?.httpStatusCode !== 304) throw error;
+}
+
+const url = await getSignedUrl(s3, new GetObjectCommand({ Bucket: 'reports', Key: 'q4.txt' }), { expiresIn: 300 });
+```
+
+The tested configuration:
+
+- **Endpoint and region.** A node's S3 port (8001 by default) or Warden's S3 data plane, region `us-west-1`. A node
+  accepts any credentials by default (`S3.AllowAnonymous`); through Warden use a credential's access key and secret.
+  The credential needs a `TenantAdmin` (or other data-plane) credential scope assignment and an owner with a matching
+  role assignment, as for the REST data plane ([Credentials](#credentials)); `CreateBucket` through Warden provisions a
+  container for the credential's tenant.
+- **Addressing.** Path-style (`forcePathStyle: true`) is tested against a node and through Warden. Virtual-hosted
+  (`forcePathStyle: false`, bucket in the host name) needs a base domain and an endpoint on it: `S3.BaseDomains` on a
+  node, or Warden's `dataPlane.s3Protocol.baseDomains` or a tenant's `s3BaseDomain` (`docs/S3_API.md`). It is tested
+  through Warden, with base domain `s3.localhost` and endpoint `http://s3.localhost:<port>` (`*.localhost` resolves to
+  127.0.0.1).
+- **Checksums.** `@aws-sdk/client-s3` adds a CRC32 checksum to uploads by default; PepperX verifies it and stores it,
+  and the example's SHA256 (`ChecksumAlgorithm`) is verified and stored the same way. `GetObject` and `HeadObject` with
+  `ChecksumMode: 'ENABLED'` return it, and the AWS SDK validates it on `GetObject`. `readObjectMetadata` reports the
+  same checksum as `checksumAlgorithm` and `checksumValue`.
+- **Conditional writes as a lock.** `IfNoneMatch: '*'` creates only (a second taker gets `412`), and `IfMatch: etag`
+  is compare and swap (a stale ETag gets `412`), as over REST.
+- **Conditional reads.** `GetObject` with `IfNoneMatch` answers `304`, which the AWS SDK raises as an error with
+  `$metadata.httpStatusCode` 304.
+- **Presigned URLs.** `getSignedUrl` (SigV4) URLs work with a plain `fetch`, against a node and through Warden.
+
+Run it against a node (and, with `PEPPERX_URL`, read the S3-written object through the REST client too; build the SDK
+first):
+
+```bash
+npm run build
+PEPPERX_S3_URL=http://127.0.0.1:8001 PEPPERX_URL=http://127.0.0.1:8000 node examples/s3.mjs   # or npm run example:s3
+```
+
+Through Warden set `PEPPERX_S3_URL` to Warden's S3 port, `PEPPERX_S3_ACCESS_KEY` and `PEPPERX_S3_SECRET_KEY` to a
+credential's keys, and for the REST step `PEPPERX_URL`, `PEPPERX_ACCESS_KEY`, `PEPPERX_SECRET_KEY`, and
+`PEPPERX_TENANT`. `PEPPERX_S3_ADDRESSING=virtual` switches to virtual-hosted requests.
+
 ## Other protocols
 
-PepperX also speaks S3, Redis RESP, and MCP. Those surfaces are best consumed with their standard
-clients (the AWS SDK for JavaScript, `ioredis` or `node-redis`, and any MCP client) rather than
-through this SDK. See the protocol references in the [repository root](../../README.md).
+PepperX also speaks Redis RESP and MCP. Those surfaces are best consumed with their standard clients (`ioredis` or
+`node-redis`, and any MCP client) rather than through this SDK, which has no RESP or MCP client. See the protocol
+references in the [repository root](../../README.md).
 
 ## Development
 
@@ -773,6 +1008,7 @@ npm test                        # unit tests always; live tests skip when no nod
 node examples/console.mjs       # narrated end-to-end walkthrough
 node examples/datatypes.mjs     # data types walkthrough: leaderboard, session, queue, transaction, ...
 node examples/versioning.mjs    # versioning walkthrough: overwrite, list, read old, delete, undelete, restore
+node examples/s3.mjs            # the AWS SDK against PepperX S3: metadata, checksums, a lock, 304, presigned URL
 ```
 
 Run the live tests once against a Durable node and once against a Memory node; tests that only apply
@@ -793,6 +1029,14 @@ server at http://127.0.0.1:8000 requires authentication") instead of failing. Po
 | `PEPPERX_EMAIL`, `PEPPERX_PASSWORD` | Sign in for a Warden session, refreshed as needed. Used when `PEPPERX_TOKEN` is unset. |
 | `PEPPERX_ACCESS_KEY`, `PEPPERX_SECRET_KEY` | Send a Warden credential's keys directly. Used when neither of the above is set. |
 | `PEPPERX_TENANT` | Tenant GUID sent with the credentials above (`x-tenant-guid`), for example `default`. |
+| `PEPPERX_S3_URL` | The S3 endpoint for `test/s3.live.test.ts` and `examples/s3.mjs`. Default `http://127.0.0.1:8001`. The test skips, saying why, when it does not answer. |
+| `PEPPERX_S3_ACCESS_KEY`, `PEPPERX_S3_SECRET_KEY` | The S3 credential. Default `PEPPERX_ACCESS_KEY` and `PEPPERX_SECRET_KEY` when set, else a placeholder (an anonymous node accepts any). |
+| `PEPPERX_S3_REGION` | The S3 region. Default `us-west-1`. |
+| `PEPPERX_S3_ADDRESSING` | `path` (default) or `virtual` (the bucket in the host name; needs a base domain). |
+
+The object attribute and conditional request live tests (`test/attributes.live.test.ts`) run with the other live
+tests; their per-version case also needs `PEPPERX_VERSIONING=1`. When the REST node also answers, the S3 live test
+reads the S3-written object through the REST client as the example's last step.
 
 Through Warden, use a tenant administrator (or a user with equivalent roles) in the tenant named by
 `PEPPERX_TENANT`. Node administration calls (statistics, nodes, memory, settings) and the node's own
@@ -800,10 +1044,13 @@ health fields are not served to tenant users on Warden's data plane. The suite d
 server (health without the node's `Status`, or 403/404 on `GET /v1.0/admin/statistics`) and skips the
 node-admin tests with that reason; run them against a bare node.
 
-The Warden suite (`test/warden.live.test.ts`) starts its own Memory-mode PepperX node and Warden on
-free ports on 127.0.0.1 (SQLite, temporary directories) and stops them afterwards. It needs `dotnet`
-on PATH and skips otherwise. It builds `src/PepperX.Server` and `src/PepperX.Warden.Server` first;
-these variables change that:
+The Warden suites (`test/warden.live.test.ts`, `test/warden.websocket.live.test.ts`, and `test/warden.s3.live.test.ts`)
+start their own Memory-mode PepperX node and Warden on free ports on 127.0.0.1 (SQLite, temporary directories) and
+stop them afterwards, with REST, WebSockets, and S3 enabled on both and Warden's S3 base domain set to
+`s3.localhost`. The S3 suite provisions a tenant user with the `TenantAdmin` role and a `Hybrid` credential scoped to
+`TenantAdmin`, runs `examples/s3.mjs` through Warden path-style and virtual-hosted, checks the S3 audit filters, and
+reads and changes the S3 settings (restoring them). They need `dotnet` on PATH and skip otherwise. They build
+`src/PepperX.Server` and `src/PepperX.Warden.Server` first; these variables change that:
 
 | Variable | Effect |
 | --- | --- |

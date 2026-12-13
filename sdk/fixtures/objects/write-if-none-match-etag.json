@@ -1,0 +1,12 @@
+{
+  "StatusCode": 501,
+  "Headers": {
+    "content-type": "application/json",
+    "content-length": "108"
+  },
+  "Body": {
+    "Error": "NotImplemented",
+    "Message": "If-None-Match on a write accepts only '*'.",
+    "StatusCode": 501
+  }
+}

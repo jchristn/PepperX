@@ -53,7 +53,9 @@ namespace PepperX.Sdk.Test.Automated
                 Case("UserNuke", "User nuke: tenant administrators within their tenant, never themselves, IsAdmin users, or protected users", UserNukeAsync),
                 Case("AdminFlags", "IsAdmin is granted by system administrators only; IsTenantAdmin by them or the tenant's administrators", AdminFlagsAsync),
                 Case("AuditAndHistory", "Audit search and read, request history list, read, summary, container findings, settings", AuditAndHistoryAsync),
-                Case("Errors", "Errors map to WardenException with the server's code, status, classification, and request ID", ErrorsAsync)
+                Case("Errors", "Errors map to WardenException with the server's code, status, classification, and request ID", ErrorsAsync),
+                Case("S3Example", "The S3 example through Warden's S3 data plane, path-style and virtual-hosted, with the REST read through Warden; the S3 audit filters", S3ExampleAsync),
+                Case("S3Settings", "S3 data plane settings: typed read, a live update restored, a bad base domain is 400 with the field, overridden fields", S3SettingsAsync)
             };
 
             return new TestSuiteDescriptor(S, "SDK: Warden management client (end to end)", cases, StartAsync, StopAsync);
@@ -715,6 +717,134 @@ namespace PepperX.Sdk.Test.Automated
             }
         }
 
+        private static async Task S3ExampleAsync(WardenHarness h, CancellationToken ct)
+        {
+            using (WardenManagementClient admin = Admin(h))
+            {
+                // Both grants are needed: a TenantAdmin role for the user and a TenantAdmin scope for the credential.
+                WardenTenantScope t = admin.Tenant(await NewTenantAsync(admin, ct).ConfigureAwait(false));
+                WardenUser owner = await NewUserAsync(t, ct, isTenantAdmin: true).ConfigureAwait(false);
+                await t.UserRoleAssignments.CreateAsync(new WardenUserRoleAssignmentRequest { UserId = owner.Id, RoleName = "TenantAdmin", ResourceScope = WardenResourceScopeEnum.Tenant }, ct).ConfigureAwait(false);
+                WardenCredentialSecret key = await t.Credentials.CreateAsync(new WardenCredentialRequest { UserId = owner.Id, Name = "s3-example", AuthMode = WardenCredentialAuthModeEnum.Hybrid }, ct).ConfigureAwait(false);
+                await t.CredentialScopeAssignments.CreateAsync(new WardenCredentialScopeAssignmentRequest { CredentialId = key.Credential!.Id, RoleName = "TenantAdmin", ResourceScope = WardenResourceScopeEnum.Tenant }, ct).ConfigureAwait(false);
+                DateTime started = DateTime.UtcNow.AddSeconds(-5);
+
+                using (PepperXRestClient rest = new PepperXRestClient(h.RestUrl, PepperXAuthOptions.FromAccessKey(key.Credential.AccessKey!, key.SecretKey!, t.TenantId)))
+                {
+                    foreach (bool virtualHosted in new[] { false, true })
+                    {
+                        using (System.IO.StringWriter output = new System.IO.StringWriter())
+                        {
+                            try
+                            {
+                                await PepperX.Sdk.ConsoleApp.S3Example.RunAsync(virtualHosted ? h.S3VirtualUrl : h.S3Url, key.Credential.AccessKey!, key.SecretKey!, WardenHarness.S3Region, virtualHosted, output, rest, ct).ConfigureAwait(false);
+                            }
+                            catch (Exception ex)
+                            {
+                                throw new Exception("S3 example through Warden (" + (virtualHosted ? "virtual-hosted" : "path-style") + "): " + ex.GetType().Name + ": " + ex.Message + "\nOutput:\n" + output, ex);
+                            }
+
+                            SdkSuites.Assert(output.ToString().Contains("PepperX REST read: UserMetadata owner=ada", StringComparison.Ordinal), "the REST read through Warden sees the S3 object");
+                        }
+                    }
+                }
+
+                // Audit filters: the two CreateBucket requests are S3 ContainerCreate records answered 200.
+                WardenAuditQuery created = new WardenAuditQuery { Protocol = WardenProtocolEnum.S3, RequestType = "ContainerCreate", StatusCode = 200, FromUtc = started };
+                WardenEnumerationResult<WardenAuditRecord> listed = await t.Audit.ListAsync(created, ct).ConfigureAwait(false);
+                SdkSuites.Assert(listed.Objects.Count >= 2, "the GET list filters by protocol, request type, and status (" + listed.Objects.Count + " records)");
+                foreach (WardenAuditRecord record in listed.Objects)
+                {
+                    SdkSuites.AssertEqual(WardenProtocolEnum.S3, record.Protocol, "protocol");
+                    SdkSuites.AssertEqual("ContainerCreate", record.RequestType, "request type");
+                    SdkSuites.AssertEqual(200, record.StatusCode, "status");
+                }
+
+                // Warden audits refusals, not every permitted request, so provoke an S3 ObjectWrite record: a PutObject by a
+                // credential with no scope assignment is denied.
+                WardenCredentialSecret unscoped = await t.Credentials.CreateAsync(new WardenCredentialRequest { UserId = owner.Id, Name = "s3-unscoped", AuthMode = WardenCredentialAuthModeEnum.Hybrid }, ct).ConfigureAwait(false);
+                string bucket = "s3denied-" + Guid.NewGuid().ToString("N").Substring(0, 10);
+                using (Amazon.S3.AmazonS3Client granted = S3Client(h, key.Credential.AccessKey!, key.SecretKey!))
+                using (Amazon.S3.AmazonS3Client denied = S3Client(h, unscoped.Credential!.AccessKey!, unscoped.SecretKey!))
+                {
+                    await granted.PutBucketAsync(new Amazon.S3.Model.PutBucketRequest { BucketName = bucket }, ct).ConfigureAwait(false);
+                    try
+                    {
+                        await denied.PutObjectAsync(new Amazon.S3.Model.PutObjectRequest { BucketName = bucket, Key = "nope", ContentBody = "x" }, ct).ConfigureAwait(false);
+                        throw new Exception("Assertion failed: a credential with no scope must not write");
+                    }
+                    catch (Amazon.S3.AmazonS3Exception ex)
+                    {
+                        SdkSuites.AssertEqual(System.Net.HttpStatusCode.Forbidden, ex.StatusCode, "the unscoped PutObject is 403");
+                    }
+                    finally
+                    {
+                        await granted.DeleteBucketAsync(new Amazon.S3.Model.DeleteBucketRequest { BucketName = bucket }, ct).ConfigureAwait(false);
+                    }
+                }
+
+                WardenEnumerationResult<WardenAuditRecord> writes = await t.Audit.EnumerateAsync(new WardenAuditQuery { Protocol = WardenProtocolEnum.S3, RequestType = "ObjectWrite", StatusCode = 403, FromUtc = started, MaxResults = 1000 }, ct).ConfigureAwait(false);
+                if (writes.Objects.Count == 0)
+                {
+                    WardenEnumerationResult<WardenAuditRecord> all = await t.Audit.EnumerateAsync(new WardenAuditQuery { FromUtc = started, MaxResults = 1000 }, ct).ConfigureAwait(false);
+                    throw new Exception("Assertion failed: enumerate filters the denied S3 ObjectWrite; records since the start: "
+                        + String.Join("; ", all.Objects.Select(r => r.EventType + "/" + r.Protocol + "/" + r.RequestType + "/" + r.StatusCode)));
+                }
+
+                SdkSuites.Assert(writes.Objects.All(r => r.Protocol == WardenProtocolEnum.S3 && r.RequestType == "ObjectWrite" && r.StatusCode == 403), "only S3 ObjectWrite records answered 403");
+                SdkSuites.Assert(writes.Objects.Any(r => r.CredentialId == unscoped.Credential.Id), "the denied credential's record");
+                WardenEnumerationResult<WardenAuditRecord> rest200 = await t.Audit.EnumerateAsync(new WardenAuditQuery { Protocol = WardenProtocolEnum.Rest, StatusCode = 200, FromUtc = started, MaxResults = 1000 }, ct).ConfigureAwait(false);
+                SdkSuites.Assert(rest200.Objects.All(r => r.Protocol == WardenProtocolEnum.Rest && r.StatusCode == 200), "the status filter holds on another protocol");
+
+                // The typed StatusCode cannot be non-numeric, so check the server's 400 with a raw request.
+                using (System.Net.Http.HttpClient http = new System.Net.Http.HttpClient())
+                using (System.Net.Http.HttpRequestMessage request = new System.Net.Http.HttpRequestMessage(System.Net.Http.HttpMethod.Get, h.ManagementUrl + "/v1.0/tenants/" + t.TenantId + "/audit?statusCode=abc"))
+                {
+                    request.Headers.TryAddWithoutValidation("x-api-key", h.ApiKey);
+                    using (System.Net.Http.HttpResponseMessage response = await http.SendAsync(request, ct).ConfigureAwait(false))
+                    {
+                        SdkSuites.AssertEqual(400, (int)response.StatusCode, "a non-numeric statusCode is 400");
+                    }
+                }
+            }
+        }
+
+        private static async Task S3SettingsAsync(WardenHarness h, CancellationToken ct)
+        {
+            using (WardenManagementClient admin = Admin(h))
+            {
+                WardenS3ProtocolSettings before = await admin.GetS3ProtocolSettingsAsync(ct).ConfigureAwait(false);
+                SdkSuites.Assert(before.BaseDomains != null && before.BaseDomains.Contains(WardenHarness.S3BaseDomain), "the harness base domain");
+                SdkSuites.Assert(before.Regions != null && before.Regions.Contains(WardenHarness.S3Region), "the default region");
+                SdkSuites.AssertEqual("s3", before.Service, "service");
+                SdkSuites.AssertEqual(true, before.PostObjectEnabled, "POST uploads on by default");
+                SdkSuites.Assert(before.ClockSkewSeconds > 0 && before.MaxPresignedExpirySeconds > 0 && before.ListBufferLimitBytes > 0, "limits");
+
+                try
+                {
+                    WardenSettingsUpdateResult off = await admin.UpdateS3ProtocolSettingsAsync(new WardenS3ProtocolSettings { PostObjectEnabled = false }, ct).ConfigureAwait(false);
+                    SdkSuites.Assert(off.RestartRequired.Count == 0, "the S3 section applies live (restart required: " + String.Join(", ", off.RestartRequired) + ")");
+                    WardenS3ProtocolSettings changed = await admin.GetS3ProtocolSettingsAsync(ct).ConfigureAwait(false);
+                    SdkSuites.AssertEqual(false, changed.PostObjectEnabled, "POST uploads off");
+                    SdkSuites.Assert(changed.BaseDomains!.Contains(WardenHarness.S3BaseDomain), "a partial update keeps the base domains");
+
+                    WardenException refused = await ExpectAsync(() => admin.UpdateS3ProtocolSettingsAsync(new WardenS3ProtocolSettings { BaseDomains = new List<string> { "bad domain!" } }, ct), 400, "InvalidSettings", "a bad base domain").ConfigureAwait(false);
+                    SdkSuites.Assert(refused.FieldErrors().Any(f => f.Field == "DataPlane.S3Protocol.BaseDomains"), "the field error names DataPlane.S3Protocol.BaseDomains");
+                    WardenS3ProtocolSettings unchanged = await admin.GetS3ProtocolSettingsAsync(ct).ConfigureAwait(false);
+                    SdkSuites.Assert(unchanged.BaseDomains!.Contains(WardenHarness.S3BaseDomain), "a refused update changes nothing");
+                }
+                finally
+                {
+                    await admin.UpdateS3ProtocolSettingsAsync(new WardenS3ProtocolSettings { PostObjectEnabled = before.PostObjectEnabled ?? true }, ct).ConfigureAwait(false);
+                }
+
+                WardenS3ProtocolSettings restored = await admin.GetS3ProtocolSettingsAsync(ct).ConfigureAwait(false);
+                SdkSuites.AssertEqual(before.PostObjectEnabled, restored.PostObjectEnabled, "restored");
+                List<string> overridden = await admin.GetOverriddenFieldsAsync(ct).ConfigureAwait(false);
+                SdkSuites.Assert(overridden.Contains("Bootstrap.AdministratorEmail"), "the bootstrap environment variables are overridden fields");
+            }
+        }
+
         #endregion
 
         #region Private-Methods
@@ -747,6 +877,19 @@ namespace PepperX.Sdk.Test.Automated
             _Harness?.Dispose();
             _Harness = null;
             return ValueTask.CompletedTask;
+        }
+
+        private static Amazon.S3.AmazonS3Client S3Client(WardenHarness h, string accessKey, string secretKey)
+        {
+            Amazon.S3.AmazonS3Config config = new Amazon.S3.AmazonS3Config
+            {
+                ServiceURL = h.S3Url,
+                ForcePathStyle = true,
+                UseHttp = true,
+                AuthenticationRegion = WardenHarness.S3Region,
+                MaxErrorRetry = 0
+            };
+            return new Amazon.S3.AmazonS3Client(new Amazon.Runtime.BasicAWSCredentials(accessKey, secretKey), config);
         }
 
         private static WardenManagementClient Admin(WardenHarness h)

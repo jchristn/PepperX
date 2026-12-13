@@ -55,10 +55,15 @@ namespace PepperX.Sdk
         /// <param name="key">Key.</param>
         /// <param name="value">The envelope.</param>
         /// <param name="options">Optional labels, tags, metadata object, overwrite behavior, and expiry; the content
-        /// type is always the envelope content type.</param>
+        /// type is always the envelope content type. Over REST, <see cref="WriteObjectRequest.IfMatch"/> and
+        /// <see cref="WriteObjectRequest.IfNoneMatch"/> apply (against the envelope's ETag); user metadata and content
+        /// headers are for strings only.</param>
         /// <param name="token">Cancellation token.</param>
         /// <returns>The write result.</returns>
         /// <exception cref="InvalidValueEnvelopeException">The envelope is malformed.</exception>
+        /// <exception cref="ArgumentException">The options carry user metadata or content headers, which a structured
+        /// value does not take (the server refuses them with 400), or an invalid condition.</exception>
+        /// <exception cref="NotSupportedException">The WebSocket client was given a write condition.</exception>
         Task<ObjectWriteResponse> WriteValueAsync(string container, string key, ValueEnvelope value, WriteObjectRequest? options = null, CancellationToken token = default);
 
         /// <summary>

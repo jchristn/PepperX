@@ -1,7 +1,9 @@
 """Shared fixtures: a PepperX node and a PepperX.Warden in front of it, started once per test run.
 
 The ``warden_stack`` fixture builds (unless told not to) and starts a Memory-mode PepperX node and a Warden on free
-ports on 127.0.0.1, with SQLite in a temporary directory, and stops both when the run ends. Tests that use it skip
+ports on 127.0.0.1, with SQLite in a temporary directory, and stops both when the run ends. Both serve S3: Warden's S3
+data plane forwards to the node's S3 port and takes ``s3.localhost`` as a base domain, so virtual-hosted requests to
+``http://{bucket}.s3.localhost:{port}`` work (``*.localhost`` resolves to 127.0.0.1). Tests that use it skip
 when ``dotnet`` is not on PATH or ``PEPPERX_WARDEN_TESTS=0``.
 
 Environment:
@@ -48,6 +50,11 @@ class WardenStack:
     admin_email: str
     admin_password: str
     work_dir: Path
+    s3_url: str = ""
+    """Warden's S3 data plane, path-style (``http://127.0.0.1:{port}``)."""
+    s3_virtual_url: str = ""
+    """The same port under the base domain, for virtual-hosted addressing (``http://s3.localhost:{port}``)."""
+    node_s3_url: str = ""
     processes: list[subprocess.Popen[bytes]] = field(default_factory=list)
     outputs: list[IO[bytes]] = field(default_factory=list)
 
@@ -153,13 +160,13 @@ def _start(root: Path) -> WardenStack:
     node_dir.mkdir()
     warden_dir.mkdir()
 
-    node_rest, node_ws = _free_port(), _free_port()
+    node_rest, node_ws, node_s3 = _free_port(), _free_port(), _free_port()
     _write_json(
         node_dir / "pepperx.json",
         {
             "Logging": {"ConsoleLogging": True, "FileLogging": False},
             "Rest": {"Enabled": True, "Hostname": "127.0.0.1", "Port": node_rest},
-            "S3": {"Enabled": False},
+            "S3": {"Enabled": True, "Hostname": "127.0.0.1", "Port": node_s3},
             "Resp": {"Enabled": False},
             "Websocket": {"Enabled": True, "Hostname": "127.0.0.1", "Port": node_ws},
             "Mcp": {"Enabled": False},
@@ -167,7 +174,7 @@ def _start(root: Path) -> WardenStack:
         },
     )
 
-    management, rest, ws = _free_port(), _free_port(), _free_port()
+    management, rest, ws, s3 = _free_port(), _free_port(), _free_port(), _free_port()
     api_key = "py-harness-key-" + base64.b16encode(os.urandom(12)).decode().lower()
     _write_json(
         warden_dir / "warden.json",
@@ -176,15 +183,17 @@ def _start(root: Path) -> WardenStack:
             "dataPlane": {
                 "rest": {"enabled": True, "hostname": "127.0.0.1", "port": rest},
                 "websockets": {"enabled": True, "hostname": "127.0.0.1", "port": ws},
-                "s3": {"enabled": False},
+                "s3": {"enabled": True, "hostname": "127.0.0.1", "port": s3},
                 "mcpHttp": {"enabled": False},
                 "mcpTcp": {"enabled": False},
                 "resp": {"enabled": False},
+                "s3Protocol": {"baseDomains": ["s3.localhost"]},
             },
             "backend": {
                 "nodeHostname": "127.0.0.1",
                 "restPort": node_rest,
                 "websocketsPort": node_ws,
+                "s3Port": node_s3,
                 "proxyProtocol": False,
                 "healthCheckIntervalMs": 1000,
             },
@@ -214,6 +223,9 @@ def _start(root: Path) -> WardenStack:
         rest_url=f"http://127.0.0.1:{rest}",
         websocket_url=f"ws://127.0.0.1:{ws}/",
         node_url=f"http://127.0.0.1:{node_rest}",
+        s3_url=f"http://127.0.0.1:{s3}",
+        s3_virtual_url=f"http://s3.localhost:{s3}",
+        node_s3_url=f"http://127.0.0.1:{node_s3}",
         api_key=api_key,
         admin_email=ADMIN_EMAIL,
         admin_password=ADMIN_PASSWORD,

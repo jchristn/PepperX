@@ -2,6 +2,7 @@ namespace PepperX.Sdk.Warden
 {
     using System;
     using System.Collections.Generic;
+    using System.Globalization;
     using System.Net.Http;
     using System.Threading;
     using System.Threading.Tasks;
@@ -87,20 +88,23 @@ namespace PepperX.Sdk.Warden
         /// </summary>
         /// <param name="parameters">Parameters to add to.</param>
         /// <param name="query">Query.</param>
-        /// <exception cref="ArgumentException">The query sets more than one event type, a session ID, a protocol, or creation bounds.</exception>
+        /// <exception cref="ArgumentException">The query sets more than one event type, or creation bounds.</exception>
         protected override void AppendListParameters(List<KeyValuePair<string, string>> parameters, WardenAuditQuery query)
         {
             base.AppendListParameters(parameters, query);
             if (query.EventTypes != null && query.EventTypes.Count > 1) throw new ArgumentException("The GET list accepts one event type; use EnumerateAsync for more.", nameof(query));
-            if (query.SessionId != null || query.Protocol != null) throw new ArgumentException("The GET list does not accept SessionId or Protocol; use EnumerateAsync.", nameof(query));
             Add(parameters, "tenantId", query.TenantId);
             if (query.EventTypes != null && query.EventTypes.Count == 1) Add(parameters, "eventType", WardenJson.EnumText(query.EventTypes[0]));
             Add(parameters, "principalId", query.PrincipalId);
             Add(parameters, "userId", query.UserId);
             Add(parameters, "credentialId", query.CredentialId);
+            Add(parameters, "sessionId", query.SessionId);
             Add(parameters, "resourceId", query.ResourceId);
             Add(parameters, "requestId", query.RequestId);
             Add(parameters, "correlationId", query.CorrelationId);
+            if (query.Protocol != null) Add(parameters, "protocol", query.Protocol.Value.ToString());
+            Add(parameters, "requestType", query.RequestType);
+            if (query.StatusCode != null) Add(parameters, "statusCode", query.StatusCode.Value.ToString(CultureInfo.InvariantCulture));
             Add(parameters, "fromUtc", query.FromUtc);
             Add(parameters, "toUtc", query.ToUtc);
         }

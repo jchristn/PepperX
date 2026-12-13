@@ -179,6 +179,132 @@ await client.SetContainerDefaultTtlAsync("cache", 300);    // change it to five 
 await client.SetContainerDefaultTtlAsync("cache", null);   // remove it
 ```
 
+### User metadata and content headers
+
+A string can carry the per-object attributes S3 clients use: user metadata (S3's `x-amz-meta-*`) and the
+content headers `Content-Disposition`, `Content-Encoding`, `Content-Language`, `Cache-Control`, and `Expires`.
+They belong to the object, not to a protocol: what you write here, S3 `HeadObject` returns, and what an S3 client
+writes, these reads return. They are separate from labels, tags, and the metadata object.
+
+```csharp
+await client.WriteObjectAsync("reports", "2026/q4.pdf", File.ReadAllBytes("q4.pdf"), new WriteObjectRequest
+{
+    ContentType = "application/pdf",
+    UserMetadata = new Dictionary<string, string> { { "owner", "ada" }, { "mtime", "1765530000" } },
+    ContentDisposition = "attachment; filename=\"q4.pdf\"",
+    ContentLanguage = "en-US",
+    CacheControl = "max-age=3600",
+    ExpiresHeader = "Thu, 31 Dec 2026 23:59:59 GMT"     // the Expires header text; not the object's expiry
+});
+
+ObjectReadResult? read = await client.ReadObjectAsync("reports", "2026/q4.pdf");
+Console.WriteLine(read!.UserMetadata["owner"] + " " + read.ContentDisposition + " " + read.CacheControl);
+
+ObjectMetadata? metadata = await client.ReadObjectMetadataAsync("reports", "2026/q4.pdf");
+Console.WriteLine(metadata!.ChecksumAlgorithm + " " + metadata.ChecksumValue + " " + metadata.ChecksumType);
+```
+
+| Field | On `WriteObjectRequest` | On `ObjectReadResult` | On `ObjectMetadata` |
+|---|---|---|---|
+| `UserMetadata` (names lowercase) | yes | yes | yes |
+| `ContentDisposition`, `ContentEncoding`, `ContentLanguage`, `CacheControl`, `ExpiresHeader` | yes | yes | yes |
+| `ChecksumAlgorithm` (`Crc32`, `Crc32c`, `Crc64Nvme`, `Sha1`, `Sha256`), `ChecksumValue` (base64; a composite one ends `-N`), `ChecksumType` (`FullObject` or `Composite`) | computed by the server | no | yes |
+| `PartCount` (objects uploaded over S3 in parts), `Etag` (their stored `digest-N` ETag) | no | no | yes |
+
+- **How they travel.** The REST client sends them as headers on its raw `PUT` (`x-pepperx-user-<name>` per entry,
+  and the content headers themselves). HTTP header values must be US-ASCII, so when a user metadata value or a
+  content header is not printable US-ASCII (bytes 0x20 to 0x7E, or tab), the write is sent as JSON
+  (`POST .../object`, the payload in base64) instead, which carries any value exactly. The streaming overload then
+  buffers the stream in memory.
+- **Non-ASCII on REST reads.** A REST `GET` sends header values as stored, and a non-ASCII value arrives as `?`
+  (`café` reads as `caf?`). `ReadObjectMetadataAsync` and WebSocket reads carry it exactly.
+- **Content-Encoding labels the bytes.** PepperX stores and returns the bytes as written: a gzip body written with
+  `ContentEncoding = "gzip"` reads back as the same gzip bytes. The SDK's own `HttpClient` does not decompress; if
+  you pass your own `HttpClient`, leave `AutomaticDecompression` off.
+- **A write replaces them.** Each write sets them from that write alone (an overwrite without them leaves none),
+  while `UpdateObjectMetadataAsync` and expiry updates keep them. Each version keeps its own: a read or metadata read
+  with a version ID returns that version's.
+- **Strings only.** The server refuses them on a structured value with `400`; `WriteValueAsync` refuses them with
+  `ArgumentException` before sending.
+- **Checksums.** Every string written over REST, WebSockets, or S3 gets a full-object CRC64NVME unless the node's
+  `S3.DefaultChecksumAlgorithm` is `None`; an S3 upload that sends its own checksum keeps that one.
+
+### Conditional writes
+
+`IfNoneMatch = "*"` writes only when the key has no current value, so it works as a lock; `IfMatch` writes only
+when the current value's ETag matches (`ObjectReadResult.ETag`, quoted or not; `"*"` matches any value), which is
+compare and swap. Both are REST only.
+
+```csharp
+try
+{
+    await client.WriteObjectAsync("jobs", "lock", Encoding.UTF8.GetBytes("worker-1"), new WriteObjectRequest { IfNoneMatch = "*" });
+    // This worker holds the lock.
+}
+catch (PreconditionFailedException)
+{
+    // Another worker holds it (412).
+}
+
+ObjectReadResult current = (await client.ReadObjectAsync("jobs", "counter"))!;
+long next = Int64.Parse(Encoding.UTF8.GetString(current.Data)) + 1;
+try
+{
+    await client.WriteObjectAsync("jobs", "counter", Encoding.UTF8.GetBytes(next.ToString()), new WriteObjectRequest { IfMatch = current.ETag });
+}
+catch (PreconditionFailedException)
+{
+    // The value changed since it was read (412): read again and retry.
+}
+catch (ConditionalWriteConflictException)
+{
+    // Another write committed between the check and this commit (409): read again and retry.
+}
+```
+
+| Outcome | Result |
+|---|---|
+| The condition holds | `201`, the usual `ObjectWriteResponse` |
+| `IfNoneMatch = "*"` on an existing key, or a stale `IfMatch` | `PreconditionFailedException` (412, `ApiErrorEnum.PreconditionFailed`); nothing was written |
+| `IfMatch` on a key with no current value | `PepperXException` with `ApiErrorEnum.NotFound` (404); not null, the write did not happen |
+| The condition held when checked, but another write committed first | `ConditionalWriteConflictException` (409, `ApiErrorEnum.Conflict`). A 409 from an unconditional or `NoOverwrite` write stays a plain `PepperXException` with `Conflict` |
+
+Both typed exceptions are `PepperXException`s. The SDK refuses with `ArgumentException`, before sending, an
+`IfNoneMatch` other than `"*"` (the server can never accept an ETag there; it would answer `501`) and a condition
+combined with `NoOverwrite` (the server ignores conditions when `NoOverwrite` is set). `WriteValueAsync` takes the
+same conditions, compared with the ETag of the value's JSON envelope.
+
+### Conditional reads
+
+`ObjectReadOptions` adds the conditional request headers (and the version ID) to a REST read. A `304 Not Modified`
+is a result, never null and never an exception: `NotModified` is true, `Data` is empty, and `ETag`,
+`LastModifiedUtc`, and `VersionId` are filled. Every other read has `NotModified` false.
+
+```csharp
+ObjectReadResult cached = (await client.ReadObjectAsync("photos", "cat.jpg"))!;
+
+ObjectReadResult? fresh = await client.ReadObjectAsync("photos", "cat.jpg", new ObjectReadOptions { IfNoneMatch = cached.ETag });
+if (fresh != null && fresh.NotModified)
+{
+    // Keep the cached copy.
+}
+
+// IfMatch and IfUnmodifiedSince that do not hold throw PreconditionFailedException (412).
+await client.ReadObjectAsync("photos", "cat.jpg", new ObjectReadOptions { IfMatch = cached.ETag, IfModifiedSince = cached.LastModifiedUtc });
+```
+
+| Option | Header | When it does not hold |
+|---|---|---|
+| `IfMatch` | `If-Match` | `PreconditionFailedException` (412) |
+| `IfUnmodifiedSince` | `If-Unmodified-Since` (HTTP date, UTC) | `PreconditionFailedException` (412) |
+| `IfNoneMatch` | `If-None-Match` | `NotModified` result (304) |
+| `IfModifiedSince` | `If-Modified-Since` (HTTP date, UTC) | `NotModified` result (304) |
+| `VersionId` | `versionId` query parameter | As `ReadObjectAsync(container, key, versionId)` |
+
+The server evaluates them exactly as S3 `GetObject` does. A missing key is still null whatever the conditions.
+Pass a typed `null` (`(ObjectReadOptions?)null`) if you need one, since a bare `null` is ambiguous with the
+`versionId` overload. WebSocket reads take no conditions.
+
 ## WebSocket quickstart
 
 Use it when you issue many operations and want to avoid per-request connection overhead. Requests are correlated by identifier, so concurrent calls on one client are safe.
@@ -199,6 +325,11 @@ The WebSocket client also supports expiry. `WriteObjectAsync` honors the same
 `WriteObjectRequest` fields, `CreateContainerAsync` accepts a default TTL, and `UpdateExpiryAsync`
 behaves as it does over REST. `ReadObjectResultAsync` returns the payload together with its extent
 identifier, checksum, and `ExpiresUtc`; `ReadObjectAsync` still returns only the bytes.
+
+User metadata and the content headers travel in the WebSocket `write` and come back from `ReadObjectResultAsync`
+and `ReadObjectMetadataAsync`, exactly, non-ASCII included. Conditional writes and reads are REST only: a
+`WriteObjectRequest` with `IfMatch` or `IfNoneMatch` throws `NotSupportedException` before anything is sent, and
+`WriteValueAsync` refuses the attributes with `ArgumentException`, as over REST.
 
 ### Change notifications
 
@@ -751,6 +882,48 @@ await foreach (WardenUser u in acme.Users.AllAsync(new WardenEnumerationQuery { 
 `ListAsync` throws `ArgumentException` for fields its `GET` route does not take (creation bounds, more
 than one audit event type); use `EnumerateAsync` for those.
 
+Audit queries (`WardenAuditQuery`) filter by `Protocol`, `RequestType` (for example `ContainerCreate` or
+`ObjectWrite`), `StatusCode`, and `SessionId` on both `ListAsync` and `EnumerateAsync`. Warden audits refusals and
+management events, not every permitted request (request history has those), so a successful S3 `PutObject` leaves
+no `ObjectWrite` audit record while a denied one does:
+
+```csharp
+WardenEnumerationResult<WardenAuditRecord> denied = await acme.Audit.ListAsync(new WardenAuditQuery
+{
+    Protocol = WardenProtocolEnum.S3,
+    RequestType = "ObjectWrite",
+    StatusCode = 403
+});
+```
+
+### S3 data plane settings
+
+`dataPlane.s3Protocol` is typed as `WardenS3ProtocolSettings`: `Regions`, `Service`, `ClockSkewSeconds`,
+`MaxPresignedExpirySeconds`, `ListBufferLimitBytes`, `ErrorBufferLimitBytes`, `DeleteObjectsBodyLimitBytes`,
+`BaseDomains` (for virtual-hosted addressing), and `PostObjectEnabled`. An update sends only the properties you set
+and applies without a restart.
+
+```csharp
+WardenS3ProtocolSettings s3 = await admin.GetS3ProtocolSettingsAsync();
+await admin.UpdateS3ProtocolSettingsAsync(new WardenS3ProtocolSettings { BaseDomains = new List<string> { "s3.example.com" } });
+
+try
+{
+    await admin.UpdateS3ProtocolSettingsAsync(new WardenS3ProtocolSettings { BaseDomains = new List<string> { "bad domain!" } });
+}
+catch (WardenException ex) when (ex.Code == "InvalidSettings")
+{
+    foreach (WardenFieldError error in ex.FieldErrors())
+        Console.WriteLine(error.Field + ": " + error.Message);   // DataPlane.S3Protocol.BaseDomains: ...
+}
+
+List<string> fromEnvironment = await admin.GetOverriddenFieldsAsync();   // fields an environment variable sets
+```
+
+`WardenException.FieldErrors()` reads the `field` and `message` of each entry in `Details`, for any validation
+error. `GetOverriddenFieldsAsync` returns the settings fields an environment variable overrides; changing them
+through the settings API has no effect until that variable is removed.
+
 ### Credentials
 
 Creating or rotating a credential returns its secret key once; afterwards only `SecretKeyLast4` is
@@ -809,11 +982,74 @@ catch (WardenException ex) when (ex.ErrorType == ApiErrorEnum.Forbidden)
 }
 ```
 
+## Using S3
+
+PepperX's S3 endpoint (port 8001 by default, or Warden's S3 data plane) works with `AWSSDK.S3`; this SDK does not
+wrap it. Objects written over S3 and over this SDK share one namespace: a bucket is a container, and user
+metadata, content headers, and checksums written on one side read back on the other.
+`src/Sdk.ConsoleApp/S3Example.cs` is a complete, tested example.
+
+```csharp
+using Amazon.Runtime;
+using Amazon.S3;
+using Amazon.S3.Model;
+
+AmazonS3Config config = new AmazonS3Config
+{
+    ServiceURL = "http://127.0.0.1:8001",
+    ForcePathStyle = true,                 // false for virtual-hosted addressing, below
+    AuthenticationRegion = "us-west-1",    // the node's S3.Region, or one of Warden's regions
+    UseHttp = true
+};
+using AmazonS3Client s3 = new AmazonS3Client(new BasicAWSCredentials(accessKey, secretKey), config);
+
+await s3.PutBucketAsync(new PutBucketRequest { BucketName = "reports" });
+PutObjectRequest put = new PutObjectRequest
+{
+    BucketName = "reports",
+    Key = "q4.txt",
+    ContentBody = "Quarterly numbers",
+    ChecksumAlgorithm = ChecksumAlgorithm.SHA256
+};
+put.Metadata.Add("owner", "ada");
+put.Headers.ContentDisposition = "attachment; filename=\"q4.txt\"";
+await s3.PutObjectAsync(put);
+
+// Lock: create only if absent; a second attempt is 412 PreconditionFailed.
+await s3.PutObjectAsync(new PutObjectRequest { BucketName = "reports", Key = "lock", ContentBody = "worker-1", IfNoneMatch = "*" });
+
+// Compare and swap: write only if the ETag still matches.
+await s3.PutObjectAsync(new PutObjectRequest { BucketName = "reports", Key = "counter", ContentBody = "2", IfMatch = etag });
+
+string url = await s3.GetPreSignedURLAsync(new GetPreSignedUrlRequest
+{
+    BucketName = "reports", Key = "q4.txt", Verb = HttpVerb.GET, Expires = DateTime.UtcNow.AddMinutes(10), Protocol = Protocol.HTTP
+});
+```
+
+- **Credentials.** A bare node takes its `S3.StaticAccessKey` and `S3.StaticSecretKey` (or any keys when
+  `S3.AllowAnonymous` is true). Through Warden, use a credential's access key and secret key; the credential needs
+  a scope assignment, and its user a role, that permit the operations.
+- **Addressing.** Path-style (`ForcePathStyle = true`) always works. For virtual-hosted addressing set
+  `ForcePathStyle = false` and point `ServiceURL` at a base domain the server knows: the node's `S3.BaseDomains` or
+  Warden's `dataPlane.s3Protocol.baseDomains`. `s3.localhost` works locally because `*.localhost` resolves to the
+  loopback address.
+- **Checksums.** Uploads at the SDK's default checksum setting (CRC32) and uploads with an explicit
+  `ChecksumAlgorithm` both have their checksum stored and returned by `HeadObject` and `GetObject` with
+  `ChecksumMode = ChecksumMode.ENABLED`.
+- **Conditional GET.** `EtagToNotMatch` with the current ETag answers 304, which `AWSSDK.S3` surfaces as an
+  `AmazonS3Exception` with `StatusCode` `NotModified`.
+
+Run the example with `dotnet run --project src/Sdk.ConsoleApp -- s3`. It reads `PEPPERX_S3_URL` (default
+`http://127.0.0.1:8001`), `PEPPERX_S3_ACCESS_KEY` and `PEPPERX_S3_SECRET_KEY` (default `PEPPERX_ACCESS_KEY` and
+`PEPPERX_SECRET_KEY`), `PEPPERX_S3_REGION` (default `us-west-1`), and `PEPPERX_S3_ADDRESSING` (`virtual` for
+virtual-hosted, otherwise path-style). When the REST node at `PEPPERX_URL` answers (with `PEPPERX_ACCESS_KEY`,
+`PEPPERX_SECRET_KEY`, and `PEPPERX_TENANT` if set), it also reads the S3-written object back over REST.
+
 ## Other protocols
 
-PepperX also speaks S3, Redis RESP, and MCP. Those surfaces are best consumed with their standard
-clients (`AWSSDK.S3`, `StackExchange.Redis`, and any MCP client) rather than through this SDK.
-See the protocol references in the [repository root](../../README.md).
+PepperX also speaks Redis RESP and MCP. Use their standard clients (`StackExchange.Redis` and any MCP client); this
+SDK has no MCP client. See the protocol references in the [repository root](../../README.md).
 
 ## Running the tests and the walkthrough
 
@@ -828,6 +1064,7 @@ dotnet run --project src/Sdk.ConsoleApp     # narrated end-to-end walkthrough
 dotnet run --project src/Sdk.ConsoleApp -- datatypes   # data types walkthrough, either mode
 dotnet run --project src/Sdk.ConsoleApp -- keys        # binary keys and the empty key
 dotnet run --project src/Sdk.ConsoleApp -- versioning  # versioning: overwrite, list, delete, undelete, restore
+dotnet run --project src/Sdk.ConsoleApp -- s3          # the S3 example with AWSSDK.S3 (see "Using S3")
 ```
 
 The data types walkthrough builds a leaderboard, a session hash with field expiry, a job queue on a
@@ -836,7 +1073,10 @@ vector similarity search, and a backup and restore (skipped on a Memory node). T
 `SdkKeys` suites need no node. The `SdkKeysLive` suite (binary keys and the empty key) runs only when
 `PEPPERX_M24=1` is set, against a server with binary and empty key support. The `SdkVersioning` suite
 needs no node; `SdkVersioningLive` runs only when `PEPPERX_VERSIONING=1` is set, against a server with
-the versioning engine. Run the live suites once
+the versioning engine. The `SdkObjectAttributes` suite (user metadata, content headers, conditions, Warden S3
+settings, from the shared fixtures) needs no node; `SdkObjectAttributesLive` runs against the node, its per-version
+case only with `PEPPERX_VERSIONING=1`. `SdkS3Live` runs the S3 example against `PEPPERX_S3_URL` and skips when
+nothing answers there. Run the live suites once
 against a Durable node and once against a Memory node.
 
 The test suites skip rather than fail when no node is reachable. The live suites run only when the
@@ -853,6 +1093,10 @@ without credentials, the live suites skip with that reason (printed at the top o
 | `PEPPERX_EMAIL`, `PEPPERX_PASSWORD` | Sign in for a Warden session, refreshed as needed. Used when `PEPPERX_TOKEN` is unset. |
 | `PEPPERX_ACCESS_KEY`, `PEPPERX_SECRET_KEY` | Send a Warden credential's keys directly. Used when neither of the above is set. |
 | `PEPPERX_TENANT` | Tenant GUID sent with the credentials above (`x-tenant-guid`), for example `default`. |
+| `PEPPERX_S3_URL` | The S3 endpoint for `SdkS3Live` and the `s3` example. Default `http://127.0.0.1:8001`. |
+| `PEPPERX_S3_ACCESS_KEY`, `PEPPERX_S3_SECRET_KEY` | S3 signing keys. Default `PEPPERX_ACCESS_KEY` and `PEPPERX_SECRET_KEY`, else placeholders for a node with `S3.AllowAnonymous`. |
+| `PEPPERX_S3_REGION` | S3 signing region. Default `us-west-1`. |
+| `PEPPERX_S3_ADDRESSING` | `virtual` for virtual-hosted addressing (point `PEPPERX_S3_URL` at a base domain, for example `http://s3.localhost:8001`); otherwise path-style. |
 
 Through Warden, use a tenant administrator (or a user with equivalent roles) in the tenant named by
 `PEPPERX_TENANT`. Node administration calls (statistics, nodes, memory, settings) and the node's own
@@ -861,7 +1105,8 @@ server (health without the node's `Status`, or 403/404 on `GET /v1.0/admin/stati
 node-admin tests with that reason; run them against a bare node.
 
 The `SdkWarden` suite needs no running node: it starts its own Memory-mode PepperX node and Warden on
-free ports on 127.0.0.1 (SQLite, temporary directories) and stops them afterwards. It builds
+free ports on 127.0.0.1 (SQLite, temporary directories, S3 enabled on both with Warden's base domain
+`s3.localhost`) and stops them afterwards. It runs the S3 example through Warden path-style and virtual-hosted. It builds
 `src/PepperX.Server` and `src/PepperX.Warden.Server` first. These variables change that:
 
 | Variable | Effect |

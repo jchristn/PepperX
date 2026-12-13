@@ -4,6 +4,10 @@
  * real Warden.
  */
 
+import { readFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+
 import { describe, expect, it } from 'vitest';
 
 import {
@@ -11,6 +15,7 @@ import {
   PepperXError,
   WardenError,
   WardenManagementClient,
+  toS3ProtocolSettings,
   wardenErrorType,
   wardenQueryString,
   wardenRequestBody,
@@ -326,5 +331,70 @@ describe('Warden wire helpers', () => {
     expect(result.objects[0].createdUtc).toBeInstanceOf(Date);
     expect(result.objects[0].createdUtc.toISOString()).toBe('2026-12-09T10:00:00.123Z');
     expect(result.continuationToken).toBeNull();
+  });
+});
+
+describe('Warden S3 settings and audit filters (S24.4)', () => {
+  const WARDEN_FIXTURES = join(dirname(fileURLToPath(import.meta.url)), '..', '..', 'fixtures', 'warden');
+  const wardenFixture = (name: string): any => JSON.parse(readFileSync(join(WARDEN_FIXTURES, name), 'utf8'));
+
+  it('reads dataPlane.s3Protocol and overriddenFields from the settings', async () => {
+    const f = fake((r) => (r.method === 'GET' && r.url.pathname === '/v1.0/settings' ? json(200, wardenFixture('settings.json')) : undefined));
+    const client = new WardenManagementClient(BASE, { apiKey: 'k', fetch: f.fetch });
+    const s3 = await client.getS3ProtocolSettings();
+    expect(s3).toEqual({
+      regions: ['us-west-1'],
+      service: 's3',
+      clockSkewSeconds: 900,
+      maxPresignedExpirySeconds: 604800,
+      listBufferLimitBytes: 8388608,
+      errorBufferLimitBytes: 65536,
+      deleteObjectsBodyLimitBytes: 4194304,
+      baseDomains: ['s3.localhost'],
+      postObjectEnabled: true,
+    });
+    expect(await client.getOverriddenFields()).toEqual(['Bootstrap.AdministratorEmail', 'Bootstrap.AdministratorPassword']);
+    expect(toS3ProtocolSettings({}).postObjectEnabled).toBe(true);
+    expect(toS3ProtocolSettings({}).baseDomains).toEqual([]);
+  });
+
+  it('sends only the fields set, under dataPlane.s3Protocol', async () => {
+    const f = fake(() => json(200, { settings: {}, appliedLive: ['DataPlane.S3Protocol.PostObjectEnabled'], restartRequired: [], warnings: [], persisted: true }));
+    const result = await new WardenManagementClient(BASE, { apiKey: 'k', fetch: f.fetch }).updateS3ProtocolSettings({ postObjectEnabled: false, baseDomains: ['s3.example.com'] });
+    expect(f.requests[0].method).toBe('PUT');
+    expect(f.requests[0].url.pathname).toBe('/v1.0/settings');
+    expect(f.requests[0].body).toEqual({ dataPlane: { s3Protocol: { postObjectEnabled: false, baseDomains: ['s3.example.com'] } } });
+    expect([result.appliedLive, result.persisted]).toEqual([['DataPlane.S3Protocol.PostObjectEnabled'], true]);
+  });
+
+  it('exposes the refused field of 400 InvalidSettings', async () => {
+    const sample = wardenFixture('settings-invalid-base-domain.json');
+    const f = fake(() => json(sample.StatusCode, sample.Body));
+    const client = new WardenManagementClient(BASE, { apiKey: 'k', fetch: f.fetch });
+    const error = (await client.updateS3ProtocolSettings({ baseDomains: ['bad domain!'] }).catch((e) => e)) as WardenError;
+    expect(error).toBeInstanceOf(WardenError);
+    expect([error.statusCode, error.code, error.errorType]).toEqual([400, 'InvalidSettings', 'BadRequest']);
+    expect(error.fieldErrors.map((d) => d.field)).toEqual(['DataPlane.S3Protocol.BaseDomains']);
+    expect(error.fieldErrors[0].message).toContain('bad domain!');
+    expect(new WardenError(400, 'BadRequest', 'm').fieldErrors).toEqual([]);
+  });
+
+  it('sends protocol, requestType, statusCode, and sessionId on the audit list and enumerate', async () => {
+    const f = fake(() => json(200, wardenFixture('audit-s3-filtered.json')));
+    const client = new WardenManagementClient(BASE, { apiKey: 'k', fetch: f.fetch });
+    const listed = await client.tenant('ten_1').audit.list({ protocol: 'S3', requestType: 'ContainerCreate', statusCode: 200, sessionId: 'ses_1' });
+    expect(f.requests[0].url.pathname + f.requests[0].url.search).toBe(
+      '/v1.0/tenants/ten_1/audit?protocol=S3&requestType=ContainerCreate&statusCode=200&sessionId=ses_1',
+    );
+    expect(listed.totalRecords).toBe(2);
+    expect(listed.objects.map((r) => [r.protocol, r.requestType, r.statusCode, r.eventType])).toEqual([
+      ['s3', 'ContainerCreate', 200, 'containerProvisioned'],
+      ['s3', 'ContainerCreate', 200, 'containerProvisioned'],
+    ]);
+    expect(listed.objects[0].createdUtc).toBeInstanceOf(Date);
+
+    await client.audit.enumerate({ protocol: 's3', requestType: 'ObjectWrite', statusCode: 200, maxResults: 10 });
+    expect(f.requests[1].url.pathname).toBe('/v1.0/audit/enumerate');
+    expect(f.requests[1].body).toEqual({ protocol: 's3', requestType: 'ObjectWrite', statusCode: 200, maxResults: 10 });
   });
 });

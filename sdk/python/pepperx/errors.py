@@ -103,6 +103,18 @@ class MethodNotAllowedError(PepperXError):
     answer carries ``x-pepperx-delete-marker: true``."""
 
 
+class PreconditionFailedError(PepperXError):
+    """A condition did not hold (412 ``PreconditionFailed``): a write's ``if_none_match="*"`` found a current value
+    or its ``if_match`` ETag did not match, or a read's ``if_match`` or ``if_unmodified_since`` failed. Nothing was
+    written."""
+
+
+class ConditionalWriteConflictError(PepperXError):
+    """A conditional write lost a race (409 ``Conflict``): its ``if_match`` or ``if_none_match`` held when the server
+    checked it, but another write or delete of the key committed before this one did. Nothing was written; read the
+    key again and retry. A 409 on an unconditional or ``no_overwrite`` write stays a plain :class:`PepperXError`."""
+
+
 _ERROR_TYPES: dict[ApiError, type[PepperXError]] = {
     ApiError.INSUFFICIENT_STORAGE: InsufficientStorageError,
     ApiError.NOT_SUPPORTED_IN_MODE: NotSupportedInModeError,
@@ -113,6 +125,7 @@ _ERROR_TYPES: dict[ApiError, type[PepperXError]] = {
     ApiError.INVALID_VERSIONING_TRANSITION: InvalidVersioningTransitionError,
     ApiError.NO_SUCH_VERSION: NoSuchVersionError,
     ApiError.METHOD_NOT_ALLOWED: MethodNotAllowedError,
+    ApiError.PRECONDITION_FAILED: PreconditionFailedError,
 }
 
 
@@ -228,6 +241,20 @@ class WardenError(PepperXError):
 
     def __str__(self) -> str:
         return f"{self.code} ({self.status_code}): {self.message}"
+
+    @property
+    def field_errors(self) -> dict[str, str]:
+        """For ``InvalidSettings`` (and any error whose ``details`` lists ``{field, message}`` entries), each refused
+        field's full name (for example ``DataPlane.S3Protocol.BaseDomains``) and why; empty otherwise."""
+        if not isinstance(self.details, list):
+            return {}
+        errors: dict[str, str] = {}
+        for entry in self.details:
+            if isinstance(entry, Mapping):
+                name = entry.get("field") or entry.get("Field")
+                if isinstance(name, str) and name:
+                    errors[name] = str(entry.get("message") or entry.get("Message") or "")
+        return errors
 
     @property
     def nuke_result(self) -> WardenTenantNukeResult | None:

@@ -5,8 +5,9 @@ namespace PepperX.Sdk.Models
     using System.Text.Json.Serialization;
 
     /// <summary>
-    /// Metadata for a stored object: identity, size, checksum, content type, labels, tags, and the freeform
-    /// JSON metadata object.
+    /// Metadata for a stored object: identity, size, checksum, content type, labels, tags, the freeform
+    /// JSON metadata object, and the object attributes S3 shares (user metadata, content headers, stored checksum, and part
+    /// count).
     /// </summary>
     public class ObjectMetadata
     {
@@ -89,8 +90,63 @@ namespace PepperX.Sdk.Models
         /// <summary>Lowercase hex MD5 of the payload, when the server reports it.</summary>
         public string? Md5 { get; set; } = null;
 
-        /// <summary>Entity tag, when the server reports it.</summary>
+        /// <summary>
+        /// The stored S3 ETag, without quotes, when the server reports it: present for an object uploaded over S3 in parts
+        /// (<c>digest-N</c>); otherwise null, and the ETag is the content <see cref="Md5"/>.
+        /// </summary>
         public string? Etag { get; set; } = null;
+
+        /// <summary>
+        /// User metadata, name to value: the entries S3 calls <c>x-amz-meta-*</c>. Names are lowercase. Strings only;
+        /// empty when the object has none. Never null.
+        /// </summary>
+        public Dictionary<string, string> UserMetadata
+        {
+            get
+            {
+                return _UserMetadata;
+            }
+            set
+            {
+                _UserMetadata = value ?? new Dictionary<string, string>();
+            }
+        }
+
+        /// <summary>The stored <c>Content-Disposition</c>, or null.</summary>
+        public string? ContentDisposition { get; set; } = null;
+
+        /// <summary>The stored <c>Content-Encoding</c>, or null. It labels the stored bytes; PepperX never decodes them.</summary>
+        public string? ContentEncoding { get; set; } = null;
+
+        /// <summary>The stored <c>Content-Language</c>, or null.</summary>
+        public string? ContentLanguage { get; set; } = null;
+
+        /// <summary>The stored <c>Cache-Control</c>, or null.</summary>
+        public string? CacheControl { get; set; } = null;
+
+        /// <summary>
+        /// The stored <c>Expires</c> header text, verbatim, or null. Not the object's expiry, which is
+        /// <see cref="ExpiresUtc"/>.
+        /// </summary>
+        public string? ExpiresHeader { get; set; } = null;
+
+        /// <summary>
+        /// The stored checksum's algorithm: <c>Crc32</c>, <c>Crc32c</c>, <c>Crc64Nvme</c>, <c>Sha1</c>, or <c>Sha256</c>
+        /// (kept as the server's text, so a later algorithm still reads), or null when the object has none.
+        /// </summary>
+        public string? ChecksumAlgorithm { get; set; } = null;
+
+        /// <summary>
+        /// The stored checksum, base64, or null. A composite checksum (<see cref="ChecksumType"/> <c>Composite</c>) ends
+        /// <c>-N</c>, the part count.
+        /// </summary>
+        public string? ChecksumValue { get; set; } = null;
+
+        /// <summary>The checksum's type, <c>FullObject</c> or <c>Composite</c>, or null when the object has none.</summary>
+        public string? ChecksumType { get; set; } = null;
+
+        /// <summary>The number of parts of an object uploaded over S3 in parts; null for any other object.</summary>
+        public int? PartCount { get; set; } = null;
 
         /// <summary>Type of the value the key holds.</summary>
         public ValueTypeEnum ValueType { get; set; } = ValueTypeEnum.String;
@@ -135,6 +191,7 @@ namespace PepperX.Sdk.Models
 
         private List<string> _Labels = new List<string>();
         private Dictionary<string, string> _Tags = new Dictionary<string, string>();
+        private Dictionary<string, string> _UserMetadata = new Dictionary<string, string>();
 
         #endregion
 

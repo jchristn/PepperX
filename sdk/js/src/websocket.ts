@@ -57,8 +57,10 @@ import {
   toVersioningState,
   versionQueryToWire,
   toExpiryResult,
+  attributesToWire,
   memoryUpdateToWire,
   toMemoryStatistics,
+  toAttributeFields,
   toObjectEvent,
   toObjectMetadata,
   toOptionalDate,
@@ -82,6 +84,7 @@ import type {
   HealthInfo,
   MemoryStatistics,
   MemoryUpdateRequest,
+  ObjectAttributes,
   ObjectDeleteResult,
   ObjectEventFilter,
   ObjectExpiryResult,
@@ -165,8 +168,19 @@ interface ResponseEnvelope {
   DataBase64?: string | null;
 }
 
+/**
+ * Refuse write conditions, which the WebSocket `ObjectWrite` operation does not take: sending the write without them
+ * would silently drop the caller's guard.
+ */
+function refuseConditions(options: Pick<WriteObjectOptions, 'ifMatch' | 'ifNoneMatch'>): void {
+  if (options.ifMatch != null || options.ifNoneMatch != null) {
+    throw new TypeError('WebSocket writes take no conditions (ifMatch, ifNoneMatch); use the REST client for a conditional write.');
+  }
+}
+
 function writeBody(options: Omit<WriteObjectOptions, 'contentType'>): Record<string, unknown> {
-  const body: Record<string, unknown> = { NoOverwrite: options.noOverwrite ?? false };
+  refuseConditions(options);
+  const body: Record<string, unknown> = { NoOverwrite: options.noOverwrite ?? false, ...attributesToWire(options) };
   if (options.labels?.length) body.Labels = options.labels;
   if (options.tags && Object.keys(options.tags).length > 0) body.Tags = options.tags;
   if (options.metadataObject !== undefined) body.Object = options.metadataObject;
@@ -328,7 +342,10 @@ export class PepperXWebsocketClient extends PepperXDataTypeClient {
     this.throwIfError(await this.send('ContainerDelete', { container: name }));
   }
 
-  /** Write an object. */
+  /**
+   * Write an object, with its user metadata and content headers in the `ObjectWrite` body (any text, non-ASCII too).
+   * @throws {TypeError} When `ifMatch` or `ifNoneMatch` is set: WebSocket writes take no conditions.
+   */
   async writeObject(
     container: string,
     key: ObjectKey,
@@ -378,6 +395,8 @@ export class PepperXWebsocketClient extends PepperXDataTypeClient {
       version: data.Version ?? 0,
       memberCount: data.MemberCount ?? 0,
       versionId: data.VersionId ?? null,
+      notModified: false,
+      ...toAttributeFields(data),
     };
   }
 
@@ -594,7 +613,7 @@ export class PepperXWebsocketClient extends PepperXDataTypeClient {
     container: string,
     key: ObjectKey,
     value: ValueEnvelope | Record<string, unknown>,
-    options: Omit<WriteObjectOptions, 'contentType'> = {},
+    options: Omit<WriteObjectOptions, 'contentType' | keyof ObjectAttributes> = {},
   ): Promise<ObjectWriteResult> {
     const wire = isEnvelopeLike(value) ? value.toWire() : value;
     const body = writeBody(options);

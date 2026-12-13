@@ -68,6 +68,7 @@ from .warden_models import (
     WardenRolePermissionMap,
     WardenRolePermissionMapRequest,
     WardenRoleRequest,
+    WardenS3ProtocolSettings,
     WardenSession,
     WardenSettingsUpdateResult,
     WardenTenant,
@@ -673,6 +674,23 @@ class WardenManagementClient:
         """Change some settings; send only the fields to change, in Warden's camelCase JSON shape."""
         return self._run(_update_settings(settings))
 
+    def get_overridden_fields(self) -> list[str]:
+        """The settings an environment variable overrides (``overriddenFields`` of ``GET /v1.0/settings``), for
+        example ``DataPlane.S3Protocol.BaseDomains``; saving a new value for one of them has no effect until the
+        variable is removed."""
+        return _overridden_fields(self.get_settings())
+
+    def get_s3_settings(self) -> WardenS3ProtocolSettings:
+        """The S3 data plane's settings (``dataPlane.s3Protocol`` of ``GET /v1.0/settings``)."""
+        return _s3_settings(self.get_settings())
+
+    def update_s3_settings(self, settings: WardenS3ProtocolSettings) -> WardenSettingsUpdateResult:
+        """Change S3 data plane settings: sends ``{"dataPlane": {"s3Protocol": {...}}}`` with only the fields set.
+        The section applies live (``applied_live``). A refused value raises :class:`~pepperx.WardenError`
+        ``InvalidSettings`` (400); its ``field_errors`` name the field, for example
+        ``DataPlane.S3Protocol.BaseDomains``."""
+        return self._run(_update_s3_settings(settings))
+
     def restart(self) -> None:
         """Ask Warden to drain and exit (202); a supervisor is expected to start it again."""
         self._run(_RESTART)
@@ -690,6 +708,21 @@ _RESTART = _Call("POST", "/v1.0/restart", _none)
 
 def _update_settings(settings: Mapping[str, Any]) -> _Call[WardenSettingsUpdateResult]:
     return _Call("PUT", "/v1.0/settings", _record(WardenSettingsUpdateResult.from_wire), body=dict(settings))
+
+
+def _update_s3_settings(settings: WardenS3ProtocolSettings) -> _Call[WardenSettingsUpdateResult]:
+    return _update_settings({"dataPlane": {"s3Protocol": settings.to_wire()}})
+
+
+def _s3_settings(settings: Mapping[str, Any]) -> WardenS3ProtocolSettings:
+    data_plane = settings.get("dataPlane")
+    section = data_plane.get("s3Protocol") if isinstance(data_plane, Mapping) else None
+    return WardenS3ProtocolSettings.from_wire(section if isinstance(section, Mapping) else {})
+
+
+def _overridden_fields(settings: Mapping[str, Any]) -> list[str]:
+    fields = settings.get("overriddenFields")
+    return [str(f) for f in fields] if isinstance(fields, list) else []
 
 
 def _issue(base_url: str, **kwargs: Any) -> _Call[TokenResult]:
@@ -1058,6 +1091,19 @@ class AsyncWardenManagementClient:
     async def update_settings(self, settings: Mapping[str, Any]) -> WardenSettingsUpdateResult:
         """Change some settings; send only the fields to change, in Warden's camelCase JSON shape."""
         return await self._run(_update_settings(settings))
+
+    async def get_overridden_fields(self) -> list[str]:
+        """The settings an environment variable overrides (``overriddenFields`` of ``GET /v1.0/settings``)."""
+        return _overridden_fields(await self.get_settings())
+
+    async def get_s3_settings(self) -> WardenS3ProtocolSettings:
+        """The S3 data plane's settings (``dataPlane.s3Protocol`` of ``GET /v1.0/settings``)."""
+        return _s3_settings(await self.get_settings())
+
+    async def update_s3_settings(self, settings: WardenS3ProtocolSettings) -> WardenSettingsUpdateResult:
+        """Change S3 data plane settings, sending only the fields set; behaves as
+        :meth:`WardenManagementClient.update_s3_settings`."""
+        return await self._run(_update_s3_settings(settings))
 
     async def restart(self) -> None:
         """Ask Warden to drain and exit (202); a supervisor is expected to start it again."""

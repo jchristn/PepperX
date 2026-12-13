@@ -112,6 +112,20 @@ namespace PepperX.Sdk.Test.Automated
                     SdkSuites.AssertEqual(ApiErrorEnum.BadRequest, tenant.ErrorType, "TenantRequired");
                 }),
 
+                Unit("PreconditionFailed", "412 maps to PreconditionFailedException from the code and from the status alone", async () =>
+                {
+                    SdkSuites.AssertEqual(ApiErrorEnum.PreconditionFailed, PepperXErrorMap.Classify("PreconditionFailed", 412), "code");
+                    SdkSuites.AssertEqual(ApiErrorEnum.PreconditionFailed, PepperXErrorMap.Classify(null, 412), "status");
+                    SdkSuites.Assert(PepperXException.Create(ApiErrorEnum.PreconditionFailed, 412, "x") is PreconditionFailedException, "Create");
+                    PepperXException coded = await RestErrorAsync(412, "{\"Error\":\"PreconditionFailed\",\"Message\":\"If-Match did not hold.\",\"StatusCode\":412}").ConfigureAwait(false);
+                    SdkSuites.Assert(coded is PreconditionFailedException, "typed from the code");
+                    SdkSuites.AssertEqual(ApiErrorEnum.PreconditionFailed, coded.ErrorType, "classification");
+                    SdkSuites.AssertEqual(412, coded.StatusCode, "status");
+                    SdkSuites.AssertEqual("If-Match did not hold.", coded.Message, "message");
+                    PepperXException bare = await RestErrorAsync(412, "").ConfigureAwait(false);
+                    SdkSuites.Assert(bare is PreconditionFailedException, "typed from the status alone (a HEAD 412 has no body)");
+                }),
+
                 Unit("RestFallback", "The REST client keeps PepperX's errors and falls back to the status", async () =>
                 {
                     PepperXException mode = await RestErrorAsync(409, "{\"Error\":\"NotSupportedInMode\",\"Message\":\"No backups in Memory mode.\"}").ConfigureAwait(false);

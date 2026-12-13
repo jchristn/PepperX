@@ -24,6 +24,9 @@ namespace PepperX.Sdk.Models
         /// <summary>Bucket width in minutes: 1, 15, 60, or 360.</summary>
         public int BucketMinutes { get; set; } = 0;
 
+        /// <summary>Bucket width in seconds (<see cref="BucketMinutes"/> times 60), or zero when the server does not report it.</summary>
+        public int BucketSeconds { get; set; } = 0;
+
         /// <summary>The tier that was read.</summary>
         [JsonConverter(typeof(AnalyticsEnumConverter<AnalyticsResolutionEnum>))]
         public AnalyticsResolutionEnum? Resolution { get; set; } = null;

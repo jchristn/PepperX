@@ -6,6 +6,7 @@ namespace PepperX.Sdk
     using System.IO;
     using System.Net;
     using System.Net.Http;
+    using System.Net.Http.Headers;
     using System.Text;
     using System.Text.Json;
     using System.Text.Json.Serialization;
@@ -306,14 +307,19 @@ namespace PepperX.Sdk
         #region Public-Methods-Objects
 
         /// <summary>
-        /// Write an object from a byte array.
+        /// Write an object from a byte array. See the stream overload for how user metadata, content headers, and
+        /// conditions travel.
         /// </summary>
         /// <param name="container">Container name.</param>
         /// <param name="key">Object key. May contain any characters, including slashes.</param>
         /// <param name="data">Payload bytes.</param>
-        /// <param name="metadata">Optional content type, labels, tags, metadata object, overwrite behavior, and expiry.</param>
+        /// <param name="metadata">Optional content type, labels, tags, metadata object, overwrite behavior, expiry, user
+        /// metadata, content headers, and write conditions.</param>
         /// <param name="token">Cancellation token.</param>
         /// <returns>The write result.</returns>
+        /// <exception cref="ArgumentException">The write conditions are invalid.</exception>
+        /// <exception cref="PreconditionFailedException">A write condition did not hold (412); nothing was written.</exception>
+        /// <exception cref="ConditionalWriteConflictException">A conditional write lost a race (409); read again and retry.</exception>
         /// <exception cref="PepperXException">The server rejected the write.</exception>
         public async Task<ObjectWriteResponse> WriteObjectAsync(string container, string key, byte[] data, WriteObjectRequest? metadata = null, CancellationToken token = default)
         {
@@ -326,15 +332,24 @@ namespace PepperX.Sdk
         }
 
         /// <summary>
-        /// Write an object by streaming a payload, without buffering it in memory.
+        /// Write an object by streaming a payload, without buffering it in memory (a raw <c>PUT</c>, with the metadata,
+        /// user metadata, content headers, and conditions as headers). When a user metadata value or content header is not
+        /// printable US-ASCII, the write is sent as JSON (<c>POST .../object</c>) instead so the value survives; the stream
+        /// is then buffered in memory and sent as base64.
         /// </summary>
         /// <param name="container">Container name.</param>
         /// <param name="key">Object key.</param>
         /// <param name="payload">Payload stream, read to end.</param>
-        /// <param name="metadata">Optional content type, labels, tags, metadata object, overwrite behavior, and expiry.</param>
+        /// <param name="metadata">Optional content type, labels, tags, metadata object, overwrite behavior, expiry, user
+        /// metadata, content headers, and write conditions.</param>
         /// <param name="token">Cancellation token.</param>
         /// <returns>The write result.</returns>
-        /// <exception cref="PepperXException">The server rejected the write.</exception>
+        /// <exception cref="ArgumentException"><see cref="WriteObjectRequest.IfNoneMatch"/> is not <c>*</c>, or a condition is
+        /// combined with <see cref="WriteObjectRequest.NoOverwrite"/>.</exception>
+        /// <exception cref="PreconditionFailedException">A write condition did not hold (412); nothing was written.</exception>
+        /// <exception cref="ConditionalWriteConflictException">A conditional write lost a race (409); read again and retry.</exception>
+        /// <exception cref="PepperXException">The server rejected the write, for example 404 for
+        /// <see cref="WriteObjectRequest.IfMatch"/> on a key with no current value.</exception>
         public Task<ObjectWriteResponse> WriteObjectAsync(string container, string key, Stream payload, WriteObjectRequest? metadata = null, CancellationToken token = default)
         {
             if (key == null) throw new ArgumentNullException(nameof(key));
@@ -381,6 +396,11 @@ namespace PepperX.Sdk
         private async Task<ObjectWriteResponse> WriteObjectCoreAsync(string container, string keyQuery, Stream payload, WriteObjectRequest? metadata, CancellationToken token)
         {
             if (payload == null) throw new ArgumentNullException(nameof(payload));
+            ObjectWriteRules.ValidateConditions(metadata);
+
+            // A header value must be US-ASCII; anything else travels in the JSON form so it survives.
+            if (metadata != null && !ObjectWriteRules.AttributesFitInHeaders(metadata))
+                return await WriteObjectJsonAsync(container, keyQuery, payload, metadata, token).ConfigureAwait(false);
 
             string path = ObjectPath(container, keyQuery);
             if (metadata != null && metadata.NoOverwrite) path += "&nooverwrite=true";
@@ -393,10 +413,60 @@ namespace PepperX.Sdk
                     if (!String.IsNullOrEmpty(metadata.ContentType))
                         content.Headers.TryAddWithoutValidation("Content-Type", metadata.ContentType);
                     AddWriteHeaders(content, metadata);
+                    AddAttributeHeaders(request, content, metadata);
+                    AddConditionHeaders(request, metadata);
                 }
 
                 request.Content = content;
+                return await SendWriteAsync(request, metadata, token).ConfigureAwait(false);
+            }
+        }
+
+        private async Task<ObjectWriteResponse> WriteObjectJsonAsync(string container, string keyQuery, Stream payload, WriteObjectRequest metadata, CancellationToken token)
+        {
+            byte[] data;
+            using (MemoryStream buffer = new MemoryStream())
+            {
+                await payload.CopyToAsync(buffer, token).ConfigureAwait(false);
+                data = buffer.ToArray();
+            }
+
+            object body = new
+            {
+                metadata.ContentType,
+                DataBase64 = Convert.ToBase64String(data),
+                Labels = metadata.Labels != null && metadata.Labels.Count > 0 ? metadata.Labels : null,
+                Tags = metadata.Tags != null && metadata.Tags.Count > 0 ? metadata.Tags : null,
+                metadata.Object,
+                NoOverwrite = metadata.NoOverwrite ? (bool?)true : null,
+                metadata.TtlSeconds,
+                ExpiresUtc = TimestampHelper.Format(metadata.ExpiresUtc),
+                NoExpiry = metadata.NoExpiry ? (bool?)true : null,
+                UserMetadata = ObjectWriteRules.NullIfEmpty(metadata.UserMetadata),
+                ContentDisposition = ObjectWriteRules.NullIfEmpty(metadata.ContentDisposition),
+                ContentEncoding = ObjectWriteRules.NullIfEmpty(metadata.ContentEncoding),
+                ContentLanguage = ObjectWriteRules.NullIfEmpty(metadata.ContentLanguage),
+                CacheControl = ObjectWriteRules.NullIfEmpty(metadata.CacheControl),
+                ExpiresHeader = ObjectWriteRules.NullIfEmpty(metadata.ExpiresHeader)
+            };
+
+            using (HttpRequestMessage request = new HttpRequestMessage(HttpMethod.Post, ObjectPath(container, keyQuery)) { Content = JsonBody(body) })
+            {
+                AddConditionHeaders(request, metadata);
+                return await SendWriteAsync(request, metadata, token).ConfigureAwait(false);
+            }
+        }
+
+        private async Task<ObjectWriteResponse> SendWriteAsync(HttpRequestMessage request, WriteObjectRequest? metadata, CancellationToken token)
+        {
+            try
+            {
                 return await SendAsync<ObjectWriteResponse>(request, token).ConfigureAwait(false);
+            }
+            catch (PepperXException ex) when (ex.StatusCode == 409 && ex.ErrorType == ApiErrorEnum.Conflict && ObjectWriteRules.IsConditional(metadata))
+            {
+                // The condition held when checked, but another write of the key committed first.
+                throw new ConditionalWriteConflictException(ex.StatusCode, ex.Message, ex.Body);
             }
         }
 
@@ -414,6 +484,45 @@ namespace PepperX.Sdk
         }
 
         /// <summary>
+        /// Read an object into memory with options: a version ID and the conditional request headers
+        /// (<c>If-Match</c>, <c>If-None-Match</c>, <c>If-Modified-Since</c>, <c>If-Unmodified-Since</c>).
+        /// </summary>
+        /// <param name="container">Container name.</param>
+        /// <param name="key">Object key.</param>
+        /// <param name="options">The version and conditions, or null for an unconditional read of the current value.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>The payload and identifying headers; a result with <see cref="ObjectReadResult.NotModified"/> true and
+        /// no data when the server answered <c>304 Not Modified</c>; or null when the object does not exist.</returns>
+        /// <exception cref="PreconditionFailedException"><see cref="ObjectReadOptions.IfMatch"/> or
+        /// <see cref="ObjectReadOptions.IfUnmodifiedSince"/> did not hold (412).</exception>
+        /// <exception cref="NoSuchVersionException">The key has no version with <see cref="ObjectReadOptions.VersionId"/> (404).</exception>
+        /// <exception cref="MethodNotAllowedException"><see cref="ObjectReadOptions.VersionId"/> names a delete marker (405).</exception>
+        public Task<ObjectReadResult?> ReadObjectAsync(string container, string key, ObjectReadOptions? options, CancellationToken token = default)
+        {
+            if (key == null) throw new ArgumentNullException(nameof(key));
+            return ReadObjectCoreAsync(container, PepperXKey.QueryParameter(key), options, token);
+        }
+
+        /// <summary>
+        /// Read an object into memory with options: a version ID and the conditional request headers.
+        /// </summary>
+        /// <param name="container">Container name.</param>
+        /// <param name="key">Key bytes; bytes that are not valid UTF-8 travel as <c>keyBase64</c>. The empty array is the empty key, which the server refuses on object routes.</param>
+        /// <param name="options">The version and conditions, or null for an unconditional read of the current value.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>The payload and identifying headers; a result with <see cref="ObjectReadResult.NotModified"/> true and
+        /// no data when the server answered <c>304 Not Modified</c>; or null when the object does not exist.</returns>
+        /// <exception cref="PreconditionFailedException"><see cref="ObjectReadOptions.IfMatch"/> or
+        /// <see cref="ObjectReadOptions.IfUnmodifiedSince"/> did not hold (412).</exception>
+        /// <exception cref="NoSuchVersionException">The key has no version with <see cref="ObjectReadOptions.VersionId"/> (404).</exception>
+        /// <exception cref="MethodNotAllowedException"><see cref="ObjectReadOptions.VersionId"/> names a delete marker (405).</exception>
+        public Task<ObjectReadResult?> ReadObjectAsync(string container, byte[] key, ObjectReadOptions? options, CancellationToken token = default)
+        {
+            if (key == null) throw new ArgumentNullException(nameof(key));
+            return ReadObjectCoreAsync(container, PepperXKey.QueryParameter(key), options, token);
+        }
+
+        /// <summary>
         /// Read an object into memory.
         /// </summary>
         /// <param name="container">Container name.</param>
@@ -426,30 +535,57 @@ namespace PepperX.Sdk
             return ReadObjectCoreAsync(container, PepperXKey.QueryParameter(key), null, token);
         }
 
-        private async Task<ObjectReadResult?> ReadObjectCoreAsync(string container, string keyQuery, string? versionId, CancellationToken token)
+        private async Task<ObjectReadResult?> ReadObjectCoreAsync(string container, string keyQuery, ObjectReadOptions? options, CancellationToken token)
         {
+            string? versionId = options?.VersionId;
             using (HttpRequestMessage request = new HttpRequestMessage(HttpMethod.Get, ObjectPath(container, keyQuery) + VersionQuery(versionId)))
-            using (HttpResponseMessage response = await SendRawAsync(request, HttpCompletionOption.ResponseContentRead, token).ConfigureAwait(false))
             {
-                if (response.StatusCode == HttpStatusCode.NotFound && !await IsNoSuchVersionAsync(response, token).ConfigureAwait(false)) return null;
-                await EnsureSuccessAsync(response, token).ConfigureAwait(false);
+                AddReadConditionHeaders(request, options);
+                using (HttpResponseMessage response = await SendRawAsync(request, HttpCompletionOption.ResponseContentRead, token).ConfigureAwait(false))
+                {
+                    return await ReadResultAsync(response, token).ConfigureAwait(false);
+                }
+            }
+        }
 
+        private async Task<ObjectReadResult?> ReadResultAsync(HttpResponseMessage response, CancellationToken token)
+        {
+            if (response.StatusCode == HttpStatusCode.NotModified)
+            {
+                // 304: the caller's copy is current. No body; only the validators and the version ID.
                 return new ObjectReadResult
                 {
-                    Data = await response.Content.ReadAsByteArrayAsync(token).ConfigureAwait(false),
-                    ContentType = response.Content.Headers.ContentType?.ToString(),
-                    ExtentId = Header(response, "x-pepperx-extent-id"),
-                    Sha256 = Header(response, "x-pepperx-sha256"),
-                    HasMetadataObject = Header(response, "x-pepperx-object-available") == "true",
-                    ExpiresUtc = TimestampHelper.Parse(Header(response, "x-pepperx-expires-utc")),
-                    ValueType = ValueTypeHeader(response),
-                    Version = LongHeader(response, "x-pepperx-version"),
-                    MemberCount = LongHeader(response, "x-pepperx-member-count"),
+                    NotModified = true,
                     VersionId = Header(response, VersionIdHeader),
-                    ETag = response.Headers.ETag?.Tag ?? Header(response, "ETag"),
+                    ETag = response.Headers.ETag?.Tag ?? RawHeader(response, "ETag"),
                     LastModifiedUtc = response.Content.Headers.LastModified?.UtcDateTime
                 };
             }
+
+            if (response.StatusCode == HttpStatusCode.NotFound && !await IsNoSuchVersionAsync(response, token).ConfigureAwait(false)) return null;
+            await EnsureSuccessAsync(response, token).ConfigureAwait(false);
+
+            return new ObjectReadResult
+            {
+                Data = await response.Content.ReadAsByteArrayAsync(token).ConfigureAwait(false),
+                ContentType = response.Content.Headers.ContentType?.ToString(),
+                ExtentId = Header(response, "x-pepperx-extent-id"),
+                Sha256 = Header(response, "x-pepperx-sha256"),
+                HasMetadataObject = Header(response, "x-pepperx-object-available") == "true",
+                ExpiresUtc = TimestampHelper.Parse(Header(response, "x-pepperx-expires-utc")),
+                ValueType = ValueTypeHeader(response),
+                Version = LongHeader(response, "x-pepperx-version"),
+                MemberCount = LongHeader(response, "x-pepperx-member-count"),
+                VersionId = Header(response, VersionIdHeader),
+                ETag = response.Headers.ETag?.Tag ?? Header(response, "ETag"),
+                LastModifiedUtc = response.Content.Headers.LastModified?.UtcDateTime,
+                UserMetadata = UserMetadataHeaders(response),
+                ContentDisposition = RawHeader(response, "Content-Disposition"),
+                ContentEncoding = RawHeader(response, "Content-Encoding"),
+                ContentLanguage = RawHeader(response, "Content-Language"),
+                CacheControl = RawHeader(response, "Cache-Control"),
+                ExpiresHeader = RawHeader(response, "Expires")
+            };
         }
 
         /// <summary>
@@ -1000,6 +1136,8 @@ namespace PepperX.Sdk
         private async Task<ObjectWriteResponse> WriteValueCoreAsync(string container, string keyQuery, ValueEnvelope value, WriteObjectRequest? options, CancellationToken token)
         {
             if (value == null) throw new ArgumentNullException(nameof(value));
+            ObjectWriteRules.RefuseAttributesForValue(options);
+            ObjectWriteRules.ValidateConditions(options);
 
             string path = ObjectPath(container, keyQuery);
             if (options != null && options.NoOverwrite) path += "&nooverwrite=true";
@@ -1010,8 +1148,9 @@ namespace PepperX.Sdk
                 content.Headers.Remove("Content-Type");
                 content.Headers.TryAddWithoutValidation("Content-Type", ValueEnvelope.ContentType);
                 if (options != null) AddWriteHeaders(content, options);
+                AddConditionHeaders(request, options);
                 request.Content = content;
-                return await SendAsync<ObjectWriteResponse>(request, token).ConfigureAwait(false);
+                return await SendWriteAsync(request, options, token).ConfigureAwait(false);
             }
         }
 
@@ -1248,6 +1387,70 @@ namespace PepperX.Sdk
 
             if (metadata.NoExpiry)
                 content.Headers.TryAddWithoutValidation("x-pepperx-no-expiry", "true");
+        }
+
+        private static void AddAttributeHeaders(HttpRequestMessage request, HttpContent content, WriteObjectRequest metadata)
+        {
+            // Content-Disposition, Content-Encoding, Content-Language, and Expires are content headers to HttpClient;
+            // Cache-Control and the user metadata headers belong to the request. Values were checked as US-ASCII.
+            if (!String.IsNullOrEmpty(metadata.ContentDisposition)) content.Headers.TryAddWithoutValidation("Content-Disposition", metadata.ContentDisposition);
+            if (!String.IsNullOrEmpty(metadata.ContentEncoding)) content.Headers.TryAddWithoutValidation("Content-Encoding", metadata.ContentEncoding);
+            if (!String.IsNullOrEmpty(metadata.ContentLanguage)) content.Headers.TryAddWithoutValidation("Content-Language", metadata.ContentLanguage);
+            if (!String.IsNullOrEmpty(metadata.ExpiresHeader)) content.Headers.TryAddWithoutValidation("Expires", metadata.ExpiresHeader);
+            if (!String.IsNullOrEmpty(metadata.CacheControl)) request.Headers.TryAddWithoutValidation("Cache-Control", metadata.CacheControl);
+
+            if (metadata.UserMetadata != null)
+            {
+                foreach (KeyValuePair<string, string> entry in metadata.UserMetadata)
+                {
+                    request.Headers.TryAddWithoutValidation(ObjectWriteRules.UserMetadataHeaderPrefix + entry.Key, entry.Value ?? String.Empty);
+                }
+            }
+        }
+
+        private static void AddConditionHeaders(HttpRequestMessage request, WriteObjectRequest? metadata)
+        {
+            if (metadata == null) return;
+            if (!String.IsNullOrEmpty(metadata.IfMatch)) request.Headers.TryAddWithoutValidation("If-Match", metadata.IfMatch);
+            if (!String.IsNullOrEmpty(metadata.IfNoneMatch)) request.Headers.TryAddWithoutValidation("If-None-Match", metadata.IfNoneMatch);
+        }
+
+        private static void AddReadConditionHeaders(HttpRequestMessage request, ObjectReadOptions? options)
+        {
+            if (options == null) return;
+            if (!String.IsNullOrEmpty(options.IfMatch)) request.Headers.TryAddWithoutValidation("If-Match", options.IfMatch);
+            if (!String.IsNullOrEmpty(options.IfNoneMatch)) request.Headers.TryAddWithoutValidation("If-None-Match", options.IfNoneMatch);
+            if (options.IfModifiedSince.HasValue) request.Headers.IfModifiedSince = new DateTimeOffset(AsUtc(options.IfModifiedSince.Value));
+            if (options.IfUnmodifiedSince.HasValue) request.Headers.IfUnmodifiedSince = new DateTimeOffset(AsUtc(options.IfUnmodifiedSince.Value));
+        }
+
+        private static DateTime AsUtc(DateTime value)
+        {
+            if (value.Kind == DateTimeKind.Local) return value.ToUniversalTime();
+            return DateTime.SpecifyKind(value, DateTimeKind.Utc);
+        }
+
+        private static string? RawHeader(HttpResponseMessage response, string name)
+        {
+            // The raw text as the server sent it (a stored header is returned verbatim, valid HTTP syntax or not).
+            if (response.Headers.NonValidated.TryGetValues(name, out HeaderStringValues values)) return values.ToString();
+            if (response.Content != null && response.Content.Headers.NonValidated.TryGetValues(name, out values)) return values.ToString();
+            return null;
+        }
+
+        private static Dictionary<string, string> UserMetadataHeaders(HttpResponseMessage response)
+        {
+            Dictionary<string, string> result = new Dictionary<string, string>(StringComparer.Ordinal);
+            foreach (KeyValuePair<string, HeaderStringValues> header in response.Headers.NonValidated)
+            {
+                if (header.Key.Length > ObjectWriteRules.UserMetadataHeaderPrefix.Length
+                    && header.Key.StartsWith(ObjectWriteRules.UserMetadataHeaderPrefix, StringComparison.OrdinalIgnoreCase))
+                {
+                    result[header.Key.Substring(ObjectWriteRules.UserMetadataHeaderPrefix.Length).ToLowerInvariant()] = header.Value.ToString();
+                }
+            }
+
+            return result;
         }
 
         private async Task<HttpResponseMessage> SendRawAsync(HttpRequestMessage request, HttpCompletionOption completion, CancellationToken token)

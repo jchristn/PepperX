@@ -106,6 +106,61 @@
       "Protocol": "McpHttp",
       "Operation": "pepperx_object_restore_version",
       "Count": 1
+    },
+    {
+      "Protocol": "S3",
+      "Operation": "ObjectRead",
+      "Count": 120
+    },
+    {
+      "Protocol": "S3",
+      "Operation": "ObjectReadPart",
+      "Count": 18
+    },
+    {
+      "Protocol": "S3",
+      "Operation": "ObjectExists",
+      "Count": 30
+    },
+    {
+      "Protocol": "S3",
+      "Operation": "ObjectExistsPart",
+      "Count": 6
+    },
+    {
+      "Protocol": "S3",
+      "Operation": "ObjectWrite",
+      "Count": 75
+    },
+    {
+      "Protocol": "S3",
+      "Operation": "PostObject",
+      "Count": 4
+    },
+    {
+      "Protocol": "S3",
+      "Operation": "CreateMultipartUpload",
+      "Count": 5
+    },
+    {
+      "Protocol": "S3",
+      "Operation": "UploadPart",
+      "Count": 21
+    },
+    {
+      "Protocol": "S3",
+      "Operation": "GetBucketAcl",
+      "Count": 2
+    },
+    {
+      "Protocol": "S3",
+      "Operation": "GetObjectAcl",
+      "Count": 1
+    },
+    {
+      "Protocol": "S3",
+      "Operation": "GetBucketOwnershipControls",
+      "Count": 1
     }
   ],
   "Containers": [

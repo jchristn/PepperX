@@ -12,8 +12,10 @@ from collections.abc import Iterator
 from datetime import datetime, timedelta, timezone
 from typing import Any
 
+import httpx
 import pytest
 from conftest import WardenStack
+from live import check_s3_example_result, load_s3_example
 
 from pepperx import (
     ApiError,
@@ -23,6 +25,7 @@ from pepperx import (
     PepperXError,
     WardenAuditEventType,
     WardenAuditQuery,
+    WardenAuditRecord,
     WardenAuthMode,
     WardenContainerState,
     WardenCredentialRequest,
@@ -35,11 +38,13 @@ from pepperx import (
     WardenPermissionRequest,
     WardenPermissionType,
     WardenPrincipalType,
+    WardenProtocol,
     WardenRequestHistoryQuery,
     WardenResourceScope,
     WardenResourceType,
     WardenRolePermissionMapRequest,
     WardenRoleRequest,
+    WardenS3ProtocolSettings,
     WardenTenantRequest,
     WardenUser,
     WardenUserRequest,
@@ -564,6 +569,104 @@ def test_direct_access_key_data_plane(s: Session) -> None:
             client.read_container(name)
         assert caught.value.status_code == 401
         assert caught.value.error_type == ApiError.NOT_AUTHORIZED
+
+
+# ------------------------------------------------------------------------------------------- S3 through Warden
+
+
+def _wait_for_audit(
+    scope: Any, query: WardenAuditQuery, predicate: Any, timeout: float = 10.0
+) -> list[WardenAuditRecord]:
+    """The records ``query`` lists once one of them satisfies ``predicate`` (audit writes may lag the request)."""
+    deadline = time.monotonic() + timeout
+    while True:
+        records = list(scope.audit.list(query).objects)
+        if any(predicate(r) for r in records) or time.monotonic() >= deadline:
+            return records
+        time.sleep(0.2)
+
+
+@pytest.mark.parametrize("addressing", ["path", "virtual"])
+def test_s3_example_through_warden(s: Session, addressing: str) -> None:
+    """The boto3 example through Warden's S3 data plane, path-style and virtual-hosted (``s3.localhost``), with the
+    PepperX REST client reading the S3-written object back with the same credential; then the audit filters."""
+    client_error = pytest.importorskip("botocore.exceptions").ClientError
+    admin = s.admin_key()
+    tenant_id, access_key, secret_key = _data_plane_credential(admin, WardenAuthMode.HYBRID)
+    endpoint = s.stack.s3_url if addressing == "path" else s.stack.s3_virtual_url
+    example = load_s3_example()
+    rest_auth = {"access_key": access_key, "secret_key": secret_key, "tenant_id": tenant_id}
+    with PepperXClient(s.stack.rest_url, auth=rest_auth) as rest:
+        seen = example.run(endpoint, access_key, secret_key, "us-west-1", addressing, rest, lambda line: None)
+    check_s3_example_result(seen, with_rest=True)
+    bucket = seen["bucket"]
+
+    scope = admin.tenant(tenant_id)
+    created_query = WardenAuditQuery(protocol=WardenProtocol.S3, request_type="ContainerCreate", status_code=200)
+    created = _wait_for_audit(scope, created_query, lambda r: bucket in (r.status_description or ""))
+    assert any(bucket in (r.status_description or "") for r in created), created
+    assert all(r.protocol == WardenProtocol.S3 and r.request_type == "ContainerCreate" for r in created)
+    assert all(r.status_code == 200 for r in created)
+
+    # Warden audits data-plane decisions it denies (a permitted PutObject leaves no record), so a credential without
+    # a scope assignment tries one: denied with 403 and audited as ObjectWrite.
+    s3 = example.s3_client(endpoint, access_key, secret_key, "us-west-1", addressing)
+    s3.create_bucket(Bucket=bucket)
+    user_id = next(iter(scope.users.all())).id
+    unscoped = scope.credentials.create(WardenCredentialRequest(user_id=user_id, name="unscoped", auth_mode="hybrid"))
+    denied_client = example.s3_client(
+        endpoint, unscoped.credential.access_key, unscoped.secret_key, "us-west-1", addressing
+    )
+    with pytest.raises(client_error) as denied:
+        denied_client.put_object(Bucket=bucket, Key="nope", Body=b"x")
+    assert example.status_of(denied.value) == 403
+    s3.delete_bucket(Bucket=bucket)
+    write_query = WardenAuditQuery(protocol="S3", request_type="ObjectWrite", status_code=403)
+    writes = _wait_for_audit(scope, write_query, lambda r: r.credential_id == unscoped.credential.id)
+    assert any(r.credential_id == unscoped.credential.id for r in writes), writes
+    assert all(r.request_type == "ObjectWrite" and r.status_code == 403 for r in writes)
+    by_body = scope.audit.enumerate(write_query)
+    assert [r.id for r in by_body.objects] == [r.id for r in writes]
+    assert scope.audit.list(WardenAuditQuery(protocol="S3", request_type="ObjectWrite", status_code=200)).objects == []
+    rest_only = scope.audit.list(WardenAuditQuery(protocol=WardenProtocol.REST, request_type="ContainerCreate"))
+    assert all(r.protocol == WardenProtocol.REST for r in rest_only.objects)
+    system = admin.audit.list(WardenAuditQuery(tenant_id=tenant_id, protocol="S3", request_type="ContainerCreate"))
+    assert any(bucket in (r.status_description or "") for r in system.objects)
+
+    bad = httpx.get(
+        s.stack.management_url + "/v1.0/audit", params={"statusCode": "abc"}, headers={"x-api-key": s.stack.api_key}
+    )
+    assert bad.status_code == 400
+
+
+def test_s3_settings(s: Session) -> None:
+    """Read the S3 data plane settings, change one live and restore it, and see a bad base domain refused."""
+    admin = s.admin_key()
+    original = admin.get_s3_settings()
+    assert original.base_domains == ["s3.localhost"] and original.regions and original.post_object_enabled is True
+    assert isinstance(admin.get_overridden_fields(), list)
+    try:
+        result = admin.update_s3_settings(WardenS3ProtocolSettings(post_object_enabled=False))
+        assert any("S3Protocol" in field for field in result.applied_live), result
+        assert admin.get_s3_settings().post_object_enabled is False
+    finally:
+        admin.update_s3_settings(WardenS3ProtocolSettings(post_object_enabled=True))
+    restored = admin.get_s3_settings()
+    assert restored.post_object_enabled is True and restored.base_domains == original.base_domains
+
+    error = expect_error(400, admin.update_s3_settings, WardenS3ProtocolSettings(base_domains=["bad domain!"]))
+    assert error.code == "InvalidSettings" and "DataPlane.S3Protocol.BaseDomains" in error.field_errors
+    assert admin.get_s3_settings().base_domains == ["s3.localhost"]
+
+
+async def test_async_s3_settings(warden_stack: WardenStack) -> None:
+    async with AsyncWardenManagementClient(warden_stack.management_url, api_key=warden_stack.api_key) as admin:
+        settings = await admin.get_s3_settings()
+        assert settings.base_domains == ["s3.localhost"] and settings.service == "s3"
+        result = await admin.update_s3_settings(
+            WardenS3ProtocolSettings(clock_skew_seconds=settings.clock_skew_seconds)
+        )
+        assert result.persisted is not None
 
 
 # ------------------------------------------------------------------------------------------- nukes and escalation

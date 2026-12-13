@@ -12,7 +12,7 @@ import inspect
 import json
 import logging
 import uuid
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Mapping
 from datetime import datetime
 from typing import Any, Callable, TypeVar, Union
 from urllib.parse import quote
@@ -90,6 +90,27 @@ def _absent(response: dict[str, Any]) -> bool:
         return False
     error = response.get("Error") or {}
     return error.get("Error") != ApiError.NO_SUCH_VERSION.value
+
+
+def _ws_read_result(response: dict[str, Any]) -> ObjectReadResult:
+    """Build a read result from an ``ObjectRead`` response: the payload plus the fields of ``Result``."""
+    payload = response.get("DataBase64")
+    result = response.get("Result") or {}
+    return ObjectReadResult(
+        data=base64.b64decode(payload) if payload else b"",
+        content_type=result.get("ContentType"),
+        extent_id=result.get("ExtentId"),
+        sha256=result.get("Sha256"),
+        has_metadata_object=result.get("HasMetadataObject", False),
+        expires_utc=_parse_optional_datetime(result.get("ExpiresUtc")),
+        version_id=result.get("VersionId"),
+        user_metadata=dict(result.get("UserMetadata") or {}),
+        content_disposition=result.get("ContentDisposition"),
+        content_encoding=result.get("ContentEncoding"),
+        content_language=result.get("ContentLanguage"),
+        cache_control=result.get("CacheControl"),
+        expires_header=result.get("ExpiresHeader"),
+    )
 
 
 async def _connect_with_headers(url: str, headers: dict[str, str]) -> Any:
@@ -256,13 +277,32 @@ class AsyncPepperXWebsocketClient(DataTypeCommands, AnalyticsWebsocketMethods):
         ttl_seconds: int | None = None,
         expires_utc: datetime | str | None = None,
         no_expiry: bool = False,
+        *,
+        user_metadata: Mapping[str, str] | None = None,
+        content_disposition: str | None = None,
+        content_encoding: str | None = None,
+        content_language: str | None = None,
+        cache_control: str | None = None,
+        expires_header: str | None = None,
+        if_match: str | None = None,
+        if_none_match: str | None = None,
     ) -> ObjectWriteResult:
         """Write an object. A key is ``str`` or ``bytes``; a key that is not valid UTF-8 travels as the
         envelope's ``KeyBase64``. Object operations refuse the empty key (use :meth:`execute_command`).
 
         Pass at most one of ``ttl_seconds``, ``expires_utc``, and ``no_expiry``; with none, the
         container's default TTL applies, if it has one.
+
+        ``user_metadata`` and the content headers are stored as with
+        :meth:`PepperXClient.write_object <pepperx.PepperXClient.write_object>`; they travel as JSON, so any
+        value survives. WebSockets take no write conditions: ``if_match`` or ``if_none_match`` raises
+        ``ValueError`` before anything is sent (use the REST client for a conditional write).
         """
+        if if_match is not None or if_none_match is not None:
+            raise ValueError(
+                "WebSocket writes take no conditions (if_match, if_none_match); use the REST client for a "
+                "conditional write."
+            )
         body: dict[str, Any] = {
             "DataBase64": base64.b64encode(data).decode("ascii"),
             "NoOverwrite": no_overwrite,
@@ -281,6 +321,17 @@ class AsyncPepperXWebsocketClient(DataTypeCommands, AnalyticsWebsocketMethods):
             body["ExpiresUtc"] = format_expiry(expires_utc)
         if no_expiry:
             body["NoExpiry"] = True
+        if user_metadata:
+            body["UserMetadata"] = dict(user_metadata)
+        for name, value in (
+            ("ContentDisposition", content_disposition),
+            ("ContentEncoding", content_encoding),
+            ("ContentLanguage", content_language),
+            ("CacheControl", cache_control),
+            ("ExpiresHeader", expires_header),
+        ):
+            if value is not None:
+                body[name] = value
 
         response = await self._send("ObjectWrite", container=container, key=key, body=body)
         return ObjectWriteResult.from_wire(self._require(response))
@@ -299,23 +350,14 @@ class AsyncPepperXWebsocketClient(DataTypeCommands, AnalyticsWebsocketMethods):
     async def read_object_result(
         self, container: str, key: KeyLike, version_id: str | None = None
     ) -> ObjectReadResult | None:
-        """Read an object's payload with its identifiers, expiry, and version ID, or return None when it does
-        not exist. ``version_id`` reads one version, as in :meth:`read_object`."""
+        """Read an object's payload with its identifiers, expiry, version ID, user metadata, and content
+        headers, or return None when it does not exist. ``version_id`` reads one version, as in
+        :meth:`read_object`. WebSocket reads take no conditions."""
         response = await self._send("ObjectRead", container=container, key=key, version_id=version_id)
         if _absent(response):
             return None
         self._raise(response)
-        payload = response.get("DataBase64")
-        result = response.get("Result") or {}
-        return ObjectReadResult(
-            data=base64.b64decode(payload) if payload else b"",
-            content_type=result.get("ContentType"),
-            extent_id=result.get("ExtentId"),
-            sha256=result.get("Sha256"),
-            has_metadata_object=result.get("HasMetadataObject", False),
-            expires_utc=_parse_optional_datetime(result.get("ExpiresUtc")),
-            version_id=result.get("VersionId"),
-        )
+        return _ws_read_result(response)
 
     async def read_object_metadata(
         self, container: str, key: KeyLike, version_id: str | None = None

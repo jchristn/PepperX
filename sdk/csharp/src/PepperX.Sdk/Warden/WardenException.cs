@@ -1,6 +1,7 @@
 namespace PepperX.Sdk.Warden
 {
     using System;
+    using System.Collections.Generic;
     using System.Text.Json;
     using PepperX.Sdk.Models;
 
@@ -32,8 +33,9 @@ namespace PepperX.Sdk.Warden
         public string? TraceId { get; }
 
         /// <summary>
-        /// The error's details (for example the authorization denial fields, or the partial
-        /// <see cref="WardenTenantNukeResult"/> of an incomplete tenant nuke), or null.
+        /// The error's details (for example the authorization denial fields, the partial
+        /// <see cref="WardenTenantNukeResult"/> of an incomplete tenant nuke, or the invalid fields of a refused settings
+        /// update, which <see cref="FieldErrors"/> reads), or null.
         /// </summary>
         public JsonElement? Details { get; }
 
@@ -74,6 +76,26 @@ namespace PepperX.Sdk.Warden
             if (Details == null || Details.Value.ValueKind != JsonValueKind.Object) return null;
             if (!String.Equals(Code, "TenantNukeIncomplete", StringComparison.Ordinal)) return null;
             return Details.Value.Deserialize<WardenTenantNukeResult>(WardenJson.Options);
+        }
+
+        /// <summary>
+        /// The invalid fields of a refused settings update (<see cref="Code"/> <c>InvalidSettings</c>, 400), read from
+        /// <see cref="Details"/>: for example <c>DataPlane.S3Protocol.BaseDomains</c> for a base domain that is not a domain
+        /// name. Empty for any other error. Never null.
+        /// </summary>
+        /// <returns>The field errors.</returns>
+        public List<WardenFieldError> FieldErrors()
+        {
+            List<WardenFieldError> errors = new List<WardenFieldError>();
+            if (Details == null || Details.Value.ValueKind != JsonValueKind.Array) return errors;
+            foreach (JsonElement entry in Details.Value.EnumerateArray())
+            {
+                if (entry.ValueKind != JsonValueKind.Object) continue;
+                WardenFieldError? error = entry.Deserialize<WardenFieldError>(WardenJson.Options);
+                if (error != null && !String.IsNullOrEmpty(error.Field)) errors.Add(error);
+            }
+
+            return errors;
         }
 
         /// <summary>

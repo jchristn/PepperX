@@ -59,6 +59,41 @@ The C# SDK targets `net10.0`, the Python SDK needs Python 3.9 or newer, and the 
 Node 18 or newer or a modern browser. See [DATA_TYPES.md](../docs/DATA_TYPES.md) for the envelope of each
 type and the command interface, and [BACKUPS.md](../docs/BACKUPS.md) for backups.
 
+## Object attributes and conditional requests
+
+Every SDK reads and writes the per-object fields S3 calls user metadata and content headers, and the
+conditional requests REST shares with S3 ([REST_API.md](../docs/REST_API.md), Object attributes,
+Conditional writes, Conditional reads):
+
+| Capability | C# | Python | JavaScript |
+|---|---|---|---|
+| Write user metadata and content headers | `WriteObjectRequest.UserMetadata`, `ContentDisposition`, ... `ExpiresHeader` | `user_metadata=`, `content_disposition=`, ... `expires_header=` | `{ userMetadata, contentDisposition, ... expiresHeader }` |
+| Read them back | `ObjectReadResult` and `ObjectMetadata` | `ObjectReadResult` and `ObjectMetadata` | `ObjectReadResult` and `ObjectMetadata` |
+| Checksum and part count (read only) | `ChecksumAlgorithm`, `ChecksumValue`, `ChecksumType`, `PartCount` | `checksum_algorithm`, `checksum_value`, `checksum_type`, `part_count` | `checksumAlgorithm`, `checksumValue`, `checksumType`, `partCount` |
+| Create only, compare and swap | `IfNoneMatch = "*"`, `IfMatch = etag` | `if_none_match="*"`, `if_match=etag` | `{ ifNoneMatch: '*', ifMatch: etag }` |
+| Typed errors | `PreconditionFailedException` (412), `ConditionalWriteConflictException` (409) | `PreconditionFailedError`, `ConditionalWriteConflictError` | `PreconditionFailedError`, `ConditionalWriteConflictError` |
+| Conditional read, `304` as a result | `ObjectReadOptions`, `NotModified` | `if_none_match=`, `if_modified_since=`, `not_modified` | `{ ifNoneMatch, ifModifiedSince }`, `notModified` |
+
+- The REST clients send the fields as headers on the streaming `PUT` (`x-pepperx-user-<name>` for user
+  metadata), and switch that one write to the JSON `POST` when a value is not printable US-ASCII, so
+  the value survives. A REST `GET` sends a non-ASCII user metadata value as `?`; the metadata read and
+  WebSocket reads return it exactly.
+- A `409` on a conditional write means another write committed in between: read again and retry. A `409`
+  on a plain or no-overwrite write stays the ordinary conflict error.
+- `If-None-Match` on a write takes only `*`, and a condition with no-overwrite is refused, both before the
+  request is sent. WebSocket writes carry the fields but take no conditions; the WebSocket clients refuse a
+  condition rather than drop it. Structured values take conditions but not the fields (`400`).
+- A `304` is a normal read result with the not-modified flag set, empty data, and the `ETag`,
+  `Last-Modified`, and version ID; a `412` raises the typed error; a missing key is still null.
+- Content encodings: the C# and Python REST clients return an object's bytes as stored whatever its
+  `Content-Encoding`. JavaScript `fetch` always decodes `gzip`, `deflate`, and `br`, so the JavaScript
+  REST client returns such a body decoded; its WebSocket client returns the stored bytes.
+
+The Warden management clients read and update the S3 data plane settings (`dataPlane.s3Protocol`: base
+domains, POST uploads, regions, and limits) as a typed object, list the environment-overridden fields,
+expose a refused field's name (`DataPlane.S3Protocol.BaseDomains`), and filter audit records by
+`protocol`, `requestType`, and `statusCode` on both the list and the enumerate routes.
+
 ## Analytics
 
 Since 0.2.0 every SDK reads the node's built-in analytics (see [ANALYTICS.md](../docs/ANALYTICS.md)) over
@@ -79,7 +114,12 @@ REST and WebSockets, with the same names adjusted to each language:
 Each takes a query object (range or window, bucket, filters, grouping, top, latency measure, and
 blocking), keys in analytics results expose their bytes (`KeyBytes`, `key_bytes`, `keyBytes`), and
 the settings models carry the `Analytics` block and its flat update fields. The offline tests in each
-SDK share the contract fixtures in [`fixtures/analytics/`](fixtures/analytics/).
+SDK share the contract fixtures in [`fixtures/analytics/`](fixtures/analytics/), which include the S3
+operation names `ObjectReadPart` and `ObjectExistsPart`, the names of requests refused before their
+operation runs (`CreateMultipartUpload`, `UploadPart`, ...), `304` and `412` status rows, and an error-kind
+breakdown. [`fixtures/objects/`](fixtures/objects/) holds object metadata and REST and WebSocket exchanges
+for the attributes and conditions, and [`fixtures/warden/`](fixtures/warden/) the Warden S3 settings and a
+filtered audit page, all captured from a live node and Warden.
 
 ## Versioning
 
@@ -120,6 +160,9 @@ start their own node and Warden. The live tests use the same environment variabl
 | `PEPPERX_EMAIL`, `PEPPERX_PASSWORD` | Sign in for a Warden session, refreshed as needed. Used when `PEPPERX_TOKEN` is unset. |
 | `PEPPERX_ACCESS_KEY`, `PEPPERX_SECRET_KEY` | Send a Warden credential's keys directly. Used when neither of the above is set. |
 | `PEPPERX_TENANT` | Tenant GUID sent with the credentials above (`x-tenant-guid`), for example `default`. |
+| `PEPPERX_S3_URL` | The S3 endpoint for the S3 example and its live test. Default `http://127.0.0.1:8001`. |
+| `PEPPERX_S3_ACCESS_KEY`, `PEPPERX_S3_SECRET_KEY` | S3 signing keys. Default `PEPPERX_ACCESS_KEY` and `PEPPERX_SECRET_KEY`, else placeholders for a node with `S3.AllowAnonymous`. |
+| `PEPPERX_S3_REGION`, `PEPPERX_S3_ADDRESSING` | Region (default `us-west-1`) and `path` (default) or `virtual` addressing. |
 
 Without credentials the live tests expect a bare, unauthenticated node; they first list containers and
 skip, with the reason, when the server answers 401 or 403 (PepperX.Warden, or any authenticated
@@ -147,6 +190,27 @@ SDK is provided for them. Use the standard clients:
 | Redis RESP | `StackExchange.Redis` | `redis-py` | `ioredis`, `node-redis` |
 | MCP | any MCP client | any MCP client | any MCP client |
 
-Point them at the relevant PepperX port. For S3, use path-style addressing, or virtual-hosted style once the node
-or Warden has a base domain (`S3.BaseDomains`). See
-[S3_API.md](../docs/S3_API.md), [RESP_API.md](../docs/RESP_API.md), and [MCP_API.md](../docs/MCP_API.md).
+Point them at the relevant PepperX port. See [S3_API.md](../docs/S3_API.md), [RESP_API.md](../docs/RESP_API.md),
+and [MCP_API.md](../docs/MCP_API.md). The SDKs have no MCP client.
+
+### Using S3
+
+Each SDK README has a "Using S3" section and an S3 example written with that language's AWS SDK, which the
+SDK's own test harness runs against a node and, with the harness's own node and Warden, through Warden in
+both addressing styles. The configuration those runs use:
+
+| Setting | Against a node | Through Warden |
+|---|---|---|
+| Endpoint | The node's S3 port (default 8001) | Warden's S3 data plane port |
+| Credentials | Any access key and secret while `S3.AllowAnonymous` is true; signatures are verified when it is false | A Warden credential's access key and secret. Its user and the credential each need a role grant, for example `TenantAdmin` |
+| Region | `us-west-1` (`S3.Region`) | One of `dataPlane.s3Protocol.regions`, default `us-west-1` |
+| Addressing | Path-style (`ForcePathStyle`, `addressing_style="path"`, `forcePathStyle: true`); virtual-hosted once `S3.BaseDomains` is set | Path-style, or virtual-hosted on a shared base domain (`dataPlane.s3Protocol.baseDomains`) or the tenant's `s3BaseDomain` |
+| Checksums | Leave the SDK defaults: the AWS SDKs send a CRC checksum on uploads and PepperX verifies and stores it (CRC64NVME when none is sent); ask for `ChecksumMode` `ENABLED` on reads to have the SDK validate it | Same; Warden passes the checksum headers through |
+| Presigned URLs | Signature Version 4 | Signature Version 4 only. boto3 must be created with `signature_version="s3v4"`; its default presigns with SigV2, which Warden refuses with `403` |
+| Conditional writes | `IfNoneMatch: "*"` creates a lock once (the second writer gets `412 PreconditionFailed`); `IfMatch: <etag>` is a compare and swap | Same |
+| Conditional reads | `IfNoneMatch: <etag>` answers `304`, which each AWS SDK raises as an error with status 304 | Same |
+
+Run an example: `dotnet run --project csharp/src/Sdk.ConsoleApp -- s3`, `python python/examples/s3.py`, or
+`node js/examples/s3.mjs`. Each reads the `PEPPERX_S3_*` variables above and, when `PEPPERX_URL` is set, also
+reads the object back through the PepperX REST client to show its user metadata and checksum (one
+namespace). Through S3, `HeadObject` metadata includes PepperX's own `pepperx-value-type` entry next to yours.

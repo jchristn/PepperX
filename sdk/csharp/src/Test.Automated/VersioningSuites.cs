@@ -733,7 +733,7 @@ namespace PepperX.Sdk.Test.Automated
             }
         }
 
-        private sealed class FakeWebsocketServer : IDisposable
+        internal sealed class FakeWebsocketServer : IDisposable
         {
             private readonly HttpListener _Listener = new HttpListener();
             private readonly CancellationTokenSource _Cts = new CancellationTokenSource();

@@ -1,0 +1,30 @@
+{
+  "Key": "video.bin",
+  "ExtentId": "ext_mxl82kqo_jKOtd8Lowq9",
+  "ContainerId": "ctr_mxl82b26_h3C60cMhQZ7",
+  "ContainerName": "fixtures",
+  "SizeBytes": 5242884,
+  "Sha256": "d15a55813872a596ca56a0d2119230fbce8dc3c0ccb36fde29fd36b6d764bb7f",
+  "Md5": "de62c6fb008eedfe4783dfc28cfe54b6",
+  "Etag": "30dcfd3901d1c613b7fb532281748544-2",
+  "ContentType": "video/mp4",
+  "Labels": [],
+  "Tags": {},
+  "HasMetadataObject": false,
+  "ValueType": "String",
+  "Version": 2,
+  "MemberCount": 0,
+  "MemberBytes": 0,
+  "VersionId": "null",
+  "IsDeleteMarker": false,
+  "IsLatest": true,
+  "VersionSequence": 2,
+  "CreatedUtc": "2026-12-13T02:26:14.016436Z",
+  "UserMetadata": {
+    "camera": "front"
+  },
+  "ChecksumAlgorithm": "Crc32",
+  "ChecksumValue": "4fn9rQ==-2",
+  "ChecksumType": "Composite",
+  "PartCount": 2
+}

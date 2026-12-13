@@ -25,6 +25,7 @@ import type {
   WardenCredentialSecret,
   WardenEffectivePermissions,
   WardenEnumerationQuery,
+  WardenFieldError,
   WardenEnumerationResult,
   WardenHealth,
   WardenListQuery,
@@ -41,6 +42,8 @@ import type {
   WardenRolePermissionMap,
   WardenRolePermissionMapRequest,
   WardenRoleRequest,
+  WardenS3ProtocolSettings,
+  WardenS3ProtocolSettingsUpdate,
   WardenSession,
   WardenSettingsUpdateResult,
   WardenTenant,
@@ -105,6 +108,17 @@ export class WardenError extends PepperXError {
     this.requestId = requestId;
     this.traceId = traceId;
     this.details = details;
+  }
+
+  /**
+   * The refused fields of a `400 InvalidSettings` answer (`details[]`, each with `field` and `message`, for example
+   * `DataPlane.S3Protocol.BaseDomains`); empty for any other error.
+   */
+  get fieldErrors(): WardenFieldError[] {
+    if (!Array.isArray(this.details)) return [];
+    return this.details
+      .filter((d): d is Record<string, unknown> => d !== null && typeof d === 'object' && typeof (d as Record<string, unknown>).field === 'string')
+      .map((d) => ({ field: String(d.field), message: d.message == null ? '' : String(d.message) }));
   }
 
   /** For a `TenantNukeIncomplete` error, what the nuke deleted and which containers remain; otherwise null. */
@@ -205,6 +219,23 @@ function toPage<T>(data: any): WardenEnumerationResult<T> {
 }
 
 const enc = encodeURIComponent;
+
+/** Map `dataPlane.s3Protocol` from Warden's settings, with Warden's defaults for missing fields. */
+export function toS3ProtocolSettings(data: Record<string, any>): WardenS3ProtocolSettings {
+  const strings = (value: unknown, fallback: string[]): string[] => (Array.isArray(value) ? value.map(String) : fallback);
+  const number = (value: unknown, fallback: number): number => (typeof value === 'number' ? value : fallback);
+  return {
+    regions: strings(data.regions, ['us-west-1']),
+    service: typeof data.service === 'string' ? data.service : 's3',
+    clockSkewSeconds: number(data.clockSkewSeconds, 900),
+    maxPresignedExpirySeconds: number(data.maxPresignedExpirySeconds, 604800),
+    listBufferLimitBytes: number(data.listBufferLimitBytes, 8388608),
+    errorBufferLimitBytes: number(data.errorBufferLimitBytes, 65536),
+    deleteObjectsBodyLimitBytes: number(data.deleteObjectsBodyLimitBytes, 4194304),
+    baseDomains: strings(data.baseDomains, []),
+    postObjectEnabled: data.postObjectEnabled !== false,
+  };
+}
 
 /**
  * Walk every page of an enumeration, following `continuationToken`. Stops on `endOfResults`, a missing or repeated
@@ -757,6 +788,33 @@ export class WardenManagementClient {
       warnings: data.warnings ?? [],
       persisted: data.persisted === true,
     };
+  }
+
+  /**
+   * The settings paths that environment variables override (`overriddenFields` in `GET /v1.0/settings`), for example
+   * `DataPlane.S3Protocol.BaseDomains` when `PEPPERX_WARDEN_S3_BASE_DOMAINS` is set. A change to one of them is saved
+   * but does not take effect while the variable is set.
+   */
+  async getOverriddenFields(): Promise<string[]> {
+    const settings = await this.getSettings();
+    const fields = settings.overriddenFields;
+    return Array.isArray(fields) ? fields.map(String) : [];
+  }
+
+  /** The S3 data plane's settings (`dataPlane.s3Protocol` of `GET /v1.0/settings`). */
+  async getS3ProtocolSettings(): Promise<WardenS3ProtocolSettings> {
+    const settings = await this.getSettings();
+    const dataPlane = (settings.dataPlane ?? {}) as Record<string, unknown>;
+    return toS3ProtocolSettings((dataPlane.s3Protocol ?? {}) as Record<string, unknown>);
+  }
+
+  /**
+   * Change the S3 data plane's settings (`PUT /v1.0/settings` with `{"dataPlane":{"s3Protocol":{...}}}`); only the
+   * fields set are sent, and the section applies live.
+   * @throws {WardenError} `InvalidSettings` (400) for a refused value; {@link WardenError.fieldErrors} names the field.
+   */
+  updateS3ProtocolSettings(update: WardenS3ProtocolSettingsUpdate): Promise<WardenSettingsUpdateResult> {
+    return this.updateSettings({ dataPlane: { s3Protocol: wardenRequestBody(update) } });
   }
 
   /** Ask Warden to drain and exit (`POST /v1.0/restart`); a supervisor is expected to start it again. */

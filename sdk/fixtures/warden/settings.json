@@ -1,0 +1,204 @@
+{
+  "management": {
+    "hostname": "127.0.0.1",
+    "port": 18763,
+    "ssl": false,
+    "corsOrigins": [
+      "*"
+    ]
+  },
+  "dataPlane": {
+    "rest": {
+      "enabled": true,
+      "hostname": "127.0.0.1",
+      "port": 18764,
+      "ssl": false,
+      "acceptProxyProtocol": false,
+      "trustedProxies": []
+    },
+    "s3": {
+      "enabled": true,
+      "hostname": "127.0.0.1",
+      "port": 18765,
+      "ssl": false,
+      "acceptProxyProtocol": false,
+      "trustedProxies": []
+    },
+    "websockets": {
+      "enabled": true,
+      "hostname": "127.0.0.1",
+      "port": 18766,
+      "ssl": false,
+      "acceptProxyProtocol": false,
+      "trustedProxies": []
+    },
+    "mcpHttp": {
+      "enabled": false,
+      "hostname": "127.0.0.1",
+      "port": 8000,
+      "ssl": false,
+      "acceptProxyProtocol": false,
+      "trustedProxies": []
+    },
+    "mcpTcp": {
+      "enabled": false,
+      "hostname": "127.0.0.1",
+      "port": 8000,
+      "ssl": false,
+      "acceptProxyProtocol": false,
+      "trustedProxies": []
+    },
+    "resp": {
+      "enabled": false,
+      "hostname": "127.0.0.1",
+      "port": 8000,
+      "ssl": false,
+      "acceptProxyProtocol": false,
+      "trustedProxies": []
+    },
+    "s3Protocol": {
+      "regions": [
+        "us-west-1"
+      ],
+      "service": "s3",
+      "clockSkewSeconds": 900,
+      "maxPresignedExpirySeconds": 604800,
+      "listBufferLimitBytes": 8388608,
+      "errorBufferLimitBytes": 65536,
+      "deleteObjectsBodyLimitBytes": 4194304,
+      "baseDomains": [
+        "s3.localhost"
+      ],
+      "postObjectEnabled": true
+    },
+    "restProtocol": {
+      "decisionBodyLimitBytes": 1048576,
+      "responseBufferLimitBytes": 8388608,
+      "errorBufferLimitBytes": 65536,
+      "maxListResults": 1000
+    },
+    "mcpProtocol": {
+      "decisionBodyLimitBytes": 16777216,
+      "responseBufferLimitBytes": 33554432,
+      "sessionTtlSeconds": 3600,
+      "affinityTtlSeconds": 300
+    },
+    "websocketProtocol": {
+      "maxMessageBytes": 134217728,
+      "closeAfterDenials": 0,
+      "allowQueryToken": true,
+      "recheckIntervalSeconds": 30,
+      "maxPendingRequests": 10000
+    },
+    "hookBufferBudgetBytes": 1073741824,
+    "hookTimeoutMs": 5000
+  },
+  "backend": {
+    "nodes": [],
+    "nodeHostname": "127.0.0.1",
+    "restPort": 18760,
+    "s3Port": 18761,
+    "websocketsPort": 18762,
+    "mcpHttpPort": 8003,
+    "mcpTcpPort": 8004,
+    "respPort": 6379,
+    "dnsRefreshSeconds": 10,
+    "healthCheckIntervalMs": 1000,
+    "healthCheckTimeoutMs": 1500,
+    "proxyProtocol": false,
+    "maxParallelRequests": 256,
+    "maxTcpConnections": 10000,
+    "requestTimeoutMs": 300000,
+    "connectTimeoutMs": 2000,
+    "retries": 1
+  },
+  "database": {
+    "type": "sqlite",
+    "filename": "warden.db",
+    "hostname": "127.0.0.1",
+    "port": 0,
+    "databaseName": "warden",
+    "commandTimeoutSeconds": 30,
+    "maxPoolSize": 100,
+    "requireTls": false
+  },
+  "auth": {
+    "tokenEncryptionKey": "[redacted]",
+    "previousTokenEncryptionKeys": [],
+    "secretEncryptionKey": "[redacted]",
+    "adminApiKeys": [
+      "[redacted]"
+    ],
+    "accessTokenLifetimeSeconds": 3600,
+    "sessionLifetimeSeconds": 604800,
+    "signedRequestClockSkewSeconds": 300,
+    "loginRateLimitAttempts": 10,
+    "loginRateLimitWindowSeconds": 300,
+    "keyCacheSeconds": 30
+  },
+  "security": {
+    "allowSecretsWithoutTls": true,
+    "requireTenantHeaderForAdmins": true,
+    "allowInsecureDefaultKeys": false
+  },
+  "namespace": {
+    "backendPrefix": "wx-",
+    "respDatabasesPerTenant": 16,
+    "reservedNames": [],
+    "cacheSeconds": 300,
+    "fallbackCacheMs": 2000,
+    "reconcileIntervalSeconds": 60,
+    "pendingGraceSeconds": 120
+  },
+  "sharedState": {
+    "enabled": false,
+    "container": "wx-system-state",
+    "authzChannel": "wx.authz",
+    "containerChannel": "wx.containers"
+  },
+  "requestHistory": {
+    "enabled": true,
+    "captureDataPlaneBodies": false,
+    "maxBodyBytes": 65536,
+    "retentionDays": 30,
+    "dataPlaneSampleRate": 1,
+    "queueCapacity": 10000,
+    "pruneIntervalMinutes": 60,
+    "captureHealthChecks": false
+  },
+  "audit": {
+    "retentionDays": 365,
+    "credentialUsedIntervalSeconds": 300
+  },
+  "logging": {
+    "consoleLogging": true,
+    "fileLogging": false,
+    "logDirectory": "logs",
+    "logFilename": "warden.log",
+    "minimumSeverity": "Info",
+    "syslogServers": []
+  },
+  "telemetry": {
+    "enableMetrics": false,
+    "enableTracing": false,
+    "enableLogs": false,
+    "otlpProtocol": "grpc"
+  },
+  "shutdown": {
+    "readinessGraceMs": 0,
+    "drainTimeoutMs": 30000
+  },
+  "bootstrap": {
+    "enabled": true,
+    "exampleData": true,
+    "accountName": "Default",
+    "tenantName": "default",
+    "administratorEmail": "admin@s24.test",
+    "administratorPassword": "[redacted]",
+    "passwordFile": "data/bootstrap-admin.txt"
+  },
+  "overriddenFields": [
+    "Bootstrap.AdministratorEmail",
+    "Bootstrap.AdministratorPassword"
+  ]
+}

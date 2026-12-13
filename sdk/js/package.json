@@ -31,12 +31,15 @@
     "typecheck": "tsc -p tsconfig.test.json",
     "example": "node examples/console.mjs",
     "example:datatypes": "node examples/datatypes.mjs",
-    "example:versioning": "node examples/versioning.mjs"
+    "example:versioning": "node examples/versioning.mjs",
+    "example:s3": "node examples/s3.mjs"
   },
   "engines": {
     "node": ">=18"
   },
   "devDependencies": {
+    "@aws-sdk/client-s3": "3.1189.0",
+    "@aws-sdk/s3-request-presigner": "3.1189.0",
     "@types/node": "^22.0.0",
     "@types/ws": "^8.5.12",
     "typescript": "^5.6.0",

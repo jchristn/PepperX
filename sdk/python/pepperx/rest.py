@@ -10,7 +10,8 @@ from __future__ import annotations
 import base64
 import email.utils
 import json
-from collections.abc import AsyncIterator, Iterator, Sequence
+from collections.abc import AsyncIterator, Iterator, Mapping, Sequence
+from dataclasses import dataclass
 from datetime import datetime, timezone
 from typing import Any, Callable, TypeVar
 from urllib.parse import quote, urlencode
@@ -32,7 +33,13 @@ from .auth import (
     token_issue_request,
 )
 from .datatypes import DataTypeCommands
-from .errors import classify_error, create_error, error_type_for_status
+from .errors import (
+    ConditionalWriteConflictError,
+    PepperXError,
+    classify_error,
+    create_error,
+    error_type_for_status,
+)
 from .keys import KeyLike, key_query, key_text, key_to_bytes
 from .models import (
     ApiError,
@@ -189,11 +196,175 @@ def _write_headers(
     return headers
 
 
+_USER_METADATA_PREFIX = "x-pepperx-user-"
+
+
+def _header_safe(text: str) -> bool:
+    """True when ``text`` can travel as an HTTP header value: printable US-ASCII (0x20 to 0x7E) or tab."""
+    return all(ch == "\t" or " " <= ch <= "~" for ch in text)
+
+
+@dataclass
+class _ObjectAttributes:
+    """A string's user metadata and content headers, as one write carries them."""
+
+    user_metadata: Mapping[str, str] | None = None
+    content_disposition: str | None = None
+    content_encoding: str | None = None
+    content_language: str | None = None
+    cache_control: str | None = None
+    expires_header: str | None = None
+
+    def _content(self) -> list[tuple[str, str, str | None]]:
+        return [
+            ("Content-Disposition", "ContentDisposition", self.content_disposition),
+            ("Content-Encoding", "ContentEncoding", self.content_encoding),
+            ("Content-Language", "ContentLanguage", self.content_language),
+            ("Cache-Control", "CacheControl", self.cache_control),
+            ("Expires", "ExpiresHeader", self.expires_header),
+        ]
+
+    def header_safe(self) -> bool:
+        """True when every name and value can travel as a raw ``PUT`` header."""
+        texts = [value for _, _, value in self._content() if value is not None]
+        for name, value in (self.user_metadata or {}).items():
+            texts += [name, value]
+        return all(_header_safe(text) for text in texts)
+
+    def headers(self) -> dict[str, str]:
+        """The raw ``PUT`` headers: the content headers and one ``x-pepperx-user-<name>`` per entry."""
+        headers = {header: value for header, _, value in self._content() if value is not None}
+        for name, value in (self.user_metadata or {}).items():
+            headers[_USER_METADATA_PREFIX + name] = value
+        return headers
+
+    def fields(self) -> dict[str, Any]:
+        """The JSON ``POST /object`` fields."""
+        body: dict[str, Any] = {name: value for _, name, value in self._content() if value is not None}
+        if self.user_metadata:
+            body["UserMetadata"] = dict(self.user_metadata)
+        return body
+
+
+def _condition_headers(no_overwrite: bool, if_match: str | None, if_none_match: str | None) -> dict[str, str]:
+    """Validate a write's conditions and build their headers.
+
+    ``if_none_match`` accepts only ``"*"`` (the server answers ``501`` for an ETag, so the SDK refuses it first), and
+    ``no_overwrite`` cannot be combined with a condition (the server would ignore the condition).
+    """
+    if if_none_match is not None and if_none_match.strip() != "*":
+        raise ValueError("if_none_match accepts only '*' on a write (create only); use if_match to compare an ETag.")
+    if if_match is not None and not if_match.strip():
+        raise ValueError("if_match must be an ETag or '*'.")
+    if no_overwrite and (if_match is not None or if_none_match is not None):
+        raise ValueError(
+            "Pass no_overwrite or if_match/if_none_match, not both: with no_overwrite the server ignores conditions."
+        )
+    headers: dict[str, str] = {}
+    if if_match is not None:
+        headers["If-Match"] = if_match
+    if if_none_match is not None:
+        headers["If-None-Match"] = "*"
+    return headers
+
+
+def _build_write(
+    path: str,
+    data: bytes | Iterator[bytes],
+    content_type: str | None,
+    labels: list[str] | None,
+    tags: dict[str, str] | None,
+    metadata_object: Any | None,
+    no_overwrite: bool,
+    ttl_seconds: int | None,
+    expires_utc: datetime | str | None,
+    no_expiry: bool,
+    attributes: _ObjectAttributes,
+    if_match: str | None,
+    if_none_match: str | None,
+) -> tuple[str, str, dict[str, Any]]:
+    """The method, path, and request arguments of an object write.
+
+    The raw ``PUT`` carries the payload as the body and everything else in headers. When a user metadata entry or a
+    content header is not printable US-ASCII, which a header cannot carry intact, the write becomes a JSON
+    ``POST /object`` with the payload in base64 (an iterator is read into memory first) so the value survives.
+    """
+    conditions = _condition_headers(no_overwrite, if_match, if_none_match)
+    if attributes.header_safe():
+        if no_overwrite:
+            path += "&nooverwrite=true"
+        headers = _write_headers(content_type, labels, tags, metadata_object, ttl_seconds, expires_utc, no_expiry)
+        headers.update(attributes.headers())
+        headers.update(conditions)
+        return "PUT", path, {"content": data, "headers": headers}
+    payload = bytes(data) if isinstance(data, (bytes, bytearray, memoryview)) else b"".join(data)
+    body: dict[str, Any] = {
+        "ContentType": content_type or "application/octet-stream",
+        "DataBase64": base64.b64encode(payload).decode("ascii"),
+        "NoOverwrite": no_overwrite,
+    }
+    if labels:
+        body["Labels"] = labels
+    if tags:
+        body["Tags"] = tags
+    if metadata_object is not None:
+        body["Object"] = metadata_object
+    if ttl_seconds is not None:
+        body["TtlSeconds"] = ttl_seconds
+    if expires_utc is not None:
+        body["ExpiresUtc"] = format_expiry(expires_utc)
+    if no_expiry:
+        body["NoExpiry"] = True
+    body.update(attributes.fields())
+    return "POST", path, {"json": body, "headers": conditions}
+
+
+def _http_date(value: datetime) -> str:
+    """Format an HTTP date (RFC 1123, GMT); a naive datetime is taken to be UTC."""
+    if value.tzinfo is None:
+        value = value.replace(tzinfo=timezone.utc)
+    return email.utils.format_datetime(value.astimezone(timezone.utc), usegmt=True)
+
+
+def _read_condition_headers(
+    if_match: str | None,
+    if_none_match: str | None,
+    if_modified_since: datetime | None,
+    if_unmodified_since: datetime | None,
+) -> dict[str, str]:
+    """The conditional read headers, sent as given (ETags with or without quotes, dates as HTTP dates)."""
+    headers: dict[str, str] = {}
+    if if_match is not None:
+        headers["If-Match"] = if_match
+    if if_none_match is not None:
+        headers["If-None-Match"] = if_none_match
+    if if_modified_since is not None:
+        headers["If-Modified-Since"] = _http_date(if_modified_since)
+    if if_unmodified_since is not None:
+        headers["If-Unmodified-Since"] = _http_date(if_unmodified_since)
+    return headers
+
+
 def _raise_for_status(response: httpx.Response) -> None:
     """Translate an error response into a :class:`PepperXError`."""
     if response.is_success:
         return
+    raise _error_for(response)
 
+
+def _raise_for_write(response: httpx.Response, conditional: bool) -> None:
+    """As :func:`_raise_for_status`, but a 409 on a conditional write is a lost race and raises
+    :class:`~pepperx.ConditionalWriteConflictError`."""
+    if response.is_success:
+        return
+    error = _error_for(response)
+    if conditional and response.status_code == 409:
+        raise ConditionalWriteConflictError(ApiError.CONFLICT, 409, error.message, error.body)
+    raise error
+
+
+def _error_for(response: httpx.Response) -> PepperXError:
+    """The :class:`PepperXError` for an error response."""
     body = response.text
     error_type = error_type_for_status(response.status_code)
     message = f"Request failed with status {response.status_code}."
@@ -208,11 +379,23 @@ def _raise_for_status(response: httpx.Response) -> None:
         except (ValueError, AttributeError):
             pass
 
-    raise create_error(error_type, response.status_code, message, body)
+    return create_error(error_type, response.status_code, message, body)
 
 
 def _read_result(response: httpx.Response, data: bytes) -> ObjectReadResult:
-    """Build a read result from a response and its payload."""
+    """Build a read result from a response and its payload (a ``304`` gives the not-modified result)."""
+    if response.status_code == 304:
+        return ObjectReadResult(
+            not_modified=True,
+            version_id=response.headers.get("x-pepperx-version-id"),
+            etag=response.headers.get("etag"),
+            last_modified_utc=_parse_http_date(response.headers.get("last-modified")),
+        )
+    user_metadata = {
+        name[len(_USER_METADATA_PREFIX) :].lower(): value
+        for name, value in response.headers.items()
+        if name.lower().startswith(_USER_METADATA_PREFIX)
+    }
     return ObjectReadResult(
         data=data,
         content_type=response.headers.get("content-type"),
@@ -226,6 +409,12 @@ def _read_result(response: httpx.Response, data: bytes) -> ObjectReadResult:
         version_id=response.headers.get("x-pepperx-version-id"),
         etag=response.headers.get("etag"),
         last_modified_utc=_parse_http_date(response.headers.get("last-modified")),
+        user_metadata=user_metadata,
+        content_disposition=response.headers.get("content-disposition"),
+        content_encoding=response.headers.get("content-encoding"),
+        content_language=response.headers.get("content-language"),
+        cache_control=response.headers.get("cache-control"),
+        expires_header=response.headers.get("expires"),
     )
 
 
@@ -278,8 +467,8 @@ def _value_path(container: str, key: KeyLike, offset: int | None, count: int | N
     return path
 
 
-def _value_result(key: KeyLike, response: httpx.Response) -> ValueReadResult:
-    """Build a value read result from an object GET response."""
+def _value_result(key: KeyLike, response: httpx.Response, data: bytes) -> ValueReadResult:
+    """Build a value read result from an object GET response and its payload as sent."""
     headers = response.headers
     value_type = ValueType.parse(headers.get("x-pepperx-value-type"))
     content_type = (headers.get("content-type") or "").split(";")[0].strip().lower()
@@ -293,9 +482,9 @@ def _value_result(key: KeyLike, response: httpx.Response) -> ValueReadResult:
         extent_id=headers.get("x-pepperx-extent-id"),
     )
     if value_type == ValueType.STRING and content_type != VALUE_CONTENT_TYPE:
-        result.data = response.content
+        result.data = data
         return result
-    envelope = ValueEnvelope.parse(response.content)
+    envelope = ValueEnvelope.parse(data)
     result.value = envelope
     result.value_type = envelope.type
     result.truncated = envelope.truncated
@@ -577,6 +766,15 @@ class PepperXClient(DataTypeCommands, AnalyticsRestMethods):
         ttl_seconds: int | None = None,
         expires_utc: datetime | str | None = None,
         no_expiry: bool = False,
+        *,
+        user_metadata: Mapping[str, str] | None = None,
+        content_disposition: str | None = None,
+        content_encoding: str | None = None,
+        content_language: str | None = None,
+        cache_control: str | None = None,
+        expires_header: str | None = None,
+        if_match: str | None = None,
+        if_none_match: str | None = None,
     ) -> ObjectWriteResult:
         """Write an object. A key is ``str`` or ``bytes`` and may hold any bytes, including slashes;
         a key that is not valid UTF-8 is sent as ``keyBase64``. Object routes refuse the empty key
@@ -585,16 +783,32 @@ class PepperXClient(DataTypeCommands, AnalyticsRestMethods):
         Pass at most one of ``ttl_seconds``, ``expires_utc`` (a :class:`~datetime.datetime`, naive
         meaning UTC, or an ISO-8601 string), and ``no_expiry``. With none, the container's default
         TTL applies, if it has one. Overwriting an object replaces its expiry.
+
+        ``user_metadata`` (S3 ``x-amz-meta-*``; names are stored lowercase) and the content headers
+        (``content_disposition``, ``content_encoding``, ``content_language``, ``cache_control``, and
+        ``expires_header``, the ``Expires`` header text, which does not expire the object) are stored with
+        a string and returned on reads; a write replaces them, and a structured value refuses them (400).
+        ``content_encoding`` only labels the bytes: they are stored and read back as given. The write is a
+        raw ``PUT`` with these as headers; when a name or value is not printable US-ASCII it is sent as a
+        JSON ``POST`` instead (the payload in base64) so the value survives.
+
+        ``if_none_match="*"`` writes only when the key has no current value (a lock); ``if_match`` writes
+        only when the current value's ETag matches (quoted or not; ``"*"`` matches any value). A failed
+        condition raises :class:`~pepperx.PreconditionFailedError` (412); ``if_match`` on a key with no
+        current value raises :class:`~pepperx.PepperXError` ``NOT_FOUND`` (404); losing a race to another
+        write raises :class:`~pepperx.ConditionalWriteConflictError` (409: read again and retry). Any
+        ``if_none_match`` other than ``"*"``, or a condition together with ``no_overwrite``, raises
+        ``ValueError`` before sending.
         """
-        path = _object_path(container, key)
-        if no_overwrite:
-            path += "&nooverwrite=true"
-        response = self._http.put(
-            path,
-            content=data,
-            headers=_write_headers(content_type, labels, tags, metadata_object, ttl_seconds, expires_utc, no_expiry),
+        attributes = _ObjectAttributes(
+            user_metadata, content_disposition, content_encoding, content_language, cache_control, expires_header
         )
-        _raise_for_status(response)
+        method, path, arguments = _build_write(
+            _object_path(container, key), data, content_type, labels, tags, metadata_object, no_overwrite,
+            ttl_seconds, expires_utc, no_expiry, attributes, if_match, if_none_match,
+        )  # fmt: skip
+        response = self._http.request(method, path, **arguments)
+        _raise_for_write(response, if_match is not None or if_none_match is not None)
         return ObjectWriteResult.from_wire(response.json())
 
     def write_object_stream(
@@ -610,34 +824,82 @@ class PepperXClient(DataTypeCommands, AnalyticsRestMethods):
         ttl_seconds: int | None = None,
         expires_utc: datetime | str | None = None,
         no_expiry: bool = False,
+        *,
+        user_metadata: Mapping[str, str] | None = None,
+        content_disposition: str | None = None,
+        content_encoding: str | None = None,
+        content_language: str | None = None,
+        cache_control: str | None = None,
+        expires_header: str | None = None,
+        if_match: str | None = None,
+        if_none_match: str | None = None,
     ) -> ObjectWriteResult:
         """Write an object from an iterator of byte chunks, without buffering it in memory.
 
-        Expiry options behave as in :meth:`write_object`.
+        Expiry options, attributes, and conditions behave as in :meth:`write_object`. One exception to
+        streaming: when a user metadata entry or content header is not printable US-ASCII the write is a
+        JSON ``POST``, and the stream is read into memory first.
         """
-        path = _object_path(container, key)
-        if no_overwrite:
-            path += "&nooverwrite=true"
-        response = self._http.put(
-            path,
-            content=stream,
-            headers=_write_headers(content_type, labels, tags, metadata_object, ttl_seconds, expires_utc, no_expiry),
+        attributes = _ObjectAttributes(
+            user_metadata, content_disposition, content_encoding, content_language, cache_control, expires_header
         )
-        _raise_for_status(response)
+        method, path, arguments = _build_write(
+            _object_path(container, key), stream, content_type, labels, tags, metadata_object, no_overwrite,
+            ttl_seconds, expires_utc, no_expiry, attributes, if_match, if_none_match,
+        )  # fmt: skip
+        response = self._http.request(method, path, **arguments)
+        _raise_for_write(response, if_match is not None or if_none_match is not None)
         return ObjectWriteResult.from_wire(response.json())
 
-    def read_object(self, container: str, key: KeyLike, version_id: str | None = None) -> ObjectReadResult | None:
+    def _get_raw(self, path: str, headers: dict[str, str] | None = None) -> tuple[httpx.Response, bytes]:
+        """``GET`` a path and return the response with its body exactly as sent.
+
+        httpx decodes a ``Content-Encoding`` it knows (gzip, deflate, br) when the body is read normally; an
+        object's ``Content-Encoding`` is only a stored label, so a successful body is read raw instead. An
+        error body is read normally (it is the server's JSON).
+        """
+        with self._http.stream("GET", path, headers=headers) as response:
+            if response.status_code == 304 or not response.is_success:
+                response.read()
+                return response, b""
+            if response.is_stream_consumed:  # a transport that read the body already (httpx.MockTransport)
+                return response, response.content
+            return response, b"".join(response.iter_raw())
+
+    def read_object(
+        self,
+        container: str,
+        key: KeyLike,
+        version_id: str | None = None,
+        *,
+        if_match: str | None = None,
+        if_none_match: str | None = None,
+        if_modified_since: datetime | None = None,
+        if_unmodified_since: datetime | None = None,
+    ) -> ObjectReadResult | None:
         """Read an object into memory, or return None when it does not exist.
 
         With ``version_id`` (from a listing or a write, or ``"null"``) read that version, current or
         noncurrent. An unknown version raises :class:`~pepperx.NoSuchVersionError`; a delete marker's
         version ID raises :class:`~pepperx.MethodNotAllowedError`.
+
+        The result carries the stored user metadata and content headers. ``data`` is the bytes as stored:
+        a stored ``Content-Encoding`` (``gzip`` included) is not decoded.
+
+        Conditional reads, evaluated by the server as S3 ``GetObject`` does: ``if_none_match`` (an ETag,
+        quoted or not, or ``"*"``) and ``if_modified_since`` answer a result with ``not_modified`` True
+        (no data; ``etag``, ``last_modified_utc``, and ``version_id`` filled) when the object is unchanged.
+        ``if_match`` and ``if_unmodified_since`` raise :class:`~pepperx.PreconditionFailedError` (412) when
+        they fail. Dates travel as HTTP dates (whole seconds; a naive datetime is UTC). A missing key is
+        still None.
         """
-        response = self._http.get(_object_path(container, key, version_id))
+        headers = _read_condition_headers(if_match, if_none_match, if_modified_since, if_unmodified_since)
+        response, data = self._get_raw(_object_path(container, key, version_id), headers or None)
         if _absent(response):
             return None
-        _raise_for_status(response)
-        return _read_result(response, response.content)
+        if response.status_code != 304:
+            _raise_for_status(response)
+        return _read_result(response, data)
 
     def read_object_metadata(
         self, container: str, key: KeyLike, version_id: str | None = None
@@ -897,11 +1159,11 @@ class PepperXClient(DataTypeCommands, AnalyticsRestMethods):
         A structured value arrives as its typed envelope in ``value``, paged by ``offset`` and
         ``count`` (members); a string arrives as bytes in ``data``.
         """
-        response = self._http.get(_value_path(container, key, offset, count))
+        response, data = self._get_raw(_value_path(container, key, offset, count))
         if response.status_code == 404:
             return None
         _raise_for_status(response)
-        return _value_result(key, response)
+        return _value_result(key, response, data)
 
     def read_value_as(
         self, container: str, key: KeyLike, cls: type[E], offset: int | None = None, count: int | None = None
@@ -1192,27 +1454,63 @@ class AsyncPepperXClient(DataTypeCommands, AsyncAnalyticsRestMethods):
         ttl_seconds: int | None = None,
         expires_utc: datetime | str | None = None,
         no_expiry: bool = False,
+        *,
+        user_metadata: Mapping[str, str] | None = None,
+        content_disposition: str | None = None,
+        content_encoding: str | None = None,
+        content_language: str | None = None,
+        cache_control: str | None = None,
+        expires_header: str | None = None,
+        if_match: str | None = None,
+        if_none_match: str | None = None,
     ) -> ObjectWriteResult:
-        """Write an object. Expiry options behave as in :meth:`PepperXClient.write_object`."""
-        path = _object_path(container, key)
-        if no_overwrite:
-            path += "&nooverwrite=true"
-        response = await self._http.put(
-            path,
-            content=data,
-            headers=_write_headers(content_type, labels, tags, metadata_object, ttl_seconds, expires_utc, no_expiry),
+        """Write an object. Expiry options, user metadata and content headers (with the JSON fallback for a
+        value that is not US-ASCII), and the ``if_match``/``if_none_match`` conditions behave as in
+        :meth:`PepperXClient.write_object`."""
+        attributes = _ObjectAttributes(
+            user_metadata, content_disposition, content_encoding, content_language, cache_control, expires_header
         )
-        _raise_for_status(response)
+        method, path, arguments = _build_write(
+            _object_path(container, key), data, content_type, labels, tags, metadata_object, no_overwrite,
+            ttl_seconds, expires_utc, no_expiry, attributes, if_match, if_none_match,
+        )  # fmt: skip
+        response = await self._http.request(method, path, **arguments)
+        _raise_for_write(response, if_match is not None or if_none_match is not None)
         return ObjectWriteResult.from_wire(response.json())
 
-    async def read_object(self, container: str, key: KeyLike, version_id: str | None = None) -> ObjectReadResult | None:
+    async def _get_raw(self, path: str, headers: dict[str, str] | None = None) -> tuple[httpx.Response, bytes]:
+        """``GET`` a path and return the response with its body exactly as sent (see
+        :meth:`PepperXClient._get_raw`: a stored ``Content-Encoding`` is not decoded)."""
+        async with self._http.stream("GET", path, headers=headers) as response:
+            if response.status_code == 304 or not response.is_success:
+                await response.aread()
+                return response, b""
+            if response.is_stream_consumed:  # a transport that read the body already (httpx.MockTransport)
+                return response, response.content
+            return response, b"".join([chunk async for chunk in response.aiter_raw()])
+
+    async def read_object(
+        self,
+        container: str,
+        key: KeyLike,
+        version_id: str | None = None,
+        *,
+        if_match: str | None = None,
+        if_none_match: str | None = None,
+        if_modified_since: datetime | None = None,
+        if_unmodified_since: datetime | None = None,
+    ) -> ObjectReadResult | None:
         """Read an object (or, with ``version_id``, one version) into memory, or return None when it does
-        not exist. Behaves as :meth:`PepperXClient.read_object`."""
-        response = await self._http.get(_object_path(container, key, version_id))
+        not exist. Attributes, raw bytes, and the conditional read options behave as in
+        :meth:`PepperXClient.read_object` (``not_modified`` on 304, :class:`~pepperx.PreconditionFailedError`
+        on 412)."""
+        headers = _read_condition_headers(if_match, if_none_match, if_modified_since, if_unmodified_since)
+        response, data = await self._get_raw(_object_path(container, key, version_id), headers or None)
         if _absent(response):
             return None
-        _raise_for_status(response)
-        return _read_result(response, response.content)
+        if response.status_code != 304:
+            _raise_for_status(response)
+        return _read_result(response, data)
 
     async def read_object_metadata(
         self, container: str, key: KeyLike, version_id: str | None = None
@@ -1457,11 +1755,11 @@ class AsyncPepperXClient(DataTypeCommands, AsyncAnalyticsRestMethods):
         A structured value arrives as its typed envelope in ``value``, paged by ``offset`` and
         ``count`` (members); a string arrives as bytes in ``data``.
         """
-        response = await self._http.get(_value_path(container, key, offset, count))
+        response, data = await self._get_raw(_value_path(container, key, offset, count))
         if response.status_code == 404:
             return None
         _raise_for_status(response)
-        return _value_result(key, response)
+        return _value_result(key, response, data)
 
     async def read_value_as(
         self, container: str, key: KeyLike, cls: type[E], offset: int | None = None, count: int | None = None
