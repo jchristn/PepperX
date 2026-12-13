@@ -73,7 +73,7 @@ const OPENAPI = {
 const SETTINGS = {
   management: { hostname: '127.0.0.1', port: 9000, corsOrigins: [] },
   dataPlane: {
-    s3Protocol: { regions: ['us-west-1'], service: 's3', clockSkewSeconds: 900, baseDomains: ['s3.localhost'], postObjectEnabled: true },
+    s3Protocol: { regions: ['us-west-1'], service: 's3', clockSkewSeconds: 900, baseDomains: ['s3.localhost'], postObjectEnabled: true, verifyChunkSignatures: true },
     hookTimeoutMs: 5000,
   },
   audit: { retentionDays: 90 },

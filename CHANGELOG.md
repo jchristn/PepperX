@@ -115,9 +115,22 @@ All notable changes to PepperX are documented here. The format follows
   `STREAMING-AWS4-HMAC-SHA256-PAYLOAD-TRAILER` (AWSSDK.S3 at its defaults), chunk by chunk as the body streams, on
   `PutObject` and `UploadPart`. A chunk or trailer changed after signing, or a missing chunk or trailer signature, is
   `403 SignatureDoesNotMatch` and stores nothing, so a trailing checksum now protects against tampering too.
-  `S3.VerifyChunkSignatures` (default `true`, `PEPPERX_S3_VERIFY_CHUNK_SIGNATURES`) turns it off. Through Warden
-  chunk and trailer signatures are still not verified: that needs a streaming request-body hook in Switchboard. See
-  "Chunk and trailer signatures" in `docs/S3_API.md`.
+  `S3.VerifyChunkSignatures` (default `true`, `PEPPERX_S3_VERIFY_CHUNK_SIGNATURES`) turns it off. Through Warden,
+  Warden verifies them (next entry). See "Chunk and trailer signatures" in `docs/S3_API.md`.
+- Warden: chunk and trailer signatures of signed streaming S3 uploads (`STREAMING-AWS4-HMAC-SHA256-PAYLOAD` and
+  `-TRAILER`, what AWSSDK.S3 sends over HTTP) are verified as Warden forwards the body, with the credential's signing
+  key, through a Switchboard 7.3.0 request body filter. Each chunk is held at Warden until its signature verifies and
+  only then passed to the node, so the node never receives a byte of a chunk that fails. A chunk or trailer changed
+  after signing, a missing chunk or trailer signature, a trailer on the untrailered mode, or a signed streaming mode on
+  a presigned request is `403 SignatureDoesNotMatch` (naming the chunk, audited, with Warden's CORS headers); the
+  upstream request is aborted, so nothing is stored and an existing object or a recorded part is left as it was. A
+  body that ends before its terminal chunk is `400 IncompleteBody`. The held bytes count against
+  `dataPlane.hookBufferBudgetBytes` (`503 SlowDown` with `Retry-After` when it is spent; a single chunk over 64 MiB is
+  `400 InvalidArgument`). `STREAMING-UNSIGNED-PAYLOAD-TRAILER` uploads are forwarded as before, the node checking
+  their trailing checksum. `dataPlane.s3Protocol.verifyChunkSignatures` (default `true`,
+  `PEPPERX_WARDEN_S3_VERIFY_CHUNK_SIGNATURES`, live through `PUT /v1.0/settings`) set to `false` checks only the seed
+  signature. New counter `warden_s3_chunk_signatures_total` (`operation`, `outcome`: `verified`, `failed`), shown in
+  the "S3 outcomes" row of `PepperX.Warden - Protocols`. See "Through Warden" in `docs/S3_API.md`.
 - S3: part-aware reads. `GetObject?partNumber=N` and `HeadObject?partNumber=N` answer with part `N` of an object
   completed by `CompleteMultipartUpload`: `206 Partial Content`, the part's bytes and length, `Content-Range` against
   the whole object, `x-amz-mp-parts-count`, and the whole object's `ETag`, so part-based downloaders (the AWS SDK for
@@ -214,7 +227,7 @@ All notable changes to PepperX are documented here. The format follows
   from a new "S3 connection" action on a tenant (with its base domain) and on a credential (with its access key). The
   Tenants table has an S3 endpoint column. System > Settings has an S3 card for `dataPlane.s3Protocol`: shared base
   domains one per line (with hints for entries the server will refuse or normalize), POST uploads, and the rest, each
-  with help linking `docs/S3_API.md`; chunk-signature verification is shown as not yet available (S19.3). The Audit
+  with help linking `docs/S3_API.md`, and a live switch for chunk-signature verification (`verifyChunkSignatures`). The Audit
   page filters by protocol, request type (labelled with the S3 operations audited under it), and status code (labelled
   with the S3 error codes), and Request history suggests the S3 statuses. The dashboard image reads `WARDEN_S3_URL`
   (default `http://127.0.0.1:8001`) for the snippets.
@@ -222,7 +235,7 @@ All notable changes to PepperX are documented here. The format follows
   and `statusCode` filters, and `AuditQuery` takes `requestType` and `statusCode`. See `docs/WARDEN_REST_API.md`.
 - Warden: the management OpenAPI document describes the settings: `GET /v1.0/settings` answers, and `PUT` takes, the
   `WardenSettings` schema, whose `dataPlane.s3Protocol` is `S3Options` with each field described (base domains, POST
-  uploads, regions, limits).
+  uploads, chunk-signature verification, regions, limits).
 - SDKs (C#, JavaScript, Python): object metadata and read results carry user metadata, `Content-Disposition`,
   `Content-Encoding`, `Content-Language`, `Cache-Control`, `Expires` (`ExpiresHeader`), the checksum (algorithm,
   value, type), and the part count, over REST and WebSockets; writes take the user metadata and content headers
@@ -252,6 +265,9 @@ All notable changes to PepperX are documented here. The format follows
 
 ### Changed
 
+- Warden: `SwitchboardApplicationProxy` 7.3.0 (from 7.2.2), for its streaming request body filter (SB-12). No other
+  behavior changes. Through Warden, a signed streaming upload whose chunk or trailer signatures do not verify is now
+  refused with `403 SignatureDoesNotMatch`; before, only the seed signature was checked and it was stored.
 - Warden: an S3 CORS preflight is now decided by the same rules as a node's `S3.CorsOrigins`. An allowed preflight is
   answered `200`, as Amazon S3 answers, instead of `204`. A preflight that names a header S3 does not take (anything
   other than `Authorization`, `Range`, `Cache-Control`, `Expires`, `Accept`, `Accept-Language`, `X-Requested-With`,

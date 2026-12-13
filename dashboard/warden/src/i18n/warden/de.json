@@ -831,9 +831,7 @@
       "invalidDomains": "Kein Domänenname, der Server lehnt ab: {{domains}}",
       "normalized": "Gespeichert als: {{domains}}",
       "postObjectEnabledHelp": "postObjectEnabled: Browser-POST-Uploads (vorsigniertes POST) annehmen. Aus lehnt sie mit 403 AccessDenied ab, protokolliert.",
-      "verifyChunkSignatures": "Chunk-Signaturen prüfen",
-      "verifyChunkSignaturesHelp": "In dieser Warden-Version nicht vorhanden: Die Prüfung von aws-chunked-Signaturen beim Weiterleiten wartet auf ein Switchboard-Release (Planpunkt S19.3). Der Knoten hinter Warden prüft sie ebenfalls nicht, da er kein Warden-Geheimnis hat.",
-      "notYet": "Noch nicht verfügbar",
+      "verifyChunkSignaturesHelp": "verifyChunkSignatures: Chunk- und Trailer-Signaturen eines signierten Streaming-Uploads prüfen, während Warden ihn weiterleitet; jeder Chunk wird zurückgehalten, bis seine Signatur stimmt. Eine falsche Signatur wird mit 403 SignatureDoesNotMatch abgelehnt, protokolliert, und nichts wird gespeichert. Aus prüft nur die Seed-Signatur.",
       "regionsHelp": "regions: die im SigV4-Credential-Scope akzeptierten Regionen; Clients signieren mit einer davon (die erste schlägt die Seite Verbinden vor)."
     }
   },

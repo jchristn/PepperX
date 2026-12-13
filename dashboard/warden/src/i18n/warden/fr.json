@@ -831,9 +831,7 @@
       "invalidDomains": "Pas un nom de domaine, le serveur le refusera : {{domains}}",
       "normalized": "Enregistré ainsi : {{domains}}",
       "postObjectEnabledHelp": "postObjectEnabled : accepter les envois POST depuis le navigateur (POST présigné). Désactivé, ils sont refusés avec 403 AccessDenied, audité.",
-      "verifyChunkSignatures": "Vérifier les signatures de blocs",
-      "verifyChunkSignaturesHelp": "Absent de cette version de Warden : vérifier les signatures aws-chunked pendant le transfert attend une version de Switchboard (point S19.3 du plan). Le nœud derrière Warden ne les vérifie pas non plus, n'ayant aucun secret Warden.",
-      "notYet": "Pas encore disponible",
+      "verifyChunkSignaturesHelp": "verifyChunkSignatures : vérifier les signatures des blocs et du trailer d'un envoi en streaming signé pendant que Warden le transfère, en retenant chaque bloc jusqu'à ce que sa signature soit vérifiée. Une signature incorrecte est refusée avec 403 SignatureDoesNotMatch, auditée, et rien n'est enregistré. Désactivé, seule la signature initiale est vérifiée.",
       "regionsHelp": "regions : les régions acceptées dans la portée d'identifiants SigV4 ; les clients signent avec l'une d'elles (la première est celle que propose la page Connexion)."
     }
   },

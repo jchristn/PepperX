@@ -1,6 +1,6 @@
 /**
  * S22: S3 through Warden in the dashboard, against a mocked management API. The snippet and endpoint helpers; the
- * Settings S3 card (base domains, POST uploads, chunk signatures not yet available); the Connect page; the tenant
+ * Settings S3 card (base domains, POST uploads, chunk signatures); the Connect page; the tenant
  * page's S3 endpoint column and connection dialog; the credential connection dialog; and the audit and request
  * history filters that list the S3 request types and status codes.
  */
@@ -65,6 +65,7 @@ const SETTINGS = {
       clockSkewSeconds: 900,
       baseDomains: ['s3.example.com'],
       postObjectEnabled: true,
+      verifyChunkSignatures: true,
     },
     hookTimeoutMs: 5000,
   },
@@ -212,8 +213,11 @@ describe('Settings, S3 card (S22.2)', () => {
     const card = (await screen.findByRole('heading', { name: 'S3' })).closest('section');
     const domains = within(card).getByLabelText(/Shared base domains/);
     expect(domains).toHaveValue('s3.example.com');
-    expect(within(card).getByText('Not available yet')).toBeInTheDocument();
-    expect(within(card).getByLabelText('Verify chunk signatures')).toBeDisabled();
+    // S19.3: chunk-signature verification is a live switch, on by default.
+    expect(within(card).queryByText('Not available yet')).not.toBeInTheDocument();
+    expect(within(card).getByLabelText('dataPlane.s3Protocol.verifyChunkSignatures')).toBeChecked();
+    expect(within(card).getByLabelText('dataPlane.s3Protocol.verifyChunkSignatures')).not.toBeDisabled();
+    expect(within(card).getByText(/403 SignatureDoesNotMatch/)).toBeInTheDocument();
     const links = within(card).getAllByRole('link', { name: 'S3 API documentation' }).map((link) => link.getAttribute('href'));
     expect(links).toContain('https://github.com/jchristn/PepperX/blob/main/docs/S3_API.md#virtual-hosted-style-addressing');
     expect(links).toContain('https://github.com/jchristn/PepperX/blob/main/docs/S3_API.md#browser-based-post-uploads');
@@ -227,11 +231,12 @@ describe('Settings, S3 card (S22.2)', () => {
     expect(within(card).getByText('Saved as: s3.localhost')).toBeInTheDocument();
     fireEvent.change(domains, { target: { value: 's3.example.com\ns3.localhost' } });
     fireEvent.click(within(card).getByLabelText('dataPlane.s3Protocol.postObjectEnabled'));
+    fireEvent.click(within(card).getByLabelText('dataPlane.s3Protocol.verifyChunkSignatures'));
     fireEvent.click(screen.getByRole('button', { name: 'Save' }));
 
     await waitFor(() => {
       const put = fetchMock.mock.calls.find(([url, init]) => url.endsWith('/v1.0/settings') && init.method === 'PUT');
-      expect(JSON.parse(put[1].body)).toEqual({ dataPlane: { s3Protocol: { baseDomains: ['s3.example.com', 's3.localhost'], postObjectEnabled: false } } });
+      expect(JSON.parse(put[1].body)).toEqual({ dataPlane: { s3Protocol: { baseDomains: ['s3.example.com', 's3.localhost'], postObjectEnabled: false, verifyChunkSignatures: false } } });
     });
   });
 

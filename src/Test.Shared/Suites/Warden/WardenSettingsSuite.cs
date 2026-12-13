@@ -209,6 +209,12 @@ namespace Test.Shared.Suites.Warden
                         Check.False(noPost.DataPlane.S3Protocol.PostObjectEnabled, "PEPPERX_WARDEN_S3_POST_OBJECT_ENABLED turns POST uploads off (S21.4)");
                         Check.True(noPost.OverriddenFields.Contains("DataPlane.S3Protocol.PostObjectEnabled"), "and is reported");
                         Check.Throws<WardenConfigurationException>(() => WardenSettingsManager.ApplyEnvironmentOverrides(new WardenSettings(), name => name == "PEPPERX_WARDEN_S3_POST_OBJECT_ENABLED" ? "maybe" : null), "a POST switch that is not a boolean");
+                        Check.True(settings.DataPlane.S3Protocol.VerifyChunkSignatures, "chunk signatures are verified by default (S19.3)");
+                        WardenSettings noChunks = new WardenSettings();
+                        WardenSettingsManager.ApplyEnvironmentOverrides(noChunks, name => name == "PEPPERX_WARDEN_S3_VERIFY_CHUNK_SIGNATURES" ? "false" : null);
+                        Check.False(noChunks.DataPlane.S3Protocol.VerifyChunkSignatures, "PEPPERX_WARDEN_S3_VERIFY_CHUNK_SIGNATURES turns chunk verification off (S19.3)");
+                        Check.True(noChunks.OverriddenFields.Contains("DataPlane.S3Protocol.VerifyChunkSignatures"), "and is reported");
+                        Check.Throws<WardenConfigurationException>(() => WardenSettingsManager.ApplyEnvironmentOverrides(new WardenSettings(), name => name == "PEPPERX_WARDEN_S3_VERIFY_CHUNK_SIGNATURES" ? "maybe" : null), "a chunk switch that is not a boolean");
                         Check.True(settings.OverriddenFields.Contains("Database.Type"), "type reported");
                         Check.True(settings.OverriddenFields.Contains("Backend.NodeHostname"), "node reported");
                         Check.False(settings.OverriddenFields.Contains("Auth.TokenEncryptionKey"), "unset not reported");

@@ -831,9 +831,7 @@
       "invalidDomains": "不是域名，服务器会拒绝：{{domains}}",
       "normalized": "将保存为：{{domains}}",
       "postObjectEnabledHelp": "postObjectEnabled：接受浏览器 POST 上传（预签名 POST）。关闭后以 403 AccessDenied 拒绝并记录审计。",
-      "verifyChunkSignatures": "验证分块签名",
-      "verifyChunkSignaturesHelp": "此版本的 Warden 尚未提供：转发时验证 aws-chunked 签名需等待 Switchboard 发布（计划项 S19.3）。Warden 后面的节点也不验证，因为它不持有 Warden 的密钥。",
-      "notYet": "尚不可用",
+      "verifyChunkSignaturesHelp": "verifyChunkSignatures：Warden 转发已签名的流式上传时验证分块和尾部签名，每个分块在其签名验证通过前都会被保留。签名错误时以 403 SignatureDoesNotMatch 拒绝并记录审计，不存储任何内容。关闭后只检查种子签名。",
       "regionsHelp": "regions：SigV4 凭据范围中接受的区域；客户端使用其中之一签名（连接页面默认使用第一个）。"
     }
   },

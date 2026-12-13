@@ -89,6 +89,20 @@ namespace PepperX.Warden.Server.DataPlane
         }
 
         /// <summary>
+        /// Register or replace a surface's request body filter (Switchboard 7.3.0 SB-12, S19.3), run over a forwarded body
+        /// whose decision set <c>RequestBodyFilterMode</c>, in Switchboard's keyed registry
+        /// (<c>Callbacks.RequestBodyFilters</c>). The delegate must be thread-safe and return one stream per request.
+        /// </summary>
+        /// <param name="key">Handler key from <see cref="DataPlaneIds"/>.</param>
+        /// <param name="filter">Filter delegate.</param>
+        public void RegisterRequestBodyFilter(string key, Func<GatewayRequestBodyContext, System.IO.Stream, System.IO.Stream> filter)
+        {
+            ArgumentException.ThrowIfNullOrEmpty(key);
+            ArgumentNullException.ThrowIfNull(filter);
+            _Callbacks.RequestBodyFilters[key] = filter;
+        }
+
+        /// <summary>
         /// Copy every registered transform into the daemon's callbacks. Called by <see cref="SwitchboardHost"/> when it
         /// builds them; later registrations go straight to the attached callbacks, so they apply to the next request.
         /// </summary>
@@ -101,6 +115,7 @@ namespace PepperX.Warden.Server.DataPlane
             {
                 foreach (KeyValuePair<string, Func<GatewayResponseContext, CancellationToken, Task>> kv in _Callbacks.ResponseTransforms) callbacks.ResponseTransforms[kv.Key] = kv.Value;
                 foreach (KeyValuePair<string, Func<GatewayEventStreamContext, CancellationToken, Task>> kv in _Callbacks.EventTransforms) callbacks.EventTransforms[kv.Key] = kv.Value;
+                foreach (KeyValuePair<string, Func<GatewayRequestBodyContext, System.IO.Stream, System.IO.Stream>> kv in _Callbacks.RequestBodyFilters) callbacks.RequestBodyFilters[kv.Key] = kv.Value;
                 _Callbacks = callbacks;
             }
         }

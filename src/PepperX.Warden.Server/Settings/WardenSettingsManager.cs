@@ -119,6 +119,7 @@ namespace PepperX.Warden.Server.Settings
             Apply(settings, read, "PEPPERX_WARDEN_NODE_HOSTNAME", "Backend.NodeHostname", v => settings.Backend.NodeHostname = v);
             Apply(settings, read, "PEPPERX_WARDEN_S3_BASE_DOMAINS", "DataPlane.S3Protocol.BaseDomains", v => settings.DataPlane.S3Protocol.BaseDomains = new List<string>(v.Split(new[] { ',', ';', ' ' }, StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)));
             Apply(settings, read, "PEPPERX_WARDEN_S3_POST_OBJECT_ENABLED", "DataPlane.S3Protocol.PostObjectEnabled", v => settings.DataPlane.S3Protocol.PostObjectEnabled = ParseBool(v));
+            Apply(settings, read, "PEPPERX_WARDEN_S3_VERIFY_CHUNK_SIGNATURES", "DataPlane.S3Protocol.VerifyChunkSignatures", v => settings.DataPlane.S3Protocol.VerifyChunkSignatures = ParseBool(v));
             Apply(settings, read, "PEPPERX_WARDEN_OTLP_ENDPOINT", "Telemetry.OtlpEndpoint", v => settings.Telemetry.OtlpEndpoint = v);
             Apply(settings, read, "PEPPERX_WARDEN_BOOTSTRAP_EMAIL", "Bootstrap.AdministratorEmail", v => settings.Bootstrap.AdministratorEmail = v);
             Apply(settings, read, "PEPPERX_WARDEN_BOOTSTRAP_PASSWORD", "Bootstrap.AdministratorPassword", v => settings.Bootstrap.AdministratorPassword = v);

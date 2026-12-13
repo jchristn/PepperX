@@ -27,6 +27,9 @@ namespace PepperX.Core.S3
         /// <summary>400: a POST upload's file is smaller than its policy's <c>content-length-range</c> allows (S20).</summary>
         public const string EntityTooSmall = "EntityTooSmall";
 
+        /// <summary>400: the body ended before its declared length or its terminal <c>aws-chunked</c> chunk.</summary>
+        public const string IncompleteBody = "IncompleteBody";
+
         /// <summary>500: the server failed.</summary>
         public const string InternalError = "InternalError";
 

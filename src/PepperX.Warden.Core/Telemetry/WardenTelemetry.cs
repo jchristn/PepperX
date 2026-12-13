@@ -129,6 +129,14 @@ namespace PepperX.Warden.Core.Telemetry
         public const string S3RefusedHeadersTotal = "warden_s3_refused_headers_total";
 
         /// <summary>
+        /// Signed streaming S3 uploads (<c>STREAMING-AWS4-HMAC-SHA256-PAYLOAD</c> and <c>-TRAILER</c>) whose chunk and
+        /// trailer signatures Warden checked as the body streamed (S19.3, S25), by outcome: <c>verified</c> (every chunk
+        /// and the trailer verified, the body handed on whole) or <c>failed</c> (refused with
+        /// <c>403 SignatureDoesNotMatch</c>, the upstream request aborted). Labels: <c>operation</c>, <c>outcome</c>.
+        /// </summary>
+        public const string S3ChunkSignaturesTotal = "warden_s3_chunk_signatures_total";
+
+        /// <summary>
         /// Span name prefix of the stage spans.
         /// </summary>
         public const string StageSpanPrefix = "stage:";
@@ -172,6 +180,7 @@ namespace PepperX.Warden.Core.Telemetry
         private static readonly Counter<long> _S3Requests = Meter.CreateCounter<long>(S3RequestsTotal, null, "S3 requests by operation, status class, and authentication.");
         private static readonly Counter<long> _S3Conditional = Meter.CreateCounter<long>(S3ConditionalRequestsTotal, null, "Conditional S3 requests by outcome.");
         private static readonly Counter<long> _S3Checksums = Meter.CreateCounter<long>(S3ChecksumsTotal, null, "S3 upload checksums by algorithm and outcome.");
+        private static readonly Counter<long> _S3ChunkSignatures = Meter.CreateCounter<long>(S3ChunkSignaturesTotal, null, "Signed streaming S3 uploads whose chunk signatures Warden checked, by outcome.");
         private static readonly Counter<long> _S3RefusedHeaders = Meter.CreateCounter<long>(S3RefusedHeadersTotal, null, "S3 requests refused for a header, by family.");
         private static readonly ConcurrentDictionary<string, long> _ContainerCounts = new ConcurrentDictionary<string, long>(StringComparer.Ordinal);
         private static readonly ConcurrentDictionary<Enum, string> _Labels = new ConcurrentDictionary<Enum, string>();
@@ -396,6 +405,16 @@ namespace PepperX.Warden.Core.Telemetry
         public static void RecordS3Checksum(string? operation, string algorithm, string outcome)
         {
             Add(_S3Checksums, new KeyValuePair<string, object?>("operation", Bounded(operation)), new KeyValuePair<string, object?>("algorithm", Bounded(algorithm)), new KeyValuePair<string, object?>("outcome", Bounded(outcome)));
+        }
+
+        /// <summary>
+        /// Count a signed streaming upload whose chunk signatures Warden checked (S19.3, S25).
+        /// </summary>
+        /// <param name="operation">S3 operation name, or null.</param>
+        /// <param name="outcome"><c>verified</c> or <c>failed</c>.</param>
+        public static void RecordS3ChunkSignature(string? operation, string outcome)
+        {
+            Add(_S3ChunkSignatures, new KeyValuePair<string, object?>("operation", Bounded(operation)), new KeyValuePair<string, object?>("outcome", Bounded(outcome)));
         }
 
         /// <summary>

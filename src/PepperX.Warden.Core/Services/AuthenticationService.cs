@@ -456,7 +456,13 @@ namespace PepperX.Warden.Core.Services
                 return S3Fail(auth, 400, AuthenticationResultEnum.Invalid, S3ErrorCodes.XAmzContentSHA256Mismatch, "The provided 'x-amz-content-sha256' header does not match what was computed.", "body hash mismatch");
             }
 
-            AuthenticationOutcome verified = await VerifySigV4Async(signed, sig, auth, token).ConfigureAwait(false);
+            // The secret the signature verified with is kept only long enough to derive the chunk verifier's signing key.
+            string? verifiedSecret = null;
+            AuthenticationOutcome verified = await VerifyKeySignatureAsync(sig.AccessKey, sig.Signature, secret =>
+            {
+                verifiedSecret = secret;
+                return SigV4.Compute(signed, sig, secret);
+            }, auth, token).ConfigureAwait(false);
             if (!verified.Continue)
             {
                 if (verified.ErrorCode == S3ErrorCodes.AccessDenied)
@@ -471,12 +477,12 @@ namespace PepperX.Warden.Core.Services
             if (hints.Conflict) return S3Fail(auth, 400, AuthenticationResultEnum.Conflict, S3ErrorCodes.InvalidRequest, "The request names a tenant other than the caller's.", "tenant hints conflict");
             context.TenantId = hints.TenantId;
             auth.Result = AuthenticationResultEnum.Success;
-            return new AuthenticationOutcome { Result = AuthenticationResultEnum.Success };
-        }
 
-        private Task<AuthenticationOutcome> VerifySigV4Async(SigV4Request signed, SigV4Signature sig, AuthenticationContext auth, CancellationToken token)
-        {
-            return VerifyKeySignatureAsync(sig.AccessKey, sig.Signature, secret => SigV4.Compute(signed, sig, secret), auth, token);
+            // S19.3: a signed streaming upload's chunks chain from the seed signature just verified; the verifier keeps
+            // the derived signing key, not the secret. Null for any other payload mode and for a presigned request.
+            SigV4ChunkVerifier? chunks = null;
+            if (options.VerifyChunkSignatures && verifiedSecret != null) chunks = SigV4ChunkVerifier.ForRequest(sig, verifiedSecret);
+            return new AuthenticationOutcome { Result = AuthenticationResultEnum.Success, ChunkVerifier = chunks };
         }
 
         /// <summary>

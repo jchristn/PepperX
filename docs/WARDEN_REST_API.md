@@ -1316,7 +1316,7 @@ curl -X PUT http://127.0.0.1:9000/v1.0/settings -H "Authorization: Bearer $TOKEN
 `appliedLive` lists the fields in effect now: `management.corsOrigins`, `requestHistory.retentionDays`,
 `audit.retentionDays`, the `shutdown` section, and data-plane fields the embedded Switchboard accepts without
 reopening a listener, which include the whole `dataPlane.s3Protocol` section (`baseDomains`, `postObjectEnabled`,
-`regions`, and the rest), read by the S3 data plane on every request. Everything else is in `restartRequired`: it is saved to `warden.json` (`persisted: true`) and
+`verifyChunkSignatures`, `regions`, and the rest), read by the S3 data plane on every request. Everything else is in `restartRequired`: it is saved to `warden.json` (`persisted: true`) and
 takes effect at the next start, and `GET` keeps showing the running value until then. A field that an environment
 variable overrides gets a warning, because the saved value is used only once the variable is removed.
 
@@ -1350,14 +1350,14 @@ Settings.
 | `listBufferLimitBytes`, `errorBufferLimitBytes`, `deleteObjectsBodyLimitBytes` | 8 MiB, 64 KiB, 4 MiB | Response and request buffer limits |
 | `baseDomains` | `[]` | Shared base domains for virtual-hosted requests (`{bucket}.{domain}`); normalized (lowercase, no leading `*.`, no trailing dot); an entry that is not a domain name is `400 InvalidSettings` with `field` `DataPlane.S3Protocol.BaseDomains`. `PEPPERX_WARDEN_S3_BASE_DOMAINS` overrides it |
 | `postObjectEnabled` | `true` | Accept browser-based POST uploads; `false` refuses them with `403 AccessDenied`, audited. `PEPPERX_WARDEN_S3_POST_OBJECT_ENABLED` overrides it |
+| `verifyChunkSignatures` | `true` | Verify the chunk and trailer signatures of a signed streaming upload (`STREAMING-AWS4-HMAC-SHA256-PAYLOAD`, `-TRAILER`) as it is forwarded, each chunk held until it verifies; a bad signature is `403 SignatureDoesNotMatch`, audited, and nothing is stored. `false` checks only the seed signature. `PEPPERX_WARDEN_S3_VERIFY_CHUNK_SIGNATURES` overrides it |
 
 ```bash
 curl -X PUT http://127.0.0.1:9000/v1.0/settings -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" \
   -d '{"dataPlane":{"s3Protocol":{"baseDomains":["s3.example.com"],"postObjectEnabled":false}}}'
 ```
 
-The whole section applies live on a running data plane (`appliedLive`). Chunk-signature verification has no setting
-yet: it waits on plan item S19.3.
+The whole section applies live on a running data plane (`appliedLive`).
 
 The OpenAPI document describes the settings as the `WardenSettings` schema (every section, built from the settings
 classes, plus `overriddenFields`), which `GET` answers and `PUT` takes in part; `dataPlane.s3Protocol` is the

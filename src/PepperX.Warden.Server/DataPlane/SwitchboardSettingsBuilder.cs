@@ -110,6 +110,11 @@ namespace PepperX.Warden.Server.DataPlane
                 s3.Hooks.DecisionBodyLimitBytes = warden.DataPlane.S3Protocol.DeleteObjectsBodyLimitBytes;
                 s3.Hooks.DecisionBodyBufferUnknownLength = true;
                 s3.Hooks.DecisionBodyRoutes = S3BodyRoutes.Build();
+
+                // S19.3: signed streaming uploads have their chunk signatures checked as they are forwarded
+                // (S3ChunkSignatureFilter). Always allowed on the endpoint, on every route, so
+                // DataPlane.S3Protocol.VerifyChunkSignatures applies live: the decision asks for the filter per request.
+                s3.Hooks.RequestBodyFilter = true;
                 config.Endpoints.Add(s3);
             }
 
