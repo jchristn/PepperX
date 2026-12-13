@@ -172,18 +172,21 @@ All notable changes to PepperX are documented here. The format follows
   ends, and Watson 8.0.0 to 8.0.4 on the node and 8.0.1 to 8.0.4 on Warden (S3Server 8.1.5 needs 8.0.4; it fixes an
   HTTP/2 request cancellation that could drop the whole connection and `RequestAborted` being raised twice). No
   configuration changes.
-- Dependencies: S3Server 8.1.5 to 8.2.0. The node now relies on S3Server for what it used to work around: removing
+- Dependencies: S3Server 8.1.5 to 8.2.1. The node now relies on S3Server for what it used to work around: removing
   the HTTP framing of a `Transfer-Encoding: chunked` body (and answering a truncated one with `400 IncompleteBody`),
   keeping the connection for a chunked request's error response, verifying `STREAMING-UNSIGNED-PAYLOAD-TRAILER`
-  uploads and Signature Version 2 presigned URLs with `response-*` overrides, taking the bucket of a virtual-hosted
+  uploads, Signature Version 4 presigned URLs, and Signature Version 2 presigned URLs with `response-*` overrides,
+  taking the bucket of a virtual-hosted
   request from the `Host` header whatever `S3.Hostname` is, answering `GetBucketOwnershipControls`, and producing the
   `206` part response, `x-amz-mp-parts-count`, and `416 InvalidPartNumber` of a `partNumber` read. Two answers change,
   both to match Amazon S3: a bucket subresource named on an object URL is the bucket request
   (`GET /{bucket}/{key}?versioning` is `GetBucketVersioning`, where it was `501 NotImplemented`), on the node and
   through Warden; and a `POST /{bucket}` without a subresource is `501 NotImplemented` for a `multipart/form-data`
   body (a browser form upload, not implemented yet) and `412 PreconditionFailed` for any other body, where both were
-  `400 InvalidRequest`. An expired Signature Version 2 presigned URL is still `403 AccessDenied`, now with S3Server's
-  generic message. No configuration changes.
+  `400 InvalidRequest`. Presigned URL answers are S3Server's now: a Signature Version 4 URL whose credential scope
+  names another service or date fails its signature (`403 SignatureDoesNotMatch`) instead of getting
+  `400 AuthorizationQueryParametersError`, an `X-Amz-Expires` of 0 is that `400`, and an expired Signature Version 2
+  URL is still `403 AccessDenied`, with S3Server's generic message. No configuration changes.
 
 ### Upgrade notes
 

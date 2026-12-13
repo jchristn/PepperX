@@ -132,10 +132,12 @@ for the operation, bucket, and key it was signed for, `GET`, `HEAD`, `PUT`, and 
 default) a presigned URL is accepted like any other request, without being checked.
 
 - **Signature Version 4** (`X-Amz-Algorithm`, `X-Amz-Credential`, `X-Amz-Date`, `X-Amz-Expires`,
-  `X-Amz-SignedHeaders`, `X-Amz-Signature` in the query) follows the rules Warden applies: the URL is valid from
-  its `X-Amz-Date`, less 15 minutes of clock skew, until `X-Amz-Expires` seconds later, and `X-Amz-Expires` may be
-  at most 604800 (7 days). The credential scope must end in `s3/aws4_request` on the signing date; its region is
-  not restricted (it is covered by the signature), as for a signed header.
+  `X-Amz-SignedHeaders`, `X-Amz-Signature` in the query) is verified by S3Server: the URL is valid from its
+  `X-Amz-Date`, less 15 minutes of clock skew, until `X-Amz-Expires` seconds later, and `X-Amz-Expires` must be 1 to
+  604800 (7 days). The credential must have the five parts `<access key>/<date>/<region>/<service>/aws4_request`;
+  its region is not restricted (it is covered by the signature), as for a signed header. Unlike Warden, the node
+  does not check the scope's service and date separately: a scope for another service or date fails the signature
+  (`403 SignatureDoesNotMatch`) rather than getting `400 AuthorizationQueryParametersError`.
 - **Signature Version 2** query signing (`AWSAccessKeyId`, `Expires`, `Signature`; what boto3's
   `generate_presigned_url` makes by default for a custom endpoint) is verified too, by S3Server, since a node
   accepts Signature Version 2 in the `Authorization` header (Warden refuses both forms). `Expires` is a Unix time;
@@ -147,10 +149,10 @@ default) a presigned URL is accepted like any other request, without being check
 
 | Presigned URL | Code | HTTP |
 |---|---|---|
-| Expired (`Request has expired.` for Signature Version 4), or signed more than 15 minutes in the future (`Request is not valid yet.`) | `AccessDenied` | 403 |
+| Expired (`Request has expired` for Signature Version 4), or signed more than 15 minutes in the future (`Request is not valid yet`) | `AccessDenied` | 403 |
 | An access key other than `S3.StaticAccessKey` | `AccessDenied` | 403 |
 | Signed with another secret, or changed after signing (another method, key, signature, or an added query parameter) | `SignatureDoesNotMatch` | 403 |
-| Malformed presign parameters, an algorithm other than `AWS4-HMAC-SHA256`, another service, a scope date that is not the signing date, or `X-Amz-Expires` over 604800 | `AuthorizationQueryParametersError` | 400 |
+| Missing or malformed presign parameters, an algorithm other than `AWS4-HMAC-SHA256`, or `X-Amz-Expires` outside 1 to 604800 | `AuthorizationQueryParametersError` | 400 |
 | An `Authorization` header and presign parameters together | `InvalidRequest` | 400 |
 
 A refused presigned request runs nothing: a refused presigned `PUT` stores nothing.

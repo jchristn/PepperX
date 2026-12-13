@@ -59,7 +59,6 @@ namespace PepperX.Server.Api.S3
         private S3Server? _Server;
         private AnalyticsHost? _Analytics = null;
         private readonly S3VersioningHandler _Versioning;
-        private S3PresignedUrlGate? _Presigned;
         private readonly S3AccessControlHandler _AccessControl;
         private readonly Dictionary<string, Func<S3Context, Task<bool>>> _AccessControlOperations = new Dictionary<string, Func<S3Context, Task<bool>>>(StringComparer.Ordinal);
 
@@ -155,16 +154,14 @@ namespace PepperX.Server.Api.S3
             settings.EnableSignatures = verify;
             settings.EnableSignatureV2 = verify;
 
-            // Signature Version 4 presigned URLs (S18): S3Server cannot verify them, so the gate does, before S3Server's
-            // own check, and lets an accepted one through as an allowed anonymous request. Header signatures (including
-            // STREAMING-UNSIGNED-PAYLOAD-TRAILER uploads, S05) and SigV2 query signing (AWSAccessKeyId, Expires,
-            // Signature) are verified by S3Server itself.
-            _Presigned = verify ? new S3PresignedUrlGate(SecretForAccessKey) : null;
-            settings.PreRequestHandler = PreRequestAsync;
+            // S3Server verifies header signatures (including STREAMING-UNSIGNED-PAYLOAD-TRAILER uploads, S05) and
+            // presigned URLs of both versions (S18). Before that, a presigned URL that also carries an Authorization
+            // header is refused (S3PresignedUrlGate), which S3Server does not check.
+            if (verify) settings.PreRequestHandler = PreRequestAsync;
 
             _Server = new S3Server(settings);
 
-            _Server.Service.IsAnonymousRequestAllowed = ctx => Task.FromResult(_Settings.AllowAnonymous || (_Presigned != null && _Presigned.IsVerified(ctx)));
+            _Server.Service.IsAnonymousRequestAllowed = ctx => Task.FromResult(_Settings.AllowAnonymous);
             _Server.Service.GetSecretKey = SecretKeyFor;
 
             // S17: virtual-hosted-style addressing for S3.BaseDomains. S3Server takes the host from the Host header and
@@ -361,12 +358,13 @@ namespace PepperX.Server.Api.S3
         #region Private-Methods-Telemetry
 
         /// <summary>
-        /// Runs before S3Server's signature check when authentication is on: a Signature Version 4 presigned URL is
-        /// verified (<see cref="S3PresignedUrlGate"/>, S18), which answers a refused one itself.
+        /// Runs before S3Server's signature check when authentication is on: a presigned URL that also carries an
+        /// <c>Authorization</c> header is refused (<see cref="S3PresignedUrlGate"/>, S18).
         /// </summary>
-        private async Task<bool> PreRequestAsync(S3Context ctx)
+        private Task<bool> PreRequestAsync(S3Context ctx)
         {
-            return _Presigned != null && await _Presigned.PreRequestAsync(ctx).ConfigureAwait(false);
+            S3PresignedUrlGate.RefuseMixedAuthentication(ctx);
+            return Task.FromResult(false);
         }
 
         private string? SecretKeyFor(S3Context ctx)
