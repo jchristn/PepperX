@@ -46,7 +46,7 @@ namespace Test.Shared.Suites
             {
                 new TestCaseDescriptor(SuiteId, "AclCore", "S3AccessControl decides canned ACLs, grant headers, policies, and ownership; S3Operations routes ?acl and ?ownershipControls and takes versionId on the object ACL operations", ct => CoreAsync(ct)),
                 new TestCaseDescriptor(SuiteId, "AclReads", "GetBucketAcl and GetObjectAcl return the owner with one FULL_CONTROL grant; a missing bucket, key, or version is 404; GetBucketOwnershipControls is BucketOwnerEnforced", ct => ReadsAsync(ct)),
-                new TestCaseDescriptor(SuiteId, "AclWrites", "PutBucketAcl and PutObjectAcl accept private, bucket-owner-full-control, and an owner-only policy; refuse anything else with 400 AccessControlListNotSupported, MalformedACLError, UnexpectedContent, or MissingRequestBodyError; PutBucketOwnershipControls accepts only BucketOwnerEnforced", ct => WritesAsync(ct)),
+                new TestCaseDescriptor(SuiteId, "AclWrites", "PutBucketAcl and PutObjectAcl accept private, bucket-owner-full-control, and an owner-only policy; refuse anything else with 400 AccessControlListNotSupported, MalformedACLError, UnexpectedContent, or MissingSecurityHeader; PutBucketOwnershipControls accepts only BucketOwnerEnforced", ct => WritesAsync(ct)),
                 new TestCaseDescriptor(SuiteId, "AclWriteHeaders", "x-amz-acl and x-amz-grant-* on PutObject, CopyObject, CreateMultipartUpload, and CreateBucket, and x-amz-object-ownership on CreateBucket: the defaults succeed, anything else is refused before anything is stored", ct => WriteHeadersAsync(ct)),
                 new TestCaseDescriptor(SuiteId, "AclSdk", "AWSSDK.S3: the ACL and ownership calls, a canned ACL on PutObject, and a tool's probe sequence (Terraform's aws_s3_bucket read order), unsigned and with S3.AllowAnonymous false", ct => SdkAsync(ct))
             };
@@ -202,7 +202,8 @@ namespace Test.Shared.Suites
                         await ExpectAsync(http, HttpMethod.Put, url + target, Bytes(Policy("pepperx", Grant("someone", "FULL_CONTROL"))), null, 400, "AccessControlListNotSupported", label + " a policy for another grantee", ct).ConfigureAwait(false);
                         await ExpectAsync(http, HttpMethod.Put, url + target, Bytes("<AccessControlPolicy><Owner></Owner></AccessControlPolicy>"), null, 400, "MalformedACLError", label + " a malformed policy", ct).ConfigureAwait(false);
                         await ExpectAsync(http, HttpMethod.Put, url + target, Bytes(read), Headers("x-amz-acl", "private"), 400, "UnexpectedContent", label + " with a header and a body", ct).ConfigureAwait(false);
-                        await ExpectAsync(http, HttpMethod.Put, url + target, null, null, 400, "MissingRequestBodyError", label + " with neither", ct).ConfigureAwait(false);
+                        // Amazon S3 asks for x-amz-acl when there is neither (S3Server 8.3.0 answers it before the callback).
+                        await ExpectAsync(http, HttpMethod.Put, url + target, null, null, 400, "MissingSecurityHeader", label + " with neither", ct).ConfigureAwait(false);
                         await ExpectAsync(http, HttpMethod.Put, url + target, Bytes(read), Headers("Content-MD5", Md5(Bytes("other"))), 400, "BadDigest", label + " with a wrong Content-MD5", ct).ConfigureAwait(false);
                         Check.Equal(read, await GetTextAsync(http, url + target, ct).ConfigureAwait(false), label + ": the ACL is unchanged");
                     }

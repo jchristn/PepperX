@@ -7,8 +7,10 @@ namespace PepperX.Core.S3
     /// <summary>
     /// Recognizes AWS Signature Version 2 query-string authentication (presigned URLs carrying <c>AWSAccessKeyId</c>,
     /// <c>Expires</c>, and <c>Signature</c>), what boto3 makes by default for a custom endpoint. S3Server verifies these
-    /// URLs itself (since 8.2.0 over the decoded <c>response-*</c> values, as Amazon S3 signs them); the node only refuses
-    /// one that also carries an <c>Authorization</c> header (<see cref="MixedAuthenticationMessage"/>). Stateless and
+    /// URLs itself (since 8.2.0 over the decoded <c>response-*</c> values, as Amazon S3 signs them, and since 8.3.0 with
+    /// Amazon S3's answers for an expired URL and for one that also carries an <c>Authorization</c> header). The shared
+    /// <see cref="SigV4.Parse"/>, which Warden uses, refuses such a URL with an <c>Authorization</c> header with
+    /// <see cref="MixedAuthenticationMessage"/>. Stateless and
     /// thread-safe.
     /// </summary>
     public static class SigV2Presign

@@ -5,6 +5,8 @@ namespace PepperX.Server.Api.S3
     using System.Collections.Specialized;
     using System.IO;
     using System.Net;
+    using System.Security.Cryptography;
+    using System.Text;
     using System.Threading.Tasks;
     using PepperX.Core.S3;
     using PepperX.Core.Services;
@@ -24,9 +26,13 @@ namespace PepperX.Server.Api.S3
     /// verified the form (<see cref="S3PostForm.PolicyVerifiedHeader"/>); <c>${filename}</c> is replaced in every field
     /// with the file's base name; the fields get the header rules of <c>PutObject</c> (S15 <see cref="S3HeaderPolicy"/>,
     /// S16 ACLs); and a structured value's envelope content type is refused (D9).</para>
+    /// <para>Why PepperX's own policy parser (<see cref="S3PostPolicy"/>, <see cref="S3PostForm"/> in PepperX.Core) and not
+    /// S3Server's <c>PostPolicy.Evaluate</c> with <c>PostFieldsResolved</c> (8.3.1 and later): Warden evaluates the same
+    /// forms and cannot reference S3Server, so both use the shared parser and answer alike; and it gives Amazon S3's
+    /// message where S3Server 8.3.3 does not (probe POST-10, <see cref="CheckSignedPostPolicy"/>).</para>
     /// <para>The callback (<see cref="PostObjectAsync"/>) stores the file with the form's <c>Content-Type</c>, content
     /// headers and <c>x-amz-meta-*</c> (S08), <c>tagging</c> XML, PepperX expiry metadata, <c>Content-MD5</c> (S09), and
-    /// checksum (S10), and enforces <c>content-length-range</c> as the file streams, so a refused file stores
+    /// checksum (S10). S3Server enforces <c>content-length-range</c> as the file streams, so a refused file stores
     /// nothing.</para>
     /// </summary>
     public sealed partial class S3ProtocolHandler
@@ -41,8 +47,8 @@ namespace PepperX.Server.Api.S3
         #region Private-Methods-Post-Object
 
         /// <summary>
-        /// The checks a POST upload's form gets before anything is stored. Runs in the authenticated request handler, so a
-        /// refusal S3Server cannot express (<c>AccessControlListNotSupported</c>) is answered there.
+        /// The checks a POST upload's form gets before anything is stored. Runs in the authenticated request handler, before
+        /// the <c>Object.Post</c> callback.
         /// </summary>
         private void CheckPostForm(S3Context ctx)
         {
@@ -86,7 +92,14 @@ namespace PepperX.Server.Api.S3
                 throw new S3Exception(error);
             }
 
-            S3AccessControlHandler.CheckAcl(fields[S3AccessControl.FormAclField], FieldNames(fields), S3AccessControl.FormAclField);
+            try
+            {
+                S3AccessControlHandler.CheckAcl(fields[S3AccessControl.FormAclField], FieldNames(fields), S3AccessControl.FormAclField);
+            }
+            catch (S3Exception ex)
+            {
+                throw S3AccessControlHandler.WithResource(ex, ctx);
+            }
 
             if (_DataTypes != null && DataTypeService.IsEnvelopeContentType(fields["Content-Type"]))
             {
@@ -100,8 +113,10 @@ namespace PepperX.Server.Api.S3
         /// <summary>
         /// Before S3Server verifies a signed form (pre-request handler, <c>S3.AllowAnonymous</c> false): a Signature Version
         /// 4 <c>x-amz-credential</c> that is malformed or names another service is <c>400 InvalidArgument</c> with Amazon
-        /// S3's message (probes POST-2, POST-4); S3Server 8.2.1 answers the first <c>403 AccessDenied</c> and accepts the
-        /// second.
+        /// S3's message (probes POST-2, POST-4). S3Server 8.3.3 answers both with <c>400 InvalidArgument</c> too, and the
+        /// malformed one with Amazon S3's message, but words another service "Error parsing the X-Amz-Credential
+        /// parameter; incorrect service ..." (its presigned URL message) where Amazon S3's form answer is "incorrect service
+        /// ..." alone.
         /// </summary>
         private static void CheckPostCredential(S3Context ctx)
         {
@@ -112,6 +127,45 @@ namespace PepperX.Server.Api.S3
             if (String.IsNullOrEmpty(credential) && String.IsNullOrEmpty(fields["x-amz-algorithm"]) && String.IsNullOrEmpty(fields["x-amz-signature"])) return;
             S3PostException? refused = S3PostForm.CredentialRefusal(credential, "s3");
             if (refused != null) throw S3ErrorMapper.Map(refused);
+        }
+
+        /// <summary>
+        /// Before S3Server verifies a signed form (pre-request handler, <c>S3.AllowAnonymous</c> false). S3Server 8.3.3
+        /// decodes the policy once the signature matches, and refuses an unknown condition operator with "Invalid Policy:
+        /// Invalid Simple-Condition: unknown operation '...'.", where Amazon S3 says "Invalid Policy: Invalid Condition:
+        /// unknown operation '...'." (probe POST-10). So a Signature Version 4 form whose signature verifies with the
+        /// static credential is decoded here first with <see cref="S3PostPolicy"/>, whose errors carry Amazon S3's
+        /// messages; a form that does not verify is left to S3Server (<c>SignatureDoesNotMatch</c>). An anonymous node has
+        /// no pre-request handler: S3Server
+        /// decodes the policy before any hook, so there the unknown operator keeps S3Server's message.
+        /// </summary>
+        private void CheckSignedPostPolicy(S3Context ctx)
+        {
+            if (ctx.Request.RequestType != S3RequestType.ObjectPost) return;
+            NameValueCollection? fields = ctx.Request.PostFields;
+            if (fields == null || PolicyVerifiedByProxy(ctx)) return;
+            string? policy = fields["policy"];
+            string? credential = fields["x-amz-credential"];
+            string? signature = fields["x-amz-signature"];
+            if (String.IsNullOrEmpty(policy) || String.IsNullOrEmpty(credential) || String.IsNullOrEmpty(signature)) return;
+            if (!String.Equals(fields["x-amz-algorithm"], "AWS4-HMAC-SHA256", StringComparison.Ordinal)) return;
+
+            string[] scope = credential.Split('/');
+            if (scope.Length != 5) return;
+            string? secret = SecretForAccessKey(scope[0]);
+            if (String.IsNullOrEmpty(secret)) return;
+            byte[] expected = Encoding.ASCII.GetBytes(S3PostForm.SignV4(policy, secret, scope[1], scope[2], scope[3]));
+            byte[] provided = Encoding.ASCII.GetBytes(signature.Trim().ToLowerInvariant());
+            if (!CryptographicOperations.FixedTimeEquals(expected, provided)) return;
+
+            try
+            {
+                S3PostPolicy.Parse(policy);
+            }
+            catch (S3PostException ex)
+            {
+                throw S3ErrorMapper.Map(ex, ctx.Request.Key);
+            }
         }
 
         /// <summary>
@@ -146,14 +200,9 @@ namespace PepperX.Server.Api.S3
                 }
 
                 byte[]? expectedMd5 = ContentMd5.Parse(fields[ContentMd5.HeaderName]);
+                // S3Server enforces the policy's content-length-range while PostFile streams (8.3.1 and later): EntityTooLarge
+                // with MaxSizeAllowed, EntityTooSmall with ProposedSize and MinSizeAllowed.
                 Stream payload = ctx.Request.PostFile ?? Stream.Null;
-
-                // content-length-range, as the file streams. A trusted proxy (Warden) checked it on the whole form.
-                if (!PolicyVerifiedByProxy(ctx) && !String.IsNullOrEmpty(fields["policy"]))
-                {
-                    S3PostPolicy policy = S3PostPolicy.Parse(fields["policy"]);
-                    if (policy.MinimumLength != null || policy.MaximumLength != null) payload = new S3PostLengthStream(payload, policy.MinimumLength, policy.MaximumLength);
-                }
 
                 S3PayloadChecksum? checksum = TrackChecksum(ctx, () => FormChecksum(fields, payload));
                 // A form without a Content-Type field stores binary/octet-stream, whatever the file part says (Amazon
@@ -171,10 +220,28 @@ namespace PepperX.Server.Api.S3
                 result.ETag = "\"" + ResolveEtag(null, written.Md5, written.Sha256) + "\"";
                 return result;
             }
+            catch (S3Exception refused) when (IsContentLengthRangeRefusal(refused))
+            {
+                // S3Server 8.3.3 words its content-length-range errors "... allowed object size."; Amazon S3 says "...
+                // allowed size" (probe POST-9). The error object is S3Server's own, so its elements are kept.
+                refused.Error.Message = refused.Error.Code == ErrorCode.EntityTooLarge ? S3PostPolicy.TooLargeMessage : S3PostPolicy.TooSmallMessage;
+                throw;
+            }
             catch (Exception ex)
             {
-                throw S3ConditionalWrite.Map(ex, ctx.Request.Key);
+                throw S3ErrorMapper.Map(ex, ctx.Request.Key);
             }
+        }
+
+        /// <summary>
+        /// Whether S3Server refused the file for the policy's <c>content-length-range</c> while it streamed.
+        /// </summary>
+        private static bool IsContentLengthRangeRefusal(S3Exception ex)
+        {
+            if (ex.Error == null) return false;
+            if (ex.Error.Code == ErrorCode.EntityTooLarge) return ex.Error.MaxSizeAllowed != null;
+            if (ex.Error.Code == ErrorCode.EntityTooSmall) return ex.Error.MinSizeAllowed != null;
+            return false;
         }
 
         /// <summary>

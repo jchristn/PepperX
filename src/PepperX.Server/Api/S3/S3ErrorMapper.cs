@@ -18,6 +18,11 @@ namespace PepperX.Server.Api.S3
         public const string InvalidPartMessage = "One or more of the specified parts could not be found.  The part may not have been uploaded, or the specified entity tag may not match the part's entity tag.";
 
         /// <summary>
+        /// Amazon S3's message for <c>409 ConditionalRequestConflict</c> (S13).
+        /// </summary>
+        public const string ConditionalConflictMessage = "A conflicting operation occurred. If using PutObject you can retry the request. If using multipart upload you should initiate another CreateMultipartUpload request and re-upload each part.";
+
+        /// <summary>
         /// Convert an exception into an <see cref="S3Exception"/> with the appropriate S3 error code.
         /// </summary>
         /// <param name="ex">Source exception.</param>
@@ -35,7 +40,33 @@ namespace PepperX.Server.Api.S3
                 Error refused = new Error(postCode);
                 refused.Message = post.Message;
                 if (post.ArgumentName != null) refused.ArgumentName = post.ArgumentName;
+
+                // POST-9: Amazon S3's size elements on EntityTooLarge and EntityTooSmall (S3Server 8.3 writes them).
+                foreach (System.Collections.Generic.KeyValuePair<string, string> element in post.Elements)
+                {
+                    if (!Int64.TryParse(element.Value, System.Globalization.NumberStyles.Integer, System.Globalization.CultureInfo.InvariantCulture, out long size)) continue;
+                    if (element.Key == "ProposedSize") refused.ProposedSize = size;
+                    else if (element.Key == "MinSizeAllowed") refused.MinSizeAllowed = size;
+                    else if (element.Key == "MaxSizeAllowed") refused.MaxSizeAllowed = size;
+                }
+
                 return new S3Exception(refused);
+            }
+
+            // S10 (probes CHK-4, CHK-7): a body without the trailer x-amz-trailer names.
+            if (ex is MalformedTrailerException)
+            {
+                Error trailer = new Error(ErrorCode.MalformedTrailerError, S3KeyRules.XmlSafe(key));
+                trailer.Message = MalformedTrailerException.AwsMessage;
+                return new S3Exception(trailer);
+            }
+
+            // S13: a conditional write or delete whose condition held but that lost a race with another write or delete.
+            if (ex is ConditionalWriteConflictException)
+            {
+                Error conflict = new Error(ErrorCode.ConditionalRequestConflict, S3KeyRules.XmlSafe(key));
+                conflict.Message = ConditionalConflictMessage;
+                return new S3Exception(conflict);
             }
 
             // S10: flexible checksums carry Amazon S3's own message ("The CRC32 you specified did not match the
@@ -47,7 +78,7 @@ namespace PepperX.Server.Api.S3
                 return new S3Exception(checksum);
             }
 
-            // S11: Amazon S3's InvalidPart message (S01.4 probe MPC-5; S3Server's default words it differently).
+            // S11: Amazon S3's InvalidPart message (S01.4 probe MPC-5; S3Server's default is the same since 8.3.3).
             if (ex is InvalidPartException)
             {
                 Error part = new Error(ErrorCode.InvalidPart, S3KeyRules.XmlSafe(key));

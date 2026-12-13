@@ -98,6 +98,9 @@ namespace PepperX.Server.Api.S3
                 case S3RequestType.BucketReadVersioning: return "GetBucketVersioning";
                 case S3RequestType.BucketWriteVersioning: return "PutBucketVersioning";
                 case S3RequestType.BucketReadVersions: return "ListObjectVersions";
+                case S3RequestType.BucketReadLifecycle: return "GetBucketLifecycleConfiguration";
+                case S3RequestType.BucketWriteLifecycle: return "PutBucketLifecycleConfiguration";
+                case S3RequestType.BucketDeleteLifecycle: return "DeleteBucketLifecycle";
                 case S3RequestType.BucketReadOwnershipControls: return "GetBucketOwnershipControls";
                 case S3RequestType.BucketWriteOwnershipControls: return "PutBucketOwnershipControls";
                 case S3RequestType.BucketReadAcl: return "GetBucketAcl";

@@ -3,13 +3,19 @@
   "differences": {
     "POST-6": {
       "item": "S20 (kept)",
-      "fields": ["status", "code", "Message"],
+      "fields": [
+        "status",
+        "code",
+        "Message"
+      ],
       "reason": "a signed form without a policy is 500 InternalError on Amazon S3 (a server fault, not a contract); PepperX (S3Server) answers 403 AccessDenied, which clients treat as a refusal rather than a retryable error"
     },
     "POST-9": {
-      "item": "S20 (L: S3Server)",
-      "fields": ["large_MaxSizeAllowed", "large_ProposedSize", "small_MinSizeAllowed", "small_ProposedSize"],
-      "reason": "the node's EntityTooLarge/EntityTooSmall carry code and message but not MaxSizeAllowed, MinSizeAllowed, ProposedSize: S3Server 8.2.1's Error has no such elements and the length is enforced inside the Object.Post callback while the file streams; Warden, which has the whole form, sends them"
+      "item": "S20 (L4: S3Server)",
+      "fields": [
+        "large_ProposedSize"
+      ],
+      "reason": "S3Server 8.3.3 enforces content-length-range while the file streams and leaves ProposedSize out of EntityTooLarge (the file's full size is not known when the limit is passed); the node's message, MaxSizeAllowed, and the EntityTooSmall elements match. Warden, which has the whole form, sends ProposedSize"
     }
   }
 }

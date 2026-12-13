@@ -60,22 +60,10 @@ namespace PepperX.Server.Api.S3
         private AnalyticsHost? _Analytics = null;
         private readonly S3VersioningHandler _Versioning;
         private readonly S3AccessControlHandler _AccessControl;
-        private readonly Dictionary<string, Func<S3Context, Task<bool>>> _AccessControlOperations = new Dictionary<string, Func<S3Context, Task<bool>>>(StringComparer.Ordinal);
 
         private Func<S3Context, Task<bool>>? _PutVersioning;
-        private Func<S3Context, Task<bool>>? _GetLifecycle;
-        private Func<S3Context, Task<bool>>? _PutLifecycle;
-        private Func<S3Context, Task<bool>>? _DeleteLifecycle;
-
-        // S13: the instrumented callbacks a conditional write or delete is answered with from the authenticated request
-        // handler (S3ConditionalWrite).
-        private Func<S3Context, Task>? _ObjectWrite;
-        private Func<S3Context, Task<CopyObjectResult>>? _ObjectCopy;
-        private Func<S3Context, Task>? _ObjectDelete;
-
-        // S10 (S01.4 CHK-4, CHK-7): a PutObject or UploadPart with x-amz-trailer is answered from the authenticated request
-        // handler with these instrumented callbacks, so a missing trailer can be answered 400 MalformedTrailerError.
-        private Func<S3Context, Task>? _UploadPart;
+        private Func<S3Context, Task<bool>>? _GetBucketAcl;
+        private Func<S3Context, Task<bool>>? _GetObjectAcl;
 
         // S11: CompleteMultipartUpload and ListParts are answered from the authenticated request handler with these
         // instrumented handlers (S3ProtocolHandler.Multipart.cs), so their XML can carry CRC64NVME and ChecksumType.
@@ -113,8 +101,8 @@ namespace PepperX.Server.Api.S3
             _Settings = settings ?? throw new ArgumentNullException(nameof(settings));
             _Forwarded = new ForwardedClientResolver(_Settings.TrustedProxies);
             _Logging = logging;
-            _Versioning = new S3VersioningHandler(_Containers, _Reads, _Settings, _Owner, _Logging, RequestPayload);
-            _AccessControl = new S3AccessControlHandler(_Containers, _Reads, _Versioning, RequestPayload);
+            _Versioning = new S3VersioningHandler(_Containers, _Reads, _Settings, _Owner, _Logging, RequestPayload, DocumentBody);
+            _AccessControl = new S3AccessControlHandler(_Containers, _Reads, _Versioning, DocumentBody);
         }
 
         #endregion
@@ -164,8 +152,9 @@ namespace PepperX.Server.Api.S3
             settings.EnableSignatureV2 = verify;
 
             // S3Server verifies header signatures (including STREAMING-UNSIGNED-PAYLOAD-TRAILER uploads, S05) and
-            // presigned URLs of both versions (S18). Before that, a presigned URL that also carries an Authorization
-            // header is refused (S3PresignedUrlGate), which S3Server does not check.
+            // presigned URLs of both versions (S18), with Amazon S3's answers for mixed authentication, a credential scope
+            // for another service or date, X-Amz-Expires=0, and an expired URL (8.3.0 and later). Before that, a signed
+            // POST form's credential and policy are checked with PepperX's parser (PreRequestAsync).
             if (verify) settings.PreRequestHandler = PreRequestAsync;
 
             _Server = new S3Server(settings);
@@ -196,8 +185,7 @@ namespace PepperX.Server.Api.S3
             _Server.Bucket.DeleteTagging = InstrumentVoid("BucketDeleteTagging", BucketDeleteTaggingAsync);
             _Server.Bucket.ReadLocation = InstrumentResult("BucketReadLocation", BucketReadLocationAsync);
 
-            _ObjectWrite = InstrumentVoid("ObjectWrite", ObjectWriteAsync);
-            _Server.Object.Write = _ObjectWrite;
+            _Server.Object.Write = InstrumentVoid("ObjectWrite", ObjectWriteAsync);
             // S25.1: a GetObject or HeadObject with partNumber (S14) is recorded under its own name.
             Func<S3Context, Task<S3Object>> readWhole = InstrumentResult("ObjectRead", ObjectReadWithOverridesAsync);
             Func<S3Context, Task<S3Object>> readPart = InstrumentResult("ObjectReadPart", ObjectReadWithOverridesAsync);
@@ -206,26 +194,23 @@ namespace PepperX.Server.Api.S3
             Func<S3Context, Task<S3ServerLibrary.S3Objects.ObjectMetadata>> existsWhole = InstrumentResult("ObjectExists", ObjectExistsWithOverridesAsync);
             Func<S3Context, Task<S3ServerLibrary.S3Objects.ObjectMetadata>> existsPart = InstrumentResult("ObjectExistsPart", ObjectExistsWithOverridesAsync);
             _Server.Object.Exists = ctx => ctx.Request.RequestedPartNumber != null ? existsPart(ctx) : existsWhole(ctx);
-            _ObjectDelete = InstrumentVoid("ObjectDelete", ObjectDeleteAsync);
-            _Server.Object.Delete = _ObjectDelete;
+            _Server.Object.Delete = InstrumentVoid("ObjectDelete", ObjectDeleteAsync);
             _Server.Object.DeleteMultiple = InstrumentResult<DeleteMultiple, DeleteResult>("ObjectDeleteMultiple", ObjectDeleteMultipleAsync);
             _Server.Object.ReadTagging = InstrumentResult("ObjectReadTagging", ObjectReadTaggingAsync);
             _Server.Object.WriteTagging = InstrumentVoid<Tagging>("ObjectWriteTagging", ObjectWriteTaggingAsync);
             _Server.Object.DeleteTagging = InstrumentVoid("ObjectDeleteTagging", ObjectDeleteTaggingAsync);
-            _ObjectCopy = InstrumentResult("ObjectCopy", ObjectCopyAsync);
-            _Server.Object.Copy = _ObjectCopy;
+            _Server.Object.Copy = InstrumentResult("ObjectCopy", ObjectCopyAsync);
 
             // S20: browser-based POST uploads (CheckPostForm runs first, from the authenticated request handler).
             _Server.Object.Post = InstrumentResult("PostObject", PostObjectAsync);
 
             WireVersioning(_Server);
-            WireAccessControl();
+            WireAccessControl(_Server);
 
             if (_Settings.MultipartEnabled)
             {
                 _Server.Object.CreateMultipartUpload = InstrumentResult("CreateMultipartUpload", CreateMultipartUploadAsync);
-                _UploadPart = InstrumentVoid("UploadPart", UploadPartAsync);
-                _Server.Object.UploadPart = _UploadPart;
+                _Server.Object.UploadPart = InstrumentVoid("UploadPart", UploadPartAsync);
                 _Server.Object.UploadPartCopy = InstrumentResult("UploadPartCopy", UploadPartCopyAsync);
                 // S11: S3Server's CompleteMultipartUpload and ListParts models have no CRC64NVME or ChecksumType, so both
                 // are answered from the authenticated request handler (HandleMultipartAsync) and their S3Server
@@ -258,132 +243,73 @@ namespace PepperX.Server.Api.S3
             server.Bucket.ReadVersioning = InstrumentResult("GetBucketVersioning", _Versioning.GetBucketVersioningAsync);
             server.Bucket.ReadVersions = InstrumentResult("ListObjectVersions", _Versioning.ListObjectVersionsAsync);
 
-            // S3Server (through 8.2.0) has no lifecycle callbacks, and it answers a PutBucketVersioning body it cannot parse (a
-            // Status other than Enabled or Suspended) with MalformedXML before any callback runs. These are answered
-            // from the authenticated request handler instead, instrumented like every callback.
+            // The lifecycle subset (versioning retention, delete marker cleanup, multipart expiry) is S3Server's lifecycle
+            // callbacks (8.3.0 and later).
+            server.Bucket.ReadLifecycle = InstrumentResult("GetBucketLifecycleConfiguration", _Versioning.GetBucketLifecycleAsync!);
+            server.Bucket.WriteLifecycle = InstrumentVoid<LifecycleConfiguration>("PutBucketLifecycleConfiguration", _Versioning.PutBucketLifecycleAsync);
+            server.Bucket.DeleteLifecycle = InstrumentVoid("DeleteBucketLifecycle", _Versioning.DeleteBucketLifecycleAsync);
+
+            // S3Server (through 8.3.3) answers a PutBucketVersioning body it cannot parse (a Status other than Enabled or
+            // Suspended) with MalformedXML before any callback runs, where PepperX answers
+            // IllegalVersioningConfigurationException, so it is answered from the authenticated request handler,
+            // instrumented like every callback.
             _PutVersioning = InstrumentResult("PutBucketVersioning", _Versioning.PutBucketVersioningAsync);
-            _GetLifecycle = InstrumentResult("GetBucketLifecycleConfiguration", _Versioning.GetBucketLifecycleAsync);
-            _PutLifecycle = InstrumentResult("PutBucketLifecycleConfiguration", _Versioning.PutBucketLifecycleAsync);
-            _DeleteLifecycle = InstrumentResult("DeleteBucketLifecycle", _Versioning.DeleteBucketLifecycleAsync);
         }
 
-        private void WireAccessControl()
+        private void WireAccessControl(S3Server server)
         {
-            // S16: GetBucketOwnershipControls is an S3Server callback. The ACL operations and PutBucketOwnershipControls
-            // are answered from the authenticated request handler, instrumented like every callback: S3Server (through
-            // 8.2.0) has no AccessControlListNotSupported code and parses their bodies itself (S3AccessControlHandler).
-            if (_Server != null) _Server.Bucket.ReadOwnershipControls = InstrumentResult("GetBucketOwnershipControls", _AccessControl.GetBucketOwnershipControlsAsync);
-            _AccessControlOperations.Clear();
-            _AccessControlOperations["GetBucketAcl"] = InstrumentResult("GetBucketAcl", _AccessControl.GetBucketAclAsync);
-            _AccessControlOperations["PutBucketAcl"] = InstrumentResult("PutBucketAcl", _AccessControl.PutBucketAclAsync);
-            _AccessControlOperations["GetObjectAcl"] = InstrumentResult("GetObjectAcl", _AccessControl.GetObjectAclAsync);
-            _AccessControlOperations["PutObjectAcl"] = InstrumentResult("PutObjectAcl", _AccessControl.PutObjectAclAsync);
-            _AccessControlOperations["PutBucketOwnershipControls"] = InstrumentResult("PutBucketOwnershipControls", _AccessControl.PutBucketOwnershipControlsAsync);
+            // S16: the ACL writes and the ownership controls operations are S3Server callbacks (S3AccessControlHandler says
+            // why they could be from 8.3.0).
+            server.Bucket.ReadOwnershipControls = InstrumentResult("GetBucketOwnershipControls", _AccessControl.GetBucketOwnershipControlsAsync);
+            server.Bucket.WriteOwnershipControls = InstrumentVoid<OwnershipControls>("PutBucketOwnershipControls", _AccessControl.PutBucketOwnershipControlsAsync);
+            server.Bucket.WriteAcl = InstrumentVoid<AccessControlPolicy>("PutBucketAcl", _AccessControl.PutBucketAclAsync!);
+            server.Object.WriteAcl = InstrumentVoid<AccessControlPolicy>("PutObjectAcl", _AccessControl.PutObjectAclAsync!);
+
+            // GetBucketAcl and GetObjectAcl stay in the authenticated request handler: S3Server 8.3.3 does not write the
+            // grantee's xsi:type as Amazon S3 does (S3AccessControlHandler).
+            _GetBucketAcl = InstrumentResult("GetBucketAcl", _AccessControl.GetBucketAclAsync);
+            _GetObjectAcl = InstrumentResult("GetObjectAcl", _AccessControl.GetObjectAclAsync);
         }
 
         /// <summary>
-        /// Answer the bucket configuration operations S3Server does not route itself. Returns true when the request
-        /// was answered.
+        /// Answer <c>PutBucketVersioning</c>, <c>GetBucketAcl</c>, and <c>GetObjectAcl</c>, which S3Server would answer
+        /// differently (see <see cref="WireVersioning"/> and <see cref="WireAccessControl"/>). Returns true when the
+        /// request was answered.
         /// </summary>
         private async Task<bool> HandleBucketConfigurationAsync(S3Context ctx, string? operation)
         {
             Func<S3Context, Task<bool>>? handler = operation switch
             {
                 "PutBucketVersioning" => _PutVersioning,
-                "GetBucketLifecycleConfiguration" => _GetLifecycle,
-                "PutBucketLifecycleConfiguration" => _PutLifecycle,
-                "DeleteBucketLifecycle" => _DeleteLifecycle,
+                "GetBucketAcl" => _GetBucketAcl,
+                "GetObjectAcl" => _GetObjectAcl,
                 _ => null
             };
-            if (handler == null && operation != null) _AccessControlOperations.TryGetValue(operation, out handler);
             if (handler == null) return false;
             return await handler(ctx).ConfigureAwait(false);
         }
 
         /// <summary>
-        /// S13: answer a conditional write or delete (<see cref="S3ConditionalWrite.Applies"/>) here rather than in its
-        /// S3Server callback, sending the response S3Server would, so a lost race can be answered with
-        /// <c>409 ConditionalRequestConflict</c> (an <see cref="S3CodedException"/> the caller writes). Returns true when the
-        /// request was answered.
+        /// The decoded body S3Server read for an XML request (<c>S3Request.DataAsBytes</c>, which removes
+        /// <c>aws-chunked</c> framing), after verifying a signed streaming body's chunk signatures over the raw body
+        /// (S19; S3Server decodes the frames without checking their signatures).
         /// </summary>
-        private async Task<bool> HandleConditionalWriteAsync(S3Context ctx)
+        private byte[] DocumentBody(S3Context ctx)
         {
-            if (!S3ConditionalWrite.Applies(ctx)) return false;
-            switch (ctx.Request.RequestType)
+            byte[] decoded = ctx.Request.DataAsBytes ?? Array.Empty<byte>();
+            S3PayloadModeEnum mode = S3PayloadMode.Parse(ctx.Http.Request.Headers[S3PayloadMode.ContentSha256Header]);
+            SigV4ChunkVerifier? verifier = ChunkVerifierFor(ctx, mode);
+            if (verifier == null) return decoded;
+
+            // The webserver keeps the raw body S3Server read (HTTP chunk framing removed, aws-chunked frames intact).
+            using (MemoryStream framed = new MemoryStream(ctx.Http.Request.DataAsBytes ?? Array.Empty<byte>(), false))
+            using (AwsChunkedStream frames = new AwsChunkedStream(framed))
             {
-                case S3RequestType.ObjectWrite:
-                    if (_ObjectWrite == null) return false;
-                    long declared = ctx.Request.ContentLength;
-                    string? decoded = ctx.Request.RetrieveHeaderValue(S3PayloadMode.DecodedContentLengthHeader);
-                    if (!String.IsNullOrEmpty(decoded) && Int64.TryParse(decoded, out long decodedLength)) declared = decodedLength;
-                    if (_Server != null && declared > _Server.Settings.OperationLimits.MaxPutObjectSize) throw new S3Exception(new Error(ErrorCode.EntityTooLarge));
-                    await _ObjectWrite(ctx).ConfigureAwait(false);
-                    ctx.Response.StatusCode = 200;
-                    ctx.Response.ContentType = "text/plain";
-                    await ctx.Response.Send().ConfigureAwait(false);
-                    return true;
-
-                case S3RequestType.ObjectCopy:
-                    if (_ObjectCopy == null) return false;
-                    CopyObjectResult copied = await _ObjectCopy(ctx).ConfigureAwait(false) ?? new CopyObjectResult();
-                    ctx.Response.StatusCode = 200;
-                    ctx.Response.ContentType = "application/xml";
-                    await ctx.Response.Send(SerializationHelper.SerializeXml(copied)).ConfigureAwait(false);
-                    return true;
-
-                // CompleteMultipartUpload, conditional or not, is answered by HandleMultipartAsync (S11).
-
-                case S3RequestType.ObjectDelete:
-                    if (_ObjectDelete == null) return false;
-                    await _ObjectDelete(ctx).ConfigureAwait(false);
-                    ctx.Response.StatusCode = 204;
-                    ctx.Response.ContentType = "text/plain";
-                    await ctx.Response.Send().ConfigureAwait(false);
-                    return true;
-
-                default:
-                    return false;
-            }
-        }
-
-        /// <summary>
-        /// S10: answer a <c>PutObject</c> or <c>UploadPart</c> that names a trailer (<c>x-amz-trailer</c>) here rather than
-        /// in its S3Server callback, sending the response S3Server would, so a body without that trailer is answered
-        /// <c>400 MalformedTrailerError</c> as Amazon S3 answers it (S01.4 probes CHK-4, CHK-7): S3Server (through 8.2.1)
-        /// has no such <c>ErrorCode</c>, and a callback can only throw <c>S3Exception</c>. Returns true when the request
-        /// was answered.
-        /// </summary>
-        private async Task<bool> HandleTrailerWriteAsync(S3Context ctx)
-        {
-            if (String.IsNullOrEmpty(ctx.Http.Request.Headers?[TrailerHeader])) return false;
-            Func<S3Context, Task>? handler = ctx.Request.RequestType switch
-            {
-                S3RequestType.ObjectWrite => _ObjectWrite,
-                S3RequestType.ObjectUploadPart => _UploadPart,
-                _ => null
-            };
-            if (handler == null) return false;
-
-            if (ctx.Request.RequestType == S3RequestType.ObjectWrite)
-            {
-                long declared = ctx.Request.ContentLength;
-                string? decoded = ctx.Request.RetrieveHeaderValue(S3PayloadMode.DecodedContentLengthHeader);
-                if (!String.IsNullOrEmpty(decoded) && Int64.TryParse(decoded, out long decodedLength)) declared = decodedLength;
-                if (_Server != null && declared > _Server.Settings.OperationLimits.MaxPutObjectSize) throw new S3Exception(new Error(ErrorCode.EntityTooLarge));
+                frames.SignatureVerifier = verifier;
+                frames.CopyTo(Stream.Null);
             }
 
-            await handler(ctx).ConfigureAwait(false);
-            ctx.Response.StatusCode = 200;
-            ctx.Response.ContentType = "text/plain";
-            await ctx.Response.Send().ConfigureAwait(false);
-            return true;
-        }
-
-        private const string TrailerHeader = "x-amz-trailer";
-
-        private static bool IsMalformedTrailer(S3Exception ex)
-        {
-            return ex.Error != null && ex.Error.Code == ErrorCode.InvalidRequest && String.Equals(ex.Error.Message, MalformedTrailerException.AwsMessage, StringComparison.Ordinal);
+            return decoded;
         }
 
         /// <summary>
@@ -406,13 +332,14 @@ namespace PepperX.Server.Api.S3
         #region Private-Methods-Telemetry
 
         /// <summary>
-        /// Runs before S3Server's signature check when authentication is on: a presigned URL that also carries an
-        /// <c>Authorization</c> header is refused (<see cref="S3PresignedUrlGate"/>, S18).
+        /// Runs before S3Server's signature check when authentication is on: a POST form's credential and policy get
+        /// Amazon S3's messages where S3Server 8.3.3 words them differently (<see cref="CheckPostCredential"/>,
+        /// <see cref="CheckSignedPostPolicy"/>, S20).
         /// </summary>
         private Task<bool> PreRequestAsync(S3Context ctx)
         {
-            S3PresignedUrlGate.Check(ctx, DateTime.UtcNow);
             CheckPostCredential(ctx);
+            CheckSignedPostPolicy(ctx);
             return Task.FromResult(false);
         }
 
@@ -960,13 +887,11 @@ namespace PepperX.Server.Api.S3
         /// S3Server knows only some subresources and runs the plain operation for the rest, so without this a
         /// <c>DELETE /bucket?cors</c> deletes an empty bucket. Request headers PepperX cannot honor (encryption, object
         /// lock, storage classes, an expected bucket owner; <see cref="S3HeaderCheck"/>, S15) and ACL headers a write
-        /// cannot honor (S16) are refused first, then <c>Content-MD5</c> is checked (S09), and the ACL and ownership
-        /// controls operations other than <c>GetBucketOwnershipControls</c> are answered here (S3AccessControlHandler says
-        /// why). <c>PutBucketVersioning</c> and the lifecycle operations, which S3Server (through 8.2.0) cannot route to a
-        /// callback, are answered here. Then GetBucketTagging on a bucket without tags is answered with Amazon S3's 404
-        /// <c>NoSuchTagSet</c>: S3Server (through 8.2.0) only offers the code as <c>NoSuchTagSetError</c>, which SDKs do
-        /// not recognize. A conditional write or delete (S13) is answered here too. Every other request continues to its
-        /// callback.
+        /// cannot honor (S16) are refused first, then <c>Content-MD5</c> is checked (S09). <c>PutBucketVersioning</c>
+        /// (<see cref="WireVersioning"/>), <c>GetBucketAcl</c> and <c>GetObjectAcl</c> (<see cref="WireAccessControl"/>),
+        /// and <c>CompleteMultipartUpload</c> and <c>ListParts</c> (S11) are answered here; every other request continues
+        /// to its callback. Since S3Server 8.3.0 the ACL writes, ownership controls, lifecycle operations,
+        /// <c>NoSuchTagSet</c>, conditional writes (S13), and uploads naming a trailer (S10) are callbacks too.
         /// </summary>
         private async Task<bool> AuthenticatedRequestAsync(S3Context ctx)
         {
@@ -979,20 +904,6 @@ namespace PepperX.Server.Api.S3
                 await VerifyContentMd5Async(ctx, operation).ConfigureAwait(false);
                 if (await HandleBucketConfigurationAsync(ctx, operation).ConfigureAwait(false)) return true;
                 if (await HandleMultipartAsync(ctx).ConfigureAwait(false)) return true;
-                if (await HandleConditionalWriteAsync(ctx).ConfigureAwait(false)) return true;
-                if (await HandleTrailerWriteAsync(ctx).ConfigureAwait(false)) return true;
-            }
-            catch (S3CodedException coded)
-            {
-                S3RequestTelemetry.Of(ctx).ErrorCode = coded.Code;
-                await SendCodedErrorAsync(ctx, coded).ConfigureAwait(false);
-                return true;
-            }
-            catch (S3Exception s3) when (IsMalformedTrailer(s3))
-            {
-                S3RequestTelemetry.Of(ctx).ErrorCode = MalformedTrailerException.AwsCode;
-                await SendCodedErrorAsync(ctx, new S3CodedException(400, MalformedTrailerException.AwsCode, MalformedTrailerException.AwsMessage)).ConfigureAwait(false);
-                return true;
             }
             catch (S3Exception refused)
             {
@@ -1001,29 +912,7 @@ namespace PepperX.Server.Api.S3
                 throw;
             }
 
-            if (ctx.Request.RequestType != S3RequestType.BucketReadTags) return false;
-
-            ContainerResponse? container;
-            try
-            {
-                container = await _Containers.ReadAsync(ctx.Request.Bucket, ctx.Http.Token).ConfigureAwait(false);
-            }
-            catch (Exception)
-            {
-                return false;
-            }
-
-            if (container == null || (container.Tags != null && container.Tags.Count > 0)) return false;
-
-            string bucket = System.Security.SecurityElement.Escape(ctx.Request.Bucket) ?? String.Empty;
-            string requestId = System.Security.SecurityElement.Escape(ctx.Request.RequestId ?? String.Empty) ?? String.Empty;
-            string xml = "<?xml version=\"1.0\" encoding=\"UTF-8\"?>"
-                + "<Error><Code>NoSuchTagSet</Code><Message>The TagSet does not exist</Message>"
-                + "<BucketName>" + bucket + "</BucketName><RequestId>" + requestId + "</RequestId></Error>";
-            ctx.Response.StatusCode = 404;
-            ctx.Response.ContentType = "application/xml";
-            await ctx.Response.Send(xml).ConfigureAwait(false);
-            return true;
+            return false;
         }
 
         /// <summary>
@@ -1035,8 +924,9 @@ namespace PepperX.Server.Api.S3
             {
                 S3AccessControlHandler.CheckWriteHeaders(ctx, operation);
             }
-            catch (Exception ex) when (ex is S3CodedException || ex is S3Exception)
+            catch (S3Exception ex)
             {
+                S3AccessControlHandler.WithResource(ex, ctx);
                 bool acl = ctx.Request.RetrieveHeaderValue(S3AccessControl.CannedAclHeader) != null || HasGrantHeader(ctx);
                 S3RequestTelemetry.Of(ctx).RefusedHeaderFamily = acl ? S3TelemetryLabels.FamilyAcl : S3TelemetryLabels.FamilyObjectOwnership;
                 throw;
@@ -1072,38 +962,12 @@ namespace PepperX.Server.Api.S3
             }
         }
 
-        private static async Task SendCodedErrorAsync(S3Context ctx, S3CodedException coded)
-        {
-            string raw = ctx.Http.Request.Url?.RawWithQuery ?? String.Empty;
-            int q = raw.IndexOf('?');
-            string resource = System.Security.SecurityElement.Escape(q < 0 ? raw : raw.Substring(0, q)) ?? String.Empty;
-            string requestId = System.Security.SecurityElement.Escape(ctx.Request.RequestId ?? String.Empty) ?? String.Empty;
-            System.Text.StringBuilder extra = new System.Text.StringBuilder();
-            foreach (KeyValuePair<string, string> element in coded.Elements)
-            {
-                extra.Append('<').Append(element.Key).Append('>').Append(System.Security.SecurityElement.Escape(element.Value)).Append("</").Append(element.Key).Append('>');
-            }
-            string xml = "<?xml version=\"1.0\" encoding=\"UTF-8\"?>"
-                + "<Error><Code>" + coded.Code + "</Code><Message>" + (System.Security.SecurityElement.Escape(coded.Message) ?? String.Empty) + "</Message>"
-                + extra.ToString()
-                + "<Resource>" + resource + "</Resource><RequestId>" + requestId + "</RequestId></Error>";
-            ctx.Response.StatusCode = coded.StatusCode;
-            ctx.Response.ContentType = "application/xml";
-            if (ctx.Http.Request.Method == HttpMethod.HEAD)
-            {
-                // A HEAD response carries no body (S3Server sends its own errors the same way).
-                await ctx.Response.Send().ConfigureAwait(false);
-                return;
-            }
-            await ctx.Response.Send(xml).ConfigureAwait(false);
-        }
-
         private static string? ErrorCodeOf(Exception ex)
         {
             // S12.6: a 304 Not Modified is a successful conditional read, not an error kind.
             if (IsNotModified(ex)) return null;
-            if (ex is S3Exception s3e && s3e.Error != null) return s3e.Error.Code.ToString();
-            if (ex is S3CodedException coded) return coded.Code;
+            // WireCode is the code as sent: NoSuchTagSetError goes on the wire as NoSuchTagSet, and a CustomCode as itself.
+            if (ex is S3Exception s3e && s3e.Error != null) return s3e.Error.WireCode;
             return null;
         }
 
@@ -1149,7 +1013,13 @@ namespace PepperX.Server.Api.S3
             {
                 ContainerResponse? container = await _Containers.ReadAsync(ctx.Request.Bucket, ctx.Http.Token).ConfigureAwait(false);
                 if (container == null) throw new PepperX.Core.Exceptions.ContainerNotFoundException(ctx.Request.Bucket);
-                if (container.Tags == null || container.Tags.Count == 0) throw new S3Exception(new Error(ErrorCode.NoSuchTagSetError));
+                if (container.Tags == null || container.Tags.Count == 0)
+                {
+                    // Amazon S3's 404 NoSuchTagSet, with BucketName (S3Server 8.3.0 and later send this code as itself).
+                    Error none = new Error(ErrorCode.NoSuchTagSet);
+                    none.BucketName = ctx.Request.Bucket;
+                    throw new S3Exception(none);
+                }
                 return ToTagging(container.Tags);
             }
             catch (Exception ex)
@@ -1246,7 +1116,7 @@ namespace PepperX.Server.Api.S3
             }
             catch (Exception ex)
             {
-                throw S3ConditionalWrite.Map(ex, ctx.Request.Key);
+                throw S3ErrorMapper.Map(ex, ctx.Request.Key);
             }
         }
 
@@ -1527,7 +1397,7 @@ namespace PepperX.Server.Api.S3
             }
             catch (Exception ex)
             {
-                throw S3ConditionalWrite.Map(ex, ctx.Request.Key);
+                throw S3ErrorMapper.Map(ex, ctx.Request.Key);
             }
         }
 
@@ -1750,7 +1620,7 @@ namespace PepperX.Server.Api.S3
                 if (ex is PepperX.Core.Exceptions.ObjectNotFoundException) throw new S3Exception(new Error(ErrorCode.NoSuchKey, sourceKey));
                 if (ex is CommandException && String.Equals(ex.Message, RedisErrors.ModuleCopyNotSupported, StringComparison.Ordinal))
                     throw new S3Exception(new Error(ErrorCode.NotImplemented, sourceKey));
-                throw S3ConditionalWrite.Map(ex, key);
+                throw S3ErrorMapper.Map(ex, key);
             }
         }
 
