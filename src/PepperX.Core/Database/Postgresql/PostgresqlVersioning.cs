@@ -411,7 +411,7 @@ namespace PepperX.Core.Database.Postgresql
             return newest;
         }
 
-        private static ContainerVersioningStateEnum Parse(object? value)
+        internal static ContainerVersioningStateEnum Parse(object? value)
         {
             if (value == null || value == DBNull.Value) return ContainerVersioningStateEnum.Unversioned;
             ContainerVersioningStateEnum state;

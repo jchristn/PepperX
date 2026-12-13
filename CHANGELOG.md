@@ -337,6 +337,12 @@ All notable changes to PepperX are documented here. The format follows
   each chunk header from a small read-ahead buffer instead of one byte per read of the request body, reads chunk data
   straight into the caller's buffer, and builds each chunk's string to sign without intermediate strings. It may now
   read up to 512 bytes of a body beyond the point where it refuses it.
+- S3 performance: a conditional write (`If-Match`, `If-None-Match: *`) on a Durable node makes fewer PostgreSQL
+  round trips. The condition reads the current row without its labels, tags, metadata, and parts (four round trips
+  fewer when the key exists), the write reuses the container the condition read, and the key lock, the check under
+  the lock, and the container's versioning state go to the database in one batch (one round trip fewer for every
+  overwrite, conditional or not). The guarantees are unchanged: the condition is still checked under the key lock in
+  the commit's transaction.
 
 ### Upgrade notes
 
