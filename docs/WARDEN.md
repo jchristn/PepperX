@@ -745,7 +745,8 @@ events, connections, containers, and reconcile findings), from a meter and an ac
 read from its answer), and `warden_s3_refused_headers_total` (`operation`, `header_family`, `refused_by`: `warden`
 before forwarding, or `node` for an ACL header or `AES256` the node refused). Warden does not verify chunk signatures
 yet, so it has no chunk signature counter. The span of a forwarded conditional or checksummed request carries
-`warden.s3.condition`, `warden.s3.checksum.algorithm`, and `warden.s3.checksum.outcome`. Labels never include tenant IDs, principal IDs, container names, keys, or addresses. Export is over
+`warden.s3.condition`, `warden.s3.checksum.algorithm`, and `warden.s3.checksum.outcome`. Labels never include tenant
+IDs, principal IDs, container names, keys, or addresses. Export is over
 OTLP to `Telemetry.OtlpEndpoint`, with `service=warden` on every signal, and is off until an endpoint is set and
 `EnableMetrics`, `EnableTracing`, or `EnableLogs` is true. With `EnableLogs`, every line Warden logs at or above
 `Logging.MinimumSeverity` is also exported as an OTLP log record: the body is the line, the record carries the trace

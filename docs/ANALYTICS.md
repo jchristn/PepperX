@@ -83,7 +83,8 @@ a race, `409 ConditionalRequestConflict`, a client error with that error kind. A
 distribution (`groupBy=statusCode`) as `304`, `412`, and `409`, which is where a `304` is told apart from other
 successes: the stored status classes stay `Success`, `ClientError`, and `ServerError`. The telemetry counter
 `pepperx.s3.requests` gives `304` its own class, `not_modified`, and `pepperx.s3.conditional_requests` counts every
-conditional outcome (see S3 outcomes in [`TELEMETRY.md`](TELEMETRY.md)). REST `GET` and `HEAD` of an object answer the same conditions
+conditional outcome (see S3 outcomes in [`TELEMETRY.md`](TELEMETRY.md)). REST `GET` and `HEAD` of an object answer
+the same conditions
 ([`REST_API.md`](REST_API.md#conditional-reads)) and are recorded the same way: a `304` is a success, a `412` a
 client error with the error kind `PreconditionFailed`.
 
