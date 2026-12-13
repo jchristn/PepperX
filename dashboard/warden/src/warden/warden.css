@@ -294,6 +294,11 @@
   gap: var(--spacing-md);
 }
 
+/* The grid's gap spaces the fields; the stacked-form margin would push every field after the first down a step. */
+.form-grid > .form-field + .form-field {
+  margin-top: 0;
+}
+
 .warden-section-header {
   margin-bottom: var(--spacing-md);
 }

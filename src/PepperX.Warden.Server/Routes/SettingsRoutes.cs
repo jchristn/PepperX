@@ -8,6 +8,7 @@ namespace PepperX.Warden.Server.Routes
     using System.Threading.Tasks;
     using PepperX.Warden.Core.Enums;
     using PepperX.Warden.Core.Helpers;
+    using PepperX.Warden.Core.S3;
     using PepperX.Warden.Core.Security;
     using PepperX.Warden.Server.DataPlane;
     using PepperX.Warden.Server.Serialization;
@@ -51,6 +52,51 @@ namespace PepperX.Warden.Server.Routes
         }
 
         /// <summary>
+        /// Name of the settings schema in the OpenAPI document.
+        /// </summary>
+        public const string SettingsSchema = nameof(WardenSettings);
+
+        private static readonly Dictionary<string, string> _S3Descriptions = new Dictionary<string, string>(StringComparer.Ordinal)
+        {
+            { "regions", "Regions accepted in the SigV4 credential scope. Default [\"us-west-1\"]." },
+            { "service", "Service accepted in the credential scope. Default s3." },
+            { "clockSkewSeconds", "Allowed difference between the signed time and Warden's clock, 1 to 3600 seconds. Default 900." },
+            { "maxPresignedExpirySeconds", "Longest X-Amz-Expires a presigned URL may carry, 1 to 604800 seconds. Default 604800." },
+            { "listBufferLimitBytes", "Largest list response buffered to rewrite bucket names, 64 KiB to 64 MiB. Default 8 MiB." },
+            { "errorBufferLimitBytes", "Largest other response buffered so error bodies can be rewritten, 1 KiB to 1 MiB. Default 64 KiB." },
+            { "deleteObjectsBodyLimitBytes", "Largest DeleteObjects or browser POST upload body read before deciding, 64 KiB to 64 MiB. Default 4 MiB." },
+            { "baseDomains", "Shared base domains for virtual-hosted-style requests ({bucket}.{domain}), such as s3.example.com. Entries are normalized (lowercase, no leading *., no trailing dot); an entry that is not a domain name is 400 InvalidSettings. A tenant's own s3BaseDomain works the same way for that tenant. Default empty. PEPPERX_WARDEN_S3_BASE_DOMAINS overrides it." },
+            { "postObjectEnabled", "Whether browser-based POST uploads (PostObject, presigned POST) are accepted. False refuses them with 403 AccessDenied, audited. Default true. PEPPERX_WARDEN_S3_POST_OBJECT_ENABLED overrides it." },
+        };
+
+        /// <summary>
+        /// Add the settings schemas to the OpenAPI document (S22.1): <c>WardenSettings</c> and every section it holds,
+        /// built by reflection like the model schemas, with <c>overriddenFields</c> (GET only) and a description on each
+        /// S3 data plane setting (<c>S3Options</c>, which is <c>dataPlane.s3Protocol</c>).
+        /// </summary>
+        /// <param name="schemas">The document's schemas.</param>
+        /// <exception cref="ArgumentNullException"><paramref name="schemas"/> is null.</exception>
+        public static void AddSchemas(Dictionary<string, OpenApiSchemaMetadata> schemas)
+        {
+            ArgumentNullException.ThrowIfNull(schemas);
+            ManagementOpenApi.AddSchema(schemas, typeof(WardenSettings), SettingsSchema);
+            OpenApiSchemaMetadata settings = schemas[SettingsSchema];
+            settings.Description = "The settings document (warden.json). GET answers it with secrets as [redacted]; PUT takes any subset of it.";
+            OpenApiSchemaMetadata overridden = OpenApiSchemaMetadata.CreateArray(OpenApiSchemaMetadata.String(null));
+            overridden.Description = "GET only: the fields set from environment variables. Ignored on PUT.";
+            if (settings.Properties != null) settings.Properties["overriddenFields"] = overridden;
+
+            OpenApiSchemaMetadata? s3;
+            if (!schemas.TryGetValue(nameof(S3Options), out s3) || s3.Properties == null) return;
+            s3.Description = "dataPlane.s3Protocol, the S3 data plane. Every field applies live (appliedLive); see docs/S3_API.md, Through Warden.";
+            foreach (KeyValuePair<string, string> entry in _S3Descriptions)
+            {
+                OpenApiSchemaMetadata? property;
+                if (s3.Properties.TryGetValue(entry.Key, out property)) property.Description = entry.Value;
+            }
+        }
+
+        /// <summary>
         /// Register the routes.
         /// </summary>
         /// <param name="server">Server.</param>
@@ -60,11 +106,11 @@ namespace PepperX.Warden.Server.Routes
             _Api.Get(server, "/v1.0/settings", r => _Api.HandleAsync(r, c => Task.FromResult<object>(Redacted(_Api.Settings))), o => ManagementOpenApi.Errors(o
                 .WithTag(_Tag)
                 .WithDescription("System administrators only. The running settings with secrets redacted, plus overriddenFields (set from the environment).")
-                .WithResponse(200, OpenApiResponseMetadata.Json("Settings", OpenApiSchemaMetadata.Create("object", null)))));
+                .WithResponse(200, OpenApiResponseMetadata.Json("Settings", OpenApiSchemaMetadata.CreateRef(SettingsSchema)))));
             _Api.Put(server, "/v1.0/settings", r => _Api.HandleAsync(r, c => UpdateAsync(c, r)), o => ManagementOpenApi.Errors(o
                 .WithTag(_Tag)
                 .WithDescription("System administrators only. Partial update: fields left out, and [redacted] values, keep their current values. 400 with per-field errors changes nothing.")
-                .WithRequestBody(OpenApiRequestBodyMetadata.Json(OpenApiSchemaMetadata.Create("object", null), "Partial settings", true))
+                .WithRequestBody(OpenApiRequestBodyMetadata.Json(OpenApiSchemaMetadata.CreateRef(SettingsSchema), "Partial settings: any subset of the WardenSettings properties", true))
                 .WithResponse(200, OpenApiResponseMetadata.Json("Applied", OpenApiSchemaMetadata.CreateRef(nameof(SettingsUpdateResult))))));
             _Api.Post(server, "/v1.0/restart", r => _Api.HandleAsync(r, c => RestartAsync(c, r)), o => ManagementOpenApi.Errors(o
                 .WithTag(_Tag)
@@ -252,7 +298,7 @@ namespace PepperX.Warden.Server.Routes
                     }
                     catch (Exception inner) when (inner is ArgumentException || inner is JsonException || inner is InvalidOperationException || inner is FormatException)
                     {
-                        errors.Add(new SettingsFieldError(Field(section.Key, inner), Clean(inner.Message)));
+                        errors.Add(new SettingsFieldError(Field(section.Key, section.Value, inner), Clean(inner.Message)));
                     }
                 }
 
@@ -261,12 +307,36 @@ namespace PepperX.Warden.Server.Routes
             }
         }
 
-        private static string Field(string section, Exception ex)
+        private static string Field(string section, JsonNode? value, Exception ex)
         {
             string name = Pascal(section);
-            if (ex is ArgumentException argument && !String.IsNullOrEmpty(argument.ParamName) && argument.ParamName != "value") return name + "." + argument.ParamName;
+            if (ex is ArgumentException argument && !String.IsNullOrEmpty(argument.ParamName) && argument.ParamName != "value")
+            {
+                // A nested section (dataPlane.s3Protocol.baseDomains) names the property where the patch holds it.
+                string? nested = Locate(value, argument.ParamName, name);
+                return nested ?? name + "." + argument.ParamName;
+            }
+
             if (ex is JsonException json && !String.IsNullOrEmpty(json.Path) && json.Path.Length > 2) return Path(json.Path);
             return name;
+        }
+
+        private static string? Locate(JsonNode? node, string property, string prefix)
+        {
+            JsonObject? obj = node as JsonObject;
+            if (obj == null) return null;
+            foreach (KeyValuePair<string, JsonNode?> entry in obj)
+            {
+                if (String.Equals(entry.Key, property, StringComparison.OrdinalIgnoreCase)) return prefix + "." + Pascal(entry.Key);
+            }
+
+            foreach (KeyValuePair<string, JsonNode?> entry in obj)
+            {
+                string? found = Locate(entry.Value, property, prefix + "." + Pascal(entry.Key));
+                if (found != null) return found;
+            }
+
+            return null;
         }
 
         private static string Path(string jsonPath)

@@ -13,6 +13,8 @@ json_escape() {
 
 MANAGEMENT_URL="$(json_escape "${WARDEN_MANAGEMENT_URL:-http://127.0.0.1:9000}")"
 DATA_URL="$(json_escape "${WARDEN_DATA_URL:-http://127.0.0.1:8000}")"
+# Warden's S3 listener as clients reach it, for the Connect page's snippets (S22.4).
+S3_URL="$(json_escape "${WARDEN_S3_URL:-http://127.0.0.1:8001}")"
 GRAFANA_URL="$(json_escape "${WARDEN_GRAFANA_URL:-}")"
 EDGE_UI_URL="$(json_escape "${WARDEN_EDGE_UI_URL:-}")"
 PROMETHEUS_URL="$(json_escape "${WARDEN_PROMETHEUS_URL:-}")"
@@ -33,6 +35,7 @@ cat > /usr/share/nginx/html/config.json <<EOF
   "managementUrl": "${MANAGEMENT_URL}",
   "dataUrl": "${DATA_URL}",
   "defaultServerUrl": "${DATA_URL}",
+  "s3Url": "${S3_URL}",
   "developmentCredentials": ${DEV_CREDENTIALS},
   "externalServices": {
     "grafana": "${GRAFANA_URL}",

@@ -110,7 +110,8 @@
       "activity": "アクティビティ",
       "node": "ノード",
       "system": "システム"
-    }
+    },
+    "connect": "接続"
   },
   "auth": {
     "restoring": "セッションを復元しています",
@@ -212,7 +213,8 @@
     "nukeTenant": "テナントを完全削除",
     "nukeUser": "ユーザーを完全削除",
     "setRespIndex": "RESP インデックスを設定",
-    "reconcile": "今すぐ照合"
+    "reconcile": "今すぐ照合",
+    "s3Connect": "S3 接続"
   },
   "confirm": {
     "deleteTitle": "{{noun}}を削除しますか?",
@@ -324,7 +326,9 @@
     "completed": "完了",
     "s3BaseDomain": "S3 ベースドメイン",
     "detected": "検出日時",
-    "container": "コンテナー"
+    "container": "コンテナー",
+    "s3Endpoint": "S3 エンドポイント",
+    "statusDescription": "ステータスの説明"
   },
   "help": {
     "accountId": "このテナントが属するアカウントです。既定のアカウントを使用する場合は空欄のままにしてください。",
@@ -341,7 +345,7 @@
     "permissionId": "付与する権限の ID です。",
     "roleIdOrName": "ロール ID を指定するか、空欄のままにしてロール名を指定してください。",
     "resourceId": "リソーススコープの場合のみ: コンテナーまたはその他のリソースの ID です。",
-    "s3BaseDomain": "<tenant>.<domain> への仮想ホスト形式の S3 リクエストはこのテナントに解決されます。"
+    "s3BaseDomain": "このテナントの資格情報で <bucket>.<domain> に送る仮想ホスト形式の S3 リクエストは、このテナントのバケットを指します。Warden を指すワイルドカード DNS 名が必要です。"
   },
   "enum": {
     "principalType": {
@@ -695,6 +699,13 @@
     },
     "setup": {
       "summary": "テナント、最初のユーザー、アプリケーション用の資格情報、最初のコンテナーを順番に作成します。必要なときにいつでも再実行できます。"
+    },
+    "connect": {
+      "summary": "Warden 経由で S3 からテナントのバケットにアクセスします。AWS CLI、boto3、JavaScript v3、AWSSDK.S3 のエンドポイントとスニペット。",
+      "noTenant": "テナントが選択されていないため、テナント固有の S3 ベースドメインは表示されません。上部バーでテナントを選択してください。",
+      "sharedDomainsHidden": "共有の S3 ベースドメインはシステム管理者が設定で指定するため、ここには表示されません。パス形式は常に使えます。仮想ホスト形式のドメインは管理者に確認してください。",
+      "postUploadsOff": "ブラウザーからの POST アップロードは無効です (dataPlane.s3Protocol.postObjectEnabled)。署名付き POST は 403 AccessDenied で拒否されます。",
+      "cardTitle": "テナント {{tenant}} の S3"
     }
   },
   "home": {
@@ -810,7 +821,21 @@
     "sections": {
       "general": "全般"
     },
-    "notPersisted": "実行中のサーバーには適用されましたが、設定ファイルを書き込めませんでした。再起動すると変更は失われます。"
+    "notPersisted": "実行中のサーバーには適用されましたが、設定ファイルを書き込めませんでした。再起動すると変更は失われます。",
+    "s3": {
+      "title": "S3",
+      "summary": "S3 データプレーン (dataPlane.s3Protocol)。ここの各項目は再起動なしですぐに反映されます。",
+      "baseDomains": "共有ベースドメイン",
+      "baseDomainsPlaceholder": "1 行に 1 つ。例: s3.example.com",
+      "baseDomainsHelp": "<bucket>.<domain> へのリクエストは、署名した資格情報のテナントのそのバケットを指します。全テナント共通です。テナント固有の S3 ベースドメイン (テナント) も同様に機能します。ワイルドカード DNS と証明書が必要です。",
+      "invalidDomains": "ドメイン名ではないため、サーバーが拒否します: {{domains}}",
+      "normalized": "保存される値: {{domains}}",
+      "postObjectEnabledHelp": "postObjectEnabled: ブラウザーからの POST アップロード (署名付き POST) を受け付けます。オフにすると 403 AccessDenied で拒否し、監査します。",
+      "verifyChunkSignatures": "チャンク署名を検証",
+      "verifyChunkSignaturesHelp": "このバージョンの Warden にはありません。転送中の aws-chunked 署名の検証は Switchboard のリリース待ちです (計画項目 S19.3)。Warden の背後のノードも Warden のシークレットを持たないため検証しません。",
+      "notYet": "まだ利用できません",
+      "regionsHelp": "regions: SigV4 の資格情報スコープで受け付けるリージョン。クライアントはそのいずれかで署名します (先頭のものが接続ページの既定値になります)。"
+    }
   },
   "server": {
     "process": "プロセス",
@@ -964,5 +989,34 @@
     "revokeSelected": "選択項目を取り消す",
     "revokeConfirm": "選択したセッション（{{count}} 件）を取り消しますか？トークンは直ちに使用できなくなります。",
     "revokedCount": "取り消したセッション: {{count}} 件。"
+  },
+  "s3": {
+    "pathStyle": "パス形式",
+    "virtualHosted": "仮想ホスト形式",
+    "virtualTenant": "仮想ホスト形式 (テナントのドメイン)",
+    "virtualShared": "仮想ホスト形式 (共有ドメイン)",
+    "noBaseDomain": "ベースドメインがありません。テナントの S3 ベースドメイン (テナント) または共有ドメイン (設定、S3) を設定してください。",
+    "credentialHint": "このテナントの Warden 資格情報で署名します。アクセスキーと、作成またはローテーション時に一度だけ表示されたシークレットを使います。スニペットはシークレットを AWS_SECRET_ACCESS_KEY から読み取ります。",
+    "docsLink": "S3 API ドキュメント",
+    "accessKeyPlaceholder": "アクセスキー",
+    "bucket": "バケット",
+    "key": "オブジェクトキー",
+    "addressing": "アドレス指定",
+    "baseDomain": "ベースドメイン",
+    "virtualHint": "仮想ホスト形式のリクエストには、Warden を指すワイルドカード DNS 名 *.{{domain}} が必要です (1 台のマシンでは *.localhost がループバックアドレスに解決されます)。",
+    "clients": "S3 クライアント",
+    "client": {
+      "awsCli": "AWS CLI",
+      "boto3": "boto3 (Python)",
+      "jsV3": "JavaScript v3",
+      "dotnet": "AWSSDK.S3 (.NET)"
+    },
+    "topic": {
+      "basics": "アップロード、ダウンロード、一覧",
+      "presignedUrl": "署名付き URL",
+      "presignedPost": "署名付き POST (ブラウザーのフォームアップロード)"
+    },
+    "dialogTitleTenant": "{{name}} の S3 接続",
+    "dialogTitleCredential": "{{name}} での S3 接続"
   }
 }

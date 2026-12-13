@@ -110,7 +110,8 @@
       "activity": "活动",
       "node": "节点",
       "system": "系统"
-    }
+    },
+    "connect": "连接"
   },
   "auth": {
     "restoring": "正在恢复你的会话",
@@ -212,7 +213,8 @@
     "nukeTenant": "彻底清除租户",
     "nukeUser": "彻底清除用户",
     "setRespIndex": "设置 RESP 索引",
-    "reconcile": "立即协调"
+    "reconcile": "立即协调",
+    "s3Connect": "S3 连接"
   },
   "confirm": {
     "deleteTitle": "删除{{noun}}？",
@@ -324,7 +326,9 @@
     "completed": "已完成",
     "s3BaseDomain": "S3 基础域名",
     "detected": "检测时间",
-    "container": "容器"
+    "container": "容器",
+    "s3Endpoint": "S3 端点",
+    "statusDescription": "状态说明"
   },
   "help": {
     "accountId": "此租户所属的账户。留空则使用默认账户。",
@@ -341,7 +345,7 @@
     "permissionId": "要授予的权限 ID。",
     "roleIdOrName": "提供角色 ID，或留空并提供角色名称。",
     "resourceId": "仅用于资源范围：容器或其他资源的 ID。",
-    "s3BaseDomain": "发往 <tenant>.<domain> 的虚拟主机式 S3 请求会解析到此租户。"
+    "s3BaseDomain": "使用此租户凭据发往 <bucket>.<domain> 的虚拟主机样式 S3 请求会指向此租户的存储桶。需要一个指向 Warden 的通配符 DNS 名称。"
   },
   "enum": {
     "principalType": {
@@ -695,6 +699,13 @@
     },
     "setup": {
       "summary": "逐步创建租户、其第一个用户、供应用程序使用的凭据以及第一个容器。可以随时再次运行。"
+    },
+    "connect": {
+      "summary": "通过 Warden 以 S3 访问租户的存储桶：AWS CLI、boto3、JavaScript v3 和 AWSSDK.S3 的端点与代码片段。",
+      "noTenant": "未选择租户，因此不显示租户自己的 S3 基础域名。请在顶部栏选择租户。",
+      "sharedDomainsHidden": "共享的 S3 基础域名由系统管理员在设置中配置，此处不显示。路径样式始终可用；如需虚拟主机域名请联系管理员。",
+      "postUploadsOff": "浏览器 POST 上传已关闭 (dataPlane.s3Protocol.postObjectEnabled)，预签名 POST 会被 403 AccessDenied 拒绝。",
+      "cardTitle": "租户 {{tenant}} 的 S3"
     }
   },
   "home": {
@@ -810,7 +821,21 @@
     "sections": {
       "general": "常规"
     },
-    "notPersisted": "已应用到正在运行的服务器，但无法写入设置文件；重启后此更改会丢失。"
+    "notPersisted": "已应用到正在运行的服务器，但无法写入设置文件；重启后此更改会丢失。",
+    "s3": {
+      "title": "S3",
+      "summary": "S3 数据平面 (dataPlane.s3Protocol)。此处每个字段都会即时生效，无需重启。",
+      "baseDomains": "共享基础域名",
+      "baseDomainsPlaceholder": "每行一个，例如 s3.example.com",
+      "baseDomainsHelp": "发往 <bucket>.<domain> 的请求会指向签名凭据所属租户的该存储桶。所有租户共享；租户自己的 S3 基础域名 (租户) 对该租户同样有效。需要通配符 DNS 和证书。",
+      "invalidDomains": "不是域名，服务器会拒绝：{{domains}}",
+      "normalized": "将保存为：{{domains}}",
+      "postObjectEnabledHelp": "postObjectEnabled：接受浏览器 POST 上传（预签名 POST）。关闭后以 403 AccessDenied 拒绝并记录审计。",
+      "verifyChunkSignatures": "验证分块签名",
+      "verifyChunkSignaturesHelp": "此版本的 Warden 尚未提供：转发时验证 aws-chunked 签名需等待 Switchboard 发布（计划项 S19.3）。Warden 后面的节点也不验证，因为它不持有 Warden 的密钥。",
+      "notYet": "尚不可用",
+      "regionsHelp": "regions：SigV4 凭据范围中接受的区域；客户端使用其中之一签名（连接页面默认使用第一个）。"
+    }
   },
   "server": {
     "process": "进程",
@@ -964,5 +989,34 @@
     "revokeSelected": "撤销所选",
     "revokeConfirm": "撤销所选会话（{{count}} 个）？其令牌将立即失效。",
     "revokedCount": "已撤销会话：{{count}} 个。"
+  },
+  "s3": {
+    "pathStyle": "路径样式",
+    "virtualHosted": "虚拟主机样式",
+    "virtualTenant": "虚拟主机 (租户域名)",
+    "virtualShared": "虚拟主机 (共享域名)",
+    "noBaseDomain": "没有基础域名：请设置租户的 S3 基础域名 (租户) 或共享域名 (设置，S3)。",
+    "credentialHint": "使用此租户的 Warden 凭据签名：其访问密钥，以及创建或轮换时只显示一次的密钥。代码片段从 AWS_SECRET_ACCESS_KEY 读取密钥。",
+    "docsLink": "S3 API 文档",
+    "accessKeyPlaceholder": "访问密钥",
+    "bucket": "存储桶",
+    "key": "对象键",
+    "addressing": "寻址方式",
+    "baseDomain": "基础域名",
+    "virtualHint": "虚拟主机样式请求需要一个指向 Warden 的通配符 DNS 名称 *.{{domain}}（在单机上，*.localhost 会解析为回环地址）。",
+    "clients": "S3 客户端",
+    "client": {
+      "awsCli": "AWS CLI",
+      "boto3": "boto3 (Python)",
+      "jsV3": "JavaScript v3",
+      "dotnet": "AWSSDK.S3 (.NET)"
+    },
+    "topic": {
+      "basics": "上传、下载和列出",
+      "presignedUrl": "预签名 URL",
+      "presignedPost": "预签名 POST（浏览器表单上传）"
+    },
+    "dialogTitleTenant": "{{name}} 的 S3 连接",
+    "dialogTitleCredential": "使用 {{name}} 的 S3 连接"
   }
 }

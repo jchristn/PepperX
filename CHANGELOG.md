@@ -208,6 +208,21 @@ All notable changes to PepperX are documented here. The format follows
   accepts `S3BaseDomains` (restart), `S3DefaultChecksumAlgorithm`, `S3VerifyChunkSignatures`,
   `S3AttestEncryptionAtRest`, and `MaxUserMetadataBytes` (live). The multipart upload listing returns each upload's
   `ChecksumAlgorithm` and `ChecksumType`, and the part listing each part's `Checksum`.
+- Warden dashboard: Data > Connect shows the active tenant's S3 endpoints through Warden (path-style, and
+  virtual-hosted for the tenant's `s3BaseDomain` and each shared base domain) with copy-paste snippets for the AWS CLI,
+  boto3, the AWS SDK for JavaScript v3, and AWSSDK.S3, each with a presigned URL and a presigned POST; the same opens
+  from a new "S3 connection" action on a tenant (with its base domain) and on a credential (with its access key). The
+  Tenants table has an S3 endpoint column. System > Settings has an S3 card for `dataPlane.s3Protocol`: shared base
+  domains one per line (with hints for entries the server will refuse or normalize), POST uploads, and the rest, each
+  with help linking `docs/S3_API.md`; chunk-signature verification is shown as not yet available (S19.3). The Audit
+  page filters by protocol, request type (labelled with the S3 operations audited under it), and status code (labelled
+  with the S3 error codes), and Request history suggests the S3 statuses. The dashboard image reads `WARDEN_S3_URL`
+  (default `http://127.0.0.1:8001`) for the snippets.
+- Warden: the audit lists (`GET /v1.0/audit`, `GET /v1.0/tenants/{tenantGuid}/audit`) take `protocol`, `requestType`,
+  and `statusCode` filters, and `AuditQuery` takes `requestType` and `statusCode`. See `docs/WARDEN_REST_API.md`.
+- Warden: the management OpenAPI document describes the settings: `GET /v1.0/settings` answers, and `PUT` takes, the
+  `WardenSettings` schema, whose `dataPlane.s3Protocol` is `S3Options` with each field described (base domains, POST
+  uploads, regions, limits).
 
 ### Changed
 
@@ -312,6 +327,9 @@ All notable changes to PepperX are documented here. The format follows
 
 ### Fixed
 
+- Warden: a settings update refused for a field inside a nested section named only the top section and the property
+  (`DataPlane.BaseDomains`); it now names the full path (`DataPlane.S3Protocol.BaseDomains`).
+- Warden: `GET .../audit` ignored a `protocol` query parameter (the `AuditQuery` body already took it); it now filters.
 - S3: `ListBuckets` returned at most 1,000 buckets and ignored `max-buckets`, `continuation-token`, and `prefix`. It
   now returns every bucket in name order. `max-buckets` (1 to 10,000) pages the list with an opaque `ContinuationToken`,
   `prefix` filters and is echoed, and `bucket-region` filters by region, as in Amazon S3, so AWS SDK and AWS CLI

@@ -50,7 +50,9 @@ namespace Test.Shared.Suites.Warden
                     new TestCaseDescriptor(_SuiteId, "TenantNukeResume", p + ": a nuke that cannot delete a backend container keeps the tenant disabled, reports what remains, and completes when run again", _ => TenantNukeResumeAsync()),
                     new TestCaseDescriptor(_SuiteId, "UserNuke", p + ": the user nuke removes a user and what it owns; tenant administrators only in their tenant; protected users, the caller itself, and system administrators are refused", _ => UserNukeAsync()),
                     new TestCaseDescriptor(_SuiteId, "Escalation", p + ": IsAdmin is set only by system administrators and IsTenantAdmin by them or the tenant's administrators; RBAC roles and credentials never grant either", _ => EscalationAsync()),
-                    new TestCaseDescriptor(_SuiteId, "OpenApi", p + ": the OpenAPI document lists every management route and schema without secret fields", _ => OpenApiAsync())
+                    new TestCaseDescriptor(_SuiteId, "OpenApi", p + ": the OpenAPI document lists every management route and schema without secret fields", _ => OpenApiAsync()),
+                    new TestCaseDescriptor(_SuiteId, "S3Settings", p + ": S22.1: dataPlane.s3Protocol (base domains, POST uploads) reads and writes through the settings routes, saves normalized, refuses a bad domain naming the nested field, and has a described OpenAPI schema", _ => S3SettingsAsync()),
+                    new TestCaseDescriptor(_SuiteId, "AuditFilters", p + ": S22.5: the audit lists filter by protocol, request type (the S3 operations' logical names), and status code, on the tenant and system routes, GET and enumerate", _ => AuditFiltersAsync())
                 });
         }
 
@@ -894,6 +896,122 @@ namespace Test.Shared.Suites.Warden
                 Check.True(doc.Text.Contains("Create an Account", StringComparison.Ordinal), "Create an Account");
                 Check.False(doc.Text.Contains("passwordHash", StringComparison.Ordinal) || doc.Text.Contains("secretKeyEncrypted", StringComparison.Ordinal), "no secret fields in the document");
                 Check.Equal(0, f.Server.ManagementRoutes.UnmappedRoutes().Count, "every route is in the operation scope map");
+            }
+        }
+
+        private static async Task S3SettingsAsync()
+        {
+            string file = Path.Combine(Path.GetTempPath(), "warden-s3-settings-" + Guid.NewGuid().ToString("N") + ".json");
+            try
+            {
+                await using (WardenManagementFixture f = await WardenManagementFixture.StartAsync().ConfigureAwait(false))
+                {
+                    f.Server.ManagementRoutes!.SettingsFilePath = file;
+                    ManagementAnswer read = await f.ExpectAsync(HttpMethod.Get, "/v1.0/settings", f.AdminKeyHeaders, null, 200, "settings read").ConfigureAwait(false);
+                    JsonElement s3 = read.Json.GetProperty("dataPlane").GetProperty("s3Protocol");
+                    Check.Equal(JsonValueKind.Array, s3.GetProperty("baseDomains").ValueKind, "baseDomains is listed");
+                    Check.Equal(0, s3.GetProperty("baseDomains").GetArrayLength(), "no base domain by default");
+                    Check.True(s3.GetProperty("postObjectEnabled").GetBoolean(), "POST uploads on by default");
+                    Check.Equal("us-west-1", s3.GetProperty("regions")[0].GetString(), "the default region");
+
+                    // Both written in one update and saved normalized. This fixture runs no data plane, so the fields
+                    // are reported as waiting for a restart; with one they apply live (WardenS3EndToEnd.DataPlaneParity).
+                    string body = "{\"dataPlane\":{\"s3Protocol\":{\"baseDomains\":[\"*.S3.Example.com.\",\"s3.localhost\"],\"postObjectEnabled\":false}}}";
+                    ManagementAnswer put = await f.ExpectAsync(HttpMethod.Put, "/v1.0/settings", f.AdminKeyHeaders, body, 200, "S3 settings written").ConfigureAwait(false);
+                    List<string> reported = Strings(put.Json.GetProperty("appliedLive"));
+                    reported.AddRange(Strings(put.Json.GetProperty("restartRequired")));
+                    Check.True(reported.Contains("DataPlane.S3Protocol.BaseDomains"), "base domains reported: " + put.Text);
+                    Check.True(reported.Contains("DataPlane.S3Protocol.PostObjectEnabled"), "POST uploads reported: " + put.Text);
+                    Check.True(put.Json.GetProperty("persisted").GetBoolean(), "saved");
+                    string saved = File.ReadAllText(file);
+                    Check.True(saved.Contains("\"s3.example.com\"", StringComparison.Ordinal) && saved.Contains("\"s3.localhost\"", StringComparison.Ordinal), "saved normalized: " + saved);
+                    Check.False(saved.Contains("S3.Example", StringComparison.Ordinal), "the raw spelling is not kept");
+                    Check.True(saved.Contains("\"postObjectEnabled\": false", StringComparison.Ordinal), "the switch is saved");
+
+                    // A bad domain changes nothing and names the field.
+                    ManagementAnswer bad = await f.ExpectAsync(HttpMethod.Put, "/v1.0/settings", f.AdminKeyHeaders, "{\"dataPlane\":{\"s3Protocol\":{\"baseDomains\":[\"not a domain\"]}}}", 400, "a bad base domain is refused").ConfigureAwait(false);
+                    Check.Equal("InvalidSettings", bad.ErrorCode, "error code");
+                    Check.Equal("DataPlane.S3Protocol.BaseDomains", bad.Json.GetProperty("details")[0].GetProperty("field").GetString(), "the nested field is named in full: " + bad.Text);
+                    Check.Equal(saved, File.ReadAllText(file), "nothing changed in the file");
+
+                    Dictionary<string, string> tenantAdmin = await TenantAdminAsync(f).ConfigureAwait(false);
+                    await f.ExpectAsync(HttpMethod.Put, "/v1.0/settings", tenantAdmin, body, 403, "a tenant administrator cannot change them").ConfigureAwait(false);
+
+                    // The OpenAPI document describes the settings, the S3 section included.
+                    ManagementAnswer doc = await f.ExpectAsync(HttpMethod.Get, "/openapi.json", null, null, 200, "OpenAPI document").ConfigureAwait(false);
+                    JsonElement schemas = doc.Json.GetProperty("components").GetProperty("schemas");
+                    JsonElement settings = schemas.GetProperty("WardenSettings").GetProperty("properties");
+                    Check.True(settings.TryGetProperty("dataPlane", out _) && settings.TryGetProperty("overriddenFields", out _), "WardenSettings has dataPlane and overriddenFields");
+                    JsonElement dataPlane = schemas.GetProperty("DataPlaneSettings").GetProperty("properties");
+                    Check.Equal("#/components/schemas/S3Options", dataPlane.GetProperty("s3Protocol").GetProperty("$ref").GetString(), "dataPlane.s3Protocol is S3Options");
+                    JsonElement s3Schema = schemas.GetProperty("S3Options").GetProperty("properties");
+                    Check.Equal("array", s3Schema.GetProperty("baseDomains").GetProperty("type").GetString(), "baseDomains is an array");
+                    Check.Equal("boolean", s3Schema.GetProperty("postObjectEnabled").GetProperty("type").GetString(), "postObjectEnabled is a boolean");
+                    Check.True((s3Schema.GetProperty("baseDomains").GetProperty("description").GetString() ?? String.Empty).Contains("virtual-hosted", StringComparison.Ordinal), "baseDomains is described");
+                    Check.True((s3Schema.GetProperty("postObjectEnabled").GetProperty("description").GetString() ?? String.Empty).Contains("403 AccessDenied", StringComparison.Ordinal), "postObjectEnabled is described");
+                    JsonElement settingsPath = doc.Json.GetProperty("paths").GetProperty("/v1.0/settings");
+                    Check.Equal("#/components/schemas/WardenSettings", settingsPath.GetProperty("get").GetProperty("responses").GetProperty("200").GetProperty("content").GetProperty("application/json").GetProperty("schema").GetProperty("$ref").GetString(), "GET answers WardenSettings");
+                    Check.Equal("#/components/schemas/WardenSettings", settingsPath.GetProperty("put").GetProperty("requestBody").GetProperty("content").GetProperty("application/json").GetProperty("schema").GetProperty("$ref").GetString(), "PUT takes WardenSettings");
+                    Check.False(doc.Text.Contains("passwordHash", StringComparison.Ordinal) || doc.Text.Contains("secretKeyEncrypted", StringComparison.Ordinal), "still no secret fields");
+                }
+            }
+            finally
+            {
+                if (File.Exists(file)) File.Delete(file);
+            }
+        }
+
+        private static async Task AuditFiltersAsync()
+        {
+            await using (WardenManagementFixture f = await WardenManagementFixture.StartAsync().ConfigureAwait(false))
+            {
+                string tenant = await f.CreateTenantAsync("audit-filters").ConfigureAwait(false);
+                string other = await f.CreateTenantAsync("audit-filters-other").ConfigureAwait(false);
+                AuditService audit = f.Server.Audit!;
+                (string Type, int Status, ProtocolEnum Protocol, string Tenant)[] rows = new (string, int, ProtocolEnum, string)[]
+                {
+                    ("ContainerAclRead", 403, ProtocolEnum.S3, tenant),
+                    ("ObjectWrite", 403, ProtocolEnum.S3, tenant),
+                    ("ObjectWrite", 400, ProtocolEnum.S3, tenant),
+                    ("ObjectWrite", 403, ProtocolEnum.Rest, tenant),
+                    ("ObjectWrite", 403, ProtocolEnum.S3, other),
+                };
+                foreach ((string type, int status, ProtocolEnum protocol, string owner) in rows)
+                {
+                    AuditRecord record = new AuditRecord();
+                    record.EventType = AuditEventTypeEnum.AuthorizationDenied;
+                    record.TenantId = owner;
+                    record.RequestType = type;
+                    record.StatusCode = status;
+                    record.Protocol = protocol;
+                    record.UrlPath = "/bucket/key";
+                    Check.True(await audit.RecordAsync(record).ConfigureAwait(false), "recorded " + type);
+                }
+
+                string t = "/v1.0/tenants/" + tenant + "/audit";
+                async Task<long> CountAsync(string path)
+                {
+                    ManagementAnswer answer = await f.ExpectAsync(HttpMethod.Get, path, f.AdminKeyHeaders, null, 200, path).ConfigureAwait(false);
+                    return answer.Json.GetProperty("totalRecords").GetInt64();
+                }
+
+                Check.Equal(3L, await CountAsync(t + "?requestType=ObjectWrite").ConfigureAwait(false), "request type narrows the tenant's records");
+                Check.Equal(1L, await CountAsync(t + "?requestType=ContainerAclRead").ConfigureAwait(false), "an S3 ACL operation's logical name");
+                Check.Equal(0L, await CountAsync(t + "?requestType=objectwrite").ConfigureAwait(false), "matched exactly, as recorded");
+                Check.Equal(3L, await CountAsync(t + "?statusCode=403").ConfigureAwait(false), "status code narrows");
+                Check.Equal(3L, await CountAsync(t + "?protocol=S3").ConfigureAwait(false), "protocol narrows");
+                Check.Equal(1L, await CountAsync(t + "?protocol=s3&requestType=ObjectWrite&statusCode=403").ConfigureAwait(false), "the filters combine");
+                Check.Equal(2L, await CountAsync("/v1.0/audit?protocol=S3&requestType=ObjectWrite&statusCode=403").ConfigureAwait(false), "the system route sees both tenants");
+                Check.Equal(1L, await CountAsync("/v1.0/audit?protocol=S3&requestType=ObjectWrite&statusCode=403&tenantId=" + other).ConfigureAwait(false), "and narrows to one");
+                ManagementAnswer enumerated = await f.ExpectAsync(HttpMethod.Post, t + "/enumerate", f.AdminKeyHeaders, "{\"protocol\":\"S3\",\"requestType\":\"ObjectWrite\",\"statusCode\":400}", 200, "enumerate with the same filters").ConfigureAwait(false);
+                Check.Equal(1L, enumerated.Json.GetProperty("totalRecords").GetInt64(), "AuditQuery carries them too: " + enumerated.Text);
+                await f.ExpectAsync(HttpMethod.Get, t + "?statusCode=forbidden", f.AdminKeyHeaders, null, 400, "a status code that is not a number").ConfigureAwait(false);
+                await f.ExpectAsync(HttpMethod.Get, t + "?protocol=Gopher", f.AdminKeyHeaders, null, 400, "an unknown protocol").ConfigureAwait(false);
+
+                ManagementAnswer doc = await f.ExpectAsync(HttpMethod.Get, "/openapi.json", null, null, 200, "OpenAPI document").ConfigureAwait(false);
+                List<string> filters = Parameters(doc.Json.GetProperty("paths"), "/v1.0/tenants/{tenantGuid}/audit", "get");
+                Check.True(filters.Contains("protocol") && filters.Contains("requestType") && filters.Contains("statusCode"), "the new filters are documented: " + String.Join(",", filters));
+                Check.True(doc.Json.GetProperty("components").GetProperty("schemas").GetProperty("AuditQuery").GetProperty("properties").TryGetProperty("requestType", out _), "AuditQuery has requestType");
             }
         }
     }

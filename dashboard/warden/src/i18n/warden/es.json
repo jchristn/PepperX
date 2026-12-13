@@ -110,7 +110,8 @@
       "activity": "Actividad",
       "node": "Nodo",
       "system": "Sistema"
-    }
+    },
+    "connect": "Conectar"
   },
   "auth": {
     "restoring": "Restaurando tu sesión",
@@ -212,7 +213,8 @@
     "nukeTenant": "Eliminar todo el inquilino",
     "nukeUser": "Eliminar todo el usuario",
     "setRespIndex": "Definir índice RESP",
-    "reconcile": "Conciliar ahora"
+    "reconcile": "Conciliar ahora",
+    "s3Connect": "Conexión S3"
   },
   "confirm": {
     "deleteTitle": "¿Eliminar {{noun}}?",
@@ -324,7 +326,9 @@
     "completed": "Completado",
     "s3BaseDomain": "Dominio base de S3",
     "detected": "Detectado",
-    "container": "Contenedor"
+    "container": "Contenedor",
+    "s3Endpoint": "Endpoint S3",
+    "statusDescription": "Descripción del estado"
   },
   "help": {
     "accountId": "La cuenta a la que pertenece este inquilino. Déjalo vacío para usar la cuenta predeterminada.",
@@ -341,7 +345,7 @@
     "permissionId": "El ID del permiso que se concede.",
     "roleIdOrName": "Indica un ID de rol, o déjalo vacío e indica el nombre del rol.",
     "resourceId": "Solo para el ámbito Recurso: el ID del contenedor u otro recurso.",
-    "s3BaseDomain": "Las solicitudes S3 de host virtual a <tenant>.<domain> se resuelven a este inquilino."
+    "s3BaseDomain": "Las solicitudes S3 de host virtual a <bucket>.<domain> hechas con credenciales de este inquilino se dirigen al bucket de este inquilino. Requiere un nombre DNS comodín que apunte a Warden."
   },
   "enum": {
     "principalType": {
@@ -695,6 +699,13 @@
     },
     "setup": {
       "summary": "Crea un inquilino, su primer usuario, una credencial para las aplicaciones y un primer contenedor, paso a paso. Puedes volver a ejecutarlo cuando lo necesites."
+    },
+    "connect": {
+      "summary": "Acceda a los buckets del inquilino por S3 a través de Warden: endpoints y fragmentos para AWS CLI, boto3, JavaScript v3 y AWSSDK.S3.",
+      "noTenant": "No hay inquilino elegido, así que no se muestra el dominio base S3 propio del inquilino. Elija un inquilino en la barra superior.",
+      "sharedDomainsHidden": "Los dominios base S3 compartidos los define un administrador del sistema en Configuración y no se muestran aquí. El estilo de ruta siempre funciona; pida al administrador un dominio de host virtual.",
+      "postUploadsOff": "Las cargas POST desde el navegador están desactivadas (dataPlane.s3Protocol.postObjectEnabled), así que un POST prefirmado se rechaza con 403 AccessDenied.",
+      "cardTitle": "S3 del inquilino {{tenant}}"
     }
   },
   "home": {
@@ -810,7 +821,21 @@
     "sections": {
       "general": "General"
     },
-    "notPersisted": "Se aplicó al servidor en ejecución, pero no se pudo escribir el archivo de configuración; el cambio se pierde al reiniciar."
+    "notPersisted": "Se aplicó al servidor en ejecución, pero no se pudo escribir el archivo de configuración; el cambio se pierde al reiniciar.",
+    "s3": {
+      "title": "S3",
+      "summary": "El plano de datos S3 (dataPlane.s3Protocol). Cada campo se aplica en vivo, sin reiniciar.",
+      "baseDomains": "Dominios base compartidos",
+      "baseDomainsPlaceholder": "Uno por línea, por ejemplo s3.example.com",
+      "baseDomainsHelp": "Una solicitud a <bucket>.<domain> se dirige a ese bucket del inquilino cuya credencial la firmó. Compartido por todos los inquilinos; el dominio base S3 propio de un inquilino (Inquilinos) funciona igual para él. Requiere DNS y certificado comodín.",
+      "invalidDomains": "No es un nombre de dominio, el servidor lo rechazará: {{domains}}",
+      "normalized": "Se guarda como: {{domains}}",
+      "postObjectEnabledHelp": "postObjectEnabled: aceptar cargas POST desde el navegador (POST prefirmado). Desactivado las rechaza con 403 AccessDenied, auditado.",
+      "verifyChunkSignatures": "Verificar firmas de fragmentos",
+      "verifyChunkSignaturesHelp": "No está en esta versión de Warden: verificar las firmas aws-chunked al reenviar espera una versión de Switchboard (punto S19.3 del plan). El nodo detrás de Warden tampoco las verifica, pues no tiene secretos de Warden.",
+      "notYet": "Aún no disponible",
+      "regionsHelp": "regions: las regiones aceptadas en el ámbito de credenciales SigV4; los clientes firman con una de ellas (la primera es la que sugiere la página Conectar)."
+    }
   },
   "server": {
     "process": "Proceso",
@@ -964,5 +989,34 @@
     "revokeSelected": "Revocar selección",
     "revokeConfirm": "¿Revocar las sesiones seleccionadas ({{count}})? Sus tokens dejan de funcionar de inmediato.",
     "revokedCount": "Sesiones revocadas: {{count}}."
+  },
+  "s3": {
+    "pathStyle": "Estilo de ruta",
+    "virtualHosted": "Host virtual",
+    "virtualTenant": "Host virtual (dominio del inquilino)",
+    "virtualShared": "Host virtual (dominio compartido)",
+    "noBaseDomain": "Sin dominio base: defina el dominio base S3 del inquilino (Inquilinos) o uno compartido (Configuración, S3).",
+    "credentialHint": "Firme con una credencial de Warden de este inquilino: su clave de acceso y el secreto que se mostró una vez al crearla o rotarla. Los fragmentos leen el secreto de AWS_SECRET_ACCESS_KEY.",
+    "docsLink": "Documentación de la API S3",
+    "accessKeyPlaceholder": "Clave de acceso",
+    "bucket": "Bucket",
+    "key": "Clave del objeto",
+    "addressing": "Direccionamiento",
+    "baseDomain": "Dominio base",
+    "virtualHint": "Las solicitudes de host virtual necesitan un nombre DNS comodín, *.{{domain}}, que apunte a Warden (en una sola máquina, *.localhost resuelve a la dirección de loopback).",
+    "clients": "Clientes S3",
+    "client": {
+      "awsCli": "AWS CLI",
+      "boto3": "boto3 (Python)",
+      "jsV3": "JavaScript v3",
+      "dotnet": "AWSSDK.S3 (.NET)"
+    },
+    "topic": {
+      "basics": "Subir, descargar y listar",
+      "presignedUrl": "URL prefirmada",
+      "presignedPost": "POST prefirmado (carga con formulario del navegador)"
+    },
+    "dialogTitleTenant": "Conexión S3 de {{name}}",
+    "dialogTitleCredential": "Conexión S3 con {{name}}"
   }
 }

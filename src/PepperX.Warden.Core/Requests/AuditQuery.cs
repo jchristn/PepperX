@@ -61,6 +61,16 @@ namespace PepperX.Warden.Core.Requests
         public ProtocolEnum? Protocol { get; set; } = null;
 
         /// <summary>
+        /// Request type (the logical operation, such as <c>ObjectWrite</c> or <c>ContainerAclRead</c>), matched exactly.
+        /// </summary>
+        public string? RequestType { get; set; } = null;
+
+        /// <summary>
+        /// HTTP status code.
+        /// </summary>
+        public int? StatusCode { get; set; } = null;
+
+        /// <summary>
         /// Range start, inclusive (UTC).
         /// </summary>
         public DateTime? FromUtc { get; set; } = null;
@@ -87,6 +97,8 @@ namespace PepperX.Warden.Core.Requests
             filter.RequestId = RequestId;
             filter.CorrelationId = CorrelationId;
             filter.Protocol = Protocol;
+            filter.RequestType = String.IsNullOrWhiteSpace(RequestType) ? null : RequestType.Trim();
+            filter.StatusCode = StatusCode;
             filter.FromUtc = FromUtc;
             filter.ToUtc = ToUtc;
             return filter;

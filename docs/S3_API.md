@@ -1687,8 +1687,16 @@ listener can terminate TLS with a wildcard certificate ([`WARDEN.md`](WARDEN.md#
 
 `dataPlane.s3Protocol.baseDomains` and `dataPlane.s3Protocol.postObjectEnabled` (default `true`;
 `PEPPERX_WARDEN_S3_POST_OBJECT_ENABLED`) can be changed through the management API's `PUT /v1.0/settings`
-([`WARDEN_REST_API.md`](WARDEN_REST_API.md#settings-and-restart)) and apply at once, with no restart. Per-chunk
+([`WARDEN_REST_API.md`](WARDEN_REST_API.md#s3-data-plane-settings)) and apply at once, with no restart. Per-chunk
 signatures on streamed uploads are not verified by Warden yet (S19.3), so there is no setting for it.
+
+In the Warden dashboard, a system administrator sets these in the S3 card of System > Settings, and a tenant's own
+base domain on its record under Tenants, whose S3 endpoint column shows the virtual-hosted endpoint it gives
+(`{bucket}.{domain}` on the S3 port). Data > Connect, and the "S3 connection" action on a tenant or a credential,
+list the endpoints (path-style, and virtual-hosted for each base domain the tenant can use) with copy-paste snippets
+for the AWS CLI, boto3, the AWS SDK for JavaScript v3, and AWSSDK.S3, each with a presigned URL and a presigned POST.
+The Audit page filters by protocol, request type (each S3 operation is audited under its logical request type, such
+as `ObjectWrite` for `PutObject` and `PostObject`), and status code.
 
 Point a client at Warden's S3 port with the tenant credential:
 

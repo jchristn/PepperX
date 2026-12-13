@@ -110,7 +110,8 @@
       "activity": "Activité",
       "node": "Nœud",
       "system": "Système"
-    }
+    },
+    "connect": "Connexion"
   },
   "auth": {
     "restoring": "Restauration de votre session",
@@ -212,7 +213,8 @@
     "nukeTenant": "Purger le locataire",
     "nukeUser": "Purger l'utilisateur",
     "setRespIndex": "Définir l'index RESP",
-    "reconcile": "Réconcilier maintenant"
+    "reconcile": "Réconcilier maintenant",
+    "s3Connect": "Connexion S3"
   },
   "confirm": {
     "deleteTitle": "Supprimer : {{noun}} ?",
@@ -324,7 +326,9 @@
     "completed": "Terminé",
     "s3BaseDomain": "Domaine de base S3",
     "detected": "Détecté",
-    "container": "Conteneur"
+    "container": "Conteneur",
+    "s3Endpoint": "Point de terminaison S3",
+    "statusDescription": "Description de l'état"
   },
   "help": {
     "accountId": "Le compte auquel appartient ce locataire. Laissez vide pour utiliser le compte par défaut.",
@@ -341,7 +345,7 @@
     "permissionId": "L'ID de l'autorisation à accorder.",
     "roleIdOrName": "Indiquez un ID de rôle, ou laissez vide et indiquez le nom du rôle.",
     "resourceId": "Uniquement pour la portée Ressource : l'ID du conteneur ou d'une autre ressource.",
-    "s3BaseDomain": "Les requêtes S3 en hôte virtuel vers <tenant>.<domain> sont rattachées à ce locataire."
+    "s3BaseDomain": "Les requêtes S3 en hôte virtuel vers <bucket>.<domain> faites avec les identifiants de ce locataire visent le bucket de ce locataire. Nécessite un nom DNS générique pointant vers Warden."
   },
   "enum": {
     "principalType": {
@@ -695,6 +699,13 @@
     },
     "setup": {
       "summary": "Créez un locataire, son premier utilisateur, un identifiant pour les applications et un premier conteneur, étape par étape. Relancez-le quand vous le souhaitez."
+    },
+    "connect": {
+      "summary": "Accédez aux buckets du locataire en S3 via Warden : points de terminaison et extraits pour AWS CLI, boto3, JavaScript v3 et AWSSDK.S3.",
+      "noTenant": "Aucun locataire n'est choisi : le domaine de base S3 propre au locataire n'est pas affiché. Choisissez un locataire dans la barre du haut.",
+      "sharedDomainsHidden": "Les domaines de base S3 partagés sont définis par un administrateur système dans Paramètres et ne sont pas affichés ici. Le style chemin fonctionne toujours ; demandez un domaine d'hôte virtuel à l'administrateur.",
+      "postUploadsOff": "Les envois POST depuis le navigateur sont désactivés (dataPlane.s3Protocol.postObjectEnabled) : un POST présigné est refusé avec 403 AccessDenied.",
+      "cardTitle": "S3 du locataire {{tenant}}"
     }
   },
   "home": {
@@ -810,7 +821,21 @@
     "sections": {
       "general": "Général"
     },
-    "notPersisted": "Appliqué au serveur en cours d'exécution, mais le fichier de paramètres n'a pas pu être écrit ; la modification sera perdue au redémarrage."
+    "notPersisted": "Appliqué au serveur en cours d'exécution, mais le fichier de paramètres n'a pas pu être écrit ; la modification sera perdue au redémarrage.",
+    "s3": {
+      "title": "S3",
+      "summary": "Le plan de données S3 (dataPlane.s3Protocol). Chaque champ s'applique immédiatement, sans redémarrage.",
+      "baseDomains": "Domaines de base partagés",
+      "baseDomainsPlaceholder": "Un par ligne, par exemple s3.example.com",
+      "baseDomainsHelp": "Une requête vers <bucket>.<domain> vise ce bucket du locataire dont l'identifiant l'a signée. Partagé par tous les locataires ; le domaine de base S3 propre à un locataire (Locataires) fonctionne de même pour lui. Nécessite un DNS et un certificat génériques.",
+      "invalidDomains": "Pas un nom de domaine, le serveur le refusera : {{domains}}",
+      "normalized": "Enregistré ainsi : {{domains}}",
+      "postObjectEnabledHelp": "postObjectEnabled : accepter les envois POST depuis le navigateur (POST présigné). Désactivé, ils sont refusés avec 403 AccessDenied, audité.",
+      "verifyChunkSignatures": "Vérifier les signatures de blocs",
+      "verifyChunkSignaturesHelp": "Absent de cette version de Warden : vérifier les signatures aws-chunked pendant le transfert attend une version de Switchboard (point S19.3 du plan). Le nœud derrière Warden ne les vérifie pas non plus, n'ayant aucun secret Warden.",
+      "notYet": "Pas encore disponible",
+      "regionsHelp": "regions : les régions acceptées dans la portée d'identifiants SigV4 ; les clients signent avec l'une d'elles (la première est celle que propose la page Connexion)."
+    }
   },
   "server": {
     "process": "Processus",
@@ -964,5 +989,34 @@
     "revokeSelected": "Révoquer la sélection",
     "revokeConfirm": "Révoquer les sessions sélectionnées ({{count}}) ? Leurs jetons cessent aussitôt de fonctionner.",
     "revokedCount": "Sessions révoquées : {{count}}."
+  },
+  "s3": {
+    "pathStyle": "Style chemin",
+    "virtualHosted": "Hôte virtuel",
+    "virtualTenant": "Hôte virtuel (domaine du locataire)",
+    "virtualShared": "Hôte virtuel (domaine partagé)",
+    "noBaseDomain": "Aucun domaine de base : définissez le domaine de base S3 du locataire (Locataires) ou un domaine partagé (Paramètres, S3).",
+    "credentialHint": "Signez avec un identifiant Warden de ce locataire : sa clé d'accès et le secret affiché une seule fois à sa création ou rotation. Les extraits lisent le secret dans AWS_SECRET_ACCESS_KEY.",
+    "docsLink": "Documentation de l'API S3",
+    "accessKeyPlaceholder": "Clé d'accès",
+    "bucket": "Bucket",
+    "key": "Clé de l'objet",
+    "addressing": "Adressage",
+    "baseDomain": "Domaine de base",
+    "virtualHint": "Les requêtes en hôte virtuel nécessitent un nom DNS générique, *.{{domain}}, pointant vers Warden (sur une seule machine, *.localhost se résout en adresse de bouclage).",
+    "clients": "Clients S3",
+    "client": {
+      "awsCli": "AWS CLI",
+      "boto3": "boto3 (Python)",
+      "jsV3": "JavaScript v3",
+      "dotnet": "AWSSDK.S3 (.NET)"
+    },
+    "topic": {
+      "basics": "Envoyer, télécharger et lister",
+      "presignedUrl": "URL présignée",
+      "presignedPost": "POST présigné (envoi par formulaire du navigateur)"
+    },
+    "dialogTitleTenant": "Connexion S3 de {{name}}",
+    "dialogTitleCredential": "Connexion S3 avec {{name}}"
   }
 }

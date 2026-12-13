@@ -2,7 +2,8 @@
  * Warden settings (W16.5, W15.2). The form is generated from whatever the server returns, one section per top-level
  * object, so it follows the settings model without a hand-kept field list. Secrets arrive as `[redacted]`, show as
  * masked, and are only sent when replaced. Fields set by an environment variable (`overriddenFields`) are read-only.
- * Saving sends only what changed; the answer says which paths applied live and which need a restart.
+ * Saving sends only what changed; the answer says which paths applied live and which need a restart. The S3 data plane
+ * (`dataPlane.s3Protocol`) has its own card first, with help text and documentation links (S22.2).
  */
 
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
@@ -16,8 +17,29 @@ import { useApp } from '@context/AppContext.jsx';
 import { REDACTED } from '../api/wardenApi.js';
 import { useAuth } from '../auth/AuthContext.jsx';
 import { FailureState, UnavailableState } from '../components/UnavailableState.jsx';
+import { S3DocsLink } from '../components/S3Connect.jsx';
+import { S3_DOC_ANCHORS, isValidDomain, normalizeDomain } from '../s3.js';
 
 const SKIP = new Set(['overriddenFields']);
+
+/** The S3 data plane settings (S21.4, S22.2) get their own card; the generic sections leave them out. */
+export const S3_PREFIX = 'dataPlane.s3Protocol.';
+
+/** The S3 settings with their own control, help text, and documentation anchor, in the order the card shows them. */
+const S3_FIELDS = [
+  { name: 'baseDomains', helpKey: 'warden.settings.s3.baseDomainsHelp', anchor: S3_DOC_ANCHORS.virtualHosted },
+  { name: 'postObjectEnabled', helpKey: 'warden.settings.s3.postObjectEnabledHelp', anchor: S3_DOC_ANCHORS.postUploads },
+  { name: 'verifyChunkSignatures', helpKey: 'warden.settings.s3.verifyChunkSignaturesHelp', anchor: S3_DOC_ANCHORS.chunkSignatures },
+  { name: 'regions', helpKey: 'warden.settings.s3.regionsHelp', anchor: S3_DOC_ANCHORS.throughWarden },
+];
+
+/** One base domain per line, as the server stores them: trimmed, empty lines dropped. */
+export function parseDomainLines(text) {
+  return String(text ?? '')
+    .split(/[\n,]/)
+    .map((line) => line.trim())
+    .filter(Boolean);
+}
 
 /** Flatten an object to `[path, value]` leaves; arrays are leaves (edited as JSON). */
 export function flattenSettings(value, prefix = '') {
@@ -93,6 +115,111 @@ function SettingInput({ path, value, original, overridden, onChange }) {
   );
 }
 
+/** The base domains as a textarea, one per line, with a note for each entry the server will refuse or rewrite. */
+function BaseDomainsInput({ path, value, overridden, onChange }) {
+  const { t } = useTranslation();
+  const id = `setting-${path}`;
+  const list = Array.isArray(value) ? value : [];
+  const [text, setText] = useState(list.join('\n'));
+  // Follow the value when it changes from outside (a reload, Discard), not while the operator types.
+  useEffect(() => {
+    if (JSON.stringify(parseDomainLines(text)) !== JSON.stringify(list)) setText(list.join('\n'));
+  }, [JSON.stringify(list)]); // eslint-disable-line react-hooks/exhaustive-deps
+  const invalid = list.filter((entry) => !isValidDomain(entry));
+  const rewritten = list.filter((entry) => isValidDomain(entry) && normalizeDomain(entry) !== entry);
+  return (
+    <div className="form-field">
+      <label htmlFor={id}>
+        {t('warden.settings.s3.baseDomains')} <span className="mono muted">{path}</span>
+        {overridden ? <Badge tone="warning">{t('warden.settings.overridden')}</Badge> : null}
+      </label>
+      <textarea
+        id={id}
+        className="mono"
+        rows={3}
+        value={text}
+        disabled={overridden}
+        placeholder={t('warden.settings.s3.baseDomainsPlaceholder')}
+        onChange={(event) => {
+          setText(event.target.value);
+          onChange(parseDomainLines(event.target.value));
+        }}
+      />
+      {invalid.length ? (
+        <p className="field-error" role="alert">
+          {t('warden.settings.s3.invalidDomains', { domains: invalid.join(', ') })}
+        </p>
+      ) : null}
+      {rewritten.length ? <p className="field-hint">{t('warden.settings.s3.normalized', { domains: rewritten.map(normalizeDomain).join(', ') })}</p> : null}
+    </div>
+  );
+}
+
+/**
+ * S22.2: the S3 data plane (`dataPlane.s3Protocol`) in one card: base domains for virtual-hosted requests, browser POST
+ * uploads, and chunk-signature verification, each with help text linking to `docs/S3_API.md`, then the remaining
+ * protocol settings. Every field applies live. `verifyChunkSignatures` does not exist until S19.3 ships, so the card
+ * says so instead of offering a control that would be refused.
+ */
+export function S3SettingsCard({ paths, draft, original, overridden, onChange }) {
+  const { t } = useTranslation();
+  const known = new Set(S3_FIELDS.map((field) => `${S3_PREFIX}${field.name}`));
+  const rest = paths.filter((path) => !known.has(path));
+  const help = (field) => (
+    <p className="field-hint">
+      {t(field.helpKey)} <S3DocsLink anchor={field.anchor}>{t('warden.s3.docsLink')}</S3DocsLink>
+    </p>
+  );
+  return (
+    <Card
+      title={t('warden.settings.s3.title')}
+      help={
+        <>
+          {t('warden.settings.s3.summary')} <S3DocsLink anchor={S3_DOC_ANCHORS.throughWarden}>{t('warden.s3.docsLink')}</S3DocsLink>
+        </>
+      }
+    >
+      <div className="form-grid">
+        {S3_FIELDS.map((field) => {
+          const path = `${S3_PREFIX}${field.name}`;
+          const present = Object.prototype.hasOwnProperty.call(original, path);
+          const locked = overridden.has(path.toLowerCase());
+          if (field.name === 'baseDomains' && present) {
+            return (
+              <div key={path} className="stack">
+                <BaseDomainsInput path={path} value={draft[path]} overridden={locked} onChange={(value) => onChange(path, value)} />
+                {help(field)}
+              </div>
+            );
+          }
+          if (field.name === 'verifyChunkSignatures' && !present) {
+            return (
+              <div key={path} className="form-field">
+                <span className="checkbox-row">
+                  <input id={`setting-${path}`} type="checkbox" checked={false} disabled readOnly />
+                  <label htmlFor={`setting-${path}`}>{t('warden.settings.s3.verifyChunkSignatures')}</label>
+                  <Badge tone="neutral">{t('warden.settings.s3.notYet')}</Badge>
+                </span>
+                {help(field)}
+              </div>
+            );
+          }
+          if (!present) return null;
+          return (
+            <div key={path} className="stack">
+              <SettingInput path={path} value={draft[path]} original={original[path]} overridden={locked} onChange={(value) => onChange(path, value)} />
+              {help(field)}
+            </div>
+          );
+        })}
+        {rest.map((path) => (
+          <SettingInput key={path} path={path} value={draft[path]} original={original[path]} overridden={overridden.has(path.toLowerCase())} onChange={(value) => onChange(path, value)} />
+        ))}
+      </div>
+    </Card>
+  );
+}
+
 export default function SettingsView() {
   const { t } = useTranslation();
   const { notify } = useApp();
@@ -125,12 +252,15 @@ export default function SettingsView() {
   const sections = useMemo(() => {
     const grouped = new Map();
     for (const path of Object.keys(original)) {
+      if (path.startsWith(S3_PREFIX)) continue;
       const section = path.includes('.') ? path.split('.')[0] : 'general';
       if (!grouped.has(section)) grouped.set(section, []);
       grouped.get(section).push(path);
     }
     return [...grouped.entries()];
   }, [original]);
+  const s3Paths = useMemo(() => Object.keys(original).filter((path) => path.startsWith(S3_PREFIX)), [original]);
+  const setValue = (path, value) => setDraft((previous) => ({ ...previous, [path]: value }));
   const changes = changedBody(original, draft);
   const dirty = Object.keys(changes).length > 0;
 
@@ -223,6 +353,8 @@ export default function SettingsView() {
         </div>
       ) : null}
 
+      {settings && s3Paths.length ? <S3SettingsCard paths={s3Paths} draft={draft} original={original} overridden={overridden} onChange={setValue} /> : null}
+
       {settings
         ? sections.map(([section, paths]) => (
             <Card key={section} title={t(`warden.settings.sections.${section}`, { defaultValue: section })}>
@@ -234,7 +366,7 @@ export default function SettingsView() {
                     value={draft[path]}
                     original={original[path]}
                     overridden={overridden.has(path.toLowerCase())}
-                    onChange={(value) => setDraft((previous) => ({ ...previous, [path]: value }))}
+                    onChange={(value) => setValue(path, value)}
                   />
                 ))}
               </div>

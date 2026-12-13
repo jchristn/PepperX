@@ -70,6 +70,16 @@ const OPENAPI = {
   },
 };
 
+const SETTINGS = {
+  management: { hostname: '127.0.0.1', port: 9000, corsOrigins: [] },
+  dataPlane: {
+    s3Protocol: { regions: ['us-west-1'], service: 's3', clockSkewSeconds: 900, baseDomains: ['s3.localhost'], postObjectEnabled: true },
+    hookTimeoutMs: 5000,
+  },
+  audit: { retentionDays: 90 },
+  overriddenFields: [],
+};
+
 function json(route, status, body) {
   return route.fulfill({ status, contentType: 'application/json', headers: { 'Access-Control-Allow-Origin': '*' }, body: body === undefined ? '' : JSON.stringify(body) });
 }
@@ -88,6 +98,8 @@ async function mockApi(page) {
     if (p === '/v1.0/token' && method === 'DELETE') return json(route, 204);
     if (p === '/v1.0/token/details' || p === '/v1.0/whoami') return json(route, 200, ADMIN);
     if (p === '/openapi.json') return json(route, 200, OPENAPI);
+    // S22.2: the settings, so the S3 card and the Connect page's shared base domains render.
+    if (p === '/v1.0/settings' && method === 'GET') return json(route, 200, SETTINGS);
     if (p === '/v1.0/api/request-history/summary') return json(route, 200, SUMMARY);
     if (p === '/v1.0/api/request-history') return json(route, 200, { objects: HISTORY, totalRecords: HISTORY.length, endOfResults: true });
     if (p.startsWith('/v1.0/api/request-history/')) return json(route, 200, { ...HISTORY[0], requestHeaders: { Accept: 'application/json' }, responseHeaders: {}, requestBody: '', responseBody: '{}' });
@@ -95,7 +107,7 @@ async function mockApi(page) {
   });
 }
 
-const PAGES = ['home', 'tenancy/tenants', 'access/users', 'access/credentials', 'access/roles', 'access/assignments', 'access/effective-permissions', 'activity/audit', 'activity/requests', 'explorer', 'system/proxy', 'system/settings', 'system/server', 'data/containers'];
+const PAGES = ['home', 'tenancy/tenants', 'access/users', 'access/credentials', 'access/roles', 'access/assignments', 'access/effective-permissions', 'activity/audit', 'activity/requests', 'explorer', 'system/proxy', 'system/settings', 'system/server', 'data/containers', 'data/connect'];
 
 async function run() {
   fs.mkdirSync(OUT, { recursive: true });

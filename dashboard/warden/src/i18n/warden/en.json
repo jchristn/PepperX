@@ -110,7 +110,8 @@
       "activity": "Activity",
       "node": "Node",
       "system": "System"
-    }
+    },
+    "connect": "Connect"
   },
   "auth": {
     "restoring": "Restoring your session",
@@ -212,7 +213,8 @@
     "nukeTenant": "Nuke tenant",
     "nukeUser": "Nuke user",
     "setRespIndex": "Set RESP index",
-    "reconcile": "Reconcile now"
+    "reconcile": "Reconcile now",
+    "s3Connect": "S3 connection"
   },
   "confirm": {
     "deleteTitle": "Delete {{noun}}?",
@@ -324,7 +326,9 @@
     "completed": "Completed",
     "s3BaseDomain": "S3 base domain",
     "detected": "Detected",
-    "container": "Container"
+    "container": "Container",
+    "s3Endpoint": "S3 endpoint",
+    "statusDescription": "Status description"
   },
   "help": {
     "accountId": "The account this tenant belongs to. Leave empty to use the default account.",
@@ -341,7 +345,7 @@
     "permissionId": "The ID of the permission to grant.",
     "roleIdOrName": "Give a role ID, or leave it empty and give the role name.",
     "resourceId": "Only for Resource scope: the ID of the container or other resource.",
-    "s3BaseDomain": "Virtual-hosted S3 requests to <tenant>.<domain> resolve to this tenant."
+    "s3BaseDomain": "Virtual-hosted S3 requests to <bucket>.<domain> made with this tenant's credentials address this tenant's bucket. Needs a wildcard DNS name pointing at Warden."
   },
   "enum": {
     "principalType": {
@@ -695,6 +699,13 @@
     },
     "setup": {
       "summary": "Create a tenant, its first user, a credential for applications, and a first container, one step at a time. Run it again whenever you need to."
+    },
+    "connect": {
+      "summary": "Reach the tenant's buckets over S3 through Warden: endpoints and snippets for the AWS CLI, boto3, JavaScript v3, and AWSSDK.S3.",
+      "noTenant": "No tenant is chosen, so the tenant's own S3 base domain is not shown. Choose a tenant in the top bar to see it.",
+      "sharedDomainsHidden": "Shared S3 base domains are set by a system administrator in Settings and are not shown here. Path-style always works; ask the administrator for a virtual-hosted domain.",
+      "postUploadsOff": "Browser POST uploads are turned off (dataPlane.s3Protocol.postObjectEnabled), so a presigned POST is refused with 403 AccessDenied.",
+      "cardTitle": "S3 for tenant {{tenant}}"
     }
   },
   "home": {
@@ -810,7 +821,21 @@
     "sections": {
       "general": "General"
     },
-    "notPersisted": "Applied to the running server, but the settings file could not be written; the change is lost on restart."
+    "notPersisted": "Applied to the running server, but the settings file could not be written; the change is lost on restart.",
+    "s3": {
+      "title": "S3",
+      "summary": "The S3 data plane (dataPlane.s3Protocol). Every field here applies live, without a restart.",
+      "baseDomains": "Shared base domains",
+      "baseDomainsPlaceholder": "One per line, for example s3.example.com",
+      "baseDomainsHelp": "A request to <bucket>.<domain> addresses that bucket of the tenant whose credential signed it. Shared by every tenant; a tenant's own S3 base domain (Tenants) works the same way for that tenant. Needs a wildcard DNS name and certificate.",
+      "invalidDomains": "Not a domain name, so the server will refuse it: {{domains}}",
+      "normalized": "Saved as: {{domains}}",
+      "postObjectEnabledHelp": "postObjectEnabled: accept browser-based POST uploads (presigned POST). Off refuses them with 403 AccessDenied, audited.",
+      "verifyChunkSignatures": "Verify chunk signatures",
+      "verifyChunkSignaturesHelp": "Not in this version of Warden: verifying aws-chunked signatures while forwarding waits on a Switchboard release (plan item S19.3). The node behind Warden does not verify them either, as it holds no Warden secret.",
+      "notYet": "Not available yet",
+      "regionsHelp": "regions: the regions accepted in the SigV4 credential scope; clients sign with one of them (the first is the one the Connect page suggests)."
+    }
   },
   "server": {
     "process": "Process",
@@ -964,5 +989,34 @@
     "revokeSelected": "Revoke selected",
     "revokeConfirm": "Revoke the selected sessions ({{count}})? Their tokens stop working at once.",
     "revokedCount": "Sessions revoked: {{count}}."
+  },
+  "s3": {
+    "pathStyle": "Path-style",
+    "virtualHosted": "Virtual-hosted",
+    "virtualTenant": "Virtual-hosted (tenant domain)",
+    "virtualShared": "Virtual-hosted (shared domain)",
+    "noBaseDomain": "No base domain: set the tenant's S3 base domain (Tenants) or a shared one (Settings, S3).",
+    "credentialHint": "Sign with a Warden credential of this tenant: its access key and the secret shown once when it was created or rotated. The snippets read the secret from AWS_SECRET_ACCESS_KEY.",
+    "docsLink": "S3 API documentation",
+    "accessKeyPlaceholder": "Access key",
+    "bucket": "Bucket",
+    "key": "Object key",
+    "addressing": "Addressing",
+    "baseDomain": "Base domain",
+    "virtualHint": "Virtual-hosted requests need a wildcard DNS name, *.{{domain}}, pointing at Warden (on one machine, *.localhost resolves to the loopback address).",
+    "clients": "S3 clients",
+    "client": {
+      "awsCli": "AWS CLI",
+      "boto3": "boto3 (Python)",
+      "jsV3": "JavaScript v3",
+      "dotnet": "AWSSDK.S3 (.NET)"
+    },
+    "topic": {
+      "basics": "Upload, download, and list",
+      "presignedUrl": "Presigned URL",
+      "presignedPost": "Presigned POST (browser form upload)"
+    },
+    "dialogTitleTenant": "S3 connection for {{name}}",
+    "dialogTitleCredential": "S3 connection with {{name}}"
   }
 }

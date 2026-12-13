@@ -1008,8 +1008,13 @@ routes see everything, including system records with no tenant, and are for syst
 
 The `GET` lists take the paging parameters plus `tenantId` (system routes only), `eventType` (comma-separated for
 several), `principalId`, `userId`, `credentialId`, `sessionId`, `resourceId`, `requestId`, `correlationId`,
-`fromUtc`, and `toUtc`. `AuditQuery` has the same filters as properties, with `eventTypes` as an array, plus
-`protocol` and the `EnumerationQuery` properties. `AuditPruneRequest` is `{ "olderThanUtc": "..." }`; without it the
+`protocol` (`Management`, `Rest`, `S3`, `WebSocket`, `McpHttp`, `McpTcp`, or `Resp`), `requestType`, `statusCode`,
+`fromUtc`, and `toUtc`. `AuditQuery` has the same filters as properties, with `eventTypes` as an array, plus the
+`EnumerationQuery` properties. `requestType` matches the record's request type exactly: the logical operation the
+authorization decision named, shared by every protocol, so an S3 `PutObject` or `PostObject` is `ObjectWrite`,
+`GetBucketAcl` is `ContainerAclRead`, and a version delete is `ObjectVersionDelete` (the S3 operations and their
+request types are listed in `OperationScopeMap`, and in the dashboard's Audit filter). A `statusCode` that is not a
+number, or an unknown `protocol`, is a `400`. `AuditPruneRequest` is `{ "olderThanUtc": "..." }`; without it the
 prune is a `400`.
 
 Event types: `AuthSuccess`, `AuthFailure`, `AdminApiKeyUsed`, `RateLimited`, `TenantConflict`, `SessionIssued`,
@@ -1327,7 +1332,36 @@ A failed update is a `400` with one entry per bad field:
 ```
 
 A new key that is not base64 of 32 bytes is refused the same way, with `field` set to `Auth`. A body that is not a
-JSON object is a `400 BadRequest`.
+JSON object is a `400 BadRequest`. A field inside a nested section is named in full, for example
+`DataPlane.S3Protocol.BaseDomains`.
+
+### S3 data plane settings
+
+`dataPlane.s3Protocol` holds the S3 data plane's settings, the same object as in `warden.json`
+([WARDEN.md](WARDEN.md), [S3_API.md](S3_API.md#through-warden)). The dashboard edits it in the S3 card of System >
+Settings.
+
+| Field | Default | Meaning |
+|---|---|---|
+| `regions` | `["us-west-1"]` | Regions accepted in the SigV4 credential scope |
+| `service` | `s3` | Service accepted in the credential scope |
+| `clockSkewSeconds` | `900` | Allowed clock difference, 1 to 3600 |
+| `maxPresignedExpirySeconds` | `604800` | Longest `X-Amz-Expires`, 1 to 604800 |
+| `listBufferLimitBytes`, `errorBufferLimitBytes`, `deleteObjectsBodyLimitBytes` | 8 MiB, 64 KiB, 4 MiB | Response and request buffer limits |
+| `baseDomains` | `[]` | Shared base domains for virtual-hosted requests (`{bucket}.{domain}`); normalized (lowercase, no leading `*.`, no trailing dot); an entry that is not a domain name is `400 InvalidSettings` with `field` `DataPlane.S3Protocol.BaseDomains`. `PEPPERX_WARDEN_S3_BASE_DOMAINS` overrides it |
+| `postObjectEnabled` | `true` | Accept browser-based POST uploads; `false` refuses them with `403 AccessDenied`, audited. `PEPPERX_WARDEN_S3_POST_OBJECT_ENABLED` overrides it |
+
+```bash
+curl -X PUT http://127.0.0.1:9000/v1.0/settings -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" \
+  -d '{"dataPlane":{"s3Protocol":{"baseDomains":["s3.example.com"],"postObjectEnabled":false}}}'
+```
+
+The whole section applies live on a running data plane (`appliedLive`). Chunk-signature verification has no setting
+yet: it waits on plan item S19.3.
+
+The OpenAPI document describes the settings as the `WardenSettings` schema (every section, built from the settings
+classes, plus `overriddenFields`), which `GET` answers and `PUT` takes in part; `dataPlane.s3Protocol` is the
+`S3Options` schema, with a description on each field.
 
 `POST /v1.0/restart` answers `202` with no body, records a `restartRequested` audit event, and a quarter of a second
 later starts the same drain as `SIGTERM`: readiness goes to `503`, the replica waits `shutdown.readinessGraceMs`, and

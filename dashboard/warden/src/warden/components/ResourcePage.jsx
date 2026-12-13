@@ -9,7 +9,8 @@
  *
  * Configuration hooks beyond columns and fields: `fields` may be a function of the page context (so a form shows only
  * what the caller may set); `editable(item, ctx)` and `deletable(item, ctx)` gate the row; `filterFields` adds
- * server-side filters to the toolbar (sent as query parameters); `onDeleteError(error, item, ctx)` returns true when it
+ * server-side filters to the toolbar (sent as query parameters; `options` are wire values, or `{ value, label }` when the
+ * label is not an enum label); `onDeleteError(error, item, ctx)` returns true when it
  * has explained a refused delete itself (for example in a dialog).
  *
  * Multi-delete: a caller who may delete gets the shared table checkboxes (`DataTable` `bulkDelete`). Rows go through
@@ -311,11 +312,17 @@ export default function ResourcePage({ config, embedded = false }) {
                         onChange={(event) => setFilterDraft((previous) => ({ ...previous, [filter.name]: event.target.value }))}
                       >
                         <option value="">{t(filter.allKey || 'warden.table.anyValue', { field: t(filter.labelKey) })}</option>
-                        {filter.options.map((option) => (
-                          <option key={option} value={option}>
-                            {filter.enumFamily ? enumLabel(t, filter.enumFamily, option) : option}
-                          </option>
-                        ))}
+                        {filter.options.map((option) =>
+                          typeof option === 'object' ? (
+                            <option key={option.value} value={option.value}>
+                              {option.label}
+                            </option>
+                          ) : (
+                            <option key={option} value={option}>
+                              {filter.enumFamily ? enumLabel(t, filter.enumFamily, option) : option}
+                            </option>
+                          ),
+                        )}
                       </select>
                     ) : (
                       <input

@@ -576,6 +576,7 @@ namespace PepperX.Warden.Server
                 typeof(UserNukeResult), typeof(DeleteCountResponse), typeof(SettingsUpdateResult), typeof(ProxyNodeSurface)
             };
             foreach (Type type in others) ManagementOpenApi.AddSchema(schemas, type);
+            SettingsRoutes.AddSchemas(schemas);
         }
 
         private ManagementApi BuildManagementApi(DatabaseDriverBase database)

@@ -222,6 +222,8 @@ services:
       # The addresses the browser uses: the edge's management port and its REST data port.
       WARDEN_MANAGEMENT_URL: "${WARDEN_DASHBOARD_MANAGEMENT_URL:-http://127.0.0.1:9000}"
       WARDEN_DATA_URL: "${WARDEN_DASHBOARD_DATA_URL:-http://127.0.0.1:8000}"
+      # The S3 port clients use, for the Connect page's snippets (S22.4).
+      WARDEN_S3_URL: "${WARDEN_DASHBOARD_S3_URL:-http://127.0.0.1:${WARDEN_S3_PORT:-8001}}"
       WARDEN_GRAFANA_URL: "http://127.0.0.1:${WARDEN_GRAFANA_PORT:-3001}"
       WARDEN_EDGE_UI_URL: "http://127.0.0.1:${WARDEN_EDGE_UI_PORT:-3002}"
       WARDEN_PROMETHEUS_URL: "http://127.0.0.1:${WARDEN_PROMETHEUS_PORT:-9090}"
