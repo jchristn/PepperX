@@ -41,8 +41,7 @@ parity scripts and `docker/compose.test.yaml` pin.
 - Find out where PepperX stands against the [Appendix B targets](../archive/V020_PLAN.md#appendix-b-performance-targets)
   under fair conditions, and turn every miss into a tracked item in the
   [gap plan](#plan-to-resolve-and-close-gaps).
-- Make the comparison repeatable: one command per scenario, results as JSON in the repository, and a
-  smaller version that runs in CI to catch regressions.
+- Make the comparison repeatable: one command per scenario, with results as JSON in the repository.
 
 **Non-goals**
 
@@ -156,7 +155,7 @@ real ratio was 0.61, not 2.74. Every number from here on must follow the rules b
    Docker network on a Linux host, or both native processes on the same Linux host. Never in-process
    against containerized, and never Docker Desktop on macOS for published numbers.
 2. **Load generator on a separate host** for the published runs (a 10 GbE or faster link, the same
-   switch). Same-host runs are fine for development and CI, but the generator must be pinned to cores
+   switch). Same-host runs are fine for development, but the generator must be pinned to cores
    the servers do not use.
 3. **Equal CPU and memory budgets.** Each server gets the same cpuset (`--cpuset-cpus`) and memory
    limit. Run at **1, 2, 4, and 8 cores**. Redis's main thread uses one core and PepperX uses all of
@@ -180,17 +179,11 @@ real ratio was 0.61, not 2.74. Every number from here on must follow the rules b
 
 ### 4.3 Reference environment
 
-| Role | Spec (proposed) |
-|---|---|
-| Server host | Linux (Ubuntu 24.04 LTS), 16 or more physical cores, performance governor, SMT off, NVMe disk for PostgreSQL, extents, and AOF |
-| Load host | Separate Linux host, same rack or VPC placement group, 16 or more cores |
-| Network | 10 GbE or faster; check the baseline first with `sockperf` or `iperf3` |
-| Containers | Docker Engine (not Desktop), host networking or one bridge network, every container in its own cpuset |
-| Cloud equivalent | Two `c7i.4xlarge` (or similar) in one cluster placement group, gp3 or io2 volumes with provisioned IOPS recorded |
-
-A same-host **dev profile** (one Linux machine, cpusets split between servers and the generator) is
-defined for quick iteration and CI. Its numbers are labelled "dev" and are never put next to
-published numbers.
+There is no dedicated reference environment, and none is planned (decision of 2026-12-16). Every result from
+R1 on comes from the **dev profile**: one machine, with cpusets split between the servers and the generator. The
+runs so far used Docker Desktop on Apple silicon, so they do not meet rules 1 and 2 above, and rule 5's second client
+(`memtier_benchmark`) has not been run. Read the ratios as indicative for that setup, and do not quote the absolute
+numbers as what other hardware will do.
 
 ---
 
@@ -369,13 +362,6 @@ zsh, write them out rather than through an unquoted variable, which zsh does not
 (environment, default is the product's): `BENCH_PX_DATAS=0` (turn off GC dynamic adaptation),
 `BENCH_PX_LOH=<hex bytes>` (large-object threshold), `BENCH_PX_ANALYTICS=false`.
 
-### 9.3 CI regression check
-
-A smaller version runs nightly on a fixed Linux runner: S1 at 4 cores, `get-set-small`,
-`hash-session`, `zset-leaderboard`, `pipeline-16`, `set-large`, `ft-search-text`, 3 runs of 15 s.
-Fail if a PepperX/Redis ratio drops more than 10% below the trailing 7-day median, or if any gate
-fails. Only the affected workloads run on PRs that touch the RESP or storage hot paths.
-
 ---
 
 ## Results
@@ -455,8 +441,8 @@ Bold means outside the Appendix B target.
 **Run:** 2026-12-09, `bench/results/s1-4c-8b35fa0+dirty-final-20261209T023438Z.json`. `bench/run.sh s1`: 4 cores
 per server, PepperX Memory mode and Redis 8.12.1 (`save ""`, `appendonly no`, modules loaded) in containers on one
 Docker network, harness on its own cores, 50 connections. Images rebuilt from the tree for the run. Warm-up 5 s,
-3 runs of 15 s, median. Datasets at `--scale 0.1`. **Dev profile:** Docker Desktop on Apple silicon (arm64), not
-the reference environment of section 4.3, so treat absolute numbers as indicative. Ratios are PepperX throughput
+3 runs of 15 s, median. Datasets at `--scale 0.1`. **Dev profile**
+(section 4.3): Docker Desktop on Apple silicon (arm64), so treat absolute numbers as indicative. Ratios are PepperX throughput
 divided by Redis throughput. CPU is server CPU-seconds per million operations from cgroup accounting.
 
 | Workload | PepperX ops/s | Redis ops/s | Ratio | PepperX p50 / p99 / p99.9 ms | Redis p50 / p99 / p99.9 ms | CPU-s per 1M ops (PX / Redis) | Memory MiB (PX / Redis) | Target |
@@ -507,7 +493,7 @@ divided by Redis throughput. CPU is server CPU-seconds per million operations fr
 | ft-search-hybrid | n/a | 0.23 | 0.55 | Same |
 | value-size-256k | n/a | 0.42 | 1.41 | Large replies sent from stored bytes; LOH threshold 1 MiB |
 
-**PF3 local A/B, 2026-12-09 (development machine, not the reference environment).** `value-size-1m` only,
+**PF3 local A/B, 2026-12-09 (development machine).** `value-size-1m` only,
 the bench stack's layout started by hand (PepperX on cpus 0-3, Redis 8.12.1 without persistence on 4-7, the
 harness on 12-17, 50 connections, 5 s warmup, 20 s measured), each run on fresh servers, the variants interleaved
 (A, B, C three times). Server GC counters from `dotnet-counters` over the whole PepperX run. Other agents were
@@ -528,7 +514,7 @@ the engine does not track. A and C also ran `get-set-small`, `set-large`, `value
 1.27), and `value-size-256k` rose from 1.24 to 1.83. Runs: `bench/results/pf3-local-*.json`.
 
 **Docker s1 after the Warden merges and the memory cuts, 2026-12-10** (development machine, Docker Desktop, 4 cores
-for each server, scale 0.1 unless noted; not the reference environment). Runs:
+for each server, scale 0.1 unless noted). Runs:
 `bench/results/s1-4c-e121278-all-merged-*.json`, `s1-4c-ed0f1fc-pf-mem-*.json`, `s1-4c-ed0f1fc-pf-mem-full-*.json`,
 and `s1-4c-ed0f1fc-loh110-*.json`.
 
@@ -571,7 +557,7 @@ its modules, which answered every module command with an error; those rows were 
 
 ### R2. S2: Memory mode vs Redis with io-threads
 
-*Not yet run.* Same layout as R1.
+*Not run.*
 
 ### R3. S3 and S4: Durable mode vs Redis AOF (everysec and always)
 
@@ -651,7 +637,7 @@ Redis does its work on one core. PepperX spreads it over all four, and spends **
 memory against 30 to 420 MiB). Its **p99.9 is 1.5 to 3 ms** on simple commands against Redis's 0.5 ms.
 
 So on equal cores PepperX gives more throughput, but per core it gives about a third of Redis's. On 1 or 2 cores
-the ratio will be well below 1 (the core sweep, section 7.3, has not been run yet). Where the bottleneck is the
+the ratio will be well below 1 (the core sweep, section 7.3, has not been run). Where the bottleneck is the
 CPU budget, not one node's throughput, this is the gap that matters most. Its likely sources, from the profiles
 taken this round:
 
@@ -665,9 +651,9 @@ taken this round:
 
 | Gap | Evidence (R1) | Cause, as far as profiled | Status |
 |---|---|---|---|
-| **G-P1 Very large values** | 1 MiB values 0.56x, p99 38 ms | Each 1 MiB value is a large-object-heap allocation, plus a copy from the receive buffer; gen2 collections. 256 KiB went from 0.42x to 1.41x by moving the LOH threshold to 1 MiB, so the same idea needs pooled or segmented storage above it. Fixed in PF3 (local A/B below): the request reader receives each value straight into its final array, `SET` stores that array, and `GET` replies from it; 2 MB allocated per operation fell to 0.5 MB and gen0 collections from about 360 to 10 per run | Fixed: with the LOH threshold at 1.0625 MiB, Docker s1 (2026-12-10) 1.92x, p99 14.2 ms; confirm on the reference environment (PF0) |
-| **G-P2 CPU per operation** | 3x Redis on every workload (A2) | See A2 | Open, largest |
-| **G-P3 Pipelined tail** | `pipeline-16` 0.75x, p99 5.4 ms against 0.6 ms | Not yet profiled. Likely GC pauses under burst and thread-pool scheduling; replies are already flushed once per read | Open |
+| **G-P1 Very large values** | 1 MiB values 0.56x, p99 38 ms | Each 1 MiB value is a large-object-heap allocation, plus a copy from the receive buffer; gen2 collections. 256 KiB went from 0.42x to 1.41x by moving the LOH threshold to 1 MiB, so the same idea needs pooled or segmented storage above it. Fixed in PF3 (local A/B below): the request reader receives each value straight into its final array, `SET` stores that array, and `GET` replies from it; 2 MB allocated per operation fell to 0.5 MB and gen0 collections from about 360 to 10 per run | Fixed: with the LOH threshold at 1.0625 MiB, Docker s1 (2026-12-10) 1.92x, p99 14.2 ms |
+| **G-P2 CPU per operation** | 3x Redis on every workload (A2) | See A2 | Largest gap; no work planned (2026-12-16) |
+| **G-P3 Pipelined tail** | `pipeline-16` 0.75x, p99 5.4 ms against 0.6 ms | GC settings tried on 2026-12-16 (gen0 budgets of 64 and 256 MiB, concurrent GC off). 256 MiB cut `SET` p99 from about 4.7 to 3.2 ms, but pauses reached 144 ms and `GET` lost a fifth of its throughput, so the defaults stay | Open; no setting fixes it |
 | **G-P4 Geo search** | 0.78x, p99 1.6 ms, target met | Fixed this round: 786 to 192 us per query at 100k points. Remaining: every query on one key is serialized by its exclusive stripe lock | Target met |
 | **G-P5 Full-text search** | `ft-search-text` 0.24x, 6x the CPU per query | Each term's postings are a sorted tree; evaluating a term allocates a result object per match and inserts it in another sorted tree, then every match is scored and sorted to return 10 | Open |
 | **G-P5 Aggregation tail** | `ft-aggregate` p50 3.6 ms (Redis 19.7) but p99 138 ms | Loading 1,000 documents copies every field and locks every key; the allocations drive GC, and long commands run inline on the read loop make others wait | Open |
@@ -692,9 +678,9 @@ taken this round:
 | Question | Answer |
 |---|---|
 | Can PepperX Memory mode replace Redis for throughput on 4 cores? | Yes for almost every workload measured, by 10% to 30% |
-| Is it as efficient? | No: about 3x the CPU and 3x to 12x the memory. This is the gap to close next |
+| Is it as efficient? | No: about 3x the CPU and 3x to 12x the memory. This is the largest remaining gap |
 | Where should it not be used yet? | Full-text search at high query rates (0.24x), 1 MiB values (0.56x), and latency-sensitive deep pipelines (p99 5 ms) |
-| Are the numbers publishable? | Not yet: they come from the dev profile. Re-run on the reference environment (section 4.3), with the core sweep, before any external claim |
+| Are the numbers publishable? | Only as dev-profile results (section 4.3): one machine, Docker Desktop, 4 cores per server, no core sweep. They do not support a general "faster than Redis" claim |
 
 ---
 
@@ -702,8 +688,10 @@ taken this round:
 
 Status as of 2026-12-09. Done items stay listed with what was done; open items are ordered by priority.
 
-Open items in this plan moved to `WARDEN_PLAN.md`, Phase 8 (items PF0 to PF17), on 2026-12-09. Progress is tracked
-there; the tables below are kept as the record of what was done in this round and how each item was framed.
+Open items in this plan moved to `archive/WARDEN_PLAN.md`, Phase 8, on 2026-12-09. Progress is tracked
+there; the tables below are kept as the record of what was done in this round and how each item was framed. On
+2026-12-16 the maintainer dropped the items for a reference environment, the memtier cross-check, claim checks,
+profiling (CPU per operation and memory footprint), and automated regression runs, so they are no longer listed.
 
 ### Phase 0: A fair baseline (prerequisite for everything else)
 
@@ -711,20 +699,15 @@ there; the tables below are kept as the record of what was done in this round an
 |---|---|---|
 | P0-1 | Harness changes in section 9.1 | **Done.** External targets, `--rate`, median, cgroup CPU and memory, environment capture, Redis profiles (including a module check), unknown arguments rejected |
 | P0-2 | `bench/` folder | **Done.** `bench/compose.yaml`, `bench/run.sh` (S1 to S4 profiles, cpusets per server), `bench/memtier.sh` |
-| P0-3 | Provision the reference environment (section 4.3) and check the network baseline | Open. R1 is a dev-profile run on Docker Desktop |
-| P0-4 | Run S1 and fill R1; rewrite Analysis | **Done** for S1. S2 open. S3 and S4 out of scope this round |
-| P0-5 | Correct any published "faster than Redis" claims based on R0 | Open: check README, DOCKERHUB_README, and docs against R1 once it is re-run on the reference environment |
-| P0-6 | memtier cross-check (rule 5) | Open: `bench/memtier.sh` is written but has not been run |
+| P0-4 | Run S1 and fill R1; rewrite Analysis | **Done** for S1. S2 not run. S3 and S4 out of scope this round |
 
 ### Phase 1: Memory-mode hot path
 
 | ID | Gap | Approach | Status / exit criterion |
 |---|---|---|---|
 | P1-0 | RESP layer | Replace RedisRespServer 0.3.0's parsing with a byte-level incremental parser and listener; run a read's commands inline with one flush | **Done** (A1). Upstream the changes: `~/Code/RedisRespServer/REDIS_RESP_SERVER_IMPROVEMENTS.md` |
-| P1-1 | G-P2 CPU per operation (largest gap) | CPU and allocation profile of `get-set-small` on Linux (`perf` plus `dotnet-trace` GC allocation sampling). Measure analytics cost (`BENCH_PX_ANALYTICS=false`). Avoid `Task` and closure allocations on synchronous command paths, cache common reply frames, and measure thread-pool spinning (`DOTNET_ThreadPool_UnfairSemaphoreSpinLimit`) | CPU per op within 2x of Redis; core sweep (section 7.3) run at 1, 2, 4, 8 cores |
 | P1-2 | G-P3 pipelined tail | One flush per read is done. Next: GC latency mode and gen0 budget (`GCgen0size`), allocation per pipelined command | `pipeline-16` p99 under 3 ms |
 | P1-3 | G-P1 large values | **Done for up to 256 KiB:** bulk replies of 64 KiB and more are sent from the stored bytes; LOH threshold 1 MiB (`PepperX.Server.csproj`). Next for 1 MiB and over: parse bulk strings straight into the final array, allocate uninitialized, and consider pooled or segmented value storage. **Done for 1 MiB (PF3, local A/B):** the reader allocates each bulk string once, uninitialized, and receives the rest of it from the socket into it; string values take the argument without a copy; the Memory engine stores a string as the array it was given instead of copying it into 64 KiB segments | `value-size-1m` ≥ 0.8 of Redis, p99 under 25 ms |
-| P1-4 | Memory footprint | DATAS off raised `value-size-256k` (before the LOH change) but tripled memory; evaluate `GCHeapHardLimit` or `GCConserveMemory` to bound it, and per-key overhead | Memory within 3x of Redis on `get-set-small` |
 | P1-5 | Shared read locks | Read-only commands take a key's stripe exclusively, so reads of one hot key use one core. Classify the ~115 lock call sites into read and write, with reads still updating LRU/LFU access data safely | Hot-key read workloads scale with cores |
 
 Tried and rejected this round: spinning briefly on a contended stripe before an async wait (`incr-hot-key` went
@@ -743,7 +726,30 @@ from 0.97x to 0.86x); a hash-backed result map for search evaluation (no gain).
 
 ### Phase 3: Durable mode
 
-*Deferred: out of scope for this round (2026-12-08).*
+*Done on 2026-12-16, without a Redis comparison: the comparison covers Memory mode only. Most latency targets are still
+missed.*
+
+Durable mode before and after, 50 connections (`incr-hot-key` 200), 5 seconds, one node and PostgreSQL on one Mac:
+
+| Workload | Before, ops/s | After, ops/s | p99 after | p99 under 15 ms |
+|---|---:|---:|---:|---|
+| `get-set-small` | 877 | 6,863 | 22.8 ms | Missed |
+| `incr-hot-key` | 197 | 1,229 | 221 ms | Missed |
+| `pipeline-16` | 441 | 6,156 | 244 ms | Missed |
+| `hash-session` | 4,167 | 20,566 | 8.9 ms | Met |
+| `zset-leaderboard` | 737 | 1,890 | 40.3 ms | Missed |
+| `pfadd-pfcount` | 331 | 3,830 | 31.1 ms | Missed |
+| `bf-add-exists` | 367 | 6,422 | 22.6 ms | Missed |
+| `topk-add` | 1,022 | 2,947 | 42.7 ms | Missed |
+| `multi-exec` | errors | 1,731 | 55.9 ms | Missed |
+
+What changed: waiting commands on one key share a transaction, files are flushed in parallel and alongside the SQL, a
+container's counters are spread over 64 rows, an intent row becomes the live row, and Bloom filters read only the pages
+they need. Keeping small strings inside PostgreSQL was evaluated with the files on a memory disk, the best it could do,
+and not adopted: it gives up recovery from the extent files alone. What is left is the cost of making each write durable,
+one commit at a time for a hot key.
+
+Scaling and failover results are in [HIGH_AVAILABILITY.md](HIGH_AVAILABILITY.md#validation).
 
 | ID | Gap | Approach | Exit criterion |
 |---|---|---|---|
@@ -762,21 +768,11 @@ from 0.97x to 0.86x); a hash-backed result map for search evaluation (no gain).
 | G-C3 | Redis Cluster protocol | Probably not: Durable mode's multi-node design is the answer | Some clients default to cluster mode, so document the client settings |
 | G-C4 | `WAIT`, replication | Not applicable to the shared-storage design | Document why |
 
-### Phase 5: Keep it closed
-
-| ID | Item | Exit criterion |
-|---|---|---|
-| P5-1 | Nightly CI benchmark (section 9.3) on a fixed runner | Running, with alerts on a > 10% regression |
-| P5-2 | Results published per release in `docs/PERFORMANCE.md`, from this document's Results section | Present for v0.3.0 |
-| P5-3 | Re-run the full matrix before each minor release | Part of the release checklist |
-
 ### Sequencing
 
 ```
-Phase 0 (baseline) ──► Phase 1 (Memory hot path) ──► Phase 2 (types, search, REST)
+Phase 0 (fair setup, done for S1) ──► Phase 1 (Memory hot path) ──► Phase 2 (types, search, REST)
         │
-        └────────────► Phase 3 (Durable) ──────────► Phase 5 (CI, publishing)
-Phase 4 decisions can happen at any time, and Phase 0 results inform them.
+        └───────────────────────────► Phase 3 (Durable)
+Phase 4 decisions can happen at any time.
 ```
-
-Phase 0 blocks everything: the priorities in Phases 1 to 3 may change once fair numbers exist.

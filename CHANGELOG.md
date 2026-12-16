@@ -22,7 +22,7 @@ checksums current SDKs send by default are verified as the body arrives, stored,
 style under a base domain, and a node with `S3.AllowAnonymous` false verifies presigned URLs, browser POST uploads,
 and the chunk and trailer signatures of streamed uploads. Warden does all of it for every tenant. The AWS CLI, boto3,
 the AWS SDK for JavaScript v3, rclone, s3cmd, and the MinIO client run against a Memory node, a Durable node, and
-Warden in CI, and AWSSDK.S3 runs in the test suites. See `docs/S3_API.md`.
+Warden, and AWSSDK.S3 runs in the test suites. See `docs/S3_API.md`.
 
 **If you own an S3 client, four answers changed on purpose** (details under Changed): `DeleteObject` of a missing key
 is `204`, not `404`; a header that asks for a guarantee PepperX does not give (KMS or customer-key encryption, object
@@ -34,7 +34,9 @@ otherwise.
 The 0.3.0 images were first published on 2026-12-11 and republished on 2026-12-13 with the S3 work and schema
 migration 9; the version number did not change. The fixes of 2026-12-16 (S3Server 8.6.0, `S3.BehindWarden`, headers in
 presigned URLs, and the others that come with them) are part of 0.3.0 too, and the images were republished with them on
-that date. If you run earlier images, pull again and read the upgrade notes. The release is alpha.
+that date. The durability work after it (schema migration 10, and the crash fix under Fixed) is in 0.3.0 as well and
+reaches the images with their next publication. If you run earlier images, pull again and read the upgrade notes. The
+release is alpha.
 
 ### Upgrade notes
 
@@ -47,6 +49,13 @@ that date. If you run earlier images, pull again and read the upgrade notes. The
 - **Schema migration 9 ("Object attributes") runs at startup** too, right after migration 8, on the first node to
   start. It only adds columns and tables, so it is quick, and existing objects read with the new fields (user
   metadata, content headers, checksum, part layout) empty.
+- **Schema migration 10 ("Container counter slots") runs at startup** after migration 9. It adds one table and is
+  quick. A container's object and byte counts are now its own columns plus the sum of its rows in
+  `container_counters`, so SQL of your own that reads the columns of `containers` sees only part of the count; read
+  it through the API instead. **Upgrade all nodes together:** a node without migration 10 that keeps running against
+  the upgraded database reports wrong counts.
+- **PostgreSQL connections:** a node now opens up to 1.25 times `Database.MaxPoolSize` (125 by default), because
+  write intents have a small pool of their own. Check `max_connections` if you run your own PostgreSQL.
 - **Deployed the 0.3.0 images published on 2026-12-11?** Pull the republished `v0.3.0` images. The first node to
   start on them runs migration 9; migration 8 is already applied.
 - **Upgrade all Durable nodes together.** Stop every node, then start every node on the new images. Do not run 0.2.0
@@ -643,13 +652,13 @@ that date. If you run earlier images, pull again and read the upgrade notes. The
 
 #### Tests and documentation
 
-- **Warden tests and CI.** `WardenCoverage` fails when a PepperX REST route, WebSocket operation, MCP tool, or RESP
+- **Warden tests.** `WardenCoverage` fails when a PepperX REST route, WebSocket operation, MCP tool, or RESP
   command has no row in the operation scope map, or a row names something PepperX does not expose. `WardenHarness`
   runs in-process nodes behind Warden (one, or several balanced with `Backend.Nodes`) on the selected database and
   opens the real clients for every protocol. `WardenBreach` has tenant A try tenant B's containers, sessions,
-  channels, and backups, the administrator routes, and role escalations over every protocol. CI builds Warden, runs
-  every suite on PostgreSQL, MySQL, and SQL Server (`Test.Automated --provider <name>`; `docker/compose.test.yaml`
-  adds MySQL and SQL Server), and adds dashboard and SDK jobs. The AWS CLI, redis-py, ioredis, `redis-benchmark`,
+  channels, and backups, the administrator routes, and role escalations over every protocol.
+  Every suite also runs on PostgreSQL, MySQL, and SQL Server (`Test.Automated --provider <name>`;
+  `docker/compose.test.yaml` adds MySQL and SQL Server). The AWS CLI, redis-py, ioredis, `redis-benchmark`,
   MCP, and WebSocket client tests take Warden credentials.
 - **Documentation.** `docs/WARDEN.md` and `docs/WARDEN_REST_API.md`; "Through Warden" sections in every protocol
   reference; Warden in `HIGH_AVAILABILITY.md`, `OPERATIONS.md`, `DOCKERHUB_README.md`, and the Docker READMEs; a
@@ -678,15 +687,16 @@ that date. If you run earlier images, pull again and read the upgrade notes. The
 - Tests: the S3 client conformance matrix, `tests/S3ConformanceMatrix.sh` (`.bat`). One command starts a Memory node,
   a Durable node, and a Warden in front of a node from the build, replays the recorded Amazon S3 reference probes
   against each node as a gate (offline; no AWS access), builds a 3 GiB object and 1,005 buckets, and runs the AWS CLI,
-  the MinIO client, rclone, s3cmd, boto3, and the AWS SDK for JavaScript v3 against each, with one summary (also JSON
-  and a GitHub step summary). Every client script now covers user metadata, conditional `GET` and `PUT`, checksums,
+  the MinIO client, rclone, s3cmd, boto3, and the AWS SDK for JavaScript v3 against each, with one summary (also JSON). Every client script now covers user metadata, conditional `GET` and `PUT`, checksums,
   `DeleteObject` of a missing key, listing more than 1,000 buckets, and a 3 GiB download where the client can express
-  it; `MinioClientTest` gains the Warden mode (`--other-access-key`). CI runs the gate and then the matrix on the
-  Durable, Memory, and Warden stacks. See `docs/S3_API.md`, Client conformance. Known: mc through Warden needs
+  it; `MinioClientTest` gains the Warden mode (`--other-access-key`). See `docs/S3_API.md`, Client conformance. Known: mc through Warden needs
   `us-east-1` in `dataPlane.s3Protocol.regions` (mc always signs some requests for `us-east-1`). The matrix row
   `newman-warden` (asked for by name, not part of `all`) runs the Postman Warden collection with
-  `tests/newman.sh --warden` against the Warden stack it starts (with every surface enabled), and the CI Warden job
-  runs it after the clients.
+  `tests/newman.sh --warden` against the Warden stack it starts (with every surface enabled).
+- Tests: `docker/smoke/durability.py` kills a node, PostgreSQL, and then everything (`SIGKILL`) under write load on
+  its own two-node stack, and checks that every acknowledged write is served by both nodes, that the counters match,
+  that no client stays stuck, and that a database rebuilt from the extent files alone holds the same values.
+- `EVAL_SUPPORT_PLAN.md`: what Lua scripting (`EVAL`, `EVALSHA`, functions) would take, end to end. Nothing is built.
 - Postman: the S3 behavior of this release in both collections, each request with test scripts. The node
   collection's S3 folder (now 142 requests) adds user metadata and content headers, `response-*` overrides,
   conditional writes, `Content-MD5` and flexible checksums, a two-part upload read back by part, `ListBuckets` paging
@@ -857,8 +867,22 @@ that date. If you run earlier images, pull again and read the upgrade notes. The
 - The plain Docker stack's Switchboard passes the client's `Host` to the S3 nodes (`PreserveHost`), so signed requests
   work through it once `S3.AllowAnonymous` is false.
 
+- **Durable mode writes much faster** under concurrent load, with the same guarantee: a write is acknowledged only
+  when its file, the file's directory entry, and its PostgreSQL transaction are on disk. On one machine with
+  PostgreSQL on the same CPUs, one node goes from 368 to about 3,150 new-key `SET`s a second and from 270 to about
+  7,500 `HSET`s (64 connections).
+  - Commands waiting for the same key share one transaction, each with its own reply and its own error.
+  - A container's counters are kept in 64 rows rather than one, so writers of one container no longer take turns.
+  - Extent files are flushed in parallel, and alongside the SQL of the same write.
+  - A string's write-intent row becomes its live row, where it was deleted and inserted again, and replaced or
+    deleted extents are reclaimed in batches.
+  - `BF.ADD` and `BF.EXISTS` read only the pages of the filter they need.
+
 #### PepperX.Warden
 
+- **Switchboard 7.6.1** at the edge, in the plain stack, and inside Warden (from 7.2.2 and 7.3.1). A large upload that
+  Warden refuses early now gets Warden's answer (`404`, `413`) through the edge, where it was `502` with "no origin
+  servers available". Watson 8.1.0 comes with it.
 - Warden: `SwitchboardApplicationProxy` 7.3.1 (from 7.2.2), for its streaming request body filter. Warden's chunk
   signature filter reserves its buffer when an upload starts, so an upload over `DataPlane.HookBufferBudgetBytes` is
   refused with `503 SlowDown` before any byte is forwarded. Through Warden, a signed streaming upload whose chunk or
@@ -965,6 +989,20 @@ These changed during development, before any release; they matter to anyone who 
 
 #### PepperX server
 
+- **A Durable node could crash as traffic arrived.** The PostgreSQL driver tried Kerberos (GSS) encryption on every new
+  connection, and on the Alpine images the Kerberos library ended the process (`SIGSEGV`, exit code 139, nothing in the
+  log) when several connections opened at once, most often in the first burst of requests after a start. GSS encryption
+  is now off for PepperX and for Warden. Passwords and TLS to PostgreSQL work as before.
+- **Durable writes survive power loss as documented.** The directory of a new extent file is now flushed as well as the
+  file; before, a file could be missing after a power loss although its write was acknowledged.
+- **A client that disconnects while its write commits** no longer leaves the write half done: the commit always runs to
+  the end, and a write that fails before it takes back its intent row and file.
+- **REST, S3, WebSocket, and MCP writes take the same per-key lock as RESP commands**, on every node, so a command that
+  reads and changes a key cannot lose a write that arrives through another protocol.
+- **Transient PostgreSQL errors** (a deadlock, a serialization failure, a lost connection before the commit) are
+  retried instead of reaching the client. `MULTI`/`EXEC` on one hot key under load returned errors; it no longer does.
+- **Rebuilding the database from extent files** restores the newest value of a key when an older file is still there,
+  and does not bring back a deleted key.
 - **Warden metrics.** `warden_request_duration_seconds` used the SDK's default bucket boundaries, which are meant for
   milliseconds, so every stage landed in the 0 to 5 bucket and Grafana's stage latency p95 always read about 4.75 s. It
   now advises second-scale buckets from 0.1 ms to 300 s.
@@ -1160,6 +1198,8 @@ These changed during development, before any release; they matter to anyone who 
 
 #### Dashboards and Docker
 
+- **Warden dashboard, Govern > Access > Users** says where system administrators are. They belong to no tenant, so
+  `admin@pepperx` is not listed under one; the page now links to System > Administrators.
 - **Two scrollbars on some pages** (Request history among them): the visually hidden labels of table selection
   checkboxes were positioned against the page, not the workspace, so the page grew past the window and scrolled as
   a whole beside the workspace's own scrollbar. The workspace now contains them (both dashboards).
@@ -1203,6 +1243,8 @@ These changed during development, before any release; they matter to anyone who 
 
 ### Security
 
+- **Warden:** `Microsoft.Bcl.Cryptography` is pinned to 10.0.16, which clears the advisory NuGet reported (`NU1903`) for
+  the version another package brought in.
 - **PepperX remains unauthenticated by design.** A bare node, or the stacks in `compose.yaml` and
   `compose.memory.yaml`, must stay on a private network behind an application that does its own access control.
   Warden is the in-repository option for everything else.

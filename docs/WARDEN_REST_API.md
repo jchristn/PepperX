@@ -3,7 +3,7 @@
 Warden's control plane: tenants, accounts, administrators, users, credentials, sessions, roles and permissions,
 audit, request history, the container registry, node status and drain, and settings. It listens on its own port
 (9000 by default, `management.port` in `warden.json`), apart from the data-plane ports that carry PepperX's own APIs
-(decision D7 in [`WARDEN_PLAN.md`](../WARDEN_PLAN.md)). What Warden is and how a request flows through it is in
+(decision D7 in [`archive/WARDEN_PLAN.md`](../archive/WARDEN_PLAN.md)). What Warden is and how a request flows through it is in
 [`WARDEN.md`](WARDEN.md). How PepperX's REST API behaves through Warden's data port is in
 [REST_API.md, Through Warden](REST_API.md#through-warden).
 
@@ -1521,4 +1521,4 @@ Undrain when it is back; the node rejoins rotation once its health check passes.
 - [`REST_API.md`](REST_API.md#through-warden): PepperX's REST API through Warden's data port
 - [`S3_API.md`](S3_API.md#through-warden) and [`RESP_API.md`](RESP_API.md#through-warden): S3 and RESP through Warden
 - [`postman/PepperX.Warden.postman_collection.json`](../postman/PepperX.Warden.postman_collection.json): every route in this file, runnable with Newman
-- [`WARDEN_PLAN.md`](../WARDEN_PLAN.md): decisions D1 to D18 and the work items
+- [`archive/WARDEN_PLAN.md`](../archive/WARDEN_PLAN.md): decisions D1 to D18 and the work items

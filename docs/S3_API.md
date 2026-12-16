@@ -1781,7 +1781,7 @@ listeners can also terminate TLS ([`WARDEN.md`](WARDEN.md#listener-tls)), which 
   whole body, and nothing is stored. That buffer counts against `DataPlane.HookBufferBudgetBytes` (`503 SlowDown` when
   it is full).
 - **A `Content-Type` a proxy dropped.** Switchboard before 7.2.2 forwards a request without a body without the
-  client's content headers. The Docker stack's edge runs 7.2.2, which keeps them; its request header rule in
+  client's content headers. The Docker stack's edge runs 7.6.1, which keeps them; its request header rule in
   `docker/warden/edge/sb.json` also copies the client's `Content-Type` into `X-Forwarded-Content-Type`, for a proxy
   that drops it. Warden checks the signature of a body-less request that arrived without `Content-Type` against
   that value, only when the request comes from an address in the S3 listener's `trustedProxies`. A load balancer of
@@ -2019,8 +2019,8 @@ tests/S3ConformanceMatrix.sh --help
 Each node it starts verifies signatures (`S3.AllowAnonymous` false) on free ports on `127.0.0.1`. mc, rclone, and
 s3cmd come from the PATH or their images pinned in `tests/clients.env`; boto3 and the JavaScript SDK are installed
 at their pinned versions into `~/.cache/pepperx-clients` (`PEPPERX_CLIENT_CACHE`). A client whose tool is missing
-fails the run unless `--allow-skip` is given. The CI workflow runs the gate, then the matrix on the Durable, Memory,
-and Warden stacks, with generated keys only and no AWS access.
+fails the run unless `--allow-skip` is given. The script uses generated keys only and never
+contacts AWS.
 
 What each client covers (the conformance script of each; "n/a" where the client cannot express the request):
 

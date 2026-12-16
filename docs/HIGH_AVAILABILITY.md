@@ -383,6 +383,45 @@ custom ports (18000-18004, 16379, 19000, 13000-13002) under its own project name
 | MCP over TCP sessions under load for longer than 40 seconds | Stayed open (the test client answers the server's pings; see [MCP_API.md](MCP_API.md#keepalive-pings)) |
 | Grafana through Switchboard | The `PepperX` folder and the four `Switchboard` folders provisioned, with metrics from both |
 
+Durability and crash recovery were tested on 2026-12-16 with `docker/smoke/durability.py`: two nodes and PostgreSQL,
+16 clients writing strings, counters, hashes, lists, `MULTI` transactions, and REST objects without pause, while
+containers were killed with `SIGKILL`.
+
+| Killed | Every client had a write acknowledged again after |
+|---|---:|
+| One node | 1.0 s |
+| PostgreSQL | 0.7 s |
+| A node and PostgreSQL together | 1.4 s |
+| Both nodes and PostgreSQL | 1.4 s |
+
+All 49,216 acknowledged writes were then read back from each node, the container counters matched the objects, and no
+client was stuck. Requests in flight during a kill fail with an error, and a client cannot know whether such a write
+happened; it may be there. After the database was dropped and rebuilt from the extent files alone, all 24,086 keys held
+the same values, and 11 writes whose clients had seen an error were there as well.
+
+One limit: when a node and PostgreSQL die at the same moment, the file of a write that was never acknowledged can stay
+on disk without a row. It is harmless, and a rehydration in `Verify` mode reports it.
+
+This kills processes, not power. The flushes that power loss depends on (each file, its directory, the PostgreSQL
+commit) are made, but pulling the plug was not tested.
+
+### Scaling nodes over one PostgreSQL
+
+Throughput by node count, 64 connections per node, on one Mac (18 CPUs) that runs the nodes, PostgreSQL, and the
+clients together:
+
+| Workload | 1 node | 2 nodes | 3 nodes | PostgreSQL CPU at 3 nodes |
+|---|---:|---:|---:|---:|
+| `SET` of new keys, 100 bytes | 3,152/s | 3,628/s | 3,453/s | 845% |
+| `GET`, 100 bytes | 26,649/s | 32,516/s | 28,022/s | 939% |
+| `HSET` | 7,493/s | 7,045/s | 6,408/s | 1,034% |
+| `HGET` | 12,956/s | 19,771/s | 23,714/s | 1,062% |
+
+PostgreSQL is the bottleneck: it uses 7 to 10 CPUs with one node already, so on one machine more nodes buy
+availability, not write throughput. Give PostgreSQL its own machine and fast disks first. Read replicas were
+considered and not built: a replica lags, and a read that must see the last acknowledged write cannot use it. For
+read-heavy work use the nodes' object cache ([CACHING.md](CACHING.md)).
+
 ## See also
 
 - [OPERATIONS.md](OPERATIONS.md): scaling, rolling restarts, upgrades, backups, monitoring

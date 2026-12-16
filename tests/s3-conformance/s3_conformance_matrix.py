@@ -16,8 +16,7 @@ target (a "stack") it runs, in order:
    each client download the large object in one GetObject and list the fixture buckets;
 4. cleanup of the fixtures,
 
-and prints one summary table at the end (also written as JSON with --results, and as Markdown to
-$GITHUB_STEP_SUMMARY when that is set).
+and prints one summary table at the end (also written as JSON with --results).
 
 Stacks:
 
@@ -718,13 +717,6 @@ def summarize(rows, started, results_path, allow_skip):
                           "seconds": round(r.seconds, 1), "log": r.log_path} for r in rows]}
     if results_path:
         write_json(results_path, document)
-    summary = os.environ.get("GITHUB_STEP_SUMMARY")
-    if summary:
-        with open(summary, "a", encoding="utf-8") as f:
-            f.write("### S3 client conformance matrix\n\n| Stack | Client | Result | Detail | Seconds |\n|---|---|---|---|---|\n")
-            for r in rows:
-                f.write("| %s | %s | %s | %s | %.0f |\n" % (r.stack, r.client, r.status, r.detail.replace("|", "/"), r.seconds))
-            f.write("\n%d passed, %d failed, %d skipped\n\n" % (totals["PASS"], totals["FAIL"], totals["SKIP"]))
     return 0 if not failed else 1
 
 

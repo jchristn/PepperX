@@ -10,10 +10,8 @@ nodes, and puts authentication, tenant resolution, role-based access control, na
 the middle of every call. The design gives each tenant its own container namespace, so two tenants can each own a
 container called `images` and never see each other's data.
 
-**Warden has not shipped in a release yet.** All six data planes, the management API, node drain, and the Docker
-stack work today. What is left is mostly around the edges: seed data for the stack, the failover drills, the last
-pages of the dashboard, and two MCP behaviors that wait on a Switchboard change. The table below says exactly where
-each part stands. The plan, with its decisions and progress logs, is [`WARDEN_PLAN.md`](../WARDEN_PLAN.md), and
+Warden first ships in PepperX 0.3.0. All six data planes, the management API, node drain, the dashboard, and the
+Docker stack are built, and the [failover drills](#failover-drills) have been run. The table below lists each part. The plan, with its decisions and progress logs, is [`archive/WARDEN_PLAN.md`](../archive/WARDEN_PLAN.md), and
 every management route is documented in [`WARDEN_REST_API.md`](WARDEN_REST_API.md).
 
 Warden is optional. PepperX alone, and PepperX behind a vanilla Switchboard (`docker/compose.yaml`,
@@ -64,7 +62,7 @@ Warden is optional. PepperX alone, and PepperX behind a vanilla Switchboard (`do
 | MCP over TCP data plane (W13) | Built: see [MCP over TCP through Warden](MCP_API.md#mcp-over-tcp-through-warden) in `MCP_API.md` |
 | Management API: accounts, administrators, tenants (with delete and nuke), users (with the admin flags and user nuke), credentials, sessions, roles, permissions, assignments, audit, request history, the container registry, settings, and restart (W15) | Built: see [`WARDEN_REST_API.md`](WARDEN_REST_API.md) |
 | Node status and drain through the API (W14.5), `docker/warden/rolling-restart.sh` (W14.6) | Built: see [Proxy](WARDEN_REST_API.md#proxy) |
-| Failover drills under load (W14.7) | Scripted (`smoke.py load --warden --failover`), not run against the stack yet |
+| Failover drills under load (W14.7) | Run on 2026-12-16: see [Failover drills](#failover-drills) |
 | Warden dashboard (W16) | Built under `dashboard/warden`, every page wired: the data pages (Backups, Analytics, and Capacity included) through the REST data plane, and Clients and node settings for system administrators |
 | `docker/compose.warden.yaml`, images, factory reset, Grafana dashboards (W17) | Built ([`docker/README.md`](../docker/README.md#pepperxwarden)), with seed data (`factory/reset.sh --warden`, W17.6) and `smoke.py --warden` with breach checks (W17.8) |
 
@@ -865,8 +863,29 @@ same deadline, and an undrain before it cancels the closes. The
 routes are in [WARDEN_REST_API.md](WARDEN_REST_API.md#proxy), and `docker/warden/rolling-restart.sh` uses them to
 restart a whole stack one container at a time.
 
-The failover drills (stopping a node, a Warden replica, the shared state node, and PostgreSQL under load, W14.7) have
-not been run yet.
+### Failover drills
+
+`smoke.py load --warden --failover` stops one part of the stack at a time while REST, S3, WebSocket, RESP, and both
+MCP transports are under load. Run on 2026-12-16 on the Docker stack (two nodes, two Warden replicas, the edge on
+Switchboard 7.6.1), each part stopped for 8 seconds in a 140-second run:
+
+| Stopped | What clients saw |
+|---|---|
+| A PepperX node | One failed request (an MCP call answered `502` as the node stopped) |
+| A Warden replica | No failures |
+| The node that holds the shared state | One MCP over HTTP session answered `404 Session not found`, so its client must initialize again; one MCP over TCP connection dropped and was back within 1 second |
+| PostgreSQL (restarted) | Errors on every protocol but RESP `SET`/`GET` and pub/sub for about 4 seconds, then everything recovered without help |
+
+Redis clients in a counting loop (`INCR`) through Warden while each node was stopped for 5 seconds:
+
+| Client | Acknowledged | Failed | Longest gap | Final count |
+|---|---:|---:|---:|---|
+| ioredis | 3,965 | 0 | 2.1 s | Exact |
+| redis-py | 3,879 | 0 | 2.1 s | Exact |
+| StackExchange.Redis | 4,659 | 2 | 1.0 s | Exact |
+
+`PUBLISH` through Warden returns the number of subscribers on the node it reached, not in the whole stack
+([RESP_API.md](RESP_API.md)), so a client test that expects `1` can see `0`.
 
 ---
 
@@ -917,8 +936,26 @@ reads and, on most requests, the counter reads from an access key's requests. Me
 silicon Mac (one Warden replica on SQLite with shared state on, one Memory node, REST GET of a 1 KiB object with an
 access key and secret, 16 closed-loop clients, 10 seconds after 3 seconds of warmup, median of three runs), the
 cache took REST GETs from 541 a second with `auth.keyCacheSeconds` at 0 to 15,078 a second, and the p50 from
-29.2 ms to 1.04 ms. The same requests with a bearer token ran at 333 a second in both runs. The Docker stack has not
-been measured again with it.
+29.2 ms to 1.04 ms. The same requests with a bearer token ran at 333 a second in both runs.
+
+**Measured again on the Docker stack** (2026-12-16, with the access key cache, Switchboard 7.6.1 at the edge and
+inside Warden, and the faster Durable writes of 0.3.0; same host and method, 8 seconds measured per run,
+`bench/results/warden-4136759f+dirty-20261216T202505Z.json`):
+
+| Workload | `direct` ops/s | `switchboard` ops/s | `warden` ops/s | `warden` / `switchboard` | p50 added by Warden | `edge` ops/s |
+|---|---:|---:|---:|---:|---:|---:|
+| REST GET, 1 KiB | 4,413 | 3,581 | 3,084 | 86% | +0.62 ms | 2,629 |
+| REST PUT, 1 KiB | 1,399 | 1,315 | 1,279 | 97% | +0.23 ms | 1,098 |
+| S3 GetObject, 1 KiB | 3,353 | 2,597 | 3,144 | 121% | -0.44 ms | 2,254 |
+
+The first hypothesis, a REST p50 within 1 ms of `switchboard`, is now met. The runs vary: one of the three Warden PUT
+runs reached only 249 a second, and the S3 rows of `switchboard` ranged from 1,737 to 2,597, so read the S3 row as "no
+measurable cost", not as a gain. The `direct` and `switchboard` arms are not comparable with the first table, which ran
+on an emptier host.
+
+A bearer token costs more than an access key, because its session is read from Warden's database on each request. On
+the same stack (PostgreSQL), listing containers with 16 clients ran at 1,500 to 2,100 requests a second with a token and
+2,400 to 3,200 with a key. The 333 a second above is Warden on SQLite.
 
 S3 through Warden after the S3 work (S27, rerun after S31). `bench/s3.sh` runs a Warden in front of its own node,
 natively on one host (Apple M5 Max, macOS 26.6, nodes in Durable mode, Warden on SQLite with its defaults), for the
@@ -949,8 +986,7 @@ through Warden.
 Caveats. In some runs the `direct` arm drove PostgreSQL past its 100 connections (`53300: sorry, too many clients
 already`, surfacing as 500s from the node) and the connect-heavy arms ran the harness out of ephemeral ports; the
 median runs above carry at most 160 such errors out of 74,788 operations. The S3 object is 256 MiB rather than
-W19's 1 GiB, to fit the 7.7 GiB VM. W19.4, a CI regression gate, is not done: the repository's benchmark gate runs
-in-process, and these numbers come from a Docker stack with four containers per arm.
+W19's 1 GiB, to fit the 7.7 GiB VM.
 
 ---
 
@@ -1143,7 +1179,7 @@ and use any data port: REST, S3, WebSockets, MCP over HTTP, RESP, or MCP over TC
 ## See also
 
 - [`WARDEN_REST_API.md`](WARDEN_REST_API.md): every management route, with examples
-- [`WARDEN_PLAN.md`](../WARDEN_PLAN.md): decisions D1 to D18, every work item, and the progress logs
+- [`archive/WARDEN_PLAN.md`](../archive/WARDEN_PLAN.md): decisions D1 to D18, every work item, and the progress logs
 - [`HIGH_AVAILABILITY.md`](HIGH_AVAILABILITY.md#behind-warden): the PepperX cluster Warden sits in front of, and how the Warden tier fails over
 - [`RESP_API.md`](RESP_API.md#through-warden): RESP through Warden, and `PEPPERX.SELECT`, which Warden uses to reach containers by name
 - [`REST_API.md`](REST_API.md#through-warden), [`S3_API.md`](S3_API.md#through-warden), [`WEBSOCKETS_API.md`](WEBSOCKETS_API.md#through-warden), [`MCP_API.md`](MCP_API.md#through-warden): each protocol through Warden

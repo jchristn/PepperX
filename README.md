@@ -705,9 +705,9 @@ through: an unknown REST route is a `404`, an S3 operation PepperX does not impl
 | Management API, OpenAPI, node status and drain, rolling restarts, listener TLS | Built |
 | Warden dashboard (`dashboard/warden`) | Built |
 | Docker stack, factory reset and seed data, `smoke.py --warden` with breach checks | Built |
-| Failover drills under load in the Docker stack (`smoke.py load --warden --failover`) | Not run yet |
+| Failover drills under load in the Docker stack (`smoke.py load --warden --failover`) | Run: [results](docs/WARDEN.md#failover-drills) |
 
-Warden first ships in 0.3.0; [`WARDEN_PLAN.md`](WARDEN_PLAN.md) tracks what is left. Start with
+Warden first ships in 0.3.0. Start with
 [WARDEN.md](docs/WARDEN.md) for the design and settings and [WARDEN_REST_API.md](docs/WARDEN_REST_API.md) for the
 management API.
 

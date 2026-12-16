@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 #
-# The Warden benchmark (WARDEN_PLAN.md W19): the same REST, S3, and RESP workloads on four arms of the running
+# The Warden benchmark (archive/WARDEN_PLAN.md W19): the same REST, S3, and RESP workloads on four arms of the running
 # Warden stack (docker/compose.warden.yaml), from a harness container on the stack's network:
 #
 #   direct        one PepperX node, no authentication

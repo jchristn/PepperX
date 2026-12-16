@@ -6,9 +6,9 @@ raw, signed requests to real Amazon S3 and to a PepperX node, normalizes the ans
 version IDs, and hosts become placeholders), and compares them. The answers Amazon S3 gave are recorded in
 aws-observed.json next to this file; known, documented differences are in accepted-differences.json.
 
-The live modes (--aws) are opt-in and never run in CI: they need credentials only a maintainer has. The offline mode
+The live modes (--aws) are opt-in and never run by the matrix: they need credentials only a maintainer has. The offline mode
 (--pepperx-endpoint alone, compared with the recorded answers) is the gate of the S3 client conformance matrix
-(tests/S3ConformanceMatrix.sh, S3_IMPROVEMENTS_PLAN.md S26), which runs it in CI against a node it starts, with every
+(tests/S3ConformanceMatrix.sh, S3_IMPROVEMENTS_PLAN.md S26), which runs it against a node it starts, with every
 AWS_* variable removed from its environment.
 
 Modes:

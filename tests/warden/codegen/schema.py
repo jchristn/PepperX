@@ -135,7 +135,7 @@ for pname in P:
 
     /// <summary>
     /// {pname} schema for Warden: the <c>schema_migrations</c> table and every migration, as handwritten SQL.
-    /// Tables and columns follow <c>AUTHENTICATION.md</c> (Database Schema Summary) and <c>WARDEN_PLAN.md</c> W2.4.
+    /// Tables and columns follow <c>AUTHENTICATION.md</c> (Database Schema Summary) and <c>archive/WARDEN_PLAN.md</c> W2.4.
     /// </summary>
     public static class {pname}SchemaQueries
     {{

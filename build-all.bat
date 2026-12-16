@@ -14,7 +14,7 @@ if errorlevel 1 exit /b 1
 echo Using Docker Build Cloud builder %DOCKER_BUILD_CLOUD_BUILDER%.
 
 rem Called by full path, not by bare name: when NoDefaultCurrentDirectoryInExePath is set -- which
-rem Git Bash and some CI shells do -- cmd will not search the current directory, and a bare
+rem Git Bash and some other shells do -- cmd will not search the current directory, and a bare
 rem `call build-dashboard.bat` fails with "not recognized" even after the pushd above.
 call "%~dp0build-dashboard.bat" "%VERSION_TAG%"
 if errorlevel 1 (

@@ -120,7 +120,7 @@ Invalid settings stop the node at startup with a line naming the field and the f
 | `Resp.MaxValueBytes` | 64 MiB | Largest value a RESP command may write |
 | `Websocket.MaxMessageBytes` | 128 MiB | Largest WebSocket message |
 | `Mcp.MaxInlineBytes` | 8 MiB | Largest object an MCP tool returns inline |
-| `Database.MaxPoolSize` | 100 | PostgreSQL connections per node. Nodes × pool size must fit within PostgreSQL's `max_connections` |
+| `Database.MaxPoolSize` | 100 | PostgreSQL connections per node, plus a quarter as many again in a separate pool for write intents (125 in all by default). Nodes × that total must fit within PostgreSQL's `max_connections` |
 
 ---
 
@@ -161,8 +161,8 @@ requests sent to it while it stops are retried on another node. To remove one wi
 at all, [drain it](#draining-one-node) first.
 
 Each node is a separate PostgreSQL client. Check `Database.MaxPoolSize` against `max_connections`
-before adding many. The bundled PostgreSQL in `docker/compose.yaml` allows 600 connections, enough for
-four nodes at the default pool size plus Switchboard; the comment there shows the sizing.
+before adding many; a node opens up to 1.25 times that number. The bundled PostgreSQL in `docker/compose.yaml`
+allows 600 connections, enough for three nodes at the default pool size plus Switchboard; the comment there shows the sizing.
 
 ---
 
