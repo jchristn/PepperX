@@ -300,6 +300,7 @@
     {
       "Identifier": "pepperx-s3",
       "Name": "PepperX S3",
+      "PreserveHost": true,
       "Listeners": [
         "s3"
       ],

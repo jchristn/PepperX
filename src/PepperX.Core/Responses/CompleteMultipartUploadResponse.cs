@@ -37,6 +37,12 @@ namespace PepperX.Core.Responses
         public long SizeBytes { get; set; } = 0;
 
         /// <summary>
+        /// The version the completion created: a generated ID in a container with versioning enabled, otherwise
+        /// <c>null</c> (the string). REST also sends it as <c>x-pepperx-version-id</c>.
+        /// </summary>
+        public string VersionId { get; set; } = Constants.NullVersionId;
+
+        /// <summary>
         /// Algorithm of the assembled object's stored checksum (S11), or null when it has none. Reported by the S3
         /// <c>CompleteMultipartUploadResult</c>; the REST answer leaves it out (the object's metadata carries it).
         /// </summary>

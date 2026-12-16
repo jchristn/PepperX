@@ -294,6 +294,8 @@ behind (`Expiry.SweepIntervalSeconds`, `Expiry.SweepBatchSize`).
 | `pepperx_versioning_versions_deleted_permanently` | counter | `pepperx_versioning`; versions and delete markers removed by a delete that named their version ID |
 | `pepperx_versioning_versions_removed_by_retention` | counter | `pepperx_versioning`; noncurrent versions and expired delete markers removed by the retention sweep |
 
+Versions and delete markers are counted once each whatever made them: any protocol, a RESP command, or expiry.
+
 `pepperx_versioning` is the container's versioning state when the event happened: `enabled`, `suspended`, or
 `unversioned`. The counters carry no container name; the per-container numbers (noncurrent versions, their bytes,
 and delete markers) are analytics gauges (`ContainerNoncurrentVersions`, `ContainerNoncurrentBytes`,

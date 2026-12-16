@@ -7,6 +7,21 @@ namespace PepperX.Core.Exceptions
     /// </summary>
     public class ObjectTooLargeException : PepperXException
     {
+        #region Public-Members
+
+        /// <summary>
+        /// What exceeded its limit, for protocols that answer each with its own code (S3's <c>KeyTooLongError</c> and
+        /// <c>InvalidTag</c>). Default <see cref="SizeLimitEnum.Content"/>.
+        /// </summary>
+        public SizeLimitEnum Limit { get; init; } = SizeLimitEnum.Content;
+
+        /// <summary>
+        /// The limit, or null when the thrower did not say.
+        /// </summary>
+        public long? Maximum { get; init; } = null;
+
+        #endregion
+
         #region Constructors-and-Factories
 
         /// <summary>

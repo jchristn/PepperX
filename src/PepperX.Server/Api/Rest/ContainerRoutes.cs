@@ -178,7 +178,7 @@ namespace PepperX.Server.Api.Rest
                 .WithResponse(404, OpenApiResponseMetadata.NotFound()));
 
             server.Post<CompleteMultipartUploadRequest>("/v1.0/containers/{container}/multipart-uploads/{uploadId}/complete", CompleteMultipartUploadAsync, openApi => openApi
-                .WithTag("Containers").WithDescription("Complete a multipart upload by assembling the listed parts, in ascending order, into the object. Each listed part's ETag must match the staged part.")
+                .WithTag("Containers").WithDescription("Complete a multipart upload by assembling the listed parts, in ascending order, into the object. Each listed part's ETag must match the staged part. The response carries VersionId and the x-pepperx-version-id header, the version the completion created (null for a null version).")
                 .WithParameter(OpenApiParameterMetadata.Path("container", "Container name"))
                 .WithParameter(OpenApiParameterMetadata.Path("uploadId", "Upload id"))
                 .WithRequestBody(OpenApiRequestBodyMetadata.Json(null, "Ordered list of parts with their ETags", true))
@@ -545,7 +545,9 @@ namespace PepperX.Server.Api.Rest
                 string name = RouteHelpers.Container(request);
                 string uploadId = request.Parameters["uploadId"] ?? String.Empty;
                 CompleteMultipartUploadRequest body = request.GetData<CompleteMultipartUploadRequest>() ?? new CompleteMultipartUploadRequest();
-                return await _Multipart.CompleteAsync(name, uploadId, body, request.CancellationToken).ConfigureAwait(false);
+                CompleteMultipartUploadResponse completed = await _Multipart.CompleteAsync(name, uploadId, body, request.CancellationToken).ConfigureAwait(false);
+                request.Http.Response.Headers.Add(ObjectVersions.VersionIdHeader, completed.VersionId);
+                return completed;
             });
         }
 

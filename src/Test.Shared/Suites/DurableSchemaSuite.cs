@@ -80,6 +80,33 @@ namespace Test.Shared.Suites
                         }
                     }),
 
+                    Case("T-DMG-02B", "Nodes starting together on an empty database take turns: every start succeeds and each migration is applied once", async ct =>
+                    {
+                        string dbName = await PostgresTestFixture.CreateDatabaseAsync(ct);
+                        try
+                        {
+                            List<Task> starts = new List<Task>();
+                            for (int i = 0; i < 8; i++)
+                            {
+                                starts.Add(Task.Run(async () =>
+                                {
+                                    await using (IMetadataDatabaseDriver driver = await MetadataDatabaseDriverFactory.CreateAndInitializeAsync(TestEnvironment.SettingsFor(dbName), null, ct)) { }
+                                }, ct));
+                            }
+
+                            await Task.WhenAll(starts);
+                            await using (NpgsqlConnection conn = await OpenAsync(dbName, ct))
+                            {
+                                Check.Equal((long)LatestVersion, (long)(await Scalar(conn, "SELECT count(*) FROM schema_migrations;", ct))!, "each migration once");
+                                Check.Equal(0L, (long)(await Scalar(conn, "SELECT count(*) FROM pg_locks l JOIN pg_database d ON d.oid = l.database WHERE l.locktype = 'advisory' AND d.datname = current_database();", ct))!, "the lock is released");
+                            }
+                        }
+                        finally
+                        {
+                            await PostgresTestFixture.DropDatabaseAsync(dbName, ct);
+                        }
+                    }),
+
                     Case("T-DMG-03", "A second start is a no-op", async ct =>
                     {
                         await WithFreshAsync(async (dbName, conn) =>

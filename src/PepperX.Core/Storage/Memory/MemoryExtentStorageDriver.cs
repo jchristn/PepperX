@@ -682,6 +682,7 @@ namespace PepperX.Core.Storage.Memory
                 Md5 = text.Md5,
                 Labels = new List<string>(metadata.Labels),
                 Tags = new Dictionary<string, string>(metadata.Tags),
+                Object = entry.MetadataObject,
                 Etag = metadata.Etag,
                 Attributes = metadata.Attributes,
                 ExpiresUtc = metadata.ExpiresUtc,

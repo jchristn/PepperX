@@ -359,6 +359,8 @@ namespace PepperX.Core.Database.Postgresql
             if (!await WouldCopyAsync(container, extent, token).ConfigureAwait(false)) return;
             Extent copy = await PostgresqlStructuredVersioning.CopyToNoncurrentAsync(this, container, extent, token).ConfigureAwait(false);
             AdjustVersionCounters(container.Id, 1, copy.SizeBytes, 0);
+            ContainerVersioningStateEnum state = (await RequireContainerAsync(container, token).ConfigureAwait(false)).VersioningState;
+            _CommandAfterCommit.Add(() => CountVersion(state));
         }
 
         /// <summary>
@@ -953,6 +955,7 @@ namespace PepperX.Core.Database.Postgresql
                 bool keep = !copied && !IsEmptied(extent);
                 VersionRetireOutcome outcome = await PostgresqlVersioning.RetireAsync(
                     Connection, Transaction, container.Id, extent.Key, info.VersioningState, RetireScopeEnum.All, !marker, false, marker, keep, token).ConfigureAwait(false);
+                RecordVersioning(outcome, info.VersioningState);
                 if (outcome.ActiveCount == 0) return false;
                 AdjustCounters(container.Id, -outcome.ActiveCount, -outcome.ActiveBytes);
                 foreach (Extent reclaimed in outcome.AllReclaimed()) DeferDestroy(reclaimed);
@@ -1444,6 +1447,8 @@ namespace PepperX.Core.Database.Postgresql
                     continue;
                 }
 
+                ContainerVersioningStateEnum copiedIn = prepared.State;
+                _CommandAfterCommit.Add(() => CountVersion(copiedIn));
                 if (prepared.State != ContainerVersioningStateEnum.Suspended || prepared.Deleted) continue;
                 VersionRetireOutcome outcome = new VersionRetireOutcome();
                 await PostgresqlVersioning.ReplaceNullVersionsAsync(Connection, Transaction, prepared.Container.Id, prepared.Copy.Key, outcome, token).ConfigureAwait(false);
@@ -1565,6 +1570,7 @@ namespace PepperX.Core.Database.Postgresql
             if (!PostgresqlVersioning.IsVersioned(info.VersioningState)) return;
             VersionRetireOutcome outcome = await PostgresqlVersioning.RetireAsync(
                 Connection, Transaction, container.Id, key, info.VersioningState, RetireScopeEnum.All, false, true, false, token).ConfigureAwait(false);
+            RecordVersioning(outcome, info.VersioningState);
             if (outcome.ActiveCount > 0) AdjustCounters(container.Id, -outcome.ActiveCount, -outcome.ActiveBytes);
             foreach (Extent reclaimed in outcome.AllReclaimed()) DeferDestroy(reclaimed);
         }
@@ -1602,6 +1608,7 @@ namespace PepperX.Core.Database.Postgresql
                 // null version is tombstoned; an expired current value leaves a delete marker first (lazy expiry, D2).
                 VersionRetireOutcome outcome = await PostgresqlVersioning.RetireAsync(
                     Connection, Transaction, container.Id, key, info.VersioningState, RetireScopeEnum.All, true, false, false, token).ConfigureAwait(false);
+                RecordVersioning(outcome, info.VersioningState);
                 foreach (Extent version in outcome.ReclaimedVersions) DeferDestroy(version);
                 List<Extent> superseded = new List<Extent>(outcome.Retired);
                 superseded.AddRange(outcome.ReclaimedCurrent);
@@ -1634,6 +1641,25 @@ namespace PepperX.Core.Database.Postgresql
             }
             if (prior.Count > 0) AdjustCounters(container.Id, -prior.Count, -bytes);
             return prior;
+        }
+
+        /// <summary>
+        /// Count a retire's version and delete marker once the transaction commits.
+        /// </summary>
+        private void RecordVersioning(VersionRetireOutcome outcome, ContainerVersioningStateEnum state)
+        {
+            if (outcome.Retired.Count == 0 && outcome.Marker == null) return;
+            _CommandAfterCommit.Add(() =>
+            {
+                PostgresqlVersioning.Record(outcome, state);
+                return Task.CompletedTask;
+            });
+        }
+
+        private static Task CountVersion(ContainerVersioningStateEnum state)
+        {
+            PepperX.Core.Telemetry.PepperXTelemetry.RecordVersioning(VersioningTelemetryKindEnum.VersionCreated, 1, state);
+            return Task.CompletedTask;
         }
 
         private void DeferDestroy(Extent tomb)

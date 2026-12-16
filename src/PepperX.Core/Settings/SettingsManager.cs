@@ -76,7 +76,8 @@ namespace PepperX.Core.Settings
         /// <param name="settings">Settings to override.</param>
         /// <exception cref="ArgumentNullException"><paramref name="settings"/> is null.</exception>
         /// <exception cref="ArgumentException"><c>PEPPERX_MODE</c> or <c>PEPPERX_MEMORY_EVICTION_POLICY</c> is not a known value,
-        /// <c>PEPPERX_MEMORY_MAX_BYTES</c> or <c>PEPPERX_MAX_JSON_DOCUMENT_BYTES</c> is not a whole number, or
+        /// <c>PEPPERX_MEMORY_MAX_BYTES</c> or <c>PEPPERX_MAX_JSON_DOCUMENT_BYTES</c> is not a whole number,
+        /// <c>PEPPERX_S3_ALLOW_ANONYMOUS</c> or <c>PEPPERX_S3_BEHIND_WARDEN</c> is not true or false, or
         /// <c>PEPPERX_VECTOR_EXACT_SCAN_THRESHOLD</c> is not valid.</exception>
         public static void ApplyEnvironmentOverrides(PepperXSettings settings)
         {
@@ -197,6 +198,15 @@ namespace PepperX.Core.Settings
             string? verifyChunkSignatures = Environment.GetEnvironmentVariable("PEPPERX_S3_VERIFY_CHUNK_SIGNATURES");
             if (!String.IsNullOrEmpty(verifyChunkSignatures)) settings.S3.VerifyChunkSignatures = IsTruthy(verifyChunkSignatures);
 
+            settings.S3.AllowAnonymous = OverrideBool("PEPPERX_S3_ALLOW_ANONYMOUS", settings.S3.AllowAnonymous);
+            settings.S3.BehindWarden = OverrideBool("PEPPERX_S3_BEHIND_WARDEN", settings.S3.BehindWarden);
+
+            string? s3AccessKey = Environment.GetEnvironmentVariable("PEPPERX_S3_STATIC_ACCESS_KEY");
+            if (!String.IsNullOrEmpty(s3AccessKey)) settings.S3.StaticAccessKey = s3AccessKey;
+
+            string? s3SecretKey = Environment.GetEnvironmentVariable("PEPPERX_S3_STATIC_SECRET_KEY");
+            if (!String.IsNullOrEmpty(s3SecretKey)) settings.S3.StaticSecretKey = s3SecretKey;
+
             string? attestEncryption = Environment.GetEnvironmentVariable("PEPPERX_S3_ATTEST_ENCRYPTION_AT_REST");
             if (!String.IsNullOrEmpty(attestEncryption)) settings.S3.AttestEncryptionAtRest = IsTruthy(attestEncryption);
 
@@ -280,6 +290,21 @@ namespace PepperX.Core.Settings
             return value
                 .Split(new[] { ',', ';', ' ' }, StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
                 .ToList();
+        }
+
+        /// <summary>
+        /// A true-or-false override that refuses anything else, for settings where a typo must not pick a side.
+        /// </summary>
+        private static bool OverrideBool(string variable, bool current)
+        {
+            string? value = Environment.GetEnvironmentVariable(variable)?.Trim();
+            if (String.IsNullOrEmpty(value)) return current;
+            if (IsTruthy(value)) return true;
+            if (value == "0"
+                || String.Equals(value, "false", StringComparison.OrdinalIgnoreCase)
+                || String.Equals(value, "no", StringComparison.OrdinalIgnoreCase)
+                || String.Equals(value, "off", StringComparison.OrdinalIgnoreCase)) return false;
+            throw new ArgumentException(variable + " '" + value + "' is not valid: use true or false.");
         }
 
         private static bool IsTruthy(string value)

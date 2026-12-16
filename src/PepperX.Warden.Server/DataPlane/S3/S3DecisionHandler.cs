@@ -280,8 +280,15 @@ namespace PepperX.Warden.Server.DataPlane.S3
         private async Task<GatewayDecision> DecideCoreAsync(GatewayDecisionContext gateway, RequestContext context, S3RequestState state, bool head, CancellationToken token)
         {
             string resource = gateway.Path;
-            S3ClassifiedRequest classified = Classify(gateway, gateway.Path, state);
             AuthenticationRequest authRequest = GatewayRequestBuilder.Authentication(gateway, ProtocolEnum.S3);
+
+            // x-amz-* headers a presigner put in the URL become headers here, after the headers the signature is checked
+            // over were copied and before anything is classified, refused, or rewritten by them.
+            List<string> presignedHeaders = S3PresignedHeaders.Apply(gateway.QueryString, gateway.Headers, out string? invalidHeader);
+            S3ClassifiedRequest classified = Classify(gateway, gateway.Path, state);
+            if (invalidHeader != null)
+                return Error(400, S3ErrorCodes.InvalidArgument, "A query parameter of a presigned URL has a value that is not a valid header value.", resource, context, state, head, null);
+
             SigV4Request signed = new SigV4Request();
             signed.Method = gateway.Method.ToUpperInvariant();
             signed.RawPath = gateway.Path;
@@ -441,10 +448,23 @@ namespace PepperX.Warden.Server.DataPlane.S3
             }
 
             GatewayDecision forward = Forward(context, classified, bucket, source, state);
+            foreach (string name in presignedHeaders)
+            {
+                // Forward set the copy source with the backend bucket name; StripExpectedOwner removes the owner headers.
+                if (String.Equals(name, "x-amz-copy-source", StringComparison.OrdinalIgnoreCase)
+                    || String.Equals(name, S3HeaderPolicy.ExpectedBucketOwnerHeader, StringComparison.OrdinalIgnoreCase)
+                    || String.Equals(name, S3HeaderPolicy.SourceExpectedBucketOwnerHeader, StringComparison.OrdinalIgnoreCase)) continue;
+                forward.SetHeader(name, gateway.Headers.Get(name) ?? String.Empty);
+            }
+
+            // The node must never read one of these from the query: a copy source there names the client's bucket, not the
+            // backend bucket Warden authorized.
+            string? query = S3PresignedHeaders.Strip(gateway.QueryString);
+            if (query != null) forward.RewriteQuery = query;
             StripExpectedOwner(gateway, forward);
 
             // S20: the node skips its own policy evaluation (which would see the backend bucket name) only for a form
-            // Warden verified, and only from a peer in its S3.TrustedProxies; a client's own header never passes.
+            // Warden verified, and only with S3.BehindWarden, from a peer in its S3.TrustedProxies; a client's own header never passes.
             if (gateway.Headers.Get(S3PostForm.PolicyVerifiedHeader) != null) forward.RemoveHeader(S3PostForm.PolicyVerifiedHeader);
             if (classified.Operation == "PostObject" && postForm != null) forward.SetHeader(S3PostForm.PolicyVerifiedHeader, "true");
             return WithBodyCheck(gateway, forward, chunkVerifier, context, classified, state, resource);

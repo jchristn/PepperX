@@ -48,7 +48,8 @@ namespace PepperX.Core.Settings
         }
 
         /// <summary>
-        /// Whether to serve over TLS. Default false.
+        /// Not supported: a node has no certificate settings, so true is refused at startup. Terminate TLS at a load
+        /// balancer, a reverse proxy, or Warden. Default false.
         /// </summary>
         public bool Ssl { get; set; } = false;
 
@@ -76,11 +77,13 @@ namespace PepperX.Core.Settings
         /// <see cref="StaticAccessKey"/> and <see cref="StaticSecretKey"/>: an unsigned request gets 403
         /// <c>AccessDenied</c>, another access key 403 <c>AccessDenied</c>, and a signature made with another secret 403
         /// <c>SignatureDoesNotMatch</c>. Leave it true on a node behind Warden, which forwards its clients' signatures.
+        /// <c>PEPPERX_S3_ALLOW_ANONYMOUS</c> overrides it.
         /// </summary>
         public bool AllowAnonymous { get; set; } = true;
 
         /// <summary>
-        /// Static access key accepted from signed clients. Default "pepperx".
+        /// Static access key accepted from signed clients. Default "pepperx". <c>PEPPERX_S3_STATIC_ACCESS_KEY</c> overrides
+        /// it.
         /// </summary>
         public string StaticAccessKey
         {
@@ -95,7 +98,8 @@ namespace PepperX.Core.Settings
         }
 
         /// <summary>
-        /// Static secret key used to validate signed requests. Default "pepperx".
+        /// Static secret key used to validate signed requests. Default "pepperx", which is public, so a node that verifies
+        /// signatures logs a warning at startup until it is changed. <c>PEPPERX_S3_STATIC_SECRET_KEY</c> overrides it.
         /// </summary>
         public string StaticSecretKey
         {
@@ -108,6 +112,13 @@ namespace PepperX.Core.Settings
                 _StaticSecretKey = value ?? String.Empty;
             }
         }
+
+        /// <summary>
+        /// True when signatures are verified (<see cref="AllowAnonymous"/> false) against the published default secret, so
+        /// anyone who has read the documentation can sign requests.
+        /// </summary>
+        [System.Text.Json.Serialization.JsonIgnore]
+        public bool UsesDefaultSecret => !AllowAnonymous && String.Equals(_StaticSecretKey, DefaultSecretKey, StringComparison.Ordinal);
 
         /// <summary>
         /// Whether a node with <see cref="AllowAnonymous"/> false verifies the chunk signatures of a signed streaming
@@ -230,6 +241,17 @@ namespace PepperX.Core.Settings
         }
 
         /// <summary>
+        /// Whether this node is behind Warden. Default false. With true, the node honors Warden's
+        /// <c>x-pepperx-post-policy-verified</c> header from a peer in <see cref="TrustedProxies"/> (a browser form upload
+        /// whose policy Warden verified against the bucket name its client used), and it does not read <c>x-amz-*</c>
+        /// headers from a presigned URL's query, which Warden already moved into headers with the names rewritten. Leave it
+        /// false behind any other proxy: one that passes client headers through would let a client claim its form was
+        /// verified. <see cref="TrustedProxies"/> alone only lets a peer state the client's address.
+        /// <c>PEPPERX_S3_BEHIND_WARDEN</c> overrides it.
+        /// </summary>
+        public bool BehindWarden { get; set; } = false;
+
+        /// <summary>
         /// Base domains for virtual-hosted-style requests (S17), such as <c>s3.example.com</c>: a request whose
         /// <c>Host</c> is <c>{bucket}.s3.example.com</c> addresses that bucket, with the whole path as the key. A request
         /// to a base domain itself, to an IP address, or to any other host is path-style, so path-style keeps working on
@@ -283,7 +305,8 @@ namespace PepperX.Core.Settings
         private int _Port = 8001;
         private string _Region = "us-west-1";
         private string _StaticAccessKey = "pepperx";
-        private string _StaticSecretKey = "pepperx";
+        private string _StaticSecretKey = DefaultSecretKey;
+        private const string DefaultSecretKey = "pepperx";
         private int _MultipartUploadExpiryDays = 7;
         private long _MultipartMinPartBytes = 5 * 1024 * 1024;
         private int _MultipartMaxParts = 10000;
@@ -308,7 +331,7 @@ namespace PepperX.Core.Settings
         #region Public-Methods
 
         /// <summary>
-        /// Report invalid values, naming the field: a <c>S3.TrustedProxies</c> entry that is not an IP address or CIDR range,
+        /// Report invalid values, naming the field: <c>S3.Ssl</c> true, which a node does not support, a <c>S3.TrustedProxies</c> entry that is not an IP address or CIDR range,
         /// <c>S3.AllowAnonymous</c> false with an empty <c>S3.StaticAccessKey</c> or <c>S3.StaticSecretKey</c>, which
         /// no request could be signed with, a <c>S3.BaseDomains</c> entry that is not a domain name, or a
         /// <c>S3.CorsOrigins</c> entry that is not <c>*</c> or an origin.
@@ -317,6 +340,12 @@ namespace PepperX.Core.Settings
         /// <returns>True when valid.</returns>
         public bool Validate(out string? error)
         {
+            if (Enabled && Ssl)
+            {
+                error = RestSettings.SslUnsupported("S3.Ssl");
+                return false;
+            }
+
             if (!AllowAnonymous && (String.IsNullOrEmpty(_StaticAccessKey) || String.IsNullOrEmpty(_StaticSecretKey)))
             {
                 error = "S3.AllowAnonymous is false, so S3.StaticAccessKey and S3.StaticSecretKey must both be set: every S3 request must be signed with them.";

@@ -9,6 +9,7 @@ namespace PepperX.Core.Database.Postgresql
     using PepperX.Core.Enums;
     using PepperX.Core.Helpers;
     using PepperX.Core.Models;
+    using PepperX.Core.Telemetry;
 
     /// <summary>
     /// The Durable-mode object versioning primitives (S3_VERSIONING_PLAN.md Model, V1, D10), run inside the caller's
@@ -241,6 +242,17 @@ namespace PepperX.Core.Database.Postgresql
             long markerDelta = (outcome.Marker != null ? 1 : 0) - outcome.MarkersRemoved;
             await AdjustCountersAsync(connection, tx, containerId, noncurrentDelta, noncurrentBytes, markerDelta, token).ConfigureAwait(false);
             return outcome;
+        }
+
+        /// <summary>
+        /// Count what a retire did in the <c>pepperx_versioning_*</c> counters. Call once, after the transaction commits.
+        /// </summary>
+        /// <param name="outcome">Retire outcome.</param>
+        /// <param name="state">The container's versioning state.</param>
+        internal static void Record(VersionRetireOutcome outcome, ContainerVersioningStateEnum state)
+        {
+            PepperXTelemetry.RecordVersioning(VersioningTelemetryKindEnum.VersionCreated, outcome.Retired.Count, state);
+            if (outcome.Marker != null) PepperXTelemetry.RecordVersioning(VersioningTelemetryKindEnum.DeleteMarkerCreated, 1, state);
         }
 
         /// <summary>

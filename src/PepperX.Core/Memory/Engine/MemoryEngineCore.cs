@@ -979,6 +979,36 @@ namespace PepperX.Core.Memory.Engine
         }
 
         /// <summary>
+        /// Replace a string whose bytes an in-place command changed (<c>APPEND</c>, <c>SETRANGE</c>, <c>INCR</c>, ...) when
+        /// the entry cannot be swapped (S3 or REST wrote it, or its container is versioned): a new extent that keeps the
+        /// old one's labels, tags, metadata object, content type, user metadata, and content headers, as the Durable
+        /// engine's rewrite does. The checksum, part layout, and multipart ETag described the old bytes and are dropped.
+        /// </summary>
+        /// <param name="container">Container.</param>
+        /// <param name="old">The current entry, a string.</param>
+        /// <param name="key">Key.</param>
+        /// <param name="value">New value.</param>
+        /// <param name="expiresUtc">Expiry, or null.</param>
+        /// <returns>The entry.</returns>
+        internal MemoryEntry ReplaceChanged(MemoryContainer container, MemoryEntry old, string key, MemoryValue value, DateTime? expiresUtc)
+        {
+            Extent metadata = NewExtent(container, key, value.ValueType, SizeOf(value), expiresUtc);
+            Extent prior = old.Metadata;
+            if (prior.LabelsIfAny != null) metadata.Labels = new List<string>(prior.LabelsIfAny);
+            if (prior.TagsIfAny != null) metadata.Tags = new Dictionary<string, string>(prior.TagsIfAny);
+            metadata.ContentType = prior.ContentType;
+            metadata.Attributes = ObjectAttributes.ForChangedPayload(prior.Attributes);
+            metadata.HasMetadataObject = prior.HasMetadataObject;
+            object? metadataObject = old.MetadataObject;
+
+            MemoryEntry entry = Store.PrepareEntry(metadata, value, old.MetadataObjectBytes, 0);
+            entry.MetadataObject = metadataObject;
+            Store.SupersedeEntry(container, old);
+            Store.CommitEntry(container, entry);
+            return entry;
+        }
+
+        /// <summary>
         /// Swap the value of an existing entry in place (same extent), admitting growth first. Used where Redis
         /// overwrites a value of the same kind (a string <c>SET</c> over an engine-written string, <c>APPEND</c>,
         /// <c>INCR</c>, ...). Bumps the version and update time and keeps the size and counters exact. The entry must
@@ -1192,6 +1222,21 @@ namespace PepperX.Core.Memory.Engine
             bool created = TakeNew(entry);
             if (!EventsEnabled) return;
             Publish(ObjectEventTypeEnum.Written, container, entry.Key, entry.ExtentId, entry.Metadata.SizeBytes, entry.ValueType, command, entry.Version, entry.ExpiresUtc, null, created);
+        }
+
+        /// <summary>
+        /// Publish <c>Written</c> with no command for a whole structured value written through an object operation (an
+        /// envelope write or a version restore), as the Durable engine publishes it and as a string object write is.
+        /// </summary>
+        /// <param name="container">Container.</param>
+        /// <param name="entry">Entry.</param>
+        internal void PublishStructuredWrite(MemoryContainer container, MemoryEntry entry)
+        {
+            // Sets, sorted sets, and lists keep the encodings Redis would hold after this write (M10-06).
+            MemoryEncodings.Observe(entry.Value, "set");
+            bool created = TakeNew(entry);
+            if (!EventsEnabled) return;
+            Publish(ObjectEventTypeEnum.Written, container, entry.Key, entry.ExtentId, entry.Metadata.SizeBytes, entry.ValueType, null, entry.Version, entry.ExpiresUtc, null, created);
         }
 
         /// <summary>

@@ -120,6 +120,9 @@ namespace PepperX.Core.Database.Postgresql
 
         #region Private-Members
 
+        // "PepperX" in ASCII: outside the 32-bit range hashtext() gives the key locks.
+        internal const long MigrationLockId = 0x50657070657258;
+
         private readonly string _Header = "[PostgresqlMetadataDatabaseDriver] ";
         private readonly DatabaseSettings _Settings;
         private readonly LoggingModule? _Logging;
@@ -256,16 +259,55 @@ namespace PepperX.Core.Database.Postgresql
             return _DataSource ?? throw new InvalidOperationException("Driver is not initialized.");
         }
 
+        /// <summary>
+        /// Apply the migrations the database lacks, one node at a time: a session advisory lock is held from before the
+        /// applied versions are read until the last migration commits, so nodes started together on an empty or older
+        /// database wait for the first instead of running the same statements. The lock is per database and goes with the
+        /// connection, so a node that dies while migrating does not leave it behind.
+        /// </summary>
         private async Task RunMigrationsAsync(NpgsqlDataSource source, CancellationToken token)
         {
-            await using (NpgsqlCommand create = source.CreateCommand(
-                "CREATE TABLE IF NOT EXISTS schema_migrations (version int PRIMARY KEY, description text NOT NULL, applied_utc timestamptz NOT NULL DEFAULT now());"))
+            await using (NpgsqlConnection connection = await source.OpenConnectionAsync(token).ConfigureAwait(false))
+            {
+                if (!await MigrationLockAsync(connection, "SELECT pg_try_advisory_lock(@id);", token).ConfigureAwait(false))
+                {
+                    _Logging?.Info(_Header + "waiting for another node to finish migrating the database");
+                    await MigrationLockAsync(connection, "SELECT true FROM pg_advisory_lock(@id);", token).ConfigureAwait(false);
+                }
+
+                try
+                {
+                    await ApplyMigrationsAsync(connection, token).ConfigureAwait(false);
+                }
+                finally
+                {
+                    if (connection.State == System.Data.ConnectionState.Open)
+                        await MigrationLockAsync(connection, "SELECT pg_advisory_unlock(@id);", CancellationToken.None).ConfigureAwait(false);
+                }
+            }
+        }
+
+        private static async Task<bool> MigrationLockAsync(NpgsqlConnection connection, string sql, CancellationToken token)
+        {
+            await using (NpgsqlCommand cmd = new NpgsqlCommand(sql, connection))
+            {
+                cmd.Parameters.AddWithValue("id", MigrationLockId);
+                // Waiting for another node's migrations may take longer than a command normally may.
+                cmd.CommandTimeout = 0;
+                return await cmd.ExecuteScalarAsync(token).ConfigureAwait(false) is bool held && held;
+            }
+        }
+
+        private async Task ApplyMigrationsAsync(NpgsqlConnection connection, CancellationToken token)
+        {
+            await using (NpgsqlCommand create = new NpgsqlCommand(
+                "CREATE TABLE IF NOT EXISTS schema_migrations (version int PRIMARY KEY, description text NOT NULL, applied_utc timestamptz NOT NULL DEFAULT now());", connection))
             {
                 await create.ExecuteNonQueryAsync(token).ConfigureAwait(false);
             }
 
             HashSet<int> applied = new HashSet<int>();
-            await using (NpgsqlCommand select = source.CreateCommand("SELECT version FROM schema_migrations;"))
+            await using (NpgsqlCommand select = new NpgsqlCommand("SELECT version FROM schema_migrations;", connection))
             await using (NpgsqlDataReader reader = await select.ExecuteReaderAsync(token).ConfigureAwait(false))
             {
                 while (await reader.ReadAsync(token).ConfigureAwait(false)) applied.Add(reader.GetInt32(0));
@@ -275,7 +317,6 @@ namespace PepperX.Core.Database.Postgresql
             {
                 if (applied.Contains(migration.Version)) continue;
 
-                await using (NpgsqlConnection connection = await source.OpenConnectionAsync(token).ConfigureAwait(false))
                 await using (NpgsqlTransaction transaction = await connection.BeginTransactionAsync(token).ConfigureAwait(false))
                 {
                     foreach (string statement in migration.Statements)

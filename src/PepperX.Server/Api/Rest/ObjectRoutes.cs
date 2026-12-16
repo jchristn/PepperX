@@ -114,10 +114,15 @@ namespace PepperX.Server.Api.Rest
                 .WithParameter(OpenApiParameterMetadata.Path("container", "Container name"))
                 .WithParameter(OpenApiParameterMetadata.Query("key", KeyParameterText, false))
                 .WithParameter(OpenApiParameterMetadata.Query("keyBase64", KeyBase64ParameterText, false))
+                .WithParameter(OpenApiParameterMetadata.Header("If-None-Match", "* to write only if the key has no current object (412 PreconditionFailed if it has one). Only * is accepted (501 otherwise). Ignored with NoOverwrite: true", false))
+                .WithParameter(OpenApiParameterMetadata.Header("If-Match", "Write only if the current object's ETag (its Md5, a multipart object's S3 ETag, or a structured value's envelope MD5) is one of these entity tags: 412 PreconditionFailed on a mismatch, 404 NotFound when the key has no current object, 409 Conflict when another write changed the key first. Ignored with NoOverwrite: true", false))
                 .WithRequestBody(DataTypeOpenApi.WriteObjectRequestBody())
                 .WithResponse(201, OpenApiResponseMetadata.Json("Write result", OpenApiSchemaMetadata.CreateRef("ObjectWriteResponse")))
                 .WithResponse(200, OpenApiResponseMetadata.Json("An empty envelope deleted the key (Deleted: true)", OpenApiSchemaMetadata.CreateRef("ObjectWriteResponse")))
                 .WithResponse(400, DataTypeOpenApi.Error("Malformed request or envelope, a bad key (missing, key and keyBase64 naming different keys, invalid base64, or the empty key), an invalid user metadata name or value, or user metadata or content headers on a structured value"))
+                .WithResponse(404, DataTypeOpenApi.Error("Container not found, or If-Match on a key with no current object (NotFound)"))
+                .WithResponse(409, OpenApiResponseMetadata.Create("Key exists (NoOverwrite), or a conditional write lost a race with another write of the key (Conflict)"))
+                .WithResponse(412, DataTypeOpenApi.Error("If-None-Match: * on a key that has an object, or an If-Match that does not match its ETag (PreconditionFailed)"))
                 .WithResponse(413, DataTypeOpenApi.Error("Payload or envelope too large, or user metadata over Storage.MaxUserMetadataBytes (TooLarge)")));
 
             server.Get("/v1.0/containers/{container}/object", ReadAsync, openApi => openApi

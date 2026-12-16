@@ -170,11 +170,12 @@ namespace PepperX.Server.Api.S3
         }
 
         /// <summary>
-        /// Whether a trusted proxy (an <c>S3.TrustedProxies</c> peer, Warden) says it verified this form's signature and
+        /// Whether Warden (<c>S3.BehindWarden</c>, from an <c>S3.TrustedProxies</c> peer) says it verified this form's signature and
         /// policy, which named the bucket by the name its client used rather than the node's.
         /// </summary>
         private bool PolicyVerifiedByProxy(S3Context ctx)
         {
+            if (!_Settings.BehindWarden) return false;
             if (!String.Equals(ctx.Http.Request.Headers[S3PostForm.PolicyVerifiedHeader], "true", StringComparison.OrdinalIgnoreCase)) return false;
             IPAddress? peer;
             if (!IPAddress.TryParse(ctx.Http.Request.Source?.IpAddress, out peer)) return false;

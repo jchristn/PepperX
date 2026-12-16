@@ -47,7 +47,8 @@ namespace PepperX.Core.Settings
         }
 
         /// <summary>
-        /// Whether to serve over TLS. Default false.
+        /// Not supported: a node has no certificate settings, so true is refused at startup. Terminate TLS at a load
+        /// balancer, a reverse proxy, or Warden. Default false.
         /// </summary>
         public bool Ssl { get; set; } = false;
 
@@ -112,13 +113,28 @@ namespace PepperX.Core.Settings
         #region Public-Methods
 
         /// <summary>
-        /// Report invalid values, naming the field: a <c>Rest.TrustedProxies</c> entry that is not an IP address or CIDR range.
+        /// Report invalid values, naming the field: <c>Rest.Ssl</c> true, which a node does not support, or a <c>Rest.TrustedProxies</c> entry that is not an IP address or CIDR range.
         /// </summary>
         /// <param name="error">Reason when the result is false.</param>
         /// <returns>True when valid.</returns>
         public bool Validate(out string? error)
         {
+            if (Enabled && Ssl)
+            {
+                error = SslUnsupported("Rest.Ssl");
+                return false;
+            }
+
             return TrustedProxyEntries.Validate("Rest.TrustedProxies", _TrustedProxies, out error);
+        }
+
+        /// <summary>
+        /// Why a listener's <c>Ssl</c> setting may not be true.
+        /// </summary>
+        internal static string SslUnsupported(string setting)
+        {
+            return setting + " is true, but a PepperX node does not serve TLS and has no certificate setting. Set " + setting
+                + " to false and terminate TLS at a load balancer, a reverse proxy, or Warden.";
         }
 
         #endregion

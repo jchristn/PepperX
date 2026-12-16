@@ -196,7 +196,7 @@ namespace PepperX.Core.Memory.Engine
                     MemoryEntry created = _Core.Replace(container, live, request.Key, value, null, 0, version.Metadata);
                     if (version.Metadata.EncodingHint != null) created.Metadata.EncodingHint = version.Metadata.EncodingHint;
                     _Core.Touched(created);
-                    _Core.PublishModified(container, created, "set");
+                    _Core.PublishStructuredWrite(container, created);
 
                     result.Restored = true;
                     result.ExtentId = created.ExtentId;
@@ -270,10 +270,11 @@ namespace PepperX.Core.Memory.Engine
                 metadata.MemberBytes = value.ValueBytes;
 
                 MemoryEntry entry = _Core.Store.PrepareEntry(metadata, value, 0, 0);
+                entry.PendingNew = old == null || old.Removed;
                 if (old != null && !old.Removed) _Core.Store.SupersedeEntry(target, old);
                 _Core.Store.CommitEntry(target, entry);
                 _Core.Touched(entry);
-                _Core.PublishModified(target, entry, "set");
+                _Core.PublishStructuredWrite(target, entry);
 
                 result.ExtentId = entry.ExtentId;
                 result.VersionId = entry.Metadata.VersionId;

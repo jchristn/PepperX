@@ -217,8 +217,9 @@ namespace Test.Shared
         /// <param name="region">Region.</param>
         /// <param name="now">Signing time (UTC).</param>
         /// <param name="expiresSeconds">Lifetime in seconds.</param>
+        /// <param name="extraQuery">Further query parameters to sign, or null.</param>
         /// <returns>The presigned URL.</returns>
-        public static string PresignV4(string method, Uri url, string accessKey, string secretKey, string region, DateTime now, int expiresSeconds)
+        public static string PresignV4(string method, Uri url, string accessKey, string secretKey, string region, DateTime now, int expiresSeconds, IDictionary<string, string>? extraQuery = null)
         {
             if (url == null) throw new ArgumentNullException(nameof(url));
             string amzDate = now.ToString("yyyyMMdd'T'HHmmss'Z'", CultureInfo.InvariantCulture);
@@ -230,6 +231,7 @@ namespace Test.Shared
             query["X-Amz-Date"] = amzDate;
             query["X-Amz-Expires"] = expiresSeconds.ToString(CultureInfo.InvariantCulture);
             query["X-Amz-SignedHeaders"] = "host";
+            if (extraQuery != null) foreach (KeyValuePair<string, string> extra in extraQuery) query[extra.Key] = extra.Value;
             string canonicalQuery = String.Join("&", query.Select(p => Uri.EscapeDataString(p.Key) + "=" + Uri.EscapeDataString(p.Value)));
             string canonical = method + "\n" + url.AbsolutePath + "\n" + canonicalQuery + "\nhost:" + url.Authority + "\n\nhost\nUNSIGNED-PAYLOAD";
             string toSign = "AWS4-HMAC-SHA256\n" + amzDate + "\n" + scope + "\n" + Hex(SHA256.HashData(Encoding.UTF8.GetBytes(canonical)));

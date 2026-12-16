@@ -151,6 +151,8 @@ namespace Test.Shared
                     TestTarget.Retarget(ObjectAttributesProtocolSuite.Build(), TestTargetEnum.Memory),
                     VersioningProtocolSuite.Build(),
                     TestTarget.Retarget(VersioningProtocolSuite.Build(), TestTargetEnum.Memory, VersioningProtocolSuite.MemorySkips),
+                    CrossProtocolWriteSuite.Build(),
+                    TestTarget.Retarget(CrossProtocolWriteSuite.Build(), TestTargetEnum.Memory),
                     VersioningStructuredReadSuite.Build(),
                     TestTarget.Retarget(VersioningStructuredReadSuite.Build(), TestTargetEnum.Memory, VersioningStructuredReadSuite.MemorySkips),
                     CommandInterfaceSuite.Build(),

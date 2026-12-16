@@ -64,7 +64,11 @@ namespace Test.Shared.Suites.Warden
             options.McpHttp = false;
             options.McpTcp = false;
             options.Resp = false;
-            options.ConfigureNode = s => s.S3.TrustedProxies = new List<string> { "127.0.0.1/32", "::1/128" };
+            options.ConfigureNode = s =>
+            {
+                s.S3.BehindWarden = true;
+                s.S3.TrustedProxies = new List<string> { "127.0.0.1/32", "::1/128" };
+            };
             options.Configure = w => w.Management.CorsOrigins = new List<string> { Origin };
 
             await using (WardenHarness h = await WardenHarness.StartAsync(options, ct).ConfigureAwait(false))

@@ -183,6 +183,23 @@ namespace PepperX.Core.Memory
         }
 
         /// <summary>
+        /// The freeform metadata object of a string, or null: the stored payload record's for a value S3 or REST wrote, or
+        /// the one a command that changed such a value in place (<c>APPEND</c>) or renamed it carried over. Its bytes are
+        /// the <see cref="MetadataObjectBytes"/> the entry was built with.
+        /// </summary>
+        internal object? MetadataObject
+        {
+            get
+            {
+                return _MetadataObject ?? (_Value as MemoryStringValue)?.Record?.Header?.Object;
+            }
+            set
+            {
+                _MetadataObject = value;
+            }
+        }
+
+        /// <summary>
         /// True once the entry has left the store. A removed entry is never reinserted.
         /// </summary>
         public bool Removed
@@ -208,6 +225,7 @@ namespace PepperX.Core.Memory
         private long _BaseBytes = 0;
         private long _ChargedValueBytes = 0;
         private long _MetadataObjectBytes = 0;
+        private object? _MetadataObject = null;
         private bool _Removed = false;
 
         #endregion

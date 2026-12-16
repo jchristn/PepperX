@@ -19,7 +19,7 @@ namespace PepperX.Core.S3
         public const string FilenameVariable = "${filename}";
 
         /// <summary>The header Warden sets on a POST upload whose signature and policy it checked, so a node that trusts
-        /// the sender (<c>S3.TrustedProxies</c>) does not evaluate the policy again against the backend bucket name.</summary>
+        /// the sender (<c>S3.BehindWarden</c> and <c>S3.TrustedProxies</c>) does not evaluate the policy again against the backend bucket name.</summary>
         public const string PolicyVerifiedHeader = "x-pepperx-post-policy-verified";
 
         /// <summary>The <c>x-amz-algorithm</c> value of a Signature Version 4 form.</summary>

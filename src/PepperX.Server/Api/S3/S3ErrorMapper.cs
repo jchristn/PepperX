@@ -102,6 +102,16 @@ namespace PepperX.Server.Api.S3
                 return new S3Exception(notImplemented);
             }
 
+            // Amazon S3 answers a key or a tag set over its limit with a code of its own, not EntityTooLarge.
+            if (ex is ObjectTooLargeException over && over.Limit != SizeLimitEnum.Content)
+            {
+                bool longKey = over.Limit == SizeLimitEnum.Key;
+                Error limit = new Error(longKey ? ErrorCode.KeyTooLongError : ErrorCode.InvalidTag, S3KeyRules.XmlSafe(key));
+                if (longKey) limit.MaxSizeAllowed = over.Maximum;
+                else limit.Message = "Object tags cannot be greater than " + over.Maximum;
+                return new S3Exception(limit);
+            }
+
             ErrorCode code = ErrorCode.InternalError;
 
             if (ex is ContainerNotFoundException) code = ErrorCode.NoSuchBucket;

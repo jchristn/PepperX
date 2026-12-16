@@ -6,6 +6,54 @@ All notable changes to PepperX are documented here. The format follows
 
 ## [Unreleased]
 
+### Upgrade notes
+
+- **Behind Warden: upgrade Warden before its nodes or together with them, and set `S3.BehindWarden` to `true`** (or
+  `PEPPERX_S3_BEHIND_WARDEN=true`) on every node behind it. Without the setting a node refuses browser POST uploads
+  that Warden verified. A new node without it behind an older Warden would also read `x-amz-copy-source` from a
+  presigned URL's query, which an older Warden forwards unchecked, so a tenant could copy from another tenant's bucket.
+  `docker/warden/node.json` sets it; copy the line into your own file.
+- **JavaScript v3 presigned uploads may now get `400 BadDigest`.** By default the SDK puts the CRC32 of an empty body in
+  a presigned `PutObject` URL, and the node now verifies it, as Amazon S3 does. Create the client that presigns with
+  `requestChecksumCalculation: "WHEN_REQUIRED"`.
+- S3 clients that matched on `EntityTooLarge` for a long key or too many tags now see `KeyTooLongError` and
+  `InvalidTag`.
+
+### Added
+
+- `S3.BehindWarden` (default `false`), and `PEPPERX_S3_BEHIND_WARDEN`, `PEPPERX_S3_ALLOW_ANONYMOUS`,
+  `PEPPERX_S3_STATIC_ACCESS_KEY`, and `PEPPERX_S3_STATIC_SECRET_KEY`. The two switches stop the node when the value is
+  not a boolean.
+- A REST multipart completion returns `VersionId` and the `x-pepperx-version-id` header.
+- A node that requires signed S3 requests but still has the default secret logs a warning at startup.
+- The OpenAPI document describes `If-Match` and `If-None-Match` on `POST /object`, with `404`, `409`, and `412`.
+
+### Changed
+
+- S3Server 8.6.0.
+- `x-pepperx-post-policy-verified` is honored only with `S3.BehindWarden` true, as well as from an
+  `S3.TrustedProxies` peer. Listing a load balancer there for client addresses no longer lets it vouch for a policy.
+- A key over `Storage.MaxKeyBytes` is `400 KeyTooLongError` and more tags than `Storage.MaxTags` `400 InvalidTag` on S3,
+  as on Amazon S3. REST still answers `413`.
+- `Rest.Ssl` and `S3.Ssl` true are refused with an error that names the setting and says where to terminate TLS.
+- The plain Docker stack's Switchboard passes the client's `Host` to the S3 nodes (`PreserveHost`), so signed requests
+  work through it once `S3.AllowAnonymous` is false.
+
+### Fixed
+
+- `x-amz-*` headers in a presigned URL's query (metadata, tags, ACL, storage class, checksums, copy source) were
+  ignored. They now apply, on a node and through Warden.
+- A malformed S3 `Authorization` header was `500 InternalError`; it is now Amazon S3's `400` or `403` answer.
+- Signature Version 2 requests for a bucket, signed for `/bucket/` and sent to `/bucket` as boto3 does, were
+  `403 SignatureDoesNotMatch`.
+- Memory mode: `APPEND`, `SETRANGE`, and `SETBIT` on an object dropped its labels, tags, and metadata.
+- Memory mode: a whole structured write published `Modified` with `Created` false; it now publishes `Written`, with
+  `Created` true for a new key, as Durable mode does.
+- `pepperx_versioning_versions_created` and `pepperx_versioning_delete_markers_created` missed versions and markers made
+  by RESP commands and expiry.
+- Durable nodes starting together on a new or older database could run the same migration at once and fail. They now
+  take turns, under a PostgreSQL advisory lock.
+
 ## [0.3.0] - 2026-12-13
 
 PepperX 0.3.0 adds three things. **Object versioning** keeps the earlier versions of a container's objects: an

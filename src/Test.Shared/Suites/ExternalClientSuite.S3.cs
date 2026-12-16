@@ -393,6 +393,25 @@ namespace Test.Shared.Suites
                 }
             });
 
+            add("T-EXT-122", "AWS SDK for JavaScript v3: tests/aws-sdk-js/s3_presigned_headers.mjs, @aws-sdk/s3-request-presigner PutObject and CopyObject URLs with x-amz-* headers in the query, against a node with S3.AllowAnonymous false", Tools(ExternalToolEnum.Node, ExternalToolEnum.Npm), async c =>
+            {
+                string dir = await InteropPackages.AwsSdkJsAsync(c.Token);
+                await using (RestTestServer strict = await RestTestServer.StartAsync(c.Target, true, false, false, false, s =>
+                {
+                    s.S3.AllowAnonymous = false;
+                    s.S3.StaticAccessKey = ExternalClientServer.AccessKey;
+                    s.S3.StaticSecretKey = ExternalClientServer.SecretKey;
+                }, c.Token).ConfigureAwait(false))
+                {
+                    ExternalRunRequest request = new ExternalRunRequest(Path.Combine(dir, "s3_presigned_headers.mjs"), strict.S3ServiceUrl!.TrimEnd('/'), ExternalClientServer.AccessKey, ExternalClientServer.SecretKey);
+                    request.WorkDirectory = dir;
+                    request.Timeout = TimeSpan.FromMinutes(5);
+                    ExternalRunResult result = await Tool(ExternalToolEnum.Node).RunAsync(request, c.Token);
+                    Ok(result, "s3_presigned_headers.mjs");
+                    Check.Equal("ok", LastLine(result.Output), "s3_presigned_headers.mjs: " + result.Output);
+                }
+            });
+
             add("T-EXT-71","aws: s3 cp --metadata --content-encoding --cache-control, get-object --response-content-disposition, copy-object REPLACE metadata, and MetadataTooLarge", aws, async c =>
             {
                 string bucket = await AwsBucketAsync(c);

@@ -195,6 +195,8 @@ A few environment variables override the file at startup:
 | `PEPPERX_MEMORY_EVICTION_POLICY` | One of Redis's eight policy names |
 | `PEPPERX_VERSION_RETENTION_SWEEP_INTERVAL_SECONDS` | `Storage.VersionRetentionSweepIntervalSeconds`: how often version retention runs (default 300) |
 | `PEPPERX_MAX_USER_METADATA_BYTES` | `Storage.MaxUserMetadataBytes`: largest total of an object's user metadata (default 2048, at most 8192) |
+| `PEPPERX_S3_ALLOW_ANONYMOUS`, `PEPPERX_S3_STATIC_ACCESS_KEY`, `PEPPERX_S3_STATIC_SECRET_KEY` | `false` requires every S3 request to be signed with this key pair (default `true`, `pepperx`, `pepperx`). Images after v0.3.0 |
+| `PEPPERX_S3_BEHIND_WARDEN` | `S3.BehindWarden`: `true` on a node whose S3 port only Warden reaches (default `false`). Images after v0.3.0 |
 | `PEPPERX_S3_BASE_DOMAINS` | `S3.BaseDomains`, comma-separated: host names under which requests are virtual-hosted style (default empty: path-style only) |
 | `PEPPERX_S3_CORS_ORIGINS` | `S3.CorsOrigins`, comma-separated origins, or `*`, that browser pages may call the S3 port from (default empty: no CORS) |
 | `PEPPERX_S3_DEFAULT_CHECKSUM_ALGORITHM` | `S3.DefaultChecksumAlgorithm`: `CRC64NVME` (default) or `None`, the checksum stored for a write that sends none |

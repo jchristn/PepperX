@@ -187,16 +187,14 @@ client addresses Warden forwards.
 
 One header is honored only from a trusted proxy, and it is a privilege rather than an address. Warden checks a
 browser POST upload's signature and policy itself, against the bucket name the client used, and then forwards the
-form with `x-pepperx-post-policy-verified: true`. A node that receives that header from a peer in
-`S3.TrustedProxies` skips its own evaluation of the policy's conditions (expiration, key prefix, size range, and the
-rest), because the policy names Warden's frontend bucket, not the node's. From any other peer the header is ignored
-and the node evaluates the policy as usual.
+form with `x-pepperx-post-policy-verified: true`. A node with `S3.BehindWarden` true that receives that header from a
+peer in `S3.TrustedProxies` skips its own evaluation of the policy's conditions (expiration, key prefix, size range, and the
+rest), because the policy names Warden's frontend bucket, not the node's. From any other peer, or with
+`S3.BehindWarden` false (the default), the header is ignored and the node evaluates the policy as usual. Listing a load
+balancer in `S3.TrustedProxies` for client addresses therefore does not give it this privilege.
 
-Warden removes a client's copy of the header before it forwards. Any other proxy you list in `S3.TrustedProxies`
-must do the same: a proxy that passes the header through lets a client skip the policy checks on a POST upload.
-Switchboard does not remove it on its own; add a request `HeaderRules` entry with `"Action": "Remove"` and
-`"Name": "x-pepperx-post-policy-verified"` on the S3 endpoint before trusting it. The plain stack leaves
-`S3.TrustedProxies` empty, so the header has no effect there.
+Warden removes a client's copy of the header before it forwards. Set `S3.BehindWarden` only on nodes whose S3 port
+clients cannot reach except through Warden. The plain stack leaves it false, so the header has no effect there.
 
 ## Virtual-hosted-style S3 behind a load balancer
 
@@ -208,9 +206,8 @@ A node answers virtual-hosted-style S3 requests (`photos.s3.example.com/2026/a.j
   as path-style and answers for the wrong bucket, so a mismatch shows up as intermittent `404`s.
 - **The load balancer passes the client's `Host` unchanged.** Signatures cover `Host` too, so a proxy that rewrites it
   breaks virtual-hosted requests and, on a node with `S3.AllowAnonymous` false, every signed request. Switchboard
-  sends the origin's `hostname:port` by default; set `"PreserveHost": true` on the S3 endpoint (`pepperx-s3` in
-  `docker/switchboard/sb.json`). The plain stack does not set it, because it serves path-style S3 with anonymous
-  access; the Warden stack's edge sets it on every HTTP endpoint.
+  sends the origin's `hostname:port` by default; set `"PreserveHost": true` on the S3 endpoint, as both Docker stacks
+  do (`pepperx-s3` in `docker/switchboard/sb.json`).
 - **DNS** for `*.s3.example.com` (and `s3.example.com`, for path-style clients) points at the load balancer, not at a
   node.
 - **TLS** terminates at the load balancer with a certificate for `*.s3.example.com`, since a node's S3 listener has

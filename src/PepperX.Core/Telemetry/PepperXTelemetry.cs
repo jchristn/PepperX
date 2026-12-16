@@ -628,9 +628,10 @@ namespace PepperX.Core.Telemetry
 
         /// <summary>
         /// Count versioning events (S3_VERSIONING_PLAN.md V12): versions kept as noncurrent, delete markers left,
-        /// versions permanently deleted by version ID, and versions removed by retention. The storage engine calls
-        /// this where the event happens (<c>ObjectWriteService</c>, <c>ObjectDeleteService</c>,
-        /// <c>VersionRetentionService</c>), once per event or once per batch. The only label is the container's
+        /// versions permanently deleted by version ID, and versions removed by retention. Called where the
+        /// event happens, once per event or once per batch: the stores count versions and markers (<c>MemoryStore</c>,
+        /// <c>PostgresqlVersioning.Record</c> after commit), so every protocol, data type command, and expiry is
+        /// counted once; <c>ObjectDeleteService</c> counts permanent deletes and <c>VersionRetentionService</c> retention. The only label is the container's
         /// versioning state, so each counter has at most three series per node. Never throws; a count of zero or
         /// less is ignored.
         /// </summary>

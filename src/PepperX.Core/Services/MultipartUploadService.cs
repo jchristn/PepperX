@@ -482,7 +482,8 @@ namespace PepperX.Core.Services
                     Key = upload.Key,
                     ETag = etag,
                     ExtentId = write.ExtentId,
-                    SizeBytes = write.SizeBytes
+                    SizeBytes = write.SizeBytes,
+                    VersionId = String.IsNullOrEmpty(write.VersionId) ? Constants.NullVersionId : write.VersionId
                 };
                 if (checksumPlan.Streamed != null && checksumPlan.Streamed.Value != null)
                 {

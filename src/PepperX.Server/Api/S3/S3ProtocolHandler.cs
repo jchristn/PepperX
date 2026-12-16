@@ -141,6 +141,10 @@ namespace PepperX.Server.Api.S3
 
             settings.AuthenticatedRequestHandler = AuthenticatedRequestAsync;
 
+            // A presigned URL may carry x-amz-* headers in its query (the AWS SDK for JavaScript v3 puts them there). Behind
+            // Warden they already arrive as headers, with bucket names rewritten, so the query is never read for them.
+            settings.ApplyPresignedQueryHeaders = !_Settings.BehindWarden;
+
             // S3.AllowAnonymous false: S3Server verifies every request. Unsigned ones get 403 AccessDenied, a signature
             // made with another secret 403 SignatureDoesNotMatch, and an access key other than S3.StaticAccessKey 403
             // AccessDenied. With true (the default, D14) nothing is verified, as before: S3Server only checks

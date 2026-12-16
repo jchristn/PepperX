@@ -508,9 +508,9 @@ curl -X POST -H 'Content-Type: application/json' \
   'http://127.0.0.1:8000/v1.0/containers/telemetry/multipart-uploads/mpu_.../complete'
 ```
 ```json
-{ "ContainerName": "telemetry", "Key": "big/object.bin", "ETag": "e3b0c44...-2", "ExtentId": "ext_...", "SizeBytes": 5242886 }
+{ "ContainerName": "telemetry", "Key": "big/object.bin", "ETag": "e3b0c44...-2", "ExtentId": "ext_...", "SizeBytes": 5242886, "VersionId": "null" }
 ```
-`200` on success. Errors: `400 BadRequest` for a missing or mismatched part, out-of-order parts, or a
+`200` on success, with the version the completion created in `VersionId` and the `x-pepperx-version-id` header. Errors: `400 BadRequest` for a missing or mismatched part, out-of-order parts, or a
 too-small non-final part, with a message naming the part (these are S3's `InvalidPart`,
 `InvalidPartOrder`, and `EntityTooSmall`); `404 NotFound` if the upload does not exist, including a
 second, racing complete, since exactly one wins. In Memory mode a
@@ -1199,8 +1199,7 @@ unversioned container; a key whose latest version is a delete marker is absent (
 listings, and search.
 
 Every object write (`PUT` and `POST` object, a metadata update) answers `x-pepperx-version-id`, and its
-JSON body carries `VersionId`. A REST multipart completion answers neither; read the new version's ID
-from the object's metadata or the version listing. Every read and `HEAD` answers
+JSON body carries `VersionId`; so does a multipart completion. Every read and `HEAD` answers
 `x-pepperx-version-id`. Object metadata carries `VersionId`, `IsLatest`, and `IsDeleteMarker`.
 
 The container record (every route that returns a container) carries the state, the retention

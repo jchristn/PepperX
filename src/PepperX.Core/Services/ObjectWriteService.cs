@@ -243,8 +243,6 @@ namespace PepperX.Core.Services
                     {
                         replaceResult = await ReplaceWithRetryAsync(extent, condition, token).ConfigureAwait(false);
                         replaced = replaceResult.Replaced;
-                        if (replaceResult.Noncurrent != null)
-                            PepperXTelemetry.RecordVersioning(VersioningTelemetryKindEnum.VersionCreated, 1, container.VersioningState);
                     }
                     committed = true;
                     extent.State = ExtentStateEnum.Active;
@@ -1100,7 +1098,7 @@ namespace PepperX.Core.Services
             if (key == null) throw new ArgumentNullException(nameof(key));
             if (key.Length == 0 && !allowEmpty) throw new ArgumentException(EmptyKeyMessage);
             if (RedisKeyCodec.GetByteCount(key) > _StorageSettings.MaxKeyBytes)
-                throw new ObjectTooLargeException("Object key exceeds the maximum of " + _StorageSettings.MaxKeyBytes + " bytes.");
+                throw new ObjectTooLargeException("Object key exceeds the maximum of " + _StorageSettings.MaxKeyBytes + " bytes.") { Limit = SizeLimitEnum.Key, Maximum = _StorageSettings.MaxKeyBytes };
         }
 
         private void ValidateMetadata(List<string> labels, Dictionary<string, string> tags, object? metadataObject)
@@ -1113,7 +1111,7 @@ namespace PepperX.Core.Services
                     throw new ObjectTooLargeException("A label exceeds the maximum length of " + _StorageSettings.MaxLabelLength + ".");
             }
             if (tags.Count > _StorageSettings.MaxTags)
-                throw new ObjectTooLargeException("Too many tags; the maximum is " + _StorageSettings.MaxTags + ".");
+                throw new ObjectTooLargeException("Too many tags; the maximum is " + _StorageSettings.MaxTags + ".") { Limit = SizeLimitEnum.Tags, Maximum = _StorageSettings.MaxTags };
 
             if (metadataObject != null)
             {

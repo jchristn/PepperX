@@ -51,7 +51,7 @@ namespace Test.Shared.Suites
                 new TestCaseDescriptor(SuiteId, "PostObjectPolicy", "S20: an unsigned form's policy is still enforced: eq, starts-with (and Content-Type's per-value rule), the bucket, extra fields (x-ignore-* exempt), expiration, a policy that does not decode, and content-length-range (EntityTooLarge, EntityTooSmall) are refused as Amazon S3 refuses them and store nothing; x-pepperx-post-policy-verified from an untrusted peer changes nothing", ct => PolicyAsync(ct)),
                 new TestCaseDescriptor(SuiteId, "PostObjectAuthenticated", "S20: with S3.AllowAnonymous false a SigV4 form and a SigV2 form (D7) are verified; a wrong secret is SignatureDoesNotMatch, an unknown key or an unsigned form AccessDenied, and a signed form still has its policy enforced; AWSSDK.S3 CreatePresignedPost with a key prefix and a size range uploads, and a file over the range is refused", ct => AuthenticatedAsync(ct)),
                 new TestCaseDescriptor(SuiteId, "PostObjectAwsAnswers", "S01.4 probes POST-1 to POST-11: the policy is evaluated after ${filename} is replaced; a form without Content-Type stores binary/octet-stream; an unknown operator and a two-property object condition are InvalidPolicyDocument with Amazon S3's messages; with S3.AllowAnonymous false a malformed credential or another service is 400 InvalidArgument and an x-amz-date on another day than the scope is accepted", ct => AwsAnswersAsync(ct)),
-                new TestCaseDescriptor(SuiteId, "PostObjectTrustedProxy", "S20: x-pepperx-post-policy-verified from an S3.TrustedProxies peer skips policy evaluation (Warden evaluated it against the bucket name its client used); without the header the policy is evaluated", ct => TrustedProxyAsync(ct))
+                new TestCaseDescriptor(SuiteId, "PostObjectTrustedProxy", "S20: x-pepperx-post-policy-verified from an S3.TrustedProxies peer skips policy evaluation with S3.BehindWarden (Warden evaluated it against the bucket name its client used); without the setting or the header the policy is evaluated", ct => TrustedProxyAsync(ct))
             };
         }
 
@@ -450,7 +450,17 @@ namespace Test.Shared.Suites
 
         private static async Task TrustedProxyAsync(CancellationToken ct)
         {
-            await using (RestTestServer server = await RestTestServer.StartAsync(TestTarget.Current, true, false, false, false, s => s.S3.TrustedProxies = new List<string> { "127.0.0.1/32", "::1/128" }, ct).ConfigureAwait(false))
+            await TrustedProxyAsync(true, ct).ConfigureAwait(false);
+            await TrustedProxyAsync(false, ct).ConfigureAwait(false);
+        }
+
+        private static async Task TrustedProxyAsync(bool behindWarden, CancellationToken ct)
+        {
+            await using (RestTestServer server = await RestTestServer.StartAsync(TestTarget.Current, true, false, false, false, s =>
+            {
+                s.S3.BehindWarden = behindWarden;
+                s.S3.TrustedProxies = new List<string> { "127.0.0.1/32", "::1/128" };
+            }, ct).ConfigureAwait(false))
             using (HttpClient http = NoRedirects())
             using (AmazonS3Client s3 = Client(server.S3ServiceUrl!, AccessKey, SecretKey))
             {
@@ -469,12 +479,12 @@ namespace Test.Shared.Suites
                         if (verified) request.Headers.TryAddWithoutValidation(S3PostForm.PolicyVerifiedHeader, "true");
                         using (HttpResponseMessage post = await http.SendAsync(request, ct).ConfigureAwait(false))
                         {
-                            Check.Equal(verified ? 204 : 403, (int)post.StatusCode, verified ? "a verified form from a trusted proxy skips policy evaluation" : "without the header the policy is evaluated");
+                            Check.Equal(verified && behindWarden ? 204 : 403, (int)post.StatusCode, "header " + verified + ", S3.BehindWarden " + behindWarden + ": policy evaluation is skipped only with both");
                         }
                     }
                 }
 
-                Check.Equal("verified upstream", Encoding.UTF8.GetString(await ReadAsync(s3, bucket, "k", ct).ConfigureAwait(false)), "stored");
+                if (behindWarden) Check.Equal("verified upstream", Encoding.UTF8.GetString(await ReadAsync(s3, bucket, "k", ct).ConfigureAwait(false)), "stored");
             }
         }
 

@@ -343,6 +343,8 @@ namespace PepperX.Core.Services
             StructuredValueCounters counters;
             Extent? tomb = null;
             bool isSet = candidate.ValueType == ValueTypeEnum.Set;
+            VersionRetireOutcome? retired = null;
+            ContainerVersioningStateEnum retiredIn = ContainerVersioningStateEnum.Unversioned;
             await using (NpgsqlConnection connection = await pg.DataSource.OpenConnectionAsync(token).ConfigureAwait(false))
             {
                 await using (NpgsqlTransaction tx = await connection.BeginTransactionAsync(token).ConfigureAwait(false))
@@ -372,13 +374,17 @@ namespace PepperX.Core.Services
                             // A structured value emptied in a versioned container leaves a delete marker (D2).
                             ContainerVersioningStateEnum versioning = await PostgresqlVersioning.ReadStateAsync(connection, tx, candidate.ContainerId, token).ConfigureAwait(false);
                             if (PostgresqlVersioning.IsVersioned(versioning))
-                                await PostgresqlVersioning.RetireAsync(connection, tx, candidate.ContainerId, tomb.Key, versioning, RetireScopeEnum.All, false, true, false, token).ConfigureAwait(false);
+                            {
+                                retired = await PostgresqlVersioning.RetireAsync(connection, tx, candidate.ContainerId, tomb.Key, versioning, RetireScopeEnum.All, false, true, false, token).ConfigureAwait(false);
+                                retiredIn = versioning;
+                            }
                         }
                     }
                     await tx.CommitAsync(token).ConfigureAwait(false);
                 }
             }
 
+            if (retired != null) PostgresqlVersioning.Record(retired, retiredIn);
             if (_Events != null && _Events.Active)
             {
                 string name = await ContainerNameAsync(candidate.ContainerId, token).ConfigureAwait(false);

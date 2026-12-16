@@ -275,6 +275,7 @@ namespace Test.Shared.Suites.Warden
                 {
                     RestTestServer node = await RestTestServer.StartAsync(TestTargetEnum.Memory, true, true, true, true, s =>
                     {
+                        s.S3.BehindWarden = true;
                         s.Resp.ProxyProtocol.Enabled = true;
                         s.Resp.ProxyProtocol.TrustedProxies = new List<string> { "127.0.0.1" };
                         s.Mcp.ProxyProtocol.Enabled = true;

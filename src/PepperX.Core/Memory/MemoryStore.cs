@@ -1477,6 +1477,7 @@ namespace PepperX.Core.Memory
             }
 
             _VersionsById[marker.Id] = version;
+            PepperXTelemetry.RecordVersioning(VersioningTelemetryKindEnum.DeleteMarkerCreated, 1, state);
             return CopyExtent(marker);
         }
 
@@ -1711,6 +1712,7 @@ namespace PepperX.Core.Memory
             _VersionsById[entry.ExtentId] = version;
             _EvictableVersions.Enqueue(version);
             CompactEvictableVersions();
+            PepperXTelemetry.RecordVersioning(VersioningTelemetryKindEnum.VersionCreated, 1, container.GetVersioningState());
 
             if (reason == MemoryRemovalReasonEnum.Expired)
             {
@@ -1868,6 +1870,7 @@ namespace PepperX.Core.Memory
             _VersionsById[pre.ExtentId] = version;
             _EvictableVersions.Enqueue(version);
             CompactEvictableVersions();
+            PepperXTelemetry.RecordVersioning(VersioningTelemetryKindEnum.VersionCreated, 1, state);
 
             entry.Metadata.VersionId = state == ContainerVersioningStateEnum.Enabled ? Helpers.VersionIdGenerator.Generate() : Constants.NullVersionId;
             entry.Metadata.VersionSequence = NextVersionSequence();

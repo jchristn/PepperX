@@ -415,6 +415,11 @@ namespace PepperX.Server
                 _S3Handler.AttachAnalytics(analyticsHost);
                 _S3Handler.Start();
                 _Logging.Info(_Header + "S3 listener started on port " + _Settings.S3.Port);
+                if (_Settings.S3.UsesDefaultSecret)
+                {
+                    _Logging.Warn(_Header + "S3 requests must be signed (S3.AllowAnonymous is false), but S3.StaticSecretKey is still the published default. "
+                        + "Set S3.StaticSecretKey or PEPPERX_S3_STATIC_SECRET_KEY to a secret of your own.");
+                }
             }
 
             if (_Settings.Resp.Enabled)

@@ -281,6 +281,7 @@ namespace PepperX.Core.Memory.Engine
                 metadata.MemberBytes = value.ValueBytes;
 
                 MemoryEntry entry = core.Store.PrepareEntry(metadata, value, 0, 0);
+                entry.PendingNew = old == null || old.Removed;
                 if (old != null && !old.Removed) core.Store.SupersedeEntry(container, old);
                 core.Store.CommitEntry(container, entry);
                 core.Touched(entry);
@@ -289,7 +290,7 @@ namespace PepperX.Core.Memory.Engine
                     TimeSeriesMeta? dest = SeriesMeta(core, container, r.DestinationKey);
                     if (dest != null) dest.SourceKey = request.Key;
                 }
-                core.PublishModified(container, entry, "set");
+                core.PublishStructuredWrite(container, entry);
 
                 result.ExtentId = entry.ExtentId;
                 result.VersionId = entry.Metadata.VersionId;

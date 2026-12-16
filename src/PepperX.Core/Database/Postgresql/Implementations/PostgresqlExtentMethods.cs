@@ -80,6 +80,7 @@ namespace PepperX.Core.Database.Postgresql.Implementations
                         await InsertExtentAsync(connection, tx, extent, token).ConfigureAwait(false);
                         await AdjustCountersAsync(connection, tx, extent.ContainerId, 1 - outcome.ActiveCount, extent.SizeBytes - outcome.ActiveBytes, token).ConfigureAwait(false);
                         await tx.CommitAsync(token).ConfigureAwait(false);
+                        PostgresqlVersioning.Record(outcome, versioning);
                         return extent;
                     }
 
@@ -271,6 +272,7 @@ namespace PepperX.Core.Database.Postgresql.Implementations
                         await InsertExtentAsync(connection, tx, newExtent, token).ConfigureAwait(false);
                         await AdjustCountersAsync(connection, tx, newExtent.ContainerId, 1 - outcome.ActiveCount, newExtent.SizeBytes - outcome.ActiveBytes, token).ConfigureAwait(false);
                         await tx.CommitAsync(token).ConfigureAwait(false);
+                        PostgresqlVersioning.Record(outcome, versioning);
                         result.Replaced = outcome.ActiveCount > 0;
                         result.Noncurrent = outcome.Retired.Count > 0 ? outcome.Retired[0] : null;
                         foreach (Extent reclaimed in outcome.AllReclaimed()) result.ReclaimedIds.Add(reclaimed.Id);
@@ -366,6 +368,7 @@ namespace PepperX.Core.Database.Postgresql.Implementations
                     if (outcome.ActiveCount > 0)
                         await AdjustCountersAsync(connection, tx, containerId, -outcome.ActiveCount, -outcome.ActiveBytes, token).ConfigureAwait(false);
                     await tx.CommitAsync(token).ConfigureAwait(false);
+                    PostgresqlVersioning.Record(outcome, versioning);
                     result.Found = outcome.ActiveCount > 0;
                     result.Noncurrent = outcome.Retired.Count > 0 ? outcome.Retired[0] : null;
                     result.Reclaimed = outcome.AllReclaimed();
@@ -1155,6 +1158,7 @@ namespace PepperX.Core.Database.Postgresql.Implementations
                         if (outcome.ActiveCount > 0)
                             await AdjustCountersAsync(connection, tx, pair.Key, -outcome.ActiveCount, -outcome.ActiveBytes, token).ConfigureAwait(false);
                         await tx.CommitAsync(token).ConfigureAwait(false);
+                        PostgresqlVersioning.Record(outcome, versioning);
                         results.AddRange(outcome.Retired);
                         results.AddRange(outcome.ReclaimedCurrent);
                     }

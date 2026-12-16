@@ -548,6 +548,43 @@ namespace Test.Shared.Suites
                     {
                         Check.Equal(DatabaseTypeEnum.Memory, owned.DatabaseType, "metadata without a store");
                     }
+                }),
+
+                Case("S3AccessEnvironment", "PEPPERX_S3_ALLOW_ANONYMOUS, _BEHIND_WARDEN, _STATIC_ACCESS_KEY, and _STATIC_SECRET_KEY; a misspelled boolean is refused", () =>
+                {
+                    PepperXSettings s = new PepperXSettings();
+                    Check.False(s.S3.BehindWarden, "S3.BehindWarden defaults to false");
+                    Check.False(s.S3.UsesDefaultSecret, "an anonymous node does not use the secret");
+                    WithEnv("PEPPERX_S3_ALLOW_ANONYMOUS", "false", () => SettingsManager.ApplyEnvironmentOverrides(s));
+                    Check.False(s.S3.AllowAnonymous, "S3.AllowAnonymous");
+                    Check.True(s.S3.UsesDefaultSecret, "signed requests with the default secret");
+                    WithEnv("PEPPERX_S3_STATIC_ACCESS_KEY", "ak", () => WithEnv("PEPPERX_S3_STATIC_SECRET_KEY", "sk", () => WithEnv("PEPPERX_S3_BEHIND_WARDEN", "true", () => SettingsManager.ApplyEnvironmentOverrides(s))));
+                    Check.Equal("ak/sk", s.S3.StaticAccessKey + "/" + s.S3.StaticSecretKey, "static keys");
+                    Check.True(s.S3.BehindWarden, "S3.BehindWarden");
+                    Check.False(s.S3.UsesDefaultSecret, "a secret of its own");
+                    bool refused = false;
+                    try
+                    {
+                        WithEnv("PEPPERX_S3_ALLOW_ANONYMOUS", "fasle", () => SettingsManager.ApplyEnvironmentOverrides(new PepperXSettings()));
+                    }
+                    catch (Exception ex)
+                    {
+                        refused = ex.Message.Contains("PEPPERX_S3_ALLOW_ANONYMOUS", StringComparison.Ordinal);
+                    }
+
+                    Check.True(refused, "a misspelled value is refused by name, not read as anonymous");
+                }),
+
+                Case("SslRefused", "Rest.Ssl and S3.Ssl true are refused with an error that names the setting and where to terminate TLS", () =>
+                {
+                    RestSettings rest = new RestSettings { Ssl = true };
+                    Check.False(rest.Validate(out string? error), "Rest.Ssl");
+                    Check.True(error!.Contains("Rest.Ssl", StringComparison.Ordinal) && error.Contains("load balancer", StringComparison.Ordinal), error);
+                    S3Settings s3 = new S3Settings { Ssl = true };
+                    Check.False(s3.Validate(out error), "S3.Ssl");
+                    Check.True(error!.Contains("S3.Ssl", StringComparison.Ordinal), error);
+                    s3.Enabled = false;
+                    Check.True(s3.Validate(out error), "a disabled listener is not checked: " + error);
                 })
             };
 

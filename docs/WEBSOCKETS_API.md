@@ -566,7 +566,7 @@ Matching events arrive as messages with `Type` `Notification` and no `RequestId`
 
 | `EventType` | Raised when |
 |---|---|
-| `Written` | A string is created or replaced on any protocol (including multipart completion), or a structured value is written whole (an envelope write, `RESTORE`). A Memory-mode node announces a whole structured write as `Modified` instead, with `Command` `set` (or `restore`) |
+| `Written` | A string is created or replaced on any protocol (including multipart completion), or a structured value is written whole (an envelope write, `RESTORE`). `Created` says whether the key is new, and `Command` is null |
 | `Modified` | A structured value changes in place (`HSET`, `RPUSH`, `ZADD`, `JSON.SET`, `TS.ADD`, ...). `Command` names the change as Redis names it in keyspace notifications |
 | `MetadataUpdated` | Labels, tags, or the metadata object change |
 | `Deleted` | A key is deleted, including by container deletion, `FLUSHDB`, `FLUSHALL`, a command that empties a value, and Memory-mode eviction (`Reason` `Evicted`) |

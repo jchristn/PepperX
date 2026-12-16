@@ -94,10 +94,11 @@ The `S3` section of the node's settings file:
 |---|---|---|
 | `Enabled` | `true` | Whether the S3 listener starts |
 | `Hostname`, `Port` | `*`, `8001` | Bind address and port (`PEPPERX_S3_PORT` overrides the port) |
-| `Ssl` | `false` | Leave `false`. The node has no setting for a certificate, so with `true` it fails to start (`SSL is enabled but no certificate is configured`). Terminate TLS in front of the node, at a load balancer or at Warden ([`WARDEN.md`](WARDEN.md#listener-tls)) |
+| `Ssl` | `false` | Leave `false`. The node has no setting for a certificate, so with `true` it refuses to start, with an error that names the setting. Terminate TLS in front of the node, at a load balancer or at Warden ([`WARDEN.md`](WARDEN.md#listener-tls)) |
 | `Region` | `us-west-1` | The region `GetBucketLocation` reports |
-| `AllowAnonymous` | `true` | With `false`, every request must be signed with the static credentials; see [`S3.AllowAnonymous`](#s3allowanonymous) |
-| `StaticAccessKey`, `StaticSecretKey` | `pepperx`, `pepperx` | The credential pair; see [Authentication](#authentication) |
+| `AllowAnonymous` | `true` | With `false`, every request must be signed with the static credentials; see [`S3.AllowAnonymous`](#s3allowanonymous). `PEPPERX_S3_ALLOW_ANONYMOUS` sets it (a value that is not a boolean stops the node) |
+| `StaticAccessKey`, `StaticSecretKey` | `pepperx`, `pepperx` | The credential pair; see [Authentication](#authentication). `PEPPERX_S3_STATIC_ACCESS_KEY` and `PEPPERX_S3_STATIC_SECRET_KEY` set them. With `AllowAnonymous` false, a node still using the default secret logs a warning at startup |
+| `BehindWarden` | `false` | Set it to `true` on a node whose S3 port only Warden reaches. The node then accepts Warden's mark that it verified a POST form's policy (from an address in `TrustedProxies`) and never reads `x-amz-*` headers from a presigned URL's query, which Warden has already applied. `PEPPERX_S3_BEHIND_WARDEN` sets it. See [Through Warden](#through-warden) |
 | `VerifyChunkSignatures` | `true` | With `AllowAnonymous` false, verify every chunk signature and the trailer signature of a signed streaming upload as it streams; with `false` only the seed signature is checked. No effect while `AllowAnonymous` is `true`. `PEPPERX_S3_VERIFY_CHUNK_SIGNATURES` sets it. See [Chunk and trailer signatures](#chunk-and-trailer-signatures) |
 | `AttestEncryptionAtRest` | `false` | Set it to `true` only when the volume under the node is encrypted. Then `x-amz-server-side-encryption: AES256` is accepted and every object write and read reports `AES256`, as Amazon S3 does for its default encryption; with `false` the header is refused. `PEPPERX_S3_ATTEST_ENCRYPTION_AT_REST` sets it. See [Headers PepperX refuses](#headers-pepperx-refuses) |
 | `DefaultChecksumAlgorithm` | `Crc64Nvme` | The checksum a node computes and stores for a `PutObject` or `CopyObject` that carries none, as Amazon S3 has done since December 2024, and for a string written over REST, WebSockets, or MCP, so every object has one whatever the protocol: `Crc64Nvme`, or `None` to compute nothing. A checksum the client sends is verified and stored either way. `PEPPERX_S3_DEFAULT_CHECKSUM_ALGORITHM` (`CRC64NVME` or `None`) sets it. See [Flexible checksums](#flexible-checksums) |
@@ -664,8 +665,8 @@ every other protocol:
 | Limit | Setting | Default | Over it |
 |---|---|---|---|
 | Object size, however it was written (one `PutObject`, `PostObject`, or a completed multipart upload) | `Storage.MaxObjectBytes` | 5 GiB | `400 EntityTooLarge` |
-| Key length, UTF-8 bytes | `Storage.MaxKeyBytes` | 1024 | `400 EntityTooLarge` |
-| Tags on an object | `Storage.MaxTags` | 64 | `400 EntityTooLarge` |
+| Key length, UTF-8 bytes | `Storage.MaxKeyBytes` | 1024 | `400 KeyTooLongError`, with `MaxSizeAllowed` |
+| Tags on an object | `Storage.MaxTags` | 64 | `400 InvalidTag` |
 | User metadata, names and values | `Storage.MaxUserMetadataBytes` | 2048 bytes | `400 MetadataTooLarge` |
 | A structured value's envelope on a write | `Storage.MaxStructuredWriteBytes` | 64 MiB | `400 EntityTooLarge` |
 | Members rendered in a structured value's envelope | `Storage.MaxRenderMembers` | 100,000 | The envelope is truncated (`"Truncated": true`) |
@@ -673,8 +674,7 @@ every other protocol:
 | Size of every part but the last | `S3.MultipartMinPartBytes` | 5 MiB | `400 EntityTooSmall` at completion |
 
 In Memory mode a string is also capped at `Storage.Memory.MaxObjectBytes`, 512 MiB by default
-([`MEMORY_MODE.md`](MEMORY_MODE.md)). Amazon S3 answers a key that is too long with `KeyTooLongError` and too many
-tags with `InvalidTag`; PepperX uses `EntityTooLarge` for both, the code it gives any value over a size limit.
+([`MEMORY_MODE.md`](MEMORY_MODE.md)). Amazon S3 allows 10 tags on an object; PepperX allows `Storage.MaxTags`.
 
 ---
 
@@ -1101,6 +1101,15 @@ default) a presigned URL is accepted like any other request, without being check
   [`response-*` overrides](#response--overrides) in the query are signed with their decoded values, as Amazon S3
   signs them, so a boto3 link that downloads under a chosen file name works.
 - The payload of a presigned `PUT` is not signed (`UNSIGNED-PAYLOAD`), as with Amazon S3.
+- **`x-amz-*` headers in the query** of a Signature Version 4 URL apply as if they were sent as headers, as on Amazon
+  S3: `x-amz-meta-*`, `x-amz-tagging`, `x-amz-acl`, `x-amz-checksum-*`, `x-amz-copy-source`, and the rest. The AWS SDK
+  for JavaScript v3 puts them there. The URL's signature covers them, so the value in the query replaces an unsigned
+  header of the same name.
+
+**JavaScript v3 uploads that fail with `400 BadDigest`.** `getSignedUrl` for a `PutObjectCommand` without a body adds,
+by default, the CRC32 of an *empty* body (`x-amz-checksum-crc32=AAAAAA==`) to the URL. The upload's real bytes then do
+not match it, and the upload is refused, as Amazon S3 refuses it. Create the client that presigns with
+`requestChecksumCalculation: "WHEN_REQUIRED"`.
 
 | Presigned URL | Code | HTTP |
 |---|---|---|
@@ -1619,7 +1628,9 @@ gets the status without a body, as every `HEAD` error does. Warden adds a few of
 | Object not found or expired (except `DeleteObject`, which answers `204` for a missing key) | `NoSuchKey` | 404 |
 | Bucket already exists | `BucketAlreadyExists` | 409 |
 | Bucket not empty | `BucketNotEmpty` | 409 |
-| Payload over `Storage.MaxObjectBytes`, envelope over `Storage.MaxStructuredWriteBytes`, a key over `Storage.MaxKeyBytes`, or more tags than `Storage.MaxTags` ([Limits](#limits)) | `EntityTooLarge` | 400 |
+| Payload over `Storage.MaxObjectBytes`, or envelope over `Storage.MaxStructuredWriteBytes` ([Limits](#limits)) | `EntityTooLarge` | 400 |
+| A key over `Storage.MaxKeyBytes` ([Limits](#limits)) | `KeyTooLongError` | 400 |
+| More tags than `Storage.MaxTags` ([Limits](#limits)) | `InvalidTag` | 400 |
 | `S3.AllowAnonymous` false: a header-signed body over 2,147,483,591 bytes without `x-amz-content-sha256` | `EntityTooLarge` | 400 |
 | `S3.AllowAnonymous` false: a body that does not match its `x-amz-content-sha256` hex digest (nothing stored) | `XAmzContentSHA256Mismatch` | 400 |
 | A key containing NUL on `PutObject`, `CopyObject`, or `CreateMultipartUpload` | `InvalidArgument` | 400 |
@@ -1792,10 +1803,15 @@ listeners can also terminate TLS ([`WARDEN.md`](WARDEN.md#listener-tls)), which 
   signature, or a form without a policy gets `403 AccessDenied`, a Signature Version 2 form `400 InvalidRequest`.
   Warden then forwards the form with `x-pepperx-post-policy-verified: true`, which tells the node not to evaluate
   the policy again (it would compare `$bucket` with the backend name). The node honors that header only from an
-  address in its `S3.TrustedProxies`, so **the node's `S3.TrustedProxies` must list Warden** for POST uploads
-  through Warden; Warden removes the header from a client's request. Answers carry the frontend bucket name
+  address in its `S3.TrustedProxies` and only with `S3.BehindWarden` true, so **the node needs both settings** for POST
+  uploads through Warden; Warden removes the header from a client's request. Answers carry the frontend bucket name
   (`PostResponse`, `Location`, and a `success_action_redirect` URL's `bucket`) and Warden's origin. The audit
   operation is `PostObject`.
+- **`x-amz-*` headers in a presigned URL's query** are applied by Warden after it verifies the signature: it authorizes
+  the operation they ask for, forwards them as headers, and removes them from the query, so a copy source there is
+  resolved in the caller's tenant like any other. **Set `S3.BehindWarden` on every node behind Warden, and upgrade
+  Warden no later than its nodes**: a Warden from before this change forwards the query as it came, and a node without
+  the setting would act on it.
 - **Failures do not say why.** A wrong secret, an unknown access key, and a disabled credential, owner, or
   tenant all get `403 AccessDenied` with the message "Authentication failed." Repeated failures from one
   address or access key get `503 SlowDown` with `Retry-After`.

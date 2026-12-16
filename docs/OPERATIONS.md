@@ -86,6 +86,8 @@ Each overrides the matching setting at startup.
 | `PEPPERX_REST_PORT`, `PEPPERX_S3_PORT`, `PEPPERX_WS_PORT`, `PEPPERX_MCP_HTTP_PORT`, `PEPPERX_MCP_TCP_PORT`, `PEPPERX_RESP_PORT` | Listener ports |
 | `PEPPERX_RESP_PROXY_PROTOCOL`, `PEPPERX_RESP_TRUSTED_PROXIES` | `Resp.ProxyProtocol` ([HIGH_AVAILABILITY.md](HIGH_AVAILABILITY.md#proxy-protocol)) |
 | `PEPPERX_MCP_TCP_PROXY_PROTOCOL`, `PEPPERX_MCP_TCP_TRUSTED_PROXIES` | `Mcp.ProxyProtocol` |
+| `PEPPERX_S3_ALLOW_ANONYMOUS`, `PEPPERX_S3_STATIC_ACCESS_KEY`, `PEPPERX_S3_STATIC_SECRET_KEY` | `S3.AllowAnonymous` (`false` requires signed requests), `S3.StaticAccessKey`, `S3.StaticSecretKey` ([S3_API.md](S3_API.md#s3allowanonymous)) |
+| `PEPPERX_S3_BEHIND_WARDEN` | `S3.BehindWarden`: `true` on a node whose S3 port only Warden reaches ([S3_API.md](S3_API.md#through-warden)) |
 | `PEPPERX_S3_BASE_DOMAINS` | `S3.BaseDomains`, comma-separated: host names under which S3 requests are virtual-hosted style ([S3_API.md](S3_API.md#virtual-hosted-style-addressing)) |
 | `PEPPERX_S3_CORS_ORIGINS` | `S3.CorsOrigins`, comma-separated: origins (`https://app.example.com`, or `*`) a browser page may call the S3 listener from; empty, the default, sends no CORS ([S3_API.md](S3_API.md#browser-access-cors)) |
 | `PEPPERX_S3_VERIFY_CHUNK_SIGNATURES` | `S3.VerifyChunkSignatures` (`true`, the default, verifies chunk and trailer signatures with `S3.AllowAnonymous` false; [S3_API.md](S3_API.md#chunk-and-trailer-signatures)) |
@@ -101,8 +103,8 @@ Each overrides the matching setting at startup.
 | `PEPPERX_MAX_JSON_DOCUMENT_BYTES`, `PEPPERX_MAX_USER_METADATA_BYTES`, `PEPPERX_VECTOR_EXACT_SCAN_THRESHOLD`, `PEPPERX_PENDING_EXTENT_TIMEOUT_SECONDS`, `PEPPERX_VERSION_RETENTION_SWEEP_INTERVAL_SECONDS` | `Storage.*` limits |
 
 List variables take commas (spaces and semicolons also separate). Switches read `1`, `true`, `yes`, or
-`on` as on and anything else as off; `PEPPERX_ANALYTICS_ENABLED` is stricter and accepts only `true`,
-`false`, `1`, or `0`. A port or count that is not a whole number is ignored and the setting keeps its
+`on` as on and anything else as off; `PEPPERX_ANALYTICS_ENABLED`, `PEPPERX_S3_ALLOW_ANONYMOUS`, and
+`PEPPERX_S3_BEHIND_WARDEN` are stricter and stop the node when the value is not a boolean. A port or count that is not a whole number is ignored and the setting keeps its
 value, except that `PEPPERX_MEMORY_MAX_BYTES`, `PEPPERX_MAX_JSON_DOCUMENT_BYTES`,
 `PEPPERX_VECTOR_EXACT_SCAN_THRESHOLD`, `PEPPERX_MODE`, `PEPPERX_MEMORY_EVICTION_POLICY`, and
 `PEPPERX_S3_DEFAULT_CHECKSUM_ALGORITHM` stop the node with a message when they cannot be read.

@@ -779,11 +779,13 @@ namespace PepperX.Core.Memory.Engine
             long reserved = growth > 0 ? store.ReserveBytes(growth) : 0;
             long released = source.BaseBytes + (source.OwnsRecord ? 0 : source.ChargedValueBytes);
             long objectBytes = source.MetadataObjectBytes;
+            object? metadataObject = source.MetadataObject;
             MemoryValue value = source.Value;
 
             store.RemoveEntry(from, source, MemoryRemovalReasonEnum.Deleted, false, true);
             store.Accountant.Charge(released);
             MemoryEntry entry = store.PrepareEntry(metadata, value, objectBytes, released + reserved);
+            entry.MetadataObject = metadataObject;
             store.CommitEntry(to, entry);
             return entry;
         }
@@ -810,6 +812,7 @@ namespace PepperX.Core.Memory.Engine
             metadata.State = ExtentStateEnum.Active;
             MemoryValue value = MemoryValueCloner.CloneForVersion(source.Value);
             MemoryEntry entry = store.PrepareEntry(metadata, value, source.MetadataObjectBytes, 0);
+            entry.MetadataObject = source.MetadataObject;
             if (value.ValueType != ValueTypeEnum.String) entry.Metadata.MemberBytes = value.ValueBytes;
             _Core.Remove(from, source);
             store.CommitEntry(to, entry);

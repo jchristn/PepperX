@@ -172,6 +172,7 @@ namespace Test.Shared.Suites
                         await resp.SendPipelineAsync(pipeline);
                         for (int i = 0; i < 16; i++) await resp.ReadAsync();
                     }
+                    await RecordedAsync(server, 16, ct);
                     JsonElement page = await AnalyticsTestApi.ViewAsync(server, "slow-requests?range=hour&limit=100", ct);
                     List<double> totals = new List<double>();
                     foreach (JsonElement e in page.GetProperty("Entries").EnumerateArray())
@@ -200,6 +201,7 @@ namespace Test.Shared.Suites
                         await resp.CommandAsync("BLPOP", "empty-list", "1");
                         for (int i = 0; i < 20; i++) await resp.CommandAsync("PING");
                     }
+                    await RecordedAsync(server, 25, ct);
                     JsonElement kinds = await AnalyticsTestApi.ViewAsync(server, "breakdown?range=hour&protocol=resp&groupBy=errorKind", ct);
                     Check.Equal(2L, AnalyticsTestApi.RowCount(kinds, "WRONGTYPE"), "WRONGTYPE");
                     Check.Equal(1L, AnalyticsTestApi.RowCount(kinds, "ERR"), "ERR");
@@ -720,6 +722,23 @@ namespace Test.Shared.Suites
 
             if (target == TestTargetEnum.Durable) ApplySkips(cases, DurableSkips);
             return new TestSuiteDescriptor(SuiteId, "Analytics protocol instrumentation and gauges (T-ANL-51 to 72, 95 to 97, 99 to 102)", cases);
+        }
+
+        /// <summary>
+        /// Wait until analytics has recorded a number of RESP commands: a command is recorded just after its reply is
+        /// flushed, so the client can have every reply before the last record is made.
+        /// </summary>
+        private static async Task RecordedAsync(RestTestServer server, long commands, CancellationToken ct)
+        {
+            long seen = 0;
+            for (int i = 0; i < 100; i++)
+            {
+                seen = AnalyticsTestApi.TotalCount(await AnalyticsTestApi.ViewAsync(server, "series?range=hour&protocol=resp&metric=latency", ct));
+                if (seen >= commands) return;
+                await Task.Delay(50, ct);
+            }
+
+            throw new Exception("expected " + commands + " RESP commands recorded, got " + seen);
         }
 
         /// <summary>
