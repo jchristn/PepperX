@@ -11,7 +11,7 @@ namespace Test.Shared.Suites
     using Touchstone.Core;
 
     /// <summary>
-    /// T-SRL: shared read locks in Memory mode (WARDEN_PLAN.md PF5). A lock stripe is an async reader-writer lock:
+    /// T-SRL: shared read locks in Memory mode (archive/WARDEN_PLAN.md PF5). A lock stripe is an async reader-writer lock:
     /// readers of one key share it, writers wait for them, waiting writers hold new readers back, and a leaving
     /// writer lets the waiting readers in first. Read-only commands hold the stripe shared, except when the key needs
     /// lazy work (an expired key, a hash with field expiries, a set with member expiries), where they take it

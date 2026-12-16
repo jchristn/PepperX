@@ -24,7 +24,7 @@ namespace Test.Shared.Suites
     public static class ContainerCacheConcurrencySuite
     {
         // Parallelism is kept moderate on purpose: each cache-miss read/write touches the database (a read
-        // lease insert, an extent replace), so very high fan-out can saturate a CI runner's Postgres
+        // lease insert, an extent replace), so very high fan-out can saturate a small host's Postgres
         // connection budget and surface transient connection errors unrelated to what these tests verify.
         // The counts here still interleave operations enough to exercise the concurrency invariants.
         private const int _Parallelism = 12;
@@ -142,7 +142,7 @@ namespace Test.Shared.Suites
 
                         // Four readers with a brief pause between reads. Each cache-miss read inserts a
                         // read lease, so a tight unbounded loop of many readers can saturate the lease table
-                        // and Npgsql pool on a slow CI runner and surface transient connection errors that
+                        // and Npgsql pool on a slow machine and surface transient connection errors that
                         // have nothing to do with coherence. This still fully interleaves reads with the
                         // delete while keeping the database load sane.
                         List<Task> readers = new List<Task>();

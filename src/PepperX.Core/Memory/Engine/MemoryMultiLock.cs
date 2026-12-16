@@ -24,7 +24,7 @@ namespace PepperX.Core.Memory.Engine
         }
 
         /// <summary>
-        /// Whether the stripes are held shared (a read-only command, WARDEN_PLAN.md PF5): the holder must not change
+        /// Whether the stripes are held shared (a read-only command, archive/WARDEN_PLAN.md PF5): the holder must not change
         /// any of the keys; access data (LRU clock, LFU counter) is the one exception.
         /// </summary>
         internal bool Shared

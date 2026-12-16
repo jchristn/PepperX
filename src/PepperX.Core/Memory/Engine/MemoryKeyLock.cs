@@ -4,7 +4,7 @@ namespace PepperX.Core.Memory.Engine
 
     /// <summary>
     /// What a single-key command of the Memory engine holds: the container gate's read side and the key's stripe,
-    /// exclusively or (for a read-only command, WARDEN_PLAN.md PF5) shared. A struct so the hot path allocates
+    /// exclusively or (for a read-only command, archive/WARDEN_PLAN.md PF5) shared. A struct so the hot path allocates
     /// nothing; release it exactly once with <see cref="Dispose"/> (a <c>using</c> statement). Inside a transaction
     /// nothing is taken and nothing is released, because the transaction already holds every lock exclusively.
     /// </summary>

@@ -16,7 +16,7 @@ namespace Test.Shared.Suites
     using Touchstone.Core;
 
     /// <summary>
-    /// The shared RESP reply reader in PepperX.Core (WARDEN_PLAN.md P4): every RESP2 and RESP3 reply type, attributes,
+    /// The shared RESP reply reader in PepperX.Core (archive/WARDEN_PLAN.md P4): every RESP2 and RESP3 reply type, attributes,
     /// pipelined replies, partial input fed a byte at a time, malformed replies, a round trip through the reply
     /// writer, and pushes read from a live server. Also covers pipelined requests through the shared request parser.
     /// </summary>

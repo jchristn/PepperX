@@ -191,7 +191,9 @@ namespace PepperX.Core.Database.Postgresql
 
                 new SchemaMigration(8, "Object versioning", ObjectVersioning()),
 
-                new SchemaMigration(9, "Object attributes", ObjectAttributes())
+                new SchemaMigration(9, "Object attributes", ObjectAttributes()),
+
+                new SchemaMigration(10, "Container counter slots", ContainerCounterSlots())
             };
         }
 
@@ -795,6 +797,27 @@ namespace PepperX.Core.Database.Postgresql
                     complete boolean NOT NULL DEFAULT false,
                     PRIMARY KEY (tier, bucket_utc, node_id, container_id, object_key)
                 );"
+            };
+        }
+
+        // A container's counters in several rows, so that concurrent writes to one container do not queue for its row (see
+        // ContainerCounterQueries). What the columns of containers hold stays there and is added to the sum. Room is left in
+        // each page so that an update stays on it and needs no index entry.
+        private static List<string> ContainerCounterSlots()
+        {
+            return new List<string>
+            {
+                @"CREATE TABLE IF NOT EXISTS container_counters (
+                    container_id varchar(64) NOT NULL REFERENCES containers(id) ON DELETE CASCADE,
+                    slot smallint NOT NULL,
+                    object_count bigint NOT NULL DEFAULT 0,
+                    total_bytes bigint NOT NULL DEFAULT 0,
+                    noncurrent_version_count bigint NOT NULL DEFAULT 0,
+                    noncurrent_bytes bigint NOT NULL DEFAULT 0,
+                    delete_marker_count bigint NOT NULL DEFAULT 0,
+                    last_update_utc timestamptz NOT NULL DEFAULT now(),
+                    PRIMARY KEY (container_id, slot)
+                ) WITH (fillfactor = 50);"
             };
         }
 

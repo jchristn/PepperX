@@ -640,6 +640,7 @@ namespace Test.Shared.Suites
                         // Lose the noncurrent rows (and their counters), keep the current one.
                         await DurableTestHelper.ExecAsync(stack.Db, "DELETE FROM extents WHERE container_id = @p0 AND state = 'Noncurrent';", ct, row.Id);
                         await DurableTestHelper.ExecAsync(stack.Db, "UPDATE containers SET noncurrent_version_count = 0, noncurrent_bytes = 0 WHERE id = @p0;", ct, row.Id);
+                        await DurableTestHelper.ExecAsync(stack.Db, "UPDATE container_counters SET noncurrent_version_count = 0, noncurrent_bytes = 0 WHERE container_id = @p0;", ct, row.Id);
                         RehydrationReport report = await stack.Rehydration.RehydrateAsync(RehydrationModeEnum.Repair, ct);
                         Check.True(report.Success, "rehydration succeeded");
                         Check.Equal("three", await ReadCurrentAsync(stack, container, "k", ct), "current kept");
@@ -657,6 +658,7 @@ namespace Test.Shared.Suites
                         // Lose every row of the key: the newest file becomes current again.
                         await DurableTestHelper.ExecAsync(stack.Db, "DELETE FROM extents WHERE container_id = @p0;", ct, row.Id);
                         await DurableTestHelper.ExecAsync(stack.Db, "UPDATE containers SET noncurrent_version_count = 0, noncurrent_bytes = 0 WHERE id = @p0;", ct, row.Id);
+                        await DurableTestHelper.ExecAsync(stack.Db, "UPDATE container_counters SET noncurrent_version_count = 0, noncurrent_bytes = 0 WHERE container_id = @p0;", ct, row.Id);
                         await stack.Rehydration.RehydrateAsync(RehydrationModeEnum.Repair, ct);
                         Check.Equal("three", await ReadCurrentAsync(stack, container, "k", ct), "newest file is current");
                         Check.Equal("one", await ReadVersionAsync(stack, container, "k", v1.VersionId, ct), "v1 rebuilt again");

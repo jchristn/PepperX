@@ -1,12 +1,15 @@
 namespace PepperX.Core.Storage.Disk
 {
     using System;
+    using System.Buffers;
+    using System.Collections.Concurrent;
     using System.Collections.Generic;
     using System.Diagnostics;
     using System.IO;
     using System.Runtime.CompilerServices;
     using System.Threading;
     using System.Threading.Tasks;
+    using Microsoft.Win32.SafeHandles;
     using PepperX.Core.Enums;
     using PepperX.Core.Helpers;
     using PepperX.Core.Serialization;
@@ -15,8 +18,10 @@ namespace PepperX.Core.Storage.Disk
     using PepperX.Core.Telemetry;
 
     /// <summary>
-    /// Local filesystem extent storage driver. Writes are made durable via a temp-file-then-atomic-move
-    /// sequence so a partially written extent is never visible. Extents are laid out under
+    /// Local filesystem extent storage driver. Writes go to a temp file that is moved into place, so a partially
+    /// written extent is never visible to a reader. A write is durable when the call returns (or, for a deferred flush,
+    /// when <see cref="FlushAsync"/> returns): the file, the directory entry that names it, and any directory created for
+    /// it are all flushed to disk. Extents are laid out under
     /// <c>{root}/{containerId}/{fanout}/{extentId}.pxe</c>, where the fanout keeps directories small. For
     /// multi-node deployments the root must be a filesystem shared by every node.
     /// This type is thread-safe: reads use independent shared handles, and writes use per-extent temp files.
@@ -49,12 +54,19 @@ namespace PepperX.Core.Storage.Disk
         private const string _MultipartDirName = ".multipart";
         private const string _BackupDirName = ".backups";
         private const int _CopyBufferBytes = 81920;
+
+        // Payloads up to this size are read whole, hashed, and written with one file create and one write. Larger ones
+        // are streamed through a payload temp file, because the extent header carries the digests of what follows it.
+        private const int _SmallPayloadBytes = 65536;
         private const int _DeleteRetryCount = 20;
         private const int _DeleteRetryDelayMs = 25;
 
         private readonly string _Root;
         private readonly string _TempDir;
         private readonly string _MultipartDir;
+
+        // Directories whose own entry this process has flushed, so each costs one parent flush and not one per write.
+        private readonly ConcurrentDictionary<string, byte> _DurableDirectories = new ConcurrentDictionary<string, byte>(StringComparer.Ordinal);
 
         #endregion
 
@@ -143,7 +155,7 @@ namespace PepperX.Core.Storage.Disk
 
                 string location = BuildLocation(header.ContainerId, header.ExtentId);
                 string finalPath = Resolve(location);
-                Directory.CreateDirectory(Path.GetDirectoryName(finalPath)!);
+                EnsureDirectory(Path.GetDirectoryName(finalPath)!);
                 Directory.CreateDirectory(_TempDir);
 
                 // Each write gets its own temp names, and both files are opened shared rather than exclusive: on Unix
@@ -157,24 +169,42 @@ namespace PepperX.Core.Storage.Disk
                 try
                 {
                     HashResult hash;
-                    using (FileStream payloadOut = new FileStream(payloadTemp, FileMode.Create, FileAccess.Write, FileShare.Read, _CopyBufferBytes, FileOptions.Asynchronous))
+                    byte[] head = ArrayPool<byte>.Shared.Rent(_SmallPayloadBytes + 1);
+                    try
                     {
-                        hash = await HashHelper.CopyAndHashAsync(payload, payloadOut, token).ConfigureAwait(false);
+                        int filled = await FillAsync(payload, head, _SmallPayloadBytes + 1, token).ConfigureAwait(false);
+                        if (filled <= _SmallPayloadBytes)
+                        {
+                            hash = HashHelper.Hash(head.AsSpan(0, filled));
+                            Describe(header, hash);
+                            await WriteSmallAsync(extentTemp, header, head, filled, token).ConfigureAwait(false);
+                        }
+                        else
+                        {
+                            using (FileStream payloadOut = new FileStream(payloadTemp, FileMode.Create, FileAccess.Write, FileShare.Read, _CopyBufferBytes, FileOptions.Asynchronous))
+                            using (PrefixedReadStream whole = new PrefixedReadStream(head, filled, payload))
+                            {
+                                hash = await HashHelper.CopyAndHashAsync(whole, payloadOut, token).ConfigureAwait(false);
+                            }
+                            Describe(header, hash);
+
+                            using (FileStream payloadIn = new FileStream(payloadTemp, FileMode.Open, FileAccess.Read, FileShare.Read, _CopyBufferBytes, FileOptions.Asynchronous))
+                            using (FileStream extentOut = new FileStream(extentTemp, FileMode.Create, FileAccess.Write, FileShare.Read, _CopyBufferBytes, FileOptions.Asynchronous))
+                            {
+                                await ExtentFormatWriter.WriteAsync(extentOut, header, payloadIn, token).ConfigureAwait(false);
+                                await extentOut.FlushAsync(token).ConfigureAwait(false);
+                            }
+                        }
+                    }
+                    finally
+                    {
+                        ArrayPool<byte>.Shared.Return(head);
                     }
 
-                    header.SizeBytes = hash.SizeBytes;
-                    header.Sha256 = hash.Sha256;
-                    header.Md5 = hash.Md5;
-
-                    using (FileStream payloadIn = new FileStream(payloadTemp, FileMode.Open, FileAccess.Read, FileShare.Read, _CopyBufferBytes, FileOptions.Asynchronous))
-                    using (FileStream extentOut = new FileStream(extentTemp, FileMode.Create, FileAccess.Write, FileShare.Read, _CopyBufferBytes, FileOptions.Asynchronous))
-                    {
-                        await ExtentFormatWriter.WriteAsync(extentOut, header, payloadIn, token).ConfigureAwait(false);
-                        await extentOut.FlushAsync(token).ConfigureAwait(false);
-                        if (!deferFlush) extentOut.Flush(true);
-                    }
-
+                    // Moved, then flushed: the extent's name is new and nothing refers to it until the caller commits, and
+                    // on a journaling file system the flush of the file then carries its directory entry too.
                     File.Move(extentTemp, finalPath, true);
+                    if (!deferFlush) await FlushNamedAsync(finalPath).ConfigureAwait(false);
                     PepperXTelemetry.AddStorageBytesWritten(hash.SizeBytes);
                     return new ExtentWriteResult(hash.SizeBytes, hash.Sha256, hash.Md5, location);
                 }
@@ -208,15 +238,21 @@ namespace PepperX.Core.Storage.Disk
             if (locations == null || locations.Count == 0) return;
             if (locations.Count == 1)
             {
-                FlushFile(Resolve(locations[0]));
+                await FlushNamedAsync(Resolve(locations[0])).ConfigureAwait(false);
                 return;
             }
 
             ParallelOptions options = new ParallelOptions { MaxDegreeOfParallelism = _FlushParallelism, CancellationToken = token };
-            await Parallel.ForEachAsync(locations, options, (location, ct) =>
+            ConcurrentDictionary<string, byte> directories = new ConcurrentDictionary<string, byte>(StringComparer.Ordinal);
+            await Parallel.ForEachAsync(locations, options, async (location, ct) =>
             {
-                FlushFile(Resolve(location));
-                return ValueTask.CompletedTask;
+                string path = Resolve(location);
+                directories.TryAdd(Path.GetDirectoryName(path)!, 0);
+                await FlushThreads.RunAsync(() => FlushFile(path)).ConfigureAwait(false);
+            }).ConfigureAwait(false);
+            await Parallel.ForEachAsync(directories.Keys, options, async (directory, ct) =>
+            {
+                await FlushThreads.RunAsync(() => DirectorySync.Flush(directory)).ConfigureAwait(false);
             }).ConfigureAwait(false);
         }
 
@@ -376,8 +412,7 @@ namespace PepperX.Core.Storage.Disk
                 Directory.CreateDirectory(_TempDir);
                 string temp = Path.Combine(_TempDir, Path.GetFileName(finalPath) + "." + Guid.NewGuid().ToString("N") + ".tmp");
                 string json = _Serializer.SerializeJson(record, false) ?? "{}";
-                await File.WriteAllTextAsync(temp, json, token).ConfigureAwait(false);
-                File.Move(temp, finalPath, true);
+                await WriteTextDurablyAsync(temp, finalPath, json, token).ConfigureAwait(false);
             }
             catch (Exception __ex)
             {
@@ -443,7 +478,7 @@ namespace PepperX.Core.Storage.Disk
 
             string location = BackupExportLocation(backupId);
             string finalPath = Resolve(location);
-            Directory.CreateDirectory(Path.GetDirectoryName(finalPath)!);
+            EnsureDirectory(Path.GetDirectoryName(finalPath)!);
             Directory.CreateDirectory(_TempDir);
             string temp = Path.Combine(_TempDir, backupId + "." + Guid.NewGuid().ToString("N") + ".export.tmp");
             try
@@ -455,6 +490,7 @@ namespace PepperX.Core.Storage.Disk
                     output.Flush(true);
                 }
                 File.Move(temp, finalPath, true);
+                DirectorySync.Flush(Path.GetDirectoryName(finalPath)!);
                 return location;
             }
             finally
@@ -606,15 +642,14 @@ namespace PepperX.Core.Storage.Disk
             if (manifest == null) throw new ArgumentNullException(nameof(manifest));
 
             string dir = Path.Combine(_Root, manifest.Id);
-            Directory.CreateDirectory(dir);
+            EnsureDirectory(dir);
             Directory.CreateDirectory(_TempDir);
 
             string finalPath = Path.Combine(dir, _ManifestFile);
-            string temp = Path.Combine(_TempDir, manifest.Id + ".manifest.tmp");
+            string temp = Path.Combine(_TempDir, manifest.Id + "." + Guid.NewGuid().ToString("N") + ".manifest.tmp");
             string json = _Serializer.SerializeJson(manifest, true) ?? "{}";
 
-            await File.WriteAllTextAsync(temp, json, token).ConfigureAwait(false);
-            File.Move(temp, finalPath, true);
+            await WriteTextDurablyAsync(temp, finalPath, json, token).ConfigureAwait(false);
         }
 
         /// <summary>
@@ -768,7 +803,7 @@ namespace PepperX.Core.Storage.Disk
 
                 string location = BuildPartLocation(uploadId, partNumber);
                 string finalPath = Resolve(location);
-                Directory.CreateDirectory(Path.GetDirectoryName(finalPath)!);
+                EnsureDirectory(Path.GetDirectoryName(finalPath)!);
                 Directory.CreateDirectory(_TempDir);
 
                 // A unique temp name per attempt so concurrent re-uploads of the same part number do not
@@ -801,6 +836,7 @@ namespace PepperX.Core.Storage.Disk
                         }
                     }
 
+                    DirectorySync.Flush(Path.GetDirectoryName(finalPath)!);
                     PepperXTelemetry.AddStorageBytesWritten(hash.SizeBytes);
                     return new MultipartStageResult(hash.SizeBytes, hash.Md5, hash.Sha256, location);
                 }
@@ -986,6 +1022,98 @@ namespace PepperX.Core.Storage.Disk
         {
             string directory = Path.GetDirectoryName(extentPath) ?? String.Empty;
             return Path.Combine(directory, Path.GetFileNameWithoutExtension(extentPath) + _ExpiryExtension);
+        }
+
+        /// <summary>
+        /// Flush a file and the directory entry that names it.
+        /// </summary>
+        private static Task FlushNamedAsync(string path)
+        {
+            return FlushThreads.RunAsync(() =>
+            {
+                FlushFile(path);
+                DirectorySync.Flush(Path.GetDirectoryName(path)!);
+            });
+        }
+
+        /// <summary>
+        /// Create a directory under the root, if needed, so that it survives a power loss: the parent of each level is
+        /// flushed the first time this process uses that level.
+        /// </summary>
+        private void EnsureDirectory(string path)
+        {
+            if (_DurableDirectories.ContainsKey(path) && Directory.Exists(path)) return;
+            string? parent = Path.GetDirectoryName(path);
+            if (!String.Equals(path, _Root, StringComparison.Ordinal) && !String.IsNullOrEmpty(parent)) EnsureDirectory(parent);
+            Directory.CreateDirectory(path);
+            if (!String.IsNullOrEmpty(parent) && Directory.Exists(parent)) FlushParent(path, parent);
+            _DurableDirectories[path] = 0;
+        }
+
+        private void FlushParent(string path, string parent)
+        {
+            try
+            {
+                DirectorySync.Flush(parent);
+            }
+            catch (IOException) when (String.Equals(path, _Root, StringComparison.Ordinal))
+            {
+                // The root's own parent belongs to the operator and may not be readable by this process; the root exists.
+            }
+        }
+
+        /// <summary>
+        /// Replace a small text file so that after a crash it holds either the old or the new content, never neither:
+        /// the content is flushed before the rename that publishes it, and the rename is flushed after.
+        /// </summary>
+        private static async Task WriteTextDurablyAsync(string temp, string finalPath, string text, CancellationToken token)
+        {
+            try
+            {
+                await File.WriteAllTextAsync(temp, text, token).ConfigureAwait(false);
+                FlushFile(temp);
+                File.Move(temp, finalPath, true);
+            }
+            finally
+            {
+                TryDelete(temp);
+            }
+            DirectorySync.Flush(Path.GetDirectoryName(finalPath)!);
+        }
+
+        private static void Describe(ExtentHeader header, HashResult hash)
+        {
+            header.SizeBytes = hash.SizeBytes;
+            header.Sha256 = hash.Sha256;
+            header.Md5 = hash.Md5;
+        }
+
+        private static async Task<int> FillAsync(Stream source, byte[] buffer, int count, CancellationToken token)
+        {
+            // Reads to the end of a small payload: a verifying stream checks its digest on the read that reports the end.
+            int filled = 0;
+            while (filled < count)
+            {
+                int read = await source.ReadAsync(buffer.AsMemory(filled, count - filled), token).ConfigureAwait(false);
+                if (read == 0) break;
+                filled += read;
+            }
+            return filled;
+        }
+
+        private static async Task WriteSmallAsync(string path, ExtentHeader header, byte[] payload, int count, CancellationToken token)
+        {
+            using (MemoryStream image = new MemoryStream(count + 2048))
+            {
+                using (MemoryStream source = new MemoryStream(payload, 0, count, false))
+                {
+                    await ExtentFormatWriter.WriteAsync(image, header, source, token).ConfigureAwait(false);
+                }
+                using (SafeFileHandle file = File.OpenHandle(path, FileMode.Create, FileAccess.Write, FileShare.Read))
+                {
+                    RandomAccess.Write(file, image.GetBuffer().AsSpan(0, (int)image.Length), 0);
+                }
+            }
         }
 
         private static void FlushFile(string path)

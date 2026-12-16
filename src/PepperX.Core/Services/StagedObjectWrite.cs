@@ -1,6 +1,8 @@
 namespace PepperX.Core.Services
 {
     using System;
+    using System.Threading;
+    using System.Threading.Tasks;
     using PepperX.Core.Models;
 
     /// <summary>
@@ -54,6 +56,16 @@ namespace PepperX.Core.Services
         /// Reason on the <c>Written</c> event (for example <c>overwritten</c> for <c>RESTORE</c>), or null for none.
         /// </summary>
         public string? Reason { get; set; } = null;
+
+        #endregion
+
+        #region Internal-Members
+
+        /// <summary>
+        /// Writes the extent file, when the write was staged without it; null once the file is written. The caller runs it,
+        /// and flushes the file, before the row commits, or never when the value was replaced before then.
+        /// </summary>
+        internal Func<CancellationToken, Task>? WriteFile { get; set; } = null;
 
         #endregion
 

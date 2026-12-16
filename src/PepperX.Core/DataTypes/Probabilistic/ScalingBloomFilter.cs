@@ -216,6 +216,26 @@ namespace PepperX.Core.DataTypes.Probabilistic
             return false;
         }
 
+        /// <summary>
+        /// The image pages needed to check or add items, or null when adding them could append a link, whose place in the
+        /// image is not known yet.
+        /// </summary>
+        /// <param name="items">Items.</param>
+        /// <param name="adding">Whether the items may be added.</param>
+        /// <returns>Page numbers, or null when the whole filter is needed.</returns>
+        internal HashSet<long>? PagesFor(IReadOnlyList<byte[]> items, bool adding)
+        {
+            BloomFilter last = _Links[_Links.Count - 1];
+            if (adding && (last.Size >= last.Entries || (ulong)items.Count > last.Entries - last.Size)) return null;
+            HashSet<long> pages = new HashSet<long>();
+            foreach (byte[] item in items)
+            {
+                BloomFilter.Hash(item, (Options & BloomOptionsEnum.Force64) != 0, out ulong a, out ulong b);
+                foreach (BloomFilter link in _Links) link.AddPages(a, b, Pages.PageSizeBytes, pages);
+            }
+            return pages;
+        }
+
         /// <inheritdoc/>
         public override void WriteParameters(Utf8JsonWriter writer)
         {

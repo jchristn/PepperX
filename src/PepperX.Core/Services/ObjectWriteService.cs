@@ -736,6 +736,41 @@ namespace PepperX.Core.Services
         /// <exception cref="ArgumentException">The attributes are malformed.</exception>
         public async Task<StagedObjectWrite> StageAsync(Container container, string key, byte[] payload, string? contentType, List<string>? labels, Dictionary<string, string>? tags, object? metadataObject, DateTime? expiresUtc, bool deferFlush, ObjectAttributes? attributes, string? etag, CancellationToken token = default)
         {
+            StagedObjectWrite staged = await StageWithoutFileAsync(container, key, payload, contentType, labels, tags, metadataObject, expiresUtc, attributes, etag, token).ConfigureAwait(false);
+            try
+            {
+                if (staged.WriteFile != null) await staged.WriteFile(token).ConfigureAwait(false);
+                if (!deferFlush && !String.IsNullOrEmpty(staged.Extent.StorageLocation))
+                    await _Storage.FlushAsync(new[] { staged.Extent.StorageLocation }, token).ConfigureAwait(false);
+            }
+            catch (Exception)
+            {
+                await AbandonStagedAsync(staged).ConfigureAwait(false);
+                throw;
+            }
+            return staged;
+        }
+
+        /// <summary>
+        /// Stage a write as <see cref="StageAsync(Container, string, byte[], string?, List{string}?, Dictionary{string, string}?, object?, DateTime?, bool, ObjectAttributes?, string?, CancellationToken)"/>
+        /// up to its file: the intent row is recorded and the row is complete, and <see cref="StagedObjectWrite.WriteFile"/>
+        /// writes the file. The data-type engine writes it alongside its statements, or at the end of a transaction
+        /// that may replace the value again first.
+        /// </summary>
+        /// <param name="container">Container.</param>
+        /// <param name="key">Key.</param>
+        /// <param name="payload">Payload.</param>
+        /// <param name="contentType">Content type, or null.</param>
+        /// <param name="labels">Labels, or null.</param>
+        /// <param name="tags">Tags, or null.</param>
+        /// <param name="metadataObject">Metadata object, or null.</param>
+        /// <param name="expiresUtc">Expiry, or null.</param>
+        /// <param name="attributes">Attributes, or null.</param>
+        /// <param name="etag">Multipart ETag to keep, or null.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>The staged write.</returns>
+        internal async Task<StagedObjectWrite> StageWithoutFileAsync(Container container, string key, byte[] payload, string? contentType, List<string>? labels, Dictionary<string, string>? tags, object? metadataObject, DateTime? expiresUtc, ObjectAttributes? attributes, string? etag, CancellationToken token)
+        {
             if (container == null) throw new ArgumentNullException(nameof(container));
             if (payload == null) throw new ArgumentNullException(nameof(payload));
             ValidateKey(key, true);
@@ -751,17 +786,26 @@ namespace PepperX.Core.Services
             ExtentHeader header = BuildHeader(container, key, contentType, normalizedLabels, normalizedTags, metadataObject, etag, expiresUtc, normalizedAttributes);
             string? intentLocation = await RecordIntentAsync(container.Id, key, header.ExtentId, token).ConfigureAwait(false);
             ExtentWriteResult result;
-            try
+            Func<CancellationToken, Task>? writeFile = null;
+            if (intentLocation != null)
             {
+                HashResult hash = HashHelper.Hash(payload);
+                result = new ExtentWriteResult(hash.SizeBytes, hash.Sha256, hash.Md5, intentLocation);
+                writeFile = async ct =>
+                {
+                    using (MemoryStream ms = new MemoryStream(payload, false))
+                    {
+                        await _Storage.WriteAsync(header, ms, true, ct).ConfigureAwait(false);
+                    }
+                };
+            }
+            else
+            {
+                // A driver that cannot name the location in advance writes now.
                 using (MemoryStream ms = new MemoryStream(payload, false))
                 {
-                    result = await _Storage.WriteAsync(header, ms, deferFlush, token).ConfigureAwait(false);
+                    result = await _Storage.WriteAsync(header, ms, true, token).ConfigureAwait(false);
                 }
-            }
-            catch (Exception)
-            {
-                await AbandonWriteAsync(intentLocation != null, header.ExtentId, intentLocation).ConfigureAwait(false);
-                throw;
             }
 
             Extent extent = BuildExtent(container, key, contentType, result, metadataObject != null, normalizedLabels, normalizedTags, header);
@@ -771,7 +815,7 @@ namespace PepperX.Core.Services
             // The caller's transaction consumes the intent row as it inserts the extent (D37).
             if (intentLocation != null) extent.State = ExtentStateEnum.Pending;
             PepperXTelemetry.AddObjectBytesWritten(extent.SizeBytes);
-            return new StagedObjectWrite(container, extent, payload, metadataObject);
+            return new StagedObjectWrite(container, extent, payload, metadataObject) { WriteFile = writeFile };
         }
 
         /// <summary>
@@ -1047,17 +1091,26 @@ namespace PepperX.Core.Services
 
         private async Task AbandonWriteAsync(bool intent, string extentId, string? location)
         {
-            // File first, then the intent: a file never outlives the row naming it. If either step fails the
-            // intent stays and the janitor reclaims both after the pending timeout.
-            if (!String.IsNullOrEmpty(location)) await SafeDeleteAsync(location).ConfigureAwait(false);
-            if (!intent) return;
+            if (!intent)
+            {
+                if (!String.IsNullOrEmpty(location)) await SafeDeleteAsync(location).ConfigureAwait(false);
+                return;
+            }
+
+            // A write that failed while committing may have committed: the connection can drop after PostgreSQL made the
+            // row live and before it said so. Only the intent row tells, so the file is removed under its lock, and never
+            // when the row is gone. If the database cannot be asked, file and intent stay for the janitor.
             try
             {
-                await _Db.Extents.DiscardPendingAsync(extentId, CancellationToken.None).ConfigureAwait(false);
+                bool abandoned = await _Db.Extents.AbandonPendingAsync(extentId, async ct =>
+                {
+                    if (!String.IsNullOrEmpty(location)) await _Storage.DeleteAsync(location, ct).ConfigureAwait(false);
+                }, CancellationToken.None).ConfigureAwait(false);
+                if (!abandoned) _Logging?.Warn(_Header + "write of extent " + extentId + " reported a failure but had committed; its file is kept");
             }
             catch (Exception ex)
             {
-                _Logging?.Debug(_Header + "could not discard intent " + extentId + ", the janitor will: " + ex.Message);
+                _Logging?.Debug(_Header + "could not abandon extent " + extentId + ", the janitor will: " + ex.Message);
             }
         }
 

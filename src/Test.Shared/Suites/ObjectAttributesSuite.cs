@@ -571,7 +571,7 @@ namespace Test.Shared.Suites
                 await WriteAsync(stack, container, "s", "single", Meta("one", "1"), ct);
                 Container row = await RowAsync(stack, container, ct);
                 await DurableTestHelper.ExecAsync(stack.Db, "DELETE FROM extents WHERE container_id = @p0;", ct, row.Id);
-                await DurableTestHelper.ExecAsync(stack.Db, "UPDATE containers SET object_count = 0, total_bytes = 0 WHERE id = @p0;", ct, row.Id);
+                await DurableTestHelper.ExecAsync(stack.Db, "DELETE FROM container_counters WHERE container_id = @p0;", ct, row.Id);
                 Check.Equal(0L, Convert.ToInt64(await DurableTestHelper.ScalarAsync(stack.Db, "SELECT count(*) FROM extent_parts p JOIN extents e ON e.id = p.extent_id WHERE e.container_id = @p0;", ct, row.Id)), "child rows cascade with the extent");
 
                 RehydrationReport report = await stack.Rehydration.RehydrateAsync(RehydrationModeEnum.Repair, ct);

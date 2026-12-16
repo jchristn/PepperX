@@ -135,7 +135,9 @@ namespace PepperX.Core.Settings
         #region Public-Methods
 
         /// <summary>
-        /// Build a PostgreSQL connection string from these settings.
+        /// Build a PostgreSQL connection string from these settings. GSS (Kerberos) encryption is off: the driver would
+        /// otherwise try it on every new connection, and on Alpine the Kerberos library crashes the process when several
+        /// connections open at once. Password authentication and TLS are unaffected.
         /// </summary>
         /// <returns>Connection string.</returns>
         public string BuildConnectionString()
@@ -146,7 +148,8 @@ namespace PepperX.Core.Settings
                 "Database=" + _DatabaseName + ";" +
                 "Username=" + _Username + ";" +
                 "Password=" + _Password + ";" +
-                "Maximum Pool Size=" + _MaxPoolSize + ";";
+                "Maximum Pool Size=" + _MaxPoolSize + ";" +
+                "GSS Encryption Mode=Disable;";
         }
 
         #endregion

@@ -521,8 +521,7 @@ namespace PepperX.Core.Services
             {
                 try
                 {
-                    await _Storage.DeleteAsync(location, CancellationToken.None).ConfigureAwait(false);
-                    await _Db.Extents.DiscardPendingAsync(snapshotId, CancellationToken.None).ConfigureAwait(false);
+                    await _Db.Extents.AbandonPendingAsync(snapshotId, ct => _Storage.DeleteAsync(location, ct), CancellationToken.None).ConfigureAwait(false);
                 }
                 catch (Exception ex)
                 {

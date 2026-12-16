@@ -35,16 +35,31 @@ namespace PepperX.Core.Database.Postgresql.Queries
             "WHERE @state::text <> 'Active' OR EXISTS (SELECT 1 FROM containers WHERE id = @cid FOR KEY SHARE) RETURNING version_seq;";
 
         /// <summary>
-        /// Write an intent row before an extent file is written. Parameters <c>@id</c>, <c>@cid</c>, <c>@key</c>,
+        /// Write an intent row before an extent file is written. Its commit does not wait for the WAL flush: the commit of
+        /// the write it belongs to flushes the log past it, so an acknowledged write never depends on a lost intent, and a
+        /// write whose intent a database crash lost fails when it tries to consume it. Parameters <c>@id</c>, <c>@cid</c>, <c>@key</c>,
         /// <c>@driver</c>, <c>@loc</c>, <c>@vt</c> smallint, <c>@ver</c> bigint, <c>@src</c> (nullable).
         /// </summary>
         internal const string InsertPending =
             "INSERT INTO extents (id, container_id, object_key, state, size_bytes, sha256, storage_driver, storage_location, value_type, version, source_extent_id) " +
-            "VALUES (@id, @cid, @key, 'Pending', 0, '', @driver, @loc, @vt, @ver, @src);";
+            "VALUES (@id, @cid, @key, 'Pending', 0, '', @driver, @loc, @vt, @ver, @src) RETURNING set_config('synchronous_commit', 'off', true);";
 
         /// <summary>
-        /// Consume an intent row as its write commits (the committing transaction inserts the live row next).
-        /// Affects 0 rows when the janitor already reclaimed it.
+        /// Turn a string's intent row into its live row as the write commits. Deleting the intent and inserting a new row
+        /// did the same, but a delete checks every table that references extents (more than 25), and the table locks that
+        /// takes became what concurrent writers waited for. Parameters as in <see cref="InsertExtent"/>. Returns the new
+        /// <c>version_seq</c>, or no row when the janitor already reclaimed the intent or the container is missing.
+        /// </summary>
+        internal const string PromotePending =
+            "UPDATE extents SET container_id = @cid, object_key = @key, state = @state, size_bytes = @size, sha256 = @sha, md5 = @md5, etag = @etag, content_type = @ct, storage_driver = @driver, " +
+            "storage_location = @loc, has_metadata_object = @hasobj, created_utc = @cu, last_update_utc = @lu, expires_utc = @exp, value_type = @vt, version = @ver, member_count = @mc, " +
+            "member_bytes = @mb, snapshot_utc = @snap, encoding_hint = @hint, source_extent_id = @src, file_extent_id = @file, version_id = @vid, is_delete_marker = @dm, " +
+            "noncurrent_since_utc = @ncs, version_seq = nextval('extents_version_seq'), (" + PostgresqlObjectAttributes.Columns + ") = (" + PostgresqlObjectAttributes.Parameters + ") " +
+            "WHERE id = @id AND state = 'Pending' AND (@state::text <> 'Active' OR EXISTS (SELECT 1 FROM containers WHERE id = @cid FOR KEY SHARE)) RETURNING version_seq;";
+
+        /// <summary>
+        /// Consume a structured value's intent row as its write commits (the committing transaction inserts the live row
+        /// next). Affects 0 rows when the janitor already reclaimed it.
         /// </summary>
         internal const string ConsumePending = "DELETE FROM extents WHERE id = @id AND state = 'Pending';";
 
@@ -52,6 +67,22 @@ namespace PepperX.Core.Database.Postgresql.Queries
         /// Drop the intent row of a write whose file was already removed.
         /// </summary>
         internal const string DiscardPending = "DELETE FROM extents WHERE id = @id AND state = 'Pending';";
+
+        /// <summary>
+        /// Remove rows the same transaction created and tombstoned. Parameter <c>@ids</c>.
+        /// </summary>
+        internal const string PurgeSuperseded = "DELETE FROM extents WHERE id = ANY(@ids) AND state = 'Deleting';";
+
+        /// <summary>
+        /// Whether an extent id has a row in any state. Parameter <c>@id</c>.
+        /// </summary>
+        internal const string AnyRow = "SELECT 1 FROM extents WHERE id = @id;";
+
+        /// <summary>
+        /// Lock an intent row, waiting for a transaction that is consuming it. Returns no row when the write committed.
+        /// Parameter <c>@id</c>.
+        /// </summary>
+        internal const string LockPending = "SELECT id FROM extents WHERE id = @id AND state = 'Pending' FOR UPDATE;";
 
         /// <summary>
         /// Intent rows older than <c>@age</c> (interval), oldest first, up to <c>@limit</c>.
@@ -65,6 +96,25 @@ namespace PepperX.Core.Database.Postgresql.Queries
         /// row is held.
         /// </summary>
         internal const string LockForReclaimWhere = " FROM extents WHERE id = @id FOR UPDATE;";
+
+        /// <summary>
+        /// Lock several dead string rows for reclaiming together, leaving out those another session holds, those a backup or
+        /// a restored row references, and those that share another extent's file: each of these is reclaimed on its own. The
+        /// column list is prepended by the caller. Parameter <c>@ids</c>.
+        /// </summary>
+        internal static readonly string LockManyForReclaimWhere =
+            " FROM extents WHERE id = ANY(@ids) AND state IN ('Deleting', 'Pending') AND value_type = 0 AND file_extent_id IS NULL ORDER BY id FOR UPDATE SKIP LOCKED;";
+
+        /// <summary>
+        /// The referenced ones among locked rows. Parameter <c>@ids</c>.
+        /// </summary>
+        internal static readonly string ReferencedAmong = "SELECT u.id FROM unnest(@ids) AS u(id) WHERE " + Referenced("u.id") + ";";
+
+        /// <summary>
+        /// Drop the read leases of several rows, then the rows (see <see cref="DeleteRow"/>). Parameter <c>@ids</c>.
+        /// </summary>
+        internal const string DeleteRows =
+            "DELETE FROM extent_read_leases WHERE extent_id = ANY(@ids); SELECT set_config('synchronous_commit', 'off', true); DELETE FROM extents WHERE id = ANY(@ids);";
 
         /// <summary>
         /// Whether a backup or a restored row references the extent.
@@ -82,9 +132,10 @@ namespace PepperX.Core.Database.Postgresql.Queries
         internal const string DeleteLeases = "DELETE FROM extent_read_leases WHERE extent_id = @id;";
 
         /// <summary>
-        /// Drop a row (member rows cascade).
+        /// Drop a reclaimed row (member rows cascade). The commit does not wait for the WAL flush: if a database crash
+        /// brings the row back it is still not live, and the janitor reclaims it again.
         /// </summary>
-        internal const string DeleteRow = "DELETE FROM extents WHERE id = @id;";
+        internal const string DeleteRow = "DELETE FROM extents WHERE id = @id RETURNING set_config('synchronous_commit', 'off', true);";
 
         /// <summary>
         /// Release the current snapshot of a structured value that is going away; the column list is appended by
@@ -152,12 +203,6 @@ namespace PepperX.Core.Database.Postgresql.Queries
         /// </summary>
         internal const string SettleSnapshotReturning =
             "UPDATE extents SET state = @state, size_bytes = @size, sha256 = @sha, md5 = @md5, last_update_utc = now() WHERE id = @sid AND state = 'Pending' RETURNING ";
-
-        /// <summary>
-        /// Serialize writers of one key for the rest of the transaction (the same lock a replace takes).
-        /// Parameters <c>@cid</c>, <c>@key</c>.
-        /// </summary>
-        internal const string LockKey = "SELECT pg_advisory_xact_lock(hashtext(@cid || E'\\n' || encode(@key, 'escape')));";
 
         /// <summary>
         /// Tombstone the live value at a key (a restore replacing it); the column list is appended by the caller.

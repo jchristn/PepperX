@@ -13,7 +13,7 @@ namespace Test.Shared.Suites
     using Touchstone.Core;
 
     /// <summary>
-    /// The public command catalog in PepperX.Core (WARDEN_PLAN.md P3): it lists exactly the commands a node's RESP
+    /// The public command catalog in PepperX.Core (archive/WARDEN_PLAN.md P3): it lists exactly the commands a node's RESP
     /// command table serves, classifies every one of them, finds key positions, and looks names up without
     /// allocating.
     /// </summary>

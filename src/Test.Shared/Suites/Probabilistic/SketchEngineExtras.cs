@@ -131,6 +131,60 @@ namespace Test.Shared.Suites.Probabilistic
         }
 
         /// <summary>
+        /// Durable: a Bloom command reads only the pages it needs. The same commands on the Memory engine, which holds whole
+        /// filters, give the same replies and the same final image, through link growth, for 4 KiB and 1 MiB pages.
+        /// </summary>
+        internal static async Task BloomPartialPagesAsync(SketchEngineScope s, CancellationToken token)
+        {
+            int saved = SketchPageTracker.DefaultPageSizeBytes;
+            try
+            {
+                foreach (int pageSize in new int[] { 4096, 1024 * 1024 })
+                {
+                    SketchPageTracker.DefaultPageSizeBytes = pageSize;
+                    string key = "bloom" + pageSize.ToString(CultureInfo.InvariantCulture);
+                    Random random = new Random(pageSize);
+                    using (SketchEngineScope memory = SketchEngineScope.Memory())
+                    {
+                        await SameAsync(s, memory, "BF.RESERVE", key, "0.0001", "3000").ConfigureAwait(false);
+                        for (int i = 0; i < 120; i++)
+                        {
+                            List<string> add = new List<string> { "BF.MADD", key };
+                            int n = i % 4 == 0 ? 1 : 150;
+                            for (int j = 0; j < n; j++) add.Add("i" + random.Next(20000).ToString(CultureInfo.InvariantCulture));
+                            await SameAsync(s, memory, add.ToArray()).ConfigureAwait(false);
+                            await SameAsync(s, memory, "BF.MEXISTS", key, "i" + random.Next(20000), "i" + random.Next(20000), "other" + i).ConfigureAwait(false);
+                            await SameAsync(s, memory, "BF.CARD", key).ConfigureAwait(false);
+                        }
+                        await SameAsync(s, memory, "BF.INFO", key).ConfigureAwait(false);
+                        string links = await s.RunAsync("BF.INFO", key, "FILTERS").ConfigureAwait(false);
+                        Check.True(!links.Contains(":1\r\n", StringComparison.Ordinal), "the filter grew links: " + links);
+                        await SameAsync(s, memory, "BF.DEBUG", key).ConfigureAwait(false);
+                        for (int iterator = 0, step = 0; step < 8; step++)
+                        {
+                            string dump = await SameAsync(s, memory, "BF.SCANDUMP", key, iterator.ToString(CultureInfo.InvariantCulture)).ConfigureAwait(false);
+                            int colon = dump.IndexOf(':', StringComparison.Ordinal);
+                            iterator = Int32.Parse(dump.Substring(colon + 1, dump.IndexOf('\r', colon) - colon - 1), CultureInfo.InvariantCulture);
+                            if (iterator == 0) break;
+                        }
+                        await SameAsync(s, memory, "BF.EXISTS", "absent", "x").ConfigureAwait(false);
+                    }
+                }
+            }
+            finally
+            {
+                SketchPageTracker.DefaultPageSizeBytes = saved;
+            }
+        }
+
+        private static async Task<string> SameAsync(SketchEngineScope durable, SketchEngineScope memory, params string[] args)
+        {
+            string expected = await memory.RunAsync(args).ConfigureAwait(false);
+            Check.Equal(expected, await durable.RunAsync(args).ConfigureAwait(false), args[0] + " answers as the Memory engine does");
+            return expected;
+        }
+
+        /// <summary>
         /// Durable: a merge rewrites the destination and drops its pages past the new end when it shrinks.
         /// </summary>
         internal static async Task TDigestMergePagesAsync(SketchEngineScope s, CancellationToken token)

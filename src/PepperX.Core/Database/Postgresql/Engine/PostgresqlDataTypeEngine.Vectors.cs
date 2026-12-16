@@ -71,7 +71,7 @@ namespace PepperX.Core.Database.Postgresql
         public Task<BooleanResult> VectorAddAsync(DataTypeContext context, VectorAddRequest request, CancellationToken token = default)
         {
             if (request == null) throw new ArgumentNullException(nameof(request));
-            return RunAsync(context, request.GetKeys(), async s =>
+            return RunUncombinedAsync(context, request.GetKeys(), async s =>
             {
                 Extent? e = await s.GetTypedAsync(context.Container, request.Key, ValueTypeEnum.VectorSet, token).ConfigureAwait(false);
                 if (e == null)
@@ -143,7 +143,7 @@ namespace PepperX.Core.Database.Postgresql
         public Task<BooleanResult> VectorRemoveAsync(DataTypeContext context, VectorElementRequest request, CancellationToken token = default)
         {
             if (request == null) throw new ArgumentNullException(nameof(request));
-            return RunAsync(context, request.GetKeys(), async s =>
+            return RunUncombinedAsync(context, request.GetKeys(), async s =>
             {
                 Extent? e = await s.GetTypedAsync(context.Container, request.Key, ValueTypeEnum.VectorSet, token).ConfigureAwait(false);
                 if (e == null) return new BooleanResult { Value = false };
@@ -254,7 +254,7 @@ namespace PepperX.Core.Database.Postgresql
         public Task<BooleanResult> VectorSetAttributeAsync(DataTypeContext context, VectorSetAttributeRequest request, CancellationToken token = default)
         {
             if (request == null) throw new ArgumentNullException(nameof(request));
-            return RunAsync(context, request.GetKeys(), async s =>
+            return RunUncombinedAsync(context, request.GetKeys(), async s =>
             {
                 Extent? e = await s.GetTypedAsync(context.Container, request.Key, ValueTypeEnum.VectorSet, token).ConfigureAwait(false);
                 if (e == null) return new BooleanResult { Value = false };
@@ -355,7 +355,7 @@ namespace PepperX.Core.Database.Postgresql
             PostgresqlEngineSession? ambient = _Ambient.Value;
             if (ambient != null && ReferenceEquals(ambient.Engine, this))
             {
-                return await RunAsync(context, new string[] { key }, body, token).ConfigureAwait(false);
+                return await RunUncombinedAsync(context, new string[] { key }, body, token).ConfigureAwait(false);
             }
 
             long[] lockIds = new long[] { KeyLockOrder.LockId(context.Container.Id, key) };

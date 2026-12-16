@@ -305,7 +305,7 @@ namespace Test.Shared.Suites
                 meta.Rules.Add(new CompactionRule("d", TimeSeriesAggregationEnum.Avg, 100, 0));
                 Check.Equal(50L, Convert.ToInt64(count), "member count is the sample count");
                 Check.Equal(PepperX.Core.Database.Postgresql.Implementations.PostgresqlTimeSeriesMethods.AccountedBytes(meta), Convert.ToInt64(bytes), "member bytes");
-                object? total = await DurableTestHelper.ScalarAsync(n1.Db, "SELECT total_bytes FROM containers WHERE id = @p0", ct, cid);
+                object? total = await DurableTestHelper.ScalarAsync(n1.Db, "SELECT sum(total_bytes) FROM container_counters WHERE container_id = @p0", ct, cid);
                 object? sum = await DurableTestHelper.ScalarAsync(n1.Db, "SELECT COALESCE(SUM(size_bytes), 0) FROM extents WHERE container_id = @p0 AND state = 'Active'", ct, cid);
                 Check.Equal(Convert.ToInt64(sum), Convert.ToInt64(total), "container total bytes");
                 await Run(engine, c, "TS.DEL s 0 99", ct);

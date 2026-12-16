@@ -1,6 +1,7 @@
 namespace PepperX.Core.DataTypes.Probabilistic
 {
     using System;
+    using System.Collections.Generic;
 
     /// <summary>
     /// One Bloom filter (a link of a <see cref="ScalingBloomFilter"/>), a port of RedisBloom's <c>struct bloom</c>:
@@ -244,6 +245,19 @@ namespace PepperX.Core.DataTypes.Probabilistic
                 }
             }
             return foundUnset;
+        }
+
+        /// <summary>
+        /// Add the numbers of the image pages that <see cref="Check"/> and <see cref="Add"/> touch for an item.
+        /// </summary>
+        /// <param name="a">First hash.</param>
+        /// <param name="b">Second hash.</param>
+        /// <param name="pageSizeBytes">Page size.</param>
+        /// <param name="pages">Page numbers, added to.</param>
+        internal void AddPages(ulong a, ulong b, int pageSizeBytes, HashSet<long> pages)
+        {
+            ulong mod = Modulus();
+            for (uint i = 0; i < Hashes; i++) pages.Add((Data.BaseOffset + (long)(((a + i * b) % mod) >> 3)) / pageSizeBytes);
         }
 
         #endregion

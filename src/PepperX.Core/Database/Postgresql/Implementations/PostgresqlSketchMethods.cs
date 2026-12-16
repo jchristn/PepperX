@@ -31,20 +31,9 @@ namespace PepperX.Core.Database.Postgresql.Implementations
         /// <returns>Sketch or null.</returns>
         internal static async Task<ProbabilisticSketch?> LoadAsync(NpgsqlConnection connection, NpgsqlTransaction? transaction, string extentId, ValueTypeEnum kind, CancellationToken token)
         {
-            string parameters;
-            string counters;
-            int pageSize;
-            await using (NpgsqlCommand cmd = new NpgsqlCommand(SketchQueries.ReadMeta, connection, transaction))
-            {
-                cmd.Parameters.AddWithValue("id", extentId);
-                await using (NpgsqlDataReader reader = await cmd.ExecuteReaderAsync(token).ConfigureAwait(false))
-                {
-                    if (!await reader.ReadAsync(token).ConfigureAwait(false)) return null;
-                    parameters = reader.GetString(1);
-                    counters = reader.GetString(2);
-                    pageSize = reader.GetInt32(3);
-                }
-            }
+            (string Parameters, string Counters, int PageSize)? header = await ReadHeaderAsync(connection, transaction, extentId, token).ConfigureAwait(false);
+            if (header == null) return null;
+            (string parameters, string counters, int pageSize) = header.Value;
 
             Dictionary<long, byte[]> pages = new Dictionary<long, byte[]>();
             await using (NpgsqlCommand cmd = new NpgsqlCommand(SketchQueries.ReadPages, connection, transaction))
@@ -59,6 +48,53 @@ namespace PepperX.Core.Database.Postgresql.Implementations
             ProbabilisticSketch sketch = SketchStorage.Load(kind, parameters, counters, SketchImageSource.FromPages(pages, pageSize), pageSize, ProbabilisticSettings.Default);
             sketch.Pages.Enabled = true;
             return sketch;
+        }
+
+        /// <summary>
+        /// Load a Bloom filter's header and only the pages that checking or adding some items touches, with page tracking
+        /// enabled. The whole filter is loaded when adding the items could extend it. Null when the value has no header row.
+        /// </summary>
+        /// <param name="connection">Connection.</param>
+        /// <param name="transaction">Transaction, or null.</param>
+        /// <param name="extentId">Extent id.</param>
+        /// <param name="items">Items; empty when only the header is needed.</param>
+        /// <param name="adding">Whether the items may be added.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>Filter or null.</returns>
+        internal static async Task<ProbabilisticSketch?> LoadBloomAsync(NpgsqlConnection connection, NpgsqlTransaction? transaction, string extentId, IReadOnlyList<byte[]> items, bool adding, CancellationToken token)
+        {
+            (string Parameters, string Counters, int PageSize)? header = await ReadHeaderAsync(connection, transaction, extentId, token).ConfigureAwait(false);
+            if (header == null) return null;
+            Dictionary<long, byte[]> pages = new Dictionary<long, byte[]>();
+            ScalingBloomFilter filter = SketchStorage.LoadPartialBloom(header.Value.Parameters, header.Value.Counters, pages, header.Value.PageSize, ProbabilisticSettings.Default);
+            HashSet<long>? needed = filter.PagesFor(items, adding);
+            if (needed == null) return await LoadAsync(connection, transaction, extentId, ValueTypeEnum.BloomFilter, token).ConfigureAwait(false);
+            if (needed.Count > 0)
+            {
+                // A page with no row is all zero, and a stored page may be shorter than the page size.
+                int[] numbers = new int[needed.Count];
+                int i = 0;
+                foreach (long n in needed)
+                {
+                    numbers[i++] = checked((int)n);
+                    pages[n] = new byte[header.Value.PageSize];
+                }
+                await using (NpgsqlCommand cmd = new NpgsqlCommand(SketchQueries.ReadSomePages, connection, transaction))
+                {
+                    cmd.Parameters.AddWithValue("id", extentId);
+                    cmd.Parameters.Add(new NpgsqlParameter("nums", NpgsqlDbType.Array | NpgsqlDbType.Integer) { Value = numbers });
+                    await using (NpgsqlDataReader reader = await cmd.ExecuteReaderAsync(token).ConfigureAwait(false))
+                    {
+                        while (await reader.ReadAsync(token).ConfigureAwait(false))
+                        {
+                            byte[] stored = (byte[])reader.GetValue(1);
+                            stored.AsSpan(0, Math.Min(stored.Length, header.Value.PageSize)).CopyTo(pages[reader.GetInt32(0)]);
+                        }
+                    }
+                }
+            }
+            filter.Pages.Enabled = true;
+            return filter;
         }
 
         /// <summary>
@@ -133,6 +169,19 @@ namespace PepperX.Core.Database.Postgresql.Implementations
 
         #region Private-Methods
 
+        private static async Task<(string Parameters, string Counters, int PageSize)?> ReadHeaderAsync(NpgsqlConnection connection, NpgsqlTransaction? transaction, string extentId, CancellationToken token)
+        {
+            await using (NpgsqlCommand cmd = new NpgsqlCommand(SketchQueries.ReadMeta, connection, transaction))
+            {
+                cmd.Parameters.AddWithValue("id", extentId);
+                await using (NpgsqlDataReader reader = await cmd.ExecuteReaderAsync(token).ConfigureAwait(false))
+                {
+                    if (!await reader.ReadAsync(token).ConfigureAwait(false)) return null;
+                    return (reader.GetString(1), reader.GetString(2), reader.GetInt32(3));
+                }
+            }
+        }
+
         private static async Task UpsertMetaAsync(NpgsqlConnection connection, NpgsqlTransaction? transaction, string extentId, ProbabilisticSketch sketch, CancellationToken token)
         {
             await using (NpgsqlCommand cmd = new NpgsqlCommand(SketchQueries.UpsertMeta, connection, transaction))
@@ -150,7 +199,7 @@ namespace PepperX.Core.Database.Postgresql.Implementations
         private static async Task UpsertPagesAsync(NpgsqlConnection connection, NpgsqlTransaction? transaction, string extentId, ProbabilisticSketch sketch, List<long> pageNumbers, CancellationToken token)
         {
             // Batches bound the size of one statement (a page is up to 1 MiB).
-            int batch = 16;
+            int batch = Math.Max(16, 4 * 1024 * 1024 / sketch.Pages.PageSizeBytes);
             for (int start = 0; start < pageNumbers.Count; start += batch)
             {
                 int n = Math.Min(batch, pageNumbers.Count - start);

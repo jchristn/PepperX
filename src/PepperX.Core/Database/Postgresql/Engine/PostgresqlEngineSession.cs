@@ -57,10 +57,15 @@ namespace PepperX.Core.Database.Postgresql
 
         #region Private-Members
 
+        private const int _FileParallelism = 16;
         private readonly List<ChangeRecord> _Changes = new List<ChangeRecord>();
         private readonly HashSet<long> _HeldLocks = new HashSet<long>();
         private readonly Dictionary<string, SetExpiryPurge> _SetPurges = new Dictionary<string, SetExpiryPurge>(StringComparer.Ordinal);
         private readonly SortedDictionary<string, long[]> _CounterDeltas = new SortedDictionary<string, long[]>(StringComparer.Ordinal);
+        private readonly SortedDictionary<string, long[]> _KeptDeltas = new SortedDictionary<string, long[]>(StringComparer.Ordinal);
+        private readonly Dictionary<string, Task> _Flushes = new Dictionary<string, Task>(StringComparer.Ordinal);
+        private readonly HashSet<string> _CommandSuperseded = new HashSet<string>(StringComparer.Ordinal);
+        private readonly HashSet<string> _Superseded = new HashSet<string>(StringComparer.Ordinal);
         private readonly List<ObjectEvent> _CommandEvents = new List<ObjectEvent>();
         private readonly List<Func<Task>> _CommandAfterCommit = new List<Func<Task>>();
         private readonly List<StagedObjectWrite> _CommandStaged = new List<StagedObjectWrite>();
@@ -261,7 +266,6 @@ namespace PepperX.Core.Database.Postgresql
             }
             _Changes.Clear();
             await SettlePreparedAsync(token).ConfigureAwait(false);
-            await FlushCountersAsync(token).ConfigureAwait(false);
         }
 
         /// <summary>
@@ -371,6 +375,17 @@ namespace PepperX.Core.Database.Postgresql
             _Events.AddRange(_CommandEvents);
             _AfterCommit.AddRange(_CommandAfterCommit);
             _Staged.AddRange(_CommandStaged);
+            _Superseded.UnionWith(_CommandSuperseded);
+            foreach (KeyValuePair<string, long[]> kv in _CounterDeltas)
+            {
+                long[]? kept;
+                if (!_KeptDeltas.TryGetValue(kv.Key, out kept))
+                {
+                    _KeptDeltas[kv.Key] = kv.Value;
+                    continue;
+                }
+                for (int i = 0; i < kept.Length; i++) kept[i] += kv.Value[i];
+            }
             ClearCommand();
         }
 
@@ -399,21 +414,130 @@ namespace PepperX.Core.Database.Postgresql
         }
 
         /// <summary>
-        /// Flush to disk the string files this session's kept commands wrote (staged with a deferred flush), all at
-        /// once, before the transaction commits the rows that point at them. Called once per commit.
+        /// The last work before a commit: wait until the string files the kept commands wrote are on disk, then apply the
+        /// counter changes. In that order, because the counter update locks the container's row until the commit, and
+        /// every other writer to the container would otherwise wait out this one's file flush.
         /// </summary>
         /// <param name="token">Cancellation token.</param>
         /// <returns>Task.</returns>
-        internal async Task FlushStagedAsync(CancellationToken token)
+        internal async Task SettleAsync(CancellationToken token)
+        {
+            await FlushStagedAsync(token).ConfigureAwait(false);
+            await FlushCountersAsync(token).ConfigureAwait(false);
+        }
+
+        #endregion
+
+        #region Private-Methods-Settle
+
+        /// <summary>
+        /// Wait for flushes still running, whatever their outcome (a rollback is about to remove the files).
+        /// </summary>
+        /// <returns>Task.</returns>
+        internal async Task QuiesceAsync()
+        {
+            foreach (Task flush in _Flushes.Values)
+            {
+                try
+                {
+                    await flush.ConfigureAwait(false);
+                }
+                catch (Exception)
+                {
+                    // The write is being abandoned.
+                }
+            }
+        }
+
+        /// <summary>
+        /// Put the string files the kept commands wrote on disk: wait for the flushes already started, and flush the rest.
+        /// A file whose string a later command of this transaction replaced is skipped, because no committed row will
+        /// refer to it.
+        /// </summary>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>Task.</returns>
+        private async Task FlushStagedAsync(CancellationToken token)
         {
             if (_Staged.Count == 0) return;
-            List<string> locations = new List<string>(_Staged.Count);
+            List<string> locations = new List<string>();
+            List<StagedObjectWrite> unwritten = new List<StagedObjectWrite>();
+            List<string> superseded = new List<string>();
             foreach (StagedObjectWrite staged in _Staged)
             {
-                if (!String.IsNullOrEmpty(staged.Extent.StorageLocation)) locations.Add(staged.Extent.StorageLocation);
+                if (String.IsNullOrEmpty(staged.Extent.StorageLocation)) continue;
+                if (_Flushes.TryGetValue(staged.Extent.Id, out Task? started))
+                {
+                    await started.ConfigureAwait(false);
+                    continue;
+                }
+                if (_Superseded.Contains(staged.Extent.Id))
+                {
+                    // Usually never written. A file goes before its row, as everywhere (D37).
+                    if (staged.WriteFile == null) await Engine.Storage.DeleteAsync(staged.Extent.StorageLocation, token).ConfigureAwait(false);
+                    superseded.Add(staged.Extent.Id);
+                    continue;
+                }
+                if (staged.WriteFile != null) unwritten.Add(staged);
+                locations.Add(staged.Extent.StorageLocation);
             }
-            await Engine.Storage.FlushAsync(locations, token).ConfigureAwait(false);
+
+            if (unwritten.Count == 1)
+            {
+                await WriteFileAsync(unwritten[0], token).ConfigureAwait(false);
+            }
+            else if (unwritten.Count > 1)
+            {
+                ParallelOptions options = new ParallelOptions { MaxDegreeOfParallelism = _FileParallelism, CancellationToken = token };
+                await Parallel.ForEachAsync(unwritten, options, async (staged, ct) => await WriteFileAsync(staged, ct).ConfigureAwait(false)).ConfigureAwait(false);
+            }
+            if (locations.Count > 0) await Engine.Storage.FlushAsync(locations, token).ConfigureAwait(false);
+
+            if (superseded.Count > 0)
+            {
+                // Rows this transaction both created and replaced: nobody else ever saw them, so there is nothing to
+                // reclaim later.
+                await using (NpgsqlCommand cmd = Command(ExtentReferenceQueries.PurgeSuperseded))
+                {
+                    cmd.Parameters.Add(new NpgsqlParameter("ids", NpgsqlDbType.Array | NpgsqlDbType.Varchar) { Value = superseded.ToArray() });
+                    await cmd.ExecuteNonQueryAsync(token).ConfigureAwait(false);
+                }
+            }
         }
+
+        private static async Task WriteFileAsync(StagedObjectWrite staged, CancellationToken token)
+        {
+            Func<CancellationToken, Task>? write = staged.WriteFile;
+            if (write == null) return;
+            await write(token).ConfigureAwait(false);
+            staged.WriteFile = null;
+        }
+
+        private void StartFile(StagedObjectWrite staged)
+        {
+            if (String.IsNullOrEmpty(staged.Extent.StorageLocation)) return;
+            string[] location = new[] { staged.Extent.StorageLocation };
+            Task file = Task.Run(async () =>
+            {
+                await WriteFileAsync(staged, CancellationToken.None).ConfigureAwait(false);
+                await Engine.Storage.FlushAsync(location, CancellationToken.None).ConfigureAwait(false);
+            });
+            // Awaited before the commit, or by QuiesceAsync after a rollback.
+            _Flushes[staged.Extent.Id] = file;
+        }
+
+        /// <summary>
+        /// Make sure the file of a row this transaction staged exists (before something is written next to it).
+        /// </summary>
+        private async Task EnsureFileAsync(string extentId, CancellationToken token)
+        {
+            if (!_StagedById.TryGetValue(extentId, out StagedObjectWrite? staged)) return;
+            if (_Flushes.TryGetValue(extentId, out Task? started)) await started.ConfigureAwait(false);
+            else await WriteFileAsync(staged, token).ConfigureAwait(false);
+        }
+
+        #endregion
+
+        #region Internal-Methods-Commit
 
         /// <summary>
         /// After commit: publish events in order, then run deferred work (snapshot notifications, tombstone
@@ -1026,6 +1150,7 @@ namespace PepperX.Core.Database.Postgresql
             if (!String.IsNullOrEmpty(extent.StorageLocation))
             {
                 ExtentExpiryRecord record = new ExtentExpiryRecord { ExtentId = extent.Id, ExpiresUtc = expiresUtc, UpdatedUtc = DateTime.UtcNow };
+                await EnsureFileAsync(extent.Id, token).ConfigureAwait(false);
                 await Engine.Storage.WriteExpiryRecordAsync(extent.StorageLocation, record, token).ConfigureAwait(false);
             }
             if (extent.ValueType != ValueTypeEnum.String)
@@ -1304,7 +1429,7 @@ namespace PepperX.Core.Database.Postgresql
             StagedObjectWrite staged;
             try
             {
-                staged = await Engine.Writes.StageAsync(info, key, value, contentType, labels, tags, metadataObject, expiresUtc, true, attributes, etag, token).ConfigureAwait(false);
+                staged = await Engine.Writes.StageWithoutFileAsync(info, key, value, contentType, labels, tags, metadataObject, expiresUtc, attributes, etag, token).ConfigureAwait(false);
             }
             catch (ObjectTooLargeException)
             {
@@ -1312,6 +1437,10 @@ namespace PepperX.Core.Database.Postgresql
                 throw new CommandException(RedisErrors.StringTooLong);
             }
             staged.Command = command;
+            // A command of its own needs this file on disk to commit: write it now, while the statements below run. The
+            // other files of a command that writes many (MSET) are written and flushed together at the end, and so are
+            // those of a transaction, where a later command may replace the value first.
+            if (!IsTransaction && _CommandStaged.Count == 0) StartFile(staged);
             _CommandStaged.Add(staged);
             _StagedById[staged.Extent.Id] = staged;
 
@@ -1338,6 +1467,8 @@ namespace PepperX.Core.Database.Postgresql
             {
                 // A string that became a noncurrent version (versioned containers) keeps its file.
                 if (p.State == ExtentStateEnum.Noncurrent) continue;
+                // One written earlier in this transaction is purged with it (FlushStagedAsync).
+                if (IsTransaction && _CommandSuperseded.Contains(p.Id)) continue;
                 if (p.ValueType == ValueTypeEnum.String) replaced.Add(p);
                 else DeferDestroy(p);
             }
@@ -1417,7 +1548,7 @@ namespace PepperX.Core.Database.Postgresql
                 cmd.Parameters.AddWithValue("vid", versionId);
                 await using (NpgsqlDataReader reader = await cmd.ExecuteReaderAsync(token).ConfigureAwait(false))
                 {
-                    if (!await reader.ReadAsync(token).ConfigureAwait(false)) throw new InvalidOperationException("Extent " + extent.Id + " does not exist.");
+                    if (!await reader.ReadAsync(token).ConfigureAwait(false)) throw new ConcurrentModificationException("The value of extent " + extent.Id + " was removed by a concurrent operation; retry the operation.");
                     extent.VersionId = versionId;
                     extent.VersionSequence = reader.GetInt64(3);
                     return new StructuredValueCounters(reader.GetInt64(0), reader.GetInt64(1), reader.GetInt64(2));
@@ -1480,13 +1611,14 @@ namespace PepperX.Core.Database.Postgresql
             _CommandEvents.Clear();
             _CommandAfterCommit.Clear();
             _CommandStaged.Clear();
+            _CommandSuperseded.Clear();
             _CreatedIds.Clear();
             _Prepared.Clear();
             _CommandCreated.Clear();
         }
 
         /// <summary>
-        /// Note a change to a container's object and byte counters, applied once at the end of the command.
+        /// Note a change to a container's object and byte counters, applied once, just before the commit.
         /// </summary>
         private void AdjustCounters(string containerId, long objectDelta, long byteDelta)
         {
@@ -1497,7 +1629,7 @@ namespace PepperX.Core.Database.Postgresql
 
         /// <summary>
         /// Note a change to a container's versioning counters (noncurrent versions, their bytes, delete markers),
-        /// applied once at the end of the command with the object counters.
+        /// applied with the object counters.
         /// </summary>
         private void AdjustVersionCounters(string containerId, long noncurrentDelta, long noncurrentBytesDelta, long markerDelta)
         {
@@ -1519,20 +1651,20 @@ namespace PepperX.Core.Database.Postgresql
         }
 
         /// <summary>
-        /// Apply the command's counter changes, in container order, skipping those that net to zero. The update
+        /// Apply the kept commands' counter changes, in container order, skipping those that net to zero. The update
         /// locks the container's row until commit, so it runs last and only when needed (M21: a SET overwriting a
         /// key took the row lock twice mid-command, and 50 writers to one container queued behind one another's
         /// commits, at under 1,000 SETs per second with a p99 of 400 ms).
         /// </summary>
         private async Task FlushCountersAsync(CancellationToken token)
         {
-            foreach (KeyValuePair<string, long[]> kv in _CounterDeltas)
+            foreach (KeyValuePair<string, long[]> kv in _KeptDeltas)
             {
                 if (kv.Value[0] != 0 || kv.Value[1] != 0)
                     await PostgresqlExtentMethods.AdjustCountersAsync(Connection, Transaction, kv.Key, kv.Value[0], kv.Value[1], token).ConfigureAwait(false);
                 await PostgresqlVersioning.AdjustCountersAsync(Connection, Transaction, kv.Key, kv.Value[2], kv.Value[3], kv.Value[4], token).ConfigureAwait(false);
             }
-            _CounterDeltas.Clear();
+            _KeptDeltas.Clear();
         }
 
         /// <summary>
@@ -1640,6 +1772,10 @@ namespace PepperX.Core.Database.Postgresql
                 if (p.ExpiresUtc.HasValue && p.ExpiresUtc.Value <= Now) QueueEvent(ObjectEventTypeEnum.Expired, container, p, null);
             }
             if (prior.Count > 0) AdjustCounters(container.Id, -prior.Count, -bytes);
+            foreach (Extent p in prior)
+            {
+                if (IsTransaction && _StagedById.ContainsKey(p.Id)) _CommandSuperseded.Add(p.Id);
+            }
             return prior;
         }
 

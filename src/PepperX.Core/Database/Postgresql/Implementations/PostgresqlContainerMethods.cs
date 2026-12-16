@@ -7,6 +7,7 @@ namespace PepperX.Core.Database.Postgresql.Implementations
     using System.Threading.Tasks;
     using Npgsql;
     using PepperX.Core.Database.Interfaces;
+    using PepperX.Core.Database.Postgresql.Queries;
     using PepperX.Core.Enumeration;
     using PepperX.Core.Enums;
     using PepperX.Core.Exceptions;
@@ -25,11 +26,11 @@ namespace PepperX.Core.Database.Postgresql.Implementations
         /// </summary>
         internal const string Columns = _Columns;
 
-        private const string _Columns = "id, name, tags, object_count, total_bytes, created_utc, last_update_utc, " +
+        private const string _Columns = "id, name, tags, created_utc, " + ContainerCounterQueries.LastUpdate + ", " +
             "cache_enabled, cache_policy, cache_max_objects, cache_max_memory_bytes, cache_evict_count, cache_max_object_bytes, " +
             "resp_database_index, multipart_upload_expiry_days, default_ttl_seconds, " +
             "versioning_state, noncurrent_version_expiration_days, newer_noncurrent_versions, expired_object_delete_marker_cleanup, " +
-            "noncurrent_version_count, noncurrent_bytes, delete_marker_count";
+            ContainerCounterQueries.Columns;
         private readonly NpgsqlDataSource _DataSource;
 
         #endregion
@@ -378,14 +379,12 @@ namespace PepperX.Core.Database.Postgresql.Implementations
             if (String.IsNullOrEmpty(id)) throw new ArgumentNullException(nameof(id));
 
             await using (NpgsqlCommand cmd = _DataSource.CreateCommand(
-                "UPDATE containers SET noncurrent_version_count = GREATEST(noncurrent_version_count + @nvd, 0), " +
-                "noncurrent_bytes = GREATEST(noncurrent_bytes + @nbd, 0), delete_marker_count = GREATEST(delete_marker_count + @dmd, 0), " +
-                "last_update_utc = now() WHERE id = @id;"))
+                ContainerCounterQueries.AdjustVersions))
             {
                 cmd.Parameters.AddWithValue("nvd", noncurrentVersionDelta);
                 cmd.Parameters.AddWithValue("nbd", noncurrentBytesDelta);
                 cmd.Parameters.AddWithValue("dmd", deleteMarkerDelta);
-                cmd.Parameters.AddWithValue("id", id);
+                cmd.Parameters.AddWithValue("cid", id);
                 await cmd.ExecuteNonQueryAsync(token).ConfigureAwait(false);
             }
         }
@@ -409,11 +408,11 @@ namespace PepperX.Core.Database.Postgresql.Implementations
             if (String.IsNullOrEmpty(id)) throw new ArgumentNullException(nameof(id));
 
             await using (NpgsqlCommand cmd = _DataSource.CreateCommand(
-                "UPDATE containers SET object_count = object_count + @od, total_bytes = total_bytes + @bd, last_update_utc = now() WHERE id = @id;"))
+                ContainerCounterQueries.Adjust))
             {
                 cmd.Parameters.AddWithValue("od", objectDelta);
                 cmd.Parameters.AddWithValue("bd", byteDelta);
-                cmd.Parameters.AddWithValue("id", id);
+                cmd.Parameters.AddWithValue("cid", id);
                 await cmd.ExecuteNonQueryAsync(token).ConfigureAwait(false);
             }
         }
@@ -424,7 +423,7 @@ namespace PepperX.Core.Database.Postgresql.Implementations
             List<ContainerStatistics> results = new List<ContainerStatistics>();
 
             await using (NpgsqlCommand cmd = _DataSource.CreateCommand(
-                "SELECT id, name, object_count, total_bytes, noncurrent_version_count, noncurrent_bytes, delete_marker_count FROM containers ORDER BY name ASC;"))
+                "SELECT id, name, " + ContainerCounterQueries.Columns + " FROM containers ORDER BY name ASC;"))
             await using (NpgsqlDataReader reader = await cmd.ExecuteReaderAsync(token).ConfigureAwait(false))
             {
                 while (await reader.ReadAsync(token).ConfigureAwait(false))

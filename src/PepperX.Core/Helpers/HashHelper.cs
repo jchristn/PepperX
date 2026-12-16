@@ -29,6 +29,16 @@ namespace PepperX.Core.Helpers
         #region Public-Methods
 
         /// <summary>
+        /// The SHA-256 and MD5 of bytes held in memory.
+        /// </summary>
+        /// <param name="data">Bytes.</param>
+        /// <returns>Lowercase hex digests and the byte count.</returns>
+        public static HashResult Hash(ReadOnlySpan<byte> data)
+        {
+            return new HashResult(ToHex(SHA256.HashData(data)), ToHex(MD5.HashData(data)), data.Length);
+        }
+
+        /// <summary>
         /// Copy <paramref name="source"/> to <paramref name="destination"/> while computing the SHA-256 and MD5 of the
         /// bytes copied. MD5 runs on a pool thread alongside the SHA-256, the write, and the next read, over the same
         /// bytes in the same order, so the digests equal those of a sequential pass. The streams are not disposed by this

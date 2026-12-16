@@ -14,8 +14,10 @@ namespace PepperX.Core.DataTypes.Probabilistic
         #region Public-Members
 
         /// <summary>
-        /// Default page size for new trackers, in bytes (1 MiB, the <c>sketch_meta.page_size_bytes</c> default).
-        /// Must be a positive multiple of 65,536.
+        /// Default page size for new trackers, in bytes (4,096). A command on a Bloom filter touches one bit per hash,
+        /// scattered over the image, so small pages keep what it reads and writes small. Sketches stored with another
+        /// page size (1 MiB before this default) keep it: the size is in <c>sketch_meta.page_size_bytes</c>.
+        /// Must be a positive multiple of <see cref="MinPageSizeBytes"/>.
         /// </summary>
         public static int DefaultPageSizeBytes
         {
@@ -29,6 +31,11 @@ namespace PepperX.Core.DataTypes.Probabilistic
                 _DefaultPageSizeBytes = value;
             }
         }
+
+        /// <summary>
+        /// Smallest page size, and the unit page sizes are a multiple of (4,096 bytes).
+        /// </summary>
+        public static int MinPageSizeBytes => 4096;
 
         /// <summary>
         /// Page size in bytes.
@@ -45,11 +52,18 @@ namespace PepperX.Core.DataTypes.Probabilistic
         /// </summary>
         public int DirtyCount => _Dirty.Count;
 
+        /// <summary>
+        /// The pages of a sketch that was loaded in part, by number, or null for a sketch held whole. Set before the
+        /// sketch is built; its regions then read and write these pages and hold no bytes of their own. Reading a page that
+        /// is not here throws, so a command can never take a page that was not loaded for an empty one.
+        /// </summary>
+        internal Dictionary<long, byte[]>? Partial { get; set; } = null;
+
         #endregion
 
         #region Private-Members
 
-        private static int _DefaultPageSizeBytes = 1024 * 1024;
+        private static int _DefaultPageSizeBytes = 4096;
         private readonly HashSet<long> _Dirty = new HashSet<long>();
 
         #endregion
@@ -66,7 +80,7 @@ namespace PepperX.Core.DataTypes.Probabilistic
         /// <summary>
         /// Instantiate.
         /// </summary>
-        /// <param name="pageSizeBytes">Page size, a positive multiple of 65,536.</param>
+        /// <param name="pageSizeBytes">Page size, a positive multiple of <see cref="MinPageSizeBytes"/>.</param>
         public SketchPageTracker(int pageSizeBytes)
         {
             ValidatePageSize(pageSizeBytes);
@@ -121,13 +135,29 @@ namespace PepperX.Core.DataTypes.Probabilistic
 
         #endregion
 
+        #region Internal-Methods
+
+        /// <summary>
+        /// The page that holds an image offset of a sketch loaded in part.
+        /// </summary>
+        /// <param name="imageOffset">Offset in the sketch image.</param>
+        /// <returns>Page bytes, of the full page size.</returns>
+        internal byte[] PartialPage(long imageOffset)
+        {
+            long number = imageOffset / PageSizeBytes;
+            if (Partial != null && Partial.TryGetValue(number, out byte[]? page)) return page;
+            throw new InvalidOperationException("Page " + number + " of the sketch was not loaded.");
+        }
+
+        #endregion
+
         #region Private-Methods
 
         private static void ValidatePageSize(int value)
         {
-            if (value <= 0 || value % SketchBytes.SegmentSizeBytes != 0)
+            if (value <= 0 || value % MinPageSizeBytes != 0)
             {
-                throw new ArgumentOutOfRangeException(nameof(value), "The page size must be a positive multiple of " + SketchBytes.SegmentSizeBytes + " bytes.");
+                throw new ArgumentOutOfRangeException(nameof(value), "The page size must be a positive multiple of " + MinPageSizeBytes + " bytes.");
             }
         }
 

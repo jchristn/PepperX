@@ -7,6 +7,7 @@ namespace PepperX.Core.Storage.Format
     using System.Text;
     using System.Threading;
     using System.Threading.Tasks;
+    using Microsoft.Win32.SafeHandles;
     using PepperX.Core.Exceptions;
     using PepperX.Core.Serialization;
     using PepperX.Core.Storage;
@@ -38,7 +39,7 @@ namespace PepperX.Core.Storage.Format
         {
             if (String.IsNullOrEmpty(path)) throw new ArgumentNullException(nameof(path));
 
-            FileStream fs = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read, _CopyBufferBytes, FileOptions.Asynchronous);
+            FileStream fs = OpenFile(path);
             try
             {
                 return await ParseHeaderAsync(fs, path, token).ConfigureAwait(false);
@@ -62,7 +63,7 @@ namespace PepperX.Core.Storage.Format
         {
             if (String.IsNullOrEmpty(path)) throw new ArgumentNullException(nameof(path));
 
-            FileStream fs = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read, _CopyBufferBytes, FileOptions.Asynchronous);
+            FileStream fs = OpenFile(path);
             try
             {
                 ExtentHeader header = await ParseHeaderAsync(fs, path, token).ConfigureAwait(false);
@@ -102,7 +103,7 @@ namespace PepperX.Core.Storage.Format
             if (offset < 0) throw new ArgumentOutOfRangeException(nameof(offset));
             if (count < 0) throw new ArgumentOutOfRangeException(nameof(count));
 
-            FileStream fs = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read, _CopyBufferBytes, FileOptions.Asynchronous);
+            FileStream fs = OpenFile(path);
             try
             {
                 ExtentHeader header = await ParseHeaderAsync(fs, path, token).ConfigureAwait(false);
@@ -126,6 +127,23 @@ namespace PepperX.Core.Storage.Format
         #endregion
 
         #region Private-Methods
+
+        private static FileStream OpenFile(string path)
+        {
+            // The buffer is no larger than the file: most extents are small, and 80 KiB for each read of one dominated the
+            // allocations of a string read.
+            SafeFileHandle handle = File.OpenHandle(path, FileMode.Open, FileAccess.Read, FileShare.Read, FileOptions.Asynchronous);
+            try
+            {
+                int buffer = (int)Math.Clamp(RandomAccess.GetLength(handle), 1, _CopyBufferBytes);
+                return new FileStream(handle, FileAccess.Read, buffer, true);
+            }
+            catch (Exception)
+            {
+                handle.Dispose();
+                throw;
+            }
+        }
 
         private static async Task<ExtentHeader> ParseHeaderAsync(FileStream fs, string path, CancellationToken token)
         {

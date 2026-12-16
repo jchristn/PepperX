@@ -13,6 +13,7 @@ namespace PepperX.Core.Database.Postgresql.Implementations
     using PepperX.Core.DataTypes.Json;
     using PepperX.Core.DataTypes.Vectors;
     using PepperX.Core.Enums;
+    using PepperX.Core.Exceptions;
     using PepperX.Core.Models;
 
     /// <summary>
@@ -134,7 +135,7 @@ namespace PepperX.Core.Database.Postgresql.Implementations
                 cmd.Parameters.AddWithValue("db", memberBytesDelta);
                 await using (NpgsqlDataReader reader = await cmd.ExecuteReaderAsync(token).ConfigureAwait(false))
                 {
-                    if (!await reader.ReadAsync(token).ConfigureAwait(false)) throw new InvalidOperationException("Extent " + extentId + " does not exist.");
+                    if (!await reader.ReadAsync(token).ConfigureAwait(false)) throw new ConcurrentModificationException("The value of extent " + extentId + " was removed by a concurrent operation; retry the operation.");
                     return new StructuredValueCounters(reader.GetInt64(0), reader.GetInt64(1), reader.GetInt64(2));
                 }
             }
@@ -198,7 +199,7 @@ namespace PepperX.Core.Database.Postgresql.Implementations
                     }
                 }
 
-                await tx.CommitAsync(token).ConfigureAwait(false);
+                await tx.CommitAsync(CancellationToken.None).ConfigureAwait(false);
                 value.Count = value.PresentCount();
                 return new StructuredValueSnapshot(extent, value);
             }
@@ -445,12 +446,7 @@ namespace PepperX.Core.Database.Postgresql.Implementations
                 long byteDelta = bytes;
                 if (replace)
                 {
-                    await using (NpgsqlCommand lockKey = new NpgsqlCommand(Queries.ExtentReferenceQueries.LockKey, connection, tx))
-                    {
-                        lockKey.Parameters.AddWithValue("cid", extent.ContainerId);
-                        lockKey.Parameters.Add(PostgresqlKeys.Param("key", extent.Key));
-                        await lockKey.ExecuteNonQueryAsync(token).ConfigureAwait(false);
-                    }
+                    await PostgresqlExtentMethods.LockKeyAsync(connection, tx, extent.ContainerId, extent.Key, token).ConfigureAwait(false);
                     ContainerVersioningStateEnum versioning = await PostgresqlVersioning.ReadStateAsync(connection, tx, extent.ContainerId, token).ConfigureAwait(false);
                     if (PostgresqlVersioning.IsVersioned(versioning))
                     {
@@ -521,7 +517,7 @@ namespace PepperX.Core.Database.Postgresql.Implementations
                         break;
                 }
                 await PostgresqlExtentMethods.AdjustCountersAsync(connection, tx, extent.ContainerId, countDelta, byteDelta, token).ConfigureAwait(false);
-                await tx.CommitAsync(token).ConfigureAwait(false);
+                await tx.CommitAsync(CancellationToken.None).ConfigureAwait(false);
             }
 
             return tombstoned;

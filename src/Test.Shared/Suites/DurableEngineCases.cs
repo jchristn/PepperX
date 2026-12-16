@@ -539,6 +539,56 @@ namespace Test.Shared.Suites
                 Check.Equal("128", Bulk(await n.Run(0, ct, "GET", "f")), "float total");
                 Check.Equal("1024", Bulk(await n.Run(1, ct, "GET", "x")), "INCREX total");
             }));
+
+            cases.Add(TwoNode("T-DEN-Combined", "Commands that share a transaction keep their own replies: places in a list, errors, and cancellations, from two nodes", async (n, ct) =>
+            {
+                const int commands = 400;
+                string[] replies = new string[commands];
+                bool[] cancelled = new bool[commands];
+                Ok(await n.Run(0, ct, "RPUSH", "q", "first").ConfigureAwait(false));
+                await Parallel(commands, async i =>
+                {
+                    using (CancellationTokenSource cts = CancellationTokenSource.CreateLinkedTokenSource(ct))
+                    {
+                        // Every fifth command is refused, and every seventh gives up while it waits.
+                        if (i % 7 == 0) cts.CancelAfter(1 + i % 20);
+                        try
+                        {
+                            replies[i] = i % 5 == 0
+                                ? await n.Run(i, cts.Token, "INCR", "q").ConfigureAwait(false)
+                                : await n.Run(i, cts.Token, "RPUSH", "q", "v" + i).ConfigureAwait(false);
+                        }
+                        catch (OperationCanceledException) when (!ct.IsCancellationRequested)
+                        {
+                            cancelled[i] = true;
+                        }
+                    }
+                }).ConfigureAwait(false);
+
+                List<string> values = Bulks(await n.Run(1, ct, "LRANGE", "q", "0", "-1").ConfigureAwait(false));
+                Check.Equal(values.Count, Distinct(values), "no command was applied twice");
+                int pushed = 0;
+                for (int i = 0; i < commands; i++)
+                {
+                    if (cancelled[i])
+                    {
+                        // Cancelled before it ran or while it committed: it may be there, at most once.
+                        Check.Equal(0, i % 7, "only a command that was cancelled gave up");
+                        if (values.Contains("v" + i)) pushed++;
+                    }
+                    else if (i % 5 == 0)
+                    {
+                        Check.True(replies[i].StartsWith("-WRONGTYPE", StringComparison.Ordinal), "INCR of a list is refused: " + replies[i]);
+                    }
+                    else
+                    {
+                        Check.Equal("v" + i, values[(int)Int(replies[i]) - 1], "the reply is the place of the value it pushed");
+                        pushed++;
+                    }
+                }
+                Check.Equal(pushed + 1, values.Count, "nothing else was pushed");
+                Check.Equal((long)values.Count, Int(await n.Run(0, ct, "LLEN", "q").ConfigureAwait(false)), "LLEN agrees");
+            }));
         }
 
         #endregion
@@ -572,6 +622,102 @@ namespace Test.Shared.Suites
                 Check.Equal(0L, Int(await n.Run(1, ct, "EXISTS", "h")), "nothing created");
                 Ok(await n.Run(0, ct, "RPUSH", "l", "y"));
                 Check.Equal(2L, Int(await n.Run(0, ct, "LLEN", "l")), "the engine works after the drop");
+            }));
+
+            cases.Add(TwoNode("T-DEN-CommitInDoubt", "A write that committed as its connection dropped keeps its file", async (n, ct) =>
+            {
+                Ok(await n.Run(0, ct, "SET", "s", "old"));
+                PostgresqlDataTypeEngine engine = (PostgresqlDataTypeEngine)n.Engine(0);
+                engine.BeforeCommitHook = async (conn, token) =>
+                {
+                    // PostgreSQL commits, and the acknowledgement never reaches the node.
+                    int pid = conn.ProcessID;
+                    await using (NpgsqlCommand commit = new NpgsqlCommand("COMMIT;", conn)) await commit.ExecuteNonQueryAsync(token);
+                    await DurableTestHelper.ScalarAsync(n.Stack1.Db, "SELECT pg_terminate_backend(@p0);", token, pid);
+                    await using (NpgsqlCommand broken = new NpgsqlCommand("SELECT 1;", conn)) await broken.ExecuteNonQueryAsync(token);
+                };
+                try
+                {
+                    await ExpectFailureAsync(engine, n.Context, ct, "SET", "s", "new");
+                }
+                finally
+                {
+                    engine.BeforeCommitHook = null;
+                }
+                Extent live = (await n.Stack1.Db.Extents.ReadActiveAsync(n.Container.Id, "s", ct))!;
+                Check.True(await n.Stack1.Storage.ExistsAsync(live.StorageLocation!, ct), "the live row's file exists");
+                Check.Equal("new", Bulk(await n.Run(1, ct, "GET", "s")), "the committed value is readable");
+            }));
+
+            cases.Add(TwoNode("T-DEN-AbandonPending", "Abandoning a write removes its file only when the write did not commit", async (n, ct) =>
+            {
+                Ok(await n.Run(0, ct, "SET", "s", "v"));
+                Extent live = (await n.Stack1.Db.Extents.ReadActiveAsync(n.Container.Id, "s", ct))!;
+                int destroyed = 0;
+                Func<CancellationToken, Task> destroy = _ => { destroyed++; return Task.CompletedTask; };
+                Check.False(await n.Stack1.Db.Extents.AbandonPendingAsync(live.Id, destroy, ct), "a committed write is not abandoned");
+                Check.Equal(0, destroyed, "its file is kept");
+                Check.True(await n.Stack1.Db.Extents.AbandonPendingAsync("ext_lostintent", destroy, ct), "a write whose intent was lost is abandoned");
+                Check.Equal(1, destroyed, "and its file removed");
+            }));
+
+            cases.Add(TwoNode("T-DEN-SharedKeyLock", "A whole-value write waits for a command that holds the key", async (n, ct) =>
+            {
+                Ok(await n.Run(0, ct, "SET", "k", "a"));
+                PostgresqlDataTypeEngine engine = (PostgresqlDataTypeEngine)n.Engine(0);
+                TaskCompletionSource holding = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+                TaskCompletionSource release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+                engine.BeforeCommitHook = async (conn, token) =>
+                {
+                    holding.TrySetResult();
+                    await release.Task.WaitAsync(TimeSpan.FromSeconds(30), token);
+                };
+                try
+                {
+                    // The key does not exist yet, so there is no row to wait on: only the advisory lock holds the write back.
+                    Task<string> command = n.Run(0, ct, "INCR", "fresh");
+                    await holding.Task.WaitAsync(TimeSpan.FromSeconds(30), ct);
+                    Task write = Task.Run(async () =>
+                    {
+                        using (System.IO.MemoryStream body = new System.IO.MemoryStream(Encoding.UTF8.GetBytes("40")))
+                        {
+                            await n.Stack2.Writes.WriteAsync(n.Container.Name, "fresh", body, "text/plain", null, null, null, false, ct);
+                        }
+                    }, ct);
+                    Stopwatch sw = Stopwatch.StartNew();
+                    long waiting = 0;
+                    while (waiting == 0 && !write.IsCompleted && sw.Elapsed < TimeSpan.FromSeconds(20))
+                    {
+                        waiting = Convert.ToInt64(await DurableTestHelper.ScalarAsync(n.Stack1.Db, "SELECT count(*) FROM pg_locks WHERE locktype = 'advisory' AND NOT granted AND ((classid::bigint << 32) | objid::bigint) = @p0;", ct, KeyLockOrder.LockId(n.Container.Id, "fresh")), CultureInfo.InvariantCulture);
+                        await Task.Delay(20, ct);
+                    }
+                    release.TrySetResult();
+                    Ok(await command);
+                    await write;
+                    Check.Equal(1L, waiting, "the write waited on the command's key lock");
+                }
+                finally
+                {
+                    release.TrySetResult();
+                    engine.BeforeCommitHook = null;
+                }
+                Check.Equal(41L, Int(await n.Run(0, ct, "INCR", "fresh")), "the write landed after the command");
+                await AccountingAsync(n, ct);
+            }));
+
+            cases.Add(TwoNode("T-DEN-FlushRacesCommands", "FLUSHDB racing writers fails no command and keeps the container's counters exact", async (n, ct) =>
+            {
+                await Parallel(24, async i =>
+                {
+                    for (int j = 0; j < 15; j++)
+                    {
+                        if (i == 0) Ok(await n.Run(j, ct, "FLUSHDB"));
+                        else if (i % 3 == 0) Ok(await n.Run(i, ct, "HSET", "h" + (i % 2), "f" + j, "value"));
+                        else if (i % 3 == 1) Ok(await n.Run(i, ct, "SADD", "s" + (i % 2), "m" + i + "-" + j));
+                        else Ok(await n.Run(i, ct, "INCR", "c" + (i % 2)));
+                    }
+                });
+                await AccountingAsync(n, ct);
             }));
 
             cases.Add(DeadlockCase());
@@ -636,6 +782,13 @@ namespace Test.Shared.Suites
                 Check.True(ops > 100, "work was done: " + ops);
                 Check.Equal(6L, Int(await n.Run(0, ct, "LLEN", "la")) + Int(await n.Run(1, ct, "LLEN", "lb")), "list elements conserved");
             });
+        }
+
+        private static async Task AccountingAsync(Nodes n, CancellationToken ct)
+        {
+            string actual = Convert.ToString(await DurableTestHelper.ScalarAsync(n.Stack1.Db, "SELECT count(*) || '/' || COALESCE(sum(size_bytes), 0) FROM extents WHERE container_id = @p0 AND state = 'Active';", ct, n.Container.Id), CultureInfo.InvariantCulture)!;
+            string counted = Convert.ToString(await DurableTestHelper.ScalarAsync(n.Stack1.Db, "SELECT sum(object_count) || '/' || sum(total_bytes) FROM container_counters WHERE container_id = @p0;", ct, n.Container.Id), CultureInfo.InvariantCulture)!;
+            Check.Equal(actual, counted, "container counters match the live rows");
         }
 
         private static async Task ExpectFailureAsync(IDataTypeEngine engine, DataTypeContext context, CancellationToken ct, params string[] args)

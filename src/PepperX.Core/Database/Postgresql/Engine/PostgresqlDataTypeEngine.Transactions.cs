@@ -113,17 +113,17 @@ namespace PepperX.Core.Database.Postgresql
                             _Ambient.Value = null;
                         }
 
-                        await session.FlushStagedAsync(token).ConfigureAwait(false);
-                        await tx.CommitAsync(token).ConfigureAwait(false);
+                        await session.SettleAsync(token).ConfigureAwait(false);
+                        await tx.CommitAsync(CancellationToken.None).ConfigureAwait(false);
                         committed = true;
                         await tx.DisposeAsync().ConfigureAwait(false);
                         done = session;
                         executed = result;
                     }
-                    catch (PostgresException ex) when (!committed && attempt < _ConflictRetries && IsTransient(ex))
+                    catch (Exception ex) when (!committed && attempt < _ConflictRetries && IsTransient(ex))
                     {
                         await RollbackAsync(tx, session).ConfigureAwait(false);
-                        _Logging?.Debug(_Header + "retrying transaction after " + ex.SqlState + ": " + ex.MessageText);
+                        _Logging?.Debug(_Header + "retrying transaction after " + ex.Message);
                     }
                     catch (Exception)
                     {

@@ -79,7 +79,7 @@ namespace PepperX.Core.Database.Postgresql.Implementations
                         extent.Version = NextVersion(extent.Version, PostgresqlVersioning.PriorVersionAfter(outcome));
                         await InsertExtentAsync(connection, tx, extent, token).ConfigureAwait(false);
                         await AdjustCountersAsync(connection, tx, extent.ContainerId, 1 - outcome.ActiveCount, extent.SizeBytes - outcome.ActiveBytes, token).ConfigureAwait(false);
-                        await tx.CommitAsync(token).ConfigureAwait(false);
+                        await tx.CommitAsync(CancellationToken.None).ConfigureAwait(false);
                         PostgresqlVersioning.Record(outcome, versioning);
                         return extent;
                     }
@@ -89,7 +89,7 @@ namespace PepperX.Core.Database.Postgresql.Implementations
                     extent.Version = NextVersion(extent.Version, priorVersion);
                     await InsertExtentAsync(connection, tx, extent, token).ConfigureAwait(false);
                     await AdjustCountersAsync(connection, tx, extent.ContainerId, 1, extent.SizeBytes, token).ConfigureAwait(false);
-                    await tx.CommitAsync(token).ConfigureAwait(false);
+                    await tx.CommitAsync(CancellationToken.None).ConfigureAwait(false);
                 }
                 catch (PostgresException ex) when (ex.SqlState == _UniqueViolation)
                 {
@@ -220,7 +220,7 @@ namespace PepperX.Core.Database.Postgresql.Implementations
                 }
 
                 await AdjustCountersAsync(connection, tx, containerId, -1, -extent.SizeBytes, token).ConfigureAwait(false);
-                await tx.CommitAsync(token).ConfigureAwait(false);
+                await tx.CommitAsync(CancellationToken.None).ConfigureAwait(false);
                 return extent;
             }
         }
@@ -271,7 +271,7 @@ namespace PepperX.Core.Database.Postgresql.Implementations
                         newExtent.Version = NextVersion(newExtent.Version, PostgresqlVersioning.PriorVersionAfter(outcome));
                         await InsertExtentAsync(connection, tx, newExtent, token).ConfigureAwait(false);
                         await AdjustCountersAsync(connection, tx, newExtent.ContainerId, 1 - outcome.ActiveCount, newExtent.SizeBytes - outcome.ActiveBytes, token).ConfigureAwait(false);
-                        await tx.CommitAsync(token).ConfigureAwait(false);
+                        await tx.CommitAsync(CancellationToken.None).ConfigureAwait(false);
                         PostgresqlVersioning.Record(outcome, versioning);
                         result.Replaced = outcome.ActiveCount > 0;
                         result.Noncurrent = outcome.Retired.Count > 0 ? outcome.Retired[0] : null;
@@ -308,7 +308,7 @@ namespace PepperX.Core.Database.Postgresql.Implementations
                     long byteDelta = newExtent.SizeBytes - (oldId == null ? 0 : oldSize);
                     await AdjustCountersAsync(connection, tx, newExtent.ContainerId, countDelta, byteDelta, token).ConfigureAwait(false);
 
-                    await tx.CommitAsync(token).ConfigureAwait(false);
+                    await tx.CommitAsync(CancellationToken.None).ConfigureAwait(false);
                     result.Replaced = oldId != null;
                     if (oldId != null) result.ReclaimedIds.Add(oldId);
                     return result;
@@ -367,7 +367,7 @@ namespace PepperX.Core.Database.Postgresql.Implementations
                         connection, tx, containerId, key, versioning, liveOnly ? RetireScopeEnum.LiveOnly : RetireScopeEnum.All, false, alwaysMarker, true, token).ConfigureAwait(false);
                     if (outcome.ActiveCount > 0)
                         await AdjustCountersAsync(connection, tx, containerId, -outcome.ActiveCount, -outcome.ActiveBytes, token).ConfigureAwait(false);
-                    await tx.CommitAsync(token).ConfigureAwait(false);
+                    await tx.CommitAsync(CancellationToken.None).ConfigureAwait(false);
                     PostgresqlVersioning.Record(outcome, versioning);
                     result.Found = outcome.ActiveCount > 0;
                     result.Noncurrent = outcome.Retired.Count > 0 ? outcome.Retired[0] : null;
@@ -429,7 +429,7 @@ namespace PepperX.Core.Database.Postgresql.Implementations
                 }
 
                 await PostgresqlVersioning.AdjustCountersAsync(connection, tx, containerId, -noncurrent, -bytes, -markers, token).ConfigureAwait(false);
-                await tx.CommitAsync(token).ConfigureAwait(false);
+                await tx.CommitAsync(CancellationToken.None).ConfigureAwait(false);
             }
 
             return results;
@@ -650,7 +650,7 @@ namespace PepperX.Core.Database.Postgresql.Implementations
                     if (latest && prior != ExtentStateEnum.Noncurrent)
                         result.Promoted = await PostgresqlVersioning.PromoteAsync(connection, tx, containerId, key, token).ConfigureAwait(false);
 
-                    await tx.CommitAsync(token).ConfigureAwait(false);
+                    await tx.CommitAsync(CancellationToken.None).ConfigureAwait(false);
                     result.Removed = target;
                     return result;
                 }
@@ -686,9 +686,8 @@ namespace PepperX.Core.Database.Postgresql.Implementations
                 "  UPDATE extents e SET state = 'Deleting', version = e.version + 1, last_update_utc = now() FROM candidates c " +
                 "  WHERE e.id = c.id AND e.state = 'Noncurrent' RETURNING " + PrefixColumns() +
                 "), adjusted AS (" +
-                "  UPDATE containers ct SET noncurrent_version_count = GREATEST(ct.noncurrent_version_count - s.cnt, 0), " +
-                "  noncurrent_bytes = GREATEST(ct.noncurrent_bytes - s.bytes, 0) " +
-                "  FROM (SELECT COUNT(*) AS cnt, COALESCE(SUM(size_bytes), 0) AS bytes FROM claimed) s WHERE ct.id = @cid AND s.cnt > 0 RETURNING ct.id" +
+                Queries.ContainerCounterQueries.Insert + "SELECT container_id, " + Queries.ContainerCounterQueries.Slot + ", 0, 0, -COUNT(*), -COALESCE(SUM(size_bytes), 0)::bigint, 0, now() FROM claimed GROUP BY container_id" +
+                Queries.ContainerCounterQueries.Merge + " RETURNING 1" +
                 ") SELECT * FROM claimed;";
 
             List<Extent> results = new List<Extent>();
@@ -723,8 +722,8 @@ namespace PepperX.Core.Database.Postgresql.Implementations
                 "), d AS (" +
                 "  DELETE FROM extents e USING c WHERE e.id = c.id AND e.state = 'DeleteMarker' RETURNING " + PrefixColumns() +
                 "), adjusted AS (" +
-                "  UPDATE containers ct SET delete_marker_count = GREATEST(ct.delete_marker_count - s.cnt, 0) " +
-                "  FROM (SELECT COUNT(*) AS cnt FROM d) s WHERE ct.id = @cid AND s.cnt > 0 RETURNING ct.id" +
+                Queries.ContainerCounterQueries.Insert + "SELECT container_id, " + Queries.ContainerCounterQueries.Slot + ", 0, 0, 0, 0, -COUNT(*), now() FROM d GROUP BY container_id" +
+                Queries.ContainerCounterQueries.Merge + " RETURNING 1" +
                 ") SELECT * FROM d;";
 
             List<Extent> results = new List<Extent>();
@@ -775,7 +774,7 @@ namespace PepperX.Core.Database.Postgresql.Implementations
                     await extent.ExecuteNonQueryAsync(token).ConfigureAwait(false);
                 }
 
-                await tx.CommitAsync(token).ConfigureAwait(false);
+                await tx.CommitAsync(CancellationToken.None).ConfigureAwait(false);
             }
         }
 
@@ -944,13 +943,7 @@ namespace PepperX.Core.Database.Postgresql.Implementations
                 // The same per-key advisory lock as ReplaceAsync: an expiry change and a concurrent overwrite
                 // of the same key are serialized, so the change lands on exactly one extent and the sidecar
                 // written in beforeCommit matches the committed row.
-                await using (NpgsqlCommand advisory = new NpgsqlCommand(
-                    "SELECT pg_advisory_xact_lock(hashtext(@cid || E'\\n' || encode(@key, 'escape')));", connection, tx))
-                {
-                    advisory.Parameters.AddWithValue("cid", containerId);
-                    advisory.Parameters.Add(PostgresqlKeys.Param("key", key));
-                    await advisory.ExecuteNonQueryAsync(token).ConfigureAwait(false);
-                }
+                await LockKeyAsync(connection, tx, containerId, key, token).ConfigureAwait(false);
 
                 Extent? extent = null;
                 await using (NpgsqlCommand select = new NpgsqlCommand(
@@ -993,7 +986,7 @@ namespace PepperX.Core.Database.Postgresql.Implementations
 
                 if (beforeCommit != null) await beforeCommit(extent, expiresUtc, token).ConfigureAwait(false);
 
-                await tx.CommitAsync(token).ConfigureAwait(false);
+                await tx.CommitAsync(CancellationToken.None).ConfigureAwait(false);
 
                 result.Applied = true;
                 result.ExpiresUtc = expiresUtc;
@@ -1021,9 +1014,8 @@ namespace PepperX.Core.Database.Postgresql.Implementations
                 "  UPDATE extents e SET state = 'Deleting', version = e.version + 1, last_update_utc = now() FROM candidates c " +
                 "  WHERE e.id = c.id AND e.state = 'Active' RETURNING " + PrefixColumns() +
                 "), adjusted AS (" +
-                "  UPDATE containers ct SET object_count = ct.object_count - s.cnt, total_bytes = ct.total_bytes - s.bytes, last_update_utc = now() " +
-                "  FROM (SELECT container_id, COUNT(*) AS cnt, COALESCE(SUM(size_bytes), 0) AS bytes FROM claimed GROUP BY container_id) s " +
-                "  WHERE ct.id = s.container_id RETURNING ct.id" +
+                Queries.ContainerCounterQueries.Insert + "SELECT container_id, " + Queries.ContainerCounterQueries.Slot + ", -COUNT(*), -COALESCE(SUM(size_bytes), 0)::bigint, 0, 0, 0, now() FROM claimed GROUP BY container_id" +
+                Queries.ContainerCounterQueries.Merge + " RETURNING 1" +
                 ") SELECT * FROM claimed;";
 
             List<Extent> results = new List<Extent>();
@@ -1084,6 +1076,50 @@ namespace PepperX.Core.Database.Postgresql.Implementations
             {
                 cmd.Parameters.AddWithValue("id", id);
                 await cmd.ExecuteNonQueryAsync(token).ConfigureAwait(false);
+            }
+        }
+
+        /// <inheritdoc />
+        public async Task<bool> AbandonPendingAsync(string id, Func<CancellationToken, Task> destroyFile, CancellationToken token = default)
+        {
+            if (String.IsNullOrEmpty(id)) throw new ArgumentNullException(nameof(id));
+            if (destroyFile == null) throw new ArgumentNullException(nameof(destroyFile));
+
+            await using (NpgsqlConnection connection = await _IntentSource.OpenConnectionAsync(token).ConfigureAwait(false))
+            await using (NpgsqlTransaction tx = await connection.BeginTransactionAsync(token).ConfigureAwait(false))
+            {
+                // The write's transaction deletes the intent row as it makes the extent live. If that transaction is
+                // still being settled by the server (the connection dropped during COMMIT), this waits for it; when it
+                // committed, the intent is gone and another row carries its id, and the file belongs to that row. No row at
+                // all means the write never committed and a database crash lost its intent: the file goes.
+                await using (NpgsqlCommand cmd = new NpgsqlCommand(Queries.ExtentReferenceQueries.LockPending, connection, tx))
+                {
+                    cmd.Parameters.AddWithValue("id", id);
+                    object? pending = await cmd.ExecuteScalarAsync(token).ConfigureAwait(false);
+                    if (pending == null)
+                    {
+                        // A statement of its own, so its snapshot is taken after the wait above.
+                        await using (NpgsqlCommand exists = new NpgsqlCommand(Queries.ExtentReferenceQueries.AnyRow, connection, tx))
+                        {
+                            exists.Parameters.AddWithValue("id", id);
+                            if (await exists.ExecuteScalarAsync(token).ConfigureAwait(false) != null)
+                            {
+                                await tx.RollbackAsync(token).ConfigureAwait(false);
+                                return false;
+                            }
+                        }
+                    }
+                }
+
+                // The file goes before the row: a file never outlives the row that names it (D37).
+                await destroyFile(token).ConfigureAwait(false);
+                await using (NpgsqlCommand cmd = new NpgsqlCommand(Queries.ExtentReferenceQueries.DiscardPending, connection, tx))
+                {
+                    cmd.Parameters.AddWithValue("id", id);
+                    await cmd.ExecuteNonQueryAsync(token).ConfigureAwait(false);
+                }
+                await tx.CommitAsync(CancellationToken.None).ConfigureAwait(false);
+                return true;
             }
         }
 
@@ -1157,7 +1193,7 @@ namespace PepperX.Core.Database.Postgresql.Implementations
                             connection, tx, pair.Key, pair.Value, versioning, RetireScopeEnum.ExpiredOnly, false, false, true, token).ConfigureAwait(false);
                         if (outcome.ActiveCount > 0)
                             await AdjustCountersAsync(connection, tx, pair.Key, -outcome.ActiveCount, -outcome.ActiveBytes, token).ConfigureAwait(false);
-                        await tx.CommitAsync(token).ConfigureAwait(false);
+                        await tx.CommitAsync(CancellationToken.None).ConfigureAwait(false);
                         PostgresqlVersioning.Record(outcome, versioning);
                         results.AddRange(outcome.Retired);
                         results.AddRange(outcome.ReclaimedCurrent);
@@ -1215,7 +1251,7 @@ namespace PepperX.Core.Database.Postgresql.Implementations
                     }
                 }
 
-                await tx.CommitAsync(token).ConfigureAwait(false);
+                await tx.CommitAsync(CancellationToken.None).ConfigureAwait(false);
             }
 
             return versions.Count;
@@ -1286,7 +1322,7 @@ namespace PepperX.Core.Database.Postgresql.Implementations
                     }
                 }
 
-                await tx.CommitAsync(token).ConfigureAwait(false);
+                await tx.CommitAsync(CancellationToken.None).ConfigureAwait(false);
             }
 
             return await ReadByIdAsync(id, token).ConfigureAwait(false);
@@ -1321,9 +1357,8 @@ namespace PepperX.Core.Database.Postgresql.Implementations
         {
             await using (NpgsqlBatch batch = new NpgsqlBatch(connection, tx))
             {
-                NpgsqlBatchCommand advisory = new NpgsqlBatchCommand(_LockKeySql);
-                advisory.Parameters.AddWithValue("cid", containerId);
-                advisory.Parameters.Add(PostgresqlKeys.Param("key", key));
+                NpgsqlBatchCommand advisory = new NpgsqlBatchCommand(Queries.KeyLockQueries.Acquire);
+                advisory.Parameters.AddWithValue("id", PepperX.Core.DataTypes.KeyLockOrder.LockId(containerId, key));
                 batch.BatchCommands.Add(advisory);
                 if (condition != null)
                 {
@@ -1400,19 +1435,21 @@ namespace PepperX.Core.Database.Postgresql.Implementations
                 }
 
                 await AdjustCountersAsync(connection, tx, containerId, -1, -extent.SizeBytes, token).ConfigureAwait(false);
-                await tx.CommitAsync(token).ConfigureAwait(false);
+                await tx.CommitAsync(CancellationToken.None).ConfigureAwait(false);
                 return extent;
             }
         }
 
-        private const string _LockKeySql = "SELECT pg_advisory_xact_lock(hashtext(@cid || E'\\n' || encode(@key, 'escape')));";
-
-        private static async Task LockKeyAsync(NpgsqlConnection connection, NpgsqlTransaction tx, string containerId, string key, CancellationToken token)
+        /// <summary>
+        /// Serialize writers of one key until the transaction ends, with the lock every data-type command takes
+        /// (<see cref="PepperX.Core.DataTypes.KeyLockOrder.LockId"/>), so a REST, S3, WebSocket, or MCP write and a
+        /// command such as <c>INCR</c> or <c>APPEND</c> on the same key exclude each other on every node.
+        /// </summary>
+        internal static async Task LockKeyAsync(NpgsqlConnection connection, NpgsqlTransaction tx, string containerId, string key, CancellationToken token)
         {
-            await using (NpgsqlCommand advisory = new NpgsqlCommand(_LockKeySql, connection, tx))
+            await using (NpgsqlCommand advisory = new NpgsqlCommand(Queries.KeyLockQueries.Acquire, connection, tx))
             {
-                advisory.Parameters.AddWithValue("cid", containerId);
-                advisory.Parameters.Add(PostgresqlKeys.Param("key", key));
+                advisory.Parameters.AddWithValue("id", PepperX.Core.DataTypes.KeyLockOrder.LockId(containerId, key));
                 await advisory.ExecuteNonQueryAsync(token).ConfigureAwait(false);
             }
         }
@@ -1552,22 +1589,28 @@ namespace PepperX.Core.Database.Postgresql.Implementations
             // makes the extent live. If the janitor already reclaimed the intent (and the file with it), the
             // write must fail rather than commit a row with no file.
             ExtentStateEnum state = extent.State;
-            if (state == ExtentStateEnum.Pending)
+            bool pending = state == ExtentStateEnum.Pending;
+            if (pending)
             {
-                await using (NpgsqlCommand consume = new NpgsqlCommand(Queries.ExtentReferenceQueries.ConsumePending, connection, tx))
-                {
-                    consume.Parameters.AddWithValue("id", extent.Id);
-                    int consumed = await consume.ExecuteNonQueryAsync(token).ConfigureAwait(false);
-                    if (consumed != 1) throw new ConcurrentModificationException("The intent record of extent " + extent.Id + " was reclaimed before the write committed; retry the operation.");
-                }
                 // The row goes in live. The in-memory extent keeps saying Pending so a retried transaction (the
                 // consume above rolled back with it) consumes the intent again; the caller marks it Active once
                 // the write commits.
                 state = ExtentStateEnum.Active;
             }
 
-            await using (NpgsqlCommand cmd = new NpgsqlCommand(Queries.ExtentReferenceQueries.InsertExtent, connection, tx))
+            // One round trip: the intent row becomes the live row, or (a structured value) is consumed and a row inserted.
+            bool promote = pending && extent.ValueType == ValueTypeEnum.String;
+            await using (NpgsqlBatch batch = new NpgsqlBatch(connection, tx))
             {
+                NpgsqlBatchCommand? consume = null;
+                if (pending && !promote)
+                {
+                    consume = new NpgsqlBatchCommand(Queries.ExtentReferenceQueries.ConsumePending);
+                    consume.Parameters.AddWithValue("id", extent.Id);
+                    batch.BatchCommands.Add(consume);
+                }
+                NpgsqlBatchCommand cmd = new NpgsqlBatchCommand(promote ? Queries.ExtentReferenceQueries.PromotePending : Queries.ExtentReferenceQueries.InsertExtent);
+                batch.BatchCommands.Add(cmd);
                 cmd.Parameters.AddWithValue("id", extent.Id);
                 cmd.Parameters.AddWithValue("cid", extent.ContainerId);
                 cmd.Parameters.Add(PostgresqlKeys.Param("key", extent.Key));
@@ -1594,8 +1637,20 @@ namespace PepperX.Core.Database.Postgresql.Implementations
                 cmd.Parameters.AddWithValue("vid", extent.VersionId);
                 cmd.Parameters.AddWithValue("dm", extent.IsDeleteMarker);
                 cmd.Parameters.Add(new NpgsqlParameter("ncs", NpgsqlTypes.NpgsqlDbType.TimestampTz) { Value = extent.NoncurrentSinceUtc.HasValue ? Converters.AsUtc(extent.NoncurrentSinceUtc.Value) : DBNull.Value });
-                PostgresqlObjectAttributes.AddParameters(cmd, extent.Attributes);
-                object? sequence = await cmd.ExecuteScalarAsync(token).ConfigureAwait(false);
+                PostgresqlObjectAttributes.AddParameters(cmd.Parameters, extent.Attributes);
+                object? sequence = await batch.ExecuteScalarAsync(token).ConfigureAwait(false);
+                if (promote && sequence == null)
+                {
+                    bool exists;
+                    await using (NpgsqlCommand check = new NpgsqlCommand("SELECT EXISTS (SELECT 1 FROM containers WHERE id = @cid);", connection, tx))
+                    {
+                        check.Parameters.AddWithValue("cid", extent.ContainerId);
+                        exists = await check.ExecuteScalarAsync(token).ConfigureAwait(false) is true;
+                    }
+                    if (!exists) throw new ContainerNotFoundException(extent.ContainerId);
+                }
+                if ((promote && sequence == null) || (consume != null && consume.RecordsAffected != 1))
+                    throw new ConcurrentModificationException("The intent record of extent " + extent.Id + " was reclaimed before the write committed; retry the operation.");
 
                 // The extents table no longer has a foreign key to containers (an extent a backup references can
                 // outlive its container), so the insert itself checks the container before making a row live.
@@ -1637,7 +1692,7 @@ namespace PepperX.Core.Database.Postgresql.Implementations
         internal static async Task AdjustCountersAsync(NpgsqlConnection connection, NpgsqlTransaction tx, string containerId, long objectDelta, long byteDelta, CancellationToken token)
         {
             await using (NpgsqlCommand cmd = new NpgsqlCommand(
-                "UPDATE containers SET object_count = object_count + @od, total_bytes = total_bytes + @bd, last_update_utc = now() WHERE id = @cid;", connection, tx))
+                Queries.ContainerCounterQueries.Adjust, connection, tx))
             {
                 cmd.Parameters.AddWithValue("od", objectDelta);
                 cmd.Parameters.AddWithValue("bd", byteDelta);

@@ -318,6 +318,24 @@ namespace PepperX.Core.Database.Interfaces
         }
 
         /// <summary>
+        /// Settle a write that failed, possibly while its transaction was committing: when the write did not commit, remove
+        /// its file and its intent row; when it did commit, touch nothing, because the file now belongs to a live
+        /// object. Waits for a transaction whose outcome is still being decided. The default implementation, for a
+        /// driver without intent rows, removes the file.
+        /// </summary>
+        /// <param name="id">Extent identifier.</param>
+        /// <param name="destroyFile">Removes the write's file; called only when the write did not commit.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>True when the write was abandoned; false when it had committed (or was already cleaned up).</returns>
+        async Task<bool> AbandonPendingAsync(string id, Func<CancellationToken, Task> destroyFile, CancellationToken token = default)
+        {
+            if (destroyFile == null) throw new ArgumentNullException(nameof(destroyFile));
+            await destroyFile(token).ConfigureAwait(false);
+            await DiscardPendingAsync(id, token).ConfigureAwait(false);
+            return true;
+        }
+
+        /// <summary>
         /// Of the given extent identifiers, return those that have a row in any state. Used by the janitor to
         /// find orphan extent files. The default reads each id; drivers may override it with one query.
         /// </summary>

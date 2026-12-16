@@ -48,6 +48,13 @@ namespace PepperX.Core.Services
         private readonly LoggingModule? _Logging;
         private int _MaxChain = 10000;
 
+        // Extents waiting to be reclaimed. Those that arrive while a batch runs are reclaimed together by the next one: each
+        // row delete checks every table that references extents, and one transaction takes the locks for that once.
+        private const int _MaxBatch = 64;
+        private const int _MaxRunners = 2;
+        private readonly Queue<KeyValuePair<string, TaskCompletionSource<ExtentReclaimResult>>> _Waiting = new Queue<KeyValuePair<string, TaskCompletionSource<ExtentReclaimResult>>>();
+        private int _Runners = 0;
+
         #endregion
 
         #region Constructors-and-Factories
@@ -97,7 +104,7 @@ namespace PepperX.Core.Services
             {
                 token.ThrowIfCancellationRequested();
                 string id = queue.Dequeue();
-                ExtentReclaimResult result = await backups.ReclaimAsync(id, DestroyFilesAsync, token).ConfigureAwait(false);
+                ExtentReclaimResult result = await ReclaimTogetherAsync(backups, id).WaitAsync(token).ConfigureAwait(false);
                 if (handled == 0) first = result.Outcome;
                 handled++;
 
@@ -162,6 +169,72 @@ namespace PepperX.Core.Services
         #endregion
 
         #region Private-Methods
+
+        private Task<ExtentReclaimResult> ReclaimTogetherAsync(IBackupMethods backups, string id)
+        {
+            TaskCompletionSource<ExtentReclaimResult> done = new TaskCompletionSource<ExtentReclaimResult>(TaskCreationOptions.RunContinuationsAsynchronously);
+            lock (_Waiting)
+            {
+                _Waiting.Enqueue(new KeyValuePair<string, TaskCompletionSource<ExtentReclaimResult>>(id, done));
+                if (_Runners >= _MaxRunners) return done.Task;
+                _Runners++;
+            }
+            using (ExecutionContext.SuppressFlow())
+            {
+                _ = Task.Run(() => RunBatchesAsync(backups));
+            }
+            return done.Task;
+        }
+
+        private async Task RunBatchesAsync(IBackupMethods backups)
+        {
+            while (true)
+            {
+                List<KeyValuePair<string, TaskCompletionSource<ExtentReclaimResult>>> batch = new List<KeyValuePair<string, TaskCompletionSource<ExtentReclaimResult>>>();
+                lock (_Waiting)
+                {
+                    while (batch.Count < _MaxBatch && _Waiting.Count > 0) batch.Add(_Waiting.Dequeue());
+                    if (batch.Count == 0)
+                    {
+                        _Runners--;
+                        return;
+                    }
+                }
+
+                Dictionary<string, Extent> destroyed = new Dictionary<string, Extent>(StringComparer.Ordinal);
+                if (batch.Count > 1)
+                {
+                    try
+                    {
+                        HashSet<string> ids = new HashSet<string>(StringComparer.Ordinal);
+                        foreach (KeyValuePair<string, TaskCompletionSource<ExtentReclaimResult>> item in batch) ids.Add(item.Key);
+                        foreach (Extent row in await backups.ReclaimSimpleAsync(ids, DestroyFilesAsync, CancellationToken.None).ConfigureAwait(false)) destroyed[row.Id] = row;
+                    }
+                    catch (Exception ex)
+                    {
+                        // Nothing was committed, so each is reclaimed on its own; a file already gone is no obstacle.
+                        _Logging?.Debug(_Header + "reclaiming " + batch.Count + " extents one at a time after " + ex.Message);
+                    }
+                }
+
+                foreach (KeyValuePair<string, TaskCompletionSource<ExtentReclaimResult>> item in batch)
+                {
+                    if (destroyed.Remove(item.Key, out Extent? row))
+                    {
+                        item.Value.TrySetResult(new ExtentReclaimResult { Extent = row, Outcome = ExtentReclaimOutcomeEnum.Destroyed });
+                        continue;
+                    }
+                    try
+                    {
+                        item.Value.TrySetResult(await backups.ReclaimAsync(item.Key, DestroyFilesAsync, CancellationToken.None).ConfigureAwait(false));
+                    }
+                    catch (Exception ex)
+                    {
+                        item.Value.TrySetException(ex);
+                    }
+                }
+            }
+        }
 
         private async Task DestroyFilesAsync(Extent row, CancellationToken token)
         {

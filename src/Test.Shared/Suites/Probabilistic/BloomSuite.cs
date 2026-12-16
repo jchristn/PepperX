@@ -32,6 +32,7 @@ namespace Test.Shared.Suites.Probabilistic
             SketchEngineCases.AddCommon(cases, Suite, f, ref n);
             cases.Add(SketchCrossDump.EngineCase(Suite, "BLM", ref n, true));
             SketchEngineCases.AddLater(cases, Suite, f, ref n);
+            cases.Add(SketchEngineCases.DurableOnly(Suite, f, ref n, "Durable: commands read only the pages they need and answer as the Memory engine does", SketchEngineExtras.BloomPartialPagesAsync));
             return new TestSuiteDescriptor(Suite, "T-BLM: Bloom filters (BF.*)", cases);
         }
     }

@@ -306,7 +306,7 @@ namespace PepperX.Core.Memory.Engine
         }
 
         /// <summary>
-        /// Take the container gate's read side and a key's stripe for a read-only command (WARDEN_PLAN.md PF5):
+        /// Take the container gate's read side and a key's stripe for a read-only command (archive/WARDEN_PLAN.md PF5):
         /// shared with other readers when the key needs no lazy work, otherwise exclusively (see
         /// <see cref="NeedsExclusive"/>), so the command's lookups (<see cref="ReadLookup(bool, MemoryContainer?, string)"/>)
         /// can expire what is due. Never creates the container. Allocation-free when uncontended.
@@ -756,7 +756,7 @@ namespace PepperX.Core.Memory.Engine
         }
 
         /// <summary>
-        /// The live entry for a key, for a read-only command (WARDEN_PLAN.md PF5): with the stripe held shared, a
+        /// The live entry for a key, for a read-only command (archive/WARDEN_PLAN.md PF5): with the stripe held shared, a
         /// lookup that changes nothing (<see cref="Peek"/>); held exclusively, the usual <see cref="Lookup(MemoryContainer?, string)"/>.
         /// </summary>
         /// <param name="shared">Whether the caller holds the key's stripe shared.</param>

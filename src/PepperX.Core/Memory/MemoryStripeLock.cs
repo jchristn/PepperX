@@ -6,7 +6,7 @@ namespace PepperX.Core.Memory
     using System.Threading.Tasks;
 
     /// <summary>
-    /// One stripe of <see cref="MemoryLockTable"/>: an async reader-writer lock (WARDEN_PLAN.md PF5). Read-only
+    /// One stripe of <see cref="MemoryLockTable"/>: an async reader-writer lock (archive/WARDEN_PLAN.md PF5). Read-only
     /// commands hold it shared, so reads of one hot key run on every core; everything that changes a key holds it
     /// exclusively. The uncontended paths are one compare-and-swap and allocate nothing; a caller that has to wait
     /// is queued and handed the lock directly when it is its turn. Waiting writers hold new readers back, and a

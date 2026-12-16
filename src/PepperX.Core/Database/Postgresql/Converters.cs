@@ -95,8 +95,9 @@ namespace PepperX.Core.Database.Postgresql
                 Id = reader.GetString(reader.GetOrdinal("id")),
                 Name = reader.GetString(reader.GetOrdinal("name")),
                 Tags = DeserializeStringDict(reader.GetString(reader.GetOrdinal("tags"))),
-                ObjectCount = reader.GetInt64(reader.GetOrdinal("object_count")),
-                TotalBytes = reader.GetInt64(reader.GetOrdinal("total_bytes")),
+                // Counters are bookkeeping: one that drifted below zero must not make the container unreadable.
+                ObjectCount = Math.Max(0, reader.GetInt64(reader.GetOrdinal("object_count"))),
+                TotalBytes = Math.Max(0, reader.GetInt64(reader.GetOrdinal("total_bytes"))),
                 CreatedUtc = reader.GetDateTime(reader.GetOrdinal("created_utc")),
                 LastUpdateUtc = reader.GetDateTime(reader.GetOrdinal("last_update_utc"))
             };

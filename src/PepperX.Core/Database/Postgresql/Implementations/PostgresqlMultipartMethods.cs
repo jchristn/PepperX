@@ -89,7 +89,7 @@ namespace PepperX.Core.Database.Postgresql.Implementations
                 }
             }
 
-            await tx.CommitAsync(token).ConfigureAwait(false);
+            await tx.CommitAsync(CancellationToken.None).ConfigureAwait(false);
             }
 
             return upload;
@@ -229,7 +229,7 @@ namespace PepperX.Core.Database.Postgresql.Implementations
                     await upsert.ExecuteNonQueryAsync(token).ConfigureAwait(false);
                 }
 
-                await tx.CommitAsync(token).ConfigureAwait(false);
+                await tx.CommitAsync(CancellationToken.None).ConfigureAwait(false);
 
                 // Only report a superseded location when the new staged blob is at a different location.
                 if (priorLocation != null && !String.Equals(priorLocation, part.StorageLocation, StringComparison.Ordinal)) return priorLocation;

@@ -176,6 +176,8 @@ namespace PepperX.Core.Database.Postgresql
             // connection of the main pool, and a shared pool would deadlock under that pattern at full load.
             NpgsqlConnectionStringBuilder intent = new NpgsqlConnectionStringBuilder(_Settings.BuildConnectionString());
             intent.ApplicationName = String.IsNullOrEmpty(intent.ApplicationName) ? "pepperx-intents" : intent.ApplicationName + "-intents";
+            // Held for one statement and never while waiting for anything else, so a fraction of the main pool is enough.
+            intent.MaxPoolSize = Math.Max(1, _Settings.MaxPoolSize / 4);
             _IntentSource = NpgsqlDataSource.Create(intent.ConnectionString);
             _Extents = new PostgresqlExtentMethods(_DataSource, _IntentSource);
             _ReadLeases = new PostgresqlReadLeaseMethods(_DataSource);

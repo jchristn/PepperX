@@ -95,7 +95,7 @@ namespace Test.Shared
         public IDataTypeEngine CreateEngine()
         {
             if (_Stack == null || _Driver == null) throw new InvalidOperationException("The Durable contract target was not started.");
-            DurableTestHelper.ExecAsync(_Driver, "DELETE FROM extents WHERE container_id LIKE 'teng-db%'; UPDATE containers SET object_count = 0, total_bytes = 0, noncurrent_version_count = 0, noncurrent_bytes = 0, delete_marker_count = 0 WHERE id LIKE 'teng-db%';", CancellationToken.None)
+            DurableTestHelper.ExecAsync(_Driver, "DELETE FROM extents WHERE container_id LIKE 'teng-db%'; DELETE FROM container_counters WHERE container_id LIKE 'teng-db%';", CancellationToken.None)
                 .GetAwaiter().GetResult();
             IDataTypeEngine engine = _Stack.CreateEngine();
             if (_Versioned && engine is PepperX.Core.Database.Postgresql.PostgresqlDataTypeEngine durable) durable.StrictVersionChecks = true;

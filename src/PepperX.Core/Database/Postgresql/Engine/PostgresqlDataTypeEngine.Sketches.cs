@@ -8,6 +8,7 @@ namespace PepperX.Core.Database.Postgresql
     using PepperX.Core.Database.Postgresql.Implementations;
     using PepperX.Core.DataTypes.Engine;
     using PepperX.Core.DataTypes.Probabilistic;
+    using PepperX.Core.Enums;
     using PepperX.Core.Exceptions;
     using PepperX.Core.Models;
 
@@ -35,35 +36,35 @@ namespace PepperX.Core.Database.Postgresql
         public Task<SketchItemsResult> BloomAddAsync(DataTypeContext context, BloomInsertRequest request, CancellationToken token = default)
         {
             BloomInsertRequest r = request ?? throw new ArgumentNullException(nameof(request));
-            return SketchOneAsync(context, r.Key, true, r.Command, s => BloomOperations.Insert(s, r, ProbabilisticSettings.Default), token);
+            return SketchOneAsync(context, r.Key, true, r.Command, s => BloomOperations.Insert(s, r, ProbabilisticSettings.Default), token, r.Items);
         }
 
         /// <inheritdoc />
         public Task<SketchItemsResult> BloomExistsAsync(DataTypeContext context, SketchItemsRequest request, CancellationToken token = default)
         {
             SketchItemsRequest r = request ?? throw new ArgumentNullException(nameof(request));
-            return SketchOneAsync(context, r.Key, false, "bf.exists", s => BloomOperations.Exists(s, r), token);
+            return SketchOneAsync(context, r.Key, false, "bf.exists", s => BloomOperations.Exists(s, r), token, r.Items);
         }
 
         /// <inheritdoc />
         public Task<CountResult> BloomCardAsync(DataTypeContext context, KeyRequest request, CancellationToken token = default)
         {
             KeyRequest r = request ?? throw new ArgumentNullException(nameof(request));
-            return SketchOneAsync(context, r.Key, false, "bf.card", s => BloomOperations.Card(s, r), token);
+            return SketchOneAsync(context, r.Key, false, "bf.card", s => BloomOperations.Card(s, r), token, Array.Empty<byte[]>());
         }
 
         /// <inheritdoc />
         public Task<SketchInfoResult> BloomInfoAsync(DataTypeContext context, BloomInfoRequest request, CancellationToken token = default)
         {
             BloomInfoRequest r = request ?? throw new ArgumentNullException(nameof(request));
-            return SketchOneAsync(context, r.Key, false, "bf.info", s => BloomOperations.Info(s, r), token);
+            return SketchOneAsync(context, r.Key, false, "bf.info", s => BloomOperations.Info(s, r), token, Array.Empty<byte[]>());
         }
 
         /// <inheritdoc />
         public Task<SketchTextResult> BloomDebugAsync(DataTypeContext context, KeyRequest request, CancellationToken token = default)
         {
             KeyRequest r = request ?? throw new ArgumentNullException(nameof(request));
-            return SketchOneAsync(context, r.Key, false, "bf.debug", s => BloomOperations.Debug(s, r), token);
+            return SketchOneAsync(context, r.Key, false, "bf.debug", s => BloomOperations.Debug(s, r), token, Array.Empty<byte[]>());
         }
 
         /// <inheritdoc />
@@ -355,7 +356,7 @@ namespace PepperX.Core.Database.Postgresql
         internal static async Task<ProbabilisticSketch> LoadSketchAsync(PostgresqlEngineSession s, Extent e, CancellationToken token)
         {
             ProbabilisticSketch? sketch = await PostgresqlSketchMethods.LoadAsync(s.Connection, s.Transaction, e.Id, e.ValueType, token).ConfigureAwait(false);
-            if (sketch == null) throw new InvalidOperationException("The sketch header of extent " + e.Id + " is missing.");
+            if (sketch == null) throw MissingHeader(e);
             return sketch;
         }
 
@@ -377,14 +378,26 @@ namespace PepperX.Core.Database.Postgresql
 
         #region Private-Methods-Sketches
 
-        private async Task<T> SketchOneAsync<T>(DataTypeContext context, string key, bool write, string command, Func<SketchKeyState, T> operation, CancellationToken token)
+        /// <summary>
+        /// Run an operation on one sketch. With <paramref name="bloomItems"/>, the operation needs no more of a Bloom filter
+        /// than its header and the bits of those items, and only their pages are read.
+        /// </summary>
+        private async Task<T> SketchOneAsync<T>(DataTypeContext context, string key, bool write, string command, Func<SketchKeyState, T> operation, CancellationToken token, IReadOnlyList<byte[]>? bloomItems = null)
         {
             if (context == null) throw new ArgumentNullException(nameof(context));
             SketchOutcome<T> outcome = await RunAsync(context, new string[] { key }, async s =>
             {
                 Extent? e = await s.GetAsync(context.Container, key, token).ConfigureAwait(false);
                 if (write && e == null) await s.RequireContainerAsync(context.Container, token).ConfigureAwait(false);
-                SketchKeyState state = await LoadStateAsync(s, key, e, token).ConfigureAwait(false);
+                SketchKeyState state;
+                if (bloomItems != null && e != null && e.ValueType == ValueTypeEnum.BloomFilter)
+                {
+                    state = SketchKeyState.ForSketch(key, await PostgresqlSketchMethods.LoadBloomAsync(s.Connection, s.Transaction, e.Id, bloomItems, write, token).ConfigureAwait(false) ?? throw MissingHeader(e));
+                }
+                else
+                {
+                    state = await LoadStateAsync(s, key, e, token).ConfigureAwait(false);
+                }
                 long previousLength = state.Sketch != null ? state.Sketch.ImageLength : 0;
                 SketchOutcome<T> o = new SketchOutcome<T>();
                 try
@@ -441,6 +454,11 @@ namespace PepperX.Core.Database.Postgresql
             }, token).ConfigureAwait(false);
             outcome.Error?.Throw();
             return outcome.Result;
+        }
+
+        private static InvalidOperationException MissingHeader(Extent e)
+        {
+            return new InvalidOperationException("The sketch header of extent " + e.Id + " is missing.");
         }
 
         private static async Task<SketchKeyState> LoadStateAsync(PostgresqlEngineSession s, string key, Extent? e, CancellationToken token)

@@ -82,7 +82,7 @@ namespace PepperX.Core.Storage.Format
 
         private static async Task CopyExactAsync(Stream source, Stream destination, long count, CancellationToken token)
         {
-            byte[] buffer = new byte[_CopyBufferBytes];
+            byte[] buffer = new byte[(int)Math.Clamp(count, 1, _CopyBufferBytes)];
             long remaining = count;
 
             while (remaining > 0)

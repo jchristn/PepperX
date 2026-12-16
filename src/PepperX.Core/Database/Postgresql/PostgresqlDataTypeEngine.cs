@@ -11,6 +11,7 @@ namespace PepperX.Core.Database.Postgresql
     using PepperX.Core.DataTypes;
     using PepperX.Core.DataTypes.Engine;
     using PepperX.Core.Enums;
+    using PepperX.Core.Exceptions;
     using PepperX.Core.Events;
     using PepperX.Core.Models;
     using PepperX.Core.Telemetry;
@@ -119,6 +120,7 @@ namespace PepperX.Core.Database.Postgresql
 
         private static readonly AsyncLocal<PostgresqlEngineSession?> _Ambient = new AsyncLocal<PostgresqlEngineSession?>();
         private const string _UniqueViolation = "23505";
+        private const string _ForeignKeyViolation = "23503";
         private const string _DeadlockDetected = "40P01";
         private const string _SerializationFailure = "40001";
         private const long _RedisMaxStringBytes = 512L * 1024 * 1024;
@@ -205,7 +207,21 @@ namespace PepperX.Core.Database.Postgresql
         /// <param name="body">Command body.</param>
         /// <param name="token">Cancellation token.</param>
         /// <returns>Result.</returns>
-        internal async Task<T> RunLockedAsync<T>(DataTypeContext context, long[] lockIds, Func<PostgresqlEngineSession, Task<T>> body, CancellationToken token)
+        internal Task<T> RunLockedAsync<T>(DataTypeContext context, long[] lockIds, Func<PostgresqlEngineSession, Task<T>> body, CancellationToken token)
+        {
+            return RunOwnedAsync(context, lockIds, true, body, token);
+        }
+
+        /// <summary>
+        /// As <see cref="RunAsync"/>, but never sharing a transaction with other waiting commands: for a command that keeps
+        /// state cached between commands (a vector set's graph), which a shared transaction cannot use.
+        /// </summary>
+        internal Task<T> RunUncombinedAsync<T>(DataTypeContext context, IReadOnlyList<string> keys, Func<PostgresqlEngineSession, Task<T>> body, CancellationToken token)
+        {
+            return RunOwnedAsync(context, KeyLockOrder.LockIds(context.Container.Id, keys), false, body, token);
+        }
+
+        private async Task<T> RunOwnedAsync<T>(DataTypeContext context, long[] lockIds, bool combine, Func<PostgresqlEngineSession, Task<T>> body, CancellationToken token)
         {
             if (context == null) throw new ArgumentNullException(nameof(context));
             long[] ordered = KeyLockOrder.Order(lockIds);
@@ -221,6 +237,8 @@ namespace PepperX.Core.Database.Postgresql
             {
                 try
                 {
+                    if (combine && CombineCommands && ordered.Length == 1 && !context.NowUtc.HasValue)
+                        return await RunCombinedAsync(context, ordered, body, token).ConfigureAwait(false);
                     return await RunLockedAttemptsAsync(context, ordered, body, token).ConfigureAwait(false);
                 }
                 catch (Exception ex)
@@ -231,7 +249,7 @@ namespace PepperX.Core.Database.Postgresql
             }
         }
 
-        private async Task<T> RunLockedAttemptsAsync<T>(DataTypeContext context, long[] ordered, Func<PostgresqlEngineSession, Task<T>> body, CancellationToken token)
+        internal async Task<T> RunLockedAttemptsAsync<T>(DataTypeContext context, long[] ordered, Func<PostgresqlEngineSession, Task<T>> body, CancellationToken token)
         {
             for (int attempt = 0; ; attempt++)
             {
@@ -248,17 +266,18 @@ namespace PepperX.Core.Database.Postgresql
                         result = await body(session).ConfigureAwait(false);
                         await session.EndCommandAsync(token).ConfigureAwait(false);
                         session.KeepCommand();
-                        await session.FlushStagedAsync(token).ConfigureAwait(false);
+                        await session.SettleAsync(token).ConfigureAwait(false);
                         if (BeforeCommitHook != null) await BeforeCommitHook(connection, token).ConfigureAwait(false);
-                        await tx.CommitAsync(token).ConfigureAwait(false);
+                        // Not cancellable: a caller that gives up during COMMIT would leave its outcome unknown.
+                        await tx.CommitAsync(CancellationToken.None).ConfigureAwait(false);
                         committed = true;
                         await tx.DisposeAsync().ConfigureAwait(false);
                         done = session;
                     }
-                    catch (PostgresException ex) when (!committed && attempt < _ConflictRetries && IsTransient(ex))
+                    catch (Exception ex) when (!committed && attempt < _ConflictRetries && IsTransient(ex))
                     {
                         await RollbackAsync(tx, session).ConfigureAwait(false);
-                        _Logging?.Debug(_Header + "retrying after " + ex.SqlState + ": " + ex.MessageText);
+                        _Logging?.Debug(_Header + "retrying after " + ex.Message);
                     }
                     catch (Exception)
                     {
@@ -321,9 +340,16 @@ namespace PepperX.Core.Database.Postgresql
 
         #region Private-Methods
 
-        private static bool IsTransient(PostgresException ex)
+        /// <summary>
+        /// Whether a command lost a race and runs again from the start: a conflict PostgreSQL reported, or a value that
+        /// <c>FLUSHDB</c>, <c>FLUSHALL</c>, or a container delete removed under the command (they take no key locks), which
+        /// shows as a change to a row that is no longer live or, once the row is purged, as a foreign key violation.
+        /// </summary>
+        private static bool IsTransient(Exception error)
         {
-            return ex.SqlState == _UniqueViolation || ex.SqlState == _DeadlockDetected || ex.SqlState == _SerializationFailure;
+            if (error is ConcurrentModificationException) return true;
+            if (!(error is PostgresException ex)) return false;
+            return ex.SqlState == _ForeignKeyViolation || ex.SqlState == _UniqueViolation || ex.SqlState == _DeadlockDetected || ex.SqlState == _SerializationFailure;
         }
 
         private async Task RollbackAsync(NpgsqlTransaction tx, PostgresqlEngineSession session)
@@ -337,6 +363,7 @@ namespace PepperX.Core.Database.Postgresql
                 // A broken connection has already rolled back.
             }
             await tx.DisposeAsync().ConfigureAwait(false);
+            await session.QuiesceAsync().ConfigureAwait(false);
             await AbandonAsync(session.AllStaged()).ConfigureAwait(false);
         }
 

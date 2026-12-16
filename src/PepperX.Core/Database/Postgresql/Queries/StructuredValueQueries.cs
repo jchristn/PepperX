@@ -25,8 +25,9 @@ namespace PepperX.Core.Database.Postgresql.Queries
         /// </summary>
         internal const string Touch =
             "WITH t AS (UPDATE extents SET version = version + 1, member_count = member_count + @dc, member_bytes = member_bytes + @db, " +
-            "size_bytes = member_bytes + @db, last_update_utc = now() WHERE id = @id RETURNING container_id, version, member_count, member_bytes), " +
-            "c AS (UPDATE containers SET total_bytes = total_bytes + @db, last_update_utc = now() WHERE id = (SELECT container_id FROM t) AND @db <> 0 RETURNING 1) " +
+            "size_bytes = member_bytes + @db, last_update_utc = now() WHERE id = @id AND state = 'Active' RETURNING container_id, version, member_count, member_bytes), " +
+            "c AS (" + ContainerCounterQueries.Insert + "SELECT container_id, " + ContainerCounterQueries.Slot + ", 0, @db, 0, 0, 0, now() FROM t WHERE @db <> 0" +
+            ContainerCounterQueries.Merge + " RETURNING 1) " +
             "SELECT version, member_count, member_bytes FROM t;";
 
         /// <summary>
@@ -90,8 +91,7 @@ namespace PepperX.Core.Database.Postgresql.Queries
         /// <summary>
         /// Move a container's counters. Parameters <c>@cid</c>, <c>@od</c>, <c>@bd</c>.
         /// </summary>
-        internal const string AdjustContainer =
-            "UPDATE containers SET object_count = object_count + @od, total_bytes = total_bytes + @bd, last_update_utc = now() WHERE id = @cid;";
+        internal const string AdjustContainer = ContainerCounterQueries.Adjust;
 
         /// <summary>
         /// Read a row's labels.

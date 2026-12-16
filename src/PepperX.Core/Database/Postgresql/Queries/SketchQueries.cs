@@ -20,6 +20,12 @@ namespace PepperX.Core.Database.Postgresql.Queries
             "SELECT page_number, page FROM sketch_pages WHERE extent_id = @id;";
 
         /// <summary>
+        /// Some pages of a sketch. Parameter <c>@nums</c> integer[].
+        /// </summary>
+        internal const string ReadSomePages =
+            "SELECT page_number, page FROM sketch_pages WHERE extent_id = @id AND page_number = ANY(@nums);";
+
+        /// <summary>
         /// Insert or rewrite a sketch's header. Parameters <c>@kind</c> smallint, <c>@p</c> and <c>@c</c> JSON text,
         /// <c>@ps</c> integer page size, <c>@tb</c> bigint image length.
         /// </summary>

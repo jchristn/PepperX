@@ -13,7 +13,7 @@ namespace Test.Shared.Suites
     using Touchstone.Core;
 
     /// <summary>
-    /// P5 (WARDEN_PLAN.md): every analytics view and the backup list restricted to a set of containers in one
+    /// P5 (archive/WARDEN_PLAN.md): every analytics view and the backup list restricted to a set of containers in one
     /// call. Analytics take <c>containers</c> (comma-separated, an array over WebSockets and MCP), backups take
     /// <c>containers</c> on <c>GET /v1.0/backups</c> and <c>Containers</c> on <c>POST /v1.0/backups/enumerate</c>,
     /// the WebSocket <c>BackupList</c> operation, and the MCP <c>pepperx_backup_list</c> tool. At most 1000 names;

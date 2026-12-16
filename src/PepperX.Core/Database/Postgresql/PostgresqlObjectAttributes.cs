@@ -51,18 +51,18 @@ namespace PepperX.Core.Database.Postgresql
         /// <summary>
         /// Add the <see cref="Parameters"/> for an extent's scalar attribute columns.
         /// </summary>
-        /// <param name="cmd">Insert command.</param>
+        /// <param name="parameters">The insert's parameters.</param>
         /// <param name="attributes">Attributes, or null.</param>
-        internal static void AddParameters(NpgsqlCommand cmd, ObjectAttributes? attributes)
+        internal static void AddParameters(NpgsqlParameterCollection parameters, ObjectAttributes? attributes)
         {
-            cmd.Parameters.Add(Text("cdisp", attributes?.ContentDisposition));
-            cmd.Parameters.Add(Text("cenc", attributes?.ContentEncoding));
-            cmd.Parameters.Add(Text("clang", attributes?.ContentLanguage));
-            cmd.Parameters.Add(Text("cctl", attributes?.CacheControl));
-            cmd.Parameters.Add(Text("chexp", attributes?.ExpiresHeader));
-            cmd.Parameters.Add(new NpgsqlParameter("ckalg", NpgsqlDbType.Varchar) { Value = attributes?.ChecksumAlgorithm.HasValue == true ? attributes.ChecksumAlgorithm.Value.ToString() : DBNull.Value });
-            cmd.Parameters.Add(new NpgsqlParameter("ckval", NpgsqlDbType.Varchar) { Value = (object?)attributes?.ChecksumValue ?? DBNull.Value });
-            cmd.Parameters.Add(new NpgsqlParameter("cktype", NpgsqlDbType.Varchar) { Value = attributes?.ChecksumType.HasValue == true ? attributes.ChecksumType.Value.ToString() : DBNull.Value });
+            parameters.Add(Text("cdisp", attributes?.ContentDisposition));
+            parameters.Add(Text("cenc", attributes?.ContentEncoding));
+            parameters.Add(Text("clang", attributes?.ContentLanguage));
+            parameters.Add(Text("cctl", attributes?.CacheControl));
+            parameters.Add(Text("chexp", attributes?.ExpiresHeader));
+            parameters.Add(new NpgsqlParameter("ckalg", NpgsqlDbType.Varchar) { Value = attributes?.ChecksumAlgorithm.HasValue == true ? attributes.ChecksumAlgorithm.Value.ToString() : DBNull.Value });
+            parameters.Add(new NpgsqlParameter("ckval", NpgsqlDbType.Varchar) { Value = (object?)attributes?.ChecksumValue ?? DBNull.Value });
+            parameters.Add(new NpgsqlParameter("cktype", NpgsqlDbType.Varchar) { Value = attributes?.ChecksumType.HasValue == true ? attributes.ChecksumType.Value.ToString() : DBNull.Value });
         }
 
         /// <summary>

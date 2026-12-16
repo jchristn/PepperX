@@ -11,7 +11,7 @@ namespace Test.Shared.Suites
     using Touchstone.Core;
 
     /// <summary>
-    /// T-HKW: hot-key writes in Memory mode (WARDEN_PLAN.md PF5 follow-up). A writer that waits for a contended stripe
+    /// T-HKW: hot-key writes in Memory mode (archive/WARDEN_PLAN.md PF5 follow-up). A writer that waits for a contended stripe
     /// may bring its critical section; the stripe's holder runs the queued sections at the head of the writer queue
     /// before releasing (flat combining), up to a budget, stopping at a writer without one and while readers wait.
     /// <c>INCR</c> and its family use it, so a hot counter's increments run back to back on one thread and stay exact.

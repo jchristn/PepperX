@@ -84,6 +84,7 @@ namespace PepperX.Core.Services
                 Dictionary<string, long> targetCount = new Dictionary<string, long>();
                 Dictionary<string, long> targetBytes = new Dictionary<string, long>();
                 HashSet<string> counted = new HashSet<string>(StringComparer.Ordinal);
+                Dictionary<string, RehydrationRestored> restored = new Dictionary<string, RehydrationRestored>(StringComparer.Ordinal);
 
                 IReadOnlyList<ContainerManifest> manifests = await _Storage.ReadAllContainerManifestsAsync(token).ConfigureAwait(false);
                 report.ContainersDiscovered = manifests.Count;
@@ -114,8 +115,9 @@ namespace PepperX.Core.Services
                     report.ExtentsDiscovered++;
                     Extent? existing = await _Db.Extents.ReadByIdAsync(header.ExtentId, token).ConfigureAwait(false);
 
-                    // A file a row names (live, retained for a backup, a snapshot, or an intent) is accounted for.
-                    if (existing != null && existing.State != ExtentStateEnum.Active && existing.State != ExtentStateEnum.Deleting)
+                    // A file a row names (retained for a backup, a snapshot, an intent, or a deleted value the janitor has
+                    // yet to remove) is accounted for, and is not a live object to count.
+                    if (existing != null && existing.State != ExtentStateEnum.Active)
                     {
                         continue;
                     }
@@ -157,7 +159,7 @@ namespace PepperX.Core.Services
                             files.Add(new RehydrationVersionFile(header, location, expiresUtc));
                             continue;
                         }
-                        await RehydrateStructuredAsync(location, header, existing, expiresUtc, mutate, report, targetCount, targetBytes, counted, token).ConfigureAwait(false);
+                        await RehydrateStructuredAsync(location, header, existing, expiresUtc, mutate, report, targetCount, targetBytes, counted, restored, token).ConfigureAwait(false);
                         continue;
                     }
 
@@ -184,8 +186,10 @@ namespace PepperX.Core.Services
                             rebuilt.ExpiresUtc = expiresUtc;
                             try
                             {
+                                await GiveWayAsync(header, restored, report, targetCount, targetBytes, counted, token).ConfigureAwait(false);
                                 await _Db.Extents.CreateAsync(rebuilt, token).ConfigureAwait(false);
                                 report.RowsAdded++;
+                                restored[rebuilt.Id] = new RehydrationRestored(header, location, null, header.SizeBytes);
                             }
                             catch (Exception ex) when (ex is not OperationCanceledException)
                             {
@@ -218,7 +222,7 @@ namespace PepperX.Core.Services
                 foreach (List<RehydrationVersionFile> files in structuredFiles.Values)
                 {
                     token.ThrowIfCancellationRequested();
-                    await RehydrateStructuredVersionsAsync(files, report, targetCount, targetBytes, counted, token).ConfigureAwait(false);
+                    await RehydrateStructuredVersionsAsync(files, report, targetCount, targetBytes, counted, restored, token).ConfigureAwait(false);
                 }
 
                 await RemoveOrphansAsync(mutate, report, targetCount, targetBytes, counted, token).ConfigureAwait(false);
@@ -418,7 +422,7 @@ namespace PepperX.Core.Services
         /// are reported and their files kept. Backups taken with IncludeVersions are what preserve a structured key's
         /// history.
         /// </summary>
-        private async Task RehydrateStructuredVersionsAsync(List<RehydrationVersionFile> files, RehydrationReport report, Dictionary<string, long> targetCount, Dictionary<string, long> targetBytes, HashSet<string> counted, CancellationToken token)
+        private async Task RehydrateStructuredVersionsAsync(List<RehydrationVersionFile> files, RehydrationReport report, Dictionary<string, long> targetCount, Dictionary<string, long> targetBytes, HashSet<string> counted, Dictionary<string, RehydrationRestored> restored, CancellationToken token)
         {
             files.Sort((a, b) =>
             {
@@ -430,7 +434,7 @@ namespace PepperX.Core.Services
             Extent? current = await _Db.Extents.ReadActiveAsync(newest.Header.ContainerId, newest.Header.Key, token).ConfigureAwait(false);
             int skippedFrom = 1;
             if (current != null) skippedFrom = 0;
-            else await RehydrateStructuredAsync(newest.Location, newest.Header, null, newest.ExpiresUtc, true, report, targetCount, targetBytes, counted, token).ConfigureAwait(false);
+            else await RehydrateStructuredAsync(newest.Location, newest.Header, null, newest.ExpiresUtc, true, report, targetCount, targetBytes, counted, restored, token).ConfigureAwait(false);
 
             for (int i = skippedFrom; i < files.Count; i++)
             {
@@ -440,7 +444,7 @@ namespace PepperX.Core.Services
             }
         }
 
-        private async Task RehydrateStructuredAsync(string location, ExtentHeader header, Extent? existing, DateTime? expiresUtc, bool mutate, RehydrationReport report, Dictionary<string, long> targetCount, Dictionary<string, long> targetBytes, HashSet<string> counted, CancellationToken token)
+        private async Task RehydrateStructuredAsync(string location, ExtentHeader header, Extent? existing, DateTime? expiresUtc, bool mutate, RehydrationReport report, Dictionary<string, long> targetCount, Dictionary<string, long> targetBytes, HashSet<string> counted, Dictionary<string, RehydrationRestored> restored, CancellationToken token)
         {
             IStructuredValueMethods? values = _Db.StructuredValues;
 
@@ -457,6 +461,12 @@ namespace PepperX.Core.Services
             if (!String.Equals(liveId, header.ExtentId, StringComparison.Ordinal))
             {
                 Extent? live = await _Db.Extents.ReadByIdAsync(liveId, token).ConfigureAwait(false);
+                if (live != null && mutate && restored.TryGetValue(liveId, out RehydrationRestored? earlier) && header.Version > earlier.Header.Version)
+                {
+                    // Two snapshots of one value, the older found first: the newer one replaces it.
+                    await WithdrawAsync(liveId, earlier, restored, report, targetCount, targetBytes, counted, token).ConfigureAwait(false);
+                    live = null;
+                }
                 if (live != null)
                 {
                     if (live.State == ExtentStateEnum.Active && counted.Add(live.Id)) AddTarget(targetCount, targetBytes, live.ContainerId, live.SizeBytes);
@@ -505,9 +515,11 @@ namespace PepperX.Core.Services
             rebuilt.ExpiresUtc = expiresUtc;
             try
             {
-                Extent restored = await values.RestoreAsync(rebuilt, value, token).ConfigureAwait(false);
-                counted.Add(restored.Id);
-                AddTarget(targetCount, targetBytes, restored.ContainerId, restored.SizeBytes);
+                await GiveWayAsync(header, restored, report, targetCount, targetBytes, counted, token).ConfigureAwait(false);
+                Extent row = await values.RestoreAsync(rebuilt, value, token).ConfigureAwait(false);
+                counted.Add(row.Id);
+                AddTarget(targetCount, targetBytes, row.ContainerId, row.SizeBytes);
+                restored[row.Id] = new RehydrationRestored(header, location, String.Equals(liveId, header.ExtentId, StringComparison.Ordinal) ? null : header.ExtentId, row.SizeBytes);
                 report.RowsAdded++;
                 report.StructuredRestored++;
             }
@@ -546,6 +558,36 @@ namespace PepperX.Core.Services
                     report.Drift.Add("Snapshot " + header.ExtentId + " of " + RedisKeyCodec.Display(header.Key) + " could not be recorded: " + ex.Message);
                 }
             }
+        }
+
+        /// <summary>
+        /// Make way for a value about to be restored. Storage can hold two values of one key when the database was lost: a
+        /// replaced value's file stays until it is reclaimed. The files are found in no particular order, so a value this
+        /// run restored gives way to one created after it. A row this run did not write always stays.
+        /// </summary>
+        private async Task GiveWayAsync(ExtentHeader header, Dictionary<string, RehydrationRestored> restored, RehydrationReport report, Dictionary<string, long> targetCount, Dictionary<string, long> targetBytes, HashSet<string> counted, CancellationToken token)
+        {
+            Extent? current = await _Db.Extents.ReadActiveRowAsync(header.ContainerId, header.Key, token).ConfigureAwait(false);
+            if (current == null || !restored.TryGetValue(current.Id, out RehydrationRestored? earlier)) return;
+            if (header.CreatedUtc <= earlier.Header.CreatedUtc) return;
+            await WithdrawAsync(current.Id, earlier, restored, report, targetCount, targetBytes, counted, token).ConfigureAwait(false);
+        }
+
+        /// <summary>
+        /// Take back a row this run restored. Its file is kept and reported, as every file without a row is.
+        /// </summary>
+        private async Task WithdrawAsync(string id, RehydrationRestored earlier, Dictionary<string, RehydrationRestored> restored, RehydrationReport report, Dictionary<string, long> targetCount, Dictionary<string, long> targetBytes, HashSet<string> counted, CancellationToken token)
+        {
+            if (earlier.SnapshotId != null) await _Db.Extents.PurgeAsync(earlier.SnapshotId, token).ConfigureAwait(false);
+            await _Db.Extents.PurgeAsync(id, token).ConfigureAwait(false);
+            restored.Remove(id);
+            counted.Remove(id);
+            targetCount[earlier.Header.ContainerId] -= 1;
+            targetBytes[earlier.Header.ContainerId] -= earlier.CountedBytes;
+            report.RowsAdded--;
+            if (earlier.SnapshotId != null) report.StructuredRestored--;
+            report.Drift.Add("Extent " + earlier.Header.ExtentId + " (" + RedisKeyCodec.Display(earlier.Header.Key) + ") holds an older value of a key whose newer value is also in storage; the newer one is restored and the older file is kept.");
+            AddUnreferenced(report, earlier.Location, earlier.Header.SizeBytes);
         }
 
         private async Task ReportStaleSnapshotsAsync(RehydrationReport report, CancellationToken token)
@@ -639,10 +681,13 @@ namespace PepperX.Core.Services
 
         private async Task ReconcileCountersAsync(Dictionary<string, long> targetCount, Dictionary<string, long> targetBytes, bool mutate, RehydrationReport report, CancellationToken token)
         {
+            // The stored counters as they are: reading a container shows one that drifted below zero as zero.
+            Dictionary<string, ContainerStatistics> stored = new Dictionary<string, ContainerStatistics>(StringComparer.Ordinal);
+            foreach (ContainerStatistics statistics in await _Db.Containers.ReadAllStatisticsAsync(token).ConfigureAwait(false)) stored[statistics.Id] = statistics;
+
             foreach (KeyValuePair<string, long> entry in targetCount)
             {
-                Container? container = await _Db.Containers.ReadByIdAsync(entry.Key, token).ConfigureAwait(false);
-                if (container == null) continue;
+                if (!stored.TryGetValue(entry.Key, out ContainerStatistics? container)) continue;
 
                 long countDelta = entry.Value - container.ObjectCount;
                 long byteDelta = targetBytes[entry.Key] - container.TotalBytes;

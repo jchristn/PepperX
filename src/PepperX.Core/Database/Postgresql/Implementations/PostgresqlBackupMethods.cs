@@ -179,6 +179,48 @@ namespace PepperX.Core.Database.Postgresql.Implementations
         }
 
         /// <inheritdoc />
+        public async Task<IReadOnlyList<Extent>> ReclaimSimpleAsync(IReadOnlyCollection<string> extentIds, Func<Extent, CancellationToken, Task> destroyFiles, CancellationToken token = default)
+        {
+            if (extentIds == null) throw new ArgumentNullException(nameof(extentIds));
+            if (destroyFiles == null) throw new ArgumentNullException(nameof(destroyFiles));
+
+            List<Extent> rows = new List<Extent>();
+            if (extentIds.Count == 0) return rows;
+            await using (NpgsqlConnection connection = await _DataSource.OpenConnectionAsync(token).ConfigureAwait(false))
+            await using (NpgsqlTransaction tx = await connection.BeginTransactionAsync(token).ConfigureAwait(false))
+            {
+                await using (NpgsqlCommand cmd = new NpgsqlCommand("SELECT " + PostgresqlExtentMethods.Columns + ExtentReferenceQueries.LockManyForReclaimWhere, connection, tx))
+                {
+                    cmd.Parameters.AddWithValue("ids", new List<string>(extentIds).ToArray());
+                    await ReadExtentsAsync(cmd, rows, token).ConfigureAwait(false);
+                }
+                if (rows.Count == 0) return rows;
+
+                // Asked once the rows are locked: from here on no reference to them can appear.
+                HashSet<string> referenced = new HashSet<string>(StringComparer.Ordinal);
+                await using (NpgsqlCommand cmd = new NpgsqlCommand(ExtentReferenceQueries.ReferencedAmong, connection, tx))
+                {
+                    cmd.Parameters.AddWithValue("ids", rows.ConvertAll(r => r.Id).ToArray());
+                    await using (NpgsqlDataReader reader = await cmd.ExecuteReaderAsync(token).ConfigureAwait(false))
+                    {
+                        while (await reader.ReadAsync(token).ConfigureAwait(false)) referenced.Add(reader.GetString(0));
+                    }
+                }
+                rows.RemoveAll(r => referenced.Contains(r.Id));
+                if (rows.Count == 0) return rows;
+
+                foreach (Extent row in rows) await destroyFiles(row, token).ConfigureAwait(false);
+                await using (NpgsqlCommand cmd = new NpgsqlCommand(ExtentReferenceQueries.DeleteRows, connection, tx))
+                {
+                    cmd.Parameters.AddWithValue("ids", rows.ConvertAll(r => r.Id).ToArray());
+                    await cmd.ExecuteNonQueryAsync(token).ConfigureAwait(false);
+                }
+                await tx.CommitAsync(token).ConfigureAwait(false);
+            }
+            return rows;
+        }
+
+        /// <inheritdoc />
         public async Task<bool> IsReferencedAsync(string extentId, CancellationToken token = default)
         {
             if (String.IsNullOrEmpty(extentId)) throw new ArgumentNullException(nameof(extentId));

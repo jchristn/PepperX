@@ -94,6 +94,7 @@ namespace PepperX.Core.DataTypes.Probabilistic
         /// <param name="destination">Destination (offset plus length must not pass the image end).</param>
         public void CopyImage(long offset, Span<byte> destination)
         {
+            if (Pages.Partial != null) throw new InvalidOperationException("The sketch was loaded in part and has no whole image.");
             PrepareImage();
             int done = 0;
             foreach (SketchBytes r in Regions)
@@ -120,6 +121,11 @@ namespace PepperX.Core.DataTypes.Probabilistic
             long start = pageNumber * Pages.PageSizeBytes;
             if (pageNumber < 0 || start >= length) throw new ArgumentOutOfRangeException(nameof(pageNumber));
             byte[] page = new byte[(int)Math.Min(Pages.PageSizeBytes, length - start)];
+            if (Pages.Partial != null)
+            {
+                Pages.PartialPage(start).AsSpan(0, page.Length).CopyTo(page);
+                return page;
+            }
             CopyImage(start, page);
             return page;
         }

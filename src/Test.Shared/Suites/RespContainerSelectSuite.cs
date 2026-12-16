@@ -11,7 +11,7 @@ namespace Test.Shared.Suites
     using Touchstone.Core;
 
     /// <summary>
-    /// T-PXSEL: <c>PEPPERX.SELECT &lt;container&gt;</c> (WARDEN_PLAN.md P1) selects a container by name for the
+    /// T-PXSEL: <c>PEPPERX.SELECT &lt;container&gt;</c> (archive/WARDEN_PLAN.md P1) selects a container by name for the
     /// connection, as <c>SELECT n</c> selects <c>resp&lt;n&gt;</c>: the container is created on first use, names
     /// follow the container rules, <c>CLIENT INFO</c> and <c>CLIENT LIST</c> show it, and <c>MULTI</c>,
     /// <c>WATCH</c>, blocking commands, and keyspace notifications behave as after <c>SELECT</c>. Built for Durable

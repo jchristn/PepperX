@@ -256,7 +256,7 @@ namespace Test.Performance
 
         private static Workload GetHotKey()
         {
-            // WARDEN_PLAN.md PF5: reads of one key all map to one lock stripe, so they scale with connections only
+            // archive/WARDEN_PLAN.md PF5: reads of one key all map to one lock stripe, so they scale with connections only
             // when readers share the stripe.
             return new Workload
             {

@@ -8,6 +8,8 @@ namespace PepperX.Core.DataTypes.Probabilistic
     /// Top-K buckets, t-digest nodes), held in 64 KiB segments so no region lands on the large object heap, with
     /// little-endian accessors matching the C structures RedisBloom dumps. Every write reports its image offset to
     /// the owning sketch's <see cref="SketchPageTracker"/>, so Durable mode knows which pages changed.
+    /// <para>A region of a sketch loaded in part (<see cref="SketchPageTracker.Partial"/>) supports <see cref="GetByte"/> and
+    /// <see cref="SetByte"/> only, which is what a Bloom filter uses.</para>
     /// <para>Aligned multi-byte accessors (offset a multiple of the value size) never straddle a segment.</para>
     /// </summary>
     public sealed class SketchBytes
@@ -54,6 +56,12 @@ namespace PepperX.Core.DataTypes.Probabilistic
             Length = length;
             long count = (length + SegmentMask) >> SegmentShift;
             if (count > Int32.MaxValue) throw new ArgumentOutOfRangeException(nameof(length));
+            if (tracker.Partial != null)
+            {
+                // The sketch was loaded in part: its bytes are the tracker's pages.
+                _Segments = Array.Empty<byte[]>();
+                return;
+            }
             _Segments = new byte[count][];
             for (long i = 0; i < count; i++)
             {
@@ -73,6 +81,7 @@ namespace PepperX.Core.DataTypes.Probabilistic
         /// <returns>Value.</returns>
         public byte GetByte(long offset)
         {
+            if (_Tracker.Partial != null) return _Tracker.PartialPage(BaseOffset + offset)[(BaseOffset + offset) % _Tracker.PageSizeBytes];
             return _Segments[offset >> SegmentShift][offset & SegmentMask];
         }
 
@@ -83,7 +92,8 @@ namespace PepperX.Core.DataTypes.Probabilistic
         /// <param name="value">Value.</param>
         public void SetByte(long offset, byte value)
         {
-            _Segments[offset >> SegmentShift][offset & SegmentMask] = value;
+            if (_Tracker.Partial != null) _Tracker.PartialPage(BaseOffset + offset)[(BaseOffset + offset) % _Tracker.PageSizeBytes] = value;
+            else _Segments[offset >> SegmentShift][offset & SegmentMask] = value;
             _Tracker.Mark(BaseOffset + offset);
         }
 
@@ -218,6 +228,7 @@ namespace PepperX.Core.DataTypes.Probabilistic
         public void Load(SketchImageSource source)
         {
             if (source == null) throw new ArgumentNullException(nameof(source));
+            if (_Tracker.Partial != null) return;
             for (int i = 0; i < _Segments.Length; i++)
             {
                 source.CopyTo(BaseOffset + ((long)i << SegmentShift), _Segments[i]);

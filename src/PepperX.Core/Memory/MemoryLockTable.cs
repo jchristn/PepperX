@@ -8,7 +8,7 @@ namespace PepperX.Core.Memory
     /// <summary>
     /// Async-aware key lock stripes. A key maps to one stripe by hashing its container and key; every change to
     /// a key, including expiry and eviction, happens while holding its stripe exclusively. A read-only command may
-    /// hold the stripe shared instead (WARDEN_PLAN.md PF5): readers of one key run at once, and none of them changes
+    /// hold the stripe shared instead (archive/WARDEN_PLAN.md PF5): readers of one key run at once, and none of them changes
     /// the key while it holds the stripe shared. Commands over several keys take their stripes in ascending stripe
     /// order (<see cref="GetOrderedStripes"/>), shared or exclusive alike, so two such commands never deadlock. The
     /// evictor and active expiry use <see cref="TryWait"/> and skip a busy stripe, so a writer that triggers

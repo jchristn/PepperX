@@ -176,6 +176,33 @@ namespace Test.Shared.Suites
                 await rig.Backups.DeleteAsync(backup.Id, ct);
             });
 
+            yield return Fresh("T-BKP-09B", "Extents reclaimed together: those a backup references are Retained, the others go with their files, and the counters stay exact", async (rig, ct) =>
+            {
+                const int objects = 120;
+                ContainerResponse c = await DurableTestHelper.NewContainerAsync(rig.Stack, ct);
+                Extent[] covered = new Extent[objects / 2];
+                Extent[] later = new Extent[objects / 2];
+                await Task.WhenAll(Enumerable.Range(0, covered.Length).Select(async i => covered[i] = await RowAsync(rig, (await WriteAsync(rig, c.Name, "old" + i, "v" + i, ct)).ExtentId, ct)));
+                Backup backup = await rig.Backups.CreateAsync(new BackupCreateRequest { Container = c.Name }, ct);
+                await Task.WhenAll(Enumerable.Range(0, later.Length).Select(async i => later[i] = await RowAsync(rig, (await WriteAsync(rig, c.Name, "new" + i, "v" + i, ct)).ExtentId, ct)));
+                Check.Equal((long)objects, (await rig.Stack.Db.Containers.ReadByNameAsync(c.Name, ct))!.ObjectCount, "counted as written, from many sessions");
+
+                await Task.WhenAll(Enumerable.Range(0, objects).Select(i => rig.Stack.Deletes.DeleteAsync(c.Name, (i % 2 == 0 ? "old" : "new") + (i / 2), ct)));
+                foreach (Extent e in covered) await AssertRetainedAsync(rig, e, ct);
+                foreach (Extent e in later)
+                {
+                    Check.Equal(0L, await CountAsync(rig, "SELECT count(*) FROM extents WHERE id = @p0;", e.Id), "the row is gone");
+                    Check.False(await rig.Stack.Storage.ExistsAsync(e.StorageLocation, ct), "the file is gone");
+                }
+                Container after = (await rig.Stack.Db.Containers.ReadByNameAsync(c.Name, ct))!;
+                Check.Equal(0L, after.ObjectCount, "no objects");
+                Check.Equal(0L, after.TotalBytes, "no bytes");
+                Check.True(rig.Stack.Settings.Database.BuildConnectionString().Contains("GSS Encryption Mode=Disable", StringComparison.Ordinal), "connections never start the Kerberos library");
+
+                await rig.Backups.DeleteAsync(backup.Id, ct);
+                Check.Equal(0L, await CountAsync(rig, "SELECT count(*) FROM extents WHERE container_id = @p0;", c.Id), "the backup's extents go with it");
+            });
+
             yield return Fresh("T-BKP-10", "Expiry of a covered object leaves its extent Retained", async (rig, ct) =>
             {
                 ContainerResponse c = await DurableTestHelper.NewContainerAsync(rig.Stack, ct);

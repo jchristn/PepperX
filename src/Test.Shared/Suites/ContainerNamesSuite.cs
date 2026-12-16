@@ -11,7 +11,7 @@ namespace Test.Shared.Suites
     using Touchstone.Core;
 
     /// <summary>
-    /// P2 (WARDEN_PLAN.md): container enumeration by a list of names on <c>POST /v1.0/containers/enumerate</c>,
+    /// P2 (archive/WARDEN_PLAN.md): container enumeration by a list of names on <c>POST /v1.0/containers/enumerate</c>,
     /// <c>GET /v1.0/containers?names=</c>, the WebSocket <c>ContainerEnumerate</c> operation, and the MCP
     /// <c>pepperx_container_enumerate</c> tool: exact matches only, unknown names skipped, paging and ordering
     /// as for any filter, at most 1000 names (more is a 400), and a page of 1000 named containers in one call.

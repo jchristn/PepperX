@@ -32,6 +32,16 @@ namespace PepperX.Core.Database.Interfaces
         Task<ExtentReclaimResult> ReclaimAsync(string extentId, Func<Extent, CancellationToken, Task> destroyFiles, CancellationToken token = default);
 
         /// <summary>
+        /// Reclaim several extents in one transaction, under their rows' locks, when nothing about them needs more than
+        /// that: dead strings with a file of their own that nothing references.
+        /// </summary>
+        /// <param name="extentIds">Extent identifiers.</param>
+        /// <param name="destroyFiles">Deletes the files a locked row owns.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>The destroyed rows; every other extent is left as it was, for <see cref="ReclaimAsync"/>.</returns>
+        Task<IReadOnlyList<Extent>> ReclaimSimpleAsync(IReadOnlyCollection<string> extentIds, Func<Extent, CancellationToken, Task> destroyFiles, CancellationToken token = default);
+
+        /// <summary>
         /// Whether a backup or a restored object references an extent.
         /// </summary>
         /// <param name="extentId">Extent identifier.</param>

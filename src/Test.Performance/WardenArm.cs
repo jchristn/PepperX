@@ -5,7 +5,7 @@ namespace Test.Performance
     using System.Globalization;
 
     /// <summary>
-    /// One arm of the Warden benchmark (WARDEN_PLAN.md W19.2): where the REST, S3, and RESP workloads are sent and
+    /// One arm of the Warden benchmark (archive/WARDEN_PLAN.md W19.2): where the REST, S3, and RESP workloads are sent and
     /// with which credential. Parsed from <c>--arm</c>, a semicolon-separated list of <c>key=value</c> pairs:
     /// <c>name</c>, <c>rest</c> (base URL), <c>s3</c> (base URL), <c>resp</c> (host:port), <c>key</c> and
     /// <c>secret</c> (a Warden access key and secret key, or the node's static S3 keys), and <c>proxy=1</c> to send a

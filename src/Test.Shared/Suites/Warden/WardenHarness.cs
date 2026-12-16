@@ -25,7 +25,7 @@ namespace Test.Shared.Suites.Warden
     /// W21.2 integration harness: an in-process Warden in front of in-process PepperX nodes (Memory mode, every listener
     /// on, RESP and MCP over TCP behind inbound PROXY v2 from 127.0.0.1), with Warden's database on the provider
     /// <see cref="WardenTestDatabase"/> selects (SQLite by default, <c>Test.Automated --provider postgresql</c> and the
-    /// others in CI). Helpers create tenants, users, credentials, and tokens, and open the real clients: StackExchange.Redis
+    /// others). Helpers create tenants, users, credentials, and tokens, and open the real clients: StackExchange.Redis
     /// (RESP), AWSSDK.S3, <c>ClientWebSocket</c> (<see cref="WardenWsClient"/>), MCP over HTTP
     /// (<see cref="WardenMcpHttpClient"/>) and TCP (<see cref="McpTcpTestClient"/>), and <see cref="HttpClient"/>.
     /// Audit helpers read Warden's audit store.

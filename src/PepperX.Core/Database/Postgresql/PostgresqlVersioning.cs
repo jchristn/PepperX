@@ -332,7 +332,7 @@ namespace PepperX.Core.Database.Postgresql
         }
 
         /// <summary>
-        /// Apply versioning counter deltas inside a transaction, floored at zero.
+        /// Apply versioning counter deltas inside a transaction.
         /// </summary>
         /// <param name="connection">Open connection.</param>
         /// <param name="tx">Transaction.</param>
@@ -346,9 +346,7 @@ namespace PepperX.Core.Database.Postgresql
         {
             if (noncurrentDelta == 0 && noncurrentBytesDelta == 0 && markerDelta == 0) return;
             await using (NpgsqlCommand cmd = new NpgsqlCommand(
-                "UPDATE containers SET noncurrent_version_count = GREATEST(noncurrent_version_count + @nvd, 0), " +
-                "noncurrent_bytes = GREATEST(noncurrent_bytes + @nbd, 0), delete_marker_count = GREATEST(delete_marker_count + @dmd, 0) WHERE id = @cid;",
-                connection, tx))
+                Queries.ContainerCounterQueries.AdjustVersions, connection, tx))
             {
                 cmd.Parameters.AddWithValue("nvd", noncurrentDelta);
                 cmd.Parameters.AddWithValue("nbd", noncurrentBytesDelta);

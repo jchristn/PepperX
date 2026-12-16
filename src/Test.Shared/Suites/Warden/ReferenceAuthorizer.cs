@@ -6,7 +6,7 @@ namespace Test.Shared.Suites.Warden
 
     /// <summary>
     /// An authorizer written independently of Warden's, straight from <c>AUTHENTICATION.md</c> (Permission
-    /// Evaluation Order, Resource Scope, Default Permissions By Role) and WARDEN_PLAN.md W5.2: the acceptance test
+    /// Evaluation Order, Resource Scope, Default Permissions By Role) and archive/WARDEN_PLAN.md W5.2: the acceptance test
     /// compares Warden's decisions with this one over a generated matrix. It shares no code with
     /// <c>PepperX.Warden.Core.Security</c>.
     /// </summary>

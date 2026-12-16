@@ -2,6 +2,7 @@ namespace PepperX.Core.DataTypes.Probabilistic
 {
     using System;
     using System.Buffers.Binary;
+    using System.Collections.Generic;
     using System.Text;
     using System.Text.Json;
     using PepperX.Core.Enums;
@@ -69,6 +70,26 @@ namespace PepperX.Core.DataTypes.Probabilistic
                     default:
                         throw new ArgumentException("Not a probabilistic type: " + kind + ".", nameof(kind));
                 }
+            }
+        }
+
+        /// <summary>
+        /// Rebuild a Bloom filter from its header over pages that are loaded as needed
+        /// (<see cref="SketchPageTracker.Partial"/>).
+        /// </summary>
+        /// <param name="parametersJson">Parameters JSON.</param>
+        /// <param name="countersJson">Counters JSON.</param>
+        /// <param name="pages">The loaded pages by number, each of the full page size; may be filled afterwards.</param>
+        /// <param name="pageSizeBytes">Page size of the stored pages.</param>
+        /// <param name="settings">Settings.</param>
+        /// <returns>Filter.</returns>
+        internal static ScalingBloomFilter LoadPartialBloom(string parametersJson, string countersJson, Dictionary<long, byte[]> pages, int pageSizeBytes, ProbabilisticSettings settings)
+        {
+            SketchPageTracker tracker = new SketchPageTracker(pageSizeBytes) { Partial = pages };
+            using (JsonDocument p = JsonDocument.Parse(parametersJson))
+            using (JsonDocument c = JsonDocument.Parse(countersJson))
+            {
+                return ScalingBloomFilter.Load(p.RootElement, c.RootElement, SketchImageSource.Empty(), tracker, settings.MaxSketchBytes);
             }
         }
 

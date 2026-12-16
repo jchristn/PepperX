@@ -18,7 +18,7 @@ namespace Test.Performance
     using PepperX.Core.Serialization;
 
     /// <summary>
-    /// The Warden benchmark (WARDEN_PLAN.md W19): the same REST, S3, and RESP workloads against each arm (direct to a
+    /// The Warden benchmark (archive/WARDEN_PLAN.md W19): the same REST, S3, and RESP workloads against each arm (direct to a
     /// node, a vanilla Switchboard, one Warden replica, the full stack through the edge), so the cost of each hop
     /// can be read off one table. Arms are given with <c>--arm</c> (see <see cref="WardenArm"/>); the first arm is the
     /// baseline. Every workload runs on every arm before the next workload starts, and the arm order rotates with
@@ -104,7 +104,7 @@ namespace Test.Performance
                 PepperXSerializer serializer = new PepperXSerializer();
                 Dictionary<string, object> archive = new Dictionary<string, object>
                 {
-                    { "Harness", "Test.Performance --mode warden (WARDEN_PLAN.md W19)" },
+                    { "Harness", "Test.Performance --mode warden (archive/WARDEN_PLAN.md W19)" },
                     { "TimestampUtc", DateTime.UtcNow.ToString("o", CultureInfo.InvariantCulture) },
                     { "Commit", Environment.GetEnvironmentVariable("BENCH_COMMIT") ?? String.Empty },
                     { "Host", Environment.GetEnvironmentVariable("BENCH_HOST") ?? String.Empty },

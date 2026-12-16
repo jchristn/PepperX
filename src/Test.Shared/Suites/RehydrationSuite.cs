@@ -101,6 +101,62 @@ namespace Test.Shared.Suites
                         }
                     }),
 
+                    RehydrationCase("RebuildTakesNewest", "Rebuild restores a key's newest value when a replaced value's file is still in storage", async ct =>
+                    {
+                        await DurableTestHelper.WithFreshStackAsync(async (stack, root) =>
+                        {
+                            string c = await NewContainerAsync(stack, ct);
+                            string id = (await stack.Db.Containers.ReadByNameAsync(c, ct))!.Id;
+                            // Files are found in no particular order: enough keys for both orders to occur.
+                            const int keys = 12;
+                            for (int i = 0; i < keys; i++)
+                            {
+                                await Write(stack, c, "k" + i, "old", null, null, null, ct);
+                                string old = Path.Combine(root, (await stack.Db.Extents.ReadActiveAsync(id, "k" + i, ct))!.StorageLocation!);
+                                byte[] file = await File.ReadAllBytesAsync(old, ct);
+                                await Task.Delay(5, ct);
+                                await Write(stack, c, "k" + i, "newer", null, null, null, ct);
+                                for (int wait = 0; wait < 500 && File.Exists(old); wait++) await Task.Delay(20, ct);
+                                Check.False(File.Exists(old), "the replaced file was reclaimed");
+                                await File.WriteAllBytesAsync(old, file, ct);
+                            }
+
+                            await DurableTestHelper.WithFreshDriverAsync(async target =>
+                            {
+                                RehydrationReport report = await new RehydrationService(target, stack.Storage).RehydrateAsync(RehydrationModeEnum.Rebuild, ct);
+                                Check.Equal((long)keys, report.RowsAdded, "one row per key");
+                                Check.Equal((long)keys, report.UnreferencedFiles, "every older file is kept and reported");
+                                for (int i = 0; i < keys; i++)
+                                {
+                                    Check.Equal(5L, (await target.Extents.ReadActiveAsync(id, "k" + i, ct))!.SizeBytes, "k" + i + " holds its newest value");
+                                }
+                                Container rebuilt = (await target.Containers.ReadByIdAsync(id, ct))!;
+                                Check.Equal((long)keys, rebuilt.ObjectCount, "object count");
+                                Check.Equal(keys * 5L, rebuilt.TotalBytes, "total bytes");
+                            }, ct);
+                        }, ct);
+                    }),
+
+                    RehydrationCase("TombstonesNotCounted", "Verify and Repair do not count a deleted object the janitor has yet to remove", async ct =>
+                    {
+                        await DurableTestHelper.WithFreshStackAsync(async (stack, root) =>
+                        {
+                            string c = await NewContainerAsync(stack, ct);
+                            string id = (await stack.Db.Containers.ReadByNameAsync(c, ct))!.Id;
+                            await Write(stack, c, "kept", "1234", null, null, null, ct);
+                            await Write(stack, c, "deleted", "123456", null, null, null, ct);
+                            Check.NotNull(await stack.Db.Extents.MarkDeletingAsync(id, "deleted", ct), "tombstoned, file still there");
+
+                            RehydrationService rehydration = new RehydrationService(stack.Db, stack.Storage);
+                            RehydrationReport verify = await rehydration.RehydrateAsync(RehydrationModeEnum.Verify, ct);
+                            Check.Equal(0, verify.Drift.Count, "no drift");
+                            await rehydration.RehydrateAsync(RehydrationModeEnum.Repair, ct);
+                            Container after = (await stack.Db.Containers.ReadByIdAsync(id, ct))!;
+                            Check.Equal(1L, after.ObjectCount, "object count unchanged");
+                            Check.Equal(4L, after.TotalBytes, "total bytes unchanged");
+                        }, ct);
+                    }),
+
                     RehydrationCase("VerifyAndRepairDrift", "Verify reports drift and Repair reconciles it", async ct =>
                     {
                         // Uses an isolated database so that orphan detection reflects the production invariant
