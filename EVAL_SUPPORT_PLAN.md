@@ -968,7 +968,7 @@ host calls that suspend.
   356 MiB in the worst case (`string.format('%q')` in a loop), but 173 MiB under the 192 MiB heap limit. So set a container
   memory limit, and treat "1.5 times" in E1 as reachable memory, not process size.
 - Three problems appeared only when the test looked for them, and E1's suite must keep the cases: an error that unwinds
-  through nested `pcall`s **after a host call suspends** overflows the stack and kills the process, at fewer than 150 levels;
+  through nested `pcall`s **after a host call suspends** overflows the stack and kills the process, with as few as 100 levels;
   abandoned coroutines stay reachable through the cancellation token, so a script can pass its memory limit (821 MiB
   against 64); and a script can catch an out-of-memory error. The prototype fixes all three.
 - **Upstream's VM uses unchecked memory access** (`Unsafe.Add`, `Unsafe.As`, pointers), so "managed and memory-safe" in the
@@ -991,11 +991,12 @@ network or the E4 gate:
 
 The Redis numbers include its protocol work and the PepperX numbers do not, so this shows room rather than a result. The
 second row is slower because creating and deleting a key costs about 1.9 microseconds in the engine; the same three
-commands without Lua run at 0.52 M/s. If E13 misses the shared-path target, that is the place to look. The limits cost up to
-10% in loops and about 35% in table-field access, which E1 should improve.
+commands without Lua run at 0.52 M/s. If E13 misses the shared-path target, that is the place to look. Over two
+noisy runs, the prototype was 35 to 50% slower than upstream in table-field access, 20 to 30% in array access, and mostly
+within 15% elsewhere. E1 should improve the first two.
 
 *`math.random`.* The generator is POSIX `lrand48`: `X = (0x5DEECE66D * X + 0xB) mod 2^48`, seeded with
-`X = (seed mod 2^32) * 2^16 + 0x330E`, and each draw is `(X >> 17) / 2147483647`. All 13 captured values match. The state lives across
+`X = (seed mod 2^32) * 2^16 + 0x330E`, and each draw is `(X >> 17) / 2147483647`. Every captured value matches. The state lives across
 scripts: a seed set by one script affects the next.
 
 *Numbers as command arguments.* The shortest digits that read back to the same double, written in full up to at least

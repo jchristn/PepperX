@@ -10,6 +10,11 @@ PepperX 0.4.0 adds **Lua scripting and functions** (`EVAL`, `EVALSHA`, `SCRIPT`,
 Memory and Durable mode. The design, the progress, and the evidence are in `EVAL_SUPPORT_PLAN.md`. This section is
 filled in as each item lands.
 
+### Tests
+
+- A corpus of 655 Redis scripts from 11 client libraries, and 615 Lua language probes with the answers of Redis 8.12.1 on
+  x86-64 and arm64, in `src/Test.Shared/Fixtures/scripting/`. The tools that rebuild them are in `tests/scripting/`.
+
 ## [0.3.0] - 2026-12-13
 
 PepperX 0.3.0 adds three things. **Object versioning** keeps the earlier versions of a container's objects: an
