@@ -59,6 +59,12 @@ namespace PepperX.Core.DataTypes.Parsing
         public bool IsWrite => (Flags & DataTypeCommandFlagsEnum.Write) != 0;
 
         /// <summary>
+        /// True when the command is declared never to modify data. Not the opposite of <see cref="IsWrite"/>: a command may
+        /// declare neither.
+        /// </summary>
+        public bool IsReadOnly => (Flags & DataTypeCommandFlagsEnum.ReadOnly) != 0 && !IsWrite;
+
+        /// <summary>
         /// Whether the command works on the whole container (D9 container gate, write side).
         /// </summary>
         public bool IsContainerWide => (Flags & DataTypeCommandFlagsEnum.ContainerWide) != 0;

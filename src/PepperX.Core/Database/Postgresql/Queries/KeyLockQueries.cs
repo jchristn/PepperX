@@ -6,6 +6,12 @@ namespace PepperX.Core.Database.Postgresql.Queries
     internal static class KeyLockQueries
     {
         /// <summary>
+        /// The lock a script takes before any key lock on its last attempt, shared by every database and node: "PepperXS"
+        /// in ASCII, in the number space of the key locks.
+        /// </summary>
+        internal const long ScriptLockId = 0x5065707065725853;
+
+        /// <summary>
         /// Take one transaction-scoped lock. Parameter: <c>@id</c> bigint.
         /// </summary>
         internal const string Acquire = "SELECT pg_advisory_xact_lock(@id);";

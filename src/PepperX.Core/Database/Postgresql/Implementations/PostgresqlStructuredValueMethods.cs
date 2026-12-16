@@ -126,19 +126,26 @@ namespace PepperX.Core.Database.Postgresql.Implementations
         /// <param name="token">Cancellation token.</param>
         /// <returns>The counters after the change.</returns>
         /// <exception cref="InvalidOperationException">No row has the extent id.</exception>
-        public async Task<StructuredValueCounters> TouchAsync(NpgsqlConnection connection, NpgsqlTransaction transaction, string extentId, long memberCountDelta, long memberBytesDelta, CancellationToken token = default)
+        public Task<StructuredValueCounters> TouchAsync(NpgsqlConnection connection, NpgsqlTransaction transaction, string extentId, long memberCountDelta, long memberBytesDelta, CancellationToken token = default)
         {
-            await using (NpgsqlCommand cmd = new NpgsqlCommand(StructuredValueQueries.Touch, connection, transaction))
-            {
-                cmd.Parameters.AddWithValue("id", extentId);
-                cmd.Parameters.AddWithValue("dc", memberCountDelta);
-                cmd.Parameters.AddWithValue("db", memberBytesDelta);
-                await using (NpgsqlDataReader reader = await cmd.ExecuteReaderAsync(token).ConfigureAwait(false))
-                {
-                    if (!await reader.ReadAsync(token).ConfigureAwait(false)) throw new ConcurrentModificationException("The value of extent " + extentId + " was removed by a concurrent operation; retry the operation.");
-                    return new StructuredValueCounters(reader.GetInt64(0), reader.GetInt64(1), reader.GetInt64(2));
-                }
-            }
+            return TouchCoreAsync(StructuredValueQueries.Touch, connection, transaction, extentId, memberCountDelta, memberBytesDelta, token);
+        }
+
+        /// <summary>
+        /// As <see cref="TouchAsync"/>, leaving the container byte counter to the caller: a transaction of many commands
+        /// applies it once, at its end, instead of holding the counter's row for as long as it runs.
+        /// </summary>
+        /// <param name="connection">Open connection.</param>
+        /// <param name="transaction">The command's transaction.</param>
+        /// <param name="extentId">Extent identifier.</param>
+        /// <param name="memberCountDelta">Change in member count.</param>
+        /// <param name="memberBytesDelta">Change in member bytes (see <see cref="PostgresqlMemberBytes"/>).</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>The counters after the change.</returns>
+        /// <exception cref="ConcurrentModificationException">No live row has the extent id.</exception>
+        public Task<StructuredValueCounters> TouchRowAsync(NpgsqlConnection connection, NpgsqlTransaction transaction, string extentId, long memberCountDelta, long memberBytesDelta, CancellationToken token = default)
+        {
+            return TouchCoreAsync(StructuredValueQueries.TouchRow, connection, transaction, extentId, memberCountDelta, memberBytesDelta, token);
         }
 
         /// <summary>
@@ -577,6 +584,21 @@ namespace PepperX.Core.Database.Postgresql.Implementations
                 default:
                     // The other Redis 8 types gain snapshots in their own phases (M11A to M11D).
                     return null;
+            }
+        }
+
+        private static async Task<StructuredValueCounters> TouchCoreAsync(string sql, NpgsqlConnection connection, NpgsqlTransaction transaction, string extentId, long memberCountDelta, long memberBytesDelta, CancellationToken token)
+        {
+            await using (NpgsqlCommand cmd = new NpgsqlCommand(sql, connection, transaction))
+            {
+                cmd.Parameters.AddWithValue("id", extentId);
+                cmd.Parameters.AddWithValue("dc", memberCountDelta);
+                cmd.Parameters.AddWithValue("db", memberBytesDelta);
+                await using (NpgsqlDataReader reader = await cmd.ExecuteReaderAsync(token).ConfigureAwait(false))
+                {
+                    if (!await reader.ReadAsync(token).ConfigureAwait(false)) throw new ConcurrentModificationException("The value of extent " + extentId + " was removed by a concurrent operation; retry the operation.");
+                    return new StructuredValueCounters(reader.GetInt64(0), reader.GetInt64(1), reader.GetInt64(2));
+                }
             }
         }
 

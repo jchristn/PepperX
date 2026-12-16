@@ -11,13 +11,15 @@ namespace PepperX.Core.Database.Postgresql
     using PepperX.Core.DataTypes.Engine;
     using PepperX.Core.Exceptions;
     using PepperX.Core.Models;
+    using PepperX.Core.Scripting.Host;
     using PepperX.Core.Telemetry;
 
     /// <summary>
     /// Transactions of the Durable engine (D10): the whole batch runs in one PostgreSQL transaction holding every
     /// key's advisory lock, taken in ascending order before the watches are checked. Each entry runs under a
     /// savepoint, so a <see cref="CommandException"/> undoes only that entry (its reply is the error, as in Redis),
-    /// while any other exception rolls the whole batch back. Events are published once, after commit.
+    /// while any other exception rolls the whole batch back. Events are published once, after commit. A script is the
+    /// same kind of transaction, whose commands are chosen as it runs.
     /// </summary>
     public sealed partial class PostgresqlDataTypeEngine
     {
@@ -60,82 +62,200 @@ namespace PepperX.Core.Database.Postgresql
             }
         }
 
-        private async Task<DataTypeTransactionResult> TransactionExecuteLockedAsync(DataTypeContext context, DataTypeTransactionRequest request, long[] ordered, CancellationToken token)
+        /// <inheritdoc/>
+        public async Task<ScriptRunResult> ScriptExecuteAsync(DataTypeContext context, ScriptRunRequest request, CancellationToken token = default)
         {
+            if (context == null) throw new ArgumentNullException(nameof(context));
+            if (request == null) throw new ArgumentNullException(nameof(request));
 
+            long[] ids = new long[request.Keys.Count];
+            for (int i = 0; i < request.Keys.Count; i++) ids[i] = KeyLockOrder.LockId(request.Keys[i].ContainerId, request.Keys[i].Key);
+            long[] ordered = KeyLockOrder.Order(ids);
+
+            PostgresqlEngineSession? ambient = _Ambient.Value;
+            if (ambient != null && ReferenceEquals(ambient.Engine, this))
+            {
+                // A script queued in MULTI is part of the batch: the batch commits, retries, or undoes it. It takes no slot,
+                // because the batch already holds its connection and locks, and waiting with those could deadlock.
+                await ambient.LockMoreAsync(ordered, token).ConfigureAwait(false);
+                try
+                {
+                    return await RunScriptBodyAsync(ambient, context, request, token).ConfigureAwait(false);
+                }
+                catch (CommandException ex)
+                {
+                    // The host's reason for stopping the script. As a command error the batch would record it and commit.
+                    throw new ScriptAbortedException(ex);
+                }
+            }
+
+            using (Activity? activity = DataTypeTelemetry.StartDurableTransaction(false, ordered.Length))
+            {
+                activity?.SetTag("pepperx.script", true);
+                try
+                {
+                    return await ScriptSlots.RunAsync(
+                        () => RunTransactionAttemptsAsync(context, ordered, true, session => RunScriptAttemptAsync(session, context, request, token), token),
+                        token).ConfigureAwait(false);
+                }
+                catch (Exception ex)
+                {
+                    PepperXTelemetry.RecordException(activity, ex);
+                    throw;
+                }
+            }
+        }
+
+        private async Task<TransactionOutcome<ScriptRunResult>> RunScriptAttemptAsync(PostgresqlEngineSession session, DataTypeContext context, ScriptRunRequest request, CancellationToken token)
+        {
+            _Ambient.Value = session;
+            try
+            {
+                ScriptRunResult result = await RunScriptBodyAsync(session, context, request, token).ConfigureAwait(false);
+                return new TransactionOutcome<ScriptRunResult>(result, true);
+            }
+            finally
+            {
+                _Ambient.Value = null;
+            }
+        }
+
+        /// <summary>
+        /// Run a script body in an open transaction. Returning means its writes are to be kept; throwing means everything in
+        /// the transaction must be undone.
+        /// </summary>
+        private static async Task<ScriptRunResult> RunScriptBodyAsync(PostgresqlEngineSession session, DataTypeContext context, ScriptRunRequest request, CancellationToken token)
+        {
+            PostgresqlScriptCommands commands = new PostgresqlScriptCommands(session, context, context.NowUtc ?? session.Now, token);
+            CommandReply reply;
+            bool raised = false;
+            try
+            {
+                reply = await request.Body(commands, token).ConfigureAwait(false);
+            }
+            catch (CommandException ex)
+            {
+                // The script's own error, raised or not caught: what it wrote before stands, as in Redis.
+                reply = CommandReply.Error(ex.Message);
+                raised = true;
+            }
+            catch (Exception ex)
+            {
+                commands.Abort(ex);
+                reply = CommandReply.Nil;
+            }
+            commands.Close();
+            return new ScriptRunResult(reply, raised, session.Attempt + 1, commands.Commands);
+        }
+
+        private Task<DataTypeTransactionResult> TransactionExecuteLockedAsync(DataTypeContext context, DataTypeTransactionRequest request, long[] ordered, CancellationToken token)
+        {
+            return RunTransactionAttemptsAsync(context, ordered, false, session => RunEntriesAsync(session, request, token), token);
+        }
+
+        /// <summary>
+        /// Run the entries of a <c>MULTI</c> batch in an open transaction whose locks are held.
+        /// </summary>
+        private async Task<TransactionOutcome<DataTypeTransactionResult>> RunEntriesAsync(PostgresqlEngineSession session, DataTypeTransactionRequest request, CancellationToken token)
+        {
+            foreach (DataTypeWatch watch in request.Watches)
+            {
+                Extent? e = await session.GetAsync(watch.Container, watch.Key, token).ConfigureAwait(false);
+                KeyVersionResult current = e == null
+                    ? new KeyVersionResult()
+                    : new KeyVersionResult { Exists = true, ExtentId = e.Id, Version = e.Version, ValueType = e.ValueType };
+                if (!watch.IsUnchanged(current)) return new TransactionOutcome<DataTypeTransactionResult>(new DataTypeTransactionResult { Executed = false }, false);
+            }
+
+            DateTime now = session.Now;
+            DataTypeTransactionResult result = new DataTypeTransactionResult { Executed = true };
+            _Ambient.Value = session;
+            try
+            {
+                foreach (DataTypeTransactionEntry entry in request.Entries)
+                {
+                    DataTypeContext entryContext = entry.Context.Clone();
+                    if (!entryContext.NowUtc.HasValue) entryContext.NowUtc = now;
+                    session.CommandIsReadOnly = entry.Command.Spec.IsReadOnly;
+                    try
+                    {
+                        result.Replies.Add(await entry.Command.ExecuteAsync(this, entryContext, token).ConfigureAwait(false));
+                    }
+                    catch (CommandException ex)
+                    {
+                        result.Replies.Add(CommandReply.Error(ex.Message));
+                    }
+                }
+            }
+            finally
+            {
+                _Ambient.Value = null;
+            }
+            return new TransactionOutcome<DataTypeTransactionResult>(result, true);
+        }
+
+        /// <summary>
+        /// Run a multi-command transaction, again from the start when it loses a race. Each attempt takes every lock the
+        /// one before it asked for up front, in ascending order, so locks found out of order once are not a second time. A
+        /// script's last attempt first takes the lock all scripts share, so two of them cannot deadlock with each other.
+        /// </summary>
+        /// <param name="context">Context (its clock, when set, is used for every attempt).</param>
+        /// <param name="declared">Lock ids known before the start, ascending.</param>
+        /// <param name="script">True for a script.</param>
+        /// <param name="body">What to run once the locks are held and the clock is fixed.</param>
+        /// <param name="token">Cancellation token.</param>
+        private async Task<T> RunTransactionAttemptsAsync<T>(DataTypeContext context, long[] declared, bool script, Func<PostgresqlEngineSession, Task<TransactionOutcome<T>>> body, CancellationToken token)
+        {
+            HashSet<long> known = new HashSet<long>(declared);
             for (int attempt = 0; ; attempt++)
             {
                 PostgresqlEngineSession? done = null;
-                DataTypeTransactionResult? executed = null;
+                TransactionOutcome<T>? outcome = null;
                 await using (NpgsqlConnection connection = await Pg.DataSource.OpenConnectionAsync(token).ConfigureAwait(false))
                 {
                     NpgsqlTransaction tx = await connection.BeginTransactionAsync(IsolationLevel.ReadCommitted, token).ConfigureAwait(false);
-                    PostgresqlEngineSession session = new PostgresqlEngineSession(this, connection, tx, true);
+                    PostgresqlEngineSession session = new PostgresqlEngineSession(this, connection, tx, true) { Attempt = attempt };
                     bool committed = false;
                     try
                     {
-                        await session.LockAsync(ordered, context.NowUtc, token).ConfigureAwait(false);
-
-                        foreach (DataTypeWatch watch in request.Watches)
+                        if (script && attempt == _ConflictRetries) await session.LockScriptsAsync(token).ConfigureAwait(false);
+                        await session.LockAsync(KeyLockOrder.Order(known), context.NowUtc, token).ConfigureAwait(false);
+                        outcome = await body(session).ConfigureAwait(false);
+                        if (!outcome.Commit)
                         {
-                            Extent? e = await session.GetAsync(watch.Container, watch.Key, token).ConfigureAwait(false);
-                            KeyVersionResult current = e == null
-                                ? new KeyVersionResult()
-                                : new KeyVersionResult { Exists = true, ExtentId = e.Id, Version = e.Version, ValueType = e.ValueType };
-                            if (!watch.IsUnchanged(current))
-                            {
-                                await RollbackAsync(tx, session).ConfigureAwait(false);
-                                return new DataTypeTransactionResult { Executed = false };
-                            }
-                        }
-
-                        DateTime now = session.Now;
-                        DataTypeTransactionResult result = new DataTypeTransactionResult { Executed = true };
-                        _Ambient.Value = session;
-                        try
-                        {
-                            foreach (DataTypeTransactionEntry entry in request.Entries)
-                            {
-                                DataTypeContext entryContext = entry.Context.Clone();
-                                if (!entryContext.NowUtc.HasValue) entryContext.NowUtc = now;
-                                try
-                                {
-                                    result.Replies.Add(await entry.Command.ExecuteAsync(this, entryContext, token).ConfigureAwait(false));
-                                }
-                                catch (CommandException ex)
-                                {
-                                    result.Replies.Add(CommandReply.Error(ex.Message));
-                                }
-                            }
-                        }
-                        finally
-                        {
-                            _Ambient.Value = null;
+                            await RollbackAsync(tx, session).ConfigureAwait(false);
+                            return outcome.Value;
                         }
 
                         await session.SettleAsync(token).ConfigureAwait(false);
+                        if (BeforeCommitHook != null) await BeforeCommitHook(connection, token).ConfigureAwait(false);
+                        // The last moment a script can be killed: a commit under way is not cancellable, because its outcome
+                        // would be unknown.
+                        if (script) token.ThrowIfCancellationRequested();
                         await tx.CommitAsync(CancellationToken.None).ConfigureAwait(false);
                         committed = true;
                         await tx.DisposeAsync().ConfigureAwait(false);
                         done = session;
-                        executed = result;
                     }
                     catch (Exception ex) when (!committed && attempt < _ConflictRetries && IsTransient(ex))
                     {
+                        known.UnionWith(session.RequestedLocks);
                         await RollbackAsync(tx, session).ConfigureAwait(false);
-                        _Logging?.Debug(_Header + "retrying transaction after " + ex.Message);
+                        _Logging?.Debug(_Header + "retrying " + (script ? "script" : "transaction") + " after " + ex.Message);
                     }
-                    catch (Exception)
+                    catch (Exception ex)
                     {
                         if (!committed) await RollbackAsync(tx, session).ConfigureAwait(false);
+                        if (script && !committed && IsTransient(ex)) throw new CommandException(_ScriptConflict);
+                        if (script && ex is PostgresException { SqlState: _OutOfSharedMemory }) throw new CommandException(_ScriptTooManyKeys);
                         throw;
                     }
                 }
-                if (done != null && executed != null)
+                if (done != null && outcome != null)
                 {
-                    // After the connection is back in the pool (see RunLockedAsync).
+                    // After the connection is back in the pool (see RunLockedAttemptsAsync).
                     await done.AfterCommitAsync().ConfigureAwait(false);
-                    return executed;
+                    return outcome.Value;
                 }
                 await Task.Delay(5 * (attempt + 1), token).ConfigureAwait(false);
             }
