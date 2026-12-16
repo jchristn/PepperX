@@ -244,7 +244,7 @@ namespace PepperX.Core.Memory.Engine
             if (jsonEnvelope != null && jsonEnvelope.Document.LongLength > _Core.MaxJsonDocumentBytes) throw new ObjectTooLargeException(JsonEngineSupport.DocumentTooLargeError);
             PepperX.Core.DataTypes.TimeSeries.TimeSeriesEnvelope? series = request.Envelope as PepperX.Core.DataTypes.TimeSeries.TimeSeriesEnvelope;
             if (series != null) return await MemoryTimeSeriesOperations.ReplaceAsync(_Core, context, request, series, token).ConfigureAwait(false);
-            MemoryValue? value = FromEnvelope(request.Envelope, _Core.Store.Clock.UnixTimeMilliseconds);
+            MemoryValue? value = FromEnvelope(request.Envelope, _Core.ClockUnixMs);
             ValueReplaceResult result = new ValueReplaceResult();
 
             using (MemoryKeyLock held = await _Core.LockKeyAsync(context, request.Key, value != null, token).ConfigureAwait(false))
@@ -269,7 +269,7 @@ namespace PepperX.Core.Memory.Engine
                 if (request.Tags != null) metadata.Tags = new Dictionary<string, string>(request.Tags);
                 metadata.MemberBytes = value.ValueBytes;
 
-                MemoryEntry entry = _Core.Store.PrepareEntry(metadata, value, 0, 0);
+                MemoryEntry entry = _Core.Store.PrepareEntry(metadata, value, 0, 0, _Core.Scope);
                 entry.PendingNew = old == null || old.Removed;
                 if (old != null && !old.Removed) _Core.Store.SupersedeEntry(target, old);
                 _Core.Store.CommitEntry(target, entry);

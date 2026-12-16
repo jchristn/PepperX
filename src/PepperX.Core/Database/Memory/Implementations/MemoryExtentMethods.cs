@@ -9,6 +9,7 @@ namespace PepperX.Core.Database.Memory.Implementations
     using PepperX.Core.Enumeration;
     using PepperX.Core.Enums;
     using PepperX.Core.Exceptions;
+    using PepperX.Core.Memory.Engine;
     using PepperX.Core.Memory;
     using PepperX.Core.Models;
 
@@ -55,17 +56,12 @@ namespace PepperX.Core.Database.Memory.Implementations
         {
             if (extent == null) throw new ArgumentNullException(nameof(extent));
             MemoryContainer container = RequireContainer(extent.ContainerId);
-            int stripe = _Store.Locks.GetStripe(extent.ContainerId, extent.Key);
-            await _Store.Locks.WaitAsync(stripe, token).ConfigureAwait(false);
-            try
+            using (MemoryKeyLock held = await _Store.LockKeyAsync(container, extent.Key, token).ConfigureAwait(false))
             {
+                RequirePresent(container);
                 if (_Store.GetEntryForWrite(container, extent.Key) != null) throw new ObjectAlreadyExistsException(extent.ContainerId, extent.Key);
                 MemoryEntry entry = Insert(container, extent, null);
                 CopyBack(entry, extent);
-            }
-            finally
-            {
-                _Store.Locks.Release(stripe);
             }
 
             return extent;
@@ -85,10 +81,7 @@ namespace PepperX.Core.Database.Memory.Implementations
             if (key == null) throw new ArgumentNullException(nameof(key));
             MemoryContainer? container = _Store.GetContainer(containerId);
             if (container == null) return null;
-            MemoryEntry? entry = await _Store.GetLiveEntryAsync(container, key, token).ConfigureAwait(false);
-            if (entry == null) return null;
-            _Store.TouchEntry(entry);
-            return entry.ToExtent();
+            return await _Store.ReadLiveExtentAsync(container, key, true, token).ConfigureAwait(false);
         }
 
         /// <summary>
@@ -153,18 +146,12 @@ namespace PepperX.Core.Database.Memory.Implementations
             MemoryContainer? container = _Store.GetContainer(containerId);
             if (container == null) return null;
 
-            int stripe = _Store.Locks.GetStripe(containerId, key);
-            await _Store.Locks.WaitAsync(stripe, token).ConfigureAwait(false);
-            try
+            using (MemoryKeyLock held = await _Store.LockKeyAsync(container, key, token).ConfigureAwait(false))
             {
                 MemoryEntry? entry = _Store.GetEntryIncludingExpired(container, key);
                 if (entry == null) return null;
                 if (liveOnly && _Store.ExpireIfDue(container, entry)) return null;
                 return _Store.TombstoneEntry(container, entry);
-            }
-            finally
-            {
-                _Store.Locks.Release(stripe);
             }
         }
 
@@ -198,15 +185,9 @@ namespace PepperX.Core.Database.Memory.Implementations
             MemoryContainer? container = _Store.GetContainer(entry.ContainerId);
             if (container == null) return;
 
-            int stripe = _Store.Locks.GetStripe(entry.ContainerId, entry.Key);
-            await _Store.Locks.WaitAsync(stripe, token).ConfigureAwait(false);
-            try
+            using (MemoryKeyLock held = await _Store.LockKeyAsync(container, entry.Key, token).ConfigureAwait(false))
             {
                 _Store.RemoveEntry(container, entry, MemoryRemovalReasonEnum.Deleted, false, false);
-            }
-            finally
-            {
-                _Store.Locks.Release(stripe);
             }
         }
 
@@ -297,9 +278,7 @@ namespace PepperX.Core.Database.Memory.Implementations
             MemoryContainer? container = _Store.GetContainer(containerId);
             if (container == null) return result;
 
-            int stripe = _Store.Locks.GetStripe(containerId, key);
-            await _Store.Locks.WaitAsync(stripe, token).ConfigureAwait(false);
-            try
+            using (MemoryKeyLock held = await _Store.LockKeyAsync(container, key, token).ConfigureAwait(false))
             {
                 MemoryEntry? entry = _Store.GetEntryForWrite(container, key);
                 if (entry == null) return result;
@@ -334,10 +313,6 @@ namespace PepperX.Core.Database.Memory.Implementations
                 extent.Version = entry.Version;
                 return result;
             }
-            finally
-            {
-                _Store.Locks.Release(stripe);
-            }
         }
 
         /// <summary>
@@ -362,9 +337,8 @@ namespace PepperX.Core.Database.Memory.Implementations
                 token.ThrowIfCancellationRequested();
                 MemoryContainer? container = _Store.GetContainer(entry.ContainerId);
                 if (container == null) continue;
-                int stripe = _Store.Locks.GetStripe(entry.ContainerId, entry.Key);
-                if (!_Store.Locks.TryWait(stripe)) continue;
-                try
+                if (!_Store.TryLockKey(container, entry.Key, out MemoryKeyLock held)) continue;
+                using (held)
                 {
                     if (entry.Removed || !entry.IsExpiredAt(now)) continue;
                     if (container.IsVersioned())
@@ -381,10 +355,6 @@ namespace PepperX.Core.Database.Memory.Implementations
                     }
                     Extent? tomb = _Store.TombstoneEntry(container, entry);
                     if (tomb != null) claimed.Add(tomb);
-                }
-                finally
-                {
-                    _Store.Locks.Release(stripe);
                 }
             }
 
@@ -450,10 +420,9 @@ namespace PepperX.Core.Database.Memory.Implementations
         {
             if (newExtent == null) throw new ArgumentNullException(nameof(newExtent));
             MemoryContainer container = RequireContainer(newExtent.ContainerId);
-            int stripe = _Store.Locks.GetStripe(newExtent.ContainerId, newExtent.Key);
-            await _Store.Locks.WaitAsync(stripe, token).ConfigureAwait(false);
-            try
+            using (MemoryKeyLock held = await _Store.LockKeyAsync(container, newExtent.Key, token).ConfigureAwait(false))
             {
+                RequirePresent(container);
                 ExtentReplaceResult result = new ExtentReplaceResult();
                 MemoryEntry? old = _Store.GetEntryIncludingExpired(container, newExtent.Key);
 
@@ -490,10 +459,6 @@ namespace PepperX.Core.Database.Memory.Implementations
                 CopyBack(prepared, newExtent);
                 return result;
             }
-            finally
-            {
-                _Store.Locks.Release(stripe);
-            }
         }
 
         /// <inheritdoc />
@@ -517,9 +482,7 @@ namespace PepperX.Core.Database.Memory.Implementations
 
             if (!container.IsVersioned() && condition != null)
             {
-                int unversionedStripe = _Store.Locks.GetStripe(containerId, key);
-                await _Store.Locks.WaitAsync(unversionedStripe, token).ConfigureAwait(false);
-                try
+                using (MemoryKeyLock held = await _Store.LockKeyAsync(container, key, token).ConfigureAwait(false))
                 {
                     MemoryEntry? entry = _Store.GetEntryIncludingExpired(container, key);
                     RequireCondition(entry, key, condition);
@@ -530,10 +493,6 @@ namespace PepperX.Core.Database.Memory.Implementations
                     result.Found = true;
                     result.Reclaimed.Add(tomb);
                     return result;
-                }
-                finally
-                {
-                    _Store.Locks.Release(unversionedStripe);
                 }
             }
 
@@ -546,9 +505,7 @@ namespace PepperX.Core.Database.Memory.Implementations
                 return result;
             }
 
-            int stripe = _Store.Locks.GetStripe(containerId, key);
-            await _Store.Locks.WaitAsync(stripe, token).ConfigureAwait(false);
-            try
+            using (MemoryKeyLock held = await _Store.LockKeyAsync(container, key, token).ConfigureAwait(false))
             {
                 MemoryEntry? entry = _Store.GetEntryIncludingExpired(container, key);
                 RequireCondition(entry, key, condition);
@@ -578,10 +535,6 @@ namespace PepperX.Core.Database.Memory.Implementations
 
                 return result;
             }
-            finally
-            {
-                _Store.Locks.Release(stripe);
-            }
         }
 
         /// <inheritdoc />
@@ -595,16 +548,10 @@ namespace PepperX.Core.Database.Memory.Implementations
             foreach (MemoryVersion version in container.SnapshotAllVersions())
             {
                 if (removed.Count >= limit) break;
-                int stripe = _Store.Locks.GetStripe(containerId, version.Metadata.Key);
-                await _Store.Locks.WaitAsync(stripe, token).ConfigureAwait(false);
-                try
+                using (MemoryKeyLock held = await _Store.LockKeyAsync(container, version.Metadata.Key, token).ConfigureAwait(false))
                 {
                     Extent? dropped = _Store.DropVersion(container, version, true);
                     if (dropped != null) removed.Add(dropped);
-                }
-                finally
-                {
-                    _Store.Locks.Release(stripe);
                 }
             }
 
@@ -765,9 +712,7 @@ namespace PepperX.Core.Database.Memory.Implementations
             MemoryContainer? container = _Store.GetContainer(containerId);
             if (container == null) return result;
 
-            int stripe = _Store.Locks.GetStripe(containerId, key);
-            await _Store.Locks.WaitAsync(stripe, token).ConfigureAwait(false);
-            try
+            using (MemoryKeyLock held = await _Store.LockKeyAsync(container, key, token).ConfigureAwait(false))
             {
                 DateTime now = _Store.Clock.UtcNow;
                 MemoryEntry? live = _Store.GetEntryIncludingExpired(container, key);
@@ -799,10 +744,6 @@ namespace PepperX.Core.Database.Memory.Implementations
                 }
 
                 return result;
-            }
-            finally
-            {
-                _Store.Locks.Release(stripe);
             }
         }
 
@@ -851,16 +792,11 @@ namespace PepperX.Core.Database.Memory.Implementations
             {
                 if (claimed.Count >= limit) break;
                 token.ThrowIfCancellationRequested();
-                int stripe = _Store.Locks.GetStripe(containerId, version.Metadata.Key);
-                if (!_Store.Locks.TryWait(stripe)) continue;
-                try
+                if (!_Store.TryLockKey(container, version.Metadata.Key, out MemoryKeyLock held)) continue;
+                using (held)
                 {
                     Extent? dropped = _Store.DropVersion(container, version, true);
                     if (dropped != null) claimed.Add(dropped);
-                }
-                finally
-                {
-                    _Store.Locks.Release(stripe);
                 }
             }
 
@@ -877,9 +813,7 @@ namespace PepperX.Core.Database.Memory.Implementations
             MemoryContainer? container = _Store.GetContainer(containerId);
             if (container == null) return null;
 
-            int stripe = _Store.Locks.GetStripe(containerId, key);
-            await _Store.Locks.WaitAsync(stripe, token).ConfigureAwait(false);
-            try
+            using (MemoryKeyLock held = await _Store.LockKeyAsync(container, key, token).ConfigureAwait(false))
             {
                 foreach (MemoryVersion version in container.SnapshotVersions(key))
                 {
@@ -893,10 +827,6 @@ namespace PepperX.Core.Database.Memory.Implementations
                 }
 
                 return null;
-            }
-            finally
-            {
-                _Store.Locks.Release(stripe);
             }
         }
 
@@ -913,9 +843,8 @@ namespace PepperX.Core.Database.Memory.Implementations
             {
                 if (removed.Count >= limit) break;
                 token.ThrowIfCancellationRequested();
-                int stripe = _Store.Locks.GetStripe(containerId, key);
-                if (!_Store.Locks.TryWait(stripe)) continue;
-                try
+                if (!_Store.TryLockKey(container, key, out MemoryKeyLock held)) continue;
+                using (held)
                 {
                     MemoryEntry live;
                     if (container.TryGetEntry(key, out live)) continue;
@@ -929,10 +858,6 @@ namespace PepperX.Core.Database.Memory.Implementations
                         Extent? dropped = _Store.DropVersion(container, v, false);
                         if (dropped != null) removed.Add(dropped);
                     }
-                }
-                finally
-                {
-                    _Store.Locks.Release(stripe);
                 }
             }
 
@@ -1042,8 +967,19 @@ namespace PepperX.Core.Database.Memory.Implementations
         private MemoryContainer RequireContainer(string containerId)
         {
             MemoryContainer? container = _Store.GetContainer(containerId);
-            if (container == null) throw new PepperXException(ApiErrorEnum.NotFound, 404, "Container '" + containerId + "' does not exist.");
+            if (container == null) throw NoSuchContainer(containerId);
             return container;
+        }
+
+        // The wait for a script or EXEC can be long enough for the container to be deleted ahead of this caller.
+        private static void RequirePresent(MemoryContainer container)
+        {
+            if (container.Removed) throw NoSuchContainer(container.Id);
+        }
+
+        private static PepperXException NoSuchContainer(string containerId)
+        {
+            return new PepperXException(ApiErrorEnum.NotFound, 404, "Container '" + containerId + "' does not exist.");
         }
 
         private MemoryEntry Insert(MemoryContainer container, Extent extent, MemoryEntry? replacing, bool keepVersionId = false)

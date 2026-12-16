@@ -27,7 +27,6 @@ namespace Test.Shared.Suites
     {
         private const string Suite = "MemoryScriptIsolation";
         private static readonly TimeSpan _Wait = TimeSpan.FromSeconds(30);
-        private static readonly TimeSpan _Settle = TimeSpan.FromMilliseconds(300);
 
         /// <summary>
         /// Build the suite.

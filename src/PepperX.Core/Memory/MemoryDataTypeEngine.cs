@@ -18,6 +18,7 @@ namespace PepperX.Core.Memory
     using PepperX.Core.Enums;
     using PepperX.Core.Events;
     using PepperX.Core.Memory.Engine;
+    using PepperX.Core.Scripting;
     using PepperX.Core.Settings;
     using PepperX.Core.Telemetry;
 
@@ -33,7 +34,7 @@ namespace PepperX.Core.Memory
     /// takes ownership of the byte arrays in a request (they become the stored value without a copy), and the byte
     /// arrays in a result may be the stored value itself: callers must not change either.
     /// </summary>
-    public sealed partial class MemoryDataTypeEngine : IDataTypeEngine
+    public sealed partial class MemoryDataTypeEngine : IDataTypeEngine, IScriptEngine
     {
         #region Public-Members
 
@@ -90,6 +91,7 @@ namespace PepperX.Core.Memory
         private readonly MemoryStreamOperations _Streams;
         private readonly MemoryValueOperations _Values;
         private readonly MemoryTransactionOperations _Transactions;
+        private readonly MemoryScriptOperations _Scripts;
 
         #endregion
 
@@ -127,6 +129,7 @@ namespace PepperX.Core.Memory
             _Streams = new MemoryStreamOperations(_Core);
             _Values = new MemoryValueOperations(_Core);
             _Transactions = new MemoryTransactionOperations(_Core, this);
+            _Scripts = new MemoryScriptOperations(_Core, this);
         }
 
         #endregion
@@ -1149,6 +1152,12 @@ namespace PepperX.Core.Memory
         }
 
         /// <inheritdoc />
+        public Task<ScriptExecutionResult> ScriptExecuteAsync(DataTypeContext context, ScriptExecutionRequest request, CancellationToken token = default)
+        {
+            return _Scripts.ScriptExecuteAsync(Checked(context), request ?? throw new ArgumentNullException(nameof(request)), token);
+        }
+
+        /// <inheritdoc />
         public async Task<DataTypeTransactionResult> TransactionExecuteAsync(DataTypeContext context, DataTypeTransactionRequest request, CancellationToken token = default)
         {
             DataTypeContext checkedContext = Checked(context);
@@ -1191,10 +1200,11 @@ namespace PepperX.Core.Memory
         /// <summary>
         /// A view of this engine for the commands of a transaction that already holds every lock.
         /// </summary>
+        /// <param name="scope">What the transaction or script holds on the write side, or null.</param>
         /// <returns>The view; it owns nothing and need not be disposed.</returns>
-        internal MemoryDataTypeEngine CreateTransactionView()
+        internal MemoryDataTypeEngine CreateTransactionView(MemoryWriteScope? scope = null)
         {
-            return new MemoryDataTypeEngine(_Core.ForTransaction(), false);
+            return new MemoryDataTypeEngine(_Core.ForTransaction(scope), false);
         }
 
         #endregion

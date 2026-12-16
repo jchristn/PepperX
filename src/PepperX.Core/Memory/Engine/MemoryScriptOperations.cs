@@ -1,0 +1,141 @@
+namespace PepperX.Core.Memory.Engine
+{
+    using System;
+    using System.Threading;
+    using System.Threading.Tasks;
+    using PepperX.Core.DataTypes;
+    using PepperX.Core.DataTypes.Engine;
+    using PepperX.Core.Enums;
+    using PepperX.Core.Exceptions;
+    using PepperX.Core.Scripting;
+
+    /// <summary>
+    /// Runs scripts in Memory mode. A script holds the write side of its container's gate, or of every container's when it
+    /// reaches other databases, takes no other lock, and may then touch any key of what it holds.
+    /// </summary>
+    internal sealed class MemoryScriptOperations
+    {
+        #region Private-Members
+
+        private readonly MemoryEngineCore _Core;
+        private readonly MemoryDataTypeEngine _Engine;
+
+        #endregion
+
+        #region Constructors-and-Factories
+
+        /// <summary>
+        /// Instantiate.
+        /// </summary>
+        /// <param name="core">Engine core.</param>
+        /// <param name="engine">The engine, whose views run the scripts' commands.</param>
+        internal MemoryScriptOperations(MemoryEngineCore core, MemoryDataTypeEngine engine)
+        {
+            _Core = core ?? throw new ArgumentNullException(nameof(core));
+            _Engine = engine ?? throw new ArgumentNullException(nameof(engine));
+        }
+
+        #endregion
+
+        #region Public-Methods
+
+        /// <summary>
+        /// See <see cref="IScriptEngine.ScriptExecuteAsync"/>.
+        /// </summary>
+        /// <param name="context">Context.</param>
+        /// <param name="request">Request.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>Result.</returns>
+        internal async Task<ScriptExecutionResult> ScriptExecuteAsync(DataTypeContext context, ScriptExecutionRequest request, CancellationToken token)
+        {
+            MemoryScriptSession session = new MemoryScriptSession(_Core.Store, context, request);
+            if (_Core.InTransaction) return await RunInTransactionAsync(context, request, session, token).ConfigureAwait(false);
+
+            MemoryGateAudit.Begin();
+            _Core.EnsureContainer(context.Container);
+
+            // Once the gate is held, nothing in the container can be evicted, so make room first, as Redis does.
+            MemoryStore store = _Core.Store;
+            if (IsOverLimit(store)) store.Evictor.EvictToLimit();
+            try
+            {
+                if (request.ReachesOtherDatabases)
+                {
+                    using (MemoryAllContainersLock held = await MemoryAllContainersLock.AcquireAsync(store, session, token).ConfigureAwait(false))
+                    {
+                        return await RunAsync(request, session, new MemoryWriteScope(Array.Empty<string>(), true, true), token).ConfigureAwait(false);
+                    }
+                }
+
+                MemoryContainer container = await EnterAsync(context, session, token).ConfigureAwait(false);
+                try
+                {
+                    return await RunAsync(request, session, new MemoryWriteScope(new string[] { container.Id }, true, false), token).ConfigureAwait(false);
+                }
+                finally
+                {
+                    container.Gate.ExitWrite();
+                }
+            }
+            finally
+            {
+                if (IsOverLimit(store)) _ = store.Evictor.StartBackground();
+            }
+        }
+
+        #endregion
+
+        #region Private-Methods
+
+        private async Task<MemoryContainer> EnterAsync(DataTypeContext context, MemoryScriptSession session, CancellationToken token)
+        {
+            while (true)
+            {
+                MemoryContainer container = _Core.EnsureContainer(context.Container);
+                await _Core.EnterWriteAsync(container, token).ConfigureAwait(false);
+                if (!container.Removed)
+                {
+                    container.Gate.SetScriptHold(new MemoryScriptHold(session));
+                    return container;
+                }
+
+                // Deleted while this caller waited.
+                container.Gate.ExitWrite();
+            }
+        }
+
+        private async Task<ScriptExecutionResult> RunInTransactionAsync(DataTypeContext context, ScriptExecutionRequest request, MemoryScriptSession session, CancellationToken token)
+        {
+            MemoryWriteScope? outer = _Core.Scope;
+            if (outer != null && outer.IsScript) throw new InvalidOperationException("A script cannot run another script.");
+            if (request.ReachesOtherDatabases || outer == null || !outer.Holds(context.Container.Id))
+                throw new InvalidOperationException("A script in a transaction needs the write gate of every container it may touch, and the transaction does not hold it.");
+            return await RunAsync(request, session, new MemoryWriteScope(new string[] { context.Container.Id }, true, false), token).ConfigureAwait(false);
+        }
+
+        private async Task<ScriptExecutionResult> RunAsync(ScriptExecutionRequest request, MemoryScriptSession session, MemoryWriteScope scope, CancellationToken token)
+        {
+            token.ThrowIfCancellationRequested();
+            session.Start(_Engine.CreateTransactionView(scope), scope);
+            CommandReply reply;
+            try
+            {
+                reply = await request.Body(session, token).ConfigureAwait(false);
+            }
+            finally
+            {
+                await session.EndAsync().ConfigureAwait(false);
+            }
+
+            session.ThrowIfFaulted();
+            return new ScriptExecutionResult(reply, session.HasWritten);
+        }
+
+        private static bool IsOverLimit(MemoryStore store)
+        {
+            return store.EvictionPolicy != EvictionPolicyEnum.NoEviction && store.Accountant.UsedBytes > store.MaxMemoryBytes;
+        }
+
+        #endregion
+    }
+}

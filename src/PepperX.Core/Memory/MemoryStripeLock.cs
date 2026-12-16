@@ -42,6 +42,17 @@ namespace PepperX.Core.Memory
             }
         }
 
+        /// <summary>
+        /// Whether a writer holds the lock or waits for it.
+        /// </summary>
+        internal bool WriterHeldOrWaiting
+        {
+            get
+            {
+                return (Volatile.Read(ref _State) & _BlocksReaders) != 0;
+            }
+        }
+
         #endregion
 
         #region Private-Members
@@ -123,6 +134,38 @@ namespace PepperX.Core.Memory
         internal bool TryWait()
         {
             return Interlocked.CompareExchange(ref _State, _WriterHeld, 0) == 0;
+        }
+
+        /// <summary>
+        /// Take the lock shared only when no writer holds or waits for it.
+        /// </summary>
+        /// <returns>True when taken.</returns>
+        internal bool TryWaitRead()
+        {
+            return TryEnterReadFast();
+        }
+
+        /// <summary>
+        /// Take the lock shared unless a writer holds it, going ahead of writers that wait. For a short critical section
+        /// whose caller may already hold the lock shared: the waiting writers cannot run before that caller leaves anyway.
+        /// </summary>
+        /// <returns>True when taken.</returns>
+        internal bool TryWaitReadAheadOfWriters()
+        {
+            if (TryEnterReadFast()) return true;
+            if (WriterHeld) return false;
+
+            // A waiting writer is granted the lock only under _Sync, and a writer that finds the lock free takes it with a
+            // compare-and-swap, so the increment must be one too.
+            lock (_Sync)
+            {
+                while (true)
+                {
+                    int state = Volatile.Read(ref _State);
+                    if ((state & _WriterHeld) != 0 || (state & _ReaderMask) == _ReaderMask) return false;
+                    if (Interlocked.CompareExchange(ref _State, state + 1, state) == state) return true;
+                }
+            }
         }
 
         /// <summary>

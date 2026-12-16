@@ -52,8 +52,6 @@ namespace PepperX.Core.Memory.Engine
         internal async Task<DataTypeTransactionResult> TransactionExecuteAsync(DataTypeContext context, DataTypeTransactionRequest request, CancellationToken token)
         {
             DataTypeTransactionResult result = new DataTypeTransactionResult();
-            MemoryDataTypeEngine view = _Core.InTransaction ? _Engine : _Engine.CreateTransactionView();
-
             List<DataTypeLockKey> keys = request.GetLockKeys();
             await AddCrossDatabaseKeysAsync(request, keys, token).ConfigureAwait(false);
             List<string> wide = request.GetContainerWideContainerIds();
@@ -61,12 +59,18 @@ namespace PepperX.Core.Memory.Engine
 
             // Every container the batch names must exist before its gate can be taken; a queued write creates its
             // container (P1), and a watch on a missing container simply sees a missing key.
+            // A command without keys (the search commands) still needs the read side of its container's gate, so that it
+            // does not run beside a script.
+            List<string> touched = new List<string>();
             foreach (DataTypeTransactionEntry entry in request.Entries)
             {
                 if (entry.Command.Spec.IsWrite) _Core.EnsureContainer(entry.Context.Container);
+                if (!touched.Contains(entry.Context.Container.Id)) touched.Add(entry.Context.Container.Id);
             }
 
-            using (MemoryMultiLock held = await _Core.LockAcrossAsync(keys, wide, token).ConfigureAwait(false))
+            MemoryDataTypeEngine view = _Core.InTransaction ? _Engine : _Engine.CreateTransactionView(new MemoryWriteScope(wide, false, false));
+            MemoryGateAudit.Begin();
+            using (MemoryMultiLock held = await LockAsync(request, keys, wide, touched, token).ConfigureAwait(false))
             {
                 foreach (DataTypeWatch watch in request.Watches)
                 {
@@ -79,7 +83,7 @@ namespace PepperX.Core.Memory.Engine
                 }
 
                 result.Executed = true;
-                DateTime now = _Core.Store.Clock.UtcNow;
+                DateTime now = _Core.ClockUtc;
                 foreach (DataTypeTransactionEntry entry in request.Entries)
                 {
                     // One clock for the whole EXEC, as Redis freezes time for a transaction.
@@ -114,6 +118,33 @@ namespace PepperX.Core.Memory.Engine
         #endregion
 
         #region Private-Methods
+
+        private async Task<MemoryMultiLock> LockAsync(DataTypeTransactionRequest request, List<DataTypeLockKey> keys, List<string> wide, List<string> touched, CancellationToken token)
+        {
+            while (true)
+            {
+                MemoryMultiLock held = await _Core.LockAcrossAsync(keys, wide, token, touched).ConfigureAwait(false);
+                if (_Core.InTransaction || !AnyRemoved(request)) return held;
+
+                // A container was deleted while the batch waited for it. Its queued writes would create it again without
+                // its gate, so create it now and take the locks again.
+                held.Dispose();
+                foreach (DataTypeTransactionEntry entry in request.Entries)
+                {
+                    if (entry.Command.Spec.IsWrite) _Core.EnsureContainer(entry.Context.Container);
+                }
+            }
+        }
+
+        private bool AnyRemoved(DataTypeTransactionRequest request)
+        {
+            foreach (DataTypeTransactionEntry entry in request.Entries)
+            {
+                if (entry.Command.Spec.IsWrite && _Core.FindContainer(entry.Context.Container) == null) return true;
+            }
+
+            return false;
+        }
 
         private KeyVersionResult CurrentVersion(DataTypeContainer container, string key)
         {

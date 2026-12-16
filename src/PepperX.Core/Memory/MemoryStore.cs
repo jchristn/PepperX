@@ -7,6 +7,7 @@ namespace PepperX.Core.Memory
     using System.Threading.Tasks;
     using PepperX.Core.Enums;
     using PepperX.Core.Exceptions;
+    using PepperX.Core.Memory.Engine;
     using PepperX.Core.Models;
     using PepperX.Core.Settings;
     using PepperX.Core.Storage;
@@ -280,8 +281,41 @@ namespace PepperX.Core.Memory
         }
 
         /// <summary>
+        /// How long a command waits for a container that a script holds before it is answered <c>BUSY</c>, in milliseconds
+        /// (Redis <c>busy-reply-threshold</c>). Default 5,000; zero or less waits as long as it takes. May be changed at any
+        /// time.
+        /// </summary>
+        public int BusyReplyThresholdMs
+        {
+            get
+            {
+                return Volatile.Read(ref _BusyReplyThresholdMs);
+            }
+            set
+            {
+                Volatile.Write(ref _BusyReplyThresholdMs, Math.Max(0, value));
+            }
+        }
+
+        /// <summary>
+        /// <see cref="BusyReplyThresholdMs"/> as a time.
+        /// </summary>
+        internal TimeSpan BusyReplyThreshold
+        {
+            get
+            {
+                return TimeSpan.FromMilliseconds(BusyReplyThresholdMs);
+            }
+        }
+
+        /// <summary>
+        /// Held by the one script that holds, or is acquiring, every container. Taken before any container's gate.
+        /// </summary>
+        internal MemoryContainerGate AllContainersGate { get; } = new MemoryContainerGate();
+
+        /// <summary>
         /// Test hook (D10, V24): when true, a content change of a structured value in a versioned container that grows
-        /// or shrinks the value without a prepared pre-image (<see cref="PreparePreImage"/>) throws
+        /// or shrinks the value without a prepared pre-image (<see cref="PreparePreImage(MemoryContainer, MemoryEntry)"/>) throws
         /// <see cref="InvalidOperationException"/>, so a call site that forgets to prepare fails loudly (an entry the same
         /// command created is exempt). Off in production. Process-wide.
         /// </summary>
@@ -304,6 +338,7 @@ namespace PepperX.Core.Memory
 
         private static readonly string _OutOfMemoryMessage = "OOM command not allowed when used memory > 'maxmemory'.";
         private static readonly int _DefaultRequestHistoryCapacity = 10000;
+        private const int _HeldEvictionWaitMs = 50;
 
         private readonly IMemoryClock _Clock;
         private readonly MemoryAccountant _Accountant = new MemoryAccountant();
@@ -330,6 +365,8 @@ namespace PepperX.Core.Memory
         private int _LfuLogFactor = MemoryAccessClock.DefaultLfuLogFactor;
         private int _LfuDecayMinutes = MemoryAccessClock.DefaultLfuDecayMinutes;
         private int _RequestHistoryCapacity = _DefaultRequestHistoryCapacity;
+        private int _BusyReplyThresholdMs = 5000;
+        private MemoryAllContainersLock? _AllContainersHolder = null;
         private long _VersionCounter = 0;
         private long _VersionSequence = 0;
         private readonly ConcurrentDictionary<string, MemoryVersion> _VersionsById = new ConcurrentDictionary<string, MemoryVersion>(StringComparer.Ordinal);
@@ -404,7 +441,28 @@ namespace PepperX.Core.Memory
         /// <exception cref="InsufficientStorageException">The growth does not fit under the limit.</exception>
         public long ReserveBytes(long growthBytes)
         {
+            return ReserveBytes(growthBytes, null);
+        }
+
+        /// <summary>
+        /// Reserve bytes as <see cref="ReserveBytes(long)"/>, for a caller that holds container gates on the write side.
+        /// In <see cref="MemoryReservationModeEnum.Overcommit"/> mode the reservation always succeeds, may exceed the
+        /// limit, and evicts nothing.
+        /// </summary>
+        /// <param name="growthBytes">Bytes the caller is about to add.</param>
+        /// <param name="scope">What the caller holds and its reservation mode, or null for a caller that holds no gate on
+        /// the write side.</param>
+        /// <returns>The bytes reserved.</returns>
+        /// <exception cref="InsufficientStorageException">The growth does not fit under the limit.</exception>
+        internal long ReserveBytes(long growthBytes, MemoryWriteScope? scope)
+        {
             if (growthBytes <= 0) return 0;
+            if (scope != null && scope.ReservationMode == MemoryReservationModeEnum.Overcommit)
+            {
+                _Accountant.Charge(growthBytes);
+                return growthBytes;
+            }
+
             long limit = MaxMemoryBytes;
             if (_Accountant.TryReserve(growthBytes, limit)) return growthBytes;
 
@@ -413,17 +471,51 @@ namespace PepperX.Core.Memory
                 // Concurrent writers can take the room one eviction pass made before this one reserves it, so the
                 // pass is repeated up to ReserveEvictionAttempts times (M21: under allkeys-lru with 50 writers a
                 // single retry refused about 2% of writes with OOM, which Redis, single-threaded, never does).
-                for (int attempt = 0; attempt < ReserveEvictionAttempts; attempt++)
+                long waitUntil = 0;
+                int attempt = 0;
+                while (attempt < ReserveEvictionAttempts)
                 {
-                    int evicted = _Evictor.EvictFor(growthBytes);
+                    MemoryContainer? held;
+                    int evicted = _Evictor.EvictFor(growthBytes, scope, out held);
                     if (_Accountant.TryReserve(growthBytes, MaxMemoryBytes)) return growthBytes;
+
+                    // Keys that could make room are in a container another caller holds, mostly a script. The caller may
+                    // hold locks, so it cannot queue for that container, but a short wait outlasts most scripts.
+                    if (held != null)
+                    {
+                        long now = Environment.TickCount64;
+                        if (waitUntil == 0) waitUntil = now + _HeldEvictionWaitMs;
+                        if (now < waitUntil)
+                        {
+                            Thread.Sleep(1);
+                            continue;
+                        }
+                    }
+
                     if (evicted == 0) Thread.Yield();
+                    attempt++;
                 }
             }
 
             _Statistics.RecordOomRejection();
             MemoryTelemetry.RecordOomRejection();
             throw new InsufficientStorageException(_OutOfMemoryMessage);
+        }
+
+        /// <summary>
+        /// Reserve bytes as <see cref="ReserveBytes(long)"/>, for a caller that holds no gate and no stripe (the payload of a
+        /// REST or S3 write as it arrives). When the keys that could make room are in a container a script holds, this
+        /// waits its turn for that container, as the write itself will, instead of refusing.
+        /// </summary>
+        /// <param name="growthBytes">Bytes the caller is about to add.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>The bytes reserved.</returns>
+        /// <exception cref="InsufficientStorageException">The growth does not fit under the limit.</exception>
+        internal ValueTask<long> ReserveBytesUnlockedAsync(long growthBytes, CancellationToken token)
+        {
+            if (growthBytes <= 0 || _Accountant.TryReserve(growthBytes, MaxMemoryBytes)) return new ValueTask<long>(Math.Max(0, growthBytes));
+            if (EvictionPolicy == EvictionPolicyEnum.NoEviction) return new ValueTask<long>(ReserveBytes(growthBytes));
+            return ReserveBytesWaitingAsync(growthBytes, token);
         }
 
         /// <summary>
@@ -467,12 +559,47 @@ namespace PepperX.Core.Memory
                 if (model.RespDatabaseIndex.HasValue && _ContainersByRespIndex.ContainsKey(model.RespDatabaseIndex.Value))
                     throw new PepperXException(ApiErrorEnum.Conflict, 409, "RESP database index " + model.RespDatabaseIndex + " is already assigned to another container.");
 
+                // While a script holds every container, a new one is born held too, before anyone can find it.
+                if (_AllContainersHolder != null && !_AllContainersHolder.TryAdd(created))
+                    throw new InvalidOperationException("The gate of a new container is in use.");
                 _Containers[model.Id] = created;
                 _ContainersByName[model.Name] = created;
                 if (model.RespDatabaseIndex.HasValue) _ContainersByRespIndex[model.RespDatabaseIndex.Value] = created;
             }
 
             return created;
+        }
+
+        /// <summary>
+        /// Give a script every container: take the gates of containers it does not hold yet, without waiting, and from then
+        /// on those of containers as they are created.
+        /// </summary>
+        /// <param name="holder">The script's lock.</param>
+        /// <returns>Null when the script holds every container; otherwise one that is in use, and nothing is registered.</returns>
+        internal MemoryContainer? TryHoldAllContainers(MemoryAllContainersLock holder)
+        {
+            lock (_ContainerSync)
+            {
+                foreach (MemoryContainer container in _Containers.Values)
+                {
+                    if (!holder.Holds(container) && !holder.TryAdd(container)) return container;
+                }
+
+                _AllContainersHolder = holder;
+                return null;
+            }
+        }
+
+        /// <summary>
+        /// Stop giving new containers to a script. The script then releases the gates it has.
+        /// </summary>
+        /// <param name="holder">The script's lock.</param>
+        internal void ReleaseAllContainers(MemoryAllContainersLock holder)
+        {
+            lock (_ContainerSync)
+            {
+                if (ReferenceEquals(_AllContainersHolder, holder)) _AllContainersHolder = null;
+            }
         }
 
         /// <summary>
@@ -579,13 +706,22 @@ namespace PepperX.Core.Memory
         public async Task<bool> DeleteContainerAsync(string id, CancellationToken token = default)
         {
             MemoryContainer? container;
-            lock (_ContainerSync)
+            while (true)
             {
-                if (String.IsNullOrEmpty(id) || !_Containers.TryRemove(id, out container)) return false;
-                _ContainersByName.TryRemove(new KeyValuePair<string, MemoryContainer>(container.GetName(), container));
-                int? index = container.Model.RespDatabaseIndex;
-                if (index.HasValue) _ContainersByRespIndex.TryRemove(new KeyValuePair<int, MemoryContainer>(index.Value, container));
-                container.MarkRemoved();
+                container = GetContainer(id);
+                if (container == null) return false;
+
+                // Detached under the gate's write side, so a script or EXEC that holds the container never loses it midway.
+                // The purge below needs no gate: nobody finds a detached container, and those still inside see it removed.
+                await container.Gate.EnterWriteAsync(token).ConfigureAwait(false);
+                try
+                {
+                    if (TryDetach(container)) break;
+                }
+                finally
+                {
+                    container.Gate.ExitWrite();
+                }
             }
 
             List<MemoryEntry> entries;
@@ -614,9 +750,98 @@ namespace PepperX.Core.Memory
 
 
         /// <summary>
-        /// The live entry for a key, without taking its stripe. An expired entry is removed (taking the stripe
+        /// Take a container gate's read side and then a key's stripe exclusively: the locks of every single-key operation
+        /// on the object path. Waits as long as it takes.
+        /// </summary>
+        /// <param name="container">Container.</param>
+        /// <param name="key">Key.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>The lock; dispose it.</returns>
+        internal ValueTask<MemoryKeyLock> LockKeyAsync(MemoryContainer container, string key, CancellationToken token)
+        {
+            MemoryGateAudit.Begin();
+            return LockKeyCoreAsync(container, key, token);
+        }
+
+        /// <summary>
+        /// Take the locks of <see cref="LockKeyAsync"/> only if both are free, for background work that skips busy keys.
+        /// </summary>
+        /// <param name="container">Container.</param>
+        /// <param name="key">Key.</param>
+        /// <param name="held">The lock; dispose it when this returns true.</param>
+        /// <returns>True when taken.</returns>
+        internal bool TryLockKey(MemoryContainer container, string key, out MemoryKeyLock held)
+        {
+            held = default;
+            if (!container.Gate.TryEnterRead()) return false;
+            int stripe = _Locks.GetStripe(container.Id, key);
+            if (!_Locks.TryWait(stripe))
+            {
+                container.Gate.ExitRead();
+                return false;
+            }
+
+            held = new MemoryKeyLock(container, this, stripe, true);
+            return true;
+        }
+
+        /// <summary>
+        /// Take the locks of <see cref="LockKeyAsync"/> only if both are free, to evict a key. The caller may be inside the
+        /// container already: the read side is entered ahead of waiting writers, and not at all for a container the caller
+        /// holds on the write side.
+        /// </summary>
+        /// <param name="container">Container.</param>
+        /// <param name="key">Key.</param>
+        /// <param name="scope">What the caller holds on the write side, or null.</param>
+        /// <param name="held">The lock; dispose it when this returns true.</param>
+        /// <returns>True when taken.</returns>
+        internal bool TryLockKeyForEviction(MemoryContainer container, string key, MemoryWriteScope? scope, out MemoryKeyLock held)
+        {
+            held = default;
+            bool enter = scope == null || !scope.Holds(container.Id);
+            if (enter && !container.Gate.TryEnterReadAheadOfWriters()) return false;
+            int stripe = _Locks.GetStripe(container.Id, key);
+            if (!_Locks.TryWait(stripe))
+            {
+                if (enter) container.Gate.ExitRead();
+                return false;
+            }
+
+            held = new MemoryKeyLock(container, this, stripe, enter);
+            return true;
+        }
+
+        /// <summary>
+        /// A copy of the live entry's metadata for a key, or null, read while no script or other holder of the container's
+        /// write side runs. An expired entry is removed, as <see cref="GetLiveEntryAsync"/> does.
+        /// </summary>
+        /// <param name="container">Container.</param>
+        /// <param name="key">Key.</param>
+        /// <param name="touch">Record an access for eviction.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>The extent, or null.</returns>
+        internal async Task<Extent?> ReadLiveExtentAsync(MemoryContainer container, string key, bool touch, CancellationToken token)
+        {
+            MemoryGateAudit.Begin();
+            await container.Gate.EnterReadAsync(token).ConfigureAwait(false);
+            try
+            {
+                MemoryEntry? entry = await GetLiveEntryInGateAsync(container, key, token).ConfigureAwait(false);
+                if (entry == null) return null;
+                if (touch) TouchEntry(entry);
+                return entry.ToExtent();
+            }
+            finally
+            {
+                container.Gate.ExitRead();
+            }
+        }
+
+        /// <summary>
+        /// The live entry for a key, without keeping its stripe. An expired entry is removed (taking the stripe
         /// briefly), <see cref="EntryRemoved"/> fires once with <see cref="MemoryRemovalReasonEnum.Expired"/>, and
-        /// null is returned. The returned entry may change concurrently; take the stripe to mutate it.
+        /// null is returned. Waits while a script or another caller holds the container's gate on the write side. The
+        /// returned entry may change concurrently; take the stripe to mutate it.
         /// </summary>
         /// <param name="container">Container.</param>
         /// <param name="key">Key.</param>
@@ -625,22 +850,15 @@ namespace PepperX.Core.Memory
         public async Task<MemoryEntry?> GetLiveEntryAsync(MemoryContainer container, string key, CancellationToken token = default)
         {
             if (container == null) throw new ArgumentNullException(nameof(container));
-            MemoryEntry entry;
-            if (container.TryGetEntry(key, out entry) && !entry.IsExpiredAt(_Clock.UtcNow)) return entry;
-
-            // A miss, or an expired entry, is settled under the key's stripe. A replace removes the old entry and
-            // commits the new one under the stripe, so a lock-free miss can fall between the two; looking again
-            // under the stripe sees the committed entry, and a key overwritten concurrently never reads as absent
-            // (S13: an If-Match write racing a compare-and-swap must not see the key missing).
-            int stripe = _Locks.GetStripe(container.Id, key);
-            await _Locks.WaitAsync(stripe, token).ConfigureAwait(false);
+            MemoryGateAudit.Begin();
+            await container.Gate.EnterReadAsync(token).ConfigureAwait(false);
             try
             {
-                return GetEntryForWrite(container, key);
+                return await GetLiveEntryInGateAsync(container, key, token).ConfigureAwait(false);
             }
             finally
             {
-                _Locks.Release(stripe);
+                container.Gate.ExitRead();
             }
         }
 
@@ -686,7 +904,7 @@ namespace PepperX.Core.Memory
         }
 
         /// <summary>
-        /// Insert a new entry: <see cref="PrepareEntry"/> then <see cref="CommitEntry(MemoryContainer, MemoryEntry)"/>. Caller holds the key's
+        /// Insert a new entry: <see cref="PrepareEntry(Extent, MemoryValue, long, long)"/> then <see cref="CommitEntry(MemoryContainer, MemoryEntry)"/>. Caller holds the key's
         /// stripe and has made sure the key is absent (see <see cref="GetEntryForWrite"/>).
         /// </summary>
         /// <param name="container">Container.</param>
@@ -718,6 +936,22 @@ namespace PepperX.Core.Memory
         /// <exception cref="InsufficientStorageException">The entry does not fit under the limit.</exception>
         public MemoryEntry PrepareEntry(Extent metadata, MemoryValue value, long metadataObjectBytes, long reservedBytes)
         {
+            return PrepareEntry(metadata, value, metadataObjectBytes, reservedBytes, null);
+        }
+
+        /// <summary>
+        /// Build and admit an entry as <see cref="PrepareEntry(Extent, MemoryValue, long, long)"/>, for a caller that holds
+        /// container gates on the write side.
+        /// </summary>
+        /// <param name="metadata">Extent metadata (owned by the entry afterwards).</param>
+        /// <param name="value">Value.</param>
+        /// <param name="metadataObjectBytes">Metadata object bytes.</param>
+        /// <param name="reservedBytes">Bytes the caller already reserved; settled here, and released on failure.</param>
+        /// <param name="scope">What the caller holds and its reservation mode, or null.</param>
+        /// <returns>The prepared entry.</returns>
+        /// <exception cref="InsufficientStorageException">The entry does not fit under the limit.</exception>
+        internal MemoryEntry PrepareEntry(Extent metadata, MemoryValue value, long metadataObjectBytes, long reservedBytes, MemoryWriteScope? scope)
+        {
             if (metadata == null) throw new ArgumentNullException(nameof(metadata));
             if (value == null) throw new ArgumentNullException(nameof(value));
 
@@ -740,7 +974,7 @@ namespace PepperX.Core.Memory
             try
             {
                 long extra = need - reservedBytes;
-                if (extra > 0) ReserveBytes(extra);
+                if (extra > 0) ReserveBytes(extra, scope);
                 else if (extra < 0) ReleaseBytes(-extra);
             }
             catch (Exception)
@@ -765,7 +999,7 @@ namespace PepperX.Core.Memory
         /// the container's object count and byte total. On failure the entry is abandoned (its bytes released).
         /// </summary>
         /// <param name="container">Container.</param>
-        /// <param name="entry">Entry from <see cref="PrepareEntry"/>.</param>
+        /// <param name="entry">Entry from <see cref="PrepareEntry(Extent, MemoryValue, long, long)"/>.</param>
         /// <exception cref="InvalidOperationException">The key exists or the container was deleted.</exception>
         public void CommitEntry(MemoryContainer container, MemoryEntry entry)
         {
@@ -833,7 +1067,7 @@ namespace PepperX.Core.Memory
         /// <summary>
         /// Release a prepared entry that will not be committed.
         /// </summary>
-        /// <param name="entry">Entry from <see cref="PrepareEntry"/>.</param>
+        /// <param name="entry">Entry from <see cref="PrepareEntry(Extent, MemoryValue, long, long)"/>.</param>
         public void AbandonEntry(MemoryEntry entry)
         {
             if (entry == null) throw new ArgumentNullException(nameof(entry));
@@ -979,8 +1213,9 @@ namespace PepperX.Core.Memory
         /// <param name="silent">Raise <see cref="HashFieldsExpired"/> marked silent.</param>
         /// <param name="removedFields">Receives the removed fields, or null.</param>
         /// <param name="keyRemoved">Whether the key was removed because its last field expired.</param>
+        /// <param name="nowUnixMs">The time to expire against, or null for the store's clock.</param>
         /// <returns>Fields removed.</returns>
-        public int ExpireHashFields(MemoryContainer container, MemoryEntry entry, int limit, bool silent, List<ByteKey>? removedFields, out bool keyRemoved)
+        public int ExpireHashFields(MemoryContainer container, MemoryEntry entry, int limit, bool silent, List<ByteKey>? removedFields, out bool keyRemoved, long? nowUnixMs = null)
         {
             if (container == null) throw new ArgumentNullException(nameof(container));
             if (entry == null) throw new ArgumentNullException(nameof(entry));
@@ -992,7 +1227,7 @@ namespace PepperX.Core.Memory
             // Field expiry is bookkeeping (D10): it changes the current version in place and makes no version, so
             // a pre-image taken before it no longer matches the value.
             DiscardPreImage(container, entry);
-            int removed = hash.RemoveExpiredFields(_Clock.UnixTimeMilliseconds, limit, fields);
+            int removed = hash.RemoveExpiredFields(nowUnixMs ?? _Clock.UnixTimeMilliseconds, limit, fields);
             if (removed == 0) return 0;
 
             ApplyEntryDelta(entry, 0, false);
@@ -1047,8 +1282,9 @@ namespace PepperX.Core.Memory
         /// <param name="silent">Raise <see cref="SetMembersExpired"/> marked silent.</param>
         /// <param name="removedMembers">Receives the removed members, or null.</param>
         /// <param name="keyRemoved">Whether the key was removed because its last member expired.</param>
+        /// <param name="nowUnixMs">The time to expire against, or null for the store's clock.</param>
         /// <returns>Members removed.</returns>
-        public int ExpireSetMembers(MemoryContainer container, MemoryEntry entry, int limit, bool silent, List<ByteKey>? removedMembers, out bool keyRemoved)
+        public int ExpireSetMembers(MemoryContainer container, MemoryEntry entry, int limit, bool silent, List<ByteKey>? removedMembers, out bool keyRemoved, long? nowUnixMs = null)
         {
             if (container == null) throw new ArgumentNullException(nameof(container));
             if (entry == null) throw new ArgumentNullException(nameof(entry));
@@ -1059,7 +1295,7 @@ namespace PepperX.Core.Memory
             List<ByteKey> members = removedMembers ?? new List<ByteKey>();
             // Member expiry is bookkeeping (D10), as field expiry is.
             DiscardPreImage(container, entry);
-            int removed = set.RemoveExpiredMembers(_Clock.UnixTimeMilliseconds, limit, members);
+            int removed = set.RemoveExpiredMembers(nowUnixMs ?? _Clock.UnixTimeMilliseconds, limit, members);
             if (removed == 0) return 0;
 
             ApplyEntryDelta(entry, 0, false);
@@ -1605,6 +1841,17 @@ namespace PepperX.Core.Memory
         /// <returns>True when a version was evicted.</returns>
         public bool EvictOldestVersion()
         {
+            return EvictOldestVersion(null);
+        }
+
+        /// <summary>
+        /// Evict as <see cref="EvictOldestVersion()"/>, for a caller that holds container gates on the write side. A version in a
+        /// container whose gate another caller holds on the write side is passed over.
+        /// </summary>
+        /// <param name="scope">What the caller holds, or null.</param>
+        /// <returns>True when a version was evicted.</returns>
+        internal bool EvictOldestVersion(MemoryWriteScope? scope)
+        {
             int attempts = 0;
             while (attempts < 64)
             {
@@ -1614,24 +1861,19 @@ namespace PepperX.Core.Memory
                 attempts++;
                 MemoryContainer? container = GetContainer(candidate.Metadata.ContainerId);
                 if (container == null) continue;
-                int stripe = _Locks.GetStripe(candidate.Metadata.ContainerId, candidate.Metadata.Key);
-                if (!_Locks.TryWait(stripe))
+                if (!TryLockKeyForEviction(container, candidate.Metadata.Key, scope, out MemoryKeyLock held))
                 {
                     _EvictableVersions.Enqueue(candidate);
                     continue;
                 }
 
-                try
+                using (held)
                 {
                     long accounted = candidate.Entry.AccountedBytes;
                     if (DropVersion(container, candidate, false) == null) continue;
                     _Statistics.RecordEviction(accounted);
                     MemoryTelemetry.RecordEviction(EvictionPolicy, accounted);
                     return true;
-                }
-                finally
-                {
-                    _Locks.Release(stripe);
                 }
             }
 
@@ -1793,6 +2035,20 @@ namespace PepperX.Core.Memory
         /// <exception cref="InsufficientStorageException">The pre-image does not fit under the limit.</exception>
         public bool PreparePreImage(MemoryContainer container, MemoryEntry entry)
         {
+            return PreparePreImage(container, entry, null);
+        }
+
+        /// <summary>
+        /// Prepare a pre-image as <see cref="PreparePreImage(MemoryContainer, MemoryEntry)"/>, for a caller that holds
+        /// container gates on the write side.
+        /// </summary>
+        /// <param name="container">Container.</param>
+        /// <param name="entry">Entry.</param>
+        /// <param name="scope">What the caller holds and its reservation mode, or null.</param>
+        /// <returns>True when a pre-image is prepared.</returns>
+        /// <exception cref="InsufficientStorageException">The pre-image does not fit under the limit.</exception>
+        internal bool PreparePreImage(MemoryContainer container, MemoryEntry entry, MemoryWriteScope? scope)
+        {
             if (!NeedsPreImage(container, entry)) return false;
             if (entry.PreImage != null)
             {
@@ -1807,7 +2063,7 @@ namespace PepperX.Core.Memory
             metadata.MemberCount = clone.MemberCount;
             MemoryEntry pre = new MemoryEntry(metadata, clone, entry.MetadataObjectBytes);
             long bytes = pre.BaseBytes + clone.ValueBytes;
-            ReserveBytes(bytes);
+            ReserveBytes(bytes, scope);
             pre.SetChargedValueBytes(clone.ValueBytes);
             pre.SetVersion(entry.Version);
             pre.MarkRemoved();
@@ -1963,6 +2219,81 @@ namespace PepperX.Core.Memory
         #endregion
 
         #region Private-Methods
+
+        private async ValueTask<long> ReserveBytesWaitingAsync(long growthBytes, CancellationToken token)
+        {
+            while (CouldFitAfterEviction(growthBytes, MaxMemoryBytes))
+            {
+                MemoryContainer? held;
+                _Evictor.EvictFor(growthBytes, null, out held);
+                if (_Accountant.TryReserve(growthBytes, MaxMemoryBytes)) return growthBytes;
+                if (held == null) break;
+
+                await held.Gate.EnterReadAsync(token).ConfigureAwait(false);
+                try
+                {
+                    _Evictor.EvictFor(growthBytes, null);
+                    if (_Accountant.TryReserve(growthBytes, MaxMemoryBytes)) return growthBytes;
+                }
+                finally
+                {
+                    held.Gate.ExitRead();
+                }
+            }
+
+            return ReserveBytes(growthBytes);
+        }
+
+        private async ValueTask<MemoryKeyLock> LockKeyCoreAsync(MemoryContainer container, string key, CancellationToken token)
+        {
+            await container.Gate.EnterReadAsync(token).ConfigureAwait(false);
+            int stripe = _Locks.GetStripe(container.Id, key);
+            try
+            {
+                await _Locks.WaitAsync(stripe, token).ConfigureAwait(false);
+            }
+            catch (Exception)
+            {
+                container.Gate.ExitRead();
+                throw;
+            }
+
+            return new MemoryKeyLock(container, this, stripe, true);
+        }
+
+        private async ValueTask<MemoryEntry?> GetLiveEntryInGateAsync(MemoryContainer container, string key, CancellationToken token)
+        {
+            MemoryEntry entry;
+            if (container.TryGetEntry(key, out entry) && !entry.IsExpiredAt(_Clock.UtcNow)) return entry;
+
+            // A miss, or an expired entry, is settled under the key's stripe. A replace removes the old entry and
+            // commits the new one under the stripe, so a lock-free miss can fall between the two; looking again
+            // under the stripe sees the committed entry, and a key overwritten concurrently never reads as absent
+            // (S13: an If-Match write racing a compare-and-swap must not see the key missing).
+            int stripe = _Locks.GetStripe(container.Id, key);
+            await _Locks.WaitAsync(stripe, token).ConfigureAwait(false);
+            try
+            {
+                return GetEntryForWrite(container, key);
+            }
+            finally
+            {
+                _Locks.Release(stripe);
+            }
+        }
+
+        private bool TryDetach(MemoryContainer container)
+        {
+            lock (_ContainerSync)
+            {
+                if (!_Containers.TryRemove(new KeyValuePair<string, MemoryContainer>(container.Id, container))) return false;
+                _ContainersByName.TryRemove(new KeyValuePair<string, MemoryContainer>(container.GetName(), container));
+                int? index = container.Model.RespDatabaseIndex;
+                if (index.HasValue) _ContainersByRespIndex.TryRemove(new KeyValuePair<int, MemoryContainer>(index.Value, container));
+                container.MarkRemoved();
+                return true;
+            }
+        }
 
         private bool CouldFitAfterEviction(long growthBytes, long limit)
         {

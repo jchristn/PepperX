@@ -265,7 +265,7 @@ namespace PepperX.Core.Memory.Engine
                         throw new InvalidValueEnvelopeException("$.Rules[" + i + "].DestinationKey", "the destination must be an existing time series");
                 }
 
-                if (request.ExpiresUtc.HasValue && request.ExpiresUtc.Value <= core.Store.Clock.UtcNow)
+                if (request.ExpiresUtc.HasValue && request.ExpiresUtc.Value <= core.ClockUtc)
                 {
                     result.Deleted = true;
                     if (old != null && core.Remove(container, old)) core.PublishDeleted(container, old, "del");
@@ -280,7 +280,7 @@ namespace PepperX.Core.Memory.Engine
                 if (request.Tags != null) metadata.Tags = new Dictionary<string, string>(request.Tags);
                 metadata.MemberBytes = value.ValueBytes;
 
-                MemoryEntry entry = core.Store.PrepareEntry(metadata, value, 0, 0);
+                MemoryEntry entry = core.Store.PrepareEntry(metadata, value, 0, 0, core.Scope);
                 entry.PendingNew = old == null || old.Removed;
                 if (old != null && !old.Removed) core.Store.SupersedeEntry(container, old);
                 core.Store.CommitEntry(container, entry);
