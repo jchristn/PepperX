@@ -304,8 +304,8 @@ older node does not know the newer data, and would serve it incorrectly.
 2. Stop the nodes and keep the volumes: `docker compose stop node`.
 3. Set `PEPPERX_VERSION` in `.env` and run `docker compose pull`.
 4. Start one node, so it applies the migrations alone, then the rest. Each pending migration runs in
-   its own transaction. Nodes built from 2026-12-16 on take turns under a lock; the `v0.3.0` images published on
-   2026-12-13 do not, so two of them starting at the same moment can collide on the same migration.
+   its own transaction. Nodes take turns under a database lock; `v0.3.0` images published before
+   2026-12-16 do not, so two of them starting at the same moment can collide on the same migration.
 
    ```bash
    docker compose up -d --wait --scale node=1
@@ -325,7 +325,8 @@ unversioned, and every existing object reads as version `null` with empty attrib
 takes longer than usual.
 
 The `v0.3.0` images were first published on 2026-12-11 with migration 8 only, and republished on
-2026-12-13 with migration 9 as well. The tag did not change, so `docker compose pull` fetches the new
+2026-12-13 with migration 9 as well, and on 2026-12-16 with fixes and no schema change.
+The tag did not change, so `docker compose pull` fetches the new
 images with `PEPPERX_VERSION` still at `v0.3.0`, and a node that has not been recreated since keeps
 running the old one. Check that `schema_migrations` lists version 9.
 

@@ -33,9 +33,8 @@ otherwise.
 
 The 0.3.0 images were first published on 2026-12-11 and republished on 2026-12-13 with the S3 work and schema
 migration 9; the version number did not change. The fixes of 2026-12-16 (S3Server 8.6.0, `S3.BehindWarden`, headers in
-presigned URLs, and the others that come with them) are part of 0.3.0 too, but they are newer than the images published
-on 2026-12-13: build from source to get them until the images are republished. If you run earlier images, read the
-upgrade notes. The release is alpha.
+presigned URLs, and the others that come with them) are part of 0.3.0 too, and the images were republished with them on
+that date. If you run earlier images, pull again and read the upgrade notes. The release is alpha.
 
 ### Upgrade notes
 

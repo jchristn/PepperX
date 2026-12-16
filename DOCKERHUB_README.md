@@ -20,8 +20,8 @@
 | [`jchristn77/pepperx-dashboard`](https://hub.docker.com/r/jchristn77/pepperx-dashboard) | The PepperX admin dashboard (React, served by nginx) | 80 |
 
 The current release is **v0.3.0 (alpha)**, which adds object versioning, PepperX.Warden, and an S3 port that behaves
-like Amazon S3 for everyday clients. The `v0.3.0` images were republished on 2026-12-13 with the S3 work; if you
-pulled them before, read the
+like Amazon S3 for everyday clients. The `v0.3.0` images were last republished on 2026-12-16; if you pulled them
+before, pull again (a Warden before its nodes) and read the
 [upgrade notes](https://github.com/jchristn/PepperX/blob/main/CHANGELOG.md#030---2026-12-13). The release is covered by
 more than 7,000 backend test cases, by Redis parity scripts run against a real Redis 8.12.1, and by an S3 client
 matrix (the AWS CLI, boto3, the AWS SDK for JavaScript v3, rclone, s3cmd, and the MinIO client), but it has not run in
@@ -254,8 +254,8 @@ The most common ones. Each overrides the matching value in the settings file.
 | `PEPPERX_MEMORY_MAX_BYTES`, `PEPPERX_MEMORY_EVICTION_POLICY` | Memory mode's limit and eviction policy |
 | `PEPPERX_VERSION_RETENTION_SWEEP_INTERVAL_SECONDS` | How often version retention runs, in seconds (default 300) |
 | `PEPPERX_REST_PORT`, `PEPPERX_S3_PORT`, `PEPPERX_WS_PORT`, `PEPPERX_MCP_HTTP_PORT`, `PEPPERX_MCP_TCP_PORT`, `PEPPERX_RESP_PORT` | Listener ports inside the container |
-| `PEPPERX_S3_ALLOW_ANONYMOUS`, `PEPPERX_S3_STATIC_ACCESS_KEY`, `PEPPERX_S3_STATIC_SECRET_KEY` | `false` requires every S3 request to be signed with this key pair (default `true`, `pepperx`, `pepperx`). Not in the `v0.3.0` images published on 2026-12-13 |
-| `PEPPERX_S3_BEHIND_WARDEN` | `true` on a node whose S3 port only Warden reaches (default `false`). Not in the `v0.3.0` images published on 2026-12-13 |
+| `PEPPERX_S3_ALLOW_ANONYMOUS`, `PEPPERX_S3_STATIC_ACCESS_KEY`, `PEPPERX_S3_STATIC_SECRET_KEY` | `false` requires every S3 request to be signed with this key pair (default `true`, `pepperx`, `pepperx`). |
+| `PEPPERX_S3_BEHIND_WARDEN` | `true` on a node whose S3 port only Warden reaches (default `false`). |
 | `PEPPERX_S3_BASE_DOMAINS` | Host names under which S3 requests name the bucket in the host (virtual-hosted style), comma-separated; empty by default, which leaves path-style only |
 | `PEPPERX_S3_CORS_ORIGINS` | Origins a browser page may call the S3 port from, comma-separated, or `*`; empty by default (no CORS) |
 | `PEPPERX_S3_DEFAULT_CHECKSUM_ALGORITHM` | `CRC64NVME` (default) or `None`: the checksum stored for a write that carries none |

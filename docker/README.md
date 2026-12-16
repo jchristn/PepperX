@@ -637,9 +637,9 @@ docker compose up -d --wait                  # then the rest
 docker exec pepperx-postgres psql -U pepperx -d pepperx -c 'SELECT version, description FROM schema_migrations ORDER BY version'
 ```
 
-`update.sh` does the same in one step but starts every node at once. That is safe on a build that has the migration
-lock (2026-12-16); the images published on 2026-12-13 do not, so with those start one node first. The Warden stack's nodes follow the same steps with
-`docker compose -f compose.warden.yaml`, `WARDEN_NODE_VERSION`, and the `pepperx-warden-postgres` container.
+`update.sh` does the same in one step but starts every node at once. That is safe: the nodes take turns at the migrations
+under a database lock (`v0.3.0` images published before 2026-12-16 do not, so pull first). The Warden stack's
+nodes follow the same steps with `docker compose -f compose.warden.yaml`, `WARDEN_NODE_VERSION`, and the `pepperx-warden-postgres` container.
 
 **If you installed 0.3.0 before 2026-12-13.** The `v0.3.0` images were first published on 2026-12-11 with migration
 8 only, and republished on 2026-12-13 with migration 9. The tag is the same, so `docker compose pull` fetches the new
@@ -647,6 +647,10 @@ images without any change to `.env`, but a node keeps running the old image unti
 before clients rely on the new fields: a node still on the 2026-12-11 image starts against the migrated database, and
 when it updates an object's tags or metadata it writes the object back without them. The check above should list
 version 9.
+
+**If you installed 0.3.0 before 2026-12-16.** The images were republished again on 2026-12-16 under the same tag, with
+no schema change. Pull and recreate. In the Warden stack, upgrade Warden before its nodes or together with them, and
+make sure `warden/node.json` has `"BehindWarden": true` in its `S3` section.
 
 The Memory stack has no database and needs no migration; its node starts empty on the new image, as on every
 restart. [docs/OPERATIONS.md](../docs/OPERATIONS.md#upgrading-to-030) has the details.

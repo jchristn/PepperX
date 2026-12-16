@@ -19,7 +19,7 @@ The S3 port is built for the AWS CLI and SDKs at their default settings: downloa
 and the flexible checksums are verified and returned, conditional reads and writes work, objects keep `x-amz-meta-*`
 user metadata and their content headers, and presigned URLs, browser POST uploads, and virtual-hosted addressing are
 supported ([S3_API.md](https://github.com/jchristn/PepperX/blob/main/docs/S3_API.md)). The `v0.3.0` images were
-republished on 2026-12-13 with that work; if you pulled them earlier, see
+last republished on 2026-12-16; if you pulled them earlier, see
 [Upgrading](#upgrading-from-020-or-from-the-first-030-images).
 
 The server image runs in one of two modes:
@@ -195,8 +195,8 @@ A few environment variables override the file at startup:
 | `PEPPERX_MEMORY_EVICTION_POLICY` | One of Redis's eight policy names |
 | `PEPPERX_VERSION_RETENTION_SWEEP_INTERVAL_SECONDS` | `Storage.VersionRetentionSweepIntervalSeconds`: how often version retention runs (default 300) |
 | `PEPPERX_MAX_USER_METADATA_BYTES` | `Storage.MaxUserMetadataBytes`: largest total of an object's user metadata (default 2048, at most 8192) |
-| `PEPPERX_S3_ALLOW_ANONYMOUS`, `PEPPERX_S3_STATIC_ACCESS_KEY`, `PEPPERX_S3_STATIC_SECRET_KEY` | `false` requires every S3 request to be signed with this key pair (default `true`, `pepperx`, `pepperx`). Not in the `v0.3.0` images published on 2026-12-13 |
-| `PEPPERX_S3_BEHIND_WARDEN` | `S3.BehindWarden`: `true` on a node whose S3 port only Warden reaches (default `false`). Not in the `v0.3.0` images published on 2026-12-13 |
+| `PEPPERX_S3_ALLOW_ANONYMOUS`, `PEPPERX_S3_STATIC_ACCESS_KEY`, `PEPPERX_S3_STATIC_SECRET_KEY` | `false` requires every S3 request to be signed with this key pair (default `true`, `pepperx`, `pepperx`). |
+| `PEPPERX_S3_BEHIND_WARDEN` | `S3.BehindWarden`: `true` on a node whose S3 port only Warden reaches (default `false`). |
 | `PEPPERX_S3_BASE_DOMAINS` | `S3.BaseDomains`, comma-separated: host names under which requests are virtual-hosted style (default empty: path-style only) |
 | `PEPPERX_S3_CORS_ORIGINS` | `S3.CorsOrigins`, comma-separated origins, or `*`, that browser pages may call the S3 port from (default empty: no CORS) |
 | `PEPPERX_S3_DEFAULT_CHECKSUM_ALGORITHM` | `S3.DefaultChecksumAlgorithm`: `CRC64NVME` (default) or `None`, the checksum stored for a write that sends none |
@@ -265,8 +265,9 @@ attributes: user metadata, content headers, checksums, part layout). From 0.1.x 
 node runs migrations 7, 8, and 9 together. Copy the PostgreSQL and extent volumes first: there is no downgrade. See
 [Upgrading a Durable stack](https://github.com/jchristn/PepperX/blob/main/docker/README.md#upgrading-a-durable-stack-to-030).
 
-If you pulled `v0.3.0` before it was republished on 2026-12-13, pull it again and restart every Durable node
-together. The new image runs migration 9; a node left on the old image that changes an object's tags or metadata
+If you pulled `v0.3.0` before 2026-12-16, pull it again. Behind Warden, upgrade Warden before its nodes or together
+with them, and set `PEPPERX_S3_BEHIND_WARDEN=true` on every node. If you pulled it before 2026-12-13, restart every
+Durable node together. The new image runs migration 9; a node left on the old image that changes an object's tags or metadata
 drops the object's new fields. A few S3 answers changed on purpose (`DeleteObject` of a missing key is `204`, headers
 PepperX cannot honor are refused, uploads get a CRC64NVME checksum by default, ACLs other than the owner's are
 `400`); the [CHANGELOG](https://github.com/jchristn/PepperX/blob/main/CHANGELOG.md#030---2026-12-13) lists them.
