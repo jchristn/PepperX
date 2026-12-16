@@ -640,3 +640,385 @@ local t = {} for i = 1, 61 do t[i] = 'local a' .. i end local u = {} for i = 1, 
 local t = {} for i = 1, 300 do t[i] = 'a' .. i end return loadstring('return function(' .. table.concat(t, ',') .. ') end')
 local t = {} for i = 1, 260 do t[i] = 'x' end return loadstring('f(' .. table.concat(t, ',') .. ')')
 local t = {} for i = 1, 300000 do t[i] = i end return #loadstring('return {' .. table.concat(t, ',') .. '}')()
+
+# Globals and environment
+return _G[1]
+return _G[true]
+return _G[nil]
+return _G[{}]
+return rawget(_G, 'nope')
+local _ENV = {} return type(_ENV), type(type)
+local _ENV = nil return tostring(1)
+return _ENV
+for k, v in pairs(_G) do if type(k) ~= 'string' then return k end end return 'ok'
+local n = 0 for k in pairs(_G) do n = n + 1 end return n > 10
+local t = {} for k in pairs(string) do t[#t + 1] = k end table.sort(t) return table.concat(t, ' ')
+local t = {} for k in pairs(table) do t[#t + 1] = k end table.sort(t) return table.concat(t, ' ')
+local t = {} for k in pairs(math) do t[#t + 1] = k end table.sort(t) return table.concat(t, ' ')
+local t = {} for k in pairs(coroutine) do t[#t + 1] = k end table.sort(t) return table.concat(t, ' ')
+local t = {} for k in pairs(_G) do t[#t + 1] = k end table.sort(t) return table.concat(t, ' ')
+return _VERSION
+return getmetatable('').__index == string, getmetatable('').__name
+return getmetatable(_G).__newindex
+function f() end
+local function f() g = 1 end f()
+_G.KEYS = {}
+table.remove(KEYS)
+KEYS = {} return 1
+KEYS.x = 2 return KEYS.x
+ARGV[#ARGV + 1] = 'z' return #ARGV
+
+# Positions
+local function f() error('x') end f()
+local function f() error('x', 0) end f()
+local function f() error('x', 1) end f()
+local function f() error('x', 2) end\
+f()
+local function f() error('x', 2) end\
+return f()
+local function f() return error('x') end\
+f()
+local function f() return error('x', 2) end\
+f()
+local function f() return error('x', 2) end\
+return f()
+local function f() error('x', 3) end\
+local function g() f() end\
+g()
+local function f() error('x', 3) end\
+local function g() return f() end\
+g()
+local function f() error('x', 4) end\
+local function g() return f() end\
+g()
+error('x', 4)
+error('x', 5)
+error('x', 100)
+error('x', -1)
+error()
+error(nil)
+error(nil, 2)
+error(true)
+error(12)
+error({})
+error({err = 'boom'})
+error('x', 'y')
+return pcall(error)
+return pcall(error, 'x')
+return pcall(error, 'x', 2)
+return pcall(error, 'x', 0)
+return pcall(pcall, error, 'x')
+return pcall(string.rep)
+return pcall(string.rep, 'x')
+return pcall(string.sub)
+return pcall(tostring)
+return pcall(next, {}, 1)
+return pcall(setmetatable, 1, 2)
+return pcall(rawset, {}, nil, 1)
+return pcall(rawset, {}, 0/0, 1)
+local t = {} t[0/0] = 1
+return ({})[0/0]
+return rawget({}, nil)
+table.sort({3, 2, 1}, function(a, b) error('cmp') end)
+table.sort({3, 2, 1}, function(a, b) return a.x < b.x end)
+table.sort({{}, {}, {}})
+table.sort({3, 2, 1}, 1)
+return ('x'):gsub('x', function() error('in') end)
+return ('x'):gsub('x', function() return {} end)
+return ('x'):gsub('x', {x = true})
+return table.concat({1, {}, 3})
+return table.concat({1, nil, 3}, ',', 1, 3)
+return tostring(setmetatable({}, {__tostring = function() return 1 end}))
+return tostring(setmetatable({}, {__tostring = function() error('ts') end}))
+return setmetatable({}, {__index = function(t, k) error('idx ' .. k) end}).foo
+return setmetatable({}, {__index = function(t, k) error('idx ' .. k, 2) end}).foo
+return setmetatable({}, {__add = 1}) + 1
+return setmetatable({}, {__call = 1})()
+return setmetatable({}, {__call = function(self, a) return a end})(5)
+return setmetatable({}, {__call = setmetatable({}, {__call = function() return 1 end})})()
+return setmetatable({}, {__index = 5}).x
+setmetatable({}, {__newindex = 5}).x = 1
+return xpcall(function() error('x') end, function(m) return 'h:' .. m end)
+return xpcall(function() error('x') end, function(m) error('y') end)
+return xpcall(function() error({}) end, function(m) return type(m) end)
+return xpcall(function() local x = nil; x() end, function(m) return m end)
+return xpcall(function() return 1, 2 end, function(m) return m end)
+return xpcall(function() end, nil)
+return xpcall(function() error('x') end, 1)
+return xpcall(1, function(m) return m end)
+return assert(false)
+return assert(nil, 'msg')
+return assert(false, {})
+return assert(false, 5)
+return assert(1, 2, 3)
+return assert()
+return select('#'), select('#', nil), select('#', nil, nil)
+return select(0, 1)
+return select(-1, 1, 2)
+return select(-3, 1, 2)
+return select(5, 1, 2)
+return select('x', 1)
+
+# Names in messages
+local t = {} t.a.b = 1
+local t = {} t.a.b.c = 1
+local t = {} t[1].b = 1
+local t = {} local k = 'a' t[k].b = 1
+local t = {} local k = 'a' return t[k]()
+local t = {a = {}} t.a.b()
+local t = {a = {}} t.a:b()
+local t = {} t:x()
+local t t:x()
+local s = 'x' s.y.z = 1
+local s = 'x' s.y = 1
+local n = 5 n.y = 1
+return (nil).x
+return #nil
+return #5
+local x return #x
+local x return -x
+local t = {} return -t.y
+return -{}
+return {} + 1
+return 1 + {}
+return 'a' + 1
+return 1 + 'a'
+return '10' + 5, '0x10' + 0, ' 5 ' * '2'
+local a = 'x' return a + 1
+local a, b = 1 return a + b
+local a, b = 1 return b + a
+local a, b = 1 return a .. b
+local a = {} return 1 .. a
+local a = {} return 'x' .. 'y' .. a .. 'z'
+local a = {} return a .. 'y' .. 'z'
+return 1 < 'x'
+return {} < {}
+return nil < 1
+return true < false
+return 'a' < 1
+return print == nil
+return {} <= 1
+return ('x')[1]
+return (function() end)()()
+return math.floor('x')
+return math.floor({})
+return math.floor()
+return math.max()
+return ('x'):rep({})
+return ('x'):rep('y')
+return ('x').rep()
+return string.rep()
+local rep = string.rep return rep()
+local t = {r = string.rep} return t.r()
+return ('%d'):format('x')
+return ('%d'):format('1.5'), ('%d'):format('0x10')
+for i = 'a', 2 do end
+for i = 1, 'a' do end
+for i = 1, 2, 'a' do end
+for i = 1, 2, {} do end
+for i = '1', '2' do return i end
+for i = 1, 3, 0 do return i end return 'none'
+for i = 3, 1 do return i end return 'none'
+
+# Length and holes
+return #{1, 2, nil, 4}
+return #{1, nil, 3}
+return #{nil, nil, 3}
+return #{nil}
+return #{nil, 2}
+return #{n = 1}
+return #{1, 2, 3, nil}
+return #{1, 2, 3, nil, 5, nil}
+return #{1, nil, nil, nil, 5}
+local t = {1, 2, 3} t[2] = nil return #t
+local t = {1, 2, 3} t[3] = nil return #t
+local t = {1, 2, 3, 4} t[2] = nil t[4] = nil return #t
+local t = {} for i = 1, 10 do t[i] = i end t[5] = nil return #t
+local t = {} for i = 1, 10 do t[i] = i end t[10] = nil t[9] = nil return #t
+local t = {} for i = 1, 16 do t[i] = i end t[8] = nil return #t
+local t = {} t[1] = 1 t[2] = 2 t[4] = 4 return #t
+local t = {} t[4] = 4 t[2] = 2 t[1] = 1 return #t
+local t = {} t[2] = 2 return #t
+local t = {} for i = 10, 1, -1 do t[i] = i end return #t
+local t = {10, 20, 30, nil, 50} t[6] = 60 return #t
+return unpack({1, nil, 3})
+return unpack({1, nil, 3, nil})
+local t = {1, 2, 3} t[#t + 1] = 4 t[#t + 1] = 5 return #t, table.concat(t)
+local t = {1, nil, 3} t[#t + 1] = 4 return #t
+return table.getn({1, nil, 3}), table.maxn({1, nil, 3})
+return table.remove({1, nil, 3})
+local t = {1, 2, nil, 4} table.insert(t, 5) return t[3], t[5], #t
+local t = {(function() return 1, nil, 3 end)()} return #t
+local t = {(function(...) return ... end)(1, nil, 3, nil)} return #t
+
+# Varargs and arg
+return (function(...) return arg.n end)(1, nil, nil)
+return (function(...) return arg[1], arg.n end)()
+return (function(...) local x = ... return arg end)(1)
+return (function(a, ...) return arg.n, arg[1] end)(1, 2, 3)
+return (function(...) local arg = 5 return arg end)(1)
+return (function(...) return (function() return arg.n end)() end)(1, 2)
+return (function(arg, ...) return type(arg) end)(1, 2)
+return select('#', (function(...) return ... end)(nil, nil))
+return (function(...) return (...) end)(1, 2)
+return arg
+
+# Numbers and constants
+return tostring(-0)
+local z = 0 return tostring(-z)
+return 0, tostring(-0)
+return -0 == 0, tostring(0 * -1)
+return 1e308 * 10, -1e308 * 10
+return 2^53, 2^53 + 1, 10^15, 10^14, 123456789012345678
+return 0x7fffffffffffffff, 0xffffffffffffffff
+return 0x, 1
+return 1e
+return 1e+
+return .5, 5., 3.e2
+return 1..2
+return 1 ..2
+return 5 % 0, -5 % 3, 5 % -3, 5.5 % 2
+return 2^0.5, 2^-1, (-2)^2, -2^2
+return 7 / 2, 1 / 3, 7 % 2.5
+return 'x' == 'x', 1 == '1', 0 == -0, 0/0 == 0/0
+return 'a' < 'b', 'a' < 'B', '' < 'a', 'a\0b' < 'a\0c', 'Z' < 'a', '10' < '9'
+return 'é' < 'z', '\255' > 'a'
+
+# Limits of the compiler
+return loadstring('return ' .. ('('):rep(150) .. '1' .. (')'):rep(150))()
+return loadstring('return ' .. ('('):rep(250) .. '1' .. (')'):rep(250))
+return loadstring(('do '):rep(199) .. ('end '):rep(199))
+return loadstring(('do '):rep(201) .. ('end '):rep(201))
+return loadstring('return ' .. ('{'):rep(250) .. ('}'):rep(250))
+return loadstring('return ' .. ('-'):rep(1) .. ('not '):rep(250) .. '1')
+return loadstring('local a = ' .. ('1 .. '):rep(150) .. '1')
+return loadstring('local a = ' .. ('1 .. '):rep(250) .. '1')
+return loadstring('local a = ' .. ('1 + '):rep(1000) .. '1') ~= nil
+return loadstring('local a = ' .. ('a.'):rep(1000) .. 'b') ~= nil
+return loadstring('local a ' .. ('a,'):rep(250) .. 'a = 1')
+return loadstring('a' .. (',a'):rep(100) .. ' = 1') ~= nil
+return loadstring('a' .. (',a'):rep(250) .. ' = 1')
+return loadstring(('if x then elseif y then '):rep(1) .. ('elseif y then '):rep(1000) .. 'end') ~= nil
+return loadstring('return function() ' .. ('return function() '):rep(250) .. ('end '):rep(251))
+local t = {} for i = 1, 300000 do t[i] = i end return loadstring('return {' .. table.concat(t, ',') .. '}')
+local t = {} for i = 1, 262143 do t[i] = i end return #loadstring('return {' .. table.concat(t, ',') .. '}')()
+local t = {} for i = 1, 262145 do t[i] = i end return loadstring('return {' .. table.concat(t, ',') .. '}')
+return #loadstring('return {' .. ('1,'):rep(300000) .. '}')()
+
+# Coroutines
+local c = coroutine.create(function() return 1 end) coroutine.resume(c) return coroutine.resume(c)
+local c = coroutine.create(function() return 1 end) coroutine.resume(c) return coroutine.status(c)
+local c = coroutine.create(function(...) local x = coroutine.yield(...) return x end) local a, b, d = coroutine.resume(c, 1, 2) return a, b, d, coroutine.resume(c, 9)
+local a a = coroutine.create(function() local b = coroutine.create(function() return coroutine.status(a), coroutine.resume(a) end) return coroutine.resume(b) end) return coroutine.resume(a)
+local c = coroutine.create(function() error({code = 5}) end) local ok, e = coroutine.resume(c) return ok, type(e), e.code
+local f = coroutine.wrap(function() error({code = 5}) end) local ok, e = pcall(f) return ok, type(e), type(e) == 'table' and e.code
+local f = coroutine.wrap(function() error({err = 'E'}) end) return pcall(f)
+local f = coroutine.wrap(function() return 1 end) f() return pcall(f)
+local f = coroutine.wrap(function() for i = 1, 3 do coroutine.yield(i) end end) return f(), f(), f(), f()
+local t = {} for v in coroutine.wrap(function() for i = 1, 3 do coroutine.yield(i) end end) do t[#t + 1] = v end return table.concat(t, ',')
+local c = coroutine.create(function() return type(coroutine.running()) end) return coroutine.resume(c)
+local c = coroutine.create(function() local function g() coroutine.yield('deep') return 'back' end return g() end) local a, b = coroutine.resume(c) return a, b, coroutine.resume(c)
+local c = coroutine.create(function() for k in coroutine.yield do end end) return coroutine.resume(c)
+local c = coroutine.create(function() return coroutine.yield(1) end) coroutine.resume(c) return coroutine.resume(c, 'tail')
+local c = coroutine.create(function() loadstring('coroutine.yield(3)')() return 4 end) return coroutine.resume(c)
+local c = coroutine.create(function() return xpcall(function() coroutine.yield(1) end, function(m) return m end) end) return coroutine.resume(c)
+local c = coroutine.create(function() return tostring(setmetatable({}, {__tostring = function() coroutine.yield(1) return 'x' end})) end) return coroutine.resume(c)
+local c = coroutine.create(function() return setmetatable({}, {__call = function() return coroutine.yield(1) end})() end) return coroutine.resume(c)
+local c = coroutine.create(function() return setmetatable({}, {__lt = function() return coroutine.yield(1) end}) < {} end) return coroutine.resume(c)
+
+# dump, load, and other library edges
+return string.dump(1)
+return string.dump(type)
+return type(string.dump(function() end))
+return loadstring(string.dump(function() end))
+return load(string.dump(function() end))
+return load('return 1')
+return load(1)
+return loadstring()
+return loadstring(1)
+return loadstring('return ...')(1, 2)
+return loadstring('return 1', 5)
+local n = 0 return load(function() n = n + 1 if n == 1 then return 'return ' elseif n == 2 then return '7' end end)()
+return load(function() error('reader') end)
+return load(function() return {} end)
+return loadstring('x =', '=(load)')
+return loadstring('error("in chunk")', '=mine')()
+return loadstring('error("in chunk")')()
+return loadstring('#!/bin/lua\nreturn 1')
+return loadstring('\239\187\191return 1')
+return loadstring('return 1 -- c')()
+return loadstring('--[==[ x ]] ]==] return 2')()
+return loadstring('return [==[\nx]]]==]')()
+return loadstring('return "a\\\nb"')()
+return loadstring('return "\\065\\10x\\0y"')()
+return loadstring('return "a\nb"')
+return loadstring('return [=[x')
+return loadstring('return [=x')
+return loadstring('return ~1')
+return loadstring('return 1 != 2')
+return loadstring('return a ? b')
+return loadstring('local function end')
+return loadstring('function f( end')
+return loadstring('function f(a,) end')
+return loadstring('function f(..., a) end')
+return loadstring('local x = }')
+return loadstring('x = = 1')
+return loadstring('x.y')
+return loadstring('x.1 = 2')
+return loadstring('f() = 1')
+return loadstring('(f) = 1') ~= nil
+return loadstring('f().x = 1') ~= nil
+return loadstring('a, f() = 1')
+return loadstring('a + 1')
+return loadstring('"x":rep(1)')
+return loadstring('for i do end')
+return loadstring('for i, 1 in x do end')
+return loadstring('for i = 1 do end')
+return loadstring('for a.b = 1, 2 do end')
+return loadstring('repeat local x until')
+return loadstring('while 1 end')
+return loadstring('if 1 the')
+return loadstring('end')
+return loadstring('else')
+return loadstring('do return end end')
+return loadstring('return return')
+return loadstring('return 1 return 2')
+return loadstring('break')
+return loadstring('do break end')
+return loadstring('while 1 do local function f() break end end')
+return loadstring('while 1 do if x then break end end') ~= nil
+return loadstring('while 1 do if x then break; end end') ~= nil
+return loadstring('while 1 do if x then break x = 1 end end')
+return loadstring('local x <close> = 1')
+return loadstring('return 1 // 2')
+return loadstring('return 1 >> 2')
+return loadstring('x +\n\n\n')
+return loadstring('a.b:c = 1')
+return loadstring('a.b:c()') ~= nil
+return loadstring('a:b.c()')
+return loadstring('return {a = 1, [2] = 3; 4, f = function() end}') ~= nil
+return loadstring('return {a = }')
+return loadstring('return {,}')
+return loadstring('return {1,,2}')
+return loadstring('return {[1] 2}')
+return loadstring("return 'abc\\")
+return loadstring("return '\\256'")
+return loadstring("return '\\")
+return loadstring('return 1.2.3')
+return loadstring('return 0xg')
+return loadstring('return 0x1p4')
+return loadstring('return 12abc')
+return loadstring('return 1e5x')
+return loadstring('x = 1 y = 2 return x') ~= nil
+return loadstring('return\n\nx x')
+return loadstring('local t = {\n1,\n2\nreturn t')
+return loadstring('f(\n1,\n2\nx')
+return loadstring('function f()\n\nreturn 1\n')
+return loadstring('@')
+return loadstring('$x = 1')
+return loadstring('x = `1`')
+return loadstring('é = 1')
+return loadstring('x = "é" y z')
+return loadstring('\1')
+return loadstring('x = \0')
+return loadstring('return 1\0garbage')

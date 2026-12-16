@@ -101,8 +101,9 @@ internal sealed class StringLibrary
         CancellationToken cancellationToken
     )
     {
-        // Compiled code can neither be written nor loaded.
-        _ = context.GetArgument<LuaFunction>(0);
+        // Nothing can load compiled code, so this is only the header that Lua 5.1 starts with.
+        if (context.GetArgument<LuaFunction>(0) is LuaClosure)
+            return new(context.Return("\x1bLuaQ\0\x01\x04\x08\x04\x08\0"));
         throw new LuaRuntimeException(context.State, "unable to dump given function");
     }
 

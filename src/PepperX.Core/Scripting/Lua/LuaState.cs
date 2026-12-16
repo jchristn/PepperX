@@ -57,6 +57,8 @@ internal class LuaState : IDisposable
         nativeDepth++;
     }
 
+    internal int NativeDepth => nativeBase + nativeDepth;
+
     internal void ExitNative() => nativeDepth--;
 
     internal void SetResumer(LuaState? resumer) =>
@@ -263,25 +265,11 @@ internal class LuaState : IDisposable
     internal LuaGlobalState GlobalState { get; }
     ThreadCoreData? CoreData;
     CoroutineCore? coroutine;
-    internal int LastPc;
 
     internal ILuaTracebackBuildable? CurrentException;
     internal int ErrorHandlerIndex;
     internal int NonYieldableCallCount;
     internal readonly ReversedStack<CallStackFrame> ExceptionTrace = new();
-
-    internal Prototype? LastCallerPrototype;
-
-    // Only native tail calls need to reconstruct a discarded caller. Line hooks can change LastPc.
-    internal (Prototype? Prototype, int Pc, bool IsTailCall) LastNativeTailCaller;
-
-    internal (Prototype? Prototype, int Pc, bool IsTailCall) GetNativeTailCaller()
-    {
-        var frames = GetCallStackFrames();
-        return !frames.IsEmpty && frames[^1].IsTailCall && frames[^1].Function is not LuaClosure
-            ? LastNativeTailCaller
-            : default;
-    }
 
     internal ref FastListCore<UpValue> OpenUpValues => ref openUpValues;
     public bool IsRunning => CallStackFrameCount != 0;
@@ -600,8 +588,6 @@ internal class LuaState : IDisposable
 
         var state = this;
         var callStackTop = state.CallStackFrameCount;
-        var previousCallerPrototype = state.LastCallerPrototype;
-        var previousPc = state.LastPc;
         var entered = EnterExecution();
         var native = false;
         try
@@ -640,8 +626,6 @@ internal class LuaState : IDisposable
             if (native)
                 ExitNative();
             PopCallStackFrameUntil(callStackTop);
-            LastCallerPrototype = previousCallerPrototype;
-            LastPc = previousPc;
             ExitExecution(entered);
         }
     }

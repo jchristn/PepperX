@@ -81,8 +81,9 @@ internal sealed class MathematicsLibrary
         CancellationToken cancellationToken
     )
     {
-        var arg0 = context.GetArgument<double>(0);
+        // Redis on x86-64 checks the second argument first.
         var arg1 = context.GetArgument<double>(1);
+        var arg0 = context.GetArgument<double>(0);
 
         return new(context.Return(Math.Atan2(arg0, arg1)));
     }
@@ -155,8 +156,9 @@ internal sealed class MathematicsLibrary
         CancellationToken cancellationToken
     )
     {
-        var arg0 = context.GetArgument<double>(0);
+        // Redis on x86-64 checks the second argument first.
         var arg1 = context.GetArgument<double>(1);
+        var arg0 = context.GetArgument<double>(0);
         return new(context.Return(arg0 % arg1));
     }
 
@@ -176,8 +178,9 @@ internal sealed class MathematicsLibrary
         CancellationToken cancellationToken
     )
     {
-        var arg0 = context.GetArgument<double>(0);
+        // Redis on x86-64 checks the second argument first.
         var arg1 = context.GetArgument<double>(1);
+        var arg0 = context.GetArgument<double>(0);
 
         return new(context.Return(MathEx.ScaleB(arg0, unchecked((int)(long)arg1))));
     }
@@ -249,8 +252,9 @@ internal sealed class MathematicsLibrary
         CancellationToken cancellationToken
     )
     {
-        var arg0 = context.GetArgument<double>(0);
+        // Redis on x86-64 checks the second argument first.
         var arg1 = context.GetArgument<double>(1);
+        var arg0 = context.GetArgument<double>(0);
 
         return new(context.Return(Math.Pow(arg0, arg1)));
     }

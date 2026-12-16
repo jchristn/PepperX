@@ -68,8 +68,6 @@ internal static class LuaVirtualMachine
         public int CurrentReturnFrameBase;
         public ValueTask<int> Task;
 
-        (Prototype? Prototype, int Pc, bool IsTailCall) previousNativeTailCaller;
-        bool hasNativeTailCaller;
 
         public bool IsTopLevel => BaseCallStackCount == State.CallStackFrameCount;
 
@@ -117,7 +115,6 @@ internal static class LuaVirtualMachine
 
             ref readonly var frame = ref frames[^1];
             Pc = frame.CallerInstructionIndex;
-            State.LastPc = Pc;
             ref readonly var lastFrame = ref frames[^2];
             LuaClosure = (LuaClosure)lastFrame.Function;
             CurrentReturnFrameBase = frame.ReturnBase;
@@ -220,17 +217,6 @@ internal static class LuaVirtualMachine
             }
 
             State.PopCallStackFrameUntil(BaseCallStackCount);
-        }
-
-        public void RecordNativeTailCaller(bool callerWasTailCalled)
-        {
-            // A reentrant VM context must give the outer native callee its call site back.
-            if (!hasNativeTailCaller)
-            {
-                previousNativeTailCaller = State.LastNativeTailCaller;
-                hasNativeTailCaller = true;
-            }
-            State.LastNativeTailCaller = (State.LastCallerPrototype, Pc, callerWasTailCalled);
         }
 
         bool ExecutePostOperation(
@@ -358,12 +344,6 @@ internal static class LuaVirtualMachine
             }
             finally
             {
-                if (hasNativeTailCaller)
-                {
-                    State.LastNativeTailCaller = previousNativeTailCaller;
-                    previousNativeTailCaller = default;
-                    hasNativeTailCaller = false;
-                }
                 State.ExitNative();
                 Stack = null!;
                 Budget = null!;
@@ -911,11 +891,6 @@ internal static class LuaVirtualMachine
                             if (doRestart)
                             {
                                 goto Restart;
-                            }
-
-                            if (context.IsTopLevel)
-                            {
-                                goto End;
                             }
 
                             continue;
@@ -1621,8 +1596,6 @@ internal static class LuaVirtualMachine
         var isMetamethod = false;
         var state = context.State;
 
-        state.CloseUpValues(context.FrameBase);
-
         var va = stack.Get(RA);
         if (!va.TryReadFunction(out var func))
         {
@@ -1645,6 +1618,12 @@ internal static class LuaVirtualMachine
             }
         }
 
+        // As in Lua 5.1, a library function does not replace its caller. The return instruction
+        // that follows passes its results on.
+        if (func is not LuaClosure)
+            return Call(context, out doRestart);
+
+        state.CloseUpValues(context.FrameBase);
         var (argumentCount, variableArgumentCount) = PrepareForFunctionTailCall(
             state,
             func,
@@ -1660,8 +1639,6 @@ internal static class LuaVirtualMachine
         // Ordinary calls reserve a callable/result slot immediately before their arguments.
         if (lastFrame.ReturnBase == argumentBase - 1)
             stack.Get(lastFrame.ReturnBase) = func;
-        state.LastPc = context.Pc;
-        state.LastCallerPrototype = context.Prototype;
         var newFrame = func.CreateNewTailCallFrame(
             context,
             newBase,
@@ -1672,48 +1649,7 @@ internal static class LuaVirtualMachine
         newFrame.CallerInstructionIndex = lastFrame.CallerInstructionIndex;
         newFrame.Flags |= lastFrame.Flags & CallStackFrameFlags.ReversedLe;
         state.ReplaceCallStackFrame(newFrame);
-        // Release the replaced closure before a hook or native tail callee can suspend.
-        context.LuaClosure = null!;
-
-        var isLuaClosure = func is LuaClosure;
-        if (!isLuaClosure)
-            context.RecordNativeTailCaller(lastFrame.IsTailCall);
-
-
-        if (isLuaClosure)
-        {
-            context.Push(newFrame);
-            doRestart = true;
-            return true;
-        }
-
-        doRestart = false;
-        var task = func.Func(
-            new()
-            {
-                State = state,
-                ArgumentCount = argumentCount,
-                ReturnFrameBase = lastFrame.ReturnBase,
-            },
-            context.CancellationToken
-        );
-
-        if (!task.IsCompleted)
-        {
-            context.PostOperation = PostOperationType.TailCall;
-            context.Task = task;
-            return false;
-        }
-
-        task.GetAwaiter().GetResult();
-        context.ThrowIfCancellationRequested();
-        if (
-            !context.PopFromBuffer(lastFrame.ReturnBase, context.Stack.Count - lastFrame.ReturnBase)
-        )
-        {
-            return true;
-        }
-
+        context.Push(newFrame);
         doRestart = true;
         return true;
     }

@@ -162,7 +162,7 @@ struct Scanner
 
     static string CharTokenToLiteral(int t)
     {
-        return t is >= ' ' and <= '~' ? $"{(char)t}" : $"char({t})";
+        return t is < ' ' or 127 ? $"char({t})" : $"{(char)t}";
     }
 
     static string QuoteNearToken(string token) => $"'{token}'";
@@ -370,17 +370,22 @@ struct Scanner
         Assert(IsDecimal(Current));
         while (IsDecimal(Current) || Current == '.')
             Advance();
-        if (Current is 'e' or 'E')
+        // Lua 5.1 takes a NUL byte here too, and then ignores the rest of the text.
+        if (Current is 'e' or 'E' or '\0')
         {
             Advance();
-            if (Current is '+' or '-')
+            if (Current is '+' or '-' or '\0')
                 Advance();
         }
         while (IsDigit(Current) || IsLetter(Current))
             Advance();
 
         var length = RawTokenLength(pos);
-        if (!LuaNumber.TryParse(R.Span.Slice(pos - 1, length), out var value))
+        var text = R.Span.Slice(pos - 1, length);
+        var end = text.IndexOf('\0');
+        if (end >= 0)
+            text = text[..end];
+        if (!LuaNumber.TryParse(text, out var value))
             NumberError(pos - 1, pos + length);
         return new(pos, value, length);
     }
@@ -590,11 +595,13 @@ struct Scanner
                         return new(pos, TkString, ReadMultiLine(str, sep), RawTokenLength(pos));
                     }
 
-                    Buffer.Clear();
                     if (sep == -1)
                     {
+                        Buffer.Clear();
                         return new(pos, '[');
                     }
+
+                    Token = new(pos, TkString, Intern(Buffer.AsSpan()));
 
                     ScanError(pos, "invalid long string delimiter", TkString);
                     break;

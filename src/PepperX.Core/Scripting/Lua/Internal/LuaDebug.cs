@@ -520,64 +520,12 @@ readonly struct LuaDebug : IDisposable
         {
             case OpCode.Call:
             case OpCode.TailCall: /* get function name */
-                return GetName(prototype, pc, i.A, out name);
             case OpCode.TForCall:
-            {
-                /* for iterator */
-                name = "for iterator";
-                return "for iterator";
-            }
-            case OpCode.Self:
-            case OpCode.GetTabUp:
-            case OpCode.GetTable:
-                name = "index";
-                break;
-            case OpCode.SetTabUp:
-            case OpCode.SetTable:
-                name = "newindex";
-                break;
-            case OpCode.Add:
-                name = "add";
-                break;
-            case OpCode.Sub:
-                name = "sub";
-                break;
-            case OpCode.Mul:
-                name = "mul";
-                break;
-            case OpCode.Div:
-                name = "div";
-                break;
-            case OpCode.Mod:
-                name = "mod";
-                break;
-            case OpCode.Pow:
-                name = "pow";
-                break;
-            case OpCode.Unm:
-                name = "unm";
-                break;
-            case OpCode.Len:
-                name = "len";
-                break;
-            case OpCode.Concat:
-                name = "concat";
-                break;
-            case OpCode.Eq:
-                name = "eq";
-                break;
-            case OpCode.Lt:
-                name = "lt";
-                break;
-            case OpCode.Le:
-                name = "le";
-                break;
+                return GetName(prototype, pc, i.A, out name);
             default:
                 name = null;
                 return null;
         }
-
-        return "metamethod";
     }
 
     /// <summary>Room for the name of a chunk in an error. The size that Redis uses, without the final NUL.</summary>

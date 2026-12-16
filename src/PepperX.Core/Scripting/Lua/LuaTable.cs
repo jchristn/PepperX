@@ -97,7 +97,7 @@ internal sealed class LuaTable : IEnumerable<KeyValuePair<LuaValue, LuaValue>>
                         return;
                     }
 
-                    if (0 < index && index < MaxArraySize && index <= Math.Max(array.Length * 2, 8))
+                    if (0 < index && index < MaxArraySize && (distance <= 1 || BelongsInArray(index)))
                     {
                         // Include the last slot: consecutive keys beyond the array may already
                         // be in the hash part and must be brought into the array. Interior writes
@@ -434,11 +434,38 @@ internal sealed class LuaTable : IEnumerable<KeyValuePair<LuaValue, LuaValue>>
     internal void SetArrayValues(int start, ReadOnlySpan<LuaValue> values)
     {
         ThrowIfReadOnly();
-        EnsureArrayCapacity(start + values.Length);
+        EnsureArrayCapacity(start + values.Length, true);
         values.CopyTo(array.AsSpan(start));
     }
 
-    void EnsureArrayCapacity(int newCapacity)
+    // Lua 5.1 gives a key a place in the array if more than half of the places up to it are in use.
+    // The count is limited to short arrays, where the length of a table with holes depends on it.
+    bool BelongsInArray(int index)
+    {
+        return index <= MaxCountedSize && IsMostlyUsed(MathEx.NextPowerOfTwo(index), index);
+    }
+
+    const int MaxCountedSize = 64;
+
+    bool IsMostlyUsed(int size, int newIndex)
+    {
+        var used = 1;
+        for (var i = 1; i <= size && used <= size >> 1; i++)
+        {
+            if (
+                i != newIndex
+                && (
+                    i <= array.Length
+                        ? array[i - 1].Type is not LuaValueType.Nil
+                        : dictionary.Count != 0 && ContainsKey(i)
+                )
+            )
+                used++;
+        }
+        return used > size >> 1;
+    }
+
+    void EnsureArrayCapacity(int newCapacity, bool exact = false)
     {
         newCapacity = Math.Min(Math.Max(array.Length, newCapacity), MaxArraySize);
         while (
@@ -455,7 +482,15 @@ internal sealed class LuaTable : IEnumerable<KeyValuePair<LuaValue, LuaValue>>
         }
 
         var prevLength = array.Length;
-        var newLength = newCapacity <= 8 ? 8 : MathEx.NextPowerOfTwo(newCapacity);
+        var newLength = exact ? newCapacity : MathEx.NextPowerOfTwo(newCapacity);
+        if (!exact && dictionary.Count != 0)
+        {
+            for (var size = newLength * 2; size <= MaxCountedSize; size *= 2)
+            {
+                if (IsMostlyUsed(size, prevLength + 1))
+                    newLength = size;
+            }
+        }
 
         budget?.Charge((newLength * (long)LuaHeapTracer.ValueSize) + (dictionary.Count * 16L));
         Array.Resize(ref array, newLength);

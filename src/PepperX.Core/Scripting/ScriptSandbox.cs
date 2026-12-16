@@ -51,7 +51,10 @@ namespace PepperX.Core.Scripting
 
         private static ValueTask<int> MissingGlobalAsync(LuaFunctionExecutionContext context, CancellationToken token)
         {
-            string name = context.HasArgument(1) ? context.Arguments[1].ToString() : "";
+            LuaValue key = context.HasArgument(1) ? context.Arguments[1] : LuaValue.Nil;
+            if (key.Type != LuaValueType.String && key.Type != LuaValueType.Number)
+                throw new LuaRuntimeException(context.State, "Second argument to luaProtectedTableError must be a string or number");
+            string name = key.ToLuaString(context.State.Platform.NumberFormat);
             throw new LuaRuntimeException(context.State, "Script attempted to access nonexistent global variable '" + name + "'");
         }
 

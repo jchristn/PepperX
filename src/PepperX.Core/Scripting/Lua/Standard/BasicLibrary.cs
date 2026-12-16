@@ -95,7 +95,11 @@ internal sealed class BasicLibrary
             var message = "assertion failed!";
             if (context.HasArgument(1))
             {
+                // The message ends at a NUL byte, as it does in Redis.
                 message = context.GetStringArgument(1);
+                var end = message.IndexOf('\0');
+                if (end >= 0)
+                    message = message[..end];
             }
 
             throw new LuaAssertionException(context.State, message);
@@ -370,7 +374,8 @@ internal sealed class BasicLibrary
     {
         var arg0 = context.GetArgument<LuaTable>(0);
         var arg1 = context.GetArgument(1);
-        return new(context.Return(arg0[arg1]));
+        arg0.TryGetValue(arg1, out var value);
+        return new(context.Return(value));
     }
 
     public ValueTask<int> RawSet(
@@ -399,16 +404,14 @@ internal sealed class BasicLibrary
                 return new(context.Return(context.ArgumentCount - 1));
         }
 
-        var index = Math.Truncate(context.GetArgument<double>(0));
-        if (!MathEx.IsFinite(index))
-            context.ThrowBadArgument(1, "index out of range");
+        var index = context.GetIntegerArgument(0);
         if (index < 0)
             index += context.ArgumentCount;
         else if (index > context.ArgumentCount)
             index = context.ArgumentCount;
         if (index < 1)
             context.ThrowBadArgument(1, "index out of range");
-        return new(context.Return(context.Arguments[(int)index..]));
+        return new(context.Return(context.Arguments[index..]));
     }
 
     public ValueTask<int> SetMetatable(

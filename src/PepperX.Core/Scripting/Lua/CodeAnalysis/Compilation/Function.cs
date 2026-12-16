@@ -72,6 +72,8 @@ class Function : IPoolNode<Function>
 
     public const int MaxLocalVariables = 200;
 
+    const int MaxConstants = 262143;
+
     public const int OprAdd = 0;
 
     public const int OprSub = 1;
@@ -698,6 +700,8 @@ class Function : IPoolNode<Function>
         }
 
         index = Proto.ConstantsList.Length;
+        if (index >= MaxConstants)
+            throw new LuaRuntimeException(P.Scanner.L, "constant table overflow", 0);
         ConstantLookup[k] = index;
         Proto.ConstantsList.Add(v);
         return index;

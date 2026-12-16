@@ -29,24 +29,8 @@ internal class Traceback(LuaState state, ReadOnlySpan<CallStackFrame> stackFrame
         for (var index = frames.Length - 1; index >= 0; index--)
         {
             ref readonly var frame = ref frames[index];
-            if (frame.IsTailCall)
-            {
-                if (frame.Function is LuaClosure || index != frames.Length - 1)
-                {
-                    if (--level == 0)
-                        return default;
-                }
-                else
-                {
-                    // A library function replaced its caller here, but Lua 5.1 keeps that caller.
-                    var caller = state.GetNativeTailCaller();
-                    if (--level == 0)
-                        return Check(caller.Prototype, caller.Pc);
-                    if (caller.IsTailCall && --level == 0)
-                        return default;
-                }
-            }
-
+            if (frame.IsTailCall && --level == 0)
+                return default;
             if (index == 0)
                 break;
             if (--level == 0)

@@ -116,6 +116,9 @@ class Parser : IPoolNode<Parser>, IDisposable
         return Function.SingleVariable(CheckName());
     }
 
+    // Lua 5.1 shares its limit of 200 between nested calls and nested syntax.
+    int MaxLevel => MaxCallCount - Scanner.L.NativeDepth;
+
     public void LeaveLevel()
     {
         Scanner.L.CallCount--;
@@ -128,7 +131,7 @@ class Parser : IPoolNode<Parser>, IDisposable
             Scanner.LimitError("chunk has too many syntax levels");
         }
 
-        if (Scanner.L.CallCount + 1 > MaxCallCount)
+        if (Scanner.L.CallCount + 1 > MaxLevel)
             Scanner.LimitError("chunk has too many syntax levels");
         Scanner.L.CallCount++;
         return new(Scanner.L);
@@ -494,7 +497,7 @@ class Parser : IPoolNode<Parser>, IDisposable
                 Function.CheckConflict(t, e);
             }
 
-            CheckLimit(variableCount, MaxCallCount - Scanner.L.CallCount, "variables in assignment");
+            CheckLimit(variableCount, MaxLevel - Scanner.L.CallCount, "variables in assignment");
             Assignment(new(t, e), variableCount + 1);
         }
         else

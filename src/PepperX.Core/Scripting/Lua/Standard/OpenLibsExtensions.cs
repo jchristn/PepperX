@@ -1,5 +1,6 @@
 // Vendored from Lua-CSharp (MIT) and modified for PepperX. See README.md in Scripting/Lua.
 using System;
+using System.Diagnostics;
 using PepperX.Core.Scripting.Lua.Runtime;
 
 namespace PepperX.Core.Scripting.Lua.Standard;
@@ -78,6 +79,22 @@ internal static class OpenLibsExtensions
         globalState.Environment["table"] = table;
     }
 
+    /// <summary>The library <c>os</c> with only <c>clock</c>, as Redis gives to scripts.</summary>
+    public static void OpenClockLibrary(this LuaState state)
+    {
+        var globalState = state.GlobalState;
+        LuaTable os = new(0, 1, globalState.Budget);
+        os["clock"] = new LuaFunction(
+            "clock",
+            static (context, _) =>
+                new(context.Return(Stopwatch.GetElapsedTime(startTime).TotalSeconds))
+        );
+        globalState.Environment["os"] = os;
+    }
+
+    // Wall time, not processor time: the processor time of the server would show the load of others.
+    static readonly long startTime = Stopwatch.GetTimestamp();
+
     public static void OpenStandardLibraries(this LuaState state)
     {
         state.OpenBasicLibrary();
@@ -85,5 +102,6 @@ internal static class OpenLibsExtensions
         state.OpenMathLibrary();
         state.OpenStringLibrary();
         state.OpenTableLibrary();
+        state.OpenClockLibrary();
     }
 }
