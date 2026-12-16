@@ -81,6 +81,7 @@ namespace Test.Shared
                     MemoryExpirySuite.Build(),
                     MemorySharedReadSuite.Build(),
                     MemoryHotKeyWriteSuite.Build(),
+                    MemoryScriptIsolationSuite.Build(),
                     TimeSeriesReferenceSuite.Build(),
                     TimeSeriesEngineSuite.Build(),
                     ContainerCacheSettingsValidationSuite.Build(),
