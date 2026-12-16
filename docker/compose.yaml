@@ -73,7 +73,7 @@ services:
 
   # PepperX nodes (Durable mode). Container names are chosen by compose: <project>-node-<n>.
   node:
-    image: ${PEPPERX_SERVER_IMAGE:-jchristn77/pepperx-server}:${PEPPERX_VERSION:-v0.3.0}
+    image: ${PEPPERX_SERVER_IMAGE:-jchristn77/pepperx-server}:${PEPPERX_VERSION:-v0.4.0}
     restart: unless-stopped
     deploy:
       replicas: ${PEPPERX_NODES:-2}
@@ -160,7 +160,7 @@ services:
 
   # PepperX's dashboard, served through Switchboard on 3000.
   dashboard:
-    image: ${PEPPERX_DASHBOARD_IMAGE:-jchristn77/pepperx-dashboard}:${PEPPERX_VERSION:-v0.3.0}
+    image: ${PEPPERX_DASHBOARD_IMAGE:-jchristn77/pepperx-dashboard}:${PEPPERX_VERSION:-v0.4.0}
     container_name: ${PEPPERX_PROJECT_NAME:-pepperx}-dashboard
     restart: unless-stopped
     environment:
