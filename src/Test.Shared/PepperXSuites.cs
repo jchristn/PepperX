@@ -92,6 +92,8 @@ namespace Test.Shared
                     DurableSchemaSuite.Build(),
                     DurableMemberQuerySuite.Build(),
                     DurableEngineSuite.Build(),
+                    DurableObjectPathIsolationSuite.Build(),
+                    DurableScriptSuite.Build(),
                     DurableHashFieldExpirySuite.Build(),
                     SetMemberExpirySuite.Build(TestTargetEnum.Durable),
                     SetMemberExpirySuite.Build(TestTargetEnum.Memory),

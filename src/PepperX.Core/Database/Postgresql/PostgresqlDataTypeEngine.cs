@@ -15,6 +15,7 @@ namespace PepperX.Core.Database.Postgresql
     using PepperX.Core.Events;
     using PepperX.Core.Models;
     using PepperX.Core.Telemetry;
+    using PepperX.Core.Scripting.Host;
     using PepperX.Core.Services;
     using PepperX.Core.Settings;
     using PepperX.Core.Storage;
@@ -32,7 +33,7 @@ namespace PepperX.Core.Database.Postgresql
     /// thread-safe; each call uses its own connection.
     /// </para>
     /// </summary>
-    public sealed partial class PostgresqlDataTypeEngine : IDataTypeEngine
+    public sealed partial class PostgresqlDataTypeEngine : IDataTypeEngine, IScriptEngine
     {
         #region Public-Members
 
@@ -71,6 +72,12 @@ namespace PepperX.Core.Database.Postgresql
                 _StreamInfoNodeSampleEntries = Math.Max(1, value);
             }
         }
+
+        /// <summary>
+        /// How many scripts this node runs at once. By default one for each processor; never more than a quarter of
+        /// <c>Database.MaxPoolSize</c>, because each script holds a connection for its whole run.
+        /// </summary>
+        public ScriptSlots ScriptSlots { get; }
 
         #endregion
 
@@ -123,6 +130,9 @@ namespace PepperX.Core.Database.Postgresql
         private const string _ForeignKeyViolation = "23503";
         private const string _DeadlockDetected = "40P01";
         private const string _SerializationFailure = "40001";
+        private const string _OutOfSharedMemory = "53200";
+        private const string _ScriptConflict = "ERR the script could not run because of conflicting transactions; retry";
+        private const string _ScriptTooManyKeys = "ERR the script locked more keys than PostgreSQL has room for; use fewer keys in one script, or raise max_locks_per_transaction";
         private const long _RedisMaxStringBytes = 512L * 1024 * 1024;
         private readonly string _Header = "[PostgresqlDataTypeEngine] ";
         private readonly ObjectEventBus? _Events;
@@ -166,6 +176,8 @@ namespace PepperX.Core.Database.Postgresql
             _Snapshots = snapshots;
             _Logging = logging;
             _Settings = settings;
+            int ceiling = Math.Max(1, settings.Database.MaxPoolSize / 4);
+            ScriptSlots = new ScriptSlots(Environment.ProcessorCount, ceiling);
         }
 
         #endregion
@@ -195,7 +207,7 @@ namespace PepperX.Core.Database.Postgresql
         /// <returns>Result.</returns>
         internal Task<T> RunAsync<T>(DataTypeContext context, IReadOnlyList<string> keys, Func<PostgresqlEngineSession, Task<T>> body, CancellationToken token)
         {
-            return RunLockedAsync(context, KeyLockOrder.LockIds(context.Container.Id, keys), body, token);
+            return RunOwnedAsync(context, KeyLockOrder.LockIds(context.Container.Id, keys), keys, true, body, token);
         }
 
         /// <summary>
@@ -209,7 +221,7 @@ namespace PepperX.Core.Database.Postgresql
         /// <returns>Result.</returns>
         internal Task<T> RunLockedAsync<T>(DataTypeContext context, long[] lockIds, Func<PostgresqlEngineSession, Task<T>> body, CancellationToken token)
         {
-            return RunOwnedAsync(context, lockIds, true, body, token);
+            return RunOwnedAsync(context, lockIds, null, true, body, token);
         }
 
         /// <summary>
@@ -218,10 +230,10 @@ namespace PepperX.Core.Database.Postgresql
         /// </summary>
         internal Task<T> RunUncombinedAsync<T>(DataTypeContext context, IReadOnlyList<string> keys, Func<PostgresqlEngineSession, Task<T>> body, CancellationToken token)
         {
-            return RunOwnedAsync(context, KeyLockOrder.LockIds(context.Container.Id, keys), false, body, token);
+            return RunOwnedAsync(context, KeyLockOrder.LockIds(context.Container.Id, keys), keys, false, body, token);
         }
 
-        private async Task<T> RunOwnedAsync<T>(DataTypeContext context, long[] lockIds, bool combine, Func<PostgresqlEngineSession, Task<T>> body, CancellationToken token)
+        private async Task<T> RunOwnedAsync<T>(DataTypeContext context, long[] lockIds, IReadOnlyList<string>? keys, bool combine, Func<PostgresqlEngineSession, Task<T>> body, CancellationToken token)
         {
             if (context == null) throw new ArgumentNullException(nameof(context));
             long[] ordered = KeyLockOrder.Order(lockIds);
@@ -229,7 +241,7 @@ namespace PepperX.Core.Database.Postgresql
             PostgresqlEngineSession? ambient = _Ambient.Value;
             if (ambient != null && ReferenceEquals(ambient.Engine, this))
             {
-                return await RunInTransactionAsync(ambient, context, ordered, body, token).ConfigureAwait(false);
+                return await RunInTransactionAsync(ambient, context, ordered, keys, body, token).ConfigureAwait(false);
             }
 
             // M15-03: one span per Durable data-type command transaction (the Memory engine has none).
@@ -382,23 +394,21 @@ namespace PepperX.Core.Database.Postgresql
             }
         }
 
-        private async Task<T> RunInTransactionAsync<T>(PostgresqlEngineSession session, DataTypeContext context, long[] lockIds, Func<PostgresqlEngineSession, Task<T>> body, CancellationToken token)
+        private async Task<T> RunInTransactionAsync<T>(PostgresqlEngineSession session, DataTypeContext context, long[] lockIds, IReadOnlyList<string>? keys, Func<PostgresqlEngineSession, Task<T>> body, CancellationToken token)
         {
-            await session.LockMoreAsync(lockIds, token).ConfigureAwait(false);
             if (context.NowUtc.HasValue) session.SetNow(context.NowUtc.Value);
-            await session.ExecuteAsync(Queries.EngineQueries.Savepoint, token).ConfigureAwait(false);
+            await session.BeginCommandAsync(lockIds, context.Container, keys, token).ConfigureAwait(false);
             try
             {
                 T result = await body(session).ConfigureAwait(false);
                 await session.EndCommandAsync(token).ConfigureAwait(false);
-                await session.ExecuteAsync(Queries.EngineQueries.ReleaseSavepoint, token).ConfigureAwait(false);
+                // The savepoint is released in the round trip that starts the next command, or by the commit.
                 session.KeepCommand();
                 return result;
             }
-            catch (PepperX.Core.Exceptions.CommandException)
+            catch (CommandException)
             {
-                await session.ExecuteAsync(Queries.EngineQueries.RollbackSavepoint, token).ConfigureAwait(false);
-                await AbandonAsync(session.DiscardCommand()).ConfigureAwait(false);
+                await AbandonAsync(await session.UndoCommandAsync(token).ConfigureAwait(false)).ConfigureAwait(false);
                 throw;
             }
         }

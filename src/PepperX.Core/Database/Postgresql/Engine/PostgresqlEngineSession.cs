@@ -32,8 +32,18 @@ namespace PepperX.Core.Database.Postgresql
     {
         #region Internal-Members
 
-        /// <summary>The open connection.</summary>
-        internal NpgsqlConnection Connection { get; }
+        /// <summary>
+        /// The open connection. Every statement but the prologue of <see cref="BeginCommandAsync"/> reaches the
+        /// connection through here, and may change what the prologue read, so taking it drops those rows.
+        /// </summary>
+        internal NpgsqlConnection Connection
+        {
+            get
+            {
+                _Prefetched = null;
+                return _Connection;
+            }
+        }
 
         /// <summary>The transaction every statement joins.</summary>
         internal NpgsqlTransaction Transaction { get; }
@@ -53,13 +63,34 @@ namespace PepperX.Core.Database.Postgresql
         /// <summary>True while running the commands of a transaction.</summary>
         internal bool IsTransaction { get; }
 
+        /// <summary>Which attempt of its transaction this session is, from 0.</summary>
+        internal int Attempt { get; set; } = 0;
+
+        /// <summary>
+        /// True when the next command of the transaction cannot write by its specification, so it needs no savepoint. All
+        /// such a command may write is lazy expiry, which stands whether or not the command fails.
+        /// </summary>
+        internal bool CommandIsReadOnly { get; set; } = false;
+
+        /// <summary>
+        /// Every lock this session asked for, held or not: the next attempt after a conflict takes them all first.
+        /// </summary>
+        internal IReadOnlyCollection<long> RequestedLocks => _RequestedLocks;
+
         #endregion
 
         #region Private-Members
 
         private const int _FileParallelism = 16;
         private readonly List<ChangeRecord> _Changes = new List<ChangeRecord>();
+        private readonly NpgsqlConnection _Connection;
         private readonly HashSet<long> _HeldLocks = new HashSet<long>();
+        private readonly HashSet<long> _RequestedLocks = new HashSet<long>();
+        private readonly List<long> _CommandLocks = new List<long>();
+        private Dictionary<string, Extent?>? _Prefetched = null;
+        private string? _PrefetchedContainerId = null;
+        private bool _SavepointOpen = false;
+        private bool _CommandHasSavepoint = false;
         private readonly Dictionary<string, SetExpiryPurge> _SetPurges = new Dictionary<string, SetExpiryPurge>(StringComparer.Ordinal);
         private readonly SortedDictionary<string, long[]> _CounterDeltas = new SortedDictionary<string, long[]>(StringComparer.Ordinal);
         private readonly SortedDictionary<string, long[]> _KeptDeltas = new SortedDictionary<string, long[]>(StringComparer.Ordinal);
@@ -76,6 +107,8 @@ namespace PepperX.Core.Database.Postgresql
         private readonly HashSet<string> _CreatedIds = new HashSet<string>(StringComparer.Ordinal);
         private readonly Dictionary<string, Container?> _Containers = new Dictionary<string, Container?>(StringComparer.Ordinal);
         private readonly Dictionary<string, PreparedChange> _Prepared = new Dictionary<string, PreparedChange>(StringComparer.Ordinal);
+        private readonly Dictionary<string, ExtentExpiryRecord> _CommandExpiryRecords = new Dictionary<string, ExtentExpiryRecord>(StringComparer.Ordinal);
+        private readonly Dictionary<string, ExtentExpiryRecord> _ExpiryRecords = new Dictionary<string, ExtentExpiryRecord>(StringComparer.Ordinal);
         private readonly HashSet<string> _CommandCreated = new HashSet<string>(StringComparer.Ordinal);
 
         #endregion
@@ -92,7 +125,7 @@ namespace PepperX.Core.Database.Postgresql
         internal PostgresqlEngineSession(PostgresqlDataTypeEngine engine, NpgsqlConnection connection, NpgsqlTransaction transaction, bool isTransaction)
         {
             Engine = engine;
-            Connection = connection;
+            _Connection = connection;
             Transaction = transaction;
             IsTransaction = isTransaction;
         }
@@ -114,6 +147,7 @@ namespace PepperX.Core.Database.Postgresql
             DateTime? clock = null;
             if (lockIds.Length > 0)
             {
+                _RequestedLocks.UnionWith(lockIds);
                 await using (NpgsqlCommand cmd = Command(EngineQueries.LockAndClock))
                 {
                     cmd.Parameters.Add(new NpgsqlParameter("ids", NpgsqlDbType.Array | NpgsqlDbType.Bigint) { Value = lockIds });
@@ -151,16 +185,146 @@ namespace PepperX.Core.Database.Postgresql
         {
             // Each command of a transaction asks again for the locks the transaction took up front; those are held
             // until it ends, so only new ones cost a round trip.
-            List<long>? missing = null;
+            long[] missing = MissingLocks(lockIds);
+            if (missing.Length == 0) return;
+            await Pg.KeyLocks.AcquireIdsAsync(Connection, Transaction, missing, token).ConfigureAwait(false);
+            foreach (long id in missing)
+            {
+                _HeldLocks.Add(id);
+                _CommandLocks.Add(id);
+            }
+        }
+
+        /// <summary>
+        /// Take the lock every script shares, before any key lock.
+        /// </summary>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>Task.</returns>
+        internal async Task LockScriptsAsync(CancellationToken token)
+        {
+            await Pg.KeyLocks.AcquireIdsAsync(Connection, Transaction, new long[] { KeyLockQueries.ScriptLockId }, token).ConfigureAwait(false);
+        }
+
+        /// <summary>
+        /// Start a command of a transaction in one round trip: keep the command before it, take the locks this one adds,
+        /// open its savepoint (unless it cannot write), and read the rows of its keys, which the command's first lookups
+        /// then use. The locks come before the savepoint, because undoing a savepoint releases the locks taken in it, and
+        /// the rows are read after the locks, so they are current.
+        /// </summary>
+        /// <param name="lockIds">The command's lock ids, ascending.</param>
+        /// <param name="container">The container of <paramref name="keys"/>.</param>
+        /// <param name="keys">The keys to read, or null.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>Task.</returns>
+        internal async Task BeginCommandAsync(long[] lockIds, DataTypeContainer container, IReadOnlyList<string>? keys, CancellationToken token)
+        {
+            _Prefetched = null;
+            _CommandHasSavepoint = !CommandIsReadOnly;
+            long[] missing = MissingLocks(lockIds);
+            bool read = keys != null && keys.Count > 0;
+            await using (NpgsqlBatch batch = new NpgsqlBatch(_Connection, Transaction))
+            {
+                if (_CommandHasSavepoint && _SavepointOpen) batch.BatchCommands.Add(new NpgsqlBatchCommand(EngineQueries.ReleaseSavepoint));
+                if (missing.Length > 0)
+                {
+                    NpgsqlBatchCommand locks = new NpgsqlBatchCommand(KeyLockQueries.AcquireMany);
+                    locks.Parameters.Add(new NpgsqlParameter("ids", NpgsqlDbType.Array | NpgsqlDbType.Bigint) { Value = missing });
+                    batch.BatchCommands.Add(locks);
+                }
+                if (_CommandHasSavepoint) batch.BatchCommands.Add(new NpgsqlBatchCommand(EngineQueries.Savepoint));
+                if (read)
+                {
+                    NpgsqlBatchCommand rows = new NpgsqlBatchCommand("SELECT " + PostgresqlExtentMethods.Columns + EngineQueries.ReadLiveManyWhere);
+                    AddLookup(rows.Parameters, container, keys!);
+                    batch.BatchCommands.Add(rows);
+                }
+                if (batch.BatchCommands.Count == 0) return;
+
+                Dictionary<string, Extent?>? found = null;
+                await using (NpgsqlDataReader reader = await batch.ExecuteReaderAsync(token).ConfigureAwait(false))
+                {
+                    // Only the lock and row queries have result sets.
+                    if (missing.Length > 0) await reader.NextResultAsync(token).ConfigureAwait(false);
+                    if (read)
+                    {
+                        found = new Dictionary<string, Extent?>(StringComparer.Ordinal);
+                        foreach (string key in keys!) found[key] = null;
+                        while (await reader.ReadAsync(token).ConfigureAwait(false))
+                        {
+                            Extent row = Converters.ReadExtent(reader);
+                            found[row.Key] = row;
+                        }
+                    }
+                    while (await reader.NextResultAsync(token).ConfigureAwait(false))
+                    {
+                        // Errors of later statements surface here.
+                    }
+                }
+                foreach (long id in missing) _HeldLocks.Add(id);
+                if (_CommandHasSavepoint) _SavepointOpen = true;
+                _PrefetchedContainerId = container.Id;
+                _Prefetched = found;
+            }
+        }
+
+        /// <summary>
+        /// Undo the current command after it failed, and return its staged writes for removal. A command that ran without a
+        /// savepoint has nothing to undo: the expiry it applied is kept.
+        /// </summary>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>Staged writes to abandon.</returns>
+        internal async Task<List<StagedObjectWrite>> UndoCommandAsync(CancellationToken token)
+        {
+            if (!_CommandHasSavepoint)
+            {
+                await EndCommandAsync(token).ConfigureAwait(false);
+                KeepCommand();
+                return new List<StagedObjectWrite>();
+            }
+            await ExecuteAsync(EngineQueries.UndoSavepoint, token).ConfigureAwait(false);
+            _SavepointOpen = false;
+            return DiscardCommand();
+        }
+
+        private long[] MissingLocks(long[] lockIds)
+        {
+            List<long> missing = new List<long>();
             foreach (long id in lockIds)
             {
-                if (_HeldLocks.Contains(id)) continue;
-                if (missing == null) missing = new List<long>();
-                missing.Add(id);
+                if (!_HeldLocks.Contains(id)) missing.Add(id);
             }
-            if (missing == null) return;
-            await Pg.KeyLocks.AcquireIdsAsync(Connection, Transaction, missing.ToArray(), token).ConfigureAwait(false);
-            foreach (long id in missing) _HeldLocks.Add(id);
+            // Noted before they are taken: the one that closes a deadlock is never granted.
+            _RequestedLocks.UnionWith(missing);
+            return missing.ToArray();
+        }
+
+        private void AddLookup(NpgsqlParameterCollection parameters, DataTypeContainer container, IReadOnlyCollection<string> keys)
+        {
+            byte[][] array = new byte[keys.Count][];
+            int i = 0;
+            foreach (string k in keys) array[i++] = RedisKeyCodec.Encode(k);
+            parameters.AddWithValue("cid", container.Id);
+            parameters.Add(new NpgsqlParameter("keys", NpgsqlDbType.Array | NpgsqlDbType.Bytea) { Value = array });
+            parameters.Add(new NpgsqlParameter("now", NpgsqlDbType.TimestampTz) { Value = Now });
+        }
+
+        /// <summary>
+        /// Take the rows the command's prologue read for some keys, when it read them all and no statement ran since.
+        /// </summary>
+        private bool TakePrefetched(DataTypeContainer container, IReadOnlyCollection<string> keys, Dictionary<string, Extent> rows)
+        {
+            Dictionary<string, Extent?>? prefetched = _Prefetched;
+            if (prefetched == null || !String.Equals(_PrefetchedContainerId, container.Id, StringComparison.Ordinal)) return false;
+            foreach (string key in keys)
+            {
+                if (!prefetched.ContainsKey(key)) return false;
+            }
+            foreach (string key in keys)
+            {
+                // Once each: a second lookup must not share a row object the command may have changed.
+                if (prefetched.Remove(key, out Extent? row) && row != null) rows[key] = row;
+            }
+            return true;
         }
 
         /// <summary>
@@ -216,7 +380,16 @@ namespace PepperX.Core.Database.Postgresql
                 }
                 else
                 {
-                    counters = await Pg.Structured.TouchAsync(Connection, Transaction, change.Extent.Id, change.CountDelta, change.BytesDelta, token).ConfigureAwait(false);
+                    if (IsTransaction)
+                    {
+                        // Counted at the commit, so a long transaction does not hold the counter's row.
+                        counters = await Pg.Structured.TouchRowAsync(Connection, Transaction, change.Extent.Id, change.CountDelta, change.BytesDelta, token).ConfigureAwait(false);
+                        AdjustCounters(change.Container.Id, 0, change.BytesDelta);
+                    }
+                    else
+                    {
+                        counters = await Pg.Structured.TouchAsync(Connection, Transaction, change.Extent.Id, change.CountDelta, change.BytesDelta, token).ConfigureAwait(false);
+                    }
                 }
                 change.Extent.Version = counters.Version;
                 change.Extent.MemberCount = counters.MemberCount;
@@ -376,6 +549,7 @@ namespace PepperX.Core.Database.Postgresql
             _AfterCommit.AddRange(_CommandAfterCommit);
             _Staged.AddRange(_CommandStaged);
             _Superseded.UnionWith(_CommandSuperseded);
+            foreach (KeyValuePair<string, ExtentExpiryRecord> kv in _CommandExpiryRecords) _ExpiryRecords[kv.Key] = kv.Value;
             foreach (KeyValuePair<string, long[]> kv in _CounterDeltas)
             {
                 long[]? kept;
@@ -398,6 +572,8 @@ namespace PepperX.Core.Database.Postgresql
         {
             List<StagedObjectWrite> abandoned = new List<StagedObjectWrite>(_CommandStaged);
             foreach (StagedObjectWrite s in _CommandStaged) _StagedById.Remove(s.Extent.Id);
+            // Undoing the savepoint released the locks the command took after it.
+            foreach (long id in _CommandLocks) _HeldLocks.Remove(id);
             ClearCommand();
             return abandoned;
         }
@@ -424,6 +600,11 @@ namespace PepperX.Core.Database.Postgresql
         {
             await FlushStagedAsync(token).ConfigureAwait(false);
             await FlushCountersAsync(token).ConfigureAwait(false);
+            // Last, because these sit beside files that stay when the transaction is undone: only the commit can still fail.
+            foreach (KeyValuePair<string, ExtentExpiryRecord> kv in _ExpiryRecords)
+            {
+                await Engine.Storage.WriteExpiryRecordAsync(kv.Key, kv.Value, token).ConfigureAwait(false);
+            }
         }
 
         #endregion
@@ -607,6 +788,15 @@ namespace PepperX.Core.Database.Postgresql
         /// <returns>Row (without labels and tags) or null.</returns>
         internal async Task<Extent?> GetAsync(DataTypeContainer container, string key, CancellationToken token)
         {
+            if (_Prefetched != null)
+            {
+                Dictionary<string, Extent> early = new Dictionary<string, Extent>(StringComparer.Ordinal);
+                if (TakePrefetched(container, new string[] { key }, early))
+                {
+                    return early.TryGetValue(key, out Extent? row) ? await ExpireSetMembersAsync(container, row, token).ConfigureAwait(false) : null;
+                }
+            }
+
             await using (NpgsqlCommand cmd = Command("SELECT " + PostgresqlExtentMethods.Columns + EngineQueries.ReadLiveWhere))
             {
                 cmd.Parameters.AddWithValue("cid", container.Id);
@@ -634,20 +824,18 @@ namespace PepperX.Core.Database.Postgresql
         {
             Dictionary<string, Extent> rows = new Dictionary<string, Extent>(StringComparer.Ordinal);
             if (keys.Count == 0) return rows;
-            byte[][] array = new byte[keys.Count][];
-            int i = 0;
-            foreach (string k in keys) array[i++] = RedisKeyCodec.Encode(k);
-            await using (NpgsqlCommand cmd = Command("SELECT " + PostgresqlExtentMethods.Columns + EngineQueries.ReadLiveManyWhere))
+            if (!TakePrefetched(container, keys, rows))
             {
-                cmd.Parameters.AddWithValue("cid", container.Id);
-                cmd.Parameters.Add(new NpgsqlParameter("keys", NpgsqlDbType.Array | NpgsqlDbType.Bytea) { Value = array });
-                AddNow(cmd);
-                await using (NpgsqlDataReader reader = await cmd.ExecuteReaderAsync(token).ConfigureAwait(false))
+                await using (NpgsqlCommand cmd = Command("SELECT " + PostgresqlExtentMethods.Columns + EngineQueries.ReadLiveManyWhere))
                 {
-                    while (await reader.ReadAsync(token).ConfigureAwait(false))
+                    AddLookup(cmd.Parameters, container, keys);
+                    await using (NpgsqlDataReader reader = await cmd.ExecuteReaderAsync(token).ConfigureAwait(false))
                     {
-                        Extent e = Converters.ReadExtent(reader);
-                        rows[e.Key] = e;
+                        while (await reader.ReadAsync(token).ConfigureAwait(false))
+                        {
+                            Extent e = Converters.ReadExtent(reader);
+                            rows[e.Key] = e;
+                        }
                     }
                 }
             }
@@ -1150,8 +1338,17 @@ namespace PepperX.Core.Database.Postgresql
             if (!String.IsNullOrEmpty(extent.StorageLocation))
             {
                 ExtentExpiryRecord record = new ExtentExpiryRecord { ExtentId = extent.Id, ExpiresUtc = expiresUtc, UpdatedUtc = DateTime.UtcNow };
-                await EnsureFileAsync(extent.Id, token).ConfigureAwait(false);
-                await Engine.Storage.WriteExpiryRecordAsync(extent.StorageLocation, record, token).ConfigureAwait(false);
+                if (IsTransaction && !_StagedById.ContainsKey(extent.Id))
+                {
+                    // The file belongs to a committed row: nothing is written next to it until the transaction is about to
+                    // commit, or an undone transaction would leave the expiry it did not keep.
+                    _CommandExpiryRecords[extent.StorageLocation] = record;
+                }
+                else
+                {
+                    await EnsureFileAsync(extent.Id, token).ConfigureAwait(false);
+                    await Engine.Storage.WriteExpiryRecordAsync(extent.StorageLocation, record, token).ConfigureAwait(false);
+                }
             }
             if (extent.ValueType != ValueTypeEnum.String)
             {
@@ -1297,6 +1494,15 @@ namespace PepperX.Core.Database.Postgresql
         internal void AfterCommit(Func<Task> action)
         {
             _CommandAfterCommit.Add(action);
+        }
+
+        /// <summary>
+        /// Run something once the transaction is committed, whatever becomes of the current command. Call between commands.
+        /// </summary>
+        /// <param name="action">Action.</param>
+        internal void AfterTransaction(Func<Task> action)
+        {
+            _AfterCommit.Add(action);
         }
 
         #endregion
@@ -1615,6 +1821,9 @@ namespace PepperX.Core.Database.Postgresql
             _CreatedIds.Clear();
             _Prepared.Clear();
             _CommandCreated.Clear();
+            _CommandLocks.Clear();
+            _CommandExpiryRecords.Clear();
+            _Prefetched = null;
         }
 
         /// <summary>

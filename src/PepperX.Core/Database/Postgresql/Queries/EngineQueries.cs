@@ -205,6 +205,11 @@ namespace PepperX.Core.Database.Postgresql.Queries
         internal const string RollbackSavepoint = "ROLLBACK TO SAVEPOINT pepperx_cmd;";
 
         /// <summary>
+        /// Undo one command of a transaction and drop its savepoint, so failed commands do not pile savepoints up.
+        /// </summary>
+        internal const string UndoSavepoint = "ROLLBACK TO SAVEPOINT pepperx_cmd; RELEASE SAVEPOINT pepperx_cmd;";
+
+        /// <summary>
         /// Keep one command of a transaction.
         /// </summary>
         internal const string ReleaseSavepoint = "RELEASE SAVEPOINT pepperx_cmd;";

@@ -6,6 +6,7 @@ namespace PepperX.Core.Database.Postgresql.Implementations
     using System.Threading;
     using System.Threading.Tasks;
     using Npgsql;
+    using NpgsqlTypes;
     using PepperX.Core.Database.Interfaces;
     using PepperX.Core.Database.Postgresql;
     using PepperX.Core.Enumeration;
@@ -31,6 +32,8 @@ namespace PepperX.Core.Database.Postgresql.Implementations
         private const string _SerializationFailure = "40001";
         // True when no newer version (object or marker) of the row's key exists (ListObjectVersions IsLatest).
         private const string _IsLatest = "NOT EXISTS (SELECT 1 FROM extents n WHERE n.container_id = e.container_id AND n.object_key = e.object_key AND n.version_seq > e.version_seq AND n.state IN ('Active', 'Noncurrent', 'DeleteMarker'))";
+        // Key locks one sweep statement takes: PostgreSQL's lock table holds about 6,400 at its default settings.
+        private const int _SweepLocks = 500;
         private readonly NpgsqlDataSource _DataSource;
         private readonly NpgsqlDataSource _IntentSource;
 
@@ -69,7 +72,9 @@ namespace PepperX.Core.Database.Postgresql.Implementations
                     // An expired-but-unswept row still holds the active-key unique index. It is invisible to
                     // every reader, so a no-overwrite create must treat the key as free: tombstone the expired
                     // row (the janitor or sweeper reclaims it) and release its counters in the same transaction.
-                    ContainerVersioningStateEnum versioning = await PostgresqlVersioning.ReadStateAsync(connection, tx, extent.ContainerId, token).ConfigureAwait(false);
+                    // The key lock comes first, so the create cannot land between a transaction's read of the missing key
+                    // and its write (E5.1).
+                    ContainerVersioningStateEnum versioning = await LockKeyAsync(connection, tx, extent.ContainerId, extent.Key, null, true, token).ConfigureAwait(false);
                     if (PostgresqlVersioning.IsVersioned(versioning))
                     {
                         // Versioned (V1): an expired current row becomes a noncurrent version (with a delete marker
@@ -200,15 +205,23 @@ namespace PepperX.Core.Database.Postgresql.Implementations
             await using (NpgsqlTransaction tx = await connection.BeginTransactionAsync(token).ConfigureAwait(false))
             {
                 Extent? extent = null;
-                await using (NpgsqlCommand cmd = new NpgsqlCommand(
-                    "UPDATE extents SET state = 'Deleting', version = version + 1, last_update_utc = now() WHERE container_id = @cid AND object_key = @key AND state = 'Active'" +
-                    (liveOnly ? " AND " + _Live : "") + " RETURNING " + Columns + ";",
-                    connection, tx))
+                await using (NpgsqlBatch batch = new NpgsqlBatch(connection, tx))
                 {
-                    cmd.Parameters.AddWithValue("cid", containerId);
-                    cmd.Parameters.Add(PostgresqlKeys.Param("key", key));
-                    await using (NpgsqlDataReader reader = await cmd.ExecuteReaderAsync(token).ConfigureAwait(false))
+                    // The key lock first (E5.1), in the same round trip; the update sees what is committed once it has it.
+                    NpgsqlBatchCommand advisory = new NpgsqlBatchCommand(Queries.KeyLockQueries.Acquire);
+                    advisory.Parameters.AddWithValue("id", PepperX.Core.DataTypes.KeyLockOrder.LockId(containerId, key));
+                    batch.BatchCommands.Add(advisory);
+
+                    NpgsqlBatchCommand tombstone = new NpgsqlBatchCommand(
+                        "UPDATE extents SET state = 'Deleting', version = version + 1, last_update_utc = now() WHERE container_id = @cid AND object_key = @key AND state = 'Active'" +
+                        (liveOnly ? " AND " + _Live : "") + " RETURNING " + Columns + ";");
+                    tombstone.Parameters.AddWithValue("cid", containerId);
+                    tombstone.Parameters.Add(PostgresqlKeys.Param("key", key));
+                    batch.BatchCommands.Add(tombstone);
+
+                    await using (NpgsqlDataReader reader = await batch.ExecuteReaderAsync(token).ConfigureAwait(false))
                     {
+                        await reader.NextResultAsync(token).ConfigureAwait(false);
                         if (await reader.ReadAsync(token).ConfigureAwait(false)) extent = Converters.ReadExtent(reader);
                     }
                 }
@@ -1000,31 +1013,45 @@ namespace PepperX.Core.Database.Postgresql.Implementations
         {
             if (limit < 1) limit = 1;
 
-            // One statement claims a batch and releases its container counters atomically. FOR UPDATE SKIP
-            // LOCKED lets several nodes sweep at once without blocking each other or claiming the same row: a
-            // row another sweeper (or a concurrent overwrite, delete, or expiry change) has locked is skipped
-            // and, if still expired, picked up by a later pass. Claimed rows move to Deleting, which hides them
-            // from every reader and hands physical destruction to the same path deletes use.
-            string sql =
-                "WITH candidates AS (" +
-                "  SELECT id FROM extents WHERE state = 'Active' AND expires_utc IS NOT NULL AND expires_utc <= now() " +
-                "  AND NOT EXISTS (SELECT 1 FROM containers vc WHERE vc.id = extents.container_id AND vc.versioning_state <> 'Unversioned') " +
-                "  ORDER BY expires_utc ASC LIMIT @limit FOR UPDATE SKIP LOCKED" +
-                "), claimed AS (" +
-                "  UPDATE extents e SET state = 'Deleting', version = e.version + 1, last_update_utc = now() FROM candidates c " +
-                "  WHERE e.id = c.id AND e.state = 'Active' RETURNING " + PrefixColumns() +
-                "), adjusted AS (" +
-                Queries.ContainerCounterQueries.Insert + "SELECT container_id, " + Queries.ContainerCounterQueries.Slot + ", -COUNT(*), -COALESCE(SUM(size_bytes), 0)::bigint, 0, 0, 0, now() FROM claimed GROUP BY container_id" +
-                Queries.ContainerCounterQueries.Merge + " RETURNING 1" +
-                ") SELECT * FROM claimed;";
-
+            // Claimed rows move to Deleting, which hides them from every reader and hands physical destruction to the same
+            // path deletes use. Several nodes can sweep at once. A key that a command, a batch, or a script holds is left
+            // for a later pass (E5.1): its transaction may have read the key while it was alive.
             List<Extent> results = new List<Extent>();
-            await using (NpgsqlCommand cmd = _DataSource.CreateCommand(sql))
+            DateTime? after = null;
+            string afterId = String.Empty;
+            bool more = true;
+            while (more && results.Count < limit)
             {
-                cmd.Parameters.AddWithValue("limit", limit);
-                await using (NpgsqlDataReader reader = await cmd.ExecuteReaderAsync(token).ConfigureAwait(false))
+                int page = Math.Min(limit - results.Count, _SweepLocks);
+                List<string> ids = new List<string>(page);
+                List<long> locks = new List<long>(page);
+                await using (NpgsqlCommand cmd = _DataSource.CreateCommand(Queries.ExpirySweepQueries.Candidates))
                 {
-                    while (await reader.ReadAsync(token).ConfigureAwait(false)) results.Add(Converters.ReadExtent(reader));
+                    cmd.Parameters.Add(new NpgsqlParameter("after", NpgsqlDbType.TimestampTz) { Value = after.HasValue ? after.Value : DBNull.Value });
+                    cmd.Parameters.AddWithValue("afterid", afterId);
+                    cmd.Parameters.AddWithValue("limit", page);
+                    await using (NpgsqlDataReader reader = await cmd.ExecuteReaderAsync(token).ConfigureAwait(false))
+                    {
+                        while (await reader.ReadAsync(token).ConfigureAwait(false))
+                        {
+                            ids.Add(reader.GetString(0));
+                            locks.Add(PepperX.Core.DataTypes.KeyLockOrder.LockId(reader.GetString(1), PostgresqlKeys.Read(reader, 2)));
+                            after = reader.GetFieldValue<DateTime>(3);
+                            afterId = reader.GetString(0);
+                        }
+                    }
+                }
+
+                more = ids.Count == page;
+                if (ids.Count == 0) break;
+                await using (NpgsqlCommand cmd = _DataSource.CreateCommand(Queries.ExpirySweepQueries.ClaimStart + PrefixColumns() + Queries.ExpirySweepQueries.ClaimEnd))
+                {
+                    cmd.Parameters.Add(new NpgsqlParameter("ids", NpgsqlDbType.Array | NpgsqlDbType.Varchar) { Value = ids.ToArray() });
+                    cmd.Parameters.Add(new NpgsqlParameter("locks", NpgsqlDbType.Array | NpgsqlDbType.Bigint) { Value = locks.ToArray() });
+                    await using (NpgsqlDataReader reader = await cmd.ExecuteReaderAsync(token).ConfigureAwait(false))
+                    {
+                        while (await reader.ReadAsync(token).ConfigureAwait(false)) results.Add(Converters.ReadExtent(reader));
+                    }
                 }
             }
 

@@ -50,6 +50,8 @@ namespace PepperX.Core.Services
 
         #region Private-Members
 
+        // Each attempt lost means another write to the same key succeeded.
+        private const int _MetadataAttempts = 20;
         private readonly PepperXSerializer _Serializer = new PepperXSerializer();
         private readonly IMetadataDatabaseDriver _Db;
         private readonly IExtentStorageDriver _Storage;
@@ -524,7 +526,11 @@ namespace PepperX.Core.Services
             Container container = await RequireContainerAsync(containerName, token).ConfigureAwait(false);
             Extent? current = await _Db.Extents.ReadActiveAsync(container.Id, key, token).ConfigureAwait(false);
             if (current != null && String.Equals(current.VersionId, versionId, StringComparison.Ordinal))
-                return await UpdateMetadataAsync(containerName, key, request, token).ConfigureAwait(false);
+            {
+                ObjectWriteResponse? rewritten = await UpdateCurrentMetadataAsync(containerName, key, request, versionId, token).ConfigureAwait(false);
+                if (rewritten != null) return rewritten;
+                // A write that landed meanwhile made the version noncurrent.
+            }
             if (!container.IsVersioned) throw new ObjectNotFoundException(containerName, key);
             if (request.Object != null || request.ClearObject) throw new ArgumentException("Only the labels and tags of a noncurrent version can change.", nameof(request));
 
@@ -545,100 +551,11 @@ namespace PepperX.Core.Services
         /// <returns>The write result.</returns>
         /// <exception cref="ContainerNotFoundException">The container does not exist.</exception>
         /// <exception cref="ObjectNotFoundException">The object does not exist.</exception>
+        /// <exception cref="ConcurrentModificationException">Other writes kept replacing the object while it was being rewritten.</exception>
         public async Task<ObjectWriteResponse> UpdateMetadataAsync(string containerName, string key, UpdateMetadataRequest request, CancellationToken token = default)
         {
-            long __ts = Stopwatch.GetTimestamp();
-            using Activity? __act = PepperXTelemetry.StartActivity("object.update_metadata", ActivityKind.Internal);
-            bool __ok = true;
-            try
-            {
-                if (request == null) throw new ArgumentNullException(nameof(request));
-
-                Container container = await RequireContainerAsync(containerName, token).ConfigureAwait(false);
-                Extent? existing = await _Db.Extents.ReadActiveAsync(container.Id, key, token).ConfigureAwait(false);
-                if (existing == null) throw new ObjectNotFoundException(containerName, key);
-
-                object? existingObject = null;
-                if (existing.HasMetadataObject)
-                {
-                    ExtentHeader oldHeader = await _Storage.ReadHeaderAsync(existing.StorageLocation, token).ConfigureAwait(false);
-                    existingObject = oldHeader.Object;
-                }
-
-                List<string> labels = NormalizeLabels(request.Labels ?? existing.Labels);
-                Dictionary<string, string> tags = request.Tags ?? existing.Tags;
-                object? metadataObject = request.ClearObject ? null : (request.Object ?? existingObject);
-                ValidateMetadata(labels, tags, metadataObject);
-
-                await using (ObjectReadHandle? handle = await _ReadService.ReadAsync(containerName, key, null, null, token).ConfigureAwait(false))
-                {
-                    if (handle == null) throw new ObjectNotFoundException(containerName, key);
-
-                    // The expiry is part of the object's identity, not its metadata: a metadata rewrite keeps it.
-                    // The user metadata, content headers, checksum, and part layout describe the same bytes: kept.
-                    ExtentHeader header = BuildHeader(container, key, existing.ContentType, labels, tags, metadataObject, existing.Etag, existing.ExpiresUtc, existing.Attributes);
-                    if (container.IsVersioned) header.VersionId = existing.VersionId;
-
-                    // S12.3: the bytes are not written again, so the time of the last write (S3 Last-Modified, the
-                    // conditional-read validator) stays, as a tag change does not change Last-Modified in Amazon S3.
-                    header.CreatedUtc = existing.CreatedUtc;
-
-                    long ceiling = container.Cache.MaxCacheableObjectBytes;
-                    bool tryCapture = container.Cache.Enabled && ceiling > 0;
-                    BoundedCaptureStream? capture = tryCapture ? new BoundedCaptureStream(handle.Payload, ceiling) : null;
-
-                    Extent newExtent;
-                    byte[]? capturedPayload = null;
-                    string? intentLocation = await RecordIntentAsync(container.Id, key, header.ExtentId, token).ConfigureAwait(false);
-                    bool committed = false;
-                    string? writtenLocation = intentLocation;
-                    try
-                    {
-                        ExtentWriteResult result = await _Storage.WriteAsync(header, (Stream?)capture ?? handle.Payload, token).ConfigureAwait(false);
-                        writtenLocation = result.Location;
-                        newExtent = BuildExtent(container, key, existing.ContentType, result, metadataObject != null, labels, tags, header);
-                        newExtent.Etag = existing.Etag;
-                        newExtent.ExpiresUtc = existing.ExpiresUtc;
-                        // A metadata update rewrites the current version in place: it keeps its version ID and creates
-                        // no new version (S3 tagging and metadata semantics).
-                        newExtent.VersionId = existing.VersionId;
-                        newExtent.RewritesCurrentVersion = true;
-                        if (intentLocation != null) newExtent.State = ExtentStateEnum.Pending;
-
-                        await handle.DisposeAsync().ConfigureAwait(false);
-
-                        ExtentReplaceResult replaceResult = await ReplaceWithRetryAsync(newExtent, null, token).ConfigureAwait(false);
-                        committed = true;
-                        newExtent.State = ExtentStateEnum.Active;
-
-                        foreach (string oldId in replaceResult.ReclaimedIds) FinishOldExtent(oldId);
-                        if (capture != null && !capture.TryGetCapturedPayload(out capturedPayload)) capturedPayload = null;
-                    }
-                    catch (Exception) when (!committed)
-                    {
-                        await AbandonWriteAsync(intentLocation != null, header.ExtentId, writtenLocation).ConfigureAwait(false);
-                        throw;
-                    }
-                    finally
-                    {
-                        capture?.Dispose();
-                    }
-
-                    PopulateCacheOnWrite(container, key, newExtent, capturedPayload, metadataObject);
-                    _Events?.Publish(ObjectEventTypeEnum.MetadataUpdated, container.Id, container.Name, key, newExtent.Id, newExtent.SizeBytes, newExtent.ExpiresUtc);
-                    return BuildResponse(newExtent, true);
-                }
-            }
-            catch (Exception __ex)
-            {
-                __ok = false;
-                PepperXTelemetry.RecordException(__act, __ex);
-                throw;
-            }
-            finally
-            {
-                PepperXTelemetry.RecordObject("update_metadata", Stopwatch.GetElapsedTime(__ts).TotalSeconds, __ok);
-            }
+            ObjectWriteResponse? written = await UpdateCurrentMetadataAsync(containerName, key, request, null, token).ConfigureAwait(false);
+            return written ?? throw new ObjectNotFoundException(containerName, key);
         }
 
         /// <summary>
@@ -941,6 +858,133 @@ namespace PepperX.Core.Services
             if (!result.Restored) throw new ObjectNotFoundException(containerName, key);
             _Cache.Get(container.Id)?.Remove(key);
             return result.VersionId ?? Constants.NullVersionId;
+        }
+
+        /// <summary>
+        /// Rewrite the current object with new metadata, starting again when another write replaced it meanwhile. Returns
+        /// null when a version ID is given and the current object is no longer that version.
+        /// </summary>
+        private async Task<ObjectWriteResponse?> UpdateCurrentMetadataAsync(string containerName, string key, UpdateMetadataRequest request, string? versionId, CancellationToken token)
+        {
+            int attempts = Math.Max(_MetadataAttempts, _StorageSettings.ReplaceRetryCount + 1);
+            for (int i = 0; i < attempts; i++)
+            {
+                try
+                {
+                    return await RewriteMetadataAsync(containerName, key, request, versionId, token).ConfigureAwait(false);
+                }
+                catch (ConditionalWriteConflictException)
+                {
+                    await Task.Delay(Random.Shared.Next(1, 5 * (i + 2)), token).ConfigureAwait(false);
+                }
+            }
+
+            throw new ConcurrentModificationException("Other writes kept replacing '" + PepperX.Core.DataTypes.RedisKeyCodec.Display(key) + "' while its metadata was being updated; retry the operation.");
+        }
+
+        private async Task<ObjectWriteResponse?> RewriteMetadataAsync(string containerName, string key, UpdateMetadataRequest request, string? versionId, CancellationToken token)
+        {
+            long __ts = Stopwatch.GetTimestamp();
+            using Activity? __act = PepperXTelemetry.StartActivity("object.update_metadata", ActivityKind.Internal);
+            bool __ok = true;
+            try
+            {
+                if (request == null) throw new ArgumentNullException(nameof(request));
+
+                Container container = await RequireContainerAsync(containerName, token).ConfigureAwait(false);
+                Extent? existing = await _Db.Extents.ReadActiveAsync(container.Id, key, token).ConfigureAwait(false);
+                if (existing == null) throw new ObjectNotFoundException(containerName, key);
+                if (versionId != null && !String.Equals(existing.VersionId, versionId, StringComparison.Ordinal)) return null;
+                // The bytes are read and written again outside the key's lock, so the rewrite commits only over the very
+                // object it read: without this, an INCR, a MULTI, or a script that committed meanwhile would be undone.
+                ObjectWriteCondition unchanged = ObjectWriteCondition.Current(existing.Id, existing.Version);
+
+                object? existingObject = null;
+                if (existing.HasMetadataObject)
+                {
+                    ExtentHeader oldHeader = await _Storage.ReadHeaderAsync(existing.StorageLocation, token).ConfigureAwait(false);
+                    existingObject = oldHeader.Object;
+                }
+
+                List<string> labels = NormalizeLabels(request.Labels ?? existing.Labels);
+                Dictionary<string, string> tags = request.Tags ?? existing.Tags;
+                object? metadataObject = request.ClearObject ? null : (request.Object ?? existingObject);
+                ValidateMetadata(labels, tags, metadataObject);
+
+                await using (ObjectReadHandle? handle = await _ReadService.ReadAsync(containerName, key, null, null, token).ConfigureAwait(false))
+                {
+                    if (handle == null) throw new ObjectNotFoundException(containerName, key);
+
+                    // The expiry is part of the object's identity, not its metadata: a metadata rewrite keeps it.
+                    // The user metadata, content headers, checksum, and part layout describe the same bytes: kept.
+                    ExtentHeader header = BuildHeader(container, key, existing.ContentType, labels, tags, metadataObject, existing.Etag, existing.ExpiresUtc, existing.Attributes);
+                    if (container.IsVersioned) header.VersionId = existing.VersionId;
+
+                    // S12.3: the bytes are not written again, so the time of the last write (S3 Last-Modified, the
+                    // conditional-read validator) stays, as a tag change does not change Last-Modified in Amazon S3.
+                    header.CreatedUtc = existing.CreatedUtc;
+
+                    long ceiling = container.Cache.MaxCacheableObjectBytes;
+                    bool tryCapture = container.Cache.Enabled && ceiling > 0;
+                    BoundedCaptureStream? capture = tryCapture ? new BoundedCaptureStream(handle.Payload, ceiling) : null;
+
+                    Extent newExtent;
+                    byte[]? capturedPayload = null;
+                    string? intentLocation = await RecordIntentAsync(container.Id, key, header.ExtentId, token).ConfigureAwait(false);
+                    bool committed = false;
+                    string? writtenLocation = intentLocation;
+                    try
+                    {
+                        ExtentWriteResult result = await _Storage.WriteAsync(header, (Stream?)capture ?? handle.Payload, token).ConfigureAwait(false);
+                        writtenLocation = result.Location;
+                        newExtent = BuildExtent(container, key, existing.ContentType, result, metadataObject != null, labels, tags, header);
+                        newExtent.Etag = existing.Etag;
+                        newExtent.ExpiresUtc = existing.ExpiresUtc;
+                        // A metadata update rewrites the current version in place: it keeps its version ID and creates
+                        // no new version (S3 tagging and metadata semantics).
+                        newExtent.VersionId = existing.VersionId;
+                        newExtent.RewritesCurrentVersion = true;
+                        if (intentLocation != null) newExtent.State = ExtentStateEnum.Pending;
+
+                        await handle.DisposeAsync().ConfigureAwait(false);
+
+                        ExtentReplaceResult replaceResult = await ReplaceWithRetryAsync(newExtent, unchanged, token).ConfigureAwait(false);
+                        committed = true;
+                        newExtent.State = ExtentStateEnum.Active;
+
+                        foreach (string oldId in replaceResult.ReclaimedIds) FinishOldExtent(oldId);
+                        if (capture != null && !capture.TryGetCapturedPayload(out capturedPayload)) capturedPayload = null;
+                    }
+                    catch (Exception) when (!committed)
+                    {
+                        await AbandonWriteAsync(intentLocation != null, header.ExtentId, writtenLocation).ConfigureAwait(false);
+                        throw;
+                    }
+                    finally
+                    {
+                        capture?.Dispose();
+                    }
+
+                    PopulateCacheOnWrite(container, key, newExtent, capturedPayload, metadataObject);
+                    _Events?.Publish(ObjectEventTypeEnum.MetadataUpdated, container.Id, container.Name, key, newExtent.Id, newExtent.SizeBytes, newExtent.ExpiresUtc);
+                    return BuildResponse(newExtent, true);
+                }
+            }
+            catch (ConditionalWriteConflictException)
+            {
+                // Not a failure: the caller starts again from the new current object.
+                throw;
+            }
+            catch (Exception __ex)
+            {
+                __ok = false;
+                PepperXTelemetry.RecordException(__act, __ex);
+                throw;
+            }
+            finally
+            {
+                PepperXTelemetry.RecordObject("update_metadata", Stopwatch.GetElapsedTime(__ts).TotalSeconds, __ok);
+            }
         }
 
         private static ObjectEvent StagedEvent(StagedObjectWrite staged, ObjectEventTypeEnum type, string command)

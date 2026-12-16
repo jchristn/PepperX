@@ -31,6 +31,13 @@ namespace PepperX.Core.Database.Postgresql.Queries
             "SELECT version, member_count, member_bytes FROM t;";
 
         /// <summary>
+        /// As <see cref="Touch"/>, leaving the container byte counter to the caller. Same parameters and result.
+        /// </summary>
+        internal const string TouchRow =
+            "UPDATE extents SET version = version + 1, member_count = member_count + @dc, member_bytes = member_bytes + @db, " +
+            "size_bytes = member_bytes + @db, last_update_utc = now() WHERE id = @id AND state = 'Active' RETURNING version, member_count, member_bytes;";
+
+        /// <summary>
         /// Set a row's encoding hint (<c>geo</c> on a sorted set last written by a <c>GEO*</c> command). Parameters
         /// <c>@id</c>, <c>@hint</c>.
         /// </summary>
