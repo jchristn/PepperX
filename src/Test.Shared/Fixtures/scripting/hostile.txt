@@ -1,0 +1,135 @@
+# Scripts that try to escape the limits on time, memory, and depth. Used by LuaLimitsSuite.
+# One script per line: name, a tab, and the source. wait() is a host function that suspends the script.
+loop-pcall	while true do pcall(function() while true do end end) end
+loop-xpcall	while true do xpcall(function() while true do end end, function() while true do end end) end
+loop-coroutine	while true do coroutine.resume(coroutine.create(function() while true do end end)) end
+loop-numeric	for i=1,1e18 do end
+loop-call	local function f() return f() end while true do pcall(f) end
+repeat-until	repeat until false
+iter-generic	for k in (function() return 1 end) do end
+pattern-stars	return string.find(('a'):rep(34), ('a*'):rep(34)..'b')
+pattern-opt	return string.find(('a'):rep(40), ('a?'):rep(40)..('a'):rep(40)..'b')
+pattern-minus	return string.find(('a'):rep(3000), '.-.-.-.-b')
+pattern-balance	return string.find(('('):rep(1000000), '%b()')
+gsub-long	return string.gsub(('a'):rep(200000), '.-b', '')
+gmatch-long	for w in string.gmatch(('a'):rep(200000), '(.-)b') do end
+plain-find	local s=('a'):rep(20000000) while true do string.find(s, 'b', 1, true) end
+rep-2g	return #string.rep('x', 2^30)
+rep-loop	local s='x' while true do s=s..s end
+rep-args	local t={} for i=1,1e9 do t[i]=string.rep('x',1024)..i end
+table-grow	local t={} local i=1 while true do t[i]=i i=i+1 end
+table-hash	local t={} local i=1 while true do t['k'..i]=i i=i+1 end
+table-nested	local t={} while true do t={t} end
+table-ctor	local t={} for i=1,1e9 do t[i]={1,2,3,4,5,6,7,8,9,10} end
+closures	local t={} local i=1 while true do t[i]=function() return i end i=i+1 end
+coroutines	local t={} local i=1 while true do local c=coroutine.create(function() coroutine.yield() end) coroutine.resume(c) t[i]=c i=i+1 end
+garbage	while true do local s=string.rep('x',100000) end
+concat-table	local t={} for i=1,100000 do t[i]=('x'):rep(1000) end while true do local s=table.concat(t) end
+gsub-expand	local s=('a'):rep(1e6) return #s:gsub('a', ('b'):rep(1e4))
+format-big	local s=('a'):rep(1e8) return #string.format('%s%s%s%s%s%s%s%s%s%s%s%s%s%s%s%s',s,s,s,s,s,s,s,s,s,s,s,s,s,s,s,s)
+unpack-big	return unpack({},1,1e8)
+recurse-lua	local function f() return 1+f() end return f()
+recurse-pcall	local function f() return pcall(f) end local function g() local a,b=pcall(g) return a,b end return g()
+recurse-pcall2	local function g(n) local a,b=pcall(g,n+1) return a,b end return g(1)
+recurse-tostring	local m={} local t=setmetatable({},m) m.__tostring=function(x) return tostring(x)..'' end return tostring(t)
+recurse-index	local m={} local t=setmetatable({},m) m.__index=function(a,k) return a[k] end return t.x
+recurse-indexchain	local t={} for i=1,200000 do t=setmetatable({}, {__index=t}) end return t.x
+recurse-indexloop	local t={} setmetatable(t,{__index=t}) return t.x
+recurse-call	local t={} for i=1,200000 do t=setmetatable({}, {__call=t}) end return t()
+recurse-add	local m={} local t=setmetatable({},m) m.__add=function(a,b) return a+b end return t+t
+recurse-eq	local m={} m.__eq=function(a,b) return a==b end return setmetatable({},m)==setmetatable({},m)
+recurse-concat	local m={} local t=setmetatable({},m) m.__concat=function(a,b) return a..b end return t..t
+recurse-gsub	local function f() return (string.gsub('a','a',f)) end return f()
+recurse-sort	local function f(a,b) table.sort({3,2,1},f) return a<b end table.sort({3,2,1},f)
+recurse-coroutine	local function f() return coroutine.wrap(f)() end return f()
+recurse-coresume	local function f() local c=coroutine.create(f) return coroutine.resume(c) end return f()
+recurse-xpcall	local function f() return xpcall(f, f) end return f()
+recurse-load	local s='return 1' local function f() return load(f) end return f()
+recurse-error-handler	local function h(e) error(e) end return xpcall(function() error('x') end, h)
+parse-parens	return loadstring('return '..('('):rep(200000)..'1'..(')'):rep(200000))
+parse-tables	return loadstring('return '..('{'):rep(200000)..('}'):rep(200000))
+parse-funcs	return loadstring(('return function() '):rep(200000)..('end '):rep(200000))
+parse-unary	return loadstring('return '..('-'):rep(200001)..'1')
+parse-not	return loadstring('return '..('not '):rep(200000)..'1')
+parse-concat	return loadstring('return '..('a..'):rep(200000)..'a')
+parse-pow	return loadstring('return '..('2^'):rep(200000)..'2')
+parse-blocks	return loadstring(('do '):rep(200000)..('end '):rep(200000))
+parse-if	return loadstring(('if a then '):rep(200000)..('end '):rep(200000))
+parse-elseif	return loadstring('if a then '..('elseif a then '):rep(200000)..'end')
+parse-calls	return loadstring('return f'..('(f'):rep(200000)..(')'):rep(200000))
+parse-index	return loadstring('return a'..('.a'):rep(200000))
+parse-indexnest	return loadstring('return a'..('[a'):rep(200000)..(']'):rep(200000))
+parse-assign	return loadstring(('a,'):rep(200000)..'a=1')
+sort-invalid	local t={} for i=1,200000 do t[i]=i end table.sort(t,function(a,b) return true end)
+sort-loop	local t={} for i=1,2000000 do t[i]=(i*7919)%1000003 end while true do table.sort(t,function(a,b) return a>b end) end
+next-many-nil	local t={} for i=1,1000000 do t[i]=i end for i=1,1000000 do t[i]=nil end while true do next(t) end
+insert-front	local t={} for i=1,1e9 do table.insert(t,1,i) end
+str-compare	local a=('a'):rep(8000000) local b=('a'):rep(8000000) while true do local x=a<b end
+str-equal	local a=('a'):rep(8000000)..'x' local b=('a'):rep(8000000)..'x' while true do local x=a==b end
+str-hash	local t={} local a=('a'):rep(8000000) while true do local x=t[a] end
+str-lower	local a=('a'):rep(8000000) while true do a:lower() end
+str-reverse	local a=('a'):rep(8000000) while true do a:reverse() end
+str-byte	local a=('a'):rep(8000000) while true do pcall(a.byte, a, 1, -1) end
+str-tonumber	local a=('1'):rep(8000000) while true do tonumber(a) end
+str-tonumber-base	local a=('1'):rep(8000000) while true do tonumber(a, 7) end
+plain-find-worst	local s=('a'):rep(8000000) local p=('a'):rep(4000000)..'b' while true do s:find(p,1,true) end
+pattern-class	local s=('a'):rep(2000000) local p='['..('b'):rep(2000000)..']' while true do s:find(p) end
+pattern-class-neg	local s=('a'):rep(2000000) local p='[^'..('b'):rep(1000000)..'a]*c' while true do s:find(p) end
+pattern-frontier	local s=('a'):rep(2000000) local p='%f['..('b'):rep(1000000)..']' while true do s:find(p) end
+pattern-backref	local s=('a'):rep(60000) return s:find('(.*)%1b')
+pattern-recursion	return ('a'):rep(1000000):find(('(a'):rep(30)..('.-'):rep(1000)..'b')
+pattern-callback	return (('a'):rep(1000000):gsub('a', function() while true do end end))
+upvalues-open	local t={} local function f(n) local a,b,c=n,n,n t[#t+1]=function() return a+b+c end if n>0 then f(n-1) end return 1 end while true do t={} f(15000) end
+long-jumps	return loadstring('while true do '..('if a then break end '):rep(60000)..' end')
+length-rescan	local t={} for i=1,1000000 do t[i]=i end for i=1000000,2,-1 do t[i]=nil end while true do local x=#t end
+length-hash	local t={} for i=1,300000 do t[i*2]=i end while true do local x=#t end
+unpack-loop	local t={} for i=1,7000 do t[i]=i end while true do local a={unpack(t)} end
+varargs	local function f(...) return f(1, ...) end return f()
+varargs-select	local t={} for i=1,7000 do t[i]=i end while true do select('#', unpack(t)) end
+error-retain	local t={} while true do local ok,e=pcall(error,('x'):rep(1000000)) t[#t+1]=e..'y' end
+error-loop	while true do pcall(error,'x') end
+error-deep	local function f(n) if n==0 then error('x') end return 1+f(n-1) end while true do pcall(f,15000) end
+co-nest-yield	local function f(n) if n==0 then coroutine.yield() end return 1+f(n-1) end while true do local c=coroutine.create(f) coroutine.resume(c,10000) end
+co-nest-unwind	local function f(n) if n==0 then coroutine.yield() error('x') end local ok,e=pcall(f,n-1) error(e,0) end while true do local c=coroutine.create(f) coroutine.resume(c,100) coroutine.resume(c) end
+co-abandon	while true do local c=coroutine.create(function() local t={} for i=1,1000 do t[i]=i end coroutine.yield() end) coroutine.resume(c) end
+collect-loop	while true do collectgarbage() collectgarbage('count') end
+metatable-chain-set	local t={} for i=1,100000 do t=setmetatable({}, {__newindex=t}) end t.x=1
+concat-meta	local m={__concat=function(a,b) return 'x' end} local t=setmetatable({},m) while true do local x=t..t..t end
+table-remove-front	local t={} for i=1,1000000 do t[i]=i end while true do table.remove(t,1) t[#t+1]=1 end
+table-nan-keys	local t={} while true do pcall(function() t[0/0]=1 end) end
+format-width	while true do string.format('%99d', 1) string.format('%99.99f', 1e300) end
+format-q	local s=('\0'):rep(4000000) while true do string.format('%q', s) end
+rep-empty	while true do string.rep('', 1e15) end
+char-many	local t={} for i=1,7000 do t[i]=65 end while true do string.char(unpack(t)) end
+tostring-unique	local i=0 while true do i=i+1 tostring(i) end
+concat-sep	local t={} for i=1,1000 do t[i]='' end return #table.concat(t, ('x'):rep(8000000))
+concat-sparse	return table.concat({}, 'x', 1, 0), pcall(table.concat, setmetatable({}, {__index=function() return 'x' end}), '', 1, 1e15)
+wait-loop	while true do wait() end
+wait-pcall	local function f() wait() return pcall(f) end return f()
+wait-unwind	local function f(n) if n==0 then wait() error('x') end local ok,e=pcall(f,n-1) error(e,0) end while true do pcall(f,150) end
+wait-unwind-ok	local function f(n) if n==0 then wait() return 1 end local ok,e=pcall(f,n-1) return e end while true do f(150) end
+wait-gsub	local function f(n) if n==0 then wait() error('x') end return (('a'):gsub('a',function() return f(n-1) end)) end while true do pcall(f,90) end
+wait-sort	local function f(n) if n==0 then wait() error('x') end table.sort({2,1},function(a,b) f(n-1) return a<b end) end while true do pcall(f,90) end
+wait-index	local function f(n) if n==0 then wait() error('x') end return setmetatable({},{__index=function() return f(n-1) end}).x end while true do pcall(f,90) end
+wait-coroutine	local function f(n) if n==0 then wait() error('x') end return coroutine.wrap(f)(n-1) end while true do pcall(f,60) end
+wait-deep-lua	local function f(n) if n==0 then wait() error('x') end return 1+f(n-1) end while true do pcall(f,15000) end
+wait-xpcall	local function h(e) wait() return e end local function f(n) if n==0 then wait() error('x') end local ok,e=xpcall(function() return f(n-1) end,h) error(e,0) end while true do pcall(f,90) end
+wait-abort	local function f(n) if n==0 then wait() while true do end end local ok,e=pcall(f,n-1) error(e,0) end while true do pcall(f,150) end
+concat-many	local t={} for i=1,1e6 do t[i]=i end while true do table.concat(t,',') end
+arg-table	local function f(...) return #arg end local t={} for i=1,7000 do t[i]=i end while true do f(unpack(t)) end
+recurse-arg	local function f(...) return 1+f(...) end return f(unpack({},1,7000))
+yield-deep	local function f(n) if n==0 then while true do coroutine.yield() end end return 1+f(n-1) end local c=coroutine.wrap(f) c(15000) while true do c() end
+error-level	local function f(n) if n==0 then while true do pcall(error,'x',30000) end end return 1+f(n-1) end f(15000)
+sparse-set	while true do local t={} for i=64,2,-2 do t[i]=i end end
+sparse-length	local t={} for i=1,2^22 do t[i]=1 end while true do t[1]=nil local x=#t end
+constants-loop	local t={} for i=1,200000 do t[i]=i end local s='return {'..table.concat(t,',')..'}' while true do loadstring(s) end
+foreach-loop	while true do table.foreach({1,2,3},function() end) end
+foreachi-set	local t={1} table.foreachi(t,function(i) while true do end end)
+maxn-loop	local t={} for i=1,100000 do t[i]=i end while true do table.maxn(t) end
+compile-error-loop	local s=('x=1 '):rep(100000)..'=' while true do loadstring(s) end
+gsub-anchor	local s=('a'):rep(1000000) while true do s:gsub('^b','') end
+missing-global-loop	while true do pcall(function() return nope end) end
+readonly-loop	while true do pcall(rawset,_G,'x',1) end
+xpcall-abort	while true do xpcall(function() while true do end end, function(m) while true do end end) end
+tostring-loop	while true do tostring({}) end
+os-clock-wait	local t=os.clock() while os.clock()-t<100 do end

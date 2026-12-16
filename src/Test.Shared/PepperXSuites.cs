@@ -40,6 +40,8 @@ namespace Test.Shared
                     RespReplyReaderSuite.Build(),
                     CommandCatalogSuite.Build(),
                     DataTypeAlgorithmSuite.Build(),
+                    LuaConformanceSuite.Build(),
+                    LuaLimitsSuite.Build(),
                     AnalyticsHistogramSuite.Build(),
                     AnalyticsRecorderSuite.Build(),
                     AnalyticsRollupSuite.Build(),

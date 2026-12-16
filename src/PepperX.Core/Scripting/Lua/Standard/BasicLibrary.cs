@@ -518,11 +518,12 @@ internal sealed class BasicLibrary
         var arg0 = context.GetArgument(0);
         var arg1 = context.GetArgument(1);
         var previousHandler = state.ErrorHandlerIndex;
-        // Lua 5.1 passes no arguments to the function.
-        state.Stack.SetTop(context.FrameBase + 2);
+        // Lua 5.1 passes no arguments to the function. The frame base moves with the top, so read it first.
+        var frameBase = context.FrameBase;
+        state.Stack.SetTop(frameBase + 2);
         var functionBase = state.Stack.Count - 1;
         // Keep the handler below the forwarded arguments and the result range.
-        var handlerIndex = Math.Min(context.ReturnFrameBase, context.FrameBase);
+        var handlerIndex = Math.Min(context.ReturnFrameBase, frameBase);
         state.Stack.Get(handlerIndex) = arg1;
         state.ErrorHandlerIndex = handlerIndex + 1;
 

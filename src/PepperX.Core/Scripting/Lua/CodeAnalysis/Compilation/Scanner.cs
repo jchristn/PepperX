@@ -252,24 +252,6 @@ struct Scanner
         Current = R.TryRead(out var c) ? c : EndOfStream;
     }
 
-    void SkipFirstLineComment()
-    {
-        if (Current != '#' || Source.Length == 0 || Source[0] != '@')
-        {
-            return;
-        }
-
-        while (!IsNewLine(Current) && Current != EndOfStream)
-        {
-            Advance();
-        }
-
-        if (IsNewLine(Current))
-        {
-            IncrementLineNumber();
-        }
-    }
-
     public void SaveAndAdvance()
     {
         Save(Current);
@@ -669,7 +651,6 @@ struct Scanner
                     return ReadNumber(pos);
                 case InitialState:
                     Advance();
-                    SkipFirstLineComment();
                     break;
                 default:
                 {

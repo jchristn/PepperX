@@ -43,6 +43,32 @@ internal class LuaState : IDisposable
         return LuaGlobalState.Create(platform).MainThread;
     }
 
+    /// <summary>
+    /// Clears what the last script left on this main state, so that another script can use it.
+    /// False if the state is not reusable: it is still in a call, or its buffers have grown large.
+    /// </summary>
+    internal bool TryReset()
+    {
+        if (
+            coroutine != null
+            || nativeDepth != 0
+            || CallStackFrameCount != 0
+            || GlobalState.ActiveExecutions != 0
+            || Budget.Reason != LuaAbortReason.None
+            || Stack.Capacity > 4096
+        )
+            return false;
+        Stack.Clear();
+        openUpValues.Clear();
+        ExceptionTrace.Clear();
+        CurrentException = null;
+        ErrorHandlerIndex = 0;
+        NonYieldableCallCount = 0;
+        CallCount = 0;
+        Budget.Resumed.Clear();
+        return true;
+    }
+
     /// <summary>The work and memory limits shared by this state and its coroutines.</summary>
     public LuaBudget Budget { get; }
 

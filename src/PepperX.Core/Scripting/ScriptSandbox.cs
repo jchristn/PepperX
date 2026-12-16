@@ -45,9 +45,42 @@ namespace PepperX.Core.Scripting
             }
         }
 
+        /// <summary>
+        /// Set the globals <c>KEYS</c> and <c>ARGV</c> for one script. The tables themselves can be changed by the script.
+        /// </summary>
+        /// <param name="state">Sealed Lua state.</param>
+        /// <param name="keys">Value of <c>KEYS</c>.</param>
+        /// <param name="arguments">Value of <c>ARGV</c>.</param>
+        internal static void SetArguments(LuaState state, LuaTable keys, LuaTable arguments)
+        {
+            ArgumentNullException.ThrowIfNull(state);
+            ArgumentNullException.ThrowIfNull(keys);
+            ArgumentNullException.ThrowIfNull(arguments);
+            SetArguments(state, (LuaValue)keys, (LuaValue)arguments);
+        }
+
+        /// <summary>
+        /// Remove <c>KEYS</c> and <c>ARGV</c>, as for a function, which has neither.
+        /// </summary>
+        /// <param name="state">Sealed Lua state.</param>
+        internal static void ClearArguments(LuaState state)
+        {
+            ArgumentNullException.ThrowIfNull(state);
+            SetArguments(state, LuaValue.Nil, LuaValue.Nil);
+        }
+
         #endregion
 
         #region Private-Methods
+
+        private static void SetArguments(LuaState state, LuaValue keys, LuaValue arguments)
+        {
+            LuaTable globals = state.Environment;
+            globals.Unfreeze();
+            globals["KEYS"] = keys;
+            globals["ARGV"] = arguments;
+            globals.Freeze();
+        }
 
         private static ValueTask<int> MissingGlobalAsync(LuaFunctionExecutionContext context, CancellationToken token)
         {
