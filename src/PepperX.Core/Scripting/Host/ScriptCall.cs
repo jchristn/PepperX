@@ -8,7 +8,7 @@ namespace PepperX.Core.Scripting.Host
     /// <summary>
     /// One call of a script. The engine that isolates the script makes it.
     /// </summary>
-    internal sealed class ScriptRunRequest
+    internal sealed class ScriptCall
     {
         #region Internal-Members
 
@@ -46,7 +46,7 @@ namespace PepperX.Core.Scripting.Host
         /// <param name="script">Script.</param>
         /// <param name="engine">Engine.</param>
         /// <param name="context">The caller's context.</param>
-        internal ScriptRunRequest(ScriptDefinition script, IDataTypeEngine engine, DataTypeContext context)
+        internal ScriptCall(ScriptDefinition script, IDataTypeEngine engine, DataTypeContext context)
         {
             Script = script ?? throw new ArgumentNullException(nameof(script));
             Engine = engine ?? throw new ArgumentNullException(nameof(engine));

@@ -64,7 +64,7 @@ namespace PepperX.Core.Scripting.Host
         private static readonly HashSet<string> _Replicated = new HashSet<string>(StringComparer.Ordinal) { "publish", "spublish", "pfcount" };
         private static readonly HashSet<string> _ReachesDatabases = new HashSet<string>(StringComparer.Ordinal) { "select", "move", "flushall" };
 
-        private readonly ScriptRunRequest _Request;
+        private readonly ScriptCall _Request;
         private readonly LuaBudget _Budget;
         private readonly bool _ReadOnly;
         private readonly bool _AllowOom;
@@ -81,7 +81,7 @@ namespace PepperX.Core.Scripting.Host
         /// <param name="table">Command table.</param>
         /// <param name="server">Server.</param>
         /// <param name="budget">Budget of the Lua state.</param>
-        internal ScriptRun(ScriptRunRequest request, RespCommandTable table, IScriptServerCommands server, LuaBudget budget)
+        internal ScriptRun(ScriptCall request, RespCommandTable table, IScriptServerCommands server, LuaBudget budget)
         {
             _Request = request ?? throw new ArgumentNullException(nameof(request));
             Table = table ?? throw new ArgumentNullException(nameof(table));
@@ -171,7 +171,7 @@ namespace PepperX.Core.Scripting.Host
             catch (Exception e)
             {
                 Failure = e;
-                throw new ScriptAbortedException(e);
+                throw new ScriptStoppedException(e);
             }
         }
 

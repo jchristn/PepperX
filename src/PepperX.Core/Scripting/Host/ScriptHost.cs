@@ -100,7 +100,7 @@ namespace PepperX.Core.Scripting.Host
         /// <param name="request">The call.</param>
         /// <param name="token">Cancellation token. It stops the script, and the caller then gets an <see cref="OperationCanceledException"/>.</param>
         /// <returns>Reply and outcome. Errors of the script are replies, not exceptions.</returns>
-        internal async Task<ScriptResult> RunAsync(ScriptRunRequest request, CancellationToken token = default)
+        internal async Task<ScriptResult> RunAsync(ScriptCall request, CancellationToken token = default)
         {
             ArgumentNullException.ThrowIfNull(request);
             token.ThrowIfCancellationRequested();
