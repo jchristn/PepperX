@@ -1,7 +1,7 @@
 # PepperX Lua Scripting and Functions Plan
 
-Status: **Proposed, not started** (drafted 2026-12-16). Nothing here is approved. Items marked **[HUMAN]** need a
-maintainer decision first; see [Decisions needed](#decisions-needed).
+Status: **Approved, not started** (drafted 2026-12-16). The maintainer answered H1 to H11 on 2026-12-16; see
+[Decisions](#decisions).
 
 This plan adds `EVAL`, `EVALSHA`, `EVAL_RO`, `EVALSHA_RO`, `SCRIPT *`, `FUNCTION *`, `FCALL`, and `FCALL_RO` to PepperX
 in both modes, and through PepperX.Warden. It closes gap G-C1 in `docs/REDIS_PERFORMANCE_COMPARISON.md`, which calls
@@ -22,7 +22,7 @@ relying on it.
 - [Current state](#current-state)
 - [Why people need it](#why-people-need-it)
 - [Goals and non-goals](#goals-and-non-goals)
-- [Decisions needed](#decisions-needed)
+- [Decisions](#decisions)
 - [Interpreter](#interpreter)
 - [Architecture](#architecture)
 - [The Lua environment](#the-lua-environment)
@@ -43,7 +43,7 @@ relying on it.
 
 ## How to use this plan
 
-Work happens on `feature/scripting`, one commit per finished item. Record progress by changing the status on the board
+Work happens on `feature/v0.4.0`, branched from `main`, one commit per finished item. Record progress by changing the status on the board
 and in the item, ticking tasks with a name and date, and adding notes under the item's **Log**. Strike out
 (`~~text~~`) planned text that proves wrong and say why. An item is **Done** only when its tasks, acceptance criteria,
 tests, docs, and CHANGELOG entry are merged. Run only the affected test suites, never the full suite. Sizes are
@@ -73,7 +73,7 @@ relative (S, M, L, XL) and are not time estimates.
 E1, E4, and E5 are independent after E0. E4 and E5 need no interpreter: their tests drive the isolation layer from C#.
 
 **Milestones.** M1 is E0 to E7 plus E9 (a node runs scripts). M2 adds E8 (functions). M3 adds E10 (Warden). M4 is the
-rest. Each can ship alone because every one is behind a setting.
+rest. Each can ship alone, and every one has an off switch.
 
 ## Current state
 
@@ -152,23 +152,23 @@ Three consequences:
 - `MODULE`, `ACL`, or any other command PepperX does not have, when called from a script.
 - Byte-identical iteration order of `pairs`. See [Accepted differences](#accepted-differences).
 
-## Decisions needed
+## Decisions
 
-Work that depends on a decision does not start until it is recorded here.
+Answered by the maintainer on 2026-12-16. H2, H5, and H9 differ from the draft's recommendations.
 
-| # | **[HUMAN]** question | Recommendation | Blocks |
+| # | Question | Decision | Affects |
 |---|---|---|---|
-| H1 | Build scripting, or document the gap as permanent? | Build. The library evidence is strong, and workarounds need changes to other people's code. | All |
-| H2 | Which interpreter? | A vendored, patched copy of Lua-CSharp (managed, MIT), if it passes the E0 gate. Fallback: PUC Lua 5.1 behind a C shim. | E1 |
+| H1 | Build scripting, or document the gap as permanent? | Build it, including functions. | All |
+| H2 | Which interpreter? | Vendor Lua-CSharp into the repository and modify it directly. Send pull requests to the original repository where a change is useful there. Add notices that the code is vendored, with links to the original. | E1 |
 | H3 | Memory mode: how is a script isolated? | Hold its container exclusively. Add a shared path later only for scripts proven to use declared keys (E11). | E4 |
 | H4 | Durable mode: keep the writes a failing script made before the error? | Keep them, as Redis and Memory mode do. Roll back only on kill, limit, or infrastructure failure. | E5 |
-| H5 | May a script reach another database (`SELECT n`, `MOVE`, `COPY ... DB`, `FLUSHALL`)? | No in the first release, with a clear error. It removes cross-container deadlocks and a tenant risk. | E3 |
-| H6 | Share the Durable script cache between nodes through PostgreSQL? | Yes. It removes `NOSCRIPT` behind a load balancer. | E6 |
+| H5 | May a script reach another database (`SELECT n`, `MOVE`, `COPY ... DB`, `FLUSHALL`)? | **Yes, from the first release.** See [Scripts that reach another database](#scripts-that-reach-another-database). | E3, E4, E5, E10 |
+| H6 | Share the Durable script cache between nodes through PostgreSQL? | Yes. | E6 |
 | H7 | A hard run limit, which Redis does not have? | Yes, 30 seconds by default, `0` to disable. | E7 |
-| H8 | May `SCRIPT KILL` stop a Durable script that has already written? | Yes, because the transaction rolls back cleanly. Memory mode keeps Redis's `UNKILLABLE`. | E7 |
-| H9 | Default of `Resp.Scripting.Enabled`? | Off in the first release, on once the exit criteria in [Rollout](#rollout) hold. Warden keeps its own switch. | E15 |
+| H8 | May `SCRIPT KILL` stop a Durable script that has already written? | Yes, and its writes roll back. Memory mode keeps Redis's `UNKILLABLE`. | E7 |
+| H9 | Default of `Resp.Scripting.Enabled`? | **On from the first release.** Warden keeps its own switch. | E6, E15 |
 | H10 | Expose scripts on REST, WebSockets, and MCP? | REST and WebSockets: later, execution only, behind a setting. MCP: a separate setting, off by default. | E14 |
-| H11 | Memory mode loses function libraries on restart, as it loses all data. Add a load directory? | Yes: a small read-only directory of `.lua` libraries loaded at start. | E8 |
+| H11 | Memory mode loses function libraries on restart. Add a load directory? | Yes: a read-only directory of `.lua` libraries loaded at start. | E8 |
 
 ## Interpreter
 
@@ -212,8 +212,15 @@ managed frames is not supported. Every managed callback would have to return an 
 ### Recommendation
 
 **Vendor Lua-CSharp into `src/PepperX.Core/Scripting/Lua/` and patch it into a Lua 5.1 dialect for Redis scripts.**
-Keep its MIT notice and record the upstream commit. Vendor it rather than reference the package, because read-only
-tables, memory accounting, and interruptible pattern matching need changes inside the VM. Offer general fixes upstream.
+Vendor it rather than reference the package, because read-only tables, memory accounting, and interruptible pattern
+matching need changes inside the VM. This is decided (H2), with three duties:
+
+- **Notices.** Keep the MIT licence and copyright notice with the code. Add a `README.md` in the vendored folder and an
+  entry in the third-party notices, each saying that the code is vendored and modified, naming the upstream commit, and
+  linking to <https://github.com/nuskey8/Lua-CSharp>. Mention it in the main `README.md` too.
+- **Change list.** Record every local change in that folder's `README.md`, and whether it was offered upstream.
+- **Pull requests.** Offer general fixes upstream, such as bugs, the cancellable pattern matcher, and limits. Keep changes
+  that only suit Redis's Lua 5.1 dialect here. Do not wait for upstream to merge.
 
 A spike on 2026-12-16 with package 0.5.8 and byte strings gave this starting point:
 
@@ -397,8 +404,9 @@ their licence differs by version and file. `cjson`, `cmsgpack`, `struct`, and `b
 - Blocking commands run without blocking (`DataTypeContext.CanBlock = false`). `BLPOP` on an empty list gives `false`.
 - `PING`, `ECHO`, `TIME`, `PUBLISH`, `SPUBLISH`, `PUBSUB`, `INFO`, `COMMAND`, `DBSIZE`, `KEYS`, `SCAN`, and `FLUSHDB` are
   allowed, as in Redis.
-- `SELECT` of the current database succeeds. Another database, `MOVE`, `COPY ... DB`, and `FLUSHALL` answer
-  `ERR <command> is not available in PepperX scripts` (H5).
+- `SELECT`, `MOVE`, `COPY ... DB`, and `FLUSHALL` work (H5). `SELECT` changes the database for the rest of the script
+  only; confirm against the pinned Redis that the caller's connection keeps its own. See
+  [Scripts that reach another database](#scripts-that-reach-another-database).
 - A command PepperX does not implement answers `Unknown Redis command called from script`. This includes `WAIT`, which
   Redis allows and answers with 0.
 
@@ -440,16 +448,37 @@ Document these in `docs/RESP_API.md`; add to the list only with the maintainer's
 1. `pairs` order for hash-like tables, and so the key order of `cjson.encode`. Redis returned `a c b e d f` for six keys
    inserted alphabetically, which follows its hash function. PepperX uses insertion order. Lua does not define an order.
 2. `string.dump` and bytecode loading are refused.
-3. Reaching another database is refused (H5).
-4. PepperX limits a script's memory, instructions between checks, and total time.
-5. Isolation is per container, not per server; see the next section.
-6. `SCRIPT DEBUG` is refused.
+3. PepperX limits a script's memory, instructions between checks, and total time.
+4. Isolation is per container, not per server; see the next section.
+5. `SCRIPT DEBUG` is refused.
 
 ## Atomicity and isolation
 
 Redis runs one script at a time and blocks everything else. PepperX runs commands in parallel and, in Durable mode, on
 several nodes. The rule here is: **a script is atomic with respect to every other operation on the same container, over
-every protocol.** Scripts on different containers run in parallel.
+every protocol.** Scripts on different containers run in parallel, unless one reaches another database.
+
+### Scripts that reach another database
+
+H5 allows this from the first release. A script is classed when it is compiled:
+
+- **Single-database**: every command call is direct or through one local alias, every command name is a literal, and none
+  is `SELECT`, `MOVE`, `COPY` with `DB`, or `FLUSHALL`. A `COPY` whose arguments are not all visible counts as reaching.
+- **Multi-database**: everything else, including scripts that build command names at run time or use `load` or
+  `loadstring`. The test is conservative, so some scripts that never leave their database are in this class. Record the
+  reason, so that script authors can fix it.
+
+**Memory mode.** A script that holds one container and then waits for a second can deadlock with a script doing the
+reverse, and it cannot restart after a write. So a multi-database script takes the write gates of **all** databases, in
+ascending container order, before it starts. It then behaves like a Redis script and blocks every database while it runs.
+Decide in E4 how a database created during the run is handled; the simplest rule is to hold off creation. If a script
+classed as single-database still tries to leave its container, that is an internal error, not a wait.
+
+**Durable mode.** Lock IDs already include the container, so locks in a second database are undeclared keys like any
+others: PostgreSQL detects a deadlock and the retry takes the recorded set in order. `FLUSHALL` runs inside the
+transaction. Commands without key locks keep the limits described below.
+
+**Warden.** Database numbers must resolve through the tenant's own mapping; see [Warden](#warden).
 
 ### Memory mode
 
@@ -460,7 +489,7 @@ restart, because Memory mode has no undo.
 
 **Design: hold the container exclusively.** A script takes the write side of its container's `MemoryContainerGate`, waits
 for running commands to finish, and then touches any key without stripes, through the existing transaction view. It takes
-no second lock, so it cannot deadlock.
+no second lock, so it cannot deadlock. Multi-database scripts take all the gates first, as described above.
 
 This needs four changes, because the gate does not protect everything today:
 
@@ -478,12 +507,13 @@ This needs four changes, because the gate does not protect everything today:
    memory limit and time limit bound the overshoot.
 
 The cost is that a script blocks its container while it runs. That is better than Redis, which blocks every database, but
-worse than PepperX's normal parallelism. Most deployments keep one application in one container, so E11 matters.
+worse than PepperX's normal parallelism. (A multi-database script does block every database.) Most deployments keep one application in one container, so E11 matters.
 
 **Shared path (E11).** Many scripts touch only `KEYS`. For those, take the read gate plus the stripes of the declared
 keys in order, exactly like `EXEC`. It is only safe if known in advance, so a conservative analysis at compile time
 decides. A script qualifies when every command call is written directly as `redis.call` or `redis.pcall`, possibly through
-one local alias; the command name is a literal; the command is not container-wide; and every key argument is `KEYS[n]`,
+one local alias; the command name is a literal; the command is neither container-wide nor
+able to reach another database; and every key argument is `KEYS[n]`,
 or a local assigned exactly once from it. Anything else is exclusive. `load`, `loadstring`, or any other use of the
 `redis` table also makes it exclusive. The host still checks each key at run time and treats a miss as an internal error.
 redis-py's lock scripts should qualify. node-redlock's loop over `KEYS` qualifies only if the analysis also accepts
@@ -509,7 +539,7 @@ running the script again is safe. Plain retries can deadlock again, so:
 
 - Each attempt records every lock ID it took. The next attempt takes that whole set first, in ascending order. Two
   scripts that use the same keys then queue instead of deadlocking.
-- The final attempt also takes one container-wide script lock, so it cannot deadlock with another script on its final
+- The final attempt also takes one script lock shared by all databases and nodes, so it cannot deadlock with another script on its final
   attempt. It can still lose to a `MULTI`.
 - When attempts run out, reply `ERR the script could not run because of conflicting transactions; retry`.
 - Retries re-run the script from the start with a new clock and random seed. Tell script authors about this in the docs.
@@ -580,7 +610,7 @@ How they are enforced:
 same state a script error leaves. The time limit therefore can leave a partial result where Redis would run forever.
 
 **`SCRIPT KILL` and `FUNCTION KILL`.** Redis has at most one running script; PepperX can have many. The command stops
-every script of the caller's scope that runs in the caller's selected container and has passed the busy threshold.
+every script of the caller's scope that runs in, or holds, the caller's selected container and has passed the busy threshold.
 
 - None running: `NOTBUSY No scripts in execution right now.`
 - Memory mode, already wrote: Redis's `UNKILLABLE ...` text.
@@ -591,7 +621,7 @@ every script of the caller's scope that runs in the caller's selected container 
 
 **Busy replies.** In Memory mode, a command that has waited on a container's gate longer than `BusyReplyThresholdMs`
 (5,000) because of a script answers Redis's `BUSY Redis is busy running a script. ...` text; under `MULTI`, `EXEC` answers
-`EXECABORT`. Other containers are unaffected. A command that times out on the gate must leave the wait queue cleanly. In
+`EXECABORT`. Other containers are unaffected unless the script is multi-database. A command that times out on the gate must leave the wait queue cleanly. In
 Durable mode there is no `BUSY`: a command that needs a locked key waits, for at most the script's time limit.
 
 `CONFIG GET` and `SET` support `busy-reply-threshold` and its alias `lua-time-limit` (`RespConfigCommands`).
@@ -679,13 +709,20 @@ Add one node command, `PEPPERX.SCRIPTCONTEXT <json>`, in the style of `PEPPERX.S
 {
   "Scope": "t:<tenantId>",
   "ChannelPrefix": "t:<tenantId>:",
-  "AllowedCommands": ["get", "set", "del", "publish"],
+  "Databases": {
+    "0": { "Container": "<backend container>", "AllowedCommands": ["get", "set", "del", "publish"] },
+    "1": { "Container": "<backend container>", "AllowedCommands": ["get"] }
+  },
   "AllowLog": false,
   "MaxDurationMs": 5000
 }
 ```
 
-- The node refuses any inner command not in `AllowedCommands`. Names are `RespCommandSpec.Name` values, including
+- `Databases` lists the only databases a script may reach, and the node resolves database numbers through it. A number
+  that is absent is refused. A command that touches two databases must be allowed in both, as Warden requires for the
+  same command sent directly. The gates or locks taken are those of the listed databases only, so one tenant's
+  multi-database script does not block another tenant.
+- The node refuses any inner command not in the current database's `AllowedCommands`. Names are `RespCommandSpec.Name` values, including
   subcommands such as `xgroup|create`. An unknown name in the list is ignored; an absent one is denied.
 - It cannot raise a node limit. Without a context the connection has Redis's behavior.
 - It runs immediately inside `MULTI` (`_ImmediateInMulti`), because the first script may be queued there.
@@ -701,9 +738,10 @@ Add one node command, `PEPPERX.SCRIPTCONTEXT <json>`, in the style of `PEPPERX.S
 - Running a script needs read on `Script` and read on the selected container. That lets the script start. Every command
   inside it is then checked.
 - **Building the list.** For each catalog command without `noscript`, Warden takes its `OperationScope` from
-  `OperationScopeMap.ClassifyResp` and asks the same authorizer used for direct commands, against the selected container.
-  `Unmapped` and system-only commands are excluded. `MOVE`, `SELECT`, `COPY ... DB`, `INFO`, `CONFIG`, and `PUBSUB` are
-  never included for tenants.
+  `OperationScopeMap.ClassifyResp` and asks the same authorizer used for direct commands, against each database the
+  principal can select. `Unmapped` and system-only commands are excluded. `SELECT`, `MOVE`, `COPY ... DB`, and `FLUSHALL`
+  are allowed inside a script exactly when Warden allows them directly. `INFO`, `CONFIG`, and `PUBSUB` are never included
+  for tenants.
 - Send the context lazily before the first script, and again after `SELECT`, a change of principal, or a new
   authorization epoch. Use the reply queue's `Swallow` action (`RespReplyActionEnum`). If the node refuses the context,
   Warden denies the script and never forwards it without one.
@@ -713,8 +751,8 @@ Add one node command, `PEPPERX.SCRIPTCONTEXT <json>`, in the style of `PEPPERX.S
 
 ### Isolation
 
-- **Keys.** An inner command runs on the connection's container only (H5). `KEYS` and `SCAN` see that container, which
-  belongs to one tenant. Warden has no per-key grants, so undeclared keys in the container need no extra rule. If such
+- **Keys.** An inner command runs on a container listed in the context (H5), and each of those belongs to the same tenant.
+  `KEYS` and `SCAN` see the current one. Warden has no per-key grants, so undeclared keys in the container need no extra rule. If such
   grants are added, the context needs key patterns, and container-wide commands must then be refused.
 - **Channels.** The node adds `ChannelPrefix` to `PUBLISH` and `SPUBLISH` names. Names starting with `__key` are refused
   before prefixing, matching `RespChannelPrefix.IsKeyspace`.
@@ -752,13 +790,14 @@ Assume any authenticated tenant can send any script.
 | Hash flooding of Lua tables | Randomized string hashing |
 | State leaking between scripts | Read-only globals, full reset, discard after abort, leak tests with two scopes |
 | Running a command the caller may not run | Node-side allow list; denied by default |
-| Reaching another tenant's data, scripts, or channels | One container per run, scopes, channel prefix, no cross-database commands |
+| Reaching another tenant's data, scripts, or channels | Databases listed in the context only, scopes, channel prefix, tests with two tenants that use the same database numbers |
+| A multi-database script blocking every database in Memory mode | Time limit; behind Warden, only the tenant's own databases are held |
 | Holding locks to block others | Time limit, slots taken before locks, fair queue, connection cap |
 | Filling the script table | Limits per scope, with eviction |
 | Forged log lines | Escaping, length limit, rate limit; off for tenants by default |
 | Timing attacks using `os.clock` | Accepted. Clients can measure time anyway. |
 
-Enabling scripting on a node without Warden gives everyone who can reach the port the ability to use its CPU. They can
+With scripting on by default (H9), everyone who can reach the port of a node without Warden can use its CPU. They can
 already run `FLUSHALL`, so this is not a new trust level, but the docs must say it.
 
 Run a security review of E1, E3, and E10 by someone who did not write them before scripting is enabled in Warden.
@@ -785,7 +824,7 @@ New class `ScriptingSettings` at `Resp.Scripting`, with validation, clamping, an
 
 | Setting | Default | Notes |
 |---|---|---|
-| `Enabled` | `false` (H9) | Off: script commands answer `unknown command`, exactly as today, and are absent from `COMMAND` |
+| `Enabled` | `true` (H9) | Off: script commands answer `unknown command`, exactly as today, and are absent from `COMMAND` |
 | `BusyReplyThresholdMs` | 5,000 | Live through `CONFIG SET` |
 | `MaxDurationMs` | 30,000 | 0 means no limit |
 | `MaxMemoryBytes`, `MaxTotalMemoryBytes` | 64 MiB, 512 MiB | |
@@ -829,6 +868,8 @@ New suites go in `src/Test.Shared/Suites/`, run by all three runners.
   errors after retries.
 - Failure injection with `BeforeCommitHook`: no events, messages, or files remain, and a retry happens once.
 - Kill a node during a script: nothing is committed and locks are released.
+- Scripts that cross databases in opposite directions, with `MULTI`, container creation, and container deletion running at
+  the same time: no hang and exact counts, in both modes.
 - `MemoryContainerGate` with timeouts: no lost wakeup, no leaked hold.
 
 **Multi-node**: load on one node and run by SHA on another; `FUNCTION LOAD REPLACE` seen by the next `FCALL` elsewhere;
@@ -845,6 +886,7 @@ run those and record failures.
 - For every catalog command and several roles: allowed inside a script exactly when allowed directly. This is the most
   important test in the plan. Generate it from the catalog so new commands are covered automatically.
 - Two tenants with the same library, function, channel, and key names.
+- Two tenants that use the same database numbers, with scripts that call `SELECT`, `MOVE`, `COPY ... DB`, and `FLUSHALL`.
 - Extend `WardenBreachSuite` and `WardenCoverageSuite`. Denials hidden by `pcall` still reach the audit log.
 
 ## Performance targets
@@ -869,7 +911,7 @@ proposals to confirm after the E0 measurements.
 
 Status: Not started · Depends on: none · Size: M
 
-- [ ] E0.1 **[HUMAN]** Record answers to H1 to H11.
+- [x] E0.1 **[HUMAN]** Record answers to H1 to H11. Done 2026-12-16.
 - [ ] E0.2 Build the parity corpus: scripts from the libraries in [Why people need it](#why-people-need-it), with source
       and licence, the captured error strings, and probes for each language feature. Where a licence does not allow
       copying, fetch at test time.
@@ -878,7 +920,7 @@ Status: Not started · Depends on: none · Size: M
 - [ ] E0.5 Measure the targets that depend on the interpreter, and confirm or change the (P) values.
 - [ ] E0.6 Read Redis's `math.random` seeding and number-to-argument conversion and write down the exact rules.
 
-Acceptance: the three gate conditions have written evidence, and H2 is final.
+Acceptance: the three gate conditions have written evidence. If one fails, ask the maintainer before E1 starts.
 
 Log:
 
@@ -886,13 +928,14 @@ Log:
 
 Status: Not started · Depends on: E0 · Size: XL
 
-- [ ] E1.1 Vendor the source with its licence and commit; add it to third-party notices; remove file, module, and
-      process support. Decide whether it follows repository code style or stays close to upstream, and record it.
+- [ ] E1.1 Vendor the source with its licence, commit, notices, links, and change list, as
+      [Recommendation](#recommendation) says; remove file, module, and process support. Decide whether it follows repository code style or stays close to upstream, and record it.
 - [ ] E1.2 Lua 5.1 syntax, library functions, coercions, number formatting, and error text.
 - [ ] E1.3 Read-only tables, and weak tables if the corpus needs them.
 - [ ] E1.4 Budget checks, memory accounting, depth limits, and uncatchable abort, including inside library loops.
 - [ ] E1.5 Compiled prototypes shared across states, and a state pool with reset.
 - [ ] E1.6 `LuaConformanceSuite` and `LuaLimitsSuite`.
+- [ ] E1.7 Open pull requests upstream for the general fixes, and record their links in the change list.
 
 Acceptance: the conformance suite passes apart from listed skips; no hostile script in the suite runs more than 250 ms
 past its limit or allocates more than 1.5 times its memory limit; no input crashes the process in an extended fuzz run.
@@ -924,6 +967,7 @@ Status: Not started · Depends on: E1 · Size: L
 - [ ] E3.3 Inner dispatch: arity, `noscript`, read-only, cross-database, memory, and context checks, in Redis's order.
 - [ ] E3.4 `IScriptServerCommands` for keyless commands.
 - [ ] E3.5 Error text with SHA and line.
+- [ ] E3.6 Classify scripts as single-database or multi-database, and run `SELECT`, `MOVE`, `COPY ... DB`, and `FLUSHALL`.
 
 Acceptance: host tests pass on a fake engine, and every row of the conversion and error tables has a test.
 
@@ -938,7 +982,8 @@ Status: Not started · Depends on: E0 (H3) · Size: L
 - [ ] E4.3 Evictor `TryEnterRead`, and the reservation mode for scripts that have written.
 - [ ] E4.4 Gate waits with a timeout for `BUSY`.
 - [ ] E4.5 `ScriptExecuteAsync` in the Memory engine, driven by a C# delegate in tests.
-- [ ] E4.6 Benchmark REST, S3, and RESP writes before and after.
+- [ ] E4.6 Take all database gates in order for multi-database scripts, including databases created meanwhile.
+- [ ] E4.7 Benchmark REST, S3, and RESP writes before and after.
 
 Acceptance: race tests give exact results, no hang in a long mixed run, and the 2% target holds.
 
@@ -956,6 +1001,7 @@ Status: Not started · Depends on: E0 (H4) · Size: L
 - [ ] E5.5 Confirm that reads see staged writes and that the cache never holds rolled-back data.
 - [ ] E5.6 Batch lock, savepoint, and command; skip savepoints for commands that cannot write.
 - [ ] E5.7 Connection cap.
+- [ ] E5.8 Multi-database scripts, including `FLUSHALL`, and opposite-direction tests on two nodes.
 
 Acceptance: opposite-order scripts on two nodes lose no updates; failure injection leaves no events, messages, or files;
 existing `MULTI` suites still pass.
@@ -1000,7 +1046,7 @@ Status: Not started · Depends on: E6, E7 · Size: L
 - [ ] E8.3 `FCALL`, `FCALL_RO`, and all `FUNCTION` subcommands.
 - [ ] E8.4 `DUMP` and `RESTORE`, tested in both directions with the pinned Redis.
 - [ ] E8.5 Manifest on the extent volume, rebuild, and backup and restore.
-- [ ] E8.6 `FunctionDirectory` for Memory mode, if H11 is accepted.
+- [ ] E8.6 `FunctionDirectory` for Memory mode.
 
 Acceptance: a library loaded on one node runs on another at once, and survives restart, full backup and restore, and
 `rehydrate --mode Rebuild`.
@@ -1109,14 +1155,15 @@ Log:
 
 ## Rollout
 
-1. **Off by default.** The first release ships M1, and M2 if ready, with `Enabled = false`, described as preview.
-2. **Node default on**, when the client matrix passes, no known atomicity or crash bug is open, the 2% regression target
-   holds, and the E1 and E3 reviews are done.
-3. **Warden opt-in**, after E10 and its review. A Warden administrator enables it for the deployment.
-4. **Command interface opt-in**, with E14.
+1. **On by default from the first release (H9)**, which ships M1, and M2 if ready. There is no preview period to find
+   problems, so these are conditions for that release: the client matrix passes for M1, no known atomicity or crash bug
+   is open, the 2% regression target holds, and the E1 and E3 reviews are done. The release notes say that scripting is
+   now on and how to turn it off.
+2. **Warden opt-in**, after E10 and its review. A Warden administrator enables it for the deployment.
+3. **Command interface opt-in**, with E14.
 
-**Mixed versions.** The new tables are additive, so old nodes ignore them. Enable scripting only after every node is
-upgraded: an old node behind the same load balancer answers `unknown command`. The same applies to the E5.1 lock change,
+**Mixed versions.** The new tables are additive, so old nodes ignore them. Because scripting is on by default, set
+`Enabled` to false during a rolling upgrade, or keep clients from using scripts until every node is upgraded: an old node behind the same load balancer answers `unknown command`. The same applies to the E5.1 lock change,
 whose guarantee needs every node.
 
 **Turning it off.** Setting `Enabled` to false stops new scripts and keeps stored libraries. Downgrading is safe; the
@@ -1128,6 +1175,8 @@ tables stay unused.
 |---|---|---|---|
 | Memory-mode race between scripts and stripe-only paths | High until E4 | Lost updates | Test first, gate on every path, long race runs |
 | Exclusive path too slow for busy queues in one container | Medium | Poor BullMQ results | E11, state pooling, measure early |
+| Multi-database scripts deadlock, or block every database | Medium | Hangs or slow service in Memory mode | Gates in fixed order, time limit, recorded reason for the class |
+| Scripting on by default exposes a new bug on every node | Medium | Outage or security problem | Release conditions in [Rollout](#rollout), off switch |
 | Wrong shared-path classification | Low | Deadlock or race | Conservative rules, run-time check, off switch |
 | Durable scripts slow because of round trips | High | Long lock holds | Batching, fewer savepoints, honest docs |
 | Retries exhausted under contention | Medium | Client errors | Recorded lock set, final-attempt lock, a metric |
