@@ -1033,8 +1033,9 @@ Log:
 - 2026-12-16. Vendored from commit `0fb05ff0`, internal, without host access or unsafe code. It keeps upstream's code style, so that
   upstream fixes can still be compared; its `README.md` records that and lists every change.
 - *Conformance.* All 655 corpus scripts compile. 968 probes (353 added in this item) were captured from Redis 8.12.1 on x86-64
-  and arm64; 962 give the same answer. `LuaConformanceSuite` lists the skips and why. Four concern depth, the platform's
-  `tan`, `string.dump` (accepted difference 2), and a table address that the capture hides; one waits for the libraries of E2.
+  and arm64; 960 give the same answer. `LuaConformanceSuite` lists the other 8 and why: 3 use `string.dump` (accepted
+  difference 2), 2 measure how deep calls can nest, 1 prints the last digit of `tan`, which depends on the platform, 1 prints a
+  table address that the capture hides, and 1 lists the globals and waits for E2 and E3.
   Besides that, 24,000 random expressions and library calls gave Redis's answer, apart from table addresses.
 - *Limits.* 133 hostile scripts end within 250 ms of a 300 ms limit, inside 64 MiB of reachable memory. `pcall`, `xpcall`,
   coroutines, and library callbacks cannot catch a limit. 3 million changed scripts caused no crash and no internal .NET
