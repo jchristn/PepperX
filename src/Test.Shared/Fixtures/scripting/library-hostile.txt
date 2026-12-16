@@ -1,0 +1,58 @@
+# Scripts that try to escape the limits on time, memory, and depth through cjson, cmsgpack, struct, and bit.
+# Used by LuaLibrarySuite. One script per line: name, a tab, and the source.
+json-encode-self	cjson.encode_max_depth(2^31-1) local t={} t[1]=t t[2]=t while true do pcall(cjson.encode, t) end
+json-encode-self-object	cjson.encode_max_depth(2^31-1) local t={} t.a=t while true do pcall(cjson.encode, t) end
+json-encode-wide	local t={1} for i=1,60 do t={t,t} end return cjson.encode(t)
+json-encode-huge-array	cjson.encode_sparse_array(true, 0) return cjson.encode({[2^31-1]=1})
+json-encode-huge-safe	cjson.encode_sparse_array(true, 1, 2^31-1) while true do pcall(cjson.encode, {[2^31-1]=1}) end
+json-encode-measure	local t={} for i=1,200000 do t[i]=i end t.x=function() end while true do pcall(cjson.encode, t) end
+json-encode-string	local s=('\1'):rep(8000000) while true do cjson.encode(s) end
+json-encode-error	local t={('x'):rep(2000000), function() end} while true do pcall(cjson.encode, t) end
+json-encode-loop	while true do cjson.encode({a={1,2,3}}) end
+json-encode-handler	local m=setmetatable({}, {__index=function() while true do end end}) pcall(cjson.encode, setmetatable({}, m))
+json-encode-handler-self	local m={} m.__index=function(t, k) return cjson.encode(setmetatable({}, setmetatable({}, m))) end return m.__index()
+json-encode-handler-chain	local t={} for i=1,200000 do t=setmetatable({}, {__index=t}) end return cjson.encode(setmetatable({}, t))
+json-encode-handler-grow	local a={1} local m=setmetatable({}, {__index=function() for i=1,1000 do a[#a+1]=a[1] end return true end}) a[1]=setmetatable({}, m) while true do cjson.encode(a) end
+json-decode-nested	cjson.decode_max_depth(2^31-1) local s=('['):rep(1000000) while true do pcall(cjson.decode, s) end
+json-decode-nested-ok	cjson.decode_max_depth(2^31-1) local s=('['):rep(7000)..(']'):rep(7000) while true do cjson.decode(s) end
+json-decode-nested-keep	cjson.decode_max_depth(2^31-1) local s=('{"a":'):rep(3900)..'1'..('}'):rep(3900) local t={} while true do t[#t+1]=cjson.decode(s) end
+json-decode-arrays	local s='['..('[],'):rep(300000)..'[]]' while true do cjson.decode(s) end
+json-decode-metatables	cjson.decode_array_with_array_mt(true) local s='['..('[],'):rep(300000)..'[]]' local t={} while true do t[#t+1]=cjson.decode(s) end
+json-decode-space	local s=(' '):rep(20000000) while true do pcall(cjson.decode, s) end
+json-decode-number	local s='1'..('0'):rep(10000000) while true do cjson.decode(s) end
+json-decode-hex	local s='0x'..('f'):rep(10000000) while true do cjson.decode(s) end
+json-decode-nan	local s='nan('..('a'):rep(10000000) while true do pcall(cjson.decode, s) end
+json-decode-string	local s='"'..('a'):rep(10000000)..'"' while true do cjson.decode(s) end
+json-decode-escapes	local s='"'..('\\n'):rep(2000000)..'"' while true do cjson.decode(s) end
+json-decode-open-string	local s='"'..('a'):rep(10000000) while true do pcall(cjson.decode, s) end
+json-decode-keys	local p={} for i=1,50000 do p[i]='"k'..i..'":1' end local s='{'..table.concat(p, ',')..'}' local t={} while true do t[#t+1]=cjson.decode(s) end
+json-new	local t={} while true do t[#t+1]=cjson.new() end
+json-new-garbage	while true do cjson.new() end
+json-options	while true do cjson.encode_max_depth(5) cjson.encode_sparse_array(true) end
+msgpack-wide	local t={} for i=1,10 do t[i]=t end return cmsgpack.pack(t)
+msgpack-wide-keys	local t={} t[t]=t t[1]=t return cmsgpack.pack(t)
+msgpack-measure	local t={} for i=1,200000 do t['k'..i]=i end while true do cmsgpack.pack(t) end
+msgpack-strings	local s=('x'):rep(1000000) return #cmsgpack.pack(unpack((function() local t={} for i=1,4000 do t[i]=s end return t end)()))
+msgpack-nested	local s=('\145'):rep(1000000) while true do pcall(cmsgpack.unpack, s) end
+msgpack-nested-keys	local s=('\129'):rep(1000000) while true do pcall(cmsgpack.unpack, s) end
+msgpack-nested-keep	local s=('\145'):rep(3900)..'\1' local t={} while true do t[#t+1]=cmsgpack.unpack(s) end
+msgpack-counts	while true do pcall(cmsgpack.unpack, '\221\255\255\255\255') pcall(cmsgpack.unpack, '\223\255\255\255\255') pcall(cmsgpack.unpack, '\219\255\255\255\255') end
+msgpack-nils	local s='\221\0\152\150\128'..('\192'):rep(10000000) while true do cmsgpack.unpack(s) end
+msgpack-ones	local s='\221\0\152\150\128'..('\1'):rep(10000000) while true do cmsgpack.unpack(s) end
+msgpack-empty	local s='\221\0\15\66\64'..('\144'):rep(1000000) local t={} while true do t[#t+1]=cmsgpack.unpack(s) end
+msgpack-string-keep	local s=cmsgpack.pack(('x'):rep(1000000)) local t={} while true do t[#t+1]=cmsgpack.unpack(s) end
+msgpack-many	local s=('\1'):rep(7000) while true do local n=select('#', cmsgpack.unpack(s)) end
+struct-sizes	while true do pcall(struct.pack, 'i2147483647', 1) pcall(struct.pack, 'c2147483647', 'x') pcall(struct.unpack, 'c2147483647', 'x') end
+struct-size-long	local f=('c2147483647'):rep(500000) while true do struct.size(f) end
+struct-size-digits	local f='c'..('0'):rep(10000000) while true do pcall(struct.size, f) end
+struct-spaces	local f=(' '):rep(10000000) while true do struct.pack(f) struct.unpack(f, '') end
+struct-padding	local f='!32'..('bi32'):rep(1000) local t={} for i=1,2000 do t[i]=1 end while true do t[#t+1]=#struct.pack(f, unpack(t, 1, 2000)) end
+struct-x	local f=('x'):rep(10000000) while true do struct.pack(f) end
+struct-strings	local s=('a'):rep(1000000) return struct.pack(('s'):rep(5000), unpack((function() local t={} for i=1,5000 do t[i]=s end return t end)()))
+struct-unfinished	local s=('a'):rep(10000000) while true do pcall(struct.unpack, 's', s) end
+struct-unpack-many	local f, s=('s'):rep(7000), ('\0'):rep(7000) while true do local n=select('#', struct.unpack(f, s)) end
+struct-number	local s=(' '):rep(10000000)..'1' while true do struct.pack('b', s) struct.unpack('c0', s) end
+struct-previous	local s=(' '):rep(9999999)..'1' while true do struct.unpack('c10000000c0', s..'x') end
+bit-many	local t={} for i=1,7000 do t[i]=i end while true do bit.band(unpack(t)) end
+bit-loop	while true do bit.tohex(bit.rol(123, 5)) end
+bit-number	local s=(' '):rep(10000000)..'1' while true do bit.tobit(s) end

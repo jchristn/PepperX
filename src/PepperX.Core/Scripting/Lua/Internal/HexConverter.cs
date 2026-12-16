@@ -58,16 +58,15 @@ internal static class HexConverter
             expPart = text[(expIndex + 1)..];
         }
 
-        double value = 0;
+        // The first 64 bits decide the value, with the lowest one set if anything but zeros follows, so it is rounded once.
+        ulong mantissa = 0;
+        var exponent = -4L * decimalPart.Length;
         if (intPart.Length == 0 && decimalPart.Length == 0)
             throw new FormatException("Hexadecimal number has no digits.");
         foreach (var digit in intPart)
-            value = (value * 16) + ToInt(digit);
-        for (var i = 0; i < decimalPart.Length; i++)
-        {
-            value = (value * 16) + ToInt(decimalPart[i]);
-        }
-        var exponent = -4 * decimalPart.Length;
+            exponent += AddDigit(ref mantissa, ToInt(digit));
+        foreach (var digit in decimalPart)
+            exponent += AddDigit(ref mantissa, ToInt(digit));
         if (expPart.Length > 0)
         {
             var negative = expPart[0] == '-';
@@ -75,16 +74,29 @@ internal static class HexConverter
                 expPart = expPart[1..];
             if (expPart.Length == 0)
                 throw new FormatException("Invalid hexadecimal exponent.");
-            var parsedExponent = 0;
+            var parsedExponent = 0L;
             foreach (var digit in expPart)
             {
                 if (digit is < '0' or > '9')
                     throw new FormatException("Invalid hexadecimal exponent.");
-                parsedExponent = unchecked((parsedExponent * 10) + digit - '0');
+                parsedExponent = Math.Min((parsedExponent * 10) + digit - '0', 1L << 40);
             }
-            exponent = unchecked(exponent + (negative ? -parsedExponent : parsedExponent));
+            exponent += negative ? -parsedExponent : parsedExponent;
         }
-        return MathEx.ScaleB(value, exponent) * sign;
+        return MathEx.ScaleB(mantissa, (int)Math.Clamp(exponent, -10_000, 10_000)) * sign;
+    }
+
+    // Returns the number of bits that did not fit.
+    static int AddDigit(ref ulong mantissa, int digit)
+    {
+        if (mantissa >> 60 == 0)
+        {
+            mantissa = (mantissa << 4) | (uint)digit;
+            return 0;
+        }
+        if (digit != 0)
+            mantissa |= 1;
+        return 4;
     }
 
     static int ToInt(char c)
