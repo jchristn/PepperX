@@ -43,6 +43,7 @@ namespace Test.Shared
                     LuaConformanceSuite.Build(),
                     LuaLimitsSuite.Build(),
                     ScriptHostSuite.Build(),
+                    LuaLibrarySuite.Build(),
                     AnalyticsHistogramSuite.Build(),
                     AnalyticsRecorderSuite.Build(),
                     AnalyticsRollupSuite.Build(),

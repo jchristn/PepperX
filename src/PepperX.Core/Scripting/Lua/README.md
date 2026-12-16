@@ -45,6 +45,9 @@ All types are internal.
 | `LuaNumber`: numbers are read as `strtod` does and converted to integers as x86-64 does, on every processor | Redis answers differ by processor, and most servers are x86-64 | No, local |
 | `LuaRandom`: `math.random` gives the sequence of POSIX `lrand48`, as Redis does | Same numbers for the same seed | No, local |
 | The hidden variable that holds the globals cannot be named in a script (upstream uses `_ENV`) | `_ENV` is an ordinary name in Lua 5.1 | No, local |
+| Fixed: hexadecimal numbers with more than 53 bits were rounded at every digit, and a huge exponent wrapped around | `tonumber` and `cjson.decode` follow C's `strtod` | Not yet |
+| Light userdata is called `userdata` in error messages | `cjson.null` is one, and Redis answers so | No, local |
+| `tostring` of a table, function, coroutine, or userdata gives `<opaque>` instead of an address | As Redis does; also reveals nothing about the process | No, local |
 | Tables have a read-only flag that the host can lift; `LuaState.TryReset` clears a state for the next script | Shared states | No, local |
 | Fixed: a `for` loop with more than three expressions left registers reserved | Found by fuzzing | [Pull request 401](https://github.com/nuskey8/Lua-CSharp/pull/401) |
 | Fixed: an error in a function reached by a tail call lost its position, because a flag mask was written `0 ^ flag` instead of `~flag` | Found by the probes | [Pull request 401](https://github.com/nuskey8/Lua-CSharp/pull/401) |

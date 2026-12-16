@@ -678,7 +678,7 @@ internal readonly struct LuaValue : IEquatable<LuaValue>
             LuaValueType.Function => "function",
             LuaValueType.Thread => "thread",
             LuaValueType.Table => "table",
-            LuaValueType.LightUserData => "light userdata",
+            LuaValueType.LightUserData => "userdata",
             LuaValueType.UserData => "userdata",
             _ => "",
         };

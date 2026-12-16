@@ -57,7 +57,6 @@ namespace Test.Shared.Suites
             { "redis.call('swapdb'", _Missing },
             { "redis.setresp(3) return redis.call('hgetall', 'h')", _Order },
             { "redis.setresp('3') return redis.call('hgetall', 'h')", _Order },
-            { "cjson.null", "the cjson library is not here yet (E2)" }
         };
 
         /// <summary>

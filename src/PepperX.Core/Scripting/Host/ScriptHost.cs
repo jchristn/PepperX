@@ -13,6 +13,7 @@ namespace PepperX.Core.Scripting.Host
     using PepperX.Core.Enums;
     using PepperX.Core.Exceptions;
     using PepperX.Core.Resp;
+    using PepperX.Core.Scripting.Libraries;
     using PepperX.Core.Scripting.Lua;
     using PepperX.Core.Scripting.Lua.Runtime;
 
@@ -45,7 +46,11 @@ namespace PepperX.Core.Scripting.Host
         {
             _Table = table ?? throw new ArgumentNullException(nameof(table));
             _Server = server ?? throw new ArgumentNullException(nameof(server));
-            _States = new LuaStatePool(maxIdleStates, new RedisLibrary(redisVersion).Open);
+            _States = new LuaStatePool(maxIdleStates, state =>
+            {
+                RedisLibraries.Open(state);
+                new RedisLibrary(redisVersion).Open(state);
+            });
         }
 
         #endregion

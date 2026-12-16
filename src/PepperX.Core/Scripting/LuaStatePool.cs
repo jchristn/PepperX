@@ -6,6 +6,7 @@ namespace PepperX.Core.Scripting
     using System.Text;
     using System.Threading;
     using PepperX.Core.Scripting.Host;
+    using PepperX.Core.Scripting.Libraries;
     using PepperX.Core.Scripting.Lua;
     using PepperX.Core.Scripting.Lua.Platforms;
     using PepperX.Core.Scripting.Lua.Runtime;
@@ -118,6 +119,7 @@ namespace PepperX.Core.Scripting
             ArgumentNullException.ThrowIfNull(state);
             if (state.Budget.Reason != LuaAbortReason.None || !state.TryReset()) return;
             ScriptSandbox.ClearArguments(state);
+            RedisLibraries.Reset(state);
             state.GlobalState.Random.Seed(RandomNumberGenerator.GetInt32(Int32.MaxValue));
             if (Interlocked.Increment(ref _Idle) > _MaxIdle)
             {
