@@ -1,0 +1,1 @@
+redis.call('zadd', KEYS[2], ARGV[3], ARGV[2]);redis.call('xgroup', 'create', KEYS[1], ARGV[2], ARGV[1], 'MKSTREAM'); 

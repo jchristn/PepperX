@@ -1,0 +1,1 @@
+local result = {};for i = 1, ARGV[1], 1 do local value = redis.call('rpop', KEYS[1]);if value ~= false then table.insert(result, value);else return result;end;end; return result;

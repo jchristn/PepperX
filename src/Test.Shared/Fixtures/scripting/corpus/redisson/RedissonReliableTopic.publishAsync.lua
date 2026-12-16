@@ -1,0 +1,1 @@
+redis.call('xadd', KEYS[1], '*', 'm', ARGV[1]); local v = redis.call('xinfo', 'groups', KEYS[1]); return #v;

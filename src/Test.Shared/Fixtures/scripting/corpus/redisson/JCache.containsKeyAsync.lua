@@ -1,0 +1,1 @@
+if redis.call('hexists', KEYS[1], ARGV[2]) == 0 then return 0;end;local expireDateScore = redis.call('zscore', KEYS[2], ARGV[2]); if expireDateScore ~= false and tonumber(expireDateScore) <= tonumber(ARGV[1]) then return 0; end; return 1;

@@ -46,14 +46,14 @@ relying on it.
 Work happens on `feature/v0.4.0`, branched from `main`, one commit per finished item. Record progress by changing the status on the board
 and in the item, ticking tasks with a name and date, and adding notes under the item's **Log**. Strike out
 (`~~text~~`) planned text that proves wrong and say why. An item is **Done** only when its tasks, acceptance criteria,
-tests, docs, and CHANGELOG entry are merged. Run only the affected test suites, never the full suite. Sizes are
+tests, docs, and CHANGELOG entry are merged; until then a finished item is **Done on branch**. Run only the affected test suites, never the full suite. Sizes are
 relative (S, M, L, XL) and are not time estimates.
 
 ## Status board
 
 | ID | Item | Depends on | Size | Status |
 |---|---|---|---|---|
-| E0 | Decisions, interpreter gate, and parity corpus | | M | Not started |
+| E0 | Decisions, interpreter gate, and parity corpus | | M | Done on branch |
 | E1 | Interpreter: vendored managed Lua with the 5.1 dialect | E0 | XL | Not started |
 | E2 | Runtime libraries: cjson, cmsgpack, struct, bit | E1 | L | Not started |
 | E3 | Script host: `redis` API, conversions, sandbox, errors | E1 | L | Not started |
@@ -111,7 +111,7 @@ Sources were read on 2026-12-16 from each project's default branch. "Verified" m
 | node-redlock | Locks | Verified. Sends `EVALSHA`; loops over `KEYS`. |
 | Redisson `RedissonLock` | Locks | Verified. The Java source holds many `redis.call` scripts. |
 | DistributedLock.Redis (.NET) | Locks | Verified. Extend and release are Lua. |
-| BullMQ | Job queue | Verified. 162 `.lua` files. Uses `cmsgpack.unpack`, `cjson`, `unpack`, streams, sorted sets, hashes. |
+| BullMQ | Job queue | Verified. 64 command scripts (~~162 `.lua` files~~, which counted includes and test fixtures). Uses `cmsgpack.unpack`, `cjson`, `unpack`, streams, sorted sets, hashes. |
 | asynq (Go) | Job queue | Verified. `internal/rdb/rdb.go` has 156 lines with `redis.call`. |
 | Laravel queues | Job queue | Verified. `Illuminate/Queue/LuaScripts.php`. |
 | Sidekiq | Job queue | Verified for the scheduled set: `SCRIPT LOAD`, then `EVALSHA` (`lib/sidekiq/scheduled.rb`). |
@@ -245,6 +245,9 @@ Rough speed, not a controlled benchmark (Redis ran in Docker, the spike on the m
 arithmetic loop took 0.44 s in Redis and 2.1 to 3.3 s in Lua-CSharp, 5 to 8 times slower. One million calls to a trivial
 host function took 30 to 45 ms once warm. A new state with its standard library took about 26 microseconds. Lock and
 rate-limit scripts spend little time in the VM, so this is acceptable for them. Compute-heavy scripts will be slower.
+
+The E0 measurements replace this table and these numbers: they use the main branch, which is much further along than
+0.5.8. See [E0](#e0-decisions-interpreter-gate-and-parity-corpus).
 
 **E0 gate.** If any of these fails, stop and take the fallback to the maintainer:
 
@@ -892,13 +895,13 @@ run those and record failures.
 ## Performance targets
 
 Measure with `bench/`, rebuilding images for each pass. Compare with Redis in Memory mode only. Targets marked (P) are
-proposals to confirm after the E0 measurements.
+proposals. E0 confirmed the two that depend mostly on the interpreter; the others depend on engine commands and wait for E13.
 
 | Scenario | Target |
 |---|---|
 | Any existing benchmark, scripting on but unused | Within 2% of before, including S3 and REST writes in Memory mode, which gain a gate entry |
-| Compare-and-delete by SHA, Memory, many keys, shared path | At least 60% of Redis's throughput (P) |
-| Same script, exclusive path | At least 25% of Redis's throughput (P) |
+| Compare-and-delete by SHA, Memory, many keys, shared path | At least 60% of Redis's throughput (confirmed as a target in E0) |
+| Same script, exclusive path | At least 25% of Redis's throughput (confirmed as a target in E0) |
 | BullMQ add and process, Memory | At least 40% of Redis's jobs per second (P) |
 | Script of N commands, Durable | No slower than `MULTI` with the same N commands, plus 10% (P) |
 | `EVALSHA` on a cached script | No lookup in PostgreSQL |
@@ -909,20 +912,104 @@ proposals to confirm after the E0 measurements.
 
 ### E0. Decisions, interpreter gate, and parity corpus
 
-Status: Not started · Depends on: none · Size: M
+Status: Done on branch · Depends on: none · Size: M
 
 - [x] E0.1 **[HUMAN]** Record answers to H1 to H11. Done 2026-12-16.
-- [ ] E0.2 Build the parity corpus: scripts from the libraries in [Why people need it](#why-people-need-it), with source
+- [x] E0.2 Build the parity corpus: scripts from the libraries in [Why people need it](#why-people-need-it), with source
       and licence, the captured error strings, and probes for each language feature. Where a licence does not allow
-      copying, fetch at test time.
-- [ ] E0.3 Run the corpus on Lua-CSharp. List each difference with the patch it needs.
-- [ ] E0.4 Prototype read-only tables, memory accounting, an uncatchable abort, and an interruptible pattern matcher.
-- [ ] E0.5 Measure the targets that depend on the interpreter, and confirm or change the (P) values.
-- [ ] E0.6 Read Redis's `math.random` seeding and number-to-argument conversion and write down the exact rules.
+      copying, fetch at test time. Claude, 2026-12-16.
+- [x] E0.3 Run the corpus on Lua-CSharp. List each difference with the patch it needs. Claude, 2026-12-16.
+- [x] E0.4 Prototype read-only tables, memory accounting, an uncatchable abort, and an interruptible pattern matcher.
+      Claude, 2026-12-16.
+- [x] E0.5 Measure the targets that depend on the interpreter, and confirm or change the (P) values. Claude, 2026-12-16.
+- [x] E0.6 ~~Read~~ Observe Redis's `math.random` seeding and number-to-argument conversion and write down the exact rules.
+      Observed rather than read, because of Redis's licence. Claude, 2026-12-16.
 
 Acceptance: the three gate conditions have written evidence. If one fails, ask the maintainer before E1 starts.
 
 Log:
+
+**2026-12-16, Claude. The gate passes.** All results are from Lua-CSharp's main branch at commit
+`0fb05ff0457b7174baec4b546c86d900090f0f5c` (2026-11-12), not the 0.5.8 package, on .NET 10 and an Apple silicon Mac.
+"Prototype" is that commit with the E0.4 changes. It is not in the repository; E1 brings it in.
+
+*Condition 1, the corpus compiles and each gap has a patch: met.* All 656 scripts from 12 libraries compile on Redis 8.12.1
+and on the prototype. 655 are in `src/Test.Shared/Fixtures/scripting/corpus/` (`SOURCES.md` there has commits, licences, and
+which Lua features they use); Sidekiq's is LGPL and is fetched at test time. `probes.txt` next to it has 615 one-line
+language probes, with Redis's answers captured by `tests/scripting/capture_probes.py`. The prototype, which has no 5.1
+changes yet, gives the same answer for 297. The other 318 fall into these groups:
+
+| Difference | Patch (E1.2 unless noted) |
+|---|---|
+| No `loadstring`, `unpack`, `gcinfo`, `table.getn`, `maxn`, `foreach`, `foreachi`, `setn`, `math.mod`, `log10`, `pow`, `string.gfind` (about half of the 318, because many probes call `loadstring` or `unpack`) | Add the functions |
+| 5.2 additions: `table.pack`, `table.unpack`, `rawlen`, `bit32`, `%g` in patterns, `%a` in `format`, second argument of `math.log`, `rep` separator, extra `xpcall` arguments, `_VERSION` | Remove, or use the 5.1 form |
+| `goto` is a keyword, `::label::`, `\x` and `\z` escapes, hexadecimal fractions, empty statements, the ambiguous call check, 60 upvalues, 200 nested levels | Scanner and parser |
+| Implicit `arg` table in vararg functions | Compiler |
+| Error text: variable names before the type, "perform arithmetic on", "concatenate", `user_script:1:` positions, compile errors | Message builder |
+| `__len`, `__pairs`, `__ipairs` honored for tables; comparison metamethods called for different types | Use the 5.1 metamethod rules |
+| Library arguments: `%d`, `%x`, `%u` conversions, `sub` with fractions and infinities, `tonumber` with a base, `gsub` with a negative count, `table.insert` and `remove` outside the array, `%s` with a value that is not a string | Library functions |
+| A coroutine can yield through `pcall`, an iterator, or a metamethod; Redis refuses | Refuse with the 5.1 text |
+| `math.random` sequence | Replace the generator, see below |
+| Read-only tables, missing globals, and `-0` | Text and `_G` setup (E1.3, E3) |
+
+*Condition 2, limits hold and cannot be caught: met.* 116 hostile scripts ran, each in its own process, with a 500 ms limit
+and a 64 MiB limit. They cover loops, pattern matching, string and table growth, the parser, metamethods, coroutines, and
+host calls that suspend.
+
+| | Unmodified | Prototype |
+|---|---|---|
+| Still running 7.5 s after the limit | 12 | 0 |
+| Process crash (stack overflow) | 7 | 0 |
+| Longest run | no end | 527 ms |
+| Run with a 192 MiB limit on the process heap | not run | all end, none runs out of memory |
+
+- `pcall`, `xpcall`, `load`, and coroutines rethrow the abort, and every later check fails again.
+- The memory limit counts reachable object bytes. The process can grow further with garbage that .NET has not collected:
+  356 MiB in the worst case (`string.format('%q')` in a loop), but 173 MiB under the 192 MiB heap limit. So set a container
+  memory limit, and treat "1.5 times" in E1 as reachable memory, not process size.
+- Three problems appeared only when the test looked for them, and E1's suite must keep the cases: an error that unwinds
+  through nested `pcall`s **after a host call suspends** overflows the stack and kills the process, at fewer than 150 levels;
+  abandoned coroutines stay reachable through the cancellation token, so a script can pass its memory limit (821 MiB
+  against 64); and a script can catch an out-of-memory error. The prototype fixes all three.
+- **Upstream's VM uses unchecked memory access** (`Unsafe.Add`, `Unsafe.As`, pointers), so "managed and memory-safe" in the
+  [options table](#options) was not true of it. The prototype removes it and compiles with unsafe code disabled, at no
+  measurable cost.
+- Frozen tables hold against assignment, `rawset`, `table.insert`, `table.remove`, `setmetatable`, `__newindex`, and loaded
+  code. The metatable of strings must be frozen too.
+- Upstream's own tests: 1,355 of the 1,562 that still compile pass. The 207 failures test removed libraries and bytecode, the
+  lower call-depth limit, or cancelling a coroutine by token, which the budget replaces. 64 test files that use removed
+  types were left out, so E1 must check that they do not cover anything we keep.
+
+*Condition 3, performance: met by a profile, not by an end-to-end benchmark, which needs E4 and E6.* Compare-and-delete
+takes 250 ns in the interpreter with a stub for `redis.call`. With the Memory engine behind it, in process and without
+network or the E4 gate:
+
+| Script | Redis, pipelined, 50 connections | PepperX engine, 1 thread | PepperX engine, 4 threads |
+|---|---|---|---|
+| Compare-and-delete, key absent | 0.94 to 1.08 M/s | 1.3 to 2.4 M/s | 2.0 to 4.8 M/s |
+| SET, then compare-and-delete that matches | 0.67 to 0.72 M/s | 0.43 M/s | 0.69 M/s |
+
+The Redis numbers include its protocol work and the PepperX numbers do not, so this shows room rather than a result. The
+second row is slower because creating and deleting a key costs about 1.9 microseconds in the engine; the same three
+commands without Lua run at 0.52 M/s. If E13 misses the shared-path target, that is the place to look. The limits cost up to
+10% in loops and about 35% in table-field access, which E1 should improve.
+
+*`math.random`.* The generator is POSIX `lrand48`: `X = (0x5DEECE66D * X + 0xB) mod 2^48`, seeded with
+`X = (seed mod 2^32) * 2^16 + 0x330E`, and each draw is `(X >> 17) / 2147483647`. All 13 captured values match. The state lives across
+scripts: a seed set by one script affects the next.
+
+*Numbers as command arguments.* The shortest digits that read back to the same double, written in full up to at least
+`2^64` (`2^63` gives `9223372036854776000`) and with an exponent at `1e+20`; small numbers in full down to `0.000001`, then
+`1e-7`. `-0` gives `0`; infinities and NaN give `inf` and `nan`. Booleans and tables are an error. `tostring` and `..` use
+`%.14g` instead.
+
+*Processor differences.* Redis's answers for doubles that do not fit an integer, and the sign of NaN, depend on the
+processor: `return 1/0` gives `-9223372036854775808` on x86-64 and `9223372036854775807` on arm64. 17 probes differ. Both are captured
+(`probes.x86-64.json`, `probes.arm64.json`). PepperX gives the x86-64 answer on every processor, because most Redis servers
+run there.
+
+*Found for later items.* No script in the corpus uses metatables, so nothing needs weak tables; `__mode` would be accepted
+and ignored, which is a new difference for the maintainer to accept or refuse in E1.3.
 
 ### E1. Interpreter
 
@@ -1222,6 +1309,6 @@ Lua-CSharp results used package 0.5.8 on .NET 10. These were throwaway scripts; 
 - The cost of each inner command in Durable mode. The round-trip advice comes from reading the code.
 - That the interleaving between REST or S3 writes and engine transactions in Durable mode causes a real lost update. The
   two lock keys differ in the code; no test was run (E5.1).
-- The exact seeding of `math.random` and the depth at which Redis stops a nested reply (E0.6).
+- The depth at which Redis stops a nested reply (E3).
 - The licence of the Lua 5.1 test suite.
 - Every performance target marked (P).

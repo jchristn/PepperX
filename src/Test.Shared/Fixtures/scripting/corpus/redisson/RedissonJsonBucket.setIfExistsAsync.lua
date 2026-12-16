@@ -1,0 +1,1 @@
+local currValue = redis.call('json.set', KEYS[1], '$', ARGV[1], 'XX'); if currValue ~= false then redis.call('pexpire', KEYS[1], ARGV[2]); return 1;end;return 0; 

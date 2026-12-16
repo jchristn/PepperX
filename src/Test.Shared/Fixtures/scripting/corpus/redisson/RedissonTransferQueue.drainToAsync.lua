@@ -1,0 +1,1 @@
+local ids = redis.call('lrange', KEYS[1], 0, -1); local result = {};for i=1, #ids, 5000 do local vals = redis.call('hmget', KEYS[2], unpack(ids, i, math.min(i+4999, #ids))); for k,v in ipairs(vals) do table.insert(result, v); end; end; redis.call('del', KEYS[1], KEYS[2]); return result

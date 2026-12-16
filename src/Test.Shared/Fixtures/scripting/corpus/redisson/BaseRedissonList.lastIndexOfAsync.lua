@@ -1,0 +1,1 @@
+local key = KEYS[1] local obj = ARGV[1] local items = redis.call('lrange', key, 0, -1) for i = #items, 1, -1 do if items[i] == obj then return i - 1 end end return -1

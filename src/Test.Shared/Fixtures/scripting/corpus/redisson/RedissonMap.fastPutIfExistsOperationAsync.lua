@@ -1,0 +1,1 @@
+local value = redis.call('hget', KEYS[1], ARGV[1]); if value ~= false then redis.call('hset', KEYS[1], ARGV[1], ARGV[2]); return 1; end; return 0; 

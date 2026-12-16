@@ -1,0 +1,1 @@
+local expired = redis.call('zcount', KEYS[2], '-inf', ARGV[1]);return redis.call('zcard', KEYS[1]) - expired;

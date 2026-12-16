@@ -1,0 +1,1 @@
+local value = redis.call('geopos', KEYS[1], ARGV[3]); if value[1] ~= false then redis.call('geoadd', KEYS[1], ARGV[1], ARGV[2], ARGV[3]); return 1; end; return 0; 

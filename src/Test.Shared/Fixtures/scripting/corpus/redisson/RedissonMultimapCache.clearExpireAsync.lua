@@ -1,0 +1,1 @@
+redis.call('zrem', KEYS[2], 'redisson__expiretag'); local entries = redis.call('hgetall', KEYS[1]); for i, v in ipairs(entries) do if i % 2 == 0 then local name = ARGV[1] .. v; redis.call('persist', name); end;end; redis.call('persist', KEYS[2]); return redis.call('persist', KEYS[1]); 

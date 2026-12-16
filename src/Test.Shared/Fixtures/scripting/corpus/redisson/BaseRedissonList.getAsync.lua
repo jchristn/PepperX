@@ -1,0 +1,1 @@
+local result = {}; for i = 1, #ARGV, 1 do local value = redis.call('lindex', KEYS[1], ARGV[i]);table.insert(result, value);end; return result;

@@ -1,0 +1,1 @@
+local limit = redis.call('get', KEYS[2]); assert(limit ~= false, 'RingBuffer capacity is not defined'); local size = 0; for i=1, #ARGV,5000 do size = redis.call('rpush', KEYS[1], unpack(ARGV, i, math.min(i+4999, #ARGV))); end; local extraSize = size - tonumber(limit); if extraSize > 0 then redis.call('ltrim', KEYS[1], extraSize, -1); end; return 1; 

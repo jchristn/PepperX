@@ -1,0 +1,1 @@
+local currValue = redis.call('json.get', KEYS[1]); redis.call('del', KEYS[1]); return currValue; 

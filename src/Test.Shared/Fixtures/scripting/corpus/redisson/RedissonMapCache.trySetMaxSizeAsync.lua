@@ -1,0 +1,1 @@
+redis.call('hsetnx', KEYS[1], 'max-size', ARGV[1]);return redis.call('hsetnx', KEYS[1], 'mode', ARGV[2]);

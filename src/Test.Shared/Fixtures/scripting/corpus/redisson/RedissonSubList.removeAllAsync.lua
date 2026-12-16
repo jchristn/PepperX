@@ -1,0 +1,1 @@
+local v = 0; local fromIndex = table.remove(ARGV, 1);local toIndex = table.remove(ARGV, 1);local count = table.remove(ARGV, 1);local items = redis.call('lrange', KEYS[1], fromIndex, toIndex); for i=1, #items do for j = 1, #ARGV, 1 do if items[i] == ARGV[j] then redis.call('lrem', KEYS[1], count, ARGV[j]); v = 1; end; end; end; return v; 

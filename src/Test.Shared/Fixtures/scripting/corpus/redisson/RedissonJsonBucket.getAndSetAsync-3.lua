@@ -1,0 +1,1 @@
+local v = redis.call('json.get', KEYS[1], ARGV[1]); redis.call('json.del', KEYS[1]); return v

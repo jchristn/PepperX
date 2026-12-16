@@ -1,0 +1,1 @@
+return redis.call('decr', KEYS[1]);

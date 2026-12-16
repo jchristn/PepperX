@@ -1,0 +1,1 @@
+redis.call('hsetnx', KEYS[1], 'maxBurst', ARGV[1]);redis.call('hsetnx', KEYS[1], 'rate', ARGV[2]);return redis.call('hsetnx', KEYS[1], 'period', ARGV[3]);

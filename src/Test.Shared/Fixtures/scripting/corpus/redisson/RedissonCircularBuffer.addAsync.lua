@@ -1,0 +1,1 @@
+local limit = redis.call('get', KEYS[2]); assert(limit ~= false, 'CircularBuffer capacity is not defined'); redis.call('ARRING', KEYS[1], limit, ARGV[1]); return 1; 

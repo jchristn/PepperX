@@ -1,0 +1,1 @@
+redis.call('set', KEYS[2], ARGV[1]); local last; for i = 2, #ARGV, 4000 do last = redis.call('ARRING', KEYS[1], ARGV[1], unpack(ARGV, i, math.min(i + 3999, #ARGV))); end; return last; 

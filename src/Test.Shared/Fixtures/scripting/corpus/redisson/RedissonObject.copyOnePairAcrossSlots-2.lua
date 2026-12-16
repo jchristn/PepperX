@@ -1,0 +1,1 @@
+if ARGV[1] == '1' then redis.call('restore', KEYS[1], tonumber(ARGV[2]), ARGV[3], 'REPLACE') return 1 elseif redis.call('exists', KEYS[1]) == 0 then redis.call('restore', KEYS[1], tonumber(ARGV[2]), ARGV[3]) return 1 end; return 0 

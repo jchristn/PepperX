@@ -1,0 +1,1 @@
+local len = redis.call('exists', KEYS[1]) == 1 and redis.call('ARLEN', KEYS[1]) or 0; if len == 0 then return false; end; local r = redis.call('AROP', KEYS[1], 0, len - 1, ARGV[1]); if not r then return false; end; return tostring(r); 

@@ -1,0 +1,1 @@
+return tonumber(redis.call('get', KEYS[1]));

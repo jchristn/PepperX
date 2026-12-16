@@ -1,0 +1,1 @@
+if redis.call('lrem', KEYS[1], 1, ARGV[1]) > 0 then redis.call('hdel', KEYS[2], ARGV[1]);return 1;end;return 0;

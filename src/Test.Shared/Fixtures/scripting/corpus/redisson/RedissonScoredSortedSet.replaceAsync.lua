@@ -1,0 +1,1 @@
+local score = redis.call('zscore', KEYS[1], ARGV[1]);if score ~= false then redis.call('zrem', KEYS[1], ARGV[1]);redis.call('zadd', KEYS[1], score, ARGV[2]);return 1;end;return 0;

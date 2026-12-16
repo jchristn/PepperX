@@ -1,0 +1,1 @@
+redis.call('hsetnx', KEYS[1], ARGV[1], ARGV[2]); redis.call('rpush', KEYS[2], ARGV[3]); return 1; 

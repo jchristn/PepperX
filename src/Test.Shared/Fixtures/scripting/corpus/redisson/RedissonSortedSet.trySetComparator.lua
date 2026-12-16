@@ -1,0 +1,1 @@
+if redis.call('llen', KEYS[1]) == 0 then redis.call('set', KEYS[2], ARGV[1]); redis.call('set', KEYS[3], ARGV[2]); return 1; else return 0; end

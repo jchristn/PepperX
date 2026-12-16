@@ -1,0 +1,1 @@
+local r = {} for i, v in ipairs(ARGV) do if i % 2 == 0 then redis.call('zadd', KEYS[1], ARGV[i], ARGV[i-1]); end; end;for i, v in ipairs(ARGV) do if i % 2 == 0 then r[#r+1] = redis.call('zrevrank', KEYS[1], ARGV[i-1]); end; end;return r;

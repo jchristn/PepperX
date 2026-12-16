@@ -1,0 +1,1 @@
+local len = redis.call('strlen', KEYS[1]); if tonumber(ARGV[1]) >= len then return;end;local limitedValue = redis.call('getrange', KEYS[1], 0, tonumber(ARGV[1])-1); redis.call('set', KEYS[1], limitedValue); 

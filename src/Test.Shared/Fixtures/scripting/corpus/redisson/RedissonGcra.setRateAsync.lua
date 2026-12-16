@@ -1,0 +1,1 @@
+redis.call('hset', KEYS[1], 'maxBurst', ARGV[1], 'rate', ARGV[2], 'period', ARGV[3]);redis.call('del', KEYS[2]);

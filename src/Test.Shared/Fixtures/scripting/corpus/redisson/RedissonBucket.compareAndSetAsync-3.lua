@@ -1,0 +1,1 @@
+local cv = redis.call('get', KEYS[1]) if (ARGV[1] == 'E' and cv == ARGV[2]) or (ARGV[1] == 'EN' and cv == false) or (ARGV[1] == 'UN' and cv ~= false) or (ARGV[1] == 'U' and cv ~= ARGV[2]) then redis.call('set', KEYS[1], ARGV[3]) if #ARGV[4] > 0 then redis.call(ARGV[4], KEYS[1], ARGV[5]) end return 1 end return 0 

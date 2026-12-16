@@ -1,0 +1,1 @@
+local v = redis.call('zrange', KEYS[1], ARGV[1], ARGV[2], 'withscores'); if #v > 0 then redis.call('zremrangebyrank', KEYS[1], ARGV[1], ARGV[2]); return v; end return v;

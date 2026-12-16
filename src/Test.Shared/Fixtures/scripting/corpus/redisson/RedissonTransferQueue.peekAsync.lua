@@ -1,0 +1,1 @@
+local id = redis.call('lindex', KEYS[1], 0); if id ~= false then return redis.call('hget', KEYS[2], id); end return nil;

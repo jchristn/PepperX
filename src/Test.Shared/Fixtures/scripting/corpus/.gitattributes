@@ -1,0 +1,3 @@
+# Script bytes are the test input: a line-ending conversion would change them and their SHA1.
+*.lua -text
+LICENSE* -text

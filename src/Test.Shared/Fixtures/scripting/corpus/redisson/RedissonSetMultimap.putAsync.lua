@@ -1,0 +1,1 @@
+redis.call('hsetnx', KEYS[1], ARGV[1], ARGV[2]); return redis.call('sadd', KEYS[2], ARGV[3]); 

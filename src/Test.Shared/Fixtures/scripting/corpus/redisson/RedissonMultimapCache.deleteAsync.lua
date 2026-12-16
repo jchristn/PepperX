@@ -1,0 +1,1 @@
+local entries = redis.call('hgetall', KEYS[1]); local keys = {KEYS[1], KEYS[2]}; for i, v in ipairs(entries) do if i % 2 == 0 then local name = ARGV[1] .. v; table.insert(keys, name); end;end; local n = 0 for i=1, #keys,5000 do n = n + redis.call('del', unpack(keys, i, math.min(i+4999, table.getn(keys)))) end; return n;

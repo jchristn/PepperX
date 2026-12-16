@@ -1,0 +1,1 @@
+local result = 0; for i=2, #ARGV, 2 do local expireDateScore = redis.call('zscore', KEYS[1], ARGV[i+1]); if not (expireDateScore ~= false and tonumber(expireDateScore) > tonumber(ARGV[1])) then result = result + 1; end; redis.call('zadd', KEYS[1], ARGV[i], ARGV[i+1]); end; return result; 

@@ -1,0 +1,1 @@
+local counter = 0; for j = 2, #ARGV, 2 do if redis.call('hdel', KEYS[1], ARGV[j]) == 1 then redis.call(ARGV[1], KEYS[2], ARGV[j+1]); counter = counter + 1;end;end;return counter;

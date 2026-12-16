@@ -1,0 +1,1 @@
+local limit = redis.call('get', KEYS[2]); assert(limit ~= false, 'RingBuffer capacity is not defined'); local size = redis.call('llen', KEYS[1]); return math.max(tonumber(limit) - size, 0); 

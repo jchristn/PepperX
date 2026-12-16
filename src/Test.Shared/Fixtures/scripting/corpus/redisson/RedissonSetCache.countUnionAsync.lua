@@ -1,0 +1,1 @@
+local limit = tonumber(ARGV[3]);local found = {};local count = 0;for i = 1, #KEYS, 1 do local values = redis.call('zrangebyscore', KEYS[i], ARGV[1], ARGV[2]);for j = 1, #values, 1 do if found[values[j]] == nil then found[values[j]] = true;count = count + 1;if limit > 0 and count >= limit then return count;end;end;end;end;return count;

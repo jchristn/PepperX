@@ -1,0 +1,1 @@
+local result = {}; for j = 2, #ARGV, 2 do local val = redis.call('hdel', KEYS[1], ARGV[j]);if val == 1 then redis.call(ARGV[1], KEYS[2], ARGV[j+1]); end;table.insert(result, val);end;return result;

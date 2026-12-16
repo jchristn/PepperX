@@ -1,0 +1,1 @@
+local ttl = redis.call('pttl', KEYS[1]);redis.call('json.set', KEYS[1], '$', ARGV[1]); if ttl > 0 then redis.call('pexpire', KEYS[1], ttl); end;

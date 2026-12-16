@@ -1,0 +1,1 @@
+local idx = redis.call('ARNEXT', KEYS[1]); if not idx then idx = 0; end; return redis.call('ARGET', KEYS[1], idx); 

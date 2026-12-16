@@ -1,0 +1,1 @@
+local result = 0;for j = 4, #ARGV, 1 do local expireSet = redis.call(ARGV[3], KEYS[1], ARGV[2], ARGV[1], 'fields', 1, ARGV[j]); if #expireSet > 0 and expireSet[1] >= 1 then result = result + 1;end; end; return result; 

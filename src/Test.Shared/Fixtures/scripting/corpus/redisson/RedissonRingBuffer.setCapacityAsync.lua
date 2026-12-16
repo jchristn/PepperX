@@ -1,0 +1,1 @@
+redis.call('set', KEYS[2], ARGV[1]); local len = redis.call('llen', KEYS[1]); if len > tonumber(ARGV[1]) then redis.call('ltrim', KEYS[1], len - tonumber(ARGV[1]), -1); end; 

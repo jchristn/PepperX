@@ -1,0 +1,1 @@
+local oldArg = redis.call('hget', KEYS[2], ARGV[2]);if oldArg == false then return; end;local hash = redis.call('hget', KEYS[1], oldArg); local setName = KEYS[1] .. ':' .. hash; local res = redis.call('srem', setName, ARGV[1]); if res == 1 and redis.call('scard', setName) == 0 then redis.call('hdel', KEYS[1], oldArg); end; 

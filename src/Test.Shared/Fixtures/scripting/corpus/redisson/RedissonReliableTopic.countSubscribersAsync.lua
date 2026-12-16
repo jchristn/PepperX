@@ -1,0 +1,1 @@
+local v = redis.call('xinfo', 'groups', KEYS[1]); return #v;

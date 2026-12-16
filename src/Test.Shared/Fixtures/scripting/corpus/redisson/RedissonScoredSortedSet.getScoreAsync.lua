@@ -1,0 +1,1 @@
+local r = {} for i, v in ipairs(ARGV) do r[#r+1] = redis.call('ZSCORE', KEYS[1], ARGV[i]); end;return r;

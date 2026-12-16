@@ -1,0 +1,1 @@
+local value = redis.call('hget', KEYS[1], ARGV[4]); if value == false then return 0; end; local expireDateScore = redis.call('zscore', KEYS[2], ARGV[4]); if expireDateScore ~= false and tonumber(expireDateScore) <= tonumber(ARGV[3]) then return 0; end; if ARGV[5] == value then return 1;end; return -1;

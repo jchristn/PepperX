@@ -1,0 +1,1 @@
+local vals = redis.call('lrange', KEYS[1], 0, -1); redis.call('del', KEYS[1]); return vals

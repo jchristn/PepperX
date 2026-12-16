@@ -1,0 +1,1 @@
+local limit = redis.call('get', KEYS[2]); assert(limit ~= false, 'CircularBuffer capacity is not defined'); for i = 1, #ARGV, 4000 do redis.call('ARRING', KEYS[1], limit, unpack(ARGV, i, math.min(i + 3999, #ARGV))); end; return 1; 

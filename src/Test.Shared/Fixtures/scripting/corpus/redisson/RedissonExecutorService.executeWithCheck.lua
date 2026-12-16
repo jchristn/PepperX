@@ -1,0 +1,1 @@
+if redis.call('hexists', KEYS[1], ARGV[2]) == 0 then if redis.call('set', KEYS[2], 1, 'NX', 'PX', ARGV[1]) ~= nil then return 0; end;end;return 1; 

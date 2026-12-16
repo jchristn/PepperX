@@ -1,0 +1,1 @@
+local id = redis.call('lindex', KEYS[1], ARGV[1]); if id ~= false then redis.call('lset', KEYS[1], ARGV[1], 'DELETED_BY_REDISSON');redis.call('lrem', KEYS[1], 1, 'DELETED_BY_REDISSON');local val = redis.call('hget', KEYS[2], id); redis.call('hdel', KEYS[2], id); return val; end; return nil;

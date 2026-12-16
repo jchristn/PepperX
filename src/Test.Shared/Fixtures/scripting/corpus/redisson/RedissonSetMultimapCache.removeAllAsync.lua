@@ -1,0 +1,1 @@
+redis.call('hdel', KEYS[1], ARGV[1]); local members = redis.call('smembers', KEYS[2]); redis.call('del', KEYS[2]); redis.call('zrem', KEYS[3], ARGV[1]); return members; 

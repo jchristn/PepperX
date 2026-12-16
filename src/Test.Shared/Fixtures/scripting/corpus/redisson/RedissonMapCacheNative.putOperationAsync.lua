@@ -1,0 +1,1 @@
+local currValue = redis.call('hget', KEYS[1], ARGV[2]); redis.call('hset', KEYS[1], ARGV[2], ARGV[3]); redis.call(ARGV[4], KEYS[1], ARGV[1], 'fields', 1, ARGV[2]); return currValue; 

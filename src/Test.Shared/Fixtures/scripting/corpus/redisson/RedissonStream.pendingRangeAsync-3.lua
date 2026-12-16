@@ -1,0 +1,1 @@
+local pendingData = redis.call('xpending', KEYS[1], ARGV[1], 'IDLE', ARGV[2], ARGV[3], ARGV[4], ARGV[5]);local result = {}; for i = 1, #pendingData, 1 do local value = redis.call('xrange', KEYS[1], pendingData[i][1], pendingData[i][1]);table.insert(result, value[1]);end; return result;

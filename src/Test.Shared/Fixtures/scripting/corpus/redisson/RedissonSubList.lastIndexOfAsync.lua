@@ -1,0 +1,1 @@
+local key = KEYS[1] local obj = table.remove(ARGV, 1);local fromIndex = table.remove(ARGV, 1);local toIndex = table.remove(ARGV, 1);local items = redis.call('lrange', key, fromIndex, toIndex) for i = #items, 1, -1 do if items[i] == obj then return tonumber(fromIndex) + i - 1; end; end; return -1; 

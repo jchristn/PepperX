@@ -1,0 +1,4769 @@
+{
+ "wrapper": "local function s(v) local t = type(v) if t == 'string' then return 's:' .. v elseif t == 'number' then return 'n:' .. string.format('%.17g', v) elseif t == 'boolean' or t == 'nil' then return tostring(v) else return t end end local function p(...) return {n = select('#', ...), ...} end local r = p(pcall(function() PROBE end)) local o = {} for i = 1, r.n do if i > 12 then o[i] = '...' break end o[i] = s(r[i]) end return o",
+ "results": [
+  {
+   "probe": "local goto = 1 return goto",
+   "reply": [
+    "true",
+    "n:1"
+   ]
+  },
+  {
+   "probe": "local t = {goto = 2} return t.goto",
+   "reply": [
+    "true",
+    "n:2"
+   ]
+  },
+  {
+   "probe": "return '\\x41'",
+   "reply": [
+    "true",
+    "s:x41"
+   ]
+  },
+  {
+   "probe": "return '\\q'",
+   "reply": [
+    "true",
+    "s:q"
+   ]
+  },
+  {
+   "probe": "return '\\65\\066\\0'",
+   "reply": [
+    "true",
+    "s:AB\u0000"
+   ]
+  },
+  {
+   "probe": "return '\\z'",
+   "reply": [
+    "true",
+    "s:z"
+   ]
+  },
+  {
+   "probe": "return '\\065\\\nend'",
+   "reply": [
+    "true",
+    "s:A\nend"
+   ]
+  },
+  {
+   "probe": "return \"a\\\nb\"",
+   "reply": [
+    "true",
+    "s:a\nb"
+   ]
+  },
+  {
+   "probe": "return loadstring('return [[\\nfirst newline skipped]]')()",
+   "reply": [
+    "true",
+    "s:first newline skipped"
+   ]
+  },
+  {
+   "probe": "return [==[a]]b]==]",
+   "reply": [
+    "true",
+    "s:a]]b"
+   ]
+  },
+  {
+   "probe": "return loadstring('return [[a [[b]] c]]')",
+   "reply": [
+    "true",
+    "nil",
+    "s:[string \"return [[a [[b]] c]]\"]:1: '<eof>' expected near 'c'"
+   ]
+  },
+  {
+   "probe": "return 0x10, 0xfF, 0x100000000",
+   "reply": [
+    "true",
+    "n:16",
+    "n:255",
+    "n:4294967296"
+   ]
+  },
+  {
+   "probe": "return 0xA.8",
+   "reply": "-ERR Error compiling script (new function): user_script:1: 'end' expected near '.8'"
+  },
+  {
+   "probe": "return 0x1p4",
+   "reply": [
+    "true",
+    "n:16"
+   ]
+  },
+  {
+   "probe": "return 1e2, 1E+2, .5, 3., 1e-2",
+   "reply": [
+    "true",
+    "n:100",
+    "n:100",
+    "n:0.5",
+    "n:3",
+    "n:0.01"
+   ]
+  },
+  {
+   "probe": "return loadstring('return 1..2')",
+   "reply": [
+    "true",
+    "nil",
+    "s:[string \"return 1..2\"]:1: malformed number near '1..2'"
+   ]
+  },
+  {
+   "probe": "return 1 ..2",
+   "reply": [
+    "true",
+    "s:12"
+   ]
+  },
+  {
+   "probe": "return loadstring('x = 1e')",
+   "reply": [
+    "true",
+    "nil",
+    "s:[string \"x = 1e\"]:1: malformed number near '1e'"
+   ]
+  },
+  {
+   "probe": "return loadstring('x = 08x')",
+   "reply": [
+    "true",
+    "nil",
+    "s:[string \"x = 08x\"]:1: malformed number near '08x'"
+   ]
+  },
+  {
+   "probe": "return loadstring('return 3x')",
+   "reply": [
+    "true",
+    "nil",
+    "s:[string \"return 3x\"]:1: malformed number near '3x'"
+   ]
+  },
+  {
+   "probe": "return loadstring('::a:: return 1')",
+   "reply": [
+    "true",
+    "nil",
+    "s:[string \"::a:: return 1\"]:1: unexpected symbol near ':'"
+   ]
+  },
+  {
+   "probe": "return loadstring('goto a')",
+   "reply": [
+    "true",
+    "nil",
+    "s:[string \"goto a\"]:1: '=' expected near 'a'"
+   ]
+  },
+  {
+   "probe": "return loadstring('break')",
+   "reply": [
+    "true",
+    "nil",
+    "s:[string \"break\"]:1: no loop to break near '<eof>'"
+   ]
+  },
+  {
+   "probe": "return loadstring('while true do break return 1 end')",
+   "reply": [
+    "true",
+    "nil",
+    "s:[string \"while true do break return 1 end\"]:1: 'end' expected near 'return'"
+   ]
+  },
+  {
+   "probe": "return loadstring('return return')",
+   "reply": [
+    "true",
+    "nil",
+    "s:[string \"return return\"]:1: unexpected symbol near 'return'"
+   ]
+  },
+  {
+   "probe": "return loadstring('return 1;;')",
+   "reply": [
+    "true",
+    "nil",
+    "s:[string \"return 1;;\"]:1: '<eof>' expected near ';'"
+   ]
+  },
+  {
+   "probe": "return loadstring(';')",
+   "reply": [
+    "true",
+    "nil",
+    "s:[string \";\"]:1: unexpected symbol near ';'"
+   ]
+  },
+  {
+   "probe": "return loadstring('local x = 1; ; local y = 2')",
+   "reply": [
+    "true",
+    "nil",
+    "s:[string \"local x = 1; ; local y = 2\"]:1: unexpected symbol near ';'"
+   ]
+  },
+  {
+   "probe": "return loadstring('a = = 1')",
+   "reply": [
+    "true",
+    "nil",
+    "s:[string \"a = = 1\"]:1: unexpected symbol near '='"
+   ]
+  },
+  {
+   "probe": "return loadstring('x')",
+   "reply": [
+    "true",
+    "nil",
+    "s:[string \"x\"]:1: '=' expected near '<eof>'"
+   ]
+  },
+  {
+   "probe": "return loadstring('f')",
+   "reply": [
+    "true",
+    "nil",
+    "s:[string \"f\"]:1: '=' expected near '<eof>'"
+   ]
+  },
+  {
+   "probe": "return loadstring('x y')",
+   "reply": [
+    "true",
+    "nil",
+    "s:[string \"x y\"]:1: '=' expected near 'y'"
+   ]
+  },
+  {
+   "probe": "return loadstring('if x then')",
+   "reply": [
+    "true",
+    "nil",
+    "s:[string \"if x then\"]:1: 'end' expected near '<eof>'"
+   ]
+  },
+  {
+   "probe": "return loadstring('if x then\\n\\n')",
+   "reply": [
+    "true",
+    "nil",
+    "s:[string \"if x then...\"]:3: 'end' expected (to close 'if' at line 1) near '<eof>'"
+   ]
+  },
+  {
+   "probe": "return loadstring('for i = 1 do end')",
+   "reply": [
+    "true",
+    "nil",
+    "s:[string \"for i = 1 do end\"]:1: ',' expected near 'do'"
+   ]
+  },
+  {
+   "probe": "return loadstring('for i, j = 1, 2 do end')",
+   "reply": [
+    "true",
+    "nil",
+    "s:[string \"for i, j = 1, 2 do end\"]:1: 'in' expected near '='"
+   ]
+  },
+  {
+   "probe": "return loadstring('for 1 = 1, 2 do end')",
+   "reply": [
+    "true",
+    "nil",
+    "s:[string \"for 1 = 1, 2 do end\"]:1: '<name>' expected near '1'"
+   ]
+  },
+  {
+   "probe": "return loadstring('function f( return end')",
+   "reply": [
+    "true",
+    "nil",
+    "s:[string \"function f( return end\"]:1: <name> or '...' expected near 'return'"
+   ]
+  },
+  {
+   "probe": "return loadstring('return \"abc')",
+   "reply": [
+    "true",
+    "nil",
+    "s:[string \"return \"abc\"]:1: unfinished string near '<eof>'"
+   ]
+  },
+  {
+   "probe": "return loadstring('return \"abc\\ndef\"')",
+   "reply": [
+    "true",
+    "nil",
+    "s:[string \"return \"abc...\"]:1: unfinished string near '\"abc'"
+   ]
+  },
+  {
+   "probe": "return loadstring('return [[abc')",
+   "reply": [
+    "true",
+    "nil",
+    "s:[string \"return [[abc\"]:1: unfinished long string near '<eof>'"
+   ]
+  },
+  {
+   "probe": "return loadstring('--[[abc')",
+   "reply": [
+    "true",
+    "nil",
+    "s:[string \"--[[abc\"]:1: unfinished long comment near '<eof>'"
+   ]
+  },
+  {
+   "probe": "return loadstring('return \"\\\\300\"')",
+   "reply": [
+    "true",
+    "nil",
+    "s:[string \"return \"\\300\"\"]:1: escape sequence too large near '\"'"
+   ]
+  },
+  {
+   "probe": "return loadstring('return @')",
+   "reply": [
+    "true",
+    "nil",
+    "s:[string \"return @\"]:1: unexpected symbol near '@'"
+   ]
+  },
+  {
+   "probe": "return loadstring('return ~1')",
+   "reply": [
+    "true",
+    "nil",
+    "s:[string \"return ~1\"]:1: unexpected symbol near '~'"
+   ]
+  },
+  {
+   "probe": "return loadstring('return a.1')",
+   "reply": [
+    "true",
+    "nil",
+    "s:[string \"return a.1\"]:1: '<eof>' expected near '.1'"
+   ]
+  },
+  {
+   "probe": "return loadstring('return {1, 2')",
+   "reply": [
+    "true",
+    "nil",
+    "s:[string \"return {1, 2\"]:1: '}' expected near '<eof>'"
+   ]
+  },
+  {
+   "probe": "return loadstring('return (1')",
+   "reply": [
+    "true",
+    "nil",
+    "s:[string \"return (1\"]:1: ')' expected near '<eof>'"
+   ]
+  },
+  {
+   "probe": "return loadstring('f(')",
+   "reply": [
+    "true",
+    "nil",
+    "s:[string \"f(\"]:1: unexpected symbol near '<eof>'"
+   ]
+  },
+  {
+   "probe": "return loadstring('f\\n(1)')",
+   "reply": [
+    "true",
+    "nil",
+    "s:[string \"f...\"]:2: ambiguous syntax (function call x new statement) near '('"
+   ]
+  },
+  {
+   "probe": "return loadstring('local function f() return 1 end f\\n(1)')",
+   "reply": [
+    "true",
+    "nil",
+    "s:[string \"local function f() return 1 end f...\"]:2: ambiguous syntax (function call x new statement) near '('"
+   ]
+  },
+  {
+   "probe": "return loadstring('a.b:c = 1')",
+   "reply": [
+    "true",
+    "nil",
+    "s:[string \"a.b:c = 1\"]:1: function arguments expected near '='"
+   ]
+  },
+  {
+   "probe": "return loadstring('local a <const> = 1')",
+   "reply": [
+    "true",
+    "nil",
+    "s:[string \"local a <const> = 1\"]:1: unexpected symbol near '<'"
+   ]
+  },
+  {
+   "probe": "return loadstring('return 1 // 2')",
+   "reply": [
+    "true",
+    "nil",
+    "s:[string \"return 1 // 2\"]:1: unexpected symbol near '/'"
+   ]
+  },
+  {
+   "probe": "return loadstring('return 1 & 2')",
+   "reply": [
+    "true",
+    "nil",
+    "s:[string \"return 1 & 2\"]:1: '<eof>' expected near '&'"
+   ]
+  },
+  {
+   "probe": "return loadstring('return #')",
+   "reply": [
+    "true",
+    "nil",
+    "s:[string \"return #\"]:1: unexpected symbol near '<eof>'"
+   ]
+  },
+  {
+   "probe": "return loadstring('return ...')",
+   "reply": [
+    "true",
+    "function"
+   ]
+  },
+  {
+   "probe": "return loadstring('function f() return ... end')",
+   "reply": [
+    "true",
+    "nil",
+    "s:[string \"function f() return ... end\"]:1: cannot use '...' outside a vararg function near '...'"
+   ]
+  },
+  {
+   "probe": "return loadstring('return function(...) local function g() return ... end end')",
+   "reply": [
+    "true",
+    "nil",
+    "s:[string \"return function(...) local function g() return ... end end\"]:1: cannot use '...' outside a vararg function near '...'"
+   ]
+  },
+  {
+   "probe": "return loadstring('x = }')",
+   "reply": [
+    "true",
+    "nil",
+    "s:[string \"x = }\"]:1: unexpected symbol near '}'"
+   ]
+  },
+  {
+   "probe": "return loadstring('x = \"a\" \"b\"')",
+   "reply": [
+    "true",
+    "nil",
+    "s:[string \"x = \"a\" \"b\"\"]:1: unexpected symbol near '\"b\"'"
+   ]
+  },
+  {
+   "probe": "return loadstring('=')",
+   "reply": [
+    "true",
+    "nil",
+    "s::1: unexpected symbol near '='"
+   ]
+  },
+  {
+   "probe": "return loadstring('\\27Lua')",
+   "reply": [
+    "true",
+    "nil",
+    "s:[string \"\u001bLua\"]:1: unexpected symbol near 'char(27)'"
+   ]
+  },
+  {
+   "probe": "return loadstring('')",
+   "reply": [
+    "true",
+    "function"
+   ]
+  },
+  {
+   "probe": "return loadstring('return 1')",
+   "reply": [
+    "true",
+    "function"
+   ]
+  },
+  {
+   "probe": "return loadstring('return 1', '=name')",
+   "reply": [
+    "true",
+    "function"
+   ]
+  },
+  {
+   "probe": "return loadstring('x x', '=name')",
+   "reply": [
+    "true",
+    "nil",
+    "s:name:1: '=' expected near 'x'"
+   ]
+  },
+  {
+   "probe": "return loadstring('x x', '@name')",
+   "reply": [
+    "true",
+    "nil",
+    "s:name:1: '=' expected near 'x'"
+   ]
+  },
+  {
+   "probe": "return loadstring('x x', 'some code here')",
+   "reply": [
+    "true",
+    "nil",
+    "s:[string \"some code here\"]:1: '=' expected near 'x'"
+   ]
+  },
+  {
+   "probe": "return loadstring('x x', ('long '):rep(40))",
+   "reply": [
+    "true",
+    "nil",
+    "s:[string \"long long long long long long long long long long long long lon...\"]:1: '=' expected near 'x'"
+   ]
+  },
+  {
+   "probe": "return loadstring('x x', 'line one\\nline two')",
+   "reply": [
+    "true",
+    "nil",
+    "s:[string \"line one...\"]:1: '=' expected near 'x'"
+   ]
+  },
+  {
+   "probe": "return loadstring('x x', '')",
+   "reply": [
+    "true",
+    "nil",
+    "s:[string \"\"]:1: '=' expected near 'x'"
+   ]
+  },
+  {
+   "probe": "return loadstring(1)",
+   "reply": [
+    "true",
+    "nil",
+    "s:[string \"1\"]:1: unexpected symbol near '1'"
+   ]
+  },
+  {
+   "probe": "return loadstring()",
+   "reply": [
+    "false",
+    "s:user_script:1: bad argument #1 to 'loadstring' (string expected, got no value)"
+   ]
+  },
+  {
+   "probe": "return loadstring(nil)",
+   "reply": [
+    "false",
+    "s:user_script:1: bad argument #1 to 'loadstring' (string expected, got nil)"
+   ]
+  },
+  {
+   "probe": "return loadstring({})",
+   "reply": [
+    "false",
+    "s:user_script:1: bad argument #1 to 'loadstring' (string expected, got table)"
+   ]
+  },
+  {
+   "probe": "return load('return 1')",
+   "reply": [
+    "false",
+    "s:user_script:1: bad argument #1 to 'load' (function expected, got string)"
+   ]
+  },
+  {
+   "probe": "return load(function() return nil end)",
+   "reply": [
+    "true",
+    "function"
+   ]
+  },
+  {
+   "probe": "local n = 0 return load(function() n = n + 1 return ({'return ', '7'})[n] end)()",
+   "reply": [
+    "true",
+    "n:7"
+   ]
+  },
+  {
+   "probe": "return load(function() return {} end)",
+   "reply": [
+    "true",
+    "nil",
+    "s:user_script:1: reader function must return a string"
+   ]
+  },
+  {
+   "probe": "return load(function() error('x') end)",
+   "reply": [
+    "true",
+    "nil",
+    "s:user_script:1: x"
+   ]
+  },
+  {
+   "probe": "return load()",
+   "reply": [
+    "false",
+    "s:user_script:1: bad argument #1 to 'load' (function expected, got no value)"
+   ]
+  },
+  {
+   "probe": "local f = loadstring('return ...') return f(1, 2)",
+   "reply": [
+    "true",
+    "n:1",
+    "n:2"
+   ]
+  },
+  {
+   "probe": "local a, b, c = (function() return 1, 2, 3 end)() return a, b, c",
+   "reply": [
+    "true",
+    "n:1",
+    "n:2",
+    "n:3"
+   ]
+  },
+  {
+   "probe": "local a, b, c = ((function() return 1, 2, 3 end)()) return a, b, c",
+   "reply": [
+    "true",
+    "n:1",
+    "nil",
+    "nil"
+   ]
+  },
+  {
+   "probe": "return (function(...) return select('#', ...) end)(nil, nil)",
+   "reply": [
+    "true",
+    "n:2"
+   ]
+  },
+  {
+   "probe": "return (function(...) local a, b = ... return b end)(1, 2, 3)",
+   "reply": [
+    "true",
+    "n:2"
+   ]
+  },
+  {
+   "probe": "return (function(...) return arg end)(1, 2)",
+   "reply": [
+    "true",
+    "table"
+   ]
+  },
+  {
+   "probe": "return (function(...) local t = {...} return #t end)(1, 2, 3)",
+   "reply": [
+    "true",
+    "n:3"
+   ]
+  },
+  {
+   "probe": "local t = {f = function(self, x) return x end} return t:f(3)",
+   "reply": [
+    "true",
+    "n:3"
+   ]
+  },
+  {
+   "probe": "return not nil, not 0, not ''",
+   "reply": [
+    "true",
+    "true",
+    "false",
+    "false"
+   ]
+  },
+  {
+   "probe": "return 1 and 2, nil and 1, false or 'x', nil or false",
+   "reply": [
+    "true",
+    "n:2",
+    "nil",
+    "s:x",
+    "false"
+   ]
+  },
+  {
+   "probe": "return 2^3^2, -2^2, not 1 == 2",
+   "reply": [
+    "true",
+    "n:512",
+    "n:-4",
+    "false"
+   ]
+  },
+  {
+   "probe": "return 1 < 2, 'a' < 'b', 'a' < 'B', '10' < '9', '' < 'a'",
+   "reply": [
+    "true",
+    "true",
+    "true",
+    "false",
+    "true",
+    "true"
+   ]
+  },
+  {
+   "probe": "return 'a\\0b' < 'a\\0c', 'a\\0b' == 'a\\0b', 'a' < 'a\\0'",
+   "reply": [
+    "true",
+    "true",
+    "true",
+    "true"
+   ]
+  },
+  {
+   "probe": "return '\\255' > 'a', '\\128' > '\\127'",
+   "reply": [
+    "true",
+    "true",
+    "true"
+   ]
+  },
+  {
+   "probe": "return 7 % 3, -7 % 3, 7 % -3, -7 % -3, 5.5 % 2, 5 % 0.1",
+   "reply": [
+    "true",
+    "n:1",
+    "n:2",
+    "n:-2",
+    "n:-1",
+    "n:1.5",
+    "n:0"
+   ]
+  },
+  {
+   "probe": "return 1 % 0",
+   "reply": [
+    "true",
+    "n:-nan"
+   ]
+  },
+  {
+   "probe": "return 1 % (1/0), -1 % (1/0)",
+   "reply": [
+    "true",
+    "n:-nan",
+    "n:-nan"
+   ]
+  },
+  {
+   "probe": "return 1/0, -1/0, 0/0",
+   "reply": [
+    "true",
+    "n:inf",
+    "n:-inf",
+    "n:-nan"
+   ]
+  },
+  {
+   "probe": "return 10 / 2, 7 / 2, 2^53, 2^53 + 1",
+   "reply": [
+    "true",
+    "n:5",
+    "n:3.5",
+    "n:9007199254740992",
+    "n:9007199254740992"
+   ]
+  },
+  {
+   "probe": "return '10' + 5, '0x10' + 0, ' 10 ' + 1, '1e1' * 1",
+   "reply": [
+    "true",
+    "n:15",
+    "n:16",
+    "n:11",
+    "n:10"
+   ]
+  },
+  {
+   "probe": "return 10 .. '', 1.5 .. 'x', -0 .. '', 1e15 .. '', 1e100 .. ''",
+   "reply": [
+    "true",
+    "s:10",
+    "s:1.5x",
+    "s:-0",
+    "s:1e+15",
+    "s:1e+100"
+   ]
+  },
+  {
+   "probe": "return #'abc', #{1, 2, 3}, #{}, #{n = 1}",
+   "reply": [
+    "true",
+    "n:3",
+    "n:3",
+    "n:0",
+    "n:0"
+   ]
+  },
+  {
+   "probe": "for i = 1, 3 do local x = i end return i",
+   "reply": [
+    "false",
+    "s:user_script:1: Script attempted to access nonexistent global variable 'i'"
+   ]
+  },
+  {
+   "probe": "local s = '' for i = 3, 1, -1 do s = s .. i end return s",
+   "reply": [
+    "true",
+    "s:321"
+   ]
+  },
+  {
+   "probe": "local s = 0 for i = 1, 2, 0.5 do s = s + i end return s",
+   "reply": [
+    "true",
+    "n:4.5"
+   ]
+  },
+  {
+   "probe": "for i = 1, 10, 0 do return 'ran' end return 'none'",
+   "reply": [
+    "true",
+    "s:none"
+   ]
+  },
+  {
+   "probe": "for i = 'a', 2 do end",
+   "reply": [
+    "false",
+    "s:user_script:1: 'for' initial value must be a number"
+   ]
+  },
+  {
+   "probe": "for i = 1, 'x' do end",
+   "reply": [
+    "false",
+    "s:user_script:1: 'for' limit must be a number"
+   ]
+  },
+  {
+   "probe": "for i = 1, 2, {} do end",
+   "reply": [
+    "false",
+    "s:user_script:1: 'for' step must be a number"
+   ]
+  },
+  {
+   "probe": "for i = '1', '2' do return i end",
+   "reply": [
+    "true",
+    "n:1"
+   ]
+  },
+  {
+   "probe": "local t = {} for k, v in pairs({10, 20, 30}) do t[#t + 1] = k .. '=' .. v end return table.concat(t, ',')",
+   "reply": [
+    "true",
+    "s:1=10,2=20,3=30"
+   ]
+  },
+  {
+   "probe": "local t = {} for k, v in ipairs({10, 20, nil, 30}) do t[#t + 1] = k .. '=' .. v end return table.concat(t, ',')",
+   "reply": [
+    "true",
+    "s:1=10,2=20"
+   ]
+  },
+  {
+   "probe": "for k in 5 do end",
+   "reply": [
+    "false",
+    "s:user_script:1: attempt to call a number value"
+   ]
+  },
+  {
+   "probe": "for k in nil do end",
+   "reply": [
+    "false",
+    "s:user_script:1: attempt to call a nil value"
+   ]
+  },
+  {
+   "probe": "for k in {} do end",
+   "reply": [
+    "false",
+    "s:user_script:1: attempt to call a table value"
+   ]
+  },
+  {
+   "probe": "local i = 0 repeat local j = i i = i + 1 until j == 3 return i",
+   "reply": [
+    "true",
+    "n:4"
+   ]
+  },
+  {
+   "probe": "local t = {1, 2, 3, [2] = 'x', a = 1; 4} return t[1], t[2], t[3], t[4], t.a",
+   "reply": [
+    "true",
+    "n:1",
+    "n:2",
+    "n:3",
+    "n:4",
+    "n:1"
+   ]
+  },
+  {
+   "probe": "local t = {[1] = 'a', 'b'} return t[1]",
+   "reply": [
+    "true",
+    "s:b"
+   ]
+  },
+  {
+   "probe": "local t = {(function() return 1, 2, 3 end)()} return #t",
+   "reply": [
+    "true",
+    "n:3"
+   ]
+  },
+  {
+   "probe": "local t = {(function() return 1, 2, 3 end)(), 10} return #t",
+   "reply": [
+    "true",
+    "n:2"
+   ]
+  },
+  {
+   "probe": "local a = {} local i = 1 i, a[i] = i + 1, 20 return i, a[1], a[2]",
+   "reply": [
+    "true",
+    "n:2",
+    "n:20",
+    "nil"
+   ]
+  },
+  {
+   "probe": "local x, y = 1, 2 x, y = y, x return x, y",
+   "reply": [
+    "true",
+    "n:2",
+    "n:1"
+   ]
+  },
+  {
+   "probe": "local function f() return f end return f() == f",
+   "reply": [
+    "true",
+    "true"
+   ]
+  },
+  {
+   "probe": "local f = {} for i = 1, 3 do f[i] = function() return i end end return f[1](), f[2](), f[3]()",
+   "reply": [
+    "true",
+    "n:1",
+    "n:2",
+    "n:3"
+   ]
+  },
+  {
+   "probe": "local a = 1 local function g() a = a + 1 return a end g() return g(), a",
+   "reply": [
+    "true",
+    "n:3",
+    "n:3"
+   ]
+  },
+  {
+   "probe": "error('x')",
+   "reply": [
+    "false",
+    "s:user_script:1: x"
+   ]
+  },
+  {
+   "probe": "error('x', 0)",
+   "reply": [
+    "false",
+    "s:x"
+   ]
+  },
+  {
+   "probe": "error('x', 1)",
+   "reply": [
+    "false",
+    "s:user_script:1: x"
+   ]
+  },
+  {
+   "probe": "error('x', 2)",
+   "reply": [
+    "false",
+    "s:x"
+   ]
+  },
+  {
+   "probe": "error('x', 3)",
+   "reply": [
+    "false",
+    "s:user_script:1: x"
+   ]
+  },
+  {
+   "probe": "error()",
+   "reply": [
+    "false",
+    "nil"
+   ]
+  },
+  {
+   "probe": "error(nil)",
+   "reply": [
+    "false",
+    "nil"
+   ]
+  },
+  {
+   "probe": "error({})",
+   "reply": [
+    "false",
+    "table",
+    "nil"
+   ]
+  },
+  {
+   "probe": "error({err = 'x'}, 0)",
+   "reply": [
+    "false",
+    "s:x"
+   ]
+  },
+  {
+   "probe": "error(5)",
+   "reply": [
+    "false",
+    "s:user_script:1: 5"
+   ]
+  },
+  {
+   "probe": "error(true)",
+   "reply": [
+    "false",
+    "true"
+   ]
+  },
+  {
+   "probe": "local function f() error('in f') end f()",
+   "reply": [
+    "false",
+    "s:user_script:1: in f"
+   ]
+  },
+  {
+   "probe": "local function f() error('in f', 2) end f()",
+   "reply": [
+    "false",
+    "s:user_script:1: in f"
+   ]
+  },
+  {
+   "probe": "local x x.y = 1",
+   "reply": [
+    "false",
+    "s:user_script:1: attempt to index local 'x' (a nil value)"
+   ]
+  },
+  {
+   "probe": "local x return x.y",
+   "reply": [
+    "false",
+    "s:user_script:1: attempt to index local 'x' (a nil value)"
+   ]
+  },
+  {
+   "probe": "local x return x.y.z",
+   "reply": [
+    "false",
+    "s:user_script:1: attempt to index local 'x' (a nil value)"
+   ]
+  },
+  {
+   "probe": "local x = {} return x.y.z",
+   "reply": [
+    "false",
+    "s:user_script:1: attempt to index field 'y' (a nil value)"
+   ]
+  },
+  {
+   "probe": "local x = {} x.y.z = 1",
+   "reply": [
+    "false",
+    "s:user_script:1: attempt to index field 'y' (a nil value)"
+   ]
+  },
+  {
+   "probe": "local x = {} return x.y()",
+   "reply": [
+    "false",
+    "s:user_script:1: attempt to call field 'y' (a nil value)"
+   ]
+  },
+  {
+   "probe": "local x = {} x.y()",
+   "reply": [
+    "false",
+    "s:user_script:1: attempt to call field 'y' (a nil value)"
+   ]
+  },
+  {
+   "probe": "local x = {} x:y()",
+   "reply": [
+    "false",
+    "s:user_script:1: attempt to call method 'y' (a nil value)"
+   ]
+  },
+  {
+   "probe": "local x = {} x.y:z()",
+   "reply": [
+    "false",
+    "s:user_script:1: attempt to index field 'y' (a nil value)"
+   ]
+  },
+  {
+   "probe": "local x x()",
+   "reply": [
+    "false",
+    "s:user_script:1: attempt to call local 'x' (a nil value)"
+   ]
+  },
+  {
+   "probe": "local x = 5 x()",
+   "reply": [
+    "false",
+    "s:user_script:1: attempt to call local 'x' (a number value)"
+   ]
+  },
+  {
+   "probe": "local x = 'a' x()",
+   "reply": [
+    "false",
+    "s:user_script:1: attempt to call local 'x' (a string value)"
+   ]
+  },
+  {
+   "probe": "local x = 'a' return x.y",
+   "reply": [
+    "true",
+    "nil"
+   ]
+  },
+  {
+   "probe": "local x = 'a' x.y = 1",
+   "reply": [
+    "false",
+    "s:user_script:1: attempt to index local 'x' (a string value)"
+   ]
+  },
+  {
+   "probe": "local x = 5 return x.y",
+   "reply": [
+    "false",
+    "s:user_script:1: attempt to index local 'x' (a number value)"
+   ]
+  },
+  {
+   "probe": "local x = 5 x.y = 1",
+   "reply": [
+    "false",
+    "s:user_script:1: attempt to index local 'x' (a number value)"
+   ]
+  },
+  {
+   "probe": "local x = {} return x[nil]",
+   "reply": [
+    "true",
+    "nil"
+   ]
+  },
+  {
+   "probe": "local x = {} x[nil] = 1",
+   "reply": [
+    "false",
+    "s:user_script:1: table index is nil"
+   ]
+  },
+  {
+   "probe": "local x = {} x[0/0] = 1",
+   "reply": [
+    "false",
+    "s:user_script:1: table index is NaN"
+   ]
+  },
+  {
+   "probe": "local x = {} return x[0/0]",
+   "reply": [
+    "true",
+    "nil"
+   ]
+  },
+  {
+   "probe": "return (nil)()",
+   "reply": [
+    "false",
+    "s:user_script:1: attempt to call a nil value"
+   ]
+  },
+  {
+   "probe": "return (1)()",
+   "reply": [
+    "false",
+    "s:user_script:1: attempt to call a number value"
+   ]
+  },
+  {
+   "probe": "return ({})()",
+   "reply": [
+    "false",
+    "s:user_script:1: attempt to call a table value"
+   ]
+  },
+  {
+   "probe": "return ('x')()",
+   "reply": [
+    "false",
+    "s:user_script:1: attempt to call a string value"
+   ]
+  },
+  {
+   "probe": "return nil .. 'x'",
+   "reply": [
+    "false",
+    "s:user_script:1: attempt to concatenate a nil value"
+   ]
+  },
+  {
+   "probe": "return 'x' .. nil",
+   "reply": [
+    "false",
+    "s:user_script:1: attempt to concatenate a nil value"
+   ]
+  },
+  {
+   "probe": "return 'x' .. {}",
+   "reply": [
+    "false",
+    "s:user_script:1: attempt to concatenate a table value"
+   ]
+  },
+  {
+   "probe": "return 'x' .. true",
+   "reply": [
+    "false",
+    "s:user_script:1: attempt to concatenate a boolean value"
+   ]
+  },
+  {
+   "probe": "local a return a .. 'x'",
+   "reply": [
+    "false",
+    "s:user_script:1: attempt to concatenate local 'a' (a nil value)"
+   ]
+  },
+  {
+   "probe": "local a return 'x' .. a",
+   "reply": [
+    "false",
+    "s:user_script:1: attempt to concatenate local 'a' (a nil value)"
+   ]
+  },
+  {
+   "probe": "local a = {} return a.b .. 'x'",
+   "reply": [
+    "false",
+    "s:user_script:1: attempt to concatenate field 'b' (a nil value)"
+   ]
+  },
+  {
+   "probe": "return nil + 1",
+   "reply": [
+    "false",
+    "s:user_script:1: attempt to perform arithmetic on a nil value"
+   ]
+  },
+  {
+   "probe": "return 1 + nil",
+   "reply": [
+    "false",
+    "s:user_script:1: attempt to perform arithmetic on a nil value"
+   ]
+  },
+  {
+   "probe": "return {} + 1",
+   "reply": [
+    "false",
+    "s:user_script:1: attempt to perform arithmetic on a table value"
+   ]
+  },
+  {
+   "probe": "return 1 + {}",
+   "reply": [
+    "false",
+    "s:user_script:1: attempt to perform arithmetic on a table value"
+   ]
+  },
+  {
+   "probe": "return 'a' + 1",
+   "reply": [
+    "false",
+    "s:user_script:1: attempt to perform arithmetic on a string value"
+   ]
+  },
+  {
+   "probe": "return 1 + 'a'",
+   "reply": [
+    "false",
+    "s:user_script:1: attempt to perform arithmetic on a string value"
+   ]
+  },
+  {
+   "probe": "return true + 1",
+   "reply": [
+    "false",
+    "s:user_script:1: attempt to perform arithmetic on a boolean value"
+   ]
+  },
+  {
+   "probe": "local a return a + 1",
+   "reply": [
+    "false",
+    "s:user_script:1: attempt to perform arithmetic on local 'a' (a nil value)"
+   ]
+  },
+  {
+   "probe": "local a return 1 + a",
+   "reply": [
+    "false",
+    "s:user_script:1: attempt to perform arithmetic on local 'a' (a nil value)"
+   ]
+  },
+  {
+   "probe": "local a = {} return a.b + 1",
+   "reply": [
+    "false",
+    "s:user_script:1: attempt to perform arithmetic on field 'b' (a nil value)"
+   ]
+  },
+  {
+   "probe": "local a = {} return 1 - a.b",
+   "reply": [
+    "false",
+    "s:user_script:1: attempt to perform arithmetic on field 'b' (a nil value)"
+   ]
+  },
+  {
+   "probe": "local a = {} return a.b * a.c",
+   "reply": [
+    "false",
+    "s:user_script:1: attempt to perform arithmetic on field 'b' (a nil value)"
+   ]
+  },
+  {
+   "probe": "local a = 'x' return -a",
+   "reply": [
+    "false",
+    "s:user_script:1: attempt to perform arithmetic on local 'a' (a string value)"
+   ]
+  },
+  {
+   "probe": "local a return -a",
+   "reply": [
+    "false",
+    "s:user_script:1: attempt to perform arithmetic on local 'a' (a nil value)"
+   ]
+  },
+  {
+   "probe": "return -{}",
+   "reply": [
+    "false",
+    "s:user_script:1: attempt to perform arithmetic on a table value"
+   ]
+  },
+  {
+   "probe": "return #nil",
+   "reply": [
+    "false",
+    "s:user_script:1: attempt to get length of a nil value"
+   ]
+  },
+  {
+   "probe": "return #5",
+   "reply": [
+    "false",
+    "s:user_script:1: attempt to get length of a number value"
+   ]
+  },
+  {
+   "probe": "local a return #a",
+   "reply": [
+    "false",
+    "s:user_script:1: attempt to get length of local 'a' (a nil value)"
+   ]
+  },
+  {
+   "probe": "local a = {} return #a.b",
+   "reply": [
+    "false",
+    "s:user_script:1: attempt to get length of field 'b' (a nil value)"
+   ]
+  },
+  {
+   "probe": "return 1 < 'a'",
+   "reply": [
+    "false",
+    "s:user_script:1: attempt to compare number with string"
+   ]
+  },
+  {
+   "probe": "return 'a' < 1",
+   "reply": [
+    "false",
+    "s:user_script:1: attempt to compare string with number"
+   ]
+  },
+  {
+   "probe": "return {} < {}",
+   "reply": [
+    "false",
+    "s:user_script:1: attempt to compare two table values"
+   ]
+  },
+  {
+   "probe": "return nil < 1",
+   "reply": [
+    "false",
+    "s:user_script:1: attempt to compare nil with number"
+   ]
+  },
+  {
+   "probe": "return 1 < nil",
+   "reply": [
+    "false",
+    "s:user_script:1: attempt to compare number with nil"
+   ]
+  },
+  {
+   "probe": "return true < false",
+   "reply": [
+    "false",
+    "s:user_script:1: attempt to compare two boolean values"
+   ]
+  },
+  {
+   "probe": "return {} < 1",
+   "reply": [
+    "false",
+    "s:user_script:1: attempt to compare table with number"
+   ]
+  },
+  {
+   "probe": "return 1 <= 'a'",
+   "reply": [
+    "false",
+    "s:user_script:1: attempt to compare number with string"
+   ]
+  },
+  {
+   "probe": "return (function() end) < (function() end)",
+   "reply": [
+    "false",
+    "s:user_script:1: attempt to compare two function values"
+   ]
+  },
+  {
+   "probe": "local u = 1 local function f() return u.x.y end return f()",
+   "reply": [
+    "false",
+    "s:user_script:1: attempt to index upvalue 'u' (a number value)"
+   ]
+  },
+  {
+   "probe": "local u local function f() return u.x end return f()",
+   "reply": [
+    "false",
+    "s:user_script:1: attempt to index upvalue 'u' (a nil value)"
+   ]
+  },
+  {
+   "probe": "local u local function f() return u() end return f()",
+   "reply": [
+    "false",
+    "s:user_script:1: attempt to call upvalue 'u' (a nil value)"
+   ]
+  },
+  {
+   "probe": "local u local function f() u.x = 1 end return f()",
+   "reply": [
+    "false",
+    "s:user_script:1: attempt to index upvalue 'u' (a nil value)"
+   ]
+  },
+  {
+   "probe": "local t = {} t[1][2] = 3",
+   "reply": [
+    "false",
+    "s:user_script:1: attempt to index field '?' (a nil value)"
+   ]
+  },
+  {
+   "probe": "local t = {a = {}} return t.a.b.c",
+   "reply": [
+    "false",
+    "s:user_script:1: attempt to index field 'b' (a nil value)"
+   ]
+  },
+  {
+   "probe": "local t = {} return t[1].x",
+   "reply": [
+    "false",
+    "s:user_script:1: attempt to index field '?' (a nil value)"
+   ]
+  },
+  {
+   "probe": "local t = {} local k = 'z' return t[k].x",
+   "reply": [
+    "false",
+    "s:user_script:1: attempt to index field '?' (a nil value)"
+   ]
+  },
+  {
+   "probe": "string.nope()",
+   "reply": [
+    "false",
+    "s:user_script:1: attempt to call field 'nope' (a nil value)"
+   ]
+  },
+  {
+   "probe": "return string.nope.x",
+   "reply": [
+    "false",
+    "s:user_script:1: attempt to index field 'nope' (a nil value)"
+   ]
+  },
+  {
+   "probe": "redis.nope()",
+   "reply": [
+    "false",
+    "s:user_script:1: attempt to call field 'nope' (a nil value)"
+   ]
+  },
+  {
+   "probe": "return nope",
+   "reply": [
+    "false",
+    "s:user_script:1: Script attempted to access nonexistent global variable 'nope'"
+   ]
+  },
+  {
+   "probe": "nope = 1",
+   "reply": [
+    "false",
+    "s:user_script:1: Attempt to modify a readonly table"
+   ]
+  },
+  {
+   "probe": "return nope.x",
+   "reply": [
+    "false",
+    "s:user_script:1: Script attempted to access nonexistent global variable 'nope'"
+   ]
+  },
+  {
+   "probe": "nope()",
+   "reply": [
+    "false",
+    "s:user_script:1: Script attempted to access nonexistent global variable 'nope'"
+   ]
+  },
+  {
+   "probe": "local a = {} a.b.c.d = 1",
+   "reply": [
+    "false",
+    "s:user_script:1: attempt to index field 'b' (a nil value)"
+   ]
+  },
+  {
+   "probe": "return math.floor('x')",
+   "reply": [
+    "false",
+    "s:user_script:1: bad argument #1 to 'floor' (number expected, got string)"
+   ]
+  },
+  {
+   "probe": "return math.floor()",
+   "reply": [
+    "false",
+    "s:user_script:1: bad argument #1 to 'floor' (number expected, got no value)"
+   ]
+  },
+  {
+   "probe": "return math.floor(nil)",
+   "reply": [
+    "false",
+    "s:user_script:1: bad argument #1 to 'floor' (number expected, got nil)"
+   ]
+  },
+  {
+   "probe": "return math.floor({})",
+   "reply": [
+    "false",
+    "s:user_script:1: bad argument #1 to 'floor' (number expected, got table)"
+   ]
+  },
+  {
+   "probe": "return ('x'):rep()",
+   "reply": [
+    "false",
+    "s:user_script:1: bad argument #1 to 'rep' (number expected, got no value)"
+   ]
+  },
+  {
+   "probe": "return ('x'):rep('y')",
+   "reply": [
+    "false",
+    "s:user_script:1: bad argument #1 to 'rep' (number expected, got string)"
+   ]
+  },
+  {
+   "probe": "return ('x'):rep({})",
+   "reply": [
+    "false",
+    "s:user_script:1: bad argument #1 to 'rep' (number expected, got table)"
+   ]
+  },
+  {
+   "probe": "return ('x'):nope()",
+   "reply": [
+    "false",
+    "s:user_script:1: attempt to call method 'nope' (a nil value)"
+   ]
+  },
+  {
+   "probe": "return string.rep()",
+   "reply": [
+    "false",
+    "s:user_script:1: bad argument #1 to 'rep' (string expected, got no value)"
+   ]
+  },
+  {
+   "probe": "return string.rep(nil, 1)",
+   "reply": [
+    "false",
+    "s:user_script:1: bad argument #1 to 'rep' (string expected, got nil)"
+   ]
+  },
+  {
+   "probe": "return string.sub()",
+   "reply": [
+    "false",
+    "s:user_script:1: bad argument #1 to 'sub' (string expected, got no value)"
+   ]
+  },
+  {
+   "probe": "return string.sub('x')",
+   "reply": [
+    "false",
+    "s:user_script:1: bad argument #2 to 'sub' (number expected, got no value)"
+   ]
+  },
+  {
+   "probe": "return string.sub('x', 'y')",
+   "reply": [
+    "false",
+    "s:user_script:1: bad argument #2 to 'sub' (number expected, got string)"
+   ]
+  },
+  {
+   "probe": "return string.sub({}, 1)",
+   "reply": [
+    "false",
+    "s:user_script:1: bad argument #1 to 'sub' (string expected, got table)"
+   ]
+  },
+  {
+   "probe": "return tostring()",
+   "reply": [
+    "false",
+    "s:user_script:1: bad argument #1 to 'tostring' (value expected)"
+   ]
+  },
+  {
+   "probe": "return tonumber()",
+   "reply": [
+    "false",
+    "s:user_script:1: bad argument #1 to 'tonumber' (value expected)"
+   ]
+  },
+  {
+   "probe": "return setmetatable(1, {})",
+   "reply": [
+    "false",
+    "s:user_script:1: bad argument #1 to 'setmetatable' (table expected, got number)"
+   ]
+  },
+  {
+   "probe": "return setmetatable({})",
+   "reply": [
+    "false",
+    "s:user_script:1: bad argument #2 to 'setmetatable' (nil or table expected)"
+   ]
+  },
+  {
+   "probe": "return setmetatable({}, 1)",
+   "reply": [
+    "false",
+    "s:user_script:1: bad argument #2 to 'setmetatable' (nil or table expected)"
+   ]
+  },
+  {
+   "probe": "return setmetatable({})",
+   "reply": [
+    "false",
+    "s:user_script:1: bad argument #2 to 'setmetatable' (nil or table expected)"
+   ]
+  },
+  {
+   "probe": "return getmetatable()",
+   "reply": [
+    "false",
+    "s:user_script:1: bad argument #1 to 'getmetatable' (value expected)"
+   ]
+  },
+  {
+   "probe": "return rawget(1, 2)",
+   "reply": [
+    "false",
+    "s:user_script:1: bad argument #1 to 'rawget' (table expected, got number)"
+   ]
+  },
+  {
+   "probe": "return rawset({}, nil, 1)",
+   "reply": [
+    "false",
+    "s:table index is nil"
+   ]
+  },
+  {
+   "probe": "return rawset({}, 0/0, 1)",
+   "reply": [
+    "false",
+    "s:table index is NaN"
+   ]
+  },
+  {
+   "probe": "return rawequal(1)",
+   "reply": [
+    "false",
+    "s:user_script:1: bad argument #2 to 'rawequal' (value expected)"
+   ]
+  },
+  {
+   "probe": "return next({}, 'nope')",
+   "reply": [
+    "false",
+    "s:invalid key to 'next'"
+   ]
+  },
+  {
+   "probe": "return next(1)",
+   "reply": [
+    "false",
+    "s:user_script:1: bad argument #1 to 'next' (table expected, got number)"
+   ]
+  },
+  {
+   "probe": "return next()",
+   "reply": [
+    "false",
+    "s:user_script:1: bad argument #1 to 'next' (table expected, got no value)"
+   ]
+  },
+  {
+   "probe": "return ipairs()",
+   "reply": [
+    "false",
+    "s:user_script:1: bad argument #1 to 'ipairs' (table expected, got no value)"
+   ]
+  },
+  {
+   "probe": "return ipairs(1)",
+   "reply": [
+    "false",
+    "s:user_script:1: bad argument #1 to 'ipairs' (table expected, got number)"
+   ]
+  },
+  {
+   "probe": "return pairs()",
+   "reply": [
+    "false",
+    "s:user_script:1: bad argument #1 to 'pairs' (table expected, got no value)"
+   ]
+  },
+  {
+   "probe": "return pairs(nil)",
+   "reply": [
+    "false",
+    "s:user_script:1: bad argument #1 to 'pairs' (table expected, got nil)"
+   ]
+  },
+  {
+   "probe": "return select(0)",
+   "reply": [
+    "false",
+    "s:user_script:1: bad argument #1 to 'select' (index out of range)"
+   ]
+  },
+  {
+   "probe": "return select(-5, 1)",
+   "reply": [
+    "false",
+    "s:user_script:1: bad argument #1 to 'select' (index out of range)"
+   ]
+  },
+  {
+   "probe": "return select('x')",
+   "reply": [
+    "false",
+    "s:user_script:1: bad argument #1 to 'select' (number expected, got string)"
+   ]
+  },
+  {
+   "probe": "return select()",
+   "reply": [
+    "false",
+    "s:user_script:1: bad argument #1 to 'select' (number expected, got no value)"
+   ]
+  },
+  {
+   "probe": "return unpack()",
+   "reply": [
+    "false",
+    "s:user_script:1: bad argument #1 to 'unpack' (table expected, got no value)"
+   ]
+  },
+  {
+   "probe": "return unpack(1)",
+   "reply": [
+    "false",
+    "s:user_script:1: bad argument #1 to 'unpack' (table expected, got number)"
+   ]
+  },
+  {
+   "probe": "return type()",
+   "reply": [
+    "false",
+    "s:user_script:1: bad argument #1 to 'type' (value expected)"
+   ]
+  },
+  {
+   "probe": "return assert()",
+   "reply": [
+    "false",
+    "s:user_script:1: bad argument #1 to 'assert' (value expected)"
+   ]
+  },
+  {
+   "probe": "return assert(false)",
+   "reply": [
+    "false",
+    "s:user_script:1: assertion failed!"
+   ]
+  },
+  {
+   "probe": "return assert(nil, 'msg')",
+   "reply": [
+    "false",
+    "s:user_script:1: msg"
+   ]
+  },
+  {
+   "probe": "return assert(false, {})",
+   "reply": [
+    "false",
+    "s:user_script:1: bad argument #2 to 'assert' (string expected, got table)"
+   ]
+  },
+  {
+   "probe": "return assert(false, 5)",
+   "reply": [
+    "false",
+    "s:user_script:1: 5"
+   ]
+  },
+  {
+   "probe": "return assert(1, 2, 3)",
+   "reply": [
+    "true",
+    "n:1",
+    "n:2",
+    "n:3"
+   ]
+  },
+  {
+   "probe": "return pcall()",
+   "reply": [
+    "true",
+    "false",
+    "s:attempt to call a boolean value"
+   ]
+  },
+  {
+   "probe": "return pcall(1)",
+   "reply": [
+    "true",
+    "false",
+    "s:attempt to call a number value"
+   ]
+  },
+  {
+   "probe": "return pcall(nil)",
+   "reply": [
+    "true",
+    "false",
+    "s:attempt to call a nil value"
+   ]
+  },
+  {
+   "probe": "return pcall(error)",
+   "reply": [
+    "true",
+    "false",
+    "nil"
+   ]
+  },
+  {
+   "probe": "return pcall(error, 'x')",
+   "reply": [
+    "true",
+    "false",
+    "s:x"
+   ]
+  },
+  {
+   "probe": "return pcall(error, 'x', 0)",
+   "reply": [
+    "true",
+    "false",
+    "s:x"
+   ]
+  },
+  {
+   "probe": "return pcall(error, nil)",
+   "reply": [
+    "true",
+    "false",
+    "nil"
+   ]
+  },
+  {
+   "probe": "return pcall(error, {1})",
+   "reply": [
+    "true",
+    "false",
+    "table",
+    "nil"
+   ]
+  },
+  {
+   "probe": "return pcall(function() error('y') end)",
+   "reply": [
+    "true",
+    "false",
+    "s:user_script:1: y"
+   ]
+  },
+  {
+   "probe": "return pcall(function() error('y', 2) end)",
+   "reply": [
+    "true",
+    "false",
+    "s:y"
+   ]
+  },
+  {
+   "probe": "return pcall(function(...) return ... end, 1, nil, 3)",
+   "reply": [
+    "true",
+    "true",
+    "n:1",
+    "nil",
+    "n:3"
+   ]
+  },
+  {
+   "probe": "return xpcall()",
+   "reply": [
+    "false",
+    "s:user_script:1: bad argument #2 to 'xpcall' (value expected)"
+   ]
+  },
+  {
+   "probe": "return xpcall(1)",
+   "reply": [
+    "false",
+    "s:user_script:1: bad argument #2 to 'xpcall' (value expected)"
+   ]
+  },
+  {
+   "probe": "return xpcall(function() return 1, 2 end, function() end)",
+   "reply": [
+    "true",
+    "true",
+    "n:1",
+    "n:2"
+   ]
+  },
+  {
+   "probe": "return xpcall(function(...) return select('#', ...) end, function() end, 1, 2)",
+   "reply": [
+    "true",
+    "true",
+    "n:0"
+   ]
+  },
+  {
+   "probe": "return xpcall(function() error('x') end, function(m) return 'h:' .. m end)",
+   "reply": [
+    "true",
+    "false",
+    "s:h:user_script:1: x"
+   ]
+  },
+  {
+   "probe": "return xpcall(function() error('x') end, function(m) return 1, 2 end)",
+   "reply": [
+    "true",
+    "false",
+    "n:1"
+   ]
+  },
+  {
+   "probe": "return xpcall(function() error('x') end, function(m) error('y') end)",
+   "reply": [
+    "true",
+    "false",
+    "s:error in error handling"
+   ]
+  },
+  {
+   "probe": "return xpcall(function() error('x') end, 5)",
+   "reply": [
+    "true",
+    "false",
+    "s:error in error handling"
+   ]
+  },
+  {
+   "probe": "return xpcall(function() local x = nil; x.y = 1 end, function(m) return m end)",
+   "reply": [
+    "true",
+    "false",
+    "s:user_script:1: attempt to index local 'x' (a nil value)"
+   ]
+  },
+  {
+   "probe": "return tostring(nil), tostring(true), tostring(1), tostring('x')",
+   "reply": [
+    "true",
+    "s:nil",
+    "s:true",
+    "s:1",
+    "s:x"
+   ]
+  },
+  {
+   "probe": "return tostring(1e15), tostring(1e14), tostring(123456789012345), tostring(0.1), tostring(1/3)",
+   "reply": [
+    "true",
+    "s:1e+15",
+    "s:1e+14",
+    "s:1.2345678901234e+14",
+    "s:0.1",
+    "s:0.33333333333333"
+   ]
+  },
+  {
+   "probe": "return tostring(1e16), tostring(2^63), tostring(-2^63), tostring(2^53)",
+   "reply": [
+    "true",
+    "s:1e+16",
+    "s:9.2233720368548e+18",
+    "s:-9.2233720368548e+18",
+    "s:9.007199254741e+15"
+   ]
+  },
+  {
+   "probe": "return tostring(1/0), tostring(-1/0), tostring(-0), tostring(0)",
+   "reply": [
+    "true",
+    "s:inf",
+    "s:-inf",
+    "s:0",
+    "s:0"
+   ]
+  },
+  {
+   "probe": "return tostring(0/0) == tostring(0/0), tostring(-(0/0)), tostring(0/0)",
+   "reply": [
+    "true",
+    "true",
+    "s:nan",
+    "s:-nan"
+   ]
+  },
+  {
+   "probe": "return tostring(setmetatable({}, {__tostring = function() return 'T' end}))",
+   "reply": [
+    "true",
+    "s:T"
+   ]
+  },
+  {
+   "probe": "return tostring(setmetatable({}, {__tostring = function() return 1 end}))",
+   "reply": [
+    "true",
+    "n:1"
+   ]
+  },
+  {
+   "probe": "return tostring(setmetatable({}, {__tostring = function() return {} end}))",
+   "reply": [
+    "true",
+    "table"
+   ]
+  },
+  {
+   "probe": "return tostring(setmetatable({}, {__tostring = function() end}))",
+   "reply": [
+    "true",
+    "nil"
+   ]
+  },
+  {
+   "probe": "return tostring(setmetatable({}, {__tostring = 1}))",
+   "reply": [
+    "false",
+    "s:attempt to call a number value"
+   ]
+  },
+  {
+   "probe": "return (tostring({}):gsub('0x%x+', 'ADDR'))",
+   "reply": [
+    "true",
+    "s:table: <opaque>"
+   ]
+  },
+  {
+   "probe": "return (tostring(print or type):gsub('0x%x+', 'ADDR'))",
+   "reply": [
+    "false",
+    "s:user_script:1: Script attempted to access nonexistent global variable 'print'"
+   ]
+  },
+  {
+   "probe": "return tonumber('10'), tonumber(' 10 '), tonumber('10a'), tonumber(''), tonumber(' ')",
+   "reply": [
+    "true",
+    "n:10",
+    "n:10",
+    "nil",
+    "nil",
+    "nil"
+   ]
+  },
+  {
+   "probe": "return tonumber('0x10'), tonumber('0x'), tonumber('0xg'), tonumber('-0x10'), tonumber('0X1F')",
+   "reply": [
+    "true",
+    "n:16",
+    "nil",
+    "nil",
+    "n:-16",
+    "n:31"
+   ]
+  },
+  {
+   "probe": "return tonumber('1e5'), tonumber('1e'), tonumber('.5'), tonumber('5.'), tonumber('.')",
+   "reply": [
+    "true",
+    "n:100000",
+    "nil",
+    "n:0.5",
+    "n:5",
+    "nil"
+   ]
+  },
+  {
+   "probe": "return tonumber('1 2'), tonumber('1\\0'), tonumber('\\t1\\n'), tonumber('+1'), tonumber('--1')",
+   "reply": [
+    "true",
+    "nil",
+    "n:1",
+    "n:1",
+    "n:1",
+    "nil"
+   ]
+  },
+  {
+   "probe": "return tonumber('inf'), tonumber('nan'), tonumber('INF'), tonumber('infinity')",
+   "reply": [
+    "true",
+    "n:inf",
+    "n:nan",
+    "n:inf",
+    "n:inf"
+   ]
+  },
+  {
+   "probe": "return tonumber('0x1p4'), tonumber('0x.8'), tonumber('0x1.8')",
+   "reply": [
+    "true",
+    "n:16",
+    "n:0.5",
+    "n:1.5"
+   ]
+  },
+  {
+   "probe": "return tonumber('1_000'), tonumber('1,5'), tonumber('1e400'), tonumber('-1e400')",
+   "reply": [
+    "true",
+    "nil",
+    "nil",
+    "n:inf",
+    "n:-inf"
+   ]
+  },
+  {
+   "probe": "return tonumber('10', 2), tonumber('ff', 16), tonumber('FF', 16), tonumber('zz', 36), tonumber('8', 8)",
+   "reply": [
+    "true",
+    "n:2",
+    "n:255",
+    "n:255",
+    "n:1295",
+    "nil"
+   ]
+  },
+  {
+   "probe": "return tonumber('-10', 2), tonumber(' 11 ', 2), tonumber('0x11', 16), tonumber('1.5', 16)",
+   "reply": [
+    "true",
+    "n:1.8446744073709552e+19",
+    "n:3",
+    "n:17",
+    "nil"
+   ]
+  },
+  {
+   "probe": "return tonumber('10', 1)",
+   "reply": [
+    "false",
+    "s:user_script:1: bad argument #2 to 'tonumber' (base out of range)"
+   ]
+  },
+  {
+   "probe": "return tonumber('10', 37)",
+   "reply": [
+    "false",
+    "s:user_script:1: bad argument #2 to 'tonumber' (base out of range)"
+   ]
+  },
+  {
+   "probe": "return tonumber(10, 16), tonumber(1.5, 10)",
+   "reply": [
+    "true",
+    "n:16",
+    "n:1.5"
+   ]
+  },
+  {
+   "probe": "return tonumber({}), tonumber(nil), tonumber(true)",
+   "reply": [
+    "true",
+    "nil",
+    "nil",
+    "nil"
+   ]
+  },
+  {
+   "probe": "return tonumber({}, 10)",
+   "reply": [
+    "true",
+    "nil"
+   ]
+  },
+  {
+   "probe": "return tonumber('99999999999999999999', 10), tonumber('ffffffffffffffffffff', 16)",
+   "reply": [
+    "true",
+    "n:1e+20",
+    "n:1.8446744073709552e+19"
+   ]
+  },
+  {
+   "probe": "return tonumber('7', '8')",
+   "reply": [
+    "true",
+    "n:7"
+   ]
+  },
+  {
+   "probe": "return type(nil), type(1), type('x'), type({}), type(type), type(coroutine.create(type))",
+   "reply": [
+    "false",
+    "s:user_script:1: bad argument #1 to 'create' (Lua function expected)"
+   ]
+  },
+  {
+   "probe": "return select(1, 'a', 'b'), select(2, 'a', 'b')",
+   "reply": [
+    "true",
+    "s:a",
+    "s:b"
+   ]
+  },
+  {
+   "probe": "return select('#'), select('#', nil)",
+   "reply": [
+    "true",
+    "n:0",
+    "n:1"
+   ]
+  },
+  {
+   "probe": "return select(-1, 'a', 'b')",
+   "reply": [
+    "true",
+    "s:b"
+   ]
+  },
+  {
+   "probe": "return select(5, 'a')",
+   "reply": [
+    "true"
+   ]
+  },
+  {
+   "probe": "return select(1.9, 'a', 'b')",
+   "reply": [
+    "true",
+    "s:a",
+    "s:b"
+   ]
+  },
+  {
+   "probe": "return select('2', 'a', 'b')",
+   "reply": [
+    "true",
+    "s:b"
+   ]
+  },
+  {
+   "probe": "return unpack({1, 2, 3})",
+   "reply": [
+    "true",
+    "n:1",
+    "n:2",
+    "n:3"
+   ]
+  },
+  {
+   "probe": "return unpack({1, 2, 3}, 2)",
+   "reply": [
+    "true",
+    "n:2",
+    "n:3"
+   ]
+  },
+  {
+   "probe": "return unpack({1, 2, 3}, 2, 3)",
+   "reply": [
+    "true",
+    "n:2",
+    "n:3"
+   ]
+  },
+  {
+   "probe": "return unpack({1, nil, 3}, 1, 3)",
+   "reply": [
+    "true",
+    "n:1",
+    "nil",
+    "n:3"
+   ]
+  },
+  {
+   "probe": "return unpack({}, 1, 3)",
+   "reply": [
+    "true",
+    "nil",
+    "nil",
+    "nil"
+   ]
+  },
+  {
+   "probe": "return unpack({1, 2}, 3, 1)",
+   "reply": [
+    "true"
+   ]
+  },
+  {
+   "probe": "return unpack({}, 1, 1e6)",
+   "reply": [
+    "false",
+    "s:user_script:1: too many results to unpack"
+   ]
+  },
+  {
+   "probe": "return unpack({}, 1, 1e8)",
+   "reply": [
+    "false",
+    "s:user_script:1: too many results to unpack"
+   ]
+  },
+  {
+   "probe": "return unpack({}, -1e9, 1e9)",
+   "reply": [
+    "false",
+    "s:user_script:1: too many results to unpack"
+   ]
+  },
+  {
+   "probe": "return select('#', unpack({}, 1, 7000))",
+   "reply": [
+    "true",
+    "n:7000"
+   ]
+  },
+  {
+   "probe": "return select('#', unpack({}, 1, 7999))",
+   "reply": [
+    "false",
+    "s:user_script:1: too many results to unpack"
+   ]
+  },
+  {
+   "probe": "return select('#', unpack({}, 1, 8000))",
+   "reply": [
+    "false",
+    "s:user_script:1: too many results to unpack"
+   ]
+  },
+  {
+   "probe": "return rawequal('a', 'a'), rawequal({}, {}), rawequal(1, 1)",
+   "reply": [
+    "true",
+    "true",
+    "false",
+    "true"
+   ]
+  },
+  {
+   "probe": "local t = setmetatable({}, {__index = {a = 1}}) return t.a, rawget(t, 'a')",
+   "reply": [
+    "true",
+    "n:1",
+    "nil"
+   ]
+  },
+  {
+   "probe": "local t = setmetatable({}, {__newindex = function() end}) t.a = 1 return rawget(t, 'a')",
+   "reply": [
+    "true",
+    "nil"
+   ]
+  },
+  {
+   "probe": "local t = setmetatable({}, {__newindex = function() end}) rawset(t, 'a', 2) return t.a",
+   "reply": [
+    "true",
+    "n:2"
+   ]
+  },
+  {
+   "probe": "return next({})",
+   "reply": [
+    "true",
+    "nil"
+   ]
+  },
+  {
+   "probe": "return next({5})",
+   "reply": [
+    "true",
+    "n:1",
+    "n:5"
+   ]
+  },
+  {
+   "probe": "return next({a = 1})",
+   "reply": [
+    "true",
+    "s:a",
+    "n:1"
+   ]
+  },
+  {
+   "probe": "local t = {1, 2, 3} for k in pairs(t) do t[k] = nil end return next(t)",
+   "reply": [
+    "true",
+    "nil"
+   ]
+  },
+  {
+   "probe": "local t = {a = 1, b = 2} for k in pairs(t) do t[k] = nil end return next(t)",
+   "reply": [
+    "true",
+    "nil"
+   ]
+  },
+  {
+   "probe": "return getmetatable('x').__index == string",
+   "reply": [
+    "true",
+    "true"
+   ]
+  },
+  {
+   "probe": "return getmetatable(setmetatable({}, {__metatable = 'locked'}))",
+   "reply": [
+    "true",
+    "s:locked"
+   ]
+  },
+  {
+   "probe": "return setmetatable(setmetatable({}, {__metatable = 'locked'}), {})",
+   "reply": [
+    "false",
+    "s:user_script:1: cannot change a protected metatable"
+   ]
+  },
+  {
+   "probe": "return getmetatable({}), getmetatable(1)",
+   "reply": [
+    "true",
+    "nil",
+    "nil"
+   ]
+  },
+  {
+   "probe": "return type(collectgarbage('count')), collectgarbage(), collectgarbage('collect')",
+   "reply": [
+    "true",
+    "s:number",
+    "n:0",
+    "n:0"
+   ]
+  },
+  {
+   "probe": "return collectgarbage('step'), collectgarbage('stop'), collectgarbage('restart')",
+   "reply": [
+    "true",
+    "false",
+    "n:0",
+    "n:0"
+   ]
+  },
+  {
+   "probe": "return collectgarbage('nope')",
+   "reply": [
+    "false",
+    "s:user_script:1: bad argument #1 to 'collectgarbage' (invalid option 'nope')"
+   ]
+  },
+  {
+   "probe": "return type(gcinfo())",
+   "reply": [
+    "true",
+    "s:number"
+   ]
+  },
+  {
+   "probe": "return _VERSION, _G == _G._G, type(_G)",
+   "reply": [
+    "true",
+    "s:Lua 5.1",
+    "true",
+    "s:table"
+   ]
+  },
+  {
+   "probe": "return rawlen, warn, dofile, loadfile, print, require, module, getfenv, setfenv, newproxy",
+   "reply": [
+    "false",
+    "s:user_script:1: Script attempted to access nonexistent global variable 'rawlen'"
+   ]
+  },
+  {
+   "probe": "return rawget(_G, 'print'), rawget(_G, 'debug'), rawget(_G, 'io'), rawget(_G, 'utf8'), rawget(_G, 'bit32')",
+   "reply": [
+    "true",
+    "nil",
+    "nil",
+    "nil",
+    "nil",
+    "nil"
+   ]
+  },
+  {
+   "probe": "return table.pack, table.unpack, math.type, string.pack, string.format",
+   "reply": [
+    "true",
+    "nil",
+    "nil",
+    "nil",
+    "nil",
+    "function"
+   ]
+  },
+  {
+   "probe": "return rawget(table, 'pack'), rawget(table, 'unpack'), rawget(math, 'type'), rawget(math, 'tointeger')",
+   "reply": [
+    "true",
+    "nil",
+    "nil",
+    "nil",
+    "nil"
+   ]
+  },
+  {
+   "probe": "string.foo = 1",
+   "reply": [
+    "false",
+    "s:user_script:1: Attempt to modify a readonly table"
+   ]
+  },
+  {
+   "probe": "string.len = 1",
+   "reply": [
+    "false",
+    "s:user_script:1: Attempt to modify a readonly table"
+   ]
+  },
+  {
+   "probe": "table.insert(string, 1)",
+   "reply": [
+    "false",
+    "s:Attempt to modify a readonly table"
+   ]
+  },
+  {
+   "probe": "rawset(string, 'x', 1)",
+   "reply": [
+    "false",
+    "s:Attempt to modify a readonly table"
+   ]
+  },
+  {
+   "probe": "rawset(_G, 'x', 1)",
+   "reply": [
+    "false",
+    "s:Attempt to modify a readonly table"
+   ]
+  },
+  {
+   "probe": "_G.x = 1",
+   "reply": [
+    "false",
+    "s:user_script:1: Attempt to modify a readonly table"
+   ]
+  },
+  {
+   "probe": "x = 1",
+   "reply": [
+    "false",
+    "s:user_script:1: Attempt to modify a readonly table"
+   ]
+  },
+  {
+   "probe": "setmetatable(_G, {})",
+   "reply": [
+    "false",
+    "s:Attempt to modify a readonly table"
+   ]
+  },
+  {
+   "probe": "setmetatable(string, {})",
+   "reply": [
+    "false",
+    "s:Attempt to modify a readonly table"
+   ]
+  },
+  {
+   "probe": "getmetatable('x').__index = 1",
+   "reply": [
+    "false",
+    "s:user_script:1: Attempt to modify a readonly table"
+   ]
+  },
+  {
+   "probe": "getmetatable('x').y = 1",
+   "reply": [
+    "false",
+    "s:user_script:1: Attempt to modify a readonly table"
+   ]
+  },
+  {
+   "probe": "setmetatable(getmetatable('x'), {})",
+   "reply": [
+    "false",
+    "s:Attempt to modify a readonly table"
+   ]
+  },
+  {
+   "probe": "table.remove(string)",
+   "reply": [
+    "true"
+   ]
+  },
+  {
+   "probe": "table.sort(string)",
+   "reply": [
+    "true"
+   ]
+  },
+  {
+   "probe": "redis.call = 1",
+   "reply": [
+    "false",
+    "s:user_script:1: Attempt to modify a readonly table"
+   ]
+  },
+  {
+   "probe": "table.setn({}, 1)",
+   "reply": [
+    "false",
+    "s:user_script:1: 'setn' is obsolete"
+   ]
+  },
+  {
+   "probe": "math.pi = 3",
+   "reply": [
+    "false",
+    "s:user_script:1: Attempt to modify a readonly table"
+   ]
+  },
+  {
+   "probe": "KEYS[1] = 'x' return KEYS[1]",
+   "reply": [
+    "true",
+    "s:x"
+   ]
+  },
+  {
+   "probe": "ARGV = 1",
+   "reply": [
+    "false",
+    "s:user_script:1: Attempt to modify a readonly table"
+   ]
+  },
+  {
+   "probe": "getmetatable(_G).__index = nil",
+   "reply": [
+    "false",
+    "s:user_script:1: Attempt to modify a readonly table"
+   ]
+  },
+  {
+   "probe": "return getmetatable(_G)",
+   "reply": [
+    "true",
+    "table"
+   ]
+  },
+  {
+   "probe": "redis = nil",
+   "reply": [
+    "false",
+    "s:user_script:1: Attempt to modify a readonly table"
+   ]
+  },
+  {
+   "probe": "local m = {__add = function(a, b) return 'add' end} return setmetatable({}, m) + 1, 1 + setmetatable({}, m)",
+   "reply": [
+    "true",
+    "s:add",
+    "s:add"
+   ]
+  },
+  {
+   "probe": "local m = {__concat = function(a, b) return 'cat' end} return setmetatable({}, m) .. 'x', 'x' .. setmetatable({}, m), 1 .. setmetatable({}, m)",
+   "reply": [
+    "true",
+    "s:cat",
+    "s:cat",
+    "s:cat"
+   ]
+  },
+  {
+   "probe": "local m = {__eq = function(a, b) return true end} return setmetatable({}, m) == setmetatable({}, m), setmetatable({}, m) == {}, setmetatable({}, m) == 1",
+   "reply": [
+    "true",
+    "true",
+    "false",
+    "false"
+   ]
+  },
+  {
+   "probe": "local m = {__eq = function(a, b) return 1 end} return setmetatable({}, m) == setmetatable({}, m)",
+   "reply": [
+    "true",
+    "true"
+   ]
+  },
+  {
+   "probe": "local m = {__lt = function(a, b) return true end} return setmetatable({}, m) < setmetatable({}, m), setmetatable({}, m) <= setmetatable({}, m)",
+   "reply": [
+    "true",
+    "true",
+    "false"
+   ]
+  },
+  {
+   "probe": "local m = {__lt = function(a, b) return 1 end} return setmetatable({}, m) < 1",
+   "reply": [
+    "false",
+    "s:user_script:1: attempt to compare table with number"
+   ]
+  },
+  {
+   "probe": "local m = {__lt = function(a, b) return true end} return setmetatable({}, m) < {}",
+   "reply": [
+    "false",
+    "s:user_script:1: attempt to compare two table values"
+   ]
+  },
+  {
+   "probe": "local m = {__le = function(a, b) return nil end} return setmetatable({}, m) <= setmetatable({}, m)",
+   "reply": [
+    "true",
+    "false"
+   ]
+  },
+  {
+   "probe": "local m = {__len = function() return 42 end} return #setmetatable({}, m)",
+   "reply": [
+    "true",
+    "n:0"
+   ]
+  },
+  {
+   "probe": "local m = {__len = function() return 42 end} return #setmetatable({1, 2}, m)",
+   "reply": [
+    "true",
+    "n:2"
+   ]
+  },
+  {
+   "probe": "local m = {__call = function(self, a, b) return a, b end} return setmetatable({}, m)(1, 2)",
+   "reply": [
+    "true",
+    "n:1",
+    "n:2"
+   ]
+  },
+  {
+   "probe": "local m = {__unm = function() return 'neg' end} return -setmetatable({}, m)",
+   "reply": [
+    "true",
+    "s:neg"
+   ]
+  },
+  {
+   "probe": "local m = {__index = function(t, k) return k .. '!' end} return setmetatable({}, m).abc",
+   "reply": [
+    "true",
+    "s:abc!"
+   ]
+  },
+  {
+   "probe": "local m = {__index = 1} return setmetatable({}, m).abc",
+   "reply": [
+    "false",
+    "s:user_script:1: attempt to index a number value"
+   ]
+  },
+  {
+   "probe": "local m = {__index = 'abc'} return setmetatable({}, m).len",
+   "reply": [
+    "true",
+    "function"
+   ]
+  },
+  {
+   "probe": "local m = {__newindex = 1} setmetatable({}, m).abc = 1",
+   "reply": [
+    "false",
+    "s:user_script:1: attempt to index a number value"
+   ]
+  },
+  {
+   "probe": "local r = {} local m = {__newindex = r} setmetatable({}, m).abc = 1 return r.abc",
+   "reply": [
+    "true",
+    "n:1"
+   ]
+  },
+  {
+   "probe": "local m = {__pairs = function() return 'p' end} return type(pairs(setmetatable({}, m)))",
+   "reply": [
+    "true",
+    "s:function"
+   ]
+  },
+  {
+   "probe": "local m = {__ipairs = function() return 'p' end} return type(ipairs(setmetatable({}, m)))",
+   "reply": [
+    "true",
+    "s:function"
+   ]
+  },
+  {
+   "probe": "local m = {__mod = function() return 'm' end, __pow = function() return 'p' end, __div = function() return 'd' end, __mul = function() return 'x' end, __sub = function() return 's' end} local t = setmetatable({}, m) return t % 1, t ^ 1, t / 1, t * 1, t - 1",
+   "reply": [
+    "true",
+    "s:m",
+    "s:p",
+    "s:d",
+    "s:x",
+    "s:s"
+   ]
+  },
+  {
+   "probe": "local m = {__idiv = function() return 'i' end, __gc = function() error('gc') end, __close = 1, __mode = 'k'} return type(setmetatable({}, m))",
+   "reply": [
+    "true",
+    "s:table"
+   ]
+  },
+  {
+   "probe": "local t = setmetatable({}, {__call = 1}) t()",
+   "reply": [
+    "false",
+    "s:user_script:1: attempt to call local 't' (a table value)"
+   ]
+  },
+  {
+   "probe": "local t = {} setmetatable(t, {__index = t}) return t.x",
+   "reply": [
+    "false",
+    "s:user_script:1: loop in gettable"
+   ]
+  },
+  {
+   "probe": "local a, b = {}, {} setmetatable(a, {__index = b}) setmetatable(b, {__index = a}) return a.x",
+   "reply": [
+    "false",
+    "s:user_script:1: loop in gettable"
+   ]
+  },
+  {
+   "probe": "return ('hello'):byte(), ('hello'):byte(2), ('hello'):byte(-1), ('hello'):byte(10)",
+   "reply": [
+    "true",
+    "n:104",
+    "n:101",
+    "n:111"
+   ]
+  },
+  {
+   "probe": "return ('hello'):byte(1, -1)",
+   "reply": [
+    "true",
+    "n:104",
+    "n:101",
+    "n:108",
+    "n:108",
+    "n:111"
+   ]
+  },
+  {
+   "probe": "return ('hello'):byte(0), ('hello'):byte(0, 2)",
+   "reply": [
+    "true",
+    "nil",
+    "n:104",
+    "n:101"
+   ]
+  },
+  {
+   "probe": "return string.char(), string.char(65, 66), string.char('67')",
+   "reply": [
+    "true",
+    "s:",
+    "s:AB",
+    "s:C"
+   ]
+  },
+  {
+   "probe": "return string.char(256)",
+   "reply": [
+    "false",
+    "s:user_script:1: bad argument #1 to 'char' (invalid value)"
+   ]
+  },
+  {
+   "probe": "return string.char(-1)",
+   "reply": [
+    "false",
+    "s:user_script:1: bad argument #1 to 'char' (invalid value)"
+   ]
+  },
+  {
+   "probe": "return string.char(65.9)",
+   "reply": [
+    "true",
+    "s:A"
+   ]
+  },
+  {
+   "probe": "return string.dump ~= nil",
+   "reply": [
+    "true",
+    "true"
+   ]
+  },
+  {
+   "probe": "return ('hello world'):find('o w'), ('hello'):find('l'), ('hello'):find('xyz')",
+   "reply": [
+    "true",
+    "n:5",
+    "n:3",
+    "nil"
+   ]
+  },
+  {
+   "probe": "return ('hello'):find('l', 4), ('hello'):find('', 10), ('hello'):find('', 6), ('hello'):find('')",
+   "reply": [
+    "true",
+    "n:4",
+    "n:6",
+    "n:6",
+    "n:1",
+    "n:0"
+   ]
+  },
+  {
+   "probe": "return ('hello'):find('l', -2), ('hello'):find('l', -100), ('a.b'):find('.', 1, true), ('a.b'):find('%.')",
+   "reply": [
+    "true",
+    "n:4",
+    "n:3",
+    "n:2",
+    "n:2",
+    "n:2"
+   ]
+  },
+  {
+   "probe": "return string.find('abc', 'b', '1', true)",
+   "reply": [
+    "true",
+    "n:2",
+    "n:2"
+   ]
+  },
+  {
+   "probe": "return ('hello'):find('(l)(l)'), ('hello'):find('()ll()')",
+   "reply": [
+    "true",
+    "n:3",
+    "n:3",
+    "n:4",
+    "n:3",
+    "n:5"
+   ]
+  },
+  {
+   "probe": "return ('hello'):match('h(.-)o'), ('hello'):match('l+'), ('hello'):match('^l'), ('hello'):match('^h')",
+   "reply": [
+    "true",
+    "s:ell",
+    "s:ll",
+    "nil",
+    "s:h"
+   ]
+  },
+  {
+   "probe": "return ('key = value'):match('^(%w+)%s*=%s*(%w+)$')",
+   "reply": [
+    "true",
+    "s:key",
+    "s:value"
+   ]
+  },
+  {
+   "probe": "return ('2026-12-16'):match('(%d+)-(%d+)-(%d+)')",
+   "reply": [
+    "true",
+    "s:2026",
+    "s:12",
+    "s:16"
+   ]
+  },
+  {
+   "probe": "return ('[[x]]'):match('%[%[(.-)%]%]'), ('a]b'):match('[]]'), ('a-b'):match('[a%-]+'), ('a^b'):match('[%^]')",
+   "reply": [
+    "true",
+    "s:x",
+    "s:]",
+    "s:a-",
+    "s:^"
+   ]
+  },
+  {
+   "probe": "return ('f(a(b)c)d'):match('%b()'), ('THE (quick) fox'):find('%((%a+)%)')",
+   "reply": [
+    "true",
+    "s:(a(b)c)",
+    "n:5",
+    "n:11",
+    "s:quick"
+   ]
+  },
+  {
+   "probe": "return ('THE (quick) fox'):gsub('%f[%a]%a+', 'X')",
+   "reply": [
+    "true",
+    "s:X (X) X",
+    "n:3"
+   ]
+  },
+  {
+   "probe": "return ('hello'):match('%f[%w]%w+'), ('x'):match('%f[%z]')",
+   "reply": [
+    "true",
+    "s:hello",
+    "s:"
+   ]
+  },
+  {
+   "probe": "return ('a\\0b'):match('%z'), ('a\\0b'):find('\\0'), ('a\\0b'):match('a.b') == 'a\\0b'",
+   "reply": [
+    "true",
+    "s:\u0000",
+    "n:2",
+    "true"
+   ]
+  },
+  {
+   "probe": "return ('hello'):match('(h)(e)(l)%3'), ('abab'):match('(ab)%1')",
+   "reply": [
+    "true",
+    "s:h",
+    "s:ab"
+   ]
+  },
+  {
+   "probe": "return ('x'):match('%g'), ('x'):match('%u'), ('X'):match('%u'), ('x'):match('%l')",
+   "reply": [
+    "true",
+    "nil",
+    "nil",
+    "s:X",
+    "s:x"
+   ]
+  },
+  {
+   "probe": "return ('\u00e9'):match('%a'), ('\u00e9'):upper() == '\u00e9', ('\u00e9'):len(), ('\\192'):match('%a')",
+   "reply": [
+    "true",
+    "nil",
+    "true",
+    "n:2",
+    "nil"
+   ]
+  },
+  {
+   "probe": "return ('a,b,,c'):gsub(',', ';'), ('abc'):gsub('', '-'), ('abc'):gsub('.', {a = 1, b = true}), ('abc'):gsub('%w', '%0%0')",
+   "reply": [
+    "false",
+    "s:user_script:1: invalid replacement value (a boolean)"
+   ]
+  },
+  {
+   "probe": "return ('abc'):gsub('b', '%%'), ('abc'):gsub('(a)(b)', '%2%1'), ('hello'):gsub('l', 'L', 1), ('hello'):gsub('l', 'L', 0)",
+   "reply": [
+    "true",
+    "s:a%c",
+    "s:bac",
+    "s:heLlo",
+    "s:hello",
+    "n:0"
+   ]
+  },
+  {
+   "probe": "return ('abc'):gsub('b', '%')",
+   "reply": [
+    "true",
+    "s:a\u0000c",
+    "n:1"
+   ]
+  },
+  {
+   "probe": "return ('abc'):gsub('b', '%2')",
+   "reply": [
+    "false",
+    "s:user_script:1: invalid capture index"
+   ]
+  },
+  {
+   "probe": "return ('abc'):gsub('b', '%x')",
+   "reply": [
+    "true",
+    "s:axc",
+    "n:1"
+   ]
+  },
+  {
+   "probe": "return ('abc'):gsub('b', function(x) return nil end), ('abc'):gsub('b', function(x) return false end), ('abc'):gsub('b', function(x) return 5 end)",
+   "reply": [
+    "true",
+    "s:abc",
+    "s:abc",
+    "s:a5c",
+    "n:1"
+   ]
+  },
+  {
+   "probe": "return ('abc'):gsub('b', function(x) return {} end)",
+   "reply": [
+    "false",
+    "s:user_script:1: invalid replacement value (a table)"
+   ]
+  },
+  {
+   "probe": "return ('abc'):gsub('b', {b = {}})",
+   "reply": [
+    "false",
+    "s:user_script:1: invalid replacement value (a table)"
+   ]
+  },
+  {
+   "probe": "return ('abc'):gsub('b')",
+   "reply": [
+    "false",
+    "s:user_script:1: bad argument #2 to 'gsub' (string/function/table expected)"
+   ]
+  },
+  {
+   "probe": "return ('abc'):gsub('b', nil)",
+   "reply": [
+    "false",
+    "s:user_script:1: bad argument #2 to 'gsub' (string/function/table expected)"
+   ]
+  },
+  {
+   "probe": "return ('abc'):gsub('b', true)",
+   "reply": [
+    "false",
+    "s:user_script:1: bad argument #2 to 'gsub' (string/function/table expected)"
+   ]
+  },
+  {
+   "probe": "return ('abc'):gsub('b', 'x', 'y')",
+   "reply": [
+    "false",
+    "s:user_script:1: bad argument #3 to 'gsub' (number expected, got string)"
+   ]
+  },
+  {
+   "probe": "return ('abc'):gsub('b', 'x', -1)",
+   "reply": [
+    "true",
+    "s:abc",
+    "n:0"
+   ]
+  },
+  {
+   "probe": "return ('abc'):gsub('^a', 'x'), ('aaa'):gsub('^a', 'x'), ('abc'):gsub('c$', 'x'), ('a$c'):gsub('a$', 'x')",
+   "reply": [
+    "true",
+    "s:xbc",
+    "s:xaa",
+    "s:abx",
+    "s:a$c",
+    "n:0"
+   ]
+  },
+  {
+   "probe": "return ('abc'):find('[a'), 1",
+   "reply": [
+    "false",
+    "s:user_script:1: malformed pattern (missing ']')"
+   ]
+  },
+  {
+   "probe": "return ('abc'):find('[]')",
+   "reply": [
+    "false",
+    "s:user_script:1: malformed pattern (missing ']')"
+   ]
+  },
+  {
+   "probe": "return ('abc'):find('[^]')",
+   "reply": [
+    "false",
+    "s:user_script:1: malformed pattern (missing ']')"
+   ]
+  },
+  {
+   "probe": "return ('abc'):find('%')",
+   "reply": [
+    "false",
+    "s:user_script:1: malformed pattern (ends with '%')"
+   ]
+  },
+  {
+   "probe": "return ('abc'):find('(a')",
+   "reply": [
+    "false",
+    "s:user_script:1: unfinished capture"
+   ]
+  },
+  {
+   "probe": "return ('abc'):find('a)')",
+   "reply": [
+    "true",
+    "nil"
+   ]
+  },
+  {
+   "probe": "return ('abc'):find('%1')",
+   "reply": [
+    "false",
+    "s:user_script:1: invalid capture index"
+   ]
+  },
+  {
+   "probe": "return ('abc'):find('(a)%2')",
+   "reply": [
+    "false",
+    "s:user_script:1: invalid capture index"
+   ]
+  },
+  {
+   "probe": "return ('abc'):find('%b')",
+   "reply": [
+    "false",
+    "s:user_script:1: unbalanced pattern"
+   ]
+  },
+  {
+   "probe": "return ('abc'):find('%bx')",
+   "reply": [
+    "false",
+    "s:user_script:1: unbalanced pattern"
+   ]
+  },
+  {
+   "probe": "return ('abc'):find('%f')",
+   "reply": [
+    "false",
+    "s:user_script:1: missing '[' after '%f' in pattern"
+   ]
+  },
+  {
+   "probe": "return ('abc'):find('%fa')",
+   "reply": [
+    "false",
+    "s:user_script:1: missing '[' after '%f' in pattern"
+   ]
+  },
+  {
+   "probe": "return ('abc'):find(('(a)'):rep(33))",
+   "reply": [
+    "true",
+    "nil"
+   ]
+  },
+  {
+   "probe": "local t = {} for w in ('one two  three'):gmatch('%a+') do t[#t + 1] = w end return unpack(t)",
+   "reply": [
+    "true",
+    "s:one",
+    "s:two",
+    "s:three"
+   ]
+  },
+  {
+   "probe": "local t = {} for k, v in ('a=1, b=2'):gmatch('(%w+)=(%w+)') do t[#t + 1] = k .. v end return unpack(t)",
+   "reply": [
+    "true",
+    "s:a1",
+    "s:b2"
+   ]
+  },
+  {
+   "probe": "local t = {} for w in ('abc'):gmatch('') do t[#t + 1] = 'x' end return #t",
+   "reply": [
+    "true",
+    "n:4"
+   ]
+  },
+  {
+   "probe": "local t = {} for w in ('aaa'):gmatch('^a') do t[#t + 1] = w end return #t",
+   "reply": [
+    "true",
+    "n:0"
+   ]
+  },
+  {
+   "probe": "local t = {} for p in ('abc'):gmatch('()') do t[#t + 1] = p end return unpack(t)",
+   "reply": [
+    "true",
+    "n:1",
+    "n:2",
+    "n:3",
+    "n:4"
+   ]
+  },
+  {
+   "probe": "return ('abc'):gmatch(nil)",
+   "reply": [
+    "false",
+    "s:user_script:1: bad argument #1 to 'gmatch' (string expected, got nil)"
+   ]
+  },
+  {
+   "probe": "return string.gfind ~= nil, string.gfind('abc', 'b')",
+   "reply": [
+    "true",
+    "true",
+    "function"
+   ]
+  },
+  {
+   "probe": "return ('abc'):len(), ('ABC'):lower(), ('abc'):upper(), ('abc'):reverse(), (''):reverse()",
+   "reply": [
+    "true",
+    "n:3",
+    "s:abc",
+    "s:ABC",
+    "s:cba",
+    "s:"
+   ]
+  },
+  {
+   "probe": "return ('ab'):rep(3), ('ab'):rep(0), ('ab'):rep(-1), ('ab'):rep(2.9), ('ab'):rep('2'), ('ab'):rep(3, ',')",
+   "reply": [
+    "true",
+    "s:ababab",
+    "s:",
+    "s:",
+    "s:abab",
+    "s:abab",
+    "s:ababab"
+   ]
+  },
+  {
+   "probe": "return ('hello'):sub(2), ('hello'):sub(2, 3), ('hello'):sub(-3), ('hello'):sub(-3, -2), ('hello'):sub(0), ('hello'):sub(10), ('hello'):sub(3, 2), ('hello'):sub(-100, 2)",
+   "reply": [
+    "true",
+    "s:ello",
+    "s:el",
+    "s:llo",
+    "s:ll",
+    "s:hello",
+    "s:",
+    "s:",
+    "s:he"
+   ]
+  },
+  {
+   "probe": "return ('hello'):sub(2.9), ('hello'):sub('2', '3'), ('hello'):sub(1/0), ('hello'):sub(-1/0), ('hello'):sub(0/0)",
+   "reply": [
+    "true",
+    "s:ello",
+    "s:el",
+    "s:hello",
+    "s:hello",
+    "s:hello"
+   ]
+  },
+  {
+   "probe": "return ('hello'):sub(1, 1e100), ('hello'):sub(2^31), ('hello'):sub(2^32 + 1), ('hello'):sub(1, 2^32 + 2)",
+   "reply": [
+    "true",
+    "s:",
+    "s:",
+    "s:",
+    "s:hello"
+   ]
+  },
+  {
+   "probe": "return ('%d'):format(3), ('%d'):format(3.7), ('%d'):format(-3.7), ('%d'):format('10'), ('%d'):format(2^53)",
+   "reply": [
+    "true",
+    "s:3",
+    "s:3",
+    "s:-3",
+    "s:10",
+    "s:9007199254740992"
+   ]
+  },
+  {
+   "probe": "return ('%d'):format(2^63), ('%d'):format(-2^63), ('%d'):format(1e100), ('%d'):format(1/0), ('%d'):format(0/0)",
+   "reply": [
+    "true",
+    "s:-9223372036854775808",
+    "s:-9223372036854775808",
+    "s:-9223372036854775808",
+    "s:-9223372036854775808",
+    "s:-9223372036854775808"
+   ]
+  },
+  {
+   "probe": "return ('%5d|%-5d|%05d|%+d|% d'):format(42, 42, 42, 42, 42)",
+   "reply": [
+    "true",
+    "s:   42|42   |00042|+42| 42"
+   ]
+  },
+  {
+   "probe": "return ('%.3d|%8.3d|%.0d'):format(5, 5, 0)",
+   "reply": [
+    "true",
+    "s:005|     005|"
+   ]
+  },
+  {
+   "probe": "return ('%i'):format(3.9), ('%u'):format(3), ('%u'):format(-1)",
+   "reply": [
+    "true",
+    "s:3",
+    "s:3",
+    "s:18446744073709551615"
+   ]
+  },
+  {
+   "probe": "return ('%x %X %#x %o %#o'):format(255, 255, 255, 8, 8)",
+   "reply": [
+    "true",
+    "s:ff FF 0xff 10 010"
+   ]
+  },
+  {
+   "probe": "return ('%x'):format(-1), ('%x'):format(2^40), ('%x'):format(3.7), ('%o'):format(-1)",
+   "reply": [
+    "true",
+    "s:ffffffffffffffff",
+    "s:10000000000",
+    "s:3",
+    "s:1777777777777777777777"
+   ]
+  },
+  {
+   "probe": "return ('%c%c%c'):format(65, 0, 66), ('%c'):format(256 + 65), ('%5c|'):format(65)",
+   "reply": [
+    "true",
+    "s:AB",
+    "s:A",
+    "s:    A|"
+   ]
+  },
+  {
+   "probe": "return ('%s %s %s'):format('a', 1, true)",
+   "reply": [
+    "false",
+    "s:user_script:1: bad argument #3 to 'format' (string expected, got boolean)"
+   ]
+  },
+  {
+   "probe": "return ('%s'):format(nil), ('%s'):format({}) ~= nil",
+   "reply": [
+    "false",
+    "s:user_script:1: bad argument #1 to 'format' (string expected, got nil)"
+   ]
+  },
+  {
+   "probe": "return ('%10s|%-10s|%.2s|%10.2s'):format('abc', 'abc', 'abc', 'abc')",
+   "reply": [
+    "true",
+    "s:       abc|abc       |ab|        ab"
+   ]
+  },
+  {
+   "probe": "return ('%s'):format('a\\0b') == 'a\\0b', #('%s'):format('a\\0b'), #('%5s'):format('a\\0b')",
+   "reply": [
+    "true",
+    "false",
+    "n:1",
+    "n:5"
+   ]
+  },
+  {
+   "probe": "return ('%s'):format(setmetatable({}, {__tostring = function() return 'T' end}))",
+   "reply": [
+    "false",
+    "s:user_script:1: bad argument #1 to 'format' (string expected, got table)"
+   ]
+  },
+  {
+   "probe": "return ('%q'):format('a \"b\" \\\\ \\n \\r \\0 \\t \\1 x'), ('%q'):format('\\0001')",
+   "reply": [
+    "true",
+    "s:\"a \\\"b\\\" \\\\ \\\n \\r \\000 \t \u0001 x\"",
+    "s:\"\\0001\""
+   ]
+  },
+  {
+   "probe": "return ('%q'):format(1)",
+   "reply": [
+    "true",
+    "s:\"1\""
+   ]
+  },
+  {
+   "probe": "return ('%q'):format({})",
+   "reply": [
+    "false",
+    "s:user_script:1: bad argument #1 to 'format' (string expected, got table)"
+   ]
+  },
+  {
+   "probe": "return ('%5q'):format('a')",
+   "reply": [
+    "true",
+    "s:\"a\""
+   ]
+  },
+  {
+   "probe": "return ('%f %.2f %10.3f|%-10.1f|%+.1f'):format(1.5, 1.005, 3.14159, 2.25, 1)",
+   "reply": [
+    "true",
+    "s:1.500000 1.00      3.142|2.2       |+1.0"
+   ]
+  },
+  {
+   "probe": "return ('%e %E %.3e'):format(12345.678, 12345.678, 0)",
+   "reply": [
+    "true",
+    "s:1.234568e+04 1.234568E+04 0.000e+00"
+   ]
+  },
+  {
+   "probe": "return ('%g %g %g %g %G'):format(1e20, 0.1, 100000, 1000000, 1e-10)",
+   "reply": [
+    "true",
+    "s:1e+20 0.1 100000 1e+06 1E-10"
+   ]
+  },
+  {
+   "probe": "return ('%.14g %.17g %.3g %#g'):format(0.1, 0.1, 1234567, 1)",
+   "reply": [
+    "true",
+    "s:0.1 0.10000000000000001 1.23e+06 1.00000"
+   ]
+  },
+  {
+   "probe": "return ('%a'):format(1), ('%A'):format(0.5)",
+   "reply": [
+    "false",
+    "s:user_script:1: invalid option '%a' to 'format'"
+   ]
+  },
+  {
+   "probe": "return ('%f %g %e'):format(1/0, -1/0, 0/0)",
+   "reply": [
+    "true",
+    "s:inf -inf -nan"
+   ]
+  },
+  {
+   "probe": "return ('%d'):format(1/0)",
+   "reply": [
+    "true",
+    "s:-9223372036854775808"
+   ]
+  },
+  {
+   "probe": "return ('%.99f'):format(1/3)",
+   "reply": [
+    "true",
+    "s:0.333333333333333314829616256247390992939472198486328125000000000000000000000000000000000000000000000"
+   ]
+  },
+  {
+   "probe": "return ('%99d'):format(1)",
+   "reply": [
+    "true",
+    "s:                                                                                                  1"
+   ]
+  },
+  {
+   "probe": "return ('%100d'):format(1)",
+   "reply": [
+    "false",
+    "s:user_script:1: invalid format (width or precision too long)"
+   ]
+  },
+  {
+   "probe": "return ('%.100f'):format(1)",
+   "reply": [
+    "false",
+    "s:user_script:1: invalid format (width or precision too long)"
+   ]
+  },
+  {
+   "probe": "return ('%%'):format(), ('%5%'):format()",
+   "reply": [
+    "false",
+    "s:user_script:1: bad argument #1 to 'format' (no value)"
+   ]
+  },
+  {
+   "probe": "return ('%'):format()",
+   "reply": [
+    "false",
+    "s:user_script:1: bad argument #1 to 'format' (no value)"
+   ]
+  },
+  {
+   "probe": "return ('%z'):format(1)",
+   "reply": [
+    "false",
+    "s:user_script:1: invalid option '%z' to 'format'"
+   ]
+  },
+  {
+   "probe": "return ('%l'):format(1)",
+   "reply": [
+    "false",
+    "s:user_script:1: invalid option '%l' to 'format'"
+   ]
+  },
+  {
+   "probe": "return ('%ld'):format(1)",
+   "reply": [
+    "false",
+    "s:user_script:1: invalid option '%l' to 'format'"
+   ]
+  },
+  {
+   "probe": "return ('%p'):format(1)",
+   "reply": [
+    "false",
+    "s:user_script:1: invalid option '%p' to 'format'"
+   ]
+  },
+  {
+   "probe": "return ('%d'):format()",
+   "reply": [
+    "false",
+    "s:user_script:1: bad argument #1 to 'format' (no value)"
+   ]
+  },
+  {
+   "probe": "return ('%d'):format('x')",
+   "reply": [
+    "false",
+    "s:user_script:1: bad argument #1 to 'format' (number expected, got string)"
+   ]
+  },
+  {
+   "probe": "return ('%d'):format({})",
+   "reply": [
+    "false",
+    "s:user_script:1: bad argument #1 to 'format' (number expected, got table)"
+   ]
+  },
+  {
+   "probe": "return ('%s'):format()",
+   "reply": [
+    "false",
+    "s:user_script:1: bad argument #1 to 'format' (no value)"
+   ]
+  },
+  {
+   "probe": "return ('%-+ #0d'):format(1)",
+   "reply": [
+    "true",
+    "s:+1"
+   ]
+  },
+  {
+   "probe": "return ('%-+ #00d'):format(1)",
+   "reply": [
+    "false",
+    "s:user_script:1: invalid format (repeated flags)"
+   ]
+  },
+  {
+   "probe": "return ('%*d'):format(1, 2)",
+   "reply": [
+    "false",
+    "s:user_script:1: invalid option '%*' to 'format'"
+   ]
+  },
+  {
+   "probe": "return ('abc'):format(1, 2), (''):format()",
+   "reply": [
+    "true",
+    "s:abc",
+    "s:"
+   ]
+  },
+  {
+   "probe": "return table.concat({1, 2, 3}), table.concat({1, 2, 3}, ', '), table.concat({1, 2, 3}, ',', 2), table.concat({1, 2, 3}, ',', 2, 2), table.concat({}), table.concat({1, 2}, ',', 3)",
+   "reply": [
+    "true",
+    "s:123",
+    "s:1, 2, 3",
+    "s:2,3",
+    "s:2",
+    "s:",
+    "s:"
+   ]
+  },
+  {
+   "probe": "return table.concat({1.5, 'a', 1e15})",
+   "reply": [
+    "true",
+    "s:1.5a1e+15"
+   ]
+  },
+  {
+   "probe": "return table.concat({1, {}, 3})",
+   "reply": [
+    "false",
+    "s:user_script:1: invalid value (table) at index 2 in table for 'concat'"
+   ]
+  },
+  {
+   "probe": "return table.concat({1, nil, 3}, ',', 1, 3)",
+   "reply": [
+    "false",
+    "s:user_script:1: invalid value (nil) at index 2 in table for 'concat'"
+   ]
+  },
+  {
+   "probe": "return table.concat({true})",
+   "reply": [
+    "false",
+    "s:user_script:1: invalid value (boolean) at index 1 in table for 'concat'"
+   ]
+  },
+  {
+   "probe": "return table.concat({1, 2}, 5)",
+   "reply": [
+    "true",
+    "s:152"
+   ]
+  },
+  {
+   "probe": "return table.concat()",
+   "reply": [
+    "false",
+    "s:user_script:1: bad argument #1 to 'concat' (table expected, got no value)"
+   ]
+  },
+  {
+   "probe": "return table.concat(1)",
+   "reply": [
+    "false",
+    "s:user_script:1: bad argument #1 to 'concat' (table expected, got number)"
+   ]
+  },
+  {
+   "probe": "local t = {1, 2} table.insert(t, 3) table.insert(t, 1, 0) return unpack(t)",
+   "reply": [
+    "true",
+    "n:0",
+    "n:1",
+    "n:2",
+    "n:3"
+   ]
+  },
+  {
+   "probe": "local t = {1, 2} table.insert(t, 5, 'x') return t[1], t[2], t[3], t[4], t[5], #t",
+   "reply": [
+    "true",
+    "n:1",
+    "n:2",
+    "nil",
+    "nil",
+    "s:x",
+    "n:2"
+   ]
+  },
+  {
+   "probe": "local t = {1, 2} table.insert(t, 0, 'x') return t[0], t[1], t[2], t[3]",
+   "reply": [
+    "true",
+    "s:x",
+    "nil",
+    "n:1",
+    "n:2"
+   ]
+  },
+  {
+   "probe": "local t = {1, 2} table.insert(t, -5, 'x') return t[-5], t[1], t[2], t[3]",
+   "reply": [
+    "true",
+    "s:x",
+    "nil",
+    "n:1",
+    "n:2"
+   ]
+  },
+  {
+   "probe": "table.insert({}, 1, 2, 3)",
+   "reply": [
+    "false",
+    "s:user_script:1: wrong number of arguments to 'insert'"
+   ]
+  },
+  {
+   "probe": "table.insert({})",
+   "reply": [
+    "false",
+    "s:user_script:1: wrong number of arguments to 'insert'"
+   ]
+  },
+  {
+   "probe": "table.insert()",
+   "reply": [
+    "false",
+    "s:user_script:1: bad argument #1 to 'insert' (table expected, got no value)"
+   ]
+  },
+  {
+   "probe": "table.insert(nil, 1)",
+   "reply": [
+    "false",
+    "s:user_script:1: bad argument #1 to 'insert' (table expected, got nil)"
+   ]
+  },
+  {
+   "probe": "table.insert({}, 'x', 1)",
+   "reply": [
+    "false",
+    "s:user_script:1: bad argument #2 to 'insert' (number expected, got string)"
+   ]
+  },
+  {
+   "probe": "local t = {} table.insert(t, nil) return #t",
+   "reply": [
+    "true",
+    "n:0"
+   ]
+  },
+  {
+   "probe": "local t = {1, 2, 3} return table.remove(t), table.remove(t, 1), #t, t[1]",
+   "reply": [
+    "true",
+    "n:3",
+    "n:1",
+    "n:1",
+    "n:2"
+   ]
+  },
+  {
+   "probe": "return table.remove({}), table.remove({}, 1), table.remove({}, 5)",
+   "reply": [
+    "true",
+    "nil",
+    "nil"
+   ]
+  },
+  {
+   "probe": "local t = {1, 2, 3} return table.remove(t, 10), #t",
+   "reply": [
+    "true",
+    "nil",
+    "n:3"
+   ]
+  },
+  {
+   "probe": "local t = {1, 2, 3} return table.remove(t, 0), #t",
+   "reply": [
+    "true",
+    "nil",
+    "n:3"
+   ]
+  },
+  {
+   "probe": "local t = {1, 2, 3} return table.remove(t, 4), #t",
+   "reply": [
+    "true",
+    "nil",
+    "n:3"
+   ]
+  },
+  {
+   "probe": "return select('#', table.remove({}))",
+   "reply": [
+    "true",
+    "n:0"
+   ]
+  },
+  {
+   "probe": "local t = {3, 1, 2} table.sort(t) return unpack(t)",
+   "reply": [
+    "true",
+    "n:1",
+    "n:2",
+    "n:3"
+   ]
+  },
+  {
+   "probe": "local t = {3, 1, 2} table.sort(t, function(a, b) return a > b end) return unpack(t)",
+   "reply": [
+    "true",
+    "n:3",
+    "n:2",
+    "n:1"
+   ]
+  },
+  {
+   "probe": "local t = {'b', 'a', 'C'} table.sort(t) return unpack(t)",
+   "reply": [
+    "true",
+    "s:C",
+    "s:a",
+    "s:b"
+   ]
+  },
+  {
+   "probe": "table.sort({1, 'a'})",
+   "reply": [
+    "false",
+    "s:attempt to compare string with number"
+   ]
+  },
+  {
+   "probe": "table.sort({1, 2, nil, 4, 5}) return 1",
+   "reply": [
+    "false",
+    "s:attempt to compare nil with number"
+   ]
+  },
+  {
+   "probe": "table.sort({3, 2, 1}, 1)",
+   "reply": [
+    "false",
+    "s:user_script:1: bad argument #2 to 'sort' (function expected, got number)"
+   ]
+  },
+  {
+   "probe": "table.sort({1, 2, 3, 4, 5}, function(a, b) return true end)",
+   "reply": [
+    "false",
+    "s:user_script:1: invalid order function for sorting"
+   ]
+  },
+  {
+   "probe": "table.sort({3, 1, 2}, function(a, b) error('cmp') end)",
+   "reply": [
+    "false",
+    "s:user_script:1: cmp"
+   ]
+  },
+  {
+   "probe": "local t = {} for i = 1, 100 do t[i] = (i * 37) % 101 end table.sort(t) for i = 2, 100 do if t[i - 1] > t[i] then return 'bad' end end return 'ok'",
+   "reply": [
+    "true",
+    "s:ok"
+   ]
+  },
+  {
+   "probe": "return table.getn({1, 2, 3}), table.getn({n = 5}), table.getn({})",
+   "reply": [
+    "true",
+    "n:3",
+    "n:0",
+    "n:0"
+   ]
+  },
+  {
+   "probe": "return table.getn()",
+   "reply": [
+    "false",
+    "s:user_script:1: bad argument #1 to 'getn' (table expected, got no value)"
+   ]
+  },
+  {
+   "probe": "table.setn({}, 5)",
+   "reply": [
+    "false",
+    "s:user_script:1: 'setn' is obsolete"
+   ]
+  },
+  {
+   "probe": "return table.maxn({1, 2, 3}), table.maxn({[10] = 1, [2.5] = 1}), table.maxn({}), table.maxn({[-1] = 1})",
+   "reply": [
+    "true",
+    "n:3",
+    "n:10",
+    "n:0",
+    "n:0"
+   ]
+  },
+  {
+   "probe": "return table.maxn()",
+   "reply": [
+    "false",
+    "s:user_script:1: bad argument #1 to 'maxn' (table expected, got no value)"
+   ]
+  },
+  {
+   "probe": "local s = '' table.foreach({10, 20}, function(k, v) s = s .. k .. v end) return s",
+   "reply": [
+    "true",
+    "s:110220"
+   ]
+  },
+  {
+   "probe": "return table.foreach({10, 20}, function(k, v) return v end)",
+   "reply": [
+    "true",
+    "n:10"
+   ]
+  },
+  {
+   "probe": "local s = '' table.foreachi({10, 20, nil, 40}, function(k, v) s = s .. k .. tostring(v) end) return s",
+   "reply": [
+    "true",
+    "s:1102203nil440"
+   ]
+  },
+  {
+   "probe": "return table.foreachi({10, 20}, function(k, v) if k == 2 then return 'stop' end end)",
+   "reply": [
+    "true",
+    "s:stop"
+   ]
+  },
+  {
+   "probe": "table.foreach({1})",
+   "reply": [
+    "false",
+    "s:user_script:1: bad argument #2 to 'foreach' (function expected, got no value)"
+   ]
+  },
+  {
+   "probe": "table.foreachi({1}, 1)",
+   "reply": [
+    "false",
+    "s:user_script:1: bad argument #2 to 'foreachi' (function expected, got number)"
+   ]
+  },
+  {
+   "probe": "return math.floor(1.5), math.floor(-1.5), math.ceil(1.5), math.ceil(-1.5), math.abs(-3), math.floor('2.5')",
+   "reply": [
+    "true",
+    "n:1",
+    "n:-2",
+    "n:2",
+    "n:-1",
+    "n:3",
+    "n:2"
+   ]
+  },
+  {
+   "probe": "return math.max(1, 5, 3), math.min(1, 5, 3), math.max(1), math.max('10', 9)",
+   "reply": [
+    "true",
+    "n:5",
+    "n:1",
+    "n:1",
+    "n:10"
+   ]
+  },
+  {
+   "probe": "return math.max()",
+   "reply": [
+    "false",
+    "s:user_script:1: bad argument #1 to 'max' (number expected, got no value)"
+   ]
+  },
+  {
+   "probe": "return math.min()",
+   "reply": [
+    "false",
+    "s:user_script:1: bad argument #1 to 'min' (number expected, got no value)"
+   ]
+  },
+  {
+   "probe": "return math.sqrt(16), math.sqrt(-1), math.exp(0), math.log(math.exp(1)), math.log10(1000), math.pow(2, 10)",
+   "reply": [
+    "true",
+    "n:4",
+    "n:-nan",
+    "n:1",
+    "n:1",
+    "n:3",
+    "n:1024"
+   ]
+  },
+  {
+   "probe": "return math.log(8, 2), math.log(0), math.log(-1)",
+   "reply": [
+    "true",
+    "n:2.0794415416798357",
+    "n:-inf",
+    "n:-nan"
+   ]
+  },
+  {
+   "probe": "return math.fmod(7, 3), math.fmod(-7, 3), math.mod(7, 3), math.fmod(1, 0), math.fmod(7, -3)",
+   "reply": [
+    "true",
+    "n:1",
+    "n:-1",
+    "n:1",
+    "n:-nan",
+    "n:1"
+   ]
+  },
+  {
+   "probe": "return math.modf(1.5), math.modf(-1.5), math.modf(1/0), math.modf(-1/0), math.modf(0/0)",
+   "reply": [
+    "true",
+    "n:1",
+    "n:-1",
+    "n:inf",
+    "n:-inf",
+    "n:-nan",
+    "n:-nan"
+   ]
+  },
+  {
+   "probe": "return math.frexp(8), math.frexp(0), math.ldexp(0.5, 4), math.frexp(-3.5)",
+   "reply": [
+    "true",
+    "n:0.5",
+    "n:0",
+    "n:8",
+    "n:-0.875",
+    "n:2"
+   ]
+  },
+  {
+   "probe": "return math.pi, math.huge, -math.huge",
+   "reply": [
+    "true",
+    "n:3.1415926535897931",
+    "n:inf",
+    "n:-inf"
+   ]
+  },
+  {
+   "probe": "return math.sin(1), math.cos(1), math.tan(1), math.asin(1), math.acos(1), math.atan(1), math.atan2(1, 2), math.sinh(1), math.cosh(1), math.tanh(1)",
+   "reply": [
+    "true",
+    "n:0.8414709848078965",
+    "n:0.54030230586813977",
+    "n:1.5574077246549023",
+    "n:1.5707963267948966",
+    "n:0",
+    "n:0.78539816339744828",
+    "n:0.46364760900080609",
+    "n:1.1752011936438014",
+    "n:1.5430806348152437",
+    "n:0.76159415595576485"
+   ]
+  },
+  {
+   "probe": "return math.deg(math.pi), math.rad(180)",
+   "reply": [
+    "true",
+    "n:180",
+    "n:3.1415926535897931"
+   ]
+  },
+  {
+   "probe": "return math.random(0)",
+   "reply": [
+    "false",
+    "s:user_script:1: bad argument #1 to 'random' (interval is empty)"
+   ]
+  },
+  {
+   "probe": "return math.random(2, 1)",
+   "reply": [
+    "false",
+    "s:user_script:1: bad argument #2 to 'random' (interval is empty)"
+   ]
+  },
+  {
+   "probe": "return math.random(1, 2, 3)",
+   "reply": [
+    "false",
+    "s:user_script:1: wrong number of arguments"
+   ]
+  },
+  {
+   "probe": "return math.random('x')",
+   "reply": [
+    "false",
+    "s:user_script:1: bad argument #1 to 'random' (number expected, got string)"
+   ]
+  },
+  {
+   "probe": "return math.random(5) <= 5, math.random(5, 6) >= 5, math.random() < 1",
+   "reply": [
+    "true",
+    "true",
+    "true",
+    "true"
+   ]
+  },
+  {
+   "probe": "math.randomseed(1) return math.random(), math.random(), math.random()",
+   "reply": [
+    "true",
+    "n:0.041630344484760586",
+    "n:0.45449244484980239",
+    "n:0.83481721851733381"
+   ]
+  },
+  {
+   "probe": "math.randomseed(1) return math.random(100), math.random(100), math.random(100), math.random(1, 10), math.random(-5, 5)",
+   "reply": [
+    "true",
+    "n:5",
+    "n:46",
+    "n:84",
+    "n:4",
+    "n:1"
+   ]
+  },
+  {
+   "probe": "math.randomseed(0) return math.random(), math.random(), math.random()",
+   "reply": [
+    "true",
+    "n:0.1708280361121651",
+    "n:0.74990198051086721",
+    "n:0.096371655397290201"
+   ]
+  },
+  {
+   "probe": "math.randomseed(42) return math.random(), math.random(1000000)",
+   "reply": [
+    "true",
+    "n:0.74452500033403046",
+    "n:342702"
+   ]
+  },
+  {
+   "probe": "math.randomseed(-1) return math.random(), math.random()",
+   "reply": [
+    "true",
+    "n:0.3000257272739083",
+    "n:0.045311516171931993"
+   ]
+  },
+  {
+   "probe": "math.randomseed(1.9) return math.random()",
+   "reply": [
+    "true",
+    "n:0.041630344484760586"
+   ]
+  },
+  {
+   "probe": "math.randomseed(2^31) return math.random()",
+   "reply": [
+    "true",
+    "n:0.67082803634499577"
+   ]
+  },
+  {
+   "probe": "math.randomseed(2^32 + 7) return math.random()",
+   "reply": [
+    "true",
+    "n:0.26644419658297869"
+   ]
+  },
+  {
+   "probe": "math.randomseed(1e15) return math.random()",
+   "reply": [
+    "true",
+    "n:0.6689435758948995"
+   ]
+  },
+  {
+   "probe": "math.randomseed(1e300) return math.random()",
+   "reply": [
+    "true",
+    "n:0.1708280361121651"
+   ]
+  },
+  {
+   "probe": "math.randomseed('12') return math.random()",
+   "reply": [
+    "true",
+    "n:0.62045574030860129"
+   ]
+  },
+  {
+   "probe": "math.randomseed()",
+   "reply": [
+    "false",
+    "s:user_script:1: bad argument #1 to 'randomseed' (number expected, got no value)"
+   ]
+  },
+  {
+   "probe": "return math.random(2^31), math.random(1, 2^40) > 0",
+   "reply": [
+    "false",
+    "s:user_script:1: bad argument #1 to 'random' (interval is empty)"
+   ]
+  },
+  {
+   "probe": "math.randomseed(3) return math.random(1.9), math.random(2.5, 4.5), math.random(1, 1)",
+   "reply": [
+    "true",
+    "n:1",
+    "n:4",
+    "n:1"
+   ]
+  },
+  {
+   "probe": "local c = coroutine.create(function(a, b) local x = coroutine.yield(a + b) return x * 2 end) return select(2, coroutine.resume(c, 1, 2)), select(2, coroutine.resume(c, 10)), coroutine.status(c)",
+   "reply": [
+    "true",
+    "n:3",
+    "n:20",
+    "s:dead"
+   ]
+  },
+  {
+   "probe": "local c = coroutine.create(function() end) coroutine.resume(c) return coroutine.resume(c)",
+   "reply": [
+    "true",
+    "false",
+    "s:cannot resume dead coroutine"
+   ]
+  },
+  {
+   "probe": "local c = coroutine.create(function() error('in co') end) return coroutine.resume(c)",
+   "reply": [
+    "true",
+    "false",
+    "s:user_script:1: in co"
+   ]
+  },
+  {
+   "probe": "local c = coroutine.create(function() error({}) end) return coroutine.resume(c)",
+   "reply": [
+    "true",
+    "false",
+    "table"
+   ]
+  },
+  {
+   "probe": "local f = coroutine.wrap(function() error('in wrap') end) f()",
+   "reply": [
+    "false",
+    "s:user_script:1: user_script:1: in wrap"
+   ]
+  },
+  {
+   "probe": "local f = coroutine.wrap(function() return 1 end) f() f()",
+   "reply": [
+    "false",
+    "s:user_script:1: cannot resume dead coroutine"
+   ]
+  },
+  {
+   "probe": "local f = coroutine.wrap(function(...) return ... end) return f(1, 2)",
+   "reply": [
+    "true",
+    "n:1",
+    "n:2"
+   ]
+  },
+  {
+   "probe": "local c c = coroutine.create(function() return coroutine.status(c), coroutine.resume(c) end) return coroutine.resume(c)",
+   "reply": [
+    "true",
+    "true",
+    "s:running",
+    "false",
+    "s:cannot resume running coroutine"
+   ]
+  },
+  {
+   "probe": "return coroutine.running()",
+   "reply": [
+    "true",
+    "nil"
+   ]
+  },
+  {
+   "probe": "local c = coroutine.create(function() return type(coroutine.running()) end) return coroutine.resume(c)",
+   "reply": [
+    "true",
+    "true",
+    "s:thread"
+   ]
+  },
+  {
+   "probe": "return coroutine.yield(1)",
+   "reply": [
+    "false",
+    "s:attempt to yield across metamethod/C-call boundary"
+   ]
+  },
+  {
+   "probe": "return coroutine.create()",
+   "reply": [
+    "false",
+    "s:user_script:1: bad argument #1 to 'create' (Lua function expected)"
+   ]
+  },
+  {
+   "probe": "return coroutine.create(1)",
+   "reply": [
+    "false",
+    "s:user_script:1: bad argument #1 to 'create' (Lua function expected)"
+   ]
+  },
+  {
+   "probe": "return coroutine.resume(1)",
+   "reply": [
+    "false",
+    "s:user_script:1: bad argument #1 to 'resume' (coroutine expected)"
+   ]
+  },
+  {
+   "probe": "return coroutine.status(1)",
+   "reply": [
+    "false",
+    "s:user_script:1: bad argument #1 to 'status' (coroutine expected)"
+   ]
+  },
+  {
+   "probe": "return rawget(coroutine, 'isyieldable'), rawget(coroutine, 'close')",
+   "reply": [
+    "true",
+    "nil",
+    "nil"
+   ]
+  },
+  {
+   "probe": "local c = coroutine.wrap(function() pcall(function() coroutine.yield(1) end) return 2 end) return c(), c()",
+   "reply": [
+    "false",
+    "s:user_script:1: cannot resume dead coroutine"
+   ]
+  },
+  {
+   "probe": "local c = coroutine.create(function() pcall(function() coroutine.yield(1) end) return 2 end) return coroutine.resume(c)",
+   "reply": [
+    "true",
+    "true",
+    "n:2"
+   ]
+  },
+  {
+   "probe": "local c = coroutine.create(function() table.sort({3, 2, 1}, function(a, b) coroutine.yield(1) return a < b end) end) return coroutine.resume(c)",
+   "reply": [
+    "true",
+    "false",
+    "s:attempt to yield across metamethod/C-call boundary"
+   ]
+  },
+  {
+   "probe": "local c = coroutine.create(function() for i in (function() return coroutine.yield(7) end) do return i end end) return coroutine.resume(c)",
+   "reply": [
+    "true",
+    "false",
+    "s:attempt to yield across metamethod/C-call boundary"
+   ]
+  },
+  {
+   "probe": "local c = coroutine.create(function() return setmetatable({}, {__index = function(t, k) return coroutine.yield(k) end}).abc end) return coroutine.resume(c)",
+   "reply": [
+    "true",
+    "false",
+    "s:attempt to yield across metamethod/C-call boundary"
+   ]
+  },
+  {
+   "probe": "local function f() return f() end local n = 0 local function g(i) if i == 0 then return 'done' end return g(i - 1) end return g(100000)",
+   "reply": [
+    "true",
+    "s:done"
+   ]
+  },
+  {
+   "probe": "local function f() return 1 + f() end return f()",
+   "reply": [
+    "false",
+    "s:user_script:1: stack overflow"
+   ]
+  },
+  {
+   "probe": "local function f(n) local ok, e = pcall(f, n + 1) if not ok then return n, e end return ok, e end local a, b = f(1) return type(a)",
+   "reply": [
+    "true",
+    "s:boolean"
+   ]
+  },
+  {
+   "probe": "local d = 0 local function f() d = d + 1 local ok, e = pcall(f) if not ok then return e end return e end local e = f() return d, e",
+   "reply": [
+    "true",
+    "n:198",
+    "s:C stack overflow"
+   ]
+  },
+  {
+   "probe": "local d = 0 local function f() d = d + 1 return 1 + f() end local ok, e = pcall(f) return ok, e, d",
+   "reply": [
+    "true",
+    "false",
+    "s:user_script:1: stack overflow",
+    "n:19995"
+   ]
+  },
+  {
+   "probe": "local d = 0 local function f() d = d + 1 return (('x'):gsub('x', f)) end local ok, e = pcall(f) return ok, e, d",
+   "reply": [
+    "true",
+    "false",
+    "s:C stack overflow",
+    "n:197"
+   ]
+  },
+  {
+   "probe": "local d = 0 local function f() d = d + 1 return coroutine.wrap(f)() end local ok, e = pcall(f) return ok, e, d",
+   "reply": [
+    "true",
+    "false",
+    "s:user_script:1: user_script:1: user_script:1: user_script:1: user_script:1: user_script:1: user_script:1: user_script:1: user_script:1: user_script:1: user_script:1: user_script:1: user_script:1: user_script:1: user_script:1: user_script:1: user_script:1: user_script:1: user_script:1: user_script:1: user_script:1: user_script:1: user_script:1: user_script:1: user_script:1: user_script:1: user_script:1: user_script:1: user_script:1: user_script:1: user_script:1: user_script:1: user_script:1: user_script:1: user_script:1: user_script:1: user_script:1: user_script:1: user_script:1: user_script:1: user_script:1: user_script:1: user_script:1: user_script:1: user_script:1: user_script:1: user_script:1: user_script:1: user_script:1: user_script:1: user_script:1: user_script:1: user_script:1: user_script:1: user_script:1: user_script:1: user_script:1: user_script:1: user_script:1: user_script:1: user_script:1: user_script:1: user_script:1: user_script:1: user_script:1: user_script:1: user_script:1: user_script:1: user_script:1: user_script:1: user_script:1: user_script:1: user_script:1: user_script:1: user_script:1: user_script:1: user_script:1: user_script:1: user_script:1: user_script:1: user_script:1: user_script:1: user_script:1: user_script:1: user_script:1: user_script:1: user_script:1: user_script:1: user_script:1: user_script:1: user_script:1: user_script:1: user_script:1: user_script:1: user_script:1: user_script:1: user_script:1: user_script:1: user_script:1: user_script:1: user_script:1: user_script:1: user_script:1: user_script:1: user_script:1: user_script:1: user_script:1: user_script:1: user_script:1: user_script:1: user_script:1: user_script:1: user_script:1: user_script:1: user_script:1: user_script:1: user_script:1: user_script:1: user_script:1: user_script:1: user_script:1: user_script:1: user_script:1: user_script:1: user_script:1: user_script:1: user_script:1: user_script:1: user_script:1: user_script:1: user_script:1: user_script:1: user_script:1: user_script:1: user_script:1: user_script:1: user_script:1: user_script:1: user_script:1: user_script:1: user_script:1: user_script:1: user_script:1: user_script:1: user_script:1: user_script:1: user_script:1: user_script:1: user_script:1: user_script:1: user_script:1: user_script:1: user_script:1: user_script:1: user_script:1: user_script:1: user_script:1: user_script:1: user_script:1: user_script:1: user_script:1: user_script:1: user_script:1: user_script:1: user_script:1: user_script:1: user_script:1: user_script:1: user_script:1: user_script:1: user_script:1: user_script:1: user_script:1: user_script:1: user_script:1: user_script:1: user_script:1: user_script:1: user_script:1: user_script:1: user_script:1: user_script:1: user_script:1: user_script:1: user_script:1: user_script:1: user_script:1: user_script:1: user_script:1: user_script:1: user_script:1: user_script:1: user_script:1: user_script:1: user_script:1: user_script:1: user_script:1: user_script:1: C stack overflow",
+    "n:198"
+   ]
+  },
+  {
+   "probe": "local d = 0 local m = {} m.__index = function(t, k) d = d + 1 return t[k] end local ok, e = pcall(function() return setmetatable({}, m).x end) return ok, e, d",
+   "reply": [
+    "true",
+    "false",
+    "s:user_script:1: C stack overflow",
+    "n:196"
+   ]
+  },
+  {
+   "probe": "local s = 'return ' .. ('('):rep(190) .. '1' .. (')'):rep(190) return loadstring(s) ~= nil",
+   "reply": [
+    "true",
+    "true"
+   ]
+  },
+  {
+   "probe": "local s = 'return ' .. ('('):rep(250) .. '1' .. (')'):rep(250) return loadstring(s)",
+   "reply": [
+    "true",
+    "nil",
+    "s:[string \"return ((((((((((((((((((((((((((((((((((((((((((((((((((((((((...\"]:1: chunk has too many syntax levels"
+   ]
+  },
+  {
+   "probe": "local s = 'return ' .. ('{'):rep(250) .. ('}'):rep(250) return loadstring(s)",
+   "reply": [
+    "true",
+    "nil",
+    "s:[string \"return {{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{...\"]:1: chunk has too many syntax levels"
+   ]
+  },
+  {
+   "probe": "local s = ('do '):rep(250) .. ('end '):rep(250) return loadstring(s)",
+   "reply": [
+    "true",
+    "nil",
+    "s:[string \"do do do do do do do do do do do do do do do do do do do do do ...\"]:1: chunk has too many syntax levels"
+   ]
+  },
+  {
+   "probe": "local s = 'return ' .. ('-'):rep(251) .. '1' return loadstring(s)",
+   "reply": [
+    "true",
+    "function"
+   ]
+  },
+  {
+   "probe": "local s = 'return a' .. ('..a'):rep(250) return loadstring(s)",
+   "reply": [
+    "true",
+    "nil",
+    "s:[string \"return a..a..a..a..a..a..a..a..a..a..a..a..a..a..a..a..a..a..a....\"]:1: chunk has too many syntax levels"
+   ]
+  },
+  {
+   "probe": "local t = {} for i = 1, 201 do t[i] = 'local a' .. i end return loadstring(table.concat(t, ' '))",
+   "reply": [
+    "true",
+    "nil",
+    "s:[string \"local a1 local a2 local a3 local a4 local a5 local a6 local a7 ...\"]:1: main function has more than 200 local variables"
+   ]
+  },
+  {
+   "probe": "local t = {} for i = 1, 61 do t[i] = 'local a' .. i end local u = {} for i = 1, 61 do u[i] = 'a' .. i .. '=1' end return loadstring(table.concat(t, ' ') .. ' return function() ' .. table.concat(u, ' ') .. ' end')",
+   "reply": [
+    "true",
+    "nil",
+    "s:[string \"local a1 local a2 local a3 local a4 local a5 local a6 local a7 ...\"]:1: function at line 1 has more than 60 upvalues"
+   ]
+  },
+  {
+   "probe": "local t = {} for i = 1, 300 do t[i] = 'a' .. i end return loadstring('return function(' .. table.concat(t, ',') .. ') end')",
+   "reply": [
+    "true",
+    "nil",
+    "s:[string \"return function(a1,a2,a3,a4,a5,a6,a7,a8,a9,a10,a11,a12,a13,a14,...\"]:1: function at line 1 has more than 200 local variables"
+   ]
+  },
+  {
+   "probe": "local t = {} for i = 1, 260 do t[i] = 'x' end return loadstring('f(' .. table.concat(t, ',') .. ')')",
+   "reply": [
+    "true",
+    "nil",
+    "s:[string \"f(x,x,x,x,x,x,x,x,x,x,x,x,x,x,x,x,x,x,x,x,x,x,x,x,x,x,x,x,x,x,x...\"]:1: function or expression too complex near 'x'"
+   ]
+  },
+  {
+   "probe": "local t = {} for i = 1, 300000 do t[i] = i end return #loadstring('return {' .. table.concat(t, ',') .. '}')()",
+   "reply": [
+    "false",
+    "s:user_script:1: attempt to call a nil value"
+   ]
+  }
+ ]
+}

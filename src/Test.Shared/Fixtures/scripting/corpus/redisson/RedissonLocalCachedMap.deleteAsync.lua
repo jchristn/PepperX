@@ -1,0 +1,1 @@
+if redis.call('del', KEYS[1], KEYS[3]) > 0 and ARGV[2] ~= '0' then redis.call(ARGV[3], KEYS[2], ARGV[1]); return 1;end; return 0;

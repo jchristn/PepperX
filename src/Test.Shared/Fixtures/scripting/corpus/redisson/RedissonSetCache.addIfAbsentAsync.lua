@@ -1,0 +1,1 @@
+local expireDateScore = redis.call('zscore', KEYS[1], ARGV[3]); if expireDateScore ~= false and tonumber(expireDateScore) > tonumber(ARGV[1]) then return 0; end; redis.call('zadd', KEYS[1], ARGV[2], ARGV[3]); return 1; 

@@ -1,0 +1,1 @@
+local expiredKeys = redis.call('zrangebyscore', KEYS[2], 0, ARGV[1], 'limit', 0, ARGV[2]); if #expiredKeys > 0 then redis.call('zrem', KEYS[2], unpack(expiredKeys)); redis.call('zrem', KEYS[1], unpack(expiredKeys)); end; if redis.call('zcard', KEYS[1]) == 0 then redis.call('del', KEYS[3]); end; return #expiredKeys;

@@ -1,0 +1,1 @@
+local values = redis.call('zrangebyscore', KEYS[1], ARGV[1], ARGV[2], 'WITHSCORES');for i = 1, #values, 2 do redis.call('zadd', KEYS[2], values[i], values[i+1]); end;local res = redis.call('zrandmember', KEYS[2], ARGV[3]); redis.call('del', KEYS[2]); return res;

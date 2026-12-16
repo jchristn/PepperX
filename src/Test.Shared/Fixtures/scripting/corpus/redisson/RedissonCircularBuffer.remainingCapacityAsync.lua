@@ -1,0 +1,1 @@
+local limit = tonumber(redis.call('get', KEYS[2]) or '0'); local size = redis.call('ARLEN', KEYS[1]); local rem = limit - size; if rem < 0 then rem = 0; end; return rem; 

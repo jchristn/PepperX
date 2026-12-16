@@ -1,0 +1,1 @@
+for i=1, #ARGV, 5000 do redis.call('sadd', KEYS[2], unpack(ARGV, i, math.min(i+4999, #ARGV))); end; local prevSize = redis.call('scard', KEYS[1]); local size = redis.call('sinterstore', KEYS[1], KEYS[1], KEYS[2]);redis.call('del', KEYS[2]); return size ~= prevSize and 1 or 0; 

@@ -1,0 +1,1 @@
+local keys = redis.call('hgetall', KEYS[1]); local size = 0; for i, v in ipairs(keys) do if i % 2 == 0 then local name = ARGV[1] .. v; for j = 2, #ARGV, 1 do size = size + redis.call('srem', name, ARGV[j]); end; if redis.call('exists', name) == 0 then redis.call('hdel', KEYS[1], keys[i-1]); end; end;end; return size; 

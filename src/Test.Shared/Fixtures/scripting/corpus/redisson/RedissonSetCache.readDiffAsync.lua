@@ -1,0 +1,1 @@
+local args = {} table.insert(args, #KEYS) for _, key_name in ipairs(KEYS) do table.insert(args, key_name) end table.insert(args, 'WITHSCORES')local values = redis.call('zdiff', unpack(args)) local res = {} for j = 1, #values, 2 do if tonumber(values[j+1]) > tonumber(ARGV[1]) then table.insert(res, values[j]);end end;return res;

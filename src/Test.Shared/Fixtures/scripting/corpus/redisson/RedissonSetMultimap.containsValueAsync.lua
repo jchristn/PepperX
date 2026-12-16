@@ -1,0 +1,1 @@
+local keys = redis.call('hgetall', KEYS[1]); for i, v in ipairs(keys) do if i % 2 == 0 then local name = ARGV[2] .. v; if redis.call('sismember', name, ARGV[1]) == 1 then return 1; end;end;end; return 0; 

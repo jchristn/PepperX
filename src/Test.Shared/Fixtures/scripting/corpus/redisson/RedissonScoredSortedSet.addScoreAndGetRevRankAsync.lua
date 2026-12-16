@@ -1,0 +1,1 @@
+redis.call('zincrby', KEYS[1], ARGV[1], ARGV[2]); return redis.call('zrevrank', KEYS[1], ARGV[2]); 

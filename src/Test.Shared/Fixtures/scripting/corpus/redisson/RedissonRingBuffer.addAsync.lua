@@ -1,0 +1,1 @@
+local limit = redis.call('get', KEYS[2]); assert(limit ~= false, 'RingBuffer capacity is not defined'); local size = redis.call('rpush', KEYS[1], ARGV[1]); if size > tonumber(limit) then redis.call('lpop', KEYS[1]); end; return 1; 

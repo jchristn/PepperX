@@ -1,0 +1,1 @@
+local keys = redis.call('keys', ARGV[1]) local n = 0 for i=1, #keys,5000 do n = n + redis.call(ARGV[2], unpack(keys, i, math.min(i+4999, table.getn(keys)))) end return n;

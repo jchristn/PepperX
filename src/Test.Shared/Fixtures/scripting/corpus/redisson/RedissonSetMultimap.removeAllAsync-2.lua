@@ -1,0 +1,1 @@
+local count = 0;for i=2, #ARGV, 5000 do count = count + redis.call('srem', KEYS[2], unpack(ARGV, i, math.min(i+4999, table.getn(ARGV)))) end; if count > 0 then if redis.call('scard', KEYS[2]) == 0 then redis.call('hdel', KEYS[1], ARGV[1]); end; return 1;end;return 0; 

@@ -1,0 +1,1 @@
+local t = redis.call('pttl', KEYS[1]) if t == -2 then return nil end return {t, redis.call('dump', KEYS[1])} 

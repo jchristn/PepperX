@@ -1,0 +1,1 @@
+local values = redis.call('zrangebyscore', KEYS[1], ARGV[2], ARGV[2]);for i = 1, #values do local expirationDate = redis.call('zscore', KEYS[2], values[i]); if expirationDate == false or tonumber(expirationDate) > tonumber(ARGV[1]) then redis.call('zrem', KEYS[2], values[i]); redis.call('zrem', KEYS[1], values[i]); return 1;end;end;return 0;

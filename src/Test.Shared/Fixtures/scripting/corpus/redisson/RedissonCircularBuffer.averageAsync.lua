@@ -1,0 +1,1 @@
+local len = redis.call('exists', KEYS[1]) == 1 and redis.call('ARLEN', KEYS[1]) or 0; if len == 0 then return false; end; local s = redis.call('AROP', KEYS[1], 0, len - 1, 'SUM'); if not s then return false; end; return tostring(tonumber(s) / len); 

@@ -1,0 +1,1 @@
+local id = redis.call('lpop', KEYS[1]); if id ~= false then return redis.call('hget', KEYS[2], id); end return nil;

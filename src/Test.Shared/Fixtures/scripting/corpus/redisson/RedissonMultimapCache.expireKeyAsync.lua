@@ -1,0 +1,1 @@
+if redis.call('hexists', KEYS[1], ARGV[2]) == 1 then if tonumber(ARGV[1]) > 0 then redis.call('zadd', KEYS[2], ARGV[1], ARGV[2]); else redis.call('zrem', KEYS[2], ARGV[2]); end; return 1; else return 0; end

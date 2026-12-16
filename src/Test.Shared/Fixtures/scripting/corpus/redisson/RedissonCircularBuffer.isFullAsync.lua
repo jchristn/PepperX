@@ -1,0 +1,1 @@
+local cap = tonumber(redis.call('get', KEYS[2]) or '0'); if cap == 0 then return 0; end; local len = redis.call('exists', KEYS[1]) == 1 and redis.call('ARLEN', KEYS[1]) or 0; return len >= cap and 1 or 0; 

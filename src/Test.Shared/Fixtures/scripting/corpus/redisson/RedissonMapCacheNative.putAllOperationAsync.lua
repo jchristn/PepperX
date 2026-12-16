@@ -1,0 +1,1 @@
+for i = 2, #ARGV, 2 do redis.call('hset', KEYS[1], ARGV[i], ARGV[i + 1]); redis.call('hpexpire', KEYS[1], ARGV[1], 'fields', 1, ARGV[i]); end; 

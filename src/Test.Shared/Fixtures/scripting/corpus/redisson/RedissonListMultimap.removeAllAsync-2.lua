@@ -1,0 +1,1 @@
+local v = 0 for i = 2, #ARGV, 1 do if redis.call('lrem', KEYS[2], 0, ARGV[i]) == 1 then v = 1; end end if v == 1 and redis.call('exists', KEYS[2]) == 0 then redis.call('hdel', KEYS[1], ARGV[1]); end return v

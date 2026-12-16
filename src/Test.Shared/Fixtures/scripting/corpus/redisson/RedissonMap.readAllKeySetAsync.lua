@@ -1,0 +1,1 @@
+local result = {}; local res; res = redis.call('hscan', KEYS[1], 0, 'match', ARGV[1]); for i, value in ipairs(res[2]) do if i % 2 ~= 0 then local key = res[2][i]; table.insert(result, key); end; end;return result;
