@@ -304,8 +304,8 @@ older node does not know the newer data, and would serve it incorrectly.
 2. Stop the nodes and keep the volumes: `docker compose stop node`.
 3. Set `PEPPERX_VERSION` in `.env` and run `docker compose pull`.
 4. Start one node, so it applies the migrations alone, then the rest. Each pending migration runs in
-   its own transaction, and the nodes take no lock between them, so two nodes starting at the same
-   moment can collide on the same migration.
+   its own transaction. Nodes built from 2026-12-16 on take turns under a lock; the `v0.3.0` images published on
+   2026-12-13 do not, so two of them starting at the same moment can collide on the same migration.
 
    ```bash
    docker compose up -d --wait --scale node=1

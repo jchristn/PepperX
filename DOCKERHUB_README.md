@@ -254,13 +254,15 @@ The most common ones. Each overrides the matching value in the settings file.
 | `PEPPERX_MEMORY_MAX_BYTES`, `PEPPERX_MEMORY_EVICTION_POLICY` | Memory mode's limit and eviction policy |
 | `PEPPERX_VERSION_RETENTION_SWEEP_INTERVAL_SECONDS` | How often version retention runs, in seconds (default 300) |
 | `PEPPERX_REST_PORT`, `PEPPERX_S3_PORT`, `PEPPERX_WS_PORT`, `PEPPERX_MCP_HTTP_PORT`, `PEPPERX_MCP_TCP_PORT`, `PEPPERX_RESP_PORT` | Listener ports inside the container |
+| `PEPPERX_S3_ALLOW_ANONYMOUS`, `PEPPERX_S3_STATIC_ACCESS_KEY`, `PEPPERX_S3_STATIC_SECRET_KEY` | `false` requires every S3 request to be signed with this key pair (default `true`, `pepperx`, `pepperx`). Not in the `v0.3.0` images published on 2026-12-13 |
+| `PEPPERX_S3_BEHIND_WARDEN` | `true` on a node whose S3 port only Warden reaches (default `false`). Not in the `v0.3.0` images published on 2026-12-13 |
 | `PEPPERX_S3_BASE_DOMAINS` | Host names under which S3 requests name the bucket in the host (virtual-hosted style), comma-separated; empty by default, which leaves path-style only |
 | `PEPPERX_S3_CORS_ORIGINS` | Origins a browser page may call the S3 port from, comma-separated, or `*`; empty by default (no CORS) |
 | `PEPPERX_S3_DEFAULT_CHECKSUM_ALGORITHM` | `CRC64NVME` (default) or `None`: the checksum stored for a write that carries none |
 | `PEPPERX_S3_VERIFY_CHUNK_SIGNATURES` | `true` (default) verifies the chunk and trailer signatures of streamed uploads when `S3.AllowAnonymous` is false |
 | `PEPPERX_S3_ATTEST_ENCRYPTION_AT_REST` | `true` only if the extent volume is encrypted: accepts `x-amz-server-side-encryption: AES256` instead of refusing it |
 | `PEPPERX_MAX_USER_METADATA_BYTES` | Largest total of an object's S3 user metadata (default 2048, at most 8192) |
-| `PEPPERX_REST_TRUSTED_PROXIES`, `PEPPERX_S3_TRUSTED_PROXIES`, `PEPPERX_WS_TRUSTED_PROXIES`, `PEPPERX_MCP_HTTP_TRUSTED_PROXIES` | Proxies whose `X-Forwarded-For` is trusted, comma-separated addresses or CIDR ranges. Behind PepperX.Warden, `PEPPERX_S3_TRUSTED_PROXIES` must include Warden for browser POST uploads |
+| `PEPPERX_REST_TRUSTED_PROXIES`, `PEPPERX_S3_TRUSTED_PROXIES`, `PEPPERX_WS_TRUSTED_PROXIES`, `PEPPERX_MCP_HTTP_TRUSTED_PROXIES` | Proxies whose `X-Forwarded-For` is trusted, comma-separated addresses or CIDR ranges. Behind PepperX.Warden, browser POST uploads need `PEPPERX_S3_TRUSTED_PROXIES` to include Warden and `PEPPERX_S3_BEHIND_WARDEN=true` |
 | `PEPPERX_TELEMETRY_ENABLED`, `PEPPERX_TELEMETRY_OTLP_ENDPOINT`, `PEPPERX_TELEMETRY_OTLP_PROTOCOL` | OpenTelemetry export |
 | `PEPPERX_SETTINGS_FILE` | A settings file other than `/app/pepperx.json` |
 

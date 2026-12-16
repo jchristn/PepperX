@@ -637,8 +637,8 @@ docker compose up -d --wait                  # then the rest
 docker exec pepperx-postgres psql -U pepperx -d pepperx -c 'SELECT version, description FROM schema_migrations ORDER BY version'
 ```
 
-`update.sh` does the same in one step but starts every node at once; the nodes take no lock around migrations, so
-starting one first is the safer order. The Warden stack's nodes follow the same steps with
+`update.sh` does the same in one step but starts every node at once. That is safe on a build that has the migration
+lock (2026-12-16); the images published on 2026-12-13 do not, so with those start one node first. The Warden stack's nodes follow the same steps with
 `docker compose -f compose.warden.yaml`, `WARDEN_NODE_VERSION`, and the `pepperx-warden-postgres` container.
 
 **If you installed 0.3.0 before 2026-12-13.** The `v0.3.0` images were first published on 2026-12-11 with migration
